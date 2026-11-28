@@ -239,6 +239,30 @@ pub(super) fn resolve_viewport_extent(scope: &UiScope<'_>) -> (f32, f32) {
     (bounds.width, bounds.height)
 }
 
+/// Removes any elevated popup card children named `name` directly attached to `tree`'s root node
+/// without heap allocation.
+pub(crate) fn remove_popup_cards_by_name(tree: &mut irisui_core::UiTree, name: &'static str) {
+    let name_tag = crate::declarative::types::hash_label(name);
+    let Some(root_anchor) = tree.root() else {
+        return;
+    };
+    while let Some(stale_id) = tree.get(root_anchor).and_then(|root_node| {
+        root_node.children.iter().copied().find(|&cid| {
+            tree.get(cid)
+                .is_some_and(|n| n.layer == UiLayer::Popup && n.tag == name_tag)
+        })
+    }) {
+        tree.remove_subtree(stale_id);
+    }
+}
+
+/// Clears `name`'s active popup tag and removes any retained popup card subtree attached to the root node.
+pub(crate) fn dismiss_named_popup(tree: &mut irisui_core::UiTree, name: &'static str) {
+    let name_tag = crate::declarative::types::hash_label(name);
+    tree.set_popup_tag_active(name_tag, false);
+    remove_popup_cards_by_name(tree, name);
+}
+
 /// Allocates and attaches an elevated popup card container node on [`UiLayer::Popup`].
 pub(super) fn create_popup_card_node(
     scope: &mut UiScope<'_>,
@@ -255,23 +279,7 @@ pub(super) fn create_popup_card_node(
 
     // Replace any stale popup card with the same semantic tag under `root_anchor` so
     // panel-only rebuilds (`GranularPanels`) never stack duplicate cards or shadows.
-    if let Some(stale_ids) = scope.tree.get(root_anchor).map(|root_node| {
-        root_node
-            .children
-            .iter()
-            .copied()
-            .filter(|&cid| {
-                scope
-                    .tree
-                    .get(cid)
-                    .is_some_and(|n| n.layer == UiLayer::Popup && n.tag == name_tag)
-            })
-            .collect::<Vec<_>>()
-    }) {
-        for stale_id in stale_ids {
-            scope.tree.remove_subtree(stale_id);
-        }
-    }
+    remove_popup_cards_by_name(scope.tree, name);
 
     let node_id = scope.tree.create_node();
     if let Some(node) = scope.tree.get_mut(node_id) {

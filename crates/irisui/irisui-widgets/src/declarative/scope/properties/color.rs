@@ -249,6 +249,10 @@ impl<'a> UiScope<'a> {
             if clicked {
                 if was_open {
                     slot.tree.active_combobox_tag = None;
+                    crate::declarative::scope::scoped_popup::dismiss_named_popup(
+                        slot.tree,
+                        "ColorPickerPopup",
+                    );
                     is_open = false;
                 } else {
                     slot.tree.active_combobox_tag = Some(base_tag);
@@ -331,8 +335,17 @@ impl<'a> UiScope<'a> {
                     && !anchor_rect.contains_point(click_pos)
                 {
                     slot.tree.active_combobox_tag = None;
+                    crate::declarative::scope::scoped_popup::dismiss_named_popup(
+                        slot.tree,
+                        "ColorPickerPopup",
+                    );
                     is_open = false;
                 }
+            } else if slot.tree.active_combobox_tag.is_none() {
+                crate::declarative::scope::scoped_popup::dismiss_named_popup(
+                    slot.tree,
+                    "ColorPickerPopup",
+                );
             }
 
             response = WidgetResponse::new(swatch_id, clicked, hovered, changed);

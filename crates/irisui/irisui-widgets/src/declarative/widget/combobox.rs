@@ -241,7 +241,7 @@ impl<'a> Widget for ComboBox<'a> {
 
         if clicked {
             if was_active {
-                row_scope.tree.active_combobox_tag = None;
+                close_combobox_popup(row_scope.tree);
                 is_active = false;
             } else {
                 row_scope.tree.active_combobox_tag = Some(tag);
@@ -365,7 +365,7 @@ impl<'a> Widget for ComboBox<'a> {
 
             // Outside click dismissal: close combobox if clicked outside
             if changed {
-                row_scope.tree.active_combobox_tag = None;
+                close_combobox_popup(row_scope.tree);
                 is_active = false;
             } else if !clicked
                 && let Some(click_pos) = row_scope
@@ -376,9 +376,14 @@ impl<'a> Widget for ComboBox<'a> {
                 && !popup_rect.contains_point(click_pos)
                 && !anchor_rect.contains_point(click_pos)
             {
-                row_scope.tree.active_combobox_tag = None;
+                close_combobox_popup(row_scope.tree);
                 is_active = false;
             }
+        } else if row_scope.tree.active_combobox_tag.is_none() {
+            crate::declarative::scope::scoped_popup::dismiss_named_popup(
+                row_scope.tree,
+                "ComboBoxPopup",
+            );
         }
 
         ComboBoxResponse {
@@ -388,6 +393,13 @@ impl<'a> Widget for ComboBox<'a> {
             is_open: is_active,
         }
     }
+}
+
+/// Clears active combobox state and removes any retained `ComboBoxPopup` overlay node and tag.
+#[inline]
+fn close_combobox_popup(tree: &mut irisui_core::UiTree) {
+    tree.active_combobox_tag = None;
+    crate::declarative::scope::scoped_popup::dismiss_named_popup(tree, "ComboBoxPopup");
 }
 
 #[cfg(test)]
@@ -454,6 +466,10 @@ mod tests {
         assert_eq!(
             tree.active_combobox_tag, None,
             "active_combobox_tag must be cleared"
+        );
+        assert!(
+            tree.active_popup_tags.is_empty() && tree.node_rect("ComboBoxPopup").is_none(),
+            "ComboBoxPopup tag and overlay node must be removed on close"
         );
     }
 
