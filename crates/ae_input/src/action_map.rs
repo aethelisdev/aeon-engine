@@ -6,6 +6,7 @@
 use crate::manager::InputManager;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 /// Binds a physical [`KeyCode`] to an analog axis contribution with a sign/weight multiplier.
@@ -17,16 +18,20 @@ pub struct AxisBinding {
     pub scale: f32,
 }
 
-/// Serializable mapping from logical action and axis names to physical [`KeyCode`] bindings.
+/// Serializable mapping from logical action and axis names to physical [`KeyCode`] and
+/// [`MouseButton`] bindings.
 ///
-/// Supports multi-key digital actions, summed/clamped analog axes in `[-1.0, 1.0]`,
+/// Supports multi-key and mouse digital actions, summed/clamped analog axes in `[-1.0, 1.0]`,
 /// runtime rebinding, and JSON persistence (`Config/input.json`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ActionMap {
     /// Profile display name (e.g. `"Gameplay"`).
     pub name: String,
-    /// Digital action names mapped to physical trigger keys.
+    /// Digital action names mapped to physical keyboard trigger keys.
     pub actions: HashMap<String, Vec<KeyCode>>,
+    /// Optional digital action names mapped to physical mouse buttons.
+    #[serde(default)]
+    pub mouse_actions: HashMap<String, Vec<MouseButton>>,
     /// Analog axis names mapped to weighted key contributions.
     pub axes: HashMap<String, Vec<AxisBinding>>,
 }
@@ -41,6 +46,7 @@ impl ActionMap {
         let mut map = Self {
             name: "Gameplay".to_string(),
             actions: HashMap::new(),
+            mouse_actions: HashMap::new(),
             axes: HashMap::new(),
         };
 
@@ -59,6 +65,8 @@ impl ActionMap {
             "Fire".to_string(),
             vec![KeyCode::KeyF, KeyCode::ControlRight],
         );
+        map.mouse_actions
+            .insert("Fire".to_string(), vec![MouseButton::Left]);
         map.actions
             .insert("Reload".to_string(), vec![KeyCode::KeyR]);
         map.actions.insert("Pause".to_string(), vec![KeyCode::KeyP]);
@@ -118,6 +126,14 @@ impl ActionMap {
             .push(key);
     }
 
+    /// Appends a mouse button binding to `action_name`, creating the entry if absent.
+    pub fn bind_mouse_action(&mut self, action_name: &str, button: MouseButton) {
+        self.mouse_actions
+            .entry(action_name.to_string())
+            .or_default()
+            .push(button);
+    }
+
     /// Appends an axis contribution `(key, scale)` to `axis_name`.
     pub fn bind_axis(&mut self, axis_name: &str, key: KeyCode, scale: f32) {
         self.axes
@@ -141,28 +157,40 @@ impl ActionMap {
         true
     }
 
-    /// Returns `true` if any key bound to `action_name` is held in `input`.
+    /// Returns `true` if any key or mouse button bound to `action_name` is held in `input`.
     #[must_use]
     pub fn is_action_pressed(&self, input: &InputManager, action_name: &str) -> bool {
         self.actions
             .get(action_name)
             .is_some_and(|keys| keys.iter().any(|&k| input.is_key_pressed(k)))
+            || self
+                .mouse_actions
+                .get(action_name)
+                .is_some_and(|btns| btns.iter().any(|&b| input.is_mouse_button_pressed(b)))
     }
 
-    /// Returns `true` if any key bound to `action_name` transitioned to pressed this frame.
+    /// Returns `true` if any key or mouse button bound to `action_name` transitioned to pressed this frame.
     #[must_use]
     pub fn is_action_just_pressed(&self, input: &InputManager, action_name: &str) -> bool {
         self.actions
             .get(action_name)
             .is_some_and(|keys| keys.iter().any(|&k| input.is_key_just_pressed(k)))
+            || self
+                .mouse_actions
+                .get(action_name)
+                .is_some_and(|btns| btns.iter().any(|&b| input.is_mouse_button_just_pressed(b)))
     }
 
-    /// Returns `true` if any key bound to `action_name` transitioned to released this frame.
+    /// Returns `true` if any key or mouse button bound to `action_name` transitioned to released this frame.
     #[must_use]
     pub fn is_action_just_released(&self, input: &InputManager, action_name: &str) -> bool {
         self.actions
             .get(action_name)
             .is_some_and(|keys| keys.iter().any(|&k| input.is_key_just_released(k)))
+            || self
+                .mouse_actions
+                .get(action_name)
+                .is_some_and(|btns| btns.iter().any(|&b| input.is_mouse_button_just_released(b)))
     }
 
     /// Sums finite scale weights of all active keys bound to `axis_name`, clamped to `[-1.0, 1.0]`.

@@ -91,6 +91,16 @@ fn test_action_map_digital_actions_axes_rebind_and_clamping() {
     );
     input.process_key_event(KeyCode::KeyJ, ElementState::Pressed);
     assert!(input.is_action_pressed("Jump"));
+
+    // Mouse action bindings are supported alongside keyboard bindings
+    input.process_mouse_button_event(MouseButton::Left, ElementState::Pressed);
+    assert!(input.is_action_pressed("Fire"));
+    assert!(input.is_action_just_pressed("Fire"));
+    input.end_frame();
+    assert!(input.is_action_pressed("Fire"));
+    assert!(!input.is_action_just_pressed("Fire"));
+    input.process_mouse_button_event(MouseButton::Left, ElementState::Released);
+    assert!(input.is_action_just_released("Fire"));
 }
 
 #[test]
