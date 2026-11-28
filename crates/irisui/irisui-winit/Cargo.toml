@@ -1,7 +1,7 @@
 [package]
 name = "irisui-winit"
 description = "Winit platform windowing adapter and event bridge for Iris UI"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version = "1.93"
 authors.workspace = true
