@@ -8,6 +8,107 @@
 use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_LIGHT};
 use irisui::prelude::*;
 
+/// Converts a [`ae_plugin_api::CameraFollowMode`] variant to its combobox option index.
+#[inline]
+#[must_use]
+pub const fn camera_mode_to_index(mode: ae_plugin_api::CameraFollowMode) -> usize {
+    match mode {
+        ae_plugin_api::CameraFollowMode::ThirdPersonOrbit => 0,
+        ae_plugin_api::CameraFollowMode::FirstPerson => 1,
+        ae_plugin_api::CameraFollowMode::PlanarFollow => 2,
+        ae_plugin_api::CameraFollowMode::Fixed => 3,
+        ae_plugin_api::CameraFollowMode::Manual => 4,
+    }
+}
+
+/// Converts a combobox option index back to [`ae_plugin_api::CameraFollowMode`].
+#[inline]
+#[must_use]
+pub const fn index_to_camera_mode(index: usize) -> ae_plugin_api::CameraFollowMode {
+    match index {
+        1 => ae_plugin_api::CameraFollowMode::FirstPerson,
+        2 => ae_plugin_api::CameraFollowMode::PlanarFollow,
+        3 => ae_plugin_api::CameraFollowMode::Fixed,
+        4 => ae_plugin_api::CameraFollowMode::Manual,
+        _ => ae_plugin_api::CameraFollowMode::ThirdPersonOrbit,
+    }
+}
+
+/// Converts a [`ae_plugin_api::CameraProjectionMode`] variant to its combobox option index.
+#[inline]
+#[must_use]
+pub const fn camera_proj_to_index(proj: ae_plugin_api::CameraProjectionMode) -> usize {
+    match proj {
+        ae_plugin_api::CameraProjectionMode::Auto => 0,
+        ae_plugin_api::CameraProjectionMode::Perspective => 1,
+        ae_plugin_api::CameraProjectionMode::Orthographic => 2,
+    }
+}
+
+/// Converts a combobox option index back to [`ae_plugin_api::CameraProjectionMode`].
+#[inline]
+#[must_use]
+pub const fn index_to_camera_proj(index: usize) -> ae_plugin_api::CameraProjectionMode {
+    match index {
+        1 => ae_plugin_api::CameraProjectionMode::Perspective,
+        2 => ae_plugin_api::CameraProjectionMode::Orthographic,
+        _ => ae_plugin_api::CameraProjectionMode::Auto,
+    }
+}
+
+/// Renders the declarative [`ae_plugin_api::CameraRig`] component card into [`UiScope`].
+pub fn draw_camera_rig_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+) {
+    world
+        .mutate::<ae_plugin_api::CameraRig, _>(entity, |rig| {
+            scope.card_panel("CameraRigCard", |card| {
+                card.card_header_desc(UiScope::comp_card_desc(
+                    "CameraRig",
+                    "Camera Rig",
+                    "📷",
+                    Color::rgba(0.35, 0.78, 0.98, 1.0),
+                ));
+                card.prop_checkbox("Active Camera", &mut rig.is_active);
+                card.prop_combobox_mapped_styled(
+                    "Mode:",
+                    camera_mode_to_index(rig.mode),
+                    &[
+                        "Third Person",
+                        "First Person",
+                        "Planar Follow",
+                        "Fixed",
+                        "Manual",
+                    ],
+                    ComboRowLayout::new(65.0, 118.0),
+                    &mut rig.mode,
+                    index_to_camera_mode,
+                );
+                card.prop_combobox_mapped_styled(
+                    "Projection:",
+                    camera_proj_to_index(rig.projection),
+                    &["Auto", "Perspective", "Orthographic"],
+                    ComboRowLayout::new(65.0, 118.0),
+                    &mut rig.projection,
+                    index_to_camera_proj,
+                );
+                card.prop_f32("FOV Y:", &mut rig.fov_y, 10.0..=150.0, 0.5);
+                card.prop_f32("Ortho Scale:", &mut rig.ortho_scale, 0.1..=500.0, 0.25);
+                card.prop_f32("Arm Distance:", &mut rig.arm_distance, 0.1..=200.0, 0.1);
+                card.prop_vec3("Target Offset:", &mut rig.target_offset, 0.05, None);
+                card.prop_vec3("Follow Offset:", &mut rig.follow_offset, 0.1, None);
+                card.prop_f32("Sensitivity:", &mut rig.sensitivity_scale, 0.0..=10.0, 0.05);
+                card.prop_f32("Max Pitch:", &mut rig.max_pitch_deg, 1.0..=89.5, 0.5);
+                card.prop_f32("Smooth Speed:", &mut rig.smooth_speed, 0.0..=50.0, 0.2);
+                card.prop_checkbox("Follow Player", &mut rig.follow_player);
+                card.prop_checkbox("Lock Cursor", &mut rig.lock_cursor);
+            });
+        })
+        .ok();
+}
+
 /// Renders the declarative Light component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Encapsulates position offset and RGB illumination color scrubbers with zero intermediate variable plumbing.
@@ -393,5 +494,27 @@ mod tests {
             world.get_copied::<ae_plugin_api::Shape>(entity).unwrap(),
             ae_plugin_api::Shape::Sphere
         );
+    }
+
+    #[test]
+    fn test_draw_camera_rig_card_renders_and_ignores_missing() {
+        let mut world = ae_ecs::World::new();
+        let entity = world.spawn((ae_plugin_api::CameraRig::default(),));
+        let empty = world.spawn(());
+
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("Root node");
+        let mut scope = UiScope::new(&mut tree, root);
+        draw_camera_rig_card(&mut scope, &world, entity);
+
+        assert!(tree.has_node_named("CameraRigCard"));
+        let del_tag = UiScope::action_tag("CameraRig");
+        assert!(tree.iter().any(|(_, n)| n.tag == del_tag));
+
+        let mut empty_tree = UiTree::new();
+        let empty_root = empty_tree.create_root().expect("Root node");
+        let mut empty_scope = UiScope::new(&mut empty_tree, empty_root);
+        draw_camera_rig_card(&mut empty_scope, &world, empty);
+        assert!(!empty_tree.has_node_named("CameraRigCard"));
     }
 }

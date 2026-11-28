@@ -24,8 +24,28 @@ pub fn draw_character_action_card(
                     "💨",
                     Color::rgba(0.68, 0.40, 0.96, 1.0),
                 ));
-                card.prop_f32("Speed / Range:", &mut a.speed, 0.0..=10_000.0, 0.5);
+                card.prop_f32("Projectile Speed:", &mut a.speed, 0.0..=10_000.0, 0.5);
                 card.prop_f32("Cooldown:", &mut a.cooldown, 0.0..=3_600.0, 0.05);
+                card.prop_f32("Max Range:", &mut a.max_range, 0.0..=10_000.0, 1.0);
+                card.prop_f32("Damage:", &mut a.damage, 0.0..=10_000.0, 1.0);
+                card.prop_f32("Impulse:", &mut a.impulse, 0.0..=1_000.0, 0.5);
+                card.prop_vec3("Origin Offset:", &mut a.origin_offset, 0.05, None);
+                card.prop_vec3("Local Axis:", &mut a.axis, 0.05, None);
+                card.prop_checkbox("Use Camera Aim", &mut a.use_camera_aim);
+                card.prop_checkbox("Spawn Projectile", &mut a.spawn_projectile);
+                card.prop_f32("Proj Radius:", &mut a.projectile_radius, 0.01..=50.0, 0.02);
+                card.prop_f32(
+                    "Proj Lifetime:",
+                    &mut a.projectile_lifetime,
+                    0.05..=60.0,
+                    0.1,
+                );
+                card.prop_f32(
+                    "Proj Gravity:",
+                    &mut a.projectile_gravity_scale,
+                    -10.0..=10.0,
+                    0.1,
+                );
             });
         })
         .ok();
@@ -56,8 +76,8 @@ mod tests {
             .filter(|(_, n)| n.name.as_deref() == Some("NumericDrag"))
             .count();
         assert_eq!(
-            numeric_pills, 2,
-            "CharacterAction card must emit 2 numeric pills (Speed, Cooldown)"
+            numeric_pills, 8,
+            "CharacterAction card must emit 8 numeric pills"
         );
 
         // Test in-place mutation
@@ -97,8 +117,8 @@ mod tests {
             .filter(|(_, n)| n.name.as_deref() == Some("NumericDrag"))
             .count();
         assert_eq!(
-            numeric_pills, 2,
-            "draw_character_action_card must render 2 NumericDrag widgets"
+            numeric_pills, 8,
+            "draw_character_action_card must render 8 NumericDrag widgets"
         );
     }
 

@@ -25,9 +25,29 @@ fn grounded_color(theme: Theme, is_grounded: bool) -> Color {
     }
 }
 
+#[inline]
+const fn movement_mode_to_index(mode: ae_plugin_api::CharacterMovementMode) -> usize {
+    match mode {
+        ae_plugin_api::CharacterMovementMode::CameraRelative3D => 0,
+        ae_plugin_api::CharacterMovementMode::Planar2D => 1,
+        ae_plugin_api::CharacterMovementMode::SideScroller2D => 2,
+        ae_plugin_api::CharacterMovementMode::Manual => 3,
+    }
+}
+
+#[inline]
+const fn index_to_movement_mode(index: usize) -> ae_plugin_api::CharacterMovementMode {
+    match index {
+        1 => ae_plugin_api::CharacterMovementMode::Planar2D,
+        2 => ae_plugin_api::CharacterMovementMode::SideScroller2D,
+        3 => ae_plugin_api::CharacterMovementMode::Manual,
+        _ => ae_plugin_api::CharacterMovementMode::CameraRelative3D,
+    }
+}
+
 /// Renders the declarative Kinematic Character Controller component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Encapsulates numeric dimension scrubbers (Height, Radius, Center Y, Max Slope Angle, Step Height)
+/// Encapsulates capsule dimensions, movement mode, locomotion speeds/gravity,
 /// and grounded status indicator with zero intermediate variable plumbing.
 pub fn draw_character_controller_card(
     scope: &mut UiScope<'_>,
@@ -43,6 +63,19 @@ pub fn draw_character_controller_card(
                     "🚶",
                     Color::rgba(0.96, 0.30, 0.65, 1.0),
                 ));
+                card.prop_combobox_mapped_styled(
+                    "Mode:",
+                    movement_mode_to_index(c.movement_mode),
+                    &[
+                        "3D Camera Relative",
+                        "2D Planar",
+                        "2D Side Scroller",
+                        "Manual (Script)",
+                    ],
+                    ComboRowLayout::new(65.0, 128.0),
+                    &mut c.movement_mode,
+                    index_to_movement_mode,
+                );
                 card.prop_f32("Height:", &mut c.height, 0.05..=1_000.0, 0.05);
                 card.prop_f32("Radius:", &mut c.radius, 0.01..=500.0, 0.02);
                 card.prop_f32("Center Y:", &mut c.center_y, -1_000.0..=1_000.0, 0.05);
@@ -53,6 +86,11 @@ pub fn draw_character_controller_card(
                     0.5,
                 );
                 card.prop_f32("Step Height:", &mut c.step_height, 0.0..=100.0, 0.02);
+                card.prop_f32("Walk Speed:", &mut c.walk_speed, 0.0..=500.0, 0.1);
+                card.prop_f32("Sprint Speed:", &mut c.sprint_speed, 0.0..=500.0, 0.1);
+                card.prop_f32("Jump Speed:", &mut c.jump_speed, 0.0..=500.0, 0.1);
+                card.prop_f32("Gravity:", &mut c.gravity, 0.0..=500.0, 0.25);
+                card.prop_checkbox("Rotate To Move", &mut c.rotate_to_movement);
                 card.status_pill(
                     "GroundedStatusPill",
                     "GroundedStatusText",
@@ -164,6 +202,7 @@ mod tests {
             max_slope_climb_angle: 40.0,
             step_height: 0.25,
             is_grounded: true,
+            ..Default::default()
         },));
         let mut tree = UiTree::new();
         let root = WidgetId::default();
@@ -235,6 +274,7 @@ mod tests {
             max_slope_climb_angle: 45.0,
             step_height: 0.30,
             is_grounded: false,
+            ..Default::default()
         },));
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");

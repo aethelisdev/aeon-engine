@@ -25,7 +25,7 @@ pub use gameplay::{
 pub use hierarchy::{draw_parent_card, draw_parent_card_if_present};
 pub use lod::draw_lod_group_card;
 pub use physics::{draw_collider_card, draw_physics_material_card, draw_rigidbody_card};
-pub use rendering::{draw_light_card, draw_model_mesh_card, draw_shape_card};
+pub use rendering::{draw_camera_rig_card, draw_light_card, draw_model_mesh_card, draw_shape_card};
 pub use ui_canvas::{
     draw_player_health_bar_tag_card, draw_reticle_tag_card, draw_score_display_tag_card,
     draw_ui_button_card, draw_ui_checkbox_card, draw_ui_element_card, draw_ui_image_card,

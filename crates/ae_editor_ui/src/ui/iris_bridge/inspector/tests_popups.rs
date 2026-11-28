@@ -589,6 +589,18 @@ fn test_inspector_real_panel_popups_open_on_right_side() {
         name: &'a mut String,
     }
 
+    for p in PanelId::all() {
+        let interval = match p {
+            PanelId::Viewport | PanelId::AnimationTimeline => {
+                irisui::workbench::LiveRefreshInterval::EveryFrame
+            }
+            PanelId::Stats => irisui::workbench::LiveRefreshInterval::ThrottledMs(33),
+            _ => irisui::workbench::LiveRefreshInterval::OnChange,
+        };
+        wb.panel_registry
+            .register_metadata(PanelMetadata::new(*p, p.title()).with_live_refresh(interval));
+    }
+
     let mut registry = WorkbenchPanelRegistry::<PanelId, Ctx<'_>>::new();
     for p in PanelId::all() {
         registry.register_domain_panel(*p, |s, _| {
@@ -777,4 +789,221 @@ fn test_inspector_real_panel_popups_open_on_right_side() {
         "Collider ComboBoxPopup after real mouse click must open on right Inspector panel, got {:?}",
         collider_popup_rect
     );
+}
+
+#[test]
+fn test_camera_rig_and_character_controller_comboboxes_stay_open_across_frames() {
+    let mut world = ae_ecs::World::new();
+    let entity = world.spawn((
+        ae_plugin_api::RigidBody::default(),
+        ae_plugin_api::Collider::default(),
+        ae_plugin_api::CharacterController::default(),
+        ae_plugin_api::PlayerTag,
+        ae_plugin_api::Velocity::default(),
+        ae_plugin_api::CameraRig::default(),
+    ));
+
+    use crate::ui::panel_layout::PanelId;
+    let dock = crate::ui::panel_layout::create_default_dock_state();
+    let mut wb =
+        Workbench::<PanelId, (), ()>::new(WorkbenchDescriptor::new("ComboPersistenceTest", dock))
+            .with_menubar_height(36.0)
+            .with_statusbar_height(22.0)
+            .with_screen_size((1920.0, 1080.0));
+
+    let mut name = String::new();
+    struct Ctx<'a> {
+        world: &'a ae_ecs::World,
+        entity: ae_ecs::Entity,
+        name: &'a mut String,
+    }
+    for p in PanelId::all() {
+        let interval = match p {
+            PanelId::Viewport | PanelId::AnimationTimeline => {
+                irisui::workbench::LiveRefreshInterval::EveryFrame
+            }
+            PanelId::Stats => irisui::workbench::LiveRefreshInterval::ThrottledMs(33),
+            _ => irisui::workbench::LiveRefreshInterval::OnChange,
+        };
+        wb.panel_registry
+            .register_metadata(PanelMetadata::new(*p, p.title()).with_live_refresh(interval));
+    }
+
+    let mut registry = WorkbenchPanelRegistry::<PanelId, Ctx<'_>>::new();
+    for p in PanelId::all() {
+        registry.register_domain_panel(*p, |s, _| {
+            s.label("Stub");
+        });
+    }
+    registry.register_domain_panel(PanelId::Inspector, |scope, ctx| {
+        let _ = panel::build_inspector_panel(scope, ctx.world, Some(ctx.entity), ctx.name);
+    });
+    let mut ctx = Ctx {
+        world: &world,
+        entity,
+        name: &mut name,
+    };
+
+    struct NoopWindow;
+    impl irisui::winit::WindowInterface for NoopWindow {
+        fn set_cursor(&mut self, _icon: winit::window::CursorIcon) {}
+        fn drag_resize_window(
+            &mut self,
+            _direction: irisui::winit::ResizeDirection,
+        ) -> Result<(), irisui::winit::WindowOpError> {
+            Ok(())
+        }
+        fn drag_window(&mut self) -> Result<(), irisui::winit::WindowOpError> {
+            Ok(())
+        }
+        fn toggle_maximize(&mut self) {}
+        fn is_maximized(&self) -> bool {
+            false
+        }
+        fn minimize(&mut self) {}
+        fn close(&mut self) {}
+        fn logical_size(&self) -> Size {
+            Size::new(1920.0, 1080.0)
+        }
+        fn scale_factor(&self) -> f64 {
+            1.0
+        }
+    }
+    let mut win = NoopWindow;
+
+    fn run_frame<'a>(
+        wb: &mut Workbench<PanelId, (), ()>,
+        reg: &mut WorkbenchPanelRegistry<PanelId, Ctx<'a>>,
+        ctx: &mut Ctx<'a>,
+    ) {
+        let dock_copy = wb.descriptor.dock_state.clone();
+        wb.update_frame_live_with_registry(
+            WorkbenchFrameUpdateParams {
+                dock: &dock_copy,
+                scale_factor: 1.0,
+                selection_id: Some(ctx.entity.to_bits().get()),
+                domain_revision: 0,
+                is_cursor_occluded: false,
+            },
+            WorkbenchExternalContext {
+                registry: reg,
+                context: ctx,
+            },
+            |i| i,
+            |_s, _c, _sz| {},
+            |_s, _c| {},
+        )
+        .expect("frame");
+    }
+
+    // Frame 0: build shell
+    run_frame(&mut wb, &mut registry, &mut ctx);
+
+    // Scroll Inspector down so CameraRig is visible
+    let insp_rect = wb
+        .tree
+        .node_rect("InspectorCardsContainer")
+        .expect("InspectorCardsContainer");
+    let scroll_pt = Point::new(insp_rect.x + 40.0, insp_rect.y + 40.0);
+    for _ in 0..4 {
+        let out = wb.handle_event(
+            &mut win,
+            &UiEvent::MouseScroll {
+                point: scroll_pt,
+                delta_x: 0.0,
+                delta_y: -80.0,
+            },
+        );
+        wb.sync_outcome_invalidation(&out);
+        run_frame(&mut wb, &mut registry, &mut ctx);
+    }
+
+    // Collect every ComboPill in CharacterControllerCard and CameraRigCard
+    let combo_pills: Vec<(u64, Rect, String)> = wb
+        .tree
+        .iter()
+        .filter(|(_, n)| n.name.as_deref() == Some("ComboPill"))
+        .map(|(id, n)| {
+            let text = n
+                .children
+                .first()
+                .and_then(|cid| wb.tree.get(*cid))
+                .and_then(|c| c.text.clone())
+                .unwrap_or_default();
+            let _ = id;
+            (n.tag, n.computed_rect, text)
+        })
+        .collect();
+
+    for label_text in ["Auto", "3D Camera Relative", "Third Person"] {
+        let (tag, rect, _) = combo_pills
+            .iter()
+            .find(|(_, _, t)| t == label_text)
+            .unwrap_or_else(|| panic!("Missing ComboPill '{label_text}' in {combo_pills:?}"));
+        let pt = Point::new(rect.x + 12.0, rect.y + 10.0);
+
+        let o1 = wb.handle_event(&mut win, &UiEvent::MouseMove { point: pt });
+        wb.sync_outcome_invalidation(&o1);
+        let o2 = wb.handle_event(
+            &mut win,
+            &UiEvent::MouseDown {
+                point: pt,
+                button: MouseButton::Left,
+            },
+        );
+        wb.sync_outcome_invalidation(&o2);
+        let o3 = wb.handle_event(
+            &mut win,
+            &UiEvent::MouseUp {
+                point: pt,
+                button: MouseButton::Left,
+            },
+        );
+        wb.sync_outcome_invalidation(&o3);
+
+        // Frame immediately after click
+        run_frame(&mut wb, &mut registry, &mut ctx);
+        assert!(
+            wb.tree.active_combobox_tag == Some(*tag)
+                && wb.tree.node_rect("ComboBoxPopup").is_some(),
+            "ComboBox '{label_text}' must be open right after click (active={:?})",
+            wb.tree.active_combobox_tag
+        );
+
+        // Next 3 frames + small mouse move over pill: must STAY open!
+        for step_idx in 0..3 {
+            let mv = wb.handle_event(
+                &mut win,
+                &UiEvent::MouseMove {
+                    point: Point::new(pt.x + step_idx as f32, pt.y),
+                },
+            );
+            wb.sync_outcome_invalidation(&mv);
+            run_frame(&mut wb, &mut registry, &mut ctx);
+            assert!(
+                wb.tree.active_combobox_tag == Some(*tag)
+                    && wb.tree.node_rect("ComboBoxPopup").is_some(),
+                "ComboBox '{label_text}' closed unexpectedly on subsequent frame {step_idx}!"
+            );
+        }
+
+        // Click same pill to close before testing next pill
+        let c1 = wb.handle_event(
+            &mut win,
+            &UiEvent::MouseDown {
+                point: pt,
+                button: MouseButton::Left,
+            },
+        );
+        wb.sync_outcome_invalidation(&c1);
+        let c2 = wb.handle_event(
+            &mut win,
+            &UiEvent::MouseUp {
+                point: pt,
+                button: MouseButton::Left,
+            },
+        );
+        wb.sync_outcome_invalidation(&c2);
+        run_frame(&mut wb, &mut registry, &mut ctx);
+    }
 }

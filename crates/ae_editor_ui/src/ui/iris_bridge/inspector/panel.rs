@@ -150,7 +150,7 @@ struct BuiltinComponentCard {
 /// Ordered pipeline of all built-in attachable ECS component inspector cards.
 ///
 /// Preserves deterministic inspection hierarchy layout order matching registration.
-const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 31] = [
+const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 32] = [
     // 1. Physics Components
     BuiltinComponentCard {
         name: "RigidBody",
@@ -198,6 +198,10 @@ const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 31] = [
         draw: super::components::draw_destructible_target_card,
     },
     // 3. Rendering, LOD & Illumination Components
+    BuiltinComponentCard {
+        name: "CameraRig",
+        draw: super::components::draw_camera_rig_card,
+    },
     BuiltinComponentCard {
         name: "Light",
         draw: super::components::draw_light_card,
@@ -295,7 +299,9 @@ pub fn render_registry_cards(
     entity: ae_ecs::Entity,
 ) -> Option<crate::ui::types::EngineUiAction> {
     BUILTIN_COMPONENT_CARDS.iter().fold(None, |action, card| {
-        (card.draw)(scope, world, entity);
+        scope.with_id(card.name, |card_scope| {
+            (card.draw)(card_scope, world, entity);
+        });
         action.or_else(|| header::component_delete_action(scope, entity, card.name))
     })
 }
