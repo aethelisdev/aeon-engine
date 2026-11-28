@@ -107,13 +107,16 @@ impl<'a> UiScope<'a> {
         if let Some(key) = opts.scroll_key {
             self.tree.sync_scroll_key(opts.tag, key);
         }
-        let scroll_y = opts.explicit_scroll_y.unwrap_or_else(|| {
-            if opts.tag != 0 {
-                self.tree.scroll_offset(opts.tag)
-            } else {
-                0.0
-            }
-        });
+        let scroll_y = opts
+            .explicit_scroll_y
+            .unwrap_or_else(|| {
+                if opts.tag != 0 {
+                    self.tree.scroll_offset(opts.tag)
+                } else {
+                    0.0
+                }
+            })
+            .max(0.0);
 
         let avail_w = self
             .resolve_remaining_axis_from_ancestors(true)
@@ -121,6 +124,15 @@ impl<'a> UiScope<'a> {
         let vp_h = opts
             .height
             .unwrap_or_else(|| self.resolve_available_height(opts.tag));
+        let cached_vp_h = (opts.height.is_none() && opts.tag != 0)
+            .then(|| {
+                self.tree
+                    .viewport_size(opts.tag)
+                    .map(|s| s.height)
+                    .filter(|&h| h > 10.0)
+            })
+            .flatten()
+            .unwrap_or(vp_h);
 
         let parent_is_row = self.tree.get(self.parent).is_some_and(|n| {
             matches!(
@@ -168,7 +180,7 @@ impl<'a> UiScope<'a> {
             .clip_children(true)
             .padding_insets(opts.padding)
             .gap(opts.gap);
-        vp_style.scroll_offset_y = scroll_y;
+        vp_style.scroll_offset_y = if scroll_y.is_finite() { scroll_y } else { 0.0 };
 
         let vp_id = self.tree.create_node();
         if let Some(node) = self.tree.get_mut(vp_id) {
@@ -204,21 +216,31 @@ impl<'a> UiScope<'a> {
             });
         let content_h =
             crate::declarative::measure_content_height_constrained(self.tree, vp_id, width_hint);
-        let max_scroll = (content_h - vp_h).max(0.0);
-        let safe_scroll = scroll_y.clamp(0.0, max_scroll);
+        let max_scroll = (content_h - cached_vp_h).max(0.0);
+        // Only clamp explicit overrides (e.g. `f32::MAX` from auto-scroll) pre-layout; normal
+        // persistent scroll offsets are clamped post-layout by `sync_scroll_viewport_after_layout`
+        // once trailing siblings (such as panel footers) establish the exact viewport height.
+        let effective_scroll = if opts.explicit_scroll_y.is_some() || opts.tag == 0 {
+            scroll_y.clamp(0.0, max_scroll)
+        } else {
+            scroll_y
+        };
+        let safe_scroll = effective_scroll.clamp(0.0, max_scroll);
 
         if opts.tag != 0 {
-            self.tree.set_scroll_offset(opts.tag, safe_scroll);
+            if opts.explicit_scroll_y.is_some() {
+                self.tree.set_scroll_offset(opts.tag, safe_scroll);
+            }
             self.tree.set_max_scroll(opts.tag, max_scroll);
         }
         if let Some(node) = self.tree.get_mut(vp_id) {
             node.content_size = irisui_core::geometry::Size::new(0.0, content_h);
-            node.style.scroll_offset_y = safe_scroll;
+            node.style.scroll_offset_y = effective_scroll;
         }
 
         let origin = self.parent_screen_origin();
         let est_w = width_hint.unwrap_or(400.0);
-        let fallback_rect = Rect::new(origin.x, origin.y, est_w, vp_h);
+        let fallback_rect = Rect::new(origin.x, origin.y, est_w, cached_vp_h);
         let mut host_scope = self.child_scope(host_id);
         host_scope.emit_configured_scrollbar(
             &opts,

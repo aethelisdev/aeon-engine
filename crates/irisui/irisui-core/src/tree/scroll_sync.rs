@@ -129,7 +129,7 @@ impl UiTree {
     /// Ensures scrollbars align accurately on Frame 1 and after dock splits or sibling
     /// layout changes without requiring pre-seeded viewport bounds.
     pub fn sync_scroll_viewport_after_layout(&mut self, viewport_id: WidgetId) {
-        let Some((vp_rect, content_h, vp_tag, old_scroll_y)) = self
+        let Some((vp_rect, pre_content_h, vp_tag, old_scroll_y, padding_bottom)) = self
             .get(viewport_id)
             .filter(|n| n.role == WidgetRole::ScrollAreaViewport)
             .map(|n| {
@@ -138,6 +138,7 @@ impl UiTree {
                     n.content_size.height,
                     n.tag,
                     n.style.scroll_offset_y,
+                    n.style.padding.bottom,
                 )
             })
         else {
@@ -153,8 +154,21 @@ impl UiTree {
             self.set_tag_rect(vp_tag, vp_rect);
         }
 
-        if content_h <= 0.0 {
+        if pre_content_h <= 0.0 {
             return;
+        }
+
+        let laid_out_content_h = compute_laid_out_content_height(
+            self,
+            viewport_id,
+            vp_rect.y - old_scroll_y,
+            padding_bottom,
+        );
+        let content_h = pre_content_h.max(laid_out_content_h);
+        if (content_h - pre_content_h).abs() > 1e-3
+            && let Some(vp) = self.get_mut(viewport_id)
+        {
+            vp.content_size.height = content_h;
         }
 
         let max_scroll = (content_h - vp_rect.height).max(0.0);
@@ -263,5 +277,42 @@ impl UiTree {
             }
             self.shift_descendants_y(child_id, delta_y);
         }
+    }
+}
+
+/// Computes the actual vertical extent spanned by laid-out non-absolute flow children inside a
+/// scroll viewport relative to its un-scrolled top origin.
+fn compute_laid_out_content_height(
+    tree: &UiTree,
+    viewport_id: WidgetId,
+    unscrolled_top_y: f32,
+    padding_bottom: f32,
+) -> f32 {
+    let Some(vp) = tree.get(viewport_id) else {
+        return 0.0;
+    };
+    let mut max_bottom = unscrolled_top_y;
+    let mut has_laid_out_child = false;
+    for &cid in &vp.children {
+        let Some(child) = tree.get(cid) else {
+            continue;
+        };
+        if child.style.position == crate::style::Position::Absolute
+            || matches!(
+                child.role,
+                WidgetRole::ScrollBarTrack | WidgetRole::ScrollBarThumb
+            )
+        {
+            continue;
+        }
+        if child.computed_rect.height > 0.0 || child.computed_rect.width > 0.0 {
+            has_laid_out_child = true;
+            max_bottom = max_bottom.max(child.computed_rect.bottom() + child.style.margin.bottom);
+        }
+    }
+    if has_laid_out_child {
+        (max_bottom - unscrolled_top_y + padding_bottom).max(0.0)
+    } else {
+        0.0
     }
 }

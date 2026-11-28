@@ -347,3 +347,80 @@ fn test_scroll_area_auto_scrollbar_wheel_and_drag_interaction() {
     assert!(disp_drag.consumed);
     assert!(tree.scroll_offset(test_tag) > 40.0);
 }
+
+#[test]
+fn test_scroll_area_preserves_bottom_offset_with_trailing_footer_and_clamps_invalid_scroll() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root must exist");
+    let _ = tree.set_root(root);
+    let bounds = Rect::new(0.0, 0.0, 300.0, 300.0);
+    let scroll_tag: u64 = 0x9075;
+
+    // Frame 0: header (40px) + scroll_area + trailing footer (60px) => viewport = 200px, content = 500px
+    if let Some(r) = tree.get_mut(root) {
+        r.computed_rect = bounds;
+        r.set_style(Style::new().flex_col().width(300.0).height(300.0));
+    }
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.container(Style::new().height(40.0).flex_shrink(0.0), |_s| {});
+        scope.scroll_area("FooterSiblingScroll", scroll_tag, None, |vp| {
+            for _ in 0..10 {
+                vp.container(Style::new().height(50.0), |_s| {});
+            }
+        });
+        scope.container(Style::new().height(60.0).flex_shrink(0.0), |_s| {});
+    }
+    let mut layout = irisui_layout::LayoutEngine::new();
+    layout
+        .compute_layout(&mut tree, bounds.size())
+        .expect("layout 0");
+
+    // Scroll to true bottom (max_scroll = 500 - 200 = 300) and verify rebuild preserves 300.0
+    tree.set_scroll_offset(scroll_tag, 300.0);
+    let _ = tree.clear_children(root);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.container(Style::new().height(40.0).flex_shrink(0.0), |_s| {});
+        scope.scroll_area("FooterSiblingScroll", scroll_tag, None, |vp| {
+            for _ in 0..10 {
+                vp.container(Style::new().height(50.0), |_s| {});
+            }
+        });
+        scope.container(Style::new().height(60.0).flex_shrink(0.0), |_s| {});
+    }
+    layout
+        .compute_layout(&mut tree, bounds.size())
+        .expect("layout 1");
+
+    let track = tree.node_rect("ScrollBarTrack").expect("track");
+    let thumb = tree.node_rect("ScrollBarThumb").expect("thumb");
+    let vp_size = tree.viewport_size(scroll_tag);
+    assert_eq!(
+        tree.scroll_offset(scroll_tag),
+        300.0,
+        "vp_size={vp_size:?}, max_scroll={}",
+        tree.max_scroll(scroll_tag)
+    );
+    assert!(
+        (thumb.bottom() - track.bottom()).abs() <= 1.0,
+        "Thumb bottom ({}) must meet track bottom ({}) even with trailing footer",
+        thumb.bottom(),
+        track.bottom()
+    );
+
+    // Negative / NaN boundary: non-finite explicit scroll clamps safely to 0.0 without NaN propagation
+    let _ = tree.clear_children(root);
+    let mut scope = UiScope::new(&mut tree, root);
+    let nan_resp = scope.scroll_area_with_offset(
+        "FooterSiblingScroll",
+        scroll_tag,
+        Some(f32::NAN),
+        None,
+        |vp| {
+            vp.container(Style::new().height(500.0), |_s| {});
+        },
+    );
+    assert!(nan_resp.max_scroll_y.is_finite());
+    assert!(tree.scroll_offset(scroll_tag).is_finite());
+}
