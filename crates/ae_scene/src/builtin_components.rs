@@ -249,6 +249,12 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         ae_plugin_api::DestructibleTarget
     ),
     // 3. Rendering, LOD & Illumination Components
+    builtin_entry!(
+        "CameraRig",
+        "Camera Rig",
+        Rendering,
+        ae_plugin_api::CameraRig
+    ),
     builtin_entry!("Light", "Light", Rendering, ae_light::Light),
     builtin_entry!(
         "ModelId",
@@ -368,8 +374,8 @@ mod tests {
     fn test_all_builtin_components_spawn_detect_and_remove() {
         assert_eq!(
             BUILTIN_COMPONENTS.len(),
-            31,
-            "Built-in catalog must contain exactly 31 attachable ECS components"
+            32,
+            "Built-in catalog must contain exactly 32 attachable ECS components"
         );
 
         for entry in BUILTIN_COMPONENTS {

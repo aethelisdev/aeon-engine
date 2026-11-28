@@ -52,61 +52,50 @@ pub fn process_trigger_events(world: &mut World, event_bus: &mut DynamicEventBus
     }
 }
 
-/// Performs continuous spatial AABB volume tests between the player and sensor pads.
-pub fn test_spatial_sensor_overlaps(
-    world: &mut World,
-    player_entity_and_pos: Option<(Entity, [f32; 3])>,
-) {
-    if let Some((_p_ent, p_pos)) = player_entity_and_pos {
-        for (zone, pos, scale_opt, col_opt) in world
-            .query_mut::<(
-                &mut TriggerZone,
-                &Position,
-                Option<&Scale>,
-                Option<&ae_plugin_api::Collider>,
-            )>()
-            .into_iter()
-        {
-            let is_sensor = col_opt.map(|c| c.is_sensor).unwrap_or(false);
-            if is_sensor {
-                let sx = scale_opt.map(|s| s.x.abs()).unwrap_or(1.0);
-                let sy = scale_opt.map(|s| s.y.abs()).unwrap_or(1.0);
-                let sz = scale_opt.map(|s| s.z.abs()).unwrap_or(1.0);
-
-                let (hx, hy, hz) = if let Some(col) = col_opt {
-                    match col.shape {
-                        ae_plugin_api::ColliderShape::Box { half_extents } => (
-                            half_extents[0] * sx,
-                            (half_extents[1] * sy).max(1.5),
-                            half_extents[2] * sz,
-                        ),
-                        ae_plugin_api::ColliderShape::Sphere { radius } => (
-                            radius * sx.max(sy).max(sz),
-                            (radius * sx.max(sy).max(sz)).max(1.5),
-                            radius * sx.max(sy).max(sz),
-                        ),
-                        _ => (sx * 0.5, (sy * 0.5).max(1.5), sz * 0.5),
-                    }
-                } else {
-                    (sx * 0.5, 1.5, sz * 0.5)
-                };
-
-                let inside_x = (p_pos[0] - pos.x).abs() <= hx + 0.5;
-                let inside_z = (p_pos[2] - pos.z).abs() <= hz + 0.5;
-                let inside_y = p_pos[1] >= pos.y - 0.5 && p_pos[1] <= pos.y + hy + 2.5;
-
-                zone.is_triggered = inside_x && inside_z && inside_y;
-            }
+/// Performs continuous spatial AABB volume tests between sensor trigger zones and
+/// active character/player entities using real [`Collider`] and [`Scale`] extents.
+pub fn test_spatial_sensor_overlaps(world: &mut World) {
+    let mut activators = Vec::new();
+    for (pos, player_opt, kcc_opt) in world
+        .query::<(
+            &Position,
+            Option<&ae_plugin_api::PlayerTag>,
+            Option<&ae_plugin_api::CharacterController>,
+        )>()
+        .iter()
+    {
+        if player_opt.is_some() || kcc_opt.is_some() {
+            activators.push([pos.x, pos.y, pos.z]);
         }
-    } else {
-        for (zone, col_opt) in world
-            .query_mut::<(&mut TriggerZone, Option<&ae_plugin_api::Collider>)>()
-            .into_iter()
-        {
-            if col_opt.map(|c| c.is_sensor).unwrap_or(false) {
-                zone.is_triggered = false;
-            }
+    }
+
+    for (zone, pos, scale_opt, col_opt) in world
+        .query_mut::<(
+            &mut TriggerZone,
+            &Position,
+            Option<&Scale>,
+            Option<&ae_plugin_api::Collider>,
+        )>()
+        .into_iter()
+    {
+        let is_sensor = col_opt.is_some_and(|c| c.is_sensor);
+        if !is_sensor {
+            continue;
         }
+        if activators.is_empty() {
+            zone.is_triggered = false;
+            continue;
+        }
+
+        let [hx, raw_hy, hz] =
+            super::moving_platform::resolve_half_extents(scale_opt, col_opt.copied().as_ref());
+        let hy = raw_hy.max(0.25);
+
+        zone.is_triggered = activators.iter().any(|p_pos| {
+            (p_pos[0] - pos.x).abs() <= hx
+                && (p_pos[2] - pos.z).abs() <= hz
+                && (p_pos[1] - pos.y).abs() <= hy
+        });
     }
 }
 

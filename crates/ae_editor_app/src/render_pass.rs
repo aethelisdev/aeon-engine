@@ -329,7 +329,9 @@ impl EditorSession {
     fn sync_play_cursor_grab(&mut self) {
         let should_grab = self.window.mode == EngineMode::Play
             && !self.sim.state_manager.is_paused()
-            && !self.render.is_2d();
+            && self
+                .sim
+                .camera_wants_cursor_lock(&self.core.world, self.render.is_2d());
         if should_grab && !self.window.is_cursor_grabbed {
             self.set_cursor_grab(true);
         } else if !should_grab && self.window.is_cursor_grabbed {

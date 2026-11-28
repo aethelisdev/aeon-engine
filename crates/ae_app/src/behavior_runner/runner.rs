@@ -7,7 +7,7 @@ use ae_core::events::DynamicEventBus;
 use ae_ecs::World;
 use ae_input::InputManager;
 use ae_physics::world::PhysicsWorld;
-use ae_plugin_api::Position;
+use ae_plugin_api::GameplayConfig;
 
 use super::{
     collision_bridge, combat, destructible, moving_platform, native_behavior, rotator, trigger_zone,
@@ -23,8 +23,16 @@ pub struct BehaviorRunnerParams<'a> {
     pub delta_time: f32,
 }
 
-/// Executes all active modular entity behaviors during Play mode.
+/// Executes all active modular entity behaviors during Play mode using default [`GameplayConfig`].
 pub fn update_gameplay_behaviors(params: BehaviorRunnerParams<'_>) {
+    update_gameplay_behaviors_with_config(params, &GameplayConfig::default());
+}
+
+/// Executes all active modular entity behaviors during Play mode using `config`.
+pub fn update_gameplay_behaviors_with_config(
+    params: BehaviorRunnerParams<'_>,
+    config: &GameplayConfig,
+) {
     let world = params.world;
     let physics_world = params.physics_world;
     let input = params.input;
@@ -35,57 +43,42 @@ pub fn update_gameplay_behaviors(params: BehaviorRunnerParams<'_>) {
     // 1. Process physics collision surface impacts and audio/VFX cues
     collision_bridge::process_collision_surface_impacts(world, event_bus);
 
-    // 2. Identify player entity and position for trigger and elevator interactions
-    let mut player_entity_and_pos = None;
-    for (ent, _) in world
-        .query::<(ae_ecs::Entity, &ae_plugin_api::PlayerTag)>()
-        .iter()
-    {
-        if let Ok(pos) = world.get_copied::<Position>(ent) {
-            player_entity_and_pos = Some((ent, [pos.x, pos.y, pos.z]));
-            break;
-        }
-    }
-    if player_entity_and_pos.is_none() {
-        for (ent, _) in world
-            .query::<(ae_ecs::Entity, &ae_plugin_api::CharacterController)>()
-            .iter()
-        {
-            if let Ok(pos) = world.get_copied::<Position>(ent) {
-                player_entity_and_pos = Some((ent, [pos.x, pos.y, pos.z]));
-                break;
-            }
-        }
-    }
-
-    // 3. Process physics trigger events and spatial sensor volume overlaps
+    // 2. Process physics trigger events and spatial sensor volume overlaps
     trigger_zone::process_trigger_events(world, event_bus);
-    trigger_zone::test_spatial_sensor_overlaps(world, player_entity_and_pos);
+    trigger_zone::test_spatial_sensor_overlaps(world);
 
-    // 4. Process raycast damage on destructible targets
+    // 3. Process raycast damage on destructible targets
     destructible::process_destructible_hits(world, event_bus);
 
     let mut dirty_entities = Vec::new();
 
-    // 5. Update rotational behaviors
+    // 4. Update rotational behaviors
     rotator::update_rotators(world, physics_world, dt, &mut dirty_entities);
 
-    // 6. Update moving platform waypoint interpolation
-    moving_platform::update_moving_platforms(world, player_entity_and_pos, dt, &mut dirty_entities);
+    // 5. Update moving platform waypoint interpolation and carry passengers
+    moving_platform::update_moving_platforms(world, dt, &mut dirty_entities);
 
-    // 7. Update trigger zone mechanisms and elevating doors
+    // 6. Update trigger zone mechanisms and elevating doors
     trigger_zone::update_trigger_zone_mechanisms(world, dt, &mut dirty_entities);
 
-    // 8. Update character weapon shooting and raycasts
-    combat::update_character_actions(world, physics_world, input, event_bus, camera_forward, dt);
+    // 7. Update configurable character actions (raycast/projectile/melee)
+    combat::update_character_actions(
+        world,
+        physics_world,
+        input,
+        event_bus,
+        camera_forward,
+        config,
+        dt,
+    );
 
-    // 9. Update destructible target damage visual hit flash timers
+    // 8. Update destructible target damage visual hit flash timers
     destructible::update_destructible_visuals(world, dt);
 
-    // 10. Update Ephemeral projectile despawning
+    // 9. Update Ephemeral projectile despawning
     destructible::update_ephemeral_projectiles(world, dt);
 
-    // 11. Execute dynamic NativeBehavior lifecycle scripts and collision/trigger callbacks
+    // 10. Execute dynamic NativeBehavior lifecycle scripts and collision/trigger callbacks
     let mut command_buffer = ae_ecs::EntityCommandBuffer::new();
     native_behavior::dispatch_collision_and_trigger_behaviors(
         world,
@@ -103,7 +96,7 @@ pub fn update_gameplay_behaviors(params: BehaviorRunnerParams<'_>) {
     );
     command_buffer.apply(world);
 
-    // 12. Mark dirty entities for transform hierarchy sync
+    // 11. Mark dirty entities for transform hierarchy sync
     for ent in dirty_entities {
         let _ = world.insert_one(ent, ae_plugin_api::TransformDirty);
     }

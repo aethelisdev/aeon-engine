@@ -10,7 +10,10 @@ use ae_core::events::{
 use ae_ecs::ComponentRegistry;
 use ae_input::InputManager;
 use ae_physics::world::PhysicsWorld;
-use ae_plugin_api::{EntityGuid, PlayerTag, Position, TransformDirty};
+use ae_plugin_api::{
+    CharacterController, CharacterMovementMode, EntityGuid, GameplayConfig, PlayerTag, Position,
+    TransformDirty,
+};
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
 use ae_scene::RuntimeStreamingManager;
@@ -23,29 +26,66 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Advances built-in Play-mode player movement (2D top-down/planar `PlayerTag` translation and
-/// 3D `CharacterController` WASD + Sprint + Jump + Gravity kinematics) for one fixed timestep.
+/// Parameters passed to [`step_player_movement`].
+pub struct PlayerMovementParams<'a> {
+    /// Physical and virtual input state.
+    pub input: &'a InputManager,
+    /// Active ECS world containing player/character entities.
+    pub world: &'a mut ae_ecs::World,
+    /// Physics simulation world driving kinematic character collision.
+    pub physics_world: &'a mut PhysicsWorld,
+    /// Active viewport camera used for camera-relative 3D locomotion.
+    pub camera: &'a ae_camera::Camera,
+    /// Indicates whether the current scene is operating in 2D mode.
+    pub is_2d: bool,
+    /// Fixed simulation timestep in seconds.
+    pub dt: f32,
+    /// Configurable gameplay axis/action bindings and fallback planar speeds.
+    pub config: &'a GameplayConfig,
+    /// Reusable scratch buffer eliminating per-tick entity list heap allocations.
+    pub kcc_scratch: &'a mut Vec<ae_ecs::Entity>,
+}
+
+/// Advances configurable Play-mode character locomotion (2D planar `PlayerTag` translation and
+/// `CharacterController` 3D/2D/SideScroller/Manual kinematics) for one fixed timestep.
 ///
-/// Shared between `ae_editor_app` Play mode and the standalone `ae_runtime` executable so exported
-/// builds exhibit identical player controls without duplicating movement logic.
-pub fn step_player_movement(
-    input: &InputManager,
-    world: &mut ae_ecs::World,
-    physics_world: &mut PhysicsWorld,
-    camera: &ae_camera::Camera,
-    is_2d: bool,
-    dt: f32,
-) {
-    let fwd_axis = input.get_axis("MoveForward");
-    let right_axis = input.get_axis("MoveRight");
-    let is_running = input.is_action_pressed("Run");
+/// Reuses `params.kcc_scratch` across calls to avoid per-tick heap allocations.
+pub fn step_player_movement(params: PlayerMovementParams<'_>) {
+    let PlayerMovementParams {
+        input,
+        world,
+        physics_world,
+        camera,
+        is_2d,
+        dt,
+        config,
+        kcc_scratch,
+    } = params;
+    if !config.enable_builtin_movement || dt <= 0.0 || !dt.is_finite() {
+        return;
+    }
+
+    let fwd_axis = input.get_axis(&config.forward_axis);
+    let right_axis = input.get_axis(&config.right_axis);
+    let is_running = input.is_action_pressed(&config.sprint_action);
+    let jump_pressed = input.is_action_pressed(&config.jump_action);
 
     if is_2d {
-        let speed = if is_running { 10.0 } else { 5.0 };
+        let speed = if is_running {
+            config.planar_sprint_speed
+        } else {
+            config.planar_walk_speed
+        };
         let move_x = right_axis * speed * dt;
         let move_y = fwd_axis * speed * dt;
         if move_x.abs() > 0.0001 || move_y.abs() > 0.0001 {
-            for (_tag, pos) in world.query::<(&PlayerTag, &mut Position)>().iter() {
+            for (_tag, pos, kcc_opt) in world
+                .query::<(&PlayerTag, &mut Position, Option<&CharacterController>)>()
+                .iter()
+            {
+                if kcc_opt.is_some() {
+                    continue;
+                }
                 pos.x += move_x;
                 pos.y += move_y;
                 pos.z = 0.0;
@@ -53,77 +93,108 @@ pub fn step_player_movement(
         }
     }
 
-    let kcc_entities: Vec<ae_ecs::Entity> = world
-        .query::<(ae_ecs::Entity, &ae_plugin_api::CharacterController)>()
+    kcc_scratch.clear();
+    for (ent, _) in world
+        .query::<(ae_ecs::Entity, &CharacterController)>()
         .iter()
-        .map(|(ent, _)| ent)
-        .collect();
-    if kcc_entities.is_empty() {
+    {
+        kcc_scratch.push(ent);
+    }
+    if kcc_scratch.is_empty() {
         return;
     }
 
-    use ae_physics::glam::{Quat, Vec3};
+    use ae_physics::glam::{Quat, Vec2, Vec3};
     let fwd_vec = camera.get_forward();
     let right_vec = camera.get_right();
     let cam_fwd_xz = Vec3::new(fwd_vec.x, 0.0, fwd_vec.z).normalize_or_zero();
     let cam_right_xz = Vec3::new(right_vec.x, 0.0, right_vec.z).normalize_or_zero();
+    let move_dir_3d = (cam_fwd_xz * fwd_axis + cam_right_xz * right_axis).normalize_or_zero();
+    let move_dir_2d = Vec2::new(right_axis, fwd_axis).normalize_or_zero();
 
-    let dir = cam_fwd_xz * fwd_axis + cam_right_xz * right_axis;
-    let speed = if is_running { 10.0 } else { 6.0 };
-    let move_dir = dir.normalize_or_zero();
+    for &ent in kcc_scratch.iter() {
+        let Ok(ctrl) = world.get_copied::<CharacterController>(ent) else {
+            continue;
+        };
+        if ctrl.movement_mode == CharacterMovementMode::Manual {
+            continue;
+        }
+        let speed = if is_running {
+            ctrl.sprint_speed
+        } else {
+            ctrl.walk_speed
+        };
 
-    if move_dir.length_squared() > 0.001 {
-        let rot_quat = Quat::from_rotation_y(move_dir.x.atan2(move_dir.z));
-        for &ent in &kcc_entities {
-            if let Ok(r) = world.get_mut::<ae_plugin_api::Rotation>(ent) {
-                r.x = rot_quat.x;
-                r.y = rot_quat.y;
-                r.z = rot_quat.z;
-                r.w = rot_quat.w;
+        match ctrl.movement_mode {
+            CharacterMovementMode::Manual => {}
+            CharacterMovementMode::Planar2D => {
+                let translation =
+                    Vec3::new(move_dir_2d.x * speed * dt, move_dir_2d.y * speed * dt, 0.0);
+                physics_world.move_character(world, ent, translation, dt);
             }
-            if let Some(&handle) = physics_world.entity_to_body.get(&ent)
-                && let Some(body) = physics_world.rigid_body_set.get_mut(handle)
-            {
-                body.set_rotation(rot_quat, true);
+            CharacterMovementMode::SideScroller2D => {
+                let vert_vel =
+                    step_vertical_velocity(world, ent, ctrl.is_grounded, jump_pressed, &ctrl, dt);
+                let translation = Vec3::new(right_axis * speed * dt, vert_vel * dt, 0.0);
+                physics_world.move_character(world, ent, translation, dt);
+            }
+            CharacterMovementMode::CameraRelative3D => {
+                if ctrl.rotate_to_movement && move_dir_3d.length_squared() > 0.001 {
+                    let rot_quat = Quat::from_rotation_y(move_dir_3d.x.atan2(move_dir_3d.z));
+                    if let Ok(r) = world.get_mut::<ae_plugin_api::Rotation>(ent) {
+                        r.x = rot_quat.x;
+                        r.y = rot_quat.y;
+                        r.z = rot_quat.z;
+                        r.w = rot_quat.w;
+                    }
+                    if let Some(&handle) = physics_world.entity_to_body.get(&ent)
+                        && let Some(body) = physics_world.rigid_body_set.get_mut(handle)
+                    {
+                        body.set_rotation(rot_quat, true);
+                    }
+                }
+                let vert_vel =
+                    step_vertical_velocity(world, ent, ctrl.is_grounded, jump_pressed, &ctrl, dt);
+                let translation = Vec3::new(
+                    move_dir_3d.x * speed * dt,
+                    vert_vel * dt,
+                    move_dir_3d.z * speed * dt,
+                );
+                physics_world.move_character(world, ent, translation, dt);
             }
         }
     }
+}
 
-    let jump_pressed = input.is_action_pressed("Jump");
-    for ent in kcc_entities {
-        let is_grounded = world
-            .inspect::<ae_plugin_api::CharacterController, _>(ent, |c| c.is_grounded)
-            .unwrap_or(false);
-        let mut vert_vel = world
-            .get_copied::<ae_plugin_api::Velocity>(ent)
-            .map_or(0.0, |v| v.y);
+fn step_vertical_velocity(
+    world: &mut ae_ecs::World,
+    ent: ae_ecs::Entity,
+    is_grounded: bool,
+    jump_pressed: bool,
+    ctrl: &CharacterController,
+    dt: f32,
+) -> f32 {
+    let mut vert_vel = world
+        .get_copied::<ae_plugin_api::Velocity>(ent)
+        .map_or(0.0, |v| v.y);
 
-        if is_grounded {
-            if jump_pressed {
-                vert_vel = 9.0;
-                if let Ok(ctrl) = world.get_mut::<ae_plugin_api::CharacterController>(ent) {
-                    ctrl.is_grounded = false;
-                }
-            } else {
-                vert_vel = 0.0;
+    if is_grounded {
+        if jump_pressed {
+            vert_vel = ctrl.jump_speed;
+            if let Ok(c) = world.get_mut::<CharacterController>(ent) {
+                c.is_grounded = false;
             }
         } else {
-            vert_vel -= 20.0 * dt;
+            vert_vel = 0.0;
         }
-
-        if let Ok(vel) = world.get_mut::<ae_plugin_api::Velocity>(ent) {
-            vel.x = 0.0;
-            vel.y = vert_vel;
-            vel.z = 0.0;
-        }
-
-        let translation = Vec3::new(
-            move_dir.x * speed * dt,
-            vert_vel * dt,
-            move_dir.z * speed * dt,
-        );
-        physics_world.move_character(world, ent, translation, dt);
+    } else {
+        vert_vel -= ctrl.gravity * dt;
     }
+
+    if let Ok(vel) = world.get_mut::<ae_plugin_api::Velocity>(ent) {
+        vel.y = vert_vel;
+    }
+    vert_vel
 }
 
 /// Evaluates active skeletal animation clips and pushes GPU skinning bone matrices.
@@ -388,7 +459,7 @@ pub fn process_save_load_requests(ctx: &mut SaveLoadDispatchContext<'_>) -> bool
 }
 
 /// Ticks the runtime [`StateManager`](ae_state::StateManager) and toggles
-/// [`InGamePauseState`](ae_ui::InGamePauseState) when the `"Pause"` action is just pressed.
+/// [`InGamePauseState`](ae_ui::InGamePauseState) when `pause_action` is just pressed.
 ///
 /// Returns `(was_paused, is_paused)` so callers can synchronize cursor grab and skip
 /// gameplay camera/simulation updates while paused.
@@ -397,6 +468,7 @@ pub fn step_play_state_and_pause(
     world: &mut ae_ecs::World,
     event_bus: &mut DynamicEventBus,
     input: &InputManager,
+    pause_action: &str,
     dt: f32,
 ) -> (bool, bool) {
     let was_paused = state_manager.is_paused();
@@ -405,7 +477,7 @@ pub fn step_play_state_and_pause(
     state_manager.update(world, event_bus, &mut state_cmd_buffer, dt);
     state_cmd_buffer.apply(world);
 
-    if input.is_action_just_pressed("Pause") {
+    if !pause_action.is_empty() && input.is_action_just_pressed(pause_action) {
         if state_manager.is_paused() {
             state_manager.pop();
         } else {
@@ -503,6 +575,7 @@ mod tests {
             &mut world,
             &mut event_bus,
             &input,
+            "Pause",
             0.016,
         );
         assert!(!was_paused);
@@ -514,6 +587,7 @@ mod tests {
             &mut world,
             &mut event_bus,
             &input,
+            "Pause",
             0.016,
         );
         assert!(!was_paused);
@@ -535,6 +609,7 @@ mod tests {
             &mut world,
             &mut event_bus,
             &input,
+            "Pause",
             0.016,
         );
         assert!(was_paused);
@@ -545,6 +620,76 @@ mod tests {
                 .iter()
                 .next()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn test_step_player_movement_respects_custom_speeds_side_scroller_and_manual_opt_out() {
+        let mut world = ae_ecs::World::new();
+        let mut physics = PhysicsWorld::new();
+        let mut input = InputManager::new();
+        let camera = ae_camera::Camera {
+            position: cgmath::Point3::new(0.0, 0.0, 10.0),
+            yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+            pitch: cgmath::Rad(0.0),
+            aspect: 16.0 / 9.0,
+            fovy: 45.0,
+            znear: 0.1,
+            zfar: 100.0,
+            mode: ae_camera::ProjectionMode::Orthographic,
+            ortho_scale: 10.0,
+            target: cgmath::Point3::new(0.0, 0.0, 0.0),
+        };
+        let mut scratch = Vec::new();
+        let cfg = GameplayConfig::default();
+
+        let side_scroller = world.spawn((
+            Position::new(0.0, 0.0, 0.0),
+            ae_plugin_api::Velocity::zero(),
+            CharacterController {
+                movement_mode: CharacterMovementMode::SideScroller2D,
+                walk_speed: 12.0,
+                jump_speed: 15.0,
+                is_grounded: true,
+                ..Default::default()
+            },
+        ));
+        let manual_actor = world.spawn((
+            Position::new(5.0, 0.0, 0.0),
+            ae_plugin_api::Velocity::zero(),
+            CharacterController {
+                movement_mode: CharacterMovementMode::Manual,
+                ..Default::default()
+            },
+        ));
+
+        input.process_key_event(ae_input::KeyCode::KeyD, ae_input::ElementState::Pressed);
+        input.process_key_event(ae_input::KeyCode::Space, ae_input::ElementState::Pressed);
+
+        step_player_movement(PlayerMovementParams {
+            input: &input,
+            world: &mut world,
+            physics_world: &mut physics,
+            camera: &camera,
+            is_2d: true,
+            dt: 0.5,
+            config: &cfg,
+            kcc_scratch: &mut scratch,
+        });
+
+        let vel = world
+            .get_copied::<ae_plugin_api::Velocity>(side_scroller)
+            .unwrap();
+        assert_eq!(
+            vel.y, 15.0,
+            "SideScroller2D must apply configured jump_speed"
+        );
+        let manual_vel = world
+            .get_copied::<ae_plugin_api::Velocity>(manual_actor)
+            .unwrap();
+        assert_eq!(
+            manual_vel.y, 0.0,
+            "Manual CharacterMovementMode must never be overridden by built-in locomotion"
         );
     }
 }

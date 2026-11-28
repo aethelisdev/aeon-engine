@@ -107,7 +107,13 @@ impl EditorSession {
         );
         match pause_transition {
             PauseTransition::EnteredPause => self.set_cursor_grab(false),
-            PauseTransition::ExitedPause if !self.render.is_2d() => self.set_cursor_grab(true),
+            PauseTransition::ExitedPause
+                if self
+                    .sim
+                    .camera_wants_cursor_lock(&self.core.world, self.render.is_2d()) =>
+            {
+                self.set_cursor_grab(true);
+            }
             PauseTransition::ExitedPause | PauseTransition::Unchanged { .. } => {}
         }
     }

@@ -176,7 +176,41 @@ impl Default for Collider {
     }
 }
 
-/// Kinematic character controller physics component for 3D character locomotion.
+/// Locomotion paradigm executed by the built-in character movement step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CharacterMovementMode {
+    /// Standard 3D camera-relative ground movement with jump and gravity.
+    #[default]
+    CameraRelative3D,
+    /// Top-down 2D planar XY movement without gravity.
+    Planar2D,
+    /// Side-scrolling 2D X-axis movement with jump and vertical gravity along Y.
+    SideScroller2D,
+    /// Disables built-in input locomotion so custom plugins/scripts drive the controller directly.
+    Manual,
+}
+
+const fn default_walk_speed() -> f32 {
+    6.0
+}
+
+const fn default_sprint_speed() -> f32 {
+    10.0
+}
+
+const fn default_jump_speed() -> f32 {
+    9.0
+}
+
+const fn default_gravity() -> f32 {
+    20.0
+}
+
+const fn default_rotate_to_movement() -> bool {
+    true
+}
+
+/// Kinematic character controller physics and configurable locomotion component.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CharacterController {
     pub height: f32,
@@ -186,6 +220,24 @@ pub struct CharacterController {
     pub max_slope_climb_angle: f32,
     pub step_height: f32,
     pub is_grounded: bool,
+    /// Built-in movement paradigm (`Manual` lets custom scripts/plugins drive movement).
+    #[serde(default)]
+    pub movement_mode: CharacterMovementMode,
+    /// Base movement speed in world units per second.
+    #[serde(default = "default_walk_speed")]
+    pub walk_speed: f32,
+    /// Sprint movement speed in world units per second.
+    #[serde(default = "default_sprint_speed")]
+    pub sprint_speed: f32,
+    /// Instantaneous upward velocity applied when jumping while grounded.
+    #[serde(default = "default_jump_speed")]
+    pub jump_speed: f32,
+    /// Downward gravitational acceleration in world units per second squared.
+    #[serde(default = "default_gravity")]
+    pub gravity: f32,
+    /// Rotates the character entity toward its horizontal movement direction when `true`.
+    #[serde(default = "default_rotate_to_movement")]
+    pub rotate_to_movement: bool,
 }
 
 impl CharacterController {
@@ -221,6 +273,12 @@ impl Default for CharacterController {
             max_slope_climb_angle: 45.0,
             step_height: 0.3,
             is_grounded: false,
+            movement_mode: CharacterMovementMode::CameraRelative3D,
+            walk_speed: default_walk_speed(),
+            sprint_speed: default_sprint_speed(),
+            jump_speed: default_jump_speed(),
+            gravity: default_gravity(),
+            rotate_to_movement: true,
         }
     }
 }

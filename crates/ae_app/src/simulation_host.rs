@@ -6,20 +6,21 @@
 //!
 //! Eliminates duplicated Play-mode update loops between standalone runtime players and the editor.
 
-use crate::behavior_runner::{BehaviorRunnerParams, update_gameplay_behaviors};
+use crate::behavior_runner::{BehaviorRunnerParams, update_gameplay_behaviors_with_config};
 use crate::core_world::CoreWorld;
 use crate::render_host::RenderHost;
 use crate::simulation::{
-    SaveLoadDispatchContext, process_save_load_requests, step_play_state_and_pause,
-    step_player_movement, update_skeletal_animations,
+    PlayerMovementParams, SaveLoadDispatchContext, process_save_load_requests,
+    step_play_state_and_pause, step_player_movement, update_skeletal_animations,
 };
 use ae_audio::AudioManager;
 use ae_camera::Camera;
-use ae_camera_controller::{FollowCameraConfig, update_follow_camera};
+use ae_camera_controller::{FollowCameraConfig, update_play_camera};
 use ae_core::events::DynamicEventBus;
 use ae_core::modules::EngineModule;
-use ae_ecs::{EntityCommandBuffer, World};
+use ae_ecs::{Entity, EntityCommandBuffer, World};
 use ae_physics::PhysicsWorld;
+use ae_plugin_api::{CameraRig, GameplayConfig};
 use ae_plugin_host::PluginManager;
 use ae_renderer::asset::AssetManager;
 use ae_scene::{RuntimeStreamingManager, bind_entity_assets_from_binding};
@@ -89,6 +90,7 @@ pub struct SimulationHost {
     pub streaming: Option<RuntimeStreamingManager>,
     /// Dirty flag triggering lazy ECS->Rapier resync after structural world edits.
     pub physics_sync_dirty: bool,
+    kcc_scratch: Vec<Entity>,
 }
 
 impl SimulationHost {
@@ -107,7 +109,20 @@ impl SimulationHost {
             plugin_manager,
             streaming,
             physics_sync_dirty: false,
+            kcc_scratch: Vec::new(),
         }
+    }
+
+    /// Returns `true` when the active Play-mode [`CameraRig`] (or default 3D mode fallback)
+    /// expects OS cursor locking for mouselook.
+    #[must_use]
+    pub fn camera_wants_cursor_lock(&self, world: &World, is_2d: bool) -> bool {
+        for (_, rig) in world.query::<(Entity, &CameraRig)>().iter() {
+            if rig.is_active {
+                return rig.lock_cursor;
+            }
+        }
+        !is_2d
     }
 
     /// Runs accumulated fixed-timestep physics and player/FSM stepping when `run_play_simulation`
@@ -124,6 +139,9 @@ impl SimulationHost {
             return;
         }
 
+        let default_gameplay = GameplayConfig::default();
+        let is_2d = render.is_2d();
+
         while core.time.consume_fixed_step() {
             if !run_play_simulation || self.state_manager.is_paused() {
                 continue;
@@ -139,14 +157,20 @@ impl SimulationHost {
             );
             state_cmd.apply(&mut core.world);
 
-            step_player_movement(
-                &core.input,
-                &mut core.world,
-                &mut self.physics_world,
-                &render.camera,
-                render.is_2d(),
-                core.time.fixed_time_step,
-            );
+            let gameplay_cfg = core
+                .resources
+                .get::<GameplayConfig>()
+                .unwrap_or(&default_gameplay);
+            step_player_movement(PlayerMovementParams {
+                input: &core.input,
+                world: &mut core.world,
+                physics_world: &mut self.physics_world,
+                camera: &render.camera,
+                is_2d,
+                dt: core.time.fixed_time_step,
+                config: gameplay_cfg,
+                kcc_scratch: &mut self.kcc_scratch,
+            });
 
             self.physics_world.step(
                 &mut core.world,
@@ -184,11 +208,16 @@ impl SimulationHost {
         render: &mut RenderHost,
         params: &PlayFrameParams<'_>,
     ) -> PauseTransition {
+        let pause_action = core
+            .resources
+            .get::<GameplayConfig>()
+            .map_or_else(|| "Pause".to_string(), |c| c.pause_action.clone());
         let (was_paused, is_paused) = step_play_state_and_pause(
             &mut self.state_manager,
             &mut core.world,
             &mut core.event_bus,
             &core.input,
+            &pause_action,
             core.time.delta_time,
         );
 
@@ -241,7 +270,7 @@ impl SimulationHost {
         render: &mut RenderHost,
         params: &PlayFrameParams<'_>,
     ) {
-        update_follow_camera(
+        update_play_camera(
             &mut core.world,
             &mut render.camera,
             core.input.mouse_delta_mut(),
@@ -249,6 +278,7 @@ impl SimulationHost {
                 mouse_sensitivity: params.mouse_sensitivity,
                 ..Default::default()
             },
+            core.time.delta_time,
         );
 
         render.spatial_grid.sync(&core.world);
@@ -284,14 +314,22 @@ impl SimulationHost {
         }
 
         let cam_fwd = render.camera.get_forward();
-        update_gameplay_behaviors(BehaviorRunnerParams {
-            world: &mut core.world,
-            physics_world: &mut self.physics_world,
-            input: &core.input,
-            event_bus: &mut core.event_bus,
-            camera_forward: cam_fwd,
-            delta_time: core.time.delta_time,
-        });
+        let default_gameplay = GameplayConfig::default();
+        let gameplay_cfg = core
+            .resources
+            .get::<GameplayConfig>()
+            .unwrap_or(&default_gameplay);
+        update_gameplay_behaviors_with_config(
+            BehaviorRunnerParams {
+                world: &mut core.world,
+                physics_world: &mut self.physics_world,
+                input: &core.input,
+                event_bus: &mut core.event_bus,
+                camera_forward: cam_fwd,
+                delta_time: core.time.delta_time,
+            },
+            gameplay_cfg,
+        );
 
         if params.tick_plugins {
             self.plugin_manager.tick(

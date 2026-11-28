@@ -10,7 +10,9 @@
 pub mod follow;
 pub mod free_fly;
 
-pub use follow::{FollowCameraConfig, update_follow_camera};
+pub use follow::{
+    CameraControllerOutcome, FollowCameraConfig, update_follow_camera, update_play_camera,
+};
 pub use free_fly::{
     EditorCameraConfig, FreeCameraInput, apply_mouse_look, apply_scroll_zoom,
     focus_camera_on_entity, focus_camera_on_point, pan_orthographic_camera, step_free_camera,

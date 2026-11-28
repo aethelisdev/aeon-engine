@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Runtime third-person orbit and 2D orthographic planar follow camera controller.
+//! Data-driven Play-mode camera controller supporting ECS [`CameraRig`] entities
+//! (first-person, third-person orbit, 2D/3D planar follow, fixed cameras, and manual override)
+//! as well as fallback tracking for scenes without an explicit camera entity.
 
 use ae_camera::{Camera, ProjectionMode};
-use ae_plugin_api::{CharacterController, PlayerTag, Position};
-use cgmath::{Point3, Rad};
+use ae_plugin_api::{
+    CameraFollowMode, CameraProjectionMode, CameraRig, CharacterController, PlayerTag, Position,
+    Rotation,
+};
+use cgmath::{InnerSpace, Point3, Quaternion, Rad, Vector3};
 
-/// Configuration for Play-mode camera tracking and third-person spring-arm orbit.
+/// Configuration for fallback Play-mode camera tracking when no active [`CameraRig`] exists.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FollowCameraConfig {
-    /// Angular look sensitivity applied to incoming pointer deltas.
+    /// Angular look sensitivity applied to incoming pointer deltas (radians per pixel).
     pub mouse_sensitivity: f32,
     /// Third-person spring-arm standoff distance behind the target in Perspective mode.
     pub arm_distance: f32,
@@ -18,20 +23,123 @@ pub struct FollowCameraConfig {
     pub eye_height_offset: f32,
     /// Fixed camera Z coordinate maintained in Orthographic 2D follow mode.
     pub ortho_camera_z: f32,
+    /// Maximum vertical look pitch angle in radians (`0.0..FRAC_PI_2`).
+    pub max_pitch_rad: f32,
 }
 
 impl Default for FollowCameraConfig {
     fn default() -> Self {
         Self {
-            mouse_sensitivity: 0.003,
+            mouse_sensitivity: 0.0021,
             arm_distance: 6.0,
             eye_height_offset: 1.5,
             ortho_camera_z: 10.0,
+            max_pitch_rad: 75.0_f32.to_radians(),
         }
     }
 }
 
-/// Updates Play-mode camera tracking (orthographic 2D follow or 3D orbit rig).
+/// Outcome returned by [`update_play_camera`] describing active camera behavior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CameraControllerOutcome {
+    /// Whether the active camera rig requests Play-mode OS cursor locking.
+    pub wants_cursor_lock: bool,
+    /// `true` when an active [`CameraRig`] component in the world drove the camera.
+    pub controlled_by_rig: bool,
+}
+
+/// Updates the active Play-mode viewport camera from an ECS [`CameraRig`] entity when present,
+/// falling back to [`update_follow_camera`] when no active rig exists in `world`.
+pub fn update_play_camera(
+    world: &mut ae_ecs::World,
+    camera: &mut Camera,
+    mouse_delta: &mut (f32, f32),
+    fallback: FollowCameraConfig,
+    dt: f32,
+) -> CameraControllerOutcome {
+    let active_rig = find_active_camera_rig(world);
+    let Some((rig_entity, rig, rig_pos, rig_rot)) = active_rig else {
+        update_follow_camera(world, camera, mouse_delta, fallback);
+        return CameraControllerOutcome {
+            wants_cursor_lock: camera.mode != ProjectionMode::Orthographic,
+            controlled_by_rig: false,
+        };
+    };
+
+    apply_rig_projection(camera, &rig);
+
+    if rig.mode == CameraFollowMode::Manual {
+        return CameraControllerOutcome {
+            wants_cursor_lock: rig.lock_cursor,
+            controlled_by_rig: true,
+        };
+    }
+
+    if rig.mode == CameraFollowMode::Fixed {
+        apply_fixed_camera(camera, rig_pos, rig_rot);
+        *mouse_delta = (0.0, 0.0);
+        return CameraControllerOutcome {
+            wants_cursor_lock: rig.lock_cursor,
+            controlled_by_rig: true,
+        };
+    }
+
+    let prefer_controller = rig.mode != CameraFollowMode::PlanarFollow;
+    let target_pos = if rig.follow_player {
+        find_play_target_pos_excluding(world, prefer_controller, Some(rig_entity))
+            .or_else(|| rig_pos.map(|p| Point3::new(p.x, p.y, p.z)))
+    } else {
+        rig_pos.map(|p| Point3::new(p.x, p.y, p.z))
+    };
+
+    match rig.mode {
+        CameraFollowMode::FirstPerson => {
+            let max_pitch = rig.max_pitch_deg.clamp(1.0, 89.5).to_radians();
+            let sensitivity = fallback.mouse_sensitivity * rig.sensitivity_scale.max(0.0);
+            apply_look_deltas(camera, mouse_delta, sensitivity, max_pitch);
+            if let Some(base) = target_pos {
+                let eye = Point3::new(
+                    base.x + rig.target_offset[0],
+                    base.y + rig.target_offset[1],
+                    base.z + rig.target_offset[2],
+                );
+                camera.position = eye;
+                camera.target = eye + camera.get_forward();
+            } else {
+                camera.target = camera.position + camera.get_forward();
+            }
+        }
+        CameraFollowMode::ThirdPersonOrbit => {
+            let max_pitch = rig.max_pitch_deg.clamp(1.0, 89.5).to_radians();
+            let sensitivity = fallback.mouse_sensitivity * rig.sensitivity_scale.max(0.0);
+            apply_look_deltas(camera, mouse_delta, sensitivity, max_pitch);
+            if let Some(base) = target_pos {
+                let pivot = Point3::new(
+                    base.x + rig.target_offset[0],
+                    base.y + rig.target_offset[1],
+                    base.z + rig.target_offset[2],
+                );
+                let forward = camera.get_forward();
+                camera.position = pivot - forward * rig.arm_distance.max(0.1);
+                camera.target = pivot;
+            } else {
+                camera.target = camera.position + camera.get_forward();
+            }
+        }
+        CameraFollowMode::PlanarFollow => {
+            *mouse_delta = (0.0, 0.0);
+            apply_planar_follow(camera, &rig, target_pos, dt);
+        }
+        CameraFollowMode::Fixed | CameraFollowMode::Manual => {}
+    }
+
+    CameraControllerOutcome {
+        wants_cursor_lock: rig.lock_cursor,
+        controlled_by_rig: true,
+    }
+}
+
+/// Updates fallback Play-mode camera tracking (orthographic 2D follow or 3D orbit rig).
 ///
 /// Consumes `mouse_delta` and resets it to `(0.0, 0.0)` after applying orientation.
 pub fn update_follow_camera(
@@ -58,20 +166,10 @@ pub fn update_follow_camera(
         return;
     }
 
-    let (dx, dy) = *mouse_delta;
-    if dx.is_finite() && dy.is_finite() && (dx.abs() > 0.001 || dy.abs() > 0.001) {
-        let sensitivity = config.mouse_sensitivity * 0.7;
-        camera.yaw += Rad(dx * sensitivity);
-        camera.pitch -= Rad(dy * sensitivity);
-
-        let max_pitch = Rad(std::f32::consts::FRAC_PI_2 * 0.83);
-        if camera.pitch > max_pitch {
-            camera.pitch = max_pitch;
-        } else if camera.pitch < -max_pitch {
-            camera.pitch = -max_pitch;
-        }
-    }
-    *mouse_delta = (0.0, 0.0);
+    let max_pitch = config
+        .max_pitch_rad
+        .clamp(0.01, std::f32::consts::FRAC_PI_2 - 0.01);
+    apply_look_deltas(camera, mouse_delta, config.mouse_sensitivity, max_pitch);
 
     if let Some(mut target_pos) = find_play_target_pos(world, true) {
         target_pos.y += config.eye_height_offset;
@@ -83,33 +181,177 @@ pub fn update_follow_camera(
     }
 }
 
+fn apply_rig_projection(camera: &mut Camera, rig: &CameraRig) {
+    match rig.projection {
+        CameraProjectionMode::Auto => {}
+        CameraProjectionMode::Perspective => camera.mode = ProjectionMode::Perspective,
+        CameraProjectionMode::Orthographic => camera.mode = ProjectionMode::Orthographic,
+    }
+    if rig.fov_y.is_finite() && rig.fov_y > 1.0 && rig.fov_y < 179.0 {
+        camera.fovy = rig.fov_y;
+    }
+    if rig.ortho_scale.is_finite() && rig.ortho_scale > 0.01 {
+        camera.ortho_scale = rig.ortho_scale;
+    }
+    if rig.z_near.is_finite() && rig.z_near > 0.0001 {
+        camera.znear = rig.z_near;
+    }
+    if rig.z_far.is_finite() && rig.z_far > camera.znear + 0.01 {
+        camera.zfar = rig.z_far;
+    }
+}
+
+fn apply_fixed_camera(camera: &mut Camera, pos: Option<Position>, rot: Option<Rotation>) {
+    if let Some(p) = pos {
+        camera.position = Point3::new(p.x, p.y, p.z);
+    }
+    if let Some(r) = rot {
+        let q = Quaternion::new(r.w, r.x, r.y, r.z);
+        let fwd = q * Vector3::new(0.0, 0.0, -1.0);
+        let len_sq = fwd.magnitude2();
+        if len_sq > 1e-6 && len_sq.is_finite() {
+            let dir = fwd / len_sq.sqrt();
+            camera.pitch = Rad(dir.y.clamp(-0.999, 0.999).asin());
+            camera.yaw = Rad(dir.z.atan2(dir.x));
+        }
+    }
+    camera.target = camera.position + camera.get_forward();
+}
+
+fn apply_planar_follow(
+    camera: &mut Camera,
+    rig: &CameraRig,
+    target_pos: Option<Point3<f32>>,
+    dt: f32,
+) {
+    let Some(base) = target_pos else {
+        camera.target = camera.position + camera.get_forward();
+        return;
+    };
+
+    let desired_pos = Point3::new(
+        base.x + rig.follow_offset[0],
+        base.y + rig.follow_offset[1],
+        base.z + rig.follow_offset[2],
+    );
+    let alpha = if rig.smooth_speed > 0.0 && dt > 0.0 && dt.is_finite() {
+        (1.0 - (-rig.smooth_speed * dt).exp()).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    camera.position = Point3::new(
+        camera.position.x + (desired_pos.x - camera.position.x) * alpha,
+        camera.position.y + (desired_pos.y - camera.position.y) * alpha,
+        camera.position.z + (desired_pos.z - camera.position.z) * alpha,
+    );
+
+    if camera.mode == ProjectionMode::Orthographic {
+        camera.yaw = Rad(-std::f32::consts::FRAC_PI_2);
+        camera.pitch = Rad(0.0);
+        camera.target = Point3::new(camera.position.x, camera.position.y, 0.0);
+    } else {
+        let look_at = Point3::new(
+            base.x + rig.target_offset[0],
+            base.y + rig.target_offset[1],
+            base.z + rig.target_offset[2],
+        );
+        let to_target = look_at - camera.position;
+        let len = to_target.magnitude();
+        if len > 1e-5 && len.is_finite() {
+            let dir = to_target / len;
+            camera.pitch = Rad(dir.y.clamp(-0.999, 0.999).asin());
+            camera.yaw = Rad(dir.z.atan2(dir.x));
+        }
+        camera.target = look_at;
+    }
+}
+
+fn apply_look_deltas(
+    camera: &mut Camera,
+    mouse_delta: &mut (f32, f32),
+    sensitivity: f32,
+    max_pitch_rad: f32,
+) {
+    let (dx, dy) = *mouse_delta;
+    if dx.is_finite()
+        && dy.is_finite()
+        && sensitivity.is_finite()
+        && (dx.abs() > 0.001 || dy.abs() > 0.001)
+    {
+        camera.yaw += Rad(dx * sensitivity);
+        camera.pitch -= Rad(dy * sensitivity);
+
+        let max_pitch = Rad(max_pitch_rad);
+        if camera.pitch > max_pitch {
+            camera.pitch = max_pitch;
+        } else if camera.pitch < -max_pitch {
+            camera.pitch = -max_pitch;
+        }
+    }
+    *mouse_delta = (0.0, 0.0);
+}
+
+fn find_active_camera_rig(
+    world: &mut ae_ecs::World,
+) -> Option<(
+    ae_ecs::Entity,
+    CameraRig,
+    Option<Position>,
+    Option<Rotation>,
+)> {
+    world
+        .query_mut::<(
+            ae_ecs::Entity,
+            &CameraRig,
+            Option<&Position>,
+            Option<&Rotation>,
+        )>()
+        .into_iter()
+        .find(|(_, rig, _, _)| rig.is_active)
+        .map(|(e, rig, pos, rot)| (e, *rig, pos.copied(), rot.copied()))
+}
+
 fn find_play_target_pos(world: &mut ae_ecs::World, prefer_controller: bool) -> Option<Point3<f32>> {
+    find_play_target_pos_excluding(world, prefer_controller, None)
+}
+
+fn find_play_target_pos_excluding(
+    world: &mut ae_ecs::World,
+    prefer_controller: bool,
+    exclude: Option<ae_ecs::Entity>,
+) -> Option<Point3<f32>> {
     if prefer_controller {
-        if let Some(pos) = query_controller_pos(world) {
+        if let Some(pos) = query_controller_pos(world, exclude) {
             return Some(pos);
         }
-        return query_player_tag_pos(world);
+        return query_player_tag_pos(world, exclude);
     }
-    if let Some(pos) = query_player_tag_pos(world) {
+    if let Some(pos) = query_player_tag_pos(world, exclude) {
         return Some(pos);
     }
-    query_controller_pos(world)
+    query_controller_pos(world, exclude)
 }
 
-fn query_player_tag_pos(world: &mut ae_ecs::World) -> Option<Point3<f32>> {
+fn query_player_tag_pos(
+    world: &mut ae_ecs::World,
+    exclude: Option<ae_ecs::Entity>,
+) -> Option<Point3<f32>> {
     world
-        .query_mut::<(&PlayerTag, &Position)>()
+        .query_mut::<(ae_ecs::Entity, &PlayerTag, &Position)>()
         .into_iter()
-        .next()
-        .map(|(_, pos)| Point3::new(pos.x, pos.y, pos.z))
+        .find(|(e, _, _)| Some(*e) != exclude)
+        .map(|(_, _, pos)| Point3::new(pos.x, pos.y, pos.z))
 }
 
-fn query_controller_pos(world: &mut ae_ecs::World) -> Option<Point3<f32>> {
+fn query_controller_pos(
+    world: &mut ae_ecs::World,
+    exclude: Option<ae_ecs::Entity>,
+) -> Option<Point3<f32>> {
     world
-        .query_mut::<(&CharacterController, &Position)>()
+        .query_mut::<(ae_ecs::Entity, &CharacterController, &Position)>()
         .into_iter()
-        .next()
-        .map(|(_, pos)| Point3::new(pos.x, pos.y, pos.z))
+        .find(|(e, _, _)| Some(*e) != exclude)
+        .map(|(_, _, pos)| Point3::new(pos.x, pos.y, pos.z))
 }
 
 #[cfg(test)]
@@ -180,5 +422,88 @@ mod tests {
         assert_eq!(camera.position.y, 3.0);
         assert_eq!(camera.position.z, 10.0);
         assert_eq!(delta, (0.0, 0.0));
+    }
+
+    #[test]
+    fn test_play_camera_first_person_fixed_and_manual_rigs() {
+        let mut world = ae_ecs::World::new();
+        let player = world.spawn((
+            PlayerTag,
+            Position::new(2.0, 1.0, 4.0),
+            CameraRig {
+                mode: CameraFollowMode::FirstPerson,
+                target_offset: [0.0, 1.7, 0.0],
+                fov_y: 90.0,
+                lock_cursor: true,
+                ..Default::default()
+            },
+        ));
+
+        let mut camera = make_test_camera(ProjectionMode::Perspective);
+        let mut delta = (10.0, 0.0);
+        let out = update_play_camera(
+            &mut world,
+            &mut camera,
+            &mut delta,
+            FollowCameraConfig::default(),
+            0.016,
+        );
+        assert!(out.controlled_by_rig);
+        assert!(out.wants_cursor_lock);
+        assert_eq!(camera.fovy, 90.0);
+        assert_eq!(camera.position, Point3::new(2.0, 2.7, 4.0));
+        assert_eq!(delta, (0.0, 0.0));
+
+        // Switch to Fixed rig on a stationary camera entity
+        world.despawn(player).expect("despawn player");
+        let _fixed_cam = world.spawn((
+            Position::new(12.0, 8.0, 12.0),
+            Rotation::identity(),
+            CameraRig {
+                mode: CameraFollowMode::Fixed,
+                lock_cursor: false,
+                ..Default::default()
+            },
+        ));
+        let out_fixed = update_play_camera(
+            &mut world,
+            &mut camera,
+            &mut delta,
+            FollowCameraConfig::default(),
+            0.016,
+        );
+        assert!(out_fixed.controlled_by_rig);
+        assert!(!out_fixed.wants_cursor_lock);
+        assert_eq!(camera.position, Point3::new(12.0, 8.0, 12.0));
+
+        // Manual rig preserves mouse_delta and leaves camera position untouched
+        let _ = world.spawn((CameraRig {
+            mode: CameraFollowMode::Manual,
+            lock_cursor: false,
+            ..Default::default()
+        },));
+        // Deactivate fixed cam by despawning it so Manual rig is active
+        let fixed_entities: Vec<_> = world
+            .query::<(ae_ecs::Entity, &CameraRig)>()
+            .iter()
+            .filter(|(_, r)| r.mode == CameraFollowMode::Fixed)
+            .map(|(e, _)| e)
+            .collect();
+        for e in fixed_entities {
+            let _ = world.despawn(e);
+        }
+        let prev_pos = camera.position;
+        delta = (5.0, -3.0);
+        let out_manual = update_play_camera(
+            &mut world,
+            &mut camera,
+            &mut delta,
+            FollowCameraConfig::default(),
+            0.016,
+        );
+        assert!(out_manual.controlled_by_rig);
+        assert!(!out_manual.wants_cursor_lock);
+        assert_eq!(camera.position, prev_pos);
+        assert_eq!(delta, (5.0, -3.0));
     }
 }

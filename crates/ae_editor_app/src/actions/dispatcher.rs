@@ -85,7 +85,10 @@ fn resume_paused_game(engine: &mut EditorSession) {
         0.0,
     );
     pop_cmd.apply(&mut engine.core.world);
-    if !engine.render.dimension_mode.is_2d() {
+    if engine
+        .sim
+        .camera_wants_cursor_lock(&engine.core.world, engine.render.dimension_mode.is_2d())
+    {
         engine.set_cursor_grab(true);
     }
     engine.core.input.clear_mouse_delta();

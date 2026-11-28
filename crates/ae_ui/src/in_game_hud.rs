@@ -11,7 +11,6 @@ use ae_ecs::World;
 use ae_plugin_api::{PlayerHealthBarTag, PlayerTag, ScoreDisplayTag, UiProgressBar, UiText};
 
 /// State tracker for active in-game HUD session.
-#[derive(Default)]
 pub struct InGameHudState {
     /// Current accumulated player score.
     pub current_score: i32,
@@ -19,6 +18,16 @@ pub struct InGameHudState {
     pub player_health: f32,
     /// Maximum player health upper bound.
     pub player_max_health: f32,
+    /// Prefix prepended to [`ScoreDisplayTag`] text labels (default `"SCORE: "`).
+    pub score_prefix: String,
+    /// Zero-pad width for numeric score formatting (default `5`).
+    pub score_digits: usize,
+}
+
+impl Default for InGameHudState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl InGameHudState {
@@ -29,7 +38,14 @@ impl InGameHudState {
             current_score: 0,
             player_health: 100.0,
             player_max_health: 100.0,
+            score_prefix: "SCORE: ".to_string(),
+            score_digits: 5,
         }
+    }
+
+    fn format_score(&self) -> String {
+        let width = self.score_digits.min(12);
+        format!("{}{:0width$}", self.score_prefix, self.current_score)
     }
 
     /// Resets health and score counters and synchronizes existing HUD widgets in `world`.
@@ -40,8 +56,9 @@ impl InGameHudState {
         for (_, bar) in world.query_mut::<(&PlayerHealthBarTag, &mut UiProgressBar)>() {
             bar.value = bar.max;
         }
+        let formatted = self.format_score();
         for (_, text) in world.query_mut::<(&ScoreDisplayTag, &mut UiText)>() {
-            text.text = format!("SCORE: {:05}", self.current_score);
+            text.text.clone_from(&formatted);
         }
     }
 
@@ -50,8 +67,9 @@ impl InGameHudState {
         if let Some(events) = event_bus.receive::<ScoreEvent>() {
             for ev in events {
                 self.current_score = (self.current_score + ev.delta).max(0);
+                let formatted = self.format_score();
                 for (_, text) in world.query_mut::<(&ScoreDisplayTag, &mut UiText)>() {
-                    text.text = format!("SCORE: {:05}", self.current_score);
+                    text.text.clone_from(&formatted);
                 }
             }
         }

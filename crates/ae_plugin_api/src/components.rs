@@ -3,6 +3,7 @@
 
 //! Standard ECS component definitions shared across the engine, plugins, and gameplay scripts.
 
+pub mod camera;
 pub mod gameplay;
 pub mod physics;
 pub mod rendering;
@@ -10,6 +11,7 @@ pub mod transform;
 pub mod ui;
 
 // Re-export all component types to preserve a flat, unified public API surface
+pub use camera::*;
 pub use gameplay::*;
 pub use physics::*;
 pub use rendering::*;

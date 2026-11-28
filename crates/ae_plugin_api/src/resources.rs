@@ -58,3 +58,49 @@ pub struct VisibleEntities {
     /// Inner list of visible entity generational IDs.
     pub entities: Vec<ae_ecs::Entity>,
 }
+
+/// Configurable input action/axis names and fallback planar speeds used by the built-in
+/// gameplay simulation host.
+///
+/// Games can override this resource via `CoreWorld::resources` to rename virtual input bindings,
+/// adjust legacy `PlayerTag`-only 2D speeds, or disable built-in locomotion/combat entirely.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GameplayConfig {
+    /// Enables built-in [`crate::CharacterController`] / 2D [`crate::PlayerTag`] locomotion.
+    pub enable_builtin_movement: bool,
+    /// Enables built-in [`crate::CharacterAction`] input polling.
+    pub enable_builtin_actions: bool,
+    /// Virtual axis name used for forward/vertical planar movement (default `"MoveForward"`).
+    pub forward_axis: String,
+    /// Virtual axis name used for lateral movement (default `"MoveRight"`).
+    pub right_axis: String,
+    /// Virtual action name held to sprint (default `"Run"`).
+    pub sprint_action: String,
+    /// Virtual action name pressed to jump (default `"Jump"`).
+    pub jump_action: String,
+    /// Virtual action name pressed to trigger [`crate::CharacterAction`] (default `"Fire"`).
+    pub fire_action: String,
+    /// Virtual action name pressed to toggle Play-mode pause (default `"Pause"`).
+    pub pause_action: String,
+    /// Walk speed for 2D `PlayerTag` entities without a [`crate::CharacterController`].
+    pub planar_walk_speed: f32,
+    /// Sprint speed for 2D `PlayerTag` entities without a [`crate::CharacterController`].
+    pub planar_sprint_speed: f32,
+}
+
+impl Default for GameplayConfig {
+    fn default() -> Self {
+        Self {
+            enable_builtin_movement: true,
+            enable_builtin_actions: true,
+            forward_axis: "MoveForward".to_string(),
+            right_axis: "MoveRight".to_string(),
+            sprint_action: "Run".to_string(),
+            jump_action: "Jump".to_string(),
+            fire_action: "Fire".to_string(),
+            pause_action: "Pause".to_string(),
+            planar_walk_speed: 5.0,
+            planar_sprint_speed: 10.0,
+        }
+    }
+}

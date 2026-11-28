@@ -370,6 +370,7 @@ mod tests {
                 max_slope_climb_angle: 45.0,
                 step_height: 0.3,
                 is_grounded: true,
+                ..Default::default()
             },
         ));
 

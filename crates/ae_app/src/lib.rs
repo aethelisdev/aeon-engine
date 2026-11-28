@@ -21,7 +21,9 @@ pub mod simulation_host;
 
 pub use app::AeApp;
 #[cfg(feature = "gameplay")]
-pub use behavior_runner::{BehaviorRunnerParams, update_gameplay_behaviors};
+pub use behavior_runner::{
+    BehaviorRunnerParams, update_gameplay_behaviors, update_gameplay_behaviors_with_config,
+};
 pub use core_world::{CoreWorld, NonSendResources};
 pub use plugin::{AppPlugin, PluginRegistry};
 pub use plugin_group::{PluginGroup, PluginGroupBuilder};
@@ -33,9 +35,9 @@ pub use render_host::{PreparedRenderScene, RenderHost, empty_render_scene};
 pub use schedule::{AppPhase, AppSchedule, AppSystemFn};
 #[cfg(feature = "gameplay")]
 pub use simulation::{
-    SaveLoadDispatchContext, apply_runtime_save_snapshot, capture_runtime_save_snapshot,
-    process_save_load_requests, save_slot_path, step_play_state_and_pause, step_player_movement,
-    update_skeletal_animations,
+    PlayerMovementParams, SaveLoadDispatchContext, apply_runtime_save_snapshot,
+    capture_runtime_save_snapshot, process_save_load_requests, save_slot_path,
+    step_play_state_and_pause, step_player_movement, update_skeletal_animations,
 };
 #[cfg(feature = "gameplay")]
 pub use simulation_host::{PauseTransition, PlayFrameParams, SimulationHost};

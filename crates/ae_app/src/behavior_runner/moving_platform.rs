@@ -2,20 +2,57 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Moving platform and elevator subsystem with waypoint ping-pong interpolation.
+//!
+//! Computes platform bounds from actual [`Collider`] and [`Scale`] dimensions and carries
+//! any standing character/player passengers rather than hardcoding single-player extents.
 
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{MovingPlatform, Position};
+use ae_plugin_api::{
+    CharacterController, Collider, ColliderShape, MovingPlatform, PlayerTag, Position, Scale,
+};
 
-/// Updates waypoint interpolation for moving platforms and translates any standing passengers.
-pub fn update_moving_platforms(
-    world: &mut World,
-    player_entity_and_pos: Option<(Entity, [f32; 3])>,
-    dt: f32,
-    dirty_entities: &mut Vec<Entity>,
-) {
-    let mut player_delta: Option<(Entity, [f32; 3])> = None;
+struct MovedPlatformSpan {
+    center: [f32; 3],
+    half_extents: [f32; 3],
+    step: [f32; 3],
+}
 
-    for (ent, pos, platform) in world.query_mut::<(Entity, &mut Position, &mut MovingPlatform)>() {
+pub(super) fn resolve_half_extents(scale: Option<&Scale>, col: Option<&Collider>) -> [f32; 3] {
+    let (sx, sy, sz) = scale.map_or((1.0, 1.0, 1.0), |s| (s.x.abs(), s.y.abs(), s.z.abs()));
+    match col.map(|c| c.shape) {
+        Some(ColliderShape::Box { half_extents }) => [
+            half_extents[0] * sx,
+            half_extents[1] * sy,
+            half_extents[2] * sz,
+        ],
+        Some(ColliderShape::Sphere { radius }) => {
+            let r = radius * sx.max(sy).max(sz);
+            [r, r, r]
+        }
+        Some(ColliderShape::Capsule {
+            half_height,
+            radius,
+            ..
+        }) => {
+            let r = radius * sx.max(sz);
+            [r, (half_height + radius) * sy, r]
+        }
+        _ => [sx * 0.5, sy * 0.5, sz * 0.5],
+    }
+}
+
+/// Updates waypoint interpolation for moving platforms and translates standing passengers
+/// whose positions overlap the platform's top surface bounds.
+pub fn update_moving_platforms(world: &mut World, dt: f32, dirty_entities: &mut Vec<Entity>) {
+    let mut moved_platforms = Vec::new();
+
+    for (ent, pos, platform, scale_opt, col_opt) in world.query_mut::<(
+        Entity,
+        &mut Position,
+        &mut MovingPlatform,
+        Option<&Scale>,
+        Option<&Collider>,
+    )>() {
         let target = if platform.ping_pong_forward {
             platform.target_position
         } else {
@@ -29,38 +66,54 @@ pub fn update_moving_platforms(
         let dist = (dx * dx + dy * dy + dz * dz).sqrt();
 
         if dist < 0.05 {
-            // Reached waypoint: flip direction
             platform.ping_pong_forward = !platform.ping_pong_forward;
-        } else {
-            let step = (speed * dt).min(dist);
-            let inv_dist = 1.0 / dist;
-            let step_x = dx * inv_dist * step;
-            let step_y = dy * inv_dist * step;
-            let step_z = dz * inv_dist * step;
-
-            // If player is standing on the elevator/platform, carry player
-            if let Some((p_ent, p_pos)) = player_entity_and_pos {
-                let on_platform_xz =
-                    (p_pos[0] - pos.x).abs() <= 2.3 && (p_pos[2] - pos.z).abs() <= 2.3;
-                let on_platform_y = p_pos[1] >= pos.y - 0.2 && p_pos[1] <= pos.y + 1.8;
-                if on_platform_xz && on_platform_y {
-                    player_delta = Some((p_ent, [step_x, step_y, step_z]));
-                }
-            }
-
-            pos.x += step_x;
-            pos.y += step_y;
-            pos.z += step_z;
-            dirty_entities.push(ent);
+            continue;
         }
+
+        let step = (speed * dt).min(dist);
+        let inv_dist = 1.0 / dist;
+        let step_x = dx * inv_dist * step;
+        let step_y = dy * inv_dist * step;
+        let step_z = dz * inv_dist * step;
+
+        let prev_center = [pos.x, pos.y, pos.z];
+        pos.x += step_x;
+        pos.y += step_y;
+        pos.z += step_z;
+        dirty_entities.push(ent);
+
+        moved_platforms.push(MovedPlatformSpan {
+            center: prev_center,
+            half_extents: resolve_half_extents(scale_opt, col_opt),
+            step: [step_x, step_y, step_z],
+        });
     }
 
-    if let Some((p_ent, [step_x, step_y, step_z])) = player_delta
-        && let Ok(player_pos_comp) = world.get_mut::<Position>(p_ent)
-    {
-        player_pos_comp.x += step_x;
-        player_pos_comp.y += step_y;
-        player_pos_comp.z += step_z;
-        dirty_entities.push(p_ent);
+    if moved_platforms.is_empty() {
+        return;
+    }
+
+    for (ent, pos, kcc_opt, player_opt) in world.query_mut::<(
+        Entity,
+        &mut Position,
+        Option<&CharacterController>,
+        Option<&PlayerTag>,
+    )>() {
+        if kcc_opt.is_none() && player_opt.is_none() {
+            continue;
+        }
+        for plat in &moved_platforms {
+            let on_xz = (pos.x - plat.center[0]).abs() <= plat.half_extents[0] + 0.35
+                && (pos.z - plat.center[2]).abs() <= plat.half_extents[2] + 0.35;
+            let on_y = pos.y >= plat.center[1] - 0.25
+                && pos.y <= plat.center[1] + plat.half_extents[1] + 0.5;
+            if on_xz && on_y {
+                pos.x += plat.step[0];
+                pos.y += plat.step[1];
+                pos.z += plat.step[2];
+                dirty_entities.push(ent);
+                break;
+            }
+        }
     }
 }

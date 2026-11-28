@@ -9,9 +9,10 @@ pub mod static_plugin;
 pub mod world_loader;
 
 pub use ae_app::{
-    BehaviorRunnerParams, SaveLoadDispatchContext, apply_runtime_save_snapshot, behavior_runner,
-    capture_runtime_save_snapshot, process_save_load_requests, save_slot_path, simulation,
-    step_play_state_and_pause, step_player_movement, update_gameplay_behaviors,
+    BehaviorRunnerParams, PlayerMovementParams, SaveLoadDispatchContext,
+    apply_runtime_save_snapshot, behavior_runner, capture_runtime_save_snapshot,
+    process_save_load_requests, save_slot_path, simulation, step_play_state_and_pause,
+    step_player_movement, update_gameplay_behaviors, update_gameplay_behaviors_with_config,
     update_skeletal_animations,
 };
 pub use app::{RuntimeSession, run_desktop_player};

@@ -12,151 +12,193 @@ use ae_plugin_api::{
     RigidBody, RigidBodyType, Rotation, Scale, TransformDirty, Velocity,
 };
 
-/// Updates weapon shooting for character actions, queries filtered physics raycasts, applies impulses, and spawns projectiles.
+struct QueuedShooter {
+    entity: Entity,
+    pos: Position,
+    rot: Rotation,
+    action: CharacterAction,
+}
+
+struct QueuedProjectile {
+    pos: ae_physics::glam::Vec3,
+    vel: ae_physics::glam::Vec3,
+    radius: f32,
+    color: [f32; 4],
+    gravity_scale: f32,
+    lifetime: f32,
+}
+
+/// Updates weapon/action firing for [`CharacterAction`] components driven by `fire_action`
+/// and each component's configurable parameters (origin offset, aim source, range, damage,
+/// impulse, and optional projectile spawning).
 pub fn update_character_actions(
     world: &mut World,
     physics_world: &mut PhysicsWorld,
     input: &InputManager,
     event_bus: &mut DynamicEventBus,
     camera_forward: cgmath::Vector3<f32>,
+    config: &ae_plugin_api::GameplayConfig,
     dt: f32,
 ) {
-    // 1. Tick cooldown timers for all active CharacterAction components
     for (_ent, action) in world.query_mut::<(Entity, &mut CharacterAction)>() {
         action.timer = (action.timer - dt).max(0.0);
     }
 
-    let fire_pressed = input.is_action_just_pressed("Fire")
-        || input.is_mouse_button_just_pressed(ae_input::MouseButton::Left)
-        || input.is_key_just_pressed(ae_input::KeyCode::KeyF);
+    if !config.enable_builtin_actions
+        || config.fire_action.is_empty()
+        || !input.is_action_just_pressed(&config.fire_action)
+    {
+        return;
+    }
 
-    if fire_pressed {
-        let mut projectiles_to_spawn = Vec::new();
-
-        // 2. Filter shooters whose cooldown timer has elapsed
-        let mut ready_shooters = Vec::new();
-        for (ent, action, pos) in world.query_mut::<(Entity, &mut CharacterAction, &Position)>() {
-            if action.timer <= 0.0 {
-                action.timer = action.cooldown;
-                let speed = if action.speed > 0.0 {
-                    action.speed
-                } else {
-                    50.0
-                };
-                ready_shooters.push((ent, *pos, speed));
-            }
+    let mut ready_shooters = Vec::new();
+    for (ent, action, pos, rot_opt) in
+        world.query_mut::<(Entity, &mut CharacterAction, &Position, Option<&Rotation>)>()
+    {
+        if action.timer <= 0.0 {
+            action.timer = action.cooldown.max(0.0);
+            ready_shooters.push(QueuedShooter {
+                entity: ent,
+                pos: *pos,
+                rot: rot_opt.copied().unwrap_or_else(Rotation::identity),
+                action: *action,
+            });
         }
+    }
 
-        for (shooter_ent, pos, speed) in ready_shooters {
-            shooters_action(
-                shooter_ent,
-                &pos,
-                speed,
-                camera_forward,
-                physics_world,
-                event_bus,
-                &mut projectiles_to_spawn,
-            );
-        }
+    if ready_shooters.is_empty() {
+        return;
+    }
 
-        for (b_pos, b_vel, lifetime) in projectiles_to_spawn {
-            let _ = world.spawn((
-                Name("Laser Bolt".to_string()),
-                Position {
-                    x: b_pos.x,
-                    y: b_pos.y,
-                    z: b_pos.z,
-                },
-                Velocity {
-                    x: b_vel.x,
-                    y: b_vel.y,
-                    z: b_vel.z,
-                },
-                Rotation {
-                    x: 0.0,
-                    y: 0.0,
-                    z: 0.0,
-                    w: 1.0,
-                },
-                Scale {
-                    x: 0.2,
-                    y: 0.2,
-                    z: 0.2,
-                },
-                Color::new(1.0, 0.85, 0.15, 1.0),
-                ae_plugin_api::Shape::Sphere,
-                RigidBody {
-                    body_type: RigidBodyType::Dynamic,
-                    mass: 0.05,
-                    gravity_scale: 0.0, // Straight ballistic trajectory without gravity droop
-                },
-                Collider {
-                    shape: ColliderShape::Sphere { radius: 0.2 },
-                    friction: 0.0,
-                    restitution: 0.0,
-                    is_sensor: true, // Sensor prevents slow-mo floor bouncing
-                },
-                EphemeralProjectile::new(lifetime),
-                TransformDirty,
-            ));
-        }
+    let mut projectiles_to_spawn = Vec::new();
+    for shooter in ready_shooters {
+        execute_shooter_action(
+            &shooter,
+            camera_forward,
+            physics_world,
+            event_bus,
+            &mut projectiles_to_spawn,
+        );
+    }
+
+    for proj in projectiles_to_spawn {
+        let radius = proj.radius.max(0.01);
+        let _ = world.spawn((
+            Name("Projectile".to_string()),
+            Position {
+                x: proj.pos.x,
+                y: proj.pos.y,
+                z: proj.pos.z,
+            },
+            Velocity {
+                x: proj.vel.x,
+                y: proj.vel.y,
+                z: proj.vel.z,
+            },
+            Rotation::identity(),
+            Scale {
+                x: radius,
+                y: radius,
+                z: radius,
+            },
+            Color::new(proj.color[0], proj.color[1], proj.color[2], proj.color[3]),
+            ae_plugin_api::Shape::Sphere,
+            RigidBody {
+                body_type: RigidBodyType::Dynamic,
+                mass: 0.05,
+                gravity_scale: proj.gravity_scale,
+            },
+            Collider {
+                shape: ColliderShape::Sphere { radius },
+                friction: 0.0,
+                restitution: 0.0,
+                is_sensor: true,
+            },
+            EphemeralProjectile::new(proj.lifetime),
+            TransformDirty,
+        ));
     }
 }
 
-/// Helper function executing weapon raycasting and physical impulse application for a shooter.
-fn shooters_action(
-    shooter_ent: Entity,
-    pos: &Position,
-    speed: f32,
+fn resolve_ray_direction(
+    shooter: &QueuedShooter,
+    camera_forward: cgmath::Vector3<f32>,
+) -> ae_physics::glam::Vec3 {
+    if shooter.action.use_camera_aim {
+        let v = ae_physics::glam::Vec3::new(camera_forward.x, camera_forward.y, camera_forward.z);
+        return v.normalize_or_zero();
+    }
+    let local_axis = ae_physics::glam::Vec3::from_array(shooter.action.axis);
+    let q = ae_physics::glam::Quat::from_xyzw(
+        shooter.rot.x,
+        shooter.rot.y,
+        shooter.rot.z,
+        shooter.rot.w,
+    );
+    (q * local_axis).normalize_or_zero()
+}
+
+fn execute_shooter_action(
+    shooter: &QueuedShooter,
     camera_forward: cgmath::Vector3<f32>,
     physics_world: &mut PhysicsWorld,
     event_bus: &mut DynamicEventBus,
-    projectiles_to_spawn: &mut Vec<(ae_physics::glam::Vec3, ae_physics::glam::Vec3, f32)>,
+    projectiles_to_spawn: &mut Vec<QueuedProjectile>,
 ) {
-    let ray_origin = ae_physics::glam::Vec3::new(pos.x, pos.y + 1.5, pos.z);
-    let ray_dir = ae_physics::glam::Vec3::new(camera_forward.x, camera_forward.y, camera_forward.z)
-        .normalize();
+    let ray_dir = resolve_ray_direction(shooter, camera_forward);
+    if ray_dir.length_squared() < 1e-6 {
+        return;
+    }
 
-    log::info!(
-        "🔫 [Weapon Fired] Shooter {:?} fired laser bolt with speed: {:.1} m/s!",
-        shooter_ent,
-        speed
+    let action = &shooter.action;
+    let speed = if action.speed > 0.0 {
+        action.speed
+    } else {
+        50.0
+    };
+    let ray_origin = ae_physics::glam::Vec3::new(
+        shooter.pos.x + action.origin_offset[0],
+        shooter.pos.y + action.origin_offset[1],
+        shooter.pos.z + action.origin_offset[2],
     );
-
-    // Queue projectile with dynamic speed configured from CharacterAction
-    let bolt_pos = ray_origin + ray_dir * 0.8;
+    let muzzle_offset = (action.projectile_radius.max(0.01) * 4.0).min(0.8);
+    let bolt_pos = ray_origin + ray_dir * muzzle_offset;
     let bolt_vel = ray_dir * speed;
 
-    // Cast ray with range proportional to weapon speed
-    let ray_distance = (speed * 2.0).clamp(50.0, 500.0);
-    if let Some(hit) =
-        physics_world.raycast_filtered(ray_origin, ray_dir, ray_distance, Some(shooter_ent), true)
+    let mut impact_lifetime = action.projectile_lifetime.max(0.01);
+    if action.max_range > 0.0
+        && let Some(hit) = physics_world.raycast_filtered(
+            ray_origin,
+            ray_dir,
+            action.max_range,
+            Some(shooter.entity),
+            true,
+        )
     {
-        log::info!(
-            "⚡ [Weapon Raycast] Hit Entity {:?} at dist: {:.2}m",
-            hit.entity,
-            hit.distance
-        );
-
         event_bus.send(RaycastHitEvent {
-            shooter: Some(shooter_ent),
+            shooter: Some(shooter.entity),
             target: hit.entity,
             hit_point: hit.point,
             hit_normal: hit.normal,
-            damage: 25.0,
+            damage: action.damage,
         });
 
-        // Physical kinetic impulse scaled by weapon velocity: punchy and impactful
-        let impulse_mag = (speed * 0.35).clamp(10.0, 80.0);
-        let impulse = ray_dir * impulse_mag + ae_physics::glam::Vec3::new(0.0, 3.5, 0.0);
-        physics_world.apply_impulse(hit.entity, impulse);
+        if action.impulse.abs() > 1e-4 {
+            let impulse = ray_dir * action.impulse;
+            physics_world.apply_impulse(hit.entity, impulse);
+        }
 
-        // Compute exact time-of-flight to hit surface so projectile impacts and despawns instead of ghosting through
-        let time_to_impact = ((hit.distance - 0.8).max(0.02)) / speed;
-        projectiles_to_spawn.push((bolt_pos, bolt_vel, time_to_impact));
-    } else {
-        log::info!("💨 [Weapon Raycast] Shot missed (no target in line of fire)");
-        // Miss: fly into the distance for standard projectile lifetime
-        projectiles_to_spawn.push((bolt_pos, bolt_vel, 1.5));
+        impact_lifetime = ((hit.distance - muzzle_offset).max(0.02)) / speed;
+    }
+
+    if action.spawn_projectile {
+        projectiles_to_spawn.push(QueuedProjectile {
+            pos: bolt_pos,
+            vel: bolt_vel,
+            radius: action.projectile_radius,
+            color: action.projectile_color,
+            gravity_scale: action.projectile_gravity_scale,
+            lifetime: impact_lifetime,
+        });
     }
 }

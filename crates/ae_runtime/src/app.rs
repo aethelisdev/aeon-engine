@@ -177,7 +177,13 @@ impl RuntimeSession {
 
         match pause_transition {
             PauseTransition::EnteredPause => self.set_cursor_grab(false),
-            PauseTransition::ExitedPause if !self.world_info.is_2d => self.set_cursor_grab(true),
+            PauseTransition::ExitedPause
+                if self
+                    .sim
+                    .camera_wants_cursor_lock(&self.core.world, self.world_info.is_2d) =>
+            {
+                self.set_cursor_grab(true);
+            }
             PauseTransition::ExitedPause | PauseTransition::Unchanged { .. } => {}
         }
 
@@ -267,7 +273,10 @@ impl RuntimeSession {
                     0.0,
                 );
                 cmd.apply(&mut self.core.world);
-                if !prepared.is_2d {
+                if self
+                    .sim
+                    .camera_wants_cursor_lock(&self.core.world, prepared.is_2d)
+                {
                     self.set_cursor_grab(true);
                 }
                 self.core.input.clear_mouse_delta();
@@ -367,7 +376,9 @@ impl ApplicationHandler for DesktopPlayerApp {
                 if button == winit::event::MouseButton::Left
                     && state == ElementState::Pressed
                     && !session.is_cursor_grabbed
-                    && !session.world_info.is_2d
+                    && session
+                        .sim
+                        .camera_wants_cursor_lock(&session.core.world, session.world_info.is_2d)
                     && !is_paused
                 {
                     session.set_cursor_grab(true);

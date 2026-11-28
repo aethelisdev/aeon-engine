@@ -44,6 +44,7 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
         "CharacterController",
         CharacterController::default,
     );
+    registry.register_with_default::<CameraRig>("CameraRig", CameraRig::default);
     registry.register_with_default::<PlayerTag>("PlayerTag", PlayerTag::default);
     registry.register_with_default::<BoundingRadius>("BoundingRadius", BoundingRadius::default);
     registry.register_with_default::<BoundingBox>("BoundingBox", BoundingBox::default);

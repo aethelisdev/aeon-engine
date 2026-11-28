@@ -211,3 +211,52 @@ fn test_trigger_zone_step_on_and_step_off_elevation_cycle() {
         "Door must lower back down to original position (2.0) after player steps off"
     );
 }
+
+#[test]
+fn test_moving_platform_uses_collider_bounds_and_carries_multiple_passengers() {
+    let mut world = World::new();
+    let mut physics = PhysicsWorld::new();
+    let input = InputManager::new();
+    let mut event_bus = DynamicEventBus::new();
+
+    // Wide 20m x 20m bridge platform (half_extents = [10, 0.5, 10])
+    let _platform = world.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        Scale::new(20.0, 1.0, 20.0),
+        ae_plugin_api::Collider {
+            shape: ae_plugin_api::ColliderShape::Box {
+                half_extents: [0.5, 0.5, 0.5],
+            },
+            friction: 0.5,
+            restitution: 0.0,
+            is_sensor: false,
+        },
+        MovingPlatform::new(4.0, [0.0, 0.0, 0.0], [8.0, 0.0, 0.0]),
+    ));
+
+    // Passenger 1: far from center (x=8.0), outside legacy 2.3m hardcoded box but inside 10m deck
+    let passenger_a = world.spawn((Position::new(8.0, 0.5, 0.0), ae_plugin_api::PlayerTag));
+    // Passenger 2: CharacterController NPC on the opposite side (z=-7.0)
+    let passenger_b = world.spawn((
+        Position::new(0.0, 0.5, -7.0),
+        ae_plugin_api::CharacterController::default(),
+    ));
+
+    update_gameplay_behaviors(BehaviorRunnerParams {
+        world: &mut world,
+        physics_world: &mut physics,
+        input: &input,
+        event_bus: &mut event_bus,
+        camera_forward: cgmath::Vector3::unit_z(),
+        delta_time: 0.5,
+    });
+
+    assert!(
+        (world.get_copied::<Position>(passenger_a).unwrap().x - 10.0).abs() < 0.05,
+        "Passenger on wide platform edge must be carried by platform delta"
+    );
+    assert!(
+        (world.get_copied::<Position>(passenger_b).unwrap().x - 2.0).abs() < 0.05,
+        "Multiple CharacterController passengers must be carried"
+    );
+}

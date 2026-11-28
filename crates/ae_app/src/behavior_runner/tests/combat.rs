@@ -220,6 +220,7 @@ fn test_character_action_cooldown_and_speed() {
             cooldown: 1.0,
             timer: 0.0,
             axis: [0.0, 0.0, -1.0],
+            ..Default::default()
         },
     ));
 
@@ -324,6 +325,7 @@ fn test_character_action_shoots_and_pushes_dynamic_cube() {
             cooldown: 0.5,
             timer: 0.0,
             axis: [0.0, 0.0, 1.0],
+            ..Default::default()
         },
     ));
 
@@ -405,5 +407,73 @@ fn test_character_action_shoots_and_pushes_dynamic_cube() {
         cube_pos.z > 6.1,
         "Dynamic cube position must advance along +Z after being shot, got {}",
         cube_pos.z
+    );
+}
+
+#[test]
+fn test_character_action_hitscan_entity_aim_skips_projectile_spawn() {
+    let mut world = World::new();
+    let mut physics = PhysicsWorld::new();
+    let mut input = InputManager::new();
+    let mut event_bus = DynamicEventBus::new();
+
+    // Shooter aiming along local +X without camera aim and without projectile spawning
+    let shooter = world.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        Rotation::identity(),
+        ae_plugin_api::CharacterAction {
+            axis: [1.0, 0.0, 0.0],
+            origin_offset: [0.0, 0.5, 0.0],
+            max_range: 25.0,
+            damage: 42.0,
+            impulse: 0.0,
+            use_camera_aim: false,
+            spawn_projectile: false,
+            ..Default::default()
+        },
+    ));
+    let target = world.spawn((
+        Position::new(5.0, 0.5, 0.0),
+        Rotation::identity(),
+        RigidBody {
+            body_type: RigidBodyType::Static,
+            mass: 0.0,
+            gravity_scale: 0.0,
+        },
+        Collider {
+            shape: ColliderShape::Box {
+                half_extents: [0.5, 0.5, 0.5],
+            },
+            friction: 0.5,
+            restitution: 0.0,
+            is_sensor: false,
+        },
+    ));
+
+    physics.step(&mut world, |_| None, 0.016, &mut event_bus);
+    input.process_mouse_button_event(ae_input::MouseButton::Left, ae_input::ElementState::Pressed);
+
+    update_gameplay_behaviors(BehaviorRunnerParams {
+        world: &mut world,
+        physics_world: &mut physics,
+        input: &input,
+        event_bus: &mut event_bus,
+        // Camera looks in -Z, proving use_camera_aim=false uses shooter's +X axis instead
+        camera_forward: -cgmath::Vector3::unit_z(),
+        delta_time: 0.016,
+    });
+
+    let hits = event_bus.receive::<RaycastHitEvent>().expect("hit event");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].shooter, Some(shooter));
+    assert_eq!(hits[0].target, target);
+    assert_eq!(hits[0].damage, 42.0);
+    assert_eq!(
+        world
+            .query::<&ae_plugin_api::EphemeralProjectile>()
+            .iter()
+            .count(),
+        0,
+        "spawn_projectile=false must execute pure hitscan without spawning projectile entities"
     );
 }

@@ -148,27 +148,104 @@ impl Default for DestructibleTarget {
     }
 }
 
-/// Character weapon and world interaction behavior component for shooting raycasts and spawning projectiles.
+const fn default_origin_offset() -> [f32; 3] {
+    [0.0, 1.5, 0.0]
+}
+
+const fn default_max_range() -> f32 {
+    100.0
+}
+
+const fn default_damage() -> f32 {
+    25.0
+}
+
+const fn default_impulse() -> f32 {
+    17.5
+}
+
+const fn default_use_camera_aim() -> bool {
+    true
+}
+
+const fn default_spawn_projectile() -> bool {
+    true
+}
+
+const fn default_projectile_radius() -> f32 {
+    0.2
+}
+
+const fn default_projectile_color() -> [f32; 4] {
+    [1.0, 0.85, 0.15, 1.0]
+}
+
+const fn default_projectile_lifetime() -> f32 {
+    1.5
+}
+
+/// Configurable character combat/interaction component supporting hitscan raycasts, physical
+/// impulses, and optional spawned projectiles.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CharacterAction {
-    /// Raycast range or projectile ejection speed.
+    /// Projectile ejection speed in world units per second.
     pub speed: f32,
-    /// Fire direction axis relative to camera or forward transform.
+    /// Local or world fire direction axis used when `use_camera_aim` is `false`.
     pub axis: [f32; 3],
-    /// Cooldown period between consecutive weapon actions in seconds.
+    /// Cooldown period between consecutive actions in seconds.
     pub cooldown: f32,
-    /// Current timer accumulator for weapon cooldown gating.
+    /// Remaining cooldown accumulator in seconds.
     pub timer: f32,
+    /// Local origin offset from entity position where raycasts/projectiles originate.
+    #[serde(default = "default_origin_offset")]
+    pub origin_offset: [f32; 3],
+    /// Maximum raycast range in world units (`0.0` disables hitscan raycast).
+    #[serde(default = "default_max_range")]
+    pub max_range: f32,
+    /// Damage payload emitted in `RaycastHitEvent`.
+    #[serde(default = "default_damage")]
+    pub damage: f32,
+    /// Linear impulse magnitude applied to dynamic hit targets.
+    #[serde(default = "default_impulse")]
+    pub impulse: f32,
+    /// Fires along active camera forward when `true`, or along entity-rotated `axis` when `false`.
+    #[serde(default = "default_use_camera_aim")]
+    pub use_camera_aim: bool,
+    /// Spawns a visual sensor projectile entity when `true`, or acts as pure hitscan/melee when `false`.
+    #[serde(default = "default_spawn_projectile")]
+    pub spawn_projectile: bool,
+    /// Radius of the spawned projectile sphere and collider.
+    #[serde(default = "default_projectile_radius")]
+    pub projectile_radius: f32,
+    /// RGBA tint applied to spawned projectiles.
+    #[serde(default = "default_projectile_color")]
+    pub projectile_color: [f32; 4],
+    /// Maximum flight lifetime in seconds when the raycast misses.
+    #[serde(default = "default_projectile_lifetime")]
+    pub projectile_lifetime: f32,
+    /// Gravity multiplier applied to spawned projectiles (`0.0` for straight trajectories).
+    #[serde(default)]
+    pub projectile_gravity_scale: f32,
 }
 
 impl CharacterAction {
-    /// Creates a new `CharacterAction` component with default weapon parameters.
+    /// Creates a new `CharacterAction` component with default configurable weapon parameters.
     pub fn new() -> Self {
         Self {
             speed: 50.0,
             axis: [0.0, 0.0, -1.0],
             cooldown: 0.2,
             timer: 0.0,
+            origin_offset: default_origin_offset(),
+            max_range: default_max_range(),
+            damage: default_damage(),
+            impulse: default_impulse(),
+            use_camera_aim: true,
+            spawn_projectile: true,
+            projectile_radius: default_projectile_radius(),
+            projectile_color: default_projectile_color(),
+            projectile_lifetime: default_projectile_lifetime(),
+            projectile_gravity_scale: 0.0,
         }
     }
 }
