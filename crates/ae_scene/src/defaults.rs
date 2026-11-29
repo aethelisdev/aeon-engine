@@ -65,7 +65,7 @@ pub fn spawn_default_3d_scene(world: &mut World) {
         PlayerTag,
         Name("Dynamic Cube".to_string()),
         Shape::Cube,
-        Position::new(0.0, 5.0, 0.0),
+        Position::new(0.0, 2.5, 0.0),
         Rotation::identity(),
         Scale::one(),
         Color::soft_blue(),

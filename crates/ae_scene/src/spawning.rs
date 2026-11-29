@@ -379,7 +379,7 @@ pub fn spawn_phase1_sandbox(world: &mut World) -> Entity {
         Name("Player Character".to_string()),
         Position::new(0.0, 2.0, 8.0),
         Rotation::identity(),
-        Scale::one(),
+        Scale::new(0.4 / 0.35, 1.8, 0.4 / 0.35),
         Shape::Capsule,
         Color::soft_blue(),
         CharacterController::default(),
@@ -387,8 +387,8 @@ pub fn spawn_phase1_sandbox(world: &mut World) -> Entity {
         Velocity::zero(),
         Collider {
             shape: ColliderShape::Capsule {
-                half_height: 0.5,
-                radius: 0.4,
+                half_height: 0.15,
+                radius: 0.35,
                 center_y: 0.0,
             },
             friction: 0.7,

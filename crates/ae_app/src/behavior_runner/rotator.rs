@@ -15,6 +15,19 @@ pub fn update_rotators(
     dt: f32,
     dirty_entities: &mut Vec<Entity>,
 ) {
+    let mut missing_rotation = Vec::new();
+    for (ent, (_, rot_opt)) in world
+        .query::<(Entity, (&Rotator, Option<&Rotation>))>()
+        .iter()
+    {
+        if rot_opt.is_none() {
+            missing_rotation.push(ent);
+        }
+    }
+    for ent in missing_rotation {
+        let _ = world.insert_one(ent, Rotation::identity());
+    }
+
     for (ent, rot, rotator) in world.query_mut::<(Entity, &mut Rotation, &Rotator)>() {
         let speed = rotator.speed;
         let axis = rotator.axis;
