@@ -33,15 +33,49 @@ struct ProjectEntryConfig {
     entry_scene: Option<String>,
 }
 
-/// Runtime startup arguments accepted by the standalone `ae_runtime` desktop executable.
+/// Runtime startup arguments accepted by the standalone `ae_runtime` executable or mobile host.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuntimeLaunchArgs {
     /// Optional explicit `.aepak` container path (`--pak <PATH>`).
     pub pak_path: Option<PathBuf>,
+    /// Optional preloaded `.aepak` byte buffer (used by Android `AssetManager` and memory tests).
+    pub pak_bytes: Option<Arc<[u8]>>,
     /// Optional explicit `.aeworld` virtual or filesystem path (`--world <PATH>`).
     pub world_path: Option<String>,
     /// Optional writable directory storing `.aesave` slots (`--save-dir <PATH>`).
     pub save_dir: Option<PathBuf>,
+}
+
+/// Builds [`RuntimeLaunchArgs`] from an Android [`android_activity::AndroidApp`] by streaming
+/// `game.aepak` from the APK's native `AssetManager` and directing `.aesave` writes into the app's
+/// sandboxed internal storage (`internal_data_path`).
+///
+/// # Errors
+/// Returns an error string if `game.aepak` fails to read from `AssetManager`.
+#[cfg(target_os = "android")]
+pub fn launch_args_from_android_app(
+    app: &android_activity::AndroidApp,
+) -> Result<RuntimeLaunchArgs, String> {
+    use std::io::Read;
+
+    let save_dir = app
+        .internal_data_path()
+        .map(|base| base.join("Saved").join("SaveGames"));
+    let mut pak_bytes = None;
+    if let Some(mut asset) = app.asset_manager().open(c"game.aepak") {
+        let mut buf = Vec::with_capacity(asset.length());
+        asset
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Failed to stream assets/game.aepak from APK: {e}"))?;
+        pak_bytes = Some(Arc::from(buf));
+    }
+
+    Ok(RuntimeLaunchArgs {
+        pak_path: None,
+        pak_bytes,
+        world_path: None,
+        save_dir,
+    })
 }
 
 impl RuntimeLaunchArgs {
@@ -93,6 +127,11 @@ pub fn discover_vfs_and_entry(
         Arc::new(
             PakFileVfsProvider::open(explicit)
                 .map_err(|e| format!("Failed to open pak '{}': {e}", explicit.display()))?,
+        )
+    } else if let Some(ref pak_bytes) = args.pak_bytes {
+        Arc::new(
+            PakMemoryVfsProvider::from_shared_bytes(Arc::clone(pak_bytes))
+                .map_err(|e| format!("Failed to mount preloaded game pak: {e}"))?,
         )
     } else if let Some(ref path) = exe_pak
         && path.is_file()
@@ -304,5 +343,37 @@ mod tests {
         assert_eq!(decoded.total_entity_count(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_discover_vfs_mounts_pak_bytes_save_dir_and_rejects_corrupt_pak() {
+        let mut builder = PakBuilder::new();
+        builder.add_asset(
+            "aeon_project.json",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            br#"{"entry_scene":"Worlds/MobileStart/world.aeworld"}"#.to_vec(),
+        );
+        let pak_bytes: Arc<[u8]> = Arc::from(builder.build_to_vec().expect("build memory pak"));
+        let android_save_dir = PathBuf::from("/data/user/0/dev.aeon.game/files/Saved/SaveGames");
+
+        let args = RuntimeLaunchArgs {
+            pak_path: None,
+            pak_bytes: Some(pak_bytes),
+            world_path: None,
+            save_dir: Some(android_save_dir.clone()),
+        };
+
+        let (vfs, entry, save_dir) =
+            discover_vfs_and_entry(&args, None).expect("discover memory pak vfs");
+        assert_eq!(entry, "Worlds/MobileStart/world.aeworld");
+        assert_eq!(save_dir, android_save_dir);
+        assert!(vfs.exists("aeon_project.json"));
+
+        let bad_args = RuntimeLaunchArgs {
+            pak_bytes: Some(Arc::from(b"CORRUPT_PAK".as_slice())),
+            ..RuntimeLaunchArgs::default()
+        };
+        assert!(discover_vfs_and_entry(&bad_args, None).is_err());
     }
 }

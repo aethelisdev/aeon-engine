@@ -40,6 +40,7 @@ members = [
     "crates/ae_mcp",
     "crates/ae_export",
     "crates/ae_runtime",
+    "crates/ae_runtime_android",
     "crates/ae_editor_app",
     "crates/irisui/irisui-core",
     "crates/irisui/irisui-dock",

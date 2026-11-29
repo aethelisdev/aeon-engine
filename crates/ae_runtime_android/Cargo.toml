@@ -1,0 +1,50 @@
+[package]
+name = "ae_runtime_android"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Isolated Android GameActivity cdylib entrypoint forwarding into pure-safe ae_runtime"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[features]
+default = []
+static-game-logic = ["ae_runtime/static-game-logic"]
+
+[dependencies]
+ae_runtime = { path = "../ae_runtime" }
+env_logger = "0.11.11"
+log = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6.1", features = ["game-activity"] }
+
+# Isolated single-symbol ABI exemption: Rust 2024 requires `#[unsafe(no_mangle)]`
+# on `android_main(AndroidApp)` for the Android native loader; zero `unsafe` blocks exist in source.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+allow_attributes = "deny"
+clone_on_ref_ptr = "deny"
+disallowed_types = "deny"
+mem_forget = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+clone_on_copy = "deny"
+redundant_clone = "deny"
+cloned_instead_of_copied = "deny"
+unnecessary_to_owned = "deny"
+manual_clamp = "deny"
+if_same_then_else = "deny"
+needless_range_loop = "deny"
+needless_borrow = "deny"
+redundant_closure = "deny"
+redundant_pattern_matching = "deny"
+single_match = "deny"
+match_like_matches_macro = "deny"
+disallowed_methods = "warn"

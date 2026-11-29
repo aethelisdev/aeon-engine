@@ -20,11 +20,11 @@ use ae_plugin_host::PluginManager;
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::{OverlayRenderer, RenderFrameParams, RenderOptions, RenderState};
 use ae_time::FramePacer;
-use ae_ui::{RuntimeHudOverlay, RuntimePauseAction};
+use ae_ui::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
 use std::collections::HashSet;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
-use winit::event::{DeviceEvent, ElementState, WindowEvent};
+use winit::event::{DeviceEvent, ElementState, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
@@ -99,6 +99,7 @@ impl RuntimeSession {
         attach_static_game_logic(&mut plugin_manager);
 
         let mut input = InputManager::new();
+        input.set_touch_viewport(win_size.width, win_size.height, f64::from(scale));
         if let Ok(raw_input) = streaming.vfs().read_bytes("Config/input.json") {
             match std::str::from_utf8(&raw_input)
                 .map_err(|e| e.to_string())
@@ -297,13 +298,53 @@ struct DesktopPlayerApp {
 }
 
 impl ApplicationHandler for DesktopPlayerApp {
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(session) = self.session.as_mut() {
+            session.core.input.clear_pressed_keys();
+            session.set_cursor_grab(false);
+            session.render.suspend_surface();
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.session.is_some() {
+        if let Some(session) = self.session.as_mut() {
+            if session.render.has_surface() {
+                return;
+            }
+            let attrs = WindowAttributes::default()
+                .with_title("Aeon Engine Runtime")
+                .with_maximized(!cfg!(target_os = "android"));
+            let Ok(win) = event_loop.create_window(attrs) else {
+                event_loop.exit();
+                return;
+            };
+            let window = Arc::new(win);
+            let size = window.inner_size();
+            let scale = window.scale_factor();
+            if let Err(err) =
+                session
+                    .render
+                    .recreate_surface(Arc::clone(&window), size.width, size.height)
+            {
+                log::error!("Failed to recreate WGPU surface on resume: {err}");
+                event_loop.exit();
+                return;
+            }
+            session
+                .hud_overlay
+                .resize((size.width, size.height), scale as f32);
+            session
+                .core
+                .input
+                .set_touch_viewport(size.width, size.height, scale);
+            session.window = window;
+            session.window.request_redraw();
+            self.frame_pacer.reset();
             return;
         }
         let attrs = WindowAttributes::default()
             .with_title("Aeon Engine Runtime")
-            .with_maximized(true);
+            .with_maximized(!cfg!(target_os = "android"));
         let Ok(win) = event_loop.create_window(attrs) else {
             event_loop.exit();
             return;
@@ -334,11 +375,15 @@ impl ApplicationHandler for DesktopPlayerApp {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
+                let scale = session.window.scale_factor();
                 session.render.resize_dimensions(size.width, size.height);
-                session.hud_overlay.resize(
-                    (size.width, size.height),
-                    session.window.scale_factor() as f32,
-                );
+                session
+                    .hud_overlay
+                    .resize((size.width, size.height), scale as f32);
+                session
+                    .core
+                    .input
+                    .set_touch_viewport(size.width, size.height, scale);
             }
             WindowEvent::Focused(false) => session.core.input.clear_pressed_keys(),
             WindowEvent::KeyboardInput { event, .. } => {
@@ -357,6 +402,24 @@ impl ApplicationHandler for DesktopPlayerApp {
                     .core
                     .input
                     .process_cursor_moved(position.x, position.y);
+            }
+            WindowEvent::Touch(touch) => {
+                let size = session.window.inner_size();
+                let scale = session.window.scale_factor();
+                session
+                    .core
+                    .input
+                    .set_touch_viewport(size.width, size.height, scale);
+                session.hud_overlay.handle_touch_event(
+                    to_overlay_touch_phase(touch.phase),
+                    touch.id,
+                    touch.location.x,
+                    touch.location.y,
+                    is_paused,
+                );
+                if !is_paused {
+                    session.core.input.process_touch_event(touch);
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (dx, dy) = match delta {
@@ -447,4 +510,43 @@ pub fn run_desktop_player(
     event_loop
         .run_app(&mut app)
         .map_err(|e| format!("EventLoop error: {e}"))
+}
+
+/// Runs the standalone Android `GameActivity` player event loop backed by `AssetManager` VFS
+/// and internal storage save routing.
+///
+/// # Errors
+/// Returns a diagnostic string if APK asset loading, event loop construction, or execution fails.
+#[cfg(target_os = "android")]
+pub fn run_android_player(
+    android_app: android_activity::AndroidApp,
+    embedded_pak: Option<&'static [u8]>,
+) -> Result<(), String> {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+
+    let args = crate::world_loader::launch_args_from_android_app(&android_app)?;
+    let event_loop = EventLoop::builder()
+        .with_android_app(android_app)
+        .build()
+        .map_err(|e| format!("Android EventLoop init failed: {e}"))?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = DesktopPlayerApp {
+        args,
+        embedded_pak,
+        session: None,
+        frame_pacer: FramePacer::new(),
+    };
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| format!("Android EventLoop error: {e}"))
+}
+
+#[inline]
+const fn to_overlay_touch_phase(phase: TouchPhase) -> OverlayTouchPhase {
+    match phase {
+        TouchPhase::Started => OverlayTouchPhase::Started,
+        TouchPhase::Moved => OverlayTouchPhase::Moved,
+        TouchPhase::Ended => OverlayTouchPhase::Ended,
+        TouchPhase::Cancelled => OverlayTouchPhase::Cancelled,
+    }
 }

@@ -15,8 +15,12 @@ pub use ae_app::{
     step_player_movement, update_gameplay_behaviors, update_gameplay_behaviors_with_config,
     update_skeletal_animations,
 };
+#[cfg(target_os = "android")]
+pub use app::run_android_player;
 pub use app::{RuntimeSession, run_desktop_player};
 pub use static_plugin::{StaticGameLogicBackend, StaticUpdateFn, attach_static_game_logic};
+#[cfg(target_os = "android")]
+pub use world_loader::launch_args_from_android_app;
 pub use world_loader::{
     LoadedRuntimeWorld, RuntimeLaunchArgs, discover_vfs_and_entry, load_world_into_runtime,
     resolve_entry_world_path,

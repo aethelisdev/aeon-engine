@@ -500,6 +500,7 @@ dependencies = [
  "ae_transform",
  "ae_ui",
  "ae_world",
+ "android-activity",
  "env_logger",
  "game_logic",
  "jemallocator",
@@ -510,6 +511,16 @@ dependencies = [
  "spin_sleep",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "ae_runtime_android"
+version = "0.1.0"
+dependencies = [
+ "ae_runtime",
+ "android-activity",
+ "env_logger",
+ "log",
 ]
 
 [[package]]
@@ -696,6 +707,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys 0.6.0+11769913",
  "num_enum",
+ "simd_cesu8",
  "thiserror 2.0.21",
 ]
 

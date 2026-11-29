@@ -178,11 +178,19 @@ impl PakMemoryVfsProvider {
     /// # Errors
     /// Returns [`WorldIoError`] if the header or TOC CRC32 verification fails.
     pub fn from_bytes(bytes: Vec<u8>) -> WorldResult<Self> {
-        let arc_bytes: Arc<[u8]> = Arc::from(bytes);
-        let mut cursor = Cursor::new(&*arc_bytes);
+        Self::from_shared_bytes(Arc::from(bytes))
+    }
+
+    /// Parses and validates a pre-shared `Arc<[u8]>` `.aepak` buffer into a lock-free [`VfsProvider`]
+    /// without duplicating backing archive memory.
+    ///
+    /// # Errors
+    /// Returns [`WorldIoError`] if the header or TOC CRC32 verification fails.
+    pub fn from_shared_bytes(bytes: Arc<[u8]>) -> WorldResult<Self> {
+        let mut cursor = Cursor::new(&*bytes);
         let index = read_pak_index(&mut cursor)?;
         Ok(Self {
-            bytes: arc_bytes,
+            bytes,
             index: Arc::new(index),
         })
     }
