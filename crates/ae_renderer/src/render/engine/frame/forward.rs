@@ -697,12 +697,11 @@ impl RenderState {
         ctx: &ForwardPassContext<'a>,
         tracker: &mut RenderPassTracker,
     ) {
+        let Some(ref wireframe_pipeline) = self.pipelines.wireframe_pipeline else {
+            return;
+        };
         tracker.reset_model_buffers();
-        tracker.set_pipeline(
-            pass,
-            ActivePipeline::Wireframe,
-            &self.pipelines.wireframe_pipeline,
-        );
+        tracker.set_pipeline(pass, ActivePipeline::Wireframe, wireframe_pipeline);
         tracker.bind_texture(
             pass,
             BoundTextureKey::DefaultWhite,

@@ -14,7 +14,8 @@ pub struct PipelineManager {
     pub cutout_pipeline: wgpu::RenderPipeline,
     pub cutout_pipeline_cw: wgpu::RenderPipeline,
     pub transparent_pipeline: wgpu::RenderPipeline,
-    pub wireframe_pipeline: wgpu::RenderPipeline,
+    /// Optional line-polygon wireframe pipeline (available when `POLYGON_MODE_LINE` is supported).
+    pub wireframe_pipeline: Option<wgpu::RenderPipeline>,
     pub sprite_pipeline: wgpu::RenderPipeline,
     pub grid_pipeline: wgpu::RenderPipeline,
     pub sky_pipeline: wgpu::RenderPipeline,

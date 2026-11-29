@@ -12,7 +12,7 @@ pub(crate) struct PbrPipelines {
     pub cutout_pipeline: wgpu::RenderPipeline,
     pub cutout_pipeline_cw: wgpu::RenderPipeline,
     pub transparent_pipeline: wgpu::RenderPipeline,
-    pub wireframe_pipeline: wgpu::RenderPipeline,
+    pub wireframe_pipeline: Option<wgpu::RenderPipeline>,
 }
 
 /// Bind group layouts and render target state required to compile [`PbrPipelines`].
@@ -165,19 +165,24 @@ pub(crate) fn create_pbr_pipelines(
             depth_write_enabled: false,
             depth_bias: wgpu::DepthBiasState::default(),
         }),
-        wireframe_pipeline: build(PbrVariantSpec {
-            label: "Wireframe Pipeline",
-            fragment_entry: "fs_main",
-            blend: wgpu::BlendState::ALPHA_BLENDING,
-            front_face: wgpu::FrontFace::Ccw,
-            cull_mode: None,
-            polygon_mode: wgpu::PolygonMode::Line,
-            depth_write_enabled: true,
-            depth_bias: wgpu::DepthBiasState {
-                constant: -2,
-                slope_scale: -2.0,
-                clamp: 0.0,
-            },
-        }),
+        wireframe_pipeline: device
+            .features()
+            .contains(wgpu::Features::POLYGON_MODE_LINE)
+            .then(|| {
+                build(PbrVariantSpec {
+                    label: "Wireframe Pipeline",
+                    fragment_entry: "fs_main",
+                    blend: wgpu::BlendState::ALPHA_BLENDING,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Line,
+                    depth_write_enabled: true,
+                    depth_bias: wgpu::DepthBiasState {
+                        constant: -2,
+                        slope_scale: -2.0,
+                        clamp: 0.0,
+                    },
+                })
+            }),
     }
 }

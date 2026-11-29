@@ -93,12 +93,15 @@ impl RenderState {
 
     /// Acquires the next swapchain surface texture, handling surface loss and reconfiguration.
     pub(crate) fn acquire_surface_frame(&self) -> Result<AcquiredFrameSurface, RenderError> {
+        let Some(ref surface) = self.surface else {
+            return Err(RenderError::SurfaceLost);
+        };
         let acquire_start = std::time::Instant::now();
-        let output = match self.surface.get_current_texture() {
+        let output = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex)
             | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
+                surface.configure(&self.device, &self.config);
                 return Err(RenderError::SurfaceLost);
             }
             other => return Err(RenderError::Other(format!("{:?}", other))),

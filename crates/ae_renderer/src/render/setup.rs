@@ -69,7 +69,7 @@ impl RenderState {
 
         let surface = instance
             .create_surface(target)
-            .expect("Failed to create surface");
+            .map_err(|e| format!("Failed to create WGPU surface: {e}"))?;
 
         let adapter_opt = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -91,10 +91,13 @@ impl RenderState {
             }
         };
 
+        let optional_features = wgpu::Features::POLYGON_MODE_LINE
+            | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+        let supported_features = adapter.features() & optional_features;
+
         let device_result = adapter
             .request_device(&wgpu::DeviceDescriptor {
-                required_features: wgpu::Features::POLYGON_MODE_LINE
-                    | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
+                required_features: supported_features,
                 required_limits: adapter.limits(),
                 label: None,
                 memory_hints: wgpu::MemoryHints::Performance,
@@ -121,12 +124,20 @@ impl RenderState {
         };
 
         let surface_caps = surface.get_capabilities(&adapter);
+        let fallback_format = *surface_caps
+            .formats
+            .first()
+            .ok_or_else(|| "Swapchain surface reported no supported texture formats".to_string())?;
         let surface_format = surface_caps
             .formats
             .iter()
             .copied()
             .find(|f| f.is_srgb())
-            .unwrap_or(surface_caps.formats[0]);
+            .unwrap_or(fallback_format);
+        let alpha_mode = *surface_caps
+            .alpha_modes
+            .first()
+            .ok_or_else(|| "Swapchain surface reported no supported alpha modes".to_string())?;
         let supported_present_modes = surface_caps.present_modes;
         let present_mode =
             choose_present_mode(graphics_settings.fps_limit, &supported_present_modes);
@@ -137,7 +148,7 @@ impl RenderState {
             width: size.width.max(1),
             height: size.height.max(1),
             present_mode,
-            alpha_mode: surface_caps.alpha_modes[0],
+            alpha_mode,
             view_formats: vec![],
             // Frame latency: 2 for all modes — enables double-buffered CPU-GPU pipelining.
             // CPU prepares frame N while GPU renders frame N-1, maximizing throughput.
@@ -214,7 +225,8 @@ impl RenderState {
         let adapter_info = adapter.get_info();
 
         let state = Self {
-            surface,
+            instance,
+            surface: Some(surface),
             device,
             queue,
             config,
@@ -239,6 +251,45 @@ impl RenderState {
         Ok((state, camera))
     }
 
+    /// Drops the active swapchain surface when the mobile/window surface is suspended
+    /// (such as Android `Suspended` lifecycle) so no dangling native window handle remains bound.
+    pub fn suspend_surface(&mut self) {
+        self.surface = None;
+    }
+
+    /// Recreates and configures the swapchain surface from a fresh native window target
+    /// (used after Android `Resumed` restores the native activity window).
+    ///
+    /// # Errors
+    /// Returns an error string if the underlying backend fails to construct the new surface.
+    pub fn recreate_surface(
+        &mut self,
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
+        let surface = self
+            .instance
+            .create_surface(target)
+            .map_err(|e| format!("Failed to recreate WGPU surface on resume: {e}"))?;
+        let clamped_w = width.max(1);
+        let clamped_h = height.max(1);
+        self.size = super::engine::RenderSurfaceSize::new(clamped_w, clamped_h);
+        self.config.width = clamped_w;
+        self.config.height = clamped_h;
+        surface.configure(&self.device, &self.config);
+        self.post_process
+            .resize(&self.device, &self.config, self.post_process.msaa_samples);
+        self.surface = Some(surface);
+        Ok(())
+    }
+
+    /// Returns `true` when an active swapchain surface is currently bound.
+    #[must_use]
+    pub fn has_surface(&self) -> bool {
+        self.surface.is_some()
+    }
+
     /// Reconfigures the surface and resizes all render targets (MSAA, depth, bloom)
     /// from raw `(width, height)` dimensions without requiring `winit` types in callers.
     pub fn resize_dimensions(&mut self, width: u32, height: u32) {
@@ -251,7 +302,9 @@ impl RenderState {
         if width > 0 && height > 0 {
             self.config.width = width;
             self.config.height = height;
-            self.surface.configure(&self.device, &self.config);
+            if let Some(ref surface) = self.surface {
+                surface.configure(&self.device, &self.config);
+            }
             self.post_process
                 .resize(&self.device, &self.config, self.post_process.msaa_samples);
         }
@@ -303,7 +356,9 @@ impl RenderState {
         {
             self.config.present_mode = new_present_mode;
             self.config.desired_maximum_frame_latency = new_latency;
-            self.surface.configure(&self.device, &self.config);
+            if let Some(ref surface) = self.surface {
+                surface.configure(&self.device, &self.config);
+            }
             log::info!(
                 "Present mode changed to {:?} (available: {:?}), frame latency={}",
                 new_present_mode,

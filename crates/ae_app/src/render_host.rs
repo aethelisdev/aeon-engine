@@ -161,6 +161,35 @@ impl RenderHost {
         }
     }
 
+    /// Drops the bound swapchain surface during mobile lifecycle suspension (`Suspended`).
+    pub fn suspend_surface(&mut self) {
+        self.render_state.suspend_surface();
+    }
+
+    /// Recreates the swapchain surface from a resumed window target and updates camera aspect.
+    ///
+    /// # Errors
+    /// Returns an error string if the GPU backend fails to rebind the window surface.
+    pub fn recreate_surface(
+        &mut self,
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
+        self.render_state.recreate_surface(target, width, height)?;
+        if width > 0 && height > 0 {
+            self.camera.aspect = width as f32 / height as f32;
+        }
+        Ok(())
+    }
+
+    /// Returns `true` while an active swapchain surface is bound to the renderer.
+    #[inline]
+    #[must_use]
+    pub fn has_surface(&self) -> bool {
+        self.render_state.has_surface()
+    }
+
     /// Updates swapchain size and perspective aspect ratio for physical `(width, height)`.
     pub fn resize_dimensions(&mut self, width: u32, height: u32) {
         self.render_state.resize_dimensions(width, height);

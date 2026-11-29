@@ -79,7 +79,8 @@ pub struct RenderOptions {
 /// Central render state owning all WGPU resources: device, queue, surface,
 /// pipeline manager, uniforms, geometry system, post-processing, and shadow cascades.
 pub struct RenderState {
-    pub surface: wgpu::Surface<'static>,
+    pub instance: wgpu::Instance,
+    pub surface: Option<wgpu::Surface<'static>>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub config: wgpu::SurfaceConfiguration,
