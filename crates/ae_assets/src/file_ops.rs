@@ -106,6 +106,7 @@ pub fn open_in_file_explorer(path: &Path) -> std::io::Result<()> {
             .arg(path.to_string_lossy().as_ref())
             .spawn()?;
     }
+    let _ = path;
     Ok(())
 }
 
