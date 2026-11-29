@@ -132,6 +132,26 @@ pub fn resolve_click_target<H: McpHost + ?Sized>(
     host: &H,
     params: &Value,
 ) -> Result<Point, String> {
+    if let Some(target_val) = params.get("target") {
+        let index = params.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        match target_val {
+            Value::Array(arr) => {
+                if arr.len() >= 2
+                    && let (Some(x), Some(y)) = (arr[0].as_f64(), arr[1].as_f64())
+                {
+                    return Ok(Point::new(x as f32, y as f32));
+                }
+            }
+            Value::String(name) => {
+                return resolve_name_center(host, name, index);
+            }
+            Value::Object(_) => {
+                return resolve_click_target(host, target_val);
+            }
+            _ => {}
+        }
+    }
+
     if let Some(arr) = params.get("point").and_then(Value::as_array)
         && arr.len() >= 2
         && let (Some(x), Some(y)) = (arr[0].as_f64(), arr[1].as_f64())
@@ -148,7 +168,7 @@ pub fn resolve_click_target<H: McpHost + ?Sized>(
         return resolve_name_center(host, name, idx);
     }
 
-    Err("Target requires 'point': [x, y], 'tag', or 'name'".to_string())
+    Err("Target requires 'point': [x, y], 'tag', 'name', or 'target'".to_string())
 }
 
 fn resolve_tag_center<H: McpHost + ?Sized>(host: &H, tag: u64) -> Result<Point, String> {
@@ -180,6 +200,20 @@ fn resolve_name_center<H: McpHost + ?Sized>(
 pub fn parse_winit_key_code(raw: &str) -> Option<WinitKeyCode> {
     if let Some((_, _, Some(winit_code))) = parse_key_spec(raw) {
         return Some(winit_code);
+    }
+    if let Some(suffix) = raw.strip_prefix("Key")
+        && suffix.len() == 1
+        && let Some(ch) = suffix.chars().next()
+        && ch.is_ascii_alphabetic()
+    {
+        return char_to_winit_key(ch);
+    }
+    if let Some(suffix) = raw.strip_prefix("Digit")
+        && suffix.len() == 1
+        && let Some(ch) = suffix.chars().next()
+        && ch.is_ascii_digit()
+    {
+        return char_to_winit_key(ch);
     }
     match raw {
         "Shift" | "ShiftLeft" => Some(WinitKeyCode::ShiftLeft),
@@ -290,5 +324,169 @@ mod tests {
 
         assert!(parse_key_spec("").is_none());
         assert!(parse_key_spec("InvalidMultiCharKey").is_none());
+    }
+
+    #[test]
+    fn test_parse_winit_key_code_dom_and_short_forms() {
+        assert_eq!(parse_winit_key_code("KeyF"), Some(WinitKeyCode::KeyF));
+        assert_eq!(parse_winit_key_code("f"), Some(WinitKeyCode::KeyF));
+        assert_eq!(parse_winit_key_code("Digit7"), Some(WinitKeyCode::Digit7));
+        assert_eq!(
+            parse_winit_key_code("ShiftLeft"),
+            Some(WinitKeyCode::ShiftLeft)
+        );
+        assert_eq!(parse_winit_key_code("Key123"), None);
+        assert_eq!(parse_winit_key_code("DigitX"), None);
+    }
+
+    #[test]
+    fn test_resolve_click_target_supports_top_level_and_wrapped_target() {
+        use crate::host::*;
+        use irisui::workbench::{UiInspectionSummary, UiTreeDump};
+
+        struct ClickStub;
+        impl McpHost for ClickStub {
+            fn health_snapshot(&self) -> McpHealthSnapshot {
+                unreachable!()
+            }
+            fn ui_inspection_summary(&self) -> UiInspectionSummary {
+                unreachable!()
+            }
+            fn inspect_ui_nodes(&self, _: Option<u64>, _: Option<&str>, _: bool) -> UiTreeDump {
+                unreachable!()
+            }
+            fn resolve_tag_rect(&self, _: u64) -> Option<irisui::core::Rect> {
+                Some(irisui::core::Rect::new(10.0, 20.0, 40.0, 10.0))
+            }
+            fn resolve_widget_rect(&self, name: &str, _: usize) -> Option<irisui::core::Rect> {
+                (name == "Hierarchy").then(|| irisui::core::Rect::new(100.0, 200.0, 80.0, 20.0))
+            }
+            fn floating_windows(&self) -> Vec<crate::McpFloatingWindow> {
+                Vec::new()
+            }
+            fn logical_screen_size(&self) -> Option<[f32; 2]> {
+                None
+            }
+            fn dispatch_ui_event(&mut self, _: &irisui::core::UiEvent) -> bool {
+                false
+            }
+            fn inject_shortcut_key(&mut self, _: WinitKeyCode, _: bool) {}
+            fn invalidate_ui(&mut self, _: bool) {}
+            fn request_redraw(&self) {}
+            fn gpu_handles(&self) -> crate::McpGpuHandles<'_> {
+                unreachable!()
+            }
+            fn render_ui_to_view(
+                &mut self,
+                _: &mut wgpu::CommandEncoder,
+                _: &wgpu::TextureView,
+                _: (u32, u32),
+                _: f32,
+            ) {
+            }
+            fn list_entities(&self) -> (Option<u64>, Vec<crate::McpEntityInfo>) {
+                (None, Vec::new())
+            }
+            fn select_entity(&mut self, _: Option<u64>, _: Option<&str>) -> Result<u64, String> {
+                Ok(0)
+            }
+            fn inspect_entity(
+                &self,
+                _: Option<u64>,
+                _: Option<&str>,
+            ) -> Result<(u64, serde_json::Map<String, Value>), String> {
+                Ok((0, serde_json::Map::new()))
+            }
+            fn recent_logs(
+                &self,
+                _: usize,
+                _: Option<&str>,
+            ) -> Result<(u64, Vec<crate::McpLogEntry>), String> {
+                Ok((0, Vec::new()))
+            }
+            fn spawn_entity(
+                &mut self,
+                _: &crate::McpSpawnEntitySpec,
+            ) -> Result<crate::McpSpawnResult, String> {
+                unreachable!()
+            }
+            fn batch_spawn_entities(
+                &mut self,
+                _: &[crate::McpSpawnEntitySpec],
+            ) -> Result<Vec<crate::McpSpawnResult>, String> {
+                unreachable!()
+            }
+            fn set_entity_component(
+                &mut self,
+                _: Option<u64>,
+                _: Option<&str>,
+                _: &str,
+                _: &Value,
+                _: bool,
+            ) -> Result<(u64, Value), String> {
+                unreachable!()
+            }
+            fn remove_entity_component(
+                &mut self,
+                _: Option<u64>,
+                _: Option<&str>,
+                _: &str,
+            ) -> Result<(u64, bool), String> {
+                unreachable!()
+            }
+            fn despawn_entity(&mut self, _: Option<u64>, _: Option<&str>) -> Result<u64, String> {
+                unreachable!()
+            }
+            fn save_world_to_path(&mut self, _: Option<&str>) -> Result<Value, String> {
+                unreachable!()
+            }
+            fn load_world_from_path(&mut self, _: &str) -> Result<Value, String> {
+                unreachable!()
+            }
+            fn test_save_slot_roundtrip(
+                &mut self,
+                _: u16,
+                _: &str,
+            ) -> Result<crate::McpSaveSlotReport, String> {
+                unreachable!()
+            }
+            fn set_engine_mode(&mut self, _: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn inject_game_input(
+                &mut self,
+                _: &crate::McpGameInputCommand,
+            ) -> Result<Value, String> {
+                unreachable!()
+            }
+            fn run_project_export(
+                &mut self,
+                _: &crate::McpExportRequestSpec,
+            ) -> Result<Value, String> {
+                unreachable!()
+            }
+        }
+
+        let host = ClickStub;
+        assert_eq!(
+            resolve_click_target(&host, &serde_json::json!({ "point": [12.0, 34.0] })),
+            Ok(Point::new(12.0, 34.0))
+        );
+        assert_eq!(
+            resolve_click_target(&host, &serde_json::json!({ "target": [12.0, 34.0] })),
+            Ok(Point::new(12.0, 34.0))
+        );
+        assert_eq!(
+            resolve_click_target(&host, &serde_json::json!({ "target": "Hierarchy" })),
+            Ok(Point::new(140.0, 210.0))
+        );
+        assert_eq!(
+            resolve_click_target(
+                &host,
+                &serde_json::json!({ "target": { "point": [5.0, 6.0] } })
+            ),
+            Ok(Point::new(5.0, 6.0))
+        );
+        assert!(resolve_click_target(&host, &serde_json::json!({})).is_err());
     }
 }
