@@ -207,6 +207,7 @@ impl ActionMap {
                 value += b.scale;
             }
         }
+        value += input.touch_axis_contribution(axis_name);
         value.clamp(-1.0, 1.0)
     }
 

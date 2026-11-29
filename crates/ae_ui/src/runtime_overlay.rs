@@ -23,9 +23,23 @@ pub enum RuntimePauseAction {
     Exit,
 }
 
+/// Pointer-agnostic touch lifecycle phase forwarded to [`RuntimeHudOverlay::handle_touch_event`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayTouchPhase {
+    /// Touch contact began on screen.
+    Started,
+    /// Touch contact moved across the screen.
+    Moved,
+    /// Touch contact lifted cleanly.
+    Ended,
+    /// Touch sequence aborted by the OS.
+    Cancelled,
+}
+
 /// Standalone Iris UI overlay renderer for exported / standalone runtime players.
 pub struct RuntimeHudOverlay {
     host: SimpleUiHost,
+    active_touch_id: Option<u64>,
 }
 
 impl RuntimeHudOverlay {
@@ -39,6 +53,7 @@ impl RuntimeHudOverlay {
     ) -> Self {
         Self {
             host: SimpleUiHost::new(device, target_format, physical_size, scale_factor),
+            active_touch_id: None,
         }
     }
 
@@ -63,6 +78,45 @@ impl RuntimeHudOverlay {
             return;
         }
         let _ = self.host.handle_mouse_button(MouseButton::Left, pressed);
+    }
+
+    /// Maps single-finger touch contact transitions onto primary pointer move/click events
+    /// for interactive HUD/pause menu controls using physical surface coordinates.
+    ///
+    /// Ignores non-finite coordinates and secondary simultaneous fingers while the primary
+    /// touch contact remains active.
+    pub fn handle_touch_event(
+        &mut self,
+        phase: OverlayTouchPhase,
+        finger_id: u64,
+        physical_x: f64,
+        physical_y: f64,
+        is_paused: bool,
+    ) {
+        if !physical_x.is_finite() || !physical_y.is_finite() {
+            return;
+        }
+        match phase {
+            OverlayTouchPhase::Started => {
+                if is_paused && self.active_touch_id.is_none() {
+                    self.active_touch_id = Some(finger_id);
+                    self.handle_pointer_moved(physical_x, physical_y, true);
+                    self.handle_left_mouse_input(true, true);
+                }
+            }
+            OverlayTouchPhase::Moved => {
+                if self.active_touch_id == Some(finger_id) {
+                    self.handle_pointer_moved(physical_x, physical_y, is_paused);
+                }
+            }
+            OverlayTouchPhase::Ended | OverlayTouchPhase::Cancelled => {
+                if self.active_touch_id == Some(finger_id) {
+                    self.handle_pointer_moved(physical_x, physical_y, is_paused);
+                    self.handle_left_mouse_input(false, is_paused);
+                    self.active_touch_id = None;
+                }
+            }
+        }
     }
 
     /// Polls any Pause Menu button click from the last event dispatch, rebuilds the HUD tree,

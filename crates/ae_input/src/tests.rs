@@ -162,3 +162,37 @@ fn test_cursor_motion_wheel_modifiers_and_non_finite_guards() {
     assert_eq!(input.mouse_delta(), (0.0, 0.0));
     assert_eq!(input.scroll_delta(), (0.0, 0.0));
 }
+
+#[test]
+fn test_touch_split_screen_movement_aim_dpi_and_non_finite_guards() {
+    use winit::event::TouchPhase;
+
+    let mut input = InputManager::new();
+    // 1000x600 physical screen at 2.0 DPI scale
+    input.set_touch_viewport(1000, 600, 2.0);
+    // Reject non-finite viewport gracefully
+    input.set_touch_viewport(0, 0, f64::NAN);
+    assert_eq!(input.active_touch_count(), 0);
+
+    input.set_touch_viewport(1000, 600, 2.0);
+    // Left half touch (finger 1) maps to MoveStick: drag up 112px at scale 2.0 => MoveForward = +1.0
+    input.process_touch_sample(TouchPhase::Started, 1, 200.0, 400.0);
+    input.process_touch_sample(TouchPhase::Moved, 1, 256.0, 288.0);
+    assert!((input.get_axis("MoveForward") - 1.0).abs() < 1e-4);
+    assert!((input.get_axis("MoveRight") - 0.5).abs() < 1e-4);
+
+    // Right half touch (finger 2) maps to AimLook: +20px / 2.0 DPI = +10.0 aim delta
+    input.process_touch_sample(TouchPhase::Started, 2, 750.0, 300.0);
+    input.process_touch_sample(TouchPhase::Moved, 2, 770.0, 290.0);
+    assert_eq!(input.mouse_delta(), (10.0, -5.0));
+
+    // NaN coordinates are dropped safely without poisoning state
+    input.process_touch_sample(TouchPhase::Moved, 1, f64::NAN, 100.0);
+    assert_eq!(input.active_touch_count(), 2);
+
+    // Releasing left stick zeroes movement axes immediately
+    input.process_touch_sample(TouchPhase::Ended, 1, 256.0, 288.0);
+    assert_eq!(input.get_axis("MoveForward"), 0.0);
+    assert_eq!(input.get_axis("MoveRight"), 0.0);
+    assert_eq!(input.active_touch_count(), 1);
+}

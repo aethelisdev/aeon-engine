@@ -6,12 +6,33 @@
 
 use crate::action_map::ActionMap;
 use std::collections::HashSet;
-use winit::event::{ElementState, MouseButton};
+use winit::event::{ElementState, MouseButton, Touch, TouchPhase};
 use winit::keyboard::KeyCode;
+
+/// Virtual screen-half role assigned when a touch contact begins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TouchRole {
+    /// Left screen half acts as a virtual analog movement stick (`MoveForward` / `MoveRight`).
+    MoveStick,
+    /// Right screen half acts as relative look/aim drag (`mouse_delta`).
+    AimLook,
+}
+
+/// Active finger contact tracked across frames for mobile touch gameplay input.
+#[derive(Debug, Clone, Copy)]
+struct ActiveTouch {
+    id: u64,
+    start_pos: (f64, f64),
+    pos: (f64, f64),
+    role: TouchRole,
+}
+
+/// Logical virtual thumbstick travel radius in device-independent pixels.
+const TOUCH_STICK_LOGICAL_RADIUS: f64 = 56.0;
 
 /// Unified input state manager acting as the Single Source of Truth for physical
 /// keyboard keys, mouse buttons, cursor coordinates, raw relative mouse motion,
-/// scroll wheel deltas, and virtual action/axis bindings.
+/// scroll wheel deltas, touch contacts, and virtual action/axis bindings.
 pub struct InputManager {
     keys_pressed: HashSet<KeyCode>,
     keys_just_pressed: HashSet<KeyCode>,
@@ -24,6 +45,9 @@ pub struct InputManager {
     has_cursor_pos: bool,
     mouse_delta: (f32, f32),
     scroll_delta: (f32, f32),
+    active_touches: Vec<ActiveTouch>,
+    touch_viewport: (f64, f64, f64),
+    touch_move_axes: (f32, f32),
     /// High-level virtual action and analog axis mapping table.
     pub action_map: ActionMap,
 }
@@ -44,6 +68,9 @@ impl InputManager {
             has_cursor_pos: false,
             mouse_delta: (0.0, 0.0),
             scroll_delta: (0.0, 0.0),
+            active_touches: Vec::new(),
+            touch_viewport: (1280.0, 720.0, 1.0),
+            touch_move_axes: (0.0, 0.0),
             action_map: ActionMap::default(),
         }
     }
@@ -224,7 +251,8 @@ impl InputManager {
         self.mouse_buttons_just_released.contains(&button)
     }
 
-    /// Clears all held and transient key/mouse states and motion deltas (used on focus loss).
+    /// Clears all held and transient key/mouse states, active touches, and motion deltas
+    /// (used on focus loss or pause transitions).
     pub fn clear_pressed_keys(&mut self) {
         self.keys_pressed.clear();
         self.keys_just_pressed.clear();
@@ -232,9 +260,141 @@ impl InputManager {
         self.mouse_buttons_pressed.clear();
         self.mouse_buttons_just_pressed.clear();
         self.mouse_buttons_just_released.clear();
+        self.active_touches.clear();
+        self.touch_move_axes = (0.0, 0.0);
         self.cursor_delta = (0.0, 0.0);
         self.mouse_delta = (0.0, 0.0);
         self.scroll_delta = (0.0, 0.0);
+    }
+
+    /// Updates target surface dimensions in physical pixels and DPI scale factor for touch
+    /// split-screen deadzone and sensitivity scaling.
+    ///
+    /// Non-finite or non-positive values are clamped safely to minimum valid defaults.
+    pub fn set_touch_viewport(&mut self, width: u32, height: u32, scale_factor: f64) {
+        let w = f64::from(width.max(1));
+        let h = f64::from(height.max(1));
+        let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor.clamp(0.5, 8.0)
+        } else {
+            1.0
+        };
+        self.touch_viewport = (w, h, scale);
+    }
+
+    /// Processes a [`winit::event::Touch`] contact into virtual dual-thumb movement/aim inputs.
+    ///
+    /// Left-half touches drive virtual movement stick axes (`MoveForward` / `MoveRight`) using a
+    /// DPI-scaled logical radius; right-half touches drive relative aim look deltas (`mouse_delta`).
+    /// Non-finite coordinates are safely ignored.
+    pub fn process_touch_event(&mut self, touch: Touch) {
+        self.process_touch_sample(touch.phase, touch.id, touch.location.x, touch.location.y);
+    }
+
+    /// Primitive numeric counterpart of [`Self::process_touch_event`] for deterministic testing
+    /// and headless callers.
+    pub fn process_touch_sample(
+        &mut self,
+        phase: TouchPhase,
+        finger_id: u64,
+        physical_x: f64,
+        physical_y: f64,
+    ) {
+        if !physical_x.is_finite() || !physical_y.is_finite() {
+            return;
+        }
+        match phase {
+            TouchPhase::Started => {
+                let role = if physical_x < self.touch_viewport.0 * 0.5 {
+                    TouchRole::MoveStick
+                } else {
+                    TouchRole::AimLook
+                };
+                if let Some(existing) = self.active_touches.iter_mut().find(|t| t.id == finger_id) {
+                    existing.start_pos = (physical_x, physical_y);
+                    existing.pos = (physical_x, physical_y);
+                    existing.role = role;
+                } else {
+                    self.active_touches.push(ActiveTouch {
+                        id: finger_id,
+                        start_pos: (physical_x, physical_y),
+                        pos: (physical_x, physical_y),
+                        role,
+                    });
+                }
+                if self.active_touches.len() == 1 {
+                    self.set_cursor_pos(physical_x, physical_y);
+                }
+                self.recompute_touch_move_axes();
+            }
+            TouchPhase::Moved => {
+                let inv_scale = 1.0 / self.touch_viewport.2.max(0.5);
+                let is_primary = self
+                    .active_touches
+                    .first()
+                    .is_some_and(|t| t.id == finger_id);
+                let mut aim_delta: Option<(f32, f32)> = None;
+                let mut cursor_delta_sample: Option<(f64, f64)> = None;
+
+                if let Some(touch) = self.active_touches.iter_mut().find(|t| t.id == finger_id) {
+                    let dx = physical_x - touch.pos.0;
+                    let dy = physical_y - touch.pos.1;
+                    touch.pos = (physical_x, physical_y);
+                    if touch.role == TouchRole::AimLook {
+                        aim_delta = Some(((dx * inv_scale) as f32, (dy * inv_scale) as f32));
+                    }
+                    if is_primary {
+                        cursor_delta_sample = Some((dx, dy));
+                    }
+                }
+
+                if let Some((adx, ady)) = aim_delta {
+                    self.add_mouse_delta(adx, ady);
+                }
+                if let Some((cdx, cdy)) = cursor_delta_sample {
+                    self.cursor_delta.0 += cdx;
+                    self.cursor_delta.1 += cdy;
+                    self.cursor_pos = (physical_x, physical_y);
+                    self.has_cursor_pos = true;
+                }
+                self.recompute_touch_move_axes();
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.active_touches.retain(|t| t.id != finger_id);
+                self.recompute_touch_move_axes();
+            }
+        }
+    }
+
+    fn recompute_touch_move_axes(&mut self) {
+        let radius_px = (TOUCH_STICK_LOGICAL_RADIUS * self.touch_viewport.2).max(16.0);
+        let Some(stick) = self
+            .active_touches
+            .iter()
+            .find(|t| t.role == TouchRole::MoveStick)
+        else {
+            self.touch_move_axes = (0.0, 0.0);
+            return;
+        };
+        let dx = ((stick.pos.0 - stick.start_pos.0) / radius_px).clamp(-1.0, 1.0) as f32;
+        let dy = ((stick.start_pos.1 - stick.pos.1) / radius_px).clamp(-1.0, 1.0) as f32;
+        self.touch_move_axes = (dx, dy);
+    }
+
+    /// Returns additional analog axis contribution synthesized by the active virtual touch stick.
+    #[must_use]
+    pub fn touch_axis_contribution(&self, axis_name: &str) -> f32 {
+        match axis_name {
+            "MoveRight" => self.touch_move_axes.0,
+            "MoveForward" => self.touch_move_axes.1,
+            _ => 0.0,
+        }
+    }
+
+    /// Returns the number of currently active tracked touch contacts.
+    #[must_use]
+    pub fn active_touch_count(&self) -> usize {
+        self.active_touches.len()
     }
 
     /// Returns `true` if any key bound to logical `action_name` is currently held down.

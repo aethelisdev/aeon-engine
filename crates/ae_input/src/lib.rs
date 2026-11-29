@@ -10,7 +10,7 @@ pub mod manager;
 
 pub use action_map::{ActionMap, AxisBinding};
 pub use manager::InputManager;
-pub use winit::event::{ElementState, MouseButton};
+pub use winit::event::{ElementState, MouseButton, Touch, TouchPhase};
 pub use winit::keyboard::KeyCode;
 
 #[cfg(test)]

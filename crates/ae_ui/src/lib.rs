@@ -23,4 +23,4 @@ pub use iris_builder::{
 pub use iris_pass::{IrisRenderPassParams, iris_render_pass};
 pub use layout::{PauseMenuUiTag, UiDrawCommand, UiLayoutResolver};
 pub use pause_menu::InGamePauseState;
-pub use runtime_overlay::{RuntimeHudOverlay, RuntimePauseAction};
+pub use runtime_overlay::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
