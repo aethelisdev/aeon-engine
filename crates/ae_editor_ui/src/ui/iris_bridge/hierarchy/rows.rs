@@ -378,7 +378,7 @@ fn render_entity_label(
                 })
                 .unwrap_or_else(|_| {
                     nc.text_colored_fmt::<32, _>(text_color, |buf| {
-                        _ = write!(buf, "Entity {entity:?}");
+                        _ = write!(buf, "{entity:?}");
                     });
                 });
         },
