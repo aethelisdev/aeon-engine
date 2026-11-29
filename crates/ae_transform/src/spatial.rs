@@ -47,12 +47,16 @@ pub struct SpatialGrid {
     pub cells: HashMap<(i32, i32, i32), Vec<Entity>>,
     /// Maps entities to their current cell for fast delta updates.
     pub entity_to_cell: HashMap<Entity, (i32, i32, i32)>,
-    /// Tracks the entity count from the last rebuild phase.
+    /// Tracks the entity count from the last sync phase.
     pub last_entity_count: usize,
     /// Explicit dirty flag to trigger a full rebuild on the next `sync()` call.
     pub needs_rebuild: bool,
+    /// Number of full rebuilds performed across the lifetime of this grid.
+    pub full_rebuild_count: u64,
     /// Reusable scratch buffer for dynamic entities to eliminate per-frame allocations.
     pub scratch_dynamic_entities: Vec<(Entity, [f32; 3])>,
+    /// Reusable scratch buffer for reclaiming despawned entities without full rebuilds.
+    pub scratch_stale_entities: Vec<Entity>,
 }
 
 impl SpatialGrid {
@@ -72,7 +76,9 @@ impl SpatialGrid {
             entity_to_cell: HashMap::new(),
             last_entity_count: usize::MAX,
             needs_rebuild: true,
+            full_rebuild_count: 0,
             scratch_dynamic_entities: Vec::with_capacity(128),
+            scratch_stale_entities: Vec::with_capacity(32),
         }
     }
 
@@ -106,13 +112,16 @@ impl SpatialGrid {
         self.entity_to_cell.insert(entity, cell);
     }
 
-    /// Removes an entity from its current cell in the grid.
+    /// Removes an entity from its current cell in the grid and prunes empty cells.
     pub fn remove(&mut self, entity: Entity) {
         if let Some(old_cell) = self.entity_to_cell.remove(&entity)
             && let Some(vec) = self.cells.get_mut(&old_cell)
             && let Some(pos) = vec.iter().position(|&e| e == entity)
         {
             vec.swap_remove(pos);
+            if vec.is_empty() {
+                self.cells.remove(&old_cell);
+            }
         }
     }
 
@@ -124,20 +133,20 @@ impl SpatialGrid {
         self.needs_rebuild = true;
     }
 
-    /// Synchronizes spatial grid with world entities via full rebuilds on topology changes and
-    /// incremental cell moves for moving or dirty entities.
+    /// Synchronizes spatial grid with world entities via full rebuilds only on initial load
+    /// or explicit invalidation (`mark_dirty`), and O(delta) incremental insert/remove/move
+    /// updates for runtime spawned/despawned and moving entities.
     pub fn sync(&mut self, world: &World) {
         let current_count = world.len() as usize;
-        let needs_rebuild = self.needs_rebuild
-            || current_count != self.last_entity_count
-            || (self.entity_to_cell.is_empty() && current_count > 0)
-            || self.entity_to_cell.keys().any(|&e| !world.contains(e));
+        let needs_rebuild =
+            self.needs_rebuild || (self.entity_to_cell.is_empty() && current_count > 0);
 
         if needs_rebuild {
             self.needs_rebuild = false;
             self.cells.clear();
             self.entity_to_cell.clear();
             self.last_entity_count = current_count;
+            self.full_rebuild_count += 1;
 
             let mut query = world.query::<(Entity, &Position, Option<&GlobalTransform>)>();
             for (entity, pos, global_transform) in query.iter() {
@@ -156,6 +165,22 @@ impl SpatialGrid {
             return;
         }
 
+        // Incremental reclamation of despawned entities without full-grid rebuilds.
+        self.scratch_stale_entities.clear();
+        for &entity in self.entity_to_cell.keys() {
+            if !world.contains(entity) {
+                self.scratch_stale_entities.push(entity);
+            }
+        }
+        for i in 0..self.scratch_stale_entities.len() {
+            let stale = self.scratch_stale_entities[i];
+            self.remove(stale);
+        }
+
+        let topology_changed =
+            !self.scratch_stale_entities.is_empty() || current_count != self.last_entity_count;
+        self.last_entity_count = current_count;
+
         self.scratch_dynamic_entities.clear();
 
         for (entity, (pos, gt, dirty, vel, rb, kcc)) in world
@@ -172,7 +197,9 @@ impl SpatialGrid {
             )>()
             .iter()
         {
-            let is_dynamic = dirty.is_some()
+            let is_new = topology_changed && !self.entity_to_cell.contains_key(&entity);
+            let is_dynamic = is_new
+                || dirty.is_some()
                 || kcc.is_some()
                 || vel
                     .map(|v| v.x != 0.0 || v.y != 0.0 || v.z != 0.0)
@@ -200,6 +227,9 @@ impl SpatialGrid {
                     && let Some(idx) = vec.iter().position(|&e| e == entity)
                 {
                     vec.swap_remove(idx);
+                    if vec.is_empty() {
+                        self.cells.remove(&old_cell);
+                    }
                 }
                 self.cells.entry(new_cell).or_default().push(entity);
                 self.entity_to_cell.insert(entity, new_cell);
@@ -290,5 +320,34 @@ mod tests {
         }
         grid.sync(&world);
         assert_eq!(grid.entity_to_cell.get(&ent), Some(&(2, 0, 0)));
+    }
+
+    #[test]
+    fn test_spatial_grid_incremental_spawn_and_despawn_avoids_full_rebuilds() {
+        let mut world = World::new();
+        let static_ent = world.spawn((Position::new(1.0, 0.0, 1.0),));
+        let mut grid = SpatialGrid::new(10.0);
+
+        grid.sync(&world);
+        assert_eq!(grid.full_rebuild_count, 1);
+        assert_eq!(grid.entity_to_cell.get(&static_ent), Some(&(0, 0, 0)));
+
+        // Spawn ephemeral projectiles at runtime -> must insert incrementally, zero rebuilds.
+        let proj_a = world.spawn((Position::new(35.0, 0.0, -12.0), TransformDirty));
+        let proj_b = world.spawn((Position::new(-15.0, 0.0, 5.0), TransformDirty));
+        grid.sync(&world);
+        assert_eq!(grid.full_rebuild_count, 1);
+        assert_eq!(grid.entity_to_cell.get(&proj_a), Some(&(3, 0, -2)));
+        assert_eq!(grid.entity_to_cell.get(&proj_b), Some(&(-2, 0, 0)));
+        assert_eq!(grid.cells.len(), 3);
+
+        // Despawn proj_a and replace with proj_c in the same tick -> stale removed + new added.
+        let _ = world.despawn(proj_a);
+        let proj_c = world.spawn((Position::new(55.0, 0.0, 5.0), TransformDirty));
+        grid.sync(&world);
+        assert_eq!(grid.full_rebuild_count, 1);
+        assert!(!grid.entity_to_cell.contains_key(&proj_a));
+        assert!(grid.query_cell([35.0, 0.0, -12.0]).is_none());
+        assert_eq!(grid.entity_to_cell.get(&proj_c), Some(&(5, 0, 0)));
     }
 }
