@@ -14,10 +14,13 @@ pub mod screenshot;
 pub mod sequence;
 pub mod server;
 pub mod stdio_rpc;
+pub mod tools;
+pub mod world_ops;
 
 pub use controller::McpSession;
 pub use host::{
-    McpEntityInfo, McpFloatingWindow, McpGpuHandles, McpHealthSnapshot, McpHost, McpLogEntry,
+    McpEntityInfo, McpExportRequestSpec, McpFloatingWindow, McpGameInputCommand, McpGpuHandles,
+    McpHealthSnapshot, McpHost, McpLogEntry, McpSaveSlotReport, McpSpawnEntitySpec, McpSpawnResult,
 };
 pub use overlay::{InspectActionKind, InspectVisualOverlay};
 pub use protocol::{InspectRequest, InspectResponse};

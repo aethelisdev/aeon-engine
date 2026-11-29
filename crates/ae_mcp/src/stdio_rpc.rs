@@ -3,6 +3,7 @@
 
 //! Pure-Rust MCP stdio JSON-RPC 2.0 protocol router, HTTP inspect client, and process launcher.
 
+use crate::tools::{map_tool_to_rpc, tool_definitions};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -295,24 +296,6 @@ fn infer_workspace_root() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-fn map_tool_to_rpc(name: &str) -> Option<&'static str> {
-    match name {
-        "aeon_ui_dump" => Some("ui.tree_dump"),
-        "aeon_ui_click" => Some("ui.click"),
-        "aeon_ui_drag" => Some("ui.drag"),
-        "aeon_ui_move" => Some("ui.mouse_move"),
-        "aeon_ui_scroll" => Some("ui.scroll"),
-        "aeon_ui_key" => Some("ui.key"),
-        "aeon_ui_type" => Some("ui.type_text"),
-        "aeon_list_entities" => Some("scene.list_entities"),
-        "aeon_select_entity" => Some("scene.select_entity"),
-        "aeon_inspect_entity" => Some("scene.inspect_entity"),
-        "aeon_engine_logs" => Some("engine.logs"),
-        "aeon_screenshot" => Some("render.screenshot"),
-        _ => None,
-    }
-}
-
 fn format_mcp_content(tool_name: &str, tool_args: &Value, out: &Value) -> Vec<Value> {
     let mut content = vec![json!({
         "type": "text",
@@ -409,195 +392,6 @@ pub fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-fn tool_definitions(default_port: u16) -> Value {
-    let target_schema = json!({
-        "description": "Target as [x, y] array, widget name string, or {point, tag, name} object."
-    });
-    json!([
-        {
-            "name": "aeon_launch",
-            "description": "Builds (optional) and launches Aeon Engine with live MCP inspection enabled.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "mode": { "type": "string", "enum": ["3D", "2D"], "default": "3D" },
-                    "project_path": { "type": "string" },
-                    "build": { "type": "boolean", "default": true },
-                    "timeout_secs": { "type": "number", "default": 25.0 }
-                }
-            }
-        },
-        {
-            "name": "aeon_stop",
-            "description": "Terminates the running Aeon Engine inspection instance.",
-            "inputSchema": { "type": "object", "properties": {} }
-        },
-        {
-            "name": "aeon_health",
-            "description": "Returns live window size, DPI scale factor, active mode, selected entity, and popup state.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "port": { "type": "integer", "default": default_port } }
-            }
-        },
-        {
-            "name": "aeon_ui_dump",
-            "description": "Dumps live UiTree nodes, computed_rect, style insets, active popups, and tag_rects.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "name_filter": { "type": "string" },
-                    "only_popups": { "type": "boolean", "default": false },
-                    "tag": { "type": "string", "description": "Decimal or 0x hex tag filter" }
-                }
-            }
-        },
-        {
-            "name": "aeon_ui_click",
-            "description": "Injects real MouseMove + MouseDown + MouseUp UI events (single or double click) with visual ripple.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "point": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
-                    "tag": { "type": "string" },
-                    "name": { "type": "string" },
-                    "index": { "type": "integer", "default": 0 },
-                    "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
-                    "double_click": { "type": "boolean", "default": false }
-                }
-            }
-        },
-        {
-            "name": "aeon_ui_drag",
-            "description": "Performs a smooth multi-frame interpolated pointer drag from 'from' to 'to' visible live on screen.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "from": target_schema,
-                    "to": target_schema,
-                    "steps": { "type": "integer", "default": 12, "minimum": 1, "maximum": 120 },
-                    "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" }
-                },
-                "required": ["from", "to"]
-            }
-        },
-        {
-            "name": "aeon_ui_move",
-            "description": "Injects a live MouseMove event to trigger hover states and updates the visual cursor marker.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "x": { "type": "number" },
-                    "y": { "type": "number" }
-                },
-                "required": ["x", "y"]
-            }
-        },
-        {
-            "name": "aeon_ui_scroll",
-            "description": "Injects a live MouseScroll event at (x, y) with a visual scroll ripple.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "x": { "type": "number" },
-                    "y": { "type": "number" },
-                    "delta_y": { "type": "number" }
-                },
-                "required": ["x", "y", "delta_y"]
-            }
-        },
-        {
-            "name": "aeon_ui_key",
-            "description": "Injects a keyboard key press/release (Escape, Enter, Tab, Ctrl+Z, Delete, F5, etc.).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "key": { "type": "string" },
-                    "ctrl": { "type": "boolean", "default": false },
-                    "shift": { "type": "boolean", "default": false }
-                },
-                "required": ["key"]
-            }
-        },
-        {
-            "name": "aeon_ui_type",
-            "description": "Types UTF-8 text into the currently focused UI input widget, optionally submitting with Enter.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "text": { "type": "string" },
-                    "submit": { "type": "boolean", "default": false }
-                },
-                "required": ["text"]
-            }
-        },
-        {
-            "name": "aeon_list_entities",
-            "description": "Lists entities in the active ECS world and shows the current selection.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "port": { "type": "integer", "default": default_port } }
-            }
-        },
-        {
-            "name": "aeon_select_entity",
-            "description": "Selects an entity by name or id_bits and marks Inspector/Hierarchy dirty.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "name": { "type": "string" },
-                    "id_bits": { "type": "integer" }
-                }
-            }
-        },
-        {
-            "name": "aeon_inspect_entity",
-            "description": "Reads all dynamic ECS components on the target or currently selected entity as JSON.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "name": { "type": "string" },
-                    "id_bits": { "type": "integer" }
-                }
-            }
-        },
-        {
-            "name": "aeon_engine_logs",
-            "description": "Fetches recent entries from the live editor logger ring buffer.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "limit": { "type": "integer", "default": 50 },
-                    "level": { "type": "string", "enum": ["ERROR", "WARN", "INFO", "DEBUG", "TRACE"] }
-                }
-            }
-        },
-        {
-            "name": "aeon_screenshot",
-            "description": "Captures the live WGPU UI + 3D viewport (+ agent visual marker) into PNG and optionally returns it inline.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "port": { "type": "integer", "default": default_port },
-                    "path": { "type": "string" },
-                    "inline": { "type": "boolean", "default": true }
-                }
-            }
-        }
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,6 +427,6 @@ mod tests {
             }))
             .expect("tools/list reply");
         let tools = list["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 24);
     }
 }

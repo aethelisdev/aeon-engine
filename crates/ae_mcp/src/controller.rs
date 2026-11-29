@@ -17,6 +17,11 @@ use crate::sequence::{
     start_type_text, tick_typing,
 };
 use crate::server::InspectBridge;
+use crate::world_ops::{
+    handle_batch_spawn, handle_export_project, handle_game_input, handle_load_world,
+    handle_save_world, handle_set_component, handle_set_mode, handle_spawn_entity,
+    handle_test_save_slot,
+};
 
 /// Single-owner live inspection runtime holding the HTTP bridge, visual cursor overlay,
 /// and any in-flight multi-frame drag or typing sequence.
@@ -152,6 +157,15 @@ impl McpSession {
             "scene.list_entities" => handle_list_entities(host),
             "scene.select_entity" => handle_select_entity(host, &req.params),
             "scene.inspect_entity" => handle_inspect_entity(host, &req.params),
+            "scene.spawn_entity" => handle_spawn_entity(host, &req.params),
+            "scene.set_component" => handle_set_component(host, &req.params),
+            "scene.batch_spawn" => handle_batch_spawn(host, &req.params),
+            "scene.save_world" => handle_save_world(host, &req.params),
+            "scene.load_world" => handle_load_world(host, &req.params),
+            "scene.test_save_slot" => handle_test_save_slot(host, &req.params),
+            "engine.set_mode" => handle_set_mode(host, &req.params),
+            "input.game" => handle_game_input(host, &req.params),
+            "project.export" => handle_export_project(host, &req.params),
             "engine.logs" => handle_engine_logs(host, &req.params),
             "render.screenshot" => handle_screenshot(host, &mut self.overlay, &req.params),
             other => InspectResponse::err(format!("Unknown inspect method: {other}")),
