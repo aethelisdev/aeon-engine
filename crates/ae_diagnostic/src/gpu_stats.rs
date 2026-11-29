@@ -41,8 +41,10 @@ pub struct VramStats {
     pub texture_vram_mb: f32,
     /// VRAM allocated for static and dynamic vertex/index buffers.
     pub mesh_index_vram_mb: f32,
-    /// VRAM allocated for uniform buffers, instance storage, shadow maps, and render targets.
+    /// VRAM allocated for dynamic instance storage and scene uniform buffers.
     pub dynamic_uniform_vram_mb: f32,
+    /// VRAM allocated for shadow depth maps, MSAA, and post-process render targets.
+    pub render_targets_vram_mb: f32,
     /// Total combined VRAM allocated by the rendering engine.
     pub total_vram_mb: f32,
 }

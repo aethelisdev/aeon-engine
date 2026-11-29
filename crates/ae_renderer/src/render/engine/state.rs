@@ -159,16 +159,14 @@ impl RenderState {
             mesh_index_bytes += model.raw_indices.len() * index_size;
         }
 
-        // 3. Dynamic Uniform & Target VRAM
+        // 3. Dynamic Instance & Scene Uniform Buffers
         let mut dynamic_uniform_bytes: usize = 0;
-        // Dynamic instance buffer
         dynamic_uniform_bytes += self.geometry.instance_buffer_capacity * ae_pbr::INSTANCE_SIZE;
-        // Uniform buffers (Camera, Light, Sky, Bloom, Outline)
-        dynamic_uniform_bytes += 1024; // Scene uniforms
-        // Shadow depth texture (2048x2048 D32Float = 16MB) + shadow cascade uniform
-        dynamic_uniform_bytes += 2048 * 2048 * 4 + 512;
-        // Post-process framebuffer targets, MSAA, and bloom mip chain
-        dynamic_uniform_bytes += ae_post_process::estimate_post_process_vram_bytes(
+        dynamic_uniform_bytes += 1024 + 512; // Scene + shadow cascade uniforms
+
+        // 4. Shadow Map & Post-Process Render Targets / MSAA
+        let mut render_target_bytes: usize = 2048 * 2048 * 4; // Cascade shadow depth atlas
+        render_target_bytes += ae_post_process::estimate_post_process_vram_bytes(
             self.size.width,
             self.size.height,
             self.graphics_settings.msaa_samples,
@@ -178,12 +176,15 @@ impl RenderState {
         let texture_vram_mb = texture_bytes as f32 * bytes_to_mb;
         let mesh_index_vram_mb = mesh_index_bytes as f32 * bytes_to_mb;
         let dynamic_uniform_vram_mb = dynamic_uniform_bytes as f32 * bytes_to_mb;
-        let total_vram_mb = texture_vram_mb + mesh_index_vram_mb + dynamic_uniform_vram_mb;
+        let render_targets_vram_mb = render_target_bytes as f32 * bytes_to_mb;
+        let total_vram_mb =
+            texture_vram_mb + mesh_index_vram_mb + dynamic_uniform_vram_mb + render_targets_vram_mb;
 
         ae_diagnostic::VramStats {
             texture_vram_mb,
             mesh_index_vram_mb,
             dynamic_uniform_vram_mb,
+            render_targets_vram_mb,
             total_vram_mb,
         }
     }

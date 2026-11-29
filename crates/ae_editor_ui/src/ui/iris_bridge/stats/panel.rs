@@ -7,9 +7,12 @@
 //! individual telemetry cards purely using [`UiScope`] and percentage-flex cards.
 
 use super::cpu_breakdown::{build_cpu_breakdown_content, update_cpu_breakdown_texts};
-use super::gpu_breakdown::build_gpu_breakdown_content;
+use super::gpu_breakdown::{build_gpu_breakdown_content, update_gpu_breakdown_texts};
 use super::graph::{build_frame_pacing_content, refresh_live_oscilloscope};
-use super::metrics::{build_scene_geometry_content, build_vram_breakdown_content};
+use super::metrics::{
+    build_scene_geometry_content, build_vram_breakdown_content, update_scene_geometry_texts,
+    update_vram_texts,
+};
 use super::overlays::{ViewportOverlaySettings, build_viewport_overlays_content};
 use super::types::{STATS_TAG_VIEWPORT, StatsPanelState};
 use crate::ui::panel_registry::EditorPanelContext;
@@ -35,7 +38,7 @@ impl StatsPanelState {
         self.frame_ring_buffer = Some(ctx.data.telemetry.frame_pacing);
     }
 
-    /// Performs in-place oscilloscope waveform and CPU timing text refreshes on scheduled ticks.
+    /// Performs in-place oscilloscope waveform and CPU/GPU/geometry/VRAM telemetry refreshes on scheduled ticks.
     pub(crate) fn refresh_panel(
         &mut self,
         scope: &mut UiScope<'_>,
@@ -46,6 +49,15 @@ impl StatsPanelState {
             &ctx.data.telemetry.frame_pacing,
             &ctx.data.telemetry.frame_pacing_stats,
         ) | update_cpu_breakdown_texts(scope, &ctx.data.telemetry.cpu_timings)
+            | update_gpu_breakdown_texts(scope, &ctx.data.telemetry.pass_recording_timings)
+            | update_scene_geometry_texts(
+                scope,
+                &ctx.data.telemetry.draw_call_stats,
+                ctx.data.telemetry.render_triangles,
+                ctx.data.telemetry.render_vertices,
+                ctx.data.world.len() as usize,
+            )
+            | update_vram_texts(scope, &ctx.data.telemetry.vram_stats)
         {
             self.frame_ring_buffer = Some(ctx.data.telemetry.frame_pacing);
         }

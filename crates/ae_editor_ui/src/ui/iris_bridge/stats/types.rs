@@ -65,8 +65,62 @@ pub const STATS_TAG_CPU_UI: u64 = UiTag::from_str("stats.cpu.ui").raw();
 /// Semantic tag assigned to the CPU Total Frame timing telemetry label.
 pub const STATS_TAG_CPU_TOTAL: u64 = UiTag::from_str("stats.cpu.total").raw();
 
+/// Semantic tag assigned to the GPU Shadow Pass Record timing telemetry label.
+pub const STATS_TAG_GPU_SHADOW: u64 = UiTag::from_str("stats.gpu.shadow").raw();
+
+/// Semantic tag assigned to the GPU Main Forward Record timing telemetry label.
+pub const STATS_TAG_GPU_FORWARD: u64 = UiTag::from_str("stats.gpu.forward").raw();
+
+/// Semantic tag assigned to the GPU Post-Process Record timing telemetry label.
+pub const STATS_TAG_GPU_POST: u64 = UiTag::from_str("stats.gpu.post").raw();
+
+/// Semantic tag assigned to the GPU UI Composite Record timing telemetry label.
+pub const STATS_TAG_GPU_UI: u64 = UiTag::from_str("stats.gpu.ui").raw();
+
 /// Semantic tag assigned to the GPU Total Frame timing telemetry label.
 pub const STATS_TAG_GPU_TOTAL: u64 = UiTag::from_str("stats.gpu.total").raw();
+
+/// Semantic tag assigned to the Draw Calls total telemetry label.
+pub const STATS_TAG_GEO_DRAW_CALLS: u64 = UiTag::from_str("stats.geo.draw_calls").raw();
+
+/// Semantic tag assigned to the Hardware Instanced percentage telemetry label.
+pub const STATS_TAG_GEO_INSTANCED_PCT: u64 = UiTag::from_str("stats.geo.instanced_pct").raw();
+
+/// Semantic tag assigned to Batched Primitives telemetry label.
+pub const STATS_TAG_GEO_BATCHED: u64 = UiTag::from_str("stats.geo.batched").raw();
+
+/// Semantic tag assigned to Hardware Instanced draw calls telemetry label.
+pub const STATS_TAG_GEO_INSTANCED: u64 = UiTag::from_str("stats.geo.instanced").raw();
+
+/// Semantic tag assigned to Dispatched Compute telemetry label.
+pub const STATS_TAG_GEO_COMPUTE: u64 = UiTag::from_str("stats.geo.compute").raw();
+
+/// Semantic tag assigned to Culled/Occluded meshes telemetry label.
+pub const STATS_TAG_GEO_CULLED: u64 = UiTag::from_str("stats.geo.culled").raw();
+
+/// Semantic tag assigned to Triangles Rendered telemetry label.
+pub const STATS_TAG_GEO_TRIS: u64 = UiTag::from_str("stats.geo.tris").raw();
+
+/// Semantic tag assigned to Vertices Rendered telemetry label.
+pub const STATS_TAG_GEO_VERTS: u64 = UiTag::from_str("stats.geo.verts").raw();
+
+/// Semantic tag assigned to Scene Entities count telemetry label.
+pub const STATS_TAG_GEO_ENTITIES: u64 = UiTag::from_str("stats.geo.entities").raw();
+
+/// Semantic tag assigned to Texture Assets VRAM telemetry label.
+pub const STATS_TAG_VRAM_TEXTURES: u64 = UiTag::from_str("stats.vram.textures").raw();
+
+/// Semantic tag assigned to Mesh & Index Buffers VRAM telemetry label.
+pub const STATS_TAG_VRAM_MESHES: u64 = UiTag::from_str("stats.vram.meshes").raw();
+
+/// Semantic tag assigned to Dynamic Uniform & Instance Buffers VRAM telemetry label.
+pub const STATS_TAG_VRAM_UNIFORMS: u64 = UiTag::from_str("stats.vram.uniforms").raw();
+
+/// Semantic tag assigned to Render Targets & MSAA VRAM telemetry label.
+pub const STATS_TAG_VRAM_TARGETS: u64 = UiTag::from_str("stats.vram.targets").raw();
+
+/// Semantic tag assigned to Total VRAM Allocated telemetry label.
+pub const STATS_TAG_VRAM_TOTAL: u64 = UiTag::from_str("stats.vram.total").raw();
 
 const ALL_STATS_TAGS: &[u64] = &[
     STATS_TAG_TOGGLE_WIREFRAME,
@@ -87,7 +141,25 @@ const ALL_STATS_TAGS: &[u64] = &[
     STATS_TAG_CPU_WAIT,
     STATS_TAG_CPU_UI,
     STATS_TAG_CPU_TOTAL,
+    STATS_TAG_GPU_SHADOW,
+    STATS_TAG_GPU_FORWARD,
+    STATS_TAG_GPU_POST,
+    STATS_TAG_GPU_UI,
     STATS_TAG_GPU_TOTAL,
+    STATS_TAG_GEO_DRAW_CALLS,
+    STATS_TAG_GEO_INSTANCED_PCT,
+    STATS_TAG_GEO_BATCHED,
+    STATS_TAG_GEO_INSTANCED,
+    STATS_TAG_GEO_COMPUTE,
+    STATS_TAG_GEO_CULLED,
+    STATS_TAG_GEO_TRIS,
+    STATS_TAG_GEO_VERTS,
+    STATS_TAG_GEO_ENTITIES,
+    STATS_TAG_VRAM_TEXTURES,
+    STATS_TAG_VRAM_MESHES,
+    STATS_TAG_VRAM_UNIFORMS,
+    STATS_TAG_VRAM_TARGETS,
+    STATS_TAG_VRAM_TOTAL,
 ];
 
 /// Returns `true` if the given 64-bit widget tag belongs to the Stats & Telemetry panel subsystem.
