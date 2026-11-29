@@ -11,6 +11,7 @@
 
 pub mod asset;
 pub mod data;
+pub mod etc2;
 pub mod fallback;
 pub mod loader;
 pub mod mipmap;
@@ -23,6 +24,9 @@ pub use asset::{AssetHandle, TextureAssetData, TexturePathMap, TextureStorage};
 pub use data::{
     ColorSpace, CompressedTextureData, CompressedTextureFormat, CpuTextureData, FilterMode,
     PbrMaterialTextures, SamplerConfig, TextureMapType, WrapMode,
+};
+pub use etc2::{
+    decode_etc2_rgba8_block, encode_etc2_rgba8, find_astcenc_executable, try_encode_astc4x4_via_cli,
 };
 pub use fallback::FallbackTextureGenerator;
 pub use loader::{

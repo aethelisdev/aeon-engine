@@ -207,4 +207,33 @@ mod unit_tests {
         let emissive = FallbackTextureGenerator::black_emissive_1x1();
         assert_eq!(emissive.bytes, vec![0, 0, 0, 255]);
     }
+
+    #[test]
+    fn test_mobile_android_cooks_aligned_textures_to_etc2_and_falls_back_for_unaligned() {
+        use crate::loader::cpu_texture_to_cooked;
+        use ae_world::{CookedTextureFormat, TargetTextureProfile};
+
+        let aligned = FallbackTextureGenerator::checkerboard_missing(4, 4, 2);
+        let desktop_cooked = cpu_texture_to_cooked(&aligned, TargetTextureProfile::Desktop);
+        assert_eq!(desktop_cooked.format, CookedTextureFormat::Rgba8Srgb);
+
+        let mobile_cooked = cpu_texture_to_cooked(&aligned, TargetTextureProfile::MobileAndroid);
+        assert_eq!(mobile_cooked.format, CookedTextureFormat::Etc2);
+        assert_eq!(mobile_cooked.mipmaps.len(), 3);
+        // 4x4, 2x2, and 1x1 each pack into 1 ETC2 16-byte block
+        assert_eq!(mobile_cooked.mipmaps[0].data.as_bytes().len(), 16);
+        assert_eq!(mobile_cooked.mipmaps[1].data.as_bytes().len(), 16);
+        assert_eq!(mobile_cooked.mipmaps[2].data.as_bytes().len(), 16);
+
+        let unaligned = CpuTextureData::new(
+            6,
+            6,
+            vec![200u8; 6 * 6 * 4],
+            ColorSpace::Linear,
+            "unaligned_6x6",
+        );
+        let fallback_cooked =
+            cpu_texture_to_cooked(&unaligned, TargetTextureProfile::MobileAndroid);
+        assert_eq!(fallback_cooked.format, CookedTextureFormat::Rgba8Unorm);
+    }
 }

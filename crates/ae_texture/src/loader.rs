@@ -97,16 +97,36 @@ pub fn load_texture_by_guid_from_vfs(
 
 /// Converts CPU RGBA8 texture data and its mipmaps into a platform-tagged [`CookedTexture`].
 ///
-/// Uses uncompressed `Rgba8Srgb` / `Rgba8Unorm` until hardware block-compression (`Bc7` / `Astc4x4`)
-/// encoders are connected in the export pipeline.
+/// Desktop targets emit uncompressed `Rgba8Srgb` / `Rgba8Unorm`. Android targets
+/// (`TargetTextureProfile::MobileAndroid`) compress block-aligned textures (`width >= 4`,
+/// `height >= 4`, both multiples of `4`) using pure Safe Rust ETC2 EAC-RGBA8 (`CookedTextureFormat::Etc2`),
+/// falling back cleanly to `Rgba8` when base dimensions are not 4x4-aligned.
 #[must_use]
 pub fn cpu_texture_to_cooked(cpu: &CpuTextureData, profile: TargetTextureProfile) -> CookedTexture {
     let is_srgb = cpu.color_space == ColorSpace::Srgb;
-    let format = if is_srgb {
+    let fallback_format = if is_srgb {
         CookedTextureFormat::Rgba8Srgb
     } else {
         CookedTextureFormat::Rgba8Unorm
     };
+
+    let use_etc2 = profile == TargetTextureProfile::MobileAndroid
+        && cpu.width >= 4
+        && cpu.height >= 4
+        && cpu.width.is_multiple_of(4)
+        && cpu.height.is_multiple_of(4);
+
+    if use_etc2 && let Some(etc2_mips) = compress_mipmaps_etc2(cpu) {
+        return CookedTexture {
+            width: cpu.width,
+            height: cpu.height,
+            format: CookedTextureFormat::Etc2,
+            profile,
+            is_srgb,
+            mipmaps: etc2_mips,
+        };
+    }
+
     let mipmaps = if cpu.mipmaps.is_empty() {
         vec![CookedMipLevel {
             width: cpu.width,
@@ -127,11 +147,33 @@ pub fn cpu_texture_to_cooked(cpu: &CpuTextureData, profile: TargetTextureProfile
     CookedTexture {
         width: cpu.width,
         height: cpu.height,
-        format,
+        format: fallback_format,
         profile,
         is_srgb,
         mipmaps,
     }
+}
+
+fn compress_mipmaps_etc2(cpu: &CpuTextureData) -> Option<Vec<CookedMipLevel>> {
+    if cpu.mipmaps.is_empty() {
+        let compressed = crate::etc2::encode_etc2_rgba8(cpu.width, cpu.height, &cpu.bytes).ok()?;
+        return Some(vec![CookedMipLevel {
+            width: cpu.width,
+            height: cpu.height,
+            data: AlignedBuffer::from_slice(&compressed),
+        }]);
+    }
+
+    let mut out = Vec::with_capacity(cpu.mipmaps.len());
+    for mip in &cpu.mipmaps {
+        let compressed = crate::etc2::encode_etc2_rgba8(mip.width, mip.height, &mip.bytes).ok()?;
+        out.push(CookedMipLevel {
+            width: mip.width,
+            height: mip.height,
+            data: AlignedBuffer::from_slice(&compressed),
+        });
+    }
+    Some(out)
 }
 
 /// Reconstructs uncompressed [`CpuTextureData`] from an uncompressed [`CookedTexture`].
