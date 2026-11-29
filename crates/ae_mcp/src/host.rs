@@ -70,6 +70,77 @@ pub struct McpGpuHandles<'a> {
     pub physical_size: (u32, u32),
 }
 
+/// Entity spawn specification consumed by [`McpHost::spawn_entity`] and [`McpHost::batch_spawn_entities`].
+#[derive(Debug, Clone)]
+pub struct McpSpawnEntitySpec {
+    /// Optional human-readable entity display name (`Name`).
+    pub name: Option<String>,
+    /// World-space spawn position (`[x, y, z]`).
+    pub position: [f32; 3],
+    /// Optional dynamic components keyed by registry type name (`"Scale"`, `"RigidBody"`, etc.).
+    pub components: Map<String, Value>,
+    /// When `true`, selects the spawned entity in editor state.
+    pub select: bool,
+}
+
+/// Metadata summarizing an entity created via MCP automation.
+#[derive(Debug, Clone)]
+pub struct McpSpawnResult {
+    /// Newly assigned entity bit handle.
+    pub id_bits: u64,
+    /// Attached entity name, if supplied.
+    pub name: Option<String>,
+    /// Registry component names applied during spawn.
+    pub attached_components: Vec<String>,
+}
+
+/// Result of verifying a binary `.aesave` capture, write, and reload roundtrip on a slot.
+#[derive(Debug, Clone)]
+pub struct McpSaveSlotReport {
+    /// Save slot index exercised (`0..=65535`).
+    pub slot_index: u16,
+    /// Filesystem path of the atomic `.aesave` snapshot file.
+    pub saved_path: String,
+    /// Total ECS entity count captured into the snapshot.
+    pub entities_captured: usize,
+    /// Total ECS entity count present after reloading the snapshot.
+    pub entities_after_reload: usize,
+    /// `true` when roundtrip write, read, CRC verification, and entity restoration matched cleanly.
+    pub verified: bool,
+}
+
+/// Per-frame gameplay input payload injected into `InputManager` via `input.game`.
+#[derive(Debug, Clone)]
+pub struct McpGameInputCommand {
+    /// Winit physical keys transitioned to pressed state.
+    pub keys_pressed: Vec<WinitKeyCode>,
+    /// Winit physical keys transitioned to released state.
+    pub keys_released: Vec<WinitKeyCode>,
+    /// Relative hardware mouse look delta (`[dx, dy]`).
+    pub mouse_delta: Option<[f32; 2]>,
+    /// Mouse scroll wheel delta (`[dx, dy]`).
+    pub scroll_delta: Option<[f32; 2]>,
+    /// When `true`, resets all active held input states prior to applying new inputs.
+    pub clear: bool,
+}
+
+/// Parameter bundle configuring standalone project packaging invoked via `project.export`.
+#[derive(Debug, Clone)]
+pub struct McpExportRequestSpec {
+    /// Project workspace root directory (`aeon_project.json`, `Content/`, `Worlds/`).
+    pub project_root: String,
+    /// Destination directory where `game.aepak` and runtime artifacts are written.
+    pub output_dir: String,
+    /// Target identifier (`"linux"`, `"windows-gnu"`, `"windows-msvc"`, `"android"`).
+    pub target: String,
+    /// Asset archive compression profile (`"lz4"` or `"raw"`).
+    pub compression: String,
+    /// When `true`, compiles or stages the target runtime binary/APK.
+    pub build_binary: bool,
+    /// Optional explicit `.aeworld` paths overriding manifest defaults.
+    pub selected_worlds: Vec<String>,
+}
+
 /// Host application contract implemented by `ae_editor_app` (or any Iris UI desktop host)
 /// to expose live UI inspection, input injection, GPU readback, and scene queries to [`crate::McpSession`].
 ///
@@ -154,4 +225,75 @@ pub trait McpHost {
         limit: usize,
         level: Option<&str>,
     ) -> Result<(u64, Vec<McpLogEntry>), String>;
+
+    /// Spawns a single ECS entity from `spec`, attaches dynamic components, and returns its descriptor.
+    ///
+    /// # Errors
+    /// Returns an error string when any requested component name or JSON payload is invalid.
+    fn spawn_entity(&mut self, spec: &McpSpawnEntitySpec) -> Result<McpSpawnResult, String>;
+
+    /// Batch-spawns multiple entities inside one atomic undo record, returning created descriptors.
+    ///
+    /// # Errors
+    /// Returns an error string if any spawn spec contains invalid component data.
+    fn batch_spawn_entities(
+        &mut self,
+        specs: &[McpSpawnEntitySpec],
+    ) -> Result<Vec<McpSpawnResult>, String>;
+
+    /// Attaches or updates JSON `fields` on `component_type` for the target (or selected) entity.
+    ///
+    /// # Errors
+    /// Returns an error string when entity lookup fails or component deserialization fails.
+    fn set_entity_component(
+        &mut self,
+        id_bits: Option<u64>,
+        name: Option<&str>,
+        component_type: &str,
+        fields: &Value,
+        merge: bool,
+    ) -> Result<(u64, Value), String>;
+
+    /// Saves the active ECS world synchronously as a partitioned `.aeworld` archive at `path`
+    /// (defaulting to the active scene path).
+    ///
+    /// # Errors
+    /// Returns an error string if serialization or disk I/O fails.
+    fn save_world_to_path(&mut self, path: Option<&str>) -> Result<Value, String>;
+
+    /// Loads an `.aeworld` archive (monolithic or partitioned directory) into the live world
+    /// and resynchronizes physics state.
+    ///
+    /// # Errors
+    /// Returns an error string if the archive is missing, incompatible, or fails decoding.
+    fn load_world_from_path(&mut self, path: &str) -> Result<Value, String>;
+
+    /// Captures an atomic runtime `.aesave` snapshot on `slot_index`, reloads it back into memory
+    /// and the ECS world, and verifies entity counts.
+    ///
+    /// # Errors
+    /// Returns an error string when capture, atomic write, CRC reload, or restore fails.
+    fn test_save_slot_roundtrip(
+        &mut self,
+        slot_index: u16,
+        label: &str,
+    ) -> Result<McpSaveSlotReport, String>;
+
+    /// Switches execution mode cleanly between `"Edit"` and `"Play"`.
+    ///
+    /// # Errors
+    /// Returns an error string for unrecognized modes.
+    fn set_engine_mode(&mut self, mode: &str) -> Result<String, String>;
+
+    /// Applies synthetic gameplay key transitions and relative mouse/scroll deltas onto `InputManager`.
+    ///
+    /// # Errors
+    /// Returns an error string when input state is inconsistent.
+    fn inject_game_input(&mut self, cmd: &McpGameInputCommand) -> Result<Value, String>;
+
+    /// Runs the standalone project export pipeline synchronously from `spec`.
+    ///
+    /// # Errors
+    /// Returns an error string when preflight, cooking, compilation, or bundling fails.
+    fn run_project_export(&mut self, spec: &McpExportRequestSpec) -> Result<Value, String>;
 }

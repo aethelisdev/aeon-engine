@@ -175,6 +175,23 @@ fn resolve_name_center<H: McpHost + ?Sized>(
     ))
 }
 
+/// Resolves a key name or single character string directly to [`WinitKeyCode`] for gameplay/shortcut injection.
+#[must_use]
+pub fn parse_winit_key_code(raw: &str) -> Option<WinitKeyCode> {
+    if let Some((_, _, Some(winit_code))) = parse_key_spec(raw) {
+        return Some(winit_code);
+    }
+    match raw {
+        "Shift" | "ShiftLeft" => Some(WinitKeyCode::ShiftLeft),
+        "ShiftRight" => Some(WinitKeyCode::ShiftRight),
+        "Ctrl" | "Control" | "ControlLeft" => Some(WinitKeyCode::ControlLeft),
+        "ControlRight" => Some(WinitKeyCode::ControlRight),
+        "Alt" | "AltLeft" => Some(WinitKeyCode::AltLeft),
+        "AltRight" => Some(WinitKeyCode::AltRight),
+        _ => None,
+    }
+}
+
 /// Parses named keys (`"Escape"`, `"Enter"`, `"F5"`, etc.) or single characters into Iris/Winit codes.
 #[must_use]
 pub fn parse_key_spec(raw: &str) -> Option<(KeyCode, Option<char>, Option<WinitKeyCode>)> {
@@ -232,6 +249,16 @@ const fn char_to_winit_key(ch: char) -> Option<WinitKeyCode> {
         'x' => Some(WinitKeyCode::KeyX),
         'y' => Some(WinitKeyCode::KeyY),
         'z' => Some(WinitKeyCode::KeyZ),
+        '0' => Some(WinitKeyCode::Digit0),
+        '1' => Some(WinitKeyCode::Digit1),
+        '2' => Some(WinitKeyCode::Digit2),
+        '3' => Some(WinitKeyCode::Digit3),
+        '4' => Some(WinitKeyCode::Digit4),
+        '5' => Some(WinitKeyCode::Digit5),
+        '6' => Some(WinitKeyCode::Digit6),
+        '7' => Some(WinitKeyCode::Digit7),
+        '8' => Some(WinitKeyCode::Digit8),
+        '9' => Some(WinitKeyCode::Digit9),
         _ => None,
     }
 }
