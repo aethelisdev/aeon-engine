@@ -20,6 +20,4 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
-
-[dev-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }

@@ -2,8 +2,11 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Target platform definitions, toolchain preflight checks, and standalone runtime bundlers
-//! for Linux (`x86_64-unknown-linux-gnu`) and Windows (`x86_64-pc-windows-gnu` / `msvc`).
+//! for Linux (`x86_64-unknown-linux-gnu`), Windows (`x86_64-pc-windows-gnu` / `msvc`), and Android
+//! (`aarch64-linux-android` + `GameActivity`).
 
+pub mod android;
+pub mod android_toolchain;
 pub mod linux;
 pub mod windows;
 
@@ -13,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Supported standalone desktop export targets.
+/// Supported standalone desktop and mobile export targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum ExportTarget {
     /// Native Linux ELF64 executable (`x86_64-unknown-linux-gnu`).
@@ -23,6 +26,8 @@ pub enum ExportTarget {
     WindowsX86_64Gnu,
     /// Windows PE64 executable compiled with MSVC (`x86_64-pc-windows-msvc`).
     WindowsX86_64Msvc,
+    /// Android ARM64 `GameActivity` dynamic library + Gradle APK project (`aarch64-linux-android`).
+    AndroidArm64,
 }
 
 impl ExportTarget {
@@ -33,15 +38,17 @@ impl ExportTarget {
             Self::LinuxX86_64 => "x86_64-unknown-linux-gnu",
             Self::WindowsX86_64Gnu => "x86_64-pc-windows-gnu",
             Self::WindowsX86_64Msvc => "x86_64-pc-windows-msvc",
+            Self::AndroidArm64 => "aarch64-linux-android",
         }
     }
 
-    /// Returns the output runtime executable filename for this target.
+    /// Returns the output runtime binary filename for this target.
     #[must_use]
     pub const fn binary_filename(self) -> &'static str {
         match self {
             Self::LinuxX86_64 => "ae_runtime",
             Self::WindowsX86_64Gnu | Self::WindowsX86_64Msvc => "ae_runtime.exe",
+            Self::AndroidArm64 => "libae_runtime_android.so",
         }
     }
 
@@ -52,13 +59,19 @@ impl ExportTarget {
             Self::LinuxX86_64 => "Linux (x86_64)",
             Self::WindowsX86_64Gnu => "Windows (x86_64 MinGW)",
             Self::WindowsX86_64Msvc => "Windows (x86_64 MSVC)",
+            Self::AndroidArm64 => "Android (ARM64 APK)",
         }
     }
 
     /// Returns the GPU texture compression profile matched to this target platform.
     #[must_use]
     pub const fn texture_profile(self) -> TargetTextureProfile {
-        TargetTextureProfile::Desktop
+        match self {
+            Self::LinuxX86_64 | Self::WindowsX86_64Gnu | Self::WindowsX86_64Msvc => {
+                TargetTextureProfile::Desktop
+            }
+            Self::AndroidArm64 => TargetTextureProfile::MobileAndroid,
+        }
     }
 }
 
@@ -108,6 +121,9 @@ pub fn preflight_check(target: ExportTarget) -> PreflightReport {
                 || command_succeeds("lld-link", &["--version"])
                 || command_succeeds("cargo-xwin", &["--version"])
         }
+        ExportTarget::AndroidArm64 => {
+            android_toolchain::detect_android_toolchain().has_ndk_linker()
+        }
     };
 
     let mut missing_hints = Vec::new();
@@ -123,6 +139,9 @@ pub fn preflight_check(target: ExportTarget) -> PreflightReport {
             ExportTarget::WindowsX86_64Msvc => {
                 "Windows MSVC target requires Windows host link.exe or lld-link / cargo-xwin"
                     .to_string()
+            }
+            ExportTarget::AndroidArm64 => {
+                "Install Android NDK (set ANDROID_HOME or ANDROID_NDK_HOME so aarch64-linux-android clang/ar are detected)".to_string()
             }
         };
         missing_hints.push(hint);
@@ -143,8 +162,8 @@ fn command_succeeds(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|out| out.status.success())
 }
 
-/// Invokes `cargo build --release -p ae_runtime --features static-game-logic --target <triple>`
-/// inside `workspace_root` and returns the compiled executable path.
+/// Invokes `cargo build --release -p <runtime_pkg> --features static-game-logic --target <triple>`
+/// inside `workspace_root` (injecting NDK toolchain variables for Android) and returns the built binary path.
 ///
 /// # Errors
 /// Returns [`ExportError::ToolchainMissing`] or [`ExportError::CargoBuildFailed`] on build errors.
@@ -160,23 +179,43 @@ pub(crate) fn build_runtime_binary(
     }
 
     let triple = target.cargo_triple();
-    let status = Command::new("cargo")
-        .current_dir(workspace_root)
-        .args([
-            "build",
-            "--release",
-            "-p",
-            "ae_runtime",
-            "--features",
-            "static-game-logic",
-            "--target",
-            triple,
-        ])
-        .status()?;
+    let package_name = if target == ExportTarget::AndroidArm64 {
+        "ae_runtime_android"
+    } else {
+        "ae_runtime"
+    };
+
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(workspace_root).args([
+        "build",
+        "--release",
+        "-p",
+        package_name,
+        "--features",
+        "static-game-logic",
+        "--target",
+        triple,
+    ]);
+
+    if target == ExportTarget::AndroidArm64 {
+        let android_tools = android_toolchain::detect_android_toolchain();
+        if let Some(ref cc) = android_tools.cc_clang {
+            cmd.env("CC_aarch64_linux_android", cc);
+            cmd.env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", cc);
+        }
+        if let Some(ref cxx) = android_tools.cxx_clangxx {
+            cmd.env("CXX_aarch64_linux_android", cxx);
+        }
+        if let Some(ref ar) = android_tools.llvm_ar {
+            cmd.env("AR_aarch64_linux_android", ar);
+        }
+    }
+
+    let status = cmd.status()?;
 
     if !status.success() {
         return Err(ExportError::CargoBuildFailed(format!(
-            "cargo build --release -p ae_runtime --target {triple} exited with {status}"
+            "cargo build --release -p {package_name} --target {triple} exited with {status}"
         )));
     }
 

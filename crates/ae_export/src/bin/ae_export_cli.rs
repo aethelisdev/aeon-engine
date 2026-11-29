@@ -36,9 +36,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "linux" => ExportTarget::LinuxX86_64,
                         "windows" | "windows-gnu" => ExportTarget::WindowsX86_64Gnu,
                         "windows-msvc" => ExportTarget::WindowsX86_64Msvc,
+                        "android" | "android-arm64" => ExportTarget::AndroidArm64,
                         other => {
                             return Err(format!(
-                                "Unsupported --target '{other}' (expected linux, windows-gnu, windows-msvc)"
+                                "Unsupported --target '{other}' (expected linux, windows-gnu, windows-msvc, android)"
                             )
                             .into());
                         }

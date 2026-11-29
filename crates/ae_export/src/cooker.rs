@@ -9,9 +9,11 @@ use crate::error::{ExportError, ExportResult};
 use ae_audio::audio_manager::decode_audio_bytes_to_cooked;
 use ae_mesh::{ParsedModelData, SubmeshAlphaMode, Vertex, parse_gltf_bytes};
 use ae_texture::loader::{cpu_texture_to_cooked, parse_texture_bytes};
+use ae_texture::{ColorSpace, CpuTextureData, find_astcenc_executable, try_encode_astc4x4_via_cli};
 use ae_world::{
-    AlignedBuffer, AssetGuid, AssetKind, CookedAlphaMode, CookedMesh, CookedSubmesh, PakBuilder,
-    PakCodec, ProjectWorkspaceLayout, TargetTextureProfile, compute_asset_content_hash,
+    AlignedBuffer, AssetGuid, AssetKind, CookedAlphaMode, CookedMesh, CookedMipLevel,
+    CookedSubmesh, CookedTexture, CookedTextureFormat, PakBuilder, PakCodec,
+    ProjectWorkspaceLayout, TargetTextureProfile, compute_asset_content_hash,
     read_cached_cook_bytes, write_cached_cook_bytes,
 };
 use rayon::prelude::*;
@@ -217,7 +219,7 @@ fn encode_cooked_asset(
                     asset: asset.virtual_path.clone(),
                     reason,
                 })?;
-            let cooked = cpu_texture_to_cooked(&cpu, profile);
+            let cooked = cook_texture_for_target(&cpu, profile);
             Ok(cooked.encode()?)
         }
         AssetKind::Model => {
@@ -245,6 +247,55 @@ fn encode_cooked_asset(
         }
         _ => Ok(raw_bytes.to_vec()),
     }
+}
+
+fn cook_texture_for_target(cpu: &CpuTextureData, profile: TargetTextureProfile) -> CookedTexture {
+    let aligned_4x4 = cpu.width >= 4
+        && cpu.height >= 4
+        && cpu.width.is_multiple_of(4)
+        && cpu.height.is_multiple_of(4);
+    if profile == TargetTextureProfile::MobileAndroid
+        && aligned_4x4
+        && find_astcenc_executable().is_some()
+        && let Some(astc_tex) = try_cook_astc4x4(cpu, profile)
+    {
+        return astc_tex;
+    }
+    cpu_texture_to_cooked(cpu, profile)
+}
+
+fn try_cook_astc4x4(cpu: &CpuTextureData, profile: TargetTextureProfile) -> Option<CookedTexture> {
+    let is_srgb = cpu.color_space == ColorSpace::Srgb;
+    let mipmaps = if cpu.mipmaps.is_empty() {
+        let blocks =
+            try_encode_astc4x4_via_cli(cpu.width, cpu.height, &cpu.bytes, is_srgb)?.ok()?;
+        vec![CookedMipLevel {
+            width: cpu.width,
+            height: cpu.height,
+            data: AlignedBuffer::from_slice(&blocks),
+        }]
+    } else {
+        let mut levels = Vec::with_capacity(cpu.mipmaps.len());
+        for mip in &cpu.mipmaps {
+            let blocks =
+                try_encode_astc4x4_via_cli(mip.width, mip.height, &mip.bytes, is_srgb)?.ok()?;
+            levels.push(CookedMipLevel {
+                width: mip.width,
+                height: mip.height,
+                data: AlignedBuffer::from_slice(&blocks),
+            });
+        }
+        levels
+    };
+
+    Some(CookedTexture {
+        width: cpu.width,
+        height: cpu.height,
+        format: CookedTextureFormat::Astc4x4,
+        profile,
+        is_srgb,
+        mipmaps,
+    })
 }
 
 fn parsed_model_to_cooked(parsed: &ParsedModelData) -> CookedMesh {

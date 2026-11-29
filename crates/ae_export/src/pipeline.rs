@@ -7,6 +7,7 @@
 use crate::cooker::{CookCompressionProfile, CookSummary, cook_and_pack_project};
 use crate::dependency_graph::collect_project_dependencies;
 use crate::error::{ExportError, ExportResult};
+use crate::targets::android::{AndroidBundleRequest, stage_android_bundle};
 use crate::targets::linux::stage_linux_bundle;
 use crate::targets::windows::stage_windows_bundle;
 use crate::targets::{ExportTarget, preflight_check};
@@ -152,6 +153,7 @@ pub fn run_export_pipeline(
     let workspace_root_owned = resolve_workspace_root(req.workspace_root.as_deref());
     let workspace_root = workspace_root_owned.as_path();
 
+    let mut extra_warnings = Vec::new();
     let executable_path = match req.target {
         ExportTarget::LinuxX86_64 => {
             stage_linux_bundle(workspace_root, &req.output_dir, &pak_path, req.build_binary)?
@@ -163,6 +165,18 @@ pub fn run_export_pipeline(
             req.target,
             req.build_binary,
         )?,
+        ExportTarget::AndroidArm64 => {
+            let android_outcome = stage_android_bundle(&AndroidBundleRequest {
+                project_root: &req.project_root,
+                workspace_root,
+                project_config_bytes: &graph.project_config_bytes,
+                output_dir: &req.output_dir,
+                pak_path: &pak_path,
+                build_binary: req.build_binary,
+            })?;
+            extra_warnings.extend(android_outcome.warnings);
+            android_outcome.primary_artifact
+        }
     };
 
     progress_cb(ExportProgress {
@@ -178,13 +192,16 @@ pub fn run_export_pipeline(
         ));
     }
 
+    let mut warnings = graph.warnings;
+    warnings.extend(extra_warnings);
+
     let outcome = ExportOutcome {
         output_dir: req.output_dir.clone(),
         pak_path,
         executable_path,
         summary,
         worlds_packed: graph.worlds.len(),
-        warnings: graph.warnings,
+        warnings,
     };
 
     progress_cb(ExportProgress {
@@ -292,6 +309,26 @@ mod tests {
             run_export_pipeline(&win_req, |_| {}).expect("windows package export must succeed");
         assert!(win_outcome.pak_path.is_file());
         assert!(win_out.join("run_game.bat").is_file());
+
+        let android_out = root.join("dist_android");
+        let android_req = ExportRequest {
+            target: ExportTarget::AndroidArm64,
+            output_dir: android_out.clone(),
+            ..win_req
+        };
+        let android_outcome =
+            run_export_pipeline(&android_req, |_| {}).expect("android package export must succeed");
+        assert!(android_outcome.pak_path.is_file());
+        assert!(
+            android_out
+                .join("android_project/app/src/main/assets/game.aepak")
+                .is_file()
+        );
+        assert!(
+            android_out
+                .join("android_project/app/src/main/AndroidManifest.xml")
+                .is_file()
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -16,10 +16,11 @@ use std::path::PathBuf;
 /// Semantic modal tag reserved for the `File -> Export Project...` dialog.
 pub const EXPORT_MODAL_TAG: UiTag = UiTag::from_str("modal.export_project");
 
-const TARGET_LABELS: [&str; 3] = [
+const TARGET_LABELS: [&str; 4] = [
     "Linux (x86_64)",
     "Windows (x86_64 MinGW)",
     "Windows (x86_64 MSVC)",
+    "Android (ARM64 APK)",
 ];
 
 const COMPRESSION_LABELS: [&str; 2] = ["Fast LZ4 (64 KiB Blocks)", "Raw (Uncompressed)"];
@@ -29,6 +30,7 @@ const fn target_to_index(target: ExportTarget) -> usize {
         ExportTarget::LinuxX86_64 => 0,
         ExportTarget::WindowsX86_64Gnu => 1,
         ExportTarget::WindowsX86_64Msvc => 2,
+        ExportTarget::AndroidArm64 => 3,
     }
 }
 
@@ -36,6 +38,7 @@ const fn index_to_target(idx: usize) -> ExportTarget {
     match idx {
         1 => ExportTarget::WindowsX86_64Gnu,
         2 => ExportTarget::WindowsX86_64Msvc,
+        3 => ExportTarget::AndroidArm64,
         _ => ExportTarget::LinuxX86_64,
     }
 }
