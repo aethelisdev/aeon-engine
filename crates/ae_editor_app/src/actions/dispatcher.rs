@@ -28,7 +28,9 @@ fn push_property_undo<F>(
     }
 }
 
-fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
+/// Transitions [`EditorSession`] cleanly between `Edit` and `Play` modes, resetting UI
+/// interaction history and managing Play-session snapshots.
+pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
     if engine.window.mode == mode {
         return;
     }
@@ -51,23 +53,32 @@ fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
     log::info!("🎮 Engine mode changed to {:?}", mode);
 }
 
+/// Fills empty `selected_worlds` from the currently open partitioned world directory or scene path.
+pub(crate) fn resolve_export_worlds(
+    engine: &EditorSession,
+    mut selected_worlds: Vec<std::path::PathBuf>,
+) -> Vec<std::path::PathBuf> {
+    if selected_worlds.is_empty() {
+        if let Some(ref world_dir) = engine.host_io.saved_world_dir {
+            let manifest = world_dir.join("world.aeworld");
+            if manifest.is_file() {
+                selected_worlds.push(manifest);
+            }
+        } else if let Some(ref scene_path) = engine.editor.active_scene_path
+            && scene_path.is_file()
+        {
+            selected_worlds.push(scene_path.clone());
+        }
+    }
+    selected_worlds
+}
+
 fn start_project_export(engine: &mut EditorSession, req: ae_export::ExportRequest) {
     if engine.host_io.export_rx.is_some() {
         return;
     }
     let mut resolved_req = req;
-    if resolved_req.selected_worlds.is_empty() {
-        if let Some(ref world_dir) = engine.host_io.saved_world_dir {
-            let manifest = world_dir.join("world.aeworld");
-            if manifest.is_file() {
-                resolved_req.selected_worlds.push(manifest);
-            }
-        } else if let Some(ref scene_path) = engine.editor.active_scene_path
-            && scene_path.is_file()
-        {
-            resolved_req.selected_worlds.push(scene_path.clone());
-        }
-    }
+    resolved_req.selected_worlds = resolve_export_worlds(engine, resolved_req.selected_worlds);
     engine.ui.export_modal_mut().begin(&resolved_req.output_dir);
     engine.host_io.export_rx = Some(ae_export::spawn_export_pipeline(resolved_req));
 }

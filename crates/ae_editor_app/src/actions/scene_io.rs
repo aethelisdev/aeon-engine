@@ -17,34 +17,52 @@ fn resolve_pending_world_path(
         })
 }
 
+/// Saves the live `EditorSession` world to `path` (defaulting to the active scene path or
+/// `ProjectWorkspaceLayout::DEFAULT_ENTRY_WORLD_REL`) and updates partition CRC tracking state.
+///
+/// # Errors
+/// Returns an `std::io::Error` if partitioned world capture or disk writes fail.
+pub(crate) fn save_session_world_to_path(
+    engine: &mut EditorSession,
+    explicit_path: Option<&std::path::Path>,
+) -> std::io::Result<ae_scene::SavedWorldOutcome> {
+    let target = explicit_path
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| engine.editor.pending_save_path.take())
+        .or_else(|| engine.editor.active_scene_path.clone())
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(ae_world::ProjectWorkspaceLayout::DEFAULT_ENTRY_WORLD_REL)
+        });
+
+    let saved = ae_scene::save_partitioned_world(
+        &mut engine.core.world,
+        &engine.render.asset_manager,
+        &mut engine.core.active_world_guid,
+        ae_scene::WorldSaveRequest {
+            filepath: &target,
+            is_2d: engine.render.dimension_mode.is_2d(),
+            prev_saved_world_dir: engine.host_io.saved_world_dir.as_deref(),
+            prev_cell_crcs: &engine.host_io.last_saved_cell_crcs,
+        },
+    )?;
+
+    engine.host_io.saved_world_dir = Some(saved.saved_world_dir.clone());
+    engine.host_io.last_saved_cell_crcs = saved.cell_crcs.clone();
+    engine.editor.active_scene_path = Some(saved.manifest_path.clone());
+    engine.host_io.autosave.reset_timer();
+    Ok(saved)
+}
+
 fn poll_pending_scene_save(engine: &mut EditorSession) {
     if !engine.editor.should_save_scene {
         return;
     }
     engine.editor.should_save_scene = false;
-    let path = resolve_pending_world_path(
-        &mut engine.editor.pending_save_path,
-        engine.editor.active_scene_path.as_ref(),
-    );
-    let path_str = path.to_string_lossy().into_owned();
-    match ae_scene::save_partitioned_world(
-        &mut engine.core.world,
-        &engine.render.asset_manager,
-        &mut engine.core.active_world_guid,
-        ae_scene::WorldSaveRequest {
-            filepath: &path,
-            is_2d: engine.render.dimension_mode.is_2d(),
-            prev_saved_world_dir: engine.host_io.saved_world_dir.as_deref(),
-            prev_cell_crcs: &engine.host_io.last_saved_cell_crcs,
-        },
-    ) {
+    let pending = engine.editor.pending_save_path.take();
+    match save_session_world_to_path(engine, pending.as_deref()) {
         Ok(saved) => {
-            engine.host_io.saved_world_dir = Some(saved.saved_world_dir);
-            engine.host_io.last_saved_cell_crcs = saved.cell_crcs;
-            engine.editor.active_scene_path = Some(saved.manifest_path);
-            engine.host_io.autosave.reset_timer();
             engine.ui.set_status_message(
-                format!("Scene saved to {path_str}"),
+                format!("Scene saved to {}", saved.manifest_path.display()),
                 irisui::prelude::Color::rgb(0.0, 0.898, 1.0),
             );
         }
@@ -96,6 +114,56 @@ fn poll_pending_scene_load(engine: &mut EditorSession) {
     }
 }
 
+/// Applies decoded [`ae_assets::PendingSceneData`] onto `engine`, clearing physics, selection,
+/// and undo history cleanly and refreshing physics bodies + UI state.
+pub(crate) fn apply_loaded_scene_to_session(
+    engine: &mut EditorSession,
+    scene_data: ae_assets::PendingSceneData,
+    requested_path: Option<std::path::PathBuf>,
+) {
+    engine.sim.physics_world.clear();
+    engine.editor.select_single(None);
+    engine.editor.current_edit_snapshots.clear();
+    engine.editor.multi_start_positions.clear();
+    engine.editor.multi_start_rotations.clear();
+    engine.editor.multi_start_scales.clear();
+    engine.editor.gizmo_dragging = false;
+    engine.editor.undo_stack.clear();
+    engine.editor.redo_stack.clear();
+    engine.ui.clear_interaction_history();
+    engine.host_io.autosave.reset_timer();
+
+    let applied = ae_scene::apply_loaded_scene_data(
+        scene_data,
+        &mut engine.core.world,
+        &engine.render.render_state,
+        &mut engine.render.asset_manager,
+        engine.host_io.active_vfs.as_deref(),
+    );
+    engine.editor.active_scene_path = applied
+        .saved_world_dir
+        .as_ref()
+        .map(|dir| dir.join("world.aeworld"))
+        .or(requested_path);
+    engine.host_io.saved_world_dir = applied.saved_world_dir;
+    engine.core.active_world_guid = applied.world_guid;
+    engine.host_io.last_saved_cell_crcs = applied.cell_crcs;
+    engine.sim.streaming = applied.streaming;
+
+    engine
+        .sim
+        .physics_world
+        .sync_ecs_to_physics(&mut engine.core.world, |handle| {
+            engine
+                .render
+                .asset_manager
+                .get_physics_mesh_data(handle)
+                .map(|(v, i)| (v.as_slice(), i.as_slice()))
+        });
+    engine.editor.is_loading_assets = false;
+    engine.ui.invalidate_all();
+}
+
 fn poll_async_scene_load_result(engine: &mut EditorSession) {
     let Some(rx) = engine.host_io.scene_rx.as_ref() else {
         return;
@@ -107,46 +175,7 @@ fn poll_async_scene_load_result(engine: &mut EditorSession) {
     let requested_path = engine.editor.pending_load_path.take();
     match result {
         Ok(scene_data) => {
-            engine.sim.physics_world.clear();
-            engine.editor.select_single(None);
-            engine.editor.current_edit_snapshots.clear();
-            engine.editor.multi_start_positions.clear();
-            engine.editor.multi_start_rotations.clear();
-            engine.editor.multi_start_scales.clear();
-            engine.editor.gizmo_dragging = false;
-            engine.editor.undo_stack.clear();
-            engine.editor.redo_stack.clear();
-            engine.ui.clear_interaction_history();
-            engine.host_io.autosave.reset_timer();
-
-            let applied = ae_scene::apply_loaded_scene_data(
-                scene_data,
-                &mut engine.core.world,
-                &engine.render.render_state,
-                &mut engine.render.asset_manager,
-                engine.host_io.active_vfs.as_deref(),
-            );
-            engine.editor.active_scene_path = applied
-                .saved_world_dir
-                .as_ref()
-                .map(|dir| dir.join("world.aeworld"))
-                .or(requested_path);
-            engine.host_io.saved_world_dir = applied.saved_world_dir;
-            engine.core.active_world_guid = applied.world_guid;
-            engine.host_io.last_saved_cell_crcs = applied.cell_crcs;
-            engine.sim.streaming = applied.streaming;
-
-            engine
-                .sim
-                .physics_world
-                .sync_ecs_to_physics(&mut engine.core.world, |handle| {
-                    engine
-                        .render
-                        .asset_manager
-                        .get_physics_mesh_data(handle)
-                        .map(|(v, i)| (v.as_slice(), i.as_slice()))
-                });
-            engine.editor.is_loading_assets = false;
+            apply_loaded_scene_to_session(engine, scene_data, requested_path);
             engine.ui.set_status_message(
                 "World loaded successfully!",
                 irisui::prelude::Color::rgb(0.0, 0.898, 1.0),
