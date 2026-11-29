@@ -6,7 +6,8 @@
 use crate::events::InputArbiter;
 use crate::session::EditorSession;
 use ae_mcp::{
-    McpEntityInfo, McpFloatingWindow, McpGpuHandles, McpHealthSnapshot, McpHost, McpLogEntry,
+    McpEntityInfo, McpExportRequestSpec, McpFloatingWindow, McpGameInputCommand, McpGpuHandles,
+    McpHealthSnapshot, McpHost, McpLogEntry, McpSaveSlotReport, McpSpawnEntitySpec, McpSpawnResult,
 };
 use irisui::core::{Rect, UiEvent};
 use irisui::workbench::{UiInspectionSummary, UiTreeDump};
@@ -188,6 +189,57 @@ impl McpHost for EditorSession {
             .collect();
         entries.reverse();
         Ok((total_count, entries))
+    }
+
+    fn spawn_entity(&mut self, spec: &McpSpawnEntitySpec) -> Result<McpSpawnResult, String> {
+        crate::mcp_world_bridge::spawn_entity(self, spec)
+    }
+
+    fn batch_spawn_entities(
+        &mut self,
+        specs: &[McpSpawnEntitySpec],
+    ) -> Result<Vec<McpSpawnResult>, String> {
+        crate::mcp_world_bridge::batch_spawn_entities(self, specs)
+    }
+
+    fn set_entity_component(
+        &mut self,
+        id_bits: Option<u64>,
+        name: Option<&str>,
+        component_type: &str,
+        fields: &Value,
+        merge: bool,
+    ) -> Result<(u64, Value), String> {
+        let entity = resolve_ecs_entity(self, id_bits, name)?;
+        crate::mcp_world_bridge::set_entity_component(self, entity, component_type, fields, merge)
+    }
+
+    fn save_world_to_path(&mut self, path: Option<&str>) -> Result<Value, String> {
+        crate::mcp_world_bridge::save_world_to_path(self, path)
+    }
+
+    fn load_world_from_path(&mut self, path: &str) -> Result<Value, String> {
+        crate::mcp_world_bridge::load_world_from_path(self, path)
+    }
+
+    fn test_save_slot_roundtrip(
+        &mut self,
+        slot_index: u16,
+        label: &str,
+    ) -> Result<McpSaveSlotReport, String> {
+        crate::mcp_world_bridge::test_save_slot_roundtrip(self, slot_index, label)
+    }
+
+    fn set_engine_mode(&mut self, mode: &str) -> Result<String, String> {
+        crate::mcp_world_bridge::set_engine_mode(self, mode)
+    }
+
+    fn inject_game_input(&mut self, cmd: &McpGameInputCommand) -> Result<Value, String> {
+        crate::mcp_world_bridge::inject_game_input(self, cmd)
+    }
+
+    fn run_project_export(&mut self, spec: &McpExportRequestSpec) -> Result<Value, String> {
+        crate::mcp_world_bridge::run_project_export(self, spec)
     }
 }
 

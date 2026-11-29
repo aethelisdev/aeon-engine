@@ -12,6 +12,8 @@ pub mod events;
 pub mod icon;
 #[cfg(feature = "mcp")]
 pub mod mcp_host;
+#[cfg(feature = "mcp")]
+pub mod mcp_world_bridge;
 pub mod render_pass;
 pub mod session;
 pub mod update;
