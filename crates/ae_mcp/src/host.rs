@@ -254,6 +254,23 @@ pub trait McpHost {
         merge: bool,
     ) -> Result<(u64, Value), String>;
 
+    /// Removes `component_type` from the target (or selected) entity and refreshes physics/UI.
+    ///
+    /// # Errors
+    /// Returns an error string when entity lookup fails or `component_type` is unknown.
+    fn remove_entity_component(
+        &mut self,
+        id_bits: Option<u64>,
+        name: Option<&str>,
+        component_type: &str,
+    ) -> Result<(u64, bool), String>;
+
+    /// Despawns the target (or selected) entity from the world and refreshes physics/UI.
+    ///
+    /// # Errors
+    /// Returns an error string when entity resolution or despawn fails.
+    fn despawn_entity(&mut self, id_bits: Option<u64>, name: Option<&str>) -> Result<u64, String>;
+
     /// Saves the active ECS world synchronously as a partitioned `.aeworld` archive at `path`
     /// (defaulting to the active scene path).
     ///

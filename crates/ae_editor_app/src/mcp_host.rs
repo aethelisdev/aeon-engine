@@ -214,6 +214,21 @@ impl McpHost for EditorSession {
         crate::mcp_world_bridge::set_entity_component(self, entity, component_type, fields, merge)
     }
 
+    fn remove_entity_component(
+        &mut self,
+        id_bits: Option<u64>,
+        name: Option<&str>,
+        component_type: &str,
+    ) -> Result<(u64, bool), String> {
+        let entity = resolve_ecs_entity(self, id_bits, name)?;
+        crate::mcp_world_bridge::remove_entity_component(self, entity, component_type)
+    }
+
+    fn despawn_entity(&mut self, id_bits: Option<u64>, name: Option<&str>) -> Result<u64, String> {
+        let entity = resolve_ecs_entity(self, id_bits, name)?;
+        crate::mcp_world_bridge::despawn_entity(self, entity)
+    }
+
     fn save_world_to_path(&mut self, path: Option<&str>) -> Result<Value, String> {
         crate::mcp_world_bridge::save_world_to_path(self, path)
     }

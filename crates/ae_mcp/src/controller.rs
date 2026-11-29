@@ -18,9 +18,9 @@ use crate::sequence::{
 };
 use crate::server::InspectBridge;
 use crate::world_ops::{
-    handle_batch_spawn, handle_export_project, handle_game_input, handle_load_world,
-    handle_save_world, handle_set_component, handle_set_mode, handle_spawn_entity,
-    handle_test_save_slot,
+    handle_batch_spawn, handle_despawn_entity, handle_export_project, handle_game_input,
+    handle_load_world, handle_remove_component, handle_save_world, handle_set_component,
+    handle_set_mode, handle_spawn_entity, handle_test_save_slot,
 };
 
 /// Single-owner live inspection runtime holding the HTTP bridge, visual cursor overlay,
@@ -159,6 +159,8 @@ impl McpSession {
             "scene.inspect_entity" => handle_inspect_entity(host, &req.params),
             "scene.spawn_entity" => handle_spawn_entity(host, &req.params),
             "scene.set_component" => handle_set_component(host, &req.params),
+            "scene.remove_component" => handle_remove_component(host, &req.params),
+            "scene.despawn_entity" => handle_despawn_entity(host, &req.params),
             "scene.batch_spawn" => handle_batch_spawn(host, &req.params),
             "scene.save_world" => handle_save_world(host, &req.params),
             "scene.load_world" => handle_load_world(host, &req.params),

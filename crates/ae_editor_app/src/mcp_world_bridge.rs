@@ -10,13 +10,13 @@ use crate::session::EditorSession;
 use ae_app::{apply_runtime_save_snapshot, capture_runtime_save_snapshot, save_slot_path};
 use ae_core::modules::EngineMode;
 use ae_ecs::{ComponentHandler, ComponentRegistry, Entity, World};
-use ae_editor::actions::record_spawn;
+use ae_editor::actions::{delete_selected, record_spawn};
 use ae_export::{CookCompressionProfile, ExportRequest, ExportTarget, run_export_pipeline};
 use ae_mcp::{
     McpExportRequestSpec, McpGameInputCommand, McpSaveSlotReport, McpSpawnEntitySpec,
     McpSpawnResult,
 };
-use ae_plugin_api::{EntityGuid, Name, Position, TransformDirty};
+use ae_plugin_api::{EntityGuid, Name, Position, Rotation, TransformDirty};
 use ae_world::{
     GuidGenerator, ProjectWorkspaceLayout, SaveSlotMetadata, atomic_write_save,
     load_save_with_fallback,
@@ -129,6 +129,14 @@ pub fn spawn_entity_into_world(
         attached.push(comp_name.clone());
     }
 
+    let is_spatial_3d = world.has::<ae_plugin_api::Rotator>(ent)
+        || world.has::<ae_plugin_api::Shape>(ent)
+        || world.has::<ae_light::Light>(ent);
+    if is_spatial_3d && !world.has::<Rotation>(ent) {
+        let _ = world.insert_one(ent, Rotation::identity());
+        attached.push("Rotation".to_string());
+    }
+
     Ok((
         ent,
         McpSpawnResult {
@@ -227,6 +235,51 @@ pub fn set_entity_component(
     )?;
     sync_physics_and_ui(engine);
     Ok((entity.to_bits().get(), normalized))
+}
+
+/// Removes a registered component by type name from `entity` and resynchronizes physics/UI.
+///
+/// # Errors
+/// Returns an error string when `component_type` is not registered.
+pub fn remove_entity_component(
+    engine: &mut EditorSession,
+    entity: Entity,
+    component_type: &str,
+) -> Result<(u64, bool), String> {
+    let registry = ae_scene::scene_component_registry();
+    let handler = find_component_handler(registry, component_type)?;
+    let had_component = handler.has_component(&engine.core.world, entity);
+    if had_component {
+        handler.remove_component(&mut engine.core.world, entity);
+        let _ = engine.core.world.insert_one(entity, TransformDirty);
+        sync_physics_and_ui(engine);
+    }
+    Ok((entity.to_bits().get(), had_component))
+}
+
+/// Despawns `entity` (and any hierarchy links) through editor deletion undo tracking and resyncs physics/UI.
+///
+/// # Errors
+/// Returns an error string if `entity` does not exist in the live world.
+pub fn despawn_entity(engine: &mut EditorSession, entity: Entity) -> Result<u64, String> {
+    if !engine.core.world.contains(entity) {
+        return Err(format!(
+            "Entity 0x{:x} does not exist in world",
+            entity.to_bits().get()
+        ));
+    }
+    let prev_selection = engine.editor.selected_entities.clone();
+    let was_only_selected = prev_selection.as_slice() == [entity];
+    engine.editor.select_single(Some(entity));
+    delete_selected(&mut engine.core.world, &mut engine.editor);
+    if !was_only_selected {
+        engine.editor.selected_entities = prev_selection
+            .into_iter()
+            .filter(|e| *e != entity && engine.core.world.contains(*e))
+            .collect();
+    }
+    sync_physics_and_ui(engine);
+    Ok(entity.to_bits().get())
 }
 
 /// Saves the live world synchronously to `explicit_path` (or active scene path) as a partitioned archive.

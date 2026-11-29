@@ -90,6 +90,44 @@ pub fn handle_set_component<H: McpHost + ?Sized>(host: &mut H, params: &Value) -
     }
 }
 
+/// Removes a registered component `params.component` from a target (or selected) entity.
+pub fn handle_remove_component<H: McpHost + ?Sized>(
+    host: &mut H,
+    params: &Value,
+) -> InspectResponse {
+    let Some(component_type) = params
+        .get("component")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return InspectResponse::err("Missing non-empty string param 'component'");
+    };
+    let id_bits = params.get("id_bits").and_then(parse_u64_json_value);
+    let name = params.get("name").and_then(Value::as_str);
+
+    match host.remove_entity_component(id_bits, name, component_type) {
+        Ok((resolved_bits, removed)) => InspectResponse::ok(json!({
+            "entity_id_bits": resolved_bits,
+            "component": component_type,
+            "removed": removed,
+        })),
+        Err(err) => InspectResponse::err(err),
+    }
+}
+
+/// Despawns a target (or currently selected) entity from the live world cleanly.
+pub fn handle_despawn_entity<H: McpHost + ?Sized>(host: &mut H, params: &Value) -> InspectResponse {
+    let id_bits = params.get("id_bits").and_then(parse_u64_json_value);
+    let name = params.get("name").and_then(Value::as_str);
+    match host.despawn_entity(id_bits, name) {
+        Ok(despawned_bits) => InspectResponse::ok(json!({
+            "despawned_entity_bits": despawned_bits,
+        })),
+        Err(err) => InspectResponse::err(err),
+    }
+}
+
 /// Saves the live world as a partitioned binary `.aeworld` archive at `params.path` (or active scene path).
 pub fn handle_save_world<H: McpHost + ?Sized>(host: &mut H, params: &Value) -> InspectResponse {
     let path = params
@@ -479,6 +517,17 @@ mod tests {
             _: bool,
         ) -> Result<(u64, Value), String> {
             Ok((id_bits.unwrap_or(1), fields.clone()))
+        }
+        fn remove_entity_component(
+            &mut self,
+            id_bits: Option<u64>,
+            _: Option<&str>,
+            _: &str,
+        ) -> Result<(u64, bool), String> {
+            Ok((id_bits.unwrap_or(1), true))
+        }
+        fn despawn_entity(&mut self, id_bits: Option<u64>, _: Option<&str>) -> Result<u64, String> {
+            Ok(id_bits.unwrap_or(1))
         }
         fn save_world_to_path(&mut self, path: Option<&str>) -> Result<Value, String> {
             Ok(json!({ "path": path.unwrap_or("Worlds/MainWorld/world.aeworld") }))

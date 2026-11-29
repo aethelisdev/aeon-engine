@@ -19,6 +19,8 @@ const REMOTE_TOOL_ROUTES: &[(&str, &str)] = &[
     ("aeon_inspect_entity", "scene.inspect_entity"),
     ("aeon_spawn_entity", "scene.spawn_entity"),
     ("aeon_set_component", "scene.set_component"),
+    ("aeon_remove_component", "scene.remove_component"),
+    ("aeon_despawn_entity", "scene.despawn_entity"),
     ("aeon_batch_spawn", "scene.batch_spawn"),
     ("aeon_save_world", "scene.save_world"),
     ("aeon_load_world", "scene.load_world"),
@@ -233,6 +235,32 @@ pub fn tool_definitions(default_port: u16) -> Value {
             }
         },
         {
+            "name": "aeon_remove_component",
+            "description": "Removes a registered component by type name from a target or selected entity.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer", "default": default_port },
+                    "id_bits": { "type": "integer" },
+                    "name": { "type": "string" },
+                    "component": { "type": "string" }
+                },
+                "required": ["component"]
+            }
+        },
+        {
+            "name": "aeon_despawn_entity",
+            "description": "Despawns a target or currently selected entity from the live world and resyncs physics/UI.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer", "default": default_port },
+                    "id_bits": { "type": "integer" },
+                    "name": { "type": "string" }
+                }
+            }
+        },
+        {
             "name": "aeon_batch_spawn",
             "description": "Spawns up to 2048 entities with Position, Name, and dynamic components inside one undo batch.",
             "inputSchema": {
@@ -368,7 +396,7 @@ mod tests {
     fn test_all_remote_tools_have_schemas_and_routes() {
         let defs = tool_definitions(7878);
         let list = defs.as_array().expect("tools array");
-        assert_eq!(list.len(), 24);
+        assert_eq!(list.len(), 26);
         for &(tool_name, rpc_name) in REMOTE_TOOL_ROUTES {
             assert_eq!(map_tool_to_rpc(tool_name), Some(rpc_name));
             assert!(

@@ -427,6 +427,6 @@ mod tests {
             }))
             .expect("tools/list reply");
         let tools = list["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 24);
+        assert_eq!(tools.len(), 26);
     }
 }
