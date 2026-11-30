@@ -133,6 +133,37 @@ impl ColliderShape {
             center_y,
         }
     }
+
+    /// Computes world-space `(half_height, radius)` for an upright Y-axis capsule under `scale`,
+    /// preserving the visual capsule's total vertical half-extent `(half_height + radius) * sy`
+    /// while scaling radial thickness by `max(|sx|, |sz|)`.
+    #[must_use]
+    pub fn scale_capsule_dimensions(half_height: f32, radius: f32, scale: [f32; 3]) -> (f32, f32) {
+        let safe_axis = |v: f32| {
+            if v.is_finite() {
+                v.abs().max(1e-4)
+            } else {
+                1.0
+            }
+        };
+        let sx = safe_axis(scale[0]);
+        let sy = safe_axis(scale[1]);
+        let sz = safe_axis(scale[2]);
+        let safe_r = if radius.is_finite() {
+            radius.abs().max(1e-4)
+        } else {
+            0.35
+        };
+        let safe_h = if half_height.is_finite() {
+            half_height.abs().max(1e-4)
+        } else {
+            0.15
+        };
+        let scaled_radius = (safe_r * sx.max(sz)).max(1e-4);
+        let target_total_half_height = (safe_h + safe_r) * sy;
+        let scaled_half_height = (target_total_half_height - scaled_radius).max(1e-4);
+        (scaled_half_height, scaled_radius)
+    }
 }
 
 /// Rigid body physics component attached to simulated entities.
@@ -500,5 +531,23 @@ mod tests {
             ColliderShape::fit_sphere_from_bounds(&zero_bounds),
             ColliderShape::Sphere { radius: 0.5 }
         );
+    }
+
+    #[test]
+    fn test_scale_capsule_dimensions_preserves_visual_height_and_clamps_invalid_inputs() {
+        let (hh_unit, r_unit) =
+            ColliderShape::scale_capsule_dimensions(0.15, 0.35, [1.0, 1.0, 1.0]);
+        assert!((hh_unit - 0.15).abs() < 1e-6);
+        assert!((r_unit - 0.35).abs() < 1e-6);
+
+        let (hh_tall, r_tall) =
+            ColliderShape::scale_capsule_dimensions(0.15, 0.35, [0.4 / 0.35, 1.8, 0.4 / 0.35]);
+        assert!((r_tall - 0.4).abs() < 1e-5);
+        assert!(((hh_tall + r_tall) - 0.9).abs() < 1e-5);
+
+        let (hh_bad, r_bad) =
+            ColliderShape::scale_capsule_dimensions(f32::NAN, -0.5, [0.0, f32::INFINITY, -2.0]);
+        assert!(hh_bad.is_finite() && hh_bad >= 1e-4);
+        assert!(r_bad.is_finite() && r_bad >= 1e-4);
     }
 }
