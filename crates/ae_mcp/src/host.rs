@@ -4,7 +4,7 @@
 //! Host abstraction decoupling `ae_mcp` from any specific engine or editor crate.
 
 use irisui::core::{Rect, UiEvent};
-use irisui::workbench::{UiInspectionSummary, UiTreeDump};
+use irisui::workbench::{UiDumpFilter, UiInspectionSummary, UiTreeDump};
 use serde_json::{Map, Value};
 use winit::keyboard::KeyCode as WinitKeyCode;
 
@@ -230,12 +230,7 @@ pub trait McpHost {
     fn ui_inspection_summary(&self) -> UiInspectionSummary;
 
     /// Captures a filtered node & tag-bounds snapshot of the active UI for diagnostics.
-    fn inspect_ui_nodes(
-        &self,
-        tag_filter: Option<u64>,
-        name_filter: Option<&str>,
-        only_popups: bool,
-    ) -> UiTreeDump;
+    fn inspect_ui_nodes(&self, filter: &UiDumpFilter<'_>) -> UiTreeDump;
 
     /// Resolves the bounding rectangle for a semantic widget `tag`, if laid out with non-zero size.
     fn resolve_tag_rect(&self, tag: u64) -> Option<Rect>;

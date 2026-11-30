@@ -51,7 +51,7 @@ pub use host::{
     WorkbenchChromeBuilderFn, WorkbenchHost, WorkbenchHostEventResult, WorkbenchHostFrameParams,
     WorkbenchHostPass,
 };
-pub use inspect::{UiInspectionSummary, UiNodeDump, UiTreeDump};
+pub use inspect::{UiDumpFilter, UiInspectionSummary, UiNodeDump, UiTreeDump};
 pub use outcome::WorkbenchOutcome;
 pub use pointer::{HoverTargetResolution, PointerState, resolve_hover_targets};
 pub use runner::{Workbench, WorkbenchSurfaceFrameParams, WorkbenchSurfaceRender};

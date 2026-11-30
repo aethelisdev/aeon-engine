@@ -11,7 +11,7 @@ use ae_mcp::{
     McpSaveSlotReport, McpSpawnEntitySpec, McpSpawnResult,
 };
 use irisui::core::{Rect, UiEvent};
-use irisui::workbench::{UiInspectionSummary, UiTreeDump};
+use irisui::workbench::{UiDumpFilter, UiInspectionSummary, UiTreeDump};
 use serde_json::{Map, Value, json};
 use std::sync::atomic::Ordering;
 use winit::event::ElementState;
@@ -37,14 +37,8 @@ impl McpHost for EditorSession {
         self.ui.ui_inspection_summary()
     }
 
-    fn inspect_ui_nodes(
-        &self,
-        tag_filter: Option<u64>,
-        name_filter: Option<&str>,
-        only_popups: bool,
-    ) -> UiTreeDump {
-        self.ui
-            .inspect_ui_nodes(tag_filter, name_filter, only_popups)
+    fn inspect_ui_nodes(&self, filter: &UiDumpFilter<'_>) -> UiTreeDump {
+        self.ui.inspect_ui_nodes(filter)
     }
 
     fn resolve_tag_rect(&self, tag: u64) -> Option<Rect> {

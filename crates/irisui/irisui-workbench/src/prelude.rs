@@ -41,9 +41,10 @@ pub use crate::lifecycle::{
     route_event_invalidation, route_event_invalidation_with_fallback,
 };
 pub use crate::workbench::{
-    PointerState, UiInspectionSummary, UiNodeDump, UiTreeDump, Workbench, WorkbenchChromeBuilderFn,
-    WorkbenchExternalContext, WorkbenchFrameOutcome, WorkbenchFramePassResult,
-    WorkbenchFrameRunner, WorkbenchFrameServices, WorkbenchFrameUpdateParams, WorkbenchHost,
-    WorkbenchHostEventResult, WorkbenchHostFrameParams, WorkbenchHostPass, WorkbenchOutcome,
-    WorkbenchOwnedFrameParams, WorkbenchSurfaceFrameParams, WorkbenchSurfaceRender,
+    PointerState, UiDumpFilter, UiInspectionSummary, UiNodeDump, UiTreeDump, Workbench,
+    WorkbenchChromeBuilderFn, WorkbenchExternalContext, WorkbenchFrameOutcome,
+    WorkbenchFramePassResult, WorkbenchFrameRunner, WorkbenchFrameServices,
+    WorkbenchFrameUpdateParams, WorkbenchHost, WorkbenchHostEventResult, WorkbenchHostFrameParams,
+    WorkbenchHostPass, WorkbenchOutcome, WorkbenchOwnedFrameParams, WorkbenchSurfaceFrameParams,
+    WorkbenchSurfaceRender,
 };

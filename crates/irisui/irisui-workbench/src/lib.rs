@@ -66,8 +66,8 @@ pub use lifecycle::{
     route_event_invalidation, route_event_invalidation_with_fallback,
 };
 pub use workbench::{
-    HoverTargetResolution, PointerState, UiInspectionSummary, UiNodeDump, UiTreeDump, Workbench,
-    WorkbenchChromeBuilderFn, WorkbenchExternalContext, WorkbenchFrameOutcome,
+    HoverTargetResolution, PointerState, UiDumpFilter, UiInspectionSummary, UiNodeDump, UiTreeDump,
+    Workbench, WorkbenchChromeBuilderFn, WorkbenchExternalContext, WorkbenchFrameOutcome,
     WorkbenchFramePassResult, WorkbenchFrameRunner, WorkbenchFrameServices, WorkbenchFrameSync,
     WorkbenchFrameSyncParams, WorkbenchFrameUpdateParams, WorkbenchHost, WorkbenchHostEventResult,
     WorkbenchHostFrameParams, WorkbenchHostPass, WorkbenchOutcome, WorkbenchOwnedFrameParams,

@@ -454,7 +454,7 @@ mod tests {
         McpGpuHandles, McpHealthSnapshot, McpLogEntry, McpSaveSlotReport,
     };
     use irisui::core::{Rect, UiEvent};
-    use irisui::workbench::{UiInspectionSummary, UiTreeDump};
+    use irisui::workbench::{UiDumpFilter, UiInspectionSummary, UiTreeDump};
     use winit::keyboard::KeyCode as WinitKeyCode;
 
     struct StubWorldHost {
@@ -485,7 +485,7 @@ mod tests {
         fn ui_inspection_summary(&self) -> UiInspectionSummary {
             unreachable!()
         }
-        fn inspect_ui_nodes(&self, _: Option<u64>, _: Option<&str>, _: bool) -> UiTreeDump {
+        fn inspect_ui_nodes(&self, _: &UiDumpFilter<'_>) -> UiTreeDump {
             unreachable!()
         }
         fn resolve_tag_rect(&self, _: u64) -> Option<Rect> {

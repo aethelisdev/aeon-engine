@@ -404,12 +404,9 @@ impl EngineUi {
     #[must_use]
     pub fn inspect_ui_nodes(
         &self,
-        tag_filter: Option<u64>,
-        name_filter: Option<&str>,
-        only_popups: bool,
+        filter: &irisui::workbench::UiDumpFilter<'_>,
     ) -> irisui::workbench::UiTreeDump {
-        self.host
-            .inspect_ui_nodes(tag_filter, name_filter, only_popups)
+        self.host.inspect_ui_nodes(filter)
     }
 
     /// Resolves the bounding rectangle for a semantic widget `tag`, if laid out with non-zero size.

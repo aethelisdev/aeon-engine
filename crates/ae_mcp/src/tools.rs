@@ -83,13 +83,19 @@ pub fn tool_definitions(default_port: u16) -> Value {
         },
         {
             "name": "aeon_ui_dump",
-            "description": "Dumps live UiTree nodes, computed_rect, style insets, active popups, and tag_rects.",
+            "description": "Inspects live UiTree nodes and popups. Supports max_depth, interactive_only, summary, max_nodes, and tag/name filtering.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "port": { "type": "integer", "default": default_port },
                     "name_filter": { "type": "string" },
                     "only_popups": { "type": "boolean", "default": false },
+                    "interactive_only": { "type": "boolean", "default": false },
+                    "max_depth": { "type": "integer", "minimum": 0, "description": "Maximum hierarchy depth relative to UiTree root (0 = root only)" },
+                    "max_nodes": { "type": "integer", "minimum": 1, "description": "Maximum nodes returned before truncation (default 120 unless full=true)" },
+                    "summary": { "type": "boolean", "default": false, "description": "When true, returns only counts, popups, and floating windows without node arrays" },
+                    "include_tag_rects": { "type": "boolean", "default": false, "description": "Include cached semantic tag_rects array (defaults true when tag or full is set)" },
+                    "full": { "type": "boolean", "default": false, "description": "Disable default node cap and include tag_rects" },
                     "tag": { "type": "string", "description": "Decimal or 0x hex tag filter" }
                 }
             }

@@ -505,9 +505,16 @@ mod tests {
         let mut row_icon_widths = Vec::new();
         tree.traverse_depth_first(root, &mut |_id, node| {
             if node.name.as_deref() == Some("HierarchyEntityRow")
-                && let Some(&first_child_id) = node.children.first()
-                && let Some(child_node) = tree.get(first_child_id)
-                && let Some(w) = child_node.style.width
+                && let Some(icon_node) =
+                    node.children
+                        .iter()
+                        .filter_map(|cid| tree.get(*cid))
+                        .find(|child| {
+                            child.name.as_deref() != Some("TreeFoldoutButton")
+                                && child.name.as_deref() != Some("TreeFoldoutSpacer")
+                                && child.style.position == irisui::core::Position::Relative
+                        })
+                && let Some(w) = icon_node.style.width
             {
                 row_icon_widths.push(w);
             }

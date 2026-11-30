@@ -419,7 +419,7 @@ impl<'a> UiScope<'a> {
                 });
             }
 
-            // 1. Foldout Chevron Button (if item has children)
+            // 1. Foldout Chevron Column (12px gutter reserved across all rows for clean depth alignment)
             let foldout_id = if props.has_children {
                 let chevron_glyph = tree_chevron_arrow_glyph(props.is_expanded);
                 let chevron_col = config.style.resolve_chevron_color(is_selected, false);
@@ -428,6 +428,7 @@ impl<'a> UiScope<'a> {
                     .flex_row()
                     .width(12.0)
                     .height(config.row_height)
+                    .flex_shrink(0.0)
                     .align_items(AlignItems::Center)
                     .justify_content(JustifyContent::Center);
 
@@ -452,6 +453,17 @@ impl<'a> UiScope<'a> {
                 );
                 Some(fid)
             } else {
+                let spacer_style = Style::new()
+                    .width(12.0)
+                    .height(config.row_height)
+                    .flex_shrink(0.0);
+                let sid = row_s.tree.create_node();
+                if let Some(node) = row_s.tree.get_mut(sid) {
+                    node.set_name("TreeFoldoutSpacer");
+                    node.set_style(spacer_style);
+                    node.interactive = false;
+                }
+                let _ = row_s.tree.add_child(row_s.parent, sid);
                 None
             };
 
@@ -656,5 +668,92 @@ mod tests {
         // All items fit within 300px viewport, so max_scroll is 0.0
         assert_eq!(max_scroll, 0.0);
         assert!(tree.len() > 3);
+    }
+
+    #[test]
+    fn test_tree_row_root_leaf_and_child_indent_alignment() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root widget node");
+        let config = TreeViewConfig::new().with_indent(
+            TreeIndentConfig::new()
+                .with_base_padding(6.0)
+                .with_indent_step(18.0)
+                .with_line_arm_length(8.0)
+                .with_line_arm_gap(4.0)
+                .with_row_height(22.0),
+        );
+
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.container_named(
+            "TreeViewport",
+            Style::new().flex_col().width(260.0).height(120.0),
+            |col| {
+                col.tree_row(
+                    "ParentRow",
+                    TreeRowProps::new(0, true, true, false, 1, 2),
+                    &config,
+                    |row_s| {
+                        row_s.container_named(
+                            "ParentIcon",
+                            Style::new().width(16.0).height(16.0),
+                            |_| {},
+                        );
+                    },
+                );
+                col.tree_row(
+                    "ChildLeafRow",
+                    TreeRowProps::new(1, false, false, false, 3, 4),
+                    &config,
+                    |row_s| {
+                        row_s.container_named(
+                            "ChildIcon",
+                            Style::new().width(16.0).height(16.0),
+                            |_| {},
+                        );
+                    },
+                );
+                col.tree_row(
+                    "RootLeafRow",
+                    TreeRowProps::new(0, false, false, false, 5, 6),
+                    &config,
+                    |row_s| {
+                        row_s.container_named(
+                            "RootLeafIcon",
+                            Style::new().width(16.0).height(16.0),
+                            |_| {},
+                        );
+                    },
+                );
+            },
+        );
+        scope.finish_layout(irisui_core::Rect::new(0.0, 0.0, 260.0, 120.0));
+
+        let parent_x = tree
+            .find_node_by_name("ParentIcon")
+            .and_then(|id| tree.get(id))
+            .expect("ParentIcon")
+            .computed_rect
+            .x;
+        let child_x = tree
+            .find_node_by_name("ChildIcon")
+            .and_then(|id| tree.get(id))
+            .expect("ChildIcon")
+            .computed_rect
+            .x;
+        let root_leaf_x = tree
+            .find_node_by_name("RootLeafIcon")
+            .and_then(|id| tree.get(id))
+            .expect("RootLeafIcon")
+            .computed_rect
+            .x;
+
+        assert!(
+            (root_leaf_x - parent_x).abs() < 0.01,
+            "Root leaf icon ({root_leaf_x}) must align with root parent icon ({parent_x})"
+        );
+        assert!(
+            ((child_x - parent_x) - 18.0).abs() < 0.01,
+            "Depth-1 child icon ({child_x}) must be indented by full indent_step (18.0px) past depth-0 parent ({parent_x})"
+        );
     }
 }

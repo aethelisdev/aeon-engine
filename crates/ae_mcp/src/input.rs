@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn test_resolve_click_target_supports_top_level_and_wrapped_target() {
         use crate::host::*;
-        use irisui::workbench::{UiInspectionSummary, UiTreeDump};
+        use irisui::workbench::{UiDumpFilter, UiInspectionSummary, UiTreeDump};
 
         struct ClickStub;
         impl McpHost for ClickStub {
@@ -352,7 +352,7 @@ mod tests {
             fn ui_inspection_summary(&self) -> UiInspectionSummary {
                 unreachable!()
             }
-            fn inspect_ui_nodes(&self, _: Option<u64>, _: Option<&str>, _: bool) -> UiTreeDump {
+            fn inspect_ui_nodes(&self, _: &UiDumpFilter<'_>) -> UiTreeDump {
                 unreachable!()
             }
             fn resolve_tag_rect(&self, _: u64) -> Option<irisui::core::Rect> {
