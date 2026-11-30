@@ -163,6 +163,7 @@ dependencies = [
  "ae_camera",
  "ae_ecs",
  "ae_plugin_api",
+ "ae_transform",
  "cgmath",
 ]
 

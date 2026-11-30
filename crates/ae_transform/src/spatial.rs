@@ -6,8 +6,8 @@
 
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    CharacterController, GlobalTransform, Position, RigidBody, RigidBodyType, TransformDirty,
-    Velocity,
+    CharacterController, GlobalTransform, Parent, Position, RigidBody, RigidBodyType,
+    TransformDirty, Velocity,
 };
 use std::collections::HashMap;
 
@@ -183,13 +183,14 @@ impl SpatialGrid {
 
         self.scratch_dynamic_entities.clear();
 
-        for (entity, (pos, gt, dirty, vel, rb, kcc)) in world
+        for (entity, (pos, gt, dirty, parent, vel, rb, kcc)) in world
             .query::<(
                 Entity,
                 (
                     &Position,
                     Option<&GlobalTransform>,
                     Option<&TransformDirty>,
+                    Option<&Parent>,
                     Option<&Velocity>,
                     Option<&RigidBody>,
                     Option<&CharacterController>,
@@ -200,6 +201,7 @@ impl SpatialGrid {
             let is_new = topology_changed && !self.entity_to_cell.contains_key(&entity);
             let is_dynamic = is_new
                 || dirty.is_some()
+                || parent.is_some()
                 || kcc.is_some()
                 || vel
                     .map(|v| v.x != 0.0 || v.y != 0.0 || v.z != 0.0)
@@ -349,5 +351,47 @@ mod tests {
         assert!(!grid.entity_to_cell.contains_key(&proj_a));
         assert!(grid.query_cell([35.0, 0.0, -12.0]).is_none());
         assert_eq!(grid.entity_to_cell.get(&proj_c), Some(&(5, 0, 0)));
+    }
+
+    #[test]
+    fn test_spatial_grid_sync_updates_reparented_child_when_parent_moves() {
+        use ae_plugin_api::{Parent, Rotation, Scale};
+
+        let mut world = World::new();
+        let parent = world.spawn((
+            Position::new(2.0, 0.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            TransformDirty,
+        ));
+        let child = world.spawn((
+            Parent(parent),
+            Position::new(1.0, 0.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+        ));
+
+        crate::hierarchy::update_hierarchy_transforms(&mut world);
+        let mut grid = SpatialGrid::new(10.0);
+        grid.sync(&world);
+        assert_eq!(grid.entity_to_cell.get(&child), Some(&(0, 0, 0)));
+
+        // Move only the parent and mark parent dirty; child keeps no TransformDirty of its own.
+        if let Ok(pos) = world.get_mut::<Position>(parent) {
+            pos.x = 55.0;
+        }
+        let _ = world.insert_one(parent, TransformDirty);
+        crate::hierarchy::update_hierarchy_transforms(&mut world);
+        grid.sync(&world);
+
+        assert_eq!(
+            grid.entity_to_cell.get(&child),
+            Some(&(5, 0, 0)),
+            "Child cell must track parent movement via updated GlobalTransform"
+        );
+        assert_eq!(
+            grid.world_to_grid([f32::NEG_INFINITY, f32::NAN, 12.0]),
+            (0, 0, 1)
+        );
     }
 }

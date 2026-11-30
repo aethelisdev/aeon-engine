@@ -172,20 +172,40 @@ pub fn spawn_model_entity(
 }
 
 /// Spawns a textured sprite entity into `world` at the coordinates specified in `desc`.
+///
+/// Attaches both [`SpriteId`] (3D textured quad extraction) and [`ae_2d::components::SpriteRenderer`]
+/// (2D orthographic sprite batching and shared tint/UV state) alongside an aspect-matched unit-height scale.
 pub fn spawn_sprite_entity(
     world: &mut World,
     asset_manager: &AssetManager,
     desc: SpriteSpawnDesc,
 ) -> Entity {
-    let resolved_name = asset_manager.textures.get(desc.texture_id).map_or_else(
-        || "Sprite".to_string(),
-        |t| resolve_asset_display_name(Path::new(&t.source_path), "Sprite"),
+    let (resolved_name, aspect_scale_x) = asset_manager.textures.get(desc.texture_id).map_or_else(
+        || ("Sprite".to_string(), 1.0_f32),
+        |t| {
+            let aspect = if t.width > 0 && t.height > 0 {
+                (t.width as f32 / t.height as f32).clamp(0.01, 100.0)
+            } else {
+                1.0
+            };
+            (
+                resolve_asset_display_name(Path::new(&t.source_path), "Sprite"),
+                aspect,
+            )
+        },
     );
     let final_name = desc.name_override.unwrap_or(resolved_name);
 
     world.spawn((
         Name(final_name),
         SpriteId(desc.texture_id),
+        ae_2d::components::SpriteRenderer {
+            texture: Some(desc.texture_id),
+            tint: [1.0, 1.0, 1.0, 1.0],
+            sorting_layer: 0,
+            order_in_layer: 0,
+            ..Default::default()
+        },
         Position {
             x: desc.position[0],
             y: desc.position[1],
@@ -193,7 +213,7 @@ pub fn spawn_sprite_entity(
         },
         Rotation::identity(),
         Scale {
-            x: 1.0,
+            x: aspect_scale_x,
             y: 1.0,
             z: 1.0,
         },
@@ -598,6 +618,14 @@ pub fn collect_used_asset_handles(
     for (_ent, sprite_id) in world.query::<(Entity, &SpriteId)>().iter() {
         used_textures.insert(sprite_id.0);
     }
+    for (_ent, sprite_renderer) in world
+        .query::<(Entity, &ae_2d::components::SpriteRenderer)>()
+        .iter()
+    {
+        if let Some(tex) = sprite_renderer.texture {
+            used_textures.insert(tex);
+        }
+    }
     for (_ent, lod) in world.query::<(Entity, &LodGroup)>().iter() {
         used_models.insert(lod.lod_0);
         if let Some(h) = lod.lod_1 {
@@ -647,82 +675,5 @@ pub fn garbage_collect_unused_assets(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ae_renderer::asset::AssetStorage;
-
-    #[test]
-    fn test_collect_used_asset_handles_covers_models_sprites_and_lods() {
-        let mut handle_pool = AssetStorage::<()>::new();
-        let m_primary = handle_pool.insert(());
-        let m_lod0 = handle_pool.insert(());
-        let m_lod1 = handle_pool.insert(());
-        let m_unused = handle_pool.insert(());
-        let tex_live = handle_pool.insert(());
-
-        let mut world = World::new();
-        assert_eq!(
-            garbage_collect_unused_assets(&world, &mut AssetManager::new()),
-            (0, 0)
-        );
-
-        world.spawn((ModelId(m_primary), SpriteId(tex_live)));
-        world.spawn((LodGroup {
-            lod_0: m_lod0,
-            lod_1: Some(m_lod1),
-            lod_2: None,
-            threshold_1: 15.0,
-            threshold_2: 45.0,
-        },));
-
-        let (used_models, used_textures) = collect_used_asset_handles(&world);
-        assert!(used_models.contains(&m_primary));
-        assert!(used_models.contains(&m_lod0));
-        assert!(used_models.contains(&m_lod1));
-        assert!(!used_models.contains(&m_unused));
-        assert!(used_textures.contains(&tex_live));
-        assert_eq!(used_models.len(), 3);
-        assert_eq!(used_textures.len(), 1);
-    }
-
-    #[test]
-    fn test_resolve_asset_display_name_handles_scene_folder_and_empty_path() {
-        assert_eq!(
-            resolve_asset_display_name(Path::new("assets/Mech/scene.gltf"), "Model"),
-            "Mech"
-        );
-        assert_eq!(
-            resolve_asset_display_name(Path::new("assets/Crate.glb"), "Model"),
-            "Crate"
-        );
-        assert_eq!(
-            resolve_asset_display_name(Path::new(""), "Fallback"),
-            "Fallback"
-        );
-    }
-
-    #[test]
-    fn test_spawn_sandbox_and_stress_test_zero_boundary() {
-        let mut world = World::new();
-        assert_eq!(spawn_stress_test_cubes(&mut world, 0), 0);
-        assert_eq!(world.len(), 0);
-
-        let player = spawn_phase1_sandbox(&mut world);
-        assert!(world.contains(player));
-        assert!(world.has::<PlayerTag>(player));
-        assert!(world.len() >= 10);
-    }
-
-    #[test]
-    fn test_resolve_unique_entity_name_deduplicates_and_handles_empty_base() {
-        let mut world = World::new();
-        assert_eq!(resolve_unique_entity_name(&world, ""), "Asset");
-        assert_eq!(resolve_unique_entity_name(&world, "Crate"), "Crate");
-
-        world.spawn((Name("Crate".to_string()),));
-        assert_eq!(resolve_unique_entity_name(&world, "Crate"), "Crate 1");
-
-        world.spawn((Name("Crate 1".to_string()),));
-        assert_eq!(resolve_unique_entity_name(&world, "Crate"), "Crate 2");
-    }
-}
+#[path = "spawning_tests.rs"]
+mod tests;

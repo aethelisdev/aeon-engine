@@ -8,7 +8,7 @@
 //! determinant behavior.
 
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{GlobalTransform, Position, Rotation, Scale};
+use ae_plugin_api::{GlobalTransform, Parent, Position, Rotation, Scale};
 
 const MIN_SCALE_AXIS: f32 = 1e-4;
 
@@ -107,16 +107,56 @@ pub fn get_world_matrix(world: &World, entity: Entity) -> cgmath::Matrix4<f32> {
     )
 }
 
-/// Returns the world-space translation vector for `entity` (`GlobalTransform` or local `Position`).
+/// Returns the world-space translation vector for `entity` (`GlobalTransform` or accumulated
+/// ancestor chain from local `Position`/`Rotation`/`Scale`), rejecting non-finite coordinates.
 #[must_use]
 pub fn world_translation_for_entity(world: &World, entity: Entity) -> Option<cgmath::Vector3<f32>> {
     if let Ok(gt) = world.get_copied::<GlobalTransform>(entity) {
-        return Some(cgmath::Vector3::new(gt.0.w.x, gt.0.w.y, gt.0.w.z));
+        let tx = gt.0.w.x;
+        let ty = gt.0.w.y;
+        let tz = gt.0.w.z;
+        if tx.is_finite() && ty.is_finite() && tz.is_finite() {
+            return Some(cgmath::Vector3::new(tx, ty, tz));
+        }
+        return None;
     }
-    world
-        .get_copied::<Position>(entity)
-        .ok()
-        .map(|pos| cgmath::Vector3::new(pos.x, pos.y, pos.z))
+
+    let pos = world.get_copied::<Position>(entity).ok()?;
+    if !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite() {
+        return None;
+    }
+
+    let mut world_matrix = compose_local_matrix(
+        Some(pos),
+        world.get_copied::<Rotation>(entity).ok(),
+        world.get_copied::<Scale>(entity).ok(),
+    );
+    let mut steps = 0usize;
+    let mut cursor = world.get_copied::<Parent>(entity).ok().map(|p| p.0);
+    while let Some(ancestor) = cursor {
+        if !world.contains(ancestor) || steps >= 1024 {
+            break;
+        }
+        steps += 1;
+        if let Ok(gt) = world.get_copied::<GlobalTransform>(ancestor) {
+            world_matrix = gt.0 * world_matrix;
+            break;
+        }
+        let parent_local = compose_local_matrix(
+            world.get_copied::<Position>(ancestor).ok(),
+            world.get_copied::<Rotation>(ancestor).ok(),
+            world.get_copied::<Scale>(ancestor).ok(),
+        );
+        world_matrix = parent_local * world_matrix;
+        cursor = world.get_copied::<Parent>(ancestor).ok().map(|p| p.0);
+    }
+
+    let (tx, ty, tz) = (world_matrix.w.x, world_matrix.w.y, world_matrix.w.z);
+    if tx.is_finite() && ty.is_finite() && tz.is_finite() {
+        Some(cgmath::Vector3::new(tx, ty, tz))
+    } else {
+        None
+    }
 }
 
 /// Extracts world-space position and positive per-axis scale magnitudes from optional

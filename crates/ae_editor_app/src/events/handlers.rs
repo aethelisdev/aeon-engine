@@ -71,6 +71,7 @@ impl EditorSession {
             let ui_ref = &self.ui;
             let is_point_over_ui = move |pos| ui_ref.wants_pointer_at(pos);
 
+            let was_dragging = self.gizmos.transform.is_dragging;
             ae_editor::interactions::handle_mouse_click(
                 &mut self.editor,
                 &self.render.camera,
@@ -88,6 +89,9 @@ impl EditorSession {
                     state,
                 },
             );
+            if was_dragging && state == winit::event::ElementState::Released {
+                self.sim.physics_sync_dirty = true;
+            }
         }
     }
 

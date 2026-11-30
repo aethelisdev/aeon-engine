@@ -18,7 +18,7 @@ use ae_plugin_api::{Position, VisibleEntities};
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
 use ae_renderer::render::types::RenderScene;
-use ae_transform::{SpatialGrid, update_hierarchy_transforms};
+use ae_transform::{SpatialGrid, clear_non_physics_transform_dirty, update_hierarchy_transforms};
 use std::collections::{HashMap, HashSet};
 
 /// Cohesive GPU device/pipeline, asset storage, camera, spatial culling grid, and 2D sprite host.
@@ -221,10 +221,11 @@ impl RenderHost {
         let is_2d = self.is_2d();
         let render_enabled = self.is_render_enabled(event_bus);
 
+        update_hierarchy_transforms(world);
         if render_enabled && !is_2d {
             self.spatial_grid.sync(world);
         }
-        update_hierarchy_transforms(world);
+        clear_non_physics_transform_dirty(world);
 
         if render_enabled && !is_2d {
             for (pos, light) in world.query_mut::<(&Position, &mut Light)>() {

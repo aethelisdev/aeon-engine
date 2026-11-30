@@ -40,4 +40,6 @@ pub use simulation::{
     step_play_state_and_pause, step_player_movement, update_skeletal_animations,
 };
 #[cfg(feature = "gameplay")]
-pub use simulation_host::{PauseTransition, PlayFrameParams, SimulationHost};
+pub use simulation_host::{
+    PauseTransition, PlayFrameParams, SimulationHost, sync_world_transforms_and_physics,
+};

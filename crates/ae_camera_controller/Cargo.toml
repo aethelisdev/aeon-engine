@@ -8,6 +8,7 @@ description = "Aeon Engine - Free-fly editor navigation, orthographic pan/zoom, 
 ae_camera = { workspace = true }
 ae_ecs = { workspace = true }
 ae_plugin_api = { path = "../ae_plugin_api" }
+ae_transform = { path = "../ae_transform" }
 cgmath = "0.18"
 
 [lints]

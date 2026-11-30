@@ -304,8 +304,11 @@ pub fn try_select_entity(
 
     // --- 3D VIEWPORT BILLBOARD ICON PICKING ---
     // Allows selecting Light, Audio, Camera, or empty entities by clicking their 3D billboard icons
-    for (ent, pos) in world.query::<(ae_ecs::Entity, &Position)>().iter() {
-        let sphere_center = Point3::new(pos.x, pos.y, pos.z);
+    for (ent, _pos) in world.query::<(ae_ecs::Entity, &Position)>().iter() {
+        let Some(world_pos) = ae_transform::world_translation_for_entity(world, ent) else {
+            continue;
+        };
+        let sphere_center = Point3::new(world_pos.x, world_pos.y, world_pos.z);
         if let Some(t_world) = picking::intersect_sphere(ray, sphere_center, 0.75)
             && t_world < closest_dist
         {

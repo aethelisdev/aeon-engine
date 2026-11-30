@@ -9,8 +9,8 @@
 use crate::matrix::compose_local_matrix;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    Collider, GlobalTransform, Parent, Position, RigidBody, Rotation, Scale, TransformDirty,
-    Velocity,
+    CharacterController, Collider, GlobalTransform, Parent, Position, RigidBody, Rotation, Scale,
+    TransformDirty, Velocity,
 };
 use cgmath::SquareMatrix;
 use std::collections::{HashMap, HashSet};
@@ -145,6 +145,49 @@ pub fn update_hierarchy_transforms(world: &mut World) {
     }
 }
 
+/// Clears [`TransformDirty`] marker components across all entities in `world`.
+///
+/// Allocates nothing when no entities currently carry [`TransformDirty`]. Call only after
+/// hierarchy transforms, spatial grid partitioning, and any pending physics pose sync have
+/// consumed the dirty markers for the current frame or mutation batch.
+pub fn clear_transform_dirty(world: &mut World) {
+    let mut dirty_entities = Vec::new();
+    for (entity, _) in world.query::<(Entity, &TransformDirty)>().iter() {
+        dirty_entities.push(entity);
+    }
+    for entity in dirty_entities {
+        let _ = world.remove_one::<TransformDirty>(entity);
+    }
+}
+
+/// Clears [`TransformDirty`] only from entities without physics simulation components
+/// ([`RigidBody`], [`Collider`], or [`CharacterController`]).
+///
+/// Preserves [`TransformDirty`] on physics-driven entities when a frame renders before deferred
+/// physics pose synchronization has run.
+pub fn clear_non_physics_transform_dirty(world: &mut World) {
+    let mut dirty_entities = Vec::new();
+    for (entity, (_, rb, col, kcc)) in world
+        .query::<(
+            Entity,
+            (
+                &TransformDirty,
+                Option<&RigidBody>,
+                Option<&Collider>,
+                Option<&CharacterController>,
+            ),
+        )>()
+        .iter()
+    {
+        if rb.is_none() && col.is_none() && kcc.is_none() {
+            dirty_entities.push(entity);
+        }
+    }
+    for entity in dirty_entities {
+        let _ = world.remove_one::<TransformDirty>(entity);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +266,27 @@ mod tests {
 
         let phys_pos = world.get_copied::<Position>(physics_ent).expect("phys pos");
         assert_eq!([phys_pos.x, phys_pos.y, phys_pos.z], [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn test_clear_transform_dirty_and_non_physics_filtering() {
+        let mut world = World::new();
+        // Negative / empty boundary: clearing empty world must be a safe no-op.
+        clear_transform_dirty(&mut world);
+        clear_non_physics_transform_dirty(&mut world);
+
+        let visual = world.spawn((Position::new(1.0, 2.0, 3.0), TransformDirty));
+        let physics = world.spawn((
+            Position::new(4.0, 5.0, 6.0),
+            RigidBody::default(),
+            TransformDirty,
+        ));
+
+        clear_non_physics_transform_dirty(&mut world);
+        assert!(!world.has::<TransformDirty>(visual));
+        assert!(world.has::<TransformDirty>(physics));
+
+        clear_transform_dirty(&mut world);
+        assert!(!world.has::<TransformDirty>(physics));
     }
 }

@@ -536,6 +536,9 @@ pub fn bind_entity_assets_from_binding(
         if let Some(tid) = tid_opt {
             asset_manager.retain_texture(tid);
             let _ = world.insert_one(entity, SpriteId(tid));
+            if let Ok(sr) = world.get_mut::<ae_plugin_api::SpriteRenderer>(entity) {
+                sr.texture = Some(tid);
+            }
         }
     }
 }

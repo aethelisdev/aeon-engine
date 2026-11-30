@@ -160,7 +160,7 @@ impl RuntimeSession {
         self.sim
             .step_fixed_physics(&mut self.core, &self.render, true);
         self.sim
-            .sync_dirty_physics(&mut self.core.world, &self.render.asset_manager);
+            .sync_dirty_physics(&mut self.core.world, &mut self.render);
 
         let play_secs = self.start_instant.elapsed().as_secs();
         let pause_transition = self.sim.step_play_frame(
@@ -210,6 +210,9 @@ impl RuntimeSession {
             &empty_selected,
             None,
         );
+        if !self.sim.physics_sync_dirty {
+            ae_transform::clear_transform_dirty(&mut self.core.world);
+        }
 
         let is_paused = self.sim.state_manager.is_paused();
         let pause_action = self

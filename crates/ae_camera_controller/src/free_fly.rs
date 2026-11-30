@@ -199,19 +199,24 @@ pub fn focus_camera_on_point(camera: &mut Camera, point: Point3<f32>, distance: 
     }
 }
 
-/// Looks up `entity`'s [`ae_plugin_api::Position`] and frames `camera` onto it.
+/// Resolves `entity`'s world-space translation (respecting [`ae_plugin_api::GlobalTransform`]
+/// and any [`ae_plugin_api::Parent`] hierarchy) and frames `camera` onto it.
 ///
-/// Returns `false` if the entity is missing a `Position` component.
+/// Returns `false` if the entity lacks a finite world-space position.
 pub fn focus_camera_on_entity(
     camera: &mut Camera,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     distance: f32,
 ) -> bool {
-    let Ok(pos) = world.get_copied::<ae_plugin_api::Position>(entity) else {
+    let Some(world_pos) = ae_transform::world_translation_for_entity(world, entity) else {
         return false;
     };
-    focus_camera_on_point(camera, Point3::new(pos.x, pos.y, pos.z), distance);
+    focus_camera_on_point(
+        camera,
+        Point3::new(world_pos.x, world_pos.y, world_pos.z),
+        distance,
+    );
     true
 }
 
@@ -250,6 +255,40 @@ mod tests {
         let fwd = camera.get_forward();
         assert!((fwd.x - 1.0).abs() < 1e-4);
         assert!(fwd.z.abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_focus_camera_on_entity_uses_world_translation_for_reparented_child() {
+        let mut world = ae_ecs::World::new();
+        let parent = world.spawn((
+            Position::new(20.0, 4.0, -10.0),
+            ae_plugin_api::Rotation::identity(),
+            ae_plugin_api::Scale::one(),
+        ));
+        let child = world.spawn((
+            ae_plugin_api::Parent(parent),
+            Position::new(0.0, 1.5, 0.5),
+            ae_plugin_api::Rotation::identity(),
+            ae_plugin_api::Scale::one(),
+        ));
+
+        let mut camera = make_camera(ProjectionMode::Perspective);
+        assert!(focus_camera_on_entity(&mut camera, &world, child, 5.0));
+        assert!(
+            (camera.target.x - 20.0).abs() < 1e-4
+                && (camera.target.y - 5.5).abs() < 1e-4
+                && (camera.target.z + 9.5).abs() < 1e-4,
+            "Expected camera target at world [20.0, 5.5, -9.5], got {:?}",
+            camera.target
+        );
+
+        let degenerate = world.spawn((Position::new(f32::NAN, 0.0, 0.0),));
+        assert!(!focus_camera_on_entity(
+            &mut camera,
+            &world,
+            degenerate,
+            5.0
+        ));
     }
 
     #[test]

@@ -262,6 +262,16 @@ impl AssetManager {
         for sprite_id in world.query::<&ae_plugin_api::SpriteId>().iter() {
             referenced_textures.insert(sprite_id.0);
         }
+        for sprite_renderer in world.query::<&ae_plugin_api::SpriteRenderer>().iter() {
+            if let Some(tex) = sprite_renderer.texture {
+                referenced_textures.insert(tex);
+            }
+        }
+        for sr in world.query::<&ae_plugin_api::SpriteRenderer>().iter() {
+            if let Some(tex) = sr.texture {
+                referenced_textures.insert(tex);
+            }
+        }
 
         // --- SWEEP MODELS ---
         let mut models_to_remove = Vec::new();

@@ -236,6 +236,7 @@ pub fn load_world_into_runtime(
             .get_physics_mesh_data(handle)
             .map(|(v, i)| (v.as_slice(), i.as_slice()))
     });
+    ae_transform::clear_transform_dirty(world);
 
     let loaded_cells = if is_partitioned {
         available_cells.clone()

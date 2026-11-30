@@ -12,7 +12,10 @@ pub mod spatial;
 pub use cgmath;
 pub use conversions::{ToCgmath, ToGlam, matrix4_to_glam_trs};
 pub use glam;
-pub use hierarchy::{integrate_unconstrained_velocities, update_hierarchy_transforms};
+pub use hierarchy::{
+    clear_non_physics_transform_dirty, clear_transform_dirty, integrate_unconstrained_velocities,
+    update_hierarchy_transforms,
+};
 pub use matrix::{
     clamp_non_zero_scale_axis, compose_2d_model_matrix, compose_local_matrix, decompose_matrix,
     extract_world_position_and_scale, get_world_matrix, resolve_world_matrix,

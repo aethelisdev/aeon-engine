@@ -25,7 +25,10 @@ use ae_plugin_host::PluginManager;
 use ae_renderer::asset::AssetManager;
 use ae_scene::{RuntimeStreamingManager, bind_entity_assets_from_binding};
 use ae_state::StateManager;
-use ae_transform::{integrate_unconstrained_velocities, update_hierarchy_transforms};
+use ae_transform::{
+    SpatialGrid, clear_transform_dirty, integrate_unconstrained_velocities,
+    update_hierarchy_transforms,
+};
 use ae_ui::InGameHudState;
 use std::path::Path;
 use std::sync::Arc;
@@ -186,17 +189,21 @@ impl SimulationHost {
         }
     }
 
-    /// Performs lazy ECS-to-Rapier synchronization when [`Self::physics_sync_dirty`] is set.
-    pub fn sync_dirty_physics(&mut self, world: &mut World, asset_manager: &AssetManager) {
+    /// Performs lazy ECS-to-Rapier synchronization when [`Self::physics_sync_dirty`] is set,
+    /// updating hierarchy transforms and spatial partitioning before clearing `TransformDirty`.
+    pub fn sync_dirty_physics(&mut self, world: &mut World, render: &mut RenderHost) {
         if !self.physics_sync_dirty {
             return;
         }
         self.physics_sync_dirty = false;
-        self.physics_world.sync_ecs_to_physics(world, |handle| {
-            asset_manager
-                .get_physics_mesh_data(handle)
-                .map(|(v, i)| (v.as_slice(), i.as_slice()))
-        });
+        let is_2d = render.is_2d();
+        sync_world_transforms_and_physics(
+            world,
+            &mut render.spatial_grid,
+            &render.asset_manager,
+            is_2d,
+            &mut self.physics_world,
+        );
     }
 
     /// Executes one active Play-mode variable-timestep frame: pause toggle, follow camera,
@@ -361,8 +368,36 @@ impl SimulationHost {
                 .map(|(v, i)| (v.as_slice(), i.as_slice()))
         });
         self.physics_world.reset_simulation_poses(world);
+        clear_transform_dirty(world);
         self.physics_sync_dirty = false;
     }
+}
+
+/// Synchronizes hierarchy transforms, 3D spatial partitioning, and Rapier physics poses for
+/// all entities in `world`, then clears consumed `TransformDirty` markers across all entities.
+///
+/// Enforces exact dependency ordering: `update_hierarchy_transforms` produces fresh
+/// `GlobalTransform` matrices -> `SpatialGrid::sync` updates spatial cells using current world
+/// bounds and dirty/parent flags -> `PhysicsWorld::sync_ecs_to_physics` updates rigid bodies
+/// and colliders -> `clear_transform_dirty` removes consumed dirty markers from both physics
+/// and non-physics entities alike.
+pub fn sync_world_transforms_and_physics(
+    world: &mut World,
+    spatial_grid: &mut SpatialGrid,
+    asset_manager: &AssetManager,
+    is_2d: bool,
+    physics_world: &mut PhysicsWorld,
+) {
+    update_hierarchy_transforms(world);
+    if !is_2d {
+        spatial_grid.sync(world);
+    }
+    physics_world.sync_ecs_to_physics(world, |handle| {
+        asset_manager
+            .get_physics_mesh_data(handle)
+            .map(|(v, i)| (v.as_slice(), i.as_slice()))
+    });
+    clear_transform_dirty(world);
 }
 
 #[cfg(test)]
@@ -375,5 +410,60 @@ mod tests {
         assert!(PauseTransition::Unchanged { is_paused: true }.is_paused());
         assert!(PauseTransition::EnteredPause.is_paused());
         assert!(!PauseTransition::ExitedPause.is_paused());
+    }
+
+    #[test]
+    fn test_sync_world_transforms_and_physics_clears_reparent_dirty_on_non_physics_and_shape_entities()
+     {
+        use ae_plugin_api::{
+            GlobalTransform, Position, Rotation, Scale, Shape, SpriteId, TransformDirty,
+        };
+        use ae_renderer::asset::AssetStorage;
+
+        let mut tex_handles = AssetStorage::<()>::new();
+        let tex_h = tex_handles.insert(());
+
+        let mut world = World::new();
+        let gate = world.spawn((
+            Position::new(15.0, 2.0, -25.0),
+            Rotation::identity(),
+            Scale::one(),
+            Shape::Cube,
+        ));
+        let emblem = world.spawn((
+            Position::new(15.0, 3.0, -25.0),
+            Rotation::identity(),
+            Scale::one(),
+            SpriteId(tex_h),
+        ));
+
+        assert!(ae_transform::parent_entity_keep_world_transform(
+            &mut world, emblem, gate
+        ));
+        assert!(world.has::<TransformDirty>(gate));
+        assert!(world.has::<TransformDirty>(emblem));
+
+        let mut grid = SpatialGrid::new(10.0);
+        let assets = AssetManager::new();
+        let mut physics = PhysicsWorld::new();
+
+        sync_world_transforms_and_physics(&mut world, &mut grid, &assets, false, &mut physics);
+
+        assert!(!world.has::<TransformDirty>(gate));
+        assert!(!world.has::<TransformDirty>(emblem));
+        let emblem_gt = world
+            .get_copied::<GlobalTransform>(emblem)
+            .expect("emblem GlobalTransform must exist");
+        assert!((emblem_gt.0.w.x - 15.0).abs() < 1e-4);
+        assert!((emblem_gt.0.w.y - 3.0).abs() < 1e-4);
+        assert!((emblem_gt.0.w.z + 25.0).abs() < 1e-4);
+        assert_eq!(grid.entity_to_cell.get(&emblem), Some(&(1, 0, -3)));
+
+        // Negative boundary: 2D sync skips 3D spatial grid population while still clearing dirty flags.
+        let _ = world.insert_one(emblem, TransformDirty);
+        let mut grid_2d = SpatialGrid::new(10.0);
+        sync_world_transforms_and_physics(&mut world, &mut grid_2d, &assets, true, &mut physics);
+        assert!(!world.has::<TransformDirty>(emblem));
+        assert!(grid_2d.cells.is_empty());
     }
 }

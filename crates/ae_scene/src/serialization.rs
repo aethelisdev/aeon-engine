@@ -90,7 +90,14 @@ fn extract_and_register_asset_binding(
     let sprite_path = world
         .get_copied::<SpriteId>(entity)
         .ok()
-        .and_then(|r| asset_manager.textures.get(r.0))
+        .map(|r| r.0)
+        .or_else(|| {
+            world
+                .inspect::<ae_plugin_api::SpriteRenderer, _>(entity, |sr| sr.texture)
+                .ok()
+                .flatten()
+        })
+        .and_then(|tid| asset_manager.textures.get(tid))
         .map(|asset| asset.source_path.clone());
     let lod_group = world
         .inspect::<LodGroup, _>(entity, |lod_ref| {

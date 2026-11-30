@@ -252,11 +252,9 @@ impl RenderScene {
                 Option<&ae_plugin_api::ModelId>,
                 Option<&ae_plugin_api::Shape>,
                 Option<&ae_plugin_api::SpriteId>,
-                Option<&ae_plugin_api::BoundingRadius>,
+                Option<&ae_plugin_api::SpriteRenderer>,
                 Option<&ae_plugin_api::GlobalTransform>,
                 Option<&ae_plugin_api::LodGroup>,
-                Option<&ae_plugin_api::CharacterController>,
-                Option<&ae_plugin_api::PlayerTag>,
             )>(entity);
 
             if let Ok((
@@ -267,11 +265,9 @@ impl RenderScene {
                 model_id,
                 shape,
                 sprite_id,
-                _bounding_radius,
+                sprite_renderer,
                 global_transform,
                 lod_group,
-                _kcc,
-                _player_tag,
             )) = q.get()
             {
                 let model_matrix =
@@ -366,11 +362,23 @@ impl RenderScene {
                         ae_plugin_api::Shape::Capsule => capsule_instances.push(render_item),
                         ae_plugin_api::Shape::Torus => torus_instances.push(render_item),
                     }
-                } else if let Some(s_id) = sprite_id {
+                } else if let Some(tex_handle) = sprite_id
+                    .map(|s_id| s_id.0)
+                    .or_else(|| sprite_renderer.and_then(|sr| sr.texture))
+                {
                     use cgmath::InnerSpace;
                     let cam_pos = camera.position_vec3();
                     let dist = (p_world - cam_pos).magnitude();
-                    transparent_objs.push((dist, s_id.0, instance));
+                    let mut sprite_instance = instance;
+                    if let Some(sr) = sprite_renderer {
+                        sprite_instance.color = [
+                            instance.color[0] * sr.tint[0],
+                            instance.color[1] * sr.tint[1],
+                            instance.color[2] * sr.tint[2],
+                            instance.color[3] * sr.tint[3],
+                        ];
+                    }
+                    transparent_objs.push((dist, tex_handle, sprite_instance));
                 }
             }
         }
@@ -392,5 +400,65 @@ impl RenderScene {
             visible_entities,
             culled_entities_count,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset::AssetStorage;
+
+    #[test]
+    fn test_render_scene_extract_supports_sprite_renderer_and_skips_hidden_or_empty() {
+        let mut handles = AssetStorage::<()>::new();
+        let tex_handle = handles.insert(());
+
+        let mut world = ae_ecs::World::new();
+        let visible_ent = world.spawn((
+            ae_plugin_api::Position::new(0.0, 1.0, 0.0),
+            ae_plugin_api::SpriteRenderer {
+                texture: Some(tex_handle),
+                tint: [0.4, 0.6, 0.8, 0.9],
+                ..Default::default()
+            },
+        ));
+        let _hidden_ent = world.spawn((
+            ae_plugin_api::Position::new(1.0, 1.0, 0.0),
+            ae_plugin_api::Hidden,
+            ae_plugin_api::SpriteRenderer {
+                texture: Some(tex_handle),
+                ..Default::default()
+            },
+        ));
+        let _untextured_ent = world.spawn((
+            ae_plugin_api::Position::new(2.0, 1.0, 0.0),
+            ae_plugin_api::SpriteRenderer::default(),
+        ));
+
+        let camera = ae_camera::Camera {
+            position: cgmath::Point3::new(0.0, 1.0, 5.0),
+            yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+            pitch: cgmath::Rad(0.0),
+            aspect: 16.0 / 9.0,
+            fovy: 45.0,
+            znear: 0.1,
+            zfar: 1000.0,
+            mode: ae_camera::ProjectionMode::Perspective,
+            ortho_scale: 10.0,
+            target: cgmath::Point3::new(0.0, 1.0, 0.0),
+        };
+        let assets = crate::asset::AssetManager::new();
+        let selected = std::collections::HashSet::new();
+        let grid = ae_transform::SpatialGrid::new(128.0);
+
+        let scene = RenderScene::extract(&world, &camera, &assets, &selected, None, &grid);
+        assert!(scene.visible_entities.contains(&visible_ent));
+        assert_eq!(
+            scene.transparent_objs.len(),
+            1,
+            "SpriteRenderer with texture must extract into 3D transparent_objs even without SpriteId"
+        );
+        assert_eq!(scene.transparent_objs[0].1, tex_handle);
+        assert_eq!(scene.transparent_objs[0].2.color, [0.4, 0.6, 0.8, 0.9]);
     }
 }

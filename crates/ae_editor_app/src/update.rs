@@ -37,7 +37,7 @@ impl EditorSession {
             .step_fixed_physics(&mut self.core, &self.render, is_play);
         if !is_play {
             self.sim
-                .sync_dirty_physics(&mut self.core.world, &self.render.asset_manager);
+                .sync_dirty_physics(&mut self.core.world, &mut self.render);
         }
         self.window.profiler.end_physics();
 

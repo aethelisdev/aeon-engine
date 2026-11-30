@@ -67,6 +67,9 @@ impl EditorSession {
             selected_set,
             active_ent,
         );
+        if !self.sim.physics_sync_dirty {
+            ae_transform::clear_transform_dirty(&mut self.core.world);
+        }
         let is_2d = prepared.is_2d;
         let render_enabled = prepared.render_enabled;
 

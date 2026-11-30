@@ -10,6 +10,7 @@ struct InstanceInput {
     @location(3) model_matrix_1: vec4<f32>,
     @location(4) model_matrix_2: vec4<f32>,
     @location(5) model_matrix_3: vec4<f32>,
+    @location(7) color: vec4<f32>,
 }
 
 struct Light {
@@ -34,6 +35,7 @@ var<uniform> camera: CameraUniform;
 struct SpriteVertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
 }
 
 @vertex
@@ -47,6 +49,7 @@ fn vs_main(model: SpriteVertexInput, instance: InstanceInput) -> SpriteVertexOut
     var out: SpriteVertexOutput;
     out.clip_position = camera.view_proj * model_matrix * vec4<f32>(model.position, 1.0);
     out.uv = model.uv;
+    out.color = instance.color;
     return out;
 }
 
@@ -57,8 +60,8 @@ var s_diffuse: sampler;
 
 @fragment
 fn fs_main(in: SpriteVertexOutput) -> @location(0) vec4<f32> {
-    let color = textureSample(t_diffuse, s_diffuse, in.uv);
-    if (color.a < 0.1) {
+    let color = textureSample(t_diffuse, s_diffuse, in.uv) * in.color;
+    if (color.a < 0.05) {
         discard;
     }
     return color;
