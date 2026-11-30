@@ -39,9 +39,13 @@ fn build_fullscreen_bloom_pipeline(
 }
 
 /// Creates extract, blur, and composite pipelines for the 3-pass bloom effect.
+///
+/// Extract and blur passes target `hdr_format` (`Rgba16Float`), whereas the final
+/// tonemapping composite pass targets `surface_format` (swapchain/viewport surface).
 pub(crate) fn create_bloom_pipelines(
     device: &wgpu::Device,
-    config: &wgpu::SurfaceConfiguration,
+    hdr_format: wgpu::TextureFormat,
+    surface_format: wgpu::TextureFormat,
     bloom_bind_group_layout: &wgpu::BindGroupLayout,
     bloom_params_bind_group_layout: &wgpu::BindGroupLayout,
 ) -> (
@@ -73,7 +77,7 @@ pub(crate) fn create_bloom_pipelines(
         &bloom_pipeline_layout,
         &bloom_shader,
         "fs_extract",
-        config.format,
+        hdr_format,
     );
     let bloom_blur_pipeline = build_fullscreen_bloom_pipeline(
         device,
@@ -81,7 +85,7 @@ pub(crate) fn create_bloom_pipelines(
         &bloom_pipeline_layout,
         &bloom_shader,
         "fs_blur",
-        config.format,
+        hdr_format,
     );
     let bloom_composite_pipeline = build_fullscreen_bloom_pipeline(
         device,
@@ -89,7 +93,7 @@ pub(crate) fn create_bloom_pipelines(
         &bloom_composite_layout,
         &bloom_shader,
         "fs_composite",
-        config.format,
+        surface_format,
     );
 
     (

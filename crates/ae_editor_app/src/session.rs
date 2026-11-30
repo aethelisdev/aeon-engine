@@ -27,22 +27,46 @@ pub struct EditorGizmos {
     pub billboards: ae_gizmos_render::BillboardSystem,
     /// Wireframe debug collider line renderer.
     pub debug: ae_gizmos_render::DebugRenderer,
+    /// Render target format currently bound by `debug`'s pipeline (3D HDR vs 2D surface).
+    debug_format: wgpu::TextureFormat,
 }
 
 impl EditorGizmos {
-    /// Allocates GPU gizmo, billboard, and debug wireframe renderers matching `format`/`msaa_samples`.
+    /// Allocates GPU gizmo, billboard, and debug wireframe renderers matching `scene_format`
+    /// (for 3D forward pass) and `debug_format` (for active 3D/2D dimension target).
     #[must_use]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        format: wgpu::TextureFormat,
+        scene_format: wgpu::TextureFormat,
+        debug_format: wgpu::TextureFormat,
         msaa_samples: u32,
     ) -> Self {
         Self {
             transform: ae_gizmos::TransformGizmo::new(),
-            renderer: ae_gizmos_render::GizmoRenderer::new(device, format, msaa_samples),
-            billboards: ae_gizmos_render::BillboardSystem::new(device, queue, format, msaa_samples),
-            debug: ae_gizmos_render::DebugRenderer::new(device, format, msaa_samples),
+            renderer: ae_gizmos_render::GizmoRenderer::new(device, scene_format, msaa_samples),
+            billboards: ae_gizmos_render::BillboardSystem::new(
+                device,
+                queue,
+                scene_format,
+                msaa_samples,
+            ),
+            debug: ae_gizmos_render::DebugRenderer::new(device, debug_format, msaa_samples),
+            debug_format,
+        }
+    }
+
+    /// Rebuilds the debug wireframe pipeline only if the target color format changed (2D vs 3D).
+    pub fn ensure_debug_format(
+        &mut self,
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        msaa_samples: u32,
+    ) {
+        if self.debug_format != target_format {
+            self.debug
+                .rebuild_pipeline(device, target_format, msaa_samples);
+            self.debug_format = target_format;
         }
     }
 
@@ -50,16 +74,19 @@ impl EditorGizmos {
     pub fn rebuild_for_msaa(
         &mut self,
         device: &wgpu::Device,
-        format: wgpu::TextureFormat,
+        scene_format: wgpu::TextureFormat,
+        debug_format: wgpu::TextureFormat,
         msaa_samples: u32,
         editor: &EditorState,
     ) {
-        self.renderer = ae_gizmos_render::GizmoRenderer::new(device, format, msaa_samples);
+        self.renderer = ae_gizmos_render::GizmoRenderer::new(device, scene_format, msaa_samples);
         self.transform.mode = editor.gizmo_mode;
         self.transform.space = editor.gizmo_space;
-        self.debug.rebuild_pipeline(device, format, msaa_samples);
+        self.debug
+            .rebuild_pipeline(device, debug_format, msaa_samples);
+        self.debug_format = debug_format;
         self.billboards
-            .rebuild_pipeline(device, format, msaa_samples);
+            .rebuild_pipeline(device, scene_format, msaa_samples);
     }
 }
 
@@ -169,10 +196,16 @@ impl EditorSession {
             ae_editor_ui::ui::EngineUi::new(&render_state.device, render_state.config.format);
         ui.on_window_resized(init_size.width, init_size.height);
 
+        let debug_format = if cli_args.mode.is_2d() {
+            render_state.config.format
+        } else {
+            render_state.post_process.scene_format
+        };
         let gizmos = EditorGizmos::new(
             &render_state.device,
             &render_state.queue,
-            render_state.config.format,
+            render_state.post_process.scene_format,
+            debug_format,
             render_state.post_process.msaa_samples,
         );
 

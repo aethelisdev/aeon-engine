@@ -30,9 +30,12 @@ pub struct PostProcessSystem {
     pub multisampled_framebuffer: wgpu::TextureView,
     pub depth_texture_view: wgpu::TextureView,
 
-    /// Driver-configured format of the intermediate scene render target.
+    /// Driver-configured format of the intermediate HDR scene render target.
     pub scene_format: wgpu::TextureFormat,
+    /// Surface output format targeted by the final tonemapping composite pass.
+    pub surface_format: wgpu::TextureFormat,
 
+    bloom_sampler: wgpu::Sampler,
     eb_bg: Option<wgpu::BindGroup>,
     bb_bg: Option<wgpu::BindGroup>,
     fb_bg: Option<wgpu::BindGroup>,
@@ -91,10 +94,11 @@ fn encode_fullscreen_pass(
 }
 
 impl PostProcessSystem {
-    /// Initializes bloom pipelines, MSAA framebuffer, depth texture, and intermediate bloom targets.
+    /// Initializes bloom pipelines, MSAA framebuffer, depth texture, and intermediate HDR targets.
     pub fn new(
         device: &wgpu::Device,
         config: &wgpu::SurfaceConfiguration,
+        requested_scene_format: wgpu::TextureFormat,
         initial_msaa: u32,
         initial_bloom_intensity: f32,
     ) -> Self {
@@ -154,23 +158,76 @@ impl PostProcessSystem {
             }],
         });
 
+        let (
+            multisampled_framebuffer,
+            scene_texture_view,
+            scene_format,
+            bloom_texture_view_a,
+            bloom_texture_view_b,
+            depth_texture_view,
+        ) = {
+            let (scene_texture, scene_view) = create_target_texture_and_view(
+                device,
+                config.width,
+                config.height,
+                requested_scene_format,
+                1,
+                "Scene TX",
+            );
+            let actual_format = scene_texture.format();
+            let msaa_view = create_target_view(
+                device,
+                config.width,
+                config.height,
+                actual_format,
+                msaa_samples.max(2),
+                "MSAA FB",
+            );
+            let bloom_a = create_target_view(
+                device,
+                config.width,
+                config.height,
+                actual_format,
+                1,
+                "Bloom A",
+            );
+            let bloom_b = create_target_view(
+                device,
+                config.width,
+                config.height,
+                actual_format,
+                1,
+                "Bloom B",
+            );
+            let depth_view = create_depth_texture(device, config, msaa_samples, "depth_texture");
+            (
+                msaa_view,
+                scene_view,
+                actual_format,
+                bloom_a,
+                bloom_b,
+                depth_view,
+            )
+        };
+
         let (bloom_extract_pipeline, bloom_blur_pipeline, bloom_composite_pipeline) =
             create_bloom_pipelines(
                 device,
-                config,
+                scene_format,
+                config.format,
                 &bloom_bind_group_layout,
                 &bloom_params_bind_group_layout,
             );
 
-        let multisampled_framebuffer =
-            create_target_view(device, config, msaa_samples.max(2), "MSAA FB");
-        let (scene_texture, scene_texture_view) =
-            create_target_texture_and_view(device, config, 1, "Scene TX");
-        let scene_format = scene_texture.format();
-        let bloom_texture_view_a = create_target_view(device, config, 1, "Bloom A");
-        let bloom_texture_view_b = create_target_view(device, config, 1, "Bloom B");
-        let depth_texture_view =
-            create_depth_texture(device, config, msaa_samples, "depth_texture");
+        let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Bloom Linear ClampToEdge Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
 
         let mut sys = Self {
             bloom_extract_pipeline,
@@ -187,6 +244,8 @@ impl PostProcessSystem {
             multisampled_framebuffer,
             depth_texture_view,
             scene_format,
+            surface_format: config.format,
+            bloom_sampler,
             eb_bg: None,
             bb_bg: None,
             fb_bg: None,
@@ -205,17 +264,56 @@ impl PostProcessSystem {
     ) {
         self.msaa_samples = sanitize_msaa_samples(msaa_samples);
         if self.msaa_samples > 1 {
-            self.multisampled_framebuffer =
-                create_target_view(device, config, self.msaa_samples, "MSAA FB");
+            self.multisampled_framebuffer = create_target_view(
+                device,
+                config.width,
+                config.height,
+                self.scene_format,
+                self.msaa_samples,
+                "MSAA FB",
+            );
         }
         self.depth_texture_view =
             create_depth_texture(device, config, self.msaa_samples, "depth_texture");
-        let (scene_texture, scene_texture_view) =
-            create_target_texture_and_view(device, config, 1, "Scene TX");
+        let (scene_texture, scene_texture_view) = create_target_texture_and_view(
+            device,
+            config.width,
+            config.height,
+            self.scene_format,
+            1,
+            "Scene TX",
+        );
         self.scene_texture_view = scene_texture_view;
         self.scene_format = scene_texture.format();
-        self.bloom_texture_view_a = create_target_view(device, config, 1, "Bloom A");
-        self.bloom_texture_view_b = create_target_view(device, config, 1, "Bloom B");
+        if config.format != self.surface_format {
+            let (extract, blur, composite) = create_bloom_pipelines(
+                device,
+                self.scene_format,
+                config.format,
+                &self.bloom_bind_group_layout,
+                &self.bloom_params_bind_group_layout,
+            );
+            self.bloom_extract_pipeline = extract;
+            self.bloom_blur_pipeline = blur;
+            self.bloom_composite_pipeline = composite;
+            self.surface_format = config.format;
+        }
+        self.bloom_texture_view_a = create_target_view(
+            device,
+            config.width,
+            config.height,
+            self.scene_format,
+            1,
+            "Bloom A",
+        );
+        self.bloom_texture_view_b = create_target_view(
+            device,
+            config.width,
+            config.height,
+            self.scene_format,
+            1,
+            "Bloom B",
+        );
         self.update_bind_groups(device);
     }
 
@@ -250,34 +348,29 @@ impl PostProcessSystem {
     }
 
     fn update_bind_groups(&mut self, device: &wgpu::Device) {
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
         self.eb_bg = Some(create_texture_sampler_bind_group(
             device,
             &self.bloom_bind_group_layout,
             &self.scene_texture_view,
-            &sampler,
+            &self.bloom_sampler,
         ));
         self.bb_bg = Some(create_texture_sampler_bind_group(
             device,
             &self.bloom_bind_group_layout,
             &self.bloom_texture_view_a,
-            &sampler,
+            &self.bloom_sampler,
         ));
         self.fb_bg = Some(create_texture_sampler_bind_group(
             device,
             &self.bloom_bind_group_layout,
             &self.bloom_texture_view_b,
-            &sampler,
+            &self.bloom_sampler,
         ));
         self.empty_bloom_bg = Some(create_texture_sampler_bind_group(
             device,
             &self.bloom_bind_group_layout,
             &self.bloom_texture_view_b,
-            &sampler,
+            &self.bloom_sampler,
         ));
     }
 

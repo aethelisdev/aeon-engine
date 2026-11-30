@@ -186,9 +186,11 @@ impl RenderState {
             &uniforms.texture_bind_group_layout,
         );
 
+        let scene_format = ae_post_process::select_scene_hdr_format(&adapter, config.format);
         let post_process = ae_post_process::PostProcessSystem::new(
             &device,
             &config,
+            scene_format,
             initial_msaa,
             graphics_settings.bloom_intensity,
         );
@@ -208,7 +210,7 @@ impl RenderState {
 
         let outline = ae_post_process::SelectionOutlinePass::new(
             &device,
-            post_process.scene_format,
+            config.format,
             &uniforms.camera_bind_group_layout,
             ae_pbr::vertex_buffer_layout(),
             ae_pbr::Instance::desc(),

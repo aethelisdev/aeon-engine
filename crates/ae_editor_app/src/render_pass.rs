@@ -41,9 +41,16 @@ impl EditorSession {
 
         self.sync_gizmo_orientation();
         if let Some(new_msaa) = self.render.render_state.apply_settings_changes() {
+            let scene_format = self.render.render_state.post_process.scene_format;
+            let debug_format = if self.render.is_2d() {
+                self.render.render_state.config.format
+            } else {
+                scene_format
+            };
             self.gizmos.rebuild_for_msaa(
                 &self.render.render_state.device,
-                self.render.render_state.config.format,
+                scene_format,
+                debug_format,
                 new_msaa,
                 &self.editor,
             );
@@ -77,6 +84,16 @@ impl EditorSession {
         }
         let is_2d = prepared.is_2d;
         let render_enabled = prepared.render_enabled;
+        let debug_format = if is_2d {
+            self.render.render_state.config.format
+        } else {
+            self.render.render_state.post_process.scene_format
+        };
+        self.gizmos.ensure_debug_format(
+            &self.render.render_state.device,
+            debug_format,
+            self.render.render_state.post_process.msaa_samples,
+        );
 
         let has_gizmo_overlay = self.prepare_edit_gizmo_overlay(render_enabled, is_2d);
         if render_enabled && self.window.mode == EngineMode::Edit {

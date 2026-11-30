@@ -12,6 +12,7 @@ pub mod targets;
 pub use outline::{OutlineMaskPassRecorder, OutlineUniforms, SelectionOutlinePass};
 pub use system::PostProcessSystem;
 pub use targets::{
-    POST_PROCESS_DEPTH_FORMAT, estimate_post_process_vram_bytes, sanitize_bloom_intensity,
-    sanitize_msaa_samples,
+    POST_PROCESS_DEPTH_FORMAT, SCENE_HDR_FORMAT, estimate_post_process_vram_bytes,
+    format_bytes_per_pixel, sanitize_bloom_intensity, sanitize_msaa_samples,
+    select_scene_hdr_format, supports_hdr_scene_format,
 };

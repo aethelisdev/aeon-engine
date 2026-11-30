@@ -170,6 +170,7 @@ impl RenderState {
             self.size.width,
             self.size.height,
             self.graphics_settings.msaa_samples,
+            self.post_process.scene_format,
         );
 
         let bytes_to_mb = 1.0 / (1024.0 * 1024.0);
