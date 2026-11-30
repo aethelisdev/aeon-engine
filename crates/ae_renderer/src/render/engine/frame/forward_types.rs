@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Data structures, state tracking, and shading resolution helpers for [`super::forward`].
+
+use crate::render::engine::state::RenderOptions;
+use crate::render::types::{FrameRenderStats, ModelAsset};
+use ae_pbr::{Instance, RenderInstanceItem};
+
+/// Prepared batch of model instances referencing cached GPU buffers and precomputed offsets.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct PreparedModelBatch {
+    /// Unique identifier of the underlying 3D model asset.
+    pub handle: crate::asset::AssetHandle,
+    /// Starting index within the contiguous flattened model instance scratch slice.
+    pub instance_start: usize,
+    /// Total number of contiguous model instances belonging to this model batch.
+    pub instance_count: usize,
+    /// Global instance offset within the GPU dynamic instance buffer.
+    pub buffer_offset: usize,
+}
+
+/// Pre-sorted transparent submesh draw call element for back-to-front depth ordering.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct TransparentSubmeshDraw {
+    /// Squared Euclidean distance from camera eye to instance world translation.
+    pub distance_sq: f32,
+    /// Handle of the resident 3D model asset.
+    pub handle: crate::asset::AssetHandle,
+    /// Index of the blended submesh within `model.submeshes`.
+    pub submesh_index: usize,
+    /// Base instance offset of the parent batch inside the GPU instance buffer.
+    pub buffer_offset: usize,
+    /// Local index of the instance item within the parent batch.
+    pub instance_index: usize,
+    /// Optional texture override specified on the entity instance.
+    pub override_tex: Option<crate::asset::AssetHandle>,
+}
+
+/// Context parameters required for executing the forward geometry and lighting pass.
+pub struct ForwardPassContext<'a> {
+    /// Viewport visual options (grid, wireframe, scale factor).
+    pub options: &'a RenderOptions,
+    /// Total number of valid instances staged in the global GPU instance buffer.
+    pub all_instances_len: usize,
+    /// Contiguous primitive triangle instances.
+    pub triangle_instances: &'a [RenderInstanceItem],
+    /// Global instance buffer start offset for triangle primitives.
+    pub tri_start: usize,
+    /// Contiguous primitive cube instances.
+    pub cube_instances: &'a [RenderInstanceItem],
+    /// Global instance buffer start offset for cube primitives.
+    pub cube_start: usize,
+    /// Contiguous primitive sphere instances.
+    pub sphere_instances: &'a [RenderInstanceItem],
+    /// Global instance buffer start offset for sphere primitives.
+    pub sphere_start: usize,
+    /// Contiguous primitive cylinder instances.
+    pub cylinder_instances: &'a [RenderInstanceItem],
+    /// Global instance buffer start offset for cylinder primitives.
+    pub cylinder_start: usize,
+    /// Contiguous primitive capsule instances.
+    pub capsule_instances: &'a [RenderInstanceItem],
+    /// Global instance buffer start offset for capsule primitives.
+    pub capsule_start: usize,
+    /// Contiguous primitive torus instances.
+    pub torus_instances: &'a [RenderInstanceItem],
+    /// Global instance buffer start offset for torus primitives.
+    pub torus_start: usize,
+    /// Back-to-front sorted billboard sprite instances.
+    pub transparent_objs: &'a [(f32, crate::asset::AssetHandle, Instance)],
+    /// Global instance buffer start offset for billboard sprites.
+    pub sprite_start: usize,
+    /// Contiguous slice of visible model batches active in the current frame.
+    pub model_batches: &'a [PreparedModelBatch],
+    /// Flattened slice of model instance items for texture and reflection indexing.
+    pub model_instances: &'a [RenderInstanceItem],
+    /// Pre-sorted transparent model submesh draws ordered back-to-front by camera distance.
+    pub transparent_model_draws: &'a [TransparentSubmeshDraw],
+    /// Active viewport overlays (gizmos, bounds, debug visuals).
+    pub overlays: &'a [&'a dyn crate::render::types::OverlayRenderer],
+    /// Reference to the central asset manager for texture and mesh resolution.
+    pub asset_manager: &'a crate::asset::AssetManager,
+}
+
+/// Active pipeline state discriminator for preventing redundant pipeline bindings.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(crate) enum ActivePipeline {
+    Sky,
+    Grid,
+    RenderCcw,
+    RenderCw,
+    CutoutCcw,
+    CutoutCw,
+    Wireframe,
+    Transparent,
+    Sprite,
+}
+
+/// Tracks bound texture keys to eliminate redundant `set_bind_group(3, ...)` invocations.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(crate) enum BoundTextureKey {
+    DefaultWhite,
+    Asset(crate::asset::AssetHandle),
+}
+
+/// Tracks currently bound GPU render pass state to eliminate redundant driver commands.
+#[derive(Default)]
+pub(crate) struct RenderPassTracker {
+    pipeline: Option<ActivePipeline>,
+    bound_texture: Option<BoundTextureKey>,
+    bound_model: Option<crate::asset::AssetHandle>,
+}
+
+impl RenderPassTracker {
+    #[inline]
+    pub(crate) fn set_pipeline<'a>(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'a>,
+        pipeline_kind: ActivePipeline,
+        pipeline: &'a wgpu::RenderPipeline,
+    ) {
+        if self.pipeline != Some(pipeline_kind) {
+            pass.set_pipeline(pipeline);
+            self.pipeline = Some(pipeline_kind);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn bind_texture<'a>(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'a>,
+        key: BoundTextureKey,
+        bind_group: &'a wgpu::BindGroup,
+    ) {
+        if self.bound_texture != Some(key) {
+            pass.set_bind_group(3, bind_group, &[]);
+            self.bound_texture = Some(key);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn bind_model_buffers<'a>(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'a>,
+        handle: crate::asset::AssetHandle,
+        model: &'a ModelAsset,
+    ) {
+        if self.bound_model != Some(handle) {
+            pass.set_vertex_buffer(0, model.vertex_buffer.slice(..));
+            pass.set_index_buffer(model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            self.bound_model = Some(handle);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn reset_model_buffers(&mut self) {
+        self.bound_model = None;
+    }
+}
+
+/// Selected shading strategy for forward geometry within a single frame.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ForwardShadingMode {
+    /// Normal PBR Lit + Cutout + Transparent solid passes.
+    Lit,
+    /// Unshaded triangle wireframe pass replacing solid PBR fill passes.
+    Wireframe,
+}
+
+/// Resolves whether solid Lit passes should be replaced by unshaded Wireframe rendering.
+///
+/// Falls back to [`ForwardShadingMode::Lit`] when the active GPU device lacks
+/// `POLYGON_MODE_LINE` support so geometry never disappears silently.
+#[inline]
+pub(crate) const fn resolve_forward_shading_mode(
+    wireframe_enabled: bool,
+    has_wireframe_pipeline: bool,
+) -> ForwardShadingMode {
+    if wireframe_enabled && has_wireframe_pipeline {
+        ForwardShadingMode::Wireframe
+    } else {
+        ForwardShadingMode::Lit
+    }
+}
+
+/// Records batched/instanced draw statistics for a single GPU draw call.
+#[inline]
+pub(crate) fn record_draw_stats(
+    stats: &mut FrameRenderStats,
+    instance_count: u32,
+    triangles_per_instance: u64,
+    vertices_per_instance: u64,
+) {
+    if instance_count == 0 {
+        return;
+    }
+    stats.draw_calls += 1;
+    if instance_count > 1 {
+        stats.instanced_draw_calls += 1;
+    } else {
+        stats.batched_draw_calls += 1;
+    }
+    stats.triangles += triangles_per_instance * instance_count as u64;
+    stats.vertices += vertices_per_instance * instance_count as u64;
+    stats.entities_rendered += instance_count;
+}

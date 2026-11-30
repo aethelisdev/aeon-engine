@@ -6,162 +6,16 @@
 //! Employs contiguous batch iteration, precomputed matrix reflection parity, and redundant state command elimination
 //! to minimize CPU-side submission overhead and GPU state thrashing.
 
-use crate::render::engine::state::{RenderOptions, RenderState};
-use crate::render::types::{FrameRenderStats, ModelAsset, OverlayRenderer};
+use crate::render::engine::state::RenderState;
+use crate::render::types::{FrameRenderStats, ModelAsset};
 use ae_mesh::{ModelSubmesh, SubmeshAlphaMode};
-use ae_pbr::{INSTANCE_SIZE, Instance, RenderInstanceItem};
+use ae_pbr::INSTANCE_SIZE;
 
-/// Prepared batch of model instances referencing cached GPU buffers and precomputed offsets.
-#[derive(Copy, Clone, Debug, Default)]
-pub struct PreparedModelBatch {
-    /// Unique identifier of the underlying 3D model asset.
-    pub handle: crate::asset::AssetHandle,
-    /// Starting index within the contiguous flattened model instance scratch slice.
-    pub instance_start: usize,
-    /// Total number of contiguous model instances belonging to this model batch.
-    pub instance_count: usize,
-    /// Global instance offset within the GPU dynamic instance buffer.
-    pub buffer_offset: usize,
-}
-
-/// Pre-sorted transparent submesh draw call element for back-to-front depth ordering.
-#[derive(Copy, Clone, Debug, Default)]
-pub struct TransparentSubmeshDraw {
-    /// Squared Euclidean distance from camera eye to instance world translation.
-    pub distance_sq: f32,
-    /// Handle of the resident 3D model asset.
-    pub handle: crate::asset::AssetHandle,
-    /// Index of the blended submesh within `model.submeshes`.
-    pub submesh_index: usize,
-    /// Base instance offset of the parent batch inside the GPU instance buffer.
-    pub buffer_offset: usize,
-    /// Local index of the instance item within the parent batch.
-    pub instance_index: usize,
-    /// Optional texture override specified on the entity instance.
-    pub override_tex: Option<crate::asset::AssetHandle>,
-}
-
-/// Context parameters required for executing the forward geometry and lighting pass.
-pub struct ForwardPassContext<'a> {
-    /// Viewport visual options (grid, wireframe, scale factor).
-    pub options: &'a RenderOptions,
-    /// Total number of valid instances staged in the global GPU instance buffer.
-    pub all_instances_len: usize,
-    /// Contiguous primitive triangle instances.
-    pub triangle_instances: &'a [RenderInstanceItem],
-    /// Global instance buffer start offset for triangle primitives.
-    pub tri_start: usize,
-    /// Contiguous primitive cube instances.
-    pub cube_instances: &'a [RenderInstanceItem],
-    /// Global instance buffer start offset for cube primitives.
-    pub cube_start: usize,
-    /// Contiguous primitive sphere instances.
-    pub sphere_instances: &'a [RenderInstanceItem],
-    /// Global instance buffer start offset for sphere primitives.
-    pub sphere_start: usize,
-    /// Contiguous primitive cylinder instances.
-    pub cylinder_instances: &'a [RenderInstanceItem],
-    /// Global instance buffer start offset for cylinder primitives.
-    pub cylinder_start: usize,
-    /// Contiguous primitive capsule instances.
-    pub capsule_instances: &'a [RenderInstanceItem],
-    /// Global instance buffer start offset for capsule primitives.
-    pub capsule_start: usize,
-    /// Contiguous primitive torus instances.
-    pub torus_instances: &'a [RenderInstanceItem],
-    /// Global instance buffer start offset for torus primitives.
-    pub torus_start: usize,
-    /// Back-to-front sorted billboard sprite instances.
-    pub transparent_objs: &'a [(f32, crate::asset::AssetHandle, Instance)],
-    /// Global instance buffer start offset for billboard sprites.
-    pub sprite_start: usize,
-    /// Contiguous slice of visible model batches active in the current frame.
-    pub model_batches: &'a [PreparedModelBatch],
-    /// Flattened slice of model instance items for texture and reflection indexing.
-    pub model_instances: &'a [RenderInstanceItem],
-    /// Pre-sorted transparent model submesh draws ordered back-to-front by camera distance.
-    pub transparent_model_draws: &'a [TransparentSubmeshDraw],
-    /// Active viewport overlays (gizmos, bounds, debug visuals).
-    pub overlays: &'a [&'a dyn OverlayRenderer],
-    /// Reference to the central asset manager for texture and mesh resolution.
-    pub asset_manager: &'a crate::asset::AssetManager,
-}
-
-/// Active pipeline state discriminator for preventing redundant pipeline bindings.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-enum ActivePipeline {
-    Sky,
-    Grid,
-    RenderCcw,
-    RenderCw,
-    CutoutCcw,
-    CutoutCw,
-    Wireframe,
-    Transparent,
-    Sprite,
-}
-
-/// Tracks bound texture keys to eliminate redundant `set_bind_group(3, ...)` invocations.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(crate) enum BoundTextureKey {
-    DefaultWhite,
-    Asset(crate::asset::AssetHandle),
-}
-
-/// Tracks currently bound GPU render pass state to eliminate redundant driver commands.
-#[derive(Default)]
-struct RenderPassTracker {
-    pipeline: Option<ActivePipeline>,
-    bound_texture: Option<BoundTextureKey>,
-    bound_model: Option<crate::asset::AssetHandle>,
-}
-
-impl RenderPassTracker {
-    #[inline]
-    fn set_pipeline<'a>(
-        &mut self,
-        pass: &mut wgpu::RenderPass<'a>,
-        pipeline_kind: ActivePipeline,
-        pipeline: &'a wgpu::RenderPipeline,
-    ) {
-        if self.pipeline != Some(pipeline_kind) {
-            pass.set_pipeline(pipeline);
-            self.pipeline = Some(pipeline_kind);
-        }
-    }
-
-    #[inline]
-    fn bind_texture<'a>(
-        &mut self,
-        pass: &mut wgpu::RenderPass<'a>,
-        key: BoundTextureKey,
-        bind_group: &'a wgpu::BindGroup,
-    ) {
-        if self.bound_texture != Some(key) {
-            pass.set_bind_group(3, bind_group, &[]);
-            self.bound_texture = Some(key);
-        }
-    }
-
-    #[inline]
-    fn bind_model_buffers<'a>(
-        &mut self,
-        pass: &mut wgpu::RenderPass<'a>,
-        handle: crate::asset::AssetHandle,
-        model: &'a ModelAsset,
-    ) {
-        if self.bound_model != Some(handle) {
-            pass.set_vertex_buffer(0, model.vertex_buffer.slice(..));
-            pass.set_index_buffer(model.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            self.bound_model = Some(handle);
-        }
-    }
-
-    #[inline]
-    fn reset_model_buffers(&mut self) {
-        self.bound_model = None;
-    }
-}
+pub(crate) use super::forward_types::{
+    ActivePipeline, BoundTextureKey, ForwardShadingMode, RenderPassTracker, record_draw_stats,
+    resolve_forward_shading_mode,
+};
+pub use super::forward_types::{ForwardPassContext, PreparedModelBatch, TransparentSubmeshDraw};
 
 /// Resolves the texture handle and associated GPU bind group for a model submesh.
 #[inline]
@@ -288,64 +142,72 @@ impl RenderState {
             pass.draw(0..6, 0..1);
         }
 
+        let shading_mode = resolve_forward_shading_mode(
+            ctx.options.wireframe_enabled,
+            self.pipelines.wireframe_pipeline.is_some(),
+        );
+
         if ctx.all_instances_len > 0 {
-            // --- PRIMITIVES (OPAQUE) ---
-            self.draw_all_primitives(&mut pass, &ctx, &mut tracker, &mut stats);
+            match shading_mode {
+                ForwardShadingMode::Lit => {
+                    // --- PRIMITIVES (OPAQUE) ---
+                    self.draw_all_primitives(&mut pass, &ctx, &mut tracker, &mut stats);
 
-            // --- PASS 1a: OPAQUE SUBMESHES ---
-            self.draw_model_batches(
-                &mut pass,
-                ModelBatchPassConfig {
-                    batches: ctx.model_batches,
-                    target_mode: SubmeshAlphaMode::Opaque,
-                    is_cutout: false,
-                },
-                &mut tracker,
-                &ctx,
-                &mut stats,
-            );
+                    // --- PASS 1a: OPAQUE SUBMESHES ---
+                    self.draw_model_batches(
+                        &mut pass,
+                        ModelBatchPassConfig {
+                            batches: ctx.model_batches,
+                            target_mode: SubmeshAlphaMode::Opaque,
+                            is_cutout: false,
+                        },
+                        &mut tracker,
+                        &ctx,
+                        &mut stats,
+                    );
 
-            // --- PASS 1b: CUTOUT / MASK SUBMESHES ---
-            let has_cutout = ctx.model_batches.iter().any(|b| {
-                ctx.asset_manager
-                    .models
-                    .get(b.handle)
-                    .map(|m| {
-                        m.submeshes
-                            .iter()
-                            .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
-                    })
-                    .unwrap_or(false)
-            });
-            if has_cutout {
-                self.draw_model_batches(
-                    &mut pass,
-                    ModelBatchPassConfig {
-                        batches: ctx.model_batches,
-                        target_mode: SubmeshAlphaMode::Mask,
-                        is_cutout: true,
-                    },
-                    &mut tracker,
-                    &ctx,
-                    &mut stats,
-                );
+                    // --- PASS 1b: CUTOUT / MASK SUBMESHES ---
+                    let has_cutout = ctx.model_batches.iter().any(|b| {
+                        ctx.asset_manager
+                            .models
+                            .get(b.handle)
+                            .map(|m| {
+                                m.submeshes
+                                    .iter()
+                                    .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
+                            })
+                            .unwrap_or(false)
+                    });
+                    if has_cutout {
+                        self.draw_model_batches(
+                            &mut pass,
+                            ModelBatchPassConfig {
+                                batches: ctx.model_batches,
+                                target_mode: SubmeshAlphaMode::Mask,
+                                is_cutout: true,
+                            },
+                            &mut tracker,
+                            &ctx,
+                            &mut stats,
+                        );
+                    }
+
+                    // --- PASS 2: TRANSPARENT SUBMESHES (BACK-TO-FRONT SORTED) ---
+                    if !ctx.transparent_model_draws.is_empty() {
+                        self.draw_transparent_submeshes(
+                            &mut pass,
+                            ctx.transparent_model_draws,
+                            &mut tracker,
+                            &ctx,
+                            &mut stats,
+                        );
+                    }
+                }
+                ForwardShadingMode::Wireframe => {
+                    // --- WIREFRAME SHADING PASS (replaces solid PBR/transparent passes) ---
+                    self.draw_wireframe_pass(&mut pass, &ctx, &mut tracker, &mut stats);
+                }
             }
-        }
-
-        // --- WIREFRAME OVERLAY ---
-        if ctx.options.wireframe_enabled {
-            self.draw_wireframe_pass(&mut pass, &ctx, &mut tracker);
-        }
-
-        // --- PASS 2: TRANSPARENT SUBMESHES (BACK-TO-FRONT SORTED) ---
-        if !ctx.transparent_model_draws.is_empty() {
-            self.draw_transparent_submeshes(
-                &mut pass,
-                ctx.transparent_model_draws,
-                &mut tracker,
-                &ctx,
-                &mut stats,
-            );
         }
 
         // --- SPRITES (BACK-TO-FRONT SORTED) ---
@@ -455,15 +317,7 @@ impl RenderState {
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
                 pass.draw(0..num_verts, 0..count);
 
-                stats.draw_calls += 1;
-                if count > 1 {
-                    stats.instanced_draw_calls += 1;
-                } else {
-                    stats.batched_draw_calls += 1;
-                }
-                stats.triangles += (num_verts as u64 / 3) * count as u64;
-                stats.vertices += num_verts as u64 * count as u64;
-                stats.entities_rendered += count;
+                record_draw_stats(stats, count, num_verts as u64 / 3, num_verts as u64);
             }
         }
     }
@@ -557,15 +411,12 @@ impl RenderState {
                     tracker.bind_texture(pass, key, bg);
                     pass.draw_indexed(0..model.num_indices, 0, 0..count);
 
-                    stats.draw_calls += 1;
-                    if count > 1 {
-                        stats.instanced_draw_calls += 1;
-                    } else {
-                        stats.batched_draw_calls += 1;
-                    }
-                    stats.triangles += (model.num_indices as u64 / 3) * count as u64;
-                    stats.vertices += model.raw_vertices.len() as u64 * count as u64;
-                    stats.entities_rendered += count;
+                    record_draw_stats(
+                        stats,
+                        count,
+                        model.num_indices as u64 / 3,
+                        model.raw_vertices.len() as u64,
+                    );
                 } else {
                     for submesh in &model.submeshes {
                         if submesh.alpha_mode != config.target_mode {
@@ -585,15 +436,12 @@ impl RenderState {
                             0..count,
                         );
 
-                        stats.draw_calls += 1;
-                        if count > 1 {
-                            stats.instanced_draw_calls += 1;
-                        } else {
-                            stats.batched_draw_calls += 1;
-                        }
-                        stats.triangles += (submesh.index_count as u64 / 3) * count as u64;
-                        stats.vertices += model.raw_vertices.len() as u64 * count as u64;
-                        stats.entities_rendered += count;
+                        record_draw_stats(
+                            stats,
+                            count,
+                            submesh.index_count as u64 / 3,
+                            model.raw_vertices.len() as u64,
+                        );
                     }
                 }
             }
@@ -642,11 +490,12 @@ impl RenderState {
                 0..1,
             );
 
-            stats.draw_calls += 1;
-            stats.batched_draw_calls += 1;
-            stats.triangles += submesh.index_count as u64 / 3;
-            stats.vertices += model.raw_vertices.len() as u64;
-            stats.entities_rendered += 1;
+            record_draw_stats(
+                stats,
+                1,
+                submesh.index_count as u64 / 3,
+                model.raw_vertices.len() as u64,
+            );
         }
     }
 
@@ -681,11 +530,7 @@ impl RenderState {
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
                 pass.draw(0..6, 0..count);
 
-                stats.draw_calls += 1;
-                stats.batched_draw_calls += 1;
-                stats.triangles += 2 * count as u64;
-                stats.vertices += 4 * count as u64;
-                stats.entities_rendered += count;
+                record_draw_stats(stats, count, 2, 4);
             }
         }
     }
@@ -696,6 +541,7 @@ impl RenderState {
         pass: &mut wgpu::RenderPass<'a>,
         ctx: &ForwardPassContext<'a>,
         tracker: &mut RenderPassTracker,
+        stats: &mut FrameRenderStats,
     ) {
         let Some(ref wireframe_pipeline) = self.pipelines.wireframe_pipeline else {
             return;
@@ -753,6 +599,7 @@ impl RenderState {
                 let offset_bytes = (start * INSTANCE_SIZE) as u64;
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
                 pass.draw(0..num_verts, 0..count as u32);
+                record_draw_stats(stats, count as u32, num_verts as u64 / 3, num_verts as u64);
             }
         }
 
@@ -765,7 +612,17 @@ impl RenderState {
                 let offset_bytes = (batch.buffer_offset * INSTANCE_SIZE) as u64;
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
                 pass.draw_indexed(0..model.num_indices, 0, 0..count);
+                record_draw_stats(
+                    stats,
+                    count,
+                    model.num_indices as u64 / 3,
+                    model.raw_vertices.len() as u64,
+                );
             }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "forward_tests.rs"]
+mod tests;

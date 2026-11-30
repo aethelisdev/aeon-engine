@@ -7,9 +7,11 @@
 //! main forward geometry passes, post-processing bloom, selection outlines, and Iris UI.
 
 pub mod forward;
+pub mod forward_types;
 pub mod outline;
 pub mod pipeline;
 pub mod shadow;
 
 pub use forward::*;
+pub use forward_types::*;
 pub use pipeline::*;

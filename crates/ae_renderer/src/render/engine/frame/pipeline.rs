@@ -470,26 +470,32 @@ impl RenderState {
             });
 
         let shadow_timer = std::time::Instant::now();
-        self.execute_shadow_passes(
-            &mut encoder,
-            super::shadow::ShadowBatchOffsets {
-                all_instances_count: self.frame_scratch.all_instances.len(),
-                triangle_instances_count: triangle_instances.len(),
-                tri_start,
-                cube_instances_count: cube_instances.len(),
-                cube_start,
-                sphere_instances_count: sphere_instances.len(),
-                sphere_start,
-                cylinder_instances_count: cylinder_instances.len(),
-                cylinder_start,
-                capsule_instances_count: capsule_instances.len(),
-                capsule_start,
-                torus_instances_count: torus_instances.len(),
-                torus_start,
-            },
-            asset_manager,
-            &model_instance_data,
-        );
+        if super::forward::resolve_forward_shading_mode(
+            options.wireframe_enabled,
+            self.pipelines.wireframe_pipeline.is_some(),
+        ) == super::forward::ForwardShadingMode::Lit
+        {
+            self.execute_shadow_passes(
+                &mut encoder,
+                super::shadow::ShadowBatchOffsets {
+                    all_instances_count: self.frame_scratch.all_instances.len(),
+                    triangle_instances_count: triangle_instances.len(),
+                    tri_start,
+                    cube_instances_count: cube_instances.len(),
+                    cube_start,
+                    sphere_instances_count: sphere_instances.len(),
+                    sphere_start,
+                    cylinder_instances_count: cylinder_instances.len(),
+                    cylinder_start,
+                    capsule_instances_count: capsule_instances.len(),
+                    capsule_start,
+                    torus_instances_count: torus_instances.len(),
+                    torus_start,
+                },
+                asset_manager,
+                &model_instance_data,
+            );
+        }
         let shadow_pass_record_ms = shadow_timer.elapsed().as_secs_f32() * 1000.0;
 
         // PASS 1: MAIN FORWARD PASS (renders to decoupled scene_texture / MSAA target)
