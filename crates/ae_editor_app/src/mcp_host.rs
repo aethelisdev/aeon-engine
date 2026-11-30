@@ -156,16 +156,10 @@ impl McpHost for EditorSession {
         name: Option<&str>,
     ) -> Result<(u64, Map<String, Value>), String> {
         let entity = resolve_ecs_entity(self, id_bits, name)?;
-        let registry = ae_plugin_api::engine_component_registry();
-        let mut components = Map::new();
-        for handler in registry.handlers() {
-            if let Some(json_str) = handler.capture_debug_json(&self.core.world, entity) {
-                let parsed =
-                    serde_json::from_str::<Value>(&json_str).unwrap_or_else(|_| json!(json_str));
-                components.insert(handler.type_name().to_string(), parsed);
-            }
-        }
-        Ok((entity.to_bits().get(), components))
+        Ok((
+            entity.to_bits().get(),
+            inspect_world_entity_components(&self.core.world, entity),
+        ))
     }
 
     fn recent_logs(
@@ -351,4 +345,109 @@ pub(crate) fn resolve_ecs_entity(
     }
 
     Err("No matching entity found in ECS world".to_string())
+}
+
+/// Captures JSON debug representations for all registered components present on `entity`.
+pub(crate) fn inspect_world_entity_components(
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+) -> Map<String, Value> {
+    let registry = ae_scene::scene_component_registry();
+    let mut components = Map::new();
+    for handler in registry.handlers() {
+        if let Some(json_str) = handler.capture_debug_json(world, entity) {
+            let parsed =
+                serde_json::from_str::<Value>(&json_str).unwrap_or_else(|_| json!(json_str));
+            components.insert(handler.type_name().to_string(), parsed);
+        }
+    }
+    components
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_play_session_restore_duplicate_and_inspect_preserve_audio_and_animation() {
+        let mut world = ae_ecs::World::new();
+        let camera = ae_camera::Camera {
+            position: cgmath::Point3::new(0.0, 2.0, 5.0),
+            yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+            pitch: cgmath::Rad(0.0),
+            aspect: 16.0 / 9.0,
+            fovy: 45.0,
+            znear: 0.1,
+            zfar: 1000.0,
+            mode: ae_camera::ProjectionMode::Perspective,
+            ortho_scale: 10.0,
+            target: cgmath::Point3::new(0.0, 0.0, 0.0),
+        };
+        let player = world.spawn((
+            ae_plugin_api::Name("Player_Nexus".to_string()),
+            ae_plugin_api::Position::default(),
+            ae_audio::AudioListener,
+            ae_audio::AudioSource {
+                sound_path: "assets/audio/test.wav".to_string(),
+                volume: 0.75,
+                is_playing: false,
+                ..Default::default()
+            },
+        ));
+
+        // 1. Inspect must report AudioListener and AudioSource
+        let inspected = inspect_world_entity_components(&world, player);
+        assert!(inspected.contains_key("AudioListener"));
+        assert!(inspected.contains_key("AudioSource"));
+
+        // 2. Play session backup -> destroy & mutate in Play -> restore back to Edit
+        let mut editor = ae_editor::editor_state::EditorState::default()
+            .with_component_registry(ae_scene::scene_component_registry());
+        let observer = world.spawn((
+            ae_plugin_api::Name("Transient_Observer".to_string()),
+            ae_plugin_api::Position::default(),
+        ));
+        let mut cam = camera;
+        ae_editor::actions::begin_play_session(&mut editor, &world, &cam);
+
+        let _ = world.despawn(player);
+        let _ = world.insert_one(observer, ae_audio::AudioListener);
+        ae_editor::actions::end_play_session(&mut editor, &mut world, &mut cam);
+        assert!(
+            !world.has::<ae_audio::AudioListener>(observer),
+            "Play-added transient AudioListener must be stripped on Play -> Edit restore"
+        );
+
+        let restored = world
+            .iter()
+            .find(|e| e.inspect::<ae_plugin_api::Name, _>(|n| n.0 == "Player_Nexus") == Some(true))
+            .expect("restored entity")
+            .entity();
+        assert!(world.has::<ae_audio::AudioListener>(restored));
+        assert_eq!(
+            world
+                .inspect::<ae_audio::AudioSource, _>(restored, |s| s.volume)
+                .ok(),
+            Some(0.75)
+        );
+
+        // 3. Delete -> Undo and Duplicate must also preserve AudioListener / AudioSource
+        editor.select_single(Some(restored));
+        ae_editor::actions::delete_selected(&mut world, &mut editor);
+        ae_editor::history::undo(&mut editor, &mut world);
+        let undone = world
+            .iter()
+            .find(|e| e.inspect::<ae_plugin_api::Name, _>(|n| n.0 == "Player_Nexus") == Some(true))
+            .expect("respawned entity after undo")
+            .entity();
+        assert!(world.has::<ae_audio::AudioListener>(undone));
+        assert!(world.has::<ae_audio::AudioSource>(undone));
+
+        editor.select_single(Some(undone));
+        ae_editor::actions::duplicate_selected(&mut world, &mut editor);
+        let dup = editor.primary_selected().expect("duplicated entity");
+        assert_ne!(dup, undone);
+        assert!(world.has::<ae_audio::AudioListener>(dup));
+        assert!(world.has::<ae_audio::AudioSource>(dup));
+    }
 }

@@ -168,6 +168,7 @@ impl EditorSession {
 
         let editor = EditorState {
             is_2d: cli_args.mode.is_2d(),
+            component_registry: ae_scene::scene_component_registry(),
             ..EditorState::default()
         };
         core.time.set_fixed_hz(editor.config.physics_hz);
