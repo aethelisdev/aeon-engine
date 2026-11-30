@@ -17,8 +17,11 @@ use ae_light::{Light, LightUniform};
 use ae_plugin_api::{Position, VisibleEntities};
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
-use ae_renderer::render::types::RenderScene;
-use ae_transform::{SpatialGrid, clear_non_physics_transform_dirty, update_hierarchy_transforms};
+use ae_renderer::render::types::{RenderScene, RenderSceneExtractParams, RenderSceneScratch};
+use ae_transform::{
+    HierarchyTransformScratch, SpatialGrid, clear_non_physics_transform_dirty_with_scratch,
+    update_hierarchy_transforms_with_scratch,
+};
 use std::collections::{HashMap, HashSet};
 
 /// Cohesive GPU device/pipeline, asset storage, camera, spatial culling grid, and 2D sprite host.
@@ -37,12 +40,16 @@ pub struct RenderHost {
     /// Optional 2D instanced sprite renderer pair allocated exclusively in `Mode2D`.
     #[cfg(feature = "2d")]
     pub sprite_2d: Option<Sprite2DSystem>,
+    /// Pre-allocated scene extraction output recycled across frames without reallocating `Vec`s.
+    pub reusable_scene: RenderScene,
+    scene_scratch: RenderSceneScratch,
+    transform_scratch: HierarchyTransformScratch,
 }
 
-/// Prepared per-frame scene geometry ready for overlay preparation and [`RenderState::render`].
+/// Prepared per-frame mode flags ready for overlay preparation and [`RenderState::render`].
+///
+/// The extracted geometry buffers reside in [`RenderHost::reusable_scene`].
 pub struct PreparedRenderScene {
-    /// Extracted 3D primitives, models, transparent sorted objects, and lighting uniforms.
-    pub scene: RenderScene,
     /// Whether `dimension_mode` is currently 2D.
     pub is_2d: bool,
     /// Whether the active render module (`Render2D` or `Render`) is enabled.
@@ -104,6 +111,9 @@ impl RenderHost {
             spatial_grid: SpatialGrid::new(cell_size.max(128.0)),
             dimension_mode,
             sprite_2d,
+            reusable_scene: RenderScene::default(),
+            scene_scratch: RenderSceneScratch::default(),
+            transform_scratch: HierarchyTransformScratch::default(),
         }
     }
 
@@ -121,6 +131,9 @@ impl RenderHost {
             asset_manager,
             camera,
             spatial_grid: SpatialGrid::new(cell_size.max(128.0)),
+            reusable_scene: RenderScene::default(),
+            scene_scratch: RenderSceneScratch::default(),
+            transform_scratch: HierarchyTransformScratch::default(),
         }
     }
 
@@ -217,43 +230,50 @@ impl RenderHost {
         event_bus: &DynamicEventBus,
         selected_entities: &HashSet<Entity>,
         primary_selected: Option<Entity>,
+        physics_active: bool,
     ) -> PreparedRenderScene {
         let is_2d = self.is_2d();
         let render_enabled = self.is_render_enabled(event_bus);
 
-        update_hierarchy_transforms(world);
+        update_hierarchy_transforms_with_scratch(world, &mut self.transform_scratch);
         if render_enabled && !is_2d {
-            self.spatial_grid.sync(world);
+            self.spatial_grid
+                .sync_with_physics_active(world, physics_active);
         }
-        clear_non_physics_transform_dirty(world);
+        clear_non_physics_transform_dirty_with_scratch(world, &mut self.transform_scratch);
 
         if render_enabled && !is_2d {
             for (pos, light) in world.query_mut::<(&Position, &mut Light)>() {
                 light.position = [pos.x, pos.y, pos.z];
             }
+            self.reusable_scene.extract_into_with_scratch(
+                &RenderSceneExtractParams {
+                    world,
+                    camera: &self.camera,
+                    asset_manager: &self.asset_manager,
+                    selected_entities,
+                    active_entity: primary_selected,
+                    spatial_grid: &self.spatial_grid,
+                },
+                &mut self.scene_scratch,
+            );
+        } else {
+            self.reusable_scene.clear_for_reuse(&mut self.scene_scratch);
         }
 
-        let mut scene = if render_enabled && !is_2d {
-            RenderScene::extract(
-                world,
-                &self.camera,
-                &self.asset_manager,
-                selected_entities,
-                primary_selected,
-                &self.spatial_grid,
-            )
-        } else {
-            empty_render_scene()
-        };
-
         if render_enabled {
-            resources.insert(VisibleEntities {
-                entities: std::mem::take(&mut scene.visible_entities),
-            });
+            if let Some(vis) = resources.get_mut::<VisibleEntities>() {
+                vis.entities.clear();
+                vis.entities
+                    .extend_from_slice(&self.reusable_scene.visible_entities);
+            } else {
+                resources.insert(VisibleEntities {
+                    entities: self.reusable_scene.visible_entities.clone(),
+                });
+            }
         }
 
         PreparedRenderScene {
-            scene,
             is_2d,
             render_enabled,
         }

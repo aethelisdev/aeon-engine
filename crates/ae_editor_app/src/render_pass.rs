@@ -22,6 +22,7 @@ impl EditorSession {
         {
             self.render
                 .resize_dimensions(live_size.width, live_size.height);
+            self.window.profiler.skip_next_pacing_sample();
         }
 
         let effective_delta = if self.render.render_state.graphics_settings.fps_limit
@@ -47,6 +48,7 @@ impl EditorSession {
                 &self.editor,
             );
             self.render.rebuild_sprite_2d();
+            self.window.profiler.skip_next_pacing_sample();
         }
 
         static EMPTY_SET: std::sync::OnceLock<std::collections::HashSet<ae_ecs::Entity>> =
@@ -60,12 +62,15 @@ impl EditorSession {
         } else {
             (empty_set, None)
         };
+        let physics_active =
+            self.window.mode == EngineMode::Play && !self.sim.state_manager.is_paused();
         let prepared = self.render.prepare_scene(
             &mut self.core.world,
             &mut self.core.resources,
             &self.core.event_bus,
             selected_set,
             active_ent,
+            physics_active,
         );
         if !self.sim.physics_sync_dirty {
             ae_transform::clear_transform_dirty(&mut self.core.world);
@@ -206,7 +211,7 @@ impl EditorSession {
             };
 
         let params = ae_renderer::render::RenderFrameParams {
-            scene: prepared.scene,
+            scene: &mut self.render.reusable_scene,
             camera,
             overlays: &overlays,
             editor_overlays: &[],
@@ -293,8 +298,29 @@ impl EditorSession {
             .last_recording_timings
             .ui_pass_record_ms;
         self.window.profiler.ui_time = ui_pass_ms;
-        let (models_bytes, textures_bytes) = self.render.asset_manager.get_memory_usage();
 
+        if self.ui.is_stats_panel_open() {
+            let now = std::time::Instant::now();
+            let refresh_due = self.window.heavy_telemetry.last_sync.is_none_or(|prev| {
+                now.duration_since(prev) >= std::time::Duration::from_millis(33)
+            });
+            if refresh_due {
+                let (models_bytes, textures_bytes) = self.render.asset_manager.get_memory_usage();
+                self.window.heavy_telemetry.last_sync = Some(now);
+                self.window.heavy_telemetry.pacing_stats =
+                    self.window.profiler.calculate_pacing_stats();
+                self.window.heavy_telemetry.vram_stats = self
+                    .render
+                    .render_state
+                    .get_vram_breakdown(&self.render.asset_manager);
+                self.window.heavy_telemetry.memory_models_mb =
+                    models_bytes as f32 / (1024.0 * 1024.0);
+                self.window.heavy_telemetry.memory_textures_mb =
+                    textures_bytes as f32 / (1024.0 * 1024.0);
+            }
+        }
+
+        let heavy = self.window.heavy_telemetry;
         self.ui
             .update_telemetry(ae_editor_ui::ui::EditorTelemetrySnapshot {
                 profiler_ecs_ms: self.window.profiler.ecs_time,
@@ -309,14 +335,11 @@ impl EditorSession {
                 cpu_timings: self.window.profiler.get_cpu_sync_timings(present_wait_ms),
                 pass_recording_timings: self.render.render_state.last_recording_timings,
                 frame_pacing: self.window.profiler.frame_pacing,
-                frame_pacing_stats: self.window.profiler.calculate_pacing_stats(),
+                frame_pacing_stats: heavy.pacing_stats,
                 draw_call_stats: self.render.render_state.last_render_stats.to_breakdown(),
-                vram_stats: self
-                    .render
-                    .render_state
-                    .get_vram_breakdown(&self.render.asset_manager),
-                memory_models_mb: models_bytes as f32 / (1024.0 * 1024.0),
-                memory_textures_mb: textures_bytes as f32 / (1024.0 * 1024.0),
+                vram_stats: heavy.vram_stats,
+                memory_models_mb: heavy.memory_models_mb,
+                memory_textures_mb: heavy.memory_textures_mb,
                 render_draw_calls: self.render.render_state.last_render_stats.draw_calls,
                 render_triangles: self.render.render_state.last_render_stats.triangles,
                 render_vertices: self.render.render_state.last_render_stats.vertices,

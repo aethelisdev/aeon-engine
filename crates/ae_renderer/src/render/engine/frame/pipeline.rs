@@ -38,7 +38,7 @@ pub type UiRenderCallback<'a> = &'a mut dyn FnMut(
 
 /// Parameters for executing a single frame rendering pipeline pass.
 pub struct RenderFrameParams<'a> {
-    pub scene: crate::render::types::RenderScene,
+    pub scene: &'a mut crate::render::types::RenderScene,
     pub camera: &'a Camera,
     /// Scene-space overlays rendered inside the main forward pass with depth testing.
     pub overlays: &'a [&'a dyn OverlayRenderer],
@@ -301,14 +301,14 @@ impl RenderState {
             return self.render_2d_frame(overlays, editor_overlays, ui_renderer);
         }
 
-        let triangle_instances = scene.triangle_instances;
-        let cube_instances = scene.cube_instances;
-        let sphere_instances = scene.sphere_instances;
-        let cylinder_instances = scene.cylinder_instances;
-        let capsule_instances = scene.capsule_instances;
-        let torus_instances = scene.torus_instances;
-        let mut transparent_objs = scene.transparent_objs;
-        let model_instance_data = scene.model_instance_data;
+        let triangle_instances = &scene.triangle_instances;
+        let cube_instances = &scene.cube_instances;
+        let sphere_instances = &scene.sphere_instances;
+        let cylinder_instances = &scene.cylinder_instances;
+        let capsule_instances = &scene.capsule_instances;
+        let torus_instances = &scene.torus_instances;
+        let transparent_objs = &mut scene.transparent_objs;
+        let model_instance_data = &scene.model_instance_data;
 
         if transparent_objs.len() > 1 {
             transparent_objs.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
@@ -368,7 +368,7 @@ impl RenderState {
 
         let cam_pos = camera.position_vec3();
 
-        for (handle, insts) in &model_instance_data {
+        for (handle, insts) in model_instance_data {
             if insts.is_empty() {
                 continue;
             }
@@ -493,7 +493,7 @@ impl RenderState {
                     torus_start,
                 },
                 asset_manager,
-                &model_instance_data,
+                model_instance_data,
             );
         }
         let shadow_pass_record_ms = shadow_timer.elapsed().as_secs_f32() * 1000.0;
@@ -505,19 +505,19 @@ impl RenderState {
             forward::ForwardPassContext {
                 options,
                 all_instances_len: self.frame_scratch.all_instances.len(),
-                triangle_instances: &triangle_instances,
+                triangle_instances,
                 tri_start,
-                cube_instances: &cube_instances,
+                cube_instances,
                 cube_start,
-                sphere_instances: &sphere_instances,
+                sphere_instances,
                 sphere_start,
-                cylinder_instances: &cylinder_instances,
+                cylinder_instances,
                 cylinder_start,
-                capsule_instances: &capsule_instances,
+                capsule_instances,
                 capsule_start,
-                torus_instances: &torus_instances,
+                torus_instances,
                 torus_start,
-                transparent_objs: &transparent_objs,
+                transparent_objs,
                 sprite_start,
                 model_batches: &self.frame_scratch.model_batches,
                 model_instances: &self.frame_scratch.model_instances,

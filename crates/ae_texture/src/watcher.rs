@@ -5,7 +5,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Texture file watcher that tracks disk modification timestamps for live asset hot-reloading.
 #[derive(Debug, Default)]
@@ -70,5 +71,135 @@ impl TextureFileWatcher {
     /// Returns the number of files currently tracked for live hot-reloading.
     pub fn tracked_count(&self) -> usize {
         self.tracked_files.len()
+    }
+}
+
+struct WatcherProbeResult {
+    initial_timestamps: Vec<(PathBuf, SystemTime)>,
+    modified_paths: Vec<(PathBuf, SystemTime)>,
+}
+
+/// Non-blocking wrapper around [`TextureFileWatcher`] that polls filesystem metadata on a
+/// detached worker thread so render and simulation frames never stall on disk `stat` calls.
+#[derive(Debug)]
+pub struct BackgroundTextureWatcher {
+    tracked: HashMap<PathBuf, Option<SystemTime>>,
+    last_dispatch: Instant,
+    poll_interval: Duration,
+    pending_rx: Option<Receiver<WatcherProbeResult>>,
+}
+
+impl Default for BackgroundTextureWatcher {
+    fn default() -> Self {
+        Self::new(Duration::from_millis(500))
+    }
+}
+
+impl BackgroundTextureWatcher {
+    /// Creates a background texture watcher polling at most once per `poll_interval`.
+    #[must_use]
+    pub fn new(poll_interval: Duration) -> Self {
+        Self {
+            tracked: HashMap::new(),
+            last_dispatch: Instant::now(),
+            poll_interval,
+            pending_rx: None,
+        }
+    }
+
+    /// Registers `path` for tracking without performing synchronous filesystem metadata lookups.
+    pub fn track_path(&mut self, path: &Path) {
+        if !path.as_os_str().is_empty() && !self.tracked.contains_key(path) {
+            self.tracked.insert(path.to_path_buf(), None);
+        }
+    }
+
+    /// Drains any finished background probe and triggers a new off-thread check once
+    /// `poll_interval` has elapsed, never blocking the caller thread on disk I/O.
+    pub fn poll_modified_files(&mut self) -> Vec<PathBuf> {
+        let mut modified = Vec::new();
+        if let Some(rx) = self.pending_rx.take() {
+            match rx.try_recv() {
+                Ok(result) => {
+                    for (path, ts) in result.initial_timestamps {
+                        if let Some(slot) = self.tracked.get_mut(&path)
+                            && slot.is_none()
+                        {
+                            *slot = Some(ts);
+                        }
+                    }
+                    for (path, new_ts) in result.modified_paths {
+                        if let Some(slot) = self.tracked.get_mut(&path) {
+                            *slot = Some(new_ts);
+                        }
+                        modified.push(path);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.pending_rx = Some(rx);
+                    return modified;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+
+        if self.tracked.is_empty() || self.last_dispatch.elapsed() < self.poll_interval {
+            return modified;
+        }
+        self.last_dispatch = Instant::now();
+        let snapshot: Vec<(PathBuf, Option<SystemTime>)> = self
+            .tracked
+            .iter()
+            .map(|(p, ts)| (p.clone(), *ts))
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        self.pending_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = probe_tracked_timestamps(&snapshot);
+            let _ = tx.send(result);
+        });
+        modified
+    }
+}
+
+fn probe_tracked_timestamps(snapshot: &[(PathBuf, Option<SystemTime>)]) -> WatcherProbeResult {
+    let mut initial_timestamps = Vec::new();
+    let mut modified_paths = Vec::new();
+    for (path, known_ts) in snapshot {
+        let Ok(meta) = std::fs::metadata(path) else {
+            continue;
+        };
+        let Ok(current) = meta.modified() else {
+            continue;
+        };
+        match known_ts {
+            None => initial_timestamps.push((path.clone(), current)),
+            Some(prev) if current > *prev => modified_paths.push((path.clone(), current)),
+            Some(_) => {}
+        }
+    }
+    WatcherProbeResult {
+        initial_timestamps,
+        modified_paths,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_background_texture_watcher_handles_empty_and_missing_paths() {
+        let mut watcher = BackgroundTextureWatcher::new(Duration::from_millis(0));
+        watcher.track_path(Path::new(""));
+        assert!(watcher.tracked.is_empty());
+
+        watcher.track_path(Path::new("/nonexistent/aeon_missing_texture.png"));
+        let result = probe_tracked_timestamps(&[(
+            PathBuf::from("/nonexistent/aeon_missing_texture.png"),
+            None,
+        )]);
+        assert!(result.initial_timestamps.is_empty());
+        assert!(result.modified_paths.is_empty());
     }
 }

@@ -137,6 +137,12 @@ impl SpatialGrid {
     /// or explicit invalidation (`mark_dirty`), and O(delta) incremental insert/remove/move
     /// updates for runtime spawned/despawned and moving entities.
     pub fn sync(&mut self, world: &World) {
+        self.sync_with_physics_active(world, true);
+    }
+
+    /// Synchronizes spatial grid using `physics_active` to avoid scanning static rigidbodies and
+    /// parented subtrees on every frame when physics simulation is paused or in Edit mode.
+    pub fn sync_with_physics_active(&mut self, world: &World, physics_active: bool) {
         let current_count = world.len() as usize;
         let needs_rebuild =
             self.needs_rebuild || (self.entity_to_cell.is_empty() && current_count > 0);
@@ -162,6 +168,14 @@ impl SpatialGrid {
                 current_count,
                 self.cells.len()
             );
+            return;
+        }
+
+        if !physics_active
+            && current_count == self.last_entity_count
+            && self.entity_to_cell.len() == current_count
+            && world.query::<&TransformDirty>().iter().next().is_none()
+        {
             return;
         }
 
@@ -202,11 +216,12 @@ impl SpatialGrid {
             let is_dynamic = is_new
                 || dirty.is_some()
                 || parent.is_some()
-                || kcc.is_some()
-                || vel
-                    .map(|v| v.x != 0.0 || v.y != 0.0 || v.z != 0.0)
-                    .unwrap_or(false)
-                || matches!(rb.map(|r| r.body_type), Some(RigidBodyType::Dynamic));
+                || (physics_active
+                    && (kcc.is_some()
+                        || vel
+                            .map(|v| v.x != 0.0 || v.y != 0.0 || v.z != 0.0)
+                            .unwrap_or(false)
+                        || matches!(rb.map(|r| r.body_type), Some(RigidBodyType::Dynamic))));
 
             if is_dynamic {
                 let world_pos = if let Some(gt_val) = gt {
@@ -244,6 +259,60 @@ impl SpatialGrid {
     pub fn query_cell(&self, pos: [f32; 3]) -> Option<&Vec<Entity>> {
         let cell = self.world_to_grid(pos);
         self.cells.get(&cell)
+    }
+
+    /// Iterates active grid cells overlapping `[cam_pos - view_distance, cam_pos + view_distance]`
+    /// without allocating a temporary result `Vec`.
+    pub fn for_each_cell_near_camera<F>(
+        &self,
+        cam_pos: cgmath::Vector3<f32>,
+        view_distance: f32,
+        mut callback: F,
+    ) where
+        F: FnMut(i32, i32, i32, &[Entity]),
+    {
+        if self.cells.is_empty() {
+            return;
+        }
+        let min_cell = self.world_to_grid([
+            cam_pos.x - view_distance,
+            cam_pos.y - view_distance,
+            cam_pos.z - view_distance,
+        ]);
+        let max_cell = self.world_to_grid([
+            cam_pos.x + view_distance,
+            cam_pos.y + view_distance,
+            cam_pos.z + view_distance,
+        ]);
+
+        let volume_x = (max_cell.0 - min_cell.0 + 1).max(0) as usize;
+        let volume_y = (max_cell.1 - min_cell.1 + 1).max(0) as usize;
+        let volume_z = (max_cell.2 - min_cell.2 + 1).max(0) as usize;
+        let total_volume = volume_x.saturating_mul(volume_y).saturating_mul(volume_z);
+
+        if total_volume > self.cells.len().saturating_mul(2) {
+            for (&(cx, cy, cz), entities) in &self.cells {
+                if cx >= min_cell.0
+                    && cx <= max_cell.0
+                    && cy >= min_cell.1
+                    && cy <= max_cell.1
+                    && cz >= min_cell.2
+                    && cz <= max_cell.2
+                {
+                    callback(cx, cy, cz, entities);
+                }
+            }
+        } else {
+            for cx in min_cell.0..=max_cell.0 {
+                for cy in min_cell.1..=max_cell.1 {
+                    for cz in min_cell.2..=max_cell.2 {
+                        if let Some(entities) = self.cells.get(&(cx, cy, cz)) {
+                            callback(cx, cy, cz, entities);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Returns active grid cells overlapping `[cam_pos - view_distance, cam_pos + view_distance]`.
@@ -393,5 +462,44 @@ mod tests {
             grid.world_to_grid([f32::NEG_INFINITY, f32::NAN, 12.0]),
             (0, 0, 1)
         );
+    }
+
+    #[test]
+    fn test_spatial_grid_edit_fast_path_skips_when_clean_and_updates_child_on_dirty() {
+        use ae_plugin_api::{Parent, Rotation, Scale};
+
+        let mut world = World::new();
+        let parent = world.spawn((
+            Position::new(2.0, 0.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            TransformDirty,
+        ));
+        let child = world.spawn((
+            Parent(parent),
+            Position::new(1.0, 0.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+        ));
+
+        let mut scratch = crate::hierarchy::HierarchyTransformScratch::default();
+        crate::hierarchy::update_hierarchy_transforms_with_scratch(&mut world, &mut scratch);
+        let mut grid = SpatialGrid::new(10.0);
+        grid.sync_with_physics_active(&world, false);
+        crate::hierarchy::clear_non_physics_transform_dirty_with_scratch(&mut world, &mut scratch);
+        assert_eq!(grid.entity_to_cell.get(&child), Some(&(0, 0, 0)));
+
+        // Clean Edit frame skips query/move work cleanly even for parented hierarchies.
+        grid.sync_with_physics_active(&world, false);
+        assert_eq!(grid.entity_to_cell.get(&child), Some(&(0, 0, 0)));
+
+        // Dirty parent in Edit mode still updates reparented child's cell.
+        if let Ok(pos) = world.get_mut::<Position>(parent) {
+            pos.x = 55.0;
+        }
+        let _ = world.insert_one(parent, TransformDirty);
+        crate::hierarchy::update_hierarchy_transforms_with_scratch(&mut world, &mut scratch);
+        grid.sync_with_physics_active(&world, false);
+        assert_eq!(grid.entity_to_cell.get(&child), Some(&(5, 0, 0)));
     }
 }

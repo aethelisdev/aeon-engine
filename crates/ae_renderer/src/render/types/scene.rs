@@ -8,10 +8,19 @@
 use ae_light::LightUniform;
 use ae_pbr::{Instance, RenderInstanceItem};
 
+/// Reusable scratch buffers avoiding per-frame heap allocations during [`RenderScene`] extraction.
+#[derive(Default)]
+pub struct RenderSceneScratch {
+    visible_set: std::collections::HashSet<ae_ecs::Entity>,
+    entity_id_map: std::collections::HashMap<ae_ecs::Entity, f32>,
+    model_vec_pool: Vec<Vec<RenderInstanceItem>>,
+}
+
 /// Abstract representation of the scene to decouple RenderState from ECS.
 ///
-/// Constructed by `extract()` each frame — performs frustum culling and
-/// sorts transparent objects back-to-front for correct alpha blending.
+/// Constructed by `extract()` or reused in place via `extract_into_with_scratch()` each frame —
+/// performs frustum culling and sorts transparent objects back-to-front for correct alpha blending.
+#[derive(Default)]
 pub struct RenderScene {
     pub light_uniform: LightUniform,
     pub triangle_instances: Vec<RenderInstanceItem>,
@@ -32,49 +41,73 @@ pub struct RenderScene {
 }
 
 impl RenderScene {
+    /// Clears all extracted instance buffers while preserving allocated heap capacity in `self`
+    /// and returning inner model batch vectors to `scratch.model_vec_pool`.
+    pub fn clear_for_reuse(&mut self, scratch: &mut RenderSceneScratch) {
+        self.light_uniform = LightUniform::default();
+        self.triangle_instances.clear();
+        self.cube_instances.clear();
+        self.sphere_instances.clear();
+        self.cylinder_instances.clear();
+        self.capsule_instances.clear();
+        self.torus_instances.clear();
+        self.transparent_objs.clear();
+        for (_, mut list) in self.model_instance_data.drain() {
+            list.clear();
+            scratch.model_vec_pool.push(list);
+        }
+        self.selected_primitive_instances.clear();
+        self.selected_model_instances.clear();
+        self.visible_entities.clear();
+        self.culled_entities_count = 0;
+    }
+
     /// Helper method to collect candidate visible entities using SpatialGrid cell-frustum culling,
-    /// player tag guarantees, and ground safeguards.
-    fn collect_visible_entities(
+    /// player tag guarantees, and ground safeguards without per-frame `Vec`/`HashSet` reallocations.
+    fn collect_visible_entities_into(
         world: &ae_ecs::World,
         camera: &ae_camera::Camera,
         selected_entities: &std::collections::HashSet<ae_ecs::Entity>,
         spatial_grid: &ae_transform::SpatialGrid,
         frustum: &ae_camera::Frustum,
-    ) -> Vec<ae_ecs::Entity> {
-        let mut visible_entities = Vec::new();
+        visible_set: &mut std::collections::HashSet<ae_ecs::Entity>,
+        visible_entities: &mut Vec<ae_ecs::Entity>,
+    ) {
+        visible_entities.clear();
         if spatial_grid.cells.is_empty() {
-            return visible_entities;
+            return;
         }
 
         let cam_pos_vec =
             cgmath::Vector3::new(camera.position.x, camera.position.y, camera.position.z);
         let view_distance = 450.0_f32;
         let cell_size = spatial_grid.cell_size;
-        let mut visible_set: std::collections::HashSet<ae_ecs::Entity> =
-            std::collections::HashSet::with_capacity(1024);
+        visible_set.clear();
 
-        for (cx, cy, cz, entities) in
-            spatial_grid.query_cells_near_camera(cam_pos_vec, view_distance)
-        {
-            let cell_min = cgmath::Vector3::new(
-                cx as f32 * cell_size,
-                cy as f32 * cell_size,
-                cz as f32 * cell_size,
-            );
-            let cell_max = cgmath::Vector3::new(
-                (cx as f32 + 1.0) * cell_size,
-                (cy as f32 + 1.0) * cell_size,
-                (cz as f32 + 1.0) * cell_size,
-            );
+        spatial_grid.for_each_cell_near_camera(
+            cam_pos_vec,
+            view_distance,
+            |cx, cy, cz, entities| {
+                let cell_min = cgmath::Vector3::new(
+                    cx as f32 * cell_size,
+                    cy as f32 * cell_size,
+                    cz as f32 * cell_size,
+                );
+                let cell_max = cgmath::Vector3::new(
+                    (cx as f32 + 1.0) * cell_size,
+                    (cy as f32 + 1.0) * cell_size,
+                    (cz as f32 + 1.0) * cell_size,
+                );
 
-            if frustum.is_aabb_visible(cell_min, cell_max) {
-                for &e in entities {
-                    if visible_set.insert(e) {
-                        visible_entities.push(e);
+                if frustum.is_aabb_visible(cell_min, cell_max) {
+                    for &e in entities {
+                        if visible_set.insert(e) {
+                            visible_entities.push(e);
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
 
         for &selected in selected_entities {
             if visible_set.insert(selected) {
@@ -129,57 +162,88 @@ impl RenderScene {
 
         // Filter out explicitly hidden entities
         visible_entities.retain(|&e| !world.has::<ae_plugin_api::Hidden>(e));
-
-        visible_entities
     }
+}
 
-    /// Extracts visible entities from the ECS World into GPU-ready instance data.
-    /// Applies high-performance AABB cell-frustum spatial partitioning culling using the SpatialGrid.
-    /// Each grid cell is tested as a precise axis-aligned bounding box against the 6 frustum planes,
-    /// eliminating the ~63% false positive area that bounding sphere tests introduce.
-    /// Falls back to O(N) flat traversal if the spatial grid is empty or entity count is below 150K.
+/// Input references passed to [`RenderScene::extract_into_with_scratch`].
+pub struct RenderSceneExtractParams<'a> {
+    /// Active ECS world containing entities and transform/render components.
+    pub world: &'a ae_ecs::World,
+    /// Active camera used for frustum culling and sprite distance sorting.
+    pub camera: &'a ae_camera::Camera,
+    /// Loaded asset storage resolving mesh bounding volumes and material defaults.
+    pub asset_manager: &'a crate::asset::AssetManager,
+    /// Currently selected entity handles highlighted in editor outlines.
+    pub selected_entities: &'a std::collections::HashSet<ae_ecs::Entity>,
+    /// Primary active entity highlighted with the active gizmo tint, if any.
+    pub active_entity: Option<ae_ecs::Entity>,
+    /// Spatial acceleration grid used for cell-level frustum culling.
+    pub spatial_grid: &'a ae_transform::SpatialGrid,
+}
+
+impl RenderScene {
+    /// Extracts visible entities into a newly allocated [`RenderScene`].
     pub fn extract(
         world: &ae_ecs::World,
         camera: &ae_camera::Camera,
-        _asset_manager: &crate::asset::AssetManager,
+        asset_manager: &crate::asset::AssetManager,
         selected_entities: &std::collections::HashSet<ae_ecs::Entity>,
         active_entity: Option<ae_ecs::Entity>,
         spatial_grid: &ae_transform::SpatialGrid,
     ) -> Self {
-        // Will be overwritten by GraphicsSettings global sun state during Main Pass
-        let light_uniform = LightUniform::default();
+        let mut scene = Self::default();
+        let mut scratch = RenderSceneScratch::default();
+        scene.extract_into_with_scratch(
+            &RenderSceneExtractParams {
+                world,
+                camera,
+                asset_manager,
+                selected_entities,
+                active_entity,
+                spatial_grid,
+            },
+            &mut scratch,
+        );
+        scene
+    }
+
+    /// Extracts visible entities from the ECS World directly into `self`, reusing all vector and
+    /// map allocations across frames via `scratch`.
+    pub fn extract_into_with_scratch(
+        &mut self,
+        params: &RenderSceneExtractParams<'_>,
+        scratch: &mut RenderSceneScratch,
+    ) {
+        self.clear_for_reuse(scratch);
+        let world = params.world;
+        let camera = params.camera;
+        let asset_manager = params.asset_manager;
+        let selected_entities = params.selected_entities;
+        let active_entity = params.active_entity;
+        let spatial_grid = params.spatial_grid;
 
         let total_ents = world.len() as usize;
-        let mut triangle_instances = Vec::with_capacity(total_ents.max(4));
-        let mut cube_instances = Vec::with_capacity(total_ents.max(16));
-        let mut sphere_instances = Vec::with_capacity(total_ents.max(4));
-        let mut cylinder_instances = Vec::with_capacity(total_ents.max(4));
-        let mut capsule_instances = Vec::with_capacity(total_ents.max(4));
-        let mut torus_instances = Vec::with_capacity(total_ents.max(4));
-        let mut transparent_objs: Vec<(f32, crate::asset::AssetHandle, Instance)> =
-            Vec::with_capacity(total_ents.max(4));
-        let mut model_instance_data: std::collections::HashMap<
-            crate::asset::AssetHandle,
-            Vec<RenderInstanceItem>,
-        > = std::collections::HashMap::with_capacity(16);
-        let mut selected_primitive_instances = Vec::with_capacity(selected_entities.len().max(2));
-        let mut selected_model_instances = Vec::with_capacity(selected_entities.len().max(2));
-        let mut entity_id_map: std::collections::HashMap<ae_ecs::Entity, f32> =
-            std::collections::HashMap::with_capacity(selected_entities.len().max(4));
+        scratch.entity_id_map.clear();
         for (idx, &e) in selected_entities.iter().enumerate() {
-            entity_id_map.insert(e, ((idx % 250) + 1) as f32 / 255.0);
+            scratch
+                .entity_id_map
+                .insert(e, ((idx % 250) + 1) as f32 / 255.0);
         }
 
         // Use dedicated culling matrix (shorter zfar=400) to aggressively cull distant objects
         // on the CPU. The actual render matrix uses zfar=2000 for visual depth quality.
         let frustum = ae_camera::Frustum::from_matrix(camera.build_culling_matrix());
-        let use_fallback = spatial_grid.cells.is_empty();
-
-        let visible_entities = if !use_fallback {
-            Self::collect_visible_entities(world, camera, selected_entities, spatial_grid, &frustum)
+        if !spatial_grid.cells.is_empty() {
+            Self::collect_visible_entities_into(
+                world,
+                camera,
+                selected_entities,
+                spatial_grid,
+                &frustum,
+                &mut scratch.visible_set,
+                &mut self.visible_entities,
+            );
         } else {
-            // Fallback path: iterate all entities in World when SpatialGrid is not populated
-            let mut fallback_visible = Vec::new();
             let mut query = world.query::<(
                 ae_ecs::Entity,
                 &ae_plugin_api::Position,
@@ -217,7 +281,7 @@ impl RenderScene {
                     let base_radius = if let Some(r) = bounding_radius {
                         r.0
                     } else if let Some(m_handle) = model_id.map(|m| m.0) {
-                        _asset_manager
+                        asset_manager
                             .models
                             .get(m_handle)
                             .map(|asset| asset.bounding_radius())
@@ -234,16 +298,12 @@ impl RenderScene {
                         continue;
                     }
                 }
-                fallback_visible.push(entity);
+                self.visible_entities.push(entity);
             }
-            fallback_visible
-        };
+        }
 
-        let cap = visible_entities.len().min(65536);
-        cube_instances.reserve(cap);
-
-        // Unified Instance Processing Loop
-        for &entity in &visible_entities {
+        // Unified Instance Processing Loop (reusing scratch/scene storage without per-frame heap allocs)
+        for &entity in &self.visible_entities {
             let mut q = world.query_one::<(
                 &ae_plugin_api::Position,
                 Option<&ae_plugin_api::Rotation>,
@@ -278,7 +338,8 @@ impl RenderScene {
                 let base_color = color
                     .map(|c| [c.r, c.g, c.b, c.a])
                     .unwrap_or([1.0, 1.0, 1.0, 1.0]);
-                let final_color = if selected_entities.contains(&entity) {
+                let is_selected = selected_entities.contains(&entity);
+                let final_color = if is_selected {
                     [
                         (base_color[0] * 1.1 + 0.1).min(1.0),
                         (base_color[1] * 1.1 + 0.15).min(1.0),
@@ -310,17 +371,17 @@ impl RenderScene {
                     }
                 }
 
-                if selected_entities.contains(&entity) {
+                if is_selected {
                     let mut sel_instance = instance;
                     let is_primary = active_entity == Some(entity);
                     let sel_level = if is_primary { 1.0 } else { 0.5 };
-                    let entity_id = entity_id_map.get(&entity).copied().unwrap_or(0.1);
+                    let entity_id = scratch.entity_id_map.get(&entity).copied().unwrap_or(0.1);
                     sel_instance.color = [sel_level, entity_id, 0.0, 1.0];
 
                     if let Some(m_handle) = active_model_handle {
-                        selected_model_instances.push((m_handle, sel_instance));
+                        self.selected_model_instances.push((m_handle, sel_instance));
                     } else if let Some(s) = shape {
-                        selected_primitive_instances.push((*s, sel_instance));
+                        self.selected_primitive_instances.push((*s, sel_instance));
                     }
                 }
 
@@ -337,9 +398,9 @@ impl RenderScene {
                         texture: tex_handle,
                         is_mirrored,
                     };
-                    model_instance_data
+                    self.model_instance_data
                         .entry(m_handle)
-                        .or_default()
+                        .or_insert_with(|| scratch.model_vec_pool.pop().unwrap_or_default())
                         .push(render_item);
                 } else if let Some(s) = shape {
                     let tex_handle = sprite_id.map(|s_id| s_id.0);
@@ -355,12 +416,12 @@ impl RenderScene {
                         is_mirrored,
                     };
                     match s {
-                        ae_plugin_api::Shape::Cube => cube_instances.push(render_item),
-                        ae_plugin_api::Shape::Triangle => triangle_instances.push(render_item),
-                        ae_plugin_api::Shape::Sphere => sphere_instances.push(render_item),
-                        ae_plugin_api::Shape::Cylinder => cylinder_instances.push(render_item),
-                        ae_plugin_api::Shape::Capsule => capsule_instances.push(render_item),
-                        ae_plugin_api::Shape::Torus => torus_instances.push(render_item),
+                        ae_plugin_api::Shape::Cube => self.cube_instances.push(render_item),
+                        ae_plugin_api::Shape::Triangle => self.triangle_instances.push(render_item),
+                        ae_plugin_api::Shape::Sphere => self.sphere_instances.push(render_item),
+                        ae_plugin_api::Shape::Cylinder => self.cylinder_instances.push(render_item),
+                        ae_plugin_api::Shape::Capsule => self.capsule_instances.push(render_item),
+                        ae_plugin_api::Shape::Torus => self.torus_instances.push(render_item),
                     }
                 } else if let Some(tex_handle) = sprite_id
                     .map(|s_id| s_id.0)
@@ -378,28 +439,13 @@ impl RenderScene {
                             instance.color[3] * sr.tint[3],
                         ];
                     }
-                    transparent_objs.push((dist, tex_handle, sprite_instance));
+                    self.transparent_objs
+                        .push((dist, tex_handle, sprite_instance));
                 }
             }
         }
 
-        let culled_entities_count = total_ents.saturating_sub(visible_entities.len()) as u32;
-
-        Self {
-            light_uniform,
-            triangle_instances,
-            cube_instances,
-            sphere_instances,
-            cylinder_instances,
-            capsule_instances,
-            torus_instances,
-            transparent_objs,
-            model_instance_data,
-            selected_primitive_instances,
-            selected_model_instances,
-            visible_entities,
-            culled_entities_count,
-        }
+        self.culled_entities_count = total_ents.saturating_sub(self.visible_entities.len()) as u32;
     }
 }
 
@@ -460,5 +506,73 @@ mod tests {
         );
         assert_eq!(scene.transparent_objs[0].1, tex_handle);
         assert_eq!(scene.transparent_objs[0].2.color, [0.4, 0.6, 0.8, 0.9]);
+    }
+
+    #[test]
+    fn test_extract_into_with_scratch_reuses_buffers_and_clears_stale_items() {
+        let mut handles = AssetStorage::<()>::new();
+        let tex_handle = handles.insert(());
+        let camera = ae_camera::Camera {
+            position: cgmath::Point3::new(0.0, 1.0, 5.0),
+            yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+            pitch: cgmath::Rad(0.0),
+            aspect: 16.0 / 9.0,
+            fovy: 45.0,
+            znear: 0.1,
+            zfar: 1000.0,
+            mode: ae_camera::ProjectionMode::Perspective,
+            ortho_scale: 10.0,
+            target: cgmath::Point3::new(0.0, 1.0, 0.0),
+        };
+        let assets = crate::asset::AssetManager::new();
+        let selected = std::collections::HashSet::new();
+        let grid = ae_transform::SpatialGrid::new(128.0);
+
+        let mut world = ae_ecs::World::new();
+        let ent = world.spawn((
+            ae_plugin_api::Position::new(0.0, 1.0, 0.0),
+            ae_plugin_api::SpriteRenderer {
+                texture: Some(tex_handle),
+                ..Default::default()
+            },
+        ));
+
+        let mut scene = RenderScene::default();
+        let mut scratch = RenderSceneScratch::default();
+        let params = RenderSceneExtractParams {
+            world: &world,
+            camera: &camera,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+        };
+
+        scene.extract_into_with_scratch(&params, &mut scratch);
+        assert_eq!(scene.transparent_objs.len(), 1);
+        assert!(scene.visible_entities.contains(&ent));
+        let ptr_first = scene.transparent_objs.as_ptr();
+        let cap_first = scene.transparent_objs.capacity();
+
+        // Re-extracting into the same scene preserves buffer allocation & yields identical state.
+        scene.extract_into_with_scratch(&params, &mut scratch);
+        assert_eq!(scene.transparent_objs.len(), 1);
+        assert_eq!(scene.transparent_objs.as_ptr(), ptr_first);
+        assert_eq!(scene.transparent_objs.capacity(), cap_first);
+
+        // Negative / empty world boundary must wipe prior frame entries without panicking.
+        let empty_world = ae_ecs::World::new();
+        let empty_params = RenderSceneExtractParams {
+            world: &empty_world,
+            camera: &camera,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+        };
+        scene.extract_into_with_scratch(&empty_params, &mut scratch);
+        assert!(scene.transparent_objs.is_empty());
+        assert!(scene.visible_entities.is_empty());
+        assert_eq!(scene.transparent_objs.capacity(), cap_first);
     }
 }

@@ -68,13 +68,13 @@ impl EditorSession {
     }
 
     fn poll_texture_hot_reload(&mut self) {
-        if self.core.time.frame_count == 0 || !self.core.time.frame_count.is_multiple_of(15) {
+        if self.core.time.frame_count == 0 || !self.core.time.frame_count.is_multiple_of(30) {
             return;
         }
         for path in self.render.asset_manager.texture_path_map.keys() {
-            self.host_io.texture_watcher.track_file(path, None);
+            self.host_io.texture_watcher.track_path(path);
         }
-        let modified_files = self.host_io.texture_watcher.check_modified_files();
+        let modified_files = self.host_io.texture_watcher.poll_modified_files();
         for path in modified_files {
             let path_str = path.to_string_lossy();
             if let Ok(cpu_data) =

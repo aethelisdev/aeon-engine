@@ -7,15 +7,11 @@
 //! owning only UI presentation/panel state (asset browser, UI designer canvas, export modal,
 //! and cached telemetry readouts).
 
-use crate::ui::iris_bridge::VIEWPORT_TEXTURE_ID;
-use crate::ui::iris_bridge::assets::AssetsPanelState;
-use crate::ui::iris_bridge::console::ConsolePanelState;
-use crate::ui::iris_bridge::editor_dock_style_with_tokens;
-use crate::ui::iris_bridge::inspector::InspectorPanelState;
-use crate::ui::iris_bridge::menubar::VIEW_PANEL_IDS;
-use crate::ui::iris_bridge::preferences::PreferencesDialogState;
-use crate::ui::iris_bridge::theme::ThemePreset;
-use crate::ui::iris_bridge::viewport_hud::sync_viewport_play_hud;
+use crate::ui::iris_bridge::{
+    VIEWPORT_TEXTURE_ID, assets::AssetsPanelState, console::ConsolePanelState,
+    editor_dock_style_with_tokens, inspector::InspectorPanelState, menubar::VIEW_PANEL_IDS,
+    preferences::PreferencesDialogState, theme::ThemePreset, viewport_hud::sync_viewport_play_hud,
+};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::panel_registry::{EditorPanelApp, build_editor_workbench_host};
 use crate::ui::types::{
@@ -35,6 +31,7 @@ pub struct EngineUi {
     pub fps: f32,
     /// Persistent Content / Asset Browser state.
     pub asset_browser: ae_assets::AssetBrowserState,
+    asset_scanner: ae_assets::scanner::BackgroundAssetScanner,
     /// Persistent 2D Visual UI Designer canvas state.
     pub ui_designer_state: ae_uidesign::UiDesignerState,
     pub(crate) export_modal: ExportDialogState,
@@ -52,6 +49,7 @@ impl EngineUi {
             gpu_backend: String::new(),
             fps: 60.0,
             asset_browser: ae_assets::AssetBrowserState::new(),
+            asset_scanner: ae_assets::scanner::BackgroundAssetScanner::new(),
             ui_designer_state: ae_uidesign::UiDesignerState::default(),
             export_modal: ExportDialogState::default(),
         }
@@ -69,7 +67,7 @@ impl EngineUi {
                     .with_size(360.0, 140.0)
                     .with_status_message("Processing geometry, materials & textures")
             });
-        if ae_assets::scanner::rescan_assets_if_needed(
+        if self.asset_scanner.poll_rescan(
             &mut self.asset_browser,
             params.models,
             params.textures,
@@ -431,5 +429,11 @@ impl EngineUi {
     #[must_use]
     pub fn dock_state(&self) -> &irisui::dock::DockState<PanelId> {
         self.host.dock_state()
+    }
+
+    /// Returns `true` when the diagnostic Stats panel is currently docked open.
+    #[must_use]
+    pub fn is_stats_panel_open(&self) -> bool {
+        self.host.is_panel_open(&PanelId::Stats)
     }
 }

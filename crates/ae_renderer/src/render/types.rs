@@ -10,5 +10,5 @@ pub mod scene;
 pub mod viewport;
 
 pub use assets::{ModelAsset, TextureAsset};
-pub use scene::RenderScene;
+pub use scene::{RenderScene, RenderSceneExtractParams, RenderSceneScratch};
 pub use viewport::{FrameRenderStats, OverlayRenderer, RenderError};

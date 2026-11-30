@@ -55,6 +55,8 @@ pub struct DebugRenderer {
     vertices_scratch: Vec<DebugLineVertex>,
     /// Structural/transform signature of the last uploaded wireframe geometry.
     cached_signature: Option<u64>,
+    /// Last uploaded camera view-projection matrix to avoid redundant uniform writes on static frames.
+    cached_view_proj: Option<[[f32; 4]; 4]>,
     /// Per-mesh cached 3D convex hull boundary wireframes computed once per [`AssetHandle`].
     convex_hull_cache: HashMap<ae_renderer::asset::AssetHandle, ConvexHullWireframe>,
 }
@@ -165,6 +167,7 @@ impl DebugRenderer {
             buffer_capacity: initial_capacity,
             vertices_scratch: Vec::with_capacity(initial_capacity),
             cached_signature: None,
+            cached_view_proj: None,
             convex_hull_cache: HashMap::new(),
         }
     }
@@ -246,51 +249,51 @@ impl DebugRenderer {
     /// entity transforms, colliders, selection, or mesh asset availability change.
     pub fn collect_lines(&mut self, params: DebugCollectParams<'_>) {
         let vp: [[f32; 4]; 4] = params.view_proj.into();
-        params
-            .queue
-            .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&vp));
-
         let signature = compute_debug_signature(
             params.world,
             Some(params.asset_manager),
             params.selected_entities,
             params.show_all_colliders,
         );
-        if self.cached_signature == Some(signature) {
-            return;
+        if self.cached_signature != Some(signature) {
+            self.cached_signature = Some(signature);
+
+            populate_debug_vertices(
+                params.world,
+                Some(params.asset_manager),
+                params.selected_entities,
+                params.show_all_colliders,
+                &mut self.convex_hull_cache,
+                &mut self.vertices_scratch,
+            );
+
+            self.vertex_count = self.vertices_scratch.len() as u32;
+            if !self.vertices_scratch.is_empty() {
+                if self.vertices_scratch.len() > self.buffer_capacity {
+                    self.buffer_capacity = self.vertices_scratch.len().next_power_of_two();
+                    self.vertex_buffer = params.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("Debug Vertex Buffer"),
+                        size: (std::mem::size_of::<DebugLineVertex>() * self.buffer_capacity)
+                            as wgpu::BufferAddress,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                }
+
+                params.queue.write_buffer(
+                    &self.vertex_buffer,
+                    0,
+                    bytemuck::cast_slice(&self.vertices_scratch),
+                );
+            }
         }
-        self.cached_signature = Some(signature);
 
-        populate_debug_vertices(
-            params.world,
-            Some(params.asset_manager),
-            params.selected_entities,
-            params.show_all_colliders,
-            &mut self.convex_hull_cache,
-            &mut self.vertices_scratch,
-        );
-
-        self.vertex_count = self.vertices_scratch.len() as u32;
-        if self.vertices_scratch.is_empty() {
-            return;
+        if self.vertex_count > 0 && self.cached_view_proj != Some(vp) {
+            params
+                .queue
+                .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&vp));
+            self.cached_view_proj = Some(vp);
         }
-
-        if self.vertices_scratch.len() > self.buffer_capacity {
-            self.buffer_capacity = self.vertices_scratch.len().next_power_of_two();
-            self.vertex_buffer = params.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Debug Vertex Buffer"),
-                size: (std::mem::size_of::<DebugLineVertex>() * self.buffer_capacity)
-                    as wgpu::BufferAddress,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-        }
-
-        params.queue.write_buffer(
-            &self.vertex_buffer,
-            0,
-            bytemuck::cast_slice(&self.vertices_scratch),
-        );
     }
 }
 

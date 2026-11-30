@@ -7,10 +7,157 @@
 //! storages to build unified asset models with metadata badges.
 
 use super::types::{AssetBrowserState, AssetCategory, AssetItem, AssetSource};
-use ae_renderer::asset::{AssetStorage, ShaderAsset};
+use ae_renderer::asset::{AssetHandle, AssetStorage, ShaderAsset};
 use ae_renderer::render::{ModelAsset, TextureAsset};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+struct ModelScanEntry {
+    handle: AssetHandle,
+    source_path: String,
+    vert_count: usize,
+}
+
+#[derive(Clone)]
+struct TextureScanEntry {
+    handle: AssetHandle,
+    source_path: String,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Clone)]
+struct ShaderScanEntry {
+    handle: AssetHandle,
+    name: String,
+    source_path: String,
+    code_len: usize,
+}
+
+struct AssetScanSnapshot {
+    items: Vec<AssetItem>,
+    subfolders: Vec<PathBuf>,
+}
+
+/// Asynchronous asset directory scanner that keeps filesystem walks and `canonicalize` syscalls
+/// off the main UI render thread.
+pub struct BackgroundAssetScanner {
+    pending_rx: Option<Receiver<AssetScanSnapshot>>,
+    last_dispatch: Instant,
+    has_dispatched_once: bool,
+    scan_interval: Duration,
+}
+
+impl Default for BackgroundAssetScanner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BackgroundAssetScanner {
+    /// Creates a non-blocking asset scanner with the standard `1500 ms` rescan cadence.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            pending_rx: None,
+            last_dispatch: Instant::now(),
+            has_dispatched_once: false,
+            scan_interval: Duration::from_millis(1500),
+        }
+    }
+
+    /// Drains any completed background scan into `state` and schedules a new worker scan when due.
+    ///
+    /// Returns `true` only when a finished snapshot updated `state.cached_items` or `state.subfolders`.
+    /// Never blocks the caller thread on filesystem reads.
+    pub fn poll_rescan(
+        &mut self,
+        state: &mut AssetBrowserState,
+        models: &AssetStorage<ModelAsset>,
+        textures: &AssetStorage<TextureAsset>,
+        shaders: &AssetStorage<ShaderAsset>,
+    ) -> bool {
+        let mut applied_change = false;
+        if let Some(rx) = self.pending_rx.take() {
+            match rx.try_recv() {
+                Ok(snapshot) => {
+                    state.last_scan_time = Instant::now();
+                    applied_change = apply_scan_snapshot(state, snapshot);
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.pending_rx = Some(rx);
+                    return false;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+
+        let due = !self.has_dispatched_once
+            || (self.last_dispatch.elapsed() >= self.scan_interval)
+            || state.cached_items.is_empty();
+        if due {
+            self.has_dispatched_once = true;
+            self.last_dispatch = Instant::now();
+            let model_entries = snapshot_models(models);
+            let texture_entries = snapshot_textures(textures);
+            let shader_entries = snapshot_shaders(shaders);
+            let (tx, rx) = mpsc::channel();
+            self.pending_rx = Some(rx);
+            std::thread::spawn(move || {
+                let snapshot =
+                    collect_workspace_snapshot(&model_entries, &texture_entries, &shader_entries);
+                let _ = tx.send(snapshot);
+            });
+        }
+        applied_change
+    }
+}
+
+fn apply_scan_snapshot(state: &mut AssetBrowserState, snapshot: AssetScanSnapshot) -> bool {
+    let changed =
+        state.cached_items.len() != snapshot.items.len() || state.subfolders != snapshot.subfolders;
+    state.cached_items = snapshot.items;
+    state.subfolders = snapshot.subfolders;
+    changed
+}
+
+fn snapshot_models(models: &AssetStorage<ModelAsset>) -> Vec<ModelScanEntry> {
+    models
+        .iter()
+        .map(|(handle, m)| ModelScanEntry {
+            handle,
+            source_path: m.source_path.clone(),
+            vert_count: m.raw_vertices.len(),
+        })
+        .collect()
+}
+
+fn snapshot_textures(textures: &AssetStorage<TextureAsset>) -> Vec<TextureScanEntry> {
+    textures
+        .iter()
+        .map(|(handle, t)| TextureScanEntry {
+            handle,
+            source_path: t.source_path.clone(),
+            width: t.width,
+            height: t.height,
+        })
+        .collect()
+}
+
+fn snapshot_shaders(shaders: &AssetStorage<ShaderAsset>) -> Vec<ShaderScanEntry> {
+    shaders
+        .iter()
+        .map(|(handle, s)| ShaderScanEntry {
+            handle,
+            name: s.name.clone(),
+            source_path: s.source_path.clone(),
+            code_len: s.source_code.len(),
+        })
+        .collect()
+}
 
 /// Scans the file system and active asset storages if the scan interval has elapsed.
 ///
@@ -28,7 +175,18 @@ pub fn rescan_assets_if_needed(
     }
 
     state.last_scan_time = Instant::now();
+    let model_entries = snapshot_models(models);
+    let texture_entries = snapshot_textures(textures);
+    let shader_entries = snapshot_shaders(shaders);
+    let snapshot = collect_workspace_snapshot(&model_entries, &texture_entries, &shader_entries);
+    apply_scan_snapshot(state, snapshot)
+}
 
+fn collect_workspace_snapshot(
+    models: &[ModelScanEntry],
+    textures: &[TextureScanEntry],
+    shaders: &[ShaderScanEntry],
+) -> AssetScanSnapshot {
     let mut discovered_items = Vec::new();
     let mut discovered_subfolders = Vec::new();
 
@@ -67,7 +225,6 @@ pub fn rescan_assets_if_needed(
         );
     }
 
-    // Also check `crates/ae_renderer/src/shaders` for internal shaders
     let internal_shaders_path = Path::new("crates/ae_renderer/src/shaders");
     if internal_shaders_path.exists() {
         walk_directory(
@@ -78,53 +235,51 @@ pub fn rescan_assets_if_needed(
         );
     }
 
-    // 2. Map loaded in-memory handles to discovered files
+    // 2. Build O(M) canonicalized lookup maps once instead of quadratic O(N * M) canonicalize syscalls.
+    let model_by_path: HashMap<PathBuf, &ModelScanEntry> = models
+        .iter()
+        .filter_map(|m| std::fs::canonicalize(&m.source_path).ok().map(|cp| (cp, m)))
+        .collect();
+    let texture_by_path: HashMap<PathBuf, &TextureScanEntry> = textures
+        .iter()
+        .filter_map(|t| std::fs::canonicalize(&t.source_path).ok().map(|cp| (cp, t)))
+        .collect();
+    let shader_by_path: HashMap<PathBuf, &ShaderScanEntry> = shaders
+        .iter()
+        .filter_map(|s| std::fs::canonicalize(&s.source_path).ok().map(|cp| (cp, s)))
+        .collect();
+    let shader_by_name: HashMap<&str, &ShaderScanEntry> =
+        shaders.iter().map(|s| (s.name.as_str(), s)).collect();
+
     for item in &mut discovered_items {
         let canonical_item_path =
             std::fs::canonicalize(&item.path).unwrap_or_else(|_| item.path.clone());
 
-        // Check models
-        for (handle, model) in models.iter() {
-            if let Ok(model_cp) = std::fs::canonicalize(&model.source_path)
-                && model_cp == canonical_item_path
-            {
-                item.is_loaded_in_memory = true;
-                item.model_handle = Some(handle);
-                item.metadata_badge = format!("{} Verts", model.raw_vertices.len());
-                break;
-            }
+        if let Some(model) = model_by_path.get(&canonical_item_path) {
+            item.is_loaded_in_memory = true;
+            item.model_handle = Some(model.handle);
+            item.metadata_badge = format!("{} Verts", model.vert_count);
         }
-
-        // Check textures
-        for (handle, texture) in textures.iter() {
-            if let Ok(tex_cp) = std::fs::canonicalize(&texture.source_path)
-                && tex_cp == canonical_item_path
-            {
-                item.is_loaded_in_memory = true;
-                item.texture_handle = Some(handle);
-                item.metadata_badge = format!("{}x{}", texture.width, texture.height);
-                break;
-            }
+        if let Some(texture) = texture_by_path.get(&canonical_item_path) {
+            item.is_loaded_in_memory = true;
+            item.texture_handle = Some(texture.handle);
+            item.metadata_badge = format!("{}x{}", texture.width, texture.height);
         }
-
-        // Check shaders
-        for (handle, shader) in shaders.iter() {
-            if let Ok(sh_cp) = std::fs::canonicalize(&shader.source_path)
-                && (sh_cp == canonical_item_path || shader.name == item.name)
-            {
-                item.is_loaded_in_memory = true;
-                item.shader_handle = Some(handle);
-                item.metadata_badge = format!("{:.1} KB", shader.source_code.len() as f64 / 1024.0);
-                break;
-            }
+        if let Some(shader) = shader_by_path
+            .get(&canonical_item_path)
+            .or_else(|| shader_by_name.get(item.name.as_str()))
+        {
+            item.is_loaded_in_memory = true;
+            item.shader_handle = Some(shader.handle);
+            item.metadata_badge = format!("{:.1} KB", shader.code_len as f64 / 1024.0);
         }
     }
 
     // 3. Inject any in-memory assets not found on disk
-    for (handle, model) in models.iter() {
+    for model in models {
         if !discovered_items
             .iter()
-            .any(|i| i.model_handle == Some(handle))
+            .any(|i| i.model_handle == Some(model.handle))
         {
             let name = Path::new(&model.source_path)
                 .file_name()
@@ -137,11 +292,10 @@ pub fn rescan_assets_if_needed(
                 relative_path: name,
                 category: AssetCategory::Models3D,
                 source: AssetSource::Project,
-                file_size_bytes: (model.raw_vertices.len() * std::mem::size_of::<[f32; 3]>())
-                    as u64,
-                metadata_badge: format!("{} Verts", model.raw_vertices.len()),
+                file_size_bytes: (model.vert_count * std::mem::size_of::<[f32; 3]>()) as u64,
+                metadata_badge: format!("{} Verts", model.vert_count),
                 is_loaded_in_memory: true,
-                model_handle: Some(handle),
+                model_handle: Some(model.handle),
                 texture_handle: None,
                 shader_handle: None,
                 is_3d: true,
@@ -149,10 +303,10 @@ pub fn rescan_assets_if_needed(
         }
     }
 
-    for (handle, texture) in textures.iter() {
+    for texture in textures {
         if !discovered_items
             .iter()
-            .any(|i| i.texture_handle == Some(handle))
+            .any(|i| i.texture_handle == Some(texture.handle))
         {
             let name = Path::new(&texture.source_path)
                 .file_name()
@@ -174,17 +328,17 @@ pub fn rescan_assets_if_needed(
                 metadata_badge: format!("{}x{}", texture.width, texture.height),
                 is_loaded_in_memory: true,
                 model_handle: None,
-                texture_handle: Some(handle),
+                texture_handle: Some(texture.handle),
                 shader_handle: None,
                 is_3d: false,
             });
         }
     }
 
-    for (handle, shader) in shaders.iter() {
+    for shader in shaders {
         if !discovered_items
             .iter()
-            .any(|i| i.shader_handle == Some(handle))
+            .any(|i| i.shader_handle == Some(shader.handle))
         {
             discovered_items.push(AssetItem {
                 name: shader.name.clone(),
@@ -192,23 +346,22 @@ pub fn rescan_assets_if_needed(
                 relative_path: shader.name.clone(),
                 category: AssetCategory::Shaders,
                 source: AssetSource::Engine,
-                file_size_bytes: shader.source_code.len() as u64,
-                metadata_badge: format!("{:.1} KB", shader.source_code.len() as f64 / 1024.0),
+                file_size_bytes: shader.code_len as u64,
+                metadata_badge: format!("{:.1} KB", shader.code_len as f64 / 1024.0),
                 is_loaded_in_memory: true,
                 model_handle: None,
                 texture_handle: None,
-                shader_handle: Some(handle),
+                shader_handle: Some(shader.handle),
                 is_3d: false,
             });
         }
     }
 
     discovered_subfolders.sort();
-    let changed = state.cached_items.len() != discovered_items.len()
-        || state.subfolders != discovered_subfolders;
-    state.cached_items = discovered_items;
-    state.subfolders = discovered_subfolders;
-    changed
+    AssetScanSnapshot {
+        items: discovered_items,
+        subfolders: discovered_subfolders,
+    }
 }
 
 fn walk_directory(
@@ -360,5 +513,20 @@ mod tests {
             AssetBrowserState::format_file_size(1024 * 1024 * 5),
             "5.00 MB"
         );
+    }
+
+    #[test]
+    fn test_apply_scan_snapshot_detects_change_and_keeps_unchanged_false() {
+        let mut state = AssetBrowserState::new();
+        let snapshot = AssetScanSnapshot {
+            items: Vec::new(),
+            subfolders: vec![PathBuf::from("assets/models")],
+        };
+        assert!(apply_scan_snapshot(&mut state, snapshot));
+        let unchanged = AssetScanSnapshot {
+            items: Vec::new(),
+            subfolders: vec![PathBuf::from("assets/models")],
+        };
+        assert!(!apply_scan_snapshot(&mut state, unchanged));
     }
 }

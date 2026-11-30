@@ -91,37 +91,71 @@ fn propagate_subtree(
 /// synchronizes standalone entities holding `GlobalTransform`.
 ///
 /// Uses dirty propagation (`TransformDirty`): unchanged subtrees skip matrix multiplication.
+/// Reusable scratch buffers eliminating per-frame heap allocations during transform hierarchy
+/// updates and dirty-marker cleanup.
+#[derive(Debug, Default)]
+pub struct HierarchyTransformScratch {
+    parent_to_children: HashMap<Entity, Vec<Entity>>,
+    visited: HashSet<Entity>,
+    root_entities: HashSet<Entity>,
+    dirty_entities: Vec<Entity>,
+    list_pool: Vec<Vec<Entity>>,
+}
+
+impl HierarchyTransformScratch {
+    fn clear_for_reuse(&mut self) {
+        for (_, mut list) in self.parent_to_children.drain() {
+            list.clear();
+            self.list_pool.push(list);
+        }
+        self.visited.clear();
+        self.root_entities.clear();
+        self.dirty_entities.clear();
+    }
+}
+
+/// Propagates hierarchy transforms from parent entities down to descendants into `GlobalTransform`,
+/// and synchronizes standalone entities holding `GlobalTransform`.
+///
+/// Uses dirty propagation (`TransformDirty`): unchanged subtrees skip matrix multiplication.
 pub fn update_hierarchy_transforms(world: &mut World) {
-    let mut parent_to_children = HashMap::<Entity, Vec<Entity>>::new();
+    let mut scratch = HierarchyTransformScratch::default();
+    update_hierarchy_transforms_with_scratch(world, &mut scratch);
+}
+
+/// Zero-steady-state-allocation variant of [`update_hierarchy_transforms`] reusing `scratch`.
+pub fn update_hierarchy_transforms_with_scratch(
+    world: &mut World,
+    scratch: &mut HierarchyTransformScratch,
+) {
+    scratch.clear_for_reuse();
 
     for (entity, parent_ref) in world.query::<(Entity, &Parent)>().iter() {
         if world.contains(parent_ref.0) {
-            parent_to_children
+            let list = scratch
+                .parent_to_children
                 .entry(parent_ref.0)
-                .or_default()
-                .push(entity);
+                .or_insert_with(|| scratch.list_pool.pop().unwrap_or_default());
+            list.push(entity);
         }
     }
 
-    let mut visited = HashSet::new();
-
-    if !parent_to_children.is_empty() {
-        let mut root_entities = HashSet::new();
-        for &parent in parent_to_children.keys() {
+    if !scratch.parent_to_children.is_empty() {
+        for &parent in scratch.parent_to_children.keys() {
             if !world.has::<Parent>(parent) {
-                root_entities.insert(parent);
+                scratch.root_entities.insert(parent);
             }
         }
 
         let identity = cgmath::Matrix4::identity();
-        for root in root_entities {
+        for &root in &scratch.root_entities {
             let root_is_dirty = world.has::<TransformDirty>(root);
             propagate_subtree(
                 world,
                 root,
                 &identity,
-                &parent_to_children,
-                &mut visited,
+                &scratch.parent_to_children,
+                &mut scratch.visited,
                 root_is_dirty,
             );
         }
@@ -139,7 +173,7 @@ pub fn update_hierarchy_transforms(world: &mut World) {
         )>()
         .into_iter()
     {
-        if !visited.contains(&entity) {
+        if !scratch.visited.contains(&entity) {
             gt.0 = compose_local_matrix(pos_opt.copied(), rot_opt.copied(), scale_opt.copied());
         }
     }
@@ -166,7 +200,16 @@ pub fn clear_transform_dirty(world: &mut World) {
 /// Preserves [`TransformDirty`] on physics-driven entities when a frame renders before deferred
 /// physics pose synchronization has run.
 pub fn clear_non_physics_transform_dirty(world: &mut World) {
-    let mut dirty_entities = Vec::new();
+    let mut scratch = HierarchyTransformScratch::default();
+    clear_non_physics_transform_dirty_with_scratch(world, &mut scratch);
+}
+
+/// Zero-steady-state-allocation variant of [`clear_non_physics_transform_dirty`] reusing `scratch`.
+pub fn clear_non_physics_transform_dirty_with_scratch(
+    world: &mut World,
+    scratch: &mut HierarchyTransformScratch,
+) {
+    scratch.dirty_entities.clear();
     for (entity, (_, rb, col, kcc)) in world
         .query::<(
             Entity,
@@ -180,10 +223,10 @@ pub fn clear_non_physics_transform_dirty(world: &mut World) {
         .iter()
     {
         if rb.is_none() && col.is_none() && kcc.is_none() {
-            dirty_entities.push(entity);
+            scratch.dirty_entities.push(entity);
         }
     }
-    for entity in dirty_entities {
+    for &entity in &scratch.dirty_entities {
         let _ = world.remove_one::<TransformDirty>(entity);
     }
 }
@@ -288,5 +331,48 @@ mod tests {
 
         clear_transform_dirty(&mut world);
         assert!(!world.has::<TransformDirty>(physics));
+    }
+
+    #[test]
+    fn test_hierarchy_transform_scratch_reuses_buffers_and_handles_empty_world() {
+        let mut empty_world = World::new();
+        let mut scratch = HierarchyTransformScratch::default();
+        update_hierarchy_transforms_with_scratch(&mut empty_world, &mut scratch);
+        clear_non_physics_transform_dirty_with_scratch(&mut empty_world, &mut scratch);
+        assert!(scratch.dirty_entities.is_empty());
+
+        let mut world = World::new();
+        let root = world.spawn((
+            Position::new(3.0, 4.0, 5.0),
+            Rotation::identity(),
+            Scale::one(),
+            TransformDirty,
+        ));
+        let child = world.spawn((
+            Parent(root),
+            Position::new(1.0, -2.0, 0.5),
+            Rotation::identity(),
+            Scale::one(),
+        ));
+
+        update_hierarchy_transforms_with_scratch(&mut world, &mut scratch);
+        clear_non_physics_transform_dirty_with_scratch(&mut world, &mut scratch);
+        let child_gt = world
+            .get_copied::<GlobalTransform>(child)
+            .expect("child gt must exist");
+        assert_eq!(
+            [child_gt.0.w.x, child_gt.0.w.y, child_gt.0.w.z],
+            [4.0, 2.0, 5.5]
+        );
+        assert!(!world.has::<TransformDirty>(root));
+
+        let dirty_cap = scratch.dirty_entities.capacity();
+        let root_cap = scratch.root_entities.capacity();
+        world
+            .insert_one(root, TransformDirty)
+            .expect("re-mark dirty");
+        update_hierarchy_transforms_with_scratch(&mut world, &mut scratch);
+        assert_eq!(scratch.dirty_entities.capacity(), dirty_cap);
+        assert_eq!(scratch.root_entities.capacity(), root_cap);
     }
 }

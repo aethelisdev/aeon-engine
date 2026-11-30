@@ -45,6 +45,7 @@ struct EditorAppRunner {
     cli_args: cli::CliArgs,
     session: Option<EditorSession>,
     frame_pacer: ae_time::FramePacer,
+    redraw_pending: bool,
 }
 
 impl EditorAppRunner {
@@ -53,6 +54,7 @@ impl EditorAppRunner {
             cli_args,
             session: None,
             frame_pacer: ae_time::FramePacer::new(),
+            redraw_pending: false,
         }
     }
 
@@ -210,6 +212,7 @@ impl ApplicationHandler for EditorAppRunner {
         window.set_visible(true);
         self.session = Some(session);
         self.frame_pacer.reset();
+        self.redraw_pending = false;
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -220,6 +223,7 @@ impl ApplicationHandler for EditorAppRunner {
                 event_loop.exit();
             }
             WindowEvent::RedrawRequested => {
+                self.redraw_pending = false;
                 self.update_and_render(event_loop);
             }
             ref other_event => {
@@ -248,16 +252,19 @@ impl ApplicationHandler for EditorAppRunner {
                 event_loop.exit();
                 return;
             }
+            if self.redraw_pending {
+                return;
+            }
             let target_fps = session
                 .render
                 .render_state
                 .graphics_settings
                 .fps_limit
                 .target_hz();
-            if let Some(remaining) = self.frame_pacer.remaining_sleep_for_fps(target_fps) {
+            if let Some(remaining) = self.frame_pacer.next_phase_locked_sleep(target_fps) {
                 spin_sleep::sleep(remaining);
             }
-            self.frame_pacer.reset();
+            self.redraw_pending = true;
             session.window.window.request_redraw();
         }
     }

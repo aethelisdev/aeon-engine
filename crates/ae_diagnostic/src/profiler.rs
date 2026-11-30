@@ -28,6 +28,8 @@ pub struct Profiler {
     render_start: Option<Instant>,
     ui_start: Option<Instant>,
     frame_start: Option<Instant>,
+    warmup_frames_remaining: u32,
+    skip_next_pacing_sample: bool,
 }
 
 impl Profiler {
@@ -35,6 +37,22 @@ impl Profiler {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates a new `Profiler` configured to exclude the initial `warmup_frames` startup frames
+    /// from [`Self::frame_pacing`] statistics while still recording `total_frame_time`.
+    #[must_use]
+    pub fn with_warmup_frames(warmup_frames: u32) -> Self {
+        Self {
+            warmup_frames_remaining: warmup_frames,
+            ..Self::default()
+        }
+    }
+
+    /// Excludes the next [`Self::end_frame`] duration from [`Self::frame_pacing`] (for example
+    /// following a synchronous OS maximize swapchain reallocation or world reload).
+    pub fn skip_next_pacing_sample(&mut self) {
+        self.skip_next_pacing_sample = true;
     }
 
     /// Marks the beginning of a new frame measurement.
@@ -46,6 +64,14 @@ impl Profiler {
     pub fn end_frame(&mut self) {
         if let Some(start) = self.frame_start {
             self.total_frame_time = start.elapsed().as_secs_f32() * 1000.0;
+            if self.warmup_frames_remaining > 0 {
+                self.warmup_frames_remaining -= 1;
+                self.skip_next_pacing_sample = false;
+                return;
+            }
+            if std::mem::take(&mut self.skip_next_pacing_sample) {
+                return;
+            }
             self.frame_pacing.push(self.total_frame_time);
         }
     }
@@ -156,5 +182,24 @@ mod tests {
         let nan_safe = profiler.get_cpu_sync_timings(f32::NAN);
         assert_eq!(nan_safe.wait_for_gpu_ms, 0.0);
         assert!((nan_safe.render_prep_ms - 4.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_profiler_warmup_and_discontinuous_skip_keep_ring_buffer_clean() {
+        let mut profiler = Profiler::with_warmup_frames(2);
+        for _ in 0..2 {
+            profiler.begin_frame();
+            profiler.end_frame();
+        }
+        assert!(profiler.frame_pacing.is_empty());
+
+        profiler.skip_next_pacing_sample();
+        profiler.begin_frame();
+        profiler.end_frame();
+        assert!(profiler.frame_pacing.is_empty());
+
+        profiler.begin_frame();
+        profiler.end_frame();
+        assert_eq!(profiler.frame_pacing.count(), 1);
     }
 }

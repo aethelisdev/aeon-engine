@@ -209,6 +209,7 @@ impl RuntimeSession {
             &self.core.event_bus,
             &empty_selected,
             None,
+            !self.sim.state_manager.is_paused(),
         );
         if !self.sim.physics_sync_dirty {
             ae_transform::clear_transform_dirty(&mut self.core.world);
@@ -255,7 +256,7 @@ impl RuntimeSession {
         };
 
         let _ = self.render.render_state.render(RenderFrameParams {
-            scene: prepared.scene,
+            scene: &mut self.render.reusable_scene,
             camera: &self.render.camera,
             overlays: &overlays,
             editor_overlays: &[],

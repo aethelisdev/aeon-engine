@@ -34,4 +34,4 @@ pub use loader::{
     load_texture_by_guid_from_vfs, load_texture_from_vfs, parse_texture_bytes, parse_texture_file,
 };
 pub use mipmap::{CpuMipmapLevel, generate_mipmap_chain};
-pub use watcher::TextureFileWatcher;
+pub use watcher::{BackgroundTextureWatcher, TextureFileWatcher};

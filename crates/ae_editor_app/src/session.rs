@@ -72,7 +72,7 @@ pub struct EditorHostIo {
     /// Async standalone project export event receiver.
     pub export_rx: Option<Receiver<ae_export::ExportPipelineEvent>>,
     /// Live texture file modification watcher for Edit-mode hot reload.
-    pub texture_watcher: ae_texture::TextureFileWatcher,
+    pub texture_watcher: ae_texture::BackgroundTextureWatcher,
     /// Active partitioned `.aeworld` directory for differential `.aechunk` saves.
     pub saved_world_dir: Option<PathBuf>,
     /// Last persisted per-cell CRC32 hashes for differential save skipping.
@@ -81,6 +81,21 @@ pub struct EditorHostIo {
     pub autosave: ae_scene::EditorAutosaveState,
     /// Active Virtual File System provider.
     pub active_vfs: Option<Arc<dyn ae_world::VfsProvider>>,
+}
+
+/// Cached heavy telemetry readouts throttled to ~30 Hz when the Stats panel is open.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CachedHeavyTelemetry {
+    /// Timestamp of the last heavy pacing/VRAM/asset-memory computation.
+    pub last_sync: Option<std::time::Instant>,
+    /// Cached frame pacing percentiles and jitter metrics.
+    pub pacing_stats: ae_diagnostic::FramePacingStats,
+    /// Cached GPU buffer/texture VRAM breakdown.
+    pub vram_stats: ae_diagnostic::VramStats,
+    /// Cached resident model memory in megabytes.
+    pub memory_models_mb: f32,
+    /// Cached resident texture memory in megabytes.
+    pub memory_textures_mb: f32,
 }
 
 /// Platform window handle, input arbitration, telemetry profiling, mode transitions, and optional MCP inspection.
@@ -97,6 +112,8 @@ pub struct EditorWindowState {
     pub winit_state: irisui::winit::WinitState,
     /// Frame timing and CPU/GPU telemetry profiler.
     pub profiler: ae_diagnostic::Profiler,
+    /// Cached heavy telemetry readouts avoiding per-frame sort/asset scans when idle.
+    pub heavy_telemetry: CachedHeavyTelemetry,
     /// Cached hardware cursor lock state preventing duplicate OS grab/visibility calls.
     pub is_cursor_grabbed: bool,
     /// Optional localhost JSON-RPC UI/world inspection server (`--inspect`).
@@ -227,7 +244,7 @@ impl EditorSession {
                 import_receivers: Vec::new(),
                 scene_rx: None,
                 export_rx: None,
-                texture_watcher: ae_texture::TextureFileWatcher::new(),
+                texture_watcher: ae_texture::BackgroundTextureWatcher::default(),
                 saved_world_dir: None,
                 last_saved_cell_crcs: HashMap::new(),
                 autosave: ae_scene::EditorAutosaveState::default(),
@@ -239,7 +256,8 @@ impl EditorSession {
                 mode: EngineMode::Edit,
                 previous_mode: EngineMode::Edit,
                 input_arbiter: crate::events::InputArbiter::new(),
-                profiler: ae_diagnostic::Profiler::new(),
+                profiler: ae_diagnostic::Profiler::with_warmup_frames(4),
+                heavy_telemetry: CachedHeavyTelemetry::default(),
                 is_cursor_grabbed: false,
                 #[cfg(feature = "mcp")]
                 mcp,
