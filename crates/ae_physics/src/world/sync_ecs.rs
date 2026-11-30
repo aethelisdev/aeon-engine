@@ -294,22 +294,40 @@ impl PhysicsWorld {
                                                     ColliderShape::Capsule {
                                                         half_height,
                                                         radius,
-                                                        ..
+                                                        center_y,
                                                     } => {
                                                         if let Some(cap) = c.shape().as_capsule() {
-                                                            let sy = scale_comp[1].abs().max(1e-4);
-                                                            let s_xz = scale_comp[0]
-                                                                .abs()
-                                                                .max(scale_comp[2].abs())
-                                                                .max(1e-4);
-                                                            let expected_hh =
-                                                                half_height.abs().max(1e-4) * sy;
-                                                            let expected_r =
-                                                                radius.abs().max(1e-4) * s_xz;
+                                                            let (expected_hh, expected_r) =
+                                                                ColliderShape::scale_capsule_dimensions(
+                                                                    half_height,
+                                                                    radius,
+                                                                    scale_comp,
+                                                                );
+                                                            let sy = if scale_comp[1].is_finite() {
+                                                                scale_comp[1].abs().max(1e-4)
+                                                            } else {
+                                                                1.0
+                                                            };
+                                                            let expected_cy = if is_kcc {
+                                                                world
+                                                                    .get_copied::<CharacterController>(
+                                                                        entity,
+                                                                    )
+                                                                    .map_or(center_y, |ctrl| {
+                                                                        ctrl.center_y
+                                                                    })
+                                                            } else {
+                                                                center_y
+                                                            } * sy;
+                                                            let actual_cy = c
+                                                                .position_wrt_parent()
+                                                                .map_or(0.0, |p| p.translation.y);
                                                             if (cap.half_height() - expected_hh)
                                                                 .abs()
                                                                 > 1e-3
                                                                 || (cap.radius - expected_r).abs()
+                                                                    > 1e-3
+                                                                || (actual_cy - expected_cy).abs()
                                                                     > 1e-3
                                                             {
                                                                 needs_rebuild = true;
@@ -317,6 +335,23 @@ impl PhysicsWorld {
                                                         }
                                                     }
                                                     _ => {}
+                                                }
+                                            } else if !needs_rebuild
+                                                && is_kcc
+                                                && let Ok(ctrl) =
+                                                    world.get_copied::<CharacterController>(entity)
+                                                && let Some(cap) = c.shape().as_capsule()
+                                            {
+                                                let expected_hh = ctrl.capsule_half_height();
+                                                let expected_r = ctrl.radius.abs().max(1e-4);
+                                                let actual_cy = c
+                                                    .position_wrt_parent()
+                                                    .map_or(0.0, |p| p.translation.y);
+                                                if (cap.half_height() - expected_hh).abs() > 1e-3
+                                                    || (cap.radius - expected_r).abs() > 1e-3
+                                                    || (actual_cy - ctrl.center_y).abs() > 1e-3
+                                                {
+                                                    needs_rebuild = true;
                                                 }
                                             }
                                         }
@@ -333,28 +368,15 @@ impl PhysicsWorld {
                     }
 
                     if needs_rebuild {
-                        let col_builder = if let Some(cb) = Self::build_collider_for_entity(
+                        let col_builder = Self::build_collider_for_entity(
                             col_comp,
                             rb_comp,
+                            is_kcc,
                             scale_comp,
                             entity,
                             world,
                             &get_mesh_data,
-                        ) {
-                            Some(cb)
-                        } else if is_kcc {
-                            if let Ok(ctrl) = world.get_copied::<CharacterController>(entity) {
-                                let capsule_half_height = ctrl.capsule_half_height();
-                                Some(
-                                    ColliderBuilder::capsule_y(capsule_half_height, ctrl.radius)
-                                        .translation(Vec3::new(0.0, ctrl.center_y, 0.0)),
-                                )
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        };
+                        );
 
                         if let Some(cb) = col_builder {
                             let new_collider = cb.build();
@@ -422,28 +444,15 @@ impl PhysicsWorld {
                 self.entity_to_body.insert(entity, handle);
                 self.body_to_entity.insert(handle, entity);
 
-                let col_builder = if let Some(cb) = Self::build_collider_for_entity(
+                let col_builder = Self::build_collider_for_entity(
                     col_comp,
                     rb_comp,
+                    is_kcc,
                     scale_comp,
                     entity,
                     world,
                     &get_mesh_data,
-                ) {
-                    Some(cb)
-                } else if is_kcc {
-                    if let Ok(ctrl) = world.get_copied::<CharacterController>(entity) {
-                        let capsule_half_height = ctrl.capsule_half_height();
-                        Some(
-                            ColliderBuilder::capsule_y(capsule_half_height, ctrl.radius)
-                                .translation(Vec3::new(0.0, ctrl.center_y, 0.0)),
-                        )
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
+                );
 
                 if let Some(cb) = col_builder {
                     self.collider_set
@@ -457,11 +466,12 @@ impl PhysicsWorld {
         }
     }
 
-    /// Helper method that constructs a Rapier `ColliderBuilder` for an entity based on its explicit `Collider` component
-    /// or fallback inferred `Shape` / `ModelId` components.
+    /// Helper method that constructs a Rapier `ColliderBuilder` for an entity based on its explicit `Collider` component,
+    /// [`CharacterController`] dimensions (taking precedence over `Shape` hints), or fallback inferred `Shape` / `ModelId`.
     fn build_collider_for_entity<'a, F>(
         col_comp: Option<Collider>,
         rb_comp: Option<RigidBody>,
+        is_kcc: bool,
         scale_comp: [f32; 3],
         entity: Entity,
         world: &World,
@@ -491,6 +501,17 @@ impl PhysicsWorld {
                 world,
                 get_mesh_data,
             ))
+        } else if is_kcc {
+            world
+                .get_copied::<CharacterController>(entity)
+                .ok()
+                .map(|ctrl| {
+                    ColliderBuilder::capsule_y(
+                        ctrl.capsule_half_height(),
+                        ctrl.radius.abs().max(1e-4),
+                    )
+                    .translation(Vec3::new(0.0, ctrl.center_y, 0.0))
+                })
         } else if let Ok(shape) = world.get_copied::<Shape>(entity) {
             let fallback_col = match shape {
                 Shape::Cube => Collider {
@@ -588,17 +609,16 @@ impl PhysicsWorld {
                 radius,
                 center_y,
             } => {
-                let s_xz = sx.max(sz);
+                let (scaled_half_height, scaled_radius) =
+                    ColliderShape::scale_capsule_dimensions(half_height, radius, scale);
+                let sy_safe = if sy.is_finite() { sy } else { 1.0 };
                 let offset_y = if let Ok(ctrl) = world.get_copied::<CharacterController>(entity) {
                     ctrl.center_y
                 } else {
                     center_y
                 };
-                ColliderBuilder::capsule_y(
-                    half_height.abs().max(1e-4) * sy,
-                    radius.abs().max(1e-4) * s_xz,
-                )
-                .translation(Vec3::new(0.0, offset_y * sy, 0.0))
+                ColliderBuilder::capsule_y(scaled_half_height, scaled_radius)
+                    .translation(Vec3::new(0.0, offset_y * sy_safe, 0.0))
             }
             ColliderShape::Trimesh => {
                 if let Ok(model_id) = world.get_copied::<ModelId>(entity) {
