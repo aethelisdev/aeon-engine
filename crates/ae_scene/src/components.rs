@@ -177,8 +177,11 @@ pub fn modify_scale(world: &mut World, entity: Entity, mut scale: Scale) {
 
 /// Updates an entity's [`Name`] component.
 pub fn modify_name(world: &mut World, entity: Entity, new_name: String) {
-    if let Ok(existing) = world.get_mut::<Name>(entity) {
+    if let Ok(existing) = world.get_mut::<Name>(entity)
+        && existing.0 != new_name
+    {
         existing.0 = new_name;
+        world.bump_structural_revision();
     }
 }
 

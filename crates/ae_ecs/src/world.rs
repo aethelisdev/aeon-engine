@@ -7,29 +7,58 @@ use crate::component::{BatchBundle, Bundle, Component, ComponentBundle};
 use crate::entity::{Entity, EntityRef};
 use crate::error::{ComponentError, NoSuchEntity, QueryOneError};
 use crate::query::{EcsQuery, QueryBorrow, QueryMut, QueryOne};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_WORLD_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 /// Archetype-backed Entity Component System database storing entities and heterogeneous components.
 ///
 /// Exposes explicit `&T` callbacks (`inspect`), explicit `&mut` accessors (`get_mut`,
-/// `query_one_mut`), and archetype queries without leaking runtime borrow-guard wrapper types.
-#[derive(Default)]
+/// `query_one_mut`), monotonic [`Self::structural_revision`] tracking for retained UI/scene caches,
+/// and archetype queries without leaking runtime borrow-guard wrapper types.
 pub struct World {
     inner: hecs::World,
+    structural_revision: u64,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl World {
-    /// Creates a new, empty [`World`].
+    /// Creates a new, empty [`World`] seeded with a process-unique upper epoch revision so
+    /// retained consumers never alias revisions across world replacements (`*world = World::new()`).
     #[must_use]
     #[inline]
     pub fn new() -> Self {
+        let epoch = NEXT_WORLD_EPOCH.fetch_add(1, Ordering::Relaxed);
         Self {
             inner: hecs::World::new(),
+            structural_revision: epoch << 32,
         }
+    }
+
+    /// Returns the monotonic structural revision incremented on entity spawn, despawn, clear,
+    /// component insertion/removal, and explicit structural dirties.
+    #[must_use]
+    #[inline]
+    pub const fn structural_revision(&self) -> u64 {
+        self.structural_revision
+    }
+
+    /// Explicitly increments [`Self::structural_revision`] after in-place structural metadata edits
+    /// (such as mutating `Name` or `Children` via `get_mut`).
+    #[inline]
+    pub fn bump_structural_revision(&mut self) {
+        self.structural_revision = self.structural_revision.wrapping_add(1);
     }
 
     /// Spawns a new entity populated with `components` and returns its generational [`Entity`] handle.
     #[inline]
     pub fn spawn(&mut self, components: impl Bundle) -> Entity {
+        self.bump_structural_revision();
         Entity::from_raw(components.spawn_into(&mut self.inner))
     }
 
@@ -41,6 +70,7 @@ impl World {
         I::IntoIter: 'a,
         I::Item: BatchBundle + 'a,
     {
+        self.bump_structural_revision();
         self.inner
             .spawn_batch(iter.into_iter().map(BatchBundle::into_raw))
             .map(Entity::from_raw)
@@ -50,6 +80,7 @@ impl World {
     #[must_use]
     #[inline]
     pub fn reserve_entity(&mut self) -> Entity {
+        self.bump_structural_revision();
         Entity::from_raw(self.inner.reserve_entity())
     }
 
@@ -60,6 +91,7 @@ impl World {
     pub fn despawn(&mut self, entity: Entity) -> Result<(), NoSuchEntity> {
         self.inner
             .despawn(entity.into_raw())
+            .map(|()| self.bump_structural_revision())
             .map_err(NoSuchEntity::from)
     }
 
@@ -67,6 +99,7 @@ impl World {
     #[inline]
     pub fn clear(&mut self) {
         self.inner.clear();
+        self.bump_structural_revision();
     }
 
     /// Returns the total count of live entities in the world.
@@ -170,6 +203,7 @@ impl World {
     pub fn insert(&mut self, entity: Entity, components: impl Bundle) -> Result<(), NoSuchEntity> {
         components
             .insert_into(&mut self.inner, entity.into_raw())
+            .map(|()| self.bump_structural_revision())
             .map_err(NoSuchEntity::from)
     }
 
@@ -182,24 +216,31 @@ impl World {
     ) -> Result<(), NoSuchEntity> {
         self.inner
             .insert_one(entity.into_raw(), component)
+            .map(|()| self.bump_structural_revision())
             .map_err(NoSuchEntity::from)
     }
 
     /// Removes and returns a bundle `T` of components from `entity`.
     #[inline]
     pub fn remove<T: ComponentBundle>(&mut self, entity: Entity) -> Result<T, ComponentError> {
-        self.inner
+        let removed = self
+            .inner
             .remove::<T::Raw>(entity.into_raw())
             .map(T::from_raw)
-            .map_err(ComponentError::from)
+            .map_err(ComponentError::from)?;
+        self.bump_structural_revision();
+        Ok(removed)
     }
 
     /// Removes and returns a single component of type `T` from `entity`.
     #[inline]
     pub fn remove_one<T: Component>(&mut self, entity: Entity) -> Result<T, ComponentError> {
-        self.inner
+        let removed = self
+            .inner
             .remove_one::<T>(entity.into_raw())
-            .map_err(ComponentError::from)
+            .map_err(ComponentError::from)?;
+        self.bump_structural_revision();
+        Ok(removed)
     }
 
     /// Prepares a dynamically borrow-checked archetype query over the world.

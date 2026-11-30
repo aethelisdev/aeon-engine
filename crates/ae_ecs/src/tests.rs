@@ -116,3 +116,41 @@ fn test_ecs_rejects_dangling_zero_bits_and_missing_components() {
         Err(QueryOneError::NoSuchEntity)
     );
 }
+
+#[test]
+fn test_world_structural_revision_tracks_mutations_and_separates_instances() {
+    let mut world_a = World::new();
+    let world_b = World::default();
+    assert_ne!(world_a.structural_revision(), world_b.structural_revision());
+
+    let rev0 = world_a.structural_revision();
+    let e = world_a.spawn((Position(1.0, 2.0, 3.0),));
+    let rev1 = world_a.structural_revision();
+    assert!(rev1 > rev0);
+
+    // Failed operations against dead/missing components must not bump structural revision.
+    assert!(matches!(
+        world_a.remove_one::<Velocity>(e),
+        Err(ComponentError::MissingComponent(_))
+    ));
+    assert_eq!(world_a.despawn(Entity::DANGLING), Err(NoSuchEntity));
+    assert_eq!(world_a.structural_revision(), rev1);
+
+    assert_eq!(world_a.insert_one(e, Velocity(0.0, 1.0, 0.0)), Ok(()));
+    let rev2 = world_a.structural_revision();
+    assert!(rev2 > rev1);
+
+    assert_eq!(
+        world_a.remove_one::<Velocity>(e),
+        Ok(Velocity(0.0, 1.0, 0.0))
+    );
+    let rev3 = world_a.structural_revision();
+    assert!(rev3 > rev2);
+
+    assert_eq!(world_a.despawn(e), Ok(()));
+    let rev4 = world_a.structural_revision();
+    assert!(rev4 > rev3);
+
+    world_a.clear();
+    assert!(world_a.structural_revision() > rev4);
+}
