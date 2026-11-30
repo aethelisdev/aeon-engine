@@ -347,7 +347,7 @@ fn test_color_picker_drag_and_undo_restoration() {
             ent,
             ae_editor::undo_redo::Property::Color(old_c, new_c),
         );
-        undo_cmd.undo(&mut world);
+        undo_cmd.undo(&mut world, ae_plugin_api::engine_component_registry());
         let restored_color = world.get_copied::<ae_plugin_api::Color>(entity).unwrap();
         assert_eq!(
             restored_color, initial_color,

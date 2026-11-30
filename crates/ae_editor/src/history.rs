@@ -22,7 +22,7 @@ pub fn push_undo(editor: &mut EditorState, cmd: Command) {
 pub fn undo(editor: &mut EditorState, world: &mut ae_ecs::World) {
     if let Some(mut cmd) = editor.undo_stack.pop() {
         editor.history_revision = editor.history_revision.wrapping_add(1);
-        let remap = cmd.undo(world);
+        let remap = cmd.undo(world, editor.component_registry);
         editor.redo_stack.push(cmd);
 
         // If an Entity ID change occurred, update all stacks and the selection state.
@@ -50,7 +50,7 @@ pub fn undo(editor: &mut EditorState, world: &mut ae_ecs::World) {
 /// referential integrity across all stacks and selection state.
 pub fn redo(editor: &mut EditorState, world: &mut ae_ecs::World) {
     if let Some(mut cmd) = editor.redo_stack.pop() {
-        let remap = cmd.redo(world);
+        let remap = cmd.redo(world, editor.component_registry);
         push_undo(editor, cmd);
 
         if let Some((old_id, new_id)) = remap {
@@ -89,7 +89,8 @@ pub fn commit_undo_history(
     let mut batch = Vec::new();
 
     for (entity, old_snap) in editor.current_edit_snapshots.drain() {
-        let new_snap = EntitySnapshot::capture(world, entity);
+        let new_snap =
+            EntitySnapshot::capture_with_registry(world, entity, editor.component_registry);
 
         let old_pos = old_snap.get::<Position>();
         let new_pos = new_snap.get::<Position>();

@@ -14,7 +14,7 @@ pub fn copy_selected(world: &ae_ecs::World, editor: &mut EditorState) {
     editor.clipboard.clear();
     for &ent in &editor.selected_entities {
         if world.contains(ent) {
-            let snap = EntitySnapshot::capture(world, ent);
+            let snap = EntitySnapshot::capture_with_registry(world, ent, editor.component_registry);
             editor.clipboard.push(snap);
         }
     }
@@ -41,7 +41,7 @@ pub fn paste_clipboard(world: &mut ae_ecs::World, editor: &mut EditorState) {
     editor.selected_entities_set.clear();
 
     for snap in &editor.clipboard {
-        let new_ent = snap.spawn(world);
+        let new_ent = snap.spawn_with_registry(world, editor.component_registry);
 
         // Apply slight offset to avoid exact position overlap
         if let Ok(pos) = world.get_mut::<Position>(new_ent) {
@@ -56,7 +56,8 @@ pub fn paste_clipboard(world: &mut ae_ecs::World, editor: &mut EditorState) {
             name.0 = format!("{} (Copy)", name.0);
         }
 
-        let new_snap = EntitySnapshot::capture(world, new_ent);
+        let new_snap =
+            EntitySnapshot::capture_with_registry(world, new_ent, editor.component_registry);
         batch.push(Command::Spawn(new_ent, new_snap));
 
         editor.selected_entities.push(new_ent);

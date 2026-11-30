@@ -51,7 +51,7 @@ pub fn resolve_component_name_from_tag(tag: u64) -> Option<&'static str> {
         .find(|e| component_name_to_tag(e.component_name) == tag)
         .map(|e| e.component_name)
         .or_else(|| {
-            ae_plugin_api::engine_component_registry()
+            ae_scene::scene_component_registry()
                 .handlers()
                 .iter()
                 .map(|h| h.type_name())
@@ -99,7 +99,7 @@ fn category_has_available(
     entity: Option<ae_ecs::Entity>,
 ) -> bool {
     if cat == ComponentCategory::CustomDynamic {
-        ae_plugin_api::engine_component_registry()
+        ae_scene::scene_component_registry()
             .handlers()
             .iter()
             .any(|h| {
@@ -120,7 +120,7 @@ fn get_custom_dynamic_child_items(
     world: &ae_ecs::World,
     entity: Option<ae_ecs::Entity>,
 ) -> Vec<CascadingMenuItem> {
-    ae_plugin_api::engine_component_registry()
+    ae_scene::scene_component_registry()
         .handlers()
         .iter()
         .filter(|h| {
@@ -430,7 +430,7 @@ mod tests {
                             name
                         );
                     } else {
-                        let has_dynamic = ae_plugin_api::engine_component_registry()
+                        let has_dynamic = ae_scene::scene_component_registry()
                             .handlers()
                             .iter()
                             .any(|h| h.type_name() == name);

@@ -100,10 +100,27 @@ impl EntitySnapshot {
         entity
     }
 
-    /// Deserializes and returns a specific component `T` if present in the snapshot.
-    pub fn get<T: ae_ecs::Component + serde::de::DeserializeOwned>(&self) -> Option<T> {
+    /// Filters out transient or identity component entries named in `excluded`.
+    #[must_use]
+    pub fn without_types(mut self, excluded: &[&str]) -> Self {
+        self.components
+            .retain(|c| !excluded.iter().any(|&skip| skip == c.type_name));
+        self
+    }
+
+    /// Returns `true` if `type_name` is stored in this snapshot.
+    #[must_use]
+    pub fn has_type_name(&self, type_name: &str) -> bool {
+        self.components.iter().any(|c| c.type_name == type_name)
+    }
+
+    /// Deserializes and returns component `T` from the snapshot using the provided `registry`.
+    pub fn get_with_registry<T: ae_ecs::Component + serde::de::DeserializeOwned>(
+        &self,
+        registry: &ComponentRegistry,
+    ) -> Option<T> {
         let type_id = std::any::TypeId::of::<T>();
-        let handler = ae_plugin_api::engine_component_registry().get_by_type_id(type_id)?;
+        let handler = registry.get_by_type_id(type_id)?;
         let name = handler.type_name();
         for comp in &self.components {
             if comp.type_name == name {
@@ -113,15 +130,24 @@ impl EntitySnapshot {
         None
     }
 
-    /// Returns true if a component of type `T` is stored in the snapshot.
-    pub fn has<T: ae_ecs::Component>(&self) -> bool {
+    /// Deserializes and returns a specific component `T` if present in the snapshot.
+    pub fn get<T: ae_ecs::Component + serde::de::DeserializeOwned>(&self) -> Option<T> {
+        self.get_with_registry::<T>(ae_plugin_api::engine_component_registry())
+    }
+
+    /// Returns `true` if component `T` registered in `registry` is stored in this snapshot.
+    pub fn has_with_registry<T: ae_ecs::Component>(&self, registry: &ComponentRegistry) -> bool {
         let type_id = std::any::TypeId::of::<T>();
-        if let Some(handler) = ae_plugin_api::engine_component_registry().get_by_type_id(type_id) {
-            let name = handler.type_name();
-            self.components.iter().any(|c| c.type_name == name)
+        if let Some(handler) = registry.get_by_type_id(type_id) {
+            self.has_type_name(handler.type_name())
         } else {
             false
         }
+    }
+
+    /// Returns true if a component of type `T` is stored in the snapshot.
+    pub fn has<T: ae_ecs::Component>(&self) -> bool {
+        self.has_with_registry::<T>(ae_plugin_api::engine_component_registry())
     }
 
     /// Returns the total number of components captured in the snapshot.
@@ -154,9 +180,13 @@ pub enum Command {
 }
 
 impl Command {
-    /// Reverses this command. Returns `Some((old_id, new_id))` if the operation
+    /// Reverses this command using `registry`. Returns `Some((old_id, new_id))` if the operation
     /// changed an entity's ID (e.g., re-spawning a deleted entity produces a new handle).
-    pub fn undo(&mut self, world: &mut ae_ecs::World) -> Option<(ae_ecs::Entity, ae_ecs::Entity)> {
+    pub fn undo(
+        &mut self,
+        world: &mut ae_ecs::World,
+        registry: &ComponentRegistry,
+    ) -> Option<(ae_ecs::Entity, ae_ecs::Entity)> {
         match self {
             Command::Spawn(entity, _snapshot) => {
                 let _ = world.despawn(*entity);
@@ -164,7 +194,7 @@ impl Command {
             }
             Command::Delete(entity, snapshot) => {
                 let old_entity = *entity;
-                let new_entity = snapshot.spawn(world);
+                let new_entity = snapshot.spawn_with_registry(world, registry);
                 *entity = new_entity;
                 if old_entity != new_entity {
                     Some((old_entity, new_entity))
@@ -179,9 +209,7 @@ impl Command {
                         old_data,
                         ..
                     } => {
-                        if let Some(handler) =
-                            ae_plugin_api::engine_component_registry().get_by_name(type_name)
-                        {
+                        if let Some(handler) = registry.get_by_name(type_name) {
                             let _ = handler.apply(world, *entity, old_data);
                         }
                         let _ = world.insert_one(*entity, ae_plugin_api::TransformDirty);
@@ -213,7 +241,7 @@ impl Command {
             Command::Batch(cmds) => {
                 let mut remap = None;
                 for cmd in cmds.iter_mut().rev() {
-                    if let Some(r) = cmd.undo(world) {
+                    if let Some(r) = cmd.undo(world, registry) {
                         remap = Some(r);
                     }
                 }
@@ -222,13 +250,17 @@ impl Command {
         }
     }
 
-    /// Executes the redo command. If an Entity ID change occurred, returns `Some((old_id, new_id))`.
-    pub fn redo(&mut self, world: &mut ae_ecs::World) -> Option<(ae_ecs::Entity, ae_ecs::Entity)> {
+    /// Executes the redo command using `registry`. If an Entity ID change occurred, returns `Some((old_id, new_id))`.
+    pub fn redo(
+        &mut self,
+        world: &mut ae_ecs::World,
+        registry: &ComponentRegistry,
+    ) -> Option<(ae_ecs::Entity, ae_ecs::Entity)> {
         match self {
             Command::Spawn(entity, snapshot) => {
                 if !world.contains(*entity) {
                     let old_entity = *entity;
-                    let new_entity = snapshot.spawn(world);
+                    let new_entity = snapshot.spawn_with_registry(world, registry);
                     *entity = new_entity;
                     if old_entity != new_entity {
                         return Some((old_entity, new_entity));
@@ -247,9 +279,7 @@ impl Command {
                         new_data,
                         ..
                     } => {
-                        if let Some(handler) =
-                            ae_plugin_api::engine_component_registry().get_by_name(type_name)
-                        {
+                        if let Some(handler) = registry.get_by_name(type_name) {
                             let _ = handler.apply(world, *entity, new_data);
                         }
                         let _ = world.insert_one(*entity, ae_plugin_api::TransformDirty);
@@ -281,7 +311,7 @@ impl Command {
             Command::Batch(cmds) => {
                 let mut remap = None;
                 for cmd in cmds.iter_mut() {
-                    if let Some(r) = cmd.redo(world) {
+                    if let Some(r) = cmd.redo(world, registry) {
                         remap = Some(r);
                     }
                 }
@@ -477,8 +507,9 @@ mod tests {
             .expect("serialization of rigid body property should succeed");
         let mut cmd = Command::Modify(entity, prop);
 
+        let reg = ae_plugin_api::engine_component_registry();
         // Apply change (redo)
-        cmd.redo(&mut world);
+        cmd.redo(&mut world, reg);
         {
             let current_rb = world
                 .get_copied::<RigidBody>(entity)
@@ -488,7 +519,7 @@ mod tests {
         }
 
         // Revert change (undo)
-        cmd.undo(&mut world);
+        cmd.undo(&mut world, reg);
         {
             let current_rb = world
                 .get_copied::<RigidBody>(entity)
@@ -526,8 +557,9 @@ mod tests {
             .expect("serialization of velocity property should succeed");
         let mut cmd = Command::Modify(entity, prop);
 
+        let reg = ae_plugin_api::engine_component_registry();
         // Apply change (redo)
-        cmd.redo(&mut world);
+        cmd.redo(&mut world, reg);
         {
             let current_vel = world
                 .get_copied::<ae_plugin_api::Velocity>(entity)
@@ -540,7 +572,7 @@ mod tests {
 
         // Revert change (undo)
         let _ = world.remove_one::<ae_plugin_api::TransformDirty>(entity);
-        cmd.undo(&mut world);
+        cmd.undo(&mut world, reg);
         {
             let current_vel = world
                 .get_copied::<ae_plugin_api::Velocity>(entity)

@@ -132,6 +132,8 @@ pub struct EditorState {
     pub should_exit: bool,
     /// Non-blocking receivers polling async native scene open/save file dialog completions.
     pub scene_dialog_receivers: Vec<std::sync::mpsc::Receiver<SceneDialogAction>>,
+    /// Authoritative component registry used for snapshots, Play/Edit backups, duplication, and Undo/Redo.
+    pub component_registry: &'static ae_ecs::ComponentRegistry,
 }
 
 impl Default for EditorState {
@@ -169,11 +171,22 @@ impl Default for EditorState {
             pending_load_path: None,
             should_exit: false,
             scene_dialog_receivers: Vec::new(),
+            component_registry: ae_plugin_api::engine_component_registry(),
         }
     }
 }
 
 impl EditorState {
+    /// Overrides the [`ComponentRegistry`] used across Play/Edit backups, snapshots, and undo/redo.
+    #[must_use]
+    pub const fn with_component_registry(
+        mut self,
+        registry: &'static ae_ecs::ComponentRegistry,
+    ) -> Self {
+        self.component_registry = registry;
+        self
+    }
+
     /// Polls asynchronous native scene open/save dialog receivers and applies pending triggers.
     pub fn poll_scene_dialogs(&mut self) {
         if self.scene_dialog_receivers.is_empty() {
@@ -216,15 +229,17 @@ impl EditorState {
     pub fn backup_scene(&mut self, world: &ae_ecs::World) {
         self.scene_backup.clear();
         for entity in world.iter().map(|e| e.entity()) {
-            let snapshot = EntitySnapshot::capture(world, entity);
+            let snapshot =
+                EntitySnapshot::capture_with_registry(world, entity, self.component_registry);
             self.scene_backup.insert(entity, snapshot);
         }
     }
 
     /// Restores all backed-up entity snapshots when returning from Play Mode to Edit Mode.
     ///
-    /// Preserves original scene entity states, including user-configured initial velocities,
-    /// while cleanly removing transient components or entities created during gameplay.
+    /// Preserves original scene entity states, including user-configured initial velocities and
+    /// extended scene components (`AnimationPlayer`, `Skeleton`, `AudioSource`, `AudioListener`),
+    /// while cleanly removing transient components or entities added during gameplay.
     pub fn restore_scene(&self, world: &mut ae_ecs::World) {
         // Despawn temporary entities spawned during gameplay that were not in the scene backup
         let current_entities: Vec<ae_ecs::Entity> = world.iter().map(|e| e.entity()).collect();
@@ -237,16 +252,21 @@ impl EditorState {
         // Restore existing entities to pre-play snapshot state
         for (entity, snapshot) in &self.scene_backup {
             if world.contains(*entity) {
-                snapshot.apply(world, *entity);
-                // If velocity was not present in the pre-play snapshot, clean up any transient gameplay velocity
-                if !snapshot.has::<ae_plugin_api::Velocity>() {
-                    let _ = world.remove_one::<ae_plugin_api::Velocity>(*entity);
+                snapshot.apply_with_registry(world, *entity, self.component_registry);
+                for handler in self.component_registry.handlers() {
+                    let type_name = handler.type_name();
+                    if matches!(type_name, "TransformDirty" | "GlobalTransform") {
+                        continue;
+                    }
+                    if handler.has_component(world, *entity) && !snapshot.has_type_name(type_name) {
+                        handler.remove_component(world, *entity);
+                    }
                 }
                 let _ = world.insert_one(*entity, ae_plugin_api::TransformDirty);
                 let _ = world.remove_one::<ae_plugin_api::GlobalTransform>(*entity);
             } else {
                 // Re-spawn entities that were despawned during play mode
-                let new_ent = snapshot.spawn(world);
+                let new_ent = snapshot.spawn_with_registry(world, self.component_registry);
                 let _ = world.insert_one(new_ent, ae_plugin_api::TransformDirty);
                 let _ = world.remove_one::<ae_plugin_api::GlobalTransform>(new_ent);
             }

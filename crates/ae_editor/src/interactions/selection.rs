@@ -99,9 +99,14 @@ pub fn on_left_click_pressed(
             editor.gizmo_dragging = true;
             editor.current_edit_snapshots.clear();
             for &ent in &editor.selected_entities {
-                editor
-                    .current_edit_snapshots
-                    .insert(ent, crate::undo_redo::EntitySnapshot::capture(world, ent));
+                editor.current_edit_snapshots.insert(
+                    ent,
+                    crate::undo_redo::EntitySnapshot::capture_with_registry(
+                        world,
+                        ent,
+                        editor.component_registry,
+                    ),
+                );
             }
 
             editor.multi_start_positions.clear();

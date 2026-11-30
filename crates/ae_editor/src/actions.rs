@@ -3,11 +3,7 @@
 
 use crate::editor_state::EditorState;
 use crate::undo_redo::{Command, EntitySnapshot};
-use ae_light::Light;
-use ae_plugin_api::{
-    BoundingBox, Children, Color, GlobalTransform, ModelId, Name, Parent, PlayerTag, Position,
-    Rotation, Scale, Shape, SpriteId, Velocity,
-};
+use ae_plugin_api::{Children, GlobalTransform, Name, Parent, Position, TransformDirty};
 
 /// Deletes all currently selected entities from the ECS world.
 ///
@@ -55,7 +51,7 @@ pub fn delete_selected(world: &mut ae_ecs::World, editor: &mut EditorState) {
                 let _ = world.remove_one::<GlobalTransform>(child);
             }
 
-            let snap = EntitySnapshot::capture(world, ent);
+            let snap = EntitySnapshot::capture_with_registry(world, ent, editor.component_registry);
             batch.push(Command::Delete(ent, snap));
             let _ = world.despawn(ent);
         }
@@ -96,54 +92,33 @@ pub fn duplicate_selected(world: &mut ae_ecs::World, editor: &mut EditorState) {
 
     for ent in to_duplicate {
         if world.contains(ent) {
-            let mut builder = ae_ecs::EntityBuilder::new();
+            let source_snap =
+                EntitySnapshot::capture_with_registry(world, ent, editor.component_registry)
+                    .without_types(&[
+                        "EntityGuid",
+                        "Parent",
+                        "Children",
+                        "GlobalTransform",
+                        "TransformDirty",
+                    ]);
+            let new_ent = source_snap.spawn_with_registry(world, editor.component_registry);
 
-            if let Ok(name_copy) = world.inspect::<Name, _>(ent, |n| format!("{} (Copy)", n.0)) {
-                builder.add(Name(name_copy));
+            if let Ok(name) = world.get_mut::<Name>(new_ent) {
+                if !name.0.ends_with("(Copy)") {
+                    name.0 = format!("{} (Copy)", name.0);
+                }
             } else {
-                builder.add(Name("Entity (Copy)".to_string()));
+                let _ = world.insert_one(new_ent, Name("Entity (Copy)".to_string()));
             }
 
-            if let Ok(pos) = world.get_copied::<Position>(ent) {
-                builder.add(Position {
-                    x: pos.x + 0.5,
-                    y: pos.y + 0.5,
-                    z: pos.z,
-                });
+            if let Ok(pos) = world.get_mut::<Position>(new_ent) {
+                pos.x += 0.5;
+                pos.y += 0.5;
             }
-            if let Ok(rot) = world.get_copied::<Rotation>(ent) {
-                builder.add(rot);
-            }
-            if let Ok(scl) = world.get_copied::<Scale>(ent) {
-                builder.add(scl);
-            }
-            if let Ok(col) = world.get_copied::<Color>(ent) {
-                builder.add(col);
-            }
-            if let Ok(vel) = world.get_copied::<Velocity>(ent) {
-                builder.add(vel);
-            }
-            if let Ok(shape) = world.get_copied::<Shape>(ent) {
-                builder.add(shape);
-            }
-            if let Ok(mid) = world.get_copied::<ModelId>(ent) {
-                builder.add(mid);
-            }
-            if let Ok(sid) = world.get_copied::<SpriteId>(ent) {
-                builder.add(sid);
-            }
-            if let Ok(l) = world.get_copied::<Light>(ent) {
-                builder.add(l);
-            }
-            if let Ok(bbox) = world.get_copied::<BoundingBox>(ent) {
-                builder.add(bbox);
-            }
-            if world.has::<PlayerTag>(ent) {
-                builder.add(PlayerTag);
-            }
+            let _ = world.insert_one(new_ent, TransformDirty);
 
-            let new_ent = world.spawn(builder.build());
-            let snap = EntitySnapshot::capture(world, new_ent);
+            let snap =
+                EntitySnapshot::capture_with_registry(world, new_ent, editor.component_registry);
             batch.push(Command::Spawn(new_ent, snap));
 
             editor.selected_entities.push(new_ent);
@@ -165,7 +140,7 @@ pub fn duplicate_selected(world: &mut ae_ecs::World, editor: &mut EditorState) {
 
 /// Captures a spawn undo command for `entity`, clears redo history, and selects `entity`.
 pub fn record_spawn(world: &ae_ecs::World, editor: &mut EditorState, entity: ae_ecs::Entity) {
-    let snap = EntitySnapshot::capture(world, entity);
+    let snap = EntitySnapshot::capture_with_registry(world, entity, editor.component_registry);
     crate::history::push_undo(editor, Command::Spawn(entity, snap));
     editor.redo_stack.clear();
     editor.select_single(Some(entity));
