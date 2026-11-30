@@ -41,18 +41,18 @@ impl EditorSession {
 
         self.sync_gizmo_orientation();
         if let Some(new_msaa) = self.render.render_state.apply_settings_changes() {
-            let scene_format = self.render.render_state.post_process.scene_format;
             let debug_format = if self.render.is_2d() {
                 self.render.render_state.config.format
             } else {
-                scene_format
+                self.render.render_state.post_process.scene_format
             };
+            let overlay_msaa = self.render.render_state.editor_overlay_msaa_samples();
             self.gizmos.rebuild_for_msaa(
                 &self.render.render_state.device,
-                scene_format,
+                self.render.render_state.config.format,
+                overlay_msaa,
                 debug_format,
                 new_msaa,
-                &self.editor,
             );
             self.render.rebuild_sprite_2d();
             self.window.profiler.skip_next_pacing_sample();
@@ -139,17 +139,18 @@ impl EditorSession {
         );
 
         let mut overlays: Vec<&dyn ae_renderer::render::OverlayRenderer> = Vec::new();
+        let mut editor_overlays: Vec<&dyn ae_renderer::render::OverlayRenderer> = Vec::new();
         if let Some(ref so) = sprite_overlay {
             overlays.push(so);
         }
         if render_enabled && self.window.mode == EngineMode::Edit {
-            if has_gizmo_overlay {
-                overlays.push(&self.gizmos.renderer);
-            }
-            if !is_2d {
-                overlays.push(&self.gizmos.billboards);
-            }
             overlays.push(&self.gizmos.debug);
+            if !is_2d {
+                editor_overlays.push(&self.gizmos.billboards);
+            }
+            if has_gizmo_overlay {
+                editor_overlays.push(&self.gizmos.renderer);
+            }
         }
 
         let render_options = ae_renderer::render::RenderOptions {
@@ -231,7 +232,7 @@ impl EditorSession {
             scene: &mut self.render.reusable_scene,
             camera,
             overlays: &overlays,
-            editor_overlays: &[],
+            editor_overlays: &editor_overlays,
             asset_manager,
             enabled_modules: &event_bus.enabled_modules,
             options: &render_options,

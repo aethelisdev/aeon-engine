@@ -17,4 +17,6 @@ pub use atmosphere::{
 pub use cascade::{CascadeShadowConfig, compute_cascade_light_space};
 pub use components::Light;
 pub use settings::{PcfQuality, ShadowResolution, SkyQuality};
-pub use uniforms::{LightSpaceUniform, LightUniform, SkyUniform};
+pub use uniforms::{
+    LightSpaceUniform, LightUniform, MAX_POINT_LIGHTS, PointLightUniform, SkyUniform,
+};

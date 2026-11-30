@@ -46,7 +46,8 @@ pub struct BillboardPipeline {
 }
 
 impl BillboardPipeline {
-    /// Creates a new `BillboardPipeline` for the specified surface format and sample count.
+    /// Creates a new `BillboardPipeline` configured for post-tonemap overlay rendering onto
+    /// `surface_format` with hardware `msaa_samples`.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -109,7 +110,7 @@ impl BillboardPipeline {
         }
     }
 
-    /// Rebuilds the render pipeline when MSAA sample count or target format changes.
+    /// Rebuilds the render pipeline when Pass 3 overlay MSAA sample count or target format changes.
     pub fn rebuild_pipeline(
         &mut self,
         device: &wgpu::Device,
@@ -125,7 +126,7 @@ impl BillboardPipeline {
         );
     }
 
-    /// Builds the internal WGPU render pipeline.
+    /// Builds the internal WGPU render pipeline for post-tonemap surface targets.
     fn build_pipeline(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
@@ -168,13 +169,7 @@ impl BillboardPipeline {
                 cull_mode: None,
                 ..Default::default()
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
+            depth_stencil: None,
             multisample: wgpu::MultisampleState {
                 count: msaa_samples.max(1),
                 mask: !0,

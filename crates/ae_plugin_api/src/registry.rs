@@ -23,6 +23,7 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<Name>("Name", Name::default);
     registry.register_with_default::<Shape>("Shape", Shape::default);
     registry.register_with_default::<Color>("Color", Color::default);
+    registry.register_with_default::<Emissive>("Emissive", Emissive::default);
     registry.register_with_default::<Light>("Light", Light::default);
     registry.register_with_default::<SpriteId>("SpriteId", SpriteId::default);
     registry.register_with_default::<ModelId>("ModelId", ModelId::default);

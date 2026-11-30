@@ -95,6 +95,10 @@ pub struct RenderState {
     pub post_process: ae_post_process::PostProcessSystem,
     pub shadow: ae_pbr::ShadowSystem,
     pub outline: ae_post_process::SelectionOutlinePass,
+    /// Optional hardware-MSAA pass and premultiplied composite for post-tonemap editor overlays.
+    pub editor_overlay: ae_post_process::MsaaOverlayPass,
+    /// Maximum hardware MSAA sample count supported by `config.format` for `editor_overlay`.
+    pub overlay_msaa_cap: u32,
 
     // Settings
     pub graphics_settings: crate::graphics_settings::GraphicsSettings,

@@ -66,7 +66,7 @@ pub const fn sprite_vertex_buffer_layout() -> wgpu::VertexBufferLayout<'static> 
     }
 }
 
-/// Per-instance GPU payload: 4x4 model matrix + RGBA color (80 bytes per instance).
+/// Per-instance GPU payload: 4x4 model matrix + RGBA color + HDR emissive (96 bytes per instance).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Instance {
@@ -74,6 +74,8 @@ pub struct Instance {
     pub model_matrix: [[f32; 4]; 4],
     /// Linear RGBA tint or selection mask metadata.
     pub color: [f32; 4],
+    /// Linear HDR RGB self-illumination (`rgb = tint * intensity`, `w = reserved`).
+    pub emissive: [f32; 4],
 }
 
 /// Byte stride of a single [`Instance`] in GPU instance buffers.
@@ -111,6 +113,12 @@ impl Instance {
                 wgpu::VertexAttribute {
                     offset: mem::size_of::<[[f32; 4]; 4]>() as wgpu::BufferAddress,
                     shader_location: 7,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: (mem::size_of::<[[f32; 4]; 4]>() + mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
+                    shader_location: 9,
                     format: wgpu::VertexFormat::Float32x4,
                 },
             ],
@@ -167,9 +175,11 @@ mod tests {
     use super::*;
 
     fn make_test_instance(m: [[f32; 4]; 4]) -> Instance {
+        assert_eq!(INSTANCE_SIZE, 96);
         Instance {
             model_matrix: m,
             color: [1.0, 1.0, 1.0, 1.0],
+            emissive: [0.0; 4],
         }
     }
 

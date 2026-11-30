@@ -55,7 +55,7 @@ impl BillboardSystem {
     /// Default vertex allocation capacity (128 quads * 6 vertices = 768 vertices).
     const INITIAL_CAPACITY: usize = 768;
 
-    /// Creates a new `BillboardSystem` with GPU buffers and pipeline.
+    /// Creates a new `BillboardSystem` with GPU buffers and post-tonemap MSAA pipeline.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -101,7 +101,7 @@ impl BillboardSystem {
         }
     }
 
-    /// Rebuilds pipeline when MSAA or surface format changes.
+    /// Rebuilds the billboard render pipeline when Pass 3 overlay MSAA sample count changes.
     pub fn rebuild_pipeline(
         &mut self,
         device: &wgpu::Device,

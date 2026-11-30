@@ -111,7 +111,8 @@ pub fn draw_camera_rig_card(
 
 /// Renders the declarative Light component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Encapsulates position offset and RGB illumination color scrubbers with zero intermediate variable plumbing.
+/// Encapsulates position offset, RGB illumination color, HDR intensity, and attenuation range
+/// scrubbers with zero intermediate variable plumbing.
 pub fn draw_light_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
     world
         .mutate::<ae_light::Light, _>(entity, |light| {
@@ -133,6 +134,29 @@ pub fn draw_light_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: a
                 );
                 card.prop_f32("Color R:", &mut light.color[0], 0.0..=1.0, 0.01);
                 card.prop_f32("Color G:", &mut light.color[1], 0.0..=1.0, 0.01);
+                card.prop_f32("Color B:", &mut light.color[2], 0.0..=1.0, 0.01);
+                card.prop_f32("Intensity:", &mut light.intensity, 0.0..=64.0, 0.05);
+                card.prop_f32("Range:", &mut light.range, 0.5..=200.0, 0.25);
+            });
+        })
+        .ok();
+}
+
+/// Renders the declarative [`ae_plugin_api::Emissive`] HDR self-illumination card into [`UiScope`].
+pub fn draw_emissive_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
+    world
+        .mutate::<ae_plugin_api::Emissive, _>(entity, |emissive| {
+            scope.card_panel("EmissiveCard", |card| {
+                card.card_header_desc(UiScope::comp_card_desc(
+                    "Emissive",
+                    "Emissive HDR Glow",
+                    "✨",
+                    Color::rgba(1.0, 0.65, 0.25, 1.0),
+                ));
+                card.prop_f32("Color R:", &mut emissive.color[0], 0.0..=1.0, 0.01);
+                card.prop_f32("Color G:", &mut emissive.color[1], 0.0..=1.0, 0.01);
+                card.prop_f32("Color B:", &mut emissive.color[2], 0.0..=1.0, 0.01);
+                card.prop_f32("Intensity:", &mut emissive.intensity, 0.0..=64.0, 0.05);
             });
         })
         .ok();
@@ -230,6 +254,8 @@ mod tests {
         let entity = world.spawn((ae_light::Light {
             position: [0.0, 5.0, 0.0],
             color: [1.0, 0.8, 0.6],
+            intensity: 2.5,
+            range: 20.0,
         },));
         let mut tree = UiTree::new();
         let root = WidgetId::default();
@@ -248,8 +274,8 @@ mod tests {
             .filter(|(_, n)| n.name.as_deref() == Some("NumericDrag"))
             .count();
         assert_eq!(
-            numeric_pills, 3,
-            "Light card must emit 3 numeric pills (Offset Y, Color R, Color G)"
+            numeric_pills, 6,
+            "Light card must emit 6 numeric pills (Offset Y, Color R/G/B, Intensity, Range)"
         );
 
         // Test in-place mutation
@@ -258,6 +284,7 @@ mod tests {
             l.position[1] = 8.5;
             l.color[0] = 0.5;
             l.color[1] = 0.4;
+            l.intensity = 4.0;
         }
 
         {
@@ -265,6 +292,7 @@ mod tests {
             assert_eq!(l.position[1], 8.5);
             assert_eq!(l.color[0], 0.5);
             assert_eq!(l.color[1], 0.4);
+            assert_eq!(l.intensity, 4.0);
         }
     }
 
@@ -288,9 +316,42 @@ mod tests {
             .filter(|(_, n)| n.name.as_deref() == Some("NumericDrag"))
             .count();
         assert_eq!(
-            numeric_pills, 3,
-            "Light card must emit exactly 3 numeric pills"
+            numeric_pills, 6,
+            "Light card must emit exactly 6 numeric pills"
         );
+    }
+
+    #[test]
+    fn test_emissive_card_declarative_and_missing() {
+        let mut world = ae_ecs::World::new();
+        let entity = world.spawn((ae_plugin_api::Emissive::new([0.1, 0.8, 1.0], 4.5),));
+        let missing = world.reserve_entity();
+
+        let mut tree = UiTree::new();
+        let root = WidgetId::default();
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            draw_emissive_card(&mut scope, &world, missing);
+        }
+        assert!(
+            !tree
+                .iter()
+                .any(|(_, n)| n.name.as_deref() == Some("EmissiveCard"))
+        );
+
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            draw_emissive_card(&mut scope, &world, entity);
+        }
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.name.as_deref() == Some("EmissiveCard"))
+        );
+        let numeric_pills = tree
+            .iter()
+            .filter(|(_, n)| n.name.as_deref() == Some("NumericDrag"))
+            .count();
+        assert_eq!(numeric_pills, 4);
     }
 
     #[test]

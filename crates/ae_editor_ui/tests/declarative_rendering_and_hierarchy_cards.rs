@@ -21,6 +21,8 @@ fn test_light_card_declarative_structure() {
     let entity = world.spawn((ae_light::Light {
         position: [0.0, 5.0, 0.0],
         color: [1.0, 0.8, 0.6],
+        intensity: 1.5,
+        range: 18.0,
     },));
     let mut tree = UiTree::new();
     let root = WidgetId::default();
@@ -38,8 +40,8 @@ fn test_light_card_declarative_structure() {
         .filter(|(_, n)| n.name.as_deref() == Some("NumericDrag"))
         .count();
     assert_eq!(
-        numeric_pills, 3,
-        "Light card must emit 3 numeric pills (Light Offset Y, Color R, Color G)"
+        numeric_pills, 6,
+        "Light card must emit 6 numeric pills (Light Offset Y, Color R/G/B, Intensity, Range)"
     );
 }
 

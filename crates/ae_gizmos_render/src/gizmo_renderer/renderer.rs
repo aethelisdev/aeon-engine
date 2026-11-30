@@ -68,6 +68,8 @@ pub struct GizmoRenderer {
     ring_vertex_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    pipeline_layout: wgpu::PipelineLayout,
+    shader: wgpu::ShaderModule,
     mesh_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     num_vertices: u32,
@@ -82,8 +84,9 @@ pub struct GizmoRenderer {
 }
 
 impl GizmoRenderer {
-    /// Creates a new `GizmoRenderer` with its own WGPU pipelines, uniform buffer,
-    /// and pre-populated Translate/Scale axis vertex buffers.
+    /// Creates a new `GizmoRenderer` configured for post-tonemap overlay rendering onto
+    /// `surface_format` with hardware `msaa_samples` and no depth-stencil attachment, along with
+    /// pre-populated Translate/Scale axis vertex buffers.
     #[must_use]
     pub fn new(
         device: &wgpu::Device,
@@ -170,18 +173,76 @@ impl GizmoRenderer {
             source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/gizmo.wgsl").into()),
         });
 
+        let (mesh_pipeline, line_pipeline) = Self::build_pipelines(
+            device,
+            &pipeline_layout,
+            &shader,
+            surface_format,
+            msaa_samples,
+        );
+
+        Self {
+            vertex_buffer,
+            rotate_vertex_buffer,
+            scale_vertex_buffer,
+            interaction_vertex_buffer,
+            ring_vertex_buffer,
+            uniform_buffer,
+            bind_group,
+            pipeline_layout,
+            shader,
+            mesh_pipeline,
+            line_pipeline,
+            num_vertices: vertices.len() as u32,
+            num_scale_vertices: scale_vertices.len() as u32,
+            last_translate_state: (ActiveAxis::None, ActiveAxis::None),
+            last_scale_state: (ActiveAxis::None, ActiveAxis::None),
+            prepared_mode: GizmoMode::Select,
+            ring_draw_len: 0,
+            rotate_draw_len: 0,
+            pie_draw_len: 0,
+            interaction_lines_len: 0,
+        }
+    }
+
+    /// Rebuilds the gizmo mesh and line pipelines when Pass 3 overlay MSAA samples change
+    /// without reallocating GPU vertex or uniform buffers.
+    pub fn rebuild_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        msaa_samples: u32,
+    ) {
+        let (mesh_pipeline, line_pipeline) = Self::build_pipelines(
+            device,
+            &self.pipeline_layout,
+            &self.shader,
+            surface_format,
+            msaa_samples,
+        );
+        self.mesh_pipeline = mesh_pipeline;
+        self.line_pipeline = line_pipeline;
+    }
+
+    fn build_pipelines(
+        device: &wgpu::Device,
+        pipeline_layout: &wgpu::PipelineLayout,
+        shader: &wgpu::ShaderModule,
+        surface_format: wgpu::TextureFormat,
+        msaa_samples: u32,
+    ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
         let create_pipeline = |topology: wgpu::PrimitiveTopology| -> wgpu::RenderPipeline {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Gizmo Pipeline"),
-                layout: Some(&pipeline_layout),
+                layout: Some(pipeline_layout),
                 vertex: wgpu::VertexState {
-                    module: &shader,
+                    module: shader,
                     entry_point: Some("vs_main"),
                     buffers: &[Some(gizmo_vertex_layout())],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
-                    module: &shader,
+                    module: shader,
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: surface_format,
@@ -195,21 +256,7 @@ impl GizmoRenderer {
                     cull_mode: None,
                     ..Default::default()
                 },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Always),
-                    stencil: wgpu::StencilState::default(),
-                    bias: if topology == wgpu::PrimitiveTopology::TriangleList {
-                        wgpu::DepthBiasState {
-                            constant: -10000,
-                            slope_scale: -1.0,
-                            clamp: 0.0,
-                        }
-                    } else {
-                        wgpu::DepthBiasState::default()
-                    },
-                }),
+                depth_stencil: None,
                 multisample: wgpu::MultisampleState {
                     count: msaa_samples.max(1),
                     mask: !0,
@@ -220,29 +267,10 @@ impl GizmoRenderer {
             })
         };
 
-        let mesh_pipeline = create_pipeline(wgpu::PrimitiveTopology::TriangleList);
-        let line_pipeline = create_pipeline(wgpu::PrimitiveTopology::LineList);
-
-        Self {
-            vertex_buffer,
-            rotate_vertex_buffer,
-            scale_vertex_buffer,
-            interaction_vertex_buffer,
-            ring_vertex_buffer,
-            uniform_buffer,
-            bind_group,
-            mesh_pipeline,
-            line_pipeline,
-            num_vertices: vertices.len() as u32,
-            num_scale_vertices: scale_vertices.len() as u32,
-            last_translate_state: (ActiveAxis::None, ActiveAxis::None),
-            last_scale_state: (ActiveAxis::None, ActiveAxis::None),
-            prepared_mode: GizmoMode::Select,
-            ring_draw_len: 0,
-            rotate_draw_len: 0,
-            pie_draw_len: 0,
-            interaction_lines_len: 0,
-        }
+        (
+            create_pipeline(wgpu::PrimitiveTopology::TriangleList),
+            create_pipeline(wgpu::PrimitiveTopology::LineList),
+        )
     }
 
     /// Prepares GPU uniforms and uploads all dynamic vertex buffers for an upcoming

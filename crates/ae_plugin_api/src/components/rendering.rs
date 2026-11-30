@@ -270,3 +270,69 @@ impl Default for LodGroup {
         }
     }
 }
+
+/// Linear HDR self-illumination component driving bloom and glowing material surfaces.
+///
+/// Serialized through `ComponentRegistry` and packed per-instance into `ae_pbr::Instance::emissive`
+/// so any `Shape`, `ModelId`, or sprite entity can radiate physical light above `1.0`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Emissive {
+    /// Linear RGB emission tint (`[r, g, b]`, default white `[1.0, 1.0, 1.0]`).
+    pub color: [f32; 3],
+    /// HDR luminance intensity multiplier (`>= 0.0`, default `2.0`).
+    pub intensity: f32,
+}
+
+impl Default for Emissive {
+    fn default() -> Self {
+        Self {
+            color: [1.0, 1.0, 1.0],
+            intensity: 2.0,
+        }
+    }
+}
+
+impl Emissive {
+    /// Constructs an [`Emissive`] component with explicit linear RGB tint and HDR multiplier.
+    #[must_use]
+    pub const fn new(color: [f32; 3], intensity: f32) -> Self {
+        Self { color, intensity }
+    }
+
+    /// Computes sanitized linear HDR RGB output (`color * intensity`), clamping non-finite and negative lanes to `0.0`.
+    #[must_use]
+    pub fn hdr_color(self) -> [f32; 3] {
+        let scale = if self.intensity.is_finite() && self.intensity > 0.0 {
+            self.intensity
+        } else {
+            0.0
+        };
+        [
+            sanitize_emissive_lane(self.color[0]) * scale,
+            sanitize_emissive_lane(self.color[1]) * scale,
+            sanitize_emissive_lane(self.color[2]) * scale,
+        ]
+    }
+}
+
+const fn sanitize_emissive_lane(v: f32) -> f32 {
+    if v.is_finite() && v > 0.0 { v } else { 0.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Emissive;
+
+    #[test]
+    fn test_emissive_hdr_color_scales_and_clamps_invalid_lanes() {
+        let glow = Emissive::new([0.25, 0.5, 1.0], 4.0);
+        assert_eq!(glow.hdr_color(), [1.0, 2.0, 4.0]);
+
+        // Negative or non-finite values must collapse cleanly without propagating NaN/Inf.
+        let bad = Emissive::new([-1.0, f32::NAN, f32::INFINITY], 3.0);
+        assert_eq!(bad.hdr_color(), [0.0, 0.0, 0.0]);
+
+        let bad_intensity = Emissive::new([1.0, 1.0, 1.0], f32::NAN);
+        assert_eq!(bad_intensity.hdr_color(), [0.0, 0.0, 0.0]);
+    }
+}

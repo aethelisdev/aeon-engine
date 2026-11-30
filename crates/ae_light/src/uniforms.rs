@@ -6,9 +6,23 @@
 //! All structures satisfy 16-byte WebGPU uniform alignment invariants and implement `bytemuck::Pod`
 //! without requiring a `wgpu` dependency.
 
-/// GPU uniform buffer layout for scene directional lighting, ambient fill, and atmospheric fog.
+/// Maximum active HDR point lights uploaded per frame inside [`LightUniform`].
+pub const MAX_POINT_LIGHTS: usize = 8;
+
+/// GPU-aligned point light record (`32` bytes) packed inside [`LightUniform`].
+#[repr(C)]
+#[derive(Debug, Copy, Clone, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct PointLightUniform {
+    /// World-space position (`xyz`) and smooth falloff radius (`w`).
+    pub position_range: [f32; 4],
+    /// Linear RGB tint (`rgb`) and HDR emission intensity multiplier (`w`).
+    pub color_intensity: [f32; 4],
+}
+
+/// GPU uniform buffer layout for scene directional lighting, ambient fill, fog, and point lights.
 ///
-/// Matches the WGSL `Light` uniform layout across `shader.wgsl`, `grid_shader.wgsl`, and `sprite_shader.wgsl`.
+/// Matches the `320`-byte WGSL `Light` uniform layout in `shader.wgsl`, while remaining layout-compatible
+/// with shaders reading only the leading 48–64 bytes (`grid_shader.wgsl`, `sprite_shader.wgsl`).
 #[repr(C)]
 #[derive(Debug, Copy, Clone, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LightUniform {
@@ -18,14 +32,16 @@ pub struct LightUniform {
     pub grid_scale: f32,
     /// Direct directional light RGB color and intensity multiplier.
     pub color: [f32; 3],
-    /// Explicit 16-byte WebGPU uniform padding.
-    pub _padding2: u32,
+    /// Number of active entries inside [`Self::point_lights`] (`0..=MAX_POINT_LIGHTS`).
+    pub point_light_count: u32,
     /// Ambient environment fill RGB color.
     pub ambient_color: [f32; 3],
     /// Explicit 16-byte WebGPU uniform padding.
     pub _padding3: u32,
     /// Distance fog parameters: `[r, g, b, distance]` (`distance == 0.0` disables fog).
     pub fog_params: [f32; 4],
+    /// Active HDR point lights (`xyz = world pos`, `w = range`, `rgb = tint`, `w = intensity`).
+    pub point_lights: [PointLightUniform; MAX_POINT_LIGHTS],
 }
 
 impl Default for LightUniform {
@@ -34,10 +50,11 @@ impl Default for LightUniform {
             direction: [0.0, 1.0, 0.0],
             grid_scale: 1.0,
             color: [1.0, 1.0, 1.0],
-            _padding2: 0,
+            point_light_count: 0,
             ambient_color: [0.1, 0.1, 0.15],
             _padding3: 0,
             fog_params: [0.0; 4],
+            point_lights: [PointLightUniform::default(); MAX_POINT_LIGHTS],
         }
     }
 }
@@ -144,8 +161,8 @@ mod tests {
     fn test_gpu_uniform_sizes_and_16_byte_alignment() {
         assert_eq!(
             std::mem::size_of::<LightUniform>(),
-            64,
-            "LightUniform must match 64-byte WGSL uniform layout"
+            320,
+            "LightUniform must match 320-byte WGSL uniform layout"
         );
         assert_eq!(std::mem::size_of::<LightUniform>() % 16, 0);
 

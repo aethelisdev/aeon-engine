@@ -47,6 +47,70 @@ pub fn select_scene_hdr_format(
     }
 }
 
+/// Resolves the highest supported MSAA sample count (`1`, `2`, or `4`) up to `requested`
+/// from `features` for overlay resolve attachments.
+///
+/// Requires `RENDER_ATTACHMENT`, `TEXTURE_BINDING`, and `MULTISAMPLE_RESOLVE` for any sample count
+/// above `1`; falls back cleanly (`4 -> 2 -> 1`) when higher tiers are unsupported.
+#[must_use]
+pub const fn choose_supported_overlay_msaa(
+    features: wgpu::TextureFormatFeatures,
+    requested: u32,
+) -> u32 {
+    let sanitized = sanitize_msaa_samples(requested);
+    if sanitized <= 1 {
+        return 1;
+    }
+    let can_resolve = features
+        .allowed_usages
+        .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        && features
+            .allowed_usages
+            .contains(wgpu::TextureUsages::TEXTURE_BINDING)
+        && features
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE);
+    if !can_resolve {
+        return 1;
+    }
+    if sanitized >= 4
+        && features
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4)
+    {
+        return 4;
+    }
+    if features
+        .flags
+        .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X2)
+    {
+        return 2;
+    }
+    1
+}
+
+/// Queries `adapter` capabilities for `surface_format` and returns the highest supported overlay
+/// MSAA sample count up to `requested`.
+#[must_use]
+pub fn select_overlay_msaa_samples(
+    adapter: &wgpu::Adapter,
+    surface_format: wgpu::TextureFormat,
+    requested: u32,
+) -> u32 {
+    choose_supported_overlay_msaa(
+        adapter.get_texture_format_features(surface_format),
+        requested,
+    )
+}
+
+/// Clamps `requested` MSAA samples against a pre-validated hardware capability ceiling `max_supported`.
+#[must_use]
+pub const fn clamp_msaa_samples(requested: u32, max_supported: u32) -> u32 {
+    let req = sanitize_msaa_samples(requested);
+    let cap = sanitize_msaa_samples(max_supported);
+    if req < cap { req } else { cap }
+}
+
 /// Returns the uncompressed texel byte stride for VRAM estimation.
 #[must_use]
 pub const fn format_bytes_per_pixel(format: wgpu::TextureFormat) -> usize {
@@ -211,9 +275,9 @@ pub(crate) fn create_target_texture_and_view(
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_BLOOM_MIPS, SCENE_HDR_FORMAT, compute_bloom_mip_dimensions,
-        estimate_post_process_vram_bytes, format_bytes_per_pixel, sanitize_bloom_intensity,
-        sanitize_msaa_samples, supports_hdr_scene_format,
+        MAX_BLOOM_MIPS, SCENE_HDR_FORMAT, choose_supported_overlay_msaa, clamp_msaa_samples,
+        compute_bloom_mip_dimensions, estimate_post_process_vram_bytes, format_bytes_per_pixel,
+        sanitize_bloom_intensity, sanitize_msaa_samples, supports_hdr_scene_format,
     };
 
     #[test]
@@ -295,5 +359,46 @@ mod tests {
             estimate_post_process_vram_bytes(0, 0, 0, SCENE_HDR_FORMAT),
             20
         );
+    }
+
+    #[test]
+    fn test_choose_supported_overlay_msaa_and_clamp() {
+        let full = wgpu::TextureFormatFeatures {
+            allowed_usages: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            flags: wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X2
+                | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4
+                | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+        };
+        assert_eq!(choose_supported_overlay_msaa(full, 4), 4);
+        assert_eq!(choose_supported_overlay_msaa(full, 8), 4);
+        assert_eq!(choose_supported_overlay_msaa(full, 2), 2);
+        assert_eq!(choose_supported_overlay_msaa(full, 1), 1);
+        assert_eq!(choose_supported_overlay_msaa(full, 0), 1);
+
+        // Falls back 4x -> 2x when only X2 is advertised.
+        let only_x2 = wgpu::TextureFormatFeatures {
+            allowed_usages: full.allowed_usages,
+            flags: wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X2
+                | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+        };
+        assert_eq!(choose_supported_overlay_msaa(only_x2, 4), 2);
+
+        // Falls back to 1x when resolve or texture binding is missing.
+        let no_resolve = wgpu::TextureFormatFeatures {
+            allowed_usages: full.allowed_usages,
+            flags: wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4,
+        };
+        assert_eq!(choose_supported_overlay_msaa(no_resolve, 4), 1);
+
+        let no_tex_binding = wgpu::TextureFormatFeatures {
+            allowed_usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            flags: full.flags,
+        };
+        assert_eq!(choose_supported_overlay_msaa(no_tex_binding, 4), 1);
+
+        assert_eq!(clamp_msaa_samples(4, 2), 2);
+        assert_eq!(clamp_msaa_samples(2, 4), 2);
+        assert_eq!(clamp_msaa_samples(0, 4), 1);
     }
 }

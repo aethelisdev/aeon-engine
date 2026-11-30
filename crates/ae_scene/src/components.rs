@@ -202,8 +202,8 @@ pub fn modify_light_color(world: &mut World, entity: Entity, color: [f32; 3]) {
         let _ = world.insert_one(
             entity,
             Light {
-                position: [0.0, 0.0, 0.0],
                 color,
+                ..Light::default()
             },
         );
     }

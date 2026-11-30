@@ -7,7 +7,7 @@
 //! [`LightUniform`] state from environment configuration without touching GPU handles.
 
 use crate::settings::SkyQuality;
-use crate::uniforms::{LightUniform, SkyUniform};
+use crate::uniforms::{LightUniform, MAX_POINT_LIGHTS, PointLightUniform, SkyUniform};
 
 /// High-level environment, solar, procedural cloud, and fog configuration.
 ///
@@ -200,7 +200,7 @@ pub fn evaluate_environment(
             1.0
         },
         color: light_color,
-        _padding2: 0,
+        point_light_count: 0,
         ambient_color,
         _padding3: 0,
         fog_params: [
@@ -209,6 +209,7 @@ pub fn evaluate_environment(
             horizon_color[2],
             fog_dist,
         ],
+        point_lights: [PointLightUniform::default(); MAX_POINT_LIGHTS],
     };
 
     EnvironmentEvaluation { sky, light }

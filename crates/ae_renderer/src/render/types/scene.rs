@@ -5,7 +5,7 @@
 //!
 //! Extracts visible entities from the ECS World into GPU-ready instances, applying spatial-partitioned frustum culling.
 
-use ae_light::LightUniform;
+use ae_light::{LightUniform, MAX_POINT_LIGHTS, PointLightUniform};
 use ae_pbr::{Instance, RenderInstanceItem};
 
 /// Reusable scratch buffers avoiding per-frame heap allocations during [`RenderScene`] extraction.
@@ -14,6 +14,7 @@ pub struct RenderSceneScratch {
     visible_set: std::collections::HashSet<ae_ecs::Entity>,
     entity_id_map: std::collections::HashMap<ae_ecs::Entity, f32>,
     model_vec_pool: Vec<Vec<RenderInstanceItem>>,
+    point_light_scratch: Vec<(f32, PointLightUniform)>,
 }
 
 /// Abstract representation of the scene to decouple RenderState from ECS.
@@ -309,6 +310,7 @@ impl RenderScene {
                 Option<&ae_plugin_api::Rotation>,
                 Option<&ae_plugin_api::Scale>,
                 Option<&ae_plugin_api::Color>,
+                Option<&ae_plugin_api::Emissive>,
                 Option<&ae_plugin_api::ModelId>,
                 Option<&ae_plugin_api::Shape>,
                 Option<&ae_plugin_api::SpriteId>,
@@ -322,6 +324,7 @@ impl RenderScene {
                 rot,
                 scale,
                 color,
+                emissive,
                 model_id,
                 shape,
                 sprite_id,
@@ -349,10 +352,12 @@ impl RenderScene {
                 } else {
                     base_color
                 };
+                let emissive_rgb = emissive.map_or([0.0; 3], |em| em.hdr_color());
 
                 let instance = Instance {
                     model_matrix: Into::<[[f32; 4]; 4]>::into(model_matrix),
                     color: final_color,
+                    emissive: [emissive_rgb[0], emissive_rgb[1], emissive_rgb[2], 1.0],
                 };
 
                 let mut active_model_handle = model_id.map(|m| m.0);
@@ -446,6 +451,60 @@ impl RenderScene {
         }
 
         self.culled_entities_count = total_ents.saturating_sub(self.visible_entities.len()) as u32;
+        Self::collect_point_lights_into(
+            world,
+            camera,
+            &mut scratch.point_light_scratch,
+            &mut self.light_uniform,
+        );
+    }
+
+    fn collect_point_lights_into(
+        world: &ae_ecs::World,
+        camera: &ae_camera::Camera,
+        scratch: &mut Vec<(f32, PointLightUniform)>,
+        out_uniform: &mut LightUniform,
+    ) {
+        scratch.clear();
+        let cam_pos = camera.position_vec3();
+
+        for (pos, light, global_transform, hidden) in world
+            .query::<(
+                &ae_plugin_api::Position,
+                &ae_light::Light,
+                Option<&ae_plugin_api::GlobalTransform>,
+                Option<&ae_plugin_api::Hidden>,
+            )>()
+            .iter()
+        {
+            if hidden.is_some() {
+                continue;
+            }
+            let world_matrix =
+                ae_transform::resolve_world_matrix(global_transform, Some(pos), None, None);
+            let entity_pos = [world_matrix.w.x, world_matrix.w.y, world_matrix.w.z];
+            let Some(gpu_light) = light.sanitized_point_params(entity_pos) else {
+                continue;
+            };
+            let dx = gpu_light.position_range[0] - cam_pos.x;
+            let dy = gpu_light.position_range[1] - cam_pos.y;
+            let dz = gpu_light.position_range[2] - cam_pos.z;
+            let dist_sq = dx * dx + dy * dy + dz * dz;
+            scratch.push((dist_sq, gpu_light));
+        }
+
+        if scratch.len() > MAX_POINT_LIGHTS {
+            scratch.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        let count = scratch.len().min(MAX_POINT_LIGHTS);
+        out_uniform.point_light_count = count as u32;
+        for (slot, (_, entry)) in out_uniform
+            .point_lights
+            .iter_mut()
+            .zip(scratch.iter().take(count))
+        {
+            *slot = *entry;
+        }
     }
 }
 
@@ -574,5 +633,85 @@ mod tests {
         assert!(scene.transparent_objs.is_empty());
         assert!(scene.visible_entities.is_empty());
         assert_eq!(scene.transparent_objs.capacity(), cap_first);
+    }
+
+    #[test]
+    fn test_extract_emissive_and_nearest_point_lights_skip_hidden_or_disabled() {
+        let camera = ae_camera::Camera {
+            position: cgmath::Point3::new(0.0, 1.0, 0.0),
+            yaw: cgmath::Rad(0.0),
+            pitch: cgmath::Rad(0.0),
+            aspect: 16.0 / 9.0,
+            fovy: 45.0,
+            znear: 0.1,
+            zfar: 1000.0,
+            mode: ae_camera::ProjectionMode::Perspective,
+            ortho_scale: 10.0,
+            target: cgmath::Point3::new(1.0, 1.0, 0.0),
+        };
+        let assets = crate::asset::AssetManager::new();
+        let selected = std::collections::HashSet::new();
+        let grid = ae_transform::SpatialGrid::new(128.0);
+
+        let mut world = ae_ecs::World::new();
+        world.spawn((
+            ae_plugin_api::Position::new(2.0, 1.0, 0.0),
+            ae_plugin_api::Shape::Cube,
+            ae_plugin_api::Emissive::new([0.2, 0.8, 1.0], 5.0),
+        ));
+        // Spawn 10 lights + 1 hidden + 1 zero-intensity -> must pick nearest 8 valid entries.
+        world.spawn((
+            ae_plugin_api::Position::new(1.0, 1.0, 0.0),
+            ae_plugin_api::Hidden,
+            ae_light::Light {
+                intensity: 10.0,
+                ..Default::default()
+            },
+        ));
+        world.spawn((
+            ae_plugin_api::Position::new(1.5, 1.0, 0.0),
+            ae_light::Light {
+                intensity: 0.0,
+                ..Default::default()
+            },
+        ));
+        for i in 1..=10_u32 {
+            world.spawn((
+                ae_plugin_api::Position::new(i as f32 * 2.0, 1.0, 0.0),
+                ae_light::Light {
+                    color: [1.0, 0.5, 0.0],
+                    intensity: i as f32,
+                    range: 20.0,
+                    ..Default::default()
+                },
+            ));
+        }
+
+        let mut scene = RenderScene::default();
+        let mut scratch = RenderSceneScratch::default();
+        scene.extract_into_with_scratch(
+            &RenderSceneExtractParams {
+                world: &world,
+                camera: &camera,
+                asset_manager: &assets,
+                selected_entities: &selected,
+                active_entity: None,
+                spatial_grid: &grid,
+            },
+            &mut scratch,
+        );
+
+        assert_eq!(scene.cube_instances.len(), 1);
+        assert_eq!(
+            scene.cube_instances[0].instance.emissive,
+            [1.0, 4.0, 5.0, 1.0]
+        );
+        assert_eq!(
+            scene.light_uniform.point_light_count,
+            MAX_POINT_LIGHTS as u32
+        );
+        // Nearest valid light at x = 2.0 (intensity = 1.0) must come first.
+        assert_eq!(scene.light_uniform.point_lights[0].position_range[0], 2.0);
+        assert_eq!(scene.light_uniform.point_lights[0].color_intensity[3], 1.0);
     }
 }

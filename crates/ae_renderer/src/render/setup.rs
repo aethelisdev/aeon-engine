@@ -215,6 +215,12 @@ impl RenderState {
             ae_pbr::vertex_buffer_layout(),
             ae_pbr::Instance::desc(),
         );
+        let overlay_msaa_cap =
+            ae_post_process::select_overlay_msaa_samples(&adapter, config.format, 4);
+        let initial_overlay_msaa =
+            ae_post_process::clamp_msaa_samples(initial_msaa, overlay_msaa_cap);
+        let editor_overlay =
+            ae_post_process::MsaaOverlayPass::new(&device, config.format, initial_overlay_msaa);
 
         let default_white_cpu = ae_texture::FallbackTextureGenerator::white_1x1();
         let default_white_texture = crate::render::resources::upload_raw_texture(
@@ -241,6 +247,8 @@ impl RenderState {
             post_process,
             shadow,
             outline,
+            editor_overlay,
+            overlay_msaa_cap,
             graphics_settings,
             last_viewport_rect: ViewportRect::default(),
             supported_present_modes,
@@ -290,6 +298,17 @@ impl RenderState {
     #[must_use]
     pub fn has_surface(&self) -> bool {
         self.surface.is_some()
+    }
+
+    /// Returns the effective hardware MSAA sample count used by the Pass 3 post-tonemap editor overlay target.
+    ///
+    /// Clamped between the active user `graphics_settings.msaa_samples` and adapter support for `config.format`.
+    #[must_use]
+    pub const fn editor_overlay_msaa_samples(&self) -> u32 {
+        ae_post_process::clamp_msaa_samples(
+            self.graphics_settings.msaa_samples,
+            self.overlay_msaa_cap,
+        )
     }
 
     /// Reconfigures the surface and resizes all render targets (MSAA, depth, bloom)

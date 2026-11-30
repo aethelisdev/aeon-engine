@@ -420,21 +420,18 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         }
         EngineUiAction::ModifyLightColor(ent, old, color) => {
             scene_comp::modify_light_color(&mut engine.core.world, ent, color);
-            let light_pos = engine
+            let existing = engine
                 .core
                 .world
                 .get_copied::<ae_light::Light>(ent)
-                .map_or([0.0, 0.0, 0.0], |light| light.position);
+                .unwrap_or_default();
             push_property_undo(&mut engine.editor, ent, old != color, || {
                 ae_editor::undo_redo::Property::Light(
                     ae_light::Light {
-                        position: light_pos,
                         color: old,
+                        ..existing
                     },
-                    ae_light::Light {
-                        position: light_pos,
-                        color,
-                    },
+                    ae_light::Light { color, ..existing },
                 )
             });
             (false, true)

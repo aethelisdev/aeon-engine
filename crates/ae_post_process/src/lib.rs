@@ -6,14 +6,17 @@
 
 pub mod bloom;
 pub mod outline;
+pub mod overlay_composite;
 pub mod system;
 pub mod targets;
 
 pub use bloom::{BloomBlendMode, BloomParams, TonemapMode, compute_mip_energy_norm};
 pub use outline::{OutlineMaskPassRecorder, OutlineUniforms, SelectionOutlinePass};
+pub use overlay_composite::MsaaOverlayPass;
 pub use system::PostProcessSystem;
 pub use targets::{
-    MAX_BLOOM_MIPS, POST_PROCESS_DEPTH_FORMAT, SCENE_HDR_FORMAT, compute_bloom_mip_dimensions,
-    estimate_post_process_vram_bytes, format_bytes_per_pixel, sanitize_bloom_intensity,
-    sanitize_msaa_samples, select_scene_hdr_format, supports_hdr_scene_format,
+    MAX_BLOOM_MIPS, POST_PROCESS_DEPTH_FORMAT, SCENE_HDR_FORMAT, choose_supported_overlay_msaa,
+    clamp_msaa_samples, compute_bloom_mip_dimensions, estimate_post_process_vram_bytes,
+    format_bytes_per_pixel, sanitize_bloom_intensity, sanitize_msaa_samples,
+    select_overlay_msaa_samples, select_scene_hdr_format, supports_hdr_scene_format,
 };

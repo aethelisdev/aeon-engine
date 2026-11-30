@@ -94,6 +94,8 @@ pub fn spawn_default_3d_scene(world: &mut World) {
         ae_light::Light {
             position: [5.0, 15.0, 5.0],
             color: [1.0, 1.0, 0.9],
+            intensity: 1.0,
+            range: 25.0,
         },
         Position::new(5.0, 15.0, 5.0),
         Rotation::identity(),

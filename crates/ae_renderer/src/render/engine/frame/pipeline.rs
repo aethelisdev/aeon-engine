@@ -169,6 +169,29 @@ impl RenderState {
         });
     }
 
+    /// Parameters for recording Pass 3 post-tonemap editor overlays without borrowing `RenderState`.
+    fn encode_editor_overlay_pass(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        overlay_pass_state: &mut ae_post_process::MsaaOverlayPass,
+        target: (&wgpu::TextureView, u32, u32, u32),
+        editor_overlays: &[&dyn OverlayRenderer],
+    ) {
+        if editor_overlays.is_empty() {
+            return;
+        }
+        let (target_view, width, height, msaa_samples) = target;
+        overlay_pass_state.ensure_targets(device, width, height, msaa_samples);
+        {
+            let mut pass = overlay_pass_state.begin_overlay_pass(encoder, target_view);
+            for ov in editor_overlays {
+                ov.draw_overlay(queue, &mut pass);
+            }
+        }
+        overlay_pass_state.composite_if_needed(encoder, target_view);
+    }
+
     /// Executes the full frame render pipeline: shadow pass → main pass (sky, grid,
     /// opaque geometry, wireframe, sprites, overlays) → bloom/post-process → Iris UI.
     pub fn render(&mut self, params: RenderFrameParams<'_>) -> Result<(), RenderError> {
@@ -445,6 +468,7 @@ impl RenderState {
         self.uniforms.update_environment(
             &self.queue,
             &self.graphics_settings.to_environment_light_config(),
+            &scene.light_uniform,
         );
 
         // Shadow Cascades share the sun vector
@@ -548,10 +572,15 @@ impl RenderState {
 
         // BLOOM & POST PROCESS
         let post_timer = std::time::Instant::now();
-        let target_view = if let Some(vt) = &self.viewport_texture {
-            &vt.view
+        let overlay_msaa = self.editor_overlay_msaa_samples();
+        let (target_view, target_w, target_h) = if let Some(vt) = &self.viewport_texture {
+            (&vt.view, vt.width, vt.height)
         } else if let Some(early_surface) = &early_acquired_surface {
-            &early_surface.surface_view
+            (
+                &early_surface.surface_view,
+                early_surface.surface_size.0,
+                early_surface.surface_size.1,
+            )
         } else {
             return Ok(());
         };
@@ -571,31 +600,15 @@ impl RenderState {
             asset_manager,
         );
 
-        // PASS 3: POST-TONEMAP UNLIT EDITOR OVERLAYS (Gizmo handles & HUD widgets)
-        // Renders directly onto target_view to bypass exposure tonemapping and bloom,
-        // ensuring 100% saturated, crisp, unlit sRGB vector colors on top of silhouettes.
-        if !editor_overlays.is_empty() {
-            let mut overlay_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("3D Editor Overlay Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-
-            for ov in editor_overlays {
-                ov.draw_overlay(&self.queue, &mut overlay_pass);
-            }
-        }
+        // PASS 3: POST-TONEMAP UNLIT EDITOR OVERLAYS (4x MSAA isolated resolve + composite)
+        Self::encode_editor_overlay_pass(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &mut self.editor_overlay,
+            (target_view, target_w, target_h, overlay_msaa),
+            editor_overlays,
+        );
         let post_process_pass_record_ms = post_timer.elapsed().as_secs_f32() * 1000.0;
 
         // Acquire swapchain surface now if it was deferred during decoupled viewport rendering
@@ -685,11 +698,12 @@ impl RenderState {
 
         // Pass 2: Render 2D Sprite Viewport Pass
         let main_timer = std::time::Instant::now();
-        let target_view = self
+        let overlay_msaa = self.editor_overlay_msaa_samples();
+        let (target_view, target_w, target_h) = self
             .viewport_texture
             .as_ref()
-            .map(|vt| &vt.view)
-            .unwrap_or(&surface_view);
+            .map(|vt| (&vt.view, vt.width, vt.height))
+            .unwrap_or((&surface_view, surface_size.0, surface_size.1));
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -713,10 +727,15 @@ impl RenderState {
             for ov in overlays {
                 ov.draw_overlay(&self.queue, &mut pass);
             }
-            for ov in editor_overlays {
-                ov.draw_overlay(&self.queue, &mut pass);
-            }
         }
+        Self::encode_editor_overlay_pass(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &mut self.editor_overlay,
+            (target_view, target_w, target_h, overlay_msaa),
+            editor_overlays,
+        );
         let main_opaque_pass_record_ms = main_timer.elapsed().as_secs_f32() * 1000.0;
 
         // Reset 3D render stats for 2D mode

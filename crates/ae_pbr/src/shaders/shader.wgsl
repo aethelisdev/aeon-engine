@@ -13,13 +13,23 @@ struct InstanceInput {
     @location(4) model_matrix_2: vec4<f32>,
     @location(5) model_matrix_3: vec4<f32>,
     @location(7) color: vec4<f32>,
+    @location(9) emissive: vec4<f32>,
+}
+
+struct PointLight {
+    position_range: vec4<f32>,
+    color_intensity: vec4<f32>,
 }
 
 struct Light {
     direction: vec3<f32>, // A normalized vector pointing TOWARDS the sun source
+    grid_scale: f32,
     color: vec3<f32>,
+    point_light_count: u32,
     ambient_color: vec3<f32>,
+    _padding3: u32,
     fog_params: vec4<f32>,
+    point_lights: array<PointLight, 8>,
 }
 
 @group(1) @binding(0)
@@ -58,8 +68,9 @@ struct VertexOutput {
     @location(0) color: vec4<f32>,
     @location(1) world_pos: vec3<f32>,
     @location(2) world_normal: vec3<f32>,
-    @location(3) frag_pos_light_space: vec4<f32>, // unused explicitly now
+    @location(3) frag_pos_light_space: vec4<f32>,
     @location(4) uv: vec2<f32>,
+    @location(5) emissive: vec3<f32>,
 }
 
 @vertex
@@ -86,164 +97,142 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> VertexOutput {
     let inv_trans = mat3x3<f32>(cross0, cross1, cross2);
     out.world_normal = normalize(sign(det) * (inv_trans * model.normal));
     out.uv = model.uv;
+    out.emissive = max(instance.emissive.rgb, vec3<f32>(0.0));
     return out;
 }
 
 // PCF shadow sampling
 fn sample_shadow_pcf(world_pos: vec3<f32>) -> f32 {
     if light_space.shadow_enabled == 0u {
-        return 1.0; 
-    }
-
-    let cascades = i32(light_space.cascade_count);
-    if cascades <= 0 {
         return 1.0;
     }
 
-    let dist = distance(world_pos, camera.camera_pos.xyz);
-    var cascade_idx: i32 = -1;
-    for (var i: i32 = 0; i < cascades; i += 1) {
-        if dist < light_space.cascade_splits[i] {
-            cascade_idx = i;
-            break;
-        }
+    let cam_dist = distance(world_pos, camera.camera_pos.xyz);
+    var cascade_idx: i32 = 3;
+    let count = i32(light_space.cascade_count);
+    if count > 0 && cam_dist < light_space.cascade_splits.x {
+        cascade_idx = 0;
+    } else if count > 1 && cam_dist < light_space.cascade_splits.y {
+        cascade_idx = 1;
+    } else if count > 2 && cam_dist < light_space.cascade_splits.z {
+        cascade_idx = 2;
+    } else if count <= 1 {
+        cascade_idx = 0;
+    } else if count == 2 {
+        cascade_idx = 1;
+    } else if count == 3 {
+        cascade_idx = 2;
     }
 
-    // Distance exceeds furthest active cascade split distance (outside shadow range)
-    if cascade_idx < 0 {
+    if cascade_idx >= 3 && cam_dist > light_space.cascade_splits.w {
         return 1.0;
     }
 
-    let frag_pos_light = light_space.matrices[cascade_idx] * vec4<f32>(world_pos, 1.0);
-    var proj = frag_pos_light.xyz / frag_pos_light.w;
-    let uv = vec2<f32>(proj.x * 0.5 + 0.5, -proj.y * 0.5 + 0.5);
+    let light_space_pos = light_space.matrices[cascade_idx] * vec4<f32>(world_pos, 1.0);
+    let proj_coords = light_space_pos.xyz / light_space_pos.w;
 
-    if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 {
+    let uv_x = proj_coords.x * 0.5 + 0.5;
+    let uv_y = proj_coords.y * -0.5 + 0.5;
+    let current_depth = proj_coords.z;
+
+    if uv_x < 0.0 || uv_x > 1.0 || uv_y < 0.0 || uv_y > 1.0 || current_depth > 1.0 || current_depth < 0.0 {
         return 1.0;
     }
 
-    let current_depth = proj.z - light_space.shadow_bias;
-    let radius = light_space.pcf_radius;
-
-    if radius == 0 {
-        return textureSampleCompare(shadow_map, shadow_sampler, uv, cascade_idx, current_depth);
-    }
-
+    let cascade_bias_mult = array<f32, 4>(1.0, 2.0, 4.0, 8.0);
+    let bias = light_space.shadow_bias * cascade_bias_mult[cascade_idx];
+    let dim = vec2<f32>(textureDimensions(shadow_map));
+    let texel_size = 1.0 / dim;
+    let r = light_space.pcf_radius;
     var shadow_sum = 0.0;
     var sample_count = 0.0;
-    let texel_size = 1.0 / 2048.0;
 
-    // Compile-time upper bound for the PCF kernel. FXC (DX12) requires
-    // loop bounds to be known at compile time for unrolling. The actual
-    // runtime radius is still respected via the inner continue guard.
-    const MAX_PCF: i32 = 4;
-
-    for (var x: i32 = -MAX_PCF; x <= MAX_PCF; x += 1) {
-        if (x < -radius || x > radius) { continue; }
-        for (var y: i32 = -MAX_PCF; y <= MAX_PCF; y += 1) {
-            if (y < -radius || y > radius) { continue; }
+    for (var x: i32 = -r; x <= r; x = x + 1) {
+        for (var y: i32 = -r; y <= r; y = y + 1) {
             let offset = vec2<f32>(f32(x), f32(y)) * texel_size;
-            shadow_sum += textureSampleCompare(shadow_map, shadow_sampler, uv + offset, cascade_idx, current_depth);
+            shadow_sum += textureSampleCompare(
+                shadow_map,
+                shadow_sampler,
+                vec2<f32>(uv_x, uv_y) + offset,
+                cascade_idx,
+                current_depth - bias
+            );
             sample_count += 1.0;
         }
     }
+
     return shadow_sum / sample_count;
+}
+
+fn evaluate_point_lights(world_pos: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    var total = vec3<f32>(0.0);
+    let active_count = min(light.point_light_count, 8u);
+    for (var idx: u32 = 0u; idx < active_count; idx = idx + 1u) {
+        let pl = light.point_lights[idx];
+        let to_light = pl.position_range.xyz - world_pos;
+        let dist_sq = dot(to_light, to_light);
+        let range = max(pl.position_range.w, 0.001);
+        let range_sq = range * range;
+        if dist_sq < range_sq {
+            let dist = sqrt(max(dist_sq, 1e-6));
+            let l_dir = to_light / dist;
+            let n_dot_l = max(dot(normal, l_dir), 0.0);
+            let ratio_sq = dist_sq / range_sq;
+            let smooth_window = max(1.0 - ratio_sq * ratio_sq, 0.0);
+            let atten = (smooth_window * smooth_window) / (1.0 + dist_sq);
+            total += pl.color_intensity.rgb * (pl.color_intensity.w * n_dot_l * atten);
+        }
+    }
+    return total;
+}
+
+fn shade_pbr_surface(in: VertexOutput, albedo: vec3<f32>) -> vec3<f32> {
+    let normal = normalize(in.world_normal);
+    let light_dir = normalize(light.direction);
+    let diff = max(dot(normal, light_dir), 0.0);
+    let shadow = sample_shadow_pcf(in.world_pos);
+
+    let direct_sun = light.color * (diff * shadow);
+    let point_fill = evaluate_point_lights(in.world_pos, normal);
+    var color_out = (light.ambient_color + direct_sun + point_fill) * albedo + in.emissive;
+
+    let fog_distance = light.fog_params.w;
+    if fog_distance > 50.0 {
+        let dist = distance(in.world_pos, camera.camera_pos.xyz);
+        let fog_factor = clamp((dist - 50.0) / (fog_distance - 50.0), 0.0, 1.0);
+        color_out = mix(color_out, light.fog_params.xyz, fog_factor);
+    }
+
+    return color_out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // 1. Scene Ambient Lighting (Derived from Sky Mood)
-    let ambient_color = light.ambient_color;
-
-    // 2. Direct Sun Illumination
-    let normal = normalize(in.world_normal);
-    let light_dir = normalize(light.direction);
-    
-    let diff = max(dot(normal, light_dir), 0.0);
-    let diffuse_color = light.color * diff;
-
-    // 3. Shadow factor [0.0 = full shadow, 1.0 = lit]
-    let shadow = sample_shadow_pcf(in.world_pos);
-
-    // 4. Sample Albedo / Diffuse Texture Map
     let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
-
-    // Combine lighting
-    var color_out = (ambient_color + diffuse_color * shadow) * in.color.rgb * tex_color.rgb;
-
-    // 4. Atmospheric Depth Fog
-    let fog_distance = light.fog_params.w;
-    if (fog_distance > 0.0) {
-        let dist = distance(in.world_pos, camera.camera_pos.xyz);
-        // Start fog at 50 units, fully occlude at fog_distance
-        let fog_factor = clamp((dist - 50.0) / (fog_distance - 50.0), 0.0, 1.0);
-        let fog_color = light.fog_params.xyz;
-        color_out = mix(color_out, fog_color, fog_factor);
-    }
-
-    return vec4<f32>(color_out, in.color.a);
+    let albedo = in.color.rgb * tex_color.rgb;
+    return vec4<f32>(shade_pbr_surface(in, albedo), in.color.a);
 }
 
 @fragment
 fn fs_cutout(in: VertexOutput) -> @location(0) vec4<f32> {
-    // 1. Sample Albedo / Diffuse Texture Map & discard transparent cutout background
     let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
     let alpha = in.color.a * tex_color.a;
-    if (alpha < 0.1) {
+    if alpha < 0.1 {
         discard;
     }
-
-    // 2. Scene Ambient & Direct Lighting
-    let ambient_color = light.ambient_color;
-    let normal = normalize(in.world_normal);
-    let light_dir = normalize(light.direction);
-    let diff = max(dot(normal, light_dir), 0.0);
-    let diffuse_color = light.color * diff;
-    let shadow = sample_shadow_pcf(in.world_pos);
-
-    var color_out = (ambient_color + diffuse_color * shadow) * in.color.rgb * tex_color.rgb;
-
-    // 3. Atmospheric Depth Fog
-    let fog_distance = light.fog_params.w;
-    if (fog_distance > 0.0) {
-        let dist = distance(in.world_pos, camera.camera_pos.xyz);
-        let fog_factor = clamp((dist - 50.0) / (fog_distance - 50.0), 0.0, 1.0);
-        let fog_color = light.fog_params.xyz;
-        color_out = mix(color_out, fog_color, fog_factor);
-    }
-
-    return vec4<f32>(color_out, 1.0);
+    let albedo = in.color.rgb * tex_color.rgb;
+    return vec4<f32>(shade_pbr_surface(in, albedo), 1.0);
 }
 
 @fragment
 fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
-    // 1. Sample Albedo / Diffuse Texture Map & discard transparent background
     let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
     let alpha = in.color.a * tex_color.a;
-    if (alpha < 0.05) {
+    if alpha < 0.05 {
         discard;
     }
-
-    // 2. Scene Ambient & Direct Lighting
-    let ambient_color = light.ambient_color;
-    let normal = normalize(in.world_normal);
-    let light_dir = normalize(light.direction);
-    let diff = max(dot(normal, light_dir), 0.0);
-    let diffuse_color = light.color * diff;
-    let shadow = sample_shadow_pcf(in.world_pos);
-
-    var color_out = (ambient_color + diffuse_color * shadow) * in.color.rgb * tex_color.rgb;
-
-    // 3. Atmospheric Depth Fog
-    let fog_distance = light.fog_params.w;
-    if (fog_distance > 0.0) {
-        let dist = distance(in.world_pos, camera.camera_pos.xyz);
-        let fog_factor = clamp((dist - 50.0) / (fog_distance - 50.0), 0.0, 1.0);
-        let fog_color = light.fog_params.xyz;
-        color_out = mix(color_out, fog_color, fog_factor);
-    }
-
-    return vec4<f32>(color_out, alpha);
+    let albedo = in.color.rgb * tex_color.rgb;
+    return vec4<f32>(shade_pbr_surface(in, albedo), alpha);
 }
 
 @fragment

@@ -21,37 +21,39 @@ pub use ae_core::modules::EngineMode as ActiveEngineMode;
 pub struct EditorGizmos {
     /// Interactive translation/rotation/scale gizmo state machine.
     pub transform: ae_gizmos::TransformGizmo,
-    /// WGPU forward-pass gizmo handle renderer.
+    /// WGPU post-tonemap gizmo handle renderer targeting Pass 3 `editor_overlays`.
     pub renderer: ae_gizmos_render::GizmoRenderer,
-    /// Editor sprite/light/camera icon billboard system.
+    /// Editor sprite/light/camera icon billboard system targeting Pass 3 `editor_overlays`.
     pub billboards: ae_gizmos_render::BillboardSystem,
-    /// Wireframe debug collider line renderer.
+    /// Wireframe debug collider line renderer targeting Pass 1 depth-tested `overlays`.
     pub debug: ae_gizmos_render::DebugRenderer,
     /// Render target format currently bound by `debug`'s pipeline (3D HDR vs 2D surface).
     debug_format: wgpu::TextureFormat,
 }
 
 impl EditorGizmos {
-    /// Allocates GPU gizmo, billboard, and debug wireframe renderers matching `scene_format`
-    /// (for 3D forward pass) and `debug_format` (for active 3D/2D dimension target).
+    /// Allocates GPU gizmo and billboard renderers for `surface_format` with `overlay_msaa`
+    /// (Pass 3 post-tonemap), and the depth-tested debug wireframe renderer for `debug_format`
+    /// with `scene_msaa` (Pass 1 active 3D/2D target).
     #[must_use]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        scene_format: wgpu::TextureFormat,
+        surface_format: wgpu::TextureFormat,
+        overlay_msaa: u32,
         debug_format: wgpu::TextureFormat,
-        msaa_samples: u32,
+        scene_msaa: u32,
     ) -> Self {
         Self {
             transform: ae_gizmos::TransformGizmo::new(),
-            renderer: ae_gizmos_render::GizmoRenderer::new(device, scene_format, msaa_samples),
+            renderer: ae_gizmos_render::GizmoRenderer::new(device, surface_format, overlay_msaa),
             billboards: ae_gizmos_render::BillboardSystem::new(
                 device,
                 queue,
-                scene_format,
-                msaa_samples,
+                surface_format,
+                overlay_msaa,
             ),
-            debug: ae_gizmos_render::DebugRenderer::new(device, debug_format, msaa_samples),
+            debug: ae_gizmos_render::DebugRenderer::new(device, debug_format, scene_msaa),
             debug_format,
         }
     }
@@ -74,19 +76,18 @@ impl EditorGizmos {
     pub fn rebuild_for_msaa(
         &mut self,
         device: &wgpu::Device,
-        scene_format: wgpu::TextureFormat,
+        surface_format: wgpu::TextureFormat,
+        overlay_msaa: u32,
         debug_format: wgpu::TextureFormat,
-        msaa_samples: u32,
-        editor: &EditorState,
+        scene_msaa: u32,
     ) {
-        self.renderer = ae_gizmos_render::GizmoRenderer::new(device, scene_format, msaa_samples);
-        self.transform.mode = editor.gizmo_mode;
-        self.transform.space = editor.gizmo_space;
-        self.debug
-            .rebuild_pipeline(device, debug_format, msaa_samples);
-        self.debug_format = debug_format;
+        self.renderer
+            .rebuild_pipeline(device, surface_format, overlay_msaa);
         self.billboards
-            .rebuild_pipeline(device, scene_format, msaa_samples);
+            .rebuild_pipeline(device, surface_format, overlay_msaa);
+        self.debug
+            .rebuild_pipeline(device, debug_format, scene_msaa);
+        self.debug_format = debug_format;
     }
 }
 
@@ -204,7 +205,8 @@ impl EditorSession {
         let gizmos = EditorGizmos::new(
             &render_state.device,
             &render_state.queue,
-            render_state.post_process.scene_format,
+            render_state.config.format,
+            render_state.editor_overlay_msaa_samples(),
             debug_format,
             render_state.post_process.msaa_samples,
         );

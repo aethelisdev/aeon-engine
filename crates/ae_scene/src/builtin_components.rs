@@ -257,6 +257,12 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
     ),
     builtin_entry!("Light", "Light", Rendering, ae_light::Light),
     builtin_entry!(
+        "Emissive",
+        "Emissive HDR Glow",
+        Rendering,
+        ae_plugin_api::Emissive
+    ),
+    builtin_entry!(
         "ModelId",
         "3D Model / Mesh",
         Rendering,
@@ -374,8 +380,8 @@ mod tests {
     fn test_all_builtin_components_spawn_detect_and_remove() {
         assert_eq!(
             BUILTIN_COMPONENTS.len(),
-            32,
-            "Built-in catalog must contain exactly 32 attachable ECS components"
+            33,
+            "Built-in catalog must contain exactly 33 attachable ECS components"
         );
 
         for entry in BUILTIN_COMPONENTS {

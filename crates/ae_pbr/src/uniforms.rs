@@ -152,8 +152,13 @@ impl SceneUniforms {
         );
     }
 
-    /// Synchronizes procedural sky and directional light uniforms via `ae_light::evaluate_environment`.
-    pub fn update_environment(&mut self, queue: &wgpu::Queue, config: &EnvironmentLightConfig) {
+    /// Synchronizes procedural sky, directional light, and dynamic point lights into GPU uniforms.
+    pub fn update_environment(
+        &mut self,
+        queue: &wgpu::Queue,
+        config: &EnvironmentLightConfig,
+        scene_lights: &LightUniform,
+    ) {
         let eval = evaluate_environment(
             config,
             self.start_time.elapsed().as_secs_f32(),
@@ -161,6 +166,8 @@ impl SceneUniforms {
         );
         self.sky_uniform = eval.sky;
         self.light_uniform = eval.light;
+        self.light_uniform.point_light_count = scene_lights.point_light_count;
+        self.light_uniform.point_lights = scene_lights.point_lights;
 
         queue.write_buffer(
             &self.sky_buffer,
