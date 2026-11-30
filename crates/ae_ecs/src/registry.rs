@@ -16,6 +16,31 @@ const FNV1A_OFFSET_BASIS_64: u64 = 0xcbf2_9ce4_8422_2325;
 /// Deterministic FNV-1a 64-bit prime multiplier constant.
 const FNV1A_PRIME_64: u64 = 0x0100_0000_01b3;
 
+struct Fnv1aIoWriter(u64);
+
+impl Fnv1aIoWriter {
+    #[inline]
+    fn feed_bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(FNV1A_PRIME_64);
+        }
+    }
+}
+
+impl std::io::Write for Fnv1aIoWriter {
+    #[inline]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.feed_bytes(buf);
+        Ok(buf.len())
+    }
+
+    #[inline]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Computes a deterministic 64-bit FNV-1a type hash from a canonical component type name.
 ///
 /// Used as the stable binary discriminator in length-prefixed component streams so
@@ -88,6 +113,10 @@ pub trait ComponentHandler: Send + Sync {
 
     /// Instantiates and attaches a default instance of this component onto `entity` in `world`.
     fn add_default(&self, world: &mut World, entity: Entity) -> Result<(), String>;
+
+    /// Folds the serialized state of this component on `entity` into the running 64-bit FNV-1a digest
+    /// without heap allocations (`postcard::to_io`), returning `true` when the component was present.
+    fn hash_component(&self, world: &World, entity: Entity, digest: &mut u64) -> bool;
 }
 
 type LegacyComponentDecoder<T> = Box<dyn Fn(&[u8]) -> Result<T, String> + Send + Sync>;
@@ -281,6 +310,20 @@ impl<T: Component + serde::Serialize + serde::de::DeserializeOwned + Clone> Comp
             ))
         }
     }
+
+    fn hash_component(&self, world: &World, entity: Entity, digest: &mut u64) -> bool {
+        let mut writer = Fnv1aIoWriter(*digest);
+        let hashed = world
+            .inspect::<T, _>(entity, |comp| {
+                writer.feed_bytes(&self.type_hash().to_le_bytes());
+                let _ = postcard::to_io(comp, &mut writer);
+            })
+            .is_ok();
+        if hashed {
+            *digest = writer.0;
+        }
+        hashed
+    }
 }
 
 /// Central registry storing registered component handlers for dynamic ECS operations.
@@ -397,6 +440,20 @@ impl ComponentRegistry {
     #[must_use]
     pub fn len(&self) -> usize {
         self.handlers.len()
+    }
+
+    /// Computes a zero-allocation deterministic 64-bit state digest over all registered components
+    /// currently attached to `entity`, or `None` if `entity` does not exist in `world`.
+    #[must_use]
+    pub fn hash_entity(&self, world: &World, entity: Entity) -> Option<u64> {
+        if !world.contains(entity) {
+            return None;
+        }
+        let mut digest = FNV1A_OFFSET_BASIS_64;
+        for handler in &self.handlers {
+            handler.hash_component(world, entity, &mut digest);
+        }
+        Some(digest)
     }
 
     /// Returns true if no component handlers are registered.
@@ -523,5 +580,49 @@ mod tests {
             .expect("NoDefaultShield registered");
         assert!(no_def.add_default(&mut world, e1).is_err());
         assert!(registry.get_by_name("NonExistent").is_none());
+    }
+
+    #[test]
+    fn test_hash_entity_detects_in_place_field_mutations_and_handles_dead_entities() {
+        #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+        struct ProbeState {
+            x: f32,
+            grounded: bool,
+        }
+
+        let mut registry = ComponentRegistry::new();
+        registry.register_with_default::<ProbeState>("ProbeState", ProbeState::default);
+
+        let mut world = World::new();
+        let ent = world.spawn((ProbeState {
+            x: 0.0,
+            grounded: false,
+        },));
+
+        // 1. Dangling / non-existent entity must return None
+        assert_eq!(registry.hash_entity(&world, Entity::DANGLING), None);
+
+        // 2. Identical state produces identical deterministic hash across calls
+        let h1 = registry.hash_entity(&world, ent).expect("live entity hash");
+        let h2 = registry.hash_entity(&world, ent).expect("live entity hash");
+        assert_eq!(h1, h2);
+
+        // 3. In-place mutation changes digest even though structural_revision is unchanged
+        let struct_before = world.structural_revision();
+        world
+            .mutate::<ProbeState, _>(ent, |s| {
+                s.x = 5.45;
+                s.grounded = true;
+            })
+            .expect("mutate probe");
+        assert_eq!(world.structural_revision(), struct_before);
+        let h_mut = registry
+            .hash_entity(&world, ent)
+            .expect("mutated entity hash");
+        assert_ne!(h_mut, h1);
+
+        // 4. Despawning invalidates hash back to None
+        assert!(world.despawn(ent).is_ok());
+        assert_eq!(registry.hash_entity(&world, ent), None);
     }
 }
