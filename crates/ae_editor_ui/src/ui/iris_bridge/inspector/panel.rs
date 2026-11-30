@@ -23,6 +23,11 @@ pub const TAG_INSPECTOR_CARDS_CONTAINER: u64 = 0xDAFF_0001;
 impl InspectorPanelState {
     /// Entrypoint invoked directly by [`irisui::workbench::ScopedPanelRegistry`].
     pub(crate) fn draw_panel(&mut self, scope: &mut UiScope<'_>, ctx: &mut EditorPanelContext<'_>) {
+        self.last_entity_fingerprint = Self::capture_fingerprint(
+            ctx.data.world,
+            ctx.data.editor_state.primary_selected(),
+            ctx.data.editor_state.component_registry,
+        );
         build_inspector_panel(
             scope,
             ctx.data.world,

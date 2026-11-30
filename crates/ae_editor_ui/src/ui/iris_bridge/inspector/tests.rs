@@ -438,3 +438,109 @@ fn test_inspector_layout_dual_engine_invariants_zero_jitter() {
     assert_eq!(after_save_prefab.width, 148.0);
     assert!((before_save_prefab.x - after_save_prefab.x).abs() < 1e-3);
 }
+
+#[test]
+fn test_inspector_live_sync_detects_play_transform_and_grounded_mutations() {
+    use std::time::{Duration, Instant};
+
+    let mut world = ae_ecs::World::new();
+    let entity = world.spawn((
+        Name("Player_Nexus".to_string()),
+        Position::new(0.0, 1.2, 10.0),
+        Rotation::identity(),
+        Scale::one(),
+        ae_plugin_api::CharacterController {
+            is_grounded: false,
+            ..Default::default()
+        },
+    ));
+    let registry = ae_scene::scene_component_registry();
+    let mut state = InspectorPanelState::default();
+    let t0 = Instant::now();
+    let interval = Duration::from_millis(33);
+
+    let render_once = |world: &ae_ecs::World, state: &mut InspectorPanelState| -> UiTree {
+        state.last_entity_fingerprint =
+            InspectorPanelState::capture_fingerprint(world, Some(entity), registry);
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root node");
+        let mut scope = UiScope::new(&mut tree, root);
+        scope
+            .panel("InspectorLiveHost")
+            .bounds(Rect::new(0.0, 0.0, 320.0, 900.0))
+            .show(|s| {
+                build_inspector_panel(s, world, Some(entity), &mut state.inspected_entity_name)
+            });
+        tree
+    };
+
+    // 1. Initial draw shows initial Position & "In Air"
+    let tree_initial = render_once(&world, &mut state);
+    assert!(
+        tree_initial
+            .iter()
+            .any(|(_, n)| n.name.as_deref() == Some("GroundedStatusText")
+                && n.text.as_deref() == Some("🛡 In Air")),
+        "Initial render must show '🛡 In Air'"
+    );
+    assert!(
+        !state.sync_live_changes_at(&world, Some(entity), registry, t0, interval),
+        "Unchanged state right after draw must not trigger redundant redraw"
+    );
+
+    // 2. Simulate Play-mode physics movement & landing without touching structural/history revision
+    let _ = world.mutate::<Position, _>(entity, |p| *p = Position::new(5.45, 0.65, -18.96));
+    let _ = world.mutate::<ae_plugin_api::CharacterController, _>(entity, |c| c.is_grounded = true);
+
+    assert!(
+        !state.sync_live_changes_at(
+            &world,
+            Some(entity),
+            registry,
+            t0 + Duration::from_millis(10),
+            interval,
+        ),
+        "Polls within the 33ms throttle window must be skipped"
+    );
+    assert!(
+        state.sync_live_changes_at(&world, Some(entity), registry, t0 + interval, interval),
+        "Due poll after Play mutation must invalidate Inspector"
+    );
+
+    // 3. Re-render displays updated coordinates & "Grounded", and stays quiet afterward
+    let tree_updated = render_once(&world, &mut state);
+    assert!(
+        tree_updated
+            .iter()
+            .any(|(_, n)| n.name.as_deref() == Some("GroundedStatusText")
+                && n.text.as_deref() == Some("🛡 Grounded")),
+        "Updated render must show '🛡 Grounded'"
+    );
+    assert!(
+        tree_updated
+            .iter()
+            .any(|(_, n)| n.text.as_deref().is_some_and(|t| t.contains("5.45"))),
+        "Updated Transform Position X must reflect '5.45'"
+    );
+    assert!(
+        !state.sync_live_changes_at(&world, Some(entity), registry, t0 + interval * 2, interval,),
+        "Subsequent steady frame must not trigger spurious redraws"
+    );
+
+    // 4. Negative/boundary coverage: despawning entity triggers single clear invalidation, then settles
+    let _ = world.despawn(entity);
+    assert!(state.sync_live_changes_at(
+        &world,
+        Some(entity),
+        registry,
+        t0 + interval * 3,
+        interval,
+    ));
+    assert!(!state.sync_live_changes_at(
+        &world,
+        Some(entity),
+        registry,
+        t0 + interval * 4,
+        interval,
+    ));
+}

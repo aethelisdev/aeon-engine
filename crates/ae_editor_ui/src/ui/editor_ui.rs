@@ -11,6 +11,7 @@ use crate::ui::iris_bridge::VIEWPORT_TEXTURE_ID;
 use crate::ui::iris_bridge::assets::AssetsPanelState;
 use crate::ui::iris_bridge::console::ConsolePanelState;
 use crate::ui::iris_bridge::editor_dock_style_with_tokens;
+use crate::ui::iris_bridge::inspector::InspectorPanelState;
 use crate::ui::iris_bridge::menubar::VIEW_PANEL_IDS;
 use crate::ui::iris_bridge::preferences::PreferencesDialogState;
 use crate::ui::iris_bridge::theme::ThemePreset;
@@ -82,6 +83,24 @@ impl EngineUi {
                 .is_some_and(ConsolePanelState::sync_from_logger)
         {
             self.host.tag_redraw(PanelId::Console);
+        }
+        if self.host.is_panel_open(&PanelId::Inspector)
+            && !self.host.wants_keyboard_input()
+            && !self.host.ui_inspection_summary().popup_active
+            && self
+                .host
+                .panel_state_mut::<InspectorPanelState>(&PanelId::Inspector)
+                .is_some_and(|inspector| {
+                    inspector.sync_live_changes_at(
+                        params.world,
+                        params.editor_state.primary_selected(),
+                        params.editor_state.component_registry,
+                        std::time::Instant::now(),
+                        std::time::Duration::from_millis(33),
+                    )
+                })
+        {
+            self.host.tag_redraw(PanelId::Inspector);
         }
         self.host
             .registry

@@ -12,6 +12,55 @@
 pub struct InspectorPanelState {
     /// Current display name edit buffer of the inspected entity (synchronized automatically via [`irisui::prelude::UiScope::prop_text_synced`]).
     pub inspected_entity_name: String,
+    /// Latest `(entity_bits, component_digest)` observed when drawing or polling the inspected entity.
+    pub last_entity_fingerprint: Option<(u64, u64)>,
+    /// Monotonic timestamp of the most recent throttled live ECS digest poll.
+    pub last_live_poll_at: Option<std::time::Instant>,
+}
+
+impl InspectorPanelState {
+    /// Computes `(entity_bits, component_digest)` for `selected` when alive in `world`.
+    #[must_use]
+    pub fn capture_fingerprint(
+        world: &ae_ecs::World,
+        selected: Option<ae_ecs::Entity>,
+        registry: &ae_ecs::ComponentRegistry,
+    ) -> Option<(u64, u64)> {
+        selected.and_then(|e| {
+            registry
+                .hash_entity(world, e)
+                .map(|h| (e.to_bits().get(), h))
+        })
+    }
+
+    /// Detects in-place component mutations (such as Play-mode physics or live plugins) on the
+    /// inspected entity without requiring structural or undo-history changes.
+    ///
+    /// Enforces `min_interval` between digest evaluations when previously polled, updating the
+    /// stored fingerprint and returning `true` only when the component state changed.
+    pub fn sync_live_changes_at(
+        &mut self,
+        world: &ae_ecs::World,
+        selected: Option<ae_ecs::Entity>,
+        registry: &ae_ecs::ComponentRegistry,
+        now: std::time::Instant,
+        min_interval: std::time::Duration,
+    ) -> bool {
+        if self
+            .last_live_poll_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) < min_interval)
+        {
+            return false;
+        }
+        self.last_live_poll_at = Some(now);
+        match Self::capture_fingerprint(world, selected, registry) {
+            next if next != self.last_entity_fingerprint => {
+                self.last_entity_fingerprint = next;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Semantic alias for [`InspectorPanelState`].
