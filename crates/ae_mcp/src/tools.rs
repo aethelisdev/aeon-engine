@@ -483,13 +483,16 @@ pub fn tool_definitions(default_port: u16) -> Value {
         },
         {
             "name": "aeon_screenshot",
-            "description": "Captures the live WGPU UI + 3D viewport (+ agent visual marker) into PNG and optionally returns it inline.",
+            "description": "Captures live WGPU UI + 3D viewport (+ agent visual marker), optionally downscaled, and returns it inline in memory or saves to disk.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "port": { "type": "integer", "default": default_port },
                     "path": { "type": "string" },
-                    "inline": { "type": "boolean", "default": true }
+                    "inline": { "type": "boolean", "default": true },
+                    "max_width": { "type": "integer", "minimum": 1, "description": "Optional width cap preserving aspect ratio (defaults to 1280 for inline captures)" },
+                    "format": { "type": "string", "enum": ["png", "jpeg"], "default": "png" },
+                    "quality": { "type": "integer", "minimum": 1, "maximum": 100, "default": 85 }
                 }
             }
         }

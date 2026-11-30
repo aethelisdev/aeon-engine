@@ -140,15 +140,23 @@ impl McpServerRuntime {
                 let Some(rpc_method) = map_tool_to_rpc(name) else {
                     return json!({ "ok": false, "error": format!("Unknown tool: {name}") });
                 };
+                let inline = args.get("inline").and_then(Value::as_bool).unwrap_or(true);
                 let mut params = args.as_object().cloned().unwrap_or_default();
                 params.remove("port");
                 params.remove("inline");
-                if name == "aeon_screenshot" && !params.contains_key("path") {
-                    let default_shot = self.workspace_root.join("target/aeon_inspect_shot.png");
-                    params.insert(
-                        "path".to_string(),
-                        Value::String(default_shot.to_string_lossy().into_owned()),
-                    );
+                if name == "aeon_screenshot" {
+                    if inline {
+                        params.insert("return_base64".to_string(), Value::Bool(true));
+                        if !params.contains_key("max_width") {
+                            params.insert("max_width".to_string(), json!(1280));
+                        }
+                    } else if !params.contains_key("path") {
+                        let default_shot = self.workspace_root.join("target/aeon_inspect_shot.png");
+                        params.insert(
+                            "path".to_string(),
+                            Value::String(default_shot.to_string_lossy().into_owned()),
+                        );
+                    }
                 }
                 http_post_rpc(port, rpc_method, Value::Object(params))
             }
@@ -297,29 +305,52 @@ fn infer_workspace_root() -> PathBuf {
 }
 
 fn format_mcp_content(tool_name: &str, tool_args: &Value, out: &Value) -> Vec<Value> {
-    let mut content = vec![json!({
-        "type": "text",
-        "text": serde_json::to_string_pretty(out).unwrap_or_else(|_| out.to_string()),
-    })];
     let inline = tool_args
         .get("inline")
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let ok = out.get("ok").and_then(Value::as_bool).unwrap_or(false);
+
+    let mut image_block = None;
+    let mut sanitized_out = None;
     if tool_name == "aeon_screenshot"
         && ok
         && inline
-        && let Some(path_str) = out
-            .get("result")
-            .and_then(|r| r.get("path"))
-            .and_then(Value::as_str)
-        && let Ok(bytes) = std::fs::read(Path::new(path_str))
+        && let Some(res) = out.get("result")
     {
-        content.push(json!({
-            "type": "image",
-            "data": encode_base64(&bytes),
-            "mimeType": "image/png",
-        }));
+        let mime = res
+            .get("mime_type")
+            .and_then(Value::as_str)
+            .unwrap_or("image/png");
+        if let Some(b64) = res.get("data_base64").and_then(Value::as_str) {
+            image_block = Some(json!({
+                "type": "image",
+                "data": b64,
+                "mimeType": mime,
+            }));
+            let mut stripped = out.clone();
+            if let Some(obj) = stripped.get_mut("result").and_then(Value::as_object_mut) {
+                obj.remove("data_base64");
+            }
+            sanitized_out = Some(stripped);
+        } else if let Some(path_str) = res.get("path").and_then(Value::as_str)
+            && let Ok(bytes) = std::fs::read(Path::new(path_str))
+        {
+            image_block = Some(json!({
+                "type": "image",
+                "data": encode_base64(&bytes),
+                "mimeType": mime,
+            }));
+        }
+    }
+
+    let summary_ref = sanitized_out.as_ref().unwrap_or(out);
+    let mut content = vec![json!({
+        "type": "text",
+        "text": serde_json::to_string_pretty(summary_ref).unwrap_or_else(|_| summary_ref.to_string()),
+    })];
+    if let Some(img) = image_block {
+        content.push(img);
     }
     content
 }
@@ -428,5 +459,31 @@ mod tests {
             .expect("tools/list reply");
         let tools = list["result"]["tools"].as_array().expect("tools array");
         assert_eq!(tools.len(), 33);
+    }
+
+    #[test]
+    fn test_format_mcp_content_inlines_base64_and_strips_text_payload() {
+        let out = json!({
+            "ok": true,
+            "result": {
+                "width": 1280,
+                "height": 720,
+                "mime_type": "image/jpeg",
+                "byte_len": 4,
+                "data_base64": "AQIDBA=="
+            }
+        });
+        let blocks = format_mcp_content("aeon_screenshot", &json!({}), &out);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "text");
+        assert!(
+            !blocks[0]["text"]
+                .as_str()
+                .expect("text")
+                .contains("AQIDBA==")
+        );
+        assert_eq!(blocks[1]["type"], "image");
+        assert_eq!(blocks[1]["mimeType"], "image/jpeg");
+        assert_eq!(blocks[1]["data"], "AQIDBA==");
     }
 }

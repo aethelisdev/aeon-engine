@@ -6,7 +6,8 @@
 use crate::host::McpHost;
 use crate::overlay::InspectVisualOverlay;
 use crate::protocol::{InspectResponse, parse_u64_json_value};
-use crate::screenshot::capture_ui_screenshot;
+use crate::screenshot::{ScreenshotFormat, ScreenshotOptions, capture_ui_screenshot_with_options};
+use crate::stdio_rpc::encode_base64;
 use crate::viewport_ops::camera_state_json;
 use irisui::core::Rect;
 use serde_json::{Value, json};
@@ -194,22 +195,77 @@ pub fn handle_engine_logs<H: McpHost + ?Sized>(host: &H, params: &Value) -> Insp
     }
 }
 
-/// Captures a live WGPU screenshot PNG file at `params["path"]`.
+/// Captures a live WGPU screenshot with optional scaling, format selection, disk write, and inline base64.
+///
+/// Accepts optional `path` (string), `max_width` (u32 > 0), `format` (`"png"` | `"jpeg"`),
+/// `quality` (JPEG 1..=100, default 85), and `return_base64` (bool). When `return_base64` is `true`
+/// and `path` is omitted, encoding remains strictly in memory without disk I/O.
 pub fn handle_screenshot<H: McpHost + ?Sized>(
     host: &mut H,
     overlay: &mut InspectVisualOverlay,
     params: &Value,
 ) -> InspectResponse {
-    let path_str = params
+    let return_base64 = params
+        .get("return_base64")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let explicit_path = params
         .get("path")
         .and_then(Value::as_str)
-        .unwrap_or("target/aeon_inspect_shot.png");
-    match capture_ui_screenshot(host, overlay, Path::new(path_str)) {
-        Ok((w, h)) => InspectResponse::ok(json!({
-            "path": path_str,
-            "width": w,
-            "height": h,
-        })),
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let resolved_path = match (explicit_path, return_base64) {
+        (Some(p), _) => Some(p),
+        (None, true) => None,
+        (None, false) => Some("target/aeon_inspect_shot.png"),
+    };
+
+    let format = match params.get("format").and_then(Value::as_str) {
+        Some(raw) => match ScreenshotFormat::parse(raw) {
+            Ok(fmt) => fmt,
+            Err(e) => return InspectResponse::err(e),
+        },
+        None => ScreenshotFormat::Png,
+    };
+
+    let max_width = match params.get("max_width") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()) {
+            Some(mw) if mw > 0 => Some(mw),
+            _ => return InspectResponse::err("Field 'max_width' must be a positive integer"),
+        },
+    };
+
+    let jpeg_quality = params
+        .get("quality")
+        .and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
+        .unwrap_or(85)
+        .clamp(1, 100);
+
+    let options = ScreenshotOptions {
+        path: resolved_path.map(Path::new),
+        max_width,
+        format,
+        jpeg_quality,
+    };
+
+    match capture_ui_screenshot_with_options(host, overlay, &options) {
+        Ok(shot) => {
+            let mut body = json!({
+                "width": shot.width,
+                "height": shot.height,
+                "mime_type": shot.mime_type,
+                "byte_len": shot.bytes.len(),
+            });
+            if let Some(p) = resolved_path {
+                body["path"] = Value::String(p.to_string());
+            }
+            if return_base64 {
+                body["data_base64"] = Value::String(encode_base64(&shot.bytes));
+            }
+            InspectResponse::ok(body)
+        }
         Err(e) => InspectResponse::err(e),
     }
 }
