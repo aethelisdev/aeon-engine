@@ -9,6 +9,7 @@
 pub mod environment;
 pub mod panel;
 pub mod performance;
+pub mod post_processing;
 pub mod shadows;
 pub mod types;
 

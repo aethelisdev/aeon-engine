@@ -3,6 +3,7 @@
 use ae_light::{
     CascadeShadowConfig, EnvironmentLightConfig, PcfQuality, ShadowResolution, SkyQuality,
 };
+pub use ae_post_process::{BloomBlendMode, BloomParams, TonemapMode};
 
 /// Frame rate limit options for the render loop.
 ///
@@ -52,8 +53,27 @@ pub struct GraphicsSettings {
 
     pub msaa_samples: u32, // 1, 2, or 4
 
+    /// Filmic tonemapping transfer curve used when resolving HDR lighting to display color.
+    pub tonemap_mode: TonemapMode,
+    /// Global camera exposure multiplier applied before tonemapping (`>= 0.0`).
+    pub exposure: f32,
+
     pub bloom_enabled: bool,
     pub bloom_intensity: f32,
+    /// Blending strategy between base HDR scene and upsampled mip-chain bloom halo.
+    pub bloom_blend_mode: BloomBlendMode,
+    /// Soft-knee luminance threshold above which highlights feed the bloom pyramid.
+    pub bloom_threshold: f32,
+    /// Normalized soft-knee width around `bloom_threshold` (`[0.0, 1.0]`).
+    pub bloom_knee: f32,
+    /// Progressive mip-chain scatter weight controlling wide halo reach (`[0.0, 1.0]`).
+    pub bloom_scatter: f32,
+    /// Tent filter texel radius applied during mip upsampling (`>= 0.0`).
+    pub bloom_filter_radius: f32,
+    /// Prefilter HDR upper clamp preventing single-pixel fireflies from saturating the pyramid.
+    pub bloom_clamp_max: f32,
+    /// Linear RGB tint multiplier applied to resolved bloom energy (`[0.0, 16.0]`).
+    pub bloom_tint: [f32; 3],
 
     pub fps_limit: FpsLimit,
     pub environment_color: [f32; 3],
@@ -89,8 +109,18 @@ impl Default for GraphicsSettings {
 
             msaa_samples: 4,
 
+            tonemap_mode: TonemapMode::AcesFitted,
+            exposure: 1.0,
+
             bloom_enabled: true,
             bloom_intensity: 1.0,
+            bloom_blend_mode: BloomBlendMode::Additive,
+            bloom_threshold: ae_post_process::DEFAULT_BLOOM_THRESHOLD,
+            bloom_knee: ae_post_process::DEFAULT_BLOOM_KNEE,
+            bloom_scatter: ae_post_process::DEFAULT_BLOOM_SCATTER,
+            bloom_filter_radius: ae_post_process::DEFAULT_BLOOM_FILTER_RADIUS,
+            bloom_clamp_max: ae_post_process::DEFAULT_BLOOM_CLAMP_MAX,
+            bloom_tint: [1.0, 1.0, 1.0],
 
             fps_limit: FpsLimit::Limit120,
             environment_color: [0.12, 0.35, 0.65], // Natural Earth sky tone, less "neon/sterile" blue
@@ -151,5 +181,90 @@ impl GraphicsSettings {
             fog_enabled: self.fog_enabled,
             fog_distance: self.fog_distance,
         }
+    }
+
+    /// Extracts sanitized GPU post-processing parameters for [`ae_post_process::PostProcessSystem`].
+    ///
+    /// When `bloom_enabled` is `false`, zeroes `intensity` so downsample/upsample passes bypass while
+    /// preserving active `tonemap_mode` and `exposure` grading.
+    #[must_use]
+    pub const fn to_bloom_params(&self) -> BloomParams {
+        BloomParams {
+            intensity: if self.bloom_enabled {
+                self.bloom_intensity
+            } else {
+                0.0
+            },
+            threshold: self.bloom_threshold,
+            knee: self.bloom_knee,
+            filter_radius: self.bloom_filter_radius,
+            clamp_max: self.bloom_clamp_max,
+            scatter: self.bloom_scatter,
+            exposure: self.exposure,
+            energy_norm: 1.0,
+            tint_r: self.bloom_tint[0],
+            tint_g: self.bloom_tint[1],
+            tint_b: self.bloom_tint[2],
+            tonemap_mode: self.tonemap_mode as u32,
+            blend_mode: self.bloom_blend_mode as u32,
+            surface_is_srgb: 1,
+            _pad0: 0.0,
+            _pad1: 0.0,
+        }
+        .sanitized()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BloomBlendMode, GraphicsSettings, TonemapMode};
+
+    #[test]
+    fn test_to_bloom_params_mapping_bypass_and_sanitization() {
+        let mut gs = GraphicsSettings::default();
+        let active = gs.to_bloom_params();
+        assert_eq!(active.intensity, 1.0);
+        assert_eq!(active.threshold, 0.90);
+        assert_eq!(active.knee, 0.50);
+        assert_eq!(active.scatter, 0.65);
+        assert_eq!(active.filter_radius, 1.0);
+        assert_eq!(active.clamp_max, 64.0);
+        assert_eq!(active.exposure, 1.0);
+        assert_eq!(active.tonemap_mode, TonemapMode::AcesFitted as u32);
+        assert_eq!(active.blend_mode, BloomBlendMode::Additive as u32);
+
+        gs.tonemap_mode = TonemapMode::None;
+        gs.bloom_blend_mode = BloomBlendMode::EnergyConserving;
+        gs.exposure = 1.75;
+        gs.bloom_enabled = false;
+        let bypassed = gs.to_bloom_params();
+        assert_eq!(bypassed.intensity, 0.0);
+        assert_eq!(bypassed.exposure, 1.75);
+        assert_eq!(bypassed.tonemap_mode, TonemapMode::None as u32);
+        assert_eq!(bypassed.blend_mode, BloomBlendMode::EnergyConserving as u32);
+
+        let malformed = GraphicsSettings {
+            bloom_enabled: true,
+            bloom_intensity: f32::NAN,
+            bloom_threshold: -2.0,
+            bloom_knee: 5.0,
+            bloom_scatter: f32::INFINITY,
+            bloom_filter_radius: -0.5,
+            bloom_clamp_max: 0.1,
+            bloom_tint: [-1.0, 99.0, f32::NAN],
+            exposure: f32::NEG_INFINITY,
+            ..Default::default()
+        };
+        let sanitized = malformed.to_bloom_params();
+        assert_eq!(sanitized.intensity, 0.0);
+        assert_eq!(sanitized.threshold, 0.0);
+        assert_eq!(sanitized.knee, 1.0);
+        assert_eq!(sanitized.filter_radius, 0.0);
+        assert_eq!(sanitized.clamp_max, 1.0);
+        assert_eq!(sanitized.exposure, 1.0);
+        assert_eq!(
+            [sanitized.tint_r, sanitized.tint_g, sanitized.tint_b],
+            [0.0, 16.0, 1.0]
+        );
     }
 }

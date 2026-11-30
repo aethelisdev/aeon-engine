@@ -192,7 +192,7 @@ impl RenderState {
             &config,
             scene_format,
             initial_msaa,
-            graphics_settings.bloom_intensity,
+            graphics_settings.to_bloom_params(),
         );
 
         let pipelines = ae_pbr::PipelineManager::new(

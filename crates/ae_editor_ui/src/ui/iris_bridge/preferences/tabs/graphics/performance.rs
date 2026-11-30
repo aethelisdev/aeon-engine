@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! # Performance & Post-Processing Settings Cards Builder
+//! # Performance & Anti-Aliasing Settings Cards Builder
 //!
-//! Renders framerate limiting, hardware MSAA samples, and HDR bloom cards
-//! declaratively using [`UiScope`].
+//! Renders framerate limiting and hardware MSAA samples cards declaratively using [`UiScope`].
 
 use super::types::{FPS_OPTIONS, MSAA_OPTIONS};
 use crate::ui::iris_bridge::preferences::tabs::PREF_COMBO_LAYOUT;
@@ -51,22 +50,5 @@ pub fn build_aa_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
             &mut graphics.msaa_samples,
             |idx| MSAA_OPTIONS.get(idx).map_or(4, |&(samples, _)| samples),
         );
-    });
-}
-
-/// Builds the HDR Bloom Post-Processing card declaratively using [`UiScope`].
-pub fn build_post_processing_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
-    scope.collapsing_section("graphics_pp", "✨  Post-Processing (Bloom)", true, |body| {
-        body.property_checkbox("Enable Bloom", &mut graphics.bloom_enabled);
-
-        body.when(graphics.bloom_enabled, |s| {
-            s.property_slider(
-                "Bloom Intensity",
-                &mut graphics.bloom_intensity,
-                0.0,
-                3.0,
-                0.05,
-            );
-        });
     });
 }

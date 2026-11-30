@@ -7,7 +7,8 @@
 //! Environment & Sky, and Procedural Clouds preference cards declaratively using [`UiScope`].
 
 use super::environment::build_environment_card;
-use super::performance::{build_aa_card, build_perf_card, build_post_processing_card};
+use super::performance::{build_aa_card, build_perf_card};
+use super::post_processing::build_post_processing_card;
 use super::shadows::build_shadows_card;
 use ae_renderer::graphics_settings::GraphicsSettings;
 use irisui::prelude::*;

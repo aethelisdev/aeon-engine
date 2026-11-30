@@ -483,14 +483,9 @@ impl RenderState {
             ),
         );
 
-        // Write effective bloom intensity uniform (cached inside PostProcessSystem)
-        let effective_bloom_intensity = if self.graphics_settings.bloom_enabled {
-            self.graphics_settings.bloom_intensity
-        } else {
-            0.0
-        };
+        // Write effective post-processing & bloom parameters (cached inside PostProcessSystem)
         self.post_process
-            .set_bloom_intensity(&self.queue, effective_bloom_intensity);
+            .set_bloom_params(&self.queue, self.graphics_settings.to_bloom_params());
 
         let mut encoder = self
             .device

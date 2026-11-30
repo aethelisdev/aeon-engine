@@ -10,7 +10,11 @@ pub mod overlay_composite;
 pub mod system;
 pub mod targets;
 
-pub use bloom::{BloomBlendMode, BloomParams, TonemapMode, compute_mip_energy_norm};
+pub use bloom::{
+    BloomBlendMode, BloomParams, DEFAULT_BLOOM_CLAMP_MAX, DEFAULT_BLOOM_FILTER_RADIUS,
+    DEFAULT_BLOOM_KNEE, DEFAULT_BLOOM_SCATTER, DEFAULT_BLOOM_THRESHOLD, TonemapMode,
+    compute_mip_energy_norm,
+};
 pub use outline::{OutlineMaskPassRecorder, OutlineUniforms, SelectionOutlinePass};
 pub use overlay_composite::MsaaOverlayPass;
 pub use system::PostProcessSystem;

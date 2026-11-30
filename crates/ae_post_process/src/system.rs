@@ -65,7 +65,7 @@ impl PostProcessSystem {
         config: &wgpu::SurfaceConfiguration,
         requested_scene_format: wgpu::TextureFormat,
         initial_msaa: u32,
-        initial_bloom_intensity: f32,
+        initial_bloom_params: BloomParams,
     ) -> Self {
         let msaa_samples = sanitize_msaa_samples(initial_msaa);
 
@@ -153,8 +153,8 @@ impl PostProcessSystem {
             &bloom_sampler,
         );
 
-        let initial_params = BloomParams::new(initial_bloom_intensity)
-            .calibrated(bloom_mips.level_count(), config.format.is_srgb());
+        let initial_params =
+            initial_bloom_params.calibrated(bloom_mips.level_count(), config.format.is_srgb());
 
         use wgpu::util::DeviceExt;
         let bloom_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

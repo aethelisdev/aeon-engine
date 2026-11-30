@@ -6,7 +6,7 @@
 //! Option constants and descriptors for the Graphics settings tab.
 
 use ae_light::{PcfQuality, ShadowResolution, SkyQuality};
-use ae_renderer::graphics_settings::FpsLimit;
+use ae_renderer::graphics_settings::{BloomBlendMode, FpsLimit, TonemapMode};
 
 /// Pre-configured shadow resolution options.
 pub const SHADOW_RES_OPTIONS: [ShadowResolution; 4] = [
@@ -33,3 +33,14 @@ pub const MSAA_OPTIONS: [(u32, &str); 3] = [(1, "Off (1x)"), (2, "2x"), (4, "4x 
 
 /// Pre-configured atmospheric sky quality options.
 pub const SKY_OPTIONS: [SkyQuality; 3] = [SkyQuality::Low, SkyQuality::Medium, SkyQuality::High];
+
+/// Pre-configured HDR-to-display tonemapping transfer curve options.
+pub const TONEMAP_OPTIONS: [TonemapMode; 3] = [
+    TonemapMode::AcesFitted,
+    TonemapMode::NeutralExposure,
+    TonemapMode::None,
+];
+
+/// Pre-configured multi-scale bloom energy blending options.
+pub const BLOOM_BLEND_OPTIONS: [BloomBlendMode; 2] =
+    [BloomBlendMode::Additive, BloomBlendMode::EnergyConserving];

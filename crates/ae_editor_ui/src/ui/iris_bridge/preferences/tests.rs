@@ -589,3 +589,111 @@ fn test_preferences_build_view_uses_outer_panel_rect_for_content_area() {
     assert!((content_rect.width - (panel_rect.width - SIDEBAR_WIDTH - 1.0)).abs() < 1.0);
     assert!((content_rect.height - panel_rect.height).abs() < 1.0);
 }
+
+#[test]
+fn test_preferences_stage5_post_processing_sliders_and_conditional_bloom() {
+    let mut gs = GraphicsSettings {
+        bloom_enabled: false,
+        exposure: 1.0,
+        bloom_threshold: 0.90,
+        bloom_knee: 0.50,
+        bloom_scatter: 0.65,
+        bloom_clamp_max: 64.0,
+        bloom_tint: [1.0, 1.0, 1.0],
+        ..Default::default()
+    };
+    let mut snap = SnapSettings::default();
+    let mut cfg = EditorConfig::default();
+    let mut live = true;
+    let enabled = HashSet::new();
+    let mut gfx_tab = 1;
+
+    // Exposure remains adjustable even when bloom is disabled; threshold drag is absent until bloom is enabled.
+    let exposure_only_events = [
+        (
+            hash_label("Exposure"),
+            InteractionEvent::Drag {
+                delta: Point::new(10.0, 0.0),
+            },
+        ),
+        (
+            hash_label("Threshold"),
+            InteractionEvent::Drag {
+                delta: Point::new(10.0, 0.0),
+            },
+        ),
+    ];
+    build_test_view(
+        &mut UiTree::new(),
+        TestHarnessInputs {
+            tab: &mut gfx_tab,
+            gs: &mut gs,
+            snap: &mut snap,
+            cfg: &mut cfg,
+            live: &mut live,
+            enabled_modules: &enabled,
+        },
+        &exposure_only_events,
+    );
+    assert!((gs.exposure - 1.5).abs() < 1e-4);
+    assert!((gs.bloom_threshold - 0.90).abs() < 1e-4);
+
+    // Enable bloom and drag HDR bloom controls + boundary clamp check on Threshold.
+    gs.bloom_enabled = true;
+    let bloom_events = [
+        (
+            hash_label("Bloom Intensity"),
+            InteractionEvent::Drag {
+                delta: Point::new(10.0, 0.0),
+            },
+        ),
+        (
+            hash_label("Soft Knee"),
+            InteractionEvent::Drag {
+                delta: Point::new(5.0, 0.0),
+            },
+        ),
+        (
+            hash_label("Scatter (Spread)"),
+            InteractionEvent::Drag {
+                delta: Point::new(-5.0, 0.0),
+            },
+        ),
+        (
+            hash_label("Threshold"),
+            InteractionEvent::Drag {
+                delta: Point::new(-1000.0, 0.0),
+            },
+        ),
+        (
+            hash_label("HDR Clamp Max"),
+            InteractionEvent::Drag {
+                delta: Point::new(10.0, 0.0),
+            },
+        ),
+        (
+            hash_label("Bloom Tint R"),
+            InteractionEvent::Drag {
+                delta: Point::new(5.0, 0.0),
+            },
+        ),
+    ];
+    build_test_view(
+        &mut UiTree::new(),
+        TestHarnessInputs {
+            tab: &mut gfx_tab,
+            gs: &mut gs,
+            snap: &mut snap,
+            cfg: &mut cfg,
+            live: &mut live,
+            enabled_modules: &enabled,
+        },
+        &bloom_events,
+    );
+    assert!((gs.bloom_intensity - 1.2).abs() < 1e-4);
+    assert!((gs.bloom_knee - 0.60).abs() < 1e-4);
+    assert!((gs.bloom_scatter - 0.55).abs() < 1e-4);
+    assert_eq!(gs.bloom_threshold, 0.0);
+    assert!((gs.bloom_clamp_max - 74.0).abs() < 1e-4);
+    assert!((gs.bloom_tint[0] - 1.1).abs() < 1e-4);
+}
