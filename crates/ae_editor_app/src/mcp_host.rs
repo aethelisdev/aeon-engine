@@ -383,7 +383,10 @@ mod tests {
             ortho_scale: 10.0,
             target: cgmath::Point3::new(0.0, 0.0, 0.0),
         };
+        let probe_guid =
+            ae_plugin_api::EntityGuid::from_raw(0xf4a1_b2c3_d4e5_f607_1122_3344_5566_7789);
         let player = world.spawn((
+            probe_guid,
             ae_plugin_api::Name("Player_Nexus".to_string()),
             ae_plugin_api::Position::default(),
             ae_audio::AudioListener,
@@ -395,10 +398,29 @@ mod tests {
             },
         ));
 
-        // 1. Inspect must report AudioListener and AudioSource
+        // 1. Inspect must report AudioListener, AudioSource, and exact lossless EntityGuid UUID
         let inspected = inspect_world_entity_components(&world, player);
         assert!(inspected.contains_key("AudioListener"));
         assert!(inspected.contains_key("AudioSource"));
+        assert_eq!(
+            inspected.get("EntityGuid"),
+            Some(&json!(probe_guid.to_string()))
+        );
+        let registry = ae_scene::scene_component_registry();
+        let guid_handler = registry
+            .get_by_name("EntityGuid")
+            .expect("EntityGuid handler");
+        let encoded_guid = guid_handler
+            .transcode_json_to_binary(&inspected["EntityGuid"].to_string())
+            .expect("transcode UUID string EntityGuid");
+        let _ = world.insert_one(player, ae_plugin_api::EntityGuid::NIL);
+        guid_handler
+            .apply(&mut world, player, &encoded_guid)
+            .expect("apply transcoded EntityGuid");
+        assert_eq!(
+            world.get_copied::<ae_plugin_api::EntityGuid>(player).ok(),
+            Some(probe_guid)
+        );
 
         // 2. Play session backup -> destroy & mutate in Play -> restore back to Edit
         let mut editor = ae_editor::editor_state::EditorState::default()
