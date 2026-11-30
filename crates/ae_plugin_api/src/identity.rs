@@ -6,7 +6,7 @@
 
 pub use ae_ecs::component_type_hash;
 use core::fmt;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 /// Stable 128-bit persistent identifier assigned to serialized ECS entities.
 ///
@@ -14,10 +14,20 @@ use serde::{Deserialize, Serialize};
 /// spatial partition chunks, prefabs, and runtime delta save slots.
 /// A value of `0` ([`EntityGuid::NIL`]) denotes an unassigned or null reference.
 #[repr(transparent)]
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct EntityGuid(pub u128);
+
+impl Serialize for EntityGuid {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize_guid_u128(self.0, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for EntityGuid {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserialize_guid_u128(deserializer).map(Self)
+    }
+}
 
 impl EntityGuid {
     /// Sentinel zero GUID representing an unassigned or missing entity reference.
@@ -73,10 +83,20 @@ impl fmt::Display for EntityGuid {
 /// Decouples world archives, prefabs, and packed bundles from mutable host filesystem paths
 /// across desktop and mobile targets. A value of `0` ([`AssetGuid::NIL`]) denotes no asset.
 #[repr(transparent)]
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct AssetGuid(pub u128);
+
+impl Serialize for AssetGuid {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize_guid_u128(self.0, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AssetGuid {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserialize_guid_u128(deserializer).map(Self)
+    }
+}
 
 impl AssetGuid {
     /// Sentinel zero GUID representing a missing or unset asset reference.
@@ -127,28 +147,57 @@ impl fmt::Display for AssetGuid {
     }
 }
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+fn encode_u128_uuid_stack(value: u128, buf: &mut [u8; 36]) -> &str {
+    let bytes = value.to_be_bytes();
+    let mut out_idx = 0usize;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if matches!(idx, 4 | 6 | 8 | 10) {
+            buf[out_idx] = b'-';
+            out_idx += 1;
+        }
+        buf[out_idx] = HEX_LOWER[usize::from(byte >> 4)];
+        buf[out_idx + 1] = HEX_LOWER[usize::from(byte & 0x0f)];
+        out_idx += 2;
+    }
+    core::str::from_utf8(buf).unwrap_or("00000000-0000-0000-0000-000000000000")
+}
+
 fn format_u128_uuid(value: u128, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let b = value.to_be_bytes();
-    write!(
-        f,
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        b[0],
-        b[1],
-        b[2],
-        b[3],
-        b[4],
-        b[5],
-        b[6],
-        b[7],
-        b[8],
-        b[9],
-        b[10],
-        b[11],
-        b[12],
-        b[13],
-        b[14],
-        b[15]
-    )
+    let mut buf = [0u8; 36];
+    f.write_str(encode_u128_uuid_stack(value, &mut buf))
+}
+
+fn serialize_guid_u128<S: Serializer>(value: u128, serializer: S) -> Result<S::Ok, S::Error> {
+    if serializer.is_human_readable() {
+        let mut buf = [0u8; 36];
+        serializer.serialize_str(encode_u128_uuid_stack(value, &mut buf))
+    } else {
+        serializer.serialize_u128(value)
+    }
+}
+
+struct GuidStrVisitor;
+
+impl de::Visitor<'_> for GuidStrVisitor {
+    type Value = u128;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a canonical 36-character UUID or 32-character hex string")
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        parse_u128_uuid_hex(v).map_err(de::Error::custom)
+    }
+}
+
+fn deserialize_guid_u128<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u128, D::Error> {
+    if deserializer.is_human_readable() {
+        deserializer.deserialize_str(GuidStrVisitor)
+    } else {
+        u128::deserialize(deserializer)
+    }
 }
 
 fn parse_u128_uuid_hex(input: &str) -> Result<u128, &'static str> {
@@ -243,6 +292,57 @@ mod tests {
         assert_ne!(
             component_type_hash("EntityGuid"),
             component_type_hash("AssetGuid")
+        );
+    }
+
+    #[test]
+    fn test_guid_json_preserves_full_128_bit_precision_and_postcard_binary_parity() {
+        let raw_entity = 0xf4a1_b2c3_d4e5_f607_1122_3344_5566_7789_u128;
+        let entity = EntityGuid::from_raw(raw_entity);
+
+        // JSON through serde_json::Value must emit canonical UUID string (zero f64 truncation)
+        let json_str = serde_json::to_string(&entity).expect("serialize EntityGuid JSON");
+        let parsed_value: serde_json::Value =
+            serde_json::from_str(&json_str).expect("parse EntityGuid into serde_json::Value");
+        assert!(
+            parsed_value.is_string(),
+            "EntityGuid must serialize as canonical UUID string in JSON, got {parsed_value}"
+        );
+        let decoded: EntityGuid =
+            serde_json::from_value(parsed_value).expect("deserialize EntityGuid from JSON Value");
+        assert_eq!(decoded, entity);
+
+        // Postcard binary layout must remain raw 128-bit parity for .aeworld / .aesave archives
+        let bin_guid = postcard::to_stdvec(&entity).expect("serialize EntityGuid postcard");
+        let bin_raw = postcard::to_stdvec(&raw_entity).expect("serialize raw u128 postcard");
+        assert_eq!(bin_guid, bin_raw);
+        let decoded_bin: EntityGuid =
+            postcard::from_bytes(&bin_guid).expect("deserialize EntityGuid postcard");
+        assert_eq!(decoded_bin, entity);
+
+        // AssetGuid must follow the same lossless JSON string and Postcard binary invariants
+        let asset = AssetGuid::from_raw(u128::MAX - 17);
+        let asset_json: serde_json::Value =
+            serde_json::to_value(asset).expect("serialize AssetGuid JSON Value");
+        assert_eq!(asset_json, serde_json::json!(asset.to_string()));
+        assert_eq!(
+            serde_json::from_value::<AssetGuid>(asset_json).expect("decode AssetGuid"),
+            asset
+        );
+        assert_eq!(
+            postcard::to_stdvec(&asset).expect("encode AssetGuid postcard"),
+            postcard::to_stdvec(&asset.as_u128()).expect("encode raw asset u128")
+        );
+
+        // Strict string-only JSON contract (no legacy integer fallback, no lossy float)
+        assert!(serde_json::from_str::<EntityGuid>("0").is_err());
+        assert!(serde_json::from_str::<EntityGuid>("42").is_err());
+        assert!(serde_json::from_str::<EntityGuid>("3.2517121655003356e+38").is_err());
+        assert!(serde_json::from_str::<EntityGuid>("-1").is_err());
+        assert!(serde_json::from_str::<AssetGuid>("\"bad-guid\"").is_err());
+        assert_eq!(
+            serde_json::from_str::<EntityGuid>("\"00112233445566778899AABBCCDDEEFF\"").unwrap(),
+            EntityGuid::from_raw(0x0011_2233_4455_6677_8899_aabb_ccdd_eeff)
         );
     }
 }

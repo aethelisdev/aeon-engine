@@ -430,7 +430,9 @@ dependencies = [
  "ae_ecs",
  "ae_light",
  "cgmath",
+ "postcard",
  "serde",
+ "serde_json",
  "slotmap",
 ]
 

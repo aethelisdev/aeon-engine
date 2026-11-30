@@ -11,6 +11,10 @@ serde = { version = "1.0.228", features = ["derive"] }
 cgmath = "0.18"
 slotmap = { version = "1.1.1", features = ["serde"] }
 
+[dev-dependencies]
+serde_json = { workspace = true }
+postcard = { workspace = true }
+
 [lints]
 workspace = true
 
