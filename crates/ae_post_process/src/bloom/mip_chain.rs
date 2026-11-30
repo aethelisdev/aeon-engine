@@ -79,6 +79,13 @@ impl BloomMipChain {
         }
     }
 
+    /// Returns the number of allocated pyramid levels (`>= 1`).
+    #[must_use]
+    #[inline]
+    pub fn level_count(&self) -> usize {
+        self.levels.len()
+    }
+
     /// Returns the `@group(0)` bind group sampling the highest-resolution accumulated bloom level (`Mip[0]`).
     #[inline]
     pub fn top_sample_bind_group(&self) -> Option<&wgpu::BindGroup> {

@@ -9,7 +9,7 @@ pub mod outline;
 pub mod system;
 pub mod targets;
 
-pub use bloom::BloomParams;
+pub use bloom::{BloomBlendMode, BloomParams, TonemapMode, compute_mip_energy_norm};
 pub use outline::{OutlineMaskPassRecorder, OutlineUniforms, SelectionOutlinePass};
 pub use system::PostProcessSystem;
 pub use targets::{

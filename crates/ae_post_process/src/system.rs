@@ -68,7 +68,6 @@ impl PostProcessSystem {
         initial_bloom_intensity: f32,
     ) -> Self {
         let msaa_samples = sanitize_msaa_samples(initial_msaa);
-        let initial_params = BloomParams::new(initial_bloom_intensity).sanitized();
 
         let bloom_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -107,22 +106,6 @@ impl PostProcessSystem {
                     count: None,
                 }],
             });
-
-        use wgpu::util::DeviceExt;
-        let bloom_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Bloom Params Uniform Buffer"),
-            contents: bytemuck::bytes_of(&initial_params),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-
-        let bloom_params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Bloom Params BG"),
-            layout: &bloom_params_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: bloom_params_buffer.as_entire_binding(),
-            }],
-        });
 
         let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Bloom Linear ClampToEdge Sampler"),
@@ -169,6 +152,25 @@ impl PostProcessSystem {
             &bloom_bind_group_layout,
             &bloom_sampler,
         );
+
+        let initial_params = BloomParams::new(initial_bloom_intensity)
+            .calibrated(bloom_mips.level_count(), config.format.is_srgb());
+
+        use wgpu::util::DeviceExt;
+        let bloom_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Bloom Params Uniform Buffer"),
+            contents: bytemuck::bytes_of(&initial_params),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let bloom_params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Bloom Params BG"),
+            layout: &bloom_params_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: bloom_params_buffer.as_entire_binding(),
+            }],
+        });
 
         let mut sys = Self {
             bloom_pipelines,
@@ -242,14 +244,19 @@ impl PostProcessSystem {
         self.update_scene_bind_group(device);
     }
 
-    /// Uploads full sanitized [`BloomParams`] to GPU memory only when values change.
+    /// Uploads full sanitized & pyramid-calibrated [`BloomParams`] to GPU memory only when changed.
     pub fn set_bloom_params(&mut self, queue: &wgpu::Queue, params: BloomParams) {
-        let safe = params.sanitized();
-        if safe == self.last_uploaded_params {
+        let calibrated =
+            params.calibrated(self.bloom_mips.level_count(), self.surface_format.is_srgb());
+        if calibrated == self.last_uploaded_params {
             return;
         }
-        queue.write_buffer(&self.bloom_params_buffer, 0, bytemuck::bytes_of(&safe));
-        self.last_uploaded_params = safe;
+        queue.write_buffer(
+            &self.bloom_params_buffer,
+            0,
+            bytemuck::bytes_of(&calibrated),
+        );
+        self.last_uploaded_params = calibrated;
     }
 
     /// Uploads the sanitized bloom intensity scalar while preserving active threshold/knee settings.
@@ -301,6 +308,8 @@ impl PostProcessSystem {
     ) {
         if !bloom_enabled {
             self.set_bloom_intensity(queue, 0.0);
+        } else {
+            self.set_bloom_params(queue, self.last_uploaded_params);
         }
 
         let (Some(scene_bg), Some(top_bloom_bg)) = (

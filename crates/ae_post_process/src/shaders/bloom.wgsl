@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
-// Physically-Based HDR Mip-Chain Bloom & Tonemapping Shader
+// Physically-Based HDR Mip-Chain Bloom & Stephen Hill Fitted ACES Tonemapping Shader
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -43,7 +43,15 @@ struct BloomParams {
     clamp_max: f32,
     scatter: f32,
     exposure: f32,
-    _pad: f32,
+    energy_norm: f32,
+    tint_r: f32,
+    tint_g: f32,
+    tint_b: f32,
+    tonemap_mode: u32,
+    blend_mode: u32,
+    surface_is_srgb: u32,
+    _pad0: f32,
+    _pad1: f32,
 };
 @group(1) @binding(0) var<uniform> bloom_params: BloomParams;
 
@@ -77,7 +85,45 @@ fn sample_sanitized(uv: vec2<f32>, clamp_max: f32) -> vec3<f32> {
     return sanitize_hdr(textureSample(t_diffuse, s_diffuse, uv).rgb, clamp_max);
 }
 
-// Pass A: 13-tap CoD downsample with Karis averaging + sanitize + soft-knee prefilter.
+// Stephen Hill Fitted ACES: sRGB -> XYZ -> D65_2_D60 -> AP1 -> RRT_SAT
+const ACES_INPUT_MAT = mat3x3<f32>(
+    vec3<f32>(0.59719, 0.07600, 0.02840),
+    vec3<f32>(0.35458, 0.90834, 0.13383),
+    vec3<f32>(0.04823, 0.01566, 0.83777)
+);
+
+// Stephen Hill Fitted ACES: ODT_SAT -> XYZ -> D60_2_D65 -> sRGB
+const ACES_OUTPUT_MAT = mat3x3<f32>(
+    vec3<f32>( 1.60475, -0.10208, -0.00327),
+    vec3<f32>(-0.53108,  1.10813, -0.07276),
+    vec3<f32>(-0.07367, -0.00605,  1.07602)
+);
+
+fn rrt_and_odt_fit(v: vec3<f32>) -> vec3<f32> {
+    let a = v * (v + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
+    let b = v * (0.983729 * v + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
+    return a / b;
+}
+
+fn aces_fitted(color: vec3<f32>) -> vec3<f32> {
+    let ap1 = ACES_INPUT_MAT * max(color, vec3<f32>(0.0));
+    let curved = rrt_and_odt_fit(ap1);
+    let srgb_linear = ACES_OUTPUT_MAT * curved;
+    return clamp(srgb_linear, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn apply_tonemap(hdr_color: vec3<f32>, mode: u32) -> vec3<f32> {
+    let safe_hdr = max(hdr_color, vec3<f32>(0.0));
+    if mode == 1u {
+        return clamp(vec3<f32>(1.0) - exp(-safe_hdr), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if mode == 2u {
+        return clamp(safe_hdr, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    return aces_fitted(safe_hdr);
+}
+
+// Pass A: 13-tap downsample with Karis averaging + sanitize + soft-knee prefilter.
 @fragment
 fn fs_prefilter_downsample(in: VertexOutput) -> @location(0) vec4<f32> {
     let texel = 1.0 / vec2<f32>(textureDimensions(t_diffuse));
@@ -172,14 +218,29 @@ fn fs_upsample(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(tent * bloom_params.scatter, 1.0);
 }
 
-// Pass D: Final composite (Scene + Mip0 Bloom -> tonemapping -> surface).
+// Pass D: Configurable composite (Additive / EnergyConserving) + Stephen Hill ACES / Exposure / None.
 @fragment
 fn fs_composite(in: VertexOutput) -> @location(0) vec4<f32> {
-    let scene_color = textureSample(t_diffuse, s_diffuse, in.uv).rgb;
-    let bloom_color = textureSample(t_bloom, s_bloom, in.uv).rgb;
+    let scene_raw = textureSample(t_diffuse, s_diffuse, in.uv).rgb;
+    let scene_hdr = select(vec3<f32>(0.0), max(scene_raw, vec3<f32>(0.0)), scene_raw == scene_raw);
 
-    let combined = scene_color + bloom_color * (bloom_params.intensity * 0.25);
-    let result = 1.0 - exp(-max(combined, vec3<f32>(0.0)) * bloom_params.exposure);
+    let tint = vec3<f32>(bloom_params.tint_r, bloom_params.tint_g, bloom_params.tint_b);
+    let bloom_raw = max(textureSample(t_bloom, s_bloom, in.uv).rgb, vec3<f32>(0.0));
+    let bloom_hdr = bloom_raw * bloom_params.energy_norm * tint;
 
-    return vec4<f32>(result, 1.0);
+    var combined: vec3<f32>;
+    if bloom_params.blend_mode == 1u {
+        let scatter_mix = clamp(bloom_params.intensity * bloom_params.scatter, 0.0, 1.0);
+        combined = mix(scene_hdr, bloom_hdr, scatter_mix);
+    } else {
+        combined = scene_hdr + bloom_hdr * bloom_params.intensity;
+    }
+
+    let exposed = combined * bloom_params.exposure;
+    var mapped = apply_tonemap(exposed, bloom_params.tonemap_mode);
+    if bloom_params.surface_is_srgb == 0u {
+        mapped = pow(mapped, vec3<f32>(1.0 / 2.2));
+    }
+
+    return vec4<f32>(mapped, 1.0);
 }

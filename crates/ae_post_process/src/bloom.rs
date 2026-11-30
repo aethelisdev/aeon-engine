@@ -8,6 +8,7 @@ pub mod params;
 pub(crate) mod pipelines;
 
 pub use params::{
-    BloomParams, DEFAULT_BLOOM_CLAMP_MAX, DEFAULT_BLOOM_FILTER_RADIUS, DEFAULT_BLOOM_KNEE,
-    DEFAULT_BLOOM_SCATTER, DEFAULT_BLOOM_THRESHOLD,
+    BloomBlendMode, BloomParams, DEFAULT_BLOOM_CLAMP_MAX, DEFAULT_BLOOM_FILTER_RADIUS,
+    DEFAULT_BLOOM_KNEE, DEFAULT_BLOOM_SCATTER, DEFAULT_BLOOM_THRESHOLD, TonemapMode,
+    compute_mip_energy_norm,
 };
