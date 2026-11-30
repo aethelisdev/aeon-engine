@@ -114,3 +114,55 @@ fn test_custom_gameplay_events_and_score_events() {
     assert_eq!(custom_events[0].name, "BossDefeated");
     assert_eq!(custom_events[0].value, 1.0);
 }
+
+#[test]
+fn test_destructible_hit_emits_score_event_and_updates_score_display_tag() {
+    let mut world = World::new();
+    let mut event_bus = DynamicEventBus::new();
+
+    let target_ent = world.spawn((
+        ae_plugin_api::Position::new(0.0, 1.0, 5.0),
+        ae_plugin_api::DestructibleTarget::new(50.0),
+        ae_plugin_api::Color::red(),
+    ));
+    let score_hud = world.spawn((
+        ae_plugin_api::ScoreDisplayTag,
+        ae_plugin_api::UiText::new("SCORE: 0000", 20.0),
+    ));
+
+    // Non-lethal 35-damage hit (50 -> 15, matching Turret_GroundDrone playtest)
+    event_bus.send(RaycastHitEvent {
+        shooter: None,
+        target: target_ent,
+        hit_point: [0.0, 1.0, 5.0],
+        hit_normal: [0.0, 0.0, -1.0],
+        damage: 35.0,
+    });
+    destructible::process_destructible_hits(&mut world, &mut event_bus);
+
+    let mut hud = ae_ui::InGameHudState::new();
+    hud.update_from_events(&mut world, &mut event_bus);
+
+    let text_after_hit = world
+        .inspect::<ae_plugin_api::UiText, _>(score_hud, |t| t.text.clone())
+        .expect("ScoreDisplayTag UiText");
+    assert!(
+        hud.current_score > 0,
+        "Non-lethal DestructibleTarget hit must award score, got {}",
+        hud.current_score
+    );
+    assert_ne!(text_after_hit, "SCORE: 0000");
+
+    // Lethal 15-damage finishing hit must award remaining hit score + destruction bonus
+    let score_before_kill = hud.current_score;
+    event_bus.send(RaycastHitEvent {
+        shooter: None,
+        target: target_ent,
+        hit_point: [0.0, 1.0, 5.0],
+        hit_normal: [0.0, 0.0, -1.0],
+        damage: 15.0,
+    });
+    destructible::process_destructible_hits(&mut world, &mut event_bus);
+    hud.update_from_events(&mut world, &mut event_bus);
+    assert!(hud.current_score >= score_before_kill + 100);
+}

@@ -15,6 +15,7 @@ pub mod toolbar;
 pub mod types;
 
 pub use panel::build_viewport_hud_scope;
+pub(crate) use panel::sync_viewport_play_hud;
 pub use types::{
     TAG_CAMERA_HUD, TAG_COMPASS_CANVAS, TAG_GIZMO_ROTATE, TAG_GIZMO_SCALE, TAG_GIZMO_SELECT,
     TAG_GIZMO_SPACE_TOGGLE, TAG_GIZMO_TRANSLATE, TAG_PLAY_EXIT, TAG_PLAY_GUIDE_BADGE,

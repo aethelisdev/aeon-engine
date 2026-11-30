@@ -254,7 +254,20 @@ impl<T: Component + serde::Serialize + serde::de::DeserializeOwned + Clone> Comp
     }
 
     fn transcode_json_to_binary(&self, json: &str) -> Result<Vec<u8>, String> {
-        let comp: T = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let comp: T = match serde_json::from_str(json) {
+            Ok(c) => c,
+            Err(err) => {
+                if std::mem::size_of::<T>() == 0
+                    && serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json)
+                        .is_ok_and(|map| map.is_empty())
+                    && let Ok(unit_comp) = serde_json::from_str::<T>("null")
+                {
+                    unit_comp
+                } else {
+                    return Err(err.to_string());
+                }
+            }
+        };
         postcard::to_stdvec(&comp).map_err(|e| e.to_string())
     }
 
@@ -624,5 +637,47 @@ mod tests {
         // 4. Despawning invalidates hash back to None
         assert!(world.despawn(ent).is_ok());
         assert_eq!(registry.hash_entity(&world, ent), None);
+    }
+
+    #[test]
+    fn test_unit_struct_transcode_json_accepts_empty_object_and_rejects_non_empty_map() {
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct MarkerTag;
+
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct StatHolder {
+            hp: f32,
+        }
+
+        let mut registry = ComponentRegistry::new();
+        registry.register_with_default::<MarkerTag>("MarkerTag", || MarkerTag);
+        registry.register_with_default::<StatHolder>("StatHolder", || StatHolder { hp: 10.0 });
+
+        let marker = registry
+            .get_by_name("MarkerTag")
+            .expect("MarkerTag registered");
+        assert!(marker.transcode_json_to_binary("null").is_ok());
+        assert!(
+            marker.transcode_json_to_binary("{}").is_ok(),
+            "Unit struct components must accept JSON empty object {{}}"
+        );
+        assert!(
+            marker.transcode_json_to_binary("  { \n } ").is_ok(),
+            "Unit struct components must accept whitespace-padded {{}}"
+        );
+        assert!(
+            marker
+                .transcode_json_to_binary(r#"{"unexpected": 1}"#)
+                .is_err(),
+            "Non-empty JSON object must still be rejected for unit struct"
+        );
+
+        let stats = registry
+            .get_by_name("StatHolder")
+            .expect("StatHolder registered");
+        assert!(
+            stats.transcode_json_to_binary("{}").is_err(),
+            "Non-ZST component with required fields must still reject empty {{}}"
+        );
     }
 }

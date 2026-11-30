@@ -7,8 +7,11 @@
 //! ECS UI entities tagged with `PlayerHealthBarTag` and `ScoreDisplayTag`.
 
 use ae_core::events::{DamageEvent, DynamicEventBus, HealEvent, ScoreEvent};
-use ae_ecs::World;
-use ae_plugin_api::{PlayerHealthBarTag, PlayerTag, ScoreDisplayTag, UiProgressBar, UiText};
+use ae_ecs::{ComponentRegistry, Entity, World};
+use ae_plugin_api::{
+    CharacterAction, PlayerHealthBarTag, PlayerTag, ScoreDisplayTag, UiElement, UiProgressBar,
+    UiText,
+};
 
 /// State tracker for active in-game HUD session.
 pub struct InGameHudState {
@@ -109,6 +112,46 @@ impl InGameHudState {
             }
         }
     }
+}
+
+/// Computes a deterministic 64-bit FNV-1a digest across live Play-mode HUD entities (`UiElement`),
+/// pause menu markers (`PauseMenuUiTag`), and weapon-reticle selection state without heap allocations.
+///
+/// Used by retained viewport hosts to detect in-place `UiText`/`UiProgressBar` score or health
+/// updates without rebuilding HUD trees on unchanged frames.
+#[must_use]
+pub fn compute_play_hud_digest(
+    world: &World,
+    selected_entity: Option<Entity>,
+    registry: &ComponentRegistry,
+) -> u64 {
+    let mut digest = 0xcbf2_9ce4_8422_2325_u64;
+    let mix = |acc: &mut u64, val: u64| {
+        *acc ^= val;
+        *acc = acc.wrapping_mul(0x0100_0000_01b3);
+    };
+    mix(&mut digest, world.structural_revision());
+    mix(
+        &mut digest,
+        u64::from(
+            world
+                .query::<&crate::layout::PauseMenuUiTag>()
+                .iter()
+                .next()
+                .is_some(),
+        ),
+    );
+    mix(
+        &mut digest,
+        u64::from(selected_entity.is_some_and(|e| world.has::<CharacterAction>(e))),
+    );
+    for (entity, _) in world.query::<(Entity, &UiElement)>().iter() {
+        mix(&mut digest, entity.to_bits().get());
+        if let Some(comp_hash) = registry.hash_entity(world, entity) {
+            mix(&mut digest, comp_hash);
+        }
+    }
+    digest
 }
 
 #[cfg(test)]

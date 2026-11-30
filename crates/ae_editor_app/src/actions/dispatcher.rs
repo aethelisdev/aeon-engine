@@ -50,6 +50,10 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
         );
     }
     engine.window.mode = mode;
+    engine.window.previous_mode = mode;
+    engine
+        .sim
+        .reset_for_mode_transition(&mut engine.core.world, &engine.render.asset_manager);
     log::info!("🎮 Engine mode changed to {:?}", mode);
 }
 

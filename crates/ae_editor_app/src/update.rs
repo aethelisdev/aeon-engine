@@ -210,13 +210,7 @@ impl EditorSession {
             return;
         }
         self.window.profiler.begin_ui();
-        let old_mode = self.window.previous_mode;
-        let physics_dirty = crate::actions::process_ui_actions(self, actions);
-        if self.window.mode != old_mode {
-            self.window.previous_mode = self.window.mode;
-            self.sim
-                .reset_for_mode_transition(&mut self.core.world, &self.render.asset_manager);
-        } else if physics_dirty {
+        if crate::actions::process_ui_actions(self, actions) {
             self.sim.physics_sync_dirty = true;
         }
         self.window.profiler.end_ui();

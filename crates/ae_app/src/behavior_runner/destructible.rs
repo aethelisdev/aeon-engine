@@ -33,7 +33,14 @@ pub fn process_destructible_hits(world: &mut World, event_bus: &mut DynamicEvent
                     continue;
                 }
 
-                target.health = (target.health - hit.damage).max(0.0);
+                let safe_damage = if hit.damage.is_finite() {
+                    hit.damage.max(0.0)
+                } else {
+                    0.0
+                };
+                let prev_health = target.health;
+                target.health = (prev_health - safe_damage).max(0.0);
+                let applied_damage = (prev_health - target.health).max(0.0);
 
                 // Save original color before applying flash if not currently flashing
                 if let Some(orig) = orig_color {
@@ -45,7 +52,7 @@ pub fn process_destructible_hits(world: &mut World, event_bus: &mut DynamicEvent
                 log::info!(
                     "🎯 [RaycastHit] Target {:?} took {} damage! Health: {}/{}",
                     hit.target,
-                    hit.damage,
+                    safe_damage,
                     target.health,
                     target.max_health
                 );
@@ -53,22 +60,33 @@ pub fn process_destructible_hits(world: &mut World, event_bus: &mut DynamicEvent
                 event_bus.send(ae_core::events::DamageEvent {
                     source: hit.shooter,
                     target: hit.target,
-                    amount: hit.damage,
+                    amount: safe_damage,
                     hit_point: Some(hit.hit_point),
                     hit_normal: Some(hit.hit_normal),
                 });
 
-                if target.health <= 0.0 {
+                let hit_points = if applied_damage > 0.0 {
+                    (applied_damage.round() as i32).max(1)
+                } else {
+                    0
+                };
+                let destroy_bonus = if target.health <= 0.0 {
                     event_bus.send(TargetDestroyedEvent { target: hit.target });
                     event_bus.send(ae_core::events::ActorKilledEvent {
                         killer: hit.shooter,
                         victim: hit.target,
                     });
-                    event_bus.send(ae_core::events::ScoreEvent {
-                        delta: 100,
-                        new_total: 100,
-                    });
                     targets_to_destroy.push(hit.target);
+                    100
+                } else {
+                    0
+                };
+                let score_delta = hit_points + destroy_bonus;
+                if score_delta > 0 {
+                    event_bus.send(ae_core::events::ScoreEvent {
+                        delta: score_delta,
+                        new_total: score_delta,
+                    });
                 }
             }
 

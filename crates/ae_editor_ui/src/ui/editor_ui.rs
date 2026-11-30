@@ -15,6 +15,7 @@ use crate::ui::iris_bridge::inspector::InspectorPanelState;
 use crate::ui::iris_bridge::menubar::VIEW_PANEL_IDS;
 use crate::ui::iris_bridge::preferences::PreferencesDialogState;
 use crate::ui::iris_bridge::theme::ThemePreset;
+use crate::ui::iris_bridge::viewport_hud::sync_viewport_play_hud;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::panel_registry::{EditorPanelApp, build_editor_workbench_host};
 use crate::ui::types::{
@@ -102,6 +103,7 @@ impl EngineUi {
         {
             self.host.tag_redraw(PanelId::Inspector);
         }
+        sync_viewport_play_hud(&mut self.host, &params);
         self.host
             .registry
             .panel_state_mut::<AssetsPanelState>(&PanelId::Assets)

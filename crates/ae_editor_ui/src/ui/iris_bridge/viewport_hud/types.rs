@@ -285,6 +285,8 @@ pub struct ViewportHudState {
     pub last_camera_hud_key: Option<([i32; 3], i32, i32, Rect)>,
     /// Cached quantized signature `(pitch_mrad, yaw_mrad, viewport_rect)` for skipping unchanged Compass updates.
     pub last_compass_key: Option<(i32, i32, Rect)>,
+    /// Cached Play-mode ECS HUD digest for detecting live `UiText`/`UiProgressBar`/pause mutations.
+    pub last_play_hud_digest: Option<u64>,
 }
 
 impl ViewportHudState {
@@ -293,5 +295,6 @@ impl ViewportHudState {
     pub fn reset_live_cache(&mut self) {
         self.last_camera_hud_key = None;
         self.last_compass_key = None;
+        self.last_play_hud_digest = None;
     }
 }

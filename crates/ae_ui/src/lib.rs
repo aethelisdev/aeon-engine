@@ -16,7 +16,7 @@ pub use ae_plugin_api::{
     UiImage, UiLayoutGroup, UiLayoutType, UiPanel, UiProgressBar, UiRect, UiSliceMode, UiSlider,
     UiText, UiTextAlignment, UiTextInput,
 };
-pub use in_game_hud::InGameHudState;
+pub use in_game_hud::{InGameHudState, compute_play_hud_digest};
 pub use iris_builder::{
     TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu, build_ingame_ecs_ui,
 };

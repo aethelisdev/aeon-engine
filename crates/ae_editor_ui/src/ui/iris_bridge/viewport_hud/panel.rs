@@ -94,6 +94,55 @@ impl ViewportHudState {
             self.last_compass_key = Some(compass_key(ctx.data.camera, ctx.data.viewport_rect));
         }
     }
+
+    #[inline]
+    fn check_and_update_digest(slot: &mut Option<u64>, digest: u64) -> bool {
+        if *slot == Some(digest) {
+            false
+        } else {
+            *slot = Some(digest);
+            true
+        }
+    }
+
+    /// Computes an allocation-free Play-mode HUD digest over `UiElement` entities, pause markers,
+    /// and active weapon selection, returning `true` when the Viewport HUD panel must redraw.
+    pub(crate) fn sync_play_hud_changes(
+        &mut self,
+        world: &ae_ecs::World,
+        is_editing: bool,
+        selected_entity: Option<ae_ecs::Entity>,
+        registry: &ae_ecs::ComponentRegistry,
+    ) -> bool {
+        if is_editing {
+            self.last_play_hud_digest = None;
+            return false;
+        }
+        Self::check_and_update_digest(
+            &mut self.last_play_hud_digest,
+            ae_ui::compute_play_hud_digest(world, selected_entity, registry),
+        )
+    }
+}
+
+/// Synchronizes Play-mode Viewport HUD invalidation on `host` without intermediate bindings in callers.
+pub(crate) fn sync_viewport_play_hud(
+    host: &mut irisui::workbench::WorkbenchHost<crate::ui::panel_registry::EditorPanelApp>,
+    params: &crate::ui::types::EditorUiRenderParams<'_>,
+) {
+    if host
+        .panel_state_mut::<ViewportHudState>(&crate::ui::panel_layout::PanelId::Viewport)
+        .is_some_and(|vp| {
+            vp.sync_play_hud_changes(
+                params.world,
+                *params.mode == ae_core::modules::EngineMode::Edit,
+                params.editor_state.primary_selected(),
+                params.editor_state.component_registry,
+            )
+        })
+    {
+        host.tag_redraw(crate::ui::panel_layout::PanelId::Viewport);
+    }
 }
 
 /// Builds viewport HUD overlays purely through a declarative [`UiScope`].
@@ -327,5 +376,34 @@ mod tests {
                 .any(|(_, n)| n.layer == UiLayer::Popup && n.role == WidgetRole::DropdownPopup),
             "Closed popup should not render after outside click"
         );
+    }
+
+    #[test]
+    fn test_viewport_hud_sync_play_hud_changes_detects_score_text_mutation() {
+        let registry = ae_plugin_api::engine_component_registry();
+        let mut world = World::new();
+        let score_ent = world.spawn((
+            ae_plugin_api::ScoreDisplayTag,
+            ae_plugin_api::UiElement::default(),
+            ae_plugin_api::UiText::new("SCORE: 00000", 20.0),
+        ));
+
+        let mut hud_state = ViewportHudState::default();
+        assert!(!hud_state.sync_play_hud_changes(&world, true, None, registry));
+        assert!(hud_state.sync_play_hud_changes(&world, false, None, registry));
+        assert!(!hud_state.sync_play_hud_changes(&world, false, None, registry));
+
+        // Simulate InGameHudState writing an updated score string in-place without structural changes
+        world
+            .mutate::<ae_plugin_api::UiText, _>(score_ent, |t| {
+                t.text = "SCORE: 00035".to_string();
+            })
+            .expect("UiText mutation");
+        assert!(hud_state.sync_play_hud_changes(&world, false, None, registry));
+        assert!(!hud_state.sync_play_hud_changes(&world, false, None, registry));
+
+        // Transitioning back to Edit mode resets the cached Play digest
+        assert!(!hud_state.sync_play_hud_changes(&world, true, None, registry));
+        assert!(hud_state.last_play_hud_digest.is_none());
     }
 }
