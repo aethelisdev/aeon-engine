@@ -5,7 +5,8 @@
 //! mode control, gameplay input injection, and export RPC handlers for [`crate::McpHost`].
 
 use crate::host::{
-    McpExportRequestSpec, McpGameInputCommand, McpHost, McpSpawnEntitySpec, McpSpawnResult,
+    McpExportRequestSpec, McpGameInputCommand, McpHost, McpMouseButton, McpSpawnEntitySpec,
+    McpSpawnResult,
 };
 use crate::input::parse_winit_key_code;
 use crate::protocol::{InspectResponse, parse_u64_json_value};
@@ -216,6 +217,20 @@ pub fn handle_game_input<H: McpHost + ?Sized>(host: &mut H, params: &Value) -> I
         Ok(keys) => keys,
         Err(err) => return InspectResponse::err(err),
     };
+    let mouse_buttons_pressed = match parse_mouse_button_array(
+        params.get("mouse_buttons_pressed"),
+        "mouse_buttons_pressed",
+    ) {
+        Ok(buttons) => buttons,
+        Err(err) => return InspectResponse::err(err),
+    };
+    let mouse_buttons_released = match parse_mouse_button_array(
+        params.get("mouse_buttons_released"),
+        "mouse_buttons_released",
+    ) {
+        Ok(buttons) => buttons,
+        Err(err) => return InspectResponse::err(err),
+    };
     let mouse_delta = match parse_vec2_opt(params.get("mouse_delta"), "mouse_delta") {
         Ok(v) => v,
         Err(err) => return InspectResponse::err(err),
@@ -232,6 +247,8 @@ pub fn handle_game_input<H: McpHost + ?Sized>(host: &mut H, params: &Value) -> I
     let cmd = McpGameInputCommand {
         keys_pressed,
         keys_released,
+        mouse_buttons_pressed,
+        mouse_buttons_released,
         mouse_delta,
         scroll_delta,
         clear,
@@ -327,7 +344,7 @@ fn parse_spawn_spec(val: &Value, default_select: bool) -> Result<McpSpawnEntityS
     })
 }
 
-fn parse_vec3_finite(val: &Value) -> Result<[f32; 3], String> {
+pub(crate) fn parse_vec3_finite(val: &Value) -> Result<[f32; 3], String> {
     let arr = val
         .as_array()
         .ok_or_else(|| "'position' must be a [x, y, z] array".to_string())?;
@@ -395,7 +412,33 @@ fn parse_key_array(
     Ok(out)
 }
 
-fn spawn_result_json(res: &McpSpawnResult) -> Value {
+fn parse_mouse_button_array(
+    val: Option<&Value>,
+    field: &str,
+) -> Result<Vec<McpMouseButton>, String> {
+    let Some(raw) = val else {
+        return Ok(Vec::new());
+    };
+    let arr = raw
+        .as_array()
+        .ok_or_else(|| format!("'{field}' must be an array of mouse button names"))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for entry in arr {
+        let name = entry
+            .as_str()
+            .ok_or_else(|| format!("'{field}' entries must be strings"))?;
+        let btn = match name.to_ascii_lowercase().as_str() {
+            "left" | "mouseleft" => McpMouseButton::Left,
+            "right" | "mouseright" => McpMouseButton::Right,
+            "middle" | "mousemiddle" => McpMouseButton::Middle,
+            _ => return Err(format!("Unknown mouse button '{name}' in '{field}'")),
+        };
+        out.push(btn);
+    }
+    Ok(out)
+}
+
+pub(crate) fn spawn_result_json(res: &McpSpawnResult) -> Value {
     json!({
         "id_bits": res.id_bits,
         "name": res.name,
@@ -407,8 +450,8 @@ fn spawn_result_json(res: &McpSpawnResult) -> Value {
 mod tests {
     use super::*;
     use crate::host::{
-        McpEntityInfo, McpFloatingWindow, McpGpuHandles, McpHealthSnapshot, McpLogEntry,
-        McpSaveSlotReport,
+        McpCameraState, McpCameraUpdate, McpEntityInfo, McpFloatingWindow, McpGizmoSpec,
+        McpGpuHandles, McpHealthSnapshot, McpLogEntry, McpSaveSlotReport,
     };
     use irisui::core::{Rect, UiEvent};
     use irisui::workbench::{UiInspectionSummary, UiTreeDump};
@@ -436,6 +479,7 @@ mod tests {
                 mode: self.mode.clone(),
                 selected_entity_bits: None,
                 wants_keyboard_input: false,
+                camera: McpCameraState::default(),
             }
         }
         fn ui_inspection_summary(&self) -> UiInspectionSummary {
@@ -561,6 +605,49 @@ mod tests {
         fn run_project_export(&mut self, spec: &McpExportRequestSpec) -> Result<Value, String> {
             Ok(json!({ "target": spec.target, "output_dir": spec.output_dir }))
         }
+        fn camera_state(&self) -> McpCameraState {
+            McpCameraState::default()
+        }
+        fn set_camera_state(&mut self, _: &McpCameraUpdate) -> Result<McpCameraState, String> {
+            Ok(McpCameraState::default())
+        }
+        fn focus_camera(
+            &mut self,
+            _: Option<u64>,
+            _: Option<&str>,
+            _: Option<[f32; 3]>,
+            _: f32,
+        ) -> Result<McpCameraState, String> {
+            Ok(McpCameraState::default())
+        }
+        fn reparent_entity(
+            &mut self,
+            _: Option<u64>,
+            _: Option<&str>,
+            _: Option<u64>,
+            _: Option<&str>,
+            _: bool,
+        ) -> Result<Value, String> {
+            Ok(json!({}))
+        }
+        fn configure_viewport(&mut self, _: &McpGizmoSpec) -> Result<Value, String> {
+            Ok(json!({}))
+        }
+        fn list_project_assets(&self, _: Option<&str>, _: Option<&str>) -> Result<Value, String> {
+            Ok(json!({ "assets": [] }))
+        }
+        fn spawn_asset_at(
+            &mut self,
+            _: &str,
+            _: [f32; 3],
+            _: Option<&str>,
+        ) -> Result<McpSpawnResult, String> {
+            Ok(McpSpawnResult {
+                id_bits: 1,
+                name: None,
+                attached_components: Vec::new(),
+            })
+        }
     }
 
     #[test]
@@ -616,6 +703,13 @@ mod tests {
         assert!(!handle_test_save_slot(&mut host, &json!({ "slot_index": 70000 })).ok);
         assert!(!handle_set_mode(&mut host, &json!({ "mode": "TurboMode" })).ok);
         assert!(!handle_game_input(&mut host, &json!({ "keys_pressed": ["NonExistentKey"] })).ok);
+        assert!(
+            !handle_game_input(
+                &mut host,
+                &json!({ "mouse_buttons_pressed": ["ThumbExtra"] })
+            )
+            .ok
+        );
         assert!(!handle_game_input(&mut host, &json!({ "mouse_delta": [1.0] })).ok);
     }
 }

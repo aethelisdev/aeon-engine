@@ -17,6 +17,10 @@ use crate::sequence::{
     start_type_text, tick_typing,
 };
 use crate::server::InspectBridge;
+use crate::viewport_ops::{
+    handle_camera_focus, handle_camera_get, handle_camera_set, handle_list_assets,
+    handle_reparent_entity, handle_spawn_asset, handle_viewport_config,
+};
 use crate::world_ops::{
     handle_batch_spawn, handle_despawn_entity, handle_export_project, handle_game_input,
     handle_load_world, handle_remove_component, handle_save_world, handle_set_component,
@@ -161,10 +165,17 @@ impl McpSession {
             "scene.set_component" => handle_set_component(host, &req.params),
             "scene.remove_component" => handle_remove_component(host, &req.params),
             "scene.despawn_entity" => handle_despawn_entity(host, &req.params),
+            "scene.reparent" => handle_reparent_entity(host, &req.params),
+            "scene.spawn_asset" => handle_spawn_asset(host, &req.params),
             "scene.batch_spawn" => handle_batch_spawn(host, &req.params),
             "scene.save_world" => handle_save_world(host, &req.params),
             "scene.load_world" => handle_load_world(host, &req.params),
             "scene.test_save_slot" => handle_test_save_slot(host, &req.params),
+            "camera.get" => handle_camera_get(host),
+            "camera.set" => handle_camera_set(host, &req.params),
+            "camera.focus" => handle_camera_focus(host, &req.params),
+            "viewport.configure" => handle_viewport_config(host, &req.params),
+            "assets.list" => handle_list_assets(host, &req.params),
             "engine.set_mode" => handle_set_mode(host, &req.params),
             "input.game" => handle_game_input(host, &req.params),
             "project.export" => handle_export_project(host, &req.params),

@@ -465,6 +465,49 @@ mod tests {
             ) -> Result<Value, String> {
                 unreachable!()
             }
+            fn camera_state(&self) -> McpCameraState {
+                McpCameraState::default()
+            }
+            fn set_camera_state(&mut self, _: &McpCameraUpdate) -> Result<McpCameraState, String> {
+                unreachable!()
+            }
+            fn focus_camera(
+                &mut self,
+                _: Option<u64>,
+                _: Option<&str>,
+                _: Option<[f32; 3]>,
+                _: f32,
+            ) -> Result<McpCameraState, String> {
+                unreachable!()
+            }
+            fn reparent_entity(
+                &mut self,
+                _: Option<u64>,
+                _: Option<&str>,
+                _: Option<u64>,
+                _: Option<&str>,
+                _: bool,
+            ) -> Result<Value, String> {
+                unreachable!()
+            }
+            fn configure_viewport(&mut self, _: &McpGizmoSpec) -> Result<Value, String> {
+                unreachable!()
+            }
+            fn list_project_assets(
+                &self,
+                _: Option<&str>,
+                _: Option<&str>,
+            ) -> Result<Value, String> {
+                unreachable!()
+            }
+            fn spawn_asset_at(
+                &mut self,
+                _: &str,
+                _: [f32; 3],
+                _: Option<&str>,
+            ) -> Result<McpSpawnResult, String> {
+                unreachable!()
+            }
         }
 
         let host = ClickStub;

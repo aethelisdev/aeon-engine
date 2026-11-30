@@ -13,6 +13,8 @@ pub mod icon;
 #[cfg(feature = "mcp")]
 pub mod mcp_host;
 #[cfg(feature = "mcp")]
+pub mod mcp_viewport_bridge;
+#[cfg(feature = "mcp")]
 pub mod mcp_world_bridge;
 pub mod render_pass;
 pub mod session;

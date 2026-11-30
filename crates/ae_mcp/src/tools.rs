@@ -21,10 +21,17 @@ const REMOTE_TOOL_ROUTES: &[(&str, &str)] = &[
     ("aeon_set_component", "scene.set_component"),
     ("aeon_remove_component", "scene.remove_component"),
     ("aeon_despawn_entity", "scene.despawn_entity"),
+    ("aeon_reparent_entity", "scene.reparent"),
+    ("aeon_spawn_asset", "scene.spawn_asset"),
     ("aeon_batch_spawn", "scene.batch_spawn"),
     ("aeon_save_world", "scene.save_world"),
     ("aeon_load_world", "scene.load_world"),
     ("aeon_test_save_slot", "scene.test_save_slot"),
+    ("aeon_camera_get", "camera.get"),
+    ("aeon_camera_set", "camera.set"),
+    ("aeon_camera_focus", "camera.focus"),
+    ("aeon_viewport_configure", "viewport.configure"),
+    ("aeon_list_assets", "assets.list"),
     ("aeon_set_mode", "engine.set_mode"),
     ("aeon_game_input", "input.game"),
     ("aeon_export_project", "project.export"),
@@ -261,6 +268,35 @@ pub fn tool_definitions(default_port: u16) -> Value {
             }
         },
         {
+            "name": "aeon_reparent_entity",
+            "description": "Reparents a child entity under a parent entity or clears its parent while preserving world transform.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer", "default": default_port },
+                    "child_id_bits": { "type": "integer" },
+                    "child_name": { "type": "string" },
+                    "parent_id_bits": { "type": "integer" },
+                    "parent_name": { "type": "string" },
+                    "clear_parent": { "type": "boolean", "default": false }
+                }
+            }
+        },
+        {
+            "name": "aeon_spawn_asset",
+            "description": "Loads and spawns a project asset (.glb, .gltf, .png, .aeprefab) into the scene at position.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer", "default": default_port },
+                    "path": { "type": "string" },
+                    "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "name": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
             "name": "aeon_batch_spawn",
             "description": "Spawns up to 2048 entities with Position, Name, and dynamic components inside one undo batch.",
             "inputSchema": {
@@ -319,6 +355,76 @@ pub fn tool_definitions(default_port: u16) -> Value {
             }
         },
         {
+            "name": "aeon_camera_get",
+            "description": "Reads live viewport camera position, target, yaw/pitch angles, projection mode, and look status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer", "default": default_port }
+                }
+            }
+        },
+        {
+            "name": "aeon_camera_set",
+            "description": "Moves, rotates, orbits, or changes projection on the active viewport camera visibly live.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer", "default": default_port },
+                    "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "yaw_deg": { "type": "number" },
+                    "pitch_deg": { "type": "number" },
+                    "delta_yaw_deg": { "type": "number" },
+                    "delta_pitch_deg": { "type": "number" },
+                    "mode": { "type": "string", "enum": ["Perspective", "Orthographic"] },
+                    "fov_y": { "type": "number" },
+                    "ortho_scale": { "type": "number" }
+                }
+            }
+        },
+        {
+            "name": "aeon_camera_focus",
+            "description": "Frames the viewport camera smoothly onto an entity or world-space point.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer", "default": default_port },
+                    "id_bits": { "type": "integer" },
+                    "name": { "type": "string" },
+                    "point": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "distance": { "type": "number", "default": 5.0 }
+                }
+            }
+        },
+        {
+            "name": "aeon_viewport_configure",
+            "description": "Sets Edit gizmo tool/space and toggles viewport grid, wireframe, and collider overlays.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer", "default": default_port },
+                    "mode": { "type": "string", "enum": ["Select", "Translate", "Rotate", "Scale"] },
+                    "space": { "type": "string", "enum": ["World", "Local"] },
+                    "show_grid": { "type": "boolean" },
+                    "wireframe": { "type": "boolean" },
+                    "show_colliders": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "aeon_list_assets",
+            "description": "Lists indexed project assets from Content/Worlds or assets/ optionally filtered by kind/folder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": { "type": "integer", "default": default_port },
+                    "kind": { "type": "string" },
+                    "folder": { "type": "string" }
+                }
+            }
+        },
+        {
             "name": "aeon_set_mode",
             "description": "Switches live engine execution state between Edit and Play modes.",
             "inputSchema": {
@@ -332,13 +438,15 @@ pub fn tool_definitions(default_port: u16) -> Value {
         },
         {
             "name": "aeon_game_input",
-            "description": "Injects gameplay key presses/releases, raw look mouse_delta, and scroll_delta into InputManager.",
+            "description": "Injects gameplay/free-fly key & mouse button states, raw look mouse_delta, and scroll_delta into InputManager.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "port": { "type": "integer", "default": default_port },
                     "keys_pressed": { "type": "array", "items": { "type": "string" } },
                     "keys_released": { "type": "array", "items": { "type": "string" } },
+                    "mouse_buttons_pressed": { "type": "array", "items": { "type": "string", "enum": ["left", "right", "middle"] } },
+                    "mouse_buttons_released": { "type": "array", "items": { "type": "string", "enum": ["left", "right", "middle"] } },
                     "mouse_delta": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                     "scroll_delta": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                     "clear": { "type": "boolean", "default": false }
@@ -396,7 +504,7 @@ mod tests {
     fn test_all_remote_tools_have_schemas_and_routes() {
         let defs = tool_definitions(7878);
         let list = defs.as_array().expect("tools array");
-        assert_eq!(list.len(), 26);
+        assert_eq!(list.len(), 33);
         for &(tool_name, rpc_name) in REMOTE_TOOL_ROUTES {
             assert_eq!(map_tool_to_rpc(tool_name), Some(rpc_name));
             assert!(

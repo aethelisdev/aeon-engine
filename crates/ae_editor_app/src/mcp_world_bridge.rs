@@ -13,8 +13,8 @@ use ae_ecs::{ComponentHandler, ComponentRegistry, Entity, World};
 use ae_editor::actions::{delete_selected, record_spawn};
 use ae_export::{CookCompressionProfile, ExportRequest, ExportTarget, run_export_pipeline};
 use ae_mcp::{
-    McpExportRequestSpec, McpGameInputCommand, McpSaveSlotReport, McpSpawnEntitySpec,
-    McpSpawnResult,
+    McpExportRequestSpec, McpGameInputCommand, McpMouseButton, McpSaveSlotReport,
+    McpSpawnEntitySpec, McpSpawnResult,
 };
 use ae_plugin_api::{EntityGuid, Name, Position, Rotation, TransformDirty};
 use ae_world::{
@@ -412,6 +412,7 @@ pub fn inject_game_input(
 ) -> Result<Value, String> {
     if cmd.clear {
         engine.core.input.clear_pressed_keys();
+        engine.editor.viewport_camera_look_active = false;
     }
     for &key in &cmd.keys_pressed {
         engine
@@ -425,8 +426,31 @@ pub fn inject_game_input(
             .input
             .process_key_event(key, ElementState::Released);
     }
+    for &btn in &cmd.mouse_buttons_pressed {
+        let wbtn = to_winit_mcp_mouse_button(btn);
+        engine
+            .core
+            .input
+            .process_mouse_button_event(wbtn, ElementState::Pressed);
+        if btn == McpMouseButton::Right && engine.window.mode == EngineMode::Edit {
+            engine.editor.viewport_camera_look_active = true;
+        }
+    }
+    for &btn in &cmd.mouse_buttons_released {
+        let wbtn = to_winit_mcp_mouse_button(btn);
+        engine
+            .core
+            .input
+            .process_mouse_button_event(wbtn, ElementState::Released);
+        if btn == McpMouseButton::Right {
+            engine.editor.viewport_camera_look_active = false;
+        }
+    }
     if let Some([dx, dy]) = cmd.mouse_delta {
         engine.core.input.add_mouse_delta(dx, dy);
+        if engine.window.mode == EngineMode::Edit && engine.editor.viewport_camera_look_active {
+            crate::mcp_viewport_bridge::apply_edit_viewport_delta(engine, dx, dy);
+        }
     }
     if let Some([sx, sy]) = cmd.scroll_delta {
         engine.core.input.process_mouse_wheel(sx, sy);
@@ -436,11 +460,23 @@ pub fn inject_game_input(
     Ok(json!({
         "keys_pressed_applied": cmd.keys_pressed.len(),
         "keys_released_applied": cmd.keys_released.len(),
+        "mouse_buttons_pressed_applied": cmd.mouse_buttons_pressed.len(),
+        "mouse_buttons_released_applied": cmd.mouse_buttons_released.len(),
+        "look_active": engine.editor.viewport_camera_look_active,
         "mouse_delta": engine.core.input.mouse_delta(),
         "scroll_delta": engine.core.input.scroll_delta(),
         "move_forward": engine.core.input.get_axis("MoveForward"),
         "move_right": engine.core.input.get_axis("MoveRight"),
     }))
+}
+
+#[inline]
+const fn to_winit_mcp_mouse_button(btn: McpMouseButton) -> winit::event::MouseButton {
+    match btn {
+        McpMouseButton::Left => winit::event::MouseButton::Left,
+        McpMouseButton::Right => winit::event::MouseButton::Right,
+        McpMouseButton::Middle => winit::event::MouseButton::Middle,
+    }
 }
 
 /// Executes [`ae_export::run_export_pipeline`] synchronously from an MCP export specification.
@@ -507,7 +543,7 @@ fn count_entities_with_guid(world: &World) -> usize {
         .count()
 }
 
-fn sync_physics_and_ui(engine: &mut EditorSession) {
+pub(crate) fn sync_physics_and_ui(engine: &mut EditorSession) {
     engine
         .sim
         .physics_world

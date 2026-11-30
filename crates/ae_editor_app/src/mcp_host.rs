@@ -6,8 +6,9 @@
 use crate::events::InputArbiter;
 use crate::session::EditorSession;
 use ae_mcp::{
-    McpEntityInfo, McpExportRequestSpec, McpFloatingWindow, McpGameInputCommand, McpGpuHandles,
-    McpHealthSnapshot, McpHost, McpLogEntry, McpSaveSlotReport, McpSpawnEntitySpec, McpSpawnResult,
+    McpCameraState, McpCameraUpdate, McpEntityInfo, McpExportRequestSpec, McpFloatingWindow,
+    McpGameInputCommand, McpGizmoSpec, McpGpuHandles, McpHealthSnapshot, McpHost, McpLogEntry,
+    McpSaveSlotReport, McpSpawnEntitySpec, McpSpawnResult,
 };
 use irisui::core::{Rect, UiEvent};
 use irisui::workbench::{UiInspectionSummary, UiTreeDump};
@@ -25,6 +26,10 @@ impl McpHost for EditorSession {
             mode: format!("{:?}", self.window.mode),
             selected_entity_bits: self.editor.primary_selected().map(|e| e.to_bits().get()),
             wants_keyboard_input: self.ui.wants_keyboard_input(),
+            camera: crate::mcp_viewport_bridge::capture_camera_state(
+                &self.render.camera,
+                self.editor.viewport_camera_look_active,
+            ),
         }
     }
 
@@ -256,9 +261,73 @@ impl McpHost for EditorSession {
     fn run_project_export(&mut self, spec: &McpExportRequestSpec) -> Result<Value, String> {
         crate::mcp_world_bridge::run_project_export(self, spec)
     }
+
+    fn camera_state(&self) -> McpCameraState {
+        crate::mcp_viewport_bridge::capture_camera_state(
+            &self.render.camera,
+            self.editor.viewport_camera_look_active,
+        )
+    }
+
+    fn set_camera_state(&mut self, spec: &McpCameraUpdate) -> Result<McpCameraState, String> {
+        crate::mcp_viewport_bridge::set_session_camera(self, spec)
+    }
+
+    fn focus_camera(
+        &mut self,
+        id_bits: Option<u64>,
+        name: Option<&str>,
+        point: Option<[f32; 3]>,
+        distance: f32,
+    ) -> Result<McpCameraState, String> {
+        let target_entity = if id_bits.is_some() || name.is_some() {
+            Some(resolve_ecs_entity(self, id_bits, name)?)
+        } else {
+            self.editor.primary_selected()
+        };
+        crate::mcp_viewport_bridge::focus_session_camera(self, target_entity, point, distance)
+    }
+
+    fn reparent_entity(
+        &mut self,
+        child_bits: Option<u64>,
+        child_name: Option<&str>,
+        parent_bits: Option<u64>,
+        parent_name: Option<&str>,
+        clear_parent: bool,
+    ) -> Result<Value, String> {
+        let child = resolve_ecs_entity(self, child_bits, child_name)?;
+        let parent = if clear_parent {
+            None
+        } else {
+            Some(resolve_ecs_entity(self, parent_bits, parent_name)?)
+        };
+        crate::mcp_viewport_bridge::reparent_session_entity(self, child, parent, clear_parent)
+    }
+
+    fn configure_viewport(&mut self, spec: &McpGizmoSpec) -> Result<Value, String> {
+        crate::mcp_viewport_bridge::configure_session_viewport(self, spec)
+    }
+
+    fn list_project_assets(
+        &self,
+        kind_filter: Option<&str>,
+        folder: Option<&str>,
+    ) -> Result<Value, String> {
+        crate::mcp_viewport_bridge::list_session_assets(self, kind_filter, folder)
+    }
+
+    fn spawn_asset_at(
+        &mut self,
+        path: &str,
+        position: [f32; 3],
+        name: Option<&str>,
+    ) -> Result<McpSpawnResult, String> {
+        crate::mcp_viewport_bridge::spawn_session_asset(self, path, position, name)
+    }
 }
 
-fn resolve_ecs_entity(
+pub(crate) fn resolve_ecs_entity(
     session: &EditorSession,
     target_bits: Option<u64>,
     target_name: Option<&str>,

@@ -108,12 +108,102 @@ impl InputArbiter {
         Self::dispatch_ui_event(session, &ui_event)
     }
 
-    /// Dispatches a translated [`irisui::prelude::UiEvent`] to [`EngineUi`](ae_editor_ui::ui::EngineUi).
+    /// Dispatches a translated or synthetic [`irisui::prelude::UiEvent`] through UI hit-testing
+    /// and forwards unconsumed viewport pointer, scroll, look-drag, and gizmo interactions through
+    /// the unified [`InputArbiter`] state machine.
     pub fn dispatch_ui_event(
         session: &mut EditorSession,
         ui_event: &irisui::prelude::UiEvent,
     ) -> bool {
-        session.ui.handle_ui_event(&session.window.window, ui_event)
+        let mut arbiter = std::mem::take(&mut session.window.input_arbiter);
+        let consumed = arbiter.dispatch_synthetic_ui_event(session, ui_event);
+        session.window.input_arbiter = arbiter;
+        consumed
+    }
+
+    fn dispatch_synthetic_ui_event(
+        &mut self,
+        session: &mut EditorSession,
+        ui_event: &irisui::prelude::UiEvent,
+    ) -> bool {
+        let capture_viewport = matches!(self.pointer_capture, PointerCapture::Viewport(_));
+        let consumed = if capture_viewport {
+            false
+        } else {
+            session.ui.handle_ui_event(&session.window.window, ui_event)
+        };
+        let zoom = session.ui.scale_factor().max(0.1) as f64;
+
+        match ui_event {
+            irisui::prelude::UiEvent::MouseMove { point } => {
+                let phys_x = point.x as f64 * zoom;
+                let phys_y = point.y as f64 * zoom;
+                let (prev_x, prev_y) = session.core.input.cursor_pos();
+                session.core.input.process_cursor_moved(phys_x, phys_y);
+
+                if session.editor.viewport_camera_look_active
+                    || (session.window.mode == EngineMode::Play
+                        && session.window.is_cursor_grabbed
+                        && !session.sim.state_manager.is_paused()
+                        && !session.render.is_2d())
+                {
+                    let dx = (phys_x - prev_x) as f32;
+                    let dy = (phys_y - prev_y) as f32;
+                    if dx.is_finite() && dy.is_finite() && (dx != 0.0 || dy != 0.0) {
+                        session.core.input.add_mouse_delta(dx, dy);
+                    }
+                }
+                if !consumed || capture_viewport {
+                    session.handle_cursor_moved();
+                }
+            }
+            irisui::prelude::UiEvent::MouseDown { point, button } => {
+                session
+                    .core
+                    .input
+                    .process_cursor_moved(point.x as f64 * zoom, point.y as f64 * zoom);
+                let winit_btn = Self::to_winit_mouse_button(*button);
+                self.handle_mouse_input(session, winit_btn, ElementState::Pressed, consumed);
+            }
+            irisui::prelude::UiEvent::MouseUp { point, button } => {
+                session
+                    .core
+                    .input
+                    .process_cursor_moved(point.x as f64 * zoom, point.y as f64 * zoom);
+                let winit_btn = Self::to_winit_mouse_button(*button);
+                self.handle_mouse_input(session, winit_btn, ElementState::Released, consumed);
+            }
+            irisui::prelude::UiEvent::MouseScroll {
+                delta_x,
+                delta_y,
+                point,
+            } => {
+                session
+                    .core
+                    .input
+                    .process_cursor_moved(point.x as f64 * zoom, point.y as f64 * zoom);
+                if !consumed && !matches!(self.pointer_capture, PointerCapture::Ui(_)) {
+                    session.core.input.process_mouse_wheel(*delta_x, *delta_y);
+                    if session.window.mode == EngineMode::Play || !session.ui.wants_pointer_input()
+                    {
+                        session.handle_mouse_scroll(*delta_y);
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        consumed
+    }
+
+    #[inline]
+    const fn to_winit_mouse_button(btn: irisui::core::MouseButton) -> MouseButton {
+        match btn {
+            irisui::core::MouseButton::Left => MouseButton::Left,
+            irisui::core::MouseButton::Right => MouseButton::Right,
+            irisui::core::MouseButton::Middle => MouseButton::Middle,
+            irisui::core::MouseButton::Other(code) => MouseButton::Other(code),
+        }
     }
 
     fn handle_keyboard_input(

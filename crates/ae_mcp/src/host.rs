@@ -21,7 +21,77 @@ pub struct McpFloatingWindow {
     pub content_rect: Rect,
 }
 
-/// Window, DPI, mode, selection, and UI input capture telemetry returned by `health`.
+/// Live 3D/2D camera snapshot reported by `/health`, `camera.get`, and `camera.*` mutations.
+#[derive(Debug, Clone, Default)]
+pub struct McpCameraState {
+    /// World-space eye position `[x, y, z]`.
+    pub position: [f32; 3],
+    /// Orbit/focus target point `[x, y, z]`.
+    pub target: [f32; 3],
+    /// Horizontal yaw angle in degrees.
+    pub yaw_deg: f32,
+    /// Vertical pitch angle in degrees.
+    pub pitch_deg: f32,
+    /// Projection mode (`"Perspective"` or `"Orthographic"`).
+    pub mode: String,
+    /// Perspective vertical field of view in degrees.
+    pub fov_y: f32,
+    /// Orthographic vertical world span.
+    pub ortho_scale: f32,
+    /// `true` when right-mouse Edit viewport camera look/fly is active.
+    pub look_active: bool,
+}
+
+/// Partial or full camera update request consumed by [`McpHost::set_camera_state`].
+#[derive(Debug, Clone, Default)]
+pub struct McpCameraUpdate {
+    /// Optional new world-space position `[x, y, z]`.
+    pub position: Option<[f32; 3]>,
+    /// Optional world-space look target `[x, y, z]` (recomputes yaw/pitch).
+    pub target: Option<[f32; 3]>,
+    /// Optional absolute horizontal yaw in degrees.
+    pub yaw_deg: Option<f32>,
+    /// Optional absolute vertical pitch in degrees (clamped safely away from poles).
+    pub pitch_deg: Option<f32>,
+    /// Optional relative yaw offset in degrees.
+    pub delta_yaw_deg: Option<f32>,
+    /// Optional relative pitch offset in degrees.
+    pub delta_pitch_deg: Option<f32>,
+    /// Optional projection mode (`"Perspective"` or `"Orthographic"`).
+    pub mode: Option<String>,
+    /// Optional perspective FOV in degrees.
+    pub fov_y: Option<f32>,
+    /// Optional orthographic vertical span.
+    pub ortho_scale: Option<f32>,
+}
+
+/// Viewport gizmo tool and debug overlay update specification consumed by [`McpHost::configure_viewport`].
+#[derive(Debug, Clone, Default)]
+pub struct McpGizmoSpec {
+    /// Optional gizmo manipulation mode (`"Translate"`, `"Rotate"`, `"Scale"`).
+    pub mode: Option<String>,
+    /// Optional coordinate space (`"World"`, `"Local"`).
+    pub space: Option<String>,
+    /// Optional 3D viewport floor grid visibility toggle.
+    pub show_grid: Option<bool>,
+    /// Optional wireframe shading mode toggle.
+    pub wireframe: Option<bool>,
+    /// Optional all-entity physics collider wireframe overlay toggle.
+    pub show_colliders: Option<bool>,
+}
+
+/// Mouse button variant supported inside [`McpGameInputCommand`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpMouseButton {
+    /// Primary left mouse button.
+    Left,
+    /// Secondary right mouse button (Play aim or Edit viewport look/fly).
+    Right,
+    /// Middle wheel mouse button.
+    Middle,
+}
+
+/// Window, DPI, mode, selection, camera, and UI input capture telemetry returned by `health`.
 #[derive(Debug, Clone)]
 pub struct McpHealthSnapshot {
     /// Physical framebuffer dimensions `(width, height)`.
@@ -34,6 +104,8 @@ pub struct McpHealthSnapshot {
     pub selected_entity_bits: Option<u64>,
     /// Whether the UI currently captures keyboard input (focused text box).
     pub wants_keyboard_input: bool,
+    /// Live active viewport camera telemetry.
+    pub camera: McpCameraState,
 }
 
 /// Summary descriptor for an entity in the host's scene graph.
@@ -109,18 +181,22 @@ pub struct McpSaveSlotReport {
     pub verified: bool,
 }
 
-/// Per-frame gameplay input payload injected into `InputManager` via `input.game`.
+/// Per-frame gameplay or Edit free-fly input payload injected into `InputManager` via `input.game`.
 #[derive(Debug, Clone)]
 pub struct McpGameInputCommand {
     /// Winit physical keys transitioned to pressed state.
     pub keys_pressed: Vec<WinitKeyCode>,
     /// Winit physical keys transitioned to released state.
     pub keys_released: Vec<WinitKeyCode>,
+    /// Mouse buttons transitioned to pressed state (`Left`, `Right`, `Middle`).
+    pub mouse_buttons_pressed: Vec<McpMouseButton>,
+    /// Mouse buttons transitioned to released state (`Left`, `Right`, `Middle`).
+    pub mouse_buttons_released: Vec<McpMouseButton>,
     /// Relative hardware mouse look delta (`[dx, dy]`).
     pub mouse_delta: Option<[f32; 2]>,
     /// Mouse scroll wheel delta (`[dx, dy]`).
     pub scroll_delta: Option<[f32; 2]>,
-    /// When `true`, resets all active held input states prior to applying new inputs.
+    /// When `true`, resets all active held key, mouse, and delta states prior to applying new inputs.
     pub clear: bool,
 }
 
@@ -313,4 +389,65 @@ pub trait McpHost {
     /// # Errors
     /// Returns an error string when preflight, cooking, compilation, or bundling fails.
     fn run_project_export(&mut self, spec: &McpExportRequestSpec) -> Result<Value, String>;
+
+    /// Returns the active viewport camera state snapshot.
+    fn camera_state(&self) -> McpCameraState;
+
+    /// Applies explicit position/orientation/projection updates onto the active viewport camera.
+    ///
+    /// # Errors
+    /// Returns an error string when numeric bounds or camera mode inputs are invalid.
+    fn set_camera_state(&mut self, spec: &McpCameraUpdate) -> Result<McpCameraState, String>;
+
+    /// Frames the viewport camera onto a target entity (`id_bits`/`name`) or world `point`.
+    ///
+    /// # Errors
+    /// Returns an error string when no valid target entity or position resolves.
+    fn focus_camera(
+        &mut self,
+        id_bits: Option<u64>,
+        name: Option<&str>,
+        point: Option<[f32; 3]>,
+        distance: f32,
+    ) -> Result<McpCameraState, String>;
+
+    /// Reparents or unparents a child entity while preserving its world transform.
+    ///
+    /// # Errors
+    /// Returns an error string when entity resolution fails or would form a cycle.
+    fn reparent_entity(
+        &mut self,
+        child_bits: Option<u64>,
+        child_name: Option<&str>,
+        parent_bits: Option<u64>,
+        parent_name: Option<&str>,
+        clear_parent: bool,
+    ) -> Result<Value, String>;
+
+    /// Configures active Edit-mode gizmo tool/space and viewport debug overlay toggles.
+    ///
+    /// # Errors
+    /// Returns an error string when gizmo mode or space names are unrecognized.
+    fn configure_viewport(&mut self, spec: &McpGizmoSpec) -> Result<Value, String>;
+
+    /// Lists indexed project assets cleanly filtered by optional category or folder substring.
+    ///
+    /// # Errors
+    /// Returns an error string when scanning fails.
+    fn list_project_assets(
+        &self,
+        kind_filter: Option<&str>,
+        folder: Option<&str>,
+    ) -> Result<Value, String>;
+
+    /// Loads and spawns a disk asset (model, texture sprite, or `.aeprefab`) at `position`.
+    ///
+    /// # Errors
+    /// Returns an error string when the asset path is missing, unsupported, or fails loading.
+    fn spawn_asset_at(
+        &mut self,
+        path: &str,
+        position: [f32; 3],
+        name: Option<&str>,
+    ) -> Result<McpSpawnResult, String>;
 }

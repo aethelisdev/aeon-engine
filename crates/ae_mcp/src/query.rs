@@ -7,6 +7,7 @@ use crate::host::McpHost;
 use crate::overlay::InspectVisualOverlay;
 use crate::protocol::{InspectResponse, parse_u64_json_value};
 use crate::screenshot::capture_ui_screenshot;
+use crate::viewport_ops::camera_state_json;
 use irisui::core::Rect;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -46,6 +47,7 @@ pub fn handle_health<H: McpHost + ?Sized>(host: &H, drag_in_progress: bool) -> I
         "active_combobox_tag": ui_summary.active_combobox_tag.map(|t| format!("0x{t:016x}")),
         "wants_keyboard_input": snap.wants_keyboard_input,
         "drag_in_progress": drag_in_progress,
+        "camera": camera_state_json(&snap.camera),
     }))
 }
 
