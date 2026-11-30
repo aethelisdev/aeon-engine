@@ -6,6 +6,9 @@
 /// Linear 16-bit floating-point HDR format used for scene and bloom intermediate targets.
 pub const SCENE_HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// Maximum number of progressive mip levels in the HDR bloom downsample/upsample pyramid.
+pub const MAX_BLOOM_MIPS: usize = 6;
+
 /// Depth texture format used by MSAA and post-process scene depth targets.
 pub const POST_PROCESS_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -82,7 +85,30 @@ pub const fn sanitize_bloom_intensity(intensity: f32) -> f32 {
     }
 }
 
-/// Estimates dynamic GPU VRAM usage (bytes) for post-process scene, depth, MSAA, and bloom targets.
+/// Computes progressive half-resolution bloom mip dimensions (`1/2 -> 1/64` capped at `MAX_BLOOM_MIPS`).
+///
+/// Always emits at least one `1x1` minimum level when input extents collapse, and stops
+/// early once both dimensions reach `1` pixel so small viewports avoid redundant `1x1` mips.
+#[must_use]
+pub fn compute_bloom_mip_dimensions(
+    base_width: u32,
+    base_height: u32,
+    max_levels: usize,
+) -> Vec<[u32; 2]> {
+    let cap = max_levels.max(1);
+    let mut levels = Vec::with_capacity(cap);
+    let mut w = (base_width.max(1) / 2).max(1);
+    let mut h = (base_height.max(1) / 2).max(1);
+    levels.push([w, h]);
+    while levels.len() < cap && (w > 1 || h > 1) {
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+        levels.push([w, h]);
+    }
+    levels
+}
+
+/// Estimates dynamic GPU VRAM usage (bytes) for post-process scene, depth, MSAA, and bloom mip pyramid targets.
 #[must_use]
 pub fn estimate_post_process_vram_bytes(
     width: u32,
@@ -105,10 +131,12 @@ pub fn estimate_post_process_vram_bytes(
     } else {
         0
     };
-    let bloom_targets = vp_w
-        .saturating_mul(vp_h)
-        .saturating_mul(scene_bpp)
-        .saturating_mul(2);
+    let bloom_pixels: usize = compute_bloom_mip_dimensions(width, height, MAX_BLOOM_MIPS)
+        .into_iter()
+        .fold(0_usize, |acc, [mw, mh]| {
+            acc.saturating_add((mw as usize).saturating_mul(mh as usize))
+        });
+    let bloom_targets = bloom_pixels.saturating_mul(scene_bpp);
     base_targets
         .saturating_add(msaa_bytes)
         .saturating_add(bloom_targets)
@@ -183,8 +211,9 @@ pub(crate) fn create_target_texture_and_view(
 #[cfg(test)]
 mod tests {
     use super::{
-        SCENE_HDR_FORMAT, estimate_post_process_vram_bytes, format_bytes_per_pixel,
-        sanitize_bloom_intensity, sanitize_msaa_samples, supports_hdr_scene_format,
+        MAX_BLOOM_MIPS, SCENE_HDR_FORMAT, compute_bloom_mip_dimensions,
+        estimate_post_process_vram_bytes, format_bytes_per_pixel, sanitize_bloom_intensity,
+        sanitize_msaa_samples, supports_hdr_scene_format,
     };
 
     #[test]
@@ -228,26 +257,43 @@ mod tests {
     }
 
     #[test]
-    fn test_estimate_post_process_vram_bytes_with_hdr_and_zero_dims() {
+    fn test_compute_bloom_mip_dimensions_and_vram_pyramid() {
+        assert_eq!(
+            compute_bloom_mip_dimensions(1280, 720, MAX_BLOOM_MIPS),
+            vec![
+                [640, 360],
+                [320, 180],
+                [160, 90],
+                [80, 45],
+                [40, 22],
+                [20, 11],
+            ]
+        );
+        // Collapsed / tiny inputs still emit valid non-zero extents and terminate at [1, 1].
+        assert_eq!(
+            compute_bloom_mip_dimensions(0, 0, MAX_BLOOM_MIPS),
+            vec![[1, 1]]
+        );
+        assert_eq!(
+            compute_bloom_mip_dimensions(4, 2, MAX_BLOOM_MIPS),
+            vec![[2, 1], [1, 1]]
+        );
+
         assert_eq!(format_bytes_per_pixel(SCENE_HDR_FORMAT), 8);
         assert_eq!(
             format_bytes_per_pixel(wgpu::TextureFormat::Bgra8UnormSrgb),
             4
         );
 
+        // At 100x100: mips = 50x50 + 25x25 + 12x12 + 6x6 + 3x3 + 1x1 = 3315 pixels * 8 B = 26520 B.
         let hdr_1x = estimate_post_process_vram_bytes(100, 100, 1, SCENE_HDR_FORMAT);
         let hdr_4x = estimate_post_process_vram_bytes(100, 100, 4, SCENE_HDR_FORMAT);
-        // Scene (8) + Depth (4) + Bloom A/B (8 * 2 = 16) = 28 B/px at 1x MSAA
-        assert_eq!(hdr_1x, 100 * 100 * 28);
-        // Plus 4x MSAA HDR target (8 * 4 = 32 B/px) = 60 B/px
-        assert_eq!(hdr_4x, 100 * 100 * 60);
-
-        let sdr_1x =
-            estimate_post_process_vram_bytes(100, 100, 1, wgpu::TextureFormat::Rgba8UnormSrgb);
-        assert_eq!(sdr_1x, 100 * 100 * 16);
+        let expected_bloom_100 = 3315 * 8;
+        assert_eq!(hdr_1x, 100 * 100 * 12 + expected_bloom_100);
+        assert_eq!(hdr_4x, 100 * 100 * (12 + 32) + expected_bloom_100);
         assert_eq!(
             estimate_post_process_vram_bytes(0, 0, 0, SCENE_HDR_FORMAT),
-            28
+            20
         );
     }
 }

@@ -9,10 +9,11 @@ pub mod outline;
 pub mod system;
 pub mod targets;
 
+pub use bloom::BloomParams;
 pub use outline::{OutlineMaskPassRecorder, OutlineUniforms, SelectionOutlinePass};
 pub use system::PostProcessSystem;
 pub use targets::{
-    POST_PROCESS_DEPTH_FORMAT, SCENE_HDR_FORMAT, estimate_post_process_vram_bytes,
-    format_bytes_per_pixel, sanitize_bloom_intensity, sanitize_msaa_samples,
-    select_scene_hdr_format, supports_hdr_scene_format,
+    MAX_BLOOM_MIPS, POST_PROCESS_DEPTH_FORMAT, SCENE_HDR_FORMAT, compute_bloom_mip_dimensions,
+    estimate_post_process_vram_bytes, format_bytes_per_pixel, sanitize_bloom_intensity,
+    sanitize_msaa_samples, select_scene_hdr_format, supports_hdr_scene_format,
 };

@@ -1,30 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Full-screen post-processing orchestrator owning MSAA, scene, depth, and bloom targets.
+//! Full-screen post-processing orchestrator owning MSAA, HDR scene, depth, and bloom pyramid targets.
 
-use crate::bloom::create_bloom_pipelines;
+use crate::bloom::BloomParams;
+use crate::bloom::mip_chain::{BloomMipChain, encode_fullscreen_pass};
+use crate::bloom::pipelines::BloomPipelines;
 use crate::targets::{
     create_depth_texture, create_target_texture_and_view, create_target_view,
     sanitize_bloom_intensity, sanitize_msaa_samples,
 };
-use wgpu::util::DeviceExt;
 
-/// Full-screen post-processing system managing Bloom (extract -> blur -> composite)
-/// and MSAA scene/depth targets.
+/// Full-screen post-processing system managing HDR MSAA/scene targets and mip-chain bloom.
 pub struct PostProcessSystem {
-    pub bloom_extract_pipeline: wgpu::RenderPipeline,
-    pub bloom_blur_pipeline: wgpu::RenderPipeline,
-    pub bloom_composite_pipeline: wgpu::RenderPipeline,
-
+    bloom_pipelines: BloomPipelines,
     pub bloom_bind_group_layout: wgpu::BindGroupLayout,
     pub bloom_params_bind_group_layout: wgpu::BindGroupLayout,
     pub bloom_params_buffer: wgpu::Buffer,
     pub bloom_params_bind_group: wgpu::BindGroup,
 
     pub scene_texture_view: wgpu::TextureView,
-    pub bloom_texture_view_a: wgpu::TextureView,
-    pub bloom_texture_view_b: wgpu::TextureView,
+    bloom_mips: BloomMipChain,
 
     pub msaa_samples: u32,
     pub multisampled_framebuffer: wgpu::TextureView,
@@ -36,10 +32,8 @@ pub struct PostProcessSystem {
     pub surface_format: wgpu::TextureFormat,
 
     bloom_sampler: wgpu::Sampler,
-    eb_bg: Option<wgpu::BindGroup>,
-    bb_bg: Option<wgpu::BindGroup>,
-    fb_bg: Option<wgpu::BindGroup>,
-    empty_bloom_bg: Option<wgpu::BindGroup>,
+    scene_bg: Option<wgpu::BindGroup>,
+    last_uploaded_params: BloomParams,
 }
 
 fn create_texture_sampler_bind_group(
@@ -49,7 +43,7 @@ fn create_texture_sampler_bind_group(
     sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
+        label: Some("PostProcess Texture Bind Group"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
@@ -64,37 +58,8 @@ fn create_texture_sampler_bind_group(
     })
 }
 
-fn encode_fullscreen_pass(
-    encoder: &mut wgpu::CommandEncoder,
-    target_view: &wgpu::TextureView,
-    pipeline: &wgpu::RenderPipeline,
-    bind_groups: &[&wgpu::BindGroup],
-) {
-    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: None,
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target_view,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                store: wgpu::StoreOp::Store,
-            },
-            depth_slice: None,
-        })],
-        depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
-    pass.set_pipeline(pipeline);
-    for (slot, bg) in bind_groups.iter().enumerate() {
-        pass.set_bind_group(slot as u32, *bg, &[]);
-    }
-    pass.draw(0..6, 0..1);
-}
-
 impl PostProcessSystem {
-    /// Initializes bloom pipelines, MSAA framebuffer, depth texture, and intermediate HDR targets.
+    /// Initializes bloom pipelines, MSAA framebuffer, depth texture, and intermediate HDR mip chain.
     pub fn new(
         device: &wgpu::Device,
         config: &wgpu::SurfaceConfiguration,
@@ -103,11 +68,11 @@ impl PostProcessSystem {
         initial_bloom_intensity: f32,
     ) -> Self {
         let msaa_samples = sanitize_msaa_samples(initial_msaa);
-        let safe_intensity = sanitize_bloom_intensity(initial_bloom_intensity);
+        let initial_params = BloomParams::new(initial_bloom_intensity).sanitized();
 
         let bloom_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Bloom BGL"),
+                label: Some("Bloom Texture BGL"),
                 entries: &[
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
@@ -143,81 +108,21 @@ impl PostProcessSystem {
                 }],
             });
 
+        use wgpu::util::DeviceExt;
         let bloom_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Bloom Params Buffer"),
-            contents: bytemuck::cast_slice(&[safe_intensity]),
+            label: Some("Bloom Params Uniform Buffer"),
+            contents: bytemuck::bytes_of(&initial_params),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
         let bloom_params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Bloom Params Bind Group"),
+            label: Some("Bloom Params BG"),
             layout: &bloom_params_bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: bloom_params_buffer.as_entire_binding(),
             }],
         });
-
-        let (
-            multisampled_framebuffer,
-            scene_texture_view,
-            scene_format,
-            bloom_texture_view_a,
-            bloom_texture_view_b,
-            depth_texture_view,
-        ) = {
-            let (scene_texture, scene_view) = create_target_texture_and_view(
-                device,
-                config.width,
-                config.height,
-                requested_scene_format,
-                1,
-                "Scene TX",
-            );
-            let actual_format = scene_texture.format();
-            let msaa_view = create_target_view(
-                device,
-                config.width,
-                config.height,
-                actual_format,
-                msaa_samples.max(2),
-                "MSAA FB",
-            );
-            let bloom_a = create_target_view(
-                device,
-                config.width,
-                config.height,
-                actual_format,
-                1,
-                "Bloom A",
-            );
-            let bloom_b = create_target_view(
-                device,
-                config.width,
-                config.height,
-                actual_format,
-                1,
-                "Bloom B",
-            );
-            let depth_view = create_depth_texture(device, config, msaa_samples, "depth_texture");
-            (
-                msaa_view,
-                scene_view,
-                actual_format,
-                bloom_a,
-                bloom_b,
-                depth_view,
-            )
-        };
-
-        let (bloom_extract_pipeline, bloom_blur_pipeline, bloom_composite_pipeline) =
-            create_bloom_pipelines(
-                device,
-                scene_format,
-                config.format,
-                &bloom_bind_group_layout,
-                &bloom_params_bind_group_layout,
-            );
 
         let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Bloom Linear ClampToEdge Sampler"),
@@ -229,33 +134,64 @@ impl PostProcessSystem {
             ..Default::default()
         });
 
+        let (scene_texture, scene_texture_view) = create_target_texture_and_view(
+            device,
+            config.width,
+            config.height,
+            requested_scene_format,
+            1,
+            "Scene TX",
+        );
+        let scene_format = scene_texture.format();
+        let multisampled_framebuffer = create_target_view(
+            device,
+            config.width,
+            config.height,
+            scene_format,
+            msaa_samples.max(2),
+            "MSAA FB",
+        );
+        let depth_texture_view =
+            create_depth_texture(device, config, msaa_samples, "depth_texture");
+
+        let bloom_pipelines = BloomPipelines::new(
+            device,
+            scene_format,
+            config.format,
+            &bloom_bind_group_layout,
+            &bloom_params_bind_group_layout,
+        );
+        let bloom_mips = BloomMipChain::new(
+            device,
+            config.width,
+            config.height,
+            scene_format,
+            &bloom_bind_group_layout,
+            &bloom_sampler,
+        );
+
         let mut sys = Self {
-            bloom_extract_pipeline,
-            bloom_blur_pipeline,
-            bloom_composite_pipeline,
+            bloom_pipelines,
             bloom_bind_group_layout,
             bloom_params_bind_group_layout,
             bloom_params_buffer,
             bloom_params_bind_group,
             scene_texture_view,
-            bloom_texture_view_a,
-            bloom_texture_view_b,
+            bloom_mips,
             msaa_samples,
             multisampled_framebuffer,
             depth_texture_view,
             scene_format,
             surface_format: config.format,
             bloom_sampler,
-            eb_bg: None,
-            bb_bg: None,
-            fb_bg: None,
-            empty_bloom_bg: None,
+            scene_bg: None,
+            last_uploaded_params: initial_params,
         };
-        sys.update_bind_groups(device);
+        sys.update_scene_bind_group(device);
         sys
     }
 
-    /// Rebuilds intermediate render targets and bind groups after surface resize or MSAA change.
+    /// Rebuilds intermediate render targets, mip pyramid, and bind groups after resize or MSAA change.
     pub fn resize(
         &mut self,
         device: &wgpu::Device,
@@ -286,45 +222,41 @@ impl PostProcessSystem {
         self.scene_texture_view = scene_texture_view;
         self.scene_format = scene_texture.format();
         if config.format != self.surface_format {
-            let (extract, blur, composite) = create_bloom_pipelines(
+            self.bloom_pipelines = BloomPipelines::new(
                 device,
                 self.scene_format,
                 config.format,
                 &self.bloom_bind_group_layout,
                 &self.bloom_params_bind_group_layout,
             );
-            self.bloom_extract_pipeline = extract;
-            self.bloom_blur_pipeline = blur;
-            self.bloom_composite_pipeline = composite;
             self.surface_format = config.format;
         }
-        self.bloom_texture_view_a = create_target_view(
+        self.bloom_mips.rebuild(
             device,
             config.width,
             config.height,
             self.scene_format,
-            1,
-            "Bloom A",
+            &self.bloom_bind_group_layout,
+            &self.bloom_sampler,
         );
-        self.bloom_texture_view_b = create_target_view(
-            device,
-            config.width,
-            config.height,
-            self.scene_format,
-            1,
-            "Bloom B",
-        );
-        self.update_bind_groups(device);
+        self.update_scene_bind_group(device);
     }
 
-    /// Uploads the sanitized bloom intensity scalar to the GPU uniform buffer.
-    pub fn set_bloom_intensity(&self, queue: &wgpu::Queue, intensity: f32) {
-        let safe_intensity = sanitize_bloom_intensity(intensity);
-        queue.write_buffer(
-            &self.bloom_params_buffer,
-            0,
-            bytemuck::cast_slice(&[safe_intensity]),
-        );
+    /// Uploads full sanitized [`BloomParams`] to GPU memory only when values change.
+    pub fn set_bloom_params(&mut self, queue: &wgpu::Queue, params: BloomParams) {
+        let safe = params.sanitized();
+        if safe == self.last_uploaded_params {
+            return;
+        }
+        queue.write_buffer(&self.bloom_params_buffer, 0, bytemuck::bytes_of(&safe));
+        self.last_uploaded_params = safe;
+    }
+
+    /// Uploads the sanitized bloom intensity scalar while preserving active threshold/knee settings.
+    pub fn set_bloom_intensity(&mut self, queue: &wgpu::Queue, intensity: f32) {
+        let mut next = self.last_uploaded_params;
+        next.intensity = sanitize_bloom_intensity(intensity);
+        self.set_bloom_params(queue, next);
     }
 
     /// Returns `(color_view, resolve_target, depth_view)` for the main 3D forward pass.
@@ -347,77 +279,52 @@ impl PostProcessSystem {
         }
     }
 
-    fn update_bind_groups(&mut self, device: &wgpu::Device) {
-        self.eb_bg = Some(create_texture_sampler_bind_group(
+    fn update_scene_bind_group(&mut self, device: &wgpu::Device) {
+        self.scene_bg = Some(create_texture_sampler_bind_group(
             device,
             &self.bloom_bind_group_layout,
             &self.scene_texture_view,
             &self.bloom_sampler,
         ));
-        self.bb_bg = Some(create_texture_sampler_bind_group(
-            device,
-            &self.bloom_bind_group_layout,
-            &self.bloom_texture_view_a,
-            &self.bloom_sampler,
-        ));
-        self.fb_bg = Some(create_texture_sampler_bind_group(
-            device,
-            &self.bloom_bind_group_layout,
-            &self.bloom_texture_view_b,
-            &self.bloom_sampler,
-        ));
-        self.empty_bloom_bg = Some(create_texture_sampler_bind_group(
-            device,
-            &self.bloom_bind_group_layout,
-            &self.bloom_texture_view_b,
-            &self.bloom_sampler,
-        ));
     }
 
-    /// Executes the 3-pass bloom pipeline (extract -> blur -> composite) or direct tonemapping composite.
+    /// Executes the mip-chain bloom pyramid (when active) and final tonemapping composite pass.
+    ///
+    /// When `bloom_enabled` is `false` or intensity is `0.0`, all downsample/upsample passes
+    /// are bypassed cleanly and only the tonemapping composite executes onto `surface_view`.
     pub fn execute(
-        &self,
+        &mut self,
         encoder: &mut wgpu::CommandEncoder,
         surface_view: &wgpu::TextureView,
         queue: &wgpu::Queue,
         bloom_enabled: bool,
     ) {
-        let (Some(eb_bg), Some(fb_bg), Some(bb_bg), Some(empty_bloom_bg)) = (
-            self.eb_bg.as_ref(),
-            self.fb_bg.as_ref(),
-            self.bb_bg.as_ref(),
-            self.empty_bloom_bg.as_ref(),
+        if !bloom_enabled {
+            self.set_bloom_intensity(queue, 0.0);
+        }
+
+        let (Some(scene_bg), Some(top_bloom_bg)) = (
+            self.scene_bg.as_ref(),
+            self.bloom_mips.top_sample_bind_group(),
         ) else {
             return;
         };
 
-        if bloom_enabled {
-            encode_fullscreen_pass(
+        if bloom_enabled && self.last_uploaded_params.intensity > 0.0 {
+            self.bloom_mips.encode_pyramid(
                 encoder,
-                &self.bloom_texture_view_a,
-                &self.bloom_extract_pipeline,
-                &[eb_bg],
-            );
-            encode_fullscreen_pass(
-                encoder,
-                &self.bloom_texture_view_b,
-                &self.bloom_blur_pipeline,
-                &[bb_bg],
-            );
-            encode_fullscreen_pass(
-                encoder,
-                surface_view,
-                &self.bloom_composite_pipeline,
-                &[eb_bg, fb_bg, &self.bloom_params_bind_group],
-            );
-        } else {
-            self.set_bloom_intensity(queue, 0.0);
-            encode_fullscreen_pass(
-                encoder,
-                surface_view,
-                &self.bloom_composite_pipeline,
-                &[eb_bg, empty_bloom_bg, &self.bloom_params_bind_group],
+                &self.bloom_pipelines,
+                scene_bg,
+                &self.bloom_params_bind_group,
             );
         }
+
+        encode_fullscreen_pass(
+            encoder,
+            surface_view,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            &self.bloom_pipelines.composite,
+            &[scene_bg, &self.bloom_params_bind_group, top_bloom_bg],
+        );
     }
 }
