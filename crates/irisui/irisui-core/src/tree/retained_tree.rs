@@ -323,6 +323,24 @@ impl RetainedTreeState {
             self.rows.get(visible_idx).copied()
         }
     }
+
+    /// Prunes stale expansion/collapse/selection keys that are no longer live in the underlying source.
+    pub fn retain_live_keys(&mut self, mut is_live: impl FnMut(u64) -> bool) {
+        if !self.expanded.is_empty() {
+            self.expanded.retain(|&k| is_live(k));
+        }
+        if !self.collapsed.is_empty() {
+            self.collapsed.retain(|&k| is_live(k));
+        }
+        if !self.selected.is_empty() {
+            self.selected.retain(|&k| is_live(k));
+        }
+        if let Some(primary) = self.primary_selected
+            && !is_live(primary)
+        {
+            self.primary_selected = self.selected.iter().copied().min();
+        }
+    }
 }
 
 /// Ensures `retained_trees` has an initialized entry for `tree_tag`, seeding `initial_expanded` once.
@@ -406,5 +424,13 @@ mod tests {
         assert_eq!(state.selected_count(), 2);
         assert!(state.is_selected(10));
         assert!(state.is_selected(20));
+
+        // Dead keys must be pruned across selection/expansion sets without touching live keys.
+        state.retain_live_keys(|k| k == 20);
+        assert_eq!(state.selected_count(), 1);
+        assert!(!state.is_selected(10));
+        assert!(state.is_selected(20));
+        assert!(!state.is_expanded(10));
+        assert!(state.is_expanded(20));
     }
 }

@@ -299,8 +299,14 @@ fn sync_retained_flatten<S: TreeDataSource>(
                 let root_id = collector.root_ids[idx];
                 push_retained_dfs(state, source, &collector, root_id, 0);
             }
+            collector.all_nodes.sort();
         }
     }
+    state.retain_live_keys(|key| {
+        source
+            .id_from_key(key)
+            .is_some_and(|id| collector.all_nodes.binary_search(&id).is_ok())
+    });
     state.finish_flatten_rebuild(domain_revision, source_len, source_salt);
 }
 
@@ -491,5 +497,26 @@ mod tests {
                 })
         };
         assert_eq!(resp_collapsed.visible_count, 1);
+
+        // Removing node 20 in domain revision 2 prunes stale selection key 20 cleanly.
+        let data_shrunk = [(10, None, "Root")];
+        let src_shrunk = SliceSource(&data_shrunk);
+        tree.clear();
+        let root4 = tree.create_root().expect("root4");
+        let resp_shrunk = {
+            let mut scope = UiScope::new(&mut tree, root4);
+            scope
+                .virtual_tree_retained(&src_shrunk, 2, data_shrunk.len(), "", &cfg, &mut emitted)
+                .render_row(|row_s, _out, _entry, _idx, _sel| {
+                    row_s.label("Root");
+                })
+        };
+        assert_eq!(resp_shrunk.visible_count, 1);
+        assert!(
+            !tree
+                .retained_tree(VP.raw())
+                .expect("retained")
+                .is_selected(20)
+        );
     }
 }

@@ -437,6 +437,12 @@ where
         self.notifier.tag_all();
     }
 
+    /// Clears all retained tree expansion, selection, and flattened DFS caches across scene replacements.
+    pub fn clear_retained_trees(&mut self) {
+        self.tree.clear_retained_trees();
+        self.notifier.tag_all();
+    }
+
     /// Returns the most recently synchronized opaque selection identifier.
     #[inline]
     #[must_use]

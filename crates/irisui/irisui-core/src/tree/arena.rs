@@ -606,6 +606,12 @@ impl UiTree {
         self.event_state.clear_interaction_history();
     }
 
+    /// Clears all cached retained tree expansion, selection, and flattened DFS row caches.
+    #[inline]
+    pub fn clear_retained_trees(&mut self) {
+        self.retained_trees.clear();
+    }
+
     /// Registers `tag` as a live/volatile node supporting layout-bypassing in-place refreshes.
     #[inline]
     pub fn register_live_tag(&mut self, tag: u64) {

@@ -462,6 +462,12 @@ impl<A: WorkbenchAppData> WorkbenchHost<A> {
         self.workbench.clear_interaction_history();
     }
 
+    /// Clears all retained tree caches across scene or world replacements.
+    #[inline]
+    pub fn clear_retained_trees(&mut self) {
+        self.workbench.clear_retained_trees();
+    }
+
     /// Steps UI zoom up or down across predefined scale presets.
     #[inline]
     pub fn step_zoom(&mut self, increase: bool) -> f32 {
