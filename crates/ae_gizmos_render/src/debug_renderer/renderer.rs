@@ -519,6 +519,23 @@ fn populate_debug_vertices(
     }
 }
 
+fn unscaled_world_matrix_and_scale(
+    model: cgmath::Matrix4<f32>,
+) -> (cgmath::Matrix4<f32>, [f32; 3]) {
+    let (world_pos, world_rot, world_scale) = ae_transform::matrix4_to_glam_trs(model);
+    let unscaled = cgmath::Matrix4::from_translation(cgmath::Vector3::new(
+        world_pos.x,
+        world_pos.y,
+        world_pos.z,
+    )) * cgmath::Matrix4::from(cgmath::Quaternion::new(
+        world_rot.w,
+        world_rot.x,
+        world_rot.y,
+        world_rot.z,
+    ));
+    (unscaled, [world_scale.x, world_scale.y, world_scale.z])
+}
+
 fn emit_entity_debug_lines(
     row: &EntityDebugRow<'_>,
     asset_manager: Option<&ae_renderer::asset::AssetManager>,
@@ -545,14 +562,25 @@ fn emit_entity_debug_lines(
                 radius,
                 center_y,
             } => {
-                let offset_y = row.kcc.map_or(center_y, |ctrl| ctrl.center_y);
-                let capsule_model = model
+                let (unscaled, scale_arr) = unscaled_world_matrix_and_scale(model);
+                let (scaled_hh, scaled_r) = ae_plugin_api::ColliderShape::scale_capsule_dimensions(
+                    half_height,
+                    radius,
+                    scale_arr,
+                );
+                let sy = if scale_arr[1].is_finite() {
+                    scale_arr[1].abs().max(1e-4)
+                } else {
+                    1.0
+                };
+                let offset_y = row.kcc.map_or(center_y, |ctrl| ctrl.center_y) * sy;
+                let capsule_model = unscaled
                     * cgmath::Matrix4::from_translation(cgmath::Vector3::new(0.0, offset_y, 0.0));
                 DebugShapes::generate_capsule_lines(
                     vertices,
                     &capsule_model,
-                    half_height,
-                    radius,
+                    scaled_hh,
+                    scaled_r,
                     color,
                 );
             }
@@ -591,13 +619,14 @@ fn emit_entity_debug_lines(
             }
         }
     } else if let Some(ctrl) = row.kcc {
-        let capsule_model = model
+        let (unscaled, _) = unscaled_world_matrix_and_scale(model);
+        let capsule_model = unscaled
             * cgmath::Matrix4::from_translation(cgmath::Vector3::new(0.0, ctrl.center_y, 0.0));
         DebugShapes::generate_capsule_lines(
             vertices,
             &capsule_model,
             ctrl.capsule_half_height(),
-            ctrl.radius,
+            ctrl.radius.abs().max(1e-4),
             color,
         );
     }

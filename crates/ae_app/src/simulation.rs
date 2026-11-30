@@ -174,27 +174,31 @@ fn step_vertical_velocity(
     ctrl: &CharacterController,
     dt: f32,
 ) -> f32 {
-    let mut vert_vel = world
+    let mut stored_vert_vel = world
         .get_copied::<ae_plugin_api::Velocity>(ent)
         .map_or(0.0, |v| v.y);
 
-    if is_grounded {
+    let sweep_vel = if is_grounded {
         if jump_pressed {
-            vert_vel = ctrl.jump_speed;
+            stored_vert_vel = ctrl.jump_speed;
             if let Ok(c) = world.get_mut::<CharacterController>(ent) {
                 c.is_grounded = false;
             }
+            stored_vert_vel
         } else {
-            vert_vel = 0.0;
+            stored_vert_vel = 0.0;
+            // Small downward probe velocity preserves grounded contact when sliding fast along walls.
+            -0.5
         }
     } else {
-        vert_vel -= ctrl.gravity * dt;
-    }
+        stored_vert_vel -= ctrl.gravity * dt;
+        stored_vert_vel
+    };
 
     if let Ok(vel) = world.get_mut::<ae_plugin_api::Velocity>(ent) {
-        vel.y = vert_vel;
+        vel.y = stored_vert_vel;
     }
-    vert_vel
+    sweep_vel
 }
 
 /// Evaluates active skeletal animation clips and pushes GPU skinning bone matrices.
