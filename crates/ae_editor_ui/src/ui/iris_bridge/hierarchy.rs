@@ -20,7 +20,7 @@ pub mod tests_navigation;
 pub mod types;
 
 pub use add_menu::{draw_hierarchy_add_menu, hierarchy_add_menu_entries};
-pub use panel::build_hierarchy_panel;
+pub use panel::{build_hierarchy_panel, scene_domain_revision};
 pub use rows::SceneHierarchySource;
 pub use types::{
     AddSubmenuId, HIERARCHY_TAG_ADD_BUTTON, HIERARCHY_TAG_DELETE_BUTTON, HIERARCHY_TAG_EYE_BASE,

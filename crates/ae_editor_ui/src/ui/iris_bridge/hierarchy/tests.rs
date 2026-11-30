@@ -426,3 +426,170 @@ fn test_hierarchy_header_and_row_hover_styling() {
         Some(row_tag)
     );
 }
+
+#[test]
+fn test_hierarchy_panel_rebuilds_cleanly_after_world_replacement_same_len() {
+    use super::types::HIERARCHY_TAG_VIEWPORT;
+    use crate::ui::EditorTelemetrySnapshot;
+    use crate::ui::panel_layout::PanelId;
+    use crate::ui::panel_registry::EditorPanelContext;
+    use crate::ui::types::{EditorFrameData, ExportDialogState};
+    use ae_assets::AssetBrowserState;
+    use ae_renderer::asset::AssetStorage;
+    use ae_renderer::graphics_settings::GraphicsSettings;
+    use irisui::dock::DeferredNotifier;
+    use irisui::workbench::{ActionBus, DialogHost};
+
+    fn render_panel_frame(
+        tree: &mut UiTree,
+        world: &ae_ecs::World,
+        editor_state: &ae_editor::editor_state::EditorState,
+        state: &mut HierarchyPanelState,
+    ) {
+        tree.clear();
+        let root = tree.create_root().expect("root node");
+        tree.set_root_bounds(Rect::new(0.0, 0.0, 320.0, 500.0));
+
+        let camera = ae_camera::Camera {
+            position: cgmath::Point3::new(0.0, 2.0, 5.0),
+            yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+            pitch: cgmath::Rad(0.0),
+            aspect: 16.0 / 9.0,
+            fovy: 45.0,
+            znear: 0.1,
+            zfar: 1000.0,
+            mode: ae_camera::ProjectionMode::Perspective,
+            ortho_scale: 10.0,
+            target: cgmath::Point3::new(0.0, 0.0, 0.0),
+        };
+        let graphics = GraphicsSettings::default();
+        let snapping = ae_editor::snapping::SnapSettings::default();
+        let config = ae_editor::editor_state::EditorConfig::default();
+        let enabled = std::collections::HashSet::new();
+        let telemetry = EditorTelemetrySnapshot::default();
+        let mut browser = AssetBrowserState::default();
+        let mut ui_designer = ae_uidesign::UiDesignerState::default();
+        let mut export_modal = ExportDialogState::default();
+        let textures = AssetStorage::default();
+        let models = AssetStorage::default();
+
+        let mut bus = ActionBus::new();
+        let mut dialogs = DialogHost::new();
+        let mut notifier = DeferredNotifier::<PanelId>::new();
+        let mut scope = UiScope::new(tree, root);
+
+        let mut ctx = EditorPanelContext {
+            data: EditorFrameData {
+                is_editing: true,
+                is_2d_mode: false,
+                view_panel_mask: 0,
+                can_undo: false,
+                can_redo: false,
+                has_viewport_texture: false,
+                viewport_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+                camera: &camera,
+                world,
+                editor_state,
+                graphics_settings: &graphics,
+                snapping_settings: &snapping,
+                editor_config: &config,
+                enable_live_updates: false,
+                enabled_modules: &enabled,
+                telemetry: &telemetry,
+                gpu_adapter_name: "MockGPU",
+                gpu_backend: "Vulkan",
+                asset_browser: &mut browser,
+                ui_designer_state: &mut ui_designer,
+                export_modal: &mut export_modal,
+                textures: &textures,
+                models: &models,
+            },
+            action_bus: &mut bus,
+            dialog_host: &mut dialogs,
+            notifier: &mut notifier,
+            blink_caret: false,
+            cursor_pos: Point::new(0.0, 0.0),
+            screen_size: Size::new(1280.0, 720.0),
+            zoom_factor: 1.0,
+            status_spans: None,
+        };
+
+        PanelId::Hierarchy
+            .surface()
+            .expect("Hierarchy surface")
+            .show(&mut scope, |s| {
+                state.draw_panel(s, &mut ctx);
+            });
+    }
+
+    // World A: slot 0 = Citadel_Gate (parent), slot 2v2 = Citadel_Emblem (child after churn), slot 1 = Citadel_Bridge (root)
+    let mut world_a = ae_ecs::World::new();
+    let gate = world_a.spawn((ae_plugin_api::Name("Citadel_Gate".into()),));
+    let bridge_a = world_a.spawn((ae_plugin_api::Name("Citadel_Bridge".into()),));
+    let temp = world_a.spawn((ae_plugin_api::Name("TempSlot".into()),));
+    let _ = world_a.despawn(temp);
+    let emblem = world_a.spawn((
+        ae_plugin_api::Name("Citadel_Emblem".into()),
+        ae_plugin_api::Parent(gate),
+    ));
+    let _ = world_a.insert_one(gate, ae_plugin_api::Children(vec![emblem]));
+    assert_eq!(world_a.len(), 3);
+    let _ = bridge_a;
+
+    // EditorState keeps history_revision == 0 across both renders (simulating non-undo scene reload).
+    let editor_state = ae_editor::editor_state::EditorState::default();
+    let mut state = HierarchyPanelState::default();
+    let mut tree = UiTree::new();
+
+    render_panel_frame(&mut tree, &world_a, &editor_state, &mut state);
+    let rows_a: Vec<(u64, u16, bool)> = tree
+        .retained_tree(HIERARCHY_TAG_VIEWPORT.raw())
+        .expect("retained tree A")
+        .rows()
+        .iter()
+        .map(|r| (r.key, r.depth, r.has_children))
+        .collect();
+    assert_eq!(rows_a.len(), 3);
+
+    // World B: freshly loaded World::new() with identical entity count (3) in different slot order (all Gen=1).
+    let mut world_b = ae_ecs::World::new();
+    let bridge_b = world_b.spawn((ae_plugin_api::Name("Citadel_Bridge".into()),));
+    let turret_b = world_b.spawn((ae_plugin_api::Name("Turret_Beta".into()),));
+    let blaster_b = world_b.spawn((
+        ae_plugin_api::Name("Hero_Blaster".into()),
+        ae_plugin_api::Parent(turret_b),
+    ));
+    let _ = world_b.insert_one(turret_b, ae_plugin_api::Children(vec![blaster_b]));
+    assert_eq!(world_b.len(), 3);
+
+    render_panel_frame(&mut tree, &world_b, &editor_state, &mut state);
+
+    let retained_b = tree
+        .retained_tree(HIERARCHY_TAG_VIEWPORT.raw())
+        .expect("retained tree B");
+    // Every cached key must now be live in world_b (no stale Entity(2v2) from world_a).
+    for row in retained_b.rows() {
+        let ent = ae_ecs::Entity::from_bits(row.key).expect("valid key");
+        assert!(
+            world_b.contains(ent),
+            "Retained tree holds stale dead entity {:?} from previous world",
+            ent
+        );
+    }
+
+    // Citadel_Bridge (bridge_b) MUST be a root leaf (depth=0, has_children=false), NOT inherit Citadel_Gate's old slot-0 children.
+    let bridge_row = retained_b
+        .rows()
+        .iter()
+        .find(|r| r.key == bridge_b.to_bits().get())
+        .expect("Citadel_Bridge present in retained rows");
+    assert_eq!(bridge_row.depth, 0);
+    assert!(!bridge_row.has_children);
+
+    let blaster_row = retained_b
+        .rows()
+        .iter()
+        .find(|r| r.key == blaster_b.to_bits().get())
+        .expect("Hero_Blaster present in retained rows");
+    assert_eq!(blaster_row.depth, 1);
+}

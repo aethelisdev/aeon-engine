@@ -17,13 +17,29 @@ use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
+/// Computes the combined authoritative revision key driving retained Hierarchy and domain panel invalidation.
+///
+/// Couples `world.structural_revision()` (monotonic across entity spawn/despawn/reparent/clear and
+/// `World::new()` epochs) with `editor_state.history_revision` (undo/redo & in-place edits).
+#[inline]
+#[must_use]
+pub const fn scene_domain_revision(
+    world: &ae_ecs::World,
+    editor_state: &ae_editor::editor_state::EditorState,
+) -> u64 {
+    world.structural_revision()
+        ^ editor_state
+            .history_revision
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
 impl HierarchyPanelState {
     /// Entrypoint invoked directly by [`irisui::workbench::ScopedPanelRegistry`].
     pub(crate) fn draw_panel(&mut self, scope: &mut UiScope<'_>, ctx: &mut EditorPanelContext<'_>) {
         build_hierarchy_panel(
             scope,
             ctx.data.world,
-            ctx.data.editor_state.history_revision,
+            scene_domain_revision(ctx.data.world, ctx.data.editor_state),
             ctx.data.editor_state.primary_selected(),
             ctx.data.is_2d_mode,
             self,

@@ -131,6 +131,7 @@ pub(crate) fn apply_loaded_scene_to_session(
     engine.editor.undo_stack.clear();
     engine.editor.redo_stack.clear();
     engine.ui.clear_interaction_history();
+    engine.ui.clear_retained_trees();
     engine.host_io.autosave.reset_timer();
 
     let applied = ae_scene::apply_loaded_scene_data(

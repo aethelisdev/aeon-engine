@@ -120,7 +120,10 @@ impl EngineUi {
                         .editor_state
                         .primary_selected()
                         .map(|e| e.to_bits().get()),
-                    domain_revision: params.editor_state.history_revision,
+                    domain_revision: crate::ui::iris_bridge::hierarchy::scene_domain_revision(
+                        params.world,
+                        params.editor_state,
+                    ),
                     drag_active: self.asset_browser.drag_payload.is_some(),
                     surface_revision: u64::from(params.viewport_texture_view.is_some()),
                 },
@@ -241,6 +244,11 @@ impl EngineUi {
     /// Clears transient UI widget undo, text edit, and popup state across scene reloads or mode transitions.
     pub fn clear_interaction_history(&mut self) {
         self.host.clear_interaction_history();
+    }
+
+    /// Clears all retained tree caches (expansion, selection, and flattened DFS rows) when replacing the active world.
+    pub fn clear_retained_trees(&mut self) {
+        self.host.clear_retained_trees();
     }
 
     /// Steps the active UI scale preset up or down and returns the updated factor.
