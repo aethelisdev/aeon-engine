@@ -26,4 +26,5 @@ pub use host::{
 };
 pub use overlay::{InspectActionKind, InspectVisualOverlay};
 pub use protocol::{InspectRequest, InspectResponse};
+pub use screenshot::{CapturedScreenshot, ScreenshotFormat, ScreenshotOptions};
 pub use server::{InspectBridge, PendingInspectCall};
