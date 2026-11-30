@@ -36,6 +36,20 @@ struct PbrVariantSpec<'a> {
     depth_bias: wgpu::DepthBiasState,
 }
 
+/// Returns the pipeline descriptor configuration used for viewport wireframe rendering.
+fn wireframe_pipeline_spec() -> PbrVariantSpec<'static> {
+    PbrVariantSpec {
+        label: "Wireframe Pipeline",
+        fragment_entry: "fs_wireframe",
+        blend: wgpu::BlendState::REPLACE,
+        front_face: wgpu::FrontFace::Ccw,
+        cull_mode: None,
+        polygon_mode: wgpu::PolygonMode::Line,
+        depth_write_enabled: false,
+        depth_bias: wgpu::DepthBiasState::default(),
+    }
+}
+
 fn build_pbr_variant(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -168,21 +182,32 @@ pub(crate) fn create_pbr_pipelines(
         wireframe_pipeline: device
             .features()
             .contains(wgpu::Features::POLYGON_MODE_LINE)
-            .then(|| {
-                build(PbrVariantSpec {
-                    label: "Wireframe Pipeline",
-                    fragment_entry: "fs_main",
-                    blend: wgpu::BlendState::ALPHA_BLENDING,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Line,
-                    depth_write_enabled: true,
-                    depth_bias: wgpu::DepthBiasState {
-                        constant: -2,
-                        slope_scale: -2.0,
-                        clamp: 0.0,
-                    },
-                })
-            }),
+            .then(|| build(wireframe_pipeline_spec())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wireframe_pipeline_spec;
+
+    #[test]
+    fn test_wireframe_pipeline_uses_unshaded_fragment_and_non_occluding_depth() {
+        let spec = wireframe_pipeline_spec();
+        assert_eq!(spec.polygon_mode, wgpu::PolygonMode::Line);
+        assert_eq!(spec.cull_mode, None);
+        assert_eq!(
+            spec.fragment_entry, "fs_wireframe",
+            "Wireframe pipeline must use dedicated unshaded fs_wireframe rather than solid PBR fs_main"
+        );
+        assert!(
+            !spec.depth_write_enabled,
+            "Unshaded wireframe lines must not depth-occlude back edges"
+        );
+
+        let shader_src = include_str!("shaders/shader.wgsl");
+        assert!(
+            shader_src.contains("fn fs_wireframe("),
+            "PBR shader must define @fragment fn fs_wireframe"
+        );
     }
 }

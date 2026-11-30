@@ -245,3 +245,12 @@ fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
 
     return vec4<f32>(color_out, alpha);
 }
+
+@fragment
+fn fs_wireframe(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Unshaded high-contrast edge tint preserving entity color without bloom overflow
+    let wire_accent = vec3<f32>(0.22, 0.84, 0.98);
+    let base = mix(in.color.rgb, wire_accent, 0.40);
+    let wire_rgb = clamp(max(base, vec3<f32>(0.18, 0.24, 0.28)), vec3<f32>(0.0), vec3<f32>(0.96));
+    return vec4<f32>(wire_rgb, 1.0);
+}
