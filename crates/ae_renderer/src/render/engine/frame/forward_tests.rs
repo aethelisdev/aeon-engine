@@ -3,7 +3,9 @@
 
 //! Unit tests for forward pass shading mode selection and draw statistics accumulation.
 
-use super::{ForwardShadingMode, record_draw_stats, resolve_forward_shading_mode};
+use super::{
+    ForwardShadingMode, record_draw_stats, resolve_forward_shading_mode, resolve_material_override,
+};
 use crate::render::types::FrameRenderStats;
 
 #[test]
@@ -54,4 +56,14 @@ fn test_record_draw_stats_tracks_batched_instanced_and_zero_count_boundaries() {
     assert_eq!(stats.triangles, 60);
     assert_eq!(stats.vertices, 180);
     assert_eq!(stats.entities_rendered, 5);
+}
+
+#[test]
+fn test_resolve_material_override_maps_one_based_ids_and_guards_bounds() {
+    let mat0 = ae_plugin_api::PbrMaterial::metallic([1.0, 0.0, 0.0], 1.0, 0.2);
+    let overrides = [mat0];
+    assert!(resolve_material_override(&overrides, 0).is_none());
+    assert_eq!(resolve_material_override(&overrides, 1), Some(&mat0));
+    assert!(resolve_material_override(&overrides, 2).is_none());
+    assert!(resolve_material_override(&[], 1).is_none());
 }

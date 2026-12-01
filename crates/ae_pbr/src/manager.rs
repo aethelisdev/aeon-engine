@@ -23,13 +23,15 @@ pub struct PipelineManager {
 
 /// Bind group layouts and render-target parameters required to build [`PipelineManager`].
 pub struct PipelineConfigParams<'a> {
-    /// Camera view-projection uniform bind group layout.
+    /// Camera view-projection and PBR config uniform bind group layout (`@group(0)`).
     pub camera_bgl: &'a wgpu::BindGroupLayout,
-    /// Directional light and fog uniform bind group layout.
+    /// Directional light, IBL, and screen-space uniform bind group layout (`@group(1)`).
     pub light_bgl: &'a wgpu::BindGroupLayout,
-    /// Shadow depth array and CSM uniform bind group layout.
+    /// Shadow depth array and CSM uniform bind group layout (`@group(2)`).
     pub shadow_bgl: &'a wgpu::BindGroupLayout,
-    /// Diffuse texture/sampler bind group layout.
+    /// PBR surface material uniform and multi-map bind group layout (`@group(3)`).
+    pub material_bgl: &'a wgpu::BindGroupLayout,
+    /// Single diffuse texture/sampler bind group layout used by sprites.
     pub texture_bgl: &'a wgpu::BindGroupLayout,
     /// Procedural sky uniform bind group layout.
     pub sky_bgl: &'a wgpu::BindGroupLayout,
@@ -46,7 +48,7 @@ impl PipelineManager {
             camera_bind_group_layout: params.camera_bgl,
             light_bind_group_layout: params.light_bgl,
             shadow_bind_group_layout: params.shadow_bgl,
-            texture_bind_group_layout: params.texture_bgl,
+            material_bind_group_layout: params.material_bgl,
             scene_format: params.scene_format,
             msaa_samples: params.msaa_samples,
         };

@@ -239,6 +239,18 @@ fn process_gltf_primitive_mesh(
         let texture_index = pbr
             .base_color_texture()
             .map(|t| t.texture().source().index());
+        let metallic_roughness_texture_index = pbr
+            .metallic_roughness_texture()
+            .map(|t| t.texture().source().index());
+        let normal_tex = mat.normal_texture();
+        let normal_texture_index = normal_tex.as_ref().map(|t| t.texture().source().index());
+        let normal_scale = normal_tex.as_ref().map_or(1.0, |t| t.scale());
+        let occlusion_tex = mat.occlusion_texture();
+        let occlusion_texture_index = occlusion_tex.as_ref().map(|t| t.texture().source().index());
+        let occlusion_strength = occlusion_tex.as_ref().map_or(1.0, |t| t.strength());
+        let emissive_texture_index = mat.emissive_texture().map(|t| t.texture().source().index());
+        let emissive_factor = mat.emissive_factor();
+        let double_sided = mat.double_sided();
 
         let has_transparent_pixels = texture_index
             .and_then(|idx| ctx.images.get(idx))
@@ -396,11 +408,20 @@ fn process_gltf_primitive_mesh(
                 start_index,
                 index_count,
                 texture_index,
+                normal_texture_index,
+                normal_scale,
+                metallic_roughness_texture_index,
+                occlusion_texture_index,
+                occlusion_strength,
+                emissive_texture_index,
+                emissive_factor,
                 base_color,
                 alpha_mode,
                 alpha_cutoff,
                 metallic_factor,
                 roughness_factor,
+                reflectance: 0.5,
+                double_sided,
                 uv_scale: [1.0, 1.0],
             });
         }

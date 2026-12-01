@@ -153,6 +153,8 @@ pub struct RenderInstanceItem {
     pub texture: Option<AssetHandle>,
     /// Precomputed negative-scale reflection indicator selecting CW vs CCW pipelines.
     pub is_mirrored: bool,
+    /// One-based index into `RenderScene::material_overrides` (`0` means no override).
+    pub material_id: u32,
 }
 
 impl RenderInstanceItem {
@@ -171,6 +173,7 @@ impl RenderInstanceItem {
             world_position,
             texture,
             is_mirrored,
+            material_id: 0,
         }
     }
 }

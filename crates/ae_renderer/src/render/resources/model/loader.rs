@@ -123,6 +123,15 @@ impl RenderState {
                 start_index: sub.start_index,
                 index_count: sub.index_count,
                 texture_index: sub.texture_index.map(|i| i as usize),
+                normal_texture_index: sub.normal_texture_index.map(|i| i as usize),
+                normal_scale: sub.normal_scale,
+                metallic_roughness_texture_index: sub
+                    .metallic_roughness_texture_index
+                    .map(|i| i as usize),
+                occlusion_texture_index: sub.occlusion_texture_index.map(|i| i as usize),
+                occlusion_strength: sub.occlusion_strength,
+                emissive_texture_index: sub.emissive_texture_index.map(|i| i as usize),
+                emissive_factor: sub.emissive_factor,
                 base_color: sub.base_color,
                 alpha_mode: match sub.alpha_mode {
                     ae_world::CookedAlphaMode::Opaque => SubmeshAlphaMode::Opaque,
@@ -132,6 +141,8 @@ impl RenderState {
                 alpha_cutoff: sub.alpha_cutoff,
                 metallic_factor: sub.metallic_factor,
                 roughness_factor: sub.roughness_factor,
+                reflectance: sub.reflectance,
+                double_sided: sub.double_sided,
                 uv_scale: sub.uv_scale,
             })
             .collect();

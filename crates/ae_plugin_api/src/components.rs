@@ -5,6 +5,7 @@
 
 pub mod camera;
 pub mod gameplay;
+pub mod material;
 pub mod physics;
 pub mod rendering;
 pub mod transform;
@@ -13,6 +14,7 @@ pub mod ui;
 // Re-export all component types to preserve a flat, unified public API surface
 pub use camera::*;
 pub use gameplay::*;
+pub use material::*;
 pub use physics::*;
 pub use rendering::*;
 pub use transform::*;

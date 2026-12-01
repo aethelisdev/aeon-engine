@@ -35,6 +35,8 @@ pub struct TransparentSubmeshDraw {
     pub instance_index: usize,
     /// Optional texture override specified on the entity instance.
     pub override_tex: Option<crate::asset::AssetHandle>,
+    /// One-based index into `RenderScene::material_overrides` (`0` means no override).
+    pub material_id: u32,
 }
 
 /// Context parameters required for executing the forward geometry and lighting pass.
@@ -77,6 +79,8 @@ pub struct ForwardPassContext<'a> {
     pub model_instances: &'a [RenderInstanceItem],
     /// Pre-sorted transparent model submesh draws ordered back-to-front by camera distance.
     pub transparent_model_draws: &'a [TransparentSubmeshDraw],
+    /// Per-entity ECS [`ae_plugin_api::PbrMaterial`] overrides indexed by `material_id - 1`.
+    pub material_overrides: &'a [ae_plugin_api::PbrMaterial],
     /// Active viewport overlays (gizmos, bounds, debug visuals).
     pub overlays: &'a [&'a dyn crate::render::types::OverlayRenderer],
     /// Reference to the central asset manager for texture and mesh resolution.
@@ -97,18 +101,11 @@ pub(crate) enum ActivePipeline {
     Sprite,
 }
 
-/// Tracks bound texture keys to eliminate redundant `set_bind_group(3, ...)` invocations.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(crate) enum BoundTextureKey {
-    DefaultWhite,
-    Asset(crate::asset::AssetHandle),
-}
-
 /// Tracks currently bound GPU render pass state to eliminate redundant driver commands.
 #[derive(Default)]
 pub(crate) struct RenderPassTracker {
     pipeline: Option<ActivePipeline>,
-    bound_texture: Option<BoundTextureKey>,
+    bound_material_id: Option<u64>,
     bound_model: Option<crate::asset::AssetHandle>,
 }
 
@@ -127,15 +124,15 @@ impl RenderPassTracker {
     }
 
     #[inline]
-    pub(crate) fn bind_texture<'a>(
+    pub(crate) fn bind_material<'a>(
         &mut self,
         pass: &mut wgpu::RenderPass<'a>,
-        key: BoundTextureKey,
+        material_cache_id: u64,
         bind_group: &'a wgpu::BindGroup,
     ) {
-        if self.bound_texture != Some(key) {
+        if self.bound_material_id != Some(material_cache_id) {
             pass.set_bind_group(3, bind_group, &[]);
-            self.bound_texture = Some(key);
+            self.bound_material_id = Some(material_cache_id);
         }
     }
 
@@ -157,6 +154,17 @@ impl RenderPassTracker {
     pub(crate) fn reset_model_buffers(&mut self) {
         self.bound_model = None;
     }
+}
+
+/// Safely resolves a 1-based `material_id` against `overrides` (`0` returns `None`).
+#[inline]
+pub(crate) fn resolve_material_override(
+    overrides: &[ae_plugin_api::PbrMaterial],
+    material_id: u32,
+) -> Option<&ae_plugin_api::PbrMaterial> {
+    material_id
+        .checked_sub(1)
+        .and_then(|idx| overrides.get(idx as usize))
 }
 
 /// Selected shading strategy for forward geometry within a single frame.

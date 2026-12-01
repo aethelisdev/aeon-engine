@@ -91,6 +91,8 @@ pub struct RenderState {
     pub uniforms: ae_pbr::SceneUniforms,
     pub geometry: crate::render::primitives::GeometrySystem,
     pub default_white_texture: crate::render::TextureAsset,
+    /// Deduplicated GPU cache of `@group(3)` PBR material buffers and 7-slot bind groups.
+    pub material_cache: crate::render::resources::PbrMaterialCache,
 
     pub post_process: ae_post_process::PostProcessSystem,
     pub shadow: ae_pbr::ShadowSystem,
@@ -225,6 +227,7 @@ mod tests {
                     buffer_offset: i,
                     instance_index: 0,
                     override_tex: None,
+                    material_id: 0,
                 });
         }
 

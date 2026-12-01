@@ -35,6 +35,13 @@ struct Light {
 
 @group(1) @binding(0)
 var<uniform> light: Light;
+@group(1) @binding(1) var ibl_irradiance: texture_cube<f32>;
+@group(1) @binding(2) var ibl_prefiltered: texture_cube<f32>;
+@group(1) @binding(3) var ibl_brdf_lut: texture_2d<f32>;
+@group(1) @binding(4) var ibl_sampler: sampler;
+@group(1) @binding(5) var gtao_texture: texture_2d<f32>;
+@group(1) @binding(6) var ssr_texture: texture_2d<f32>;
+@group(1) @binding(7) var screen_sampler: sampler;
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -43,8 +50,21 @@ struct CameraUniform {
     camera_pos: vec4<f32>,
 }
 
+struct PbrGlobalConfig {
+    quality_tier: u32,
+    feature_flags: u32,
+    debug_view: u32,
+    ibl_intensity: f32,
+    max_reflection_mip: f32,
+    gtao_strength: f32,
+    ssr_strength: f32,
+    _padding: u32,
+}
+
 @group(0) @binding(0)
 var<uniform> camera: CameraUniform;
+@group(0) @binding(1)
+var<uniform> pbr_config: PbrGlobalConfig;
 
 // --- Shadow Map ---
 struct LightSpaceUniform {
@@ -60,9 +80,26 @@ struct LightSpaceUniform {
 @group(2) @binding(1) var shadow_sampler: sampler_comparison;
 @group(2) @binding(2) var<uniform> light_space: LightSpaceUniform;
 
-// --- 3D Diffuse Texture ---
-@group(3) @binding(0) var t_diffuse: texture_2d<f32>;
-@group(3) @binding(1) var s_diffuse: sampler;
+// --- 3D PBR Material (@group(3)) ---
+struct PbrMaterialUniform {
+    base_color_factor: vec4<f32>,
+    emissive_factor_intensity: vec4<f32>,
+    pbr_params: vec4<f32>,      // x: metallic, y: roughness, z: reflectance, w: ao_strength
+    surface_params: vec4<f32>,  // x: normal_scale, y: alpha_cutoff, z: clear_coat, w: clear_coat_roughness
+    uv_tiling_offset: vec4<f32>,
+    detail_params: vec4<f32>,   // x: anisotropy, y: detail_uv_scale, z: detail_normal_strength, w: reserved
+    flags: vec4<u32>,           // x: shading_model, y: texture_mask, z: double_sided, w: reserved
+}
+
+@group(3) @binding(0) var<uniform> material: PbrMaterialUniform;
+@group(3) @binding(1) var t_albedo: texture_2d<f32>;
+@group(3) @binding(2) var t_normal: texture_2d<f32>;
+@group(3) @binding(3) var t_metallic_roughness: texture_2d<f32>;
+@group(3) @binding(4) var t_ao: texture_2d<f32>;
+@group(3) @binding(5) var t_emissive: texture_2d<f32>;
+@group(3) @binding(6) var t_detail_albedo: texture_2d<f32>;
+@group(3) @binding(7) var t_detail_normal: texture_2d<f32>;
+@group(3) @binding(8) var s_material: sampler;
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -187,7 +224,11 @@ fn evaluate_point_lights(world_pos: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     return total;
 }
 
-fn shade_pbr_surface(in: VertexOutput, albedo: vec3<f32>) -> vec3<f32> {
+fn shade_pbr_surface(in: VertexOutput, albedo: vec3<f32>, surface_emissive: vec3<f32>) -> vec3<f32> {
+    if material.flags.x == 1u {
+        return albedo + surface_emissive;
+    }
+
     let normal = normalize(in.world_normal);
     let light_dir = normalize(light.direction);
     let diff = max(dot(normal, light_dir), 0.0);
@@ -195,7 +236,7 @@ fn shade_pbr_surface(in: VertexOutput, albedo: vec3<f32>) -> vec3<f32> {
 
     let direct_sun = light.color * (diff * shadow);
     let point_fill = evaluate_point_lights(in.world_pos, normal);
-    var color_out = (light.ambient_color + direct_sun + point_fill) * albedo + in.emissive;
+    var color_out = (light.ambient_color + direct_sun + point_fill) * albedo + surface_emissive;
 
     let fog_distance = light.fog_params.w;
     if fog_distance > 50.0 {
@@ -207,33 +248,53 @@ fn shade_pbr_surface(in: VertexOutput, albedo: vec3<f32>) -> vec3<f32> {
     return color_out;
 }
 
+fn eval_surface_uv(uv: vec2<f32>) -> vec2<f32> {
+    return uv * material.uv_tiling_offset.xy + material.uv_tiling_offset.zw;
+}
+
+fn sample_surface_emissive(uv: vec2<f32>, instance_emissive: vec3<f32>) -> vec3<f32> {
+    let sampled = textureSample(t_emissive, s_material, uv).rgb;
+    let has_emissive_tex = (material.flags.y & 16u) != 0u;
+    let tex_term = select(vec3<f32>(1.0), sampled, has_emissive_tex);
+    let mat_emissive = tex_term * material.emissive_factor_intensity.rgb * material.emissive_factor_intensity.w;
+    return instance_emissive + mat_emissive;
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
-    let albedo = in.color.rgb * tex_color.rgb;
-    return vec4<f32>(shade_pbr_surface(in, albedo), in.color.a);
+    let uv = eval_surface_uv(in.uv);
+    let tex_color = textureSample(t_albedo, s_material, uv);
+    let albedo = in.color.rgb * material.base_color_factor.rgb * tex_color.rgb;
+    let emissive = sample_surface_emissive(uv, in.emissive);
+    let alpha = in.color.a * material.base_color_factor.a;
+    return vec4<f32>(shade_pbr_surface(in, albedo, emissive), alpha);
 }
 
 @fragment
 fn fs_cutout(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
-    let alpha = in.color.a * tex_color.a;
-    if alpha < 0.1 {
+    let uv = eval_surface_uv(in.uv);
+    let tex_color = textureSample(t_albedo, s_material, uv);
+    let alpha = in.color.a * material.base_color_factor.a * tex_color.a;
+    let cutoff = max(material.surface_params.y, 0.01);
+    if alpha < cutoff {
         discard;
     }
-    let albedo = in.color.rgb * tex_color.rgb;
-    return vec4<f32>(shade_pbr_surface(in, albedo), 1.0);
+    let albedo = in.color.rgb * material.base_color_factor.rgb * tex_color.rgb;
+    let emissive = sample_surface_emissive(uv, in.emissive);
+    return vec4<f32>(shade_pbr_surface(in, albedo, emissive), 1.0);
 }
 
 @fragment
 fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
-    let alpha = in.color.a * tex_color.a;
+    let uv = eval_surface_uv(in.uv);
+    let tex_color = textureSample(t_albedo, s_material, uv);
+    let alpha = in.color.a * material.base_color_factor.a * tex_color.a;
     if alpha < 0.05 {
         discard;
     }
-    let albedo = in.color.rgb * tex_color.rgb;
-    return vec4<f32>(shade_pbr_surface(in, albedo), alpha);
+    let albedo = in.color.rgb * material.base_color_factor.rgb * tex_color.rgb;
+    let emissive = sample_surface_emissive(uv, in.emissive);
+    return vec4<f32>(shade_pbr_surface(in, albedo, emissive), alpha);
 }
 
 @fragment

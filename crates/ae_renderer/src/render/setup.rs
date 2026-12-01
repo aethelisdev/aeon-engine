@@ -177,7 +177,7 @@ impl RenderState {
             target: cgmath::Point3::new(0.0, 0.0, 0.0),
         };
 
-        let uniforms = ae_pbr::SceneUniforms::new(&device, &camera);
+        let uniforms = ae_pbr::SceneUniforms::new(&device, &queue, &camera);
         let geometry = crate::render::primitives::GeometrySystem::new(&device);
 
         let shadow = ae_pbr::ShadowSystem::new(
@@ -201,6 +201,7 @@ impl RenderState {
                 camera_bgl: &uniforms.camera_bind_group_layout,
                 light_bgl: &uniforms.light_bind_group_layout,
                 shadow_bgl: &shadow.shadow_bind_group_layout,
+                material_bgl: &uniforms.material_bind_group_layout,
                 texture_bgl: &uniforms.texture_bind_group_layout,
                 sky_bgl: &uniforms.sky_bind_group_layout,
                 scene_format: post_process.scene_format,
@@ -229,6 +230,11 @@ impl RenderState {
             &uniforms.texture_bind_group_layout,
             &default_white_cpu,
         );
+        let material_cache = crate::render::resources::PbrMaterialCache::new(
+            &device,
+            &queue,
+            &uniforms.material_bind_group_layout,
+        );
 
         let adapter_info = adapter.get_info();
 
@@ -244,6 +250,7 @@ impl RenderState {
             uniforms,
             geometry,
             default_white_texture,
+            material_cache,
             post_process,
             shadow,
             outline,
@@ -353,6 +360,7 @@ impl RenderState {
                     camera_bgl: &self.uniforms.camera_bind_group_layout,
                     light_bgl: &self.uniforms.light_bind_group_layout,
                     shadow_bgl: &self.shadow.shadow_bind_group_layout,
+                    material_bgl: &self.uniforms.material_bind_group_layout,
                     texture_bgl: &self.uniforms.texture_bind_group_layout,
                     sky_bgl: &self.uniforms.sky_bind_group_layout,
                     scene_format: self.post_process.scene_format,

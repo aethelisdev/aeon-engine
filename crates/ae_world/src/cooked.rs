@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Current binary format version for cooked mesh, texture, and audio blobs.
-pub const COOKED_FORMAT_VERSION: u32 = 2;
+pub const COOKED_FORMAT_VERSION: u32 = 3;
 
 const FNV_OFFSET_64: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME_64: u64 = 0x0100_0000_01b3;
@@ -117,8 +117,22 @@ pub struct CookedSubmesh {
     pub start_index: u32,
     /// Number of indices consumed by this submesh draw call.
     pub index_count: u32,
-    /// Optional embedded/external texture slot index.
+    /// Optional embedded/external albedo texture slot index (sRGB).
     pub texture_index: Option<u32>,
+    /// Optional embedded tangent-space normal map slot index (linear).
+    pub normal_texture_index: Option<u32>,
+    /// Normal map XY perturbation scale factor.
+    pub normal_scale: f32,
+    /// Optional embedded G=roughness / B=metallic texture slot index (linear).
+    pub metallic_roughness_texture_index: Option<u32>,
+    /// Optional embedded ambient occlusion texture slot index (linear).
+    pub occlusion_texture_index: Option<u32>,
+    /// Baked ambient occlusion modulation strength `[0.0 .. 1.0]`.
+    pub occlusion_strength: f32,
+    /// Optional embedded emissive radiance texture slot index (sRGB).
+    pub emissive_texture_index: Option<u32>,
+    /// Linear RGB self-illumination multiplier.
+    pub emissive_factor: [f32; 3],
     /// Linear base color multiplier `[r, g, b, a]`.
     pub base_color: [f32; 4],
     /// Alpha blending/masking mode.
@@ -129,6 +143,10 @@ pub struct CookedSubmesh {
     pub metallic_factor: f32,
     /// PBR roughness factor `[0.0 .. 1.0]`.
     pub roughness_factor: f32,
+    /// Dielectric specular reflectance factor in `[0.0 .. 1.0]`.
+    pub reflectance: f32,
+    /// Disables backface culling when `true`.
+    pub double_sided: bool,
     /// UV tiling multiplier `[u, v]`.
     pub uv_scale: [f32; 2],
 }
@@ -616,11 +634,20 @@ mod tests {
                 start_index: 0,
                 index_count: 3,
                 texture_index: Some(0),
+                normal_texture_index: Some(1),
+                normal_scale: 0.75,
+                metallic_roughness_texture_index: Some(2),
+                occlusion_texture_index: Some(3),
+                occlusion_strength: 0.9,
+                emissive_texture_index: Some(4),
+                emissive_factor: [1.5, 0.5, 0.25],
                 base_color: [1.0; 4],
                 alpha_mode: CookedAlphaMode::Opaque,
                 alpha_cutoff: 0.5,
                 metallic_factor: 0.2,
                 roughness_factor: 0.8,
+                reflectance: 0.5,
+                double_sided: true,
                 uv_scale: [1.0, 1.0],
             }],
             vertices: AlignedBuffer::from_slice(bytemuck::cast_slice(&vertices)),

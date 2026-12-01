@@ -12,12 +12,12 @@ use ae_mesh::{ModelSubmesh, SubmeshAlphaMode};
 use ae_pbr::INSTANCE_SIZE;
 
 pub(crate) use super::forward_types::{
-    ActivePipeline, BoundTextureKey, ForwardShadingMode, RenderPassTracker, record_draw_stats,
-    resolve_forward_shading_mode,
+    ActivePipeline, ForwardShadingMode, RenderPassTracker, record_draw_stats,
+    resolve_forward_shading_mode, resolve_material_override,
 };
 pub use super::forward_types::{ForwardPassContext, PreparedModelBatch, TransparentSubmeshDraw};
 
-/// Resolves the texture handle and associated GPU bind group for a model submesh.
+/// Resolves the diffuse texture handle and single-texture GPU bind group for cutout shadow passes.
 #[inline]
 pub(crate) fn resolve_submesh_texture<'a>(
     model: &'a ModelAsset,
@@ -25,51 +25,21 @@ pub(crate) fn resolve_submesh_texture<'a>(
     override_tex: Option<crate::asset::AssetHandle>,
     asset_manager: &'a crate::asset::AssetManager,
     default_white: &'a wgpu::BindGroup,
-) -> (BoundTextureKey, &'a wgpu::BindGroup) {
-    let resolved_handle = match override_tex {
-        Some(custom_tex) => {
-            if let Some(tex_idx) = submesh.texture_index {
-                if tex_idx > 0 && model.embedded_textures.len() > 1 {
-                    model
-                        .embedded_textures
-                        .get(tex_idx)
-                        .copied()
-                        .filter(|h| asset_manager.textures.get(*h).is_some())
-                        .or(Some(custom_tex))
-                } else if Some(custom_tex) == model.default_texture {
-                    model
-                        .embedded_textures
-                        .get(tex_idx)
-                        .copied()
-                        .or(Some(custom_tex))
-                } else {
-                    Some(custom_tex)
-                }
-            } else {
-                Some(custom_tex)
-            }
-        }
-        None => {
-            if let Some(tex_idx) = submesh.texture_index {
-                model
-                    .embedded_textures
-                    .get(tex_idx)
-                    .copied()
-                    .filter(|h| asset_manager.textures.get(*h).is_some())
-                    .or(model.default_texture)
-            } else {
-                model.default_texture
-            }
-        }
-    };
+) -> (Option<crate::asset::AssetHandle>, &'a wgpu::BindGroup) {
+    let resolved_handle = crate::render::resources::resolve_submesh_albedo_handle(
+        model,
+        submesh,
+        override_tex,
+        &asset_manager.textures,
+    );
 
     if let Some(handle) = resolved_handle
         && let Some(tex) = asset_manager.textures.get(handle)
     {
-        return (BoundTextureKey::Asset(handle), &tex.bind_group);
+        return (Some(handle), &tex.bind_group);
     }
 
-    (BoundTextureKey::DefaultWhite, default_white)
+    (None, default_white)
 }
 
 /// Configuration descriptor for batching model submeshes by alpha blending mode.
@@ -79,7 +49,38 @@ struct ModelBatchPassConfig<'a> {
     is_cutout: bool,
 }
 
+struct SurfaceMaterialQuery<'a> {
+    model: Option<&'a ModelAsset>,
+    submesh: Option<&'a ModelSubmesh>,
+    override_tex: Option<crate::asset::AssetHandle>,
+    material_id: u32,
+}
+
 impl RenderState {
+    fn bind_surface_material<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        tracker: &mut RenderPassTracker,
+        ctx: &ForwardPassContext<'a>,
+        query: SurfaceMaterialQuery<'_>,
+    ) {
+        let mat_override = resolve_material_override(ctx.material_overrides, query.material_id);
+        let (uniform, slots) = crate::render::resources::resolve_surface_material_spec(
+            query.model,
+            query.submesh,
+            query.override_tex,
+            mat_override,
+            &ctx.asset_manager.textures,
+        );
+        let mat_cache_id =
+            self.material_cache
+                .resolve_id(&uniform, &slots, &ctx.asset_manager.textures);
+        tracker.bind_material(
+            pass,
+            mat_cache_id,
+            self.material_cache.bind_group(mat_cache_id),
+        );
+    }
     /// Executes the main forward render pass:
     /// Skybox → Grid → Opaque Primitives & Models → Cutout Models → Wireframe → Transparent Models → Sprites → Overlays.
     pub fn execute_main_forward_pass(
@@ -281,9 +282,11 @@ impl RenderState {
             while cur < instances.len() {
                 let start = cur;
                 let tex_h = instances[cur].texture;
+                let mat_id = instances[cur].material_id;
                 let mirrored = instances[cur].is_mirrored;
                 while cur < instances.len()
                     && instances[cur].texture == tex_h
+                    && instances[cur].material_id == mat_id
                     && instances[cur].is_mirrored == mirrored
                 {
                     cur += 1;
@@ -304,14 +307,17 @@ impl RenderState {
                     );
                 }
 
-                let (key, bg) = match tex_h.and_then(|h| ctx.asset_manager.textures.get(h)) {
-                    Some(t) => (BoundTextureKey::Asset(tex_h.unwrap()), &t.bind_group),
-                    None => (
-                        BoundTextureKey::DefaultWhite,
-                        &self.default_white_texture.bind_group,
-                    ),
-                };
-                tracker.bind_texture(pass, key, bg);
+                self.bind_surface_material(
+                    pass,
+                    tracker,
+                    ctx,
+                    SurfaceMaterialQuery {
+                        model: None,
+                        submesh: None,
+                        override_tex: tex_h,
+                        material_id: mat_id,
+                    },
+                );
 
                 let offset_bytes = ((buf_start + start) * INSTANCE_SIZE) as u64;
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
@@ -358,9 +364,11 @@ impl RenderState {
             while cur < instances.len() {
                 let start = cur;
                 let override_tex = instances[cur].texture;
+                let mat_id = instances[cur].material_id;
                 let mirrored = instances[cur].is_mirrored;
                 while cur < instances.len()
                     && instances[cur].texture == override_tex
+                    && instances[cur].material_id == mat_id
                     && instances[cur].is_mirrored == mirrored
                 {
                     cur += 1;
@@ -399,16 +407,17 @@ impl RenderState {
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
 
                 if model.submeshes.is_empty() {
-                    let (key, bg) = match override_tex
-                        .and_then(|h| ctx.asset_manager.textures.get(h))
-                    {
-                        Some(t) => (BoundTextureKey::Asset(override_tex.unwrap()), &t.bind_group),
-                        None => (
-                            BoundTextureKey::DefaultWhite,
-                            &self.default_white_texture.bind_group,
-                        ),
-                    };
-                    tracker.bind_texture(pass, key, bg);
+                    self.bind_surface_material(
+                        pass,
+                        tracker,
+                        ctx,
+                        SurfaceMaterialQuery {
+                            model: Some(model),
+                            submesh: None,
+                            override_tex,
+                            material_id: mat_id,
+                        },
+                    );
                     pass.draw_indexed(0..model.num_indices, 0, 0..count);
 
                     record_draw_stats(
@@ -422,14 +431,17 @@ impl RenderState {
                         if submesh.alpha_mode != config.target_mode {
                             continue;
                         }
-                        let (key, bg) = resolve_submesh_texture(
-                            model,
-                            submesh,
-                            override_tex,
-                            ctx.asset_manager,
-                            &self.default_white_texture.bind_group,
+                        self.bind_surface_material(
+                            pass,
+                            tracker,
+                            ctx,
+                            SurfaceMaterialQuery {
+                                model: Some(model),
+                                submesh: Some(submesh),
+                                override_tex,
+                                material_id: mat_id,
+                            },
                         );
-                        tracker.bind_texture(pass, key, bg);
                         pass.draw_indexed(
                             submesh.start_index..(submesh.start_index + submesh.index_count),
                             0,
@@ -473,14 +485,17 @@ impl RenderState {
                 continue;
             }
             let submesh = &model.submeshes[draw.submesh_index];
-            let (key, bg) = resolve_submesh_texture(
-                model,
-                submesh,
-                draw.override_tex,
-                ctx.asset_manager,
-                &self.default_white_texture.bind_group,
+            self.bind_surface_material(
+                pass,
+                tracker,
+                ctx,
+                SurfaceMaterialQuery {
+                    model: Some(model),
+                    submesh: Some(submesh),
+                    override_tex: draw.override_tex,
+                    material_id: draw.material_id,
+                },
             );
-            tracker.bind_texture(pass, key, bg);
 
             let offset_bytes = ((draw.buffer_offset + draw.instance_index) * INSTANCE_SIZE) as u64;
             pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
@@ -548,11 +563,7 @@ impl RenderState {
         };
         tracker.reset_model_buffers();
         tracker.set_pipeline(pass, ActivePipeline::Wireframe, wireframe_pipeline);
-        tracker.bind_texture(
-            pass,
-            BoundTextureKey::DefaultWhite,
-            &self.default_white_texture.bind_group,
-        );
+        tracker.bind_material(pass, 0, self.material_cache.default_bind_group());
 
         let primitives = [
             (

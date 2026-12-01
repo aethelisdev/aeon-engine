@@ -15,6 +15,17 @@ impl RenderState {
         assets: &mut crate::asset::AssetManager,
         path: &str,
     ) -> crate::asset::AssetHandle {
+        self.load_texture_with_color_space(assets, path, ae_texture::ColorSpace::Srgb)
+    }
+
+    /// Loads a disk texture using an explicit [`ae_texture::ColorSpace`] (`Srgb` for albedo/emissive,
+    /// `Linear` for normal, metallic-roughness, or occlusion maps) and uploads it to VRAM.
+    pub fn load_texture_with_color_space(
+        &self,
+        assets: &mut crate::asset::AssetManager,
+        path: &str,
+        color_space: ae_texture::ColorSpace,
+    ) -> crate::asset::AssetHandle {
         if !ae_texture::is_safe_path(path) {
             core::hint::cold_path();
             log::error!(
@@ -39,14 +50,13 @@ impl RenderState {
         };
         let is_loaded = assets.texture_path_map.get(&canonical_path).copied();
         if let Some(id) = is_loaded {
-            if let Ok(cpu_data) = ae_texture::parse_texture_file(path, ae_texture::ColorSpace::Srgb)
-            {
+            if let Ok(cpu_data) = ae_texture::parse_texture_file(path, color_space) {
                 self.reload_cpu_texture_data(assets, &canonical_path, cpu_data);
             }
             return id;
         }
 
-        let cpu_data = match ae_texture::parse_texture_file(path, ae_texture::ColorSpace::Srgb) {
+        let cpu_data = match ae_texture::parse_texture_file(path, color_space) {
             Ok(data) => data,
             Err(e) => {
                 core::hint::cold_path();
@@ -169,7 +179,10 @@ impl RenderState {
         });
 
         TextureAsset {
+            view: texture_view,
+            sampler,
             bind_group,
+            revision: 0,
             source_path: original_path.to_string(),
             width: cpu_data.width,
             height: cpu_data.height,
@@ -208,7 +221,10 @@ impl RenderState {
             let path_str = canonical_path.to_string_lossy();
             let new_asset = self.build_gpu_texture_asset(cpu_data, &path_str);
             if let Some(existing) = assets.textures.get_mut(handle) {
+                existing.view = new_asset.view;
+                existing.sampler = new_asset.sampler;
                 existing.bind_group = new_asset.bind_group;
+                existing.revision = existing.revision.wrapping_add(1);
                 existing.width = new_asset.width;
                 existing.height = new_asset.height;
                 log::info!(
@@ -311,7 +327,10 @@ impl RenderState {
 
         let source_path_str = canonical_path.to_string_lossy().to_string();
         let handle = assets.textures.insert(TextureAsset {
+            view: texture_view,
+            sampler,
             bind_group,
+            revision: 0,
             source_path: source_path_str,
             width: data.width,
             height: data.height,
@@ -425,7 +444,10 @@ impl RenderState {
             label: Some(original_path),
         });
         let handle = assets.textures.insert(TextureAsset {
+            view: texture_view,
+            sampler,
             bind_group,
+            revision: 0,
             source_path: original_path.to_string(),
             width: cooked.width,
             height: cooked.height,
@@ -579,7 +601,10 @@ pub fn upload_raw_texture(
     });
 
     crate::render::TextureAsset {
+        view,
+        sampler,
         bind_group,
+        revision: 0,
         source_path: "internal://white_fallback.png".to_string(),
         width: cpu_data.width,
         height: cpu_data.height,

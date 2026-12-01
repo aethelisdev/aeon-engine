@@ -401,3 +401,156 @@ fn test_mikktspace_mirrored_seam_isolation_and_malformed_uv_fallbacks() {
     assert!(ortho.iter().all(|c| c.is_finite()));
     assert!((ortho[0] * 0.0 + ortho[1] * 1.0 + ortho[2] * 0.0).abs() < 1e-5);
 }
+
+#[test]
+fn test_gltf_pbr_channels_and_linear_color_space_classification() {
+    // Minimal 1x1 PNG byte slice (68 bytes) packed inside a glTF bufferView so import_slice resolves it.
+    let png_1x1_bytes: [u8; 68] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00, 0x00, 0xB5,
+        0x1C, 0x0C, 0x02, 0x00, 0x00, 0x00, 0x0B, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0xFC,
+        0xFF, 0x1F, 0x00, 0x03, 0x03, 0x02, 0x00, 0xEF, 0xA2, 0xA7, 0x5B, 0x00, 0x00, 0x00, 0x00,
+        0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut bin_data = Vec::new();
+    for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        bin_data.extend_from_slice(&v.to_le_bytes());
+    }
+    for i in [0u16, 1, 2] {
+        bin_data.extend_from_slice(&i.to_le_bytes());
+    }
+    while bin_data.len() % 4 != 0 {
+        bin_data.push(0);
+    }
+    let png_offset = bin_data.len();
+    bin_data.extend_from_slice(&png_1x1_bytes);
+    while bin_data.len() % 4 != 0 {
+        bin_data.push(0);
+    }
+
+    const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut encoded_bin = String::new();
+    for chunk in bin_data.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+        let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        encoded_bin.push(B64[(n >> 18) & 63] as char);
+        encoded_bin.push(B64[(n >> 12) & 63] as char);
+        encoded_bin.push(if chunk.len() > 1 {
+            B64[(n >> 6) & 63] as char
+        } else {
+            '='
+        });
+        encoded_bin.push(if chunk.len() > 2 {
+            B64[n & 63] as char
+        } else {
+            '='
+        });
+    }
+
+    let gltf_json = format!(
+        r#"{{
+          "asset": {{ "version": "2.0" }},
+          "buffers": [{{
+            "uri": "data:application/octet-stream;base64,{encoded_bin}",
+            "byteLength": {len}
+          }}],
+          "bufferViews": [
+            {{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }},
+            {{ "buffer": 0, "byteOffset": 36, "byteLength": 6 }},
+            {{ "buffer": 0, "byteOffset": {png_offset}, "byteLength": {png_len} }}
+          ],
+          "accessors": [
+            {{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0] }},
+            {{ "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }}
+          ],
+          "images": [
+            {{ "bufferView": 2, "mimeType": "image/png" }},
+            {{ "bufferView": 2, "mimeType": "image/png" }},
+            {{ "bufferView": 2, "mimeType": "image/png" }},
+            {{ "bufferView": 2, "mimeType": "image/png" }},
+            {{ "bufferView": 2, "mimeType": "image/png" }}
+          ],
+          "textures": [
+            {{ "source": 0 }},
+            {{ "source": 1 }},
+            {{ "source": 2 }},
+            {{ "source": 3 }},
+            {{ "source": 4 }}
+          ],
+          "materials": [{{
+            "doubleSided": true,
+            "emissiveFactor": [0.2, 0.4, 0.8],
+            "emissiveTexture": {{ "index": 4 }},
+            "normalTexture": {{ "index": 1, "scale": 0.65 }},
+            "occlusionTexture": {{ "index": 3, "strength": 0.4 }},
+            "pbrMetallicRoughness": {{
+              "baseColorFactor": [0.8, 0.6, 0.4, 1.0],
+              "baseColorTexture": {{ "index": 0 }},
+              "metallicFactor": 0.9,
+              "roughnessFactor": 0.25,
+              "metallicRoughnessTexture": {{ "index": 2 }}
+            }}
+          }}],
+          "meshes": [{{
+            "primitives": [{{
+              "attributes": {{ "POSITION": 0 }},
+              "indices": 1,
+              "material": 0
+            }}]
+          }}],
+          "nodes": [{{ "mesh": 0 }}],
+          "scenes": [{{ "nodes": [0] }}],
+          "scene": 0
+        }}"#,
+        len = bin_data.len(),
+        png_offset = png_offset,
+        png_len = png_1x1_bytes.len(),
+    );
+
+    let parsed = parse_gltf_bytes(
+        gltf_json.as_bytes(),
+        PathBuf::from("pbr_channels.gltf"),
+        "pbr_channels.gltf",
+        "PbrChannels".to_string(),
+    )
+    .expect("valid glTF with PBR textures should parse");
+
+    assert_eq!(parsed.embedded_textures.len(), 5);
+    assert_eq!(
+        parsed.embedded_textures[0].color_space,
+        ae_texture::ColorSpace::Srgb
+    );
+    assert_eq!(
+        parsed.embedded_textures[1].color_space,
+        ae_texture::ColorSpace::Linear
+    );
+    assert_eq!(
+        parsed.embedded_textures[2].color_space,
+        ae_texture::ColorSpace::Linear
+    );
+    assert_eq!(
+        parsed.embedded_textures[3].color_space,
+        ae_texture::ColorSpace::Linear
+    );
+    assert_eq!(
+        parsed.embedded_textures[4].color_space,
+        ae_texture::ColorSpace::Srgb
+    );
+
+    let sub = &parsed.submeshes[0];
+    assert_eq!(sub.texture_index, Some(0));
+    assert_eq!(sub.normal_texture_index, Some(1));
+    assert!((sub.normal_scale - 0.65).abs() < 1e-6);
+    assert_eq!(sub.metallic_roughness_texture_index, Some(2));
+    assert_eq!(sub.occlusion_texture_index, Some(3));
+    assert!((sub.occlusion_strength - 0.4).abs() < 1e-6);
+    assert_eq!(sub.emissive_texture_index, Some(4));
+    assert_eq!(sub.emissive_factor, [0.2, 0.4, 0.8]);
+    assert!(sub.double_sided);
+
+    // Negative boundary check: 0-image documents must yield empty classification slice cleanly.
+    let doc = ::gltf::Document::from_json(::gltf::json::Root::default()).expect("empty root");
+    assert!(crate::gltf::classify_gltf_image_color_spaces(&doc, 0).is_empty());
+}

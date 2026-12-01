@@ -15,15 +15,29 @@ pub enum SubmeshAlphaMode {
     Blend,
 }
 
-/// Contiguous index slice of a mesh paired with surface material and texture parameters.
+/// Contiguous index slice of a mesh paired with PBR metallic-roughness and texture channel parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelSubmesh {
     /// Starting element offset within the parent mesh index buffer.
     pub start_index: u32,
     /// Number of indices drawn for this submesh slice.
     pub index_count: u32,
-    /// Optional index into the parent model's embedded texture list.
+    /// Optional index into the parent model's embedded texture list for base color albedo (sRGB).
     pub texture_index: Option<usize>,
+    /// Optional index into the parent model's embedded texture list for tangent-space normals (linear).
+    pub normal_texture_index: Option<usize>,
+    /// Scalar multiplier applied to sampled XY normal map channels before reconstruction.
+    pub normal_scale: f32,
+    /// Optional index into the parent model's embedded texture list for G=roughness / B=metallic (linear).
+    pub metallic_roughness_texture_index: Option<usize>,
+    /// Optional index into the parent model's embedded texture list for baked ambient occlusion (linear R).
+    pub occlusion_texture_index: Option<usize>,
+    /// Blend strength applied when sampling the ambient occlusion channel `[0.0, 1.0]`.
+    pub occlusion_strength: f32,
+    /// Optional index into the parent model's embedded texture list for emissive radiance (sRGB).
+    pub emissive_texture_index: Option<usize>,
+    /// Linear RGB self-illumination multiplier combined with any emissive texture sample.
+    pub emissive_factor: [f32; 3],
     /// Linear RGBA base color factor multiplied with vertex color and albedo texture.
     pub base_color: [f32; 4],
     /// Surface alpha compositing mode.
@@ -34,6 +48,10 @@ pub struct ModelSubmesh {
     pub metallic_factor: f32,
     /// Uniform roughness factor in `[0.0, 1.0]`.
     pub roughness_factor: f32,
+    /// Dielectric specular reflectance factor in `[0.0, 1.0]` (`0.5` maps to `F0 = 0.04`).
+    pub reflectance: f32,
+    /// Disables backface culling for thin foliage, cloth, or open shells when `true`.
+    pub double_sided: bool,
     /// UV tiling multiplier `[u_scale, v_scale]`.
     pub uv_scale: [f32; 2],
 }
@@ -44,11 +62,20 @@ impl Default for ModelSubmesh {
             start_index: 0,
             index_count: 0,
             texture_index: None,
+            normal_texture_index: None,
+            normal_scale: 1.0,
+            metallic_roughness_texture_index: None,
+            occlusion_texture_index: None,
+            occlusion_strength: 1.0,
+            emissive_texture_index: None,
+            emissive_factor: [0.0, 0.0, 0.0],
             base_color: [1.0, 1.0, 1.0, 1.0],
             alpha_mode: SubmeshAlphaMode::Opaque,
             alpha_cutoff: 0.5,
             metallic_factor: 0.0,
             roughness_factor: 0.5,
+            reflectance: 0.5,
+            double_sided: false,
             uv_scale: [1.0, 1.0],
         }
     }

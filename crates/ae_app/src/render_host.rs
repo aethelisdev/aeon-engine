@@ -295,6 +295,7 @@ pub fn empty_render_scene() -> RenderScene {
         model_instance_data: HashMap::new(),
         selected_primitive_instances: Vec::new(),
         selected_model_instances: Vec::new(),
+        material_overrides: Vec::new(),
         visible_entities: Vec::new(),
         culled_entities_count: 0,
     }

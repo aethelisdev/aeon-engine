@@ -19,4 +19,7 @@ pub use geometry::{
 pub use parser::{
     GltfExternalUris, collect_gltf_external_uris, is_safe_path, parse_gltf_bytes, parse_gltf_file,
 };
-pub use textures::{extract_gltf_all_embedded_textures, extract_gltf_embedded_texture};
+pub use textures::{
+    classify_gltf_image_color_spaces, extract_gltf_all_embedded_textures,
+    extract_gltf_embedded_texture,
+};

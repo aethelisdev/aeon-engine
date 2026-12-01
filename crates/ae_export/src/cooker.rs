@@ -306,6 +306,17 @@ fn parsed_model_to_cooked(parsed: &ParsedModelData) -> CookedMesh {
             start_index: s.start_index,
             index_count: s.index_count,
             texture_index: s.texture_index.and_then(|i| u32::try_from(i).ok()),
+            normal_texture_index: s.normal_texture_index.and_then(|i| u32::try_from(i).ok()),
+            normal_scale: s.normal_scale,
+            metallic_roughness_texture_index: s
+                .metallic_roughness_texture_index
+                .and_then(|i| u32::try_from(i).ok()),
+            occlusion_texture_index: s
+                .occlusion_texture_index
+                .and_then(|i| u32::try_from(i).ok()),
+            occlusion_strength: s.occlusion_strength,
+            emissive_texture_index: s.emissive_texture_index.and_then(|i| u32::try_from(i).ok()),
+            emissive_factor: s.emissive_factor,
             base_color: s.base_color,
             alpha_mode: match s.alpha_mode {
                 SubmeshAlphaMode::Opaque => CookedAlphaMode::Opaque,
@@ -315,6 +326,8 @@ fn parsed_model_to_cooked(parsed: &ParsedModelData) -> CookedMesh {
             alpha_cutoff: s.alpha_cutoff,
             metallic_factor: s.metallic_factor,
             roughness_factor: s.roughness_factor,
+            reflectance: s.reflectance,
+            double_sided: s.double_sided,
             uv_scale: s.uv_scale,
         })
         .collect();

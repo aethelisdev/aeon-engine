@@ -20,7 +20,7 @@ pub(crate) struct PbrPipelineParams<'a> {
     pub camera_bind_group_layout: &'a wgpu::BindGroupLayout,
     pub light_bind_group_layout: &'a wgpu::BindGroupLayout,
     pub shadow_bind_group_layout: &'a wgpu::BindGroupLayout,
-    pub texture_bind_group_layout: &'a wgpu::BindGroupLayout,
+    pub material_bind_group_layout: &'a wgpu::BindGroupLayout,
     pub scene_format: wgpu::TextureFormat,
     pub msaa_samples: u32,
 }
@@ -112,7 +112,7 @@ pub(crate) fn create_pbr_pipelines(
             Some(params.camera_bind_group_layout),
             Some(params.light_bind_group_layout),
             Some(params.shadow_bind_group_layout),
-            Some(params.texture_bind_group_layout),
+            Some(params.material_bind_group_layout),
         ],
         immediate_size: 0,
     });

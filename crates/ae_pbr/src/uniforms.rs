@@ -1,23 +1,147 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! GPU uniform buffer and bind-group manager for camera, lighting, sky, and textures.
+//! GPU uniform buffer and bind-group manager for camera, lighting, PBR config, sky, and materials.
 
+use crate::material::{PbrGlobalConfigUniform, create_material_bind_group_layout};
 use ae_light::{EnvironmentLightConfig, LightUniform, SkyUniform, evaluate_environment};
 use wgpu::util::DeviceExt;
 
-/// Central GPU uniform manager owning camera, scene light, procedural sky, and diffuse texture layouts.
+/// Owned fallback texture views and samplers bound into `@group(1)` alongside scene lighting
+/// until IBL (Stage 3) and GTAO/SSR (Stage 5) replace them with live render targets.
+struct EnvironmentFallbackBindings {
+    ibl_irradiance_view: wgpu::TextureView,
+    ibl_prefiltered_view: wgpu::TextureView,
+    ibl_brdf_lut_view: wgpu::TextureView,
+    ibl_sampler: wgpu::Sampler,
+    gtao_view: wgpu::TextureView,
+    ssr_view: wgpu::TextureView,
+    screen_sampler: wgpu::Sampler,
+}
+
+impl EnvironmentFallbackBindings {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let black_cube =
+            create_1x1_cube_view(device, queue, "IBL Fallback Black Cube", [0, 0, 0, 255]);
+        let black_cube_prefilter =
+            create_1x1_cube_view(device, queue, "IBL Fallback Prefilter Cube", [0, 0, 0, 255]);
+        let brdf_lut = create_1x1_2d_view(device, queue, "IBL Fallback BRDF LUT", [255, 0, 0, 255]);
+        let gtao = create_1x1_2d_view(device, queue, "GTAO Fallback White", [255, 255, 255, 255]);
+        let ssr = create_1x1_2d_view(device, queue, "SSR Fallback Transparent", [0, 0, 0, 0]);
+
+        let ibl_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("IBL Linear Clamp Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let screen_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Screen Space Linear Clamp Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        Self {
+            ibl_irradiance_view: black_cube,
+            ibl_prefiltered_view: black_cube_prefilter,
+            ibl_brdf_lut_view: brdf_lut,
+            ibl_sampler,
+            gtao_view: gtao,
+            ssr_view: ssr,
+            screen_sampler,
+        }
+    }
+}
+
+fn create_1x1_2d_view(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    rgba: [u8; 4],
+) -> wgpu::TextureView {
+    let tex = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &rgba,
+    );
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_1x1_cube_view(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    rgba: [u8; 4],
+) -> wgpu::TextureView {
+    let mut cube_bytes = [0u8; 24];
+    for face in cube_bytes.as_chunks_mut::<4>().0 {
+        face.copy_from_slice(&rgba);
+    }
+    let tex = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 6,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &cube_bytes,
+    );
+    tex.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::Cube),
+        ..Default::default()
+    })
+}
+
+/// Central GPU uniform manager owning camera, global PBR config, scene light, procedural sky,
+/// PBR material layout, and single-texture sprite layouts.
 pub struct SceneUniforms {
     pub camera_bind_group: wgpu::BindGroup,
     pub camera_buffer: wgpu::Buffer,
     pub camera_bind_group_layout: wgpu::BindGroupLayout,
     pub camera_uniform: ae_camera::CameraUniform,
 
+    pub pbr_config_buffer: wgpu::Buffer,
+    pub pbr_config_uniform: PbrGlobalConfigUniform,
+
     pub light_bind_group: wgpu::BindGroup,
     pub light_buffer: wgpu::Buffer,
     pub light_bind_group_layout: wgpu::BindGroupLayout,
     pub light_uniform: LightUniform,
 
+    pub material_bind_group_layout: wgpu::BindGroupLayout,
     pub texture_bind_group_layout: wgpu::BindGroupLayout,
 
     pub sky_bind_group: wgpu::BindGroup,
@@ -25,6 +149,7 @@ pub struct SceneUniforms {
     pub sky_bind_group_layout: wgpu::BindGroupLayout,
     pub sky_uniform: SkyUniform,
     pub start_time: std::time::Instant,
+    _env_fallbacks: EnvironmentFallbackBindings,
 }
 
 fn create_single_uniform_buffer_group<T: bytemuck::Pod>(
@@ -64,32 +189,183 @@ fn create_single_uniform_buffer_group<T: bytemuck::Pod>(
     (buffer, bgl, bg)
 }
 
+fn create_camera_group(
+    device: &wgpu::Device,
+    camera_uniform: &ae_camera::CameraUniform,
+    pbr_config: &PbrGlobalConfigUniform,
+) -> (
+    wgpu::Buffer,
+    wgpu::Buffer,
+    wgpu::BindGroupLayout,
+    wgpu::BindGroup,
+) {
+    let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("Camera Buffer"),
+        contents: bytemuck::bytes_of(camera_uniform),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    });
+    let pbr_config_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("PBR Global Config Buffer"),
+        contents: bytemuck::bytes_of(pbr_config),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    });
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("camera_bind_group_layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    });
+    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("camera_bind_group"),
+        layout: &bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: pbr_config_buffer.as_entire_binding(),
+            },
+        ],
+    });
+    (camera_buffer, pbr_config_buffer, bgl, bg)
+}
+
+fn create_light_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let sampled_tex =
+        |binding: u32, dimension: wgpu::TextureViewDimension| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                multisampled: false,
+                view_dimension: dimension,
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            },
+            count: None,
+        };
+    let filtering_sampler = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    };
+
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("light_bind_group_layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            sampled_tex(1, wgpu::TextureViewDimension::Cube),
+            sampled_tex(2, wgpu::TextureViewDimension::Cube),
+            sampled_tex(3, wgpu::TextureViewDimension::D2),
+            filtering_sampler(4),
+            sampled_tex(5, wgpu::TextureViewDimension::D2),
+            sampled_tex(6, wgpu::TextureViewDimension::D2),
+            filtering_sampler(7),
+        ],
+    })
+}
+
+fn build_light_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    light_buffer: &wgpu::Buffer,
+    env: &EnvironmentFallbackBindings,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("light_bind_group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: light_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&env.ibl_irradiance_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&env.ibl_prefiltered_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&env.ibl_brdf_lut_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(&env.ibl_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&env.gtao_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(&env.ssr_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::Sampler(&env.screen_sampler),
+            },
+        ],
+    })
+}
+
 impl SceneUniforms {
-    /// Initializes GPU uniform buffers and bind group layouts for camera, light, sky, and textures.
-    pub fn new(device: &wgpu::Device, camera: &ae_camera::Camera) -> Self {
+    /// Initializes GPU uniform buffers and bind group layouts for camera, PBR config,
+    /// lighting/IBL, sky, multi-map PBR materials, and single-texture sprites.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, camera: &ae_camera::Camera) -> Self {
         let mut camera_uniform = ae_camera::CameraUniform::new();
         camera_uniform.update_view_proj(camera);
-        let (camera_buffer, camera_bind_group_layout, camera_bind_group) =
-            create_single_uniform_buffer_group(
-                device,
-                "Camera Buffer",
-                "camera_bind_group_layout",
-                "camera_bind_group",
-                wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                &camera_uniform,
-            );
+        let pbr_config_uniform = PbrGlobalConfigUniform::default();
+        let (camera_buffer, pbr_config_buffer, camera_bind_group_layout, camera_bind_group) =
+            create_camera_group(device, &camera_uniform, &pbr_config_uniform);
 
         let light_uniform = LightUniform::default();
-        let (light_buffer, light_bind_group_layout, light_bind_group) =
-            create_single_uniform_buffer_group(
-                device,
-                "Light Buffer",
-                "light_bind_group_layout",
-                "light_bind_group",
-                wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                &light_uniform,
-            );
+        let light_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Light Buffer"),
+            contents: bytemuck::bytes_of(&light_uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let light_bind_group_layout = create_light_bind_group_layout(device);
+        let env_fallbacks = EnvironmentFallbackBindings::new(device, queue);
+        let light_bind_group = build_light_bind_group(
+            device,
+            &light_bind_group_layout,
+            &light_buffer,
+            &env_fallbacks,
+        );
 
+        let material_bind_group_layout = create_material_bind_group_layout(device);
         let texture_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 entries: &[
@@ -129,16 +405,20 @@ impl SceneUniforms {
             camera_buffer,
             camera_bind_group_layout,
             camera_uniform,
+            pbr_config_buffer,
+            pbr_config_uniform,
             light_bind_group,
             light_buffer,
             light_bind_group_layout,
             light_uniform,
+            material_bind_group_layout,
             texture_bind_group_layout,
             sky_bind_group,
             sky_buffer,
             sky_bind_group_layout,
             sky_uniform,
             start_time: std::time::Instant::now(),
+            _env_fallbacks: env_fallbacks,
         }
     }
 
@@ -149,6 +429,19 @@ impl SceneUniforms {
             &self.camera_buffer,
             0,
             bytemuck::cast_slice(&[self.camera_uniform]),
+        );
+    }
+
+    /// Uploads updated global PBR quality tier and feature flags when changed.
+    pub fn update_pbr_config(&mut self, queue: &wgpu::Queue, config: PbrGlobalConfigUniform) {
+        if self.pbr_config_uniform == config {
+            return;
+        }
+        self.pbr_config_uniform = config;
+        queue.write_buffer(
+            &self.pbr_config_buffer,
+            0,
+            bytemuck::cast_slice(&[self.pbr_config_uniform]),
         );
     }
 

@@ -35,6 +35,8 @@ pub struct RenderScene {
         std::collections::HashMap<crate::asset::AssetHandle, Vec<RenderInstanceItem>>,
     pub selected_primitive_instances: Vec<(ae_plugin_api::Shape, Instance)>,
     pub selected_model_instances: Vec<(crate::asset::AssetHandle, Instance)>,
+    /// Per-entity ECS [`ae_plugin_api::PbrMaterial`] overrides indexed by `RenderInstanceItem::material_id - 1`.
+    pub material_overrides: Vec<ae_plugin_api::PbrMaterial>,
     /// List of entity IDs that were determined to be visible within the camera's frustum during the culling pass.
     pub visible_entities: Vec<ae_ecs::Entity>,
     /// Total number of world entities culled from the camera frustum during extraction.
@@ -59,6 +61,7 @@ impl RenderScene {
         }
         self.selected_primitive_instances.clear();
         self.selected_model_instances.clear();
+        self.material_overrides.clear();
         self.visible_entities.clear();
         self.culled_entities_count = 0;
     }
@@ -317,6 +320,7 @@ impl RenderScene {
                 Option<&ae_plugin_api::SpriteRenderer>,
                 Option<&ae_plugin_api::GlobalTransform>,
                 Option<&ae_plugin_api::LodGroup>,
+                Option<&ae_plugin_api::PbrMaterial>,
             )>(entity);
 
             if let Ok((
@@ -331,6 +335,7 @@ impl RenderScene {
                 sprite_renderer,
                 global_transform,
                 lod_group,
+                pbr_material,
             )) = q.get()
             {
                 let model_matrix =
@@ -390,6 +395,14 @@ impl RenderScene {
                     }
                 }
 
+                let material_id = match pbr_material {
+                    Some(mat) => {
+                        self.material_overrides.push(*mat);
+                        self.material_overrides.len() as u32
+                    }
+                    None => 0,
+                };
+
                 if let Some(m_handle) = active_model_handle {
                     let tex_handle = sprite_id.map(|s_id| s_id.0);
                     let is_mirrored = if let Some(s) = scale {
@@ -402,6 +415,7 @@ impl RenderScene {
                         world_position: [p_world.x, p_world.y, p_world.z],
                         texture: tex_handle,
                         is_mirrored,
+                        material_id,
                     };
                     self.model_instance_data
                         .entry(m_handle)
@@ -419,6 +433,7 @@ impl RenderScene {
                         world_position: [p_world.x, p_world.y, p_world.z],
                         texture: tex_handle,
                         is_mirrored,
+                        material_id,
                     };
                     match s {
                         ae_plugin_api::Shape::Cube => self.cube_instances.push(render_item),

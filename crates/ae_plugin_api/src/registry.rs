@@ -24,6 +24,7 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<Shape>("Shape", Shape::default);
     registry.register_with_default::<Color>("Color", Color::default);
     registry.register_with_default::<Emissive>("Emissive", Emissive::default);
+    registry.register_with_default::<PbrMaterial>("PbrMaterial", PbrMaterial::default);
     registry.register_with_default::<Light>("Light", Light::default);
     registry.register_with_default::<SpriteId>("SpriteId", SpriteId::default);
     registry.register_with_default::<ModelId>("ModelId", ModelId::default);
@@ -183,5 +184,24 @@ mod tests {
         }
         assert!(registry.get_by_name("EntityGuid").is_some());
         assert!(registry.get_by_name("LodGroup").is_some());
+        assert!(registry.get_by_name("PbrMaterial").is_some());
+
+        let mat_handler = registry
+            .get_by_name("PbrMaterial")
+            .expect("PbrMaterial registered");
+        let mut world = World::new();
+        let ent = world.spawn((crate::PbrMaterial::metallic([0.9, 0.2, 0.1], 0.85, 0.2),));
+        let payload = mat_handler
+            .capture(&world, ent)
+            .expect("capture PbrMaterial");
+        let mut world_dst = World::new();
+        let dst = world_dst.spawn(());
+        mat_handler
+            .apply(&mut world_dst, dst, &payload)
+            .expect("apply PbrMaterial");
+        assert_eq!(
+            world_dst.get_copied::<crate::PbrMaterial>(dst).ok(),
+            Some(crate::PbrMaterial::metallic([0.9, 0.2, 0.1], 0.85, 0.2))
+        );
     }
 }

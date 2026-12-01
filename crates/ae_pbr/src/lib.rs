@@ -6,6 +6,7 @@
 
 pub mod grid;
 pub mod manager;
+pub mod material;
 pub mod pbr;
 pub mod shadow_pipeline;
 pub mod shadow_system;
@@ -15,6 +16,10 @@ pub mod uniforms;
 pub mod vertex;
 
 pub use manager::{PipelineConfigParams, PipelineManager};
+pub use material::{
+    PbrDebugView, PbrFeatureFlags, PbrGlobalConfigUniform, PbrMaterialUniform, PbrQualityTier,
+    create_material_bind_group_layout, material_texture_mask,
+};
 pub use shadow_system::{ShadowCascadePass, ShadowSystem};
 pub use uniforms::SceneUniforms;
 pub use vertex::{

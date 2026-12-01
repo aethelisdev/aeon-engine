@@ -7,10 +7,17 @@
 
 use ae_mesh::{ModelSubmesh, SkinVertex, Vertex, compute_aabb_bounding_radius};
 
-/// GPU-uploaded texture with its bind group, canonical source path, and dimensions.
+/// GPU-uploaded texture with its view, sampler, single-texture bind group, canonical path,
+/// revision counter, and pixel dimensions.
 pub struct TextureAsset {
-    /// WGPU compatible GPU bind group containing texture view and sampler bindings.
+    /// Sampled GPU texture view shared cleanly across multi-map PBR material bind groups.
+    pub view: wgpu::TextureView,
+    /// Configured GPU texture sampler shared with sprite, cutout, and PBR material bind groups.
+    pub sampler: wgpu::Sampler,
+    /// Single-texture WGPU bind group used by 2D sprites and cutout shadow passes.
     pub bind_group: wgpu::BindGroup,
+    /// Monotonic hot-reload revision counter invalidating cached multi-map material bind groups.
+    pub revision: u64,
     /// Absolute canonical path on local disk for memory deduplication.
     pub source_path: String,
     /// Width of the texture image in pixels.
