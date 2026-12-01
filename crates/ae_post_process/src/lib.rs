@@ -7,6 +7,7 @@
 pub mod bloom;
 pub mod outline;
 pub mod overlay_composite;
+pub mod screen_space;
 pub mod system;
 pub mod targets;
 
@@ -17,6 +18,11 @@ pub use bloom::{
 };
 pub use outline::{OutlineMaskPassRecorder, OutlineUniforms, SelectionOutlinePass};
 pub use overlay_composite::MsaaOverlayPass;
+pub use screen_space::{
+    HIZ_DEPTH_FORMAT, ScreenSpaceCameraData, ScreenSpaceConfig,
+    ScreenSpaceTargets, ScreenSpaceUniform, compute_hiz_mip_count, compute_hiz_mip_size,
+    estimate_screen_space_vram_bytes,
+};
 pub use system::PostProcessSystem;
 pub use targets::{
     MAX_BLOOM_MIPS, POST_PROCESS_DEPTH_FORMAT, SCENE_HDR_FORMAT, choose_supported_overlay_msaa,
