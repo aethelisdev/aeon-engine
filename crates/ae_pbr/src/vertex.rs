@@ -36,6 +36,11 @@ pub const fn vertex_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
                 shader_location: 8,
                 format: wgpu::VertexFormat::Float32x2,
             },
+            wgpu::VertexAttribute {
+                offset: std::mem::size_of::<[f32; 11]>() as wgpu::BufferAddress,
+                shader_location: 10,
+                format: wgpu::VertexFormat::Float32x4,
+            },
         ],
     }
 }
@@ -241,5 +246,16 @@ mod tests {
         assert!(item.is_mirrored);
         assert_eq!(item.texture, None);
         assert_eq!(item.world_position, [3.0, 4.0, 5.0]);
+    }
+
+    #[test]
+    fn test_vertex_buffer_layout_60_bytes_with_tangent_attribute() {
+        assert_eq!(std::mem::size_of::<Vertex>(), 60);
+        let layout = vertex_buffer_layout();
+        assert_eq!(layout.array_stride, 60);
+        assert_eq!(layout.attributes.len(), 5);
+        assert_eq!(layout.attributes[4].shader_location, 10);
+        assert_eq!(layout.attributes[4].offset, 44);
+        assert_eq!(layout.attributes[4].format, wgpu::VertexFormat::Float32x4);
     }
 }

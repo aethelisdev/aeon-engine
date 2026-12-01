@@ -4,9 +4,10 @@
 use crate::{
     CUBE_VERTICES, GRID_QUAD_VERTICES, PYRAMID_VERTICES, QUAD_VERTICES, SkinVertex,
     SubmeshAlphaMode, Vertex, apply_skinning_palette, collect_gltf_external_uris,
-    compute_aabb_bounding_radius, compute_model_auto_scale, generate_capsule, generate_cylinder,
-    generate_sphere, generate_torus, is_fbx_model_path, is_safe_path, parse_gltf_bytes,
-    parse_gltf_file, parse_gltf_raw_geometry,
+    compute_aabb_bounding_radius, compute_indexed_tangents, compute_model_auto_scale,
+    compute_triangle_list_tangents, fallback_tangent_for_normal, generate_capsule,
+    generate_cylinder, generate_sphere, generate_torus, is_fbx_model_path, is_safe_path,
+    orthonormalize_tangent, parse_gltf_bytes, parse_gltf_file, parse_gltf_raw_geometry,
 };
 use std::path::{Path, PathBuf};
 
@@ -112,12 +113,14 @@ fn test_apply_skinning_palette_transforms_and_ignores_invalid_weights() {
         SkinVertex {
             bind_position: [1.0, 2.0, 3.0],
             bind_normal: [0.0, 1.0, 0.0],
+            bind_tangent: [1.0, 0.0, 0.0, -1.0],
             joint_indices: [0, 99, 0, 0],
             joint_weights: [1.0, 0.0, 0.0, 0.0],
         },
         SkinVertex {
             bind_position: [5.0, 5.0, 5.0],
             bind_normal: [0.0, 0.0, 1.0],
+            bind_tangent: [1.0, 0.0, 0.0, 1.0],
             joint_indices: [0, 0, 0, 0],
             joint_weights: [0.0, 0.0, 0.0, 0.0],
         },
@@ -128,29 +131,37 @@ fn test_apply_skinning_palette_transforms_and_ignores_invalid_weights() {
             color: [1.0; 3],
             normal: [0.0; 3],
             uv: [0.0; 2],
+            tangent: [0.0; 4],
         },
         Vertex {
             position: [9.0, 9.0, 9.0],
             color: [1.0; 3],
             normal: [1.0, 0.0, 0.0],
             uv: [0.0; 2],
+            tangent: [0.0, 1.0, 0.0, 1.0],
         },
     ];
 
+    let rot_z_90 = glam::Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2);
     let translation = glam::Mat4::from_translation(glam::Vec3::new(10.0, -2.0, 0.5));
     let palette = ae_animation::SkinningPalette {
-        matrices: vec![ae_animation::JointMatrix::from_mat4(translation)],
+        matrices: vec![ae_animation::JointMatrix::from_mat4(translation * rot_z_90)],
     };
 
     apply_skinning_palette(&skin_verts, &palette, &mut out);
 
-    // Vertex 0 is translated by joint 0
-    assert!((out[0].position[0] - 11.0).abs() < 1e-5);
-    assert!((out[0].position[1] - 0.0).abs() < 1e-5);
+    // bind_position [1, 2, 3] rotated +90 deg around Z -> [-2, 1, 3], then translated -> [8, -1, 3.5]
+    assert!((out[0].position[0] - 8.0).abs() < 1e-5);
+    assert!((out[0].position[1] + 1.0).abs() < 1e-5);
     assert!((out[0].position[2] - 3.5).abs() < 1e-5);
+    // bind_normal [0, 1, 0] -> [-1, 0, 0]; bind_tangent [1, 0, 0, -1] -> [0, 1, 0, -1]
+    assert!((out[0].normal[0] + 1.0).abs() < 1e-5);
+    assert!((out[0].tangent[1] - 1.0).abs() < 1e-5);
+    assert_eq!(out[0].tangent[3], -1.0);
 
     // Vertex 1 has zero weight -> left untouched
     assert_eq!(out[1].position, [9.0, 9.0, 9.0]);
+    assert_eq!(out[1].tangent, [0.0, 1.0, 0.0, 1.0]);
 }
 
 #[test]
@@ -288,4 +299,105 @@ fn test_model_auto_scale_fbx_helper_and_external_uri_collection() {
     assert_eq!(uris.images, vec!["textures/albedo.png".to_string()]);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn assert_orthonormal_tangents(verts: &[Vertex], label: &str) {
+    for (i, v) in verts.iter().enumerate() {
+        let n = glam::Vec3::from_array(v.normal).normalize();
+        let t = glam::Vec3::new(v.tangent[0], v.tangent[1], v.tangent[2]);
+        assert!(
+            t.is_finite(),
+            "{label}[{i}] tangent non-finite: {:?}",
+            v.tangent
+        );
+        assert!(
+            (t.length() - 1.0).abs() < 1e-4,
+            "{label}[{i}] tangent not unit length: {}",
+            t.length()
+        );
+        assert!(
+            n.dot(t).abs() < 1e-4,
+            "{label}[{i}] tangent not orthogonal to normal (dot={})",
+            n.dot(t)
+        );
+        assert!(
+            (v.tangent[3].abs() - 1.0).abs() < 1e-6,
+            "{label}[{i}] tangent.w must be +-1, got {}",
+            v.tangent[3]
+        );
+    }
+}
+
+#[test]
+fn test_vertex_stride_and_mikktspace_primitives_orthonormality() {
+    assert_eq!(std::mem::size_of::<Vertex>(), 60);
+
+    for (name, slice) in [
+        ("PYRAMID_VERTICES", PYRAMID_VERTICES),
+        ("CUBE_VERTICES", CUBE_VERTICES),
+        ("GRID_QUAD_VERTICES", GRID_QUAD_VERTICES),
+    ] {
+        assert_orthonormal_tangents(slice, name);
+        let mut recomputed = slice.to_vec();
+        compute_triangle_list_tangents(&mut recomputed);
+        for (i, (orig, calc)) in slice.iter().zip(recomputed.iter()).enumerate() {
+            let dot = orig.tangent[0] * calc.tangent[0]
+                + orig.tangent[1] * calc.tangent[1]
+                + orig.tangent[2] * calc.tangent[2];
+            assert!(
+                dot > 0.999 && (orig.tangent[3] - calc.tangent[3]).abs() < 1e-5,
+                "{name}[{i}] constant tangent {:?} diverged from MikkTSpace {:?}",
+                orig.tangent,
+                calc.tangent
+            );
+        }
+    }
+
+    assert_orthonormal_tangents(&generate_sphere(10, 16), "sphere");
+    assert_orthonormal_tangents(&generate_cylinder(12), "cylinder");
+    assert_orthonormal_tangents(&generate_capsule(10, 6), "capsule");
+    assert_orthonormal_tangents(&generate_torus(10, 8), "torus");
+}
+
+#[test]
+fn test_mikktspace_mirrored_seam_isolation_and_malformed_uv_fallbacks() {
+    let mk_vert = |pos: [f32; 3], uv: [f32; 2]| Vertex {
+        position: pos,
+        color: [1.0; 3],
+        normal: [0.0, 0.0, 1.0],
+        uv,
+        tangent: [0.0; 4],
+    };
+
+    // Mirrored UV quad sharing seam vertices (x=0): right triangle (+X tangent), left triangle (-X tangent).
+    let mut seam_verts = vec![
+        mk_vert([0.0, 0.0, 0.0], [0.5, 1.0]),  // 0: right seam bottom
+        mk_vert([1.0, 0.0, 0.0], [1.0, 1.0]),  // 1: right outer bottom
+        mk_vert([0.0, 1.0, 0.0], [0.5, 0.0]),  // 2: right seam top
+        mk_vert([0.0, 0.0, 0.0], [0.5, 1.0]), // 3: mirrored left seam bottom (same pos/uv, opposite W)
+        mk_vert([0.0, 1.0, 0.0], [0.5, 0.0]), // 4: mirrored left seam top
+        mk_vert([-1.0, 0.0, 0.0], [1.0, 1.0]), // 5: mirrored left outer bottom (+U goes left!)
+    ];
+    let seam_indices = [0, 1, 2, 3, 4, 5];
+    compute_indexed_tangents(&mut seam_verts, &seam_indices);
+    assert_orthonormal_tangents(&seam_verts, "mirrored_seam");
+    assert!((seam_verts[0].tangent[0] - 1.0).abs() < 1e-4);
+    assert!((seam_verts[3].tangent[0] + 1.0).abs() < 1e-4);
+    assert_eq!(seam_verts[0].tangent[3], -1.0);
+    assert_eq!(seam_verts[3].tangent[3], 1.0);
+
+    // Degenerate zero-area UVs & out-of-bounds indices must not panic or emit NaNs.
+    let mut bad_verts = vec![
+        mk_vert([0.0, 0.0, 0.0], [0.5, 0.5]),
+        mk_vert([1.0, 0.0, 0.0], [0.5, 0.5]),
+        mk_vert([0.0, 1.0, 0.0], [0.5, 0.5]),
+    ];
+    compute_indexed_tangents(&mut bad_verts, &[0, 1, 2, 0, 1, 999]);
+    assert_orthonormal_tangents(&bad_verts, "degenerate_uvs");
+
+    let fb = fallback_tangent_for_normal([f32::NAN, 0.0, 0.0]);
+    assert!(fb.iter().all(|c| c.is_finite()));
+    let ortho = orthonormalize_tangent([0.0, 1.0, 0.0], [0.0, f32::NAN, 0.0, -1.0]);
+    assert!(ortho.iter().all(|c| c.is_finite()));
+    assert!((ortho[0] * 0.0 + ortho[1] * 1.0 + ortho[2] * 0.0).abs() < 1e-5);
 }

@@ -8,7 +8,10 @@
 //! linking a GPU backend.
 
 /// PBR 3D mesh vertex containing object-space position, RGB vertex color,
-/// surface normal, and primary UV coordinates (44 bytes, C-layout POD).
+/// surface normal, primary UV coordinates, and MikkTSpace tangent (60 bytes, C-layout POD).
+///
+/// `tangent.xyz` stores the unit surface tangent aligned with `+U`, and `tangent.w` stores the
+/// handedness sign (`±1.0`) used to reconstruct `bitangent = cross(normal, tangent.xyz) * tangent.w`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -20,6 +23,8 @@ pub struct Vertex {
     pub normal: [f32; 3],
     /// Primary texture coordinates `[u, v]`.
     pub uv: [f32; 2],
+    /// MikkTSpace-compatible orthonormal tangent `[tx, ty, tz, bitangent_sign]`.
+    pub tangent: [f32; 4],
 }
 
 /// 3D billboard or quad vertex containing position, UV coordinates, and normal
@@ -37,14 +42,16 @@ pub struct SpriteVertex {
 
 /// Skeletal bind-pose and joint influence payload paired per vertex with [`Vertex`].
 ///
-/// Stores the unmodified bind-pose position and normal alongside up to four
-/// influencing joint indices and normalized blend weights.
+/// Stores the unmodified bind-pose position, normal, and MikkTSpace tangent alongside
+/// up to four influencing joint indices and normalized blend weights.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkinVertex {
     /// Unskinned bind-pose vertex position `[x, y, z]`.
     pub bind_position: [f32; 3],
     /// Unskinned bind-pose surface normal `[nx, ny, nz]`.
     pub bind_normal: [f32; 3],
+    /// Unskinned bind-pose MikkTSpace tangent `[tx, ty, tz, bitangent_sign]`.
+    pub bind_tangent: [f32; 4],
     /// Up to four skeleton joint indices affecting this vertex.
     pub joint_indices: [u32; 4],
     /// Blend weights corresponding to `joint_indices`.

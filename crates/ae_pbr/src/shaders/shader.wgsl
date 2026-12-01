@@ -5,6 +5,7 @@ struct VertexInput {
     @location(1) color: vec3<f32>,
     @location(6) normal: vec3<f32>,
     @location(8) uv: vec2<f32>,
+    @location(10) tangent: vec4<f32>,
 }
 
 struct InstanceInput {

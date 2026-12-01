@@ -14,6 +14,8 @@ pub mod primitives;
 pub mod skinning;
 /// Submesh index slicing and surface alpha blending metadata.
 pub mod submesh;
+/// Safe Rust MikkTSpace-compliant tangent generation and orthonormalization.
+pub mod tangent;
 /// Plain-old-data vertex and skinning attribute layouts.
 pub mod vertex;
 
@@ -32,6 +34,10 @@ pub use primitives::{
 };
 pub use skinning::apply_skinning_palette;
 pub use submesh::{ModelSubmesh, SubmeshAlphaMode};
+pub use tangent::{
+    compute_indexed_tangents, compute_triangle_list_tangents, fallback_tangent_for_normal,
+    orthonormalize_tangent,
+};
 pub use vertex::{SkinVertex, SpriteVertex, Vertex};
 
 #[cfg(test)]

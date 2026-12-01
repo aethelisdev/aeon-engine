@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Current binary format version for cooked mesh, texture, and audio blobs.
-pub const COOKED_FORMAT_VERSION: u32 = 1;
+pub const COOKED_FORMAT_VERSION: u32 = 2;
 
 const FNV_OFFSET_64: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME_64: u64 = 0x0100_0000_01b3;
@@ -225,9 +225,10 @@ impl CookedMesh {
     /// Validates, decompresses, and reconstructs a [`CookedMesh`] directly into `16`-byte aligned buffers.
     ///
     /// # Errors
-    /// Returns [`WorldIoError`] on magic, version, CRC32, decompression, or layout mismatch.
+    /// Returns [`WorldIoError`] on magic, version (`!= COOKED_FORMAT_VERSION`), CRC32,
+    /// decompression, or layout mismatch.
     pub fn decode(bytes: &[u8]) -> WorldResult<Self> {
-        let decompressed = decode_compressed_envelope(bytes, COOKED_MESH_MAGIC)?;
+        let decompressed = decode_strict_compressed_envelope(bytes, COOKED_MESH_MAGIC)?;
         let mut reader = ByteReader::new(&decompressed);
         let meta: CookedMeshMeta = postcard::from_bytes(read_len_slice(&mut reader, "mesh meta")?)
             .map_err(|e| WorldIoError::Serialization(e.to_string()))?;
@@ -547,6 +548,21 @@ fn decode_compressed_envelope(bytes: &[u8], expected_magic: [u8; 8]) -> WorldRes
         .map_err(|e| WorldIoError::Compression(e.to_string()))
 }
 
+fn decode_strict_compressed_envelope(
+    bytes: &[u8],
+    expected_magic: [u8; 8],
+) -> WorldResult<Vec<u8>> {
+    let envelope = decode_checksummed_envelope(bytes, expected_magic, COOKED_FORMAT_VERSION)?;
+    if envelope.header.format_version != COOKED_FORMAT_VERSION {
+        return Err(WorldIoError::UnsupportedVersion {
+            found: envelope.header.format_version,
+            max_supported: COOKED_FORMAT_VERSION,
+        });
+    }
+    lz4_flex::decompress_size_prepended(envelope.payload)
+        .map_err(|e| WorldIoError::Compression(e.to_string()))
+}
+
 fn read_len_slice<'a>(reader: &mut ByteReader<'a>, context: &'static str) -> WorldResult<&'a [u8]> {
     let len = reader.read_u32(context)? as usize;
     reader.read_slice(len, context)
@@ -619,6 +635,17 @@ mod tests {
             &vertices
         );
         assert_eq!(decoded.indices_as_u32().expect("cast indices"), &indices);
+
+        // Stale pre-tangent v1 CookedMesh blobs must be rejected strictly with zero compatibility shim.
+        let mut stale_v1_blob = encoded;
+        stale_v1_blob[8..12].copy_from_slice(&1u32.to_le_bytes());
+        assert!(matches!(
+            CookedMesh::decode(&stale_v1_blob),
+            Err(WorldIoError::UnsupportedVersion {
+                found: 1,
+                max_supported: COOKED_FORMAT_VERSION,
+            })
+        ));
     }
 
     #[test]

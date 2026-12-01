@@ -222,7 +222,9 @@ fn process_gltf_primitive_mesh(
     ctx: &mut GltfGeometryContext<'_>,
 ) {
     let mat3 = glam::Mat3::from_mat4(world_transform);
-    let normal_matrix = if mat3.determinant().abs() > 1e-6 {
+    let det = mat3.determinant();
+    let det_sign = if det < 0.0 { -1.0_f32 } else { 1.0_f32 };
+    let normal_matrix = if det.abs() > 1e-6 {
         mat3.inverse().transpose()
     } else {
         glam::Mat3::IDENTITY
@@ -250,6 +252,8 @@ fn process_gltf_primitive_mesh(
             continue;
         };
         let mut norm_iter = reader.read_normals();
+        let mut tan_iter = reader.read_tangents();
+        let has_gltf_tangents = tan_iter.is_some();
         let mut col_iter = reader.read_colors(0).map(|c| c.into_rgb_f32());
         let mut tex_coord_iter = reader.read_tex_coords(0).map(|tc| tc.into_f32());
         let mut joint_iter = reader.read_joints(0).map(|j| j.into_u16());
@@ -261,12 +265,17 @@ fn process_gltf_primitive_mesh(
 
         let start_vertex = ctx.all_vertices.len() as u32;
         let start_index = ctx.all_indices.len() as u32;
+        let skin_start = ctx.raw_skin_vertices.len();
 
         for raw_pos in pos_iter {
             let raw_norm = norm_iter
                 .as_mut()
                 .and_then(|n| n.next())
                 .unwrap_or([0.0, 1.0, 0.0]);
+            let raw_tan = tan_iter
+                .as_mut()
+                .and_then(|t| t.next())
+                .unwrap_or([1.0, 0.0, 0.0, 1.0]);
             let raw_col = col_iter
                 .as_mut()
                 .and_then(|c| c.next())
@@ -281,13 +290,23 @@ fn process_gltf_primitive_mesh(
                 .and_then(|tc| tc.next())
                 .unwrap_or([0.0, 0.0]);
 
-            let (final_pos, final_norm) = if is_skinned {
-                (raw_pos, raw_norm)
+            let (final_pos, final_norm, final_tan) = if is_skinned {
+                (
+                    raw_pos,
+                    raw_norm,
+                    crate::tangent::orthonormalize_tangent(raw_norm, raw_tan),
+                )
             } else {
                 let p4 = world_transform * glam::Vec4::new(raw_pos[0], raw_pos[1], raw_pos[2], 1.0);
                 let n3 = (normal_matrix * glam::Vec3::new(raw_norm[0], raw_norm[1], raw_norm[2]))
                     .normalize_or_zero();
-                ([p4.x, p4.y, p4.z], [n3.x, n3.y, n3.z])
+                let t3 = mat3 * glam::Vec3::new(raw_tan[0], raw_tan[1], raw_tan[2]);
+                let n_arr = [n3.x, n3.y, n3.z];
+                let t_arr = crate::tangent::orthonormalize_tangent(
+                    n_arr,
+                    [t3.x, t3.y, t3.z, raw_tan[3] * det_sign],
+                );
+                ([p4.x, p4.y, p4.z], n_arr, t_arr)
             };
 
             let (j_indices, j_weights) = if is_skinned {
@@ -326,27 +345,48 @@ fn process_gltf_primitive_mesh(
                 color,
                 normal: final_norm,
                 uv,
+                tangent: final_tan,
             });
             ctx.raw_positions.push(final_pos);
 
             if ctx.has_skeleton {
-                let (bind_pos, bind_norm) = if is_skinned {
-                    (raw_pos, raw_norm)
+                let (bind_pos, bind_norm, bind_tan) = if is_skinned {
+                    (raw_pos, raw_norm, final_tan)
                 } else {
-                    (final_pos, final_norm)
+                    (final_pos, final_norm, final_tan)
                 };
                 ctx.raw_skin_vertices.push(SkinVertex {
                     bind_position: bind_pos,
                     bind_normal: bind_norm,
+                    bind_tangent: bind_tan,
                     joint_indices: j_indices,
                     joint_weights: j_weights,
                 });
             }
         }
 
+        let mut local_indices = Vec::new();
         if let Some(indices) = reader.read_indices() {
             for idx in indices.into_u32() {
+                local_indices.push(idx);
                 ctx.all_indices.push(start_vertex + idx);
+            }
+        }
+
+        if !has_gltf_tangents {
+            let prim_verts = &mut ctx.all_vertices[start_vertex as usize..];
+            if local_indices.is_empty() {
+                crate::tangent::compute_triangle_list_tangents(prim_verts);
+            } else {
+                crate::tangent::compute_indexed_tangents(prim_verts, &local_indices);
+            }
+            if ctx.has_skeleton {
+                for (skin_v, v) in ctx.raw_skin_vertices[skin_start..]
+                    .iter_mut()
+                    .zip(prim_verts.iter())
+                {
+                    skin_v.bind_tangent = v.tangent;
+                }
             }
         }
 

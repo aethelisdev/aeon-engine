@@ -3,7 +3,10 @@
 
 //! Procedural parametric 3D mesh generators producing unit-bounded triangle lists.
 
+use crate::tangent::compute_triangle_list_tangents;
 use crate::vertex::Vertex;
+
+const PLACEHOLDER_TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
 /// Generates a parametric UV sphere mesh with radius `0.5` (fitting a `1x1x1` unit box)
 /// and outward smooth normals.
@@ -41,6 +44,7 @@ pub fn generate_sphere(latitude_bands: u32, longitude_bands: u32) -> Vec<Vertex>
                 color: [1.0, 1.0, 1.0],
                 normal: [x, y, z],
                 uv: [u, v],
+                tangent: PLACEHOLDER_TANGENT,
             });
         }
     }
@@ -52,6 +56,7 @@ pub fn generate_sphere(latitude_bands: u32, longitude_bands: u32) -> Vec<Vertex>
         longitude_bands,
         &mut vertices,
     );
+    compute_triangle_list_tangents(&mut vertices);
     vertices
 }
 
@@ -91,18 +96,21 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             color: [1.0; 3],
             normal: n0,
             uv: [u0, 0.0],
+            tangent: PLACEHOLDER_TANGENT,
         });
         vertices.push(Vertex {
             position: [x1, 0.5, z1],
             color: [1.0; 3],
             normal: n1,
             uv: [u1, 0.0],
+            tangent: PLACEHOLDER_TANGENT,
         });
         vertices.push(Vertex {
             position: [x0, -0.5, z0],
             color: [1.0; 3],
             normal: n0,
             uv: [u0, 1.0],
+            tangent: PLACEHOLDER_TANGENT,
         });
 
         vertices.push(Vertex {
@@ -110,18 +118,21 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             color: [1.0; 3],
             normal: n1,
             uv: [u1, 0.0],
+            tangent: PLACEHOLDER_TANGENT,
         });
         vertices.push(Vertex {
             position: [x1, -0.5, z1],
             color: [1.0; 3],
             normal: n1,
             uv: [u1, 1.0],
+            tangent: PLACEHOLDER_TANGENT,
         });
         vertices.push(Vertex {
             position: [x0, -0.5, z0],
             color: [1.0; 3],
             normal: n0,
             uv: [u0, 1.0],
+            tangent: PLACEHOLDER_TANGENT,
         });
 
         // Top cap (+Y)
@@ -130,18 +141,21 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             color: [1.0; 3],
             normal: [0.0, 1.0, 0.0],
             uv: [0.5, 0.5],
+            tangent: PLACEHOLDER_TANGENT,
         });
         vertices.push(Vertex {
             position: [x1, 0.5, z1],
             color: [1.0; 3],
             normal: [0.0, 1.0, 0.0],
             uv: [x1 + 0.5, z1 + 0.5],
+            tangent: PLACEHOLDER_TANGENT,
         });
         vertices.push(Vertex {
             position: [x0, 0.5, z0],
             color: [1.0; 3],
             normal: [0.0, 1.0, 0.0],
             uv: [x0 + 0.5, z0 + 0.5],
+            tangent: PLACEHOLDER_TANGENT,
         });
 
         // Bottom cap (-Y)
@@ -150,21 +164,25 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             color: [1.0; 3],
             normal: [0.0, -1.0, 0.0],
             uv: [0.5, 0.5],
+            tangent: PLACEHOLDER_TANGENT,
         });
         vertices.push(Vertex {
             position: [x0, -0.5, z0],
             color: [1.0; 3],
             normal: [0.0, -1.0, 0.0],
             uv: [x0 + 0.5, z0 + 0.5],
+            tangent: PLACEHOLDER_TANGENT,
         });
         vertices.push(Vertex {
             position: [x1, -0.5, z1],
             color: [1.0; 3],
             normal: [0.0, -1.0, 0.0],
             uv: [x1 + 0.5, z1 + 0.5],
+            tangent: PLACEHOLDER_TANGENT,
         });
     }
 
+    compute_triangle_list_tangents(&mut vertices);
     vertices
 }
 
@@ -206,6 +224,7 @@ pub fn generate_capsule(segments: u32, rings: u32) -> Vec<Vertex> {
                 color: [1.0; 3],
                 normal: [x / radius, (y - cylinder_half_height) / radius, z / radius],
                 uv: [u, v],
+                tangent: PLACEHOLDER_TANGENT,
             });
         }
     }
@@ -235,6 +254,7 @@ pub fn generate_capsule(segments: u32, rings: u32) -> Vec<Vertex> {
                 color: [1.0; 3],
                 normal: [x / radius, (y + cylinder_half_height) / radius, z / radius],
                 uv: [u, v],
+                tangent: PLACEHOLDER_TANGENT,
             });
         }
     }
@@ -259,6 +279,7 @@ pub fn generate_capsule(segments: u32, rings: u32) -> Vec<Vertex> {
         vertices.push(raw_vertices[b0]);
     }
 
+    compute_triangle_list_tangents(&mut vertices);
     vertices
 }
 
@@ -327,6 +348,7 @@ pub fn generate_torus(radial_segments: u32, tubular_segments: u32) -> Vec<Vertex
                 color: [1.0; 3],
                 normal: [nx, ny, nz],
                 uv: [tex_u, tex_v],
+                tangent: PLACEHOLDER_TANGENT,
             });
         }
     }
@@ -339,5 +361,6 @@ pub fn generate_torus(radial_segments: u32, tubular_segments: u32) -> Vec<Vertex
         &mut vertices,
     );
 
+    compute_triangle_list_tangents(&mut vertices);
     vertices
 }

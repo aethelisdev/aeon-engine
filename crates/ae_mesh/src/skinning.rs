@@ -3,10 +3,11 @@
 
 //! CPU linear-blend skeletal skinning for mesh vertices.
 
+use crate::tangent::orthonormalize_tangent;
 use crate::vertex::{SkinVertex, Vertex};
 
 /// Evaluates linear-blend skinning transforms for every [`SkinVertex`] and writes
-/// updated object-space positions and normals into `out_vertices`.
+/// updated object-space positions, normals, and orthonormal tangents into `out_vertices`.
 ///
 /// Vertices whose bone weight sum is below `0.001` or whose index exceeds
 /// `out_vertices.len()` are skipped cleanly. If the animation palette is empty,
@@ -45,8 +46,24 @@ pub fn apply_skinning_palette(
         let norm = skin_mat
             .transform_vector3(glam::Vec3::from_array(skin_v.bind_normal))
             .normalize_or_zero();
+        let bind_t = glam::Vec3::new(
+            skin_v.bind_tangent[0],
+            skin_v.bind_tangent[1],
+            skin_v.bind_tangent[2],
+        );
+        let deformed_t = skin_mat.transform_vector3(bind_t);
 
+        let norm_arr = norm.to_array();
         dst_v.position = pos.to_array();
-        dst_v.normal = norm.to_array();
+        dst_v.normal = norm_arr;
+        dst_v.tangent = orthonormalize_tangent(
+            norm_arr,
+            [
+                deformed_t.x,
+                deformed_t.y,
+                deformed_t.z,
+                skin_v.bind_tangent[3],
+            ],
+        );
     }
 }
