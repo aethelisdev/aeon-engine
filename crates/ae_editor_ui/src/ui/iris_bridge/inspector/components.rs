@@ -11,6 +11,7 @@ pub mod character;
 pub mod gameplay;
 pub mod hierarchy;
 pub mod lod;
+pub mod pbr;
 pub mod physics;
 pub mod rendering;
 pub mod ui_canvas;
@@ -24,6 +25,7 @@ pub use gameplay::{
 };
 pub use hierarchy::{draw_parent_card, draw_parent_card_if_present};
 pub use lod::draw_lod_group_card;
+pub use pbr::{draw_pbr_material_card, draw_reflection_probe_card};
 pub use physics::{draw_collider_card, draw_physics_material_card, draw_rigidbody_card};
 pub use rendering::{
     draw_camera_rig_card, draw_emissive_card, draw_light_card, draw_model_mesh_card,

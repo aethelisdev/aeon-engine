@@ -155,7 +155,7 @@ struct BuiltinComponentCard {
 /// Ordered pipeline of all built-in attachable ECS component inspector cards.
 ///
 /// Preserves deterministic inspection hierarchy layout order matching registration.
-const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 33] = [
+const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 35] = [
     // 1. Physics Components
     BuiltinComponentCard {
         name: "RigidBody",
@@ -214,6 +214,14 @@ const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 33] = [
     BuiltinComponentCard {
         name: "Emissive",
         draw: super::components::draw_emissive_card,
+    },
+    BuiltinComponentCard {
+        name: "PbrMaterial",
+        draw: super::components::draw_pbr_material_card,
+    },
+    BuiltinComponentCard {
+        name: "ReflectionProbe",
+        draw: super::components::draw_reflection_probe_card,
     },
     BuiltinComponentCard {
         name: "ModelMesh",
