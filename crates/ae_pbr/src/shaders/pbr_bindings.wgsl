@@ -28,6 +28,7 @@ const SHADING_CLEAR_COAT: u32 = 2u;
 const SHADING_SUBSURFACE: u32 = 3u;
 const SHADING_CLOTH: u32 = 4u;
 
+const TEX_ALBEDO: u32 = 1u;
 const TEX_NORMAL: u32 = 2u;
 const TEX_METALLIC_ROUGHNESS: u32 = 4u;
 const TEX_AO: u32 = 8u;
@@ -53,6 +54,7 @@ struct VertexInput {
     @location(6) normal: vec3<f32>,
     @location(8) uv: vec2<f32>,
     @location(10) tangent: vec4<f32>,
+    @location(11) uv1: vec2<f32>,
 }
 
 struct InstanceInput {
@@ -140,7 +142,7 @@ struct PbrMaterialUniform {
     surface_params: vec4<f32>,  // x: normal_scale, y: alpha_cutoff, z: clear_coat, w: clear_coat_roughness
     uv_tiling_offset: vec4<f32>,
     detail_params: vec4<f32>,   // x: anisotropy, y: detail_uv_scale, z: detail_normal_strength, w: reserved
-    flags: vec4<u32>,           // x: shading_model, y: texture_mask, z: double_sided, w: reserved
+    flags: vec4<u32>,           // x: shading_model, y: texture_mask, z: double_sided, w: uv1_channel_mask
 }
 
 @group(3) @binding(0) var<uniform> material: PbrMaterialUniform;
@@ -161,6 +163,7 @@ struct VertexOutput {
     @location(3) world_tangent: vec4<f32>,
     @location(4) uv: vec2<f32>,
     @location(5) emissive: vec3<f32>,
+    @location(6) uv1: vec2<f32>,
 }
 
 struct SurfaceTextureSamples {
@@ -225,7 +228,7 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> VertexOutput {
     var out: VertexOutput;
     let world_p = model_matrix * vec4<f32>(model.position, 1.0);
     out.clip_position = camera.view_proj * world_p;
-    out.color = instance.color;
+    out.color = vec4<f32>(instance.color.rgb * model.color, instance.color.a);
     out.world_pos = world_p.xyz;
 
     // Co-factor matrix preserves true outward normals under non-uniform or negative scaling.
@@ -247,6 +250,7 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> VertexOutput {
     out.world_tangent = vec4<f32>(world_t, t_sign);
 
     out.uv = model.uv;
+    out.uv1 = model.uv1;
     out.emissive = max(instance.emissive.rgb, vec3<f32>(0.0));
     return out;
 }

@@ -14,16 +14,20 @@ use std::borrow::Cow;
 /// Single-sample G-buffer attachment format storing `(oct_normal.x, oct_normal.y, roughness, 1.0)`.
 pub const PREPASS_NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
-/// Four `1x`-MSAA Z-Prepass pipelines covering CCW/CW winding and opaque/cutout alpha modes.
+/// Six `1x`-MSAA Z-Prepass pipelines covering CCW/CW/double-sided culling and opaque/cutout alpha modes.
 pub struct PrepassPipelines {
     /// Solid opaque geometry with counter-clockwise front face.
     pub opaque_ccw: wgpu::RenderPipeline,
     /// Solid opaque geometry with clockwise mirrored winding.
     pub opaque_cw: wgpu::RenderPipeline,
+    /// Double-sided solid opaque geometry without backface culling.
+    pub opaque_double_sided: wgpu::RenderPipeline,
     /// Alpha-tested cutout geometry with counter-clockwise front face.
     pub cutout_ccw: wgpu::RenderPipeline,
     /// Alpha-tested cutout geometry with clockwise mirrored winding.
     pub cutout_cw: wgpu::RenderPipeline,
+    /// Double-sided alpha-tested cutout geometry without backface culling.
+    pub cutout_double_sided: wgpu::RenderPipeline,
 }
 
 fn build_prepass_variant(
@@ -33,6 +37,7 @@ fn build_prepass_variant(
     label: &str,
     fragment_entry: &str,
     front_face: wgpu::FrontFace,
+    cull_mode: Option<wgpu::Face>,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -56,7 +61,7 @@ fn build_prepass_variant(
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
             front_face,
-            cull_mode: Some(wgpu::Face::Back),
+            cull_mode,
             polygon_mode: wgpu::PolygonMode::Fill,
             ..Default::default()
         },
@@ -76,7 +81,7 @@ fn build_prepass_variant(
     })
 }
 
-/// Builds all four `1x`-MSAA Z-Prepass pipelines using `@group(0)` camera/config and `@group(1)`
+/// Builds all six `1x`-MSAA Z-Prepass pipelines using `@group(0)` camera/config and `@group(1)`
 /// unified PBR material bind groups.
 #[must_use]
 pub fn create_prepass_pipelines(
@@ -102,6 +107,7 @@ pub fn create_prepass_pipelines(
             "Z-Prepass Opaque (CCW)",
             "fs_prepass_opaque",
             wgpu::FrontFace::Ccw,
+            Some(wgpu::Face::Back),
         ),
         opaque_cw: build_prepass_variant(
             device,
@@ -110,6 +116,16 @@ pub fn create_prepass_pipelines(
             "Z-Prepass Opaque (CW)",
             "fs_prepass_opaque",
             wgpu::FrontFace::Cw,
+            Some(wgpu::Face::Back),
+        ),
+        opaque_double_sided: build_prepass_variant(
+            device,
+            &layout,
+            &shader,
+            "Z-Prepass Opaque (Double-Sided)",
+            "fs_prepass_opaque",
+            wgpu::FrontFace::Ccw,
+            None,
         ),
         cutout_ccw: build_prepass_variant(
             device,
@@ -118,6 +134,7 @@ pub fn create_prepass_pipelines(
             "Z-Prepass Cutout (CCW)",
             "fs_prepass_cutout",
             wgpu::FrontFace::Ccw,
+            Some(wgpu::Face::Back),
         ),
         cutout_cw: build_prepass_variant(
             device,
@@ -126,6 +143,16 @@ pub fn create_prepass_pipelines(
             "Z-Prepass Cutout (CW)",
             "fs_prepass_cutout",
             wgpu::FrontFace::Cw,
+            Some(wgpu::Face::Back),
+        ),
+        cutout_double_sided: build_prepass_variant(
+            device,
+            &layout,
+            &shader,
+            "Z-Prepass Cutout (Double-Sided)",
+            "fs_prepass_cutout",
+            wgpu::FrontFace::Ccw,
+            None,
         ),
     }
 }

@@ -14,6 +14,7 @@ const fn vert(position: [f32; 3], normal: [f32; 3], uv: [f32; 2], tangent: [f32;
         normal,
         uv,
         tangent,
+        uv1: uv,
     }
 }
 
@@ -25,6 +26,7 @@ const fn grid_vert(position: [f32; 3], uv: [f32; 2]) -> Vertex {
         normal: [0.0, 1.0, 0.0],
         uv,
         tangent: [1.0, 0.0, 0.0, -1.0],
+        uv1: uv,
     }
 }
 

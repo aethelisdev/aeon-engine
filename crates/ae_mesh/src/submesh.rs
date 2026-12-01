@@ -3,6 +3,21 @@
 
 //! Submesh slicing and PBR alpha-blending metadata for 3D meshes.
 
+/// Channel bitflags matching `ae_pbr::material_texture_mask` indicating which material slots
+/// read from `TEXCOORD_1` (`uv1`) rather than `TEXCOORD_0` (`uv`).
+pub mod uv1_channel_bits {
+    /// Albedo / base color uses `TEXCOORD_1`.
+    pub const ALBEDO: u32 = 1 << 0;
+    /// Normal map uses `TEXCOORD_1`.
+    pub const NORMAL: u32 = 1 << 1;
+    /// Metallic-roughness map uses `TEXCOORD_1`.
+    pub const METALLIC_ROUGHNESS: u32 = 1 << 2;
+    /// Baked ambient occlusion map uses `TEXCOORD_1`.
+    pub const AO: u32 = 1 << 3;
+    /// Emissive radiance map uses `TEXCOORD_1`.
+    pub const EMISSIVE: u32 = 1 << 4;
+}
+
 /// Submesh alpha blending and testing mode following the glTF 2.0 specification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SubmeshAlphaMode {
@@ -54,6 +69,8 @@ pub struct ModelSubmesh {
     pub double_sided: bool,
     /// UV tiling multiplier `[u_scale, v_scale]`.
     pub uv_scale: [f32; 2],
+    /// Bitmask of [`uv1_channel_bits`] selecting `TEXCOORD_1` (`uv1`) per material texture slot.
+    pub uv1_mask: u32,
 }
 
 impl Default for ModelSubmesh {
@@ -77,6 +94,7 @@ impl Default for ModelSubmesh {
             reflectance: 0.5,
             double_sided: false,
             uv_scale: [1.0, 1.0],
+            uv1_mask: 0,
         }
     }
 }

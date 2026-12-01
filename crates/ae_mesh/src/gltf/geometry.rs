@@ -3,7 +3,7 @@
 
 //! glTF 2.0 scene graph traversal and primitive mesh geometry extraction.
 
-use crate::submesh::{ModelSubmesh, SubmeshAlphaMode};
+use crate::submesh::{ModelSubmesh, SubmeshAlphaMode, uv1_channel_bits};
 use crate::vertex::{SkinVertex, Vertex};
 use std::path::Path;
 
@@ -93,7 +93,7 @@ pub fn parse_gltf_raw_geometry(path: &Path) -> Option<RawMeshGeometry> {
 pub fn parse_gltf_scene_geometry(
     document: &gltf::Document,
     buffers: &[gltf::buffer::Data],
-    images: &[gltf::image::Data],
+    _images: &[gltf::image::Data],
     has_skeleton: bool,
 ) -> ParsedGltfGeometry {
     let mut all_vertices = Vec::new();
@@ -118,7 +118,6 @@ pub fn parse_gltf_scene_geometry(
 
     let mut ctx = GltfGeometryContext {
         buffers,
-        images,
         all_vertices: &mut all_vertices,
         all_indices: &mut all_indices,
         raw_positions: &mut raw_positions,
@@ -159,7 +158,6 @@ pub fn parse_gltf_scene_geometry(
 
 struct GltfGeometryContext<'a> {
     buffers: &'a [gltf::buffer::Data],
-    images: &'a [gltf::image::Data],
     all_vertices: &'a mut Vec<Vertex>,
     all_indices: &'a mut Vec<u32>,
     raw_positions: &'a mut Vec<[f32; 3]>,
@@ -189,30 +187,16 @@ fn traverse_gltf_node(
     }
 }
 
-fn resolve_alpha_mode(
-    gltf_mode: gltf::material::AlphaMode,
-    has_transparent_pixels: bool,
-    is_skinned: bool,
-) -> SubmeshAlphaMode {
+fn resolve_alpha_mode(gltf_mode: gltf::material::AlphaMode) -> SubmeshAlphaMode {
     match gltf_mode {
-        gltf::material::AlphaMode::Opaque => {
-            if has_transparent_pixels && !is_skinned {
-                SubmeshAlphaMode::Mask
-            } else {
-                SubmeshAlphaMode::Opaque
-            }
-        }
+        gltf::material::AlphaMode::Opaque => SubmeshAlphaMode::Opaque,
         gltf::material::AlphaMode::Mask => SubmeshAlphaMode::Mask,
-        gltf::material::AlphaMode::Blend => {
-            if is_skinned && !has_transparent_pixels {
-                SubmeshAlphaMode::Opaque
-            } else if has_transparent_pixels {
-                SubmeshAlphaMode::Mask
-            } else {
-                SubmeshAlphaMode::Blend
-            }
-        }
+        gltf::material::AlphaMode::Blend => SubmeshAlphaMode::Blend,
     }
+}
+
+fn channel_uv1_bit(tex_coord: u32, bit: u32) -> u32 {
+    if tex_coord == 1 { bit } else { 0 }
 }
 
 fn process_gltf_primitive_mesh(
@@ -236,27 +220,35 @@ fn process_gltf_primitive_mesh(
         let base_color = pbr.base_color_factor();
         let metallic_factor = pbr.metallic_factor();
         let roughness_factor = pbr.roughness_factor();
-        let texture_index = pbr
-            .base_color_texture()
+        let base_color_tex = pbr.base_color_texture();
+        let texture_index = base_color_tex
+            .as_ref()
             .map(|t| t.texture().source().index());
-        let metallic_roughness_texture_index = pbr
-            .metallic_roughness_texture()
-            .map(|t| t.texture().source().index());
+        let mr_tex = pbr.metallic_roughness_texture();
+        let metallic_roughness_texture_index =
+            mr_tex.as_ref().map(|t| t.texture().source().index());
         let normal_tex = mat.normal_texture();
         let normal_texture_index = normal_tex.as_ref().map(|t| t.texture().source().index());
         let normal_scale = normal_tex.as_ref().map_or(1.0, |t| t.scale());
         let occlusion_tex = mat.occlusion_texture();
         let occlusion_texture_index = occlusion_tex.as_ref().map(|t| t.texture().source().index());
         let occlusion_strength = occlusion_tex.as_ref().map_or(1.0, |t| t.strength());
-        let emissive_texture_index = mat.emissive_texture().map(|t| t.texture().source().index());
+        let emissive_tex = mat.emissive_texture();
+        let emissive_texture_index = emissive_tex.as_ref().map(|t| t.texture().source().index());
         let emissive_factor = mat.emissive_factor();
         let double_sided = mat.double_sided();
 
-        let has_transparent_pixels = texture_index
-            .and_then(|idx| ctx.images.get(idx))
-            .is_some_and(|img| {
-                img.format == gltf::image::Format::R8G8B8A8
-                    && img.pixels.as_chunks::<4>().0.iter().any(|c| c[3] < 245)
+        let uv1_mask = base_color_tex.as_ref().map_or(0, |t| {
+            channel_uv1_bit(t.tex_coord(), uv1_channel_bits::ALBEDO)
+        }) | normal_tex.as_ref().map_or(0, |t| {
+            channel_uv1_bit(t.tex_coord(), uv1_channel_bits::NORMAL)
+        }) | mr_tex.as_ref().map_or(0, |t| {
+            channel_uv1_bit(t.tex_coord(), uv1_channel_bits::METALLIC_ROUGHNESS)
+        }) | occlusion_tex
+            .as_ref()
+            .map_or(0, |t| channel_uv1_bit(t.tex_coord(), uv1_channel_bits::AO))
+            | emissive_tex.as_ref().map_or(0, |t| {
+                channel_uv1_bit(t.tex_coord(), uv1_channel_bits::EMISSIVE)
             });
 
         let reader = primitive.reader(|buffer| Some(&ctx.buffers[buffer.index()]));
@@ -268,11 +260,12 @@ fn process_gltf_primitive_mesh(
         let has_gltf_tangents = tan_iter.is_some();
         let mut col_iter = reader.read_colors(0).map(|c| c.into_rgb_f32());
         let mut tex_coord_iter = reader.read_tex_coords(0).map(|tc| tc.into_f32());
+        let mut tex_coord1_iter = reader.read_tex_coords(1).map(|tc| tc.into_f32());
         let mut joint_iter = reader.read_joints(0).map(|j| j.into_u16());
         let mut weight_iter = reader.read_weights(0).map(|w| w.into_f32());
 
         let is_skinned = joint_iter.is_some() && weight_iter.is_some() && ctx.has_real_skin;
-        let alpha_mode = resolve_alpha_mode(mat.alpha_mode(), has_transparent_pixels, is_skinned);
+        let alpha_mode = resolve_alpha_mode(mat.alpha_mode());
         let alpha_cutoff = mat.alpha_cutoff().unwrap_or(0.5);
 
         let start_vertex = ctx.all_vertices.len() as u32;
@@ -288,19 +281,18 @@ fn process_gltf_primitive_mesh(
                 .as_mut()
                 .and_then(|t| t.next())
                 .unwrap_or([1.0, 0.0, 0.0, 1.0]);
-            let raw_col = col_iter
+            let color = col_iter
                 .as_mut()
                 .and_then(|c| c.next())
                 .unwrap_or([1.0, 1.0, 1.0]);
-            let color = [
-                raw_col[0] * base_color[0],
-                raw_col[1] * base_color[1],
-                raw_col[2] * base_color[2],
-            ];
             let uv = tex_coord_iter
                 .as_mut()
                 .and_then(|tc| tc.next())
                 .unwrap_or([0.0, 0.0]);
+            let uv1 = tex_coord1_iter
+                .as_mut()
+                .and_then(|tc| tc.next())
+                .unwrap_or(uv);
 
             let (final_pos, final_norm, final_tan) = if is_skinned {
                 (
@@ -358,6 +350,7 @@ fn process_gltf_primitive_mesh(
                 normal: final_norm,
                 uv,
                 tangent: final_tan,
+                uv1,
             });
             ctx.raw_positions.push(final_pos);
 
@@ -423,6 +416,7 @@ fn process_gltf_primitive_mesh(
                 reflectance: 0.5,
                 double_sided,
                 uv_scale: [1.0, 1.0],
+                uv1_mask,
             });
         }
     }

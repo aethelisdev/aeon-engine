@@ -131,6 +131,7 @@ fn test_apply_skinning_palette_transforms_and_ignores_invalid_weights() {
             color: [1.0; 3],
             normal: [0.0; 3],
             uv: [0.0; 2],
+            uv1: [0.0; 2],
             tangent: [0.0; 4],
         },
         Vertex {
@@ -138,6 +139,7 @@ fn test_apply_skinning_palette_transforms_and_ignores_invalid_weights() {
             color: [1.0; 3],
             normal: [1.0, 0.0, 0.0],
             uv: [0.0; 2],
+            uv1: [0.0; 2],
             tangent: [0.0, 1.0, 0.0, 1.0],
         },
     ];
@@ -330,7 +332,7 @@ fn assert_orthonormal_tangents(verts: &[Vertex], label: &str) {
 
 #[test]
 fn test_vertex_stride_and_mikktspace_primitives_orthonormality() {
-    assert_eq!(std::mem::size_of::<Vertex>(), 60);
+    assert_eq!(std::mem::size_of::<Vertex>(), 68);
 
     for (name, slice) in [
         ("PYRAMID_VERTICES", PYRAMID_VERTICES),
@@ -366,6 +368,7 @@ fn test_mikktspace_mirrored_seam_isolation_and_malformed_uv_fallbacks() {
         color: [1.0; 3],
         normal: [0.0, 0.0, 1.0],
         uv,
+        uv1: uv,
         tangent: [0.0; 4],
     };
 
@@ -553,4 +556,148 @@ fn test_gltf_pbr_channels_and_linear_color_space_classification() {
     // Negative boundary check: 0-image documents must yield empty classification slice cleanly.
     let doc = ::gltf::Document::from_json(::gltf::json::Root::default()).expect("empty root");
     assert!(crate::gltf::classify_gltf_image_color_spaces(&doc, 0).is_empty());
+}
+
+#[test]
+fn test_gltf_texcoord1_uv1_mask_and_strict_alpha_mode() {
+    let encode_b64 = |bytes: &[u8]| -> String {
+        const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let b0 = chunk[0] as usize;
+            let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+            let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(B64[(n >> 18) & 63] as char);
+            out.push(B64[(n >> 12) & 63] as char);
+            out.push(if chunk.len() > 1 {
+                B64[(n >> 6) & 63] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                B64[n & 63] as char
+            } else {
+                '='
+            });
+        }
+        out
+    };
+
+    let png_1x1_bytes: [u8; 68] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00, 0x00, 0xB5,
+        0x1C, 0x0C, 0x02, 0x00, 0x00, 0x00, 0x0B, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0xFC,
+        0xFF, 0x1F, 0x00, 0x03, 0x03, 0x02, 0x00, 0xEF, 0xA2, 0xA7, 0x5B, 0x00, 0x00, 0x00, 0x00,
+        0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut bin_data = Vec::new();
+    for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        bin_data.extend_from_slice(&v.to_le_bytes());
+    }
+    let uv0_offset = bin_data.len();
+    for uv in [0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6] {
+        bin_data.extend_from_slice(&uv.to_le_bytes());
+    }
+    let uv1_offset = bin_data.len();
+    for uv in [0.9f32, 0.8, 0.7, 0.6, 0.5, 0.4] {
+        bin_data.extend_from_slice(&uv.to_le_bytes());
+    }
+    let idx_offset = bin_data.len();
+    for i in [0u16, 1, 2] {
+        bin_data.extend_from_slice(&i.to_le_bytes());
+    }
+    while bin_data.len() % 4 != 0 {
+        bin_data.push(0);
+    }
+    let png_offset = bin_data.len();
+    bin_data.extend_from_slice(&png_1x1_bytes);
+    while bin_data.len() % 4 != 0 {
+        bin_data.push(0);
+    }
+    let encoded_bin = encode_b64(&bin_data);
+
+    let gltf_json = format!(
+        r#"{{
+          "asset": {{ "version": "2.0" }},
+          "buffers": [{{
+            "uri": "data:application/octet-stream;base64,{encoded_bin}",
+            "byteLength": {len}
+          }}],
+          "bufferViews": [
+            {{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }},
+            {{ "buffer": 0, "byteOffset": {uv0_offset}, "byteLength": 24 }},
+            {{ "buffer": 0, "byteOffset": {uv1_offset}, "byteLength": 24 }},
+            {{ "buffer": 0, "byteOffset": {idx_offset}, "byteLength": 6 }},
+            {{ "buffer": 0, "byteOffset": {png_offset}, "byteLength": {png_len} }}
+          ],
+          "accessors": [
+            {{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0] }},
+            {{ "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2" }},
+            {{ "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" }},
+            {{ "bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR" }}
+          ],
+          "images": [{{ "bufferView": 4, "mimeType": "image/png" }}],
+          "textures": [{{ "source": 0 }}],
+          "materials": [
+            {{
+              "alphaMode": "OPAQUE",
+              "emissiveTexture": {{ "index": 0, "texCoord": 1 }},
+              "occlusionTexture": {{ "index": 0, "texCoord": 1 }},
+              "pbrMetallicRoughness": {{
+                "baseColorTexture": {{ "index": 0, "texCoord": 0 }},
+                "metallicRoughnessTexture": {{ "index": 0, "texCoord": 1 }}
+              }}
+            }},
+            {{
+              "alphaMode": "BLEND",
+              "pbrMetallicRoughness": {{
+                "baseColorTexture": {{ "index": 0, "texCoord": 0 }}
+              }}
+            }}
+          ],
+          "meshes": [{{
+            "primitives": [
+              {{ "attributes": {{ "POSITION": 0, "TEXCOORD_0": 1, "TEXCOORD_1": 2 }}, "indices": 3, "material": 0 }},
+              {{ "attributes": {{ "POSITION": 0, "TEXCOORD_0": 1 }}, "indices": 3, "material": 1 }}
+            ]
+          }}],
+          "nodes": [{{ "mesh": 0 }}],
+          "scenes": [{{ "nodes": [0] }}],
+          "scene": 0
+        }}"#,
+        len = bin_data.len(),
+        uv0_offset = uv0_offset,
+        uv1_offset = uv1_offset,
+        idx_offset = idx_offset,
+        png_offset = png_offset,
+        png_len = png_1x1_bytes.len(),
+    );
+
+    let parsed = parse_gltf_bytes(
+        gltf_json.as_bytes(),
+        PathBuf::from("uv1_alpha.gltf"),
+        "uv1_alpha.gltf",
+        "Uv1Alpha".to_string(),
+    )
+    .expect("valid glTF with TEXCOORD_1 and Blend/Opaque materials should parse");
+
+    assert_eq!(parsed.submeshes.len(), 2);
+    let sub0 = &parsed.submeshes[0];
+    assert_eq!(sub0.alpha_mode, crate::SubmeshAlphaMode::Opaque);
+    assert_eq!(
+        sub0.uv1_mask,
+        crate::uv1_channel_bits::METALLIC_ROUGHNESS
+            | crate::uv1_channel_bits::AO
+            | crate::uv1_channel_bits::EMISSIVE
+    );
+    assert!((parsed.all_vertices[0].uv[0] - 0.1).abs() < 1e-6);
+    assert!((parsed.all_vertices[0].uv1[0] - 0.9).abs() < 1e-6);
+
+    // Primitive 1 omits TEXCOORD_1: uv1 must fall back to TEXCOORD_0 cleanly and Blend stays Blend.
+    let sub1 = &parsed.submeshes[1];
+    assert_eq!(sub1.alpha_mode, crate::SubmeshAlphaMode::Blend);
+    assert_eq!(sub1.uv1_mask, 0);
+    assert!((parsed.all_vertices[3].uv[0] - 0.1).abs() < 1e-6);
+    assert!((parsed.all_vertices[3].uv1[0] - 0.1).abs() < 1e-6);
 }

@@ -21,12 +21,14 @@ fn create_pbr_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
     })
 }
 
-/// Holds all 3D PBR pipeline variants (CCW, CW mirrored, cutout, transparent, wireframe).
+/// Holds all 3D PBR pipeline variants (CCW, CW mirrored, double-sided, cutout, transparent, wireframe).
 pub(crate) struct PbrPipelines {
     pub render_pipeline: wgpu::RenderPipeline,
     pub render_pipeline_cw: wgpu::RenderPipeline,
+    pub render_pipeline_double_sided: wgpu::RenderPipeline,
     pub cutout_pipeline: wgpu::RenderPipeline,
     pub cutout_pipeline_cw: wgpu::RenderPipeline,
+    pub cutout_pipeline_double_sided: wgpu::RenderPipeline,
     pub transparent_pipeline: wgpu::RenderPipeline,
     pub wireframe_pipeline: Option<wgpu::RenderPipeline>,
 }
@@ -165,6 +167,16 @@ pub(crate) fn create_pbr_pipelines(
             depth_write_enabled: true,
             depth_bias: wgpu::DepthBiasState::default(),
         }),
+        render_pipeline_double_sided: build(PbrVariantSpec {
+            label: "PBR Pipeline (Double-Sided)",
+            fragment_entry: "fs_main",
+            blend: wgpu::BlendState::REPLACE,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            depth_write_enabled: true,
+            depth_bias: wgpu::DepthBiasState::default(),
+        }),
         cutout_pipeline: build(PbrVariantSpec {
             label: "PBR Cutout Pipeline (CCW)",
             fragment_entry: "fs_cutout",
@@ -181,6 +193,16 @@ pub(crate) fn create_pbr_pipelines(
             blend: wgpu::BlendState::REPLACE,
             front_face: wgpu::FrontFace::Cw,
             cull_mode: Some(wgpu::Face::Back),
+            polygon_mode: wgpu::PolygonMode::Fill,
+            depth_write_enabled: true,
+            depth_bias: wgpu::DepthBiasState::default(),
+        }),
+        cutout_pipeline_double_sided: build(PbrVariantSpec {
+            label: "PBR Cutout Pipeline (Double-Sided)",
+            fragment_entry: "fs_cutout",
+            blend: wgpu::BlendState::REPLACE,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
             polygon_mode: wgpu::PolygonMode::Fill,
             depth_write_enabled: true,
             depth_bias: wgpu::DepthBiasState::default(),

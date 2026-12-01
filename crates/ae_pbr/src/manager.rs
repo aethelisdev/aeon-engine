@@ -11,8 +11,10 @@ use crate::{grid, pbr, prepass, sky, sprite};
 pub struct PipelineManager {
     pub render_pipeline: wgpu::RenderPipeline,
     pub render_pipeline_cw: wgpu::RenderPipeline,
+    pub render_pipeline_double_sided: wgpu::RenderPipeline,
     pub cutout_pipeline: wgpu::RenderPipeline,
     pub cutout_pipeline_cw: wgpu::RenderPipeline,
+    pub cutout_pipeline_double_sided: wgpu::RenderPipeline,
     pub transparent_pipeline: wgpu::RenderPipeline,
     /// Optional line-polygon wireframe pipeline (available when `POLYGON_MODE_LINE` is supported).
     pub wireframe_pipeline: Option<wgpu::RenderPipeline>,
@@ -85,8 +87,10 @@ impl PipelineManager {
         Self {
             render_pipeline: pbr_pipes.render_pipeline,
             render_pipeline_cw: pbr_pipes.render_pipeline_cw,
+            render_pipeline_double_sided: pbr_pipes.render_pipeline_double_sided,
             cutout_pipeline: pbr_pipes.cutout_pipeline,
             cutout_pipeline_cw: pbr_pipes.cutout_pipeline_cw,
+            cutout_pipeline_double_sided: pbr_pipes.cutout_pipeline_double_sided,
             transparent_pipeline: pbr_pipes.transparent_pipeline,
             wireframe_pipeline: pbr_pipes.wireframe_pipeline,
             prepass: prepass_pipes,

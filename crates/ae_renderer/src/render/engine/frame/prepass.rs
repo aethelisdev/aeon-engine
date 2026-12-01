@@ -112,6 +112,43 @@ impl RenderState {
         }
     }
 
+    fn bind_prepass_model_pipeline<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        tracker: &mut RenderPassTracker,
+        is_cutout: bool,
+        mirrored: bool,
+        double_sided: bool,
+    ) {
+        let (kind, pipeline) = match (is_cutout, double_sided, mirrored) {
+            (true, true, _) => (
+                ActivePipeline::PrepassCutoutDoubleSided,
+                &self.pipelines.prepass.cutout_double_sided,
+            ),
+            (true, false, true) => (
+                ActivePipeline::PrepassCutoutCw,
+                &self.pipelines.prepass.cutout_cw,
+            ),
+            (true, false, false) => (
+                ActivePipeline::PrepassCutoutCcw,
+                &self.pipelines.prepass.cutout_ccw,
+            ),
+            (false, true, _) => (
+                ActivePipeline::PrepassOpaqueDoubleSided,
+                &self.pipelines.prepass.opaque_double_sided,
+            ),
+            (false, false, true) => (
+                ActivePipeline::PrepassOpaqueCw,
+                &self.pipelines.prepass.opaque_cw,
+            ),
+            (false, false, false) => (
+                ActivePipeline::PrepassOpaqueCcw,
+                &self.pipelines.prepass.opaque_ccw,
+            ),
+        };
+        tracker.set_pipeline(pass, kind, pipeline);
+    }
+
     fn draw_prepass_model_batches<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -155,33 +192,11 @@ impl RenderState {
                 }
                 let count = (cur - start) as u32;
 
-                match (is_cutout, mirrored) {
-                    (false, false) => tracker.set_pipeline(
-                        pass,
-                        ActivePipeline::PrepassOpaqueCcw,
-                        &self.pipelines.prepass.opaque_ccw,
-                    ),
-                    (false, true) => tracker.set_pipeline(
-                        pass,
-                        ActivePipeline::PrepassOpaqueCw,
-                        &self.pipelines.prepass.opaque_cw,
-                    ),
-                    (true, false) => tracker.set_pipeline(
-                        pass,
-                        ActivePipeline::PrepassCutoutCcw,
-                        &self.pipelines.prepass.cutout_ccw,
-                    ),
-                    (true, true) => tracker.set_pipeline(
-                        pass,
-                        ActivePipeline::PrepassCutoutCw,
-                        &self.pipelines.prepass.cutout_cw,
-                    ),
-                }
-
                 let offset_bytes = ((batch.buffer_offset + start) * INSTANCE_SIZE) as u64;
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
 
                 if model.submeshes.is_empty() {
+                    self.bind_prepass_model_pipeline(pass, tracker, is_cutout, mirrored, false);
                     self.bind_surface_material_at(
                         pass,
                         tracker,
@@ -200,6 +215,13 @@ impl RenderState {
                         if submesh.alpha_mode != target_mode {
                             continue;
                         }
+                        self.bind_prepass_model_pipeline(
+                            pass,
+                            tracker,
+                            is_cutout,
+                            mirrored,
+                            submesh.double_sided,
+                        );
                         self.bind_surface_material_at(
                             pass,
                             tracker,

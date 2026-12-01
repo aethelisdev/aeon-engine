@@ -396,7 +396,45 @@ fn create_cached_material_entry(
     }
 }
 
+/// Slice-level albedo resolver shared by [`resolve_submesh_albedo_handle`] and unit tests.
+///
+/// Returns `None` (1x1 white fallback) when the submesh has no `baseColorTexture` and the
+/// override equals the model's auto-assigned `default_texture`, so untextured glass/lamp
+/// materials never inherit an unrelated first embedded image.
+fn resolve_submesh_albedo_slices(
+    embedded_textures: &[AssetHandle],
+    default_texture: Option<AssetHandle>,
+    submesh: &ModelSubmesh,
+    override_tex: Option<AssetHandle>,
+    textures: &AssetStorage<TextureAsset>,
+) -> Option<AssetHandle> {
+    match override_tex {
+        Some(custom_tex) if Some(custom_tex) != default_texture => {
+            if let Some(tex_idx) = submesh.texture_index
+                && tex_idx > 0
+                && embedded_textures.len() > 1
+            {
+                embedded_textures
+                    .get(tex_idx)
+                    .copied()
+                    .filter(|h| textures.get(*h).is_some())
+                    .or(Some(custom_tex))
+            } else {
+                Some(custom_tex)
+            }
+        }
+        _ => submesh
+            .texture_index
+            .and_then(|idx| embedded_textures.get(idx).copied())
+            .filter(|h| textures.get(*h).is_some()),
+    }
+}
+
 /// Resolves the effective albedo [`AssetHandle`] for a `ModelSubmesh` honoring entity texture overrides.
+///
+/// An explicit user override distinct from `model.default_texture` wins (except when a
+/// multi-texture model's submesh references its own non-zero embedded slot). Otherwise only
+/// the submesh's own `texture_index` is used; missing/unloaded slots return `None`.
 #[must_use]
 pub fn resolve_submesh_albedo_handle(
     model: &ModelAsset,
@@ -404,42 +442,13 @@ pub fn resolve_submesh_albedo_handle(
     override_tex: Option<AssetHandle>,
     textures: &AssetStorage<TextureAsset>,
 ) -> Option<AssetHandle> {
-    match override_tex {
-        Some(custom_tex) => {
-            if let Some(tex_idx) = submesh.texture_index {
-                if tex_idx > 0 && model.embedded_textures.len() > 1 {
-                    model
-                        .embedded_textures
-                        .get(tex_idx)
-                        .copied()
-                        .filter(|h| textures.get(*h).is_some())
-                        .or(Some(custom_tex))
-                } else if Some(custom_tex) == model.default_texture {
-                    model
-                        .embedded_textures
-                        .get(tex_idx)
-                        .copied()
-                        .or(Some(custom_tex))
-                } else {
-                    Some(custom_tex)
-                }
-            } else {
-                Some(custom_tex)
-            }
-        }
-        None => {
-            if let Some(tex_idx) = submesh.texture_index {
-                model
-                    .embedded_textures
-                    .get(tex_idx)
-                    .copied()
-                    .filter(|h| textures.get(*h).is_some())
-                    .or(model.default_texture)
-            } else {
-                model.default_texture
-            }
-        }
-    }
+    resolve_submesh_albedo_slices(
+        &model.embedded_textures,
+        model.default_texture,
+        submesh,
+        override_tex,
+        textures,
+    )
 }
 
 #[inline]
@@ -706,5 +715,26 @@ mod tests {
         assert_eq!(ov_uniform.pbr_params[1], 0.04);
         assert_eq!(ov_uniform.flags[1], 0);
         assert!(ov_slots[0].is_some());
+    }
+
+    #[test]
+    fn test_resolve_submesh_albedo_handle_does_not_leak_default_texture_when_untextured() {
+        let store = AssetStorage::<TextureAsset>::default();
+        let h = AssetHandle::default();
+        let sub = |idx: Option<usize>| ModelSubmesh {
+            texture_index: idx,
+            ..ModelSubmesh::default()
+        };
+        let resolve = |emb: &[AssetHandle], def, s: &ModelSubmesh, ov| {
+            resolve_submesh_albedo_slices(emb, def, s, ov, &store)
+        };
+
+        // Untextured submesh must never inherit the auto-assigned default texture.
+        assert_eq!(resolve(&[h], Some(h), &sub(None), None), None);
+        assert_eq!(resolve(&[h], Some(h), &sub(None), Some(h)), None);
+        // Out-of-bounds / unloaded slot index returns white fallback instead of panicking.
+        assert_eq!(resolve(&[h], Some(h), &sub(Some(99)), Some(h)), None);
+        // A distinct user override (default_texture absent) still applies.
+        assert_eq!(resolve(&[], None, &sub(None), Some(h)), Some(h));
     }
 }

@@ -329,6 +329,7 @@ fn parsed_model_to_cooked(parsed: &ParsedModelData) -> CookedMesh {
             reflectance: s.reflectance,
             double_sided: s.double_sided,
             uv_scale: s.uv_scale,
+            uv1_mask: s.uv1_mask,
         })
         .collect();
 

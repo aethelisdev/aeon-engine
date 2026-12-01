@@ -46,7 +46,7 @@ pub struct PbrMaterialUniform {
     pub uv_tiling_offset: [f32; 4],
     /// Secondary micro-detail and anisotropy parameters: `[anisotropy, detail_uv_scale, detail_normal_strength, 0.0]`.
     pub detail_params: [f32; 4],
-    /// Packed integer flags: `[shading_model, texture_mask, double_sided (0|1), 0]`.
+    /// Packed integer flags: `[shading_model, texture_mask, double_sided (0|1), uv1_mask]`.
     pub flags: [u32; 4],
 }
 
@@ -160,7 +160,7 @@ impl PbrMaterialUniform {
                 ShadingModel::DefaultLit.as_u32(),
                 texture_mask,
                 u32::from(submesh.double_sided),
-                0,
+                submesh.uv1_mask,
             ],
         }
     }
@@ -231,6 +231,7 @@ mod tests {
             emissive_factor: [-2.0, 3.0, f32::NAN],
             uv_scale: [0.0, -2.0],
             double_sided: true,
+            uv1_mask: 24,
             ..ModelSubmesh::default()
         };
         let u = PbrMaterialUniform::from_submesh(&submesh, material_texture_mask::ALBEDO);
@@ -242,5 +243,6 @@ mod tests {
         assert_eq!(u.uv_tiling_offset, [1.0, -2.0, 0.0, 0.0]);
         assert_eq!(u.flags[1], material_texture_mask::ALBEDO);
         assert_eq!(u.flags[2], 1);
+        assert_eq!(u.flags[3], 24);
     }
 }

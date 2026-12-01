@@ -45,6 +45,7 @@ pub fn generate_sphere(latitude_bands: u32, longitude_bands: u32) -> Vec<Vertex>
                 normal: [x, y, z],
                 uv: [u, v],
                 tangent: PLACEHOLDER_TANGENT,
+                uv1: [u, v],
             });
         }
     }
@@ -97,6 +98,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: n0,
             uv: [u0, 0.0],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [u0, 0.0],
         });
         vertices.push(Vertex {
             position: [x1, 0.5, z1],
@@ -104,6 +106,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: n1,
             uv: [u1, 0.0],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [u1, 0.0],
         });
         vertices.push(Vertex {
             position: [x0, -0.5, z0],
@@ -111,6 +114,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: n0,
             uv: [u0, 1.0],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [u0, 1.0],
         });
 
         vertices.push(Vertex {
@@ -119,6 +123,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: n1,
             uv: [u1, 0.0],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [u1, 0.0],
         });
         vertices.push(Vertex {
             position: [x1, -0.5, z1],
@@ -126,6 +131,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: n1,
             uv: [u1, 1.0],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [u1, 1.0],
         });
         vertices.push(Vertex {
             position: [x0, -0.5, z0],
@@ -133,6 +139,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: n0,
             uv: [u0, 1.0],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [u0, 1.0],
         });
 
         // Top cap (+Y)
@@ -142,6 +149,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: [0.0, 1.0, 0.0],
             uv: [0.5, 0.5],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [0.5, 0.5],
         });
         vertices.push(Vertex {
             position: [x1, 0.5, z1],
@@ -149,6 +157,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: [0.0, 1.0, 0.0],
             uv: [x1 + 0.5, z1 + 0.5],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [x1 + 0.5, z1 + 0.5],
         });
         vertices.push(Vertex {
             position: [x0, 0.5, z0],
@@ -156,6 +165,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: [0.0, 1.0, 0.0],
             uv: [x0 + 0.5, z0 + 0.5],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [x0 + 0.5, z0 + 0.5],
         });
 
         // Bottom cap (-Y)
@@ -165,6 +175,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: [0.0, -1.0, 0.0],
             uv: [0.5, 0.5],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [0.5, 0.5],
         });
         vertices.push(Vertex {
             position: [x0, -0.5, z0],
@@ -172,6 +183,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: [0.0, -1.0, 0.0],
             uv: [x0 + 0.5, z0 + 0.5],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [x0 + 0.5, z0 + 0.5],
         });
         vertices.push(Vertex {
             position: [x1, -0.5, z1],
@@ -179,6 +191,7 @@ pub fn generate_cylinder(segments: u32) -> Vec<Vertex> {
             normal: [0.0, -1.0, 0.0],
             uv: [x1 + 0.5, z1 + 0.5],
             tangent: PLACEHOLDER_TANGENT,
+            uv1: [x1 + 0.5, z1 + 0.5],
         });
     }
 
@@ -225,6 +238,7 @@ pub fn generate_capsule(segments: u32, rings: u32) -> Vec<Vertex> {
                 normal: [x / radius, (y - cylinder_half_height) / radius, z / radius],
                 uv: [u, v],
                 tangent: PLACEHOLDER_TANGENT,
+                uv1: [u, v],
             });
         }
     }
@@ -255,6 +269,7 @@ pub fn generate_capsule(segments: u32, rings: u32) -> Vec<Vertex> {
                 normal: [x / radius, (y + cylinder_half_height) / radius, z / radius],
                 uv: [u, v],
                 tangent: PLACEHOLDER_TANGENT,
+                uv1: [u, v],
             });
         }
     }
@@ -349,6 +364,7 @@ pub fn generate_torus(radial_segments: u32, tubular_segments: u32) -> Vec<Vertex
                 normal: [nx, ny, nz],
                 uv: [tex_u, tex_v],
                 tangent: PLACEHOLDER_TANGENT,
+                uv1: [tex_u, tex_v],
             });
         }
     }

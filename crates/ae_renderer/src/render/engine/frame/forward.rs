@@ -77,6 +77,31 @@ impl RenderState {
         );
     }
 
+    fn bind_forward_model_pipeline<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        tracker: &mut RenderPassTracker,
+        is_cutout: bool,
+        mirrored: bool,
+        double_sided: bool,
+    ) {
+        let (kind, pipeline) = match (is_cutout, double_sided, mirrored) {
+            (true, true, _) => (
+                ActivePipeline::CutoutDoubleSided,
+                &self.pipelines.cutout_pipeline_double_sided,
+            ),
+            (true, false, true) => (ActivePipeline::CutoutCw, &self.pipelines.cutout_pipeline_cw),
+            (true, false, false) => (ActivePipeline::CutoutCcw, &self.pipelines.cutout_pipeline),
+            (false, true, _) => (
+                ActivePipeline::RenderDoubleSided,
+                &self.pipelines.render_pipeline_double_sided,
+            ),
+            (false, false, true) => (ActivePipeline::RenderCw, &self.pipelines.render_pipeline_cw),
+            (false, false, false) => (ActivePipeline::RenderCcw, &self.pipelines.render_pipeline),
+        };
+        tracker.set_pipeline(pass, kind, pipeline);
+    }
+
     fn bind_surface_material<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -394,34 +419,6 @@ impl RenderState {
                 }
                 let count = (cur - start) as u32;
 
-                if config.is_cutout {
-                    if mirrored {
-                        tracker.set_pipeline(
-                            pass,
-                            ActivePipeline::CutoutCw,
-                            &self.pipelines.cutout_pipeline_cw,
-                        );
-                    } else {
-                        tracker.set_pipeline(
-                            pass,
-                            ActivePipeline::CutoutCcw,
-                            &self.pipelines.cutout_pipeline,
-                        );
-                    }
-                } else if mirrored {
-                    tracker.set_pipeline(
-                        pass,
-                        ActivePipeline::RenderCw,
-                        &self.pipelines.render_pipeline_cw,
-                    );
-                } else {
-                    tracker.set_pipeline(
-                        pass,
-                        ActivePipeline::RenderCcw,
-                        &self.pipelines.render_pipeline,
-                    );
-                }
-
                 tracker.bind_light_probe(
                     pass,
                     probe_id,
@@ -435,6 +432,13 @@ impl RenderState {
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
 
                 if model.submeshes.is_empty() {
+                    self.bind_forward_model_pipeline(
+                        pass,
+                        tracker,
+                        config.is_cutout,
+                        mirrored,
+                        false,
+                    );
                     self.bind_surface_material(
                         pass,
                         tracker,
@@ -459,6 +463,13 @@ impl RenderState {
                         if submesh.alpha_mode != config.target_mode {
                             continue;
                         }
+                        self.bind_forward_model_pipeline(
+                            pass,
+                            tracker,
+                            config.is_cutout,
+                            mirrored,
+                            submesh.double_sided,
+                        );
                         self.bind_surface_material(
                             pass,
                             tracker,

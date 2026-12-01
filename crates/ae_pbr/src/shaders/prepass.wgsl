@@ -11,6 +11,7 @@ const FEATURE_NORMAL_MAPPING: u32 = 2u;
 const FEATURE_DETAIL_MAPS: u32 = 64u;
 const FEATURE_SPECULAR_AA: u32 = 512u;
 
+const TEX_ALBEDO: u32 = 1u;
 const TEX_NORMAL: u32 = 2u;
 const TEX_METALLIC_ROUGHNESS: u32 = 4u;
 const TEX_DETAIL_NORMAL: u32 = 64u;
@@ -21,6 +22,7 @@ struct VertexInput {
     @location(6) normal: vec3<f32>,
     @location(8) uv: vec2<f32>,
     @location(10) tangent: vec4<f32>,
+    @location(11) uv1: vec2<f32>,
 }
 
 struct InstanceInput {
@@ -76,6 +78,7 @@ struct VertexOutput {
     @location(1) world_normal: vec3<f32>,
     @location(2) world_tangent: vec4<f32>,
     @location(3) uv: vec2<f32>,
+    @location(4) uv1: vec2<f32>,
 }
 
 fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
@@ -144,6 +147,7 @@ fn vs_prepass(model: VertexInput, instance: InstanceInput) -> VertexOutput {
     let t_sign = select(-1.0, 1.0, model.tangent.w >= 0.0) * handedness_sign;
     out.world_tangent = vec4<f32>(world_t, t_sign);
     out.uv = model.uv;
+    out.uv1 = model.uv1;
     return out;
 }
 
@@ -155,17 +159,29 @@ struct PrepassSamples {
     normal_variance: f32,
 }
 
-fn sample_prepass_maps(base_uv: vec2<f32>, world_normal: vec3<f32>, inst_alpha: f32) -> PrepassSamples {
-    let uv = base_uv * material.uv_tiling_offset.xy + material.uv_tiling_offset.zw;
-    let detail_uv = uv * max(material.detail_params.y, 0.01);
+fn eval_prepass_uv(uv0: vec2<f32>, uv1: vec2<f32>, channel_bit: u32) -> vec2<f32> {
+    let raw_uv = select(uv0, uv1, (material.flags.w & channel_bit) != 0u);
+    return raw_uv * material.uv_tiling_offset.xy + material.uv_tiling_offset.zw;
+}
+
+fn sample_prepass_maps(
+    uv0: vec2<f32>,
+    uv1: vec2<f32>,
+    world_normal: vec3<f32>,
+    inst_alpha: f32,
+) -> PrepassSamples {
+    let uv_albedo = eval_prepass_uv(uv0, uv1, TEX_ALBEDO);
+    let uv_normal = eval_prepass_uv(uv0, uv1, TEX_NORMAL);
+    let uv_mr = eval_prepass_uv(uv0, uv1, TEX_METALLIC_ROUGHNESS);
+    let detail_uv = uv_albedo * max(material.detail_params.y, 0.01);
     let dndu = dpdx(world_normal);
     let dndv = dpdy(world_normal);
 
     var s: PrepassSamples;
-    s.alpha = inst_alpha * material.base_color_factor.a * textureSample(t_albedo, s_material, uv).a;
-    s.normal_ts = textureSample(t_normal, s_material, uv).xyz * 2.0 - vec3<f32>(1.0);
+    s.alpha = inst_alpha * material.base_color_factor.a * textureSample(t_albedo, s_material, uv_albedo).a;
+    s.normal_ts = textureSample(t_normal, s_material, uv_normal).xyz * 2.0 - vec3<f32>(1.0);
     s.detail_normal_ts = textureSample(t_detail_normal, s_material, detail_uv).xyz * 2.0 - vec3<f32>(1.0);
-    s.roughness_tex = textureSample(t_metallic_roughness, s_material, uv).g;
+    s.roughness_tex = textureSample(t_metallic_roughness, s_material, uv_mr).g;
     s.normal_variance = 0.25 * (dot(dndu, dndu) + dot(dndv, dndv));
     return s;
 }
@@ -217,13 +233,13 @@ fn encode_prepass_output(in: VertexOutput, s: PrepassSamples, front_facing: bool
 
 @fragment
 fn fs_prepass_opaque(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let s = sample_prepass_maps(in.uv, in.world_normal, in.instance_alpha);
+    let s = sample_prepass_maps(in.uv, in.uv1, in.world_normal, in.instance_alpha);
     return encode_prepass_output(in, s, front_facing);
 }
 
 @fragment
 fn fs_prepass_cutout(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let s = sample_prepass_maps(in.uv, in.world_normal, in.instance_alpha);
+    let s = sample_prepass_maps(in.uv, in.uv1, in.world_normal, in.instance_alpha);
     let cutoff = max(material.surface_params.y, 0.01);
     if s.alpha < cutoff {
         discard;

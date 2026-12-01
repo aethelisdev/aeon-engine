@@ -41,6 +41,11 @@ pub const fn vertex_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
                 shader_location: 10,
                 format: wgpu::VertexFormat::Float32x4,
             },
+            wgpu::VertexAttribute {
+                offset: std::mem::size_of::<[f32; 15]>() as wgpu::BufferAddress,
+                shader_location: 11,
+                format: wgpu::VertexFormat::Float32x2,
+            },
         ],
     }
 }
@@ -255,13 +260,16 @@ mod tests {
     }
 
     #[test]
-    fn test_vertex_buffer_layout_60_bytes_with_tangent_attribute() {
-        assert_eq!(std::mem::size_of::<Vertex>(), 60);
+    fn test_vertex_buffer_layout_68_bytes_with_tangent_and_uv1_attributes() {
+        assert_eq!(std::mem::size_of::<Vertex>(), 68);
         let layout = vertex_buffer_layout();
-        assert_eq!(layout.array_stride, 60);
-        assert_eq!(layout.attributes.len(), 5);
+        assert_eq!(layout.array_stride, 68);
+        assert_eq!(layout.attributes.len(), 6);
         assert_eq!(layout.attributes[4].shader_location, 10);
         assert_eq!(layout.attributes[4].offset, 44);
         assert_eq!(layout.attributes[4].format, wgpu::VertexFormat::Float32x4);
+        assert_eq!(layout.attributes[5].shader_location, 11);
+        assert_eq!(layout.attributes[5].offset, 60);
+        assert_eq!(layout.attributes[5].format, wgpu::VertexFormat::Float32x2);
     }
 }

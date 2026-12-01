@@ -107,15 +107,19 @@ pub(crate) enum ActivePipeline {
     Grid,
     RenderCcw,
     RenderCw,
+    RenderDoubleSided,
     CutoutCcw,
     CutoutCw,
+    CutoutDoubleSided,
     Wireframe,
     Transparent,
     Sprite,
     PrepassOpaqueCcw,
     PrepassOpaqueCw,
+    PrepassOpaqueDoubleSided,
     PrepassCutoutCcw,
     PrepassCutoutCw,
+    PrepassCutoutDoubleSided,
 }
 
 /// Tracks currently bound GPU render pass state to eliminate redundant driver commands.

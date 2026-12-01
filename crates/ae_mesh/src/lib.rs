@@ -33,7 +33,7 @@ pub use primitives::{
     generate_cylinder, generate_sphere, generate_torus,
 };
 pub use skinning::apply_skinning_palette;
-pub use submesh::{ModelSubmesh, SubmeshAlphaMode};
+pub use submesh::{ModelSubmesh, SubmeshAlphaMode, uv1_channel_bits};
 pub use tangent::{
     compute_indexed_tangents, compute_triangle_list_tangents, fallback_tangent_for_normal,
     orthonormalize_tangent,

@@ -144,6 +144,7 @@ impl RenderState {
                 reflectance: sub.reflectance,
                 double_sided: sub.double_sided,
                 uv_scale: sub.uv_scale,
+                uv1_mask: sub.uv1_mask,
             })
             .collect();
 

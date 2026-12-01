@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Current binary format version for cooked mesh, texture, and audio blobs.
-pub const COOKED_FORMAT_VERSION: u32 = 3;
+pub const COOKED_FORMAT_VERSION: u32 = 4;
 
 const FNV_OFFSET_64: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME_64: u64 = 0x0100_0000_01b3;
@@ -149,6 +149,8 @@ pub struct CookedSubmesh {
     pub double_sided: bool,
     /// UV tiling multiplier `[u, v]`.
     pub uv_scale: [f32; 2],
+    /// Channel bitmask (`ae_mesh::uv1_channel_bits`) selecting `TEXCOORD_1` per PBR texture slot.
+    pub uv1_mask: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -601,26 +603,14 @@ mod tests {
 
     #[repr(C)]
     #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
-    struct TestVertex {
-        pos: [f32; 3],
-        uv: [f32; 2],
-    }
+    struct TestVertex([f32; 3], [f32; 2]);
 
     #[test]
     fn test_cooked_mesh_encode_decode_preserves_16_byte_aligned_zero_copy_slices() {
         let vertices = [
-            TestVertex {
-                pos: [0.0, 0.0, 0.0],
-                uv: [0.0, 0.0],
-            },
-            TestVertex {
-                pos: [1.0, 2.0, 0.0],
-                uv: [0.5, 1.0],
-            },
-            TestVertex {
-                pos: [-1.0, 0.0, 2.0],
-                uv: [1.0, 0.0],
-            },
+            TestVertex([0.0, 0.0, 0.0], [0.0, 0.0]),
+            TestVertex([1.0, 2.0, 0.0], [0.5, 1.0]),
+            TestVertex([-1.0, 0.0, 2.0], [1.0, 0.0]),
         ];
         let indices = [0u32, 1, 2];
 
@@ -649,6 +639,7 @@ mod tests {
                 reflectance: 0.5,
                 double_sided: true,
                 uv_scale: [1.0, 1.0],
+                uv1_mask: 28,
             }],
             vertices: AlignedBuffer::from_slice(bytemuck::cast_slice(&vertices)),
             indices: AlignedBuffer::from_slice(bytemuck::cast_slice(&indices)),

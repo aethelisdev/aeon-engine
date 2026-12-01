@@ -60,7 +60,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let zenith_uv = sky_view_dir_to_lut_uv(vec3<f32>(0.0, 1.0, 0.0));
         let horizon_rgb = max(textureSampleLevel(lut_sky_view, lut_sky_sampler, horiz_uv, 0.0).rgb, vec3<f32>(0.0));
         let zenith_rgb = max(textureSampleLevel(lut_sky_view, lut_sky_sampler, zenith_uv, 0.0).rgb, vec3<f32>(0.0));
-        let ground_bounce = (horizon_rgb * 0.45 + zenith_rgb * 0.35) * SKY_GROUND_ALBEDO * 1.8;
+        let ground_bounce = (horizon_rgb * 0.45 + zenith_rgb * 0.35) * vec3<f32>(0.22, 0.24, 0.28);
         let ground_mix = smoothstep(0.0, -0.25, dir.y);
         color = mix(color, ground_bounce, ground_mix);
     }

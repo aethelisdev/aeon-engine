@@ -8,7 +8,7 @@
 //! linking a GPU backend.
 
 /// PBR 3D mesh vertex containing object-space position, RGB vertex color,
-/// surface normal, primary UV coordinates, and MikkTSpace tangent (60 bytes, C-layout POD).
+/// surface normal, primary/secondary UV coordinates, and MikkTSpace tangent (68 bytes, C-layout POD).
 ///
 /// `tangent.xyz` stores the unit surface tangent aligned with `+U`, and `tangent.w` stores the
 /// handedness sign (`±1.0`) used to reconstruct `bitangent = cross(normal, tangent.xyz) * tangent.w`.
@@ -21,10 +21,12 @@ pub struct Vertex {
     pub color: [f32; 3],
     /// Object-space surface normal `[nx, ny, nz]`.
     pub normal: [f32; 3],
-    /// Primary texture coordinates `[u, v]`.
+    /// Primary texture coordinates (`TEXCOORD_0`) `[u, v]`.
     pub uv: [f32; 2],
     /// MikkTSpace-compatible orthonormal tangent `[tx, ty, tz, bitangent_sign]`.
     pub tangent: [f32; 4],
+    /// Secondary texture coordinates (`TEXCOORD_1`) `[u, v]` (falls back to `uv` when absent).
+    pub uv1: [f32; 2],
 }
 
 /// 3D billboard or quad vertex containing position, UV coordinates, and normal

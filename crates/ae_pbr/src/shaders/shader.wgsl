@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-fn eval_surface_uv(uv: vec2<f32>) -> vec2<f32> {
-    return uv * material.uv_tiling_offset.xy + material.uv_tiling_offset.zw;
+fn eval_channel_uv(uv0: vec2<f32>, uv1: vec2<f32>, channel_bit: u32) -> vec2<f32> {
+    let raw_uv = select(uv0, uv1, (material.flags.w & channel_bit) != 0u);
+    return raw_uv * material.uv_tiling_offset.xy + material.uv_tiling_offset.zw;
 }
 
-// Samples all 7 PBR material maps and computes derivative normal variance inside uniform flow.
-fn sample_surface_textures(base_uv: vec2<f32>, world_normal: vec3<f32>) -> SurfaceTextureSamples {
-    let uv = eval_surface_uv(base_uv);
-    let detail_uv = uv * max(material.detail_params.y, 0.01);
+// Samples all 7 PBR material maps (with per-slot TEXCOORD_0/TEXCOORD_1 routing) and derivative variance.
+fn sample_surface_textures(uv0: vec2<f32>, uv1: vec2<f32>, world_normal: vec3<f32>) -> SurfaceTextureSamples {
+    let uv_albedo = eval_channel_uv(uv0, uv1, TEX_ALBEDO);
+    let uv_normal = eval_channel_uv(uv0, uv1, TEX_NORMAL);
+    let uv_mr = eval_channel_uv(uv0, uv1, TEX_METALLIC_ROUGHNESS);
+    let uv_ao = eval_channel_uv(uv0, uv1, TEX_AO);
+    let uv_emissive = eval_channel_uv(uv0, uv1, TEX_EMISSIVE);
+    let detail_uv = uv_albedo * max(material.detail_params.y, 0.01);
 
     let dndu = dpdx(world_normal);
     let dndv = dpdy(world_normal);
 
     var s: SurfaceTextureSamples;
-    s.uv = uv;
-    s.albedo_tex = textureSample(t_albedo, s_material, uv);
-    s.normal_tex = textureSample(t_normal, s_material, uv).xyz * 2.0 - vec3<f32>(1.0);
-    s.mr_tex = textureSample(t_metallic_roughness, s_material, uv);
-    s.ao_tex = textureSample(t_ao, s_material, uv).r;
-    s.emissive_tex = textureSample(t_emissive, s_material, uv).rgb;
+    s.uv = uv_albedo;
+    s.albedo_tex = textureSample(t_albedo, s_material, uv_albedo);
+    s.normal_tex = textureSample(t_normal, s_material, uv_normal).xyz * 2.0 - vec3<f32>(1.0);
+    s.mr_tex = textureSample(t_metallic_roughness, s_material, uv_mr);
+    s.ao_tex = textureSample(t_ao, s_material, uv_ao).r;
+    s.emissive_tex = textureSample(t_emissive, s_material, uv_emissive).rgb;
     s.detail_albedo_tex = textureSample(t_detail_albedo, s_material, detail_uv).rgb;
     s.detail_normal_tex = textureSample(t_detail_normal, s_material, detail_uv).xyz * 2.0 - vec3<f32>(1.0);
     s.normal_variance = 0.25 * (dot(dndu, dndu) + dot(dndv, dndv));
@@ -162,7 +167,7 @@ fn sample_shadow(world_pos: vec3<f32>, clip_xy: vec2<f32>) -> f32 {
         return 1.0;
     }
 
-    let cascade_bias_mult = array<f32, 4>(1.0, 2.0, 4.0, 8.0);
+    let cascade_bias_mult = array<f32, 4>(1.0, 1.5, 2.2, 3.0);
     let bias = light_space.shadow_bias * cascade_bias_mult[cascade_idx];
     let compare_depth = current_depth - bias;
     let dim = vec2<f32>(textureDimensions(shadow_map));
@@ -411,14 +416,14 @@ fn shade_pbr_surface(
 
 @fragment
 fn fs_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let samples = sample_surface_textures(in.uv, in.world_normal);
+    let samples = sample_surface_textures(in.uv, in.uv1, in.world_normal);
     let alpha = clamp(in.color.a * material.base_color_factor.a * samples.albedo_tex.a, 0.0, 1.0);
     return vec4<f32>(shade_pbr_surface(in, samples, front_facing), alpha);
 }
 
 @fragment
 fn fs_cutout(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let samples = sample_surface_textures(in.uv, in.world_normal);
+    let samples = sample_surface_textures(in.uv, in.uv1, in.world_normal);
     let alpha = in.color.a * material.base_color_factor.a * samples.albedo_tex.a;
     let cutoff = max(material.surface_params.y, 0.01);
     if alpha < cutoff {
@@ -429,7 +434,7 @@ fn fs_cutout(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @lo
 
 @fragment
 fn fs_transparent(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let samples = sample_surface_textures(in.uv, in.world_normal);
+    let samples = sample_surface_textures(in.uv, in.uv1, in.world_normal);
     let alpha = in.color.a * material.base_color_factor.a * samples.albedo_tex.a;
     if alpha < 0.05 {
         discard;
