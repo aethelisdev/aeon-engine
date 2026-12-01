@@ -21,6 +21,8 @@ pub struct SceneUniforms {
     pub pbr_config_uniform: PbrGlobalConfigUniform,
 
     pub light_bind_group: wgpu::BindGroup,
+    /// Global sky light bind group paired with `1x1` neutral GTAO/SSR fallbacks for view-independent cubemap captures.
+    pub probe_capture_light_bind_group: wgpu::BindGroup,
     pub light_buffer: wgpu::Buffer,
     pub light_bind_group_layout: wgpu::BindGroupLayout,
     pub light_uniform: LightUniform,
@@ -33,6 +35,12 @@ pub struct SceneUniforms {
     pub sky_bind_group_layout: wgpu::BindGroupLayout,
     pub sky_uniform: SkyUniform,
     pub start_time: std::time::Instant,
+    live_irradiance_view: Option<wgpu::TextureView>,
+    live_prefiltered_view: Option<wgpu::TextureView>,
+    live_brdf_lut_view: Option<wgpu::TextureView>,
+    live_gtao_view: Option<wgpu::TextureView>,
+    live_ssr_view: Option<wgpu::TextureView>,
+    screen_space_rev: u64,
     _env_fallbacks: EnvironmentFallbackBindings,
 }
 
@@ -230,6 +238,8 @@ struct LightBindGroupResources<'a> {
     irradiance_view: &'a wgpu::TextureView,
     prefiltered_view: &'a wgpu::TextureView,
     brdf_lut_view: &'a wgpu::TextureView,
+    gtao_view: &'a wgpu::TextureView,
+    ssr_view: &'a wgpu::TextureView,
     probe_buffer: &'a wgpu::Buffer,
     env: &'a EnvironmentFallbackBindings,
 }
@@ -265,11 +275,11 @@ fn assemble_light_bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 5,
-                resource: wgpu::BindingResource::TextureView(&res.env.gtao_view),
+                resource: wgpu::BindingResource::TextureView(res.gtao_view),
             },
             wgpu::BindGroupEntry {
                 binding: 6,
-                resource: wgpu::BindingResource::TextureView(&res.env.ssr_view),
+                resource: wgpu::BindingResource::TextureView(res.ssr_view),
             },
             wgpu::BindGroupEntry {
                 binding: 7,
@@ -297,6 +307,8 @@ fn build_light_bind_group(
             irradiance_view: &env.ibl_irradiance_view,
             prefiltered_view: &env.ibl_prefiltered_view,
             brdf_lut_view: &env.ibl_brdf_lut_view,
+            gtao_view: &env.gtao_view,
+            ssr_view: &env.ssr_view,
             probe_buffer: &env.global_probe_buffer,
             env,
         },
@@ -322,6 +334,12 @@ impl SceneUniforms {
         let light_bind_group_layout = create_light_bind_group_layout(device);
         let env_fallbacks = EnvironmentFallbackBindings::new(device, queue);
         let light_bind_group = build_light_bind_group(
+            device,
+            &light_bind_group_layout,
+            &light_buffer,
+            &env_fallbacks,
+        );
+        let probe_capture_light_bind_group = build_light_bind_group(
             device,
             &light_bind_group_layout,
             &light_buffer,
@@ -376,6 +394,7 @@ impl SceneUniforms {
             pbr_config_buffer,
             pbr_config_uniform,
             light_bind_group,
+            probe_capture_light_bind_group,
             light_buffer,
             light_bind_group_layout,
             light_uniform,
@@ -386,6 +405,12 @@ impl SceneUniforms {
             sky_bind_group_layout,
             sky_uniform,
             start_time: std::time::Instant::now(),
+            live_irradiance_view: None,
+            live_prefiltered_view: None,
+            live_brdf_lut_view: None,
+            live_gtao_view: None,
+            live_ssr_view: None,
+            screen_space_rev: 0,
             _env_fallbacks: env_fallbacks,
         }
     }
@@ -430,6 +455,56 @@ impl SceneUniforms {
         );
     }
 
+    fn rebuild_global_light_bind_group(&mut self, device: &wgpu::Device) {
+        let irr = self
+            .live_irradiance_view
+            .as_ref()
+            .unwrap_or(&self._env_fallbacks.ibl_irradiance_view);
+        let pref = self
+            .live_prefiltered_view
+            .as_ref()
+            .unwrap_or(&self._env_fallbacks.ibl_prefiltered_view);
+        let brdf = self
+            .live_brdf_lut_view
+            .as_ref()
+            .unwrap_or(&self._env_fallbacks.ibl_brdf_lut_view);
+
+        self.light_bind_group = assemble_light_bind_group(
+            device,
+            &self.light_bind_group_layout,
+            &LightBindGroupResources {
+                light_buffer: &self.light_buffer,
+                irradiance_view: irr,
+                prefiltered_view: pref,
+                brdf_lut_view: brdf,
+                gtao_view: self
+                    .live_gtao_view
+                    .as_ref()
+                    .unwrap_or(&self._env_fallbacks.gtao_view),
+                ssr_view: self
+                    .live_ssr_view
+                    .as_ref()
+                    .unwrap_or(&self._env_fallbacks.ssr_view),
+                probe_buffer: &self._env_fallbacks.global_probe_buffer,
+                env: &self._env_fallbacks,
+            },
+        );
+        self.probe_capture_light_bind_group = assemble_light_bind_group(
+            device,
+            &self.light_bind_group_layout,
+            &LightBindGroupResources {
+                light_buffer: &self.light_buffer,
+                irradiance_view: irr,
+                prefiltered_view: pref,
+                brdf_lut_view: brdf,
+                gtao_view: &self._env_fallbacks.gtao_view,
+                ssr_view: &self._env_fallbacks.ssr_view,
+                probe_buffer: &self._env_fallbacks.global_probe_buffer,
+                env: &self._env_fallbacks,
+            },
+        );
+    }
+
     /// Replaces global `@group(1)` IBL texture views with live Split-Sum cubemaps and BRDF LUT.
     pub fn set_global_ibl(
         &mut self,
@@ -438,18 +513,31 @@ impl SceneUniforms {
         prefiltered_view: &wgpu::TextureView,
         brdf_lut_view: &wgpu::TextureView,
     ) {
-        self.light_bind_group = assemble_light_bind_group(
-            device,
-            &self.light_bind_group_layout,
-            &LightBindGroupResources {
-                light_buffer: &self.light_buffer,
-                irradiance_view,
-                prefiltered_view,
-                brdf_lut_view,
-                probe_buffer: &self._env_fallbacks.global_probe_buffer,
-                env: &self._env_fallbacks,
-            },
-        );
+        self.live_irradiance_view = Some(irradiance_view.clone());
+        self.live_prefiltered_view = Some(prefiltered_view.clone());
+        self.live_brdf_lut_view = Some(brdf_lut_view.clone());
+        self.rebuild_global_light_bind_group(device);
+    }
+
+    /// Binds live Stage 5 screen-space `gtao_texture` and `ssr_texture` views into `@group(1)`
+    /// or restores `1x1` neutral fallbacks when `None` is passed.
+    pub fn set_screen_space_targets(
+        &mut self,
+        device: &wgpu::Device,
+        gtao_view: Option<&wgpu::TextureView>,
+        ssr_view: Option<&wgpu::TextureView>,
+    ) {
+        self.live_gtao_view = gtao_view.cloned();
+        self.live_ssr_view = ssr_view.cloned();
+        self.screen_space_rev = self.screen_space_rev.wrapping_add(1);
+        self.rebuild_global_light_bind_group(device);
+    }
+
+    /// Monotonic revision incremented whenever Stage 5 screen-space `@group(1)` target views change.
+    #[inline]
+    #[must_use]
+    pub const fn screen_space_rev(&self) -> u64 {
+        self.screen_space_rev
     }
 
     /// Creates a localized `@group(1)` bind group overriding IBL cubemaps and parallax volume
@@ -471,6 +559,14 @@ impl SceneUniforms {
                 irradiance_view,
                 prefiltered_view,
                 brdf_lut_view,
+                gtao_view: self
+                    .live_gtao_view
+                    .as_ref()
+                    .unwrap_or(&self._env_fallbacks.gtao_view),
+                ssr_view: self
+                    .live_ssr_view
+                    .as_ref()
+                    .unwrap_or(&self._env_fallbacks.ssr_view),
                 probe_buffer,
                 env: &self._env_fallbacks,
             },

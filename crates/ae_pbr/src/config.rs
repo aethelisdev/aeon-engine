@@ -190,8 +190,20 @@ pub struct PbrRenderConfig {
     pub advanced_lobes_enabled: bool,
     /// Enables screen-space GTAO integration when active in Stage 5+.
     pub gtao_enabled: bool,
+    /// World-space sampling radius in meters for GTAO horizon search (`[0.05, 8.0]`).
+    pub gtao_radius: f32,
+    /// Blend intensity scalar for GTAO contact occlusion (`[0.0, 2.0]`).
+    pub gtao_intensity: f32,
+    /// Per-pixel horizon integration step budget (`2..=16`).
+    pub gtao_steps: u32,
     /// Enables Hi-Z screen-space reflections when active in Stage 5+.
     pub ssr_enabled: bool,
+    /// Maximum perceptual roughness cutoff eligible for SSR tracing (`[0.04, 1.0]`).
+    pub ssr_max_roughness: f32,
+    /// Maximum hierarchical raymarch steps in the Hi-Z MIN pyramid (`8..=96`).
+    pub ssr_max_steps: u32,
+    /// Blend intensity scalar applied over prefiltered IBL specular reflections (`[0.0, 2.0]`).
+    pub ssr_intensity: f32,
     /// Enables distance-aware soft blocker-search PCF/PCSS shadows when active in Stage 6+.
     pub pcss_shadows_enabled: bool,
     /// Viewport shader diagnostic output channel.
@@ -221,7 +233,13 @@ impl PbrRenderConfig {
                 multi_scattering_enabled: true,
                 advanced_lobes_enabled: true,
                 gtao_enabled: true,
+                gtao_radius: 0.75,
+                gtao_intensity: 1.0,
+                gtao_steps: 12,
                 ssr_enabled: true,
+                ssr_max_roughness: 0.50,
+                ssr_max_steps: 64,
+                ssr_intensity: 1.0,
                 pcss_shadows_enabled: true,
                 debug_view: PbrDebugView::Lit,
             },
@@ -237,7 +255,13 @@ impl PbrRenderConfig {
                 multi_scattering_enabled: true,
                 advanced_lobes_enabled: true,
                 gtao_enabled: true,
+                gtao_radius: 0.75,
+                gtao_intensity: 1.0,
+                gtao_steps: 8,
                 ssr_enabled: false,
+                ssr_max_roughness: 0.45,
+                ssr_max_steps: 48,
+                ssr_intensity: 1.0,
                 pcss_shadows_enabled: false,
                 debug_view: PbrDebugView::Lit,
             },
@@ -253,7 +277,13 @@ impl PbrRenderConfig {
                 multi_scattering_enabled: false,
                 advanced_lobes_enabled: false,
                 gtao_enabled: false,
+                gtao_radius: 0.75,
+                gtao_intensity: 1.0,
+                gtao_steps: 6,
                 ssr_enabled: false,
+                ssr_max_roughness: 0.45,
+                ssr_max_steps: 32,
+                ssr_intensity: 1.0,
                 pcss_shadows_enabled: false,
                 debug_view: PbrDebugView::Lit,
             },
@@ -269,14 +299,24 @@ impl PbrRenderConfig {
                 multi_scattering_enabled: false,
                 advanced_lobes_enabled: false,
                 gtao_enabled: false,
+                gtao_radius: 0.75,
+                gtao_intensity: 1.0,
+                gtao_steps: 4,
                 ssr_enabled: false,
+                ssr_max_roughness: 0.35,
+                ssr_max_steps: 24,
+                ssr_intensity: 1.0,
                 pcss_shadows_enabled: false,
                 debug_view: PbrDebugView::Lit,
             },
         }
     }
 
-    /// Returns a copy with all continuous scalars clamped to finite physical bounds (`ibl_intensity in [0, 8]`).
+    /// Returns a copy with all continuous scalars clamped to finite physical bounds.
+    ///
+    /// Clamps `ibl_intensity in [0, 8]`, `gtao_radius in [0.05, 8.0]`, `gtao_intensity in [0, 2]`,
+    /// `gtao_steps in 2..=16`, `ssr_max_roughness in [0.04, 1.0]`, `ssr_max_steps in 8..=96`,
+    /// and `ssr_intensity in [0, 2]`.
     #[must_use]
     pub const fn sanitized(&self) -> Self {
         let ibl_intensity = if self.ibl_intensity.is_finite() {
@@ -284,8 +324,48 @@ impl PbrRenderConfig {
         } else {
             1.0
         };
+        let gtao_radius = if self.gtao_radius.is_finite() {
+            self.gtao_radius.clamp(0.05, 8.0)
+        } else {
+            0.75
+        };
+        let gtao_intensity = if self.gtao_intensity.is_finite() {
+            self.gtao_intensity.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        let gtao_steps = if self.gtao_steps < 2 {
+            2
+        } else if self.gtao_steps > 16 {
+            16
+        } else {
+            self.gtao_steps
+        };
+        let ssr_max_roughness = if self.ssr_max_roughness.is_finite() {
+            self.ssr_max_roughness.clamp(0.04, 1.0)
+        } else {
+            0.45
+        };
+        let ssr_max_steps = if self.ssr_max_steps < 8 {
+            8
+        } else if self.ssr_max_steps > 96 {
+            96
+        } else {
+            self.ssr_max_steps
+        };
+        let ssr_intensity = if self.ssr_intensity.is_finite() {
+            self.ssr_intensity.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
         Self {
             ibl_intensity,
+            gtao_radius,
+            gtao_intensity,
+            gtao_steps,
+            ssr_max_roughness,
+            ssr_max_steps,
+            ssr_intensity,
             ..*self
         }
     }
@@ -435,9 +515,23 @@ mod tests {
             ibl_enabled: true,
             ibl_intensity: f32::NAN,
             gtao_enabled: false,
+            gtao_radius: -2.0,
+            gtao_intensity: f32::INFINITY,
+            gtao_steps: 0,
             ssr_enabled: true,
+            ssr_max_roughness: 0.0,
+            ssr_max_steps: 999,
+            ssr_intensity: f32::NAN,
             ..PbrRenderConfig::default()
         };
+        let clean = broken.sanitized();
+        assert_eq!(clean.gtao_radius, 0.05);
+        assert_eq!(clean.gtao_intensity, 1.0);
+        assert_eq!(clean.gtao_steps, 2);
+        assert_eq!(clean.ssr_max_roughness, 0.04);
+        assert_eq!(clean.ssr_max_steps, 96);
+        assert_eq!(clean.ssr_intensity, 1.0);
+
         let uniform = broken.to_global_uniform(-4.0, 1.0, f32::INFINITY);
         assert_eq!(uniform.ibl_intensity, 1.0);
         assert_eq!(uniform.max_reflection_mip, 0.0);

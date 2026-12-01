@@ -68,6 +68,14 @@ fn compute_specular_occlusion(n_dot_v: f32, ao: f32, roughness: f32) -> f32 {
     return clamp(pow(n_dot_v + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
 }
 
+// Jimenez et al. (2016) polynomial colored multi-bounce approximation for indirect diffuse AO.
+fn gtao_multi_bounce(visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
+    let a = 2.0404 * albedo - vec3<f32>(0.3324);
+    let b = -4.7951 * albedo + vec3<f32>(0.6417);
+    let c = 2.7552 * albedo + vec3<f32>(0.6903);
+    return max(vec3<f32>(visibility), ((visibility * a + b) * visibility + c) * visibility);
+}
+
 fn evaluate_direct_bsdf(
     surf: SurfaceProperties,
     v: vec3<f32>,
@@ -179,11 +187,21 @@ fn parallax_correct_reflection(world_pos: vec3<f32>, refl: vec3<f32>) -> vec3<f3
 fn evaluate_ibl_lighting(
     surf: SurfaceProperties,
     world_pos: vec3<f32>,
+    screen_uv: vec2<f32>,
     v: vec3<f32>,
     brdf: vec2<f32>,
 ) -> vec3<f32> {
+    let use_gtao_bounce = has_feature(FEATURE_GTAO)
+        && pbr_config.gtao_strength > 0.001
+        && pbr_config.quality_tier <= TIER_HIGH;
+    let diffuse_ao = select(
+        vec3<f32>(surf.ao),
+        gtao_multi_bounce(surf.ao, surf.albedo),
+        use_gtao_bounce,
+    );
+
     if !has_feature(FEATURE_IBL) || pbr_config.ibl_intensity <= 0.0 || pbr_config.quality_tier == TIER_STYLIZED {
-        return light.ambient_color * (surf.albedo * (1.0 - surf.metallic) * surf.ao);
+        return light.ambient_color * (surf.albedo * (1.0 - surf.metallic) * diffuse_ao);
     }
 
     let n_dot_v = max(dot(surf.basis.n, v), 1e-4);
@@ -200,7 +218,17 @@ fn evaluate_ibl_lighting(
 
     let r_dir = parallax_correct_reflection(world_pos, reflect(-v, refl_n));
     let mip_lod = surf.roughness * pbr_config.max_reflection_mip;
-    let prefiltered = max(textureSampleLevel(ibl_prefiltered, ibl_sampler, r_dir, mip_lod).rgb, vec3<f32>(0.0));
+    var prefiltered = max(textureSampleLevel(ibl_prefiltered, ibl_sampler, r_dir, mip_lod).rgb, vec3<f32>(0.0));
+
+    let use_ssr = has_feature(FEATURE_SSR)
+        && pbr_config.ssr_strength > 0.001
+        && pbr_config.quality_tier <= TIER_HIGH;
+    var ssr_sample = vec4<f32>(0.0);
+    if use_ssr {
+        ssr_sample = textureSampleLevel(ssr_texture, screen_sampler, screen_uv, 0.0);
+        let ssr_weight = clamp(ssr_sample.a * pbr_config.ssr_strength, 0.0, 1.0);
+        prefiltered = mix(prefiltered, max(ssr_sample.rgb, vec3<f32>(0.0)), ssr_weight);
+    }
 
     var fss_ess: vec3<f32>;
     var fms_ems: vec3<f32>;
@@ -218,14 +246,14 @@ fn evaluate_ibl_lighting(
     }
 
     let spec_ao = compute_specular_occlusion(n_dot_v, surf.ao, surf.roughness);
-    let indirect_diffuse = kd_ibl * irradiance * surf.albedo * surf.ao;
+    let indirect_diffuse = kd_ibl * irradiance * surf.albedo * diffuse_ao;
     var indirect_specular = (prefiltered * fss_ess + irradiance * fms_ems) * spec_ao;
 
     let allow_adv = has_feature(FEATURE_ADVANCED_LOBES) && pbr_config.quality_tier <= TIER_HIGH;
     if surf.shading_model == SHADING_CLOTH && allow_adv {
         let rim = pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 2.5) * 0.40;
         let sheen_color = mix(surf.albedo, vec3<f32>(1.0), 0.35);
-        indirect_specular = (irradiance * sheen_color * rim + prefiltered * (surf.albedo * 0.08)) * surf.ao;
+        indirect_specular = (irradiance * sheen_color * rim + prefiltered * (surf.albedo * 0.08)) * diffuse_ao;
     }
 
     var indirect = indirect_diffuse + indirect_specular;
@@ -237,7 +265,12 @@ fn evaluate_ibl_lighting(
         let fc_ibl = fresnel_schlick_roughness(n_dot_v, vec3<f32>(0.04), surf.clear_coat_roughness).r * surf.clear_coat;
         let cc_dir = parallax_correct_reflection(world_pos, reflect(-v, surf.basis.n));
         let cc_mip = surf.clear_coat_roughness * pbr_config.max_reflection_mip;
-        let cc_env = max(textureSampleLevel(ibl_prefiltered, ibl_sampler, cc_dir, cc_mip).rgb, vec3<f32>(0.0));
+        var cc_env = max(textureSampleLevel(ibl_prefiltered, ibl_sampler, cc_dir, cc_mip).rgb, vec3<f32>(0.0));
+        if use_ssr {
+            let cc_smooth_mask = 1.0 - smoothstep(0.20, 0.45, surf.clear_coat_roughness);
+            let cc_ssr_w = clamp(ssr_sample.a * pbr_config.ssr_strength * cc_smooth_mask, 0.0, 1.0);
+            cc_env = mix(cc_env, max(ssr_sample.rgb, vec3<f32>(0.0)), cc_ssr_w);
+        }
         let cc_ao = compute_specular_occlusion(n_dot_v, surf.ao, surf.clear_coat_roughness);
         indirect = indirect * (1.0 - fc_ibl) + cc_env * (fc_ibl * cc_ao);
     }

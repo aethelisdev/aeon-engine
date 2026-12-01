@@ -260,9 +260,11 @@ fn shade_pbr_surface(
     let v = safe_normalize(camera.camera_pos.xyz - in.world_pos, vec3<f32>(0.0, 0.0, 1.0));
     let n_dot_v = max(dot(surf.basis.n, v), 1e-4);
     let brdf = textureSampleLevel(ibl_brdf_lut, ibl_sampler, vec2<f32>(n_dot_v, surf.roughness), 0.0).rg;
+    let screen_dim = max(vec2<f32>(textureDimensions(ssr_texture)), vec2<f32>(1.0));
+    let screen_uv = clamp(in.clip_position.xy / screen_dim, vec2<f32>(0.0), vec2<f32>(1.0));
 
     if pbr_config.debug_view != DEBUG_LIT {
-        let indirect_dbg = evaluate_ibl_lighting(surf, in.world_pos, v, brdf);
+        let indirect_dbg = evaluate_ibl_lighting(surf, in.world_pos, screen_uv, v, brdf);
         return evaluate_debug_view(surf, in.world_pos, in.clip_position, indirect_dbg);
     }
 
@@ -280,7 +282,7 @@ fn shade_pbr_surface(
     let l_sun = safe_normalize(light.direction, vec3<f32>(0.0, 1.0, 0.0));
     let direct_sun = evaluate_direct_bsdf(surf, v, l_sun, light.color, energy_comp) * shadow;
     let direct_points = evaluate_point_lights(surf, in.world_pos, v, energy_comp);
-    let indirect = evaluate_ibl_lighting(surf, in.world_pos, v, brdf);
+    let indirect = evaluate_ibl_lighting(surf, in.world_pos, screen_uv, v, brdf);
 
     var color_out = indirect + direct_sun + direct_points + surf.emissive;
 
