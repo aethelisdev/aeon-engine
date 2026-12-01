@@ -53,11 +53,27 @@ struct BloomParams {
     _pad0: f32,
     _pad1: f32,
 };
+struct ExposureState {
+    adapted_luminance: f32,
+    multiplier: f32,
+    target_luminance: f32,
+    current_ev: f32,
+};
 
 @group(1) @binding(0) var<uniform> bloom_params: BloomParams;
+@group(1) @binding(1) var<uniform> exposure_state: ExposureState;
 
 @group(2) @binding(0) var t_bloom: texture_2d<f32>;
 @group(2) @binding(1) var s_bloom: sampler;
+
+fn effective_exposure() -> f32 {
+    let ae = select(
+        1.0,
+        clamp(exposure_state.multiplier, 0.01, 64.0),
+        exposure_state.multiplier == exposure_state.multiplier
+    );
+    return max(bloom_params.exposure, 0.0) * ae;
+}
 
 fn safe_pow_rgb(v: vec3<f32>, exponent: f32) -> vec3<f32> {
     let positive = max(v, vec3<f32>(1e-6));
@@ -207,15 +223,22 @@ fn fs_prefilter_downsample(in: VertexOutput) -> @location(0) vec4<f32> {
     let g3 = (d + e + g + h) * 0.25;
     let g4 = (e + f + h + i) * 0.25;
 
-    let w0 = karis_weight(g0) * 0.5;
-    let w1 = karis_weight(g1) * 0.125;
-    let w2 = karis_weight(g2) * 0.125;
-    let w3 = karis_weight(g3) * 0.125;
-    let w4 = karis_weight(g4) * 0.125;
+    let exposure = effective_exposure();
+    let e0 = g0 * exposure;
+    let e1 = g1 * exposure;
+    let e2 = g2 * exposure;
+    let e3 = g3 * exposure;
+    let e4 = g4 * exposure;
+
+    let w0 = karis_weight(e0) * 0.5;
+    let w1 = karis_weight(e1) * 0.125;
+    let w2 = karis_weight(e2) * 0.125;
+    let w3 = karis_weight(e3) * 0.125;
+    let w4 = karis_weight(e4) * 0.125;
 
     let w_sum = max(w0 + w1 + w2 + w3 + w4, 1e-5);
-    let avg = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / w_sum;
-    let extracted = soft_threshold(avg, bloom_params.threshold, bloom_params.knee);
+    let avg = (e0 * w0 + e1 * w1 + e2 * w2 + e3 * w3 + e4 * w4) / w_sum;
+    let extracted = min(soft_threshold(avg, bloom_params.threshold, bloom_params.knee), vec3<f32>(60000.0));
     return vec4<f32>(extracted, 1.0);
 }
 
@@ -277,6 +300,7 @@ fn fs_upsample(in: VertexOutput) -> @location(0) vec4<f32> {
 fn fs_composite(in: VertexOutput) -> @location(0) vec4<f32> {
     let scene_raw = textureSample(t_diffuse, s_diffuse, in.uv).rgb;
     let scene_hdr = select(vec3<f32>(0.0), max(scene_raw, vec3<f32>(0.0)), scene_raw == scene_raw);
+    let exposed_scene = scene_hdr * effective_exposure();
 
     let tint = vec3<f32>(bloom_params.tint_r, bloom_params.tint_g, bloom_params.tint_b);
     let bloom_raw = max(textureSample(t_bloom, s_bloom, in.uv).rgb, vec3<f32>(0.0));
@@ -285,13 +309,12 @@ fn fs_composite(in: VertexOutput) -> @location(0) vec4<f32> {
     var combined: vec3<f32>;
     if bloom_params.blend_mode == 1u {
         let scatter_mix = clamp(bloom_params.intensity * bloom_params.scatter, 0.0, 1.0);
-        combined = mix(scene_hdr, bloom_hdr, scatter_mix);
+        combined = mix(exposed_scene, bloom_hdr, scatter_mix);
     } else {
-        combined = scene_hdr + bloom_hdr * bloom_params.intensity;
+        combined = exposed_scene + bloom_hdr * bloom_params.intensity;
     }
 
-    let exposed = combined * bloom_params.exposure;
-    var mapped = apply_tonemap(exposed, bloom_params.tonemap_mode);
+    var mapped = apply_tonemap(combined, bloom_params.tonemap_mode);
     if bloom_params.surface_is_srgb == 0u {
         mapped = safe_pow_rgb(mapped, 1.0 / 2.2);
     }

@@ -19,7 +19,7 @@ pub use bloom::{
     compute_mip_energy_norm,
 };
 pub use exposure::{
-    AutoExposureConfig, AutoExposureUniform, DEFAULT_ADAPTATION_SPEED_DOWN,
+    AutoExposureConfig, AutoExposurePass, AutoExposureUniform, DEFAULT_ADAPTATION_SPEED_DOWN,
     DEFAULT_ADAPTATION_SPEED_UP, DEFAULT_AUTO_EXPOSURE_HIGH_PERCENT,
     DEFAULT_AUTO_EXPOSURE_LOW_PERCENT, DEFAULT_AUTO_EXPOSURE_MAX_EV, DEFAULT_AUTO_EXPOSURE_MIN_EV,
     GpuExposureState, HISTOGRAM_BIN_COUNT, MIDDLE_GRAY_KEY, estimate_auto_exposure_vram_bytes,
@@ -31,7 +31,7 @@ pub use screen_space::{
     ScreenSpaceTargets, ScreenSpaceUniform, compute_hiz_mip_count, compute_hiz_mip_size,
     estimate_screen_space_vram_bytes,
 };
-pub use system::PostProcessSystem;
+pub use system::{PostProcessFrameParams, PostProcessSystem};
 pub use targets::{
     MAX_BLOOM_MIPS, POST_PROCESS_DEPTH_FORMAT, SCENE_HDR_FORMAT, choose_supported_overlay_msaa,
     clamp_msaa_samples, compute_bloom_mip_dimensions, estimate_post_process_vram_bytes,

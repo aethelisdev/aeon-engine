@@ -7,6 +7,7 @@
 use crate::bloom::BloomParams;
 use crate::bloom::mip_chain::{BloomMipChain, encode_fullscreen_pass};
 use crate::bloom::pipelines::BloomPipelines;
+use crate::exposure::{AutoExposureConfig, AutoExposurePass};
 use crate::screen_space::{ScreenSpaceCameraData, ScreenSpaceConfig, ScreenSpacePass};
 use crate::targets::{
     create_depth_texture, create_target_texture_and_view, create_target_view,
@@ -58,8 +59,23 @@ fn allocate_scene_slot(
     (actual_format, HdrSceneSlot { view, bloom_bg })
 }
 
+/// Execution inputs for a single frame of [`PostProcessSystem::execute`].
+pub struct PostProcessFrameParams<'a> {
+    /// Final destination view receiving tonemapped display color output.
+    pub surface_view: &'a wgpu::TextureView,
+    /// Frame delta time in seconds driving temporal auto-exposure eye adaptation.
+    pub delta_time: f32,
+    /// Enables the 6-level HDR mip-chain bloom pyramid prior to tonemapping.
+    pub bloom_enabled: bool,
+    /// Stage 7 compute histogram auto-exposure settings for the current frame.
+    pub auto_exposure: AutoExposureConfig,
+    /// Completed view-projection matrix recorded for next frame's SSR temporal reprojection.
+    pub completed_view_proj: Option<[[f32; 4]; 4]>,
+}
+
 /// Full-screen post-processing system managing HDR MSAA/ping-pong scene targets,
-/// mip-chain bloom, and Stage 5 screen-space Hi-Z / GTAO / SSR compute passes.
+/// mip-chain bloom, Stage 5 screen-space Hi-Z / GTAO / SSR, Stage 6 volumetric fog,
+/// and Stage 7 compute histogram auto-exposure.
 pub struct PostProcessSystem {
     bloom_pipelines: BloomPipelines,
     pub bloom_bind_group_layout: wgpu::BindGroupLayout,
@@ -75,6 +91,7 @@ pub struct PostProcessSystem {
     target_height: u32,
 
     bloom_mips: BloomMipChain,
+    pub auto_exposure: AutoExposurePass,
     pub screen_space: ScreenSpacePass,
     pub volumetric: VolumetricFogPass,
 
@@ -128,17 +145,29 @@ impl PostProcessSystem {
 
         let bloom_params_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Bloom Params BGL"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                label: Some("Bloom Params & AutoExposure BGL"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
             });
 
         let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -200,13 +229,22 @@ impl PostProcessSystem {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
+        let mut auto_exposure = AutoExposurePass::new(device);
+        auto_exposure.bind_scene_slot(device, 0, &scene_slot_0.view);
+
         let bloom_params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Bloom Params BG"),
             layout: &bloom_params_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: bloom_params_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: bloom_params_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: auto_exposure.exposure_buffer().as_entire_binding(),
+                },
+            ],
         });
 
         Self {
@@ -222,6 +260,7 @@ impl PostProcessSystem {
             target_width,
             target_height,
             bloom_mips,
+            auto_exposure,
             screen_space: ScreenSpacePass::new(device, queue),
             volumetric: VolumetricFogPass::new(device, scene_format),
             msaa_samples,
@@ -271,6 +310,9 @@ impl PostProcessSystem {
         self.scene_slot_1 = None;
         self.active_scene_idx = 0;
         self.has_valid_prev_scene = false;
+        self.auto_exposure
+            .bind_scene_slot(device, 0, &self.scene_slot_0.view);
+        self.auto_exposure.clear_scene_slot(1);
         self.screen_space.invalidate_scene_bindings();
 
         if config.format != self.surface_format {
@@ -314,11 +356,15 @@ impl PostProcessSystem {
                 "Scene TX 1 (SSR Ping-Pong)",
             );
             self.scene_slot_1 = Some(slot_1);
+            if let Some(ref s1) = self.scene_slot_1 {
+                self.auto_exposure.bind_scene_slot(device, 1, &s1.view);
+            }
             self.active_scene_idx = 0;
             self.has_valid_prev_scene = false;
             force_rebind = true;
         } else if !needs_ping_pong && self.scene_slot_1.is_some() {
             self.scene_slot_1 = None;
+            self.auto_exposure.clear_scene_slot(1);
             self.active_scene_idx = 0;
             self.has_valid_prev_scene = false;
             force_rebind = true;
@@ -464,32 +510,40 @@ impl PostProcessSystem {
         }
     }
 
-    /// Executes the mip-chain bloom pyramid (when active) and final tonemapping composite pass.
+    /// Executes compute histogram auto-exposure (when enabled), mip-chain bloom pyramid,
+    /// and the final tonemapping composite pass.
     ///
     /// When `bloom_enabled` is `false` or intensity is `0.0`, all downsample/upsample passes
     /// are bypassed cleanly and only the tonemapping composite executes onto `surface_view`.
-    /// When `keep_prev_hdr` is `true` and SSR ping-pong is active, swaps the HDR scene slot
+    /// When `completed_view_proj` is `Some` and SSR ping-pong is active, swaps the HDR scene slot
     /// cleanly for next frame's reprojection.
     pub fn execute(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        surface_view: &wgpu::TextureView,
         queue: &wgpu::Queue,
-        bloom_enabled: bool,
-        completed_view_proj: Option<[[f32; 4]; 4]>,
+        params: PostProcessFrameParams<'_>,
     ) {
-        if !bloom_enabled {
+        if !params.bloom_enabled {
             self.set_bloom_intensity(queue, 0.0);
         } else {
             self.set_bloom_params(queue, self.last_uploaded_params);
         }
+
+        self.auto_exposure.execute(
+            encoder,
+            queue,
+            self.active_scene_idx,
+            (self.target_width, self.target_height),
+            params.delta_time,
+            params.auto_exposure,
+        );
 
         let Some(top_bloom_bg) = self.bloom_mips.top_sample_bind_group() else {
             return;
         };
         let scene_bg = &self.current_scene_slot().bloom_bg;
 
-        if bloom_enabled && self.last_uploaded_params.intensity > 0.0 {
+        if params.bloom_enabled && self.last_uploaded_params.intensity > 0.0 {
             self.bloom_mips.encode_pyramid(
                 encoder,
                 &self.bloom_pipelines,
@@ -500,13 +554,13 @@ impl PostProcessSystem {
 
         encode_fullscreen_pass(
             encoder,
-            surface_view,
+            params.surface_view,
             wgpu::LoadOp::Clear(wgpu::Color::BLACK),
             &self.bloom_pipelines.composite,
             &[scene_bg, &self.bloom_params_bind_group, top_bloom_bg],
         );
 
-        if let Some(vp) = completed_view_proj {
+        if let Some(vp) = params.completed_view_proj {
             self.screen_space.record_completed_camera(vp);
             if self.scene_slot_1.is_some() {
                 self.active_scene_idx = 1usize.saturating_sub(self.active_scene_idx);
