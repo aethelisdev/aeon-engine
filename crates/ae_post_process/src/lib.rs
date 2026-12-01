@@ -19,7 +19,7 @@ pub use bloom::{
 pub use outline::{OutlineMaskPassRecorder, OutlineUniforms, SelectionOutlinePass};
 pub use overlay_composite::MsaaOverlayPass;
 pub use screen_space::{
-    HIZ_DEPTH_FORMAT, ScreenSpaceCameraData, ScreenSpaceConfig,
+    HIZ_DEPTH_FORMAT, ScreenSpaceCameraData, ScreenSpaceConfig, ScreenSpacePass,
     ScreenSpaceTargets, ScreenSpaceUniform, compute_hiz_mip_count, compute_hiz_mip_size,
     estimate_screen_space_vram_bytes,
 };
