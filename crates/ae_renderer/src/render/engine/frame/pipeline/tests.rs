@@ -53,6 +53,7 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
             instance_index: 0,
             override_tex: None,
             material_id: 0,
+            probe_id: 0,
         });
     scratch.sort_transparent_model_draws();
     assert_eq!(scratch.transparent_model_draws.len(), 1);
@@ -69,6 +70,7 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
             instance_index: 0,
             override_tex: None,
             material_id: 0,
+            probe_id: 0,
         });
     scratch
         .transparent_model_draws
@@ -80,6 +82,7 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
             instance_index: 1,
             override_tex: None,
             material_id: 0,
+            probe_id: 0,
         });
     scratch
         .transparent_model_draws
@@ -91,6 +94,7 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
             instance_index: 1,
             override_tex: None,
             material_id: 0,
+            probe_id: 0,
         });
     scratch
         .transparent_model_draws
@@ -102,6 +106,7 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
             instance_index: 2,
             override_tex: None,
             material_id: 0,
+            probe_id: 0,
         });
 
     scratch.sort_transparent_model_draws();
@@ -148,6 +153,7 @@ fn test_render_frame_scratch_sort_extreme_floats_and_infinities() {
                 instance_index: 0,
                 override_tex: None,
                 material_id: 0,
+                probe_id: 0,
             });
     }
 

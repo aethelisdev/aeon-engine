@@ -93,6 +93,10 @@ pub struct RenderState {
     pub default_white_texture: crate::render::TextureAsset,
     /// Deduplicated GPU cache of `@group(3)` PBR material buffers and 7-slot bind groups.
     pub material_cache: crate::render::resources::PbrMaterialCache,
+    /// Precomputed global Split-Sum IBL (`BRDF LUT`, `Irradiance`, 5-mip `Prefilter`) orchestrator.
+    pub ibl_system: ae_pbr::IblEnvironmentSystem,
+    /// Cached localized `@group(1)` cubemaps and bindings for active `ReflectionProbe` entities.
+    pub probe_cache: crate::render::resources::ReflectionProbeCache,
 
     pub post_process: ae_post_process::PostProcessSystem,
     pub shadow: ae_pbr::ShadowSystem,
@@ -228,6 +232,7 @@ mod tests {
                     instance_index: 0,
                     override_tex: None,
                     material_id: 0,
+                    probe_id: 0,
                 });
         }
 

@@ -17,6 +17,17 @@ pub struct RenderSceneScratch {
     point_light_scratch: Vec<(f32, PointLightUniform)>,
 }
 
+/// Active world-space reflection probe volume collected during scene extraction.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ExtractedReflectionProbe {
+    /// Unique ECS entity identifier bits keying persistent GPU cubemap cache slots.
+    pub entity_bits: u64,
+    /// World-space capture origin `[x, y, z]`.
+    pub center: [f32; 3],
+    /// Sanitized local reflection probe parameters.
+    pub probe: ae_plugin_api::ReflectionProbe,
+}
+
 /// Abstract representation of the scene to decouple RenderState from ECS.
 ///
 /// Constructed by `extract()` or reused in place via `extract_into_with_scratch()` each frame —
@@ -37,6 +48,8 @@ pub struct RenderScene {
     pub selected_model_instances: Vec<(crate::asset::AssetHandle, Instance)>,
     /// Per-entity ECS [`ae_plugin_api::PbrMaterial`] overrides indexed by `RenderInstanceItem::material_id - 1`.
     pub material_overrides: Vec<ae_plugin_api::PbrMaterial>,
+    /// Active local [`ae_plugin_api::ReflectionProbe`] volumes indexed by `RenderInstanceItem::probe_id - 1`.
+    pub reflection_probes: Vec<ExtractedReflectionProbe>,
     /// List of entity IDs that were determined to be visible within the camera's frustum during the culling pass.
     pub visible_entities: Vec<ae_ecs::Entity>,
     /// Total number of world entities culled from the camera frustum during extraction.
@@ -62,6 +75,7 @@ impl RenderScene {
         self.selected_primitive_instances.clear();
         self.selected_model_instances.clear();
         self.material_overrides.clear();
+        self.reflection_probes.clear();
         self.visible_entities.clear();
         self.culled_entities_count = 0;
     }
@@ -227,6 +241,7 @@ impl RenderScene {
         let spatial_grid = params.spatial_grid;
 
         let total_ents = world.len() as usize;
+        Self::collect_reflection_probes_into(world, &mut self.reflection_probes);
         scratch.entity_id_map.clear();
         for (idx, &e) in selected_entities.iter().enumerate() {
             scratch
@@ -395,6 +410,10 @@ impl RenderScene {
                     }
                 }
 
+                let probe_id = Self::select_probe_for_point(
+                    &self.reflection_probes,
+                    [p_world.x, p_world.y, p_world.z],
+                );
                 let material_id = match pbr_material {
                     Some(mat) => {
                         self.material_overrides.push(*mat);
@@ -416,6 +435,7 @@ impl RenderScene {
                         texture: tex_handle,
                         is_mirrored,
                         material_id,
+                        probe_id,
                     };
                     self.model_instance_data
                         .entry(m_handle)
@@ -434,6 +454,7 @@ impl RenderScene {
                         texture: tex_handle,
                         is_mirrored,
                         material_id,
+                        probe_id,
                     };
                     match s {
                         ae_plugin_api::Shape::Cube => self.cube_instances.push(render_item),
@@ -472,6 +493,52 @@ impl RenderScene {
             &mut scratch.point_light_scratch,
             &mut self.light_uniform,
         );
+    }
+
+    fn collect_reflection_probes_into(
+        world: &ae_ecs::World,
+        out_probes: &mut Vec<ExtractedReflectionProbe>,
+    ) {
+        out_probes.clear();
+        for (entity, pos, probe, global_transform, hidden) in world
+            .query::<(
+                ae_ecs::Entity,
+                &ae_plugin_api::Position,
+                &ae_plugin_api::ReflectionProbe,
+                Option<&ae_plugin_api::GlobalTransform>,
+                Option<&ae_plugin_api::Hidden>,
+            )>()
+            .iter()
+        {
+            if hidden.is_some() {
+                continue;
+            }
+            let world_matrix =
+                ae_transform::resolve_world_matrix(global_transform, Some(pos), None, None);
+            out_probes.push(ExtractedReflectionProbe {
+                entity_bits: entity.to_bits().get(),
+                center: [world_matrix.w.x, world_matrix.w.y, world_matrix.w.z],
+                probe: probe.sanitized(),
+            });
+        }
+        if out_probes.len() > 1 {
+            out_probes.sort_unstable_by(|a, b| {
+                b.probe
+                    .priority
+                    .cmp(&a.probe.priority)
+                    .then_with(|| a.entity_bits.cmp(&b.entity_bits))
+            });
+        }
+    }
+
+    #[inline]
+    fn select_probe_for_point(probes: &[ExtractedReflectionProbe], point: [f32; 3]) -> u32 {
+        for (idx, item) in probes.iter().enumerate() {
+            if item.probe.contains_point(item.center, point) {
+                return (idx + 1) as u32;
+            }
+        }
+        0
     }
 
     fn collect_point_lights_into(
@@ -524,209 +591,5 @@ impl RenderScene {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::asset::AssetStorage;
-
-    #[test]
-    fn test_render_scene_extract_supports_sprite_renderer_and_skips_hidden_or_empty() {
-        let mut handles = AssetStorage::<()>::new();
-        let tex_handle = handles.insert(());
-
-        let mut world = ae_ecs::World::new();
-        let visible_ent = world.spawn((
-            ae_plugin_api::Position::new(0.0, 1.0, 0.0),
-            ae_plugin_api::SpriteRenderer {
-                texture: Some(tex_handle),
-                tint: [0.4, 0.6, 0.8, 0.9],
-                ..Default::default()
-            },
-        ));
-        let _hidden_ent = world.spawn((
-            ae_plugin_api::Position::new(1.0, 1.0, 0.0),
-            ae_plugin_api::Hidden,
-            ae_plugin_api::SpriteRenderer {
-                texture: Some(tex_handle),
-                ..Default::default()
-            },
-        ));
-        let _untextured_ent = world.spawn((
-            ae_plugin_api::Position::new(2.0, 1.0, 0.0),
-            ae_plugin_api::SpriteRenderer::default(),
-        ));
-
-        let camera = ae_camera::Camera {
-            position: cgmath::Point3::new(0.0, 1.0, 5.0),
-            yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
-            pitch: cgmath::Rad(0.0),
-            aspect: 16.0 / 9.0,
-            fovy: 45.0,
-            znear: 0.1,
-            zfar: 1000.0,
-            mode: ae_camera::ProjectionMode::Perspective,
-            ortho_scale: 10.0,
-            target: cgmath::Point3::new(0.0, 1.0, 0.0),
-        };
-        let assets = crate::asset::AssetManager::new();
-        let selected = std::collections::HashSet::new();
-        let grid = ae_transform::SpatialGrid::new(128.0);
-
-        let scene = RenderScene::extract(&world, &camera, &assets, &selected, None, &grid);
-        assert!(scene.visible_entities.contains(&visible_ent));
-        assert_eq!(
-            scene.transparent_objs.len(),
-            1,
-            "SpriteRenderer with texture must extract into 3D transparent_objs even without SpriteId"
-        );
-        assert_eq!(scene.transparent_objs[0].1, tex_handle);
-        assert_eq!(scene.transparent_objs[0].2.color, [0.4, 0.6, 0.8, 0.9]);
-    }
-
-    #[test]
-    fn test_extract_into_with_scratch_reuses_buffers_and_clears_stale_items() {
-        let mut handles = AssetStorage::<()>::new();
-        let tex_handle = handles.insert(());
-        let camera = ae_camera::Camera {
-            position: cgmath::Point3::new(0.0, 1.0, 5.0),
-            yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
-            pitch: cgmath::Rad(0.0),
-            aspect: 16.0 / 9.0,
-            fovy: 45.0,
-            znear: 0.1,
-            zfar: 1000.0,
-            mode: ae_camera::ProjectionMode::Perspective,
-            ortho_scale: 10.0,
-            target: cgmath::Point3::new(0.0, 1.0, 0.0),
-        };
-        let assets = crate::asset::AssetManager::new();
-        let selected = std::collections::HashSet::new();
-        let grid = ae_transform::SpatialGrid::new(128.0);
-
-        let mut world = ae_ecs::World::new();
-        let ent = world.spawn((
-            ae_plugin_api::Position::new(0.0, 1.0, 0.0),
-            ae_plugin_api::SpriteRenderer {
-                texture: Some(tex_handle),
-                ..Default::default()
-            },
-        ));
-
-        let mut scene = RenderScene::default();
-        let mut scratch = RenderSceneScratch::default();
-        let params = RenderSceneExtractParams {
-            world: &world,
-            camera: &camera,
-            asset_manager: &assets,
-            selected_entities: &selected,
-            active_entity: None,
-            spatial_grid: &grid,
-        };
-
-        scene.extract_into_with_scratch(&params, &mut scratch);
-        assert_eq!(scene.transparent_objs.len(), 1);
-        assert!(scene.visible_entities.contains(&ent));
-        let ptr_first = scene.transparent_objs.as_ptr();
-        let cap_first = scene.transparent_objs.capacity();
-
-        // Re-extracting into the same scene preserves buffer allocation & yields identical state.
-        scene.extract_into_with_scratch(&params, &mut scratch);
-        assert_eq!(scene.transparent_objs.len(), 1);
-        assert_eq!(scene.transparent_objs.as_ptr(), ptr_first);
-        assert_eq!(scene.transparent_objs.capacity(), cap_first);
-
-        // Negative / empty world boundary must wipe prior frame entries without panicking.
-        let empty_world = ae_ecs::World::new();
-        let empty_params = RenderSceneExtractParams {
-            world: &empty_world,
-            camera: &camera,
-            asset_manager: &assets,
-            selected_entities: &selected,
-            active_entity: None,
-            spatial_grid: &grid,
-        };
-        scene.extract_into_with_scratch(&empty_params, &mut scratch);
-        assert!(scene.transparent_objs.is_empty());
-        assert!(scene.visible_entities.is_empty());
-        assert_eq!(scene.transparent_objs.capacity(), cap_first);
-    }
-
-    #[test]
-    fn test_extract_emissive_and_nearest_point_lights_skip_hidden_or_disabled() {
-        let camera = ae_camera::Camera {
-            position: cgmath::Point3::new(0.0, 1.0, 0.0),
-            yaw: cgmath::Rad(0.0),
-            pitch: cgmath::Rad(0.0),
-            aspect: 16.0 / 9.0,
-            fovy: 45.0,
-            znear: 0.1,
-            zfar: 1000.0,
-            mode: ae_camera::ProjectionMode::Perspective,
-            ortho_scale: 10.0,
-            target: cgmath::Point3::new(1.0, 1.0, 0.0),
-        };
-        let assets = crate::asset::AssetManager::new();
-        let selected = std::collections::HashSet::new();
-        let grid = ae_transform::SpatialGrid::new(128.0);
-
-        let mut world = ae_ecs::World::new();
-        world.spawn((
-            ae_plugin_api::Position::new(2.0, 1.0, 0.0),
-            ae_plugin_api::Shape::Cube,
-            ae_plugin_api::Emissive::new([0.2, 0.8, 1.0], 5.0),
-        ));
-        // Spawn 10 lights + 1 hidden + 1 zero-intensity -> must pick nearest 8 valid entries.
-        world.spawn((
-            ae_plugin_api::Position::new(1.0, 1.0, 0.0),
-            ae_plugin_api::Hidden,
-            ae_light::Light {
-                intensity: 10.0,
-                ..Default::default()
-            },
-        ));
-        world.spawn((
-            ae_plugin_api::Position::new(1.5, 1.0, 0.0),
-            ae_light::Light {
-                intensity: 0.0,
-                ..Default::default()
-            },
-        ));
-        for i in 1..=10_u32 {
-            world.spawn((
-                ae_plugin_api::Position::new(i as f32 * 2.0, 1.0, 0.0),
-                ae_light::Light {
-                    color: [1.0, 0.5, 0.0],
-                    intensity: i as f32,
-                    range: 20.0,
-                    ..Default::default()
-                },
-            ));
-        }
-
-        let mut scene = RenderScene::default();
-        let mut scratch = RenderSceneScratch::default();
-        scene.extract_into_with_scratch(
-            &RenderSceneExtractParams {
-                world: &world,
-                camera: &camera,
-                asset_manager: &assets,
-                selected_entities: &selected,
-                active_entity: None,
-                spatial_grid: &grid,
-            },
-            &mut scratch,
-        );
-
-        assert_eq!(scene.cube_instances.len(), 1);
-        assert_eq!(
-            scene.cube_instances[0].instance.emissive,
-            [1.0, 4.0, 5.0, 1.0]
-        );
-        assert_eq!(
-            scene.light_uniform.point_light_count,
-            MAX_POINT_LIGHTS as u32
-        );
-        // Nearest valid light at x = 2.0 (intensity = 1.0) must come first.
-        assert_eq!(scene.light_uniform.point_lights[0].position_range[0], 2.0);
-        assert_eq!(scene.light_uniform.point_lights[0].color_intensity[3], 1.0);
-    }
-}
+#[path = "scene_tests.rs"]
+mod tests;

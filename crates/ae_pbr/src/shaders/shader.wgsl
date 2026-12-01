@@ -33,6 +33,13 @@ struct Light {
     point_lights: array<PointLight, 8>,
 }
 
+struct ReflectionProbeUniform {
+    center_radius: vec4<f32>,
+    box_min_enabled: vec4<f32>,
+    box_max_intensity: vec4<f32>,
+    params: vec4<f32>,
+}
+
 @group(1) @binding(0)
 var<uniform> light: Light;
 @group(1) @binding(1) var ibl_irradiance: texture_cube<f32>;
@@ -42,6 +49,8 @@ var<uniform> light: Light;
 @group(1) @binding(5) var gtao_texture: texture_2d<f32>;
 @group(1) @binding(6) var ssr_texture: texture_2d<f32>;
 @group(1) @binding(7) var screen_sampler: sampler;
+@group(1) @binding(8)
+var<uniform> probe_box: ReflectionProbeUniform;
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -224,19 +233,76 @@ fn evaluate_point_lights(world_pos: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     return total;
 }
 
-fn shade_pbr_surface(in: VertexOutput, albedo: vec3<f32>, surface_emissive: vec3<f32>) -> vec3<f32> {
+fn fresnel_schlick_roughness(cos_theta: f32, f0: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let one_minus_r = max(vec3<f32>(1.0 - roughness), f0);
+    return f0 + (one_minus_r - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
+fn parallax_correct_reflection(world_pos: vec3<f32>, refl: vec3<f32>) -> vec3<f32> {
+    if probe_box.box_min_enabled.w < 0.5 || probe_box.params.x < 0.5 {
+        return refl;
+    }
+    let sx = select(refl.x, select(1e-5, -1e-5, refl.x < 0.0), abs(refl.x) < 1e-5);
+    let sy = select(refl.y, select(1e-5, -1e-5, refl.y < 0.0), abs(refl.y) < 1e-5);
+    let sz = select(refl.z, select(1e-5, -1e-5, refl.z < 0.0), abs(refl.z) < 1e-5);
+    let inv_r = 1.0 / vec3<f32>(sx, sy, sz);
+    let t1 = (probe_box.box_max_intensity.xyz - world_pos) * inv_r;
+    let t2 = (probe_box.box_min_enabled.xyz - world_pos) * inv_r;
+    let tmax = max(t1, t2);
+    let t_hit = min(min(tmax.x, tmax.y), tmax.z);
+    let hit_pos = world_pos + refl * t_hit;
+    let delta = hit_pos - probe_box.center_radius.xyz;
+    let len_sq = dot(delta, delta);
+    if len_sq < 1e-8 {
+        return refl;
+    }
+    return delta * inverseSqrt(len_sq);
+}
+
+fn shade_pbr_surface(in: VertexOutput, uv: vec2<f32>, albedo: vec3<f32>, surface_emissive: vec3<f32>) -> vec3<f32> {
     if material.flags.x == 1u {
         return albedo + surface_emissive;
     }
 
     let normal = normalize(in.world_normal);
+    let view_dir = normalize(camera.camera_pos.xyz - in.world_pos);
+    let n_dot_v = max(dot(normal, view_dir), 1e-4);
     let light_dir = normalize(light.direction);
     let diff = max(dot(normal, light_dir), 0.0);
     let shadow = sample_shadow_pcf(in.world_pos);
 
+    let metallic = clamp(material.pbr_params.x, 0.0, 1.0);
+    let roughness = clamp(material.pbr_params.y, 0.04, 1.0);
+    let reflectance = clamp(material.pbr_params.z, 0.0, 1.0);
+    let ao_strength = clamp(material.pbr_params.w, 0.0, 1.0);
+    let dielectric_f0 = vec3<f32>(0.16 * reflectance * reflectance);
+    let f0 = mix(dielectric_f0, albedo, metallic);
+
+    var indirect_fill: vec3<f32>;
+    if (pbr_config.feature_flags & 1u) != 0u && pbr_config.ibl_intensity > 0.0 {
+        let f_ibl = fresnel_schlick_roughness(n_dot_v, f0, roughness);
+        let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
+        let irradiance = max(textureSampleLevel(ibl_irradiance, ibl_sampler, normal, 0.0).rgb, vec3<f32>(0.0));
+
+        let r_dir = parallax_correct_reflection(in.world_pos, reflect(-view_dir, normal));
+        let mip_lod = roughness * pbr_config.max_reflection_mip;
+        let prefiltered = max(textureSampleLevel(ibl_prefiltered, ibl_sampler, r_dir, mip_lod).rgb, vec3<f32>(0.0));
+        let brdf = textureSampleLevel(ibl_brdf_lut, ibl_sampler, vec2<f32>(n_dot_v, roughness), 0.0).rg;
+
+        let indirect_diffuse = kd_ibl * irradiance * albedo;
+        let indirect_specular = prefiltered * (f0 * brdf.x + brdf.y);
+        let ao_sample = textureSample(t_ao, s_material, uv).r;
+        let ao = mix(1.0, ao_sample, ao_strength);
+        let probe_gain = probe_box.box_max_intensity.w * pbr_config.ibl_intensity;
+        indirect_fill = (indirect_diffuse + indirect_specular) * (ao * probe_gain);
+    } else {
+        indirect_fill = light.ambient_color * albedo * (1.0 - metallic);
+    }
+
     let direct_sun = light.color * (diff * shadow);
     let point_fill = evaluate_point_lights(in.world_pos, normal);
-    var color_out = (light.ambient_color + direct_sun + point_fill) * albedo + surface_emissive;
+    let direct_diffuse_scale = 1.0 - metallic * 0.5;
+    var color_out = indirect_fill + (direct_sun + point_fill) * albedo * direct_diffuse_scale + surface_emissive;
 
     let fog_distance = light.fog_params.w;
     if fog_distance > 50.0 {
@@ -267,7 +333,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let albedo = in.color.rgb * material.base_color_factor.rgb * tex_color.rgb;
     let emissive = sample_surface_emissive(uv, in.emissive);
     let alpha = in.color.a * material.base_color_factor.a;
-    return vec4<f32>(shade_pbr_surface(in, albedo, emissive), alpha);
+    return vec4<f32>(shade_pbr_surface(in, uv, albedo, emissive), alpha);
 }
 
 @fragment
@@ -281,7 +347,7 @@ fn fs_cutout(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let albedo = in.color.rgb * material.base_color_factor.rgb * tex_color.rgb;
     let emissive = sample_surface_emissive(uv, in.emissive);
-    return vec4<f32>(shade_pbr_surface(in, albedo, emissive), 1.0);
+    return vec4<f32>(shade_pbr_surface(in, uv, albedo, emissive), 1.0);
 }
 
 @fragment
@@ -294,7 +360,7 @@ fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let albedo = in.color.rgb * material.base_color_factor.rgb * tex_color.rgb;
     let emissive = sample_surface_emissive(uv, in.emissive);
-    return vec4<f32>(shade_pbr_surface(in, albedo, emissive), alpha);
+    return vec4<f32>(shade_pbr_surface(in, uv, albedo, emissive), alpha);
 }
 
 @fragment

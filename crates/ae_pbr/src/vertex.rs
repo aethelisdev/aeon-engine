@@ -155,6 +155,8 @@ pub struct RenderInstanceItem {
     pub is_mirrored: bool,
     /// One-based index into `RenderScene::material_overrides` (`0` means no override).
     pub material_id: u32,
+    /// One-based index into `RenderScene::reflection_probes` (`0` means global sky IBL).
+    pub probe_id: u32,
 }
 
 impl RenderInstanceItem {
@@ -174,6 +176,7 @@ impl RenderInstanceItem {
             texture,
             is_mirrored,
             material_id: 0,
+            probe_id: 0,
         }
     }
 }

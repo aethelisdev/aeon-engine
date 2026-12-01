@@ -447,6 +447,7 @@ impl RenderState {
                                         instance_index: inst_idx,
                                         override_tex: item.texture,
                                         material_id: item.material_id,
+                                        probe_id: item.probe_id,
                                     },
                                 );
                             }
@@ -494,6 +495,7 @@ impl RenderState {
             .set_bloom_params(&self.queue, self.graphics_settings.to_bloom_params());
 
         self.prepare_frame_materials(scene, asset_manager);
+        self.prepare_ibl_and_probes(scene, asset_manager);
 
         let mut encoder = self
             .device
@@ -555,6 +557,7 @@ impl RenderState {
                 model_instances: &self.frame_scratch.model_instances,
                 transparent_model_draws: &self.frame_scratch.transparent_model_draws,
                 material_overrides: &scene.material_overrides,
+                reflection_probes: &scene.reflection_probes,
                 overlays,
                 asset_manager,
             },

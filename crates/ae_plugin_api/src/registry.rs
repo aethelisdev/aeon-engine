@@ -25,6 +25,8 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<Color>("Color", Color::default);
     registry.register_with_default::<Emissive>("Emissive", Emissive::default);
     registry.register_with_default::<PbrMaterial>("PbrMaterial", PbrMaterial::default);
+    registry.register_with_default::<ReflectionProbe>("ReflectionProbe", ReflectionProbe::default);
+    registry.register_with_default::<ReflectionProbe>("ReflectionProbe", ReflectionProbe::default);
     registry.register_with_default::<Light>("Light", Light::default);
     registry.register_with_default::<SpriteId>("SpriteId", SpriteId::default);
     registry.register_with_default::<ModelId>("ModelId", ModelId::default);

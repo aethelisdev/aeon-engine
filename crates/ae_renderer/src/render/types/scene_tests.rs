@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Unit tests for ECS [`super::RenderScene`] extraction, culling, scratch reuse, and probe assignment.
+
+use super::*;
+use crate::asset::AssetStorage;
+
+#[test]
+fn test_render_scene_extract_supports_sprite_renderer_and_skips_hidden_or_empty() {
+    let mut handles = AssetStorage::<()>::new();
+    let tex_handle = handles.insert(());
+
+    let mut world = ae_ecs::World::new();
+    let visible_ent = world.spawn((
+        ae_plugin_api::Position::new(0.0, 1.0, 0.0),
+        ae_plugin_api::SpriteRenderer {
+            texture: Some(tex_handle),
+            tint: [0.4, 0.6, 0.8, 0.9],
+            ..Default::default()
+        },
+    ));
+    let _hidden_ent = world.spawn((
+        ae_plugin_api::Position::new(1.0, 1.0, 0.0),
+        ae_plugin_api::Hidden,
+        ae_plugin_api::SpriteRenderer {
+            texture: Some(tex_handle),
+            ..Default::default()
+        },
+    ));
+    let _untextured_ent = world.spawn((
+        ae_plugin_api::Position::new(2.0, 1.0, 0.0),
+        ae_plugin_api::SpriteRenderer::default(),
+    ));
+
+    let camera = ae_camera::Camera {
+        position: cgmath::Point3::new(0.0, 1.0, 5.0),
+        yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 16.0 / 9.0,
+        fovy: 45.0,
+        znear: 0.1,
+        zfar: 1000.0,
+        mode: ae_camera::ProjectionMode::Perspective,
+        ortho_scale: 10.0,
+        target: cgmath::Point3::new(0.0, 1.0, 0.0),
+    };
+    let assets = crate::asset::AssetManager::new();
+    let selected = std::collections::HashSet::new();
+    let grid = ae_transform::SpatialGrid::new(128.0);
+
+    let scene = RenderScene::extract(&world, &camera, &assets, &selected, None, &grid);
+    assert!(scene.visible_entities.contains(&visible_ent));
+    assert_eq!(
+        scene.transparent_objs.len(),
+        1,
+        "SpriteRenderer with texture must extract into 3D transparent_objs even without SpriteId"
+    );
+    assert_eq!(scene.transparent_objs[0].1, tex_handle);
+    assert_eq!(scene.transparent_objs[0].2.color, [0.4, 0.6, 0.8, 0.9]);
+}
+
+#[test]
+fn test_extract_into_with_scratch_reuses_buffers_and_clears_stale_items() {
+    let mut handles = AssetStorage::<()>::new();
+    let tex_handle = handles.insert(());
+    let camera = ae_camera::Camera {
+        position: cgmath::Point3::new(0.0, 1.0, 5.0),
+        yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 16.0 / 9.0,
+        fovy: 45.0,
+        znear: 0.1,
+        zfar: 1000.0,
+        mode: ae_camera::ProjectionMode::Perspective,
+        ortho_scale: 10.0,
+        target: cgmath::Point3::new(0.0, 1.0, 0.0),
+    };
+    let assets = crate::asset::AssetManager::new();
+    let selected = std::collections::HashSet::new();
+    let grid = ae_transform::SpatialGrid::new(128.0);
+
+    let mut world = ae_ecs::World::new();
+    let ent = world.spawn((
+        ae_plugin_api::Position::new(0.0, 1.0, 0.0),
+        ae_plugin_api::SpriteRenderer {
+            texture: Some(tex_handle),
+            ..Default::default()
+        },
+    ));
+
+    let mut scene = RenderScene::default();
+    let mut scratch = RenderSceneScratch::default();
+    let params = RenderSceneExtractParams {
+        world: &world,
+        camera: &camera,
+        asset_manager: &assets,
+        selected_entities: &selected,
+        active_entity: None,
+        spatial_grid: &grid,
+    };
+
+    scene.extract_into_with_scratch(&params, &mut scratch);
+    assert_eq!(scene.transparent_objs.len(), 1);
+    assert!(scene.visible_entities.contains(&ent));
+    let ptr_first = scene.transparent_objs.as_ptr();
+    let cap_first = scene.transparent_objs.capacity();
+
+    // Re-extracting into the same scene preserves buffer allocation & yields identical state.
+    scene.extract_into_with_scratch(&params, &mut scratch);
+    assert_eq!(scene.transparent_objs.len(), 1);
+    assert_eq!(scene.transparent_objs.as_ptr(), ptr_first);
+    assert_eq!(scene.transparent_objs.capacity(), cap_first);
+
+    // Negative / empty world boundary must wipe prior frame entries without panicking.
+    let empty_world = ae_ecs::World::new();
+    let empty_params = RenderSceneExtractParams {
+        world: &empty_world,
+        camera: &camera,
+        asset_manager: &assets,
+        selected_entities: &selected,
+        active_entity: None,
+        spatial_grid: &grid,
+    };
+    scene.extract_into_with_scratch(&empty_params, &mut scratch);
+    assert!(scene.transparent_objs.is_empty());
+    assert!(scene.visible_entities.is_empty());
+    assert_eq!(scene.transparent_objs.capacity(), cap_first);
+}
+
+#[test]
+fn test_extract_emissive_nearest_lights_and_reflection_probe_priority() {
+    let camera = ae_camera::Camera {
+        position: cgmath::Point3::new(0.0, 1.0, -5.0),
+        yaw: cgmath::Rad(std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 16.0 / 9.0,
+        fovy: 45.0,
+        znear: 0.1,
+        zfar: 1000.0,
+        mode: ae_camera::ProjectionMode::Perspective,
+        ortho_scale: 10.0,
+        target: cgmath::Point3::new(0.0, 1.0, 0.0),
+    };
+    let assets = crate::asset::AssetManager::new();
+    let selected = std::collections::HashSet::new();
+    let grid = ae_transform::SpatialGrid::new(128.0);
+
+    let mut world = ae_ecs::World::new();
+    // Low-priority outer probe & high-priority inner probe overlapping at origin.
+    world.spawn((
+        ae_plugin_api::Position::new(0.0, 1.0, 0.0),
+        ae_plugin_api::ReflectionProbe {
+            extents: [20.0, 20.0, 20.0],
+            priority: 1,
+            ..Default::default()
+        },
+    ));
+    let inner_probe = world.spawn((
+        ae_plugin_api::Position::new(0.0, 1.0, 0.0),
+        ae_plugin_api::ReflectionProbe {
+            extents: [5.0, 5.0, 5.0],
+            priority: 10,
+            ..Default::default()
+        },
+    ));
+    world.spawn((
+        ae_plugin_api::Position::new(2.0, 1.0, 0.0),
+        ae_plugin_api::Shape::Cube,
+        ae_plugin_api::Emissive::new([0.2, 0.8, 1.0], 5.0),
+    ));
+    // Hidden + zero-intensity lights must be ignored cleanly.
+    world.spawn((
+        ae_plugin_api::Position::new(1.0, 1.0, 0.0),
+        ae_plugin_api::Hidden,
+        ae_light::Light {
+            intensity: 10.0,
+            ..Default::default()
+        },
+    ));
+    world.spawn((
+        ae_plugin_api::Position::new(1.5, 1.0, 0.0),
+        ae_light::Light {
+            intensity: 0.0,
+            ..Default::default()
+        },
+    ));
+    for i in 1..=10_u32 {
+        world.spawn((
+            ae_plugin_api::Position::new(i as f32 * 2.0, 1.0, 0.0),
+            ae_light::Light {
+                color: [1.0, 0.5, 0.0],
+                intensity: i as f32,
+                range: 20.0,
+                ..Default::default()
+            },
+        ));
+    }
+
+    let scene = RenderScene::extract(&world, &camera, &assets, &selected, None, &grid);
+    assert_eq!(scene.cube_instances.len(), 1);
+    assert_eq!(
+        scene.cube_instances[0].instance.emissive,
+        [1.0, 4.0, 5.0, 1.0]
+    );
+    assert_eq!(scene.reflection_probes.len(), 2);
+    assert_eq!(
+        scene.reflection_probes[0].entity_bits,
+        inner_probe.to_bits().get()
+    );
+    assert_eq!(scene.cube_instances[0].probe_id, 1);
+    assert_eq!(
+        scene.light_uniform.point_light_count,
+        MAX_POINT_LIGHTS as u32
+    );
+    assert_eq!(scene.light_uniform.point_lights[0].position_range[0], 2.0);
+    assert_eq!(scene.light_uniform.point_lights[0].color_intensity[3], 1.0);
+}

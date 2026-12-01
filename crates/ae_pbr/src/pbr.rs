@@ -186,6 +186,68 @@ pub(crate) fn create_pbr_pipelines(
     }
 }
 
+/// 1x-MSAA HDR `Rgba16Float` pipelines used for offline/dirty cubemap capture on local reflection probes.
+pub struct ProbeCapturePipelines {
+    /// Fullscreen procedural sky capture pipeline targeting 1x `Rgba16Float` cubemap faces.
+    pub sky_1x: wgpu::RenderPipeline,
+    /// Opaque PBR capture pipeline (`FrontFace::Ccw`) for inverted-parity probe captures.
+    pub pbr_1x_ccw: wgpu::RenderPipeline,
+    /// Opaque PBR capture pipeline (`FrontFace::Cw`) for standard-winding meshes inside cubemap faces.
+    pub pbr_1x_cw: wgpu::RenderPipeline,
+}
+
+impl ProbeCapturePipelines {
+    /// Compiles single-sampled HDR cubemap capture pipelines compatible with `CubemapTarget`.
+    #[must_use]
+    pub fn new(
+        device: &wgpu::Device,
+        camera_bgl: &wgpu::BindGroupLayout,
+        light_bgl: &wgpu::BindGroupLayout,
+        shadow_bgl: &wgpu::BindGroupLayout,
+        material_bgl: &wgpu::BindGroupLayout,
+        sky_bgl: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let sky_1x = crate::sky::create_sky_pipeline(device, camera_bgl, sky_bgl, format, 1);
+
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/shader.wgsl"));
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Probe Capture PBR Pipeline Layout"),
+            bind_group_layouts: &[
+                Some(camera_bgl),
+                Some(light_bgl),
+                Some(shadow_bgl),
+                Some(material_bgl),
+            ],
+            immediate_size: 0,
+        });
+        let make_pbr = |label: &str, front_face: wgpu::FrontFace| {
+            build_pbr_variant(
+                device,
+                &layout,
+                &shader,
+                format,
+                1,
+                PbrVariantSpec {
+                    label,
+                    fragment_entry: "fs_main",
+                    blend: wgpu::BlendState::REPLACE,
+                    front_face,
+                    cull_mode: Some(wgpu::Face::Back),
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    depth_write_enabled: true,
+                    depth_bias: wgpu::DepthBiasState::default(),
+                },
+            )
+        };
+        Self {
+            sky_1x,
+            pbr_1x_ccw: make_pbr("Probe PBR CCW 1x", wgpu::FrontFace::Ccw),
+            pbr_1x_cw: make_pbr("Probe PBR CW 1x", wgpu::FrontFace::Cw),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::wireframe_pipeline_spec;

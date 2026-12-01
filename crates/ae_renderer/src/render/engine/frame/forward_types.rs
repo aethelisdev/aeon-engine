@@ -37,6 +37,8 @@ pub struct TransparentSubmeshDraw {
     pub override_tex: Option<crate::asset::AssetHandle>,
     /// One-based index into `RenderScene::material_overrides` (`0` means no override).
     pub material_id: u32,
+    /// One-based index into `RenderScene::reflection_probes` (`0` means global sky IBL).
+    pub probe_id: u32,
 }
 
 /// Context parameters required for executing the forward geometry and lighting pass.
@@ -81,6 +83,8 @@ pub struct ForwardPassContext<'a> {
     pub transparent_model_draws: &'a [TransparentSubmeshDraw],
     /// Per-entity ECS [`ae_plugin_api::PbrMaterial`] overrides indexed by `material_id - 1`.
     pub material_overrides: &'a [ae_plugin_api::PbrMaterial],
+    /// Baked local reflection probes ordered by priority (`probe_id = 0` uses global sky IBL).
+    pub reflection_probes: &'a [crate::render::types::ExtractedReflectionProbe],
     /// Active viewport overlays (gizmos, bounds, debug visuals).
     pub overlays: &'a [&'a dyn crate::render::types::OverlayRenderer],
     /// Reference to the central asset manager for texture and mesh resolution.
@@ -105,6 +109,7 @@ pub(crate) enum ActivePipeline {
 #[derive(Default)]
 pub(crate) struct RenderPassTracker {
     pipeline: Option<ActivePipeline>,
+    bound_light_probe: Option<u32>,
     bound_material_id: Option<u64>,
     bound_model: Option<crate::asset::AssetHandle>,
 }
@@ -121,6 +126,24 @@ impl RenderPassTracker {
             pass.set_pipeline(pipeline);
             self.pipeline = Some(pipeline_kind);
         }
+    }
+
+    #[inline]
+    pub(crate) fn bind_light_probe<'a>(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'a>,
+        probe_id: u32,
+        bind_group: &'a wgpu::BindGroup,
+    ) {
+        if self.bound_light_probe != Some(probe_id) {
+            pass.set_bind_group(1, bind_group, &[]);
+            self.bound_light_probe = Some(probe_id);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn reset_light_probe(&mut self) {
+        self.bound_light_probe = None;
     }
 
     #[inline]

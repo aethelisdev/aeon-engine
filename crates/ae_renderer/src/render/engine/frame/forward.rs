@@ -129,8 +129,9 @@ impl RenderState {
         pass.set_bind_group(1, &self.uniforms.sky_bind_group, &[]);
         pass.draw(0..3, 0..1);
 
-        // Restore light group for geometry passes
-        pass.set_bind_group(1, &self.uniforms.light_bind_group, &[]);
+        // Restore global light/IBL group for geometry passes
+        tracker.reset_light_probe();
+        tracker.bind_light_probe(&mut pass, 0, &self.uniforms.light_bind_group);
 
         // --- GRID ---
         if ctx.options.grid_enabled {
@@ -283,10 +284,12 @@ impl RenderState {
                 let start = cur;
                 let tex_h = instances[cur].texture;
                 let mat_id = instances[cur].material_id;
+                let probe_id = instances[cur].probe_id;
                 let mirrored = instances[cur].is_mirrored;
                 while cur < instances.len()
                     && instances[cur].texture == tex_h
                     && instances[cur].material_id == mat_id
+                    && instances[cur].probe_id == probe_id
                     && instances[cur].is_mirrored == mirrored
                 {
                     cur += 1;
@@ -307,6 +310,15 @@ impl RenderState {
                     );
                 }
 
+                tracker.bind_light_probe(
+                    pass,
+                    probe_id,
+                    self.probe_cache.bind_group_for_probe_id(
+                        probe_id,
+                        ctx.reflection_probes,
+                        &self.uniforms.light_bind_group,
+                    ),
+                );
                 self.bind_surface_material(
                     pass,
                     tracker,
@@ -365,10 +377,12 @@ impl RenderState {
                 let start = cur;
                 let override_tex = instances[cur].texture;
                 let mat_id = instances[cur].material_id;
+                let probe_id = instances[cur].probe_id;
                 let mirrored = instances[cur].is_mirrored;
                 while cur < instances.len()
                     && instances[cur].texture == override_tex
                     && instances[cur].material_id == mat_id
+                    && instances[cur].probe_id == probe_id
                     && instances[cur].is_mirrored == mirrored
                 {
                     cur += 1;
@@ -403,6 +417,15 @@ impl RenderState {
                     );
                 }
 
+                tracker.bind_light_probe(
+                    pass,
+                    probe_id,
+                    self.probe_cache.bind_group_for_probe_id(
+                        probe_id,
+                        ctx.reflection_probes,
+                        &self.uniforms.light_bind_group,
+                    ),
+                );
                 let offset_bytes = ((batch.buffer_offset + start) * INSTANCE_SIZE) as u64;
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
 
@@ -485,6 +508,15 @@ impl RenderState {
                 continue;
             }
             let submesh = &model.submeshes[draw.submesh_index];
+            tracker.bind_light_probe(
+                pass,
+                draw.probe_id,
+                self.probe_cache.bind_group_for_probe_id(
+                    draw.probe_id,
+                    ctx.reflection_probes,
+                    &self.uniforms.light_bind_group,
+                ),
+            );
             self.bind_surface_material(
                 pass,
                 tracker,

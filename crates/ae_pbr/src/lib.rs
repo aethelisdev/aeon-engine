@@ -5,6 +5,7 @@
 //! pipelines alongside WebGPU scene uniform managers and vertex/instance buffer layouts.
 
 pub mod grid;
+pub mod ibl;
 pub mod manager;
 pub mod material;
 pub mod pbr;
@@ -15,11 +16,16 @@ pub mod sprite;
 pub mod uniforms;
 pub mod vertex;
 
+pub use ibl::{
+    IblEnvironmentSystem, IblResolution, PREFILTER_MIP_COUNT, ReflectionProbeUniform,
+    cubemap_face_view_proj, parallax_correct_reflection,
+};
 pub use manager::{PipelineConfigParams, PipelineManager};
 pub use material::{
     PbrDebugView, PbrFeatureFlags, PbrGlobalConfigUniform, PbrMaterialUniform, PbrQualityTier,
     create_material_bind_group_layout, material_texture_mask,
 };
+pub use pbr::ProbeCapturePipelines;
 pub use shadow_system::{ShadowCascadePass, ShadowSystem};
 pub use uniforms::SceneUniforms;
 pub use vertex::{

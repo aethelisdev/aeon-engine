@@ -5,9 +5,11 @@
 
 pub mod material_cache;
 pub mod model;
+pub mod probe_cache;
 pub mod shader;
 pub mod texture;
 
 pub use material_cache::*;
 pub use model::*;
+pub use probe_cache::*;
 pub use texture::*;

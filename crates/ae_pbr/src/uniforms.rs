@@ -3,11 +3,12 @@
 
 //! GPU uniform buffer and bind-group manager for camera, lighting, PBR config, sky, and materials.
 
+use crate::ibl::ReflectionProbeUniform;
 use crate::material::{PbrGlobalConfigUniform, create_material_bind_group_layout};
 use ae_light::{EnvironmentLightConfig, LightUniform, SkyUniform, evaluate_environment};
 use wgpu::util::DeviceExt;
 
-/// Owned fallback texture views and samplers bound into `@group(1)` alongside scene lighting
+/// Owned fallback texture views, probe buffer, and samplers bound into `@group(1)` alongside scene lighting
 /// until IBL (Stage 3) and GTAO/SSR (Stage 5) replace them with live render targets.
 struct EnvironmentFallbackBindings {
     ibl_irradiance_view: wgpu::TextureView,
@@ -17,6 +18,7 @@ struct EnvironmentFallbackBindings {
     gtao_view: wgpu::TextureView,
     ssr_view: wgpu::TextureView,
     screen_sampler: wgpu::Sampler,
+    global_probe_buffer: wgpu::Buffer,
 }
 
 impl EnvironmentFallbackBindings {
@@ -49,6 +51,11 @@ impl EnvironmentFallbackBindings {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
+        let global_probe_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Global Sky ReflectionProbe Buffer"),
+            contents: bytemuck::bytes_of(&ReflectionProbeUniform::global_sky()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
 
         Self {
             ibl_irradiance_view: black_cube,
@@ -58,6 +65,7 @@ impl EnvironmentFallbackBindings {
             gtao_view: gtao,
             ssr_view: ssr,
             screen_sampler,
+            global_probe_buffer,
         }
     }
 }
@@ -290,6 +298,74 @@ fn create_light_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayou
             sampled_tex(5, wgpu::TextureViewDimension::D2),
             sampled_tex(6, wgpu::TextureViewDimension::D2),
             filtering_sampler(7),
+            wgpu::BindGroupLayoutEntry {
+                binding: 8,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    })
+}
+
+struct LightBindGroupResources<'a> {
+    light_buffer: &'a wgpu::Buffer,
+    irradiance_view: &'a wgpu::TextureView,
+    prefiltered_view: &'a wgpu::TextureView,
+    brdf_lut_view: &'a wgpu::TextureView,
+    probe_buffer: &'a wgpu::Buffer,
+    env: &'a EnvironmentFallbackBindings,
+}
+
+fn assemble_light_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    res: &LightBindGroupResources<'_>,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("light_bind_group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: res.light_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(res.irradiance_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(res.prefiltered_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(res.brdf_lut_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(&res.env.ibl_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&res.env.gtao_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(&res.env.ssr_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::Sampler(&res.env.screen_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: res.probe_buffer.as_entire_binding(),
+            },
         ],
     })
 }
@@ -300,44 +376,18 @@ fn build_light_bind_group(
     light_buffer: &wgpu::Buffer,
     env: &EnvironmentFallbackBindings,
 ) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("light_bind_group"),
+    assemble_light_bind_group(
+        device,
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: light_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(&env.ibl_irradiance_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(&env.ibl_prefiltered_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(&env.ibl_brdf_lut_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::Sampler(&env.ibl_sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::TextureView(&env.gtao_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: wgpu::BindingResource::TextureView(&env.ssr_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 7,
-                resource: wgpu::BindingResource::Sampler(&env.screen_sampler),
-            },
-        ],
-    })
+        &LightBindGroupResources {
+            light_buffer,
+            irradiance_view: &env.ibl_irradiance_view,
+            prefiltered_view: &env.ibl_prefiltered_view,
+            brdf_lut_view: &env.ibl_brdf_lut_view,
+            probe_buffer: &env.global_probe_buffer,
+            env,
+        },
+    )
 }
 
 impl SceneUniforms {
@@ -443,6 +493,77 @@ impl SceneUniforms {
             0,
             bytemuck::cast_slice(&[self.pbr_config_uniform]),
         );
+    }
+
+    /// Replaces global `@group(1)` IBL texture views with live Split-Sum cubemaps and BRDF LUT.
+    pub fn set_global_ibl(
+        &mut self,
+        device: &wgpu::Device,
+        irradiance_view: &wgpu::TextureView,
+        prefiltered_view: &wgpu::TextureView,
+        brdf_lut_view: &wgpu::TextureView,
+    ) {
+        self.light_bind_group = assemble_light_bind_group(
+            device,
+            &self.light_bind_group_layout,
+            &LightBindGroupResources {
+                light_buffer: &self.light_buffer,
+                irradiance_view,
+                prefiltered_view,
+                brdf_lut_view,
+                probe_buffer: &self._env_fallbacks.global_probe_buffer,
+                env: &self._env_fallbacks,
+            },
+        );
+    }
+
+    /// Creates a localized `@group(1)` bind group overriding IBL cubemaps and parallax volume
+    /// bounds for a captured [`ae_plugin_api::ReflectionProbe`].
+    #[must_use]
+    pub fn create_probe_light_bind_group(
+        &self,
+        device: &wgpu::Device,
+        irradiance_view: &wgpu::TextureView,
+        prefiltered_view: &wgpu::TextureView,
+        brdf_lut_view: &wgpu::TextureView,
+        probe_buffer: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        assemble_light_bind_group(
+            device,
+            &self.light_bind_group_layout,
+            &LightBindGroupResources {
+                light_buffer: &self.light_buffer,
+                irradiance_view,
+                prefiltered_view,
+                brdf_lut_view,
+                probe_buffer,
+                env: &self._env_fallbacks,
+            },
+        )
+    }
+
+    /// Creates a `@group(0)` camera bind group for an auxiliary camera buffer (such as a probe face
+    /// capture view) paired with the live global PBR config uniform buffer.
+    #[must_use]
+    pub fn create_camera_bind_group(
+        &self,
+        device: &wgpu::Device,
+        camera_buffer: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Auxiliary Camera BindGroup"),
+            layout: &self.camera_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.pbr_config_buffer.as_entire_binding(),
+                },
+            ],
+        })
     }
 
     /// Synchronizes procedural sky, directional light, and dynamic point lights into GPU uniforms.

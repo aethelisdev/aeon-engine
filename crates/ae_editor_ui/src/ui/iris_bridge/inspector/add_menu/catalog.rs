@@ -32,6 +32,7 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"Light" => CascadingMenuIcon::Texture(ICON_LIGHT),
         b"Emissive" => CascadingMenuIcon::Text("✨"),
         b"PbrMaterial" => CascadingMenuIcon::Text("🎨"),
+        b"ReflectionProbe" => CascadingMenuIcon::Text("🔮"),
         b"ModelId" => CascadingMenuIcon::Texture(ICON_CUBE),
         b"Shape" => CascadingMenuIcon::Texture(ICON_CUBE),
         b"LodGroup" => CascadingMenuIcon::Texture(ICON_EYE_OPEN),

@@ -269,6 +269,12 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         ae_plugin_api::PbrMaterial
     ),
     builtin_entry!(
+        "ReflectionProbe",
+        "Reflection Probe",
+        Rendering,
+        ae_plugin_api::ReflectionProbe
+    ),
+    builtin_entry!(
         "ModelId",
         "3D Model / Mesh",
         Rendering,
@@ -386,8 +392,8 @@ mod tests {
     fn test_all_builtin_components_spawn_detect_and_remove() {
         assert_eq!(
             BUILTIN_COMPONENTS.len(),
-            34,
-            "Built-in catalog must contain exactly 34 attachable ECS components"
+            35,
+            "Built-in catalog must contain exactly 35 attachable ECS components"
         );
 
         for entry in BUILTIN_COMPONENTS {

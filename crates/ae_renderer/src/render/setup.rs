@@ -177,7 +177,26 @@ impl RenderState {
             target: cgmath::Point3::new(0.0, 0.0, 0.0),
         };
 
-        let uniforms = ae_pbr::SceneUniforms::new(&device, &queue, &camera);
+        let mut uniforms = ae_pbr::SceneUniforms::new(&device, &queue, &camera);
+        uniforms.update_environment(
+            &queue,
+            &graphics_settings.to_environment_light_config(),
+            &ae_light::LightUniform::default(),
+        );
+        let ibl_system = ae_pbr::IblEnvironmentSystem::new(
+            &device,
+            &queue,
+            &uniforms.sky_bind_group_layout,
+            &uniforms.sky_bind_group,
+            &uniforms.sky_uniform,
+            ae_pbr::IblResolution::Medium128,
+        );
+        uniforms.set_global_ibl(
+            &device,
+            ibl_system.irradiance_view(),
+            ibl_system.prefiltered_view(),
+            &ibl_system.brdf_lut_view,
+        );
         let geometry = crate::render::primitives::GeometrySystem::new(&device);
 
         let shadow = ae_pbr::ShadowSystem::new(
@@ -235,6 +254,7 @@ impl RenderState {
             &queue,
             &uniforms.material_bind_group_layout,
         );
+        let probe_cache = crate::render::resources::ReflectionProbeCache::new();
 
         let adapter_info = adapter.get_info();
 
@@ -251,6 +271,8 @@ impl RenderState {
             geometry,
             default_white_texture,
             material_cache,
+            ibl_system,
+            probe_cache,
             post_process,
             shadow,
             outline,
