@@ -141,24 +141,32 @@ impl CameraViewOrientation {
     }
 }
 
-/// Shading display mode presentation.
+/// Shading and diagnostic buffer display mode presentation in the top-left Viewport pill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShadingViewMode {
-    /// Lit PBR shading mode.
+    /// Standard full PBR lit shading mode.
     Lit,
-    /// Wireframe overlay mode.
+    /// Wireframe edge overlay mode.
     Wireframe,
+    /// Shader intermediate G-buffer / lighting diagnostic channel.
+    Debug(ae_renderer::graphics_settings::PbrDebugView),
 }
 
 impl ShadingViewMode {
-    /// Constructs shading mode presentation from wireframe active flag.
+    /// Resolves active shading presentation from `wireframe_enabled` and `debug_view`.
     #[inline]
     #[must_use]
-    pub const fn from_wireframe(wireframe_enabled: bool) -> Self {
+    pub const fn resolve(
+        wireframe_enabled: bool,
+        debug_view: ae_renderer::graphics_settings::PbrDebugView,
+    ) -> Self {
+        use ae_renderer::graphics_settings::PbrDebugView;
         if wireframe_enabled {
             Self::Wireframe
-        } else {
+        } else if matches!(debug_view, PbrDebugView::Lit) {
             Self::Lit
+        } else {
+            Self::Debug(debug_view)
         }
     }
 
@@ -166,19 +174,40 @@ impl ShadingViewMode {
     #[inline]
     #[must_use]
     pub const fn label(&self) -> &'static str {
+        use ae_renderer::graphics_settings::PbrDebugView;
         match self {
             Self::Lit => "Lit",
             Self::Wireframe => "Wireframe",
+            Self::Debug(PbrDebugView::Lit) => "Lit",
+            Self::Debug(PbrDebugView::Albedo) => "Albedo",
+            Self::Debug(PbrDebugView::Normals) => "Normals",
+            Self::Debug(PbrDebugView::Roughness) => "Roughness",
+            Self::Debug(PbrDebugView::Metallic) => "Metallic",
+            Self::Debug(PbrDebugView::AmbientOcclusion) => "AO",
+            Self::Debug(PbrDebugView::IblOnly) => "IBL",
+            Self::Debug(PbrDebugView::Emissive) => "Emissive",
+            Self::Debug(PbrDebugView::GtaoOnly) => "GTAO",
+            Self::Debug(PbrDebugView::SsrOnly) => "SSR",
+            Self::Debug(PbrDebugView::ShadowCascades) => "Cascades",
         }
     }
 
-    /// Returns button width in logical points.
+    /// Returns button width in logical points sized cleanly to fit the active caption.
     #[inline]
     #[must_use]
     pub const fn width(&self) -> f32 {
+        use ae_renderer::graphics_settings::PbrDebugView;
         match self {
-            Self::Lit => 62.0,
-            Self::Wireframe => 96.0,
+            Self::Lit | Self::Debug(PbrDebugView::Lit) => 62.0,
+            Self::Debug(PbrDebugView::AmbientOcclusion | PbrDebugView::IblOnly) => 64.0,
+            Self::Debug(PbrDebugView::GtaoOnly | PbrDebugView::SsrOnly) => 76.0,
+            Self::Debug(
+                PbrDebugView::Albedo
+                | PbrDebugView::Normals
+                | PbrDebugView::Metallic
+                | PbrDebugView::Emissive,
+            ) => 92.0,
+            _ => 98.0,
         }
     }
 
@@ -187,8 +216,8 @@ impl ShadingViewMode {
     #[must_use]
     pub const fn icon_uv(&self) -> [f32; 4] {
         match self {
-            Self::Lit => crate::ui::iris_bridge::icons::ICON_LIGHT,
             Self::Wireframe => crate::ui::iris_bridge::icons::ICON_WIREFRAME,
+            Self::Lit | Self::Debug(_) => crate::ui::iris_bridge::icons::ICON_LIGHT,
         }
     }
 
@@ -203,20 +232,36 @@ impl ShadingViewMode {
 /// Returns the exact required pixel width of the View Modes group container (including 2px border and 1px divider).
 #[inline]
 #[must_use]
-pub fn view_modes_group_width(camera: &Camera, wireframe_enabled: bool, is_2d: bool) -> f32 {
+pub fn view_modes_group_width(
+    camera: &Camera,
+    wireframe_enabled: bool,
+    debug_view: ae_renderer::graphics_settings::PbrDebugView,
+    is_2d: bool,
+) -> f32 {
     CameraViewOrientation::from_camera(camera, is_2d).width()
         + if is_2d {
             2.0
         } else {
-            1.0 + ShadingViewMode::from_wireframe(wireframe_enabled).width() + 2.0
+            1.0 + ShadingViewMode::resolve(wireframe_enabled, debug_view).width() + 2.0
         }
 }
 
 /// Returns the total required width for the floating toolbar strip.
 #[inline]
 #[must_use]
-pub fn toolbar_total_width(camera: &Camera, wireframe_enabled: bool, is_2d: bool) -> f32 {
-    view_modes_group_width(camera, wireframe_enabled, is_2d) + 8.0 + 140.0 + 8.0 + 32.0 + 8.0 + 84.0
+pub fn toolbar_total_width(
+    camera: &Camera,
+    wireframe_enabled: bool,
+    debug_view: ae_renderer::graphics_settings::PbrDebugView,
+    is_2d: bool,
+) -> f32 {
+    view_modes_group_width(camera, wireframe_enabled, debug_view, is_2d)
+        + 8.0
+        + 140.0
+        + 8.0
+        + 32.0
+        + 8.0
+        + 84.0
 }
 
 #[cfg(test)]

@@ -162,6 +162,7 @@ pub fn build_viewport_hud_scope(
             frame.camera,
             frame.editor_state,
             frame.snapping_settings,
+            frame.graphics_settings.pbr.debug_view,
             frame.is_2d_mode,
             action_bus,
         );

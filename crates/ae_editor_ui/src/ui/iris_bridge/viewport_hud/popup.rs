@@ -28,10 +28,44 @@ pub const CAMERA_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     AnchoredSelectOption::new(TAG_POPUP_CAMERA_GROUP.indexed(4).raw(), "📐", "Right"),
 ];
 
-/// Option rows displayed inside the Viewport Shading Mode dropdown.
+/// Option rows displayed inside the Viewport Shading & PBR Buffer Debug dropdown.
 pub const SHADING_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(0).raw(), "💡", "Lit"),
     AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(1).raw(), "🕸", "Wireframe"),
+    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(2).raw(), "🎨", "Albedo"),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(3).raw(),
+        "🧭",
+        "World Normals",
+    ),
+    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(4).raw(), "🧱", "Roughness"),
+    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(5).raw(), "🔩", "Metallic"),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(6).raw(),
+        "🌒",
+        "Combined AO",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(7).raw(),
+        "🌤️",
+        "IBL Reflection",
+    ),
+    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(8).raw(), "✨", "Emissive"),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(9).raw(),
+        "🕳️",
+        "GTAO Buffer",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(10).raw(),
+        "🪞",
+        "SSR Buffer",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(11).raw(),
+        "🌓",
+        "Shadow Cascades",
+    ),
 ];
 
 /// Option rows displayed inside the Viewport Grid Snap dropdown.
@@ -61,11 +95,30 @@ pub fn camera_mode_selected_index(camera: &Camera, is_2d: bool) -> Option<usize>
     }
 }
 
-/// Returns the active checkmark index for the Shading Mode dropdown.
+/// Returns the active checkmark index for the Shading Mode & PBR Debug dropdown.
 #[inline]
 #[must_use]
-pub fn shading_mode_selected_index(wireframe_enabled: bool) -> Option<usize> {
-    Some(usize::from(wireframe_enabled))
+pub const fn shading_mode_selected_index(
+    wireframe_enabled: bool,
+    debug_view: ae_renderer::graphics_settings::PbrDebugView,
+) -> Option<usize> {
+    use ae_renderer::graphics_settings::PbrDebugView;
+    if wireframe_enabled {
+        return Some(1);
+    }
+    Some(match debug_view {
+        PbrDebugView::Lit => 0,
+        PbrDebugView::Albedo => 2,
+        PbrDebugView::Normals => 3,
+        PbrDebugView::Roughness => 4,
+        PbrDebugView::Metallic => 5,
+        PbrDebugView::AmbientOcclusion => 6,
+        PbrDebugView::IblOnly => 7,
+        PbrDebugView::Emissive => 8,
+        PbrDebugView::GtaoOnly => 9,
+        PbrDebugView::SsrOnly => 10,
+        PbrDebugView::ShadowCascades => 11,
+    })
 }
 
 /// Returns the active checkmark index for the Grid Snap dropdown.
@@ -114,13 +167,28 @@ pub fn resolve_camera_mode_action(index: usize, camera: &Camera) -> Option<Engin
     }
 }
 
-/// Translates a Shading Mode dropdown selection into [`EngineUiAction::SetWireframe`].
+/// Translates a Shading Mode / PBR Debug dropdown selection into [`EngineUiAction`].
 #[inline]
 #[must_use]
 pub const fn resolve_shading_mode_action(index: usize) -> Option<EngineUiAction> {
+    use ae_renderer::graphics_settings::PbrDebugView;
     match index {
-        0 => Some(EngineUiAction::SetWireframe(false)),
+        0 => Some(EngineUiAction::SetPbrDebugView(PbrDebugView::Lit)),
         1 => Some(EngineUiAction::SetWireframe(true)),
+        2 => Some(EngineUiAction::SetPbrDebugView(PbrDebugView::Albedo)),
+        3 => Some(EngineUiAction::SetPbrDebugView(PbrDebugView::Normals)),
+        4 => Some(EngineUiAction::SetPbrDebugView(PbrDebugView::Roughness)),
+        5 => Some(EngineUiAction::SetPbrDebugView(PbrDebugView::Metallic)),
+        6 => Some(EngineUiAction::SetPbrDebugView(
+            PbrDebugView::AmbientOcclusion,
+        )),
+        7 => Some(EngineUiAction::SetPbrDebugView(PbrDebugView::IblOnly)),
+        8 => Some(EngineUiAction::SetPbrDebugView(PbrDebugView::Emissive)),
+        9 => Some(EngineUiAction::SetPbrDebugView(PbrDebugView::GtaoOnly)),
+        10 => Some(EngineUiAction::SetPbrDebugView(PbrDebugView::SsrOnly)),
+        11 => Some(EngineUiAction::SetPbrDebugView(
+            PbrDebugView::ShadowCascades,
+        )),
         _ => None,
     }
 }
@@ -315,5 +383,50 @@ mod tests {
                 .any(|s| s.text.as_ref() == "1.0m"),
             "Dropdown option labels must be collected cleanly"
         );
+    }
+
+    #[test]
+    fn test_resolve_shading_mode_debug_channels_and_out_of_bounds() {
+        use crate::ui::iris_bridge::viewport_hud::types::ShadingViewMode;
+        use ae_renderer::graphics_settings::PbrDebugView;
+
+        assert_eq!(SHADING_MODE_OPTIONS.len(), 12);
+        assert!(matches!(
+            resolve_shading_mode_action(0),
+            Some(EngineUiAction::SetPbrDebugView(PbrDebugView::Lit))
+        ));
+        assert!(matches!(
+            resolve_shading_mode_action(1),
+            Some(EngineUiAction::SetWireframe(true))
+        ));
+        assert!(matches!(
+            resolve_shading_mode_action(2),
+            Some(EngineUiAction::SetPbrDebugView(PbrDebugView::Albedo))
+        ));
+        assert!(matches!(
+            resolve_shading_mode_action(9),
+            Some(EngineUiAction::SetPbrDebugView(PbrDebugView::GtaoOnly))
+        ));
+        assert!(matches!(
+            resolve_shading_mode_action(11),
+            Some(EngineUiAction::SetPbrDebugView(
+                PbrDebugView::ShadowCascades
+            ))
+        ));
+        assert!(resolve_shading_mode_action(12).is_none());
+
+        assert_eq!(
+            shading_mode_selected_index(true, PbrDebugView::Normals),
+            Some(1)
+        );
+        assert_eq!(
+            shading_mode_selected_index(false, PbrDebugView::SsrOnly),
+            Some(10)
+        );
+        assert_eq!(
+            ShadingViewMode::resolve(false, PbrDebugView::GtaoOnly).label(),
+            "GTAO"
+        );
+        assert!(ShadingViewMode::resolve(false, PbrDebugView::ShadowCascades).width() >= 90.0);
     }
 }

@@ -50,12 +50,18 @@ fn build_view_modes_group(
     tb: &mut irisui::widgets::declarative::ToolbarScope<'_, '_>,
     camera: &Camera,
     wireframe_enabled: bool,
+    debug_view: ae_renderer::graphics_settings::PbrDebugView,
     is_2d: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     tb.group_styled(
         ToolbarGroup::new()
-            .width(view_modes_group_width(camera, wireframe_enabled, is_2d))
+            .width(view_modes_group_width(
+                camera,
+                wireframe_enabled,
+                debug_view,
+                is_2d,
+            ))
             .gap(0.0)
             .background(Color::rgba(0.08, 0.09, 0.12, 0.92))
             .border_color(Color::rgba(0.24, 0.26, 0.32, 0.85))
@@ -98,17 +104,19 @@ fn build_view_modes_group(
                 AnchoredSelectPillSpec {
                     popup_name: "ShadingModeDropdown",
                     tag: TAG_VIEWPORT_SHADING_MODE,
-                    label: ShadingViewMode::from_wireframe(wireframe_enabled).label(),
+                    label: ShadingViewMode::resolve(wireframe_enabled, debug_view).label(),
                     trigger_style: SelectPillTriggerStyle::Mode {
-                        icon_uv: Some(ShadingViewMode::from_wireframe(wireframe_enabled).icon_uv()),
-                        width: ShadingViewMode::from_wireframe(wireframe_enabled).width(),
-                        corner_radii: ShadingViewMode::from_wireframe(wireframe_enabled)
+                        icon_uv: Some(
+                            ShadingViewMode::resolve(wireframe_enabled, debug_view).icon_uv(),
+                        ),
+                        width: ShadingViewMode::resolve(wireframe_enabled, debug_view).width(),
+                        corner_radii: ShadingViewMode::resolve(wireframe_enabled, debug_view)
                             .corner_radii(),
                     },
-                    popup_width: 124.0,
+                    popup_width: 176.0,
                     placement: PopupPlacement::Below,
                     options: SHADING_MODE_OPTIONS,
-                    selected_index: shading_mode_selected_index(wireframe_enabled),
+                    selected_index: shading_mode_selected_index(wireframe_enabled, debug_view),
                 },
                 |idx| emit_opt_action(action_bus, resolve_shading_mode_action(idx)),
             );
@@ -185,6 +193,7 @@ pub fn build_viewport_toolbar(
     camera: &Camera,
     editor_state: &EditorState,
     snapping: &SnapSettings,
+    debug_view: ae_renderer::graphics_settings::PbrDebugView,
     is_2d: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
@@ -192,6 +201,7 @@ pub fn build_viewport_toolbar(
         .width(toolbar_total_width(
             camera,
             editor_state.wireframe_enabled,
+            debug_view,
             is_2d,
         ))
         .transparent()
@@ -201,6 +211,7 @@ pub fn build_viewport_toolbar(
                 tb,
                 camera,
                 editor_state.wireframe_enabled,
+                debug_view,
                 is_2d,
                 action_bus,
             );
@@ -285,6 +296,7 @@ mod tests {
             &camera,
             &editor_state,
             &snapping,
+            ae_renderer::graphics_settings::PbrDebugView::Lit,
             false,
             &mut bus,
         );
@@ -315,6 +327,7 @@ mod tests {
             &camera,
             &editor_state,
             &snapping,
+            ae_renderer::graphics_settings::PbrDebugView::Lit,
             false,
             &mut bus,
         );
@@ -344,6 +357,7 @@ mod tests {
             &camera,
             &editor_state,
             &snapping,
+            ae_renderer::graphics_settings::PbrDebugView::Lit,
             true,
             &mut bus,
         );
@@ -376,6 +390,7 @@ mod tests {
             &camera,
             &editor_state,
             &snapping,
+            ae_renderer::graphics_settings::PbrDebugView::Lit,
             false,
             &mut bus,
         );
@@ -408,6 +423,7 @@ mod tests {
             &camera,
             &editor_state,
             &snapping,
+            ae_renderer::graphics_settings::PbrDebugView::Lit,
             false,
             &mut bus,
         );
@@ -437,6 +453,7 @@ mod tests {
             &camera,
             &editor_state,
             &snapping,
+            ae_renderer::graphics_settings::PbrDebugView::Lit,
             false,
             &mut bus,
         );
@@ -471,6 +488,7 @@ mod tests {
             &camera,
             &editor_state,
             &snapping,
+            ae_renderer::graphics_settings::PbrDebugView::Lit,
             false,
             &mut bus,
         );
