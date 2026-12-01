@@ -5,7 +5,7 @@
 //!
 //! Pure CPU mathematical kernel separated from GPU shadow depth textures and WGPU passes.
 
-use crate::settings::{PcfQuality, ShadowResolution};
+use crate::settings::{PcfQuality, ShadowResolution, ShadowSoftnessMode};
 use crate::uniforms::LightSpaceUniform;
 use ae_camera::{Camera, OPENGL_TO_WGPU_MATRIX};
 use cgmath::{InnerSpace, Matrix4, Point3, SquareMatrix, Vector3, ortho};
@@ -19,6 +19,10 @@ pub struct CascadeShadowConfig {
     pub resolution: ShadowResolution,
     /// PCF filtering kernel tier.
     pub pcf: PcfQuality,
+    /// Softness mode (`FixedPcf` vs `PcssVogelDisk`).
+    pub softness_mode: ShadowSoftnessMode,
+    /// Virtual solar angular penumbra tangent for PCSS blocker search (`[0.001, 0.15]`).
+    pub pcss_light_size: f32,
     /// Depth bias suppressing surface shadow acne.
     pub bias: f32,
     /// Active cascade count (`1..=4`).
@@ -33,6 +37,8 @@ impl Default for CascadeShadowConfig {
             enabled: true,
             resolution: ShadowResolution::High,
             pcf: PcfQuality::Soft,
+            softness_mode: ShadowSoftnessMode::FixedPcf,
+            pcss_light_size: 0.035,
             bias: 0.005,
             cascade_count: 4,
             cascade_splits: [4.0, 15.0, 50.0, 150.0],
@@ -110,6 +116,13 @@ pub fn compute_cascade_light_space(
         cascade_splits[i] = split_end;
     }
 
+    let safe_light_size = if config.pcss_light_size.is_finite() {
+        config.pcss_light_size.clamp(0.001, 0.15)
+    } else {
+        0.035
+    };
+    let max_penumbra_texels = (config.resolution.as_u32() as f32 * 0.012).clamp(4.0, 32.0);
+
     LightSpaceUniform {
         matrices,
         cascade_splits,
@@ -121,6 +134,12 @@ pub fn compute_cascade_light_space(
         pcf_radius: config.pcf.radius(),
         shadow_enabled: u32::from(config.enabled),
         cascade_count: cascades as u32,
+        pcss_params: [
+            safe_light_size,
+            max_penumbra_texels,
+            (config.softness_mode as u32) as f32,
+            0.0,
+        ],
     }
 }
 
@@ -205,9 +224,13 @@ mod tests {
 
         let cfg_huge = CascadeShadowConfig {
             cascade_count: 99,
+            softness_mode: ShadowSoftnessMode::PcssVogelDisk,
+            pcss_light_size: f32::NAN,
             ..Default::default()
         };
         let clamped_high = compute_cascade_light_space(&cfg_huge, &camera, Vector3::unit_y());
         assert_eq!(clamped_high.cascade_count, 4);
+        assert_eq!(clamped_high.pcss_params[0], 0.035);
+        assert_eq!(clamped_high.pcss_params[2], 1.0);
     }
 }

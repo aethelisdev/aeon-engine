@@ -19,9 +19,9 @@ pub struct PointLightUniform {
     pub color_intensity: [f32; 4],
 }
 
-/// GPU uniform buffer layout for scene directional lighting, ambient fill, fog, and point lights.
+/// GPU uniform buffer layout for scene directional lighting, ambient fill, height fog, and point lights.
 ///
-/// Matches the `320`-byte WGSL `Light` uniform layout in `shader.wgsl`, while remaining layout-compatible
+/// Matches the `336`-byte WGSL `Light` uniform layout in `shader.wgsl`, while remaining layout-compatible
 /// with shaders reading only the leading 48–64 bytes (`grid_shader.wgsl`, `sprite_shader.wgsl`).
 #[repr(C)]
 #[derive(Debug, Copy, Clone, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -42,6 +42,8 @@ pub struct LightUniform {
     pub fog_params: [f32; 4],
     /// Active HDR point lights (`xyz = world pos`, `w = range`, `rgb = tint`, `w = intensity`).
     pub point_lights: [PointLightUniform; MAX_POINT_LIGHTS],
+    /// Exponential height fog parameters: `[height_falloff, base_height, density, max_opacity]`.
+    pub height_fog_params: [f32; 4],
 }
 
 impl Default for LightUniform {
@@ -55,13 +57,14 @@ impl Default for LightUniform {
             _padding3: 0,
             fog_params: [0.0; 4],
             point_lights: [PointLightUniform::default(); MAX_POINT_LIGHTS],
+            height_fog_params: [0.045, 0.0, 0.0025, 0.92],
         }
     }
 }
 
 /// GPU uniform buffer layout for Cascaded Shadow Map (CSM) matrices and sampling parameters.
 ///
-/// Strictly 288 bytes (`16`-byte aligned) matching `LightSpaceUniform` in `shader.wgsl`.
+/// Strictly 304 bytes (`16`-byte aligned) matching `LightSpaceUniform` in `shader.wgsl`.
 #[repr(C)]
 #[derive(Debug, Copy, Clone, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LightSpaceUniform {
@@ -77,6 +80,8 @@ pub struct LightSpaceUniform {
     pub shadow_enabled: u32,
     /// Active cascade count (`1..=4`).
     pub cascade_count: u32,
+    /// PCSS configuration: `[light_size, max_penumbra_texels, softness_mode, reserved]`.
+    pub pcss_params: [f32; 4],
 }
 
 impl Default for LightSpaceUniform {
@@ -88,6 +93,7 @@ impl Default for LightSpaceUniform {
             pcf_radius: 1,
             shadow_enabled: 1,
             cascade_count: 4,
+            pcss_params: [0.035, 16.0, 0.0, 0.0],
         }
     }
 }
@@ -161,15 +167,15 @@ mod tests {
     fn test_gpu_uniform_sizes_and_16_byte_alignment() {
         assert_eq!(
             std::mem::size_of::<LightUniform>(),
-            320,
-            "LightUniform must match 320-byte WGSL uniform layout"
+            336,
+            "LightUniform must match 336-byte WGSL uniform layout"
         );
         assert_eq!(std::mem::size_of::<LightUniform>() % 16, 0);
 
         assert_eq!(
             std::mem::size_of::<LightSpaceUniform>(),
-            288,
-            "LightSpaceUniform must match 288-byte shader.wgsl layout"
+            304,
+            "LightSpaceUniform must match 304-byte shader.wgsl layout"
         );
         assert_eq!(std::mem::size_of::<LightSpaceUniform>() % 16, 0);
 

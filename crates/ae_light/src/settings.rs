@@ -75,6 +75,28 @@ impl PcfQuality {
     }
 }
 
+/// Shadow edge filtering strategy controlling grid PCF vs contact-hardening PCSS.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ShadowSoftnessMode {
+    /// Fixed-radius percentage-closer grid filtering driven by [`PcfQuality`].
+    #[default]
+    FixedPcf = 0,
+    /// Blocker-search penumbra estimation with Golden-Angle Vogel Disk PCF filtering.
+    PcssVogelDisk = 1,
+}
+
+impl ShadowSoftnessMode {
+    /// Returns a human-readable display label suitable for settings UI dropdowns.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            ShadowSoftnessMode::FixedPcf => "Fixed Grid PCF",
+            ShadowSoftnessMode::PcssVogelDisk => "PCSS (Vogel Disk)",
+        }
+    }
+}
+
 /// Atmospheric sky shader quality tiers controlling scattering and cloud complexity.
 ///
 /// Numeric discriminants match `SkyUniform::sky_quality_mode` consumed by `sky.wgsl`.

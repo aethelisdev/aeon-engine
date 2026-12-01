@@ -42,10 +42,14 @@ pub struct EnvironmentLightConfig {
     pub cloud_altitude: f32,
     /// Cloud deck thickness in meters.
     pub cloud_thickness: f32,
-    /// Enables atmospheric distance fog blended into horizon sky color.
+    /// Enables atmospheric distance/height fog blended into horizon sky color.
     pub fog_enabled: bool,
-    /// Distance at which fog reaches full occlusion when enabled.
+    /// Distance scale controlling height-fog optical depth when enabled.
     pub fog_distance: f32,
+    /// Altitude falloff rate in reciprocal meters (`exp(-falloff * y)`).
+    pub fog_height_falloff: f32,
+    /// World-space reference floor height where fog reaches peak density.
+    pub fog_base_height: f32,
 }
 
 impl Default for EnvironmentLightConfig {
@@ -67,6 +71,8 @@ impl Default for EnvironmentLightConfig {
             cloud_thickness: 3000.0,
             fog_enabled: true,
             fog_distance: 800.0,
+            fog_height_falloff: 0.045,
+            fog_base_height: 0.0,
         }
     }
 }
@@ -273,6 +279,21 @@ pub fn evaluate_environment(
     } else {
         0.0
     };
+    let fog_falloff = if config.fog_height_falloff.is_finite() {
+        config.fog_height_falloff.clamp(0.001, 1.0)
+    } else {
+        0.045
+    };
+    let fog_base_h = if config.fog_base_height.is_finite() {
+        config.fog_base_height.clamp(-500.0, 2000.0)
+    } else {
+        0.0
+    };
+    let fog_density = if fog_dist > 1.0 {
+        (2.4 / fog_dist).clamp(0.0, 0.25)
+    } else {
+        0.0
+    };
 
     let light = LightUniform {
         direction: sun_dir,
@@ -292,6 +313,7 @@ pub fn evaluate_environment(
             fog_dist,
         ],
         point_lights: [PointLightUniform::default(); MAX_POINT_LIGHTS],
+        height_fog_params: [fog_falloff, fog_base_h, fog_density, 0.92],
     };
 
     EnvironmentEvaluation { sky, light }
@@ -378,12 +400,17 @@ mod tests {
             sun_yaw: 0.0,
             fog_enabled: true,
             fog_distance: -250.0,
+            fog_height_falloff: f32::NAN,
+            fog_base_height: 99_999.0,
             ..Default::default()
         };
         let eval = evaluate_environment(&invalid_cfg, -5.0, -3.0);
         assert_eq!(eval.light.direction, [0.0, 1.0, 0.0]);
         assert_eq!(eval.light.grid_scale, 1.0);
         assert_eq!(eval.light.fog_params[3], 0.0);
+        assert_eq!(eval.light.height_fog_params[0], 0.045);
+        assert_eq!(eval.light.height_fog_params[1], 2000.0);
+        assert_eq!(eval.light.height_fog_params[2], 0.0);
         assert_eq!(eval.sky.time, 0.0);
         assert!(eval.light.ambient_color.iter().all(|c| c.is_finite()));
     }
