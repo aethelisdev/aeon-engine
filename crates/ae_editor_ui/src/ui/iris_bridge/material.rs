@@ -9,6 +9,7 @@
 pub mod empty_state;
 pub mod header;
 pub mod panel;
+pub mod pbr_view;
 pub mod sprite_view;
 pub mod submesh_view;
 #[cfg(test)]

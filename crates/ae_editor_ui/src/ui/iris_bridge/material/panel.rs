@@ -8,6 +8,7 @@
 
 use super::empty_state::{build_no_entity_selected, build_no_renderable_geometry};
 use super::header::build_material_header;
+use super::pbr_view::{build_attach_pbr_material_card, build_pbr_override_section};
 use super::sprite_view::build_sprite_view;
 use super::submesh_view::build_submesh_view;
 use super::types::{
@@ -45,6 +46,7 @@ impl MaterialPanelState {
 enum MaterialSurfaceKind {
     NoSelection,
     Model(ae_ecs::Entity),
+    Primitive(ae_ecs::Entity),
     Sprite(ae_ecs::Entity),
     UnsupportedGeometry,
 }
@@ -54,6 +56,12 @@ impl MaterialSurfaceKind {
         match entity {
             None => Self::NoSelection,
             Some(entity) if world.has::<ae_plugin_api::ModelId>(entity) => Self::Model(entity),
+            Some(entity)
+                if world.has::<ae_plugin_api::PbrMaterial>(entity)
+                    || world.has::<ae_plugin_api::Shape>(entity) =>
+            {
+                Self::Primitive(entity)
+            }
             Some(entity) if world.has::<ae_plugin_api::SpriteId>(entity) => Self::Sprite(entity),
             Some(_) => Self::UnsupportedGeometry,
         }
@@ -95,6 +103,22 @@ fn build_material_body(
         MaterialSurfaceKind::Model(entity) => {
             render_material_viewport(scope, entity, |vp_scope| {
                 build_submesh_view(vp_scope, entity, world, models, textures, action_bus);
+            });
+        }
+        MaterialSurfaceKind::Primitive(entity) => {
+            render_material_viewport(scope, entity, |vp_scope| {
+                vp_scope.when(
+                    world.has::<ae_plugin_api::PbrMaterial>(entity),
+                    |pbr_scope| {
+                        build_pbr_override_section(pbr_scope, entity, world, textures, action_bus);
+                    },
+                );
+                vp_scope.when(
+                    !world.has::<ae_plugin_api::PbrMaterial>(entity),
+                    |attach_scope| {
+                        build_attach_pbr_material_card(attach_scope, entity, action_bus);
+                    },
+                );
             });
         }
         MaterialSurfaceKind::Sprite(entity) => {

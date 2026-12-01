@@ -375,3 +375,75 @@ fn test_material_add_color_tint_and_scope_seed_isolation() {
     let slot1_tag = hash_label_with_seed(combine_seeds(0, 1usize.into_seed()), "💧 Blend");
     assert_ne!(slot0_tag, slot1_tag);
 }
+
+#[test]
+fn test_material_panel_primitive_attach_and_7_slot_pbr_studio() {
+    let mut world = ae_ecs::World::new();
+    let shape_ent = world.spawn((ae_plugin_api::Shape::Cube,));
+    let pbr_ent = world.spawn((
+        ae_plugin_api::Shape::Sphere,
+        ae_plugin_api::PbrMaterial::metallic([0.9, 0.7, 0.3], 1.0, 0.15),
+    ));
+    let textures = ae_renderer::asset::AssetStorage::new();
+    let models = ae_renderer::asset::AssetStorage::new();
+    let panel_rect = Rect::new(0.0, 0.0, 340.0, 600.0);
+
+    // 1. Bare Shape offers one-click Add PbrMaterial button.
+    let mut bus_add = ActionBus::new();
+    let events_add = [(
+        material_root_tag("Add PbrMaterial"),
+        InteractionEvent::Click {
+            button: MouseButton::Left,
+        },
+    )];
+    render_material_host(
+        &mut UiTree::new(),
+        panel_rect,
+        Some(shape_ent),
+        &world,
+        (&textures, &models),
+        &mut bus_add,
+        &events_add,
+    );
+    assert!(
+        bus_add
+            .drain()
+            .any(|a| matches!(a, EngineUiAction::AddComponent(e, "PbrMaterial") if e == shape_ent))
+    );
+
+    // 2. Entity with PbrMaterial renders all 7 texture slot labels cleanly.
+    let mut pbr_tree = UiTree::new();
+    let mut bus_pbr = ActionBus::new();
+    render_material_host(
+        &mut pbr_tree,
+        panel_rect,
+        Some(pbr_ent),
+        &world,
+        (&textures, &models),
+        &mut bus_pbr,
+        &[],
+    );
+    for slot in ae_plugin_api::PbrTextureSlot::ALL {
+        assert!(
+            pbr_tree
+                .iter()
+                .any(|(_, n)| n.text.as_deref() == Some(slot.label())),
+            "Material Studio must render PBR slot label '{}'",
+            slot.label()
+        );
+    }
+
+    // Negative boundary check: dead/despawned entity must render fallback without panicking.
+    let _ = world.despawn(shape_ent);
+    let mut dead_bus = ActionBus::new();
+    render_material_host(
+        &mut UiTree::new(),
+        panel_rect,
+        Some(shape_ent),
+        &world,
+        (&textures, &models),
+        &mut dead_bus,
+        &[],
+    );
+    assert!(dead_bus.drain().next().is_none());
+}
