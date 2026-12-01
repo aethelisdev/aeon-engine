@@ -10,6 +10,7 @@ pub mod overlay_composite;
 pub mod screen_space;
 pub mod system;
 pub mod targets;
+pub mod volumetric;
 
 pub use bloom::{
     BloomBlendMode, BloomParams, DEFAULT_BLOOM_CLAMP_MAX, DEFAULT_BLOOM_FILTER_RADIUS,
@@ -29,4 +30,10 @@ pub use targets::{
     clamp_msaa_samples, compute_bloom_mip_dimensions, estimate_post_process_vram_bytes,
     format_bytes_per_pixel, sanitize_bloom_intensity, sanitize_msaa_samples,
     select_overlay_msaa_samples, select_scene_hdr_format, supports_hdr_scene_format,
+};
+pub use volumetric::{
+    DEFAULT_VOLUMETRIC_ANISOTROPY, DEFAULT_VOLUMETRIC_DENSITY, DEFAULT_VOLUMETRIC_GOD_RAYS,
+    DEFAULT_VOLUMETRIC_STEPS, VolumetricConfig, VolumetricLightInputs, VolumetricUniform,
+    compute_volumetric_extent,
+    estimate_volumetric_vram_bytes,
 };
