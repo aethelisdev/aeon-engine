@@ -12,6 +12,9 @@ use crate::targets::{
     create_depth_texture, create_target_texture_and_view, create_target_view,
     sanitize_bloom_intensity, sanitize_msaa_samples,
 };
+use crate::volumetric::{
+    VolumetricConfig, VolumetricFogPass, VolumetricLightInputs, VolumetricSyncParams,
+};
 
 struct HdrSceneSlot {
     view: wgpu::TextureView,
@@ -73,6 +76,7 @@ pub struct PostProcessSystem {
 
     bloom_mips: BloomMipChain,
     pub screen_space: ScreenSpacePass,
+    pub volumetric: VolumetricFogPass,
 
     pub msaa_samples: u32,
     pub multisampled_framebuffer: wgpu::TextureView,
@@ -219,6 +223,7 @@ impl PostProcessSystem {
             target_height,
             bloom_mips,
             screen_space: ScreenSpacePass::new(device, queue),
+            volumetric: VolumetricFogPass::new(device, scene_format),
             msaa_samples,
             multisampled_framebuffer,
             depth_texture_view,
@@ -286,6 +291,9 @@ impl PostProcessSystem {
             &self.bloom_bind_group_layout,
             &self.bloom_sampler,
         );
+        self.volumetric
+            .ensure_scene_format(device, self.scene_format);
+        self.volumetric.invalidate_bindings();
     }
 
     /// Synchronizes Stage 5 screen-space targets and the SSR secondary HDR ping-pong buffer.
@@ -328,6 +336,52 @@ impl PostProcessSystem {
             [&self.scene_slot_0.view, slot1_view],
             force_rebind,
         );
+    }
+
+    /// Synchronizes Stage 6 volumetric fog half-res targets against the active Z-prepass depth & CSM views.
+    pub fn sync_volumetric(
+        &mut self,
+        device: &wgpu::Device,
+        config: VolumetricConfig,
+        shadow_array_view: &wgpu::TextureView,
+        shadow_sampler: &wgpu::Sampler,
+    ) {
+        let prepass_gen = self.screen_space.generation();
+        let prepass_depth = self.screen_space.prepass_targets().map(|(d, _)| d);
+        self.volumetric.sync_targets(
+            device,
+            VolumetricSyncParams {
+                full_width: self.target_width,
+                full_height: self.target_height,
+                config,
+                prepass_gen,
+                prepass_depth_view: prepass_depth,
+                shadow_array_view,
+                shadow_sampler,
+            },
+        );
+    }
+
+    /// Executes half-res CSM-shadowed volumetric raymarch and bilateral upsample composite onto
+    /// the resolved single-sample HDR scene texture right before Bloom.
+    pub fn execute_volumetric_composite(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        inputs: &VolumetricLightInputs,
+        config: VolumetricConfig,
+    ) {
+        let scene_view = if self.active_scene_idx == 1 {
+            if let Some(ref slot_1) = self.scene_slot_1 {
+                &slot_1.view
+            } else {
+                &self.scene_slot_0.view
+            }
+        } else {
+            &self.scene_slot_0.view
+        };
+        self.volumetric
+            .execute(encoder, queue, scene_view, inputs, config);
     }
 
     /// Runs Hi-Z `MIN` generation, GTAO, and Hi-Z SSR compute passes after Z-Prepass.

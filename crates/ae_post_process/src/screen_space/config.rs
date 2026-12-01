@@ -40,6 +40,8 @@ pub struct ScreenSpaceConfig {
     pub ssr_max_steps: u32,
     /// Final SSR reflection blend intensity (`[0.0, 2.0]`).
     pub ssr_intensity: f32,
+    /// Forces `1x` Depth+Normal pre-pass targets to stay active for volumetric bilateral upsampling.
+    pub volumetric_prepass_enabled: bool,
 }
 
 impl Default for ScreenSpaceConfig {
@@ -53,6 +55,7 @@ impl Default for ScreenSpaceConfig {
             ssr_max_roughness: DEFAULT_SSR_MAX_ROUGHNESS,
             ssr_max_steps: DEFAULT_SSR_MAX_STEPS,
             ssr_intensity: 1.0,
+            volumetric_prepass_enabled: false,
         }
     }
 }
@@ -64,6 +67,7 @@ impl ScreenSpaceConfig {
         Self {
             gtao_enabled: false,
             ssr_enabled: false,
+            volumetric_prepass_enabled: false,
             ..Self::default_const()
         }
     }
@@ -78,6 +82,7 @@ impl ScreenSpaceConfig {
             ssr_max_roughness: DEFAULT_SSR_MAX_ROUGHNESS,
             ssr_max_steps: DEFAULT_SSR_MAX_STEPS,
             ssr_intensity: 1.0,
+            volumetric_prepass_enabled: false,
         }
     }
 
@@ -88,6 +93,7 @@ impl ScreenSpaceConfig {
         let clean = self.sanitized();
         (clean.gtao_enabled && clean.gtao_intensity > 0.0)
             || (clean.ssr_enabled && clean.ssr_intensity > 0.0)
+            || clean.volumetric_prepass_enabled
     }
 
     /// Returns `true` when GTAO horizon tracing and bilateral denoise should run.
@@ -152,6 +158,7 @@ impl ScreenSpaceConfig {
             ssr_max_roughness,
             ssr_max_steps,
             ssr_intensity,
+            volumetric_prepass_enabled: self.volumetric_prepass_enabled,
         }
     }
 }
@@ -305,6 +312,7 @@ mod tests {
             ssr_max_roughness: 5.0,
             ssr_max_steps: 999,
             ssr_intensity: f32::INFINITY,
+            volumetric_prepass_enabled: false,
         };
         let clean = broken.sanitized();
         assert_eq!(clean.gtao_radius, 0.75);

@@ -33,7 +33,7 @@ pub use targets::{
 };
 pub use volumetric::{
     DEFAULT_VOLUMETRIC_ANISOTROPY, DEFAULT_VOLUMETRIC_DENSITY, DEFAULT_VOLUMETRIC_GOD_RAYS,
-    DEFAULT_VOLUMETRIC_STEPS, VolumetricConfig, VolumetricLightInputs, VolumetricUniform,
-    compute_volumetric_extent,
+    DEFAULT_VOLUMETRIC_STEPS, VolumetricConfig, VolumetricFogPass, VolumetricLightInputs,
+    VolumetricSyncParams, VolumetricUniform, compute_volumetric_extent,
     estimate_volumetric_vram_bytes,
 };
