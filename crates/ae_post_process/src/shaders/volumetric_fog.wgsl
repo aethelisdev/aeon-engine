@@ -95,6 +95,7 @@ fn cs_volumetric_fog(@builtin(global_invocation_id) gid: vec3<u32>) {
     let d = textureLoad(prepass_depth, px_full, 0);
     let uv = (vec2<f32>(px_full) + 0.5) / vec2<f32>(full_dim);
 
+    let is_sky = d >= 0.99999;
     let cam_pos = vol.camera_pos_shadow.xyz;
     let world_end = reconstruct_world_pos(uv, min(d, 0.9999));
     let ray_raw = world_end - cam_pos;
@@ -106,7 +107,7 @@ fn cs_volumetric_fog(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let ray_dir = ray_raw / raw_len;
     let max_march = clamp(vol.fog_color_dist.w, 10.0, 220.0);
-    let march_dist = select(min(raw_len, max_march), max_march, d >= 0.99999);
+    let march_dist = select(min(raw_len, max_march), max_march, is_sky);
 
     let steps = clamp(u32(vol.height_godray_steps.w), 8u, 48u);
     let dt = march_dist / f32(steps);
@@ -118,8 +119,10 @@ fn cs_volumetric_fog(@builtin(global_invocation_id) gid: vec3<u32>) {
     let god_rays = clamp(vol.height_godray_steps.z, 0.0, 4.0);
     let sun_dir = vol.sun_dir_density.xyz;
     let phase = henyey_greenstein_phase(dot(ray_dir, sun_dir), clamp(vol.sun_color_aniso.w, -0.85, 0.85));
-    let sun_scatter_base = vol.sun_color_aniso.rgb * (god_rays * phase * (1.25 * PI));
-    let ambient_scatter = vol.fog_color_dist.rgb * 0.45;
+    // Physically normalized Mie forward solar scattering + horizon air-light (sky dome already
+    // holds atmospheric LUT extinction so sky pixels only receive shadowed light shafts).
+    let sun_scatter_base = vol.sun_color_aniso.rgb * (god_rays * 0.22 * phase);
+    let ambient_scatter = select(vol.fog_color_dist.rgb * 0.35, vec3<f32>(0.0), is_sky);
 
     var accum_inscatter = vec3<f32>(0.0);
     var transmittance = 1.0;
@@ -134,16 +137,24 @@ fn cs_volumetric_fog(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
 
         let vis = sample_volumetric_shadow(sample_pos, t);
-        let step_radiance = ambient_scatter + sun_scatter_base * vis;
         let step_trans = exp(-local_density * dt);
-        let step_inscatter = step_radiance * (1.0 - step_trans);
+        let step_radiance = ambient_scatter + sun_scatter_base * vis;
+        let sky_shaft_atten = select(1.0, 0.35 * vis, is_sky);
+        let step_inscatter = step_radiance * (1.0 - step_trans) * sky_shaft_atten;
 
         accum_inscatter += transmittance * step_inscatter;
-        transmittance *= step_trans;
-        if transmittance < 0.01 {
-            break;
+        if !is_sky {
+            transmittance *= step_trans;
+            if transmittance < 0.08 {
+                transmittance = 0.08;
+                break;
+            }
         }
     }
 
-    textureStore(dst_vol, half_coord, vec4<f32>(max(accum_inscatter, vec3<f32>(0.0)), clamp(transmittance, 0.0, 1.0)));
+    textureStore(
+        dst_vol,
+        half_coord,
+        vec4<f32>(max(accum_inscatter, vec3<f32>(0.0)), clamp(transmittance, 0.08, 1.0)),
+    );
 }

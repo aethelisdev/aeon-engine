@@ -3,8 +3,9 @@
 
 //! Sanitized runtime parameters and 16-byte aligned GPU uniform payload for volumetric fog.
 
-/// Default half-resolution extinction density (`1/m`).
-pub const DEFAULT_VOLUMETRIC_DENSITY: f32 = 0.015;
+/// Default half-resolution extinction density (`1/m`), aligned with clear daylight outdoor
+/// atmospheric haze (`2.4 / 800.0 m = 0.003`).
+pub const DEFAULT_VOLUMETRIC_DENSITY: f32 = 0.003;
 /// Default Henyey-Greenstein forward scattering phase factor (`g`).
 pub const DEFAULT_VOLUMETRIC_ANISOTROPY: f32 = 0.65;
 /// Default per-pixel volumetric raymarch iteration count.
@@ -267,7 +268,7 @@ mod tests {
             max_distance: 2.0,
         };
         let clean = broken.sanitized();
-        assert_eq!(clean.density, 0.015);
+        assert_eq!(clean.density, super::DEFAULT_VOLUMETRIC_DENSITY);
         assert_eq!(clean.anisotropy, 0.85);
         assert_eq!(clean.steps, 8);
         assert_eq!(clean.god_rays_intensity, 0.0);

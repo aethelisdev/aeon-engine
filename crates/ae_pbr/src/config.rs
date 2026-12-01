@@ -6,6 +6,9 @@
 
 use crate::ibl::{IblResolution, PREFILTER_MIP_COUNT};
 
+/// Default outdoor Beer-Lambert extinction density (`1/m`), matching `2.4 / 800.0 m = 0.003`.
+const DEFAULT_VOLUMETRIC_DENSITY: f32 = 0.003;
+
 /// Global PBR shading quality preset controlling active shader stages per project or hardware target.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -255,7 +258,7 @@ impl PbrRenderConfig {
                 ssr_intensity: 1.0,
                 pcss_shadows_enabled: true,
                 volumetric_fog_enabled: true,
-                volumetric_density: 0.015,
+                volumetric_density: DEFAULT_VOLUMETRIC_DENSITY,
                 volumetric_anisotropy: 0.65,
                 volumetric_steps: 24,
                 god_rays_intensity: 1.0,
@@ -282,7 +285,7 @@ impl PbrRenderConfig {
                 ssr_intensity: 1.0,
                 pcss_shadows_enabled: false,
                 volumetric_fog_enabled: false,
-                volumetric_density: 0.015,
+                volumetric_density: DEFAULT_VOLUMETRIC_DENSITY,
                 volumetric_anisotropy: 0.65,
                 volumetric_steps: 24,
                 god_rays_intensity: 1.0,
@@ -309,7 +312,7 @@ impl PbrRenderConfig {
                 ssr_intensity: 1.0,
                 pcss_shadows_enabled: false,
                 volumetric_fog_enabled: false,
-                volumetric_density: 0.015,
+                volumetric_density: DEFAULT_VOLUMETRIC_DENSITY,
                 volumetric_anisotropy: 0.65,
                 volumetric_steps: 16,
                 god_rays_intensity: 1.0,
@@ -336,7 +339,7 @@ impl PbrRenderConfig {
                 ssr_intensity: 1.0,
                 pcss_shadows_enabled: false,
                 volumetric_fog_enabled: false,
-                volumetric_density: 0.015,
+                volumetric_density: DEFAULT_VOLUMETRIC_DENSITY,
                 volumetric_anisotropy: 0.65,
                 volumetric_steps: 16,
                 god_rays_intensity: 1.0,
@@ -396,7 +399,7 @@ impl PbrRenderConfig {
         let volumetric_density = if self.volumetric_density.is_finite() {
             self.volumetric_density.clamp(0.0, 0.25)
         } else {
-            0.015
+            DEFAULT_VOLUMETRIC_DENSITY
         };
         let volumetric_anisotropy = if self.volumetric_anisotropy.is_finite() {
             self.volumetric_anisotropy.clamp(-0.85, 0.85)
@@ -600,7 +603,7 @@ mod tests {
         assert_eq!(clean.ssr_max_roughness, 0.04);
         assert_eq!(clean.ssr_max_steps, 96);
         assert_eq!(clean.ssr_intensity, 1.0);
-        assert_eq!(clean.volumetric_density, 0.015);
+        assert_eq!(clean.volumetric_density, super::DEFAULT_VOLUMETRIC_DENSITY);
         assert_eq!(clean.volumetric_anisotropy, -0.85);
         assert_eq!(clean.volumetric_steps, 48);
         assert_eq!(clean.god_rays_intensity, 1.0);
@@ -609,7 +612,7 @@ mod tests {
                 .feature_flags()
                 .contains(PbrFeatureFlags::VOLUMETRIC_FOG)
         );
-        assert_eq!(clean.volumetric_density, 0.015);
+        assert_eq!(clean.volumetric_density, super::DEFAULT_VOLUMETRIC_DENSITY);
         assert_eq!(clean.volumetric_anisotropy, -0.85);
         assert_eq!(clean.volumetric_steps, 48);
         assert_eq!(clean.god_rays_intensity, 1.0);
