@@ -4,6 +4,22 @@
 //! PBR opaque, cutout, transparent, and wireframe WGPU render pipeline builders.
 
 use crate::vertex::{Instance, PBR_DEPTH_FORMAT, vertex_buffer_layout};
+use std::borrow::Cow;
+
+const PBR_SHADER_SOURCE: &str = concat!(
+    include_str!("shaders/pbr_bindings.wgsl"),
+    "\n",
+    include_str!("shaders/pbr_bsdf.wgsl"),
+    "\n",
+    include_str!("shaders/shader.wgsl"),
+);
+
+fn create_pbr_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("3D PBR Modular Shader"),
+        source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(PBR_SHADER_SOURCE)),
+    })
+}
 
 /// Holds all 3D PBR pipeline variants (CCW, CW mirrored, cutout, transparent, wireframe).
 pub(crate) struct PbrPipelines {
@@ -105,7 +121,7 @@ pub(crate) fn create_pbr_pipelines(
     device: &wgpu::Device,
     params: &PbrPipelineParams<'_>,
 ) -> PbrPipelines {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/shader.wgsl"));
+    let shader = create_pbr_shader_module(device);
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("PBR Pipeline Layout"),
         bind_group_layouts: &[
@@ -210,7 +226,7 @@ impl ProbeCapturePipelines {
         let format = wgpu::TextureFormat::Rgba16Float;
         let sky_1x = crate::sky::create_sky_pipeline(device, camera_bgl, sky_bgl, format, 1);
 
-        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/shader.wgsl"));
+        let shader = create_pbr_shader_module(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Probe Capture PBR Pipeline Layout"),
             bind_group_layouts: &[
@@ -250,7 +266,8 @@ impl ProbeCapturePipelines {
 
 #[cfg(test)]
 mod tests {
-    use super::wireframe_pipeline_spec;
+    use super::{PBR_SHADER_SOURCE, wireframe_pipeline_spec};
+    use crate::config::{PbrFeatureFlags, PbrQualityTier};
 
     #[test]
     fn test_wireframe_pipeline_uses_unshaded_fragment_and_non_occluding_depth() {
@@ -271,5 +288,115 @@ mod tests {
             shader_src.contains("fn fs_wireframe("),
             "PBR shader must define @fragment fn fs_wireframe"
         );
+    }
+
+    #[test]
+    fn test_modular_pbr_wgsl_sources_entries_line_limits_and_flag_parity() {
+        for (name, src) in [
+            (
+                "pbr_bindings.wgsl",
+                include_str!("shaders/pbr_bindings.wgsl"),
+            ),
+            ("pbr_bsdf.wgsl", include_str!("shaders/pbr_bsdf.wgsl")),
+            ("shader.wgsl", include_str!("shaders/shader.wgsl")),
+        ] {
+            assert!(
+                src.starts_with("// SPDX-License-Identifier: MPL-2.0"),
+                "{name} must start with SPDX header"
+            );
+            assert!(
+                src.lines().count() <= 800,
+                "{name} must obey 800-line modularity bound"
+            );
+        }
+
+        for entry in [
+            "fn vs_main(",
+            "fn fs_main(",
+            "fn fs_cutout(",
+            "fn fs_transparent(",
+            "fn fs_wireframe(",
+        ] {
+            assert!(
+                PBR_SHADER_SOURCE.contains(entry),
+                "Composite PBR shader source missing {entry}"
+            );
+        }
+
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const FEATURE_IBL: u32 = {}u;",
+            PbrFeatureFlags::IBL.bits()
+        )));
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const FEATURE_MULTI_SCATTERING: u32 = {}u;",
+            PbrFeatureFlags::MULTI_SCATTERING.bits()
+        )));
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const FEATURE_SPECULAR_AA: u32 = {}u;",
+            PbrFeatureFlags::SPECULAR_AA.bits()
+        )));
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const FEATURE_ADVANCED_LOBES: u32 = {}u;",
+            PbrFeatureFlags::ADVANCED_LOBES.bits()
+        )));
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const TIER_STYLIZED: u32 = {}u;",
+            PbrQualityTier::Stylized as u32
+        )));
+    }
+
+    #[test]
+    fn test_modular_pbr_wgsl_sources_entries_line_limits_and_flag_parity() {
+        for (name, src) in [
+            (
+                "pbr_bindings.wgsl",
+                include_str!("shaders/pbr_bindings.wgsl"),
+            ),
+            ("pbr_bsdf.wgsl", include_str!("shaders/pbr_bsdf.wgsl")),
+            ("shader.wgsl", include_str!("shaders/shader.wgsl")),
+        ] {
+            assert!(
+                src.starts_with("// SPDX-License-Identifier: MPL-2.0"),
+                "{name} must start with SPDX header"
+            );
+            assert!(
+                src.lines().count() <= 800,
+                "{name} must obey 800-line modularity bound"
+            );
+        }
+
+        for entry in [
+            "fn vs_main(",
+            "fn fs_main(",
+            "fn fs_cutout(",
+            "fn fs_transparent(",
+            "fn fs_wireframe(",
+        ] {
+            assert!(
+                PBR_SHADER_SOURCE.contains(entry),
+                "Composite PBR shader source missing {entry}"
+            );
+        }
+
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const FEATURE_IBL: u32 = {}u;",
+            PbrFeatureFlags::IBL.bits()
+        )));
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const FEATURE_MULTI_SCATTERING: u32 = {}u;",
+            PbrFeatureFlags::MULTI_SCATTERING.bits()
+        )));
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const FEATURE_SPECULAR_AA: u32 = {}u;",
+            PbrFeatureFlags::SPECULAR_AA.bits()
+        )));
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const FEATURE_ADVANCED_LOBES: u32 = {}u;",
+            PbrFeatureFlags::ADVANCED_LOBES.bits()
+        )));
+        assert!(PBR_SHADER_SOURCE.contains(&format!(
+            "const TIER_STYLIZED: u32 = {}u;",
+            PbrQualityTier::Stylized as u32
+        )));
     }
 }

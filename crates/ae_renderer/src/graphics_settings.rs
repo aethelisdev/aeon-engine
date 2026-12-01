@@ -3,6 +3,10 @@
 use ae_light::{
     CascadeShadowConfig, EnvironmentLightConfig, PcfQuality, ShadowResolution, SkyQuality,
 };
+pub use ae_pbr::{
+    IblResolution, PREFILTER_MIP_COUNT, PbrDebugView, PbrGlobalConfigUniform, PbrQualityTier,
+    PbrRenderConfig, RenderPreset,
+};
 pub use ae_post_process::{BloomBlendMode, BloomParams, TonemapMode};
 
 /// Frame rate limit options for the render loop.
@@ -95,6 +99,9 @@ pub struct GraphicsSettings {
 
     pub fog_enabled: bool,
     pub fog_distance: f32,
+
+    /// Project-wide PBR shading quality tier, feature switches, IBL resolution, and debug view.
+    pub pbr: PbrRenderConfig,
 }
 
 impl Default for GraphicsSettings {
@@ -142,6 +149,8 @@ impl Default for GraphicsSettings {
 
             fog_enabled: true,
             fog_distance: 800.0,
+
+            pbr: PbrRenderConfig::default(),
         }
     }
 }
@@ -213,6 +222,15 @@ impl GraphicsSettings {
         }
         .sanitized()
     }
+
+    /// Compiles sanitized global PBR configuration uniform data for GPU `@group(0) @binding(1)`.
+    ///
+    /// Screen-space GTAO and SSR strengths remain `0.0` until Stage 5 screen-space passes supply targets.
+    #[must_use]
+    pub const fn to_pbr_global_uniform(&self) -> PbrGlobalConfigUniform {
+        self.pbr
+            .to_global_uniform((PREFILTER_MIP_COUNT - 1) as f32, 0.0, 0.0)
+    }
 }
 
 #[cfg(test)]
@@ -266,5 +284,29 @@ mod tests {
             [sanitized.tint_r, sanitized.tint_g, sanitized.tint_b],
             [0.0, 16.0, 1.0]
         );
+    }
+
+    #[test]
+    fn test_to_pbr_global_uniform_maps_presets_and_zeroes_stage5_passes() {
+        use super::{PbrQualityTier, PbrRenderConfig, RenderPreset};
+        let gs = GraphicsSettings {
+            pbr: PbrRenderConfig::from_preset(RenderPreset::UltraPhotoreal),
+            ..Default::default()
+        };
+        let u = gs.to_pbr_global_uniform();
+        assert_eq!(u.quality_tier, PbrQualityTier::Ultra as u32);
+        assert_eq!(u.ibl_intensity, 1.0);
+        // Screen-space GTAO and SSR strengths remain zero until Stage 5 populates buffers.
+        assert_eq!(u.gtao_strength, 0.0);
+        assert_eq!(u.ssr_strength, 0.0);
+
+        let stylized = GraphicsSettings {
+            pbr: PbrRenderConfig::from_preset(RenderPreset::StylizedLightweight),
+            ..Default::default()
+        };
+        let su = stylized.to_pbr_global_uniform();
+        assert_eq!(su.quality_tier, PbrQualityTier::Stylized as u32);
+        assert_eq!(su.ibl_intensity, 0.0);
+        assert_eq!(su.feature_flags, 0);
     }
 }

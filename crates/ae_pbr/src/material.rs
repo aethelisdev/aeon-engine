@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! GPU PBR material uniform layouts, global quality configuration, and `@group(3)` bind group descriptors.
+//! GPU PBR material uniform layout and `@group(3)` bind group descriptor.
 //!
 //! Packs surface material scalars and 7 texture channels into a 4-bind-group WebGPU budget
 //! (`<= 4` bind groups, `<= 13` sampled textures per shader stage).
@@ -25,164 +25,6 @@ pub mod material_texture_mask {
     pub const DETAIL_ALBEDO: u32 = 1 << 5;
     /// High-frequency secondary detail normal map is explicitly assigned.
     pub const DETAIL_NORMAL: u32 = 1 << 6;
-}
-
-/// Global PBR shading quality preset controlling active shader stages per project or hardware target.
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PbrQualityTier {
-    /// Full lighting pipeline: IBL, normal mapping, GTAO, SSR, clear coat, anisotropy, detail maps, PCSS.
-    Ultra = 0,
-    /// Standard  desktop PBR: IBL, normal mapping, GTAO, clear coat, detail maps.
-    #[default]
-    High = 1,
-    /// Mid-tier PBR: IBL diffuse/specular and tangent-space normal mapping without screen-space passes.
-    Medium = 2,
-    /// Lightweight mobile/low-power path: IBL without per-pixel normal maps or screen-space effects.
-    Low = 3,
-    /// Direct + hemisphere stylization mode bypassing multi-bounce IBL and screen-space reflection passes.
-    Stylized = 4,
-}
-
-/// Bitmask controlling optional PBR lighting subsystems evaluated on GPU in `@group(0) @binding(1)`.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct PbrFeatureFlags(u32);
-
-impl PbrFeatureFlags {
-    /// Empty feature mask (direct directional + point lighting only).
-    pub const NONE: Self = Self(0);
-    /// Image-Based Lighting (diffuse irradiance + split-sum prefiltered specular).
-    pub const IBL: Self = Self(1 << 0);
-    /// Tangent-space normal perturbation via MikkTSpace TBN frame.
-    pub const NORMAL_MAPPING: Self = Self(1 << 1);
-    /// Screen-space Ground Truth Ambient Occlusion pass.
-    pub const GTAO: Self = Self(1 << 2);
-    /// Hierarchical-Z Screen Space Reflections pass.
-    pub const SSR: Self = Self(1 << 3);
-    /// Anisotropic GGX specular lobe along surface tangent/bitangent.
-    pub const ANISOTROPY: Self = Self(1 << 4);
-    /// Dual-lobe clear-coat top dielectric layer.
-    pub const CLEAR_COAT: Self = Self(1 << 5);
-    /// High-frequency secondary detail albedo and detail normal modulation.
-    pub const DETAIL_MAPS: Self = Self(1 << 6);
-    /// Variable-penumbra soft shadow filtering.
-    pub const PCSS_SHADOWS: Self = Self(1 << 7);
-
-    /// Wraps raw bitmask bits into [`PbrFeatureFlags`].
-    #[inline]
-    #[must_use]
-    pub const fn from_bits(bits: u32) -> Self {
-        Self(bits)
-    }
-
-    /// Returns the raw integer bitmask written to [`PbrGlobalConfigUniform`].
-    #[inline]
-    #[must_use]
-    pub const fn bits(self) -> u32 {
-        self.0
-    }
-
-    /// Combines two feature masks using bitwise OR.
-    #[inline]
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Returns `true` when every bit in `flag` is enabled inside `self`.
-    #[inline]
-    #[must_use]
-    pub const fn contains(self, flag: Self) -> bool {
-        (self.0 & flag.0) == flag.0
-    }
-
-    /// Returns the recommended feature mask corresponding to a [`PbrQualityTier`].
-    #[must_use]
-    pub const fn for_tier(tier: PbrQualityTier) -> Self {
-        match tier {
-            PbrQualityTier::Ultra => Self(
-                Self::IBL.0
-                    | Self::NORMAL_MAPPING.0
-                    | Self::GTAO.0
-                    | Self::SSR.0
-                    | Self::ANISOTROPY.0
-                    | Self::CLEAR_COAT.0
-                    | Self::DETAIL_MAPS.0
-                    | Self::PCSS_SHADOWS.0,
-            ),
-            PbrQualityTier::High => Self(
-                Self::IBL.0
-                    | Self::NORMAL_MAPPING.0
-                    | Self::GTAO.0
-                    | Self::CLEAR_COAT.0
-                    | Self::DETAIL_MAPS.0,
-            ),
-            PbrQualityTier::Medium => Self(Self::IBL.0 | Self::NORMAL_MAPPING.0),
-            PbrQualityTier::Low => Self(Self::IBL.0),
-            PbrQualityTier::Stylized => Self::NONE,
-        }
-    }
-}
-
-/// GPU shader debug visualization channel selector in [`PbrGlobalConfigUniform`].
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PbrDebugView {
-    /// Standard full physically based lighting result.
-    #[default]
-    Lit = 0,
-    /// Unshaded base color albedo output.
-    Albedo = 1,
-    /// World-space surface normal encoded into `[0, 1]`.
-    Normals = 2,
-    /// Grayscale perceptual roughness buffer.
-    Roughness = 3,
-    /// Grayscale metallic mask buffer.
-    Metallic = 4,
-    /// Combined static + screen-space ambient occlusion factor.
-    AmbientOcclusion = 5,
-    /// Isolated indirect IBL irradiance and specular reflection contribution.
-    IblOnly = 6,
-}
-
-/// Global PBR runtime quality and feature toggle uniform bound at `@group(0) @binding(1)`.
-///
-/// Exact 32-byte alignment matching WGSL uniform layout rules (`2 x vec4`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct PbrGlobalConfigUniform {
-    /// Active [`PbrQualityTier`] discriminant (`0..=4`).
-    pub quality_tier: u32,
-    /// Enabled [`PbrFeatureFlags`] bitmask.
-    pub feature_flags: u32,
-    /// Active [`PbrDebugView`] visualization override (`0 = Lit`).
-    pub debug_view: u32,
-    /// Global multiplier for indirect IBL contribution (`default = 1.0`).
-    pub ibl_intensity: f32,
-    /// Maximum mip index of the prefiltered specular environment cubemap (`mip_count - 1`).
-    pub max_reflection_mip: f32,
-    /// Screen-space GTAO intensity scalar (`0.0` while inactive).
-    pub gtao_strength: f32,
-    /// Screen-space SSR intensity scalar (`0.0` while inactive).
-    pub ssr_strength: f32,
-    /// Reserved alignment padding keeping total struct size a multiple of 16 bytes.
-    pub _padding: u32,
-}
-
-impl Default for PbrGlobalConfigUniform {
-    fn default() -> Self {
-        Self {
-            quality_tier: PbrQualityTier::High as u32,
-            feature_flags: PbrFeatureFlags::for_tier(PbrQualityTier::High).bits(),
-            debug_view: PbrDebugView::Lit as u32,
-            ibl_intensity: 1.0,
-            max_reflection_mip: 4.0,
-            gtao_strength: 0.0,
-            ssr_strength: 0.0,
-            _padding: 0,
-        }
-    }
 }
 
 /// GPU surface material uniform bound at `@group(3) @binding(0)`.
@@ -374,25 +216,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_pbr_uniform_abi_sizes_and_alignment() {
-        assert_eq!(core::mem::size_of::<PbrGlobalConfigUniform>(), 32);
-        assert_eq!(core::mem::size_of::<PbrGlobalConfigUniform>() % 16, 0);
+    fn test_pbr_material_uniform_abi_alignment() {
         assert_eq!(core::mem::size_of::<PbrMaterialUniform>(), 112);
         assert_eq!(core::mem::size_of::<PbrMaterialUniform>() % 16, 0);
-    }
-
-    #[test]
-    fn test_quality_tier_feature_flags_hierarchy() {
-        let ultra = PbrFeatureFlags::for_tier(PbrQualityTier::Ultra);
-        let medium = PbrFeatureFlags::for_tier(PbrQualityTier::Medium);
-        let stylized = PbrFeatureFlags::for_tier(PbrQualityTier::Stylized);
-
-        assert!(ultra.contains(PbrFeatureFlags::IBL));
-        assert!(ultra.contains(PbrFeatureFlags::SSR));
-        assert!(ultra.contains(PbrFeatureFlags::GTAO));
-        assert!(medium.contains(PbrFeatureFlags::NORMAL_MAPPING));
-        assert!(!medium.contains(PbrFeatureFlags::SSR));
-        assert_eq!(stylized, PbrFeatureFlags::NONE);
     }
 
     #[test]

@@ -125,6 +125,16 @@ fn sanitize_non_negative(value: f32, fallback: f32) -> f32 {
     }
 }
 
+#[inline]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let denom = edge1 - edge0;
+    if denom.abs() < 1e-6 {
+        return 0.0;
+    }
+    let t = ((x - edge0) / denom).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Evaluates synchronized [`SkyUniform`] and [`LightUniform`] state from [`EnvironmentLightConfig`].
 ///
 /// Derives solar direction, Rayleigh/Mie horizon and zenith tints, sunset color transitions,
@@ -141,12 +151,32 @@ pub fn evaluate_environment(
     let env_g = sanitize_non_negative(config.environment_color[1], 0.0);
     let env_b = sanitize_non_negative(config.environment_color[2], 0.0);
 
-    let horizon_color = [env_r * 0.55, env_g * 0.72, env_b * 0.90, 1.0];
-    let zenith_color = [env_r * 0.08, env_g * 0.22, env_b * 0.58, 1.0];
+    // Calibrate sky dome radiance and directional sunlight into an HDR daylight/sunset range
+    // matching physical `albedo / PI` BRDF + ACES filmic tonemapping at `exposure = 1.0`.
+    let env_luma = 0.2126 * env_r + 0.7152 * env_g + 0.0722 * env_b;
+    let elevation = sun_dir[1].max(0.0);
+    let daylight = smoothstep(-0.08, 0.35, sun_dir[1]);
+    let sky_day_scale = 0.12 + 0.88 * daylight;
+
+    let mix_rgb = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let horizon_scale = 1.65 * sky_day_scale;
+    let zenith_scale = 1.05 * sky_day_scale;
+    let horizon_color = [
+        mix_rgb(env_r, env_luma * 1.15, 0.52) * horizon_scale,
+        mix_rgb(env_g, env_luma * 1.15, 0.52) * horizon_scale,
+        mix_rgb(env_b, env_luma * 1.15, 0.52) * horizon_scale,
+        1.0,
+    ];
+    let zenith_color = [
+        mix_rgb(env_r, env_luma * 0.70, 0.10) * zenith_scale,
+        mix_rgb(env_g, env_luma * 0.85, 0.10) * zenith_scale,
+        mix_rgb(env_b, env_luma * 1.10, 0.10) * zenith_scale,
+        1.0,
+    ];
 
     let sky = SkyUniform {
         sun_direction: [sun_dir[0], sun_dir[1], sun_dir[2], 0.0],
-        sun_color: [1.0, 0.95, 0.8, 100.0],
+        sun_color: [1.0, 0.95, 0.85, 100.0],
         horizon_color,
         zenith_color,
         atmosphere_density: sanitize_non_negative(config.atmosphere_density, 1.0),
@@ -167,23 +197,25 @@ pub fn evaluate_environment(
         sky_quality_mode: config.sky_quality as u32,
     };
 
-    // Derive natural sunset-to-noon tint and ambient fill from solar elevation.
-    let elevation = sun_dir[1].max(0.0);
-    let noon_color = [1.0_f32, 0.95, 0.9];
-    let sunset_color = [1.0_f32, 0.4, 0.1];
-    let blend = elevation.powf(0.5);
+    // Derive physical HDR solar illuminance and sunset attenuation from solar elevation.
+    let sunset_blend = (elevation / 0.35).clamp(0.0, 1.0).powf(0.65);
+    let sun_horizon_fade = smoothstep(-0.05, 0.08, sun_dir[1]);
+    let sun_lux = (1.3 + 2.2 * sunset_blend) * sun_horizon_fade;
+    let noon_color = [1.0_f32, 0.96, 0.91];
+    let sunset_color = [1.0_f32, 0.44, 0.14];
 
     let light_color = [
-        (noon_color[0] * blend + sunset_color[0] * (1.0 - blend)) * 1.05,
-        (noon_color[1] * blend + sunset_color[1] * (1.0 - blend)) * 1.05,
-        (noon_color[2] * blend + sunset_color[2] * (1.0 - blend)) * 1.05,
+        mix_rgb(sunset_color[0], noon_color[0], sunset_blend) * sun_lux,
+        mix_rgb(sunset_color[1], noon_color[1], sunset_blend) * sun_lux,
+        mix_rgb(sunset_color[2], noon_color[2], sunset_blend) * sun_lux,
     ];
 
-    let ambient_intensity = 0.2 + elevation * 0.4;
+    // Fallback hemisphere ambient matches sky IBL irradiance scale when IBL is disabled.
+    let ambient_intensity = 0.25 + elevation * 0.25;
     let ambient_color = [
-        env_r * ambient_intensity,
-        env_g * ambient_intensity,
-        (env_b * 1.2) * ambient_intensity,
+        mix_rgb(zenith_color[0], horizon_color[0], 0.5) * ambient_intensity,
+        mix_rgb(zenith_color[1], horizon_color[1], 0.5) * ambient_intensity,
+        mix_rgb(zenith_color[2], horizon_color[2], 0.5) * ambient_intensity,
     ];
 
     let fog_dist = if config.fog_enabled {
@@ -222,21 +254,21 @@ mod tests {
 
     #[test]
     fn test_sunset_vs_zenith_lighting_and_fog_invariants() {
-        let horizon_cfg = EnvironmentLightConfig {
-            sun_pitch: 0.0,
+        let golden_hour_cfg = EnvironmentLightConfig {
+            sun_pitch: 0.12,
             sun_yaw: 0.0,
             fog_enabled: true,
             fog_distance: 450.0,
             ..Default::default()
         };
-        let horizon_eval = evaluate_environment(&horizon_cfg, 12.5, 2.0);
-        // At pitch == 0 (sun on horizon), sunset blend yields warm orange tint ([1.05, 0.42, 0.105]).
-        assert!((horizon_eval.light.color[0] - 1.05).abs() < 1e-5);
-        assert!((horizon_eval.light.color[1] - 0.42).abs() < 1e-5);
-        assert!((horizon_eval.light.color[2] - 0.105).abs() < 1e-5);
-        assert_eq!(horizon_eval.light.fog_params[3], 450.0);
-        assert_eq!(horizon_eval.light.grid_scale, 2.0);
-        assert_eq!(horizon_eval.sky.time, 12.5);
+        let golden_eval = evaluate_environment(&golden_hour_cfg, 12.5, 2.0);
+        // Low elevation yields warm sunset tint (R > G > B) and HDR illuminance > 1.0.
+        assert!(golden_eval.light.color[0] > golden_eval.light.color[1]);
+        assert!(golden_eval.light.color[1] > golden_eval.light.color[2]);
+        assert!(golden_eval.light.color[0] > 1.0);
+        assert_eq!(golden_eval.light.fog_params[3], 450.0);
+        assert_eq!(golden_eval.light.grid_scale, 2.0);
+        assert_eq!(golden_eval.sky.time, 12.5);
 
         let noon_cfg = EnvironmentLightConfig {
             sun_pitch: FRAC_PI_2,
@@ -246,11 +278,38 @@ mod tests {
             ..Default::default()
         };
         let noon_eval = evaluate_environment(&noon_cfg, 0.0, 1.0);
-        // At zenith, sun points straight up and noon tint dominates; disabled fog forces distance 0.0.
+        // At zenith, sun points straight up with physical HDR daylight illuminance.
         assert!((noon_eval.light.direction[1] - 1.0).abs() < 1e-5);
-        assert!(noon_eval.light.color[2] > horizon_eval.light.color[2]);
-        assert!(noon_eval.light.ambient_color[0] > horizon_eval.light.ambient_color[0]);
+        assert!(noon_eval.light.color[0] > 3.0);
+        assert!(noon_eval.light.color[2] > golden_eval.light.color[2]);
+        assert!(noon_eval.light.ambient_color[0] > golden_eval.light.ambient_color[0]);
+        assert!(noon_eval.sky.horizon_color[2] > golden_eval.sky.horizon_color[2]);
         assert_eq!(noon_eval.light.fog_params[3], 0.0);
+
+        // Below horizon, direct sun fades cleanly to zero while sky keeps dim night floor.
+        let night_eval = evaluate_environment(
+            &EnvironmentLightConfig {
+                sun_pitch: -0.25,
+                ..noon_cfg
+            },
+            0.0,
+            1.0,
+        );
+        assert_eq!(night_eval.light.color, [0.0, 0.0, 0.0]);
+        assert!(night_eval.sky.zenith_color[2] > 0.0);
+        assert!(night_eval.sky.zenith_color[2] < noon_eval.sky.zenith_color[2]);
+
+        // Black custom sky tint must stay black without spurious white injection.
+        let black_eval = evaluate_environment(
+            &EnvironmentLightConfig {
+                environment_color: [0.0, 0.0, 0.0],
+                ..noon_cfg
+            },
+            0.0,
+            1.0,
+        );
+        assert_eq!(black_eval.sky.horizon_color, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(black_eval.sky.zenith_color, [0.0, 0.0, 0.0, 1.0]);
     }
 
     #[test]

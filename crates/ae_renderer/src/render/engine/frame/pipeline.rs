@@ -472,6 +472,10 @@ impl RenderState {
         } else {
             1.0
         };
+        self.uniforms
+            .update_pbr_config(&self.queue, self.graphics_settings.to_pbr_global_uniform());
+        self.ibl_system
+            .set_resolution(self.graphics_settings.pbr.ibl_resolution);
         self.uniforms.update_environment(
             &self.queue,
             &self.graphics_settings.to_environment_light_config(),

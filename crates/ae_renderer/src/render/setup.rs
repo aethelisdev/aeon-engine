@@ -178,6 +178,7 @@ impl RenderState {
         };
 
         let mut uniforms = ae_pbr::SceneUniforms::new(&device, &queue, &camera);
+        uniforms.update_pbr_config(&queue, graphics_settings.to_pbr_global_uniform());
         uniforms.update_environment(
             &queue,
             &graphics_settings.to_environment_light_config(),
@@ -189,7 +190,7 @@ impl RenderState {
             &uniforms.sky_bind_group_layout,
             &uniforms.sky_bind_group,
             &uniforms.sky_uniform,
-            ae_pbr::IblResolution::Medium128,
+            graphics_settings.pbr.ibl_resolution,
         );
         uniforms.set_global_ibl(
             &device,

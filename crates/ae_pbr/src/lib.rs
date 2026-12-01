@@ -4,6 +4,7 @@
 //! GPU 3D PBR, cascaded shadow mapping, procedural sky, infinite ground grid, and sprite
 //! pipelines alongside WebGPU scene uniform managers and vertex/instance buffer layouts.
 
+pub mod config;
 pub mod grid;
 pub mod ibl;
 pub mod manager;
@@ -16,15 +17,16 @@ pub mod sprite;
 pub mod uniforms;
 pub mod vertex;
 
+pub use config::{
+    PbrDebugView, PbrFeatureFlags, PbrGlobalConfigUniform, PbrQualityTier, PbrRenderConfig,
+    RenderPreset,
+};
 pub use ibl::{
     IblEnvironmentSystem, IblResolution, PREFILTER_MIP_COUNT, ReflectionProbeUniform,
     cubemap_face_view_proj, parallax_correct_reflection,
 };
 pub use manager::{PipelineConfigParams, PipelineManager};
-pub use material::{
-    PbrDebugView, PbrFeatureFlags, PbrGlobalConfigUniform, PbrMaterialUniform, PbrQualityTier,
-    create_material_bind_group_layout, material_texture_mask,
-};
+pub use material::{PbrMaterialUniform, create_material_bind_group_layout, material_texture_mask};
 pub use pbr::ProbeCapturePipelines;
 pub use shadow_system::{ShadowCascadePass, ShadowSystem};
 pub use uniforms::SceneUniforms;

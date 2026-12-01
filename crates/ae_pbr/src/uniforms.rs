@@ -3,8 +3,9 @@
 
 //! GPU uniform buffer and bind-group manager for camera, lighting, PBR config, sky, and materials.
 
+use crate::config::PbrGlobalConfigUniform;
 use crate::ibl::ReflectionProbeUniform;
-use crate::material::{PbrGlobalConfigUniform, create_material_bind_group_layout};
+use crate::material::create_material_bind_group_layout;
 use ae_light::{EnvironmentLightConfig, LightUniform, SkyUniform, evaluate_environment};
 use wgpu::util::DeviceExt;
 

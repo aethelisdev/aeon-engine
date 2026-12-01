@@ -200,11 +200,13 @@ fn render_procedural_clouds(
         direct_sun_illum = clamp(1.0 - exp(-density * 2.0), 0.0, 1.0);
     }
 
-    // Shaded base + sunlit highlights
-    let base_white = vec3<f32>(0.75, 0.78, 0.82);
-    let shade_ambient = mix(sky.zenith_color.rgb * 0.85, base_white, 0.68);
+    // Shaded base + sunlit highlights scaled cleanly with HDR daylight sky luminance
+    let sky_luma = dot(sky.horizon_color.rgb + sky.zenith_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let cloud_hdr_gain = clamp(sky_luma * 0.85, 0.06, 1.75);
+    let base_white = vec3<f32>(0.90, 0.93, 0.96) * cloud_hdr_gain;
+    let shade_ambient = mix(sky.zenith_color.rgb * 0.85, base_white, 0.62);
     let cloud_base_tone = mix(shade_ambient, base_white, 0.30 + 0.70 * direct_sun_illum);
-    let direct_light = (sky.sun_color.rgb * 0.70) * (direct_sun_illum * 0.40 + silver_lining * 0.50);
+    let direct_light = (sky.sun_color.rgb * 0.85 * cloud_hdr_gain) * (direct_sun_illum * 0.45 + silver_lining * 0.55);
     let illuminated_color = cloud_base_tone + direct_light;
 
     let sunset_tint = vec3<f32>(1.0, 0.48, 0.18);
