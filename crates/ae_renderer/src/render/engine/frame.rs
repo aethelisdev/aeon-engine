@@ -10,6 +10,7 @@ pub mod forward;
 pub mod forward_types;
 pub mod outline;
 pub mod pipeline;
+pub mod prepass;
 pub mod shadow;
 
 pub use forward::*;

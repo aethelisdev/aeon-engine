@@ -276,6 +276,8 @@ impl RenderState {
         };
 
         if !render_enabled {
+            self.post_process.invalidate_screen_space_history();
+            self.last_ss_camera_pos = None;
             let AcquiredFrameSurface {
                 output,
                 surface_view,
@@ -324,8 +326,47 @@ impl RenderState {
         }
 
         if is_2d_mode {
+            self.post_process.invalidate_screen_space_history();
+            self.last_ss_camera_pos = None;
             return self.render_2d_frame(overlays, editor_overlays, ui_renderer);
         }
+
+        let shading_mode = super::forward::resolve_forward_shading_mode(
+            options.wireframe_enabled,
+            self.pipelines.wireframe_pipeline.is_some(),
+        );
+        let ss_config = if shading_mode == super::forward::ForwardShadingMode::Lit {
+            self.graphics_settings.to_screen_space_config()
+        } else {
+            ae_post_process::ScreenSpaceConfig::disabled()
+        };
+        self.post_process.sync_screen_space(&self.device, ss_config);
+
+        let cur_ss_gen = self.post_process.screen_space.generation();
+        if cur_ss_gen != self.last_screen_space_gen {
+            if let Some((gtao_view, ssr_view)) = self.post_process.screen_space.output_views() {
+                self.uniforms.set_screen_space_targets(
+                    &self.device,
+                    Some(gtao_view),
+                    Some(ssr_view),
+                );
+            } else {
+                self.uniforms
+                    .set_screen_space_targets(&self.device, None, None);
+            }
+            self.last_screen_space_gen = cur_ss_gen;
+        }
+
+        let cam_p = [camera.position.x, camera.position.y, camera.position.z];
+        if let Some(prev_p) = self.last_ss_camera_pos {
+            let jump_sq = (cam_p[0] - prev_p[0]).powi(2)
+                + (cam_p[1] - prev_p[1]).powi(2)
+                + (cam_p[2] - prev_p[2]).powi(2);
+            if jump_sq > 625.0 {
+                self.post_process.invalidate_screen_space_history();
+            }
+        }
+        self.last_ss_camera_pos = Some(cam_p);
 
         if scene.transparent_objs.len() > 1 {
             scene
@@ -508,11 +549,7 @@ impl RenderState {
             });
 
         let shadow_timer = std::time::Instant::now();
-        if super::forward::resolve_forward_shading_mode(
-            options.wireframe_enabled,
-            self.pipelines.wireframe_pipeline.is_some(),
-        ) == super::forward::ForwardShadingMode::Lit
-        {
+        if shading_mode == super::forward::ForwardShadingMode::Lit {
             self.execute_shadow_passes(
                 &mut encoder,
                 super::shadow::ShadowBatchOffsets {
@@ -536,36 +573,60 @@ impl RenderState {
         }
         let shadow_pass_record_ms = shadow_timer.elapsed().as_secs_f32() * 1000.0;
 
-        // PASS 1: MAIN FORWARD PASS (renders to decoupled scene_texture / MSAA target)
+        let forward_ctx = forward::ForwardPassContext {
+            options,
+            all_instances_len: self.frame_scratch.all_instances.len(),
+            triangle_instances,
+            tri_start,
+            cube_instances,
+            cube_start,
+            sphere_instances,
+            sphere_start,
+            cylinder_instances,
+            cylinder_start,
+            capsule_instances,
+            capsule_start,
+            torus_instances,
+            torus_start,
+            transparent_objs,
+            sprite_start,
+            model_batches: &self.frame_scratch.model_batches,
+            model_instances: &self.frame_scratch.model_instances,
+            transparent_model_draws: &self.frame_scratch.transparent_model_draws,
+            material_overrides: &scene.material_overrides,
+            reflection_probes: &scene.reflection_probes,
+            overlays,
+            asset_manager,
+        };
+
+        // STAGE 5 PRE-PASS PIPELINE: 1x Depth+Normal -> Hi-Z MIN -> GTAO & prev_hdr_scene SSR
         let main_timer = std::time::Instant::now();
-        self.last_render_stats = self.execute_main_forward_pass(
-            &mut encoder,
-            forward::ForwardPassContext {
-                options,
-                all_instances_len: self.frame_scratch.all_instances.len(),
-                triangle_instances,
-                tri_start,
-                cube_instances,
-                cube_start,
-                sphere_instances,
-                sphere_start,
-                cylinder_instances,
-                cylinder_start,
-                capsule_instances,
-                capsule_start,
-                torus_instances,
-                torus_start,
-                transparent_objs,
-                sprite_start,
-                model_batches: &self.frame_scratch.model_batches,
-                model_instances: &self.frame_scratch.model_instances,
-                transparent_model_draws: &self.frame_scratch.transparent_model_draws,
-                material_overrides: &scene.material_overrides,
-                reflection_probes: &scene.reflection_probes,
-                overlays,
-                asset_manager,
-            },
-        );
+        if ss_config.is_active()
+            && let Some((prepass_depth, prepass_normal)) =
+                self.post_process.screen_space.prepass_targets()
+        {
+            self.execute_depth_normal_prepass(
+                &mut encoder,
+                prepass_depth,
+                prepass_normal,
+                &forward_ctx,
+            );
+            let ss_camera = ae_post_process::ScreenSpaceCameraData {
+                view_proj: self.uniforms.camera_uniform.view_proj,
+                view_inv: self.uniforms.camera_uniform.view_inv,
+                proj_inv: self.uniforms.camera_uniform.proj_inv,
+                camera_pos: self.uniforms.camera_uniform.camera_pos,
+            };
+            self.post_process.execute_screen_space_compute(
+                &mut encoder,
+                &self.queue,
+                &ss_camera,
+                ss_config,
+            );
+        }
+
+        // PASS 1: MAIN FORWARD PASS (renders to decoupled scene_texture / MSAA target)
+        self.last_render_stats = self.execute_main_forward_pass(&mut encoder, forward_ctx);
         let main_opaque_pass_record_ms = main_timer.elapsed().as_secs_f32() * 1000.0;
         self.last_render_stats.culled_meshes = scene.culled_entities_count;
 
@@ -595,11 +656,14 @@ impl RenderState {
         } else {
             return Ok(());
         };
+        let completed_vp = (shading_mode == super::forward::ForwardShadingMode::Lit)
+            .then_some(self.uniforms.camera_uniform.view_proj);
         self.post_process.execute(
             &mut encoder,
             target_view,
             &self.queue,
             self.graphics_settings.bloom_enabled,
+            completed_vp,
         );
 
         // PASS 2: SCREEN-SPACE SILHOUETTE OUTLINE PASS

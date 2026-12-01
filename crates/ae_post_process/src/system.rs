@@ -1,39 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Full-screen post-processing orchestrator owning MSAA, HDR scene, depth, and bloom pyramid targets.
+//! Full-screen post-processing orchestrator owning MSAA, HDR scene ping-pong targets,
+//! depth, bloom pyramid, and Stage 5 screen-space Hi-Z / GTAO / SSR passes.
 
 use crate::bloom::BloomParams;
 use crate::bloom::mip_chain::{BloomMipChain, encode_fullscreen_pass};
 use crate::bloom::pipelines::BloomPipelines;
+use crate::screen_space::{ScreenSpaceCameraData, ScreenSpaceConfig, ScreenSpacePass};
 use crate::targets::{
     create_depth_texture, create_target_texture_and_view, create_target_view,
     sanitize_bloom_intensity, sanitize_msaa_samples,
 };
 
-/// Full-screen post-processing system managing HDR MSAA/scene targets and mip-chain bloom.
-pub struct PostProcessSystem {
-    bloom_pipelines: BloomPipelines,
-    pub bloom_bind_group_layout: wgpu::BindGroupLayout,
-    pub bloom_params_bind_group_layout: wgpu::BindGroupLayout,
-    pub bloom_params_buffer: wgpu::Buffer,
-    pub bloom_params_bind_group: wgpu::BindGroup,
-
-    pub scene_texture_view: wgpu::TextureView,
-    bloom_mips: BloomMipChain,
-
-    pub msaa_samples: u32,
-    pub multisampled_framebuffer: wgpu::TextureView,
-    pub depth_texture_view: wgpu::TextureView,
-
-    /// Driver-configured format of the intermediate HDR scene render target.
-    pub scene_format: wgpu::TextureFormat,
-    /// Surface output format targeted by the final tonemapping composite pass.
-    pub surface_format: wgpu::TextureFormat,
-
-    bloom_sampler: wgpu::Sampler,
-    scene_bg: Option<wgpu::BindGroup>,
-    last_uploaded_params: BloomParams,
+struct HdrSceneSlot {
+    view: wgpu::TextureView,
+    bloom_bg: wgpu::BindGroup,
 }
 
 fn create_texture_sampler_bind_group(
@@ -58,10 +40,58 @@ fn create_texture_sampler_bind_group(
     })
 }
 
+fn allocate_scene_slot(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    bgl: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    label: &str,
+) -> (wgpu::TextureFormat, HdrSceneSlot) {
+    let (texture, view) = create_target_texture_and_view(device, width, height, format, 1, label);
+    let actual_format = texture.format();
+    let bloom_bg = create_texture_sampler_bind_group(device, bgl, &view, sampler);
+    (actual_format, HdrSceneSlot { view, bloom_bg })
+}
+
+/// Full-screen post-processing system managing HDR MSAA/ping-pong scene targets,
+/// mip-chain bloom, and Stage 5 screen-space Hi-Z / GTAO / SSR compute passes.
+pub struct PostProcessSystem {
+    bloom_pipelines: BloomPipelines,
+    pub bloom_bind_group_layout: wgpu::BindGroupLayout,
+    pub bloom_params_bind_group_layout: wgpu::BindGroupLayout,
+    pub bloom_params_buffer: wgpu::Buffer,
+    pub bloom_params_bind_group: wgpu::BindGroup,
+
+    scene_slot_0: HdrSceneSlot,
+    scene_slot_1: Option<HdrSceneSlot>,
+    active_scene_idx: usize,
+    has_valid_prev_scene: bool,
+    target_width: u32,
+    target_height: u32,
+
+    bloom_mips: BloomMipChain,
+    pub screen_space: ScreenSpacePass,
+
+    pub msaa_samples: u32,
+    pub multisampled_framebuffer: wgpu::TextureView,
+    pub depth_texture_view: wgpu::TextureView,
+
+    /// Driver-configured format of the intermediate HDR scene render target.
+    pub scene_format: wgpu::TextureFormat,
+    /// Surface output format targeted by the final tonemapping composite pass.
+    pub surface_format: wgpu::TextureFormat,
+
+    bloom_sampler: wgpu::Sampler,
+    last_uploaded_params: BloomParams,
+}
+
 impl PostProcessSystem {
-    /// Initializes bloom pipelines, MSAA framebuffer, depth texture, and intermediate HDR mip chain.
+    /// Initializes bloom pipelines, MSAA framebuffer, depth texture, HDR scene slot, and screen-space passes.
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         config: &wgpu::SurfaceConfiguration,
         requested_scene_format: wgpu::TextureFormat,
         initial_msaa: u32,
@@ -117,19 +147,22 @@ impl PostProcessSystem {
             ..Default::default()
         });
 
-        let (scene_texture, scene_texture_view) = create_target_texture_and_view(
+        let target_width = config.width.max(1);
+        let target_height = config.height.max(1);
+        let (scene_format, scene_slot_0) = allocate_scene_slot(
             device,
-            config.width,
-            config.height,
+            target_width,
+            target_height,
             requested_scene_format,
-            1,
-            "Scene TX",
+            &bloom_bind_group_layout,
+            &bloom_sampler,
+            "Scene TX 0",
         );
-        let scene_format = scene_texture.format();
+
         let multisampled_framebuffer = create_target_view(
             device,
-            config.width,
-            config.height,
+            target_width,
+            target_height,
             scene_format,
             msaa_samples.max(2),
             "MSAA FB",
@@ -146,8 +179,8 @@ impl PostProcessSystem {
         );
         let bloom_mips = BloomMipChain::new(
             device,
-            config.width,
-            config.height,
+            target_width,
+            target_height,
             scene_format,
             &bloom_bind_group_layout,
             &bloom_sampler,
@@ -172,25 +205,28 @@ impl PostProcessSystem {
             }],
         });
 
-        let mut sys = Self {
+        Self {
             bloom_pipelines,
             bloom_bind_group_layout,
             bloom_params_bind_group_layout,
             bloom_params_buffer,
             bloom_params_bind_group,
-            scene_texture_view,
+            scene_slot_0,
+            scene_slot_1: None,
+            active_scene_idx: 0,
+            has_valid_prev_scene: false,
+            target_width,
+            target_height,
             bloom_mips,
+            screen_space: ScreenSpacePass::new(device, queue),
             msaa_samples,
             multisampled_framebuffer,
             depth_texture_view,
             scene_format,
             surface_format: config.format,
             bloom_sampler,
-            scene_bg: None,
             last_uploaded_params: initial_params,
-        };
-        sys.update_scene_bind_group(device);
-        sys
+        }
     }
 
     /// Rebuilds intermediate render targets, mip pyramid, and bind groups after resize or MSAA change.
@@ -201,11 +237,14 @@ impl PostProcessSystem {
         msaa_samples: u32,
     ) {
         self.msaa_samples = sanitize_msaa_samples(msaa_samples);
+        self.target_width = config.width.max(1);
+        self.target_height = config.height.max(1);
+
         if self.msaa_samples > 1 {
             self.multisampled_framebuffer = create_target_view(
                 device,
-                config.width,
-                config.height,
+                self.target_width,
+                self.target_height,
                 self.scene_format,
                 self.msaa_samples,
                 "MSAA FB",
@@ -213,16 +252,22 @@ impl PostProcessSystem {
         }
         self.depth_texture_view =
             create_depth_texture(device, config, self.msaa_samples, "depth_texture");
-        let (scene_texture, scene_texture_view) = create_target_texture_and_view(
+        let (actual_fmt, slot_0) = allocate_scene_slot(
             device,
-            config.width,
-            config.height,
+            self.target_width,
+            self.target_height,
             self.scene_format,
-            1,
-            "Scene TX",
+            &self.bloom_bind_group_layout,
+            &self.bloom_sampler,
+            "Scene TX 0",
         );
-        self.scene_texture_view = scene_texture_view;
-        self.scene_format = scene_texture.format();
+        self.scene_format = actual_fmt;
+        self.scene_slot_0 = slot_0;
+        self.scene_slot_1 = None;
+        self.active_scene_idx = 0;
+        self.has_valid_prev_scene = false;
+        self.screen_space.invalidate_scene_bindings();
+
         if config.format != self.surface_format {
             self.bloom_pipelines = BloomPipelines::new(
                 device,
@@ -235,13 +280,82 @@ impl PostProcessSystem {
         }
         self.bloom_mips.rebuild(
             device,
-            config.width,
-            config.height,
+            self.target_width,
+            self.target_height,
             self.scene_format,
             &self.bloom_bind_group_layout,
             &self.bloom_sampler,
         );
-        self.update_scene_bind_group(device);
+    }
+
+    /// Synchronizes Stage 5 screen-space targets and the SSR secondary HDR ping-pong buffer.
+    ///
+    /// Frees secondary buffers immediately when SSR or screen-space features are disabled (`0` extra VRAM).
+    pub fn sync_screen_space(&mut self, device: &wgpu::Device, config: ScreenSpaceConfig) {
+        let needs_ping_pong = config.is_ssr_active();
+        let mut force_rebind = false;
+
+        if needs_ping_pong && self.scene_slot_1.is_none() {
+            let (_, slot_1) = allocate_scene_slot(
+                device,
+                self.target_width,
+                self.target_height,
+                self.scene_format,
+                &self.bloom_bind_group_layout,
+                &self.bloom_sampler,
+                "Scene TX 1 (SSR Ping-Pong)",
+            );
+            self.scene_slot_1 = Some(slot_1);
+            self.active_scene_idx = 0;
+            self.has_valid_prev_scene = false;
+            force_rebind = true;
+        } else if !needs_ping_pong && self.scene_slot_1.is_some() {
+            self.scene_slot_1 = None;
+            self.active_scene_idx = 0;
+            self.has_valid_prev_scene = false;
+            force_rebind = true;
+        }
+
+        let slot1_view = self
+            .scene_slot_1
+            .as_ref()
+            .map_or(&self.scene_slot_0.view, |s| &s.view);
+        self.screen_space.sync_targets(
+            device,
+            self.target_width,
+            self.target_height,
+            config,
+            [&self.scene_slot_0.view, slot1_view],
+            force_rebind,
+        );
+    }
+
+    /// Runs Hi-Z `MIN` generation, GTAO, and Hi-Z SSR compute passes after Z-Prepass.
+    pub fn execute_screen_space_compute(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        camera: &ScreenSpaceCameraData,
+        config: ScreenSpaceConfig,
+    ) {
+        let prev_slot_idx = 1usize.saturating_sub(self.active_scene_idx);
+        let has_prev = self.has_valid_prev_scene && self.scene_slot_1.is_some();
+        self.screen_space.execute_compute_passes(
+            encoder,
+            queue,
+            camera,
+            config,
+            prev_slot_idx,
+            has_prev,
+        );
+    }
+
+    /// Invalidates SSR temporal reprojection history (call when bypassing 3D passes or switching cameras).
+    #[inline]
+    pub fn invalidate_screen_space_history(&mut self) {
+        self.has_valid_prev_scene = false;
+        self.active_scene_idx = 0;
+        self.screen_space.invalidate_history();
     }
 
     /// Uploads full sanitized & pyramid-calibrated [`BloomParams`] to GPU memory only when changed.
@@ -266,6 +380,15 @@ impl PostProcessSystem {
         self.set_bloom_params(queue, next);
     }
 
+    fn current_scene_slot(&self) -> &HdrSceneSlot {
+        if self.active_scene_idx == 1
+            && let Some(ref slot_1) = self.scene_slot_1
+        {
+            return slot_1;
+        }
+        &self.scene_slot_0
+    }
+
     /// Returns `(color_view, resolve_target, depth_view)` for the main 3D forward pass.
     #[must_use]
     pub fn forward_targets(
@@ -275,36 +398,31 @@ impl PostProcessSystem {
         Option<&wgpu::TextureView>,
         &wgpu::TextureView,
     ) {
+        let resolve_view = &self.current_scene_slot().view;
         if self.msaa_samples > 1 {
             (
                 &self.multisampled_framebuffer,
-                Some(&self.scene_texture_view),
+                Some(resolve_view),
                 &self.depth_texture_view,
             )
         } else {
-            (&self.scene_texture_view, None, &self.depth_texture_view)
+            (resolve_view, None, &self.depth_texture_view)
         }
-    }
-
-    fn update_scene_bind_group(&mut self, device: &wgpu::Device) {
-        self.scene_bg = Some(create_texture_sampler_bind_group(
-            device,
-            &self.bloom_bind_group_layout,
-            &self.scene_texture_view,
-            &self.bloom_sampler,
-        ));
     }
 
     /// Executes the mip-chain bloom pyramid (when active) and final tonemapping composite pass.
     ///
     /// When `bloom_enabled` is `false` or intensity is `0.0`, all downsample/upsample passes
     /// are bypassed cleanly and only the tonemapping composite executes onto `surface_view`.
+    /// When `keep_prev_hdr` is `true` and SSR ping-pong is active, swaps the HDR scene slot
+    /// cleanly for next frame's reprojection.
     pub fn execute(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         surface_view: &wgpu::TextureView,
         queue: &wgpu::Queue,
         bloom_enabled: bool,
+        completed_view_proj: Option<[[f32; 4]; 4]>,
     ) {
         if !bloom_enabled {
             self.set_bloom_intensity(queue, 0.0);
@@ -312,12 +430,10 @@ impl PostProcessSystem {
             self.set_bloom_params(queue, self.last_uploaded_params);
         }
 
-        let (Some(scene_bg), Some(top_bloom_bg)) = (
-            self.scene_bg.as_ref(),
-            self.bloom_mips.top_sample_bind_group(),
-        ) else {
+        let Some(top_bloom_bg) = self.bloom_mips.top_sample_bind_group() else {
             return;
         };
+        let scene_bg = &self.current_scene_slot().bloom_bg;
 
         if bloom_enabled && self.last_uploaded_params.intensity > 0.0 {
             self.bloom_mips.encode_pyramid(
@@ -335,5 +451,13 @@ impl PostProcessSystem {
             &self.bloom_pipelines.composite,
             &[scene_bg, &self.bloom_params_bind_group, top_bloom_bg],
         );
+
+        if let Some(vp) = completed_view_proj {
+            self.screen_space.record_completed_camera(vp);
+            if self.scene_slot_1.is_some() {
+                self.active_scene_idx = 1usize.saturating_sub(self.active_scene_idx);
+                self.has_valid_prev_scene = true;
+            }
+        }
     }
 }

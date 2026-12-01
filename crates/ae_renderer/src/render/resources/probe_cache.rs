@@ -69,6 +69,7 @@ pub struct ReflectionProbeCache {
     depth_target: Option<(u32, wgpu::TextureView)>,
     entries: HashMap<u64, CachedProbeEntry>,
     seen_ids: HashSet<u64>,
+    last_screen_space_rev: u64,
 }
 
 impl ReflectionProbeCache {
@@ -196,6 +197,21 @@ impl RenderState {
         self.probe_cache
             .entries
             .retain(|k, _| self.probe_cache.seen_ids.contains(k));
+
+        let current_ss_rev = self.uniforms.screen_space_rev();
+        let ss_targets_changed = self.probe_cache.last_screen_space_rev != current_ss_rev;
+        if ss_targets_changed {
+            for entry in self.probe_cache.entries.values_mut() {
+                entry.light_bind_group = self.uniforms.create_probe_light_bind_group(
+                    &self.device,
+                    &entry.irradiance_target.cube_view,
+                    &entry.prefilter_target.cube_view,
+                    &self.ibl_system.brdf_lut_view,
+                    &entry.probe_uniform_buffer,
+                );
+            }
+            self.probe_cache.last_screen_space_rev = current_ss_rev;
+        }
 
         let sky_sig = EnvironmentSignature::from_sky(
             &self.uniforms.sky_uniform,
@@ -413,7 +429,7 @@ impl RenderState {
             return;
         }
         pass.set_bind_group(0, face_cam_bg, &[]);
-        pass.set_bind_group(1, &self.uniforms.light_bind_group, &[]);
+        pass.set_bind_group(1, &self.uniforms.probe_capture_light_bind_group, &[]);
         pass.set_bind_group(2, &self.shadow.shadow_bind_group, &[]);
 
         let primitives = [

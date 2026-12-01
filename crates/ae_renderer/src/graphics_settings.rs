@@ -225,11 +225,52 @@ impl GraphicsSettings {
 
     /// Compiles sanitized global PBR configuration uniform data for GPU `@group(0) @binding(1)`.
     ///
-    /// Screen-space GTAO and SSR strengths remain `0.0` until Stage 5 screen-space passes supply targets.
+    /// Enables GTAO and SSR strengths only on `High` / `Ultra` tiers where screen-space passes run.
     #[must_use]
     pub const fn to_pbr_global_uniform(&self) -> PbrGlobalConfigUniform {
-        self.pbr
-            .to_global_uniform((PREFILTER_MIP_COUNT - 1) as f32, 0.0, 0.0)
+        let clean = self.pbr.sanitized();
+        let tier_allows_screen_space = matches!(
+            clean.quality_tier,
+            PbrQualityTier::Ultra | PbrQualityTier::High
+        );
+        let gtao_strength = if tier_allows_screen_space && clean.gtao_enabled {
+            clean.gtao_intensity
+        } else {
+            0.0
+        };
+        let ssr_strength = if tier_allows_screen_space && clean.ssr_enabled {
+            clean.ssr_intensity
+        } else {
+            0.0
+        };
+        clean.to_global_uniform(
+            (PREFILTER_MIP_COUNT - 1) as f32,
+            gtao_strength,
+            ssr_strength,
+        )
+    }
+
+    /// Builds sanitized Stage 5 screen-space GTAO and Hi-Z SSR runtime settings.
+    ///
+    /// Automatically disables both screen-space passes when running on `Medium`, `Low`, or
+    /// `Stylized` tiers so disabled presets incur `0.0 ms` pre-pass and compute cost.
+    #[must_use]
+    pub const fn to_screen_space_config(&self) -> ae_post_process::ScreenSpaceConfig {
+        let clean = self.pbr.sanitized();
+        let tier_allows = matches!(
+            clean.quality_tier,
+            PbrQualityTier::Ultra | PbrQualityTier::High
+        );
+        ae_post_process::ScreenSpaceConfig {
+            gtao_enabled: tier_allows && clean.gtao_enabled && clean.gtao_intensity > 0.0,
+            gtao_radius: clean.gtao_radius,
+            gtao_intensity: clean.gtao_intensity,
+            gtao_steps: clean.gtao_steps,
+            ssr_enabled: tier_allows && clean.ssr_enabled && clean.ssr_intensity > 0.0,
+            ssr_max_roughness: clean.ssr_max_roughness,
+            ssr_max_steps: clean.ssr_max_steps,
+            ssr_intensity: clean.ssr_intensity,
+        }
     }
 }
 
@@ -287,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn test_to_pbr_global_uniform_maps_presets_and_zeroes_stage5_passes() {
+    fn test_to_pbr_global_uniform_maps_presets_and_gates_stage5_passes() {
         use super::{PbrQualityTier, PbrRenderConfig, RenderPreset};
         let gs = GraphicsSettings {
             pbr: PbrRenderConfig::from_preset(RenderPreset::UltraPhotoreal),
@@ -296,9 +337,36 @@ mod tests {
         let u = gs.to_pbr_global_uniform();
         assert_eq!(u.quality_tier, PbrQualityTier::Ultra as u32);
         assert_eq!(u.ibl_intensity, 1.0);
-        // Screen-space GTAO and SSR strengths remain zero until Stage 5 populates buffers.
-        assert_eq!(u.gtao_strength, 0.0);
-        assert_eq!(u.ssr_strength, 0.0);
+        assert_eq!(u.gtao_strength, 1.0);
+        assert_eq!(u.ssr_strength, 1.0);
+
+        let ss_ultra = gs.to_screen_space_config();
+        assert!(ss_ultra.is_gtao_active());
+        assert!(ss_ultra.is_ssr_active());
+
+        let balanced = GraphicsSettings::default();
+        let bu = balanced.to_pbr_global_uniform();
+        assert_eq!(bu.gtao_strength, 1.0);
+        assert_eq!(bu.ssr_strength, 0.0);
+        assert!(balanced.to_screen_space_config().is_gtao_active());
+        assert!(!balanced.to_screen_space_config().is_ssr_active());
+
+        // Medium/Low/Stylized tiers gate off Stage 5 screen-space passes cleanly even if flags are set.
+        let medium = GraphicsSettings {
+            pbr: PbrRenderConfig {
+                quality_tier: PbrQualityTier::Medium,
+                gtao_enabled: true,
+                ssr_enabled: true,
+                gtao_intensity: f32::NAN,
+                ssr_intensity: -2.0,
+                ..PbrRenderConfig::default()
+            },
+            ..Default::default()
+        };
+        let mu = medium.to_pbr_global_uniform();
+        assert_eq!(mu.gtao_strength, 0.0);
+        assert_eq!(mu.ssr_strength, 0.0);
+        assert!(!medium.to_screen_space_config().is_active());
 
         let stylized = GraphicsSettings {
             pbr: PbrRenderConfig::from_preset(RenderPreset::StylizedLightweight),
@@ -308,5 +376,6 @@ mod tests {
         assert_eq!(su.quality_tier, PbrQualityTier::Stylized as u32);
         assert_eq!(su.ibl_intensity, 0.0);
         assert_eq!(su.feature_flags, 0);
+        assert!(!stylized.to_screen_space_config().is_active());
     }
 }

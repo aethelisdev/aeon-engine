@@ -5,7 +5,16 @@
 
 use crate::render::engine::state::RenderOptions;
 use crate::render::types::{FrameRenderStats, ModelAsset};
+use ae_mesh::ModelSubmesh;
 use ae_pbr::{Instance, RenderInstanceItem};
+
+/// Lookup descriptor for resolving a draw batch's GPU `@group(3)` / prepass material bind group.
+pub(crate) struct SurfaceMaterialQuery<'a> {
+    pub model: Option<&'a ModelAsset>,
+    pub submesh: Option<&'a ModelSubmesh>,
+    pub override_tex: Option<crate::asset::AssetHandle>,
+    pub material_id: u32,
+}
 
 /// Prepared batch of model instances referencing cached GPU buffers and precomputed offsets.
 #[derive(Copy, Clone, Debug, Default)]
@@ -103,6 +112,10 @@ pub(crate) enum ActivePipeline {
     Wireframe,
     Transparent,
     Sprite,
+    PrepassOpaqueCcw,
+    PrepassOpaqueCw,
+    PrepassCutoutCcw,
+    PrepassCutoutCw,
 }
 
 /// Tracks currently bound GPU render pass state to eliminate redundant driver commands.
@@ -153,8 +166,19 @@ impl RenderPassTracker {
         material_cache_id: u64,
         bind_group: &'a wgpu::BindGroup,
     ) {
+        self.bind_material_at(pass, 3, material_cache_id, bind_group);
+    }
+
+    #[inline]
+    pub(crate) fn bind_material_at<'a>(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'a>,
+        group_index: u32,
+        material_cache_id: u64,
+        bind_group: &'a wgpu::BindGroup,
+    ) {
         if self.bound_material_id != Some(material_cache_id) {
-            pass.set_bind_group(3, bind_group, &[]);
+            pass.set_bind_group(group_index, bind_group, &[]);
             self.bound_material_id = Some(material_cache_id);
         }
     }

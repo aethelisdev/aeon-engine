@@ -12,7 +12,7 @@ use ae_mesh::{ModelSubmesh, SubmeshAlphaMode};
 use ae_pbr::INSTANCE_SIZE;
 
 pub(crate) use super::forward_types::{
-    ActivePipeline, ForwardShadingMode, RenderPassTracker, record_draw_stats,
+    ActivePipeline, ForwardShadingMode, RenderPassTracker, SurfaceMaterialQuery, record_draw_stats,
     resolve_forward_shading_mode, resolve_material_override,
 };
 pub use super::forward_types::{ForwardPassContext, PreparedModelBatch, TransparentSubmeshDraw};
@@ -49,19 +49,13 @@ struct ModelBatchPassConfig<'a> {
     is_cutout: bool,
 }
 
-struct SurfaceMaterialQuery<'a> {
-    model: Option<&'a ModelAsset>,
-    submesh: Option<&'a ModelSubmesh>,
-    override_tex: Option<crate::asset::AssetHandle>,
-    material_id: u32,
-}
-
 impl RenderState {
-    fn bind_surface_material<'a>(
+    pub(crate) fn bind_surface_material_at<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         tracker: &mut RenderPassTracker,
         ctx: &ForwardPassContext<'a>,
+        group_slot: u32,
         query: SurfaceMaterialQuery<'_>,
     ) {
         let mat_override = resolve_material_override(ctx.material_overrides, query.material_id);
@@ -75,11 +69,22 @@ impl RenderState {
         let mat_cache_id =
             self.material_cache
                 .resolve_id(&uniform, &slots, &ctx.asset_manager.textures);
-        tracker.bind_material(
+        tracker.bind_material_at(
             pass,
+            group_slot,
             mat_cache_id,
             self.material_cache.bind_group(mat_cache_id),
         );
+    }
+
+    fn bind_surface_material<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        tracker: &mut RenderPassTracker,
+        ctx: &ForwardPassContext<'a>,
+        query: SurfaceMaterialQuery<'_>,
+    ) {
+        self.bind_surface_material_at(pass, tracker, ctx, 3, query);
     }
     /// Executes the main forward render pass:
     /// Skybox → Grid → Opaque Primitives & Models → Cutout Models → Wireframe → Transparent Models → Sprites → Overlays.

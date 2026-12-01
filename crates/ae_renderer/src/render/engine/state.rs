@@ -130,6 +130,10 @@ pub struct RenderState {
     pub adapter_info: wgpu::AdapterInfo,
     /// Persistent frame scratch buffers for zero-allocation rendering in hot paths.
     pub frame_scratch: RenderFrameScratch,
+    /// Last synced [`ae_post_process::ScreenSpacePass::generation`] revision for `@group(1)` bindings.
+    pub last_screen_space_gen: u64,
+    /// Previous frame eye world coordinates for detecting large camera jumps that invalidate SSR history.
+    pub last_ss_camera_pos: Option<[f32; 3]>,
 }
 
 impl RenderState {
@@ -184,6 +188,15 @@ impl RenderState {
             self.graphics_settings.msaa_samples,
             self.post_process.scene_format,
         );
+        if self.post_process.screen_space.has_targets() {
+            let (ss_w, ss_h) = self
+                .viewport_texture
+                .as_ref()
+                .map_or((self.size.width, self.size.height), |vt| {
+                    (vt.width, vt.height)
+                });
+            render_target_bytes += ae_post_process::estimate_screen_space_vram_bytes(ss_w, ss_h);
+        }
 
         let bytes_to_mb = 1.0 / (1024.0 * 1024.0);
         let texture_vram_mb = texture_bytes as f32 * bytes_to_mb;

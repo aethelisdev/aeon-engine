@@ -220,6 +220,7 @@ impl RenderState {
         let scene_format = ae_post_process::select_scene_hdr_format(&adapter, config.format);
         let post_process = ae_post_process::PostProcessSystem::new(
             &device,
+            &queue,
             &config,
             scene_format,
             initial_msaa,
@@ -299,6 +300,8 @@ impl RenderState {
             last_recording_timings: ae_diagnostic::RenderPassRecordingTimings::default(),
             adapter_info,
             frame_scratch: super::engine::RenderFrameScratch::default(),
+            last_screen_space_gen: 0,
+            last_ss_camera_pos: None,
         };
         Ok((state, camera))
     }
