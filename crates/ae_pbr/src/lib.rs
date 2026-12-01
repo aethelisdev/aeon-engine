@@ -15,6 +15,7 @@ pub mod shadow_pipeline;
 pub mod shadow_system;
 pub mod sky;
 pub mod sprite;
+mod uniform_fallbacks;
 pub mod uniforms;
 pub mod vertex;
 
