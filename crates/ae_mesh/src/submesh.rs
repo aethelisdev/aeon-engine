@@ -31,7 +31,7 @@ pub enum SubmeshAlphaMode {
 }
 
 /// Contiguous index slice of a mesh paired with PBR metallic-roughness and texture channel parameters.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModelSubmesh {
     /// Starting element offset within the parent mesh index buffer.
     pub start_index: u32,

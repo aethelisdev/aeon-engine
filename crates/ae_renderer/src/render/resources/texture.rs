@@ -18,6 +18,22 @@ impl RenderState {
         self.load_texture_with_color_space(assets, path, ae_texture::ColorSpace::Srgb)
     }
 
+    /// Loads a disk texture in linear space when `linear` is `true` (normals/roughness/AO) or
+    /// sRGB when `false` (albedo/emissive).
+    pub fn load_texture_with_linearity(
+        &self,
+        assets: &mut crate::asset::AssetManager,
+        path: &str,
+        linear: bool,
+    ) -> crate::asset::AssetHandle {
+        let cs = if linear {
+            ae_texture::ColorSpace::Linear
+        } else {
+            ae_texture::ColorSpace::Srgb
+        };
+        self.load_texture_with_color_space(assets, path, cs)
+    }
+
     /// Loads a disk texture using an explicit [`ae_texture::ColorSpace`] (`Srgb` for albedo/emissive,
     /// `Linear` for normal, metallic-roughness, or occlusion maps) and uploads it to VRAM.
     pub fn load_texture_with_color_space(

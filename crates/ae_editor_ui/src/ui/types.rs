@@ -61,6 +61,8 @@ pub enum EngineUiAction {
     SetThemePreset(crate::ui::iris_bridge::theme::ThemePreset),
     SelectEntity(Option<ae_ecs::Entity>),
     SetWireframe(bool),
+    /// Selects a viewport PBR shader diagnostic channel and exits wireframe overlay mode.
+    SetPbrDebugView(ae_renderer::graphics_settings::PbrDebugView),
     SetShowAllColliders(bool),
     SetGridEnabled(bool),
     SetGizmoMode(ae_gizmos::GizmoMode),
@@ -101,9 +103,29 @@ pub enum EngineUiAction {
         usize,
         ae_mesh::SubmeshAlphaMode,
     ),
+    /// Updates editable material scalars, alpha settings, and UV scale on a 3D model submesh slot.
+    SetModelSubmeshParameters(
+        ae_renderer::asset::AssetHandle,
+        usize,
+        ae_mesh::ModelSubmesh,
+    ),
     SetModelSubmeshTexture(ae_renderer::asset::AssetHandle, usize, String),
-    /// Opens the OS file dialog to pick and assign a texture for a 3D model submesh slot.
-    PickAndSetSubmeshTexture(ae_renderer::asset::AssetHandle, usize),
+    /// Opens the OS file dialog to pick and assign a texture for a specific 3D submesh PBR slot.
+    PickAndSetSubmeshTextureSlot(
+        ae_renderer::asset::AssetHandle,
+        usize,
+        ae_plugin_api::PbrTextureSlot,
+    ),
+    /// Clears a bound texture channel on a 3D model submesh back to neutral 1x1 fallback.
+    ClearSubmeshTextureSlot(
+        ae_renderer::asset::AssetHandle,
+        usize,
+        ae_plugin_api::PbrTextureSlot,
+    ),
+    /// Opens the OS file dialog to assign one of 7 PBR textures on an entity's `PbrMaterial`.
+    PickAndSetPbrMaterialTexture(ae_ecs::Entity, ae_plugin_api::PbrTextureSlot),
+    /// Clears one of 7 PBR texture channels on an entity's `PbrMaterial`.
+    ClearPbrMaterialTexture(ae_ecs::Entity, ae_plugin_api::PbrTextureSlot),
 
     // --- DYNAMIC COMPONENT ACTIONS (Generic ComponentRegistry Pattern) ---
     AddComponent(ae_ecs::Entity, &'static str),
@@ -212,18 +234,13 @@ impl ExportDialogState {
     }
 
     /// Records successful project export completion metrics and output path.
-    pub fn finish_success(
-        &mut self,
-        worlds_packed: usize,
-        total_assets: usize,
-        output_dir: &std::path::Path,
-    ) {
+    pub fn finish_success(&mut self, worlds: usize, assets: usize, output_dir: &std::path::Path) {
         self.is_running = false;
         self.progress = 1.0;
         self.status_message = format!(
             "Exported {} worlds ({} assets) to {}",
-            worlds_packed,
-            total_assets,
+            worlds,
+            assets,
             output_dir.display()
         );
     }
@@ -259,44 +276,25 @@ pub struct ConsoleEntry {
     pub timestamp: String,
 }
 
-/// Batched per-frame performance and rendering telemetry passed from `ae_editor_app` into `EngineUi`.
-///
-/// Copying one plain-data snapshot replaces scattered per-field telemetry mutations without heap allocation.
+/// Batched per-frame performance and rendering telemetry snapshot passed from `ae_editor_app`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EditorTelemetrySnapshot {
-    /// ECS frame execution time in milliseconds.
     pub profiler_ecs_ms: f32,
-    /// Physics simulation frame time in milliseconds.
     pub profiler_physics_ms: f32,
-    /// GPU scene rendering duration (excluding present wait and UI pass) in milliseconds.
     pub profiler_render_ms: f32,
-    /// VSync / swapchain present blocking wait duration in milliseconds.
     pub profiler_present_ms: f32,
-    /// UI pass CPU command recording duration in milliseconds.
     pub profiler_ui_ms: f32,
-    /// Total frame duration in milliseconds.
     pub profiler_frame_ms: f32,
-    /// Detailed CPU thread synchronization timings breakdown.
     pub cpu_timings: ae_diagnostic::CpuSyncTimings,
-    /// Detailed CPU command recording timings per render pass.
     pub pass_recording_timings: ae_diagnostic::RenderPassRecordingTimings,
-    /// 240-frame rolling frame duration history ring buffer.
     pub frame_pacing: ae_diagnostic::FrameRingBuffer<240>,
-    /// Precalculated statistical pacing metrics (`1% Low`, `0.1% Low`, jitter).
     pub frame_pacing_stats: ae_diagnostic::FramePacingStats,
-    /// Draw call and batching breakdown counters.
     pub draw_call_stats: ae_diagnostic::DrawCallBreakdown,
-    /// Granular Video RAM (VRAM) usage breakdown.
     pub vram_stats: ae_diagnostic::VramStats,
-    /// Resident model memory usage in megabytes.
     pub memory_models_mb: f32,
-    /// Resident texture memory usage in megabytes.
     pub memory_textures_mb: f32,
-    /// Total rendered draw calls for the latest frame.
     pub render_draw_calls: u32,
-    /// Total rendered triangles for the latest frame.
     pub render_triangles: u64,
-    /// Total rendered vertices for the latest frame.
     pub render_vertices: u64,
 }
 

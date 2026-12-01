@@ -26,11 +26,100 @@ pub enum ShadingModel {
 }
 
 impl ShadingModel {
+    /// Ordered slice of all surface shading model variants matching dropdown UI indices.
+    pub const ALL: [Self; 5] = [
+        Self::DefaultLit,
+        Self::Unlit,
+        Self::ClearCoat,
+        Self::Subsurface,
+        Self::Cloth,
+    ];
+
     /// Returns the `u32` GPU discriminator packed into `PbrMaterialUniform`.
     #[inline]
     #[must_use]
     pub const fn as_u32(self) -> u32 {
         self as u32
+    }
+
+    /// Converts an ordered combobox index back into its [`ShadingModel`] variant.
+    #[inline]
+    #[must_use]
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Unlit,
+            2 => Self::ClearCoat,
+            3 => Self::Subsurface,
+            4 => Self::Cloth,
+            _ => Self::DefaultLit,
+        }
+    }
+}
+
+/// Identifies one of the seven `@group(3)` PBR surface texture channels on [`PbrMaterial`] or
+/// the five standard glTF submesh channels (`Albedo`..=`Emissive`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PbrTextureSlot {
+    /// Base color albedo map (`ColorSpace::Srgb`).
+    Albedo,
+    /// Tangent-space normal perturbation map (`ColorSpace::Linear`).
+    Normal,
+    /// Packed green-channel roughness / blue-channel metallic map (`ColorSpace::Linear`).
+    MetallicRoughness,
+    /// Baked red-channel ambient occlusion map (`ColorSpace::Linear`).
+    Ao,
+    /// Self-illuminated emissive radiance map (`ColorSpace::Srgb`).
+    Emissive,
+    /// Secondary high-frequency detail albedo multiplier map (`ColorSpace::Srgb`).
+    DetailAlbedo,
+    /// Secondary high-frequency detail normal perturbation map (`ColorSpace::Linear`).
+    DetailNormal,
+}
+
+impl PbrTextureSlot {
+    /// All 7 PBR texture channels in `@group(3)` binding order.
+    pub const ALL: [Self; 7] = [
+        Self::Albedo,
+        Self::Normal,
+        Self::MetallicRoughness,
+        Self::Ao,
+        Self::Emissive,
+        Self::DetailAlbedo,
+        Self::DetailNormal,
+    ];
+
+    /// The 5 core glTF 2.0 submesh texture channels in binding order.
+    pub const SUBMESH_SLOTS: [Self; 5] = [
+        Self::Albedo,
+        Self::Normal,
+        Self::MetallicRoughness,
+        Self::Ao,
+        Self::Emissive,
+    ];
+
+    /// Human-readable UI label describing this channel and its color space.
+    #[inline]
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Albedo => "Albedo (sRGB)",
+            Self::Normal => "Normal (Linear)",
+            Self::MetallicRoughness => "Metal/Rough (Linear)",
+            Self::Ao => "AO (Linear)",
+            Self::Emissive => "Emissive (sRGB)",
+            Self::DetailAlbedo => "Detail Albedo (sRGB)",
+            Self::DetailNormal => "Detail Normal (Linear)",
+        }
+    }
+
+    /// Returns `true` when GPU sampling must decode raw linear values without sRGB EOTF conversion.
+    #[inline]
+    #[must_use]
+    pub const fn is_linear(self) -> bool {
+        matches!(
+            self,
+            Self::Normal | Self::MetallicRoughness | Self::Ao | Self::DetailNormal
+        )
     }
 }
 
@@ -233,6 +322,35 @@ impl PbrMaterial {
             self.detail_albedo_texture,
             self.detail_normal_texture,
         ]
+    }
+
+    /// Returns an immutable reference to the handle bound in `slot`.
+    #[inline]
+    #[must_use]
+    pub const fn texture_slot(&self, slot: PbrTextureSlot) -> Option<AssetHandle> {
+        match slot {
+            PbrTextureSlot::Albedo => self.albedo_texture,
+            PbrTextureSlot::Normal => self.normal_texture,
+            PbrTextureSlot::MetallicRoughness => self.metallic_roughness_texture,
+            PbrTextureSlot::Ao => self.ao_texture,
+            PbrTextureSlot::Emissive => self.emissive_texture,
+            PbrTextureSlot::DetailAlbedo => self.detail_albedo_texture,
+            PbrTextureSlot::DetailNormal => self.detail_normal_texture,
+        }
+    }
+
+    /// Returns a mutable reference to the texture handle field addressed by `slot`.
+    #[inline]
+    pub fn texture_slot_mut(&mut self, slot: PbrTextureSlot) -> &mut Option<AssetHandle> {
+        match slot {
+            PbrTextureSlot::Albedo => &mut self.albedo_texture,
+            PbrTextureSlot::Normal => &mut self.normal_texture,
+            PbrTextureSlot::MetallicRoughness => &mut self.metallic_roughness_texture,
+            PbrTextureSlot::Ao => &mut self.ao_texture,
+            PbrTextureSlot::Emissive => &mut self.emissive_texture,
+            PbrTextureSlot::DetailAlbedo => &mut self.detail_albedo_texture,
+            PbrTextureSlot::DetailNormal => &mut self.detail_normal_texture,
+        }
     }
 }
 

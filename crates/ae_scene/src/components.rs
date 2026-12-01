@@ -9,10 +9,10 @@
 use crate::builtin_components::find_builtin_component;
 use ae_ecs::{Entity, World};
 use ae_light::Light;
-use ae_mesh::SubmeshAlphaMode;
+use ae_mesh::{ModelSubmesh, SubmeshAlphaMode, uv1_channel_bits};
 use ae_plugin_api::{
-    CharacterController, Collider, ColliderShape, Color, Hidden, LodGroup, Name, Position,
-    Rotation, Scale, SpriteId, TransformDirty, Velocity,
+    CharacterController, Collider, ColliderShape, Color, Hidden, LodGroup, Name, PbrMaterial,
+    PbrTextureSlot, Position, Rotation, Scale, SpriteId, TransformDirty, Velocity,
 };
 use ae_renderer::asset::{AssetHandle, AssetManager};
 use ae_renderer::render::RenderState;
@@ -273,6 +273,169 @@ pub fn set_model_submesh_texture_path(
     }
 }
 
+/// Applies sanitized scalar, alpha, and UV parameters onto `target` while preserving its geometry range.
+pub fn clamp_model_submesh_parameters(target: &mut ModelSubmesh, params: ModelSubmesh) {
+    target.normal_scale = if params.normal_scale.is_finite() {
+        params.normal_scale.clamp(0.0, 4.0)
+    } else {
+        1.0
+    };
+    target.occlusion_strength = if params.occlusion_strength.is_finite() {
+        params.occlusion_strength.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    target.emissive_factor = params
+        .emissive_factor
+        .map(|c| if c.is_finite() && c > 0.0 { c } else { 0.0 });
+    target.base_color = params.base_color.map(|c| {
+        if c.is_finite() {
+            c.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    });
+    target.alpha_mode = params.alpha_mode;
+    target.alpha_cutoff = if params.alpha_cutoff.is_finite() {
+        params.alpha_cutoff.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    target.metallic_factor = if params.metallic_factor.is_finite() {
+        params.metallic_factor.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    target.roughness_factor = if params.roughness_factor.is_finite() {
+        params.roughness_factor.clamp(0.04, 1.0)
+    } else {
+        0.5
+    };
+    target.reflectance = if params.reflectance.is_finite() {
+        params.reflectance.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    target.double_sided = params.double_sided;
+    target.uv_scale = [
+        if params.uv_scale[0].is_finite() && params.uv_scale[0].abs() > 1e-4 {
+            params.uv_scale[0]
+        } else {
+            1.0
+        },
+        if params.uv_scale[1].is_finite() && params.uv_scale[1].abs() > 1e-4 {
+            params.uv_scale[1]
+        } else {
+            1.0
+        },
+    ];
+}
+
+/// Updates scalars and alpha settings on a specific [`ModelSubmesh`] while preserving its geometry range.
+///
+/// Clamps scalar PBR inputs to safe ranges and retains the authoritative `start_index` / `index_count`.
+pub fn set_model_submesh_parameters(
+    asset_manager: &mut AssetManager,
+    model_handle: AssetHandle,
+    submesh_index: usize,
+    params: ModelSubmesh,
+) {
+    if let Some(model) = asset_manager.models.get_mut(model_handle)
+        && let Some(submesh) = model.submeshes.get_mut(submesh_index)
+    {
+        clamp_model_submesh_parameters(submesh, params);
+    }
+}
+
+#[inline]
+fn submesh_slot_mut(
+    submesh: &mut ModelSubmesh,
+    slot: PbrTextureSlot,
+) -> Option<(&mut Option<usize>, u32)> {
+    match slot {
+        PbrTextureSlot::Albedo => Some((&mut submesh.texture_index, uv1_channel_bits::ALBEDO)),
+        PbrTextureSlot::Normal => {
+            Some((&mut submesh.normal_texture_index, uv1_channel_bits::NORMAL))
+        }
+        PbrTextureSlot::MetallicRoughness => Some((
+            &mut submesh.metallic_roughness_texture_index,
+            uv1_channel_bits::METALLIC_ROUGHNESS,
+        )),
+        PbrTextureSlot::Ao => Some((&mut submesh.occlusion_texture_index, uv1_channel_bits::AO)),
+        PbrTextureSlot::Emissive => Some((
+            &mut submesh.emissive_texture_index,
+            uv1_channel_bits::EMISSIVE,
+        )),
+        PbrTextureSlot::DetailAlbedo | PbrTextureSlot::DetailNormal => None,
+    }
+}
+
+#[inline]
+fn resolve_pbr_slot_texture(
+    render_state: &RenderState,
+    asset_manager: &mut AssetManager,
+    slot: PbrTextureSlot,
+    path: Option<&str>,
+) -> Option<Option<AssetHandle>> {
+    match path {
+        None => Some(None),
+        Some(p) => {
+            let handle =
+                render_state.load_texture_with_linearity(asset_manager, p, slot.is_linear());
+            asset_manager.textures.get(handle).map(|_| Some(handle))
+        }
+    }
+}
+
+/// Assigns or clears one of the five glTF texture channels on a model submesh slot.
+///
+/// Automatically selects `ColorSpace::Linear` vs `ColorSpace::Srgb` from `slot` and resets
+/// custom external overrides to sample from primary `TEXCOORD_0`.
+pub fn set_model_submesh_texture_slot(
+    render_state: &RenderState,
+    asset_manager: &mut AssetManager,
+    model_handle: AssetHandle,
+    submesh_index: usize,
+    slot: PbrTextureSlot,
+    path: Option<&str>,
+) {
+    let Some(resolved) = resolve_pbr_slot_texture(render_state, asset_manager, slot, path) else {
+        return;
+    };
+
+    if let Some(model) = asset_manager.models.get_mut(model_handle)
+        && let Some(submesh) = model.submeshes.get_mut(submesh_index)
+        && let Some((slot_idx, uv1_bit)) = submesh_slot_mut(submesh, slot)
+    {
+        *slot_idx = resolved.map(|h| {
+            let idx = model.embedded_textures.len();
+            model.embedded_textures.push(h);
+            idx
+        });
+        // Newly picked external maps default to standard UV0 coordinates cleanly.
+        submesh.uv1_mask &= !uv1_bit;
+    }
+}
+
+/// Assigns or clears one of the seven `@group(3)` texture channels on an entity's [`PbrMaterial`].
+///
+/// Automatically loads image assets in linear space for data maps and sRGB for color maps.
+pub fn set_entity_pbr_material_texture_slot(
+    world: &mut World,
+    render_state: &RenderState,
+    asset_manager: &mut AssetManager,
+    entity: Entity,
+    slot: PbrTextureSlot,
+    path: Option<&str>,
+) {
+    let Some(resolved) = resolve_pbr_slot_texture(render_state, asset_manager, slot, path) else {
+        return;
+    };
+    if let Ok(mat) = world.get_mut::<PbrMaterial>(entity) {
+        *mat.texture_slot_mut(slot) = resolved;
+    }
+}
+
 /// Toggles [`Hidden`] visibility marker on `entity` and flags [`TransformDirty`].
 pub fn toggle_visibility(world: &mut World, entity: Entity) {
     if world.has::<Hidden>(entity) {
@@ -359,5 +522,47 @@ mod tests {
         assert!(world.has::<Hidden>(entity));
         toggle_visibility(&mut world, entity);
         assert!(!world.has::<Hidden>(entity));
+    }
+
+    #[test]
+    fn test_clamp_model_submesh_parameters_preserves_range_and_sanitizes_faults() {
+        let mut target = ModelSubmesh {
+            start_index: 120,
+            index_count: 36,
+            ..ModelSubmesh::default()
+        };
+        let corrupt = ModelSubmesh {
+            start_index: 0,
+            index_count: 0,
+            normal_scale: f32::NAN,
+            occlusion_strength: 5.0,
+            emissive_factor: [-3.0, f32::NAN, 4.5],
+            base_color: [2.0, -0.5, f32::INFINITY, 0.5],
+            alpha_mode: SubmeshAlphaMode::Mask,
+            alpha_cutoff: -1.0,
+            metallic_factor: 2.5,
+            roughness_factor: 0.0,
+            reflectance: f32::NEG_INFINITY,
+            double_sided: true,
+            uv_scale: [0.0, f32::NAN],
+            ..ModelSubmesh::default()
+        };
+
+        clamp_model_submesh_parameters(&mut target, corrupt);
+
+        // Geometry bounds must remain untouched while malformed scalars clamp cleanly.
+        assert_eq!(target.start_index, 120);
+        assert_eq!(target.index_count, 36);
+        assert_eq!(target.normal_scale, 1.0);
+        assert_eq!(target.occlusion_strength, 1.0);
+        assert_eq!(target.emissive_factor, [0.0, 0.0, 4.5]);
+        assert_eq!(target.base_color, [1.0, 0.0, 1.0, 0.5]);
+        assert_eq!(target.alpha_mode, SubmeshAlphaMode::Mask);
+        assert_eq!(target.alpha_cutoff, 0.0);
+        assert_eq!(target.metallic_factor, 1.0);
+        assert_eq!(target.roughness_factor, 0.04);
+        assert_eq!(target.reflectance, 0.5);
+        assert!(target.double_sided);
+        assert_eq!(target.uv_scale, [1.0, 1.0]);
     }
 }

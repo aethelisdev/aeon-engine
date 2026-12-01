@@ -210,6 +210,13 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             engine.ui.tag_panel_redraw(PanelId::Stats);
             (false, false)
         }
+        EngineUiAction::SetPbrDebugView(debug_view) => {
+            engine.editor.wireframe_enabled = false;
+            engine.render.render_state.graphics_settings.pbr.debug_view = debug_view;
+            engine.ui.tag_panel_redraw(PanelId::Viewport);
+            engine.ui.tag_panel_redraw(PanelId::Stats);
+            (false, false)
+        }
         EngineUiAction::SetShowAllColliders(enabled) => {
             engine.editor.show_all_colliders = enabled;
             engine.ui.tag_panel_redraw(PanelId::Viewport);
@@ -245,18 +252,55 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             }
             (false, false)
         }
-        EngineUiAction::PickAndSetSubmeshTexture(model_id, idx) => {
+        EngineUiAction::PickAndSetSubmeshTextureSlot(model_id, idx, slot) => {
             if let Some(path) = dialogs::pick_texture_file_sync() {
-                scene_comp::set_model_submesh_texture_path(
+                scene_comp::set_model_submesh_texture_slot(
                     &engine.render.render_state,
                     &mut engine.render.asset_manager,
                     model_id,
                     idx,
-                    &path,
+                    slot,
+                    Some(&path),
                 );
                 return (false, true);
             }
             (false, false)
+        }
+        EngineUiAction::ClearSubmeshTextureSlot(model_id, idx, slot) => {
+            scene_comp::set_model_submesh_texture_slot(
+                &engine.render.render_state,
+                &mut engine.render.asset_manager,
+                model_id,
+                idx,
+                slot,
+                None,
+            );
+            (false, true)
+        }
+        EngineUiAction::PickAndSetPbrMaterialTexture(ent, slot) => {
+            if let Some(path) = dialogs::pick_texture_file_sync() {
+                scene_comp::set_entity_pbr_material_texture_slot(
+                    &mut engine.core.world,
+                    &engine.render.render_state,
+                    &mut engine.render.asset_manager,
+                    ent,
+                    slot,
+                    Some(&path),
+                );
+                return (true, true);
+            }
+            (false, false)
+        }
+        EngineUiAction::ClearPbrMaterialTexture(ent, slot) => {
+            scene_comp::set_entity_pbr_material_texture_slot(
+                &mut engine.core.world,
+                &engine.render.render_state,
+                &mut engine.render.asset_manager,
+                ent,
+                slot,
+                None,
+            );
+            (true, true)
         }
         EngineUiAction::GarbageCollect => {
             let (removed_models, removed_textures) = ae_scene::garbage_collect_unused_assets(
@@ -456,6 +500,15 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
                 model_h,
                 idx,
                 mode,
+            );
+            (false, true)
+        }
+        EngineUiAction::SetModelSubmeshParameters(model_h, idx, params) => {
+            scene_comp::set_model_submesh_parameters(
+                &mut engine.render.asset_manager,
+                model_h,
+                idx,
+                params,
             );
             (false, true)
         }
