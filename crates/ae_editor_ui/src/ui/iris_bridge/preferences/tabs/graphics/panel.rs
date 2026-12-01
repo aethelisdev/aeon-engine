@@ -7,6 +7,7 @@
 //! Environment & Sky, and Procedural Clouds preference cards declaratively using [`UiScope`].
 
 use super::environment::build_environment_card;
+use super::pbr_pipeline::{build_pbr_pipeline_card, build_screen_space_lighting_card};
 use super::performance::{build_aa_card, build_perf_card};
 use super::post_processing::build_post_processing_card;
 use super::shadows::build_shadows_card;
@@ -17,9 +18,11 @@ use irisui::prelude::*;
 pub fn build_graphics_tab(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
     scope.section_heading(
         "Graphics Settings",
-        "Configure render pipeline, shadows, post-processing, atmosphere, and cloud simulation.",
+        "Configure PBR quality presets, IBL, GTAO/SSR/Volumetrics, shadows, tonemapping, and sky.",
     );
 
+    build_pbr_pipeline_card(scope, graphics);
+    build_screen_space_lighting_card(scope, graphics);
     build_shadows_card(scope, graphics);
     build_perf_card(scope, graphics);
     build_aa_card(scope, graphics);

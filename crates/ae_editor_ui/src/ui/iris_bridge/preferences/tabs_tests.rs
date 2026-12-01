@@ -250,3 +250,65 @@ fn test_preferences_keymap_scroll_covers_full_content() {
         "Keymap tab max_scroll_y must be at least 500px, got {max_scroll_y}"
     );
 }
+
+#[test]
+fn test_preferences_graphics_tab_exposes_pbr_agx_auto_exposure_gtao_ssr_pcss_and_volumetrics() {
+    let mut gs = GraphicsSettings::default();
+    let mut snap = SnapSettings::default();
+    let mut cfg = EditorConfig::default();
+
+    let mut tree = UiTree::new();
+    let max_scroll = build_tab_harness(&mut tree, 1, &mut gs, &mut snap, &mut cfg, &[]);
+    assert!(max_scroll > 0.0);
+
+    for expected in [
+        "Render Preset",
+        "Quality Tier",
+        "Enable Split-Sum IBL",
+        "Enable GTAO Contact AO",
+        "Enable Hi-Z Screen-Space Reflections",
+        "Enable Volumetric Fog & God Rays",
+        "PCSS Soft Penumbra Shadows",
+        "Tonemap Curve",
+        "Enable Auto-Exposure",
+    ] {
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.text.as_deref() == Some(expected)),
+            "Graphics tab must display '{expected}'"
+        );
+    }
+
+    // Toggling Auto-Exposure and Hi-Z SSR updates GraphicsSettings cleanly through edit_with_state.
+    let click_auto_exposure = [(
+        hash_label("Enable Auto-Exposure"),
+        InteractionEvent::Click {
+            button: MouseButton::Left,
+        },
+    )];
+    build_tab_harness(
+        &mut UiTree::new(),
+        1,
+        &mut gs,
+        &mut snap,
+        &mut cfg,
+        &click_auto_exposure,
+    );
+    assert!(gs.auto_exposure_enabled);
+
+    let click_ssr = [(
+        hash_label("Enable Hi-Z Screen-Space Reflections"),
+        InteractionEvent::Click {
+            button: MouseButton::Left,
+        },
+    )];
+    build_tab_harness(
+        &mut UiTree::new(),
+        1,
+        &mut gs,
+        &mut snap,
+        &mut cfg,
+        &click_ssr,
+    );
+    assert!(gs.pbr.ssr_enabled);
+}

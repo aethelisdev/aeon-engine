@@ -66,6 +66,20 @@ pub fn build_shadows_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettin
                 0.05,
                 0.0005,
             );
+
+            s.property_checkbox(
+                "PCSS Soft Penumbra Shadows",
+                &mut graphics.pbr.pcss_shadows_enabled,
+            );
+            s.when(graphics.pbr.pcss_shadows_enabled, |pcss_scope| {
+                pcss_scope.property_slider(
+                    "PCSS Light Size",
+                    &mut graphics.pcss_light_size,
+                    0.001,
+                    0.15,
+                    0.002,
+                );
+            });
         });
     });
 }

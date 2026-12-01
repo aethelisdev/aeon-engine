@@ -12,7 +12,12 @@ use ae_renderer::graphics_settings::GraphicsSettings;
 use irisui::prelude::*;
 use irisui::widgets::declarative::scope::PropertySliderOptions;
 
-const TONEMAP_LABELS: [&str; 3] = ["ACES Fitted", "Neutral Exposure", "None (Linear)"];
+const TONEMAP_LABELS: [&str; 4] = [
+    "ACES Fitted",
+    "AgX (Filmic)",
+    "Neutral Exposure",
+    "None (Linear)",
+];
 const BLOOM_BLEND_LABELS: [&str; 2] = ["Additive", "Energy Conserving"];
 
 /// Builds the Post-Processing & Tonemapping card declaratively using [`UiScope`].
@@ -51,12 +56,61 @@ pub fn build_post_processing_card(scope: &mut UiScope<'_>, graphics: &mut Graphi
                     .with_subtitle("Scene camera exposure multiplier applied before tonemapping"),
             );
 
+            body.property_checkbox("Enable Auto-Exposure", &mut graphics.auto_exposure_enabled);
+            body.when(graphics.auto_exposure_enabled, |ae_scope| {
+                build_auto_exposure_rows(ae_scope, graphics);
+            });
+
             body.property_checkbox("Enable Bloom", &mut graphics.bloom_enabled);
 
             body.when(graphics.bloom_enabled, |s| {
                 build_bloom_tuning_rows(s, graphics);
             });
         },
+    );
+}
+
+fn build_auto_exposure_rows(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
+    scope.property_slider_with_options(
+        "Compensation (EV)",
+        &mut graphics.auto_exposure_compensation_ev,
+        PropertySliderOptions::new(-6.0, 6.0, 0.1)
+            .with_format("{:.1} EV")
+            .with_subtitle("Artistic EV bias layered on top of calibrated middle-gray luminance"),
+    );
+    scope.property_slider_with_options(
+        "Min Luminance (EV)",
+        &mut graphics.auto_exposure_min_ev,
+        PropertySliderOptions::new(-12.0, 12.0, 0.25).with_format("{:.2} EV"),
+    );
+    scope.property_slider_with_options(
+        "Max Luminance (EV)",
+        &mut graphics.auto_exposure_max_ev,
+        PropertySliderOptions::new(-4.0, 20.0, 0.25).with_format("{:.2} EV"),
+    );
+    scope.property_slider_with_options(
+        "Histogram Low %",
+        &mut graphics.auto_exposure_low_percent,
+        PropertySliderOptions::new(0.0, 0.85, 0.02).with_format("{:.2}"),
+    );
+    scope.property_slider_with_options(
+        "Histogram High %",
+        &mut graphics.auto_exposure_high_percent,
+        PropertySliderOptions::new(0.15, 1.0, 0.02).with_format("{:.2}"),
+    );
+    scope.property_slider_with_options(
+        "Adapt Speed Up",
+        &mut graphics.auto_exposure_speed_up,
+        PropertySliderOptions::new(0.1, 20.0, 0.2)
+            .with_format("{:.1} EV/s")
+            .with_subtitle("Eye adaptation rate when stepping into bright sunlight"),
+    );
+    scope.property_slider_with_options(
+        "Adapt Speed Down",
+        &mut graphics.auto_exposure_speed_down,
+        PropertySliderOptions::new(0.1, 20.0, 0.2)
+            .with_format("{:.1} EV/s")
+            .with_subtitle("Eye adaptation rate when entering dark interiors"),
     );
 }
 
