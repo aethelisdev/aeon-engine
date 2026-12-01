@@ -8,7 +8,9 @@ pub use ae_pbr::{
     IblResolution, PREFILTER_MIP_COUNT, PbrDebugView, PbrGlobalConfigUniform, PbrQualityTier,
     PbrRenderConfig, RenderPreset,
 };
-pub use ae_post_process::{BloomBlendMode, BloomParams, TonemapMode, VolumetricConfig};
+pub use ae_post_process::{
+    AutoExposureConfig, BloomBlendMode, BloomParams, TonemapMode, VolumetricConfig,
+};
 
 /// Frame rate limit options for the render loop.
 ///
@@ -64,8 +66,24 @@ pub struct GraphicsSettings {
 
     /// Filmic tonemapping transfer curve used when resolving HDR lighting to display color.
     pub tonemap_mode: TonemapMode,
-    /// Global camera exposure multiplier applied before tonemapping (`>= 0.0`).
+    /// Global camera exposure multiplier (or artistic compensation when auto-exposure is active) (`>= 0.0`).
     pub exposure: f32,
+    /// Enables Stage 7 compute 64-bin log-luminance histogram auto-exposure (eye adaptation).
+    pub auto_exposure_enabled: bool,
+    /// Minimum scene log2 luminance clamped into the exposure histogram (`[-12.0, 16.0]`).
+    pub auto_exposure_min_ev: f32,
+    /// Maximum scene log2 luminance clamped into the exposure histogram (`[min_ev + 0.5, 20.0]`).
+    pub auto_exposure_max_ev: f32,
+    /// Lower cumulative histogram percentile trimming dark outliers (`[0.0, 0.95]`).
+    pub auto_exposure_low_percent: f32,
+    /// Upper cumulative histogram percentile trimming bright specular spikes (`[low_percent + 0.02, 1.0]`).
+    pub auto_exposure_high_percent: f32,
+    /// Eye-adaptation rate constant when scene brightens (`[0.05, 20.0]`).
+    pub auto_exposure_speed_up: f32,
+    /// Eye-adaptation rate constant when scene darkens (`[0.05, 20.0]`).
+    pub auto_exposure_speed_down: f32,
+    /// Artistic EV offset applied on top of calibrated middle-gray auto-exposure (`[-6.0, 6.0]`).
+    pub auto_exposure_compensation_ev: f32,
 
     pub bloom_enabled: bool,
     pub bloom_intensity: f32,
@@ -129,6 +147,14 @@ impl Default for GraphicsSettings {
 
             tonemap_mode: TonemapMode::AcesFitted,
             exposure: 1.0,
+            auto_exposure_enabled: false,
+            auto_exposure_min_ev: ae_post_process::DEFAULT_AUTO_EXPOSURE_MIN_EV,
+            auto_exposure_max_ev: ae_post_process::DEFAULT_AUTO_EXPOSURE_MAX_EV,
+            auto_exposure_low_percent: ae_post_process::DEFAULT_AUTO_EXPOSURE_LOW_PERCENT,
+            auto_exposure_high_percent: ae_post_process::DEFAULT_AUTO_EXPOSURE_HIGH_PERCENT,
+            auto_exposure_speed_up: ae_post_process::DEFAULT_ADAPTATION_SPEED_UP,
+            auto_exposure_speed_down: ae_post_process::DEFAULT_ADAPTATION_SPEED_DOWN,
+            auto_exposure_compensation_ev: 0.0,
 
             bloom_enabled: true,
             bloom_intensity: 1.0,
@@ -298,6 +324,22 @@ impl GraphicsSettings {
         }
     }
 
+    /// Builds sanitized Stage 7 compute histogram auto-exposure settings.
+    #[must_use]
+    pub const fn to_auto_exposure_config(&self) -> AutoExposureConfig {
+        AutoExposureConfig {
+            enabled: self.auto_exposure_enabled,
+            min_ev: self.auto_exposure_min_ev,
+            max_ev: self.auto_exposure_max_ev,
+            low_percent: self.auto_exposure_low_percent,
+            high_percent: self.auto_exposure_high_percent,
+            speed_up: self.auto_exposure_speed_up,
+            speed_down: self.auto_exposure_speed_down,
+            compensation_ev: self.auto_exposure_compensation_ev,
+        }
+        .sanitized()
+    }
+
     /// Builds sanitized Stage 6 half-resolution volumetric fog & god-rays configuration.
     ///
     /// Automatically disables volumetric raymarching below `High` tier or when global fog is off.
@@ -436,5 +478,23 @@ mod tests {
         assert_eq!(su.ibl_intensity, 0.0);
         assert_eq!(su.feature_flags, 0);
         assert!(!stylized.to_screen_space_config().is_active());
+
+        let agx_auto = GraphicsSettings {
+            tonemap_mode: TonemapMode::AgX,
+            auto_exposure_enabled: true,
+            auto_exposure_min_ev: 8.0,
+            auto_exposure_max_ev: 1.0, // Inverted bound clamped safely above min_ev
+            auto_exposure_compensation_ev: f32::NAN,
+            ..Default::default()
+        };
+        assert_eq!(
+            agx_auto.to_bloom_params().tonemap_mode,
+            TonemapMode::AgX as u32
+        );
+        let ae_cfg = agx_auto.to_auto_exposure_config();
+        assert!(ae_cfg.enabled);
+        assert_eq!(ae_cfg.min_ev, 8.0);
+        assert_eq!(ae_cfg.max_ev, 8.5);
+        assert_eq!(ae_cfg.compensation_ev, 0.0);
     }
 }

@@ -5,6 +5,8 @@
 
 #[path = "pipeline/frame_2d.rs"]
 mod frame_2d;
+#[path = "pipeline/post_pass.rs"]
+mod post_pass;
 
 use super::forward;
 use crate::render::engine::state::{RenderOptions, RenderState};
@@ -638,32 +640,7 @@ impl RenderState {
 
         // PASS 1: MAIN FORWARD PASS (renders to decoupled scene_texture / MSAA target)
         self.last_render_stats = self.execute_main_forward_pass(&mut encoder, forward_ctx);
-        if volumetric_config.is_active() {
-            let vol_inputs = ae_post_process::VolumetricLightInputs {
-                view_proj: self.uniforms.camera_uniform.view_proj,
-                view_inv: self.uniforms.camera_uniform.view_inv,
-                proj_inv: self.uniforms.camera_uniform.proj_inv,
-                cascade_matrices: self.shadow.light_space_uniform.matrices,
-                cascade_splits: self.shadow.light_space_uniform.cascade_splits,
-                camera_pos: [camera.position.x, camera.position.y, camera.position.z],
-                shadow_bias: self.shadow.light_space_uniform.shadow_bias,
-                sun_direction: self.uniforms.light_uniform.direction,
-                sun_color: self.uniforms.light_uniform.color,
-                fog_color: [
-                    self.uniforms.light_uniform.fog_params[0],
-                    self.uniforms.light_uniform.fog_params[1],
-                    self.uniforms.light_uniform.fog_params[2],
-                ],
-                cascade_count: self.shadow.light_space_uniform.cascade_count,
-                shadow_enabled: self.shadow.light_space_uniform.shadow_enabled != 0,
-            };
-            self.post_process.execute_volumetric_composite(
-                &mut encoder,
-                &self.queue,
-                &vol_inputs,
-                volumetric_config,
-            );
-        }
+        self.record_volumetric_composite(&mut encoder, camera, volumetric_config);
         let main_opaque_pass_record_ms = main_timer.elapsed().as_secs_f32() * 1000.0;
         self.last_render_stats.culled_meshes = scene.culled_entities_count;
 
@@ -693,14 +670,17 @@ impl RenderState {
         } else {
             return Ok(());
         };
-        let completed_vp = (shading_mode == super::forward::ForwardShadingMode::Lit)
-            .then_some(self.uniforms.camera_uniform.view_proj);
-        self.post_process.execute(
+        Self::record_post_process_composite(
             &mut encoder,
-            target_view,
-            &self.queue,
-            self.graphics_settings.bloom_enabled,
-            completed_vp,
+            post_pass::PostProcessStageContext {
+                post_process: &mut self.post_process,
+                queue: &self.queue,
+                settings: &self.graphics_settings,
+                target_view,
+                view_proj: self.uniforms.camera_uniform.view_proj,
+                shading_mode,
+                delta_time: options.delta_time,
+            },
         );
 
         // PASS 2: SCREEN-SPACE SILHOUETTE OUTLINE PASS

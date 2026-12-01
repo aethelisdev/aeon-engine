@@ -61,7 +61,7 @@ impl RenderFrameScratch {
     }
 }
 
-/// Options containing viewport visualization flags.
+/// Options containing viewport visualization flags and timing inputs.
 #[derive(Clone, Copy, Debug)]
 pub struct RenderOptions {
     pub grid_enabled: bool,
@@ -69,6 +69,8 @@ pub struct RenderOptions {
     pub grid_scale: f32,
     pub wireframe_enabled: bool,
     pub scale_factor: f32,
+    /// Frame delta time in seconds driving temporal post-process systems such as auto-exposure.
+    pub delta_time: f32,
     /// Indicates whether the active viewport is running in 2D dimension mode.
     ///
     /// When `true`, completely bypasses all 3D shadow cascades, 3D PBR forward passes,
@@ -188,6 +190,7 @@ impl RenderState {
             self.graphics_settings.msaa_samples,
             self.post_process.scene_format,
         );
+        render_target_bytes += ae_post_process::estimate_auto_exposure_vram_bytes();
         if self.post_process.screen_space.has_targets() {
             let (ss_w, ss_h) = self
                 .viewport_texture

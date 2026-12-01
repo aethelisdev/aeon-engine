@@ -240,6 +240,7 @@ impl RuntimeSession {
             grid_scale: 1.0,
             wireframe_enabled: false,
             scale_factor: self.window.scale_factor() as f32,
+            delta_time: self.core.time.delta_time,
             is_2d_mode: prepared.is_2d,
         };
 

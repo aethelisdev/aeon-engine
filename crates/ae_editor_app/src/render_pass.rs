@@ -160,6 +160,7 @@ impl EditorSession {
             grid_scale: self.editor.snapping.grid_size,
             wireframe_enabled: self.editor.wireframe_enabled,
             scale_factor: self.ui.scale_factor(),
+            delta_time: self.core.time.delta_time,
             is_2d_mode: is_2d,
         };
 
