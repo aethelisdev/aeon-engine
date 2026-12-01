@@ -157,6 +157,10 @@ pub struct PbrMaterial {
     pub alpha_cutoff: f32,
     /// Disables backface culling when `true` for open shells and thin geometry.
     pub double_sided: bool,
+    /// When `true`, scalar parameters (`base_color`, `metallic`, `roughness`, `reflectance`,
+    /// `ao_strength`, `normal_scale`, `emissive_color`, `alpha_cutoff`) replace per-submesh
+    /// glTF material factors on 3D models instead of layering cleanly over them.
+    pub override_submesh_pbr: bool,
     /// Clear-coat top-layer weight in `[0.0, 1.0]` (used with [`ShadingModel::ClearCoat`]).
     pub clear_coat: f32,
     /// Clear-coat top-layer perceptual roughness in `[0.04, 1.0]`.
@@ -199,6 +203,7 @@ impl Default for PbrMaterial {
             uv_offset: [0.0, 0.0],
             alpha_cutoff: 0.5,
             double_sided: false,
+            override_submesh_pbr: false,
             clear_coat: 0.0,
             clear_coat_roughness: 0.1,
             anisotropy: 0.0,
@@ -293,6 +298,7 @@ impl PbrMaterial {
             ],
             alpha_cutoff: clamp_finite(self.alpha_cutoff, 0.0, 1.0, 0.5),
             double_sided: self.double_sided,
+            override_submesh_pbr: self.override_submesh_pbr,
             clear_coat: clamp_finite(self.clear_coat, 0.0, 1.0, 0.0),
             clear_coat_roughness: clamp_finite(self.clear_coat_roughness, 0.04, 1.0, 0.1),
             anisotropy: clamp_finite(self.anisotropy, -1.0, 1.0, 0.0),

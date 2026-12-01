@@ -218,6 +218,15 @@ pub(crate) fn resolve_material_override(
         .and_then(|idx| overrides.get(idx as usize))
 }
 
+/// Returns `true` when the optional ECS `PbrMaterial` override forces `double_sided` rendering.
+#[inline]
+pub(crate) fn is_override_double_sided(
+    overrides: &[ae_plugin_api::PbrMaterial],
+    material_id: u32,
+) -> bool {
+    resolve_material_override(overrides, material_id).is_some_and(|m| m.double_sided)
+}
+
 /// Selected shading strategy for forward geometry within a single frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ForwardShadingMode {

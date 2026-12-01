@@ -8,7 +8,8 @@
 //! retain clean occlusion and never produce self-reflecting transparency artifacts.
 
 use super::forward_types::{
-    ActivePipeline, ForwardPassContext, PreparedModelBatch, RenderPassTracker, SurfaceMaterialQuery,
+    ActivePipeline, ForwardPassContext, PreparedModelBatch, RenderPassTracker,
+    SurfaceMaterialQuery, is_override_double_sided,
 };
 use crate::render::engine::state::RenderState;
 use ae_mesh::SubmeshAlphaMode;
@@ -79,20 +80,9 @@ impl RenderState {
                     cur += 1;
                 }
                 let count = (cur - start) as u32;
+                let mat_double_sided = is_override_double_sided(ctx.material_overrides, mat_id);
 
-                if mirrored {
-                    tracker.set_pipeline(
-                        pass,
-                        ActivePipeline::PrepassOpaqueCw,
-                        &self.pipelines.prepass.opaque_cw,
-                    );
-                } else {
-                    tracker.set_pipeline(
-                        pass,
-                        ActivePipeline::PrepassOpaqueCcw,
-                        &self.pipelines.prepass.opaque_ccw,
-                    );
-                }
+                self.bind_prepass_model_pipeline(pass, tracker, false, mirrored, mat_double_sided);
                 self.bind_surface_material_at(
                     pass,
                     tracker,
@@ -194,9 +184,16 @@ impl RenderState {
 
                 let offset_bytes = ((batch.buffer_offset + start) * INSTANCE_SIZE) as u64;
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+                let mat_double_sided = is_override_double_sided(ctx.material_overrides, mat_id);
 
                 if model.submeshes.is_empty() {
-                    self.bind_prepass_model_pipeline(pass, tracker, is_cutout, mirrored, false);
+                    self.bind_prepass_model_pipeline(
+                        pass,
+                        tracker,
+                        is_cutout,
+                        mirrored,
+                        mat_double_sided,
+                    );
                     self.bind_surface_material_at(
                         pass,
                         tracker,
@@ -220,7 +217,7 @@ impl RenderState {
                             tracker,
                             is_cutout,
                             mirrored,
-                            submesh.double_sided,
+                            submesh.double_sided || mat_double_sided,
                         );
                         self.bind_surface_material_at(
                             pass,

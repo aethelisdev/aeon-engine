@@ -502,10 +502,17 @@ pub fn resolve_surface_material_spec(
         None,
         None,
     ];
+    let mut retained_uv1_mask = submesh.map_or(0, |s| s.uv1_mask);
     let resolved_slots: [Option<AssetHandle>; PBR_MATERIAL_TEXTURE_SLOTS] = match mat_override {
         Some(ov) => {
             let ov_slots = ov.texture_slots();
-            std::array::from_fn(|idx| ov_slots[idx].or(base_slots[idx]))
+            std::array::from_fn(|idx| {
+                let valid_ov = ov_slots[idx].filter(|h| textures.get(*h).is_some());
+                if valid_ov.is_some() && idx < 5 {
+                    retained_uv1_mask &= !(1u32 << idx);
+                }
+                valid_ov.or(base_slots[idx])
+            })
         }
         None => base_slots,
     };
@@ -528,15 +535,16 @@ pub fn resolve_surface_material_spec(
         }
     }
 
-    let uniform = if let Some(ov) = mat_override {
-        PbrMaterialUniform::from_component(ov, mask)
-    } else if let Some(sub) = submesh {
-        PbrMaterialUniform::from_submesh(sub, mask)
-    } else {
-        PbrMaterialUniform {
+    let uniform = match (mat_override, submesh) {
+        (Some(ov), Some(sub)) => {
+            PbrMaterialUniform::from_component_on_submesh(ov, sub, mask, retained_uv1_mask)
+        }
+        (Some(ov), None) => PbrMaterialUniform::from_component(ov, mask),
+        (None, Some(sub)) => PbrMaterialUniform::from_submesh(sub, mask),
+        (None, None) => PbrMaterialUniform {
             flags: [0, mask, 0, 0],
             ..PbrMaterialUniform::default()
-        }
+        },
     };
 
     (uniform, resolved_slots)
@@ -679,28 +687,38 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_surface_material_spec_merges_override_and_clamps_invalid_values() {
+    fn test_resolve_surface_material_spec_layers_and_overrides_submesh() {
         let empty_textures = AssetStorage::<TextureAsset>::default();
         let submesh = ModelSubmesh {
             base_color: [0.8, 0.4, 0.2, 1.0],
             metallic_factor: 0.75,
             roughness_factor: 0.35,
+            emissive_factor: [1.0, 0.8, 0.2],
             alpha_cutoff: 0.45,
             double_sided: true,
+            uv1_mask: material_texture_mask::METALLIC_ROUGHNESS | material_texture_mask::EMISSIVE,
             ..ModelSubmesh::default()
         };
 
-        let (sub_uniform, _) =
-            resolve_surface_material_spec(None, Some(&submesh), None, None, &empty_textures);
-        assert_eq!(sub_uniform.base_color_factor, [0.8, 0.4, 0.2, 1.0]);
-        assert_eq!(sub_uniform.pbr_params[0], 0.75);
-        assert_eq!(sub_uniform.flags[2], 1);
+        let (layered, _) = resolve_surface_material_spec(
+            None,
+            Some(&submesh),
+            None,
+            Some(&PbrMaterial::default()),
+            &empty_textures,
+        );
+        assert_eq!(layered.base_color_factor, [0.8, 0.4, 0.2, 1.0]);
+        assert_eq!(layered.emissive_factor_intensity, [1.0, 0.8, 0.2, 1.0]);
+        assert_eq!(layered.pbr_params[0], 0.75);
+        assert_eq!(layered.flags[2], 1);
+        assert_eq!(layered.flags[3], submesh.uv1_mask);
 
-        // ECS PbrMaterial overrides submesh scalars and clamps NaN safely while empty store reports mask = 0.
+        // Explicit override_submesh_pbr replaces scalars and clamps NaN while keeping topology flags.
         let override_mat = PbrMaterial {
             base_color: [0.1, f32::NAN, 0.9, 1.0],
             metallic: 2.0,
             roughness: 0.0,
+            override_submesh_pbr: true,
             ..PbrMaterial::default()
         };
         let (ov_uniform, ov_slots) = resolve_surface_material_spec(
@@ -714,6 +732,8 @@ mod tests {
         assert_eq!(ov_uniform.pbr_params[0], 1.0);
         assert_eq!(ov_uniform.pbr_params[1], 0.04);
         assert_eq!(ov_uniform.flags[1], 0);
+        assert_eq!(ov_uniform.flags[2], 1);
+        assert_eq!(ov_uniform.flags[3], submesh.uv1_mask);
         assert!(ov_slots[0].is_some());
     }
 

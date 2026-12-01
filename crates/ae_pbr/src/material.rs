@@ -105,6 +105,63 @@ impl PbrMaterialUniform {
         }
     }
 
+    /// Builds a [`PbrMaterialUniform`] by combining an ECS [`PbrMaterial`] component with a
+    /// glTF [`ModelSubmesh`].
+    ///
+    /// When `mat.override_submesh_pbr` is `false` (default), entity-level controls layer cleanly
+    /// on top of intrinsic glTF submesh PBR scalars so emissive lamps, per-submesh roughness/metallic
+    /// factors, transparent alphas, and `TEXCOORD_1` routing remain intact. When `true`, scalar
+    /// parameters replace submesh values while still preserving non-overridden `TEXCOORD_1`
+    /// channels (`retained_uv1_mask`) and `double_sided || submesh.double_sided`.
+    #[must_use]
+    pub fn from_component_on_submesh(
+        mat: &PbrMaterial,
+        submesh: &ModelSubmesh,
+        texture_mask: u32,
+        retained_uv1_mask: u32,
+    ) -> Self {
+        let s = mat.sanitized();
+        let double_sided = u32::from(s.double_sided || submesh.double_sided);
+        if s.override_submesh_pbr {
+            let mut uniform = Self::from_component(&s, texture_mask);
+            uniform.flags[2] = double_sided;
+            uniform.flags[3] = retained_uv1_mask;
+            return uniform;
+        }
+
+        let mut u = Self::from_submesh(submesh, texture_mask);
+        for (dst, tint) in u.base_color_factor.iter_mut().zip(s.base_color) {
+            *dst *= tint;
+        }
+        u.emissive_factor_intensity = [
+            u.emissive_factor_intensity[0] + s.emissive_color[0],
+            u.emissive_factor_intensity[1] + s.emissive_color[1],
+            u.emissive_factor_intensity[2] + s.emissive_color[2],
+            s.emissive_intensity,
+        ];
+        u.uv_tiling_offset = [
+            u.uv_tiling_offset[0] * s.uv_tiling[0],
+            u.uv_tiling_offset[1] * s.uv_tiling[1],
+            s.uv_offset[0],
+            s.uv_offset[1],
+        ];
+        u.surface_params[2] = s.clear_coat;
+        u.surface_params[3] = s.clear_coat_roughness;
+        u.detail_params = [
+            s.anisotropy,
+            s.detail_uv_scale,
+            s.detail_normal_strength,
+            0.0,
+        ];
+        u.flags = [
+            s.shading_model.as_u32(),
+            texture_mask,
+            double_sided,
+            retained_uv1_mask,
+        ];
+        u
+    }
+
     /// Builds a [`PbrMaterialUniform`] from glTF-extracted [`ModelSubmesh`] channels and resolved mask.
     ///
     /// Sanitizes all submesh scalar values to finite physical bounds prior to GPU upload.
@@ -244,5 +301,57 @@ mod tests {
         assert_eq!(u.flags[1], material_texture_mask::ALBEDO);
         assert_eq!(u.flags[2], 1);
         assert_eq!(u.flags[3], 24);
+    }
+
+    #[test]
+    fn test_from_component_on_submesh_preserves_layer_and_override_modes() {
+        let submesh = ModelSubmesh {
+            base_color: [0.8, 0.6, 0.4, 0.5],
+            metallic_factor: 1.0,
+            roughness_factor: 0.9,
+            emissive_factor: [1.0, 0.75, 0.25],
+            double_sided: true,
+            uv1_mask: material_texture_mask::METALLIC_ROUGHNESS | material_texture_mask::EMISSIVE,
+            ..ModelSubmesh::default()
+        };
+        // Layer mode (default) preserves submesh emissive, metallic, roughness, alpha, doubleSided & UV1.
+        let layered = PbrMaterial {
+            emissive_intensity: 2.0,
+            clear_coat: 0.6,
+            ..PbrMaterial::default()
+        };
+        let u_layer = PbrMaterialUniform::from_component_on_submesh(
+            &layered,
+            &submesh,
+            material_texture_mask::EMISSIVE,
+            material_texture_mask::METALLIC_ROUGHNESS | material_texture_mask::EMISSIVE,
+        );
+        assert_eq!(u_layer.base_color_factor, [0.8, 0.6, 0.4, 0.5]);
+        assert_eq!(u_layer.pbr_params[0], 1.0);
+        assert_eq!(u_layer.pbr_params[1], 0.9);
+        assert_eq!(u_layer.emissive_factor_intensity, [1.0, 0.75, 0.25, 2.0]);
+        assert_eq!(u_layer.surface_params[2], 0.6);
+        assert_eq!(u_layer.flags[2], 1);
+        assert_eq!(
+            u_layer.flags[3],
+            material_texture_mask::METALLIC_ROUGHNESS | material_texture_mask::EMISSIVE
+        );
+
+        // Override mode replaces scalars and clamps NaN while keeping topology/UV1 routing intact.
+        let over = PbrMaterial {
+            metallic: f32::NAN,
+            override_submesh_pbr: true,
+            ..PbrMaterial::default()
+        };
+        let u_over = PbrMaterialUniform::from_component_on_submesh(
+            &over,
+            &submesh,
+            material_texture_mask::ALBEDO,
+            material_texture_mask::METALLIC_ROUGHNESS,
+        );
+        assert_eq!(u_over.pbr_params[0], 0.0);
+        assert_eq!(u_over.emissive_factor_intensity, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(u_over.flags[2], 1);
+        assert_eq!(u_over.flags[3], material_texture_mask::METALLIC_ROUGHNESS);
     }
 }

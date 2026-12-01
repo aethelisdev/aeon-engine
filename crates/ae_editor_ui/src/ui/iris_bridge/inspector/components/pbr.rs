@@ -103,6 +103,7 @@ pub fn draw_pbr_material_properties(card: &mut UiScope<'_>, mat: &mut ae_plugin_
     card.prop_f32("Normal Scale:", &mut mat.normal_scale, 0.0..=4.0, 0.02);
     card.prop_f32("Alpha Cutoff:", &mut mat.alpha_cutoff, 0.0..=1.0, 0.01);
     card.prop_checkbox("Double Sided", &mut mat.double_sided);
+    card.prop_checkbox("Override Submeshes", &mut mat.override_submesh_pbr);
 
     card.prop_f32("Emissive R:", &mut mat.emissive_color[0], 0.0..=1.0, 0.01);
     card.prop_f32("Emissive G:", &mut mat.emissive_color[1], 0.0..=1.0, 0.01);
