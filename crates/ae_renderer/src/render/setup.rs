@@ -413,6 +413,7 @@ impl RenderState {
         let new_shadow_res = gs.shadow_resolution.as_u32();
         if self.shadow.shadow_depth_texture.size().width != new_shadow_res {
             self.shadow.resize_targets(&self.device, new_shadow_res);
+            self.post_process.volumetric.invalidate_bindings();
         }
 
         // --- FPS Limit / Present Mode Change ---

@@ -196,6 +196,9 @@ impl RenderState {
                     (vt.width, vt.height)
                 });
             render_target_bytes += ae_post_process::estimate_screen_space_vram_bytes(ss_w, ss_h);
+            if self.post_process.volumetric.has_targets() {
+                render_target_bytes += ae_post_process::estimate_volumetric_vram_bytes(ss_w, ss_h);
+            }
         }
 
         let bytes_to_mb = 1.0 / (1024.0 * 1024.0);

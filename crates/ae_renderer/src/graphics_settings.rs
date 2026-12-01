@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 use ae_light::{
-    CascadeShadowConfig, EnvironmentLightConfig, PcfQuality, ShadowResolution, SkyQuality,
+    CascadeShadowConfig, EnvironmentLightConfig, PcfQuality, ShadowResolution, ShadowSoftnessMode,
+    SkyQuality,
 };
 pub use ae_pbr::{
     IblResolution, PREFILTER_MIP_COUNT, PbrDebugView, PbrGlobalConfigUniform, PbrQualityTier,
     PbrRenderConfig, RenderPreset,
 };
-pub use ae_post_process::{BloomBlendMode, BloomParams, TonemapMode};
+pub use ae_post_process::{BloomBlendMode, BloomParams, TonemapMode, VolumetricConfig};
 
 /// Frame rate limit options for the render loop.
 ///
@@ -51,6 +52,10 @@ pub struct GraphicsSettings {
     pub shadow_enabled: bool,
     pub shadow_resolution: ShadowResolution,
     pub shadow_pcf: PcfQuality,
+    /// Directional shadow softness mode (`FixedPcf` vs `PcssVogelDisk`).
+    pub shadow_softness_mode: ShadowSoftnessMode,
+    /// Virtual solar angular penumbra tangent used by Blocker-Search PCSS (`[0.001, 0.15]`).
+    pub pcss_light_size: f32,
     pub shadow_bias: f32,
     pub shadow_cascades: u32,
     pub shadow_cascade_splits: [f32; 4],
@@ -99,6 +104,10 @@ pub struct GraphicsSettings {
 
     pub fog_enabled: bool,
     pub fog_distance: f32,
+    /// Exponential height fog vertical density decay rate (`1/m`, `[0.001, 1.0]`).
+    pub fog_height_falloff: f32,
+    /// World-space reference floor altitude where height fog reaches base density.
+    pub fog_base_height: f32,
 
     /// Project-wide PBR shading quality tier, feature switches, IBL resolution, and debug view.
     pub pbr: PbrRenderConfig,
@@ -110,6 +119,8 @@ impl Default for GraphicsSettings {
             shadow_enabled: true,
             shadow_resolution: ShadowResolution::High,
             shadow_pcf: PcfQuality::Soft,
+            shadow_softness_mode: ShadowSoftnessMode::FixedPcf,
+            pcss_light_size: 0.035,
             shadow_bias: 0.005,
             shadow_cascades: 4,
             shadow_cascade_splits: [4.0, 15.0, 50.0, 150.0],
@@ -149,6 +160,8 @@ impl Default for GraphicsSettings {
 
             fog_enabled: true,
             fog_distance: 800.0,
+            fog_height_falloff: 0.045,
+            fog_base_height: 0.0,
 
             pbr: PbrRenderConfig::default(),
         }
@@ -159,10 +172,17 @@ impl GraphicsSettings {
     /// Extracts the CPU shadow cascade configuration for [`ae_light::compute_cascade_light_space`].
     #[must_use]
     pub const fn to_cascade_config(&self) -> CascadeShadowConfig {
+        let softness_mode = if self.pbr.pcss_shadows_enabled {
+            ShadowSoftnessMode::PcssVogelDisk
+        } else {
+            self.shadow_softness_mode
+        };
         CascadeShadowConfig {
             enabled: self.shadow_enabled,
             resolution: self.shadow_resolution,
             pcf: self.shadow_pcf,
+            softness_mode,
+            pcss_light_size: self.pcss_light_size,
             bias: self.shadow_bias,
             cascade_count: self.shadow_cascades,
             cascade_splits: self.shadow_cascade_splits,
@@ -189,6 +209,8 @@ impl GraphicsSettings {
             cloud_thickness: self.cloud_thickness,
             fog_enabled: self.fog_enabled,
             fog_distance: self.fog_distance,
+            fog_height_falloff: self.fog_height_falloff,
+            fog_base_height: self.fog_base_height,
         }
     }
 
@@ -253,7 +275,8 @@ impl GraphicsSettings {
     /// Builds sanitized Stage 5 screen-space GTAO and Hi-Z SSR runtime settings.
     ///
     /// Automatically disables both screen-space passes when running on `Medium`, `Low`, or
-    /// `Stylized` tiers so disabled presets incur `0.0 ms` pre-pass and compute cost.
+    /// `Stylized` tiers so disabled presets incur `0.0 ms` pre-pass and compute cost, while
+    /// keeping the `1x` depth pre-pass active if Stage 6 volumetric fog requires bilateral upsampling.
     #[must_use]
     pub const fn to_screen_space_config(&self) -> ae_post_process::ScreenSpaceConfig {
         let clean = self.pbr.sanitized();
@@ -261,6 +284,7 @@ impl GraphicsSettings {
             clean.quality_tier,
             PbrQualityTier::Ultra | PbrQualityTier::High
         );
+        let volumetric_active = self.to_volumetric_config().is_active();
         ae_post_process::ScreenSpaceConfig {
             gtao_enabled: tier_allows && clean.gtao_enabled && clean.gtao_intensity > 0.0,
             gtao_radius: clean.gtao_radius,
@@ -270,7 +294,35 @@ impl GraphicsSettings {
             ssr_max_roughness: clean.ssr_max_roughness,
             ssr_max_steps: clean.ssr_max_steps,
             ssr_intensity: clean.ssr_intensity,
+            volumetric_prepass_enabled: volumetric_active,
         }
+    }
+
+    /// Builds sanitized Stage 6 half-resolution volumetric fog & god-rays configuration.
+    ///
+    /// Automatically disables volumetric raymarching below `High` tier or when global fog is off.
+    #[must_use]
+    pub const fn to_volumetric_config(&self) -> VolumetricConfig {
+        let clean = self.pbr.sanitized();
+        let tier_allows = matches!(
+            clean.quality_tier,
+            PbrQualityTier::Ultra | PbrQualityTier::High
+        );
+        let enabled = tier_allows
+            && self.fog_enabled
+            && clean.volumetric_fog_enabled
+            && self.fog_distance > 1.0;
+        VolumetricConfig {
+            enabled,
+            density: clean.volumetric_density,
+            anisotropy: clean.volumetric_anisotropy,
+            steps: clean.volumetric_steps,
+            god_rays_intensity: clean.god_rays_intensity,
+            height_falloff: self.fog_height_falloff,
+            base_height: self.fog_base_height,
+            max_distance: self.fog_distance,
+        }
+        .sanitized()
     }
 }
 
@@ -343,6 +395,12 @@ mod tests {
         let ss_ultra = gs.to_screen_space_config();
         assert!(ss_ultra.is_gtao_active());
         assert!(ss_ultra.is_ssr_active());
+        assert!(ss_ultra.volumetric_prepass_enabled);
+        assert!(gs.to_volumetric_config().is_active());
+        assert_eq!(
+            gs.to_cascade_config().softness_mode,
+            super::ShadowSoftnessMode::PcssVogelDisk
+        );
 
         let balanced = GraphicsSettings::default();
         let bu = balanced.to_pbr_global_uniform();
@@ -350,6 +408,7 @@ mod tests {
         assert_eq!(bu.ssr_strength, 0.0);
         assert!(balanced.to_screen_space_config().is_gtao_active());
         assert!(!balanced.to_screen_space_config().is_ssr_active());
+        assert!(!balanced.to_volumetric_config().is_active());
 
         // Medium/Low/Stylized tiers gate off Stage 5 screen-space passes cleanly even if flags are set.
         let medium = GraphicsSettings {

@@ -340,6 +340,11 @@ impl RenderState {
         } else {
             ae_post_process::ScreenSpaceConfig::disabled()
         };
+        let volumetric_config = if shading_mode == super::forward::ForwardShadingMode::Lit {
+            self.graphics_settings.to_volumetric_config()
+        } else {
+            ae_post_process::VolumetricConfig::disabled()
+        };
         self.post_process.sync_screen_space(&self.device, ss_config);
 
         let cur_ss_gen = self.post_process.screen_space.generation();
@@ -356,6 +361,12 @@ impl RenderState {
             }
             self.last_screen_space_gen = cur_ss_gen;
         }
+        self.post_process.sync_volumetric(
+            &self.device,
+            volumetric_config,
+            &self.shadow.shadow_array_view,
+            &self.shadow.shadow_sampler,
+        );
 
         let cam_p = [camera.position.x, camera.position.y, camera.position.z];
         if let Some(prev_p) = self.last_ss_camera_pos {
@@ -627,6 +638,32 @@ impl RenderState {
 
         // PASS 1: MAIN FORWARD PASS (renders to decoupled scene_texture / MSAA target)
         self.last_render_stats = self.execute_main_forward_pass(&mut encoder, forward_ctx);
+        if volumetric_config.is_active() {
+            let vol_inputs = ae_post_process::VolumetricLightInputs {
+                view_proj: self.uniforms.camera_uniform.view_proj,
+                view_inv: self.uniforms.camera_uniform.view_inv,
+                proj_inv: self.uniforms.camera_uniform.proj_inv,
+                cascade_matrices: self.shadow.light_space_uniform.matrices,
+                cascade_splits: self.shadow.light_space_uniform.cascade_splits,
+                camera_pos: [camera.position.x, camera.position.y, camera.position.z],
+                shadow_bias: self.shadow.light_space_uniform.shadow_bias,
+                sun_direction: self.uniforms.light_uniform.direction,
+                sun_color: self.uniforms.light_uniform.color,
+                fog_color: [
+                    self.uniforms.light_uniform.fog_params[0],
+                    self.uniforms.light_uniform.fog_params[1],
+                    self.uniforms.light_uniform.fog_params[2],
+                ],
+                cascade_count: self.shadow.light_space_uniform.cascade_count,
+                shadow_enabled: self.shadow.light_space_uniform.shadow_enabled != 0,
+            };
+            self.post_process.execute_volumetric_composite(
+                &mut encoder,
+                &self.queue,
+                &vol_inputs,
+                volumetric_config,
+            );
+        }
         let main_opaque_pass_record_ms = main_timer.elapsed().as_secs_f32() * 1000.0;
         self.last_render_stats.culled_meshes = scene.culled_entities_count;
 
