@@ -9,6 +9,12 @@ use super::types::{
 };
 use wgpu::util::DeviceExt;
 
+const IBL_SKY_CAPTURE_SHADER_SOURCE: &str = concat!(
+    include_str!("../shaders/atmosphere_common.wgsl"),
+    "\n",
+    include_str!("../shaders/ibl_sky_capture.wgsl"),
+);
+
 /// Number of cubemap mip levels downsampled prior to GGX prefilter importance sampling (`128 -> 4`).
 pub const ENV_CUBEMAP_MIPS: u32 = 6;
 
@@ -226,7 +232,12 @@ impl IblConvolver {
             device,
             "IBL Sky Capture Pipeline",
             &[sky_bgl, &face_bgl],
-            &device.create_shader_module(wgpu::include_wgsl!("../shaders/ibl_sky_capture.wgsl")),
+            &device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("IBL Sky Capture LUT Shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
+                    IBL_SKY_CAPTURE_SHADER_SOURCE,
+                )),
+            }),
         );
         let downsample_pipeline = create_fullscreen_cube_pipeline(
             device,

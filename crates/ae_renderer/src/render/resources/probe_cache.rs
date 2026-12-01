@@ -151,12 +151,15 @@ impl RenderState {
     ) {
         let mut encoder: Option<wgpu::CommandEncoder> = None;
 
-        // 1. Update Global Sky IBL strictly on dirty environment parameter changes.
+        // 1. Update Physical Sky-Atmosphere LUTs and Global Sky IBL strictly on dirty changes.
         let mut sky_encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("IBL Sky Sync Encoder"),
+                label: Some("Atmosphere & IBL Sync Encoder"),
             });
+        let luts_updated = self
+            .sky_atmosphere
+            .sync_if_dirty(&mut sky_encoder, &self.uniforms.sky_uniform);
         let sky_updated = self.ibl_system.sync_if_dirty(
             &self.device,
             &mut sky_encoder,
@@ -170,6 +173,8 @@ impl RenderState {
                 self.ibl_system.prefiltered_view(),
                 &self.ibl_system.brdf_lut_view,
             );
+        }
+        if luts_updated || sky_updated {
             encoder = Some(sky_encoder);
         }
 

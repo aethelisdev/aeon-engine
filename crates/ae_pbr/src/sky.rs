@@ -4,6 +4,13 @@
 //! Procedural full-screen sky atmosphere and cloud rendering pipeline (`shaders/sky.wgsl`).
 
 use crate::vertex::PBR_DEPTH_FORMAT;
+use std::borrow::Cow;
+
+const SKY_SHADER_SOURCE: &str = concat!(
+    include_str!("shaders/atmosphere_common.wgsl"),
+    "\n",
+    include_str!("shaders/sky.wgsl"),
+);
 
 /// Creates the full-screen vertex-less procedural sky pipeline.
 pub(crate) fn create_sky_pipeline(
@@ -13,7 +20,10 @@ pub(crate) fn create_sky_pipeline(
     scene_format: wgpu::TextureFormat,
     msaa_samples: u32,
 ) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/sky.wgsl"));
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Physical Sky Shader"),
+        source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SKY_SHADER_SOURCE)),
+    });
 
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Sky Pipeline Layout"),
@@ -64,4 +74,23 @@ pub(crate) fn create_sky_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SKY_SHADER_SOURCE;
+
+    #[test]
+    fn test_sky_shader_concatenates_common_atmosphere_and_entries() {
+        assert!(SKY_SHADER_SOURCE.contains("fn sky_view_dir_to_lut_uv("));
+        assert!(SKY_SHADER_SOURCE.contains("fn vs_main("));
+        assert!(SKY_SHADER_SOURCE.contains("fn fs_main("));
+        assert!(
+            include_str!("shaders/sky.wgsl").starts_with("// SPDX-License-Identifier: MPL-2.0")
+        );
+        assert!(
+            include_str!("shaders/ibl_sky_capture.wgsl")
+                .starts_with("// SPDX-License-Identifier: MPL-2.0")
+        );
+    }
 }

@@ -184,6 +184,17 @@ impl RenderState {
             &graphics_settings.to_environment_light_config(),
             &ae_light::LightUniform::default(),
         );
+        let sky_atmosphere = ae_pbr::SkyAtmosphereSystem::new(
+            &device,
+            &queue,
+            &uniforms.sky_buffer,
+            &uniforms.sky_uniform,
+        );
+        uniforms.set_sky_luts(
+            &device,
+            &sky_atmosphere.transmittance_view,
+            &sky_atmosphere.sky_view,
+        );
         let ibl_system = ae_pbr::IblEnvironmentSystem::new(
             &device,
             &queue,
@@ -272,6 +283,7 @@ impl RenderState {
             geometry,
             default_white_texture,
             material_cache,
+            sky_atmosphere,
             ibl_system,
             probe_cache,
             post_process,

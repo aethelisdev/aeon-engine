@@ -19,6 +19,9 @@ struct EnvironmentFallbackBindings {
     gtao_view: wgpu::TextureView,
     ssr_view: wgpu::TextureView,
     screen_sampler: wgpu::Sampler,
+    sky_lut_fallback_view: wgpu::TextureView,
+    sky_lut_sampler: wgpu::Sampler,
+    sky_trans_sampler: wgpu::Sampler,
     global_probe_buffer: wgpu::Buffer,
 }
 
@@ -31,6 +34,12 @@ impl EnvironmentFallbackBindings {
         let brdf_lut = create_1x1_2d_view(device, queue, "IBL Fallback BRDF LUT", [255, 0, 0, 255]);
         let gtao = create_1x1_2d_view(device, queue, "GTAO Fallback White", [255, 255, 255, 255]);
         let ssr = create_1x1_2d_view(device, queue, "SSR Fallback Transparent", [0, 0, 0, 0]);
+        let sky_lut_fallback_view = create_1x1_2d_view(
+            device,
+            queue,
+            "Sky LUT Fallback White",
+            [255, 255, 255, 255],
+        );
 
         let ibl_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("IBL Linear Clamp Sampler"),
@@ -44,6 +53,27 @@ impl EnvironmentFallbackBindings {
         });
         let screen_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Screen Space Linear Clamp Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        // Sky-View LUT wraps azimuthally (`U = Repeat`) while clamping zenith/nadir (`V = ClampToEdge`).
+        let sky_lut_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Sky-View LUT Wrap-U Clamp-V Sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let sky_trans_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Atmosphere Transmittance Clamp Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
@@ -66,6 +96,9 @@ impl EnvironmentFallbackBindings {
             gtao_view: gtao,
             ssr_view: ssr,
             screen_sampler,
+            sky_lut_fallback_view,
+            sky_lut_sampler,
+            sky_trans_sampler,
             global_probe_buffer,
         }
     }
@@ -161,41 +194,78 @@ pub struct SceneUniforms {
     _env_fallbacks: EnvironmentFallbackBindings,
 }
 
-fn create_single_uniform_buffer_group<T: bytemuck::Pod>(
-    device: &wgpu::Device,
-    buffer_label: &str,
-    bgl_label: &str,
-    bg_label: &str,
-    visibility: wgpu::ShaderStages,
-    initial_data: &T,
-) -> (wgpu::Buffer, wgpu::BindGroupLayout, wgpu::BindGroup) {
-    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some(buffer_label),
-        contents: bytemuck::bytes_of(initial_data),
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-    });
-    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some(bgl_label),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
+fn create_sky_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let lut_tex = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            multisampled: false,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        },
+        count: None,
+    };
+    let sampler_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("sky_bind_group_layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
             },
-            count: None,
-        }],
-    });
-    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(bg_label),
-        layout: &bgl,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: buffer.as_entire_binding(),
-        }],
-    });
-    (buffer, bgl, bg)
+            lut_tex(1),
+            lut_tex(2),
+            sampler_entry(3),
+            sampler_entry(4),
+        ],
+    })
+}
+
+fn assemble_sky_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sky_buffer: &wgpu::Buffer,
+    transmittance_view: &wgpu::TextureView,
+    sky_view: &wgpu::TextureView,
+    env: &EnvironmentFallbackBindings,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sky_bind_group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: sky_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(transmittance_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(sky_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(&env.sky_lut_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(&env.sky_trans_sampler),
+            },
+        ],
+    })
 }
 
 fn create_camera_group(
@@ -441,15 +511,20 @@ impl SceneUniforms {
             });
 
         let sky_uniform = SkyUniform::default();
-        let (sky_buffer, sky_bind_group_layout, sky_bind_group) =
-            create_single_uniform_buffer_group(
-                device,
-                "Sky Buffer",
-                "sky_bind_group_layout",
-                "sky_bind_group",
-                wgpu::ShaderStages::FRAGMENT,
-                &sky_uniform,
-            );
+        let sky_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Sky Buffer"),
+            contents: bytemuck::bytes_of(&sky_uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let sky_bind_group_layout = create_sky_bind_group_layout(device);
+        let sky_bind_group = assemble_sky_bind_group(
+            device,
+            &sky_bind_group_layout,
+            &sky_buffer,
+            &env_fallbacks.sky_lut_fallback_view,
+            &env_fallbacks.sky_lut_fallback_view,
+            &env_fallbacks,
+        );
 
         Self {
             camera_bind_group,
@@ -493,6 +568,23 @@ impl SceneUniforms {
             &self.pbr_config_buffer,
             0,
             bytemuck::cast_slice(&[self.pbr_config_uniform]),
+        );
+    }
+
+    /// Replaces `@group(1)` sky atmosphere LUT texture views with live baked Transmittance & Sky-View LUTs.
+    pub fn set_sky_luts(
+        &mut self,
+        device: &wgpu::Device,
+        transmittance_view: &wgpu::TextureView,
+        sky_view: &wgpu::TextureView,
+    ) {
+        self.sky_bind_group = assemble_sky_bind_group(
+            device,
+            &self.sky_bind_group_layout,
+            &self.sky_buffer,
+            transmittance_view,
+            sky_view,
+            &self._env_fallbacks,
         );
     }
 

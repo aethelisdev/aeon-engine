@@ -6,8 +6,8 @@
 use crate::spawning::spawn_player_sprite_entity;
 use ae_ecs::World;
 use ae_plugin_api::{
-    Collider, ColliderShape, Color, Name, PlayerTag, Position, RigidBody, RigidBodyType, Rotation,
-    Scale, Shape, Velocity,
+    Collider, ColliderShape, Color, Name, PbrMaterial, PlayerTag, Position, RigidBody,
+    RigidBodyType, Rotation, Scale, ShadingModel, Shape, Velocity,
 };
 
 /// Spawns the starter 2D editor scene (`Player Sprite` and `Background Tile`) into `world`.
@@ -36,10 +36,18 @@ pub fn spawn_default_3d_scene(world: &mut World) {
         Rotation::identity(),
         Scale::new(50.0, 1.0, 50.0),
         Color {
-            r: 0.2,
-            g: 0.25,
-            b: 0.3,
+            r: 0.22,
+            g: 0.26,
+            b: 0.30,
             a: 1.0,
+        },
+        PbrMaterial {
+            shading_model: ShadingModel::DefaultLit,
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            metallic: 0.0,
+            roughness: 0.88,
+            reflectance: 0.35,
+            ..Default::default()
         },
         Velocity {
             x: 0.0,

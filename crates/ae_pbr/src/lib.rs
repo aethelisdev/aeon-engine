@@ -4,6 +4,7 @@
 //! GPU 3D PBR, cascaded shadow mapping, procedural sky, infinite ground grid, and sprite
 //! pipelines alongside WebGPU scene uniform managers and vertex/instance buffer layouts.
 
+pub mod atmosphere;
 pub mod config;
 pub mod grid;
 pub mod ibl;
@@ -16,6 +17,11 @@ pub mod sky;
 pub mod sprite;
 pub mod uniforms;
 pub mod vertex;
+
+pub use atmosphere::{
+    AtmosphereSignature, MULTI_SCATTER_SIZE, SKY_VIEW_HEIGHT, SKY_VIEW_WIDTH, SkyAtmosphereSystem,
+    TRANSMITTANCE_HEIGHT, TRANSMITTANCE_WIDTH,
+};
 
 pub use config::{
     PbrDebugView, PbrFeatureFlags, PbrGlobalConfigUniform, PbrQualityTier, PbrRenderConfig,

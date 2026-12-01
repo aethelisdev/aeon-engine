@@ -135,6 +135,57 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Computes optical transmittance through spherical Rayleigh, Mie, and Ozone atmosphere layers
+/// from ground camera altitude towards `sun_dir`, matching `atmosphere_luts.wgsl`.
+fn evaluate_solar_transmittance(
+    sun_dir: [f32; 3],
+    atmo_density: f32,
+    ozone_density: f32,
+) -> [f32; 3] {
+    if sun_dir[1] <= -0.08 {
+        return [0.0, 0.0, 0.0];
+    }
+    const PLANET_R_KM: f32 = 6360.0;
+    const ATMOS_TOP_KM: f32 = 6460.0;
+    const CAM_R_KM: f32 = 6360.2;
+    const RAYLEIGH: [f32; 3] = [5.802e-3, 13.558e-3, 33.1e-3];
+    const MIE_EXT: f32 = 1.68e-3;
+    const OZONE: [f32; 3] = [0.650e-3, 1.881e-3, 0.085e-3];
+
+    let sin_s = (1.0 - sun_dir[1] * sun_dir[1]).max(0.0).sqrt();
+    let cos_s = sun_dir[1].clamp(-0.2, 1.0);
+    let ro_y = CAM_R_KM;
+    let b = ro_y * cos_s;
+    let c = ro_y * ro_y - ATMOS_TOP_KM * ATMOS_TOP_KM;
+    let max_t = (-b + (b * b - c).max(0.0).sqrt()).max(0.0);
+
+    let atmo = atmo_density.max(0.01);
+    let ozone = ozone_density.max(0.0);
+    let steps = 16;
+    let dt = max_t / steps as f32;
+    let mut tau = [0.0_f32; 3];
+
+    for i in 0..steps {
+        let t = (i as f32 + 0.5) * dt;
+        let px = sin_s * t;
+        let py = ro_y + cos_s * t;
+        let h = (px * px + py * py).sqrt() - PLANET_R_KM;
+        let rho_r = (-h.max(0.0) / 8.0).exp() * atmo;
+        let rho_m = (-h.max(0.0) / 1.2).exp() * atmo;
+        let rho_o = (1.0 - (h.max(0.0) - 25.0).abs() / 15.0).max(0.0) * ozone;
+        for ch in 0..3 {
+            tau[ch] += (RAYLEIGH[ch] * rho_r + MIE_EXT * rho_m + OZONE[ch] * rho_o) * dt;
+        }
+    }
+
+    let horizon_vis = smoothstep(-0.06, 0.05, sun_dir[1]);
+    [
+        (-tau[0]).exp() * horizon_vis,
+        (-tau[1]).exp() * horizon_vis,
+        (-tau[2]).exp() * horizon_vis,
+    ]
+}
+
 /// Evaluates synchronized [`SkyUniform`] and [`LightUniform`] state from [`EnvironmentLightConfig`].
 ///
 /// Derives solar direction, Rayleigh/Mie horizon and zenith tints, sunset color transitions,
@@ -150,37 +201,40 @@ pub fn evaluate_environment(
     let env_r = sanitize_non_negative(config.environment_color[0], 0.0);
     let env_g = sanitize_non_negative(config.environment_color[1], 0.0);
     let env_b = sanitize_non_negative(config.environment_color[2], 0.0);
+    let atmo_density = sanitize_non_negative(config.atmosphere_density, 1.0);
+    let ozone_density = sanitize_non_negative(config.ozone_density, 1.0);
 
-    // Calibrate sky dome radiance and directional sunlight into an HDR daylight/sunset range
-    // matching physical `albedo / PI` BRDF + ACES filmic tonemapping at `exposure = 1.0`.
+    // Preserve pure physical Rayleigh/Mie/Ozone Earth scattering when `environment_color` is
+    // at its `[0.12, 0.35, 0.65]` default, while allowing artistic sky tinting and dark overrides.
     let env_luma = 0.2126 * env_r + 0.7152 * env_g + 0.0722 * env_b;
+    const DEFAULT_ENV_LUMA: f32 = 0.322712;
+    let luma_scale = (env_luma / DEFAULT_ENV_LUMA).clamp(0.0, 2.5);
+    let sky_tint = [
+        ((1.0 + (env_r - 0.12) * 1.15) * luma_scale).clamp(0.0, 2.5),
+        ((1.0 + (env_g - 0.35) * 1.15) * luma_scale).clamp(0.0, 2.5),
+        ((1.0 + (env_b - 0.65) * 1.15) * luma_scale).clamp(0.0, 2.5),
+    ];
+
     let elevation = sun_dir[1].max(0.0);
     let daylight = smoothstep(-0.08, 0.35, sun_dir[1]);
-    let sky_day_scale = 0.12 + 0.88 * daylight;
+    let sky_day_scale = 0.08 + 0.92 * daylight;
 
-    let mix_rgb = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let horizon_scale = 1.65 * sky_day_scale;
-    let zenith_scale = 1.05 * sky_day_scale;
+    // Horizon scatter match for atmospheric distance fog (`fog_params`) paired with Sky-View LUT.
     let horizon_color = [
-        mix_rgb(env_r, env_luma * 1.15, 0.52) * horizon_scale,
-        mix_rgb(env_g, env_luma * 1.15, 0.52) * horizon_scale,
-        mix_rgb(env_b, env_luma * 1.15, 0.52) * horizon_scale,
+        0.24 * sky_day_scale * sky_tint[0],
+        0.42 * sky_day_scale * sky_tint[1],
+        0.72 * sky_day_scale * sky_tint[2],
         1.0,
     ];
-    let zenith_color = [
-        mix_rgb(env_r, env_luma * 0.70, 0.10) * zenith_scale,
-        mix_rgb(env_g, env_luma * 0.85, 0.10) * zenith_scale,
-        mix_rgb(env_b, env_luma * 1.10, 0.10) * zenith_scale,
-        1.0,
-    ];
+    let zenith_color = [sky_tint[0], sky_tint[1], sky_tint[2], 1.0];
 
     let sky = SkyUniform {
         sun_direction: [sun_dir[0], sun_dir[1], sun_dir[2], 0.0],
-        sun_color: [1.0, 0.95, 0.85, 100.0],
+        sun_color: [1.0, 0.98, 0.94, 100.0],
         horizon_color,
         zenith_color,
-        atmosphere_density: sanitize_non_negative(config.atmosphere_density, 1.0),
-        ozone_density: sanitize_non_negative(config.ozone_density, 1.0),
+        atmosphere_density: atmo_density,
+        ozone_density,
         sun_disc_size: sanitize_non_negative(config.sun_disc_size, 1.0),
         sun_glow_strength: sanitize_non_negative(config.sun_glow_strength, 1.0),
         cloud_coverage: config.cloud_coverage.clamp(0.0, 1.0),
@@ -197,25 +251,21 @@ pub fn evaluate_environment(
         sky_quality_mode: config.sky_quality as u32,
     };
 
-    // Derive physical HDR solar illuminance and sunset attenuation from solar elevation.
-    let sunset_blend = (elevation / 0.35).clamp(0.0, 1.0).powf(0.65);
-    let sun_horizon_fade = smoothstep(-0.05, 0.08, sun_dir[1]);
-    let sun_lux = (1.3 + 2.2 * sunset_blend) * sun_horizon_fade;
-    let noon_color = [1.0_f32, 0.96, 0.91];
-    let sunset_color = [1.0_f32, 0.44, 0.14];
-
+    // Physical directional solar illuminance attenuated by CPU optical depth transmittance.
+    let sun_trans = evaluate_solar_transmittance(sun_dir, atmo_density, ozone_density);
+    const SUN_ILLUMINANCE: f32 = 4.2;
     let light_color = [
-        mix_rgb(sunset_color[0], noon_color[0], sunset_blend) * sun_lux,
-        mix_rgb(sunset_color[1], noon_color[1], sunset_blend) * sun_lux,
-        mix_rgb(sunset_color[2], noon_color[2], sunset_blend) * sun_lux,
+        SUN_ILLUMINANCE * sun_trans[0],
+        SUN_ILLUMINANCE * sun_trans[1],
+        SUN_ILLUMINANCE * sun_trans[2],
     ];
 
-    // Fallback hemisphere ambient matches sky IBL irradiance scale when IBL is disabled.
-    let ambient_intensity = 0.25 + elevation * 0.25;
+    // Fallback hemisphere ambient matches deep Rayleigh sky irradiance when IBL is disabled.
+    let ambient_intensity = (0.28 + elevation * 0.25) * sky_day_scale;
     let ambient_color = [
-        mix_rgb(zenith_color[0], horizon_color[0], 0.5) * ambient_intensity,
-        mix_rgb(zenith_color[1], horizon_color[1], 0.5) * ambient_intensity,
-        mix_rgb(zenith_color[2], horizon_color[2], 0.5) * ambient_intensity,
+        0.16 * sky_tint[0] * ambient_intensity,
+        0.34 * sky_tint[1] * ambient_intensity,
+        0.72 * sky_tint[2] * ambient_intensity,
     ];
 
     let fog_dist = if config.fog_enabled {
@@ -296,8 +346,9 @@ mod tests {
             1.0,
         );
         assert_eq!(night_eval.light.color, [0.0, 0.0, 0.0]);
-        assert!(night_eval.sky.zenith_color[2] > 0.0);
-        assert!(night_eval.sky.zenith_color[2] < noon_eval.sky.zenith_color[2]);
+        assert!(night_eval.sky.horizon_color[2] > 0.0);
+        assert!(night_eval.sky.horizon_color[2] < noon_eval.sky.horizon_color[2]);
+        assert!(night_eval.light.ambient_color[2] < noon_eval.light.ambient_color[2]);
 
         // Black custom sky tint must stay black without spurious white injection.
         let black_eval = evaluate_environment(
