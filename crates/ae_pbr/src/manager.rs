@@ -3,9 +3,9 @@
 
 //! Forward scene WGPU pipeline registry coordinating PBR, wireframe, sprite, grid, and sky shaders.
 
-use crate::{grid, pbr, sky, sprite};
+use crate::{grid, pbr, prepass, sky, sprite};
 
-/// Centralized pipeline registry holding forward 3D PBR, wireframe, sprite, grid, and sky pipelines.
+/// Centralized pipeline registry holding forward 3D PBR, Z-prepass, wireframe, sprite, grid, and sky pipelines.
 ///
 /// Supports full pipeline rebuild when MSAA sample count changes at runtime.
 pub struct PipelineManager {
@@ -16,6 +16,8 @@ pub struct PipelineManager {
     pub transparent_pipeline: wgpu::RenderPipeline,
     /// Optional line-polygon wireframe pipeline (available when `POLYGON_MODE_LINE` is supported).
     pub wireframe_pipeline: Option<wgpu::RenderPipeline>,
+    /// Single-sample (`1x`) Depth + Octahedral Normal/Roughness pre-pass pipelines for GTAO and SSR.
+    pub prepass: prepass::PrepassPipelines,
     pub sprite_pipeline: wgpu::RenderPipeline,
     pub grid_pipeline: wgpu::RenderPipeline,
     pub sky_pipeline: wgpu::RenderPipeline,
@@ -77,6 +79,9 @@ impl PipelineManager {
             params.msaa_samples,
         );
 
+        let prepass_pipes =
+            prepass::create_prepass_pipelines(device, params.camera_bgl, params.material_bgl);
+
         Self {
             render_pipeline: pbr_pipes.render_pipeline,
             render_pipeline_cw: pbr_pipes.render_pipeline_cw,
@@ -84,6 +89,7 @@ impl PipelineManager {
             cutout_pipeline_cw: pbr_pipes.cutout_pipeline_cw,
             transparent_pipeline: pbr_pipes.transparent_pipeline,
             wireframe_pipeline: pbr_pipes.wireframe_pipeline,
+            prepass: prepass_pipes,
             sprite_pipeline,
             grid_pipeline,
             sky_pipeline,

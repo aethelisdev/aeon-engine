@@ -11,6 +11,7 @@ pub mod ibl;
 pub mod manager;
 pub mod material;
 pub mod pbr;
+pub mod prepass;
 pub mod shadow_pipeline;
 pub mod shadow_system;
 pub mod sky;
@@ -35,6 +36,7 @@ pub use ibl::{
 pub use manager::{PipelineConfigParams, PipelineManager};
 pub use material::{PbrMaterialUniform, create_material_bind_group_layout, material_texture_mask};
 pub use pbr::ProbeCapturePipelines;
+pub use prepass::{PREPASS_NORMAL_FORMAT, PrepassPipelines, create_prepass_pipelines};
 pub use shadow_system::{ShadowCascadePass, ShadowSystem};
 pub use uniforms::SceneUniforms;
 pub use vertex::{
