@@ -5,6 +5,7 @@
 //! and screen-space selection silhouette outlining for Aeon Engine.
 
 pub mod bloom;
+pub mod exposure;
 pub mod outline;
 pub mod overlay_composite;
 pub mod screen_space;
@@ -16,6 +17,12 @@ pub use bloom::{
     BloomBlendMode, BloomParams, DEFAULT_BLOOM_CLAMP_MAX, DEFAULT_BLOOM_FILTER_RADIUS,
     DEFAULT_BLOOM_KNEE, DEFAULT_BLOOM_SCATTER, DEFAULT_BLOOM_THRESHOLD, TonemapMode,
     compute_mip_energy_norm,
+};
+pub use exposure::{
+    AutoExposureConfig, AutoExposureUniform, DEFAULT_ADAPTATION_SPEED_DOWN,
+    DEFAULT_ADAPTATION_SPEED_UP, DEFAULT_AUTO_EXPOSURE_HIGH_PERCENT,
+    DEFAULT_AUTO_EXPOSURE_LOW_PERCENT, DEFAULT_AUTO_EXPOSURE_MAX_EV, DEFAULT_AUTO_EXPOSURE_MIN_EV,
+    GpuExposureState, HISTOGRAM_BIN_COUNT, MIDDLE_GRAY_KEY, estimate_auto_exposure_vram_bytes,
 };
 pub use outline::{OutlineMaskPassRecorder, OutlineUniforms, SelectionOutlinePass};
 pub use overlay_composite::MsaaOverlayPass;
