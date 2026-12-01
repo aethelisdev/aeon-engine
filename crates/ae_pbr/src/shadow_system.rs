@@ -18,6 +18,10 @@ pub struct ShadowSystem {
 
     pub shadow_depth_texture: wgpu::Texture,
     pub shadow_cascade_views: [wgpu::TextureView; 4],
+    /// `D2Array` view over all 4 cascades shared with volumetric fog raymarching.
+    pub shadow_array_view: wgpu::TextureView,
+    /// Hardware comparison sampler bound for PCF/PCSS and volumetric shadow queries.
+    pub shadow_sampler: wgpu::Sampler,
 
     pub shadow_bind_group_layout: wgpu::BindGroupLayout,
     pub shadow_bind_group: wgpu::BindGroup,
@@ -176,6 +180,12 @@ impl ShadowSystem {
             pcf_radius: config.pcf.radius(),
             shadow_enabled: u32::from(config.enabled),
             cascade_count: config.cascade_count.clamp(1, 4),
+            pcss_params: [
+                config.pcss_light_size,
+                (config.resolution.as_u32() as f32 * 0.012).clamp(4.0, 32.0),
+                (config.softness_mode as u32) as f32,
+                0.0,
+            ],
         };
         let light_space_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Light Space Buffer"),
@@ -279,6 +289,8 @@ impl ShadowSystem {
             shadow_cutout_pipeline,
             shadow_depth_texture,
             shadow_cascade_views,
+            shadow_array_view: array_view,
+            shadow_sampler: sampler,
             shadow_bind_group_layout,
             shadow_bind_group,
             light_space_bgl_vs,
@@ -295,11 +307,13 @@ impl ShadowSystem {
             build_cascade_depth_resources(device, resolution);
         self.shadow_depth_texture = texture;
         self.shadow_cascade_views = cascade_views;
+        self.shadow_array_view = array_view;
+        self.shadow_sampler = sampler;
         self.shadow_bind_group = create_shadow_sample_bind_group(
             device,
             &self.shadow_bind_group_layout,
-            &array_view,
-            &sampler,
+            &self.shadow_array_view,
+            &self.shadow_sampler,
             &self.light_space_buffer,
         );
     }

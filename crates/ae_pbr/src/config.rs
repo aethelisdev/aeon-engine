@@ -67,6 +67,8 @@ impl PbrFeatureFlags {
     pub const SPECULAR_AA: Self = Self(1 << 9);
     /// Extended shading models (`Subsurface` wrap/transmission and `Cloth` Charlie sheen).
     pub const ADVANCED_LOBES: Self = Self(1 << 10);
+    /// Bilateral upsampled half-resolution volumetric fog & god-rays pass (Stage 6).
+    pub const VOLUMETRIC_FOG: Self = Self(1 << 11);
 
     /// Wraps raw bitmask bits into [`PbrFeatureFlags`].
     #[inline]
@@ -111,7 +113,8 @@ impl PbrFeatureFlags {
                     | Self::PCSS_SHADOWS.0
                     | Self::MULTI_SCATTERING.0
                     | Self::SPECULAR_AA.0
-                    | Self::ADVANCED_LOBES.0,
+                    | Self::ADVANCED_LOBES.0
+                    | Self::VOLUMETRIC_FOG.0,
             ),
             PbrQualityTier::High => Self(
                 Self::IBL.0
@@ -206,6 +209,16 @@ pub struct PbrRenderConfig {
     pub ssr_intensity: f32,
     /// Enables distance-aware soft blocker-search PCF/PCSS shadows when active in Stage 6+.
     pub pcss_shadows_enabled: bool,
+    /// Enables half-resolution CSM-shadowed volumetric fog & god-rays with bilateral upsampling.
+    pub volumetric_fog_enabled: bool,
+    /// Base extinction density for volumetric raymarching (`[0.0, 0.25]`).
+    pub volumetric_density: f32,
+    /// Henyey-Greenstein forward scattering phase anisotropy (`[-0.85, 0.85]`).
+    pub volumetric_anisotropy: f32,
+    /// Raymarch integration step count per half-resolution pixel (`8..=48`).
+    pub volumetric_steps: u32,
+    /// Direct sunlight scattering boost producing atmospheric light shafts (`[0.0, 4.0]`).
+    pub god_rays_intensity: f32,
     /// Viewport shader diagnostic output channel.
     pub debug_view: PbrDebugView,
 }
@@ -241,6 +254,11 @@ impl PbrRenderConfig {
                 ssr_max_steps: 64,
                 ssr_intensity: 1.0,
                 pcss_shadows_enabled: true,
+                volumetric_fog_enabled: true,
+                volumetric_density: 0.015,
+                volumetric_anisotropy: 0.65,
+                volumetric_steps: 24,
+                god_rays_intensity: 1.0,
                 debug_view: PbrDebugView::Lit,
             },
             RenderPreset::BalancedPbr => Self {
@@ -263,6 +281,11 @@ impl PbrRenderConfig {
                 ssr_max_steps: 48,
                 ssr_intensity: 1.0,
                 pcss_shadows_enabled: false,
+                volumetric_fog_enabled: false,
+                volumetric_density: 0.015,
+                volumetric_anisotropy: 0.65,
+                volumetric_steps: 24,
+                god_rays_intensity: 1.0,
                 debug_view: PbrDebugView::Lit,
             },
             RenderPreset::StylizedLightweight => Self {
@@ -285,6 +308,11 @@ impl PbrRenderConfig {
                 ssr_max_steps: 32,
                 ssr_intensity: 1.0,
                 pcss_shadows_enabled: false,
+                volumetric_fog_enabled: false,
+                volumetric_density: 0.015,
+                volumetric_anisotropy: 0.65,
+                volumetric_steps: 16,
+                god_rays_intensity: 1.0,
                 debug_view: PbrDebugView::Lit,
             },
             RenderPreset::MobileFast => Self {
@@ -307,6 +335,11 @@ impl PbrRenderConfig {
                 ssr_max_steps: 24,
                 ssr_intensity: 1.0,
                 pcss_shadows_enabled: false,
+                volumetric_fog_enabled: false,
+                volumetric_density: 0.015,
+                volumetric_anisotropy: 0.65,
+                volumetric_steps: 16,
+                god_rays_intensity: 1.0,
                 debug_view: PbrDebugView::Lit,
             },
         }
@@ -316,7 +349,9 @@ impl PbrRenderConfig {
     ///
     /// Clamps `ibl_intensity in [0, 8]`, `gtao_radius in [0.05, 8.0]`, `gtao_intensity in [0, 2]`,
     /// `gtao_steps in 2..=16`, `ssr_max_roughness in [0.04, 1.0]`, `ssr_max_steps in 8..=96`,
-    /// and `ssr_intensity in [0, 2]`.
+    /// `ssr_intensity in [0, 2]`, `volumetric_density in [0, 0.25]`,
+    /// `volumetric_anisotropy in [-0.85, 0.85]`, `volumetric_steps in 8..=48`,
+    /// and `god_rays_intensity in [0, 4]`.
     #[must_use]
     pub const fn sanitized(&self) -> Self {
         let ibl_intensity = if self.ibl_intensity.is_finite() {
@@ -358,6 +393,28 @@ impl PbrRenderConfig {
         } else {
             1.0
         };
+        let volumetric_density = if self.volumetric_density.is_finite() {
+            self.volumetric_density.clamp(0.0, 0.25)
+        } else {
+            0.015
+        };
+        let volumetric_anisotropy = if self.volumetric_anisotropy.is_finite() {
+            self.volumetric_anisotropy.clamp(-0.85, 0.85)
+        } else {
+            0.65
+        };
+        let volumetric_steps = if self.volumetric_steps < 8 {
+            8
+        } else if self.volumetric_steps > 48 {
+            48
+        } else {
+            self.volumetric_steps
+        };
+        let god_rays_intensity = if self.god_rays_intensity.is_finite() {
+            self.god_rays_intensity.clamp(0.0, 4.0)
+        } else {
+            1.0
+        };
         Self {
             ibl_intensity,
             gtao_radius,
@@ -366,6 +423,10 @@ impl PbrRenderConfig {
             ssr_max_roughness,
             ssr_max_steps,
             ssr_intensity,
+            volumetric_density,
+            volumetric_anisotropy,
+            volumetric_steps,
+            god_rays_intensity,
             ..*self
         }
     }
@@ -403,6 +464,9 @@ impl PbrRenderConfig {
         }
         if self.specular_aa_enabled {
             bits |= PbrFeatureFlags::SPECULAR_AA.bits();
+        }
+        if self.volumetric_fog_enabled {
+            bits |= PbrFeatureFlags::VOLUMETRIC_FOG.bits();
         }
         PbrFeatureFlags::from_bits(bits)
     }
@@ -522,6 +586,11 @@ mod tests {
             ssr_max_roughness: 0.0,
             ssr_max_steps: 999,
             ssr_intensity: f32::NAN,
+            volumetric_fog_enabled: true,
+            volumetric_density: f32::INFINITY,
+            volumetric_anisotropy: -5.0,
+            volumetric_steps: 999,
+            god_rays_intensity: f32::NAN,
             ..PbrRenderConfig::default()
         };
         let clean = broken.sanitized();
@@ -531,6 +600,24 @@ mod tests {
         assert_eq!(clean.ssr_max_roughness, 0.04);
         assert_eq!(clean.ssr_max_steps, 96);
         assert_eq!(clean.ssr_intensity, 1.0);
+        assert_eq!(clean.volumetric_density, 0.015);
+        assert_eq!(clean.volumetric_anisotropy, -0.85);
+        assert_eq!(clean.volumetric_steps, 48);
+        assert_eq!(clean.god_rays_intensity, 1.0);
+        assert!(
+            broken
+                .feature_flags()
+                .contains(PbrFeatureFlags::VOLUMETRIC_FOG)
+        );
+        assert_eq!(clean.volumetric_density, 0.015);
+        assert_eq!(clean.volumetric_anisotropy, -0.85);
+        assert_eq!(clean.volumetric_steps, 48);
+        assert_eq!(clean.god_rays_intensity, 1.0);
+        assert!(
+            broken
+                .feature_flags()
+                .contains(PbrFeatureFlags::VOLUMETRIC_FOG)
+        );
 
         let uniform = broken.to_global_uniform(-4.0, 1.0, f32::INFINITY);
         assert_eq!(uniform.ibl_intensity, 1.0);

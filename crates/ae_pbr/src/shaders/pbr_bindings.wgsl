@@ -20,6 +20,7 @@ const FEATURE_PCSS_SHADOWS: u32 = 128u;
 const FEATURE_MULTI_SCATTERING: u32 = 256u;
 const FEATURE_SPECULAR_AA: u32 = 512u;
 const FEATURE_ADVANCED_LOBES: u32 = 1024u;
+const FEATURE_VOLUMETRIC_FOG: u32 = 2048u;
 
 const SHADING_DEFAULT_LIT: u32 = 0u;
 const SHADING_UNLIT: u32 = 1u;
@@ -77,6 +78,7 @@ struct Light {
     _padding3: u32,
     fog_params: vec4<f32>,
     point_lights: array<PointLight, 8>,
+    height_fog_params: vec4<f32>,
 }
 
 struct ReflectionProbeUniform {
@@ -124,6 +126,7 @@ struct LightSpaceUniform {
     pcf_radius: i32,
     shadow_enabled: u32,
     cascade_count: u32,
+    pcss_params: vec4<f32>, // x: light_size, y: max_penumbra_texels, z: softness_mode, w: reserved
 }
 
 @group(2) @binding(0) var shadow_map: texture_depth_2d_array;

@@ -46,7 +46,101 @@ fn resolve_shadow_cascade(world_pos: vec3<f32>) -> i32 {
     return cascade_idx;
 }
 
-fn sample_shadow_pcf(world_pos: vec3<f32>) -> f32 {
+fn pbr_interleaved_gradient_noise(px: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(px, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+fn vogel_disk_sample(sample_idx: u32, sample_count: u32, phi: f32) -> vec2<f32> {
+    let golden_angle = 2.39996323;
+    let r = sqrt((f32(sample_idx) + 0.5) / f32(sample_count));
+    let theta = f32(sample_idx) * golden_angle + phi;
+    return vec2<f32>(cos(theta), sin(theta)) * r;
+}
+
+fn sample_shadow_fixed_pcf(
+    uv: vec2<f32>,
+    cascade_idx: i32,
+    compare_depth: f32,
+    texel_size: vec2<f32>,
+) -> f32 {
+    let r = light_space.pcf_radius;
+    var shadow_sum = 0.0;
+    var sample_count = 0.0;
+
+    for (var x: i32 = -r; x <= r; x = x + 1) {
+        for (var y: i32 = -r; y <= r; y = y + 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel_size;
+            shadow_sum += textureSampleCompareLevel(
+                shadow_map,
+                shadow_sampler,
+                uv + offset,
+                cascade_idx,
+                compare_depth,
+            );
+            sample_count += 1.0;
+        }
+    }
+
+    return shadow_sum / max(sample_count, 1.0);
+}
+
+fn sample_shadow_pcss_vogel(
+    uv: vec2<f32>,
+    cascade_idx: i32,
+    compare_depth: f32,
+    dim: vec2<f32>,
+    texel_size: vec2<f32>,
+    clip_xy: vec2<f32>,
+) -> f32 {
+    let light_size = clamp(light_space.pcss_params.x, 0.001, 0.15);
+    let max_penumbra_texels = clamp(light_space.pcss_params.y, 4.0, 32.0);
+    let phi = 2.0 * PI * pbr_interleaved_gradient_noise(clip_xy);
+    let search_radius_uv = texel_size * (max_penumbra_texels * 0.75);
+    let max_texel = vec2<i32>(dim) - 1;
+
+    var blocker_sum = 0.0;
+    var blocker_count = 0u;
+    for (var i: u32 = 0u; i < 12u; i = i + 1u) {
+        let tap_uv = clamp(uv + vogel_disk_sample(i, 12u, phi) * search_radius_uv, vec2<f32>(0.0), vec2<f32>(1.0));
+        let tap_px = clamp(vec2<i32>(tap_uv * dim), vec2<i32>(0), max_texel);
+        let blocker_depth = textureLoad(shadow_map, tap_px, cascade_idx, 0);
+        if blocker_depth < compare_depth {
+            blocker_sum += blocker_depth;
+            blocker_count += 1u;
+        }
+    }
+
+    if blocker_count == 0u {
+        return 1.0;
+    }
+
+    let avg_blocker_depth = blocker_sum / f32(blocker_count);
+    let depth_delta = max(compare_depth - avg_blocker_depth, 0.0);
+    // Orthographic cascade half-width R_i cancels across cascades:
+    // W_uv = (h_world * light_tan) / (2 * R_i) = 2.5 * light_tan * (d_receiver - d_blocker).
+    let raw_penumbra_uv = 2.5 * light_size * depth_delta;
+    let penumbra_uv = clamp(
+        vec2<f32>(raw_penumbra_uv),
+        texel_size,
+        texel_size * max_penumbra_texels,
+    );
+
+    var shadow_sum = 0.0;
+    for (var i: u32 = 0u; i < 16u; i = i + 1u) {
+        let offset = vogel_disk_sample(i, 16u, phi) * penumbra_uv;
+        shadow_sum += textureSampleCompareLevel(
+            shadow_map,
+            shadow_sampler,
+            uv + offset,
+            cascade_idx,
+            compare_depth,
+        );
+    }
+
+    return shadow_sum / 16.0;
+}
+
+fn sample_shadow(world_pos: vec3<f32>, clip_xy: vec2<f32>) -> f32 {
     if light_space.shadow_enabled == 0u {
         return 1.0;
     }
@@ -70,27 +164,47 @@ fn sample_shadow_pcf(world_pos: vec3<f32>) -> f32 {
 
     let cascade_bias_mult = array<f32, 4>(1.0, 2.0, 4.0, 8.0);
     let bias = light_space.shadow_bias * cascade_bias_mult[cascade_idx];
+    let compare_depth = current_depth - bias;
     let dim = vec2<f32>(textureDimensions(shadow_map));
-    let texel_size = 1.0 / dim;
-    let r = light_space.pcf_radius;
-    var shadow_sum = 0.0;
-    var sample_count = 0.0;
+    let texel_size = 1.0 / max(dim, vec2<f32>(1.0));
+    let uv = vec2<f32>(uv_x, uv_y);
 
-    for (var x: i32 = -r; x <= r; x = x + 1) {
-        for (var y: i32 = -r; y <= r; y = y + 1) {
-            let offset = vec2<f32>(f32(x), f32(y)) * texel_size;
-            shadow_sum += textureSampleCompare(
-                shadow_map,
-                shadow_sampler,
-                vec2<f32>(uv_x, uv_y) + offset,
-                cascade_idx,
-                current_depth - bias
-            );
-            sample_count += 1.0;
-        }
+    let use_pcss = (has_feature(FEATURE_PCSS_SHADOWS) || light_space.pcss_params.z > 0.5)
+        && pbr_config.quality_tier <= TIER_HIGH
+        && light_space.pcf_radius > 0;
+    if use_pcss {
+        return sample_shadow_pcss_vogel(uv, cascade_idx, compare_depth, dim, texel_size, clip_xy);
     }
 
-    return shadow_sum / sample_count;
+    return sample_shadow_fixed_pcf(uv, cascade_idx, compare_depth, texel_size);
+}
+
+fn evaluate_exponential_height_fog(
+    base_color: vec3<f32>,
+    world_pos: vec3<f32>,
+    cam_pos: vec3<f32>,
+) -> vec3<f32> {
+    let fog_distance = light.fog_params.w;
+    let density = light.height_fog_params.z;
+    if fog_distance <= 1.0 || density <= 1e-6 {
+        return base_color;
+    }
+    let ray = world_pos - cam_pos;
+    let dist = length(ray);
+    let falloff = max(light.height_fog_params.x, 0.0005);
+    let base_h = light.height_fog_params.y;
+    let h0 = max(cam_pos.y - base_h, -200.0);
+    let optical_h0 = density * exp(-clamp(falloff * h0, -10.0, 40.0));
+    let kd = falloff * ray.y;
+    let height_integral = select(
+        (1.0 - exp(-clamp(kd, -40.0, 40.0))) / kd,
+        1.0 - 0.5 * kd,
+        abs(kd) < 1e-4,
+    );
+    let optical_depth = max(optical_h0 * dist * height_integral, 0.0);
+    let max_opacity = clamp(light.height_fog_params.w, 0.0, 1.0);
+    let transmittance = max(exp(-optical_depth), 1.0 - max_opacity);
+    return mix(light.fog_params.rgb, base_color, transmittance);
 }
 
 fn build_surface_properties(
@@ -268,7 +382,7 @@ fn shade_pbr_surface(
         return evaluate_debug_view(surf, in.world_pos, in.clip_position, indirect_dbg);
     }
 
-    let shadow = sample_shadow_pcf(in.world_pos);
+    let shadow = sample_shadow(in.world_pos, in.clip_position.xy);
     if pbr_config.quality_tier == TIER_STYLIZED {
         return shade_stylized(surf, v, shadow);
     }
@@ -286,11 +400,10 @@ fn shade_pbr_surface(
 
     var color_out = indirect + direct_sun + direct_points + surf.emissive;
 
-    let fog_distance = light.fog_params.w;
-    if fog_distance > 50.0 {
-        let dist = distance(in.world_pos, camera.camera_pos.xyz);
-        let fog_factor = clamp((dist - 50.0) / (fog_distance - 50.0), 0.0, 1.0);
-        color_out = mix(color_out, light.fog_params.xyz, fog_factor);
+    // When Stage 6 volumetric fog runs post-resolve, skip analytical height fog here to avoid double-fogging.
+    let volumetric_handles_fog = has_feature(FEATURE_VOLUMETRIC_FOG) && pbr_config.quality_tier <= TIER_HIGH;
+    if !volumetric_handles_fog {
+        color_out = evaluate_exponential_height_fog(color_out, in.world_pos, camera.camera_pos.xyz);
     }
 
     return max(color_out, vec3<f32>(0.0));
