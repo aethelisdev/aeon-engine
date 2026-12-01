@@ -33,6 +33,8 @@ pub enum TonemapMode {
     NeutralExposure = 1,
     /// Linear pass-through clamped to `[0.0, 1.0]` for stylized, pixel-accurate, or pre-graded output.
     None = 2,
+    /// Filmic AgX inset-matrix + 6th-order polynomial contrast + punchy chroma rolloff preserving highlight hues.
+    AgX = 3,
 }
 
 impl TonemapMode {
@@ -42,6 +44,7 @@ impl TonemapMode {
         match raw {
             1 => Self::NeutralExposure,
             2 => Self::None,
+            3 => Self::AgX,
             _ => Self::AcesFitted,
         }
     }
@@ -111,7 +114,7 @@ pub struct BloomParams {
     pub tint_g: f32,
     /// Blue channel tint multiplier applied to extracted bloom energy (`[0.0, 16.0]`).
     pub tint_b: f32,
-    /// Active [`TonemapMode`] discriminant (`0 = AcesFitted`, `1 = NeutralExposure`, `2 = None`).
+    /// Active [`TonemapMode`] discriminant (`0 = AcesFitted`, `1 = NeutralExposure`, `2 = None`, `3 = AgX`).
     pub tonemap_mode: u32,
     /// Active [`BloomBlendMode`] discriminant (`0 = Additive`, `1 = EnergyConserving`).
     pub blend_mode: u32,
@@ -301,5 +304,12 @@ mod tests {
         let calibrated = BloomParams::new(1.0).calibrated(6, false);
         assert_eq!(calibrated.surface_is_srgb, 0);
         assert!(calibrated.energy_norm > 0.3 && calibrated.energy_norm < 0.4);
+
+        assert_eq!(TonemapMode::from_u32(0), TonemapMode::AcesFitted);
+        assert_eq!(TonemapMode::from_u32(1), TonemapMode::NeutralExposure);
+        assert_eq!(TonemapMode::from_u32(2), TonemapMode::None);
+        assert_eq!(TonemapMode::from_u32(3), TonemapMode::AgX);
+        assert_eq!(TonemapMode::from_u32(4), TonemapMode::AcesFitted);
+        assert_eq!(TonemapMode::from_u32(u32::MAX), TonemapMode::AcesFitted);
     }
 }

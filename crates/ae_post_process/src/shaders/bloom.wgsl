@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
-// Physically-Based HDR Mip-Chain Bloom & Stephen Hill Fitted ACES Tonemapping Shader
+// Physically-Based HDR Mip-Chain Bloom & Filmic Tonemapping Shader (ACES Fitted / AgX / Neutral)
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -53,10 +53,16 @@ struct BloomParams {
     _pad0: f32,
     _pad1: f32,
 };
+
 @group(1) @binding(0) var<uniform> bloom_params: BloomParams;
 
 @group(2) @binding(0) var t_bloom: texture_2d<f32>;
 @group(2) @binding(1) var s_bloom: sampler;
+
+fn safe_pow_rgb(v: vec3<f32>, exponent: f32) -> vec3<f32> {
+    let positive = max(v, vec3<f32>(1e-6));
+    return select(vec3<f32>(0.0), pow(positive, vec3<f32>(exponent)), v > vec3<f32>(0.0));
+}
 
 fn luminance(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -112,6 +118,51 @@ fn aces_fitted(color: vec3<f32>) -> vec3<f32> {
     return clamp(srgb_linear, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// AgX Inset & Outset matrices (column-major WGSL layout for linear sRGB working primaries).
+const AGX_INSET_MAT = mat3x3<f32>(
+    vec3<f32>(0.84247906, 0.04232824, 0.04237565),
+    vec3<f32>(0.07843360, 0.87846864, 0.07843360),
+    vec3<f32>(0.07922375, 0.07916613, 0.87914297)
+);
+
+const AGX_OUTSET_MAT = mat3x3<f32>(
+    vec3<f32>( 1.19687901, -0.05289685, -0.05297164),
+    vec3<f32>(-0.09802088,  1.15190313, -0.09804345),
+    vec3<f32>(-0.09902974, -0.09896118,  1.15107367)
+);
+
+const AGX_MIN_EV: f32 = -12.473931;
+const AGX_MAX_EV: f32 = 4.026069;
+
+fn agx_default_contrast_approx(x: vec3<f32>) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5     * x4 * x2
+         - 40.14    * x4 * x
+         + 31.96    * x4
+         - 6.868    * x2 * x
+         + 0.4298   * x2
+         + 0.1191   * x
+         - 0.00232;
+}
+
+fn agx_look_punchy(val: vec3<f32>) -> vec3<f32> {
+    let luma = dot(val, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let shaped = safe_pow_rgb(val, 1.35);
+    return vec3<f32>(luma) + 1.4 * (shaped - vec3<f32>(luma));
+}
+
+fn agx_fitted(color: vec3<f32>) -> vec3<f32> {
+    var val = AGX_INSET_MAT * max(color, vec3<f32>(0.0));
+    val = max(val, vec3<f32>(1e-10));
+    val = clamp((log2(val) - AGX_MIN_EV) / (AGX_MAX_EV - AGX_MIN_EV), vec3<f32>(0.0), vec3<f32>(1.0));
+    val = agx_default_contrast_approx(val);
+    val = agx_look_punchy(val);
+    val = AGX_OUTSET_MAT * val;
+    val = clamp(val, vec3<f32>(0.0), vec3<f32>(1.0));
+    return safe_pow_rgb(val, 2.2);
+}
+
 fn apply_tonemap(hdr_color: vec3<f32>, mode: u32) -> vec3<f32> {
     let safe_hdr = max(hdr_color, vec3<f32>(0.0));
     if mode == 1u {
@@ -119,6 +170,9 @@ fn apply_tonemap(hdr_color: vec3<f32>, mode: u32) -> vec3<f32> {
     }
     if mode == 2u {
         return clamp(safe_hdr, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if mode == 3u {
+        return agx_fitted(safe_hdr);
     }
     return aces_fitted(safe_hdr);
 }
@@ -218,7 +272,7 @@ fn fs_upsample(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(tent * bloom_params.scatter, 1.0);
 }
 
-// Pass D: Configurable composite (Additive / EnergyConserving) + Stephen Hill ACES / Exposure / None.
+// Pass D: Configurable composite (Additive / EnergyConserving) + Filmic (ACES Fitted / AgX / Neutral).
 @fragment
 fn fs_composite(in: VertexOutput) -> @location(0) vec4<f32> {
     let scene_raw = textureSample(t_diffuse, s_diffuse, in.uv).rgb;
@@ -239,7 +293,7 @@ fn fs_composite(in: VertexOutput) -> @location(0) vec4<f32> {
     let exposed = combined * bloom_params.exposure;
     var mapped = apply_tonemap(exposed, bloom_params.tonemap_mode);
     if bloom_params.surface_is_srgb == 0u {
-        mapped = pow(mapped, vec3<f32>(1.0 / 2.2));
+        mapped = safe_pow_rgb(mapped, 1.0 / 2.2);
     }
 
     return vec4<f32>(mapped, 1.0);
