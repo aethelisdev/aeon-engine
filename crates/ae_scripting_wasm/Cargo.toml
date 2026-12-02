@@ -9,9 +9,10 @@ description = "Sandboxed WebAssembly scripting runtime for Aeon Engine with zero
 workspace = true
 
 [features]
-default = ["backend-wasmi"]
+default = ["backend-wasmi", "live-compiler"]
 backend-wasmi = ["dep:wasmi"]
 backend-wasmtime = ["dep:wasmtime"]
+live-compiler = ["dep:notify"]
 
 [dependencies]
 ae_ecs = { workspace = true }
@@ -19,12 +20,26 @@ ae_input = { workspace = true }
 ae_plugin_api = { path = "../ae_plugin_api" }
 ae_scripting = { workspace = true }
 bytemuck = { workspace = true }
+crc32fast = { workspace = true }
 glam = { workspace = true }
 log = { workspace = true }
+notify = { version = "8.2.2", optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-wasmi = { version = "2.0.0", default-features = false, features = ["std", "validate", "stable", "auto-dispatch"], optional = true }
-wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "runtime", "async", "backtrace", "std", "anyhow"], optional = true }
+wasmi = { version = "2.0.0", default-features = false, features = [
+    "std",
+    "validate",
+    "stable",
+    "auto-dispatch",
+], optional = true }
+wasmtime = { version = "51.0.0", default-features = false, features = [
+    "cranelift",
+    "runtime",
+    "async",
+    "backtrace",
+    "std",
+    "anyhow",
+], optional = true }
 
 [dev-dependencies]
 ae_core = { path = "../ae_core" }
