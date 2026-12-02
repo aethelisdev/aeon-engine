@@ -229,7 +229,7 @@ impl<'a> ScriptHostContext<'a> {
     /// deterministically by entity bits without inspecting display `Name` strings.
     #[must_use]
     pub fn find_by_tag(&self, tag_sym: SymbolId) -> Vec<u64> {
-        let Some(expected_tag) = self.symbols.resolve(tag_sym) else {
+        let Some(expected_tag) = self.resolve_symbol(tag_sym) else {
             return Vec::new();
         };
         let mut matches: Vec<u64> = self
@@ -251,7 +251,7 @@ impl<'a> ScriptHostContext<'a> {
         target_entity_bits: u64,
         prop_sym: SymbolId,
     ) -> Option<ScriptPropertyValue> {
-        let prop_name = self.symbols.resolve(prop_sym)?;
+        let prop_name = self.resolve_symbol(prop_sym)?;
         if let Some(live) = self
             .read
             .properties
@@ -276,7 +276,7 @@ impl<'a> ScriptHostContext<'a> {
     /// Queries whether logical `action_sym` is held down this frame.
     #[must_use]
     pub fn is_action_pressed(&self, action_sym: SymbolId) -> bool {
-        let Some(name) = self.symbols.resolve(action_sym) else {
+        let Some(name) = self.resolve_symbol(action_sym) else {
             return false;
         };
         self.read
@@ -287,7 +287,7 @@ impl<'a> ScriptHostContext<'a> {
     /// Queries whether logical `action_sym` transitioned to pressed this frame.
     #[must_use]
     pub fn is_action_just_pressed(&self, action_sym: SymbolId) -> bool {
-        let Some(name) = self.symbols.resolve(action_sym) else {
+        let Some(name) = self.resolve_symbol(action_sym) else {
             return false;
         };
         self.read
@@ -298,7 +298,7 @@ impl<'a> ScriptHostContext<'a> {
     /// Queries whether logical `action_sym` transitioned to released this frame.
     #[must_use]
     pub fn is_action_just_released(&self, action_sym: SymbolId) -> bool {
-        let Some(name) = self.symbols.resolve(action_sym) else {
+        let Some(name) = self.resolve_symbol(action_sym) else {
             return false;
         };
         self.read
@@ -309,7 +309,7 @@ impl<'a> ScriptHostContext<'a> {
     /// Returns clamped analog `ActionMap` axis value in `[-1.0, 1.0]`.
     #[must_use]
     pub fn get_axis(&self, axis_sym: SymbolId) -> f32 {
-        let Some(name) = self.symbols.resolve(axis_sym) else {
+        let Some(name) = self.resolve_symbol(axis_sym) else {
             return 0.0;
         };
         self.read.input.map_or(0.0, |input| input.get_axis(name))

@@ -8,4 +8,4 @@ pub mod read_queries;
 pub mod write_context;
 
 pub use commands::{ScriptCommand, ScriptPropertyLookup, ScriptReadView};
-pub use write_context::ScriptHostContext;
+pub use write_context::{ScriptHostContext, ScriptHostOutput};

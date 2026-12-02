@@ -4,15 +4,15 @@
 //! Deferred script command enums, read-only world snapshot views, and cross-script property
 //! lookup traits.
 
-use crate::symbols::SymbolId;
+use crate::symbols::{SymbolId, SymbolInterner};
 use ae_ecs::{Entity, World};
 use ae_input::InputManager;
 use ae_physics::PhysicsWorld;
 use ae_plugin_api::ScriptPropertyValue;
 
 /// Read-only property lookup interface enabling cross-script field queries across live VMs
-/// and static `ScriptStack` Inspector overrides.
-pub trait ScriptPropertyLookup {
+/// and static `ScriptStack` Inspector overrides from parallel worker threads.
+pub trait ScriptPropertyLookup: Sync {
     /// Returns the value of property `prop_name` on `entity_bits`, if exposed by any enabled
     /// script attachment or its Inspector overrides.
     fn get_script_property(&self, entity_bits: u64, prop_name: &str)
@@ -193,7 +193,9 @@ pub enum ScriptCommand {
     SetCursorLocked(bool),
 }
 
-/// Immutable world/physics/input snapshot view passed inside [`crate::ScriptHostContext`].
+/// Immutable world/physics/input/symbol snapshot view passed inside [`crate::ScriptHostContext`].
+///
+/// Fully `Sync` so `std::thread::scope` worker threads read engine state without locks.
 pub struct ScriptReadView<'a> {
     /// Read-only ECS world storage.
     pub world: &'a World,
@@ -201,8 +203,10 @@ pub struct ScriptReadView<'a> {
     pub physics: Option<&'a PhysicsWorld>,
     /// Optional unified keyboard/mouse/action input manager.
     pub input: Option<&'a InputManager>,
-    /// Lookup bridge for cross-script property inspection.
-    pub properties: &'a dyn ScriptPropertyLookup,
+    /// Thread-safe lookup bridge for cross-script property inspection.
+    pub properties: &'a (dyn ScriptPropertyLookup + Sync),
+    /// Optional shared immutable snapshot of host-interned symbols for parallel worker reads.
+    pub global_symbols: Option<&'a SymbolInterner>,
     /// Current step duration (`dt` or `fixed_dt`) in seconds.
     pub delta_time: f32,
     /// Latest fixed-timestep duration (`fixed_dt`) in seconds.
