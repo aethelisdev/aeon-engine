@@ -7,7 +7,10 @@
 use super::commands::{ScriptCommand, ScriptReadView};
 use crate::scheduler::{HostScheduler, HostSignal};
 use crate::symbols::{SymbolId, SymbolInterner};
-use crate::types::{ScriptDebugShape, ScriptLogEntry, ScriptLogLevel};
+use crate::types::{
+    MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptCustomCall, ScriptDebugShape, ScriptLogEntry,
+    ScriptLogLevel,
+};
 use ae_ecs::Entity;
 
 /// Mutable scripting host context bridging backend VMs to all engine subsystems cleanly.
@@ -24,6 +27,8 @@ pub struct ScriptHostContext<'a> {
     pub debug_shapes: &'a mut Vec<ScriptDebugShape>,
     /// Structured caller-tracked logs forwarded to Editor Console / runtime logger.
     pub logs: &'a mut Vec<ScriptLogEntry>,
+    /// Deferred cross-script custom function invocations drained safely between phases.
+    pub pending_calls: &'a mut Vec<ScriptCustomCall>,
 }
 
 pub(super) fn entity_from_bits(bits: u64) -> Option<Entity> {
@@ -36,6 +41,19 @@ pub(super) const fn is_finite3(v: [f32; 3]) -> bool {
 
 pub(super) const fn is_finite4(v: [f32; 4]) -> bool {
     v[0].is_finite() && v[1].is_finite() && v[2].is_finite() && v[3].is_finite()
+}
+
+pub(super) fn normalize_finite_quat(quat: [f32; 4]) -> Option<[f32; 4]> {
+    if !is_finite4(quat) {
+        return None;
+    }
+    let raw = glam::Quat::from_xyzw(quat[0], quat[1], quat[2], quat[3]);
+    let normalized = if raw.length_squared() > 1e-12 {
+        raw.normalize()
+    } else {
+        glam::Quat::IDENTITY
+    };
+    Some([normalized.x, normalized.y, normalized.z, normalized.w])
 }
 
 impl<'a> ScriptHostContext<'a> {
@@ -57,6 +75,31 @@ impl<'a> ScriptHostContext<'a> {
     ///
     /// Returns `0` safely if `path_sym` is invalid or `position` contains non-finite coordinates.
     pub fn spawn_prefab(&mut self, path_sym: SymbolId, position: [f32; 3]) -> u64 {
+        self.spawn_prefab_internal(path_sym, position, None)
+    }
+
+    /// Reserves a real root `Entity` immediately and enqueues `.aeprefab` instantiation at
+    /// `position` with initial world quaternion `rotation_quat` (`[x, y, z, w]`).
+    ///
+    /// Returns `0` safely if `path_sym` is invalid or any transform component is non-finite.
+    pub fn spawn_prefab_with_rotation(
+        &mut self,
+        path_sym: SymbolId,
+        position: [f32; 3],
+        rotation_quat: [f32; 4],
+    ) -> u64 {
+        let Some(normalized) = normalize_finite_quat(rotation_quat) else {
+            return 0;
+        };
+        self.spawn_prefab_internal(path_sym, position, Some(normalized))
+    }
+
+    fn spawn_prefab_internal(
+        &mut self,
+        path_sym: SymbolId,
+        position: [f32; 3],
+        rotation: Option<[f32; 4]>,
+    ) -> u64 {
         if path_sym.is_invalid() || !is_finite3(position) {
             return 0;
         }
@@ -65,6 +108,7 @@ impl<'a> ScriptHostContext<'a> {
             entity,
             path_sym,
             position,
+            rotation,
         });
         entity.to_bits().get()
     }
@@ -113,19 +157,13 @@ impl<'a> ScriptHostContext<'a> {
 
     /// Queues setting local `Rotation` quaternion `[x, y, z, w]`.
     pub fn set_rotation_quat(&mut self, entity_bits: u64, quat: [f32; 4]) {
-        if !is_finite4(quat) {
+        let Some(normalized) = normalize_finite_quat(quat) else {
             return;
-        }
-        let raw = glam::Quat::from_xyzw(quat[0], quat[1], quat[2], quat[3]);
-        let normalized = if raw.length_squared() > 1e-12 {
-            raw.normalize()
-        } else {
-            glam::Quat::IDENTITY
         };
         if let Some(entity) = entity_from_bits(entity_bits) {
             self.commands.push(ScriptCommand::SetRotationQuat {
                 entity,
-                quat: [normalized.x, normalized.y, normalized.z, normalized.w],
+                quat: normalized,
             });
         }
     }
@@ -407,6 +445,34 @@ impl<'a> ScriptHostContext<'a> {
             self.read.self_attachment_id,
             timer_sym,
         );
+    }
+
+    /// Enqueues a deferred cross-script function call targeting `target_entity_bits`.
+    ///
+    /// Pass `SymbolId::INVALID` for `script_sym` to invoke `fn_sym` on all enabled attachments
+    /// on `target_entity_bits`, or an exact interned script path symbol to filter to a single script.
+    /// Rejects invalid entities, invalid function symbols, or payloads exceeding `64 KiB`.
+    pub fn call_script_fn(
+        &mut self,
+        target_entity_bits: u64,
+        script_sym: SymbolId,
+        fn_sym: SymbolId,
+        payload: &[u8],
+    ) -> bool {
+        if target_entity_bits == 0
+            || fn_sym.is_invalid()
+            || payload.len() > MAX_CUSTOM_CALL_PAYLOAD_BYTES
+            || !self.is_alive(target_entity_bits)
+        {
+            return false;
+        }
+        self.pending_calls.push(ScriptCustomCall {
+            target_entity_bits,
+            script_sym,
+            fn_sym,
+            payload: payload.to_vec(),
+        });
+        true
     }
 
     /// Requests a single-frame debug wireframe line segment rendered during this frame.

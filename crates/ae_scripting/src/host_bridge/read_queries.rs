@@ -8,9 +8,10 @@ use super::write_context::{ScriptHostContext, entity_from_bits, is_finite3};
 use crate::symbols::SymbolId;
 use ae_ecs::Entity;
 use ae_input::{InputManager, KeyCode, MouseButton};
+use ae_light::Light;
 use ae_plugin_api::{
-    Children, EntityGuid, GlobalTransform, Parent, PlayerTag, Position, RaycastHit, Rotation,
-    Scale, ScriptPropertyValue, ScriptStack, ScriptTag, Velocity,
+    CameraRig, Children, EntityGuid, GlobalTransform, Parent, PlayerTag, Position, RaycastHit,
+    Rotation, Scale, ScriptPropertyValue, ScriptStack, ScriptTag, Velocity,
 };
 
 impl<'a> ScriptHostContext<'a> {
@@ -132,6 +133,26 @@ impl<'a> ScriptHostContext<'a> {
             .get_copied::<Velocity>(ent)
             .ok()
             .map(|v| [v.x, v.y, v.z])
+    }
+
+    /// Returns point/spot/directional `Light` RGB color and HDR intensity of `entity_bits`.
+    #[must_use]
+    pub fn get_light_params(&self, entity_bits: u64) -> Option<([f32; 3], f32)> {
+        let ent = entity_from_bits(entity_bits)?;
+        self.read
+            .world
+            .inspect::<Light, ([f32; 3], f32)>(ent, |light| (light.color, light.intensity))
+            .ok()
+    }
+
+    /// Returns vertical field-of-view (`CameraRig::fov_y`) in degrees of `entity_bits`.
+    #[must_use]
+    pub fn get_camera_fov(&self, entity_bits: u64) -> Option<f32> {
+        let ent = entity_from_bits(entity_bits)?;
+        self.read
+            .world
+            .inspect::<CameraRig, f32>(ent, |rig| rig.fov_y)
+            .ok()
     }
 
     /// Casts a physics ray with optional exclusion entity and sensor skip, returning [`RaycastHit`].

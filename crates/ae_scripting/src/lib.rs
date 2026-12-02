@@ -25,7 +25,8 @@ pub use manager::{ScriptHostRuntime, ScriptManager, ScriptTickInputs};
 pub use scheduler::{HostScheduler, HostSignal, HostTimer, ScriptScheduleKey};
 pub use symbols::{SymbolId, SymbolInterner};
 pub use types::{
-    ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptDebugShape, ScriptLifecyclePhase,
-    ScriptLogEntry, ScriptLogLevel, ScriptPerFileTelemetry, ScriptPropertyDescriptor,
-    ScriptPropertyKind, ScriptRuntimeStatus, ScriptStateSnapshot, ScriptTriggerEvent,
+    MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptCustomCall,
+    ScriptDebugShape, ScriptLifecyclePhase, ScriptLogEntry, ScriptLogLevel, ScriptPerFileTelemetry,
+    ScriptPropertyDescriptor, ScriptPropertyKind, ScriptRuntimeStatus, ScriptStateSnapshot,
+    ScriptTriggerEvent,
 };

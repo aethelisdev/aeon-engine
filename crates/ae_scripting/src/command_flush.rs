@@ -125,7 +125,8 @@ fn apply_command(
             entity,
             path_sym,
             position,
-        } => apply_spawn_prefab(entity, path_sym, position, ctx, report),
+            rotation,
+        } => apply_spawn_prefab(entity, path_sym, position, rotation, ctx, report),
         ScriptCommand::Despawn { entity } => {
             if ctx.world.despawn(entity).is_ok() {
                 report.world_mutated = true;
@@ -158,6 +159,7 @@ fn apply_spawn_prefab(
     entity: Entity,
     path_sym: crate::symbols::SymbolId,
     position: [f32; 3],
+    rotation: Option<[f32; 4]>,
     ctx: &mut ScriptFlushContext<'_, '_>,
     report: &mut ScriptFlushReport,
 ) {
@@ -175,6 +177,19 @@ fn apply_spawn_prefab(
     };
     match platform.spawn_prefab(ctx.world, entity, path, position) {
         Ok(()) => {
+            if let Some(rot) = rotation {
+                upsert_transform_component(
+                    ctx.world,
+                    entity,
+                    Rotation {
+                        x: rot[0],
+                        y: rot[1],
+                        z: rot[2],
+                        w: rot[3],
+                    },
+                    report,
+                );
+            }
             report.world_mutated = true;
             report.transforms_mutated = true;
         }

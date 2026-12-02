@@ -8,7 +8,7 @@ use crate::backend::{BackendInstanceHandle, ScriptBackend};
 use crate::host_bridge::{ScriptCommand, ScriptHostContext, ScriptPropertyLookup, ScriptReadView};
 use crate::scheduler::HostScheduler;
 use crate::symbols::SymbolInterner;
-use crate::types::{ScriptDebugShape, ScriptLogEntry, ScriptRuntimeStatus};
+use crate::types::{ScriptCustomCall, ScriptDebugShape, ScriptLogEntry, ScriptRuntimeStatus};
 use ae_ecs::{Entity, World};
 use ae_input::InputManager;
 use ae_physics::PhysicsWorld;
@@ -39,7 +39,7 @@ pub struct ScriptTickInputs<'a> {
 }
 
 /// Host-owned state mutated cleanly via split borrows while backend VMs execute.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ScriptHostRuntime {
     /// Interned integer symbol registry shared with all backends.
     pub symbols: SymbolInterner,
@@ -51,8 +51,30 @@ pub struct ScriptHostRuntime {
     pub debug_shapes: Vec<ScriptDebugShape>,
     /// Caller-tracked logs queued for Editor Console consumption.
     pub logs: Vec<ScriptLogEntry>,
+    /// Deferred cross-script function calls drained safely between execution phases.
+    pub pending_calls: Vec<ScriptCustomCall>,
     /// Accumulated Play session elapsed time in seconds.
     pub total_time: f32,
+    /// Latest observed fixed-timestep interval in seconds.
+    pub last_fixed_dt: f32,
+    /// Monotonic variable-frame step counter within the current session.
+    pub frame_count: u64,
+}
+
+impl Default for ScriptHostRuntime {
+    fn default() -> Self {
+        Self {
+            symbols: SymbolInterner::default(),
+            scheduler: HostScheduler::default(),
+            commands: Vec::new(),
+            debug_shapes: Vec::new(),
+            logs: Vec::new(),
+            pending_calls: Vec::new(),
+            total_time: 0.0,
+            last_fixed_dt: 1.0 / 60.0,
+            frame_count: 0,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -144,7 +166,9 @@ pub(super) fn build_host_context<'a>(
             input: inputs.input,
             properties: property_cache,
             delta_time: dt,
+            fixed_delta_time: host.last_fixed_dt,
             total_time: host.total_time,
+            frame_count: host.frame_count,
             self_entity_bits,
             self_attachment_id,
         },
@@ -153,6 +177,7 @@ pub(super) fn build_host_context<'a>(
         commands: &mut host.commands,
         debug_shapes: &mut host.debug_shapes,
         logs: &mut host.logs,
+        pending_calls: &mut host.pending_calls,
     }
 }
 

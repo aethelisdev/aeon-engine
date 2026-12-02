@@ -31,8 +31,10 @@ impl ScriptManager {
             self.pending_triggers.clear();
             return;
         }
+        self.host.last_fixed_dt = fixed_dt.max(0.0);
         self.dispatch_pending_physics_callbacks(inputs, fixed_dt);
         self.execute_phase(inputs, ScriptLifecyclePhase::FixedUpdate, fixed_dt);
+        self.dispatch_pending_custom_calls(inputs, fixed_dt);
         self.flush_commands_to_world(inputs, fixed_dt);
     }
 
@@ -48,6 +50,7 @@ impl ScriptManager {
         if !inputs.event_bus.is_module_enabled(EngineModule::Scripting) {
             return;
         }
+        self.host.frame_count = self.host.frame_count.saturating_add(1);
         self.host.total_time += dt.max(0.0);
         for inst in self.instances.values_mut() {
             inst.exec_us = 0;
@@ -55,17 +58,21 @@ impl ScriptManager {
 
         self.sync_instances(inputs.world, loader);
         self.execute_pending_starts(inputs, dt);
+        self.dispatch_pending_custom_calls(inputs, dt);
         self.flush_commands_to_world(inputs, dt);
 
         self.dispatch_due_timers(inputs, dt);
         self.dispatch_pending_signals(inputs, dt);
+        self.dispatch_pending_custom_calls(inputs, dt);
         self.flush_commands_to_world(inputs, dt);
 
         self.execute_phase(inputs, ScriptLifecyclePhase::Update, dt);
         self.dispatch_pending_signals(inputs, dt);
+        self.dispatch_pending_custom_calls(inputs, dt);
         self.flush_commands_to_world(inputs, dt);
 
         self.execute_phase(inputs, ScriptLifecyclePhase::LateUpdate, dt);
+        self.dispatch_pending_custom_calls(inputs, dt);
         self.flush_commands_to_world(inputs, dt);
 
         self.rebuild_budget_snapshot();
@@ -271,6 +278,67 @@ impl ScriptManager {
                     backend.invoke_signal(handle, &signal, ctx)
                 });
             }
+        }
+    }
+
+    fn dispatch_pending_custom_calls(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
+        const MAX_CUSTOM_CALL_HOPS: usize = 16;
+
+        for _ in 0..MAX_CUSTOM_CALL_HOPS {
+            if self.host.pending_calls.is_empty() {
+                return;
+            }
+            let calls = std::mem::take(&mut self.host.pending_calls);
+            self.fill_schedule_scratch(false);
+            for call in calls {
+                self.dispatch_single_custom_call(inputs, &call, dt);
+            }
+        }
+        if !self.host.pending_calls.is_empty() {
+            log::warn!(
+                "[Scripting] Dropped {} queued custom script calls after reaching max hop limit",
+                self.host.pending_calls.len()
+            );
+            self.host.pending_calls.clear();
+        }
+    }
+
+    fn dispatch_single_custom_call(
+        &mut self,
+        inputs: &mut ScriptTickInputs<'_>,
+        call: &crate::types::ScriptCustomCall,
+        dt: f32,
+    ) {
+        let Some(fn_name) = self.host.symbols.resolve(call.fn_sym).map(str::to_owned) else {
+            return;
+        };
+        let script_filter = (!call.script_sym.is_invalid())
+            .then(|| {
+                self.host
+                    .symbols
+                    .resolve(call.script_sym)
+                    .map(str::to_owned)
+            })
+            .flatten();
+
+        for idx in 0..self.schedule_scratch.len() {
+            let key = self.schedule_scratch[idx].1;
+            if key.0 != call.target_entity_bits {
+                continue;
+            }
+            if let Some(expected_path) = &script_filter
+                && self
+                    .instances
+                    .get(&key)
+                    .is_none_or(|inst| inst.script_path != *expected_path)
+            {
+                continue;
+            }
+            let _ = self.invoke_on_instance(inputs, key, dt, true, |backend, handle, ctx| {
+                backend
+                    .invoke_custom_fn(handle, &fn_name, &call.payload, ctx)
+                    .map(|_| ())
+            });
         }
     }
 

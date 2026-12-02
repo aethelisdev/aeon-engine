@@ -140,6 +140,18 @@ pub trait ScriptBackend: Send {
         Ok(())
     }
 
+    /// Invokes a custom exported or declared script function by `fn_name` with opaque `payload`.
+    fn invoke_custom_fn(
+        &mut self,
+        instance: BackendInstanceHandle,
+        fn_name: &str,
+        payload: &[u8],
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<Vec<u8>, String> {
+        let _ = (instance, fn_name, payload, ctx);
+        Ok(Vec::new())
+    }
+
     /// Disposes VM state owned by `instance` after destruction or prior to hot-reload swap.
     fn destroy_instance(&mut self, instance: BackendInstanceHandle);
 }

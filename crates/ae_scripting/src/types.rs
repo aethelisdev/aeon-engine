@@ -239,3 +239,20 @@ pub struct ScriptBudgetSnapshot {
     /// Per-file breakdown sorted descending by [`ScriptPerFileTelemetry::total_exec_us`].
     pub per_file: Vec<ScriptPerFileTelemetry>,
 }
+
+/// Maximum byte length allowed for a single cross-script [`ScriptCustomCall`] payload (`64 KiB`).
+pub const MAX_CUSTOM_CALL_PAYLOAD_BYTES: usize = 64 * 1024;
+
+/// Deferred cross-script custom function invocation routed safely across backends without
+/// re-entrant mutable backend borrows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptCustomCall {
+    /// Target live entity bits (`!= 0`).
+    pub target_entity_bits: u64,
+    /// Optional exact normalized script path symbol (`SymbolId::INVALID` matches all enabled scripts on target).
+    pub script_sym: SymbolId,
+    /// Interned target exported function name symbol.
+    pub fn_sym: SymbolId,
+    /// Opaque serialized invocation payload bytes passed directly to the callee.
+    pub payload: Vec<u8>,
+}

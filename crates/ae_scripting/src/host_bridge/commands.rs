@@ -38,6 +38,8 @@ pub enum ScriptCommand {
         path_sym: SymbolId,
         /// World-space spawn position.
         position: [f32; 3],
+        /// Optional normalized initial world rotation quaternion `[x, y, z, w]`.
+        rotation: Option<[f32; 4]>,
     },
     /// Despawns `entity` and cleans up its children/components at phase flush.
     Despawn {
@@ -203,8 +205,12 @@ pub struct ScriptReadView<'a> {
     pub properties: &'a dyn ScriptPropertyLookup,
     /// Current step duration (`dt` or `fixed_dt`) in seconds.
     pub delta_time: f32,
+    /// Latest fixed-timestep duration (`fixed_dt`) in seconds.
+    pub fixed_delta_time: f32,
     /// Accumulated session Play time in seconds.
     pub total_time: f32,
+    /// Monotonic variable simulation frame counter.
+    pub frame_count: u64,
     /// Owning entity bits for the currently executing script callback.
     pub self_entity_bits: u64,
     /// Owning attachment identifier for the currently executing script callback.
