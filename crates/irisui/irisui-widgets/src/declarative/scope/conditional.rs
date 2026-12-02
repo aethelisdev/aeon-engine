@@ -51,6 +51,35 @@ impl<'a> UiScope<'a> {
         option.map(|val| f(self, val))
     }
 
+    /// Evaluates `build` inside a reactive change-tracking scope and invokes `on_changed`
+    /// once when any enclosed widget modified its value during this frame.
+    pub fn on_any_change(
+        &mut self,
+        build: impl FnOnce(&mut UiScope<'_>),
+        on_changed: impl FnOnce(),
+    ) {
+        self.tree.push_change_scope();
+        build(self);
+        if self.tree.pop_change_scope() {
+            on_changed();
+        }
+    }
+
+    /// Evaluates `build` with a shared mutable state reference inside a reactive change-tracking
+    /// scope and invokes `on_changed(shared)` once when any enclosed widget modified its value.
+    pub fn on_any_change_with<T>(
+        &mut self,
+        shared: &mut T,
+        build: impl FnOnce(&mut UiScope<'_>, &mut T),
+        on_changed: impl FnOnce(&mut T),
+    ) {
+        self.tree.push_change_scope();
+        build(self, shared);
+        if self.tree.pop_change_scope() {
+            on_changed(shared);
+        }
+    }
+
     /// Conditionally executes a declarative child closure if `result` is [`Ok`].
     ///
     /// Eliminates intermediate imperative `let Ok(x) = ... else { return; }` unpacking statements
