@@ -165,6 +165,7 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         }
         EngineUiAction::SetPlayPaused(paused) => {
             engine.sim.set_editor_paused(paused);
+            engine.scripting.invalidate_inspector_cache();
             if paused {
                 engine.set_cursor_grab(false);
             } else {
@@ -174,6 +175,9 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         }
         EngineUiAction::StepPlayFrame => {
             let stepped = engine.step_editor_single_play_frame();
+            if stepped {
+                engine.scripting.invalidate_inspector_cache();
+            }
             (stepped, stepped)
         }
         EngineUiAction::OpenScriptAtLine { path, line } => {
@@ -390,6 +394,10 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             (false, true)
         }
         EngineUiAction::SelectEntity(ent_opt) => {
+            if ent_opt.is_some() {
+                engine.scripting.close_script_data_inspector();
+            }
+            engine.scripting.invalidate_inspector_cache();
             engine.editor.select_single(ent_opt);
             engine.ui.refresh_selection_panels();
             (false, false)
@@ -549,14 +557,17 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         }
         EngineUiAction::AddComponent(ent, type_name) => {
             scene_comp::add_component(&mut engine.core.world, ent, type_name);
+            engine.scripting.invalidate_inspector_cache();
             (true, true)
         }
         EngineUiAction::RemoveComponent(ent, type_name) => {
             scene_comp::remove_component(&mut engine.core.world, ent, type_name);
+            engine.scripting.invalidate_inspector_cache();
             (true, true)
         }
         EngineUiAction::ModifyComponent(ent, type_name, data) => {
             scene_comp::modify_component(&mut engine.core.world, ent, type_name, &data);
+            engine.scripting.invalidate_inspector_cache();
             (true, true)
         }
         EngineUiAction::CommitComponentModify(ent, type_name, old_data, new_data) => {
@@ -713,6 +724,9 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         } => {
             scripting::handle_eval_script_watch(engine, entity, attachment_id, &expression);
             (true, true)
+        }
+        EngineUiAction::ScriptInspector(script_action) => {
+            scripting::handle_script_inspector_action(engine, script_action)
         }
     }
 }
