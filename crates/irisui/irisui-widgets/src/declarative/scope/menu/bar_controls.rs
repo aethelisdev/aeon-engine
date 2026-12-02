@@ -175,6 +175,44 @@ impl<'a> UiScope<'a> {
         WidgetResponse::new(node_id, clicked, hovered, false)
     }
 
+    /// Emits a passive non-interactive status badge pill on the right side of a menu bar.
+    ///
+    /// Useful for displaying transient background activity indicators (e.g. compiling status)
+    /// without button hover/press feedback or triggering active menu dismissal on click.
+    pub fn menu_status_badge_tagged(
+        &mut self,
+        label: impl Into<String>,
+        tag: u64,
+        bg_color: Color,
+        text_color: Color,
+    ) {
+        let label_str = label.into();
+        let node_id = self.tree.create_node();
+        if let Some(node) = self.tree.get_mut(node_id) {
+            node.set_name("MenuBarStatusBadge");
+            node.set_role(WidgetRole::Default);
+            node.set_tag(tag);
+            node.interactive = false;
+            node.set_text(label_str);
+            node.font_size = 10.5;
+            node.line_height = 12.0;
+            node.text_align = TextAlign::Center;
+            node.text_color = text_color;
+            node.set_style(
+                Style::new()
+                    .height(22.0)
+                    .padding_insets(Insets::new(3.0, 10.0, 3.0, 10.0))
+                    .background(bg_color)
+                    .border(1.0, text_color.with_alpha(0.35))
+                    .border_radius(4.0)
+                    .align_items(AlignItems::Center)
+                    .justify_content(JustifyContent::Center)
+                    .flex_shrink(0.0),
+            );
+        }
+        let _ = self.tree.add_child(self.parent, node_id);
+    }
+
     /// Emits an industrial desktop window control button (Minimize, Maximize, Close).
     ///
     /// Close buttons apply an elevated danger hover tint, while standard controls

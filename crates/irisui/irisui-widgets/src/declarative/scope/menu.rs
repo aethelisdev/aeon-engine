@@ -8,6 +8,8 @@
 
 pub mod anchored;
 pub mod bar_controls;
+#[cfg(test)]
+mod bar_tests;
 pub mod dropdown;
 pub mod spec;
 pub mod submenu;
