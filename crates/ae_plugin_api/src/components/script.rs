@@ -70,12 +70,15 @@ pub struct ScriptAttachment {
     pub enabled: bool,
     /// Deterministic global phase priority; smaller values run earlier across all entities.
     pub execution_order: i32,
+    /// Whether lifecycle execution may run across Phase 1 worker threads (`true` by default).
+    pub parallel: bool,
     /// Deterministic sorted map of Inspector property overrides (`property_name -> value`).
     pub overrides: BTreeMap<String, ScriptPropertyValue>,
 }
 
 impl ScriptAttachment {
-    /// Creates an enabled [`ScriptAttachment`] with default priority `0` and empty overrides.
+    /// Creates an enabled [`ScriptAttachment`] with default priority `0`, parallel execution
+    /// enabled (`true`), and empty overrides.
     #[must_use]
     pub fn new(
         attachment_id: u64,
@@ -88,8 +91,16 @@ impl ScriptAttachment {
             language,
             enabled: true,
             execution_order: 0,
+            parallel: true,
             overrides: BTreeMap::new(),
         }
+    }
+
+    /// Builder-style toggle configuring whether this attachment executes on parallel workers.
+    #[must_use]
+    pub const fn with_parallel(mut self, parallel: bool) -> Self {
+        self.parallel = parallel;
+        self
     }
 
     /// Rewrites internal [`ScriptPropertyValue::EntityGuid`] overrides matching keys in `remap`.
@@ -204,5 +215,14 @@ mod tests {
             ScriptPropertyValue::Float(1.0).same_variant_kind(&ScriptPropertyValue::Float(42.0))
         );
         assert!(!ScriptPropertyValue::Float(1.0).same_variant_kind(&ScriptPropertyValue::Int(42)));
+    }
+
+    #[test]
+    fn test_script_attachment_parallel_default_and_builder_override() {
+        let default_att = ScriptAttachment::new(10, "Scripts/mover.wasm", ScriptLanguageKind::Wasm);
+        assert!(default_att.parallel);
+
+        let sequential = default_att.with_parallel(false);
+        assert!(!sequential.parallel);
     }
 }
