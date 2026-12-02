@@ -12,9 +12,10 @@ use super::helpers::{
 use super::input_names::{parse_key_code, parse_mouse_button};
 use crate::bridge::{ActionQueryMode, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult};
 use crate::properties::property_value_to_dynamic;
+use crate::timers::RhaiTimerTarget;
 use crate::types::{EntityHandle, RhaiColorRgba, RhaiEntityGuid, RhaiRaycastHit, RhaiVec3};
 use ae_scripting::ScriptLogLevel;
-use rhai::{Dynamic, Engine, EvalAltResult, NativeCallContext};
+use rhai::{Dynamic, Engine, EvalAltResult, FnPtr, NativeCallContext};
 
 pub(super) fn register_gameplay(engine: &mut Engine) {
     register_physics(engine);
@@ -500,6 +501,50 @@ fn register_messaging_and_timers(engine: &mut Engine) {
         },
     );
     engine.register_fn(
+        "after",
+        |ctx: NativeCallContext, delay_sec: Dynamic, cb: FnPtr| {
+            let delay = dyn_to_f32(delay_sec)?;
+            with_tag_ctx(&ctx, |t| {
+                Ok(t.schedule_callback_timer(RhaiTimerTarget::Closure(cb), delay, false))
+            })
+        },
+    );
+    engine.register_fn(
+        "after",
+        |ctx: NativeCallContext, delay_sec: Dynamic, fn_name: &str| {
+            let delay = dyn_to_f32(delay_sec)?;
+            with_tag_ctx(&ctx, |t| {
+                Ok(t.schedule_callback_timer(
+                    RhaiTimerTarget::ScriptFn(fn_name.to_owned()),
+                    delay,
+                    false,
+                ))
+            })
+        },
+    );
+    engine.register_fn(
+        "every",
+        |ctx: NativeCallContext, interval_sec: Dynamic, cb: FnPtr| {
+            let delay = dyn_to_f32(interval_sec)?;
+            with_tag_ctx(&ctx, |t| {
+                Ok(t.schedule_callback_timer(RhaiTimerTarget::Closure(cb), delay, true))
+            })
+        },
+    );
+    engine.register_fn(
+        "every",
+        |ctx: NativeCallContext, interval_sec: Dynamic, fn_name: &str| {
+            let delay = dyn_to_f32(interval_sec)?;
+            with_tag_ctx(&ctx, |t| {
+                Ok(t.schedule_callback_timer(
+                    RhaiTimerTarget::ScriptFn(fn_name.to_owned()),
+                    delay,
+                    true,
+                ))
+            })
+        },
+    );
+    engine.register_fn(
         "schedule_timer",
         |ctx: NativeCallContext, timer_name: &str, delay_sec: Dynamic, repeat: bool| {
             let delay = dyn_to_f32(delay_sec)?;
@@ -515,8 +560,11 @@ fn register_messaging_and_timers(engine: &mut Engine) {
     );
     engine.register_fn(
         "cancel_timer",
-        |ctx: NativeCallContext, timer_name: &str| {
-            push_deferred(&ctx, RhaiDeferredOp::CancelTimer(timer_name.to_owned()))
+        |ctx: NativeCallContext, timer_token: &str| {
+            with_tag_ctx(&ctx, |t| {
+                t.cancel_callback_timer(timer_token);
+                Ok(())
+            })
         },
     );
     engine.register_fn(

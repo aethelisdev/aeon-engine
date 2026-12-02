@@ -7,9 +7,11 @@
 use super::ops::{
     ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
 };
+use crate::timers::{RhaiTimerAction, RhaiTimerTarget};
 use crate::types::{BatchTransform, EntityHandle, RhaiRaycastHit, RhaiTimeSnapshot, RhaiVec3};
 use ae_plugin_api::EntityGuid;
 use ae_scripting::{ScriptHostContext, SymbolId};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 /// Query function identifiers whose presence triggers the scoped live query responder thread.
@@ -100,6 +102,8 @@ pub struct RhaiCallTag {
     pub time: RhaiTimeSnapshot,
     /// Shared per-instance deferred command collector flushed into `ScriptHostContext`.
     pub sink: Arc<Mutex<RhaiCommandSink>>,
+    /// Per-instance deterministic monotonic counter generating callback timer tokens.
+    pub next_timer_id: Arc<AtomicU64>,
     /// Synchronous host query channel (only present when the compiled script issues live queries).
     pub query_client: Option<Arc<Mutex<RhaiQueryClient>>>,
 }
@@ -109,6 +113,52 @@ impl RhaiCallTag {
     pub fn push_op(&self, op: RhaiDeferredOp) {
         if let Ok(mut guard) = self.sink.lock() {
             guard.push(op);
+        }
+    }
+
+    /// Allocates or reuses a deterministic timer token, registers its callback, and enqueues a
+    /// matching [`ae_scripting::HostScheduler`] timer command.
+    pub fn schedule_callback_timer(
+        &self,
+        target: RhaiTimerTarget,
+        delay_sec: f32,
+        repeat: bool,
+    ) -> String {
+        if !delay_sec.is_finite() {
+            return String::new();
+        }
+        let token = match &target {
+            RhaiTimerTarget::Closure(_) => {
+                let id = self.next_timer_id.fetch_add(1, Ordering::Relaxed);
+                format!("__rhai_cb_{id}")
+            }
+            RhaiTimerTarget::ScriptFn(fn_name) => {
+                if fn_name.is_empty() {
+                    return String::new();
+                }
+                fn_name.clone()
+            }
+        };
+        if let Ok(mut guard) = self.sink.lock() {
+            guard.push(RhaiDeferredOp::ScheduleTimer {
+                timer_name: token.clone(),
+                delay_sec,
+                repeat,
+            });
+            guard.push_timer_action(RhaiTimerAction::Register {
+                token: token.clone(),
+                target,
+                repeat,
+            });
+        }
+        token
+    }
+
+    /// Cancels both the host scheduler timer and any instance-scoped closure callback for `token`.
+    pub fn cancel_callback_timer(&self, token: &str) {
+        if let Ok(mut guard) = self.sink.lock() {
+            guard.push(RhaiDeferredOp::CancelTimer(token.to_owned()));
+            guard.push_timer_action(RhaiTimerAction::Cancel(token.to_owned()));
         }
     }
 
@@ -129,6 +179,7 @@ impl RhaiCallTag {
 pub fn run_with_host_bridge<T, F>(
     ctx: &mut ScriptHostContext<'_>,
     sink: &Arc<Mutex<RhaiCommandSink>>,
+    next_timer_id: &Arc<AtomicU64>,
     uses_live_queries: bool,
     eval_fn: F,
 ) -> Result<T, String>
@@ -151,6 +202,7 @@ where
             self_attachment_id,
             time,
             sink: Arc::clone(sink),
+            next_timer_id: Arc::clone(next_timer_id),
             query_client: None,
         };
         let result = eval_fn(tag);
@@ -162,6 +214,7 @@ where
     let (resp_tx, resp_rx) = mpsc::channel::<RhaiHostQueryResult>();
     let client = Arc::new(Mutex::new(RhaiQueryClient { req_tx, resp_rx }));
     let worker_sink = Arc::clone(sink);
+    let worker_timer_ids = Arc::clone(next_timer_id);
 
     let outcome = std::thread::scope(|scope| {
         let handle = scope.spawn(move || {
@@ -170,6 +223,7 @@ where
                 self_attachment_id,
                 time,
                 sink: worker_sink,
+                next_timer_id: worker_timer_ids,
                 query_client: Some(client),
             };
             eval_fn(tag)

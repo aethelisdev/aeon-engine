@@ -11,6 +11,7 @@ use crate::instance::RhaiInstance;
 use crate::properties::{
     PropertyCommentMeta, describe_properties_from_ast, parse_property_metadata,
 };
+use crate::timers::TIMER_TRAMPOLINE_SOURCE;
 use crate::types::RhaiSandboxLimits;
 use ae_plugin_api::ScriptLanguageKind;
 use ae_scripting::{ScriptBackend, ScriptInstance, ScriptPropertyDescriptor};
@@ -32,6 +33,7 @@ struct CachedRhaiModule {
 /// worker slices cleanly without `unsafe`, `Rc`, or `RefCell`.
 pub struct RhaiBackend {
     engine: Arc<Engine>,
+    timer_trampoline: AST,
     limits: RhaiSandboxLimits,
     modules: HashMap<String, CachedRhaiModule>,
 }
@@ -60,9 +62,13 @@ impl RhaiBackend {
         engine.set_max_array_size(limits.max_array_size);
         engine.set_max_map_size(limits.max_map_size);
         register_aeon_api(&mut engine);
+        let timer_trampoline = engine
+            .compile(TIMER_TRAMPOLINE_SOURCE)
+            .unwrap_or_else(|_| AST::empty());
 
         Self {
             engine: Arc::new(engine),
+            timer_trampoline,
             limits,
             modules: HashMap::new(),
         }
@@ -84,10 +90,11 @@ impl ScriptBackend for RhaiBackend {
         let source = core::str::from_utf8(bytes)
             .map_err(|e| format!("Invalid UTF-8 in Rhai script '{script_path}': {e}"))?;
 
-        let mut ast = self
+        let compiled = self
             .engine
             .compile(source)
             .map_err(|e| format!("Failed to compile Rhai script '{script_path}': {e}"))?;
+        let mut ast = compiled.merge(&self.timer_trampoline);
         ast.set_source(script_path);
 
         let metadata = parse_property_metadata(source);

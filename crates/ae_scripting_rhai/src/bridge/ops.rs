@@ -4,6 +4,7 @@
 //! Typed deferred command operations, synchronous host query envelopes, and causal FIFO
 //! sink flushing directly onto [`ae_scripting::ScriptHostContext`].
 
+use crate::timers::{RhaiTimerAction, RhaiTimerRegistry};
 use crate::types::{BatchTransform, RhaiRaycastHit};
 use ae_input::{KeyCode, MouseButton};
 use ae_plugin_api::ScriptPropertyValue;
@@ -219,6 +220,7 @@ pub enum RhaiHostQueryResult {
 #[derive(Debug, Default)]
 pub struct RhaiCommandSink {
     ops: Vec<RhaiDeferredOp>,
+    timer_actions: Vec<RhaiTimerAction>,
 }
 
 impl RhaiCommandSink {
@@ -227,9 +229,22 @@ impl RhaiCommandSink {
         self.ops.push(op);
     }
 
+    /// Buffers a closure/named-function timer registration or cancellation for [`RhaiTimerRegistry`].
+    pub fn push_timer_action(&mut self, action: RhaiTimerAction) {
+        self.timer_actions.push(action);
+    }
+
+    /// Applies queued timer registry updates directly onto `registry` while retaining heap capacity.
+    pub fn apply_timer_actions_into(&mut self, registry: &mut RhaiTimerRegistry) {
+        if !self.timer_actions.is_empty() {
+            registry.apply_actions(self.timer_actions.drain(..));
+        }
+    }
+
     /// Clears all buffered commands without touching host context (e.g. cleanup safeguard).
     pub fn clear(&mut self) {
         self.ops.clear();
+        self.timer_actions.clear();
     }
 
     /// Drains all buffered operations in strict FIFO order into `ctx`, reusing all shared
