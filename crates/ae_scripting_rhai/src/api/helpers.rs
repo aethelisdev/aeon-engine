@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Shared Rhai argument decoders, `NativeCallContext::tag()` extraction, and typed host query
+//! response unwrappers preventing duplicate conversion boilerplate across API modules.
+
+use crate::bridge::{RhaiCallTag, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult};
+use crate::types::{EntityHandle, RhaiVec3};
+use rhai::{Array, Dynamic, EvalAltResult, NativeCallContext, Position};
+
+pub(super) fn runtime_err(msg: impl Into<String>) -> Box<EvalAltResult> {
+    Box::new(EvalAltResult::ErrorRuntime(
+        Dynamic::from(msg.into()),
+        Position::NONE,
+    ))
+}
+
+pub(super) fn with_tag_ctx<R>(
+    ctx: &NativeCallContext<'_>,
+    f: impl FnOnce(&RhaiCallTag) -> Result<R, Box<EvalAltResult>>,
+) -> Result<R, Box<EvalAltResult>> {
+    let dyn_tag = ctx
+        .tag()
+        .ok_or_else(|| runtime_err("Missing Aeon runtime call tag in Rhai evaluation context"))?;
+    let locked = dyn_tag
+        .read_lock::<RhaiCallTag>()
+        .ok_or_else(|| runtime_err("Unexpected runtime call tag type in Rhai context"))?;
+    f(&locked)
+}
+
+pub(super) fn push_deferred(
+    ctx: &NativeCallContext<'_>,
+    op: RhaiDeferredOp,
+) -> Result<(), Box<EvalAltResult>> {
+    with_tag_ctx(ctx, |tag| {
+        tag.push_op(op);
+        Ok(())
+    })
+}
+
+pub(super) fn query_host(
+    ctx: &NativeCallContext<'_>,
+    req: RhaiHostQuery,
+) -> Result<RhaiHostQueryResult, Box<EvalAltResult>> {
+    with_tag_ctx(ctx, |tag| tag.execute_query(req).map_err(runtime_err))
+}
+
+pub(super) fn dyn_to_f32(value: Dynamic) -> Result<f32, Box<EvalAltResult>> {
+    let val = if let Ok(f) = value.as_float() {
+        f as f32
+    } else if let Ok(i) = value.as_int() {
+        i as f32
+    } else {
+        return Err(runtime_err(format!(
+            "Expected numeric value, found {}",
+            value.type_name()
+        )));
+    };
+    if !val.is_finite() {
+        return Err(runtime_err(
+            "Non-finite floating-point value rejected by host",
+        ));
+    }
+    Ok(val)
+}
+
+pub(super) fn dyn_to_vec3(
+    x: Dynamic,
+    y: Dynamic,
+    z: Dynamic,
+) -> Result<[f32; 3], Box<EvalAltResult>> {
+    Ok([dyn_to_f32(x)?, dyn_to_f32(y)?, dyn_to_f32(z)?])
+}
+
+pub(super) fn dyn_to_vec4(
+    a: Dynamic,
+    b: Dynamic,
+    c: Dynamic,
+    d: Dynamic,
+) -> Result<[f32; 4], Box<EvalAltResult>> {
+    Ok([
+        dyn_to_f32(a)?,
+        dyn_to_f32(b)?,
+        dyn_to_f32(c)?,
+        dyn_to_f32(d)?,
+    ])
+}
+
+pub(super) fn expect_bool(res: RhaiHostQueryResult) -> Result<bool, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::Bool(v) => Ok(v),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected Bool)",
+        )),
+    }
+}
+
+pub(super) fn expect_f32(res: RhaiHostQueryResult) -> Result<f32, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::Float(v) => Ok(v),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected Float)",
+        )),
+    }
+}
+
+pub(super) fn expect_opt_f64(res: RhaiHostQueryResult) -> Result<f64, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::OptFloat(v) => Ok(v.map_or(-1.0, f64::from)),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected OptFloat)",
+        )),
+    }
+}
+
+pub(super) fn expect_opt_vec3(res: RhaiHostQueryResult) -> Result<RhaiVec3, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::OptVec3(v) => Ok(RhaiVec3::from_array(v.unwrap_or([0.0; 3]))),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected OptVec3)",
+        )),
+    }
+}
+
+pub(super) fn expect_opt_vec4_array(res: RhaiHostQueryResult) -> Result<Array, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::OptVec4(v) => {
+            let [x, y, z, w] = v.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+            Ok(vec![
+                Dynamic::from(f64::from(x)),
+                Dynamic::from(f64::from(y)),
+                Dynamic::from(f64::from(z)),
+                Dynamic::from(f64::from(w)),
+            ])
+        }
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected OptVec4)",
+        )),
+    }
+}
+
+pub(super) fn expect_entity(res: RhaiHostQueryResult) -> Result<EntityHandle, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::EntityBits(bits) => Ok(EntityHandle::new(bits)),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected EntityBits)",
+        )),
+    }
+}
+
+pub(super) fn expect_entity_array(res: RhaiHostQueryResult) -> Result<Array, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::EntityList(list) => Ok(list
+            .into_iter()
+            .map(|bits| Dynamic::from(EntityHandle::new(bits)))
+            .collect()),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected EntityList)",
+        )),
+    }
+}
