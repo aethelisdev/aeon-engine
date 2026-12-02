@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Project `Scripts/` Cargo workspace, unified IDE configuration (`rust-project.json` &
-//! `compile_commands.json`), and starter script template generator (`Rust`, `C`, `C++`, `Zig`).
+//! Project `Scripts/` Cargo workspace, unified IDE configuration (`rust-project.json`),
+//! and `#![no_std]` Rust starter script crate generator.
 
 pub mod ide_configs;
 pub mod paths;

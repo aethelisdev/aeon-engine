@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Reserved Rust/C/C++/Zig keywords rejected as raw script crate/module identifiers.
+/// Reserved Rust keywords rejected as raw script crate identifiers.
 const RESERVED_KEYWORDS: &[&str] = &[
     "abstract", "as", "async", "auto", "await", "become", "box", "break", "const", "continue",
     "crate", "default", "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "if",
@@ -45,7 +45,7 @@ pub enum WorkspaceGenError {
         /// Underlying OS I/O error.
         source: io::Error,
     },
-    /// Failed to serialize `rust-project.json` or `compile_commands.json`.
+    /// Failed to serialize `rust-project.json`.
     Json(serde_json::Error),
 }
 
@@ -104,24 +104,6 @@ impl ScriptWorkspacePaths {
         self.scripts_dir().join("crates")
     }
 
-    /// Returns `<project_root>/Scripts/c` holding freestanding C scripts.
-    #[must_use]
-    pub fn c_scripts_dir(&self) -> PathBuf {
-        self.scripts_dir().join("c")
-    }
-
-    /// Returns `<project_root>/Scripts/cpp` holding freestanding C++ scripts.
-    #[must_use]
-    pub fn cpp_scripts_dir(&self) -> PathBuf {
-        self.scripts_dir().join("cpp")
-    }
-
-    /// Returns `<project_root>/Scripts/zig` holding Zig WASM scripts.
-    #[must_use]
-    pub fn zig_scripts_dir(&self) -> PathBuf {
-        self.scripts_dir().join("zig")
-    }
-
     /// Returns `<project_root>/Scripts/.cargo/config.toml`.
     #[must_use]
     pub fn cargo_config_toml(&self) -> PathBuf {
@@ -140,13 +122,7 @@ impl ScriptWorkspacePaths {
         self.scripts_dir().join("rust-project.json")
     }
 
-    /// Returns `<project_root>/Scripts/compile_commands.json`.
-    #[must_use]
-    pub fn compile_commands_json(&self) -> PathBuf {
-        self.scripts_dir().join("compile_commands.json")
-    }
-
-    /// Returns `<project_root>/Scripts/.aeon/sdk` where engine SDK headers/crates reside.
+    /// Returns `<project_root>/Scripts/.aeon/sdk` where the Rust guest SDK crate resides.
     #[must_use]
     pub fn sdk_dir(&self) -> PathBuf {
         self.scripts_dir().join(".aeon").join("sdk")
@@ -176,7 +152,7 @@ impl ScriptWorkspacePaths {
 /// Validates and normalizes `raw_name` as a safe ASCII snake-case identifier (`[a-z_][a-z0-9_]*`).
 ///
 /// Rejects path separators, traversal sequences (`..`), leading digits, and language keywords
-/// so generated crate/file names never escape `Scripts/` or break Cargo/C tooling.
+/// so generated crate names never escape `Scripts/` or break Cargo tooling.
 pub fn validate_script_ident(raw_name: &str) -> Result<String, WorkspaceGenError> {
     let trimmed = raw_name.trim();
     if trimmed.is_empty() {
