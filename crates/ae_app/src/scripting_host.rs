@@ -18,7 +18,9 @@ pub use ae_scripting_wasm::{
     LiveCompilerConfig, LiveScriptCompiler, ScriptCompileDiagnostic,
 };
 #[cfg(feature = "script-wasmi")]
-pub use ae_scripting_wasm::{ScriptWorkspacePaths, WasmVmPreference};
+pub use ae_scripting_wasm::{
+    CompiledScriptLanguage, ScriptWorkspacePaths, WasmVmPreference, create_script_from_template,
+};
 
 /// Registers configured scripting runtime backends (`WasmiBackend` or desktop `WasmtimeBackend`,
 /// plus `RhaiBackend`) into `sim.script_manager`.
@@ -181,6 +183,93 @@ pub fn open_script_in_external_editor(
     Ok(())
 }
 
+/// Creates a starter Rhai behavior script (`<stem>.rhai`) in `target_folder` (or `<project_root>/Scripts/`
+/// when `target_folder` is `None` or the generic `"assets"` root) and refreshes IDE autocomplete stubs.
+///
+/// Refuses invalid identifiers, path traversal (`..`), and overwriting existing scripts.
+///
+/// # Errors
+/// Returns an error message when validation fails, the file exists, or I/O fails.
+pub fn create_rhai_script_asset(
+    project_root: &Path,
+    target_folder: Option<&Path>,
+    raw_name: &str,
+) -> Result<PathBuf, String> {
+    let trimmed = raw_name.trim();
+    let stem = trimmed.strip_suffix(".rhai").unwrap_or(trimmed).trim();
+    if stem.is_empty()
+        || stem.contains('/')
+        || stem.contains('\\')
+        || stem.contains("..")
+        || !stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(format!(
+            "Invalid script name '{raw_name}': use alphanumeric ASCII characters, '_', or '-'"
+        ));
+    }
+
+    let base_dir = match target_folder {
+        Some(dir)
+            if !dir.as_os_str().is_empty()
+                && dir != Path::new(".")
+                && dir != Path::new("assets") =>
+        {
+            if dir.components().any(|c| matches!(c, Component::ParentDir)) {
+                return Err(format!(
+                    "Refusing path traversal in target directory '{}'",
+                    dir.display()
+                ));
+            }
+            if dir.is_absolute() {
+                dir.to_path_buf()
+            } else {
+                project_root.join(dir)
+            }
+        }
+        _ => ae_world::ProjectWorkspaceLayout::new(project_root).scripts_dir(),
+    };
+
+    std::fs::create_dir_all(&base_dir)
+        .map_err(|err| format!("Failed creating '{}': {err}", base_dir.display()))?;
+
+    let target = base_dir.join(format!("{stem}.rhai"));
+    if target.exists() {
+        return Err(format!("Script already exists: {}", target.display()));
+    }
+
+    let body = format!(
+        r#"// Aeon Engine Rhai behavior script: {stem}
+// Available host API autocomplete stubs are maintained at Scripts/.aeon/aeon_api.rhai.
+
+fn describe_properties() {{
+    [
+        #{{ name: "speed", group: "Movement", type: "Float", default: 4.0, range: [0.0, 50.0] }}
+    ]
+}}
+
+fn on_start(_entity) {{
+    log_info("{stem} initialized");
+}}
+
+fn on_update(dt) {{
+    let dx = axis("Horizontal") * speed * dt;
+    translate(SELF_ENTITY, dx, 0.0, 0.0);
+}}
+"#
+    );
+    std::fs::write(&target, body)
+        .map_err(|err| format!("Failed writing '{}': {err}", target.display()))?;
+
+    #[cfg(feature = "script-rhai")]
+    if let Err(err) = ae_scripting_rhai::generate_rhai_workspace_stubs(project_root) {
+        log::warn!("Rhai workspace stub refresh failed: {err}");
+    }
+
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,5 +375,29 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].position, [0.0, 0.0, 0.0]);
         assert_eq!(lines[1].position, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn test_create_rhai_script_asset_validates_writes_stubs_and_prevents_overwrite() {
+        let root = std::env::temp_dir().join(format!("ae_app_create_rhai_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(create_rhai_script_asset(&root, None, "").is_err());
+        assert!(create_rhai_script_asset(&root, None, "../bad").is_err());
+        assert!(create_rhai_script_asset(&root, Some(Path::new("../escape")), "ok").is_err());
+
+        let created =
+            create_rhai_script_asset(&root, Some(Path::new("assets")), "player_ctrl.rhai")
+                .expect("create starter .rhai in Scripts/");
+        assert!(created.ends_with("Scripts/player_ctrl.rhai"));
+        let source = std::fs::read_to_string(&created).expect("read .rhai source");
+        assert!(source.contains("fn on_update(dt)"));
+        assert!(root.join("Scripts/.aeon/aeon_api.rhai").is_file());
+        assert!(root.join("Scripts/rhai.toml").is_file());
+
+        // Overwrite protection must block recreating the same script.
+        assert!(create_rhai_script_asset(&root, None, "player_ctrl").is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

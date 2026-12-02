@@ -43,10 +43,14 @@ pub use scripting_host::{
     LiveCompilerConfig, LiveScriptCompiler, ScriptCompileDiagnostic,
 };
 #[cfg(feature = "script-wasmi")]
-pub use scripting_host::{ScriptWorkspacePaths, WasmVmPreference, configure_script_backends};
+pub use scripting_host::{
+    CompiledScriptLanguage, ScriptWorkspacePaths, WasmVmPreference, configure_script_backends,
+    create_script_from_template,
+};
 #[cfg(feature = "gameplay")]
 pub use scripting_host::{
-    open_script_in_external_editor, resolve_external_editor_invocation, resolve_script_disk_path,
+    create_rhai_script_asset, open_script_in_external_editor, resolve_external_editor_invocation,
+    resolve_script_disk_path,
 };
 #[cfg(feature = "gameplay")]
 pub use simulation::{

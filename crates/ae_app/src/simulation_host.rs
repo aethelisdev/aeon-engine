@@ -524,6 +524,43 @@ impl SimulationHost {
         clear_transform_dirty(world);
         self.physics_sync_dirty = false;
     }
+
+    /// Evaluates an interactive Console Watch / REPL expression against `(entity, attachment_id)`
+    /// on the live scripting runtime without faulting existing script attachments on errors.
+    ///
+    /// # Errors
+    /// Returns a human-readable diagnostic when `expr` is empty, the target instance is unavailable,
+    /// or evaluation fails.
+    pub fn eval_script_watch(
+        &mut self,
+        core: &mut CoreWorld,
+        render: &mut RenderHost,
+        entity: Entity,
+        attachment_id: u64,
+        expr: &str,
+    ) -> Result<String, String> {
+        let vfs_ref = self.active_vfs.as_deref();
+        let mut platform = AppScriptPlatformExecutor {
+            audio_manager: &mut self.audio_manager,
+            vfs: vfs_ref,
+            asset_manager: &mut render.asset_manager,
+            render_state: &render.render_state,
+            cursor_lock_out: &mut self.pending_cursor_lock,
+        };
+        let mut inputs = ScriptTickInputs {
+            world: &mut core.world,
+            physics: Some(&mut self.physics_world),
+            input: Some(&core.input),
+            event_bus: &mut core.event_bus,
+            platform: Some(&mut platform),
+        };
+        let result = self
+            .script_manager
+            .eval_watch(&mut inputs, entity, attachment_id, expr)?;
+        update_hierarchy_transforms(&mut core.world);
+        self.physics_sync_dirty = true;
+        Ok(result)
+    }
 }
 
 struct AppScriptPlatformExecutor<'a> {
