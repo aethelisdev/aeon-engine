@@ -4,7 +4,7 @@
 //! UI-action dispatcher wiring [`EngineUiAction`] onto [`ae_scene`], [`ae_editor`],
 //! [`ae_camera`], [`ae_assets`], and OS dialog handlers.
 
-use super::{asset_import, dialogs, scene_io, spawning};
+use super::{asset_import, dialogs, scene_io, scripting, spawning};
 use crate::session::EditorSession;
 use ae_core::modules::EngineMode;
 use ae_editor_ui::ui::{EngineUiAction, PanelId};
@@ -167,6 +167,8 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             engine.sim.set_editor_paused(paused);
             if paused {
                 engine.set_cursor_grab(false);
+            } else {
+                engine.core.input.clear_mouse_delta();
             }
             (false, true)
         }
@@ -690,6 +692,27 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             let res = ae_assets::file_ops::rename_asset_or_folder(&target, &new_name);
             run_asset_file_op(engine, "Rename asset", None, res);
             (false, true)
+        }
+        EngineUiAction::CreateScriptAsset {
+            folder,
+            language,
+            name,
+        } => {
+            scripting::handle_create_script_asset(engine, &folder, language, &name);
+            (false, true)
+        }
+        EngineUiAction::CreateScriptDataAsset { folder, name } => {
+            let res = ae_assets::file_ops::create_script_data_asset(&folder, &name);
+            run_asset_file_op(engine, "Create .aedata", None, res);
+            (false, true)
+        }
+        EngineUiAction::EvalScriptWatch {
+            entity,
+            attachment_id,
+            expression,
+        } => {
+            scripting::handle_eval_script_watch(engine, entity, attachment_id, &expression);
+            (true, true)
         }
     }
 }

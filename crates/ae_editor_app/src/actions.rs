@@ -10,6 +10,7 @@ pub mod asset_import;
 pub mod dialogs;
 pub mod dispatcher;
 pub mod scene_io;
+pub mod scripting;
 pub mod spawning;
 
 pub use dispatcher::process_ui_actions;

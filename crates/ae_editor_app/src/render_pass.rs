@@ -180,6 +180,10 @@ impl EditorSession {
         let snapping = &self.editor.snapping;
         let asset_manager = &self.render.asset_manager;
         let event_bus = &self.core.event_bus;
+        let scripting_status = ae_editor_ui::ui::EditorScriptingStatus {
+            is_play_paused: self.sim.is_editor_paused(),
+            is_script_compiling: self.scripting.is_compiling,
+        };
         #[cfg(feature = "mcp")]
         let mcp = &mut self.window.mcp;
 
@@ -214,6 +218,7 @@ impl EditorSession {
                     shaders: &asset_manager.shaders,
                     enabled_modules: &event_bus.enabled_modules,
                     is_2d_mode: is_2d,
+                    scripting_status,
                     ui_actions: &mut ui_actions,
                 });
                 if (ui.scale_factor() - prev_scale).abs() > f32::EPSILON {

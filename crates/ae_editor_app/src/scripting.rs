@@ -6,9 +6,9 @@
 //! external `$EDITOR` line launching.
 
 use ae_app::{
-    LiveCompileEvent, LiveCompilerConfig, LiveScriptCompiler, ScriptCompileDiagnostic,
-    ScriptWorkspacePaths, SimulationHost, WasmVmPreference, configure_script_backends,
-    open_script_in_external_editor,
+    CompileDiagnosticSeverity, LiveCompileEvent, LiveCompilerConfig, LiveScriptCompiler,
+    ScriptCompileDiagnostic, ScriptWorkspacePaths, SimulationHost, WasmVmPreference,
+    configure_script_backends, open_script_in_external_editor,
 };
 use ae_ecs::World;
 use ae_plugin_api::{ScriptLanguageKind, ScriptStack};
@@ -109,6 +109,7 @@ impl EditorScriptingHost {
                     LiveCompileEvent::Finished(batch) => {
                         self.is_compiling = false;
                         self.compile_diagnostics = batch.diagnostics;
+                        log_compile_diagnostics_to_console(&self.compile_diagnostics);
                         let mut swapped_total = 0usize;
                         for art in &batch.updated_modules {
                             if let Some(parent) = Path::new(&art.script_path).parent() {
@@ -202,5 +203,79 @@ impl EditorScriptingHost {
     /// Returns a descriptive error string when `path` is unsafe/missing or spawning fails.
     pub fn open_source_at_line(&self, path: &str, line: Option<u32>) -> Result<(), String> {
         open_script_in_external_editor(Path::new("."), path, line)
+    }
+}
+
+/// Forwards structured script compiler diagnostics to the editor Console with clickable source links.
+pub fn log_compile_diagnostics_to_console(diagnostics: &[ScriptCompileDiagnostic]) {
+    for diag in diagnostics {
+        let level = match diag.severity {
+            CompileDiagnosticSeverity::Error => log::Level::Error,
+            CompileDiagnosticSeverity::Warning => log::Level::Warn,
+            CompileDiagnosticSeverity::Note => log::Level::Info,
+        };
+        let msg = if !diag.file.is_empty() && diag.line > 0 {
+            format!(
+                "{}:{}:{} — {}",
+                diag.file, diag.line, diag.column, diag.message
+            )
+        } else if !diag.file.is_empty() {
+            format!("{} — {}", diag.file, diag.message)
+        } else {
+            diag.message.clone()
+        };
+        ae_editor::editor_logger::LOGGER.push_sourced(
+            level,
+            "script-compiler",
+            msg,
+            (!diag.file.is_empty()).then(|| diag.file.clone()),
+            (diag.line > 0).then_some(diag.line),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_app::CompileDiagnosticSeverity;
+
+    #[test]
+    fn test_log_compile_diagnostics_pushes_clickable_source_locations() {
+        ae_editor::editor_logger::LOGGER.clear();
+        log_compile_diagnostics_to_console(&[
+            ScriptCompileDiagnostic {
+                language: ae_app::CompiledScriptLanguage::Rust,
+                severity: CompileDiagnosticSeverity::Error,
+                file: "Scripts/crates/hero/src/lib.rs".to_owned(),
+                line: 27,
+                column: 9,
+                message: "expected `;`".to_owned(),
+            },
+            ScriptCompileDiagnostic {
+                language: ae_app::CompiledScriptLanguage::Rust,
+                severity: CompileDiagnosticSeverity::Warning,
+                file: String::new(),
+                line: 0,
+                column: 0,
+                message: "crate metadata notice".to_owned(),
+            },
+        ]);
+
+        let lock = ae_editor::editor_logger::LOGGER
+            .logs
+            .lock()
+            .expect("logger lock");
+        assert_eq!(lock.len(), 2);
+        assert_eq!(
+            lock[0].source_file.as_deref(),
+            Some("Scripts/crates/hero/src/lib.rs")
+        );
+        assert_eq!(lock[0].source_line, Some(27));
+        assert_eq!(lock[0].level, log::Level::Error);
+        assert_eq!(lock[1].source_file, None);
+        assert_eq!(lock[1].source_line, None);
+        assert_eq!(lock[1].level, log::Level::Warn);
+        drop(lock);
+        ae_editor::editor_logger::LOGGER.clear();
     }
 }

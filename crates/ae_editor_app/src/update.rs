@@ -22,6 +22,7 @@ impl EditorSession {
         crate::actions::asset_import::poll_async_imports(self);
 
         self.poll_texture_hot_reload();
+        let was_compiling = self.scripting.is_compiling;
         if let Some(msg) = self.scripting.poll_hot_reload(
             &mut self.sim,
             &self.core.world,
@@ -29,6 +30,9 @@ impl EditorSession {
         ) {
             self.ui
                 .set_status_message(msg, irisui::prelude::Color::rgb(0.0, 0.898, 1.0));
+        }
+        if self.scripting.is_compiling != was_compiling {
+            self.ui.invalidate_all();
         }
 
         let world_ref = &self.core.world;
@@ -156,18 +160,23 @@ impl EditorSession {
 
     fn flush_script_logs_to_logger(&mut self) {
         for entry in self.sim.script_manager.drain_logs() {
-            let loc = match (&entry.source_file, entry.source_line) {
-                (Some(file), Some(line)) => format!(" [{file}:{line}]"),
-                (Some(file), None) => format!(" [{file}]"),
-                _ => String::new(),
+            let level = match entry.level {
+                ae_app::ScriptLogLevel::Info => log::Level::Info,
+                ae_app::ScriptLogLevel::Warn => log::Level::Warn,
+                ae_app::ScriptLogLevel::Error => log::Level::Error,
             };
-            match entry.level {
-                ae_app::ScriptLogLevel::Info => log::info!("[Script]{loc} {}", entry.message),
-                ae_app::ScriptLogLevel::Warn => log::warn!("[Script]{loc} {}", entry.message),
-                ae_app::ScriptLogLevel::Error => {
-                    log::error!("[Script]{loc} {}", entry.message);
-                }
-            }
+            let formatted = match (&entry.source_file, entry.source_line) {
+                (Some(file), Some(line)) => format!("[{file}:{line}] {}", entry.message),
+                (Some(file), None) => format!("[{file}] {}", entry.message),
+                _ => entry.message,
+            };
+            ae_editor::editor_logger::LOGGER.push_sourced(
+                level,
+                "script",
+                formatted,
+                entry.source_file,
+                entry.source_line,
+            );
         }
     }
 
