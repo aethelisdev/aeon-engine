@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Typed deferred command operations, synchronous host query envelopes, and causal FIFO
+//! sink flushing directly onto [`ae_scripting::ScriptHostContext`].
+
+use crate::types::{BatchTransform, RhaiRaycastHit};
+use ae_input::{KeyCode, MouseButton};
+use ae_plugin_api::ScriptPropertyValue;
+use ae_scripting::{ScriptHostContext, ScriptLogLevel};
+
+/// Selector for [`RhaiHostQuery::ActionState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionQueryMode {
+    /// Held continuously this frame.
+    Pressed,
+    /// Transitioned to pressed this frame.
+    JustPressed,
+    /// Transitioned to released this frame.
+    JustReleased,
+}
+
+/// Deferred write/log/messaging operations accumulated safely inside a callback and drained in
+/// strict FIFO order into [`ScriptHostContext`] (reusing engine validation and sharding).
+#[derive(Debug, Clone)]
+pub enum RhaiDeferredOp {
+    /// Overwrites local `Position`.
+    SetPosition { entity_bits: u64, pos: [f32; 3] },
+    /// Adds delta to local `Position`.
+    Translate { entity_bits: u64, delta: [f32; 3] },
+    /// Overwrites normalized `Rotation` quaternion `[x, y, z, w]`.
+    SetRotationQuat { entity_bits: u64, quat: [f32; 4] },
+    /// Overwrites `Rotation` from `[pitch_deg, yaw_deg, roll_deg]`.
+    SetRotationEulerDeg {
+        entity_bits: u64,
+        euler_deg: [f32; 3],
+    },
+    /// Overwrites local `Scale`.
+    SetScale { entity_bits: u64, scale: [f32; 3] },
+    /// Parents `child_bits` under `parent_bits`.
+    SetParent { child_bits: u64, parent_bits: u64 },
+    /// Detaches `child_bits` to root hierarchy.
+    Unparent { child_bits: u64 },
+    /// Despawns `entity_bits` at phase end.
+    Despawn { entity_bits: u64 },
+    /// Toggles `Hidden` visibility component.
+    SetVisible { entity_bits: u64, visible: bool },
+    /// Updates ECS + physics linear velocity.
+    SetLinearVelocity { entity_bits: u64, vel: [f32; 3] },
+    /// Applies continuous physics force.
+    AddForce { entity_bits: u64, force: [f32; 3] },
+    /// Applies instantaneous physics impulse.
+    ApplyImpulse { entity_bits: u64, impulse: [f32; 3] },
+    /// Sets physics angular velocity.
+    SetAngularVelocity { entity_bits: u64, ang_vel: [f32; 3] },
+    /// Moves a kinematic character controller by desired translation.
+    MoveCharacter { entity_bits: u64, desired: [f32; 3] },
+    /// Updates light color and HDR intensity.
+    SetLightParams {
+        entity_bits: u64,
+        color: [f32; 3],
+        intensity: f32,
+    },
+    /// Updates PBR scalar material factors.
+    SetPbrParams {
+        entity_bits: u64,
+        base_color: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+        emissive: [f32; 3],
+        emissive_intensity: f32,
+    },
+    /// Updates camera vertical FOV in degrees.
+    SetCameraFov { entity_bits: u64, fov_y: f32 },
+    /// Updates in-game HUD `UiText::text`.
+    SetUiText { entity_bits: u64, text: String },
+    /// Updates in-game HUD `UiProgressBar::value`.
+    SetUiProgress { entity_bits: u64, value: f32 },
+    /// Plays one-shot audio clip by virtual asset path.
+    PlayAudio {
+        clip_path: String,
+        volume: f32,
+        pitch: f32,
+    },
+    /// Broadcasts a named `CustomGameplayEvent`.
+    EmitNamedEvent {
+        event_name: String,
+        payload_f32: f32,
+    },
+    /// Locks or unlocks window cursor confinement.
+    SetCursorLocked(bool),
+    /// Sends a targeted or broadcast (`target_bits == 0`) gameplay signal.
+    SendSignal {
+        target_bits: u64,
+        signal_name: String,
+        payload: [f32; 4],
+    },
+    /// Subscribes current attachment to broadcast `signal_name`.
+    SubscribeSignal(String),
+    /// Unsubscribes current attachment from `signal_name`.
+    UnsubscribeSignal(String),
+    /// Schedules/resets a named host timer (`HostScheduler`).
+    ScheduleTimer {
+        timer_name: String,
+        delay_sec: f32,
+        repeat: bool,
+    },
+    /// Cancels a named host timer.
+    CancelTimer(String),
+    /// Emits a single-frame wireframe line segment.
+    DebugLine {
+        start: [f32; 3],
+        end: [f32; 3],
+        color: [f32; 3],
+    },
+    /// Emits a single-frame 3-ring wireframe sphere.
+    DebugSphere {
+        center: [f32; 3],
+        radius: f32,
+        color: [f32; 3],
+    },
+    /// Emits a structured caller-tracked log entry.
+    Log {
+        level: ScriptLogLevel,
+        message: String,
+        source_file: Option<String>,
+        source_line: Option<u32>,
+    },
+    /// Bulk transform updates (`batch_set_transforms`).
+    BatchSetTransforms(Vec<BatchTransform>),
+}
+
+/// Synchronous read query, reserved entity spawn, or cross-script call issued to host context.
+#[derive(Debug, Clone)]
+pub enum RhaiHostQuery {
+    IsAlive(u64),
+    GetPosition(u64),
+    GetWorldPosition(u64),
+    GetRotationQuat(u64),
+    GetRotationEuler(u64),
+    GetForward(u64),
+    GetRight(u64),
+    GetUp(u64),
+    GetScale(u64),
+    GetParent(u64),
+    GetChildren(u64),
+    GetLinearVelocity(u64),
+    GetLightParams(u64),
+    GetCameraFov(u64),
+    LookAt {
+        entity_bits: u64,
+        target: [f32; 3],
+        up_hint: [f32; 3],
+    },
+    PhysicsRaycast {
+        origin: [f32; 3],
+        direction: [f32; 3],
+        max_distance: f32,
+        exclude_bits: Option<u64>,
+        exclude_sensors: bool,
+    },
+    OverlapSphere {
+        center: [f32; 3],
+        radius: f32,
+        exclude_sensors: bool,
+    },
+    FindPlayer,
+    FindByGuid(u128),
+    FindByTag(String),
+    GetScriptProperty {
+        entity_bits: u64,
+        prop_name: String,
+    },
+    ActionState {
+        action: String,
+        mode: ActionQueryMode,
+    },
+    GetAxis(String),
+    KeyState {
+        key: KeyCode,
+        just_pressed: bool,
+    },
+    MouseButtonPressed(MouseButton),
+    MouseDelta,
+    SpawnEmpty,
+    SpawnPrefab {
+        path: String,
+        position: [f32; 3],
+        rotation_quat: Option<[f32; 4]>,
+    },
+    BatchGetTransforms(Vec<u64>),
+    CallScript {
+        target_bits: u64,
+        script_path: String,
+        fn_name: String,
+        payload: Vec<u8>,
+    },
+}
+
+/// Typed host response returned synchronously over the scoped query channel.
+#[derive(Debug, Clone)]
+pub enum RhaiHostQueryResult {
+    Unit,
+    Bool(bool),
+    Float(f32),
+    OptFloat(Option<f32>),
+    Vec2([f32; 2]),
+    OptVec3(Option<[f32; 3]>),
+    OptVec4(Option<[f32; 4]>),
+    OptLight(Option<([f32; 3], f32)>),
+    EntityBits(u64),
+    EntityList(Vec<u64>),
+    Raycast(RhaiRaycastHit),
+    Property(Option<ScriptPropertyValue>),
+    BatchTransforms(Vec<BatchTransform>),
+}
+
+/// Reusable per-instance deferred command collector preserving heap allocation across frames.
+#[derive(Debug, Default)]
+pub struct RhaiCommandSink {
+    ops: Vec<RhaiDeferredOp>,
+}
+
+impl RhaiCommandSink {
+    /// Buffers one deferred operation for causal flushing onto [`ScriptHostContext`].
+    pub fn push(&mut self, op: RhaiDeferredOp) {
+        self.ops.push(op);
+    }
+
+    /// Clears all buffered commands without touching host context (e.g. cleanup safeguard).
+    pub fn clear(&mut self) {
+        self.ops.clear();
+    }
+
+    /// Drains all buffered operations in strict FIFO order into `ctx`, reusing all shared
+    /// [`ScriptHostContext`] bounds checks, quaternion normalization, and `Direct`/`Sharded` paths.
+    pub fn flush_into(&mut self, ctx: &mut ScriptHostContext<'_>) {
+        for op in self.ops.drain(..) {
+            apply_deferred_op(op, ctx);
+        }
+    }
+}
+
+fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
+    match op {
+        RhaiDeferredOp::SetPosition { entity_bits, pos } => ctx.set_position(entity_bits, pos),
+        RhaiDeferredOp::Translate { entity_bits, delta } => ctx.translate(entity_bits, delta),
+        RhaiDeferredOp::SetRotationQuat { entity_bits, quat } => {
+            ctx.set_rotation_quat(entity_bits, quat);
+        }
+        RhaiDeferredOp::SetRotationEulerDeg {
+            entity_bits,
+            euler_deg,
+        } => ctx.set_rotation_euler_deg(entity_bits, euler_deg),
+        RhaiDeferredOp::SetScale { entity_bits, scale } => ctx.set_scale(entity_bits, scale),
+        RhaiDeferredOp::SetParent {
+            child_bits,
+            parent_bits,
+        } => ctx.set_parent(child_bits, parent_bits),
+        RhaiDeferredOp::Unparent { child_bits } => ctx.unparent(child_bits),
+        RhaiDeferredOp::Despawn { entity_bits } => ctx.despawn(entity_bits),
+        RhaiDeferredOp::SetVisible {
+            entity_bits,
+            visible,
+        } => ctx.set_visible(entity_bits, visible),
+        RhaiDeferredOp::SetLinearVelocity { entity_bits, vel } => {
+            ctx.set_velocity(entity_bits, vel);
+        }
+        RhaiDeferredOp::AddForce { entity_bits, force } => ctx.add_force(entity_bits, force),
+        RhaiDeferredOp::ApplyImpulse {
+            entity_bits,
+            impulse,
+        } => ctx.apply_impulse(entity_bits, impulse),
+        RhaiDeferredOp::SetAngularVelocity {
+            entity_bits,
+            ang_vel,
+        } => ctx.set_angular_velocity(entity_bits, ang_vel),
+        RhaiDeferredOp::MoveCharacter {
+            entity_bits,
+            desired,
+        } => ctx.move_character(entity_bits, desired),
+        RhaiDeferredOp::SetLightParams {
+            entity_bits,
+            color,
+            intensity,
+        } => ctx.set_light_params(entity_bits, color, intensity),
+        RhaiDeferredOp::SetPbrParams {
+            entity_bits,
+            base_color,
+            metallic,
+            roughness,
+            emissive,
+            emissive_intensity,
+        } => ctx.set_pbr_params(
+            entity_bits,
+            base_color,
+            metallic,
+            roughness,
+            emissive,
+            emissive_intensity,
+        ),
+        RhaiDeferredOp::SetCameraFov { entity_bits, fov_y } => {
+            ctx.set_camera_fov(entity_bits, fov_y);
+        }
+        RhaiDeferredOp::SetUiText { entity_bits, text } => ctx.set_ui_text(entity_bits, text),
+        RhaiDeferredOp::SetUiProgress { entity_bits, value } => {
+            ctx.set_ui_progress(entity_bits, value);
+        }
+        RhaiDeferredOp::PlayAudio {
+            clip_path,
+            volume,
+            pitch,
+        } => {
+            let sym = ctx.intern(&clip_path);
+            ctx.play_audio(sym, volume, pitch);
+        }
+        RhaiDeferredOp::EmitNamedEvent {
+            event_name,
+            payload_f32,
+        } => {
+            let sym = ctx.intern(&event_name);
+            ctx.emit_named_event(sym, payload_f32);
+        }
+        RhaiDeferredOp::SetCursorLocked(locked) => ctx.set_cursor_locked(locked),
+        RhaiDeferredOp::SendSignal {
+            target_bits,
+            signal_name,
+            payload,
+        } => {
+            let sym = ctx.intern(&signal_name);
+            if target_bits == 0 {
+                ctx.broadcast_signal(sym, payload);
+            } else {
+                ctx.send_signal(target_bits, sym, payload);
+            }
+        }
+        RhaiDeferredOp::SubscribeSignal(signal_name) => {
+            let sym = ctx.intern(&signal_name);
+            ctx.subscribe_signal(sym);
+        }
+        RhaiDeferredOp::UnsubscribeSignal(signal_name) => {
+            let sym = ctx.intern(&signal_name);
+            ctx.unsubscribe_signal(sym);
+        }
+        RhaiDeferredOp::ScheduleTimer {
+            timer_name,
+            delay_sec,
+            repeat,
+        } => {
+            let sym = ctx.intern(&timer_name);
+            ctx.schedule_timer(sym, delay_sec, repeat);
+        }
+        RhaiDeferredOp::CancelTimer(timer_name) => {
+            let sym = ctx.intern(&timer_name);
+            ctx.cancel_timer(sym);
+        }
+        RhaiDeferredOp::DebugLine { start, end, color } => ctx.debug_draw_line(start, end, color),
+        RhaiDeferredOp::DebugSphere {
+            center,
+            radius,
+            color,
+        } => ctx.debug_draw_sphere(center, radius, color),
+        RhaiDeferredOp::Log {
+            level,
+            message,
+            source_file,
+            source_line,
+        } => ctx.log_at(level, message, source_file, source_line),
+        RhaiDeferredOp::BatchSetTransforms(batch) => {
+            for item in batch {
+                if item.entity.is_valid() {
+                    ctx.set_position(item.entity.bits, item.position.to_array());
+                    ctx.set_rotation_quat(item.entity.bits, item.rotation_quat);
+                    ctx.set_scale(item.entity.bits, item.scale.to_array());
+                }
+            }
+        }
+    }
+}
