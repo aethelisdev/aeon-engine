@@ -120,8 +120,8 @@ fn test_dirty_rerun_coalescing_and_atomic_shared_wasm_batch_packaging() {
     struct BarrieredMockExecutor {
         cargo_calls: AtomicUsize,
         wasm_dir: PathBuf,
-        entered_first: Mutex<bool>,
-        release_first: Mutex<bool>,
+        // POSIX/macOS `pthread` condvar requires a single paired `Mutex` across all waiters.
+        sync: Mutex<(bool, bool)>,
         cv: Condvar,
     }
 
@@ -133,14 +133,11 @@ fn test_dirty_rerun_coalescing_and_atomic_shared_wasm_batch_packaging() {
         ) -> CommandExecutionOutput {
             let n = self.cargo_calls.fetch_add(1, Ordering::SeqCst) + 1;
             if n == 1 {
-                {
-                    let mut g = self.entered_first.lock().unwrap_or_else(|e| e.into_inner());
-                    *g = true;
-                    self.cv.notify_all();
-                }
-                let mut rel = self.release_first.lock().unwrap_or_else(|e| e.into_inner());
-                while !*rel {
-                    rel = self.cv.wait(rel).unwrap_or_else(|e| e.into_inner());
+                let mut guard = self.sync.lock().unwrap_or_else(|e| e.into_inner());
+                guard.0 = true;
+                self.cv.notify_all();
+                while !guard.1 {
+                    guard = self.cv.wait(guard).unwrap_or_else(|e| e.into_inner());
                 }
                 // Cycle 1 changes crate A + B together cleanly!
                 let _ = fs::write(self.wasm_dir.join("alpha.wasm"), b"\x00asmALPHA_V1");
@@ -160,8 +157,7 @@ fn test_dirty_rerun_coalescing_and_atomic_shared_wasm_batch_packaging() {
     let exec = Arc::new(BarrieredMockExecutor {
         cargo_calls: AtomicUsize::new(0),
         wasm_dir: debug_wasm_dir,
-        entered_first: Mutex::new(false),
-        release_first: Mutex::new(false),
+        sync: Mutex::new((false, false)),
         cv: Condvar::new(),
     });
 
@@ -185,17 +181,17 @@ fn test_dirty_rerun_coalescing_and_atomic_shared_wasm_batch_packaging() {
 
     // Wait until worker is inside compile #1, then trigger burst writes (dirty_rerun coalescing).
     {
-        let mut g = exec.entered_first.lock().unwrap_or_else(|e| e.into_inner());
-        while !*g {
-            g = exec.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+        let mut guard = exec.sync.lock().unwrap_or_else(|e| e.into_inner());
+        while !guard.0 {
+            guard = exec.cv.wait(guard).unwrap_or_else(|e| e.into_inner());
         }
     }
     assert!(compiler.is_compiling());
     assert_eq!(compiler.enqueue_changed_paths(&[rs_a, rs_b]), 2);
 
     {
-        let mut rel = exec.release_first.lock().unwrap_or_else(|e| e.into_inner());
-        *rel = true;
+        let mut guard = exec.sync.lock().unwrap_or_else(|e| e.into_inner());
+        guard.1 = true;
         exec.cv.notify_all();
     }
 
