@@ -16,22 +16,22 @@ use crate::declarative::widget::ComboBoxResponse;
 /// Groups the label, active option index, option captions, and [`ComboRowLayout`]
 /// column widths cleanly without parameter explosion.
 #[derive(Debug, Clone, Copy)]
-pub struct ComboBoxMapConfig<'a> {
+pub struct ComboBoxMapConfig<'a, S: AsRef<str> = &'a str> {
     /// Human-readable property description displayed on the left (supports `##` separator).
     pub label: &'a str,
     /// Zero-based index of the currently active option.
     pub current_idx: usize,
     /// Selectable option labels displayed inside the dropdown popup menu.
-    pub options: &'a [&'a str],
+    pub options: &'a [S],
     /// Label column width and dropdown trigger pill width ([`ComboRowLayout`]).
     pub layout: ComboRowLayout,
 }
 
-impl<'a> ComboBoxMapConfig<'a> {
+impl<'a, S: AsRef<str>> ComboBoxMapConfig<'a, S> {
     /// Constructs a mapped dropdown configuration using [`ComboRowLayout::default`].
     #[inline]
     #[must_use]
-    pub fn new(label: &'a str, current_idx: usize, options: &'a [&'a str]) -> Self {
+    pub fn new(label: &'a str, current_idx: usize, options: &'a [S]) -> Self {
         Self {
             label,
             current_idx,
@@ -50,15 +50,38 @@ impl<'a> ComboBoxMapConfig<'a> {
 }
 
 impl<'a> UiScope<'a> {
+    /// Emits a read-only enum/domain dropdown row invoking `on_select(map_fn(idx))` upon selection change.
+    ///
+    /// Designed for action-bus / immutable state models where mutating a scratch dummy value is undesirable.
+    pub fn enum_combobox<T, S: AsRef<str>>(
+        &mut self,
+        config: ComboBoxMapConfig<'_, S>,
+        map_fn: impl FnOnce(usize) -> T,
+        on_select: impl FnOnce(T),
+    ) -> ComboBoxResponse {
+        let mut idx = config.current_idx;
+        let resp = self.prop_combobox_slice_styled(
+            config.label,
+            &mut idx,
+            config.options,
+            Some(config.layout.label_width),
+            Some(config.layout.button_width),
+        );
+        if resp.changed() && idx != config.current_idx {
+            on_select(map_fn(idx));
+        }
+        resp
+    }
+
     /// Emits a mapped two-way dropdown row and invokes `on_change` with the newly selected value.
     ///
     /// Mutates `*target = map_fn(idx)` in-place and runs `on_change(target)` only when the user
     /// selects an option index differing from `current_idx`.
-    pub fn prop_combobox_mapped_on_change<T>(
+    pub fn prop_combobox_mapped_on_change<T, S: AsRef<str>>(
         &mut self,
         label: &str,
         current_idx: usize,
-        options: &[&str],
+        options: &[S],
         target: &mut T,
         map_fn: impl FnOnce(usize) -> T,
         on_change: impl FnOnce(&T),
@@ -75,26 +98,17 @@ impl<'a> UiScope<'a> {
     ///
     /// Mutates `*target = map_fn(idx)` in-place and runs `on_change(target)` only when the user
     /// selects an option index differing from `config.current_idx`.
-    pub fn prop_combobox_mapped_styled_on_change<T>(
+    pub fn prop_combobox_mapped_styled_on_change<T, S: AsRef<str>>(
         &mut self,
-        config: ComboBoxMapConfig<'_>,
+        config: ComboBoxMapConfig<'_, S>,
         target: &mut T,
         map_fn: impl FnOnce(usize) -> T,
         on_change: impl FnOnce(&T),
     ) -> ComboBoxResponse {
-        let mut idx = config.current_idx;
-        let resp = self.prop_combobox_styled(
-            config.label,
-            &mut idx,
-            config.options,
-            Some(config.layout.label_width),
-            Some(config.layout.button_width),
-        );
-        if resp.changed() && idx != config.current_idx {
-            *target = map_fn(idx);
+        self.enum_combobox(config, map_fn, |mapped| {
+            *target = mapped;
             on_change(target);
-        }
-        resp
+        })
     }
 }
 

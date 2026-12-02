@@ -235,6 +235,32 @@ impl<'a> UiScope<'a> {
         self.prop_bool_styled(label, checked, label_width)
     }
 
+    /// Emits a read-only boolean checkbox property row triggering `on_toggle` upon click.
+    ///
+    /// Designed for unidirectional / action-bus state ownership (`enabled_modules`, toggles)
+    /// without temporary `&mut bool` scratch locals or dummy braces.
+    pub fn prop_toggle(
+        &mut self,
+        label: &str,
+        checked: bool,
+        on_toggle: impl FnOnce(),
+    ) -> WidgetResponse {
+        let tag = self.tag_for(label);
+        let mut response = WidgetResponse::default();
+        let mut slot_executed = false;
+        let row_id = self.property_row(label, |slot| {
+            response = slot.checkbox_val_tagged("", tag, checked);
+            slot_executed = true;
+        });
+        if !slot_executed {
+            response = self.response(row_id);
+        }
+        if response.clicked() {
+            self.tree.mark_scope_changed();
+        }
+        response.on_click(on_toggle)
+    }
+
     /// Emits a declarative two-way bound dropdown combobox property row modifying `selected` index in-place.
     ///
     /// Renders a left-aligned property label defaulting to [`crate::declarative::widget::DEFAULT_PROPERTY_LABEL_WIDTH`], an interactive
@@ -270,7 +296,30 @@ impl<'a> UiScope<'a> {
         label_width: Option<f32>,
         combo_width: Option<f32>,
     ) -> ComboBoxResponse {
-        let selected_text = options.get(*selected).copied().unwrap_or("");
+        self.prop_combobox_slice_styled(label, selected, options, label_width, combo_width)
+    }
+
+    /// Emits a two-way bound dropdown combobox over any string slice (`&[String]`, `&[&str]`)
+    /// without temporary `Vec<&str>` allocations.
+    pub fn prop_combobox_slice<S: AsRef<str>>(
+        &mut self,
+        label: &str,
+        selected: &mut usize,
+        options: &[S],
+    ) -> ComboBoxResponse {
+        self.prop_combobox_slice_styled(label, selected, options, None, None)
+    }
+
+    /// Emits a custom-width two-way bound dropdown combobox over any `S: AsRef<str>` slice.
+    pub fn prop_combobox_slice_styled<S: AsRef<str>>(
+        &mut self,
+        label: &str,
+        selected: &mut usize,
+        options: &[S],
+        label_width: Option<f32>,
+        combo_width: Option<f32>,
+    ) -> ComboBoxResponse {
+        let selected_text = options.get(*selected).map_or("", AsRef::as_ref);
         let mut combo = ComboBox::new(selected_text, options).label(label);
         if let Some(lw) = label_width {
             combo = combo.label_width(lw);
@@ -282,7 +331,44 @@ impl<'a> UiScope<'a> {
         if let Some(idx) = resp.selected_index() {
             *selected = idx;
         }
+        if resp.changed() {
+            self.tree.mark_scope_changed();
+        }
         resp
+    }
+
+    /// Emits a read-only dropdown combobox over `&[S]` invoking `on_select(idx)` when a new index is picked.
+    ///
+    /// Eliminates temporary `edit_with_state` index drafts when emitting actions or writing into maps.
+    pub fn prop_combobox_select<S: AsRef<str>>(
+        &mut self,
+        label: &str,
+        current_idx: usize,
+        options: &[S],
+        on_select: impl FnOnce(usize),
+    ) -> ComboBoxResponse {
+        let mut idx = current_idx;
+        let resp = self.prop_combobox_slice(label, &mut idx, options);
+        if resp.changed() && idx != current_idx {
+            on_select(idx);
+        }
+        resp
+    }
+
+    /// Emits a read-only dropdown combobox over `&[S]` mapping selection directly to a parallel `values` slice.
+    pub fn prop_combobox_select_from<T: Copy, S: AsRef<str>>(
+        &mut self,
+        label: &str,
+        current_idx: usize,
+        options: &[S],
+        values: &[T],
+        on_select: impl FnOnce(T),
+    ) -> ComboBoxResponse {
+        self.prop_combobox_select(label, current_idx, options, |idx| {
+            if let Some(&val) = values.get(idx) {
+                on_select(val);
+            }
+        })
     }
 
     /// Emits a declarative two-way bound dropdown combobox property row mapped to an arbitrary domain value or enum.
