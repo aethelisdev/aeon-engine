@@ -84,6 +84,15 @@ impl World {
         Entity::from_raw(self.inner.reserve_entity())
     }
 
+    /// Reserves a generational [`Entity`] handle from a shared `&World` reference for
+    /// deferred spawning queues; [`Self::structural_revision`] advances once components are
+    /// inserted onto the reserved handle during command flush.
+    #[must_use]
+    #[inline]
+    pub fn reserve_entity_deferred(&self) -> Entity {
+        Entity::from_raw(self.inner.reserve_entity())
+    }
+
     /// Removes `entity` and drops all of its attached components.
     ///
     /// Returns `Err(NoSuchEntity)` if `entity` is no longer live.
