@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Sandboxed WebAssembly scripting runtime for compiled languages (`Rust`, `C`, `C++`, `Zig`).
+//!
+//! Provides the canonical C ABI contract, zero-copy per-frame `FrameContextSlab`, batched
+//! transform exchange, `"name"` custom section parsing, VM-agnostic host dispatch, and
+//! feature-isolated interpreter (`backend-wasmi`) execution.
+
+pub mod abi_contract;
+pub mod host_dispatch;
+pub mod types;
+pub mod wasm_sections;
+#[cfg(feature = "backend-wasmi")]
+pub mod wasmi_backend;
+
+#[cfg(test)]
+mod tests;
+
+pub use abi_contract::{
+    AEON_IMPORT_MODULE, EXPORT_APPLY_PROPERTY, EXPORT_DESCRIBE_PROPERTIES,
+    EXPORT_DESERIALIZE_FIELDS, EXPORT_FRAME_CONTEXT_PTR, EXPORT_HOST_SCRATCH_PTR, EXPORT_MEMORY,
+    EXPORT_ON_COLLISION_ENTER, EXPORT_ON_COLLISION_EXIT, EXPORT_ON_CUSTOM_CALL, EXPORT_ON_DESTROY,
+    EXPORT_ON_FIXED_UPDATE, EXPORT_ON_LATE_UPDATE, EXPORT_ON_SIGNAL, EXPORT_ON_START,
+    EXPORT_ON_TIMER, EXPORT_ON_TRIGGER_ENTER, EXPORT_ON_TRIGGER_EXIT, EXPORT_ON_UPDATE,
+    EXPORT_ON_VALIDATE, EXPORT_READ_PROPERTY, EXPORT_SERIALIZE_FIELDS, decode_property_descriptors,
+    decode_state_snapshot, encode_state_snapshot, keycode_from_abi, mouse_button_from_abi,
+};
+pub use host_dispatch::{
+    HostQueryResult, HostStateBuffer, HostWorldQuery, Vec3CommandKind, populate_frame_slab,
+    resolve_world_query,
+};
+pub use types::{
+    BatchTransformEntry, FrameContextSlab, FrameSlabAxisConfig, WasmRaycastHit, WasmSandboxLimits,
+    WasmTrapReport, WasmVmPreference,
+};
+pub use wasm_sections::WasmDebugNames;
+#[cfg(feature = "backend-wasmi")]
+pub use wasmi_backend::WasmiBackend;

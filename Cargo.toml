@@ -21,6 +21,7 @@ members = [
     "crates/ae_renderer",
     "crates/ae_plugin_api",
     "crates/ae_scripting",
+    "crates/ae_scripting_wasm",
     "crates/ae_post_process",
     "crates/ae_editor",
     "crates/ae_editor_ui",
