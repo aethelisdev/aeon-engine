@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Structured compiler diagnostic parsers extracting `(file, line, column, message)` tuples
-//! from Cargo JSON output (`--message-format=json`), `clang`/`clang++`, and `zig`.
+//! from Cargo JSON output (`--message-format=json`) and fallback `stderr` diagnostics.
 
 use crate::toolchain::CompiledScriptLanguage;
 use serde_json::Value;
@@ -93,23 +93,6 @@ pub fn parse_cargo_json_diagnostics(stdout: &str, stderr: &str) -> Vec<ScriptCom
 
     if out.is_empty() {
         parse_cargo_stderr_fallback(stderr, &mut out);
-    }
-    out
-}
-
-/// Parses standard Clang (`clang` / `clang++`) and Zig (`zig build-lib`) error streams structured
-/// as `<file>:<line>:<column>: <severity>: <message>` (safe on Windows `C:\...` drive prefixes).
-#[must_use]
-pub fn parse_clang_or_zig_diagnostics(
-    stderr: &str,
-    language: CompiledScriptLanguage,
-) -> Vec<ScriptCompileDiagnostic> {
-    let mut out = Vec::new();
-    for raw_line in stderr.lines() {
-        let trimmed = raw_line.trim();
-        if let Some(diag) = parse_colon_triple_diagnostic(trimmed, language) {
-            out.push(diag);
-        }
     }
     out
 }

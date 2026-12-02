@@ -78,7 +78,7 @@ pub struct LiveScriptCompiler {
 
 impl LiveScriptCompiler {
     /// Starts recursive filesystem watching on `<project_root>/Scripts` and spawns the single
-    /// background compiler worker thread using OS compilers (`cargo`, `clang`, `clang++`, `zig`).
+    /// background compiler worker thread invoking `cargo build --target wasm32-unknown-unknown`.
     pub fn start(
         paths: ScriptWorkspacePaths,
         config: LiveCompilerConfig,
@@ -250,10 +250,6 @@ fn enqueue_filtered_paths(shared: &Arc<SharedCoordinator>, paths: &[PathBuf]) ->
 
 fn merge_batch(dst: &mut PendingChangeBatch, src: PendingChangeBatch) {
     dst.rebuild_rust |= src.rebuild_rust;
-    dst.rebuild_all_c_cpp |= src.rebuild_all_c_cpp;
-    dst.c_units.extend(src.c_units);
-    dst.cpp_units.extend(src.cpp_units);
-    dst.zig_units.extend(src.zig_units);
 }
 
 fn compiler_worker_loop(

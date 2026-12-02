@@ -4,13 +4,10 @@
 //! Tests for source/derived path filtering, diagnostic parsing, single-worker `dirty_rerun`
 //! coalescing, shared-module atomic multi-`.wasm` batching, and recursive `notify` immunity.
 
-use super::diagnostics::{
-    CompileDiagnosticSeverity, parse_cargo_json_diagnostics, parse_clang_or_zig_diagnostics,
-};
+use super::diagnostics::{CompileDiagnosticSeverity, parse_cargo_json_diagnostics};
 use super::filter::{PendingChangeBatch, is_relevant_event_kind, is_watched_source_path};
 use super::runner::{CommandExecutionOutput, CompilerExecutor};
 use super::watcher::{LiveCompileEvent, LiveCompilerConfig, LiveScriptCompiler};
-use crate::toolchain::CompiledScriptLanguage;
 use crate::workspace_gen::generate_workspace_manifests;
 use crate::workspace_gen::paths::ScriptWorkspacePaths;
 use notify::EventKind;
@@ -33,25 +30,23 @@ fn test_filter_allows_sources_only_and_strictly_blocks_derived_outputs() {
     for ok in [
         "Scripts/crates/player/src/lib.rs",
         "Scripts/Cargo.toml",
-        "Scripts/c/bullet.c",
-        "Scripts/c/shared.h",
-        "Scripts/cpp/turret.cpp",
-        "Scripts/cpp/turret.hpp",
-        "Scripts/zig/sensor.zig",
+        "Scripts/crates/player/Cargo.toml",
     ] {
         assert!(is_watched_source_path(Path::new(ok)), "should allow {ok}");
     }
 
-    // Derived build dirs, outputs, editor temp backups, and access events must NEVER pass.
+    // Derived build dirs, outputs, non-Rust files, editor backups, and access events must NEVER pass.
     for blocked in [
         "Intermediate/script_target/wasm32-unknown-unknown/debug/player.wasm",
         "Scripts/target/debug/player.d",
         "Scripts/.cargo_target/lib.rmeta",
         "Scripts/.aeon/sdk/rust/lib.rs",
-        "Scripts/c/bullet.o",
         "Scripts/crates/player/target/foo.rs",
         "Scripts/crates/player/src/.#lib.rs",
         "Scripts/crates/player/src/lib.rs~",
+        "Scripts/legacy/helper.c",
+        "Scripts/legacy/helper.cpp",
+        "Scripts/legacy/helper.zig",
     ] {
         assert!(
             !is_watched_source_path(Path::new(blocked)),
@@ -66,7 +61,7 @@ fn test_filter_allows_sources_only_and_strictly_blocks_derived_outputs() {
 }
 
 #[test]
-fn test_diagnostic_parsers_extract_file_line_column_for_cargo_clang_and_zig() {
+fn test_diagnostic_parsers_extract_file_line_column_for_cargo_and_stderr_fallback() {
     let cargo_json = concat!(
         r#"{"reason":"compiler-message","message":{"level":"error","message":"cannot find value `x` in this scope","spans":[{"file_name":"crates/player/src/lib.rs","line_start":18,"column_start":12,"is_primary":true}]}}"#,
         "\n",
@@ -87,23 +82,22 @@ fn test_diagnostic_parsers_extract_file_line_column_for_cargo_clang_and_zig() {
     assert_eq!(toml_diags.len(), 1);
     assert_eq!(toml_diags[0].severity, CompileDiagnosticSeverity::Error);
 
-    // Windows drive prefix C:\... + Unix paths for Clang/Zig.
-    let clang_err = "C:\\Proj\\Scripts\\c\\turret.c:42:9: error: use of undeclared identifier 'foo'\n\
-                     /home/dev/Scripts/c/turret.c:7:1: warning: unused parameter 'dt'\n";
-    let c_diags = parse_clang_or_zig_diagnostics(clang_err, CompiledScriptLanguage::C);
-    assert_eq!(c_diags.len(), 2);
-    assert_eq!(c_diags[0].file, "C:\\Proj\\Scripts\\c\\turret.c");
-    assert_eq!(c_diags[0].line, 42);
-    assert_eq!(c_diags[0].column, 9);
-    assert_eq!(c_diags[0].severity, CompileDiagnosticSeverity::Error);
-    assert_eq!(c_diags[1].severity, CompileDiagnosticSeverity::Warning);
-
-    let zig_err = "zig/sensor.zig:11:15: error: expected type 'f32', found 'comptime_int'\n";
-    let z_diags = parse_clang_or_zig_diagnostics(zig_err, CompiledScriptLanguage::Zig);
-    assert_eq!(z_diags.len(), 1);
-    assert_eq!(z_diags[0].language, CompiledScriptLanguage::Zig);
-    assert_eq!(z_diags[0].line, 11);
-    assert_eq!(z_diags[0].column, 15);
+    // Windows drive prefix C:\... + Unix paths in non-JSON rustc stderr fallback.
+    let stderr_fallback = "C:\\Proj\\Scripts\\crates\\player\\src\\lib.rs:42:9: error: expected `;`\n\
+                           /home/dev/Scripts/crates/player/src/lib.rs:7:1: warning: unused variable\n";
+    let fallback_diags = parse_cargo_json_diagnostics("", stderr_fallback);
+    assert_eq!(fallback_diags.len(), 2);
+    assert_eq!(
+        fallback_diags[0].file,
+        "C:\\Proj\\Scripts\\crates\\player\\src\\lib.rs"
+    );
+    assert_eq!(fallback_diags[0].line, 42);
+    assert_eq!(fallback_diags[0].column, 9);
+    assert_eq!(fallback_diags[0].severity, CompileDiagnosticSeverity::Error);
+    assert_eq!(
+        fallback_diags[1].severity,
+        CompileDiagnosticSeverity::Warning
+    );
 }
 
 #[test]
@@ -155,35 +149,6 @@ fn test_dirty_rerun_coalescing_and_atomic_shared_wasm_batch_packaging() {
                 // Cycle 2 (`dirty_rerun`) emits alpha V2 while leaving beta V1 untouched.
                 let _ = fs::write(self.wasm_dir.join("alpha.wasm"), b"\x00asmALPHA_V2");
             }
-            CommandExecutionOutput {
-                success: true,
-                stdout: String::new(),
-                stderr: String::new(),
-            }
-        }
-
-        fn compile_c_or_cpp(
-            &self,
-            _paths: &ScriptWorkspacePaths,
-            _source_file: &Path,
-            _output_wasm: &Path,
-            _is_cpp: bool,
-            _release: bool,
-        ) -> CommandExecutionOutput {
-            CommandExecutionOutput {
-                success: true,
-                stdout: String::new(),
-                stderr: String::new(),
-            }
-        }
-
-        fn compile_zig(
-            &self,
-            _paths: &ScriptWorkspacePaths,
-            _source_file: &Path,
-            _output_wasm: &Path,
-            _release: bool,
-        ) -> CommandExecutionOutput {
             CommandExecutionOutput {
                 success: true,
                 stdout: String::new(),
@@ -287,33 +252,6 @@ fn test_real_notify_watcher_ignores_wasm_and_builds_source_save() {
             _release: bool,
         ) -> CommandExecutionOutput {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            CommandExecutionOutput {
-                success: true,
-                stdout: String::new(),
-                stderr: String::new(),
-            }
-        }
-        fn compile_c_or_cpp(
-            &self,
-            _paths: &ScriptWorkspacePaths,
-            _source_file: &Path,
-            _output_wasm: &Path,
-            _is_cpp: bool,
-            _release: bool,
-        ) -> CommandExecutionOutput {
-            CommandExecutionOutput {
-                success: true,
-                stdout: String::new(),
-                stderr: String::new(),
-            }
-        }
-        fn compile_zig(
-            &self,
-            _paths: &ScriptWorkspacePaths,
-            _source_file: &Path,
-            _output_wasm: &Path,
-            _release: bool,
-        ) -> CommandExecutionOutput {
             CommandExecutionOutput {
                 success: true,
                 stdout: String::new(),

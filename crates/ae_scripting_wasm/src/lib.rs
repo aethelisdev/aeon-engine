@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Sandboxed WebAssembly scripting runtime for compiled languages (`Rust`, `C`, `C++`, `Zig`).
+//! Sandboxed WebAssembly scripting runtime for `#![no_std]` Rust guest scripts.
 //!
 //! Provides the canonical C ABI contract, zero-copy per-frame `FrameContextSlab`, batched
 //! transform exchange, `"name"` custom section parsing, VM-agnostic host dispatch, and

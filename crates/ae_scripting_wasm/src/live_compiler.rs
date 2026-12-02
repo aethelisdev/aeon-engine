@@ -3,7 +3,7 @@
 
 //! Recursive filesystem watcher (`notify`), debounced single-worker `dirty_rerun` compiler
 //! coordinator, atomic workspace `.wasm` artifact packaging, and `(file, line, column)` error
-//! parser (`Cargo` JSON, `clang`/`clang++`, `zig`).
+//! parser (`Cargo` JSON and `rustc` fallback).
 
 pub mod diagnostics;
 pub mod filter;
@@ -15,7 +15,6 @@ mod tests;
 
 pub use diagnostics::{
     CompileDiagnosticSeverity, ScriptCompileDiagnostic, parse_cargo_json_diagnostics,
-    parse_clang_or_zig_diagnostics,
 };
 pub use filter::{
     ALLOWED_SOURCE_EXTENSIONS, DENIED_ARTIFACT_EXTENSIONS, PendingChangeBatch,

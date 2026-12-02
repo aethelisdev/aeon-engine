@@ -3,20 +3,17 @@
 
 //! Strict filesystem event and source-path filtering preventing self-triggering compiler loops.
 //!
-//! Only editable script sources (`.rs`, `.toml`, `.c`, `.h`, `.cpp`, `.hpp`, `.zig`) pass through;
+//! Only editable Rust script sources and manifests (`.rs`, `.toml`) pass through;
 //! generated targets (`Intermediate/`, `.cargo_target/`, `target/`), build outputs (`.wasm`, `.d`,
 //! `.rmeta`, `.o`), and read-only access events are unconditionally dropped.
 
 use crate::workspace_gen::paths::EXCLUDED_SCRIPT_SCAN_DIRS;
 use notify::EventKind;
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// Editable source and manifest extensions allowed to schedule script compilation.
-pub const ALLOWED_SOURCE_EXTENSIONS: &[&str] = &[
-    "rs", "toml", "c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx", "zig",
-];
+/// Editable source and manifest extensions allowed to schedule Rust WASM script compilation.
+pub const ALLOWED_SOURCE_EXTENSIONS: &[&str] = &["rs", "toml"];
 
 /// Derived compilation artifact extensions that MUST NEVER re-trigger file watching.
 pub const DENIED_ARTIFACT_EXTENSIONS: &[&str] = &[
@@ -75,33 +72,21 @@ pub fn is_watched_source_path(path: &Path) -> bool {
     ALLOWED_SOURCE_EXTENSIONS.contains(&ext.as_str())
 }
 
-/// Coalesced set of dirty script languages and source units accumulated between build cycles.
+/// Coalesced set of dirty script compilation flags accumulated between build cycles.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PendingChangeBatch {
     /// True when any `.rs` or `Cargo.toml` file changed, triggering a workspace Cargo WASM build.
     pub rebuild_rust: bool,
-    /// True when any `.c` header (`.h`/`.hpp`/`.hh`/`.hxx`) changed, triggering all C/C++ scripts.
-    pub rebuild_all_c_cpp: bool,
-    /// Specific dirty C translation units touched since the last cycle.
-    pub c_units: BTreeSet<PathBuf>,
-    /// Specific dirty C++ translation units touched since the last cycle.
-    pub cpp_units: BTreeSet<PathBuf>,
-    /// Specific dirty Zig translation units touched since the last cycle.
-    pub zig_units: BTreeSet<PathBuf>,
 }
 
 impl PendingChangeBatch {
     /// Returns `true` when no pending script compilation work has been recorded.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         !self.rebuild_rust
-            && !self.rebuild_all_c_cpp
-            && self.c_units.is_empty()
-            && self.cpp_units.is_empty()
-            && self.zig_units.is_empty()
     }
 
-    /// Classifies `path` and marks the matching toolchain inputs dirty if `path` passes filtering.
+    /// Classifies `path` and marks Cargo rebuild dirty if `path` passes Rust source filtering.
     ///
     /// Returns `true` if the path was accepted as a valid script source change.
     pub fn record_path(&mut self, path: &Path) -> bool {
@@ -120,27 +105,11 @@ impl PendingChangeBatch {
                 self.rebuild_rust = true;
                 true
             }
-            "h" | "hpp" | "hh" | "hxx" => {
-                self.rebuild_all_c_cpp = true;
-                true
-            }
-            "c" => {
-                self.c_units.insert(path.to_path_buf());
-                true
-            }
-            "cpp" | "cc" | "cxx" => {
-                self.cpp_units.insert(path.to_path_buf());
-                true
-            }
-            "zig" => {
-                self.zig_units.insert(path.to_path_buf());
-                true
-            }
             _ => false,
         }
     }
 
-    /// Marks every existing Rust, C, C++, and Zig script source under `scripts_dir` for compilation.
+    /// Marks any existing Rust script workspace under `scripts_dir` for compilation.
     pub fn mark_full_workspace(&mut self, scripts_dir: &Path) {
         if scripts_dir.join("Cargo.toml").is_file() {
             self.rebuild_rust = true;
