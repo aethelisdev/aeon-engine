@@ -248,6 +248,18 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         Gameplay,
         ae_plugin_api::DestructibleTarget
     ),
+    builtin_entry!(
+        "ScriptStack",
+        "Script Stack",
+        Gameplay,
+        ae_plugin_api::ScriptStack
+    ),
+    builtin_entry!(
+        "ScriptTag",
+        "Script Tag",
+        Gameplay,
+        ae_plugin_api::ScriptTag
+    ),
     // 3. Rendering, LOD & Illumination Components
     builtin_entry!(
         "CameraRig",
@@ -392,8 +404,8 @@ mod tests {
     fn test_all_builtin_components_spawn_detect_and_remove() {
         assert_eq!(
             BUILTIN_COMPONENTS.len(),
-            35,
-            "Built-in catalog must contain exactly 35 attachable ECS components"
+            37,
+            "Built-in catalog must contain exactly 37 attachable ECS components"
         );
 
         for entry in BUILTIN_COMPONENTS {
