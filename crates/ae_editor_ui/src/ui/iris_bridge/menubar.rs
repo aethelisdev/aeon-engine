@@ -7,9 +7,9 @@
 //! Window, Help) and elevated floating dropdown popup cascades using 100% pure
 //! declarative [`irisui::workbench::MenuBarDescriptor`] and [`irisui::workbench::ActionBus`].
 
-use crate::ui::EngineUiAction;
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
 use crate::ui::panel_layout::PanelId;
+use crate::ui::{EditorScriptingStatus, EngineUiAction};
 use irisui::prelude::*;
 use irisui::workbench::{
     MenuBarBrandingDescriptor, MenuBarDescriptor, MenuSectionDescriptor, WorkbenchUiScopeExt,
@@ -54,6 +54,21 @@ const VIEW_PANELS: [(PanelId, &str); 8] = [
     (PanelId::UiDesigner, "UI Designer"),
 ];
 
+/// Snapshot of editor state rendered by [`build_top_menu_bar`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TopMenuBarState {
+    /// Active visibility bitmask corresponding to [`VIEW_PANEL_IDS`].
+    pub view_panel_mask: u64,
+    /// `true` when editor undo history is non-empty.
+    pub can_undo: bool,
+    /// `true` when editor redo history is non-empty.
+    pub can_redo: bool,
+    /// `true` during Edit mode; `false` during Play mode.
+    pub is_editing: bool,
+    /// Live script compilation badge and Play pause/step indicator state.
+    pub scripting_status: EditorScriptingStatus,
+}
+
 /// Declaratively constructs and renders the top application menu bar into the provided [`UiScope`].
 ///
 /// Directly emits strongly-typed [`EngineUiAction`] commands and opens declarative modals without
@@ -61,15 +76,11 @@ const VIEW_PANELS: [(PanelId, &str); 8] = [
 pub fn build_top_menu_bar(
     scope: &mut UiScope<'_>,
     screen_width: f32,
-    view_panel_mask: u64,
-    can_undo: bool,
-    can_redo: bool,
-    is_editing: bool,
+    state: TopMenuBarState,
     action_bus: &mut irisui::workbench::ActionBus<EngineUiAction>,
 ) -> Option<UiTag> {
     (
-        build_workbench_menubar_descriptor(view_panel_mask, can_undo, can_redo, is_editing)
-            .render_into(scope, screen_width, action_bus),
+        build_workbench_menubar_descriptor(state).render_into(scope, screen_width, action_bus),
         render_about_modal_if_active(scope),
     )
         .0
@@ -105,10 +116,7 @@ pub fn render_about_modal_if_active(scope: &mut UiScope<'_>) {
 /// Constructs a strongly-typed [`MenuBarDescriptor`] representing the engine's application menu bar.
 #[must_use]
 pub fn build_workbench_menubar_descriptor(
-    view_panel_mask: u64,
-    can_undo: bool,
-    can_redo: bool,
-    is_editing: bool,
+    state: TopMenuBarState,
 ) -> MenuBarDescriptor<EngineUiAction> {
     attach_right_controls(
         MenuBarDescriptor::new()
@@ -119,11 +127,12 @@ pub fn build_workbench_menubar_descriptor(
                 28.0,
             ))
             .with_menu(file_menu_descriptor())
-            .with_menu(edit_menu_descriptor(can_undo, can_redo))
-            .with_menu(view_menu_descriptor(view_panel_mask))
-            .with_menu(window_menu_descriptor(view_panel_mask))
+            .with_menu(edit_menu_descriptor(state.can_undo, state.can_redo))
+            .with_menu(view_menu_descriptor(state.view_panel_mask))
+            .with_menu(window_menu_descriptor(state.view_panel_mask))
             .with_menu(help_menu_descriptor()),
-        is_editing,
+        state.is_editing,
+        state.scripting_status,
     )
 }
 
@@ -238,25 +247,69 @@ fn help_menu_descriptor() -> MenuSectionDescriptor<EngineUiAction> {
     )
 }
 
-/// Attaches play/stop mode toggles and window management controls to the menubar.
+/// Conditionally attaches the live background script compilation indicator badge.
+fn attach_compile_badge(
+    descriptor: MenuBarDescriptor<EngineUiAction>,
+    is_compiling: bool,
+) -> MenuBarDescriptor<EngineUiAction> {
+    if is_compiling {
+        descriptor.with_status_badge(
+            "⟳ Compiling...",
+            Color::rgba(0.14, 0.22, 0.36, 0.96),
+            Color::hex("#67E8F9"),
+        )
+    } else {
+        descriptor
+    }
+}
+
+/// Attaches compilation badge, play/pause/step/stop toggles, and window controls to the menubar.
 fn attach_right_controls(
     descriptor: MenuBarDescriptor<EngineUiAction>,
     is_editing: bool,
+    scripting_status: EditorScriptingStatus,
 ) -> MenuBarDescriptor<EngineUiAction> {
     (if is_editing {
-        descriptor.with_command_button(
+        attach_compile_badge(descriptor, scripting_status.is_script_compiling).with_command_button(
             "▶ Play",
             Color::hex("#228b22"),
             Color::WHITE,
             EngineUiAction::ChangeMode(ae_core::modules::EngineMode::Play),
         )
+    } else if scripting_status.is_play_paused {
+        attach_compile_badge(descriptor, scripting_status.is_script_compiling)
+            .with_command_button(
+                "▶ Resume",
+                Color::hex("#228b22"),
+                Color::WHITE,
+                EngineUiAction::SetPlayPaused(false),
+            )
+            .with_command_button(
+                "⏭ Step",
+                Color::hex("#2563EB"),
+                Color::WHITE,
+                EngineUiAction::StepPlayFrame,
+            )
+            .with_command_button(
+                "⏹ Stop",
+                Color::hex("#dc2626"),
+                Color::WHITE,
+                EngineUiAction::ChangeMode(ae_core::modules::EngineMode::Edit),
+            )
     } else {
-        descriptor.with_command_button(
-            "⏹ Stop",
-            Color::hex("#dc2626"),
-            Color::WHITE,
-            EngineUiAction::ChangeMode(ae_core::modules::EngineMode::Edit),
-        )
+        attach_compile_badge(descriptor, scripting_status.is_script_compiling)
+            .with_command_button(
+                "⏸ Pause",
+                Color::hex("#D97706"),
+                Color::WHITE,
+                EngineUiAction::SetPlayPaused(true),
+            )
+            .with_command_button(
+                "⏹ Stop",
+                Color::hex("#dc2626"),
+                Color::WHITE,
+                EngineUiAction::ChangeMode(ae_core::modules::EngineMode::Edit),
+            )
     })
     .with_window_control("—", false, WINDOW_CONTROL_TAG_MINIMIZE)
     .with_window_control("□", false, WINDOW_CONTROL_TAG_MAXIMIZE)
@@ -279,10 +332,13 @@ mod tests {
         let clicked = build_top_menu_bar(
             &mut scope,
             1920.0,
-            view_panel_mask,
-            true,
-            false,
-            true,
+            TopMenuBarState {
+                view_panel_mask,
+                can_undo: true,
+                can_redo: false,
+                is_editing: true,
+                scripting_status: EditorScriptingStatus::default(),
+            },
             &mut action_bus,
         );
 
@@ -306,10 +362,13 @@ mod tests {
         let _ = build_top_menu_bar(
             &mut scope,
             1920.0,
-            view_panel_mask,
-            true,
-            false,
-            true,
+            TopMenuBarState {
+                view_panel_mask,
+                can_undo: true,
+                can_redo: false,
+                is_editing: true,
+                scripting_status: EditorScriptingStatus::default(),
+            },
             &mut action_bus,
         );
 
@@ -333,10 +392,13 @@ mod tests {
             let _ = build_top_menu_bar(
                 &mut scope,
                 1920.0,
-                view_panel_mask,
-                true,
-                false,
-                true,
+                TopMenuBarState {
+                    view_panel_mask,
+                    can_undo: true,
+                    can_redo: false,
+                    is_editing: true,
+                    scripting_status: EditorScriptingStatus::default(),
+                },
                 &mut action_bus,
             );
         }
@@ -419,10 +481,13 @@ mod tests {
         let clicked = build_top_menu_bar(
             &mut scope,
             1920.0,
-            view_panel_mask,
-            true,
-            false,
-            true,
+            TopMenuBarState {
+                view_panel_mask,
+                can_undo: true,
+                can_redo: false,
+                is_editing: true,
+                scripting_status: EditorScriptingStatus::default(),
+            },
             &mut action_bus,
         );
 
@@ -458,10 +523,13 @@ mod tests {
             let _ = build_top_menu_bar(
                 &mut scope,
                 1920.0,
-                view_panel_mask,
-                true,
-                false,
-                true,
+                TopMenuBarState {
+                    view_panel_mask,
+                    can_undo: true,
+                    can_redo: false,
+                    is_editing: true,
+                    scripting_status: EditorScriptingStatus::default(),
+                },
                 &mut action_bus,
             );
         }
@@ -494,10 +562,13 @@ mod tests {
             let _ = build_top_menu_bar(
                 &mut scope,
                 1920.0,
-                view_panel_mask,
-                true,
-                false,
-                true,
+                TopMenuBarState {
+                    view_panel_mask,
+                    can_undo: true,
+                    can_redo: false,
+                    is_editing: true,
+                    scripting_status: EditorScriptingStatus::default(),
+                },
                 &mut action_bus,
             );
         }
@@ -602,6 +673,90 @@ mod tests {
         assert!(
             !tree.is_modal_open(ABOUT_MODAL_TAG.raw()),
             "Clicking outside on the backdrop scrim MUST dismiss the modal"
+        );
+    }
+
+    #[test]
+    fn test_menu_bar_renders_compiling_badge_and_pause_step_controls() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("Root node creation must succeed");
+        let dock_state = crate::ui::panel_layout::create_default_dock_state();
+        let view_panel_mask = dock_state.tab_visibility_mask(&VIEW_PANEL_IDS);
+        let mut action_bus = irisui::workbench::ActionBus::new();
+
+        // 1. Play mode running (unpaused) + Compiling... badge active -> shows Pause + Stop (no Step).
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            let _ = build_top_menu_bar(
+                &mut scope,
+                1920.0,
+                TopMenuBarState {
+                    view_panel_mask,
+                    can_undo: false,
+                    can_redo: false,
+                    is_editing: false,
+                    scripting_status: EditorScriptingStatus {
+                        is_play_paused: false,
+                        is_script_compiling: true,
+                    },
+                },
+                &mut action_bus,
+            );
+        }
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.text.as_deref() == Some("⟳ Compiling...") && !n.interactive),
+            "Compiling badge must appear as non-interactive label"
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.text.as_deref() == Some("⏸ Pause"))
+        );
+        assert!(
+            !tree
+                .iter()
+                .any(|(_, n)| n.text.as_deref() == Some("⏭ Step")),
+            "Step button must remain hidden while Play is unpaused"
+        );
+
+        // 2. Play mode paused -> clicking Step emits EngineUiAction::StepPlayFrame.
+        tree.clear();
+        let root = tree.create_root().expect("Root node creation must succeed");
+        let step_tag = UiTag::from_str("menubar.right").child("⏭ Step").raw();
+        tree.event_state.frame_clicked_tag = Some(step_tag);
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            let _ = build_top_menu_bar(
+                &mut scope,
+                1920.0,
+                TopMenuBarState {
+                    view_panel_mask,
+                    can_undo: false,
+                    can_redo: false,
+                    is_editing: false,
+                    scripting_status: EditorScriptingStatus {
+                        is_play_paused: true,
+                        is_script_compiling: false,
+                    },
+                },
+                &mut action_bus,
+            );
+        }
+        assert!(
+            !tree
+                .iter()
+                .any(|(_, n)| n.text.as_deref() == Some("⟳ Compiling...")),
+            "Compiling badge must hide when compilation finishes"
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.text.as_deref() == Some("▶ Resume"))
+        );
+        let emitted: Vec<_> = action_bus.drain().collect();
+        assert!(
+            emitted
+                .iter()
+                .any(|a| matches!(a, EngineUiAction::StepPlayFrame))
         );
     }
 }

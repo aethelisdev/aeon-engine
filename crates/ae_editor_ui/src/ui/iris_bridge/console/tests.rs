@@ -55,18 +55,24 @@ fn test_console_contains_ignore_case_and_log_counts() {
             target: "a".to_string(),
             msg: "err".to_string(),
             timestamp: "00:00:00".to_string(),
+            source_file: None,
+            source_line: None,
         },
         ConsoleEntry {
             level: log::Level::Warn,
             target: "a".to_string(),
             msg: "wrn".to_string(),
             timestamp: "00:00:01".to_string(),
+            source_file: None,
+            source_line: None,
         },
         ConsoleEntry {
             level: log::Level::Trace,
             target: "a".to_string(),
             msg: "trc".to_string(),
             timestamp: "00:00:02".to_string(),
+            source_file: None,
+            source_line: None,
         },
     ];
     let counts = ConsoleLogCounts::from_entries(&entries);
@@ -109,12 +115,16 @@ fn test_console_virtualized_empty_and_matching() {
             target: "ae_engine".to_string(),
             msg: "Engine started".to_string(),
             timestamp: "12:00:00".to_string(),
+            source_file: None,
+            source_line: None,
         },
         ConsoleEntry {
             level: log::Level::Error,
             target: "ae_audio".to_string(),
             msg: "Device disconnected".to_string(),
             timestamp: "12:00:01".to_string(),
+            source_file: None,
+            source_line: None,
         },
     ];
 
@@ -131,7 +141,7 @@ fn test_console_virtualized_empty_and_matching() {
     assert_eq!(max_scroll, 0.0);
     let row_count = tree
         .iter()
-        .filter(|(_, n)| n.tag == CONSOLE_TAG_ROW)
+        .filter(|(_, n)| n.name.as_deref() == Some("LogRow"))
         .count();
     assert_eq!(
         row_count, 1,
@@ -151,7 +161,7 @@ fn test_console_virtualized_empty_and_matching() {
     );
     let all_row_count = tree_all
         .iter()
-        .filter(|(_, n)| n.tag == CONSOLE_TAG_ROW)
+        .filter(|(_, n)| n.name.as_deref() == Some("LogRow"))
         .count();
     assert_eq!(
         all_row_count, 2,
@@ -204,6 +214,8 @@ fn test_console_scrollbar_rendered_when_content_overflows() {
             level: log::Level::Info,
             target: "test".to_string(),
             msg: format!("Log entry {i}"),
+            source_file: None,
+            source_line: None,
         });
     }
 
@@ -431,12 +443,16 @@ fn test_console_auto_scroll_disabled_on_scroll_up_declarative_hook() {
             target: "ae_engine".to_string(),
             msg: "Frame 1".to_string(),
             timestamp: "00:00:01".to_string(),
+            source_file: None,
+            source_line: None,
         },
         ConsoleEntry {
             level: log::Level::Info,
             target: "ae_engine".to_string(),
             msg: "Frame 2".to_string(),
             timestamp: "00:00:02".to_string(),
+            source_file: None,
+            source_line: None,
         },
     ];
 
@@ -480,6 +496,8 @@ fn test_floating_console_toolbar_text_sections_not_culled() {
         target: "ae_engine".to_string(),
         msg: "Hello floating console".to_string(),
         timestamp: "12:00:00".to_string(),
+        source_file: None,
+        source_line: None,
     }];
 
     let mut dock_tree = DockTree::new();
@@ -540,6 +558,8 @@ fn test_console_toolbar_wraps_without_overlap_in_narrow_pane() {
         target: "ae_engine".to_string(),
         msg: "Narrow console log row".to_string(),
         timestamp: "12:00:00".to_string(),
+        source_file: None,
+        source_line: None,
     }];
     let mut state = ConsolePanelState::default();
     build_in_host(&mut tree, root, narrow_rect, |s| {
@@ -597,4 +617,118 @@ fn test_console_toolbar_wraps_without_overlap_in_narrow_pane() {
         vp_rect.y,
         toolbar_rect.bottom()
     );
+}
+
+#[test]
+fn test_console_clickable_diagnostic_row_emits_open_script_at_line() {
+    use super::panel::build_console_panel_interactive;
+    use super::types::console_row_tag;
+    use crate::ui::EngineUiAction;
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let entries = vec![
+        ConsoleEntry {
+            level: log::Level::Info,
+            target: "ae_engine".to_string(),
+            msg: "Plain message without file location".to_string(),
+            timestamp: "12:00:00".to_string(),
+            source_file: None,
+            source_line: None,
+        },
+        ConsoleEntry {
+            level: log::Level::Error,
+            target: "script-compiler".to_string(),
+            msg: "Scripts/crates/player/src/lib.rs:42 expected `;`".to_string(),
+            timestamp: "12:00:01".to_string(),
+            source_file: Some("Scripts/crates/player/src/lib.rs".to_string()),
+            source_line: Some(42),
+        },
+    ];
+
+    // Clicking plain row #0 without source_file must NOT emit OpenScriptAtLine.
+    tree.event_state.frame_clicked_tag = Some(console_row_tag(0));
+    let mut state = ConsolePanelState::default();
+    let mut bus = irisui::workbench::ActionBus::new();
+    build_in_host(&mut tree, root, Rect::new(0.0, 0.0, 800.0, 400.0), |s| {
+        build_console_panel_interactive(s, &mut state, &entries, None, &mut bus);
+    });
+    assert!(
+        bus.is_empty(),
+        "Plain log row without source must not emit navigation action"
+    );
+
+    // Clicking diagnostic row #1 with source_file must emit OpenScriptAtLine.
+    tree.clear();
+    let root = tree.create_root().expect("root node");
+    tree.event_state.frame_clicked_tag = Some(console_row_tag(1));
+    build_in_host(&mut tree, root, Rect::new(0.0, 0.0, 800.0, 400.0), |s| {
+        build_console_panel_interactive(s, &mut state, &entries, None, &mut bus);
+    });
+    let actions: Vec<_> = bus.drain().collect();
+    assert!(matches!(
+        actions.as_slice(),
+        [EngineUiAction::OpenScriptAtLine { path, line: Some(42) }]
+            if path == "Scripts/crates/player/src/lib.rs"
+    ));
+}
+
+#[test]
+fn test_console_watch_repl_emits_eval_only_with_valid_rhai_target_and_expression() {
+    use super::panel::build_console_panel_interactive;
+    use super::types::CONSOLE_TAG_WATCH_EVAL;
+    use crate::ui::EngineUiAction;
+
+    let mut world = ae_ecs::World::new();
+    let entity = world.spawn(());
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let mut state = ConsolePanelState::default();
+    state.watch_input.set_text("speed * 2.0");
+    let mut bus = irisui::workbench::ActionBus::new();
+
+    // Negative case 1: Clicking Eval when no Rhai target is selected emits nothing.
+    tree.event_state.frame_clicked_tag = Some(CONSOLE_TAG_WATCH_EVAL);
+    build_in_host(&mut tree, root, Rect::new(0.0, 0.0, 800.0, 400.0), |s| {
+        build_console_panel_interactive(s, &mut state, &[], None, &mut bus);
+    });
+    assert!(bus.is_empty());
+
+    // Negative case 2: Empty expression with valid target emits nothing.
+    tree.clear();
+    let root = tree.create_root().expect("root node");
+    state.watch_input.set_text("   ");
+    tree.event_state.frame_clicked_tag = Some(CONSOLE_TAG_WATCH_EVAL);
+    build_in_host(&mut tree, root, Rect::new(0.0, 0.0, 800.0, 400.0), |s| {
+        build_console_panel_interactive(
+            s,
+            &mut state,
+            &[],
+            Some((entity, 7, "Scripts/player.rhai")),
+            &mut bus,
+        );
+    });
+    assert!(bus.is_empty());
+
+    // Positive case: Non-empty expression + active Rhai target emits EvalScriptWatch.
+    tree.clear();
+    let root = tree.create_root().expect("root node");
+    state.watch_input.set_text("speed * 2.0");
+    tree.event_state.frame_clicked_tag = Some(CONSOLE_TAG_WATCH_EVAL);
+    build_in_host(&mut tree, root, Rect::new(0.0, 0.0, 800.0, 400.0), |s| {
+        build_console_panel_interactive(
+            s,
+            &mut state,
+            &[],
+            Some((entity, 7, "Scripts/player.rhai")),
+            &mut bus,
+        );
+    });
+    let actions: Vec<_> = bus.drain().collect();
+    assert!(matches!(
+        actions.as_slice(),
+        [EngineUiAction::EvalScriptWatch { entity: e, attachment_id: 7, expression }]
+            if *e == entity && expression == "speed * 2.0"
+    ));
 }

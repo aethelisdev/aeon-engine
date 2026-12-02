@@ -9,9 +9,11 @@
 use super::types::{
     CONSOLE_TAG_ROW, CONSOLE_TAG_SCROLLBAR_THUMB, CONSOLE_TAG_SCROLLBAR_TRACK,
     CONSOLE_TAG_VIEWPORT, ConsoleEntry, ConsoleFilterLevel, ConsoleLogLevel, ConsolePanelState,
-    sync_filtered_with_query,
+    console_row_tag, sync_filtered_with_query,
 };
+use crate::ui::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Standard height in physical pixels for a single console log row.
 pub const CONSOLE_ROW_HEIGHT: f32 = 26.0;
@@ -32,6 +34,7 @@ pub fn build_console_rows(
         &state.filtered_indices,
         &mut state.auto_scroll,
         state.search_input.text().is_empty(),
+        None,
     );
 }
 
@@ -42,6 +45,7 @@ pub(super) fn build_console_rows_fields(
     auto_scroll: &mut bool,
     filter: ConsoleFilterLevel,
     query: &str,
+    action_bus: Option<&mut ActionBus<EngineUiAction>>,
 ) {
     filtered_indices.clear();
     sync_filtered_with_query(filtered_indices, entries, filter, query);
@@ -51,7 +55,23 @@ pub(super) fn build_console_rows_fields(
         filtered_indices,
         auto_scroll,
         query.is_empty(),
+        action_bus,
     );
+}
+
+fn emit_open_source_for_entry(
+    action_bus: Option<&mut ActionBus<EngineUiAction>>,
+    entry: &ConsoleEntry,
+) {
+    action_bus
+        .zip(entry.source_file.as_ref())
+        .into_iter()
+        .for_each(|(bus, path)| {
+            bus.emit(EngineUiAction::OpenScriptAtLine {
+                path: path.clone(),
+                line: entry.source_line,
+            });
+        });
 }
 
 fn render_console_matching_rows(
@@ -60,6 +80,7 @@ fn render_console_matching_rows(
     matching_indices: &[usize],
     auto_scroll: &mut bool,
     search_empty: bool,
+    mut action_bus: Option<&mut ActionBus<EngineUiAction>>,
 ) {
     panel_scope
         .virtual_list(matching_indices.len(), CONSOLE_ROW_HEIGHT)
@@ -75,16 +96,38 @@ fn render_console_matching_rows(
             "No logs matching the search filter."
         })
         .render_item(|row_scope, filtered_idx| {
-            render_console_row(
+            render_console_row_entry(
                 row_scope,
-                convert_log_level(entries[matching_indices[filtered_idx]].level),
-                &entries[matching_indices[filtered_idx]].timestamp,
-                &entries[matching_indices[filtered_idx]].target,
-                &entries[matching_indices[filtered_idx]].msg,
-                false,
+                filtered_idx,
+                &entries[matching_indices[filtered_idx]],
                 !filtered_idx.is_multiple_of(2),
-            );
+            )
+            .on_click(|| {
+                emit_open_source_for_entry(
+                    action_bus.as_deref_mut(),
+                    &entries[matching_indices[filtered_idx]],
+                );
+            });
         });
+}
+
+fn render_console_row_entry(
+    row_scope: &mut UiScope<'_>,
+    filtered_idx: usize,
+    entry: &ConsoleEntry,
+    is_striped: bool,
+) -> WidgetResponse {
+    row_scope.log_row(
+        &LogRowDescriptor::new(
+            console_row_tag(filtered_idx),
+            convert_log_level(entry.level).badge(),
+            &entry.timestamp,
+            &entry.target,
+            &entry.msg,
+            is_striped,
+        )
+        .clickable(entry.source_file.is_some()),
+    )
 }
 
 /// Renders a single console log row inside the virtualized scroll viewport.

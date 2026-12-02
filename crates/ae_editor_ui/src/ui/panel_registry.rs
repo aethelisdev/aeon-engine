@@ -16,7 +16,7 @@ use crate::ui::iris_bridge::hierarchy::HierarchyPanelState;
 use crate::ui::iris_bridge::inspector::InspectorPanelState;
 use crate::ui::iris_bridge::material::MaterialPanelState;
 use crate::ui::iris_bridge::menubar::{
-    MENUBAR_HEIGHT, WINDOW_CONTROL_TAG_CLOSE, WINDOW_CONTROL_TAG_MAXIMIZE,
+    MENUBAR_HEIGHT, TopMenuBarState, WINDOW_CONTROL_TAG_CLOSE, WINDOW_CONTROL_TAG_MAXIMIZE,
     WINDOW_CONTROL_TAG_MINIMIZE, build_top_menu_bar,
 };
 use crate::ui::iris_bridge::preferences::PreferencesDialogState;
@@ -59,10 +59,13 @@ fn draw_editor_chrome<'frame>(
     build_top_menu_bar(
         scope,
         size.width,
-        ctx.data.view_panel_mask,
-        ctx.data.can_undo,
-        ctx.data.can_redo,
-        ctx.data.is_editing,
+        TopMenuBarState {
+            view_panel_mask: ctx.data.view_panel_mask,
+            can_undo: ctx.data.can_undo,
+            can_redo: ctx.data.can_redo,
+            is_editing: ctx.data.is_editing,
+            scripting_status: ctx.data.scripting_status,
+        },
         ctx.action_bus,
     );
     render_export_project_modal(scope, ctx.data.export_modal, ctx.action_bus);

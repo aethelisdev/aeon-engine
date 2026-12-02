@@ -45,8 +45,21 @@ pub const CONSOLE_TAG_TOOLBAR: u64 = UiTag::from_str("console.toolbar").raw();
 /// Semantic hit-testing tag for the Developer Console scrollable logs viewport.
 pub const CONSOLE_TAG_VIEWPORT: u64 = UiTag::from_str("console.viewport").raw();
 
-/// Semantic hit-testing tag for individual Developer Console log entry rows.
-pub const CONSOLE_TAG_ROW: u64 = UiTag::from_str("console.row").raw();
+/// Base semantic hit-testing tag for individual Developer Console log entry rows.
+pub const CONSOLE_TAG_ROW_BASE: UiTag = UiTag::from_str("console.row");
+/// Legacy base tag constant preserved for log row styling checks.
+pub const CONSOLE_TAG_ROW: u64 = CONSOLE_TAG_ROW_BASE.raw();
+/// Semantic hit-testing tag for the Console Rhai Watch/REPL expression input box.
+pub const CONSOLE_TAG_WATCH_INPUT: u64 = UiTag::from_str("console.watch.input").raw();
+/// Semantic hit-testing tag for the Console Rhai Watch/REPL evaluate button.
+pub const CONSOLE_TAG_WATCH_EVAL: u64 = UiTag::from_str("console.watch.eval").raw();
+
+/// Computes the deterministic per-row semantic [`UiTag`] for a visible Console entry index.
+#[inline]
+#[must_use]
+pub const fn console_row_tag(filtered_idx: usize) -> u64 {
+    UiTag::indexed(CONSOLE_TAG_ROW_BASE, filtered_idx as u64).raw()
+}
 
 /// Semantic hit-testing tag for the Developer Console scrollbar track.
 pub const CONSOLE_TAG_SCROLLBAR_TRACK: u64 = UiTag::from_str("console.scrollbar.track").raw();
@@ -278,6 +291,8 @@ pub fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
 pub struct ConsolePanelState {
     /// Search input text state managing log filter buffer, cursor, and selection.
     pub search_input: TextInputState,
+    /// Interactive Rhai Watch / REPL expression buffer evaluated against selected entities.
+    pub watch_input: TextInputState,
     /// Active log level severity filter.
     pub filter: ConsoleFilterLevel,
     /// Whether Developer Console automatically scrolls down when new logs arrive.
@@ -298,6 +313,7 @@ impl Default for ConsolePanelState {
     fn default() -> Self {
         Self {
             search_input: TextInputState::default(),
+            watch_input: TextInputState::default(),
             filter: ConsoleFilterLevel::All,
             auto_scroll: true,
             active_tab: ConsoleTab::Logs,
@@ -329,6 +345,8 @@ impl ConsolePanelState {
                             target: e.target.clone(),
                             msg: e.msg.clone(),
                             timestamp: e.timestamp.clone(),
+                            source_file: e.source_file.clone(),
+                            source_line: e.source_line,
                         })
                         .collect();
                     self.last_log_count = total;

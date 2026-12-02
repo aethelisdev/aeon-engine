@@ -12,12 +12,15 @@ use super::types::{
     CONSOLE_TAG_FILTER_ERROR, CONSOLE_TAG_FILTER_INFO, CONSOLE_TAG_FILTER_WARN,
     CONSOLE_TAG_SCRATCHPAD_CLEAR, CONSOLE_TAG_SCRATCHPAD_EDITOR, CONSOLE_TAG_SCRATCHPAD_RESET,
     CONSOLE_TAG_SEARCH_CLEAR, CONSOLE_TAG_SEARCH_INPUT, CONSOLE_TAG_TAB_LOGS,
-    CONSOLE_TAG_TAB_SCRATCHPAD, CONSOLE_TAG_TOOLBAR, ConsoleEntry, ConsoleFilterLevel,
-    ConsoleLogCounts, ConsolePanelState, ConsoleTab, DEFAULT_SCRATCHPAD_TEXT,
+    CONSOLE_TAG_TAB_SCRATCHPAD, CONSOLE_TAG_TOOLBAR, CONSOLE_TAG_WATCH_EVAL,
+    CONSOLE_TAG_WATCH_INPUT, ConsoleEntry, ConsoleFilterLevel, ConsoleLogCounts, ConsolePanelState,
+    ConsoleTab, DEFAULT_SCRATCHPAD_TEXT,
 };
+use crate::ui::EngineUiAction;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::panel_registry::EditorPanelContext;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 use std::fmt::Write;
 
 /// Height of the console header toolbar in physical pixels.
@@ -58,11 +61,30 @@ const CONSOLE_FILTER_SPECS: &[(ConsoleFilterLevel, f32, Color, u64)] = &[
 
 struct ConsoleViewMut<'a> {
     search_input: &'a mut TextInputState,
+    watch_input: &'a mut TextInputState,
     filter: &'a mut ConsoleFilterLevel,
     auto_scroll: &'a mut bool,
     active_tab: &'a mut ConsoleTab,
     scratchpad_state: &'a mut MultilineTextState,
     filtered_indices: &'a mut Vec<usize>,
+}
+
+fn resolve_selected_rhai_watch_target(
+    world: &ae_ecs::World,
+    selected_entity: Option<ae_ecs::Entity>,
+) -> Option<(ae_ecs::Entity, u64, String)> {
+    selected_entity.and_then(|entity| {
+        world
+            .inspect::<ae_plugin_api::ScriptStack, _>(entity, |stack| {
+                stack
+                    .entries
+                    .iter()
+                    .find(|entry| entry.language == ae_plugin_api::ScriptLanguageKind::Rhai)
+                    .map(|entry| (entity, entry.attachment_id, entry.script_path.clone()))
+            })
+            .ok()
+            .flatten()
+    })
 }
 
 #[inline]
@@ -79,6 +101,7 @@ impl ConsolePanelState {
             scope,
             ConsoleViewMut {
                 search_input: &mut self.search_input,
+                watch_input: &mut self.watch_input,
                 filter: &mut self.filter,
                 auto_scroll: &mut self.auto_scroll,
                 active_tab: &mut self.active_tab,
@@ -86,6 +109,13 @@ impl ConsolePanelState {
                 filtered_indices: &mut self.filtered_indices,
             },
             &self.entries,
+            resolve_selected_rhai_watch_target(
+                ctx.data.world,
+                ctx.data.editor_state.primary_selected(),
+            )
+            .as_ref()
+            .map(|(ent, att_id, path)| (*ent, *att_id, path.as_str())),
+            Some(ctx.action_bus),
             Some(ctx.notifier),
         );
     }
@@ -111,6 +141,7 @@ pub fn build_console_panel_notified(
         scope,
         ConsoleViewMut {
             search_input: &mut state.search_input,
+            watch_input: &mut state.watch_input,
             filter: &mut state.filter,
             auto_scroll: &mut state.auto_scroll,
             active_tab: &mut state.active_tab,
@@ -118,7 +149,35 @@ pub fn build_console_panel_notified(
             filtered_indices: &mut state.filtered_indices,
         },
         entries,
+        None,
+        None,
         notifier,
+    );
+}
+
+#[cfg(test)]
+pub(super) fn build_console_panel_interactive(
+    scope: &mut UiScope<'_>,
+    state: &mut ConsolePanelState,
+    entries: &[ConsoleEntry],
+    watch_target: Option<(ae_ecs::Entity, u64, &str)>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    build_console_panel_view(
+        scope,
+        ConsoleViewMut {
+            search_input: &mut state.search_input,
+            watch_input: &mut state.watch_input,
+            filter: &mut state.filter,
+            auto_scroll: &mut state.auto_scroll,
+            active_tab: &mut state.active_tab,
+            scratchpad_state: &mut state.scratchpad_state,
+            filtered_indices: &mut state.filtered_indices,
+        },
+        entries,
+        watch_target,
+        Some(action_bus),
+        None,
     );
 }
 
@@ -126,6 +185,8 @@ fn build_console_panel_view(
     scope: &mut UiScope<'_>,
     mut view: ConsoleViewMut<'_>,
     entries: &[ConsoleEntry],
+    watch_target: Option<(ae_ecs::Entity, u64, &str)>,
+    mut action_bus: Option<&mut ActionBus<EngineUiAction>>,
     mut notifier: Option<&mut DeferredNotifier<PanelId>>,
 ) {
     Toolbar::new("ConsoleToolbar")
@@ -174,14 +235,24 @@ fn build_console_panel_view(
         });
 
     match *view.active_tab {
-        ConsoleTab::Logs => build_console_rows_fields(
-            scope,
-            entries,
-            view.filtered_indices,
-            view.auto_scroll,
-            *view.filter,
-            view.search_input.text(),
-        ),
+        ConsoleTab::Logs => {
+            build_console_rows_fields(
+                scope,
+                entries,
+                view.filtered_indices,
+                view.auto_scroll,
+                *view.filter,
+                view.search_input.text(),
+                action_bus.as_deref_mut(),
+            );
+            build_console_watch_bar(
+                scope,
+                view.watch_input,
+                watch_target,
+                action_bus,
+                &mut notifier,
+            );
+        }
         ConsoleTab::Scratchpad => {
             scope.multiline_editor_remaining(
                 CONSOLE_TAG_SCRATCHPAD_EDITOR,
@@ -190,6 +261,65 @@ fn build_console_panel_view(
             );
         }
     }
+}
+
+fn build_console_watch_bar(
+    scope: &mut UiScope<'_>,
+    watch_input: &mut TextInputState,
+    watch_target: Option<(ae_ecs::Entity, u64, &str)>,
+    action_bus: Option<&mut ActionBus<EngineUiAction>>,
+    notifier: &mut Option<&mut DeferredNotifier<PanelId>>,
+) {
+    scope
+        .command_input_bar(
+            &CommandInputBarSpec::new(
+                "ConsoleWatchBar",
+                CONSOLE_TAG_WATCH_INPUT,
+                CONSOLE_TAG_WATCH_EVAL,
+            )
+            .prefix(
+                "rhai>",
+                if watch_target.is_some() {
+                    Color::rgba(0.0, 0.85, 1.0, 0.95)
+                } else {
+                    Color::rgba(0.45, 0.49, 0.58, 0.90)
+                },
+            )
+            .badge(Some((
+                watch_target.map_or("No Rhai Entity", |(_, _, path)| {
+                    std::path::Path::new(path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(path)
+                }),
+                if watch_target.is_some() {
+                    Color::rgba(0.0, 0.85, 1.0, 0.95)
+                } else {
+                    Color::rgba(0.45, 0.49, 0.58, 0.85)
+                },
+            )))
+            .placeholder(if watch_target.is_some() {
+                "Evaluate Rhai expression on selected entity (Enter to run)..."
+            } else {
+                "Select an entity with an attached Rhai script to run Watch REPL..."
+            })
+            .submit_label("▶ Eval")
+            .active(watch_target.is_some()),
+            watch_input,
+        )
+        .on_change(|| notify_console_redraw(notifier))
+        .on_submit(|expr| {
+            watch_target.zip(action_bus).into_iter().for_each(
+                |((entity, attachment_id, _), bus)| {
+                    bus.emit(EngineUiAction::EvalScriptWatch {
+                        entity,
+                        attachment_id,
+                        expression: expr.to_owned(),
+                    });
+                    notify_console_redraw(notifier);
+                },
+            );
+        });
 }
 
 fn build_logs_toolbar(
