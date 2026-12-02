@@ -8,27 +8,36 @@
 use super::{
     InstanceSpanOutcome, ShardSignalOp, ShardTimerOp, WorkerOutputShard, merge_worker_shards,
 };
-use crate::backend::{BackendInstanceHandle, ScriptBackend};
+use crate::backend::{ScriptBackend, ScriptInstance};
 use crate::host_bridge::{ScriptCommand, ScriptHostContext};
 use crate::manager::{ScriptHostRuntime, ScriptManager};
 use crate::scheduler::{HostSignal, ScriptScheduleKey};
 use crate::symbols::{SHARD_LOCAL_SYMBOL_BIT, SymbolId, SymbolInterner};
 use crate::types::{
     MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptCustomCall, ScriptDebugShape, ScriptLifecyclePhase,
-    ScriptLogEntry, ScriptLogLevel, ScriptPropertyDescriptor, ScriptRuntimeStatus,
-    ScriptStateSnapshot,
+    ScriptLogEntry, ScriptLogLevel, ScriptRuntimeStatus,
 };
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{ScriptAttachment, ScriptLanguageKind, ScriptPropertyValue, ScriptStack};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
-struct NoopWasmBackend {
-    next_id: u64,
-}
+struct NoopWasmBackend;
 
 impl NoopWasmBackend {
     fn new() -> Self {
-        Self { next_id: 1 }
+        Self
+    }
+}
+
+struct NoopWasmInstance;
+
+impl ScriptInstance for NoopWasmInstance {
+    fn invoke_lifecycle(
+        &mut self,
+        _phase: ScriptLifecyclePhase,
+        _ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -41,105 +50,14 @@ impl ScriptBackend for NoopWasmBackend {
         Ok(())
     }
 
-    fn describe_properties(&mut self, _path: &str) -> Vec<ScriptPropertyDescriptor> {
-        Vec::new()
-    }
-
     fn instantiate(
         &mut self,
         _path: &str,
         _entity_bits: u64,
         _attachment_id: u64,
-    ) -> Result<BackendInstanceHandle, String> {
-        let id = self.next_id;
-        self.next_id += 1;
-        Ok(BackendInstanceHandle(id))
+    ) -> Result<Box<dyn ScriptInstance>, String> {
+        Ok(Box::new(NoopWasmInstance))
     }
-
-    fn apply_overrides(
-        &mut self,
-        _handle: BackendInstanceHandle,
-        _overrides: &BTreeMap<String, ScriptPropertyValue>,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn invoke_lifecycle(
-        &mut self,
-        _handle: BackendInstanceHandle,
-        _phase: ScriptLifecyclePhase,
-        _ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn invoke_timer(
-        &mut self,
-        _handle: BackendInstanceHandle,
-        _timer_sym: SymbolId,
-        _ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn invoke_signal(
-        &mut self,
-        _handle: BackendInstanceHandle,
-        _signal: &HostSignal,
-        _ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn invoke_collision(
-        &mut self,
-        _handle: BackendInstanceHandle,
-        _other_entity_bits: u64,
-        _normal: [f32; 3],
-        _impulse: f32,
-        _is_enter: bool,
-        _ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn invoke_trigger(
-        &mut self,
-        _handle: BackendInstanceHandle,
-        _other_entity_bits: u64,
-        _is_enter: bool,
-        _ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn invoke_custom_fn(
-        &mut self,
-        _handle: BackendInstanceHandle,
-        _fn_name: &str,
-        _payload: &[u8],
-        _ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<Vec<u8>, String> {
-        Ok(Vec::new())
-    }
-
-    fn export_fields(
-        &mut self,
-        _handle: BackendInstanceHandle,
-        _symbols: &mut SymbolInterner,
-    ) -> ScriptStateSnapshot {
-        ScriptStateSnapshot::default()
-    }
-
-    fn import_fields(
-        &mut self,
-        _handle: BackendInstanceHandle,
-        _snapshot: &ScriptStateSnapshot,
-        _symbols: &SymbolInterner,
-    ) {
-    }
-
-    fn destroy_instance(&mut self, _handle: BackendInstanceHandle) {}
 }
 
 #[test]

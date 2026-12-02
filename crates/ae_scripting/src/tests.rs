@@ -5,7 +5,7 @@
 //! reserved spawn, and negative fault-isolation unit tests for [`crate`].
 
 use crate::{
-    BackendInstanceHandle, MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptBackend, ScriptHostContext,
+    MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptBackend, ScriptHostContext, ScriptInstance,
     ScriptLifecyclePhase, ScriptLogLevel, ScriptManager, ScriptPlatformExecutor,
     ScriptStateSnapshot, ScriptTickInputs, SymbolId, SymbolInterner, types::ScriptRuntimeStatus,
 };
@@ -26,12 +26,18 @@ struct MockInstance {
     attachment_id: u64,
     script_path: String,
     fields: BTreeMap<String, ScriptPropertyValue>,
+    exec_log: Arc<Mutex<Vec<String>>>,
+    spawned_target: Arc<Mutex<Option<u64>>>,
+    observed_cross_prop: Arc<Mutex<Option<ScriptPropertyValue>>>,
+    timers_fired: Arc<Mutex<Vec<String>>>,
+    signals_received: Arc<Mutex<Vec<String>>>,
+    validated_entities: Arc<Mutex<Vec<u64>>>,
+    collisions_received: Arc<Mutex<Vec<(u64, u64, bool)>>>,
+    custom_calls_received: CustomCallLog,
 }
 
 struct MockBackend {
-    next_id: u64,
     modules: HashMap<String, Vec<u8>>,
-    instances: HashMap<BackendInstanceHandle, MockInstance>,
     exec_log: Arc<Mutex<Vec<String>>>,
     spawned_target: Arc<Mutex<Option<u64>>>,
     observed_cross_prop: Arc<Mutex<Option<ScriptPropertyValue>>>,
@@ -45,9 +51,7 @@ struct MockBackend {
 impl MockBackend {
     fn new(exec_log: Arc<Mutex<Vec<String>>>) -> Self {
         Self {
-            next_id: 1,
             modules: HashMap::new(),
-            instances: HashMap::new(),
             exec_log,
             spawned_target: Arc::new(Mutex::new(None)),
             observed_cross_prop: Arc::new(Mutex::new(None)),
@@ -78,7 +82,7 @@ impl ScriptBackend for MockBackend {
         script_path: &str,
         entity_bits: u64,
         attachment_id: u64,
-    ) -> Result<BackendInstanceHandle, String> {
+    ) -> Result<Box<dyn ScriptInstance>, String> {
         let Some(bytes) = self.modules.get(script_path) else {
             return Err(format!("Module '{script_path}' not loaded"));
         };
@@ -90,87 +94,70 @@ impl ScriptBackend for MockBackend {
             fields.insert("hp".to_string(), ScriptPropertyValue::Int(100));
             fields.insert("stamina".to_string(), ScriptPropertyValue::Float(100.0));
         }
-        let handle = BackendInstanceHandle(self.next_id);
-        self.next_id += 1;
-        self.instances.insert(
-            handle,
-            MockInstance {
-                entity_bits,
-                attachment_id,
-                script_path: script_path.to_owned(),
-                fields,
-            },
-        );
-        Ok(handle)
+        Ok(Box::new(MockInstance {
+            entity_bits,
+            attachment_id,
+            script_path: script_path.to_owned(),
+            fields,
+            exec_log: Arc::clone(&self.exec_log),
+            spawned_target: Arc::clone(&self.spawned_target),
+            observed_cross_prop: Arc::clone(&self.observed_cross_prop),
+            timers_fired: Arc::clone(&self.timers_fired),
+            signals_received: Arc::clone(&self.signals_received),
+            validated_entities: Arc::clone(&self.validated_entities),
+            collisions_received: Arc::clone(&self.collisions_received),
+            custom_calls_received: Arc::clone(&self.custom_calls_received),
+        }))
     }
+}
 
-    fn export_fields(
-        &mut self,
-        instance: BackendInstanceHandle,
-        symbols: &mut SymbolInterner,
-    ) -> ScriptStateSnapshot {
+impl ScriptInstance for MockInstance {
+    fn export_fields(&mut self, symbols: &mut SymbolInterner) -> ScriptStateSnapshot {
         let mut snap = ScriptStateSnapshot::new();
-        if let Some(inst) = self.instances.get(&instance) {
-            for (k, v) in &inst.fields {
-                let sym = symbols.intern(k);
-                snap.insert(sym, v.clone());
-            }
+        for (k, v) in &self.fields {
+            let sym = symbols.intern(k);
+            snap.insert(sym, v.clone());
         }
         snap
     }
 
-    fn import_fields(
-        &mut self,
-        instance: BackendInstanceHandle,
-        snapshot: &ScriptStateSnapshot,
-        symbols: &SymbolInterner,
-    ) {
-        if let Some(inst) = self.instances.get_mut(&instance) {
-            for (name, val) in &mut inst.fields {
-                if let Some(sym) = symbols.get(name)
-                    && let Some(old_val) = snapshot.get_matching(sym, val)
-                {
-                    *val = old_val.clone();
-                }
+    fn import_fields(&mut self, snapshot: &ScriptStateSnapshot, symbols: &SymbolInterner) {
+        for (name, val) in &mut self.fields {
+            if let Some(sym) = symbols.get(name)
+                && let Some(old_val) = snapshot.get_matching(sym, val)
+            {
+                *val = old_val.clone();
             }
         }
     }
 
     fn apply_overrides(
         &mut self,
-        instance: BackendInstanceHandle,
         overrides: &BTreeMap<String, ScriptPropertyValue>,
     ) -> Result<(), String> {
-        if let Some(inst) = self.instances.get_mut(&instance) {
-            for (k, v) in overrides {
-                inst.fields.insert(k.clone(), v.clone());
-            }
+        for (k, v) in overrides {
+            self.fields.insert(k.clone(), v.clone());
         }
         Ok(())
     }
 
     fn invoke_lifecycle(
         &mut self,
-        instance: BackendInstanceHandle,
         phase: ScriptLifecyclePhase,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let inst = self
-            .instances
-            .get_mut(&instance)
-            .ok_or_else(|| "Missing mock instance".to_string())?;
-        let tag = format!("{}:{}:{:?}", inst.script_path, inst.attachment_id, phase);
+        let tag = format!("{}:{}:{:?}", self.script_path, self.attachment_id, phase);
         if let Ok(mut log) = self.exec_log.lock() {
             log.push(tag);
         }
 
-        if inst.script_path == "faulty.wasm" && phase == ScriptLifecyclePhase::Update {
+        if self.script_path == "faulty.wasm" && phase == ScriptLifecyclePhase::Update {
             return Err("Exceeded fuel budget".to_string());
         }
 
-        match (inst.script_path.as_str(), phase) {
+        match (self.script_path.as_str(), phase) {
             ("hero.wasm", ScriptLifecyclePhase::Start) => {
-                inst.fields
+                self.fields
                     .insert("hp".to_string(), ScriptPropertyValue::Int(80));
                 let timer_sym = ctx.intern("heal_tick");
                 let sig_sym = ctx.intern("Alert");
@@ -184,7 +171,7 @@ impl ScriptBackend for MockBackend {
                 if let Ok(mut slot) = self.spawned_target.lock() {
                     *slot = Some(reserved);
                 }
-                inst.fields
+                self.fields
                     .insert("is_blocking".to_string(), ScriptPropertyValue::Bool(true));
                 ctx.debug_draw_line([0.0, 0.0, 0.0], [0.0, 5.0, 0.0], [1.0, 0.0, 0.0]);
                 ctx.debug_draw_sphere([1.0, 1.0, 1.0], 2.0, [0.0, 1.0, 0.0]);
@@ -203,9 +190,9 @@ impl ScriptBackend for MockBackend {
             }
             ("validator.wasm", ScriptLifecyclePhase::Validate) => {
                 if let Ok(mut validated) = self.validated_entities.lock() {
-                    validated.push(inst.entity_bits);
+                    validated.push(self.entity_bits);
                 }
-                ctx.set_position(inst.entity_bits, [9.0, 0.0, 0.0]);
+                ctx.set_position(self.entity_bits, [9.0, 0.0, 0.0]);
             }
             ("caller.wasm", ScriptLifecyclePhase::Update) => {
                 let prefab_sym = ctx.intern("Prefabs/Crate.aeprefab");
@@ -260,72 +247,56 @@ impl ScriptBackend for MockBackend {
 
     fn invoke_collision(
         &mut self,
-        instance: BackendInstanceHandle,
         other_bits: u64,
         _normal: [f32; 3],
         _impulse: f32,
         is_enter: bool,
         _ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        if let Some(inst) = self.instances.get(&instance)
-            && let Ok(mut cols) = self.collisions_received.lock()
-        {
-            cols.push((inst.entity_bits, other_bits, is_enter));
+        if let Ok(mut cols) = self.collisions_received.lock() {
+            cols.push((self.entity_bits, other_bits, is_enter));
         }
         Ok(())
     }
 
     fn invoke_signal(
         &mut self,
-        instance: BackendInstanceHandle,
         signal: &crate::HostSignal,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let name = ctx.symbols.resolve(signal.signal_sym).unwrap_or("?");
-        if let Some(inst) = self.instances.get(&instance)
-            && let Ok(mut rec) = self.signals_received.lock()
-        {
-            rec.push(format!("{}:{}", inst.script_path, name));
+        let name = ctx.resolve_symbol(signal.signal_sym).unwrap_or("?");
+        if let Ok(mut rec) = self.signals_received.lock() {
+            rec.push(format!("{}:{}", self.script_path, name));
         }
         Ok(())
     }
 
     fn invoke_timer(
         &mut self,
-        instance: BackendInstanceHandle,
         timer_sym: SymbolId,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let name = ctx.symbols.resolve(timer_sym).unwrap_or("?");
-        if let Some(inst) = self.instances.get(&instance)
-            && let Ok(mut rec) = self.timers_fired.lock()
-        {
-            rec.push(format!("{}:{name}", inst.script_path));
+        let name = ctx.resolve_symbol(timer_sym).unwrap_or("?");
+        if let Ok(mut rec) = self.timers_fired.lock() {
+            rec.push(format!("{}:{name}", self.script_path));
         }
         Ok(())
     }
 
     fn invoke_custom_fn(
         &mut self,
-        instance: BackendInstanceHandle,
         fn_name: &str,
         payload: &[u8],
         _ctx: &mut ScriptHostContext<'_>,
     ) -> Result<Vec<u8>, String> {
-        if let Some(inst) = self.instances.get(&instance)
-            && let Ok(mut calls) = self.custom_calls_received.lock()
-        {
+        if let Ok(mut calls) = self.custom_calls_received.lock() {
             calls.push((
-                inst.script_path.clone(),
+                self.script_path.clone(),
                 fn_name.to_string(),
                 payload.to_vec(),
             ));
         }
         Ok(Vec::new())
-    }
-
-    fn destroy_instance(&mut self, instance: BackendInstanceHandle) {
-        self.instances.remove(&instance);
     }
 }
 
