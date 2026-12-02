@@ -13,6 +13,7 @@ pub mod components;
 pub mod footer;
 pub mod header;
 pub mod panel;
+pub mod script_data_editor;
 pub mod state;
 pub mod transform;
 pub mod types;
@@ -24,6 +25,8 @@ mod tests;
 mod tests_popups;
 #[cfg(test)]
 mod tests_remove_component;
+#[cfg(test)]
+mod tests_scripting;
 
 pub use appearance::{
     DEFAULT_PALETTE, appearance_color_swatch_tag, appearance_hex_input_tag,
