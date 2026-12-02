@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Safe `std::thread::scope` live query dispatch channel, `CallFnOptions` tag container, and
+//! compile-time query scan optimization eliminating extra threads on write-only callbacks.
+
+use super::ops::{
+    ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
+};
+use crate::types::{BatchTransform, EntityHandle, RhaiRaycastHit, RhaiTimeSnapshot, RhaiVec3};
+use ae_plugin_api::EntityGuid;
+use ae_scripting::{ScriptHostContext, SymbolId};
+use std::sync::{Arc, Mutex, mpsc};
+
+/// Query function identifiers whose presence triggers the scoped live query responder thread.
+const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
+    "is_alive",
+    "get_position",
+    "get_world_position",
+    "get_rotation_quat",
+    "get_rotation_euler",
+    "get_forward",
+    "get_right",
+    "get_up",
+    "get_scale",
+    "get_parent",
+    "get_children",
+    "get_linear_velocity",
+    "get_light_params",
+    "get_camera_fov",
+    "look_at",
+    "physics_raycast",
+    "overlap_sphere",
+    "find_player",
+    "find_by_guid",
+    "find_by_tag",
+    "get_script_property",
+    "is_action_pressed",
+    "is_action_just_pressed",
+    "is_action_just_released",
+    "get_axis",
+    "is_key_pressed",
+    "is_key_just_pressed",
+    "is_mouse_button_pressed",
+    "mouse_delta",
+    "spawn_empty",
+    "spawn_prefab",
+    "spawn_prefab_with_rotation",
+    "batch_get_transforms",
+    "call_script",
+];
+
+/// Returns `true` when Rhai source `script_src` references any synchronous host query, spawn, or
+/// cross-script call identifier (evaluated once on module compile).
+#[must_use]
+pub fn ast_may_use_queries(script_src: &str) -> bool {
+    let mut token = String::new();
+    for ch in script_src.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            token.push(ch);
+        } else if !token.is_empty() {
+            if LIVE_QUERY_IDENTIFIERS.contains(&token.as_str()) {
+                return true;
+            }
+            token.clear();
+        }
+    }
+    !token.is_empty() && LIVE_QUERY_IDENTIFIERS.contains(&token.as_str())
+}
+
+/// Reusable bidirectional query channel endpoint wrapped inside [`RhaiCallTag`].
+#[derive(Debug)]
+pub struct RhaiQueryClient {
+    req_tx: mpsc::Sender<RhaiHostQuery>,
+    resp_rx: mpsc::Receiver<RhaiHostQueryResult>,
+}
+
+impl RhaiQueryClient {
+    fn query(&mut self, req: RhaiHostQuery) -> Result<RhaiHostQueryResult, String> {
+        self.req_tx
+            .send(req)
+            .map_err(|_| "Host query responder closed unexpectedly".to_owned())?;
+        self.resp_rx
+            .recv()
+            .map_err(|_| "Host query responder dropped response channel".to_owned())
+    }
+}
+
+/// Per-call runtime tag injected via `rhai::CallFnOptions::with_tag` and accessible from every
+/// registered host API via `NativeCallContext::tag()`.
+///
+/// Contains only `Send + Sync + 'static` handles (zero `unsafe`, zero `RefCell`, zero globals).
+#[derive(Debug, Clone)]
+pub struct RhaiCallTag {
+    /// Calling entity handle (`self_entity`).
+    pub self_entity: EntityHandle,
+    /// Calling script attachment ID.
+    pub self_attachment_id: u64,
+    /// Frame timing scalars (`dt`, `fixed_dt`, `elapsed_time`, `frame_count`).
+    pub time: RhaiTimeSnapshot,
+    /// Shared per-instance deferred command collector flushed into `ScriptHostContext`.
+    pub sink: Arc<Mutex<RhaiCommandSink>>,
+    /// Synchronous host query channel (only present when the compiled script issues live queries).
+    pub query_client: Option<Arc<Mutex<RhaiQueryClient>>>,
+}
+
+impl RhaiCallTag {
+    /// Queues one deferred write/log/messaging operation into the shared command sink.
+    pub fn push_op(&self, op: RhaiDeferredOp) {
+        if let Ok(mut guard) = self.sink.lock() {
+            guard.push(op);
+        }
+    }
+
+    /// Executes a synchronous host read query, reserved spawn, or cross-script call cleanly.
+    pub fn execute_query(&self, req: RhaiHostQuery) -> Result<RhaiHostQueryResult, String> {
+        let Some(client) = &self.query_client else {
+            return Err("Live host query invoked in write-only callback context".to_owned());
+        };
+        let mut guard = client
+            .lock()
+            .map_err(|_| "Host query channel mutex poisoned".to_owned())?;
+        guard.query(req)
+    }
+}
+
+/// Runs `eval_fn(tag)` cleanly with `ctx`, dispatching deferred writes in causal FIFO order and
+/// executing synchronous live queries on `ctx` without cloning `World` or `PhysicsWorld`.
+pub fn run_with_host_bridge<T, F>(
+    ctx: &mut ScriptHostContext<'_>,
+    sink: &Arc<Mutex<RhaiCommandSink>>,
+    uses_live_queries: bool,
+    eval_fn: F,
+) -> Result<T, String>
+where
+    T: Send,
+    F: FnOnce(RhaiCallTag) -> Result<T, String> + Send,
+{
+    let time = RhaiTimeSnapshot {
+        dt: ctx.read.delta_time,
+        fixed_dt: ctx.read.fixed_delta_time,
+        elapsed_time: ctx.read.total_time,
+        frame_count: ctx.read.frame_count,
+    };
+    let self_entity = EntityHandle::new(ctx.read.self_entity_bits);
+    let self_attachment_id = ctx.read.self_attachment_id;
+
+    if !uses_live_queries {
+        let tag = RhaiCallTag {
+            self_entity,
+            self_attachment_id,
+            time,
+            sink: Arc::clone(sink),
+            query_client: None,
+        };
+        let result = eval_fn(tag);
+        flush_sink_guard(sink, ctx);
+        return result;
+    }
+
+    let (req_tx, req_rx) = mpsc::channel::<RhaiHostQuery>();
+    let (resp_tx, resp_rx) = mpsc::channel::<RhaiHostQueryResult>();
+    let client = Arc::new(Mutex::new(RhaiQueryClient { req_tx, resp_rx }));
+    let worker_sink = Arc::clone(sink);
+
+    let outcome = std::thread::scope(|scope| {
+        let handle = scope.spawn(move || {
+            let tag = RhaiCallTag {
+                self_entity,
+                self_attachment_id,
+                time,
+                sink: worker_sink,
+                query_client: Some(client),
+            };
+            eval_fn(tag)
+        });
+
+        while let Ok(query) = req_rx.recv() {
+            flush_sink_guard(sink, ctx);
+            let answer = execute_host_query(query, ctx);
+            if resp_tx.send(answer).is_err() {
+                break;
+            }
+        }
+
+        handle
+            .join()
+            .unwrap_or_else(|_| Err("Rhai script worker panicked unexpectedly".to_owned()))
+    });
+
+    flush_sink_guard(sink, ctx);
+    outcome
+}
+
+fn flush_sink_guard(sink: &Arc<Mutex<RhaiCommandSink>>, ctx: &mut ScriptHostContext<'_>) {
+    if let Ok(mut guard) = sink.lock() {
+        guard.flush_into(ctx);
+    }
+}
+
+fn execute_host_query(
+    query: RhaiHostQuery,
+    ctx: &mut ScriptHostContext<'_>,
+) -> RhaiHostQueryResult {
+    match query {
+        RhaiHostQuery::IsAlive(bits) => RhaiHostQueryResult::Bool(ctx.is_alive(bits)),
+        RhaiHostQuery::GetPosition(bits) => RhaiHostQueryResult::OptVec3(ctx.get_position(bits)),
+        RhaiHostQuery::GetWorldPosition(bits) => {
+            RhaiHostQueryResult::OptVec3(ctx.get_world_position(bits))
+        }
+        RhaiHostQuery::GetRotationQuat(bits) => {
+            RhaiHostQueryResult::OptVec4(ctx.get_rotation_quat(bits))
+        }
+        RhaiHostQuery::GetRotationEuler(bits) => {
+            RhaiHostQueryResult::OptVec3(ctx.get_rotation_euler_deg(bits))
+        }
+        RhaiHostQuery::GetForward(bits) => RhaiHostQueryResult::OptVec3(ctx.get_forward(bits)),
+        RhaiHostQuery::GetRight(bits) => RhaiHostQueryResult::OptVec3(ctx.get_right(bits)),
+        RhaiHostQuery::GetUp(bits) => RhaiHostQueryResult::OptVec3(ctx.get_up(bits)),
+        RhaiHostQuery::GetScale(bits) => RhaiHostQueryResult::OptVec3(ctx.get_scale(bits)),
+        RhaiHostQuery::GetParent(bits) => {
+            RhaiHostQueryResult::EntityBits(ctx.get_parent(bits).unwrap_or(0))
+        }
+        RhaiHostQuery::GetChildren(bits) => RhaiHostQueryResult::EntityList(ctx.get_children(bits)),
+        RhaiHostQuery::GetLinearVelocity(bits) => {
+            RhaiHostQueryResult::OptVec3(ctx.get_linear_velocity(bits))
+        }
+        RhaiHostQuery::GetLightParams(bits) => {
+            RhaiHostQueryResult::OptLight(ctx.get_light_params(bits))
+        }
+        RhaiHostQuery::GetCameraFov(bits) => {
+            RhaiHostQueryResult::OptFloat(ctx.get_camera_fov(bits))
+        }
+        RhaiHostQuery::LookAt {
+            entity_bits,
+            target,
+            up_hint,
+        } => {
+            ctx.look_at(entity_bits, target, up_hint);
+            RhaiHostQueryResult::Unit
+        }
+        RhaiHostQuery::PhysicsRaycast {
+            origin,
+            direction,
+            max_distance,
+            exclude_bits,
+            exclude_sensors,
+        } => {
+            let hit = ctx
+                .raycast_filtered(
+                    origin,
+                    direction,
+                    max_distance,
+                    exclude_bits,
+                    exclude_sensors,
+                )
+                .map_or_else(RhaiRaycastHit::default, |r| RhaiRaycastHit {
+                    hit: true,
+                    entity: EntityHandle::new(r.entity.to_bits().get()),
+                    point: RhaiVec3::from_array(r.point),
+                    normal: RhaiVec3::from_array(r.normal),
+                    distance: r.distance,
+                });
+            RhaiHostQueryResult::Raycast(hit)
+        }
+        RhaiHostQuery::OverlapSphere {
+            center,
+            radius,
+            exclude_sensors,
+        } => RhaiHostQueryResult::EntityList(ctx.overlap_sphere(center, radius, exclude_sensors)),
+        RhaiHostQuery::FindPlayer => {
+            RhaiHostQueryResult::EntityBits(ctx.find_player().unwrap_or(0))
+        }
+        RhaiHostQuery::FindByGuid(raw) => RhaiHostQueryResult::EntityBits(
+            ctx.find_by_guid(EntityGuid::from_raw(raw)).unwrap_or(0),
+        ),
+        RhaiHostQuery::FindByTag(tag) => {
+            let sym = ctx.intern(&tag);
+            RhaiHostQueryResult::EntityList(ctx.find_by_tag(sym))
+        }
+        RhaiHostQuery::GetScriptProperty {
+            entity_bits,
+            prop_name,
+        } => {
+            let sym = ctx.intern(&prop_name);
+            RhaiHostQueryResult::Property(ctx.get_script_property(entity_bits, sym))
+        }
+        RhaiHostQuery::ActionState { action, mode } => {
+            let sym = ctx.intern(&action);
+            let active = match mode {
+                ActionQueryMode::Pressed => ctx.is_action_pressed(sym),
+                ActionQueryMode::JustPressed => ctx.is_action_just_pressed(sym),
+                ActionQueryMode::JustReleased => ctx.is_action_just_released(sym),
+            };
+            RhaiHostQueryResult::Bool(active)
+        }
+        RhaiHostQuery::GetAxis(axis) => {
+            let sym = ctx.intern(&axis);
+            RhaiHostQueryResult::Float(ctx.get_axis(sym))
+        }
+        RhaiHostQuery::KeyState { key, just_pressed } => {
+            let active = if just_pressed {
+                ctx.is_key_just_pressed(key)
+            } else {
+                ctx.is_key_pressed(key)
+            };
+            RhaiHostQueryResult::Bool(active)
+        }
+        RhaiHostQuery::MouseButtonPressed(btn) => {
+            RhaiHostQueryResult::Bool(ctx.is_mouse_button_pressed(btn))
+        }
+        RhaiHostQuery::MouseDelta => RhaiHostQueryResult::Vec2(ctx.mouse_delta()),
+        RhaiHostQuery::SpawnEmpty => RhaiHostQueryResult::EntityBits(ctx.spawn_empty()),
+        RhaiHostQuery::SpawnPrefab {
+            path,
+            position,
+            rotation_quat,
+        } => {
+            let sym = ctx.intern(&path);
+            let spawned = match rotation_quat {
+                Some(quat) => ctx.spawn_prefab_with_rotation(sym, position, quat),
+                None => ctx.spawn_prefab(sym, position),
+            };
+            RhaiHostQueryResult::EntityBits(spawned)
+        }
+        RhaiHostQuery::BatchGetTransforms(entities) => {
+            let mut batch = Vec::with_capacity(entities.len());
+            for bits in entities {
+                if !ctx.is_alive(bits) {
+                    continue;
+                }
+                batch.push(BatchTransform {
+                    entity: EntityHandle::new(bits),
+                    position: RhaiVec3::from_array(ctx.get_position(bits).unwrap_or([0.0; 3])),
+                    rotation_quat: ctx.get_rotation_quat(bits).unwrap_or([0.0, 0.0, 0.0, 1.0]),
+                    scale: RhaiVec3::from_array(ctx.get_scale(bits).unwrap_or([1.0, 1.0, 1.0])),
+                });
+            }
+            RhaiHostQueryResult::BatchTransforms(batch)
+        }
+        RhaiHostQuery::CallScript {
+            target_bits,
+            script_path,
+            fn_name,
+            payload,
+        } => {
+            let script_sym = if script_path.is_empty() {
+                SymbolId::INVALID
+            } else {
+                ctx.intern(&script_path)
+            };
+            let fn_sym = ctx.intern(&fn_name);
+            let ok = ctx.call_script_fn(target_bits, script_sym, fn_sym, &payload);
+            RhaiHostQueryResult::Bool(ok)
+        }
+    }
+}
