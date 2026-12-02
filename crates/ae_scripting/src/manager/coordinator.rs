@@ -11,6 +11,7 @@ use super::state::{
 };
 use crate::backend::{BackendInstanceHandle, ScriptBackend};
 use crate::scheduler::{HostScheduler, ScriptScheduleKey};
+use crate::shard::{ShardMergeTarget, WorkerOutputShard, merge_worker_shards};
 use crate::symbols::SymbolInterner;
 use crate::types::{
     ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptDebugShape, ScriptLogEntry, ScriptLogLevel,
@@ -36,6 +37,11 @@ pub struct ScriptManager {
     pub(super) pending_triggers: Vec<ScriptTriggerEvent>,
     pub(super) budget: ScriptBudgetSnapshot,
     pub(super) schedule_scratch: Vec<(ScriptScheduleKey, (u64, u64))>,
+    pub(super) last_synced_revision: Option<u64>,
+    pub(super) sync_scan_count: u64,
+    pub(super) desired_scratch: Vec<DesiredAttachmentSpec>,
+    pub(super) live_keys_scratch: HashSet<(u64, u64)>,
+    pub(super) stale_keys_scratch: Vec<(u64, u64)>,
 }
 
 impl Default for ScriptManager {
@@ -57,6 +63,11 @@ impl ScriptManager {
             pending_triggers: Vec::new(),
             budget: ScriptBudgetSnapshot::default(),
             schedule_scratch: Vec::new(),
+            last_synced_revision: None,
+            sync_scan_count: 0,
+            desired_scratch: Vec::new(),
+            live_keys_scratch: HashSet::new(),
+            stale_keys_scratch: Vec::new(),
         }
     }
 
@@ -64,12 +75,51 @@ impl ScriptManager {
     pub fn register_backend(&mut self, backend: Box<dyn ScriptBackend>) {
         let slot = language_slot(backend.language());
         self.backends[slot] = Some(backend);
+        self.last_synced_revision = None;
+    }
+
+    /// Forces the next [`Self::sync_instances`] call to rescan `World` even if
+    /// `World::structural_revision()` has not changed (e.g. after in-place `ScriptStack` edits).
+    pub fn invalidate_instance_sync(&mut self) {
+        self.last_synced_revision = None;
+    }
+
+    /// Returns the total number of full ECS `ScriptStack` scans executed across frames.
+    #[must_use]
+    pub const fn sync_scan_count(&self) -> u64 {
+        self.sync_scan_count
+    }
+
+    /// Returns whether active script `(entity_bits, attachment_id)` is configured for parallel execution.
+    #[must_use]
+    pub fn is_instance_parallel(&self, entity_bits: u64, attachment_id: u64) -> Option<bool> {
+        self.instances
+            .get(&(entity_bits, attachment_id))
+            .map(|inst| inst.parallel)
+    }
+
+    /// Deterministically merges worker output shards in `(execution_order, entity_bits, stack_index)`
+    /// order into host commands, scheduler timers/signals, debug shapes, logs, calls, properties,
+    /// and instance health/timing state.
+    pub fn merge_output_shards(&mut self, shards: &mut [WorkerOutputShard]) {
+        let mut target = ShardMergeTarget {
+            host: &mut self.host,
+            property_cache: &mut self.property_cache,
+            instances: &mut self.instances,
+        };
+        merge_worker_shards(shards, &mut target);
     }
 
     /// Returns a read-only handle to the host symbol interner.
     #[must_use]
     pub const fn symbols(&self) -> &SymbolInterner {
         &self.host.symbols
+    }
+
+    /// Returns a read-only view of the accumulated host runtime state (commands, shapes, logs, calls).
+    #[must_use]
+    pub const fn host_runtime(&self) -> &ScriptHostRuntime {
+        &self.host
     }
 
     /// Returns a mutable handle to the host symbol interner.
@@ -251,13 +301,24 @@ impl ScriptManager {
 
     /// Reconciles active script instances with `world`'s [`ScriptStack`] components, loading and
     /// instantiating new attachments and cleanly destroying removed or disabled ones.
+    ///
+    /// Skips ECS archetype scanning in `O(1)` when `world.structural_revision()` matches the last
+    /// synchronized world revision.
     pub fn sync_instances(
         &mut self,
         world: &World,
         loader: &mut dyn FnMut(&str, ScriptLanguageKind) -> Option<Vec<u8>>,
     ) {
-        let mut desired: Vec<DesiredAttachmentSpec> = Vec::new();
-        let mut live_keys: HashSet<(u64, u64)> = HashSet::new();
+        let rev = world.structural_revision();
+        if self.last_synced_revision == Some(rev) {
+            return;
+        }
+        self.sync_scan_count = self.sync_scan_count.saturating_add(1);
+
+        let mut desired = std::mem::take(&mut self.desired_scratch);
+        desired.clear();
+        self.live_keys_scratch.clear();
+        self.stale_keys_scratch.clear();
 
         for (ent, stack) in world.query::<(Entity, &ScriptStack)>().iter() {
             let entity_bits = ent.to_bits().get();
@@ -266,7 +327,7 @@ impl ScriptManager {
                     continue;
                 }
                 let key = (entity_bits, entry.attachment_id);
-                live_keys.insert(key);
+                self.live_keys_scratch.insert(key);
                 desired.push(DesiredAttachmentSpec {
                     entity_bits,
                     attachment_id: entry.attachment_id,
@@ -274,33 +335,39 @@ impl ScriptManager {
                     language: entry.language,
                     execution_order: entry.execution_order,
                     stack_index,
+                    parallel: entry.parallel,
                     overrides: entry.overrides.clone(),
                 });
             }
         }
 
-        let stale_keys: Vec<(u64, u64)> = self
-            .instances
-            .keys()
-            .copied()
-            .filter(|k| !live_keys.contains(k))
-            .collect();
-        for key in stale_keys {
+        self.stale_keys_scratch.extend(
+            self.instances
+                .keys()
+                .copied()
+                .filter(|k| !self.live_keys_scratch.contains(k)),
+        );
+        for idx in 0..self.stale_keys_scratch.len() {
+            let key = self.stale_keys_scratch[idx];
             self.remove_instance(key);
         }
 
-        for spec in desired {
+        for spec in desired.drain(..) {
             let key = (spec.entity_bits, spec.attachment_id);
             if let Some(existing) = self.instances.get_mut(&key) {
                 if existing.language == spec.language && existing.script_path == spec.script_path {
                     existing.execution_order = spec.execution_order;
                     existing.stack_index = spec.stack_index;
+                    existing.parallel = spec.parallel;
                     continue;
                 }
                 self.remove_instance(key);
             }
             self.create_instance_from_spec(spec, loader);
         }
+
+        self.desired_scratch = desired;
+        self.last_synced_revision = Some(rev);
     }
 
     pub(super) fn remove_instance(&mut self, key: (u64, u64)) {
@@ -386,6 +453,7 @@ impl ScriptManager {
                 language: spec.language,
                 execution_order: spec.execution_order,
                 stack_index: spec.stack_index,
+                parallel: spec.parallel,
                 handle,
                 started: false,
                 track_live_props,
@@ -414,6 +482,7 @@ impl ScriptManager {
                 language: spec.language,
                 execution_order: spec.execution_order,
                 stack_index: spec.stack_index,
+                parallel: spec.parallel,
                 handle: BackendInstanceHandle(0),
                 started: false,
                 track_live_props: false,
@@ -481,5 +550,6 @@ impl ScriptManager {
         self.pending_triggers.clear();
         self.property_cache.by_entity.clear();
         self.budget = ScriptBudgetSnapshot::default();
+        self.last_synced_revision = None;
     }
 }

@@ -10,6 +10,7 @@ pub mod command_flush;
 pub mod host_bridge;
 pub mod manager;
 pub mod scheduler;
+pub mod shard;
 pub mod symbols;
 pub mod types;
 
@@ -23,7 +24,11 @@ pub use command_flush::{
 pub use host_bridge::{ScriptCommand, ScriptHostContext, ScriptReadView};
 pub use manager::{ScriptHostRuntime, ScriptManager, ScriptTickInputs};
 pub use scheduler::{HostScheduler, HostSignal, HostTimer, ScriptScheduleKey};
-pub use symbols::{SymbolId, SymbolInterner};
+pub use shard::{
+    InstanceOutputSpan, InstanceSpanOutcome, ShardMergeTarget, ShardSignalOp, ShardSpanCursor,
+    ShardTimerOp, WorkerOutputShard, merge_worker_shards,
+};
+pub use symbols::{SHARD_LOCAL_SYMBOL_BIT, SymbolId, SymbolInterner};
 pub use types::{
     MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptCustomCall,
     ScriptDebugShape, ScriptLifecyclePhase, ScriptLogEntry, ScriptLogLevel, ScriptPerFileTelemetry,

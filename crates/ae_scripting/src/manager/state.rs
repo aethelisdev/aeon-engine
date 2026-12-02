@@ -78,7 +78,7 @@ impl Default for ScriptHostRuntime {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct LivePropertyStore {
+pub(crate) struct LivePropertyStore {
     pub by_entity: HashMap<u64, Vec<(u64, String, ScriptPropertyValue)>>,
 }
 
@@ -126,13 +126,14 @@ impl ScriptPropertyLookup for LivePropertyStore {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct ActiveScriptInstance {
+pub(crate) struct ActiveScriptInstance {
     pub entity_bits: u64,
     pub attachment_id: u64,
     pub script_path: String,
     pub language: ScriptLanguageKind,
     pub execution_order: i32,
     pub stack_index: usize,
+    pub parallel: bool,
     pub handle: BackendInstanceHandle,
     pub started: bool,
     pub track_live_props: bool,
@@ -148,6 +149,7 @@ pub(super) struct DesiredAttachmentSpec {
     pub language: ScriptLanguageKind,
     pub execution_order: i32,
     pub stack_index: usize,
+    pub parallel: bool,
     pub overrides: BTreeMap<String, ScriptPropertyValue>,
 }
 
