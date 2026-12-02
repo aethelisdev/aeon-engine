@@ -16,6 +16,7 @@ pub mod pak;
 pub mod partition;
 pub mod project_layout;
 pub mod save_game;
+pub mod script_data;
 pub mod vfs;
 pub mod world_archive;
 pub mod world_dir;
@@ -37,8 +38,8 @@ pub use guid_resolver::{PendingGuidLink, PendingGuidResolver, ResolvedGuidLink};
 pub use header::{
     BinaryEnvelopeHeader, ByteReader, CHUNK_MAGIC, COOKED_AUDIO_MAGIC, COOKED_MESH_MAGIC,
     COOKED_TEXTURE_MAGIC, DecodedEnvelope, ENVELOPE_HEADER_BYTES, PAK_MAGIC, SAVE_MAGIC,
-    WORLD_MAGIC, compute_crc32, decode_checksummed_envelope, encode_checksummed_envelope,
-    verify_crc32,
+    SCRIPT_DATA_MAGIC, WORLD_MAGIC, compute_crc32, decode_checksummed_envelope,
+    encode_checksummed_envelope, verify_crc32,
 };
 pub use pak::{
     DEFAULT_PAK_BLOCK_SIZE, PAK_BLOCK_ALIGNMENT, PAK_FORMAT_VERSION, PAK_HEADER_BYTES,
@@ -48,11 +49,17 @@ pub use partition::{
     CHUNK_FORMAT_VERSION, CellStreamingPlanner, PartitionCell, SpatialCellCoord, StreamingPlan,
 };
 pub use project_layout::{
-    AEMETA_FORMAT_VERSION, AEMETA_MAGIC, AssetMeta, ProjectWorkspaceLayout, sync_content_metadata,
+    AEMETA_FORMAT_VERSION, AEMETA_MAGIC, AssetMeta, EXCLUDED_WORKSPACE_SCAN_DIRS,
+    ProjectWorkspaceLayout, is_excluded_workspace_scan_dir, sync_content_metadata,
 };
 pub use save_game::{
     CellDelta, GameplayValue, SAVE_FORMAT_VERSION, SaveSlotMetadata, WorldDeltaSnapshot,
     atomic_write_save, backup_path_for, load_save_with_fallback, temp_path_for,
+};
+pub use script_data::{
+    MAX_SCRIPT_DATA_LIST_DEPTH, SCRIPT_DATA_EXTENSION, SCRIPT_DATA_FORMAT_VERSION, ScriptDataAsset,
+    ScriptDataCache, ScriptDataValidationError, ScriptDataValue, decode_script_data_auto,
+    decode_script_data_binary, encode_script_data_binary, encode_script_data_json_pretty,
 };
 pub use vfs::{
     CompositeVfs, DiskVfsProvider, PakFileVfsProvider, PakMemoryVfsProvider, VfsProvider,
