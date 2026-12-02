@@ -46,16 +46,13 @@ pub fn format_wasmi_trap(
     };
 
     let trace_frames = debug_names.resolve_trace_or_fallback(entry_export, &raw);
-    let trace_joined = trace_frames.join(" <- ");
-    let summary = format!(
-        "WASM trap in '{script_path}' ({entry_export}): {trap_label} [trace: {trace_joined}]"
-    );
-    WasmTrapReport {
-        summary,
-        entry_export: entry_export.to_string(),
-        module_name: debug_names.module_name.clone(),
+    WasmTrapReport::build(
+        script_path,
+        entry_export,
+        trap_label,
+        debug_names.module_name.clone(),
         trace_frames,
-    }
+    )
 }
 
 /// Builds an explicit [`WasmTrapReport`] when a resumable Wasmi invocation runs out of fuel.
@@ -67,14 +64,12 @@ pub fn format_out_of_fuel_trap(
     fuel_limit: u64,
 ) -> WasmTrapReport {
     let trace_frames = debug_names.resolve_trace_or_fallback(entry_export, "");
-    let trace_joined = trace_frames.join(" <- ");
-    let summary = format!(
-        "WASM trap in '{script_path}' ({entry_export}): exceeded fuel budget ({fuel_limit} ops) [trace: {trace_joined}]"
-    );
-    WasmTrapReport {
-        summary,
-        entry_export: entry_export.to_string(),
-        module_name: debug_names.module_name.clone(),
+    let label = format!("exceeded fuel budget ({fuel_limit} ops)");
+    WasmTrapReport::build(
+        script_path,
+        entry_export,
+        &label,
+        debug_names.module_name.clone(),
         trace_frames,
-    }
+    )
 }

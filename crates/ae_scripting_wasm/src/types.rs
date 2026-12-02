@@ -160,6 +160,29 @@ pub struct WasmTrapReport {
     pub entry_export: String,
     /// Optional module debug name extracted from the binary `"name"` custom section.
     pub module_name: Option<String>,
-    /// Resolved function names available from the binary `"name"` custom section.
+    /// Resolved function names available from the binary `"name"` custom section or runtime stack trace.
     pub trace_frames: Vec<String>,
+}
+
+impl WasmTrapReport {
+    /// Builds a uniform formatted [`WasmTrapReport`] shared across Wasmi and Wasmtime backends.
+    #[must_use]
+    pub fn build(
+        script_path: &str,
+        entry_export: &str,
+        trap_label: &str,
+        module_name: Option<String>,
+        trace_frames: Vec<String>,
+    ) -> Self {
+        let trace_joined = trace_frames.join(" <- ");
+        let summary = format!(
+            "WASM trap in '{script_path}' ({entry_export}): {trap_label} [trace: {trace_joined}]"
+        );
+        Self {
+            summary,
+            entry_export: entry_export.to_string(),
+            module_name,
+            trace_frames,
+        }
+    }
 }
