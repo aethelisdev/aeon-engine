@@ -63,6 +63,8 @@ pub enum EngineUiAction {
         /// Rhai expression entered in the Console Watch input field.
         expression: String,
     },
+    /// Executes an Inspector script, `.aedata`, or Scripting preference action.
+    ScriptInspector(crate::ui::scripting_types::ScriptInspectorAction),
 
     /// Triggers an ECS-wide asset garbage collection sweep.
     ///
@@ -223,7 +225,10 @@ pub enum EngineUiAction {
 }
 
 pub use crate::ui::iris_bridge::export_modal::ExportDialogState;
-pub use crate::ui::scripting_types::{CreateScriptLanguage, EditorScriptingStatus};
+pub use crate::ui::scripting_types::{
+    CreateScriptLanguage, EditorScriptingContext, EditorScriptingStatus, ScriptDataInspectorEntry,
+    ScriptInspectorAction,
+};
 
 impl EngineUiAction {
     /// Creates a generic component modification action by serializing `component` data to binary `postcard` bytes.
@@ -323,8 +328,8 @@ pub struct EditorUiRenderParams<'a> {
     pub enabled_modules: &'a std::collections::HashSet<ae_core::modules::EngineModule>,
     /// Whether the editor viewport is operating in 2D mode.
     pub is_2d_mode: bool,
-    /// Live scripting compiler & Play-pause state for the top bar and Console REPL.
-    pub scripting_status: EditorScriptingStatus,
+    /// Borrowed live scripting, schema, budget, `.aedata`, and VM preference context.
+    pub scripting: EditorScriptingContext<'a>,
     /// Output queue collecting UI-triggered engine actions for this frame.
     pub ui_actions: &'a mut Vec<EngineUiAction>,
 }
@@ -335,8 +340,8 @@ pub struct EditorFrameData<'frame> {
     pub is_editing: bool,
     /// Whether the scene is operating in 2D editing mode.
     pub is_2d_mode: bool,
-    /// Live scripting compiler & Play-pause state for the top bar and Console REPL.
-    pub scripting_status: EditorScriptingStatus,
+    /// Borrowed live scripting, schema, budget, `.aedata`, and VM preference context.
+    pub scripting: EditorScriptingContext<'frame>,
     /// Bitmask tracking open panels for `View` / `Window` menu checkmarks.
     pub view_panel_mask: u64,
     /// Whether undo is currently available.

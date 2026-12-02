@@ -18,6 +18,7 @@ serde_json = "1.0.145"
 postcard = { workspace = true }
 ae_core = { path = "../ae_core" }
 ae_plugin_api = { path = "../ae_plugin_api" }
+ae_scripting = { workspace = true }
 ae_world = { workspace = true }
 ae_export = { workspace = true }
 ae_editor = { path = "../ae_editor" }

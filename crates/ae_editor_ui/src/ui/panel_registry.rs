@@ -64,7 +64,7 @@ fn draw_editor_chrome<'frame>(
             can_undo: ctx.data.can_undo,
             can_redo: ctx.data.can_redo,
             is_editing: ctx.data.is_editing,
-            scripting_status: ctx.data.scripting_status,
+            scripting_status: ctx.data.scripting.status,
         },
         ctx.action_bus,
     );

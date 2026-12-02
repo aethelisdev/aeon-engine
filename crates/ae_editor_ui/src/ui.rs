@@ -18,7 +18,10 @@ pub mod types;
 pub use editor_ui::EngineUi;
 pub use iris_bridge::hierarchy::HierarchyRow;
 pub use panel_layout::PanelId;
-pub use scripting_types::{CreateScriptLanguage, EditorScriptingStatus};
+pub use scripting_types::{
+    CreateScriptLanguage, EditorScriptingContext, EditorScriptingStatus, ScriptDataInspectorEntry,
+    ScriptInspectorAction,
+};
 pub use types::{
     ConsoleEntry, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction, UiElementType,
 };
