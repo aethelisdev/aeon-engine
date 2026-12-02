@@ -41,6 +41,8 @@ pub fn resolve_category_color(category: AssetCategory) -> Color {
         AssetCategory::Materials => Color::rgba(0.86, 0.39, 0.86, 1.0), // Magenta
         AssetCategory::Scenes => Color::rgba(0.31, 0.63, 1.0, 1.0),  // Sky Blue
         AssetCategory::Audio => Color::rgba(1.0, 0.47, 0.39, 1.0),   // Coral
+        AssetCategory::Scripts => Color::rgba(0.45, 0.72, 1.0, 1.0), // Steel Blue
+        AssetCategory::Data => Color::rgba(0.92, 0.76, 0.34, 1.0),   // Warm Gold
         AssetCategory::All => Color::rgba(0.70, 0.72, 0.78, 1.0),
     }
 }
@@ -55,6 +57,8 @@ pub fn resolve_category_icon(category: AssetCategory) -> ([f32; 4], Color) {
         AssetCategory::Scenes => (ICON_CAMERA, Color::rgba(0.31, 0.63, 1.0, 1.0)),
         AssetCategory::Materials => (ICON_SPHERE, Color::rgba(0.86, 0.39, 0.86, 1.0)),
         AssetCategory::Audio => (ICON_AUDIO, Color::rgba(1.0, 0.47, 0.39, 1.0)),
+        AssetCategory::Scripts => (ICON_SPARKLE, Color::rgba(0.45, 0.72, 1.0, 1.0)),
+        AssetCategory::Data => (ICON_SPHERE, Color::rgba(0.92, 0.76, 0.34, 1.0)),
         AssetCategory::All => (ICON_FOLDER, Color::WHITE),
     }
 }

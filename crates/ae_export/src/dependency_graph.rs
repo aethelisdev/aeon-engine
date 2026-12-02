@@ -341,6 +341,8 @@ pub fn classify_asset_extension(path: &Path) -> AssetKind {
         "wav" | "ogg" | "mp3" | "flac" => AssetKind::Audio,
         "wgsl" => AssetKind::Shader,
         "aeprefab" => AssetKind::Prefab,
+        "wasm" | "rhai" => AssetKind::Script,
+        "aedata" => AssetKind::ScriptData,
         _ => AssetKind::Unknown,
     }
 }

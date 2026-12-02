@@ -123,7 +123,10 @@ fn render_preview_modal_card_contents(card: &mut UiScope<'_>, modal: &AssetPrevi
             AssetCategory::Audio => {
                 details::render_audio_preview_content(body, modal);
             }
-            AssetCategory::Materials | AssetCategory::All => {
+            AssetCategory::Materials
+            | AssetCategory::Scripts
+            | AssetCategory::Data
+            | AssetCategory::All => {
                 details::render_generic_preview_content(body, modal);
             }
         },

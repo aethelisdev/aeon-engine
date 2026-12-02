@@ -20,6 +20,8 @@ pub const CATEGORY_CHIPS: &[(AssetCategory, &str, f32)] = &[
     (AssetCategory::Scenes, "Scenes", 66.0),
     (AssetCategory::Materials, "Materials", 76.0),
     (AssetCategory::Audio, "Audio", 60.0),
+    (AssetCategory::Scripts, "Scripts", 64.0),
+    (AssetCategory::Data, "Data", 54.0),
 ];
 
 /// Declarative construction of the Category Filter Chips horizontal bar using [`UiScope`].
