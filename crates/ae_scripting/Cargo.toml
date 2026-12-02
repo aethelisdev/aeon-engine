@@ -1,0 +1,24 @@
+[package]
+name = "ae_scripting"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Core multi-language scripting host, scheduler, symbol interner, command flush, and telemetry for Aeon Engine"
+
+[lints]
+workspace = true
+
+[dependencies]
+ae_core = { path = "../ae_core" }
+ae_ecs = { workspace = true }
+ae_gizmos = { workspace = true }
+ae_input = { workspace = true }
+ae_light = { workspace = true }
+ae_physics = { path = "../ae_physics" }
+ae_plugin_api = { path = "../ae_plugin_api" }
+ae_transform = { workspace = true }
+ae_world = { workspace = true }
+cgmath = "0.18"
+glam = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }

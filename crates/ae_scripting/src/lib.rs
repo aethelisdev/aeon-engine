@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Modular, zero-unsafe scripting host core uniting deterministic cross-entity scheduling,
+//! integer symbol interning, host-side timers and signals, schema-resilient reload snapshots,
+//! and subsystem command flushing across runtime backends.
+
+pub mod backend;
+pub mod command_flush;
+pub mod host_bridge;
+pub mod manager;
+pub mod scheduler;
+pub mod symbols;
+pub mod types;
+
+#[cfg(test)]
+mod tests;
+
+pub use backend::{BackendInstanceHandle, ScriptBackend};
+pub use command_flush::{
+    PlatformSpawnOutcome, ScriptFlushReport, ScriptPlatformExecutor, flush_script_commands,
+};
+pub use host_bridge::{ScriptCommand, ScriptHostContext, ScriptReadView};
+pub use manager::{ScriptHostRuntime, ScriptManager, ScriptTickInputs};
+pub use scheduler::{HostScheduler, HostSignal, HostTimer, ScriptScheduleKey};
+pub use symbols::{SymbolId, SymbolInterner};
+pub use types::{
+    ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptDebugShape, ScriptLifecyclePhase,
+    ScriptLogEntry, ScriptLogLevel, ScriptPerFileTelemetry, ScriptPropertyDescriptor,
+    ScriptPropertyKind, ScriptRuntimeStatus, ScriptStateSnapshot, ScriptTriggerEvent,
+};
