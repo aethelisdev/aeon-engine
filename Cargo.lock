@@ -580,6 +580,7 @@ dependencies = [
  "glam 0.33.12",
  "log",
  "serde",
+ "serde_json",
  "wasmi",
  "wasmtime",
  "wat",
