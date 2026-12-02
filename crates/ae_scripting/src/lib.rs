@@ -22,7 +22,9 @@ pub use command_flush::{
     PlatformSpawnOutcome, ScriptFlushReport, ScriptPlatformExecutor, flush_script_commands,
 };
 pub use host_bridge::{ScriptCommand, ScriptHostContext, ScriptHostOutput, ScriptReadView};
-pub use manager::{ScriptHostRuntime, ScriptManager, ScriptTickInputs};
+pub use manager::{
+    EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,
+};
 pub use scheduler::{HostScheduler, HostSignal, HostTimer, ScriptScheduleKey};
 pub use shard::{
     InstanceOutputSpan, InstanceSpanOutcome, ShardMergeTarget, ShardSignalOp, ShardSpanCursor,
@@ -33,5 +35,5 @@ pub use types::{
     MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptCustomCall,
     ScriptDebugShape, ScriptLifecyclePhase, ScriptLogEntry, ScriptLogLevel, ScriptPerFileTelemetry,
     ScriptPropertyDescriptor, ScriptPropertyKind, ScriptRuntimeStatus, ScriptStateSnapshot,
-    ScriptTriggerEvent,
+    ScriptTriggerEvent, WasmVmPreference,
 };

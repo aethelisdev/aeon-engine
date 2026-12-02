@@ -6,8 +6,10 @@
 
 pub mod coordinator;
 pub mod dispatch;
+pub mod inspect;
 pub mod parallel;
 pub mod state;
 
 pub use coordinator::ScriptManager;
+pub use inspect::EntityScriptAttachmentSnapshot;
 pub use state::{ScriptHostRuntime, ScriptTickInputs};

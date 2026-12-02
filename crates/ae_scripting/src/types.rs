@@ -8,6 +8,18 @@ use crate::symbols::SymbolId;
 use ae_plugin_api::{ScriptLanguageKind, ScriptPropertyValue};
 use serde::{Deserialize, Serialize};
 
+/// Preferred WebAssembly virtual machine backend selected in Editor Preferences and Exports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WasmVmPreference {
+    /// Uses Wasmtime JIT on desktop when compiled in, and Wasmi interpreter elsewhere.
+    #[default]
+    Auto,
+    /// Forces portable zero-JIT Wasmi bytecode execution (lowest memory footprint, Android-safe).
+    Wasmi,
+    /// Forces native Cranelift JIT execution when compiled with `backend-wasmtime`.
+    Wasmtime,
+}
+
 /// Execution phase within a single simulation frame or edit-time validation pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ScriptLifecyclePhase {

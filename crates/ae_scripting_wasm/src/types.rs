@@ -5,19 +5,8 @@
 //! structured trap diagnostics for `ae_scripting_wasm`.
 
 use bytemuck::{Pod, Zeroable};
-use serde::{Deserialize, Serialize};
 
-/// Preferred WebAssembly virtual machine backend selected in Editor Preferences and Exports.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum WasmVmPreference {
-    /// Uses Wasmtime JIT on desktop when compiled in, and Wasmi interpreter elsewhere.
-    #[default]
-    Auto,
-    /// Forces portable zero-JIT Wasmi bytecode execution (lowest memory footprint, Android-safe).
-    Wasmi,
-    /// Forces native Cranelift JIT execution when compiled with `backend-wasmtime`.
-    Wasmtime,
-}
+pub use ae_scripting::WasmVmPreference;
 
 /// Configurable axis names populated into [`FrameContextSlab`] prior to guest execution.
 ///
