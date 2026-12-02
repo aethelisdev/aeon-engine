@@ -21,6 +21,7 @@ pub struct AudioManager {
     _stream: Option<rodio::OutputStream>,
     stream_handle: Option<rodio::OutputStreamHandle>,
     sinks: HashMap<Entity, (rodio::Sink, String)>,
+    one_shot_sinks: Vec<rodio::Sink>,
     vfs: Option<Arc<dyn VfsProvider>>,
     master_volume: f32,
     is_muted: bool,
@@ -41,6 +42,7 @@ impl AudioManager {
             _stream: None,
             stream_handle: None,
             sinks: HashMap::new(),
+            one_shot_sinks: Vec::new(),
             vfs: None,
             master_volume: 1.0,
             is_muted: false,
@@ -83,6 +85,7 @@ impl AudioManager {
             _stream: stream,
             stream_handle,
             sinks: HashMap::new(),
+            one_shot_sinks: Vec::new(),
             vfs: None,
             master_volume: 1.0,
             is_muted: false,
@@ -157,18 +160,33 @@ impl AudioManager {
         self.play_sound_from_bytes(entity, source, bytes)
     }
 
-    /// Triggers sound playback directly from an in-memory encoded or [`CookedAudio`] byte buffer.
-    pub fn play_sound_from_bytes(
-        &mut self,
-        entity: Entity,
-        source: &AudioSource,
-        bytes: Vec<u8>,
-    ) -> bool {
-        if self.is_muted {
+    /// Triggers fire-and-forget audio playback for script sound effects without requiring an
+    /// attached entity [`AudioSource`].
+    pub fn play_one_shot(&mut self, clip_path: &str, volume: f32, pitch: f32) -> bool {
+        if self.is_muted || clip_path.trim().is_empty() {
             return false;
         }
+        let Ok(bytes) = self.read_audio_bytes(clip_path) else {
+            return false;
+        };
+        let Some(sink) = self.create_decoded_sink(clip_path, bytes, volume, pitch, false) else {
+            return false;
+        };
+        self.one_shot_sinks.push(sink);
+        true
+    }
 
-        // Lazy reconnect if hardware output stream was unavailable at startup
+    fn create_decoded_sink(
+        &mut self,
+        label: &str,
+        bytes: Vec<u8>,
+        volume: f32,
+        pitch: f32,
+        looping: bool,
+    ) -> Option<rodio::Sink> {
+        if self.is_muted {
+            return None;
+        }
         if self.stream_handle.is_none()
             && let Ok((stream, handle)) = rodio::OutputStream::try_default()
         {
@@ -176,26 +194,39 @@ impl AudioManager {
             self._stream = Some(stream);
             self.stream_handle = Some(handle);
         }
-
-        let Some(handle) = &self.stream_handle else {
-            return false;
-        };
-
+        let handle = self.stream_handle.as_ref()?;
         let sink = match rodio::Sink::try_new(handle) {
             Ok(s) => s,
             Err(e) => {
                 log::error!("Failed to create audio sink: {}", e);
-                return false;
+                return None;
             }
         };
-
-        sink.set_volume(source.volume * self.master_volume);
-        sink.set_speed(source.pitch);
-
-        if let Err(e) = append_decoded_audio_to_sink(&sink, bytes, source.looping) {
-            log::warn!("Failed to decode sound '{}': {}", source.sound_path, e);
-            return false;
+        sink.set_volume(volume * self.master_volume);
+        sink.set_speed(pitch);
+        if let Err(e) = append_decoded_audio_to_sink(&sink, bytes, looping) {
+            log::warn!("Failed to decode sound '{label}': {e}");
+            return None;
         }
+        Some(sink)
+    }
+
+    /// Triggers sound playback directly from an in-memory encoded or [`CookedAudio`] byte buffer.
+    pub fn play_sound_from_bytes(
+        &mut self,
+        entity: Entity,
+        source: &AudioSource,
+        bytes: Vec<u8>,
+    ) -> bool {
+        let Some(sink) = self.create_decoded_sink(
+            &source.sound_path,
+            bytes,
+            source.volume,
+            source.pitch,
+            source.looping,
+        ) else {
+            return false;
+        };
 
         self.sinks.insert(entity, (sink, source.sound_path.clone()));
         log::info!(
@@ -264,6 +295,7 @@ impl AudioManager {
             listener_right = Vec3::X; // Default listener right axis
         }
 
+        self.one_shot_sinks.retain(|sink| !sink.empty());
         // 2. Remove stopped/finished sinks OR sinks whose AudioSource component was removed or stopped
         self.sinks.retain(|entity, (sink, _)| {
             let is_active = world
