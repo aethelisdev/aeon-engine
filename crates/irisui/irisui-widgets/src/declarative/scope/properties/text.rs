@@ -182,6 +182,9 @@ impl<'a> UiScope<'a> {
             input_resp = slot.text_input_with_width_tagged(placeholder, tag, 0.0, value);
         });
 
+        if input_resp.changed() {
+            self.tree.mark_scope_changed();
+        }
         input_resp
     }
 
@@ -216,6 +219,9 @@ impl<'a> UiScope<'a> {
             },
         );
 
+        if input_resp.changed() {
+            self.tree.mark_scope_changed();
+        }
         input_resp
     }
 

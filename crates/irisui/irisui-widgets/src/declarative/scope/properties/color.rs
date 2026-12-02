@@ -97,6 +97,15 @@ impl PropertyColorResponse {
         self.committed
     }
 
+    /// Invokes `f(new_color)` whenever any color channel changed during this frame.
+    #[inline]
+    pub fn on_change<F: FnOnce(Color)>(self, f: F) -> Self {
+        if self.changed {
+            f(self.color);
+        }
+        self
+    }
+
     /// Invokes `f(old_color, new_color)` if an edit gesture was committed on this frame.
     #[inline]
     pub fn on_commit<F: FnOnce(Color, Color)>(self, f: F) -> Self {
@@ -356,6 +365,9 @@ impl<'a> UiScope<'a> {
             response = self.response(row_id);
         }
 
+        if changed {
+            self.tree.mark_scope_changed();
+        }
         PropertyColorResponse::new(
             response,
             slot_swatch_id,

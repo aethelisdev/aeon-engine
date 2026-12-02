@@ -454,6 +454,9 @@ impl<'a> UiScope<'a> {
             );
         }
 
+        if response.changed() {
+            self.tree.mark_scope_changed();
+        }
         response
     }
 
@@ -581,6 +584,9 @@ impl<'a> UiScope<'a> {
         if !slot_executed {
             response = self.response(row_id);
         }
+        if response.changed() {
+            self.tree.mark_scope_changed();
+        }
         response
     }
 
@@ -638,7 +644,11 @@ impl<'a> UiScope<'a> {
             builder = builder.box_width(bw);
         }
 
-        self.add(builder)
+        let resp = self.add(builder);
+        if resp.changed() {
+            self.tree.mark_scope_changed();
+        }
+        resp
     }
 
     /// Emits a declarative integer property scrubber row modifying `value` in-place.

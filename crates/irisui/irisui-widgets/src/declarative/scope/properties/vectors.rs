@@ -839,6 +839,9 @@ impl<'a> UiScope<'a> {
         if !slot_executed {
             widget_response = self.response(row_id);
         }
+        if widget_response.changed() {
+            self.tree.mark_scope_changed();
+        }
 
         PropertyVec3Response {
             response: widget_response,
@@ -1091,6 +1094,9 @@ impl<'a> UiScope<'a> {
 
         if !slot_executed {
             widget_response = self.response(row_id);
+        }
+        if widget_response.changed() {
+            self.tree.mark_scope_changed();
         }
 
         PropertyVec2Response {
