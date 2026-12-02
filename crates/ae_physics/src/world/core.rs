@@ -113,16 +113,52 @@ impl PhysicsWorld {
         self.scratch_dirty_to_clear.clear();
     }
 
+    fn with_body_checked(
+        &mut self,
+        entity: Entity,
+        vec: Vec3,
+        dynamic_only: bool,
+        apply: impl FnOnce(&mut rapier3d::dynamics::RigidBody, Vec3),
+    ) {
+        if !vec.is_finite() {
+            return;
+        }
+        if let Some(&handle) = self.entity_to_body.get(&entity)
+            && let Some(body) = self.rigid_body_set.get_mut(handle)
+            && (!dynamic_only || body.is_dynamic())
+        {
+            apply(body, vec);
+        }
+    }
+
     /// Applies a linear impulse to the dynamic rigid body associated with the given entity.
     ///
     /// Wakes up sleeping rigid bodies and immediately applies physical momentum.
     pub fn apply_impulse(&mut self, entity: Entity, impulse: Vec3) {
-        if let Some(&handle) = self.entity_to_body.get(&entity)
-            && let Some(body) = self.rigid_body_set.get_mut(handle)
-            && body.is_dynamic()
-        {
-            body.apply_impulse(impulse, true);
-        }
+        self.with_body_checked(entity, impulse, true, |body, v| body.apply_impulse(v, true));
+    }
+
+    /// Accumulates a continuous world-space force on a dynamic rigid body for the next step.
+    ///
+    /// Ignores non-finite vectors and non-dynamic bodies safely.
+    pub fn add_force(&mut self, entity: Entity, force: Vec3) {
+        self.with_body_checked(entity, force, true, |body, v| body.add_force(v, true));
+    }
+
+    /// Sets linear velocity (`m/s`) directly on a dynamic or kinematic-velocity rigid body.
+    ///
+    /// Ignores non-finite vectors safely.
+    pub fn set_linear_velocity(&mut self, entity: Entity, velocity: Vec3) {
+        self.with_body_checked(entity, velocity, false, |body, v| body.set_linvel(v, true));
+    }
+
+    /// Sets angular velocity (`rad/s`) directly on a dynamic or kinematic-velocity rigid body.
+    ///
+    /// Ignores non-finite vectors safely.
+    pub fn set_angular_velocity(&mut self, entity: Entity, angular_velocity: Vec3) {
+        self.with_body_checked(entity, angular_velocity, false, |body, v| {
+            body.set_angvel(v, true);
+        });
     }
 
     /// Performs one physics simulation step, processes collision and sensor events,
@@ -326,6 +362,41 @@ impl PhysicsWorld {
         } else {
             None
         }
+    }
+
+    /// Returns all distinct entities whose colliders overlap a sphere at `center` with `radius`.
+    ///
+    /// Non-finite centers or non-positive/non-finite radii return an empty list safely. Results
+    /// are deduplicated and sorted deterministically by entity bits.
+    #[must_use]
+    pub fn overlap_sphere(&self, center: Vec3, radius: f32, exclude_sensors: bool) -> Vec<Entity> {
+        if !center.is_finite() || !radius.is_finite() || radius <= 0.0 {
+            return Vec::new();
+        }
+        let mut filter = QueryFilter::default();
+        if exclude_sensors {
+            filter = filter.exclude_sensors();
+        }
+        let query_pipeline = self.broad_phase.as_query_pipeline(
+            self.narrow_phase.query_dispatcher(),
+            &self.rigid_body_set,
+            &self.collider_set,
+            filter,
+        );
+        let sphere = Ball::new(radius);
+        let pose = Pose::from_translation(center);
+        let mut entities = Vec::new();
+        for (handle, _collider) in query_pipeline.intersect_shape(pose, &sphere) {
+            if let Some(collider) = self.collider_set.get(handle)
+                && let Some(body_handle) = collider.parent()
+                && let Some(&entity) = self.body_to_entity.get(&body_handle)
+            {
+                entities.push(entity);
+            }
+        }
+        entities.sort_by_key(|e| e.to_bits().get());
+        entities.dedup();
+        entities
     }
 }
 

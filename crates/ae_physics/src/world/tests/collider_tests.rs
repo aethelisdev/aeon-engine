@@ -405,4 +405,93 @@ mod tests {
         // Stepping physics must not panic or fail with degenerate Rapier bounds
         physics.step(&mut world, |_| None, 0.016, &mut event_bus);
     }
+
+    #[test]
+    fn test_overlap_sphere_and_body_velocity_forces_with_negative_guards() {
+        let mut world = World::new();
+        let mut physics = PhysicsWorld::new();
+
+        let near_solid = world.spawn((
+            Position {
+                x: 0.5,
+                y: 0.0,
+                z: 0.0,
+            },
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Dynamic,
+                mass: 1.0,
+                gravity_scale: 0.0,
+            },
+            Collider {
+                shape: ColliderShape::Sphere { radius: 0.5 },
+                friction: 0.5,
+                restitution: 0.0,
+                is_sensor: false,
+            },
+        ));
+        let near_sensor = world.spawn((
+            Position {
+                x: -0.5,
+                y: 0.0,
+                z: 0.0,
+            },
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Static,
+                mass: 1.0,
+                gravity_scale: 0.0,
+            },
+            Collider {
+                shape: ColliderShape::Sphere { radius: 0.5 },
+                friction: 0.0,
+                restitution: 0.0,
+                is_sensor: true,
+            },
+        ));
+        let far_solid = world.spawn((
+            Position {
+                x: 50.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Static,
+                mass: 1.0,
+                gravity_scale: 0.0,
+            },
+            Collider {
+                shape: ColliderShape::Sphere { radius: 0.5 },
+                friction: 0.5,
+                restitution: 0.0,
+                is_sensor: false,
+            },
+        ));
+
+        let mut event_bus = ae_core::events::DynamicEventBus::new();
+        physics.step(&mut world, |_| None, 0.016, &mut event_bus);
+
+        let all_hits = physics.overlap_sphere(Vec3::ZERO, 2.0, false);
+        assert!(all_hits.contains(&near_solid));
+        assert!(all_hits.contains(&near_sensor));
+        assert!(!all_hits.contains(&far_solid));
+
+        let solid_only = physics.overlap_sphere(Vec3::ZERO, 2.0, true);
+        assert_eq!(solid_only, vec![near_solid]);
+
+        // Negative guards: NaN center or non-positive radius return empty without panicking.
+        assert!(physics.overlap_sphere(Vec3::ZERO, 0.0, false).is_empty());
+        assert!(physics.overlap_sphere(Vec3::ZERO, -2.0, false).is_empty());
+        assert!(physics.overlap_sphere(Vec3::NAN, 2.0, false).is_empty());
+
+        // Non-finite velocity/force calls are ignored while valid finite updates take effect.
+        physics.set_linear_velocity(near_solid, Vec3::new(3.0, 0.0, 0.0));
+        physics.set_linear_velocity(near_solid, Vec3::NAN);
+        let body = &physics.rigid_body_set[physics.entity_to_body[&near_solid]];
+        assert!((body.linvel().x - 3.0).abs() < 1e-4);
+    }
 }
