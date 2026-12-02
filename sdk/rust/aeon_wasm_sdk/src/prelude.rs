@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Standard prelude re-exporting all common SDK types, functions, and buffer export macro.
+
+pub use crate::aeon_sequence;
+pub use crate::export_runtime_buffers;
+pub use crate::ffi::{BatchTransformEntry, FrameContext, LightParams, RaycastHit};
+pub use crate::gameplay::{
+    KeyCode, MouseButton, add_force, apply_impulse, debug, emit_named_event, get_axis,
+    get_camera_fov, get_light_params, get_linear_velocity, is_action_just_pressed,
+    is_action_just_released, is_action_pressed, is_key_just_pressed, is_key_pressed,
+    is_mouse_button_pressed, log_error, log_info, log_warn, move_character, physics_overlap_sphere,
+    physics_raycast, play_audio, set_angular_velocity, set_camera_fov, set_cursor_locked,
+    set_light_params, set_pbr_params, set_ui_progress, set_ui_text, set_velocity, set_visible,
+};
+pub use crate::timer::{self, SequenceState};
+pub use crate::wire::{
+    PropertyDescriptor, PropertyKind, PropertySchemaEncoder, PropertyValue, StateSnapshotReader,
+    StateSnapshotWriter,
+};
+pub use crate::world::{
+    Entity, Symbol, batch_get_transforms, batch_set_transforms, call_script, despawn, find_by_guid,
+    find_by_tag, find_player, frame_context, frame_context_ptr, get_children, get_parent,
+    get_position, get_rotation_quat, get_scale, get_script_property, get_world_position,
+    host_scratch_ptr, instantiate_prefab, intern, is_alive, look_at, set_parent, set_position,
+    set_rotation_euler, set_rotation_quat, set_scale, spawn_empty, spawn_prefab, translate,
+};
+
+/// Exports `ae_frame_context_ptr` and `ae_host_scratch_ptr` in guest scripts using the SDK's
+/// zero-copy `FrameContext` slab and `16 KiB` host scratch buffer.
+#[macro_export]
+macro_rules! export_runtime_buffers {
+    () => {
+        /// Returns guest linear-memory pointer to the 48-byte zero-copy `FrameContext` slab.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn ae_frame_context_ptr() -> i32 {
+            $crate::frame_context_ptr()
+        }
+
+        /// Returns guest linear-memory pointer to the `16 KiB` host-guest transfer buffer.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn ae_host_scratch_ptr() -> i32 {
+            $crate::host_scratch_ptr()
+        }
+    };
+}

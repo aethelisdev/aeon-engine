@@ -119,6 +119,8 @@ fn render_rust_template(ident: &str) -> String {
 
 use aeon_wasm_sdk::prelude::*;
 
+aeon_wasm_sdk::export_runtime_buffers!();
+
 #[unsafe(no_mangle)]
 pub extern "C" fn ae_on_start(_entity: u64) {{
     aeon_wasm_sdk::log_info("{ident} initialized");
