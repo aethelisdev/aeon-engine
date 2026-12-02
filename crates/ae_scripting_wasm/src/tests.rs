@@ -646,3 +646,88 @@ mod wasmi_tests {
         );
     }
 }
+
+#[cfg(feature = "backend-wasmtime")]
+mod wasmtime_engine_tests {
+    use crate::wasm_sections::WasmDebugNames;
+    use crate::wasmtime_backend::{
+        WASMTIME_MEMORY_GUARD_SIZE_BYTES, WASMTIME_MEMORY_RESERVATION_BYTES, WasmtimeBackend,
+        format_wasmtime_trap,
+    };
+    use wasmtime::{Instance, Store};
+
+    #[test]
+    fn test_wasmtime_vm_tuning_hot_reload_preservation_and_backtrace() {
+        let mut backend = WasmtimeBackend::new();
+        assert_eq!(
+            backend.vm_tuning().memory_reservation,
+            WASMTIME_MEMORY_RESERVATION_BYTES
+        );
+        assert_eq!(
+            backend.vm_tuning().memory_guard_size,
+            WASMTIME_MEMORY_GUARD_SIZE_BYTES
+        );
+        assert_eq!(backend.vm_tuning().memory_reservation_for_growth, 0);
+
+        let wat_src = r#"
+            (module
+                (func $run (export "run") call $middle)
+                (func $middle call $fail_inner)
+                (func $fail_inner unreachable)
+                (func (export "spin")
+                    (loop $l (br $l))
+                )
+            )
+        "#;
+        let wasm = wat::parse_str(wat_src).expect("valid WAT");
+        backend
+            .compile_module("Scripts/ai.wasm", &wasm)
+            .expect("compile valid wasm");
+
+        // Negative check: invalid hot-reload fails while preserving existing cached module.
+        assert!(
+            backend
+                .compile_module("Scripts/ai.wasm", b"CORRUPT")
+                .is_err()
+        );
+        let cached = backend
+            .cached_module("Scripts/ai.wasm")
+            .expect("cached module preserved");
+
+        let mut store = Store::new(backend.engine(), ());
+        store.set_fuel(1_000).expect("set fuel");
+        let instance = Instance::new(&mut store, cached.module(), &[]).expect("instantiate");
+        let run_fn = instance
+            .get_typed_func::<(), ()>(&mut store, "run")
+            .expect("run export");
+
+        let err = run_fn.call(&mut store, ()).expect_err("must trap");
+        let report = format_wasmtime_trap(
+            &err,
+            cached.debug_names(),
+            "Scripts/ai.wasm",
+            "ae_on_update",
+        );
+        assert!(report.summary.contains("unreachable"));
+        assert!(
+            report.trace_frames.len() >= 3,
+            "expected multi-frame WasmBacktrace, got {:?}",
+            report.trace_frames
+        );
+        assert!(report.trace_frames[0].contains("fail_inner"));
+
+        // Negative fuel exhaustion check via Wasmtime Trap::OutOfFuel.
+        store.set_fuel(50).expect("reset low fuel");
+        let spin_fn = instance
+            .get_typed_func::<(), ()>(&mut store, "spin")
+            .expect("spin export");
+        let fuel_err = spin_fn.call(&mut store, ()).expect_err("must exhaust fuel");
+        let fuel_report = format_wasmtime_trap(
+            &fuel_err,
+            &WasmDebugNames::default(),
+            "Scripts/ai.wasm",
+            "spin",
+        );
+        assert!(fuel_report.summary.contains("fuel budget exhausted"));
+    }
+}
