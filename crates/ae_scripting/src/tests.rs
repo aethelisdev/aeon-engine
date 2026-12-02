@@ -5,18 +5,21 @@
 //! reserved spawn, and negative fault-isolation unit tests for [`crate`].
 
 use crate::{
-    BackendInstanceHandle, ScriptBackend, ScriptHostContext, ScriptLifecyclePhase, ScriptLogLevel,
-    ScriptManager, ScriptStateSnapshot, ScriptTickInputs, SymbolId, SymbolInterner,
-    types::ScriptRuntimeStatus,
+    BackendInstanceHandle, MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptBackend, ScriptHostContext,
+    ScriptLifecyclePhase, ScriptLogLevel, ScriptManager, ScriptPlatformExecutor,
+    ScriptStateSnapshot, ScriptTickInputs, SymbolId, SymbolInterner, types::ScriptRuntimeStatus,
 };
 use ae_core::events::DynamicEventBus;
-use ae_ecs::World;
+use ae_ecs::{Entity, World};
+use ae_light::Light;
 use ae_plugin_api::{
-    EntityGuid, Position, ScriptAttachment, ScriptLanguageKind, ScriptPropertyValue, ScriptStack,
-    ScriptTag,
+    CameraRig, EntityGuid, Position, Rotation, ScriptAttachment, ScriptLanguageKind,
+    ScriptPropertyValue, ScriptStack, ScriptTag,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
+
+type CustomCallLog = Arc<Mutex<Vec<(String, String, Vec<u8>)>>>;
 
 struct MockInstance {
     entity_bits: u64,
@@ -36,6 +39,7 @@ struct MockBackend {
     signals_received: Arc<Mutex<Vec<String>>>,
     validated_entities: Arc<Mutex<Vec<u64>>>,
     collisions_received: Arc<Mutex<Vec<(u64, u64, bool)>>>,
+    custom_calls_received: CustomCallLog,
 }
 
 impl MockBackend {
@@ -51,6 +55,7 @@ impl MockBackend {
             signals_received: Arc::new(Mutex::new(Vec::new())),
             validated_entities: Arc::new(Mutex::new(Vec::new())),
             collisions_received: Arc::new(Mutex::new(Vec::new())),
+            custom_calls_received: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -202,6 +207,52 @@ impl ScriptBackend for MockBackend {
                 }
                 ctx.set_position(inst.entity_bits, [9.0, 0.0, 0.0]);
             }
+            ("caller.wasm", ScriptLifecyclePhase::Update) => {
+                let prefab_sym = ctx.intern("Prefabs/Crate.aeprefab");
+                let invalid = ctx.spawn_prefab_with_rotation(
+                    prefab_sym,
+                    [1.0, 2.0, 3.0],
+                    [f32::NAN, 0.0, 0.0, 1.0],
+                );
+                if invalid == 0 {
+                    let rot = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+                    let spawned_bits = ctx.spawn_prefab_with_rotation(
+                        prefab_sym,
+                        [1.0, 2.0, 3.0],
+                        [rot.x, rot.y, rot.z, rot.w],
+                    );
+                    if let Ok(mut slot) = self.spawned_target.lock() {
+                        *slot = Some(spawned_bits);
+                    }
+                }
+                let target_tag = ctx.intern("TargetTag");
+                if let Some(&target_bits) = ctx.find_by_tag(target_tag).first()
+                    && let (Some((color, intensity)), Some(fov)) = (
+                        ctx.get_light_params(target_bits),
+                        ctx.get_camera_fov(target_bits),
+                    )
+                {
+                    let summary = format!(
+                        "{:.2},{:.2},{:.2}:{:.1}:{:.1}:f{}:dt{:.2}",
+                        color[0],
+                        color[1],
+                        color[2],
+                        intensity,
+                        fov,
+                        ctx.read.frame_count,
+                        ctx.read.fixed_delta_time
+                    );
+                    let script_sym = ctx.intern("target.wasm");
+                    let fn_sym = ctx.intern("on_damage");
+                    let oversized = vec![1u8; MAX_CUSTOM_CALL_PAYLOAD_BYTES + 1];
+                    let rejected_oversized =
+                        ctx.call_script_fn(target_bits, script_sym, fn_sym, &oversized);
+                    let rejected_zero = ctx.call_script_fn(0, script_sym, fn_sym, b"bad");
+                    if !rejected_oversized && !rejected_zero {
+                        ctx.call_script_fn(target_bits, script_sym, fn_sym, summary.as_bytes());
+                    }
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -252,6 +303,25 @@ impl ScriptBackend for MockBackend {
             rec.push(format!("{}:{name}", inst.script_path));
         }
         Ok(())
+    }
+
+    fn invoke_custom_fn(
+        &mut self,
+        instance: BackendInstanceHandle,
+        fn_name: &str,
+        payload: &[u8],
+        _ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<Vec<u8>, String> {
+        if let Some(inst) = self.instances.get(&instance)
+            && let Ok(mut calls) = self.custom_calls_received.lock()
+        {
+            calls.push((
+                inst.script_path.clone(),
+                fn_name.to_string(),
+                payload.to_vec(),
+            ));
+        }
+        Ok(Vec::new())
     }
 
     fn destroy_instance(&mut self, instance: BackendInstanceHandle) {
@@ -596,4 +666,123 @@ fn test_fault_isolation_negative_inputs_edit_validate_and_mode_reset() {
     manager.reset_for_mode_transition();
     assert!(manager.status_of(faulty_ent.to_bits().get(), 1).is_none());
     assert_eq!(manager.budget_snapshot().total_instances, 0);
+}
+
+struct MockPlatformRecorder {
+    spawned_prefabs: Vec<(Entity, String, [f32; 3])>,
+}
+
+impl ScriptPlatformExecutor for MockPlatformRecorder {
+    fn spawn_prefab(
+        &mut self,
+        world: &mut World,
+        reserved_root: Entity,
+        path: &str,
+        position: [f32; 3],
+    ) -> Result<(), String> {
+        let _ = world.insert_one(
+            reserved_root,
+            Position::new(position[0], position[1], position[2]),
+        );
+        self.spawned_prefabs
+            .push((reserved_root, path.to_string(), position));
+        Ok(())
+    }
+
+    fn play_audio(&mut self, _clip_path: &str, _volume: f32, _pitch: f32) {}
+}
+
+#[test]
+fn test_custom_script_calls_prefab_rotation_and_component_read_queries() {
+    let exec_log = Arc::new(Mutex::new(Vec::new()));
+    let custom_calls = Arc::new(Mutex::new(Vec::new()));
+    let spawned_target = Arc::new(Mutex::new(None));
+    let mut backend = MockBackend::new(exec_log);
+    backend.custom_calls_received = Arc::clone(&custom_calls);
+    backend.spawned_target = Arc::clone(&spawned_target);
+    backend.load_module("caller.wasm", b"OK").expect("load");
+    backend.load_module("target.wasm", b"OK").expect("load");
+
+    let mut manager = ScriptManager::new();
+    manager.register_backend(Box::new(backend));
+
+    let mut world = World::new();
+    let mut target_stack = ScriptStack::new();
+    target_stack.push(ScriptAttachment::new(
+        10,
+        "target.wasm",
+        ScriptLanguageKind::Wasm,
+    ));
+    let light = Light {
+        color: [0.25, 0.5, 0.75],
+        intensity: 4.5,
+        ..Light::default()
+    };
+    let _target_ent = world.spawn((
+        target_stack,
+        ScriptTag {
+            tag: "TargetTag".to_string(),
+        },
+        light,
+        CameraRig {
+            fov_y: 72.0,
+            ..CameraRig::default()
+        },
+    ));
+
+    let mut caller_stack = ScriptStack::new();
+    caller_stack.push(ScriptAttachment::new(
+        11,
+        "caller.wasm",
+        ScriptLanguageKind::Wasm,
+    ));
+    let _caller_ent = world.spawn((caller_stack,));
+
+    let mut event_bus = DynamicEventBus::new();
+    let mut no_load = |_: &str, _: ScriptLanguageKind| -> Option<Vec<u8>> { None };
+    let mut platform = MockPlatformRecorder {
+        spawned_prefabs: Vec::new(),
+    };
+
+    manager.step_fixed_update(
+        &mut ScriptTickInputs {
+            world: &mut world,
+            physics: None,
+            input: None,
+            event_bus: &mut event_bus,
+            platform: Some(&mut platform),
+        },
+        0.02,
+    );
+    manager.step_variable_frame(
+        &mut ScriptTickInputs {
+            world: &mut world,
+            physics: None,
+            input: None,
+            event_bus: &mut event_bus,
+            platform: Some(&mut platform),
+        },
+        &mut no_load,
+        1.0 / 60.0,
+    );
+
+    let spawned_bits = spawned_target
+        .lock()
+        .expect("lock")
+        .expect("spawned prefab");
+    let spawned_ent = Entity::from_bits(spawned_bits).expect("valid entity");
+    let rot = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+    let applied_rot = world
+        .get_copied::<Rotation>(spawned_ent)
+        .expect("rotation applied on prefab spawn");
+    assert!((applied_rot.y - rot.y).abs() < 1e-4);
+    assert_eq!(platform.spawned_prefabs.len(), 1);
+    assert_eq!(
+        *custom_calls.lock().expect("lock"),
+        vec![(
+            "target.wasm".to_string(),
+            "on_damage".to_string(),
+            b"0.25,0.50,0.75:4.5:72.0:f1:dt0.02".to_vec()
+        )]
+    );
 }
