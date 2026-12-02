@@ -342,6 +342,17 @@ impl MenuBarBrandingDescriptor {
 /// Describes an item or control displayed on the right edge of the menu bar.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuRightItemDescriptor<A = ()> {
+    /// Non-interactive status badge pill displayed before action buttons (e.g., `"Compiling..."`).
+    StatusBadge {
+        /// Text label displayed inside the badge.
+        label: String,
+        /// Badge background color.
+        bg: Color,
+        /// Foreground text and border accent color.
+        text: Color,
+        /// Semantic tag assigned to the rendered badge node.
+        tag: UiTag,
+    },
     /// Styled colored action button (e.g., Play/Stop button in green/red).
     ActionButton {
         /// Text label displayed inside the button.

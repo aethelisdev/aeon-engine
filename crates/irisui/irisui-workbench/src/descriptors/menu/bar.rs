@@ -90,6 +90,21 @@ impl<A> MenuBarDescriptor<A> {
         self
     }
 
+    /// Appends a non-interactive right-aligned status badge pill via fluent chaining.
+    #[inline]
+    #[must_use]
+    pub fn with_status_badge(mut self, label: impl Into<String>, bg: Color, text: Color) -> Self {
+        let label = label.into();
+        let tag = UiTag::from_str("menubar.badge").child(&label);
+        self.right_items.push(MenuRightItemDescriptor::StatusBadge {
+            label,
+            bg,
+            text,
+            tag,
+        });
+        self
+    }
+
     /// Appends a right-aligned typed command button via fluent chaining.
     #[inline]
     #[must_use]
@@ -338,6 +353,19 @@ fn emit_right_item<A: Clone>(
     item: &MenuRightItemDescriptor<A>,
 ) {
     match item {
+        MenuRightItemDescriptor::StatusBadge {
+            label,
+            bg,
+            text,
+            tag,
+        } => {
+            let effective_tag = if tag.is_empty() {
+                UiTag::from_str("menubar.badge").child(label)
+            } else {
+                *tag
+            };
+            right.status_badge_tagged(effective_tag.raw(), label, *bg, *text);
+        }
         MenuRightItemDescriptor::ActionButton {
             label,
             bg,
