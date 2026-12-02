@@ -6,10 +6,15 @@
 
 use std::collections::HashMap;
 
+/// High bit marking temporary shard-local [`SymbolId`] tokens created by worker threads
+/// before deterministic Phase 2 main-thread interning merges them into [`SymbolInterner`].
+pub const SHARD_LOCAL_SYMBOL_BIT: u32 = 1 << 31;
+
 /// Compact non-zero integer token representing an interned action, signal, tag, property,
 /// timer, or asset path string across the script host boundary.
 ///
-/// Zero (`0`) is reserved by [`Self::INVALID`] for FFI/WASM null sentinels.
+/// Zero (`0`) is reserved by [`Self::INVALID`] for FFI/WASM null sentinels. Bit 31
+/// (`SHARD_LOCAL_SYMBOL_BIT`) is reserved for thread-local staging inside `WorkerOutputShard`.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SymbolId(pub u32);
@@ -23,6 +28,33 @@ impl SymbolId {
     #[must_use]
     pub const fn is_invalid(self) -> bool {
         self.0 == 0
+    }
+
+    /// Returns `true` when this token is a temporary shard-local staging symbol pending Phase 2 merge.
+    #[inline]
+    #[must_use]
+    pub const fn is_shard_local(self) -> bool {
+        (self.0 & SHARD_LOCAL_SYMBOL_BIT) != 0
+    }
+
+    /// Constructs a shard-local symbol token for `local_index`, or `None` if `local_index` overflows.
+    #[inline]
+    #[must_use]
+    pub const fn from_shard_local(local_index: usize) -> Option<Self> {
+        if local_index >= SHARD_LOCAL_SYMBOL_BIT as usize {
+            return None;
+        }
+        Some(Self(SHARD_LOCAL_SYMBOL_BIT | (local_index as u32)))
+    }
+
+    /// Extracts the zero-based local table index if [`Self::is_shard_local`] is `true`.
+    #[inline]
+    #[must_use]
+    pub const fn shard_local_index(self) -> Option<usize> {
+        if !self.is_shard_local() {
+            return None;
+        }
+        Some((self.0 & !SHARD_LOCAL_SYMBOL_BIT) as usize)
     }
 }
 
@@ -54,8 +86,8 @@ impl SymbolInterner {
         if let Some(&id) = self.to_id.get(text) {
             return id;
         }
-        let next_raw = u32::try_from(self.strings.len() + 1).unwrap_or(u32::MAX);
-        if next_raw == u32::MAX {
+        let next_raw = u32::try_from(self.strings.len() + 1).unwrap_or(SHARD_LOCAL_SYMBOL_BIT);
+        if next_raw >= SHARD_LOCAL_SYMBOL_BIT {
             return SymbolId::INVALID;
         }
         let id = SymbolId(next_raw);
@@ -77,6 +109,9 @@ impl SymbolInterner {
     /// Resolves `id` back to its string slice, or `None` for [`SymbolId::INVALID`] or unknown IDs.
     #[must_use]
     pub fn resolve(&self, id: SymbolId) -> Option<&str> {
+        if id.is_invalid() || id.is_shard_local() {
+            return None;
+        }
         let idx = id.0.checked_sub(1)? as usize;
         self.strings.get(idx).map(String::as_str)
     }
