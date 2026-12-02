@@ -127,6 +127,17 @@ pub trait ScriptInstance: Send {
         let _ = (fn_name, payload, ctx);
         Ok(Vec::new())
     }
+
+    /// Evaluates a live debug/watch REPL expression against this instance's isolated state without
+    /// altering fault status on syntax or runtime errors.
+    fn eval_watch(
+        &mut self,
+        expr: &str,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<String, String> {
+        let _ = (expr, ctx);
+        Err("Watch/REPL evaluation is not supported by this script runtime".to_owned())
+    }
 }
 
 /// Common runtime factory implemented by scripting backends (`ae_scripting_wasm`, `ae_scripting_rhai`).

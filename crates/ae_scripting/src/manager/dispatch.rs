@@ -203,12 +203,7 @@ impl ScriptManager {
         let ok = match res {
             Ok(()) => {
                 if sync_props_after && track_live_props {
-                    let snapshot = instance.export_fields(&mut self.host.symbols);
-                    for (sym, val) in snapshot.fields {
-                        if let Some(name) = self.host.symbols.resolve(sym) {
-                            self.property_cache.set_property(key.0, key.1, name, val);
-                        }
-                    }
+                    self.sync_instance_live_properties(key, &mut *instance);
                 }
                 true
             }
@@ -477,5 +472,68 @@ impl ScriptManager {
             total_faulted,
             per_file,
         };
+    }
+
+    /// Evaluates an interactive Console Watch / REPL expression against `(entity, attachment_id)`'s
+    /// isolated runtime scope without poisoning attachment fault state on invalid syntax/expressions.
+    pub fn eval_watch(
+        &mut self,
+        inputs: &mut ScriptTickInputs<'_>,
+        entity: Entity,
+        attachment_id: u64,
+        expr: &str,
+    ) -> Result<String, String> {
+        let key = (entity.to_bits().get(), attachment_id);
+        let (mut instance, track_live_props) = {
+            let Some(inst) = self.instances.get_mut(&key) else {
+                return Err(
+                    "Selected entity has no active script instance for watch evaluation".to_owned(),
+                );
+            };
+            let Some(owned) = inst.instance.take() else {
+                return Err(
+                    "Selected script instance is unavailable (check Faulted status)".to_owned(),
+                );
+            };
+            (owned, inst.track_live_props)
+        };
+
+        let eval_res = {
+            let mut ctx = build_host_context(
+                inputs,
+                &self.property_cache,
+                &mut self.host,
+                0.0,
+                key.0,
+                key.1,
+            );
+            instance.eval_watch(expr, &mut ctx)
+        };
+
+        if eval_res.is_ok() && track_live_props {
+            self.sync_instance_live_properties(key, &mut *instance);
+        }
+
+        if let Some(inst) = self.instances.get_mut(&key) {
+            inst.instance = Some(instance);
+        }
+
+        if eval_res.is_ok() {
+            self.flush_commands_to_world(inputs, 0.0);
+        }
+        eval_res
+    }
+
+    fn sync_instance_live_properties(
+        &mut self,
+        key: (u64, u64),
+        instance: &mut dyn ScriptInstance,
+    ) {
+        let snapshot = instance.export_fields(&mut self.host.symbols);
+        for (sym, val) in snapshot.fields {
+            if let Some(name) = self.host.symbols.resolve(sym) {
+                self.property_cache.set_property(key.0, key.1, name, val);
+            }
+        }
     }
 }
