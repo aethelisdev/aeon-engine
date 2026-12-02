@@ -215,7 +215,7 @@ fn apply_signal_op(op: ShardSignalOp, local_syms: &[String], host: &mut ScriptHo
     }
 }
 
-fn emit_script_log(entry: &ScriptLogEntry) {
+pub(crate) fn emit_script_log(entry: &ScriptLogEntry) {
     match (entry.source_file.as_deref(), entry.source_line, entry.level) {
         (Some(file), Some(line), ScriptLogLevel::Error) => {
             log::error!("[Script {file}:{line}] {}", entry.message);

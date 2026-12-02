@@ -170,6 +170,17 @@ impl WorkerOutputShard {
         if let Some(existing) = global.get(text) {
             return existing;
         }
+        self.intern_local_only(text)
+    }
+
+    /// Stages `text` into this shard's local symbol table (used when VM host buffers execute
+    /// without direct access to `global` `&SymbolInterner`).
+    ///
+    /// Phase 2 `merge_worker_shards` reconciles these IDs into [`SymbolInterner::intern`].
+    pub fn intern_local_only(&mut self, text: &str) -> SymbolId {
+        if text.is_empty() {
+            return SymbolId::INVALID;
+        }
         if let Some(&local_idx) = self.local_to_idx.get(text) {
             return SymbolId::from_shard_local(local_idx as usize).unwrap_or(SymbolId::INVALID);
         }
@@ -184,6 +195,13 @@ impl WorkerOutputShard {
         self.local_symbols.push(owned.clone());
         self.local_to_idx.insert(owned, raw_idx);
         id
+    }
+
+    /// Resolves a shard-local symbol token back to its staged UTF-8 string slice.
+    #[must_use]
+    pub fn resolve_local(&self, sym: SymbolId) -> Option<&str> {
+        let local_idx = sym.shard_local_index()?;
+        self.local_symbols.get(local_idx).map(String::as_str)
     }
 
     /// Starts recording outputs for `(key, attachment_id)`.
