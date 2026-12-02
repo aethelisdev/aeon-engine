@@ -10,13 +10,18 @@ const MAX_LOGS: usize = 1000;
 
 /// Single log entry stored in the in-memory ring buffer.
 ///
-/// Contains the log level, module target, formatted message, and timestamp.
+/// Contains the log level, module target, formatted message, timestamp, and optional
+/// click-to-jump script source coordinates (`source_file`, `source_line`).
 /// Displayed by the editor's Console panel via `LOGGER.logs`.
 pub struct LogEntry {
     pub level: Level,
     pub target: String,
     pub msg: String,
     pub timestamp: String,
+    /// Optional project-relative script source path attached to structured compiler/runtime diagnostics.
+    pub source_file: Option<String>,
+    /// Optional 1-based source line number inside [`Self::source_file`].
+    pub source_line: Option<u32>,
 }
 
 /// Dual-output logger: prints colorized logs to the terminal AND stores them
@@ -39,6 +44,63 @@ impl EditorLogger {
             lock.clear();
         }
         self.log_count.store(0, Ordering::Relaxed);
+    }
+
+    /// Appends a log entry carrying optional structured source location metadata (`file`, `line`)
+    /// for direct click-to-open navigation inside the Console panel.
+    pub fn push_sourced(
+        &self,
+        level: Level,
+        target: &str,
+        msg: impl Into<String>,
+        source_file: Option<String>,
+        source_line: Option<u32>,
+    ) {
+        self.push_entry(level, target, msg.into(), source_file, source_line);
+    }
+
+    fn push_entry(
+        &self,
+        level: Level,
+        target: &str,
+        msg_str: String,
+        source_file: Option<String>,
+        source_line: Option<u32>,
+    ) {
+        let ts = Local::now().format("%H:%M:%S").to_string();
+        let color_code = match level {
+            Level::Error => "\x1b[31m",
+            Level::Warn => "\x1b[33m",
+            Level::Info => "\x1b[32m",
+            Level::Debug => "\x1b[34m",
+            Level::Trace => "\x1b[36m",
+        };
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stdout(),
+            "{color_code}{level}\x1b[0m [{target}] {msg_str}"
+        );
+
+        if let Ok(mut lock) = self.logs.lock().or_else(|poisoned| {
+            let _ = writeln!(
+                std::io::stderr(),
+                "[EditorLogger] WARNING: Log mutex was poisoned, recovering."
+            );
+            Ok::<_, ()>(poisoned.into_inner())
+        }) {
+            if lock.len() >= MAX_LOGS {
+                lock.pop_front();
+            }
+            lock.push_back(LogEntry {
+                level,
+                target: target.to_string(),
+                msg: msg_str,
+                timestamp: ts,
+                source_file,
+                source_line,
+            });
+            self.log_count.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -66,49 +128,8 @@ impl log::Log for EditorLogger {
 
     fn log(&self, record: &Record) {
         if self.enabled(record.metadata()) {
-            let ts = Local::now().format("%H:%M:%S").to_string();
             let msg_str = format!("{}", record.args());
-
-            // 1. Print to the actual terminal just like env_logger does.
-            // (We colorize it simply but can keep it basic)
-            let color_code = match record.level() {
-                Level::Error => "\x1b[31m", // Red
-                Level::Warn => "\x1b[33m",  // Yellow
-                Level::Info => "\x1b[32m",  // Green
-                Level::Debug => "\x1b[34m", // Blue
-                Level::Trace => "\x1b[36m", // Cyan
-            };
-            use std::io::Write;
-            let _ = writeln!(
-                std::io::stdout(),
-                "{}{}\x1b[0m [{}] {}",
-                color_code,
-                record.level(),
-                record.target(),
-                msg_str
-            );
-
-            // 2. Store safely in memory for editor console
-            // If another thread panicked while holding the lock (poisoned),
-            // recover by taking the inner data — losing logs is worse than a stale lock.
-            if let Ok(mut lock) = self.logs.lock().or_else(|poisoned| {
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "[EditorLogger] WARNING: Log mutex was poisoned, recovering."
-                );
-                Ok::<_, ()>(poisoned.into_inner())
-            }) {
-                if lock.len() >= MAX_LOGS {
-                    lock.pop_front();
-                }
-                lock.push_back(LogEntry {
-                    level: record.level(),
-                    target: record.target().to_string(),
-                    msg: msg_str,
-                    timestamp: ts,
-                });
-                self.log_count.fetch_add(1, Ordering::Relaxed);
-            }
+            self.push_entry(record.level(), record.target(), msg_str, None, None);
         }
     }
 
@@ -121,4 +142,37 @@ impl log::Log for EditorLogger {
 /// Returns `Err` if another logger has already been registered.
 pub fn init() -> Result<(), log::SetLoggerError> {
     log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Debug))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_push_sourced_records_location_and_clear_resets_logger() {
+        LOGGER.clear();
+        LOGGER.push_sourced(
+            Level::Error,
+            "script-compiler",
+            "expected `;`",
+            Some("Scripts/crates/player/src/lib.rs".to_owned()),
+            Some(42),
+        );
+
+        let lock = LOGGER.logs.lock().expect("logger lock");
+        let last = lock.back().expect("sourced log entry");
+        assert_eq!(last.level, Level::Error);
+        assert_eq!(last.target, "script-compiler");
+        assert_eq!(last.msg, "expected `;`");
+        assert_eq!(
+            last.source_file.as_deref(),
+            Some("Scripts/crates/player/src/lib.rs")
+        );
+        assert_eq!(last.source_line, Some(42));
+        drop(lock);
+
+        LOGGER.clear();
+        assert_eq!(LOGGER.log_count.load(Ordering::Relaxed), 0);
+        assert!(LOGGER.logs.lock().expect("logger lock").is_empty());
+    }
 }
