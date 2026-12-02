@@ -11,6 +11,7 @@ workspace = true
 [features]
 default = ["backend-wasmi"]
 backend-wasmi = ["dep:wasmi"]
+backend-wasmtime = ["dep:wasmtime"]
 
 [dependencies]
 ae_ecs = { workspace = true }
@@ -22,6 +23,7 @@ glam = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 wasmi = { version = "2.0.0", default-features = false, features = ["std", "validate", "stable", "auto-dispatch"], optional = true }
+wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "runtime", "async", "backtrace", "std", "anyhow"], optional = true }
 
 [dev-dependencies]
 ae_core = { path = "../ae_core" }

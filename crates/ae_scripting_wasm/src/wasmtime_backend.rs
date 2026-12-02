@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Optional native-JIT WebAssembly backend (`backend-wasmtime`) powered by Cranelift with
+//! bounded virtual-memory reservations preventing `vm.max_map_count` exhaustion.
+
+pub mod engine;
+pub mod trap_trace;
+
+pub use engine::{
+    WASMTIME_MAX_WASM_STACK_BYTES, WASMTIME_MEMORY_GUARD_SIZE_BYTES,
+    WASMTIME_MEMORY_RESERVATION_BYTES, WasmtimeBackend, WasmtimeVirtualMemoryTuning,
+};
+pub use trap_trace::{WasmtimeQueryYield, format_wasmtime_trap};

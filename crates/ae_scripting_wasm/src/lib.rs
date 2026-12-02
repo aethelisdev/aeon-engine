@@ -13,6 +13,8 @@ pub mod types;
 pub mod wasm_sections;
 #[cfg(feature = "backend-wasmi")]
 pub mod wasmi_backend;
+#[cfg(feature = "backend-wasmtime")]
+pub mod wasmtime_backend;
 
 #[cfg(test)]
 mod tests;
@@ -37,3 +39,5 @@ pub use types::{
 pub use wasm_sections::WasmDebugNames;
 #[cfg(feature = "backend-wasmi")]
 pub use wasmi_backend::WasmiBackend;
+#[cfg(feature = "backend-wasmtime")]
+pub use wasmtime_backend::{WasmtimeBackend, WasmtimeVirtualMemoryTuning};
