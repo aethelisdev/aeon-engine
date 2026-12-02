@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Lifecycle synchronization, atomic hot-reload swaps, debug gizmo vertex drain, and
+//! Play/Edit isolation for [`ScriptManager`].
+
+use super::state::{
+    ActiveScriptInstance, BACKEND_COUNT, DesiredAttachmentSpec, LivePropertyStore,
+    ScriptHostRuntime, find_attachment_overrides, language_slot,
+    refresh_live_properties_for_instance,
+};
+use crate::backend::{BackendInstanceHandle, ScriptBackend};
+use crate::scheduler::{HostScheduler, ScriptScheduleKey};
+use crate::symbols::SymbolInterner;
+use crate::types::{
+    ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptDebugShape, ScriptLogEntry, ScriptLogLevel,
+    ScriptRuntimeStatus, ScriptStateSnapshot, ScriptTriggerEvent,
+};
+use ae_core::events::{CollisionEnter, CollisionExit, DynamicEventBus, TriggerEnter, TriggerExit};
+use ae_ecs::{Entity, World};
+use ae_gizmos::{DebugLineVertex, DebugShapes};
+use ae_plugin_api::{EngineModule, ScriptLanguageKind, ScriptStack};
+use std::collections::{HashMap, HashSet};
+
+/// Primary scripting engine coordinator owned by `ae_app::SimulationHost`.
+///
+/// Guarantees deterministic global ordering `(execution_order, entity_bits, stack_index)`,
+/// fault isolation per script instance, hot-reload preservation of both host timers/signals
+/// and schema-matched field snapshots, and zero-allocation per-file budget telemetry.
+pub struct ScriptManager {
+    pub(super) host: ScriptHostRuntime,
+    pub(super) backends: [Option<Box<dyn ScriptBackend>>; BACKEND_COUNT],
+    pub(super) instances: HashMap<(u64, u64), ActiveScriptInstance>,
+    pub(super) property_cache: LivePropertyStore,
+    pub(super) pending_collisions: Vec<ScriptCollisionEvent>,
+    pub(super) pending_triggers: Vec<ScriptTriggerEvent>,
+    pub(super) budget: ScriptBudgetSnapshot,
+    pub(super) schedule_scratch: Vec<(ScriptScheduleKey, (u64, u64))>,
+}
+
+impl Default for ScriptManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ScriptManager {
+    /// Creates an empty [`ScriptManager`] with no registered language backends yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            host: ScriptHostRuntime::default(),
+            backends: [None, None],
+            instances: HashMap::new(),
+            property_cache: LivePropertyStore::default(),
+            pending_collisions: Vec::new(),
+            pending_triggers: Vec::new(),
+            budget: ScriptBudgetSnapshot::default(),
+            schedule_scratch: Vec::new(),
+        }
+    }
+
+    /// Registers a concrete runtime backend (WASM or Rhai) for its [`ScriptLanguageKind`].
+    pub fn register_backend(&mut self, backend: Box<dyn ScriptBackend>) {
+        let slot = language_slot(backend.language());
+        self.backends[slot] = Some(backend);
+    }
+
+    /// Returns a read-only handle to the host symbol interner.
+    #[must_use]
+    pub const fn symbols(&self) -> &SymbolInterner {
+        &self.host.symbols
+    }
+
+    /// Returns a mutable handle to the host symbol interner.
+    pub fn symbols_mut(&mut self) -> &mut SymbolInterner {
+        &mut self.host.symbols
+    }
+
+    /// Returns a read-only view of the host timer/signal scheduler.
+    #[must_use]
+    pub const fn scheduler(&self) -> &HostScheduler {
+        &self.host.scheduler
+    }
+
+    /// Returns a mutable handle to the host timer/signal scheduler.
+    pub fn scheduler_mut(&mut self) -> &mut HostScheduler {
+        &mut self.host.scheduler
+    }
+
+    /// Queries a cached or exported live script property value for `entity_bits`.
+    #[must_use]
+    pub fn get_cached_property(
+        &self,
+        entity_bits: u64,
+        prop_name: &str,
+    ) -> Option<ae_plugin_api::ScriptPropertyValue> {
+        use crate::host_bridge::ScriptPropertyLookup;
+        self.property_cache
+            .get_script_property(entity_bits, prop_name)
+    }
+
+    /// Returns the latest frame's per-file scripting budget breakdown sorted descending by cost.
+    #[must_use]
+    pub const fn budget_snapshot(&self) -> &ScriptBudgetSnapshot {
+        &self.budget
+    }
+
+    /// Returns the runtime health of `(entity_bits, attachment_id)`.
+    #[must_use]
+    pub fn status_of(&self, entity_bits: u64, attachment_id: u64) -> Option<&ScriptRuntimeStatus> {
+        self.instances
+            .get(&(entity_bits, attachment_id))
+            .map(|inst| &inst.status)
+    }
+
+    /// Returns how many times `(entity_bits, attachment_id)` has been hot-reloaded.
+    #[must_use]
+    pub fn reload_count(&self, entity_bits: u64, attachment_id: u64) -> Option<u32> {
+        self.instances
+            .get(&(entity_bits, attachment_id))
+            .map(|inst| inst.reload_count)
+    }
+
+    /// Clears a `Faulted` status so the script retries execution cleanly on the next frame.
+    pub fn reset_fault(&mut self, entity_bits: u64, attachment_id: u64) -> bool {
+        let Some(inst) = self.instances.get_mut(&(entity_bits, attachment_id)) else {
+            return false;
+        };
+        if matches!(inst.status, ScriptRuntimeStatus::Faulted { .. }) {
+            inst.status = ScriptRuntimeStatus::Idle;
+            return true;
+        }
+        false
+    }
+
+    /// Inspects physics `CollisionEnter`/`CollisionExit` and `TriggerEnter`/`TriggerExit` events
+    /// from `event_bus` without draining queues so downstream behavior systems remain unaffected.
+    pub fn queue_physics_events_from_bus(&mut self, event_bus: &DynamicEventBus) {
+        if !event_bus.is_module_enabled(EngineModule::Scripting) {
+            return;
+        }
+        if let Some(cols) = event_bus.inspect_events::<CollisionEnter>() {
+            for col in cols {
+                self.pending_collisions.push(ScriptCollisionEvent {
+                    entity_a_bits: col.entity_a.to_bits().get(),
+                    entity_b_bits: col.entity_b.to_bits().get(),
+                    normal: col.normal.unwrap_or([0.0, 1.0, 0.0]),
+                    impulse: col.impulse,
+                    is_enter: true,
+                });
+            }
+        }
+        if let Some(cols) = event_bus.inspect_events::<CollisionExit>() {
+            for col in cols {
+                self.pending_collisions.push(ScriptCollisionEvent {
+                    entity_a_bits: col.entity_a.to_bits().get(),
+                    entity_b_bits: col.entity_b.to_bits().get(),
+                    normal: [0.0, 1.0, 0.0],
+                    impulse: 0.0,
+                    is_enter: false,
+                });
+            }
+        }
+        if let Some(trigs) = event_bus.inspect_events::<TriggerEnter>() {
+            for trig in trigs {
+                self.pending_triggers.push(ScriptTriggerEvent {
+                    entity_a_bits: trig.entity_a.to_bits().get(),
+                    entity_b_bits: trig.entity_b.to_bits().get(),
+                    is_enter: true,
+                });
+            }
+        }
+        if let Some(trigs) = event_bus.inspect_events::<TriggerExit>() {
+            for trig in trigs {
+                self.pending_triggers.push(ScriptTriggerEvent {
+                    entity_a_bits: trig.entity_a.to_bits().get(),
+                    entity_b_bits: trig.entity_b.to_bits().get(),
+                    is_enter: false,
+                });
+            }
+        }
+    }
+
+    /// Atomically swaps compiled module/script bytes for `(language, script_path)`, migrating
+    /// matching field snapshots, reapplying `ScriptStack` Inspector overrides, and preserving all
+    /// active host timers and signal subscriptions.
+    ///
+    /// Returns the number of live instances updated.
+    pub fn swap_reloaded_module(
+        &mut self,
+        language: ScriptLanguageKind,
+        script_path: &str,
+        new_bytes: &[u8],
+        world: &World,
+    ) -> Result<usize, String> {
+        let slot = language_slot(language);
+        let backend = self.backends[slot]
+            .as_deref_mut()
+            .ok_or_else(|| format!("No script backend registered for {language:?}"))?;
+
+        backend.load_module(script_path, new_bytes)?;
+
+        let keys: Vec<(u64, u64)> = self
+            .instances
+            .iter()
+            .filter(|(_, inst)| inst.language == language && inst.script_path == script_path)
+            .map(|(&k, _)| k)
+            .collect();
+
+        let mut swapped = 0usize;
+        for key in keys {
+            let Some(inst) = self.instances.get_mut(&key) else {
+                continue;
+            };
+            let snapshot: ScriptStateSnapshot =
+                backend.export_fields(inst.handle, &mut self.host.symbols);
+            backend.destroy_instance(inst.handle);
+
+            let new_handle =
+                backend.instantiate(script_path, inst.entity_bits, inst.attachment_id)?;
+            backend.import_fields(new_handle, &snapshot, &self.host.symbols);
+
+            if let Some(overrides) =
+                find_attachment_overrides(world, inst.entity_bits, inst.attachment_id)
+            {
+                backend.apply_overrides(new_handle, &overrides)?;
+                refresh_live_properties_for_instance(
+                    &mut self.property_cache,
+                    backend,
+                    new_handle,
+                    inst.entity_bits,
+                    inst.attachment_id,
+                    &self.host.symbols,
+                    &overrides,
+                );
+                inst.track_live_props = true;
+            }
+
+            inst.handle = new_handle;
+            inst.status = if inst.started {
+                ScriptRuntimeStatus::Running
+            } else {
+                ScriptRuntimeStatus::Idle
+            };
+            inst.reload_count = inst.reload_count.saturating_add(1);
+            swapped += 1;
+        }
+        Ok(swapped)
+    }
+
+    /// Reconciles active script instances with `world`'s [`ScriptStack`] components, loading and
+    /// instantiating new attachments and cleanly destroying removed or disabled ones.
+    pub fn sync_instances(
+        &mut self,
+        world: &World,
+        loader: &mut dyn FnMut(&str, ScriptLanguageKind) -> Option<Vec<u8>>,
+    ) {
+        let mut desired: Vec<DesiredAttachmentSpec> = Vec::new();
+        let mut live_keys: HashSet<(u64, u64)> = HashSet::new();
+
+        for (ent, stack) in world.query::<(Entity, &ScriptStack)>().iter() {
+            let entity_bits = ent.to_bits().get();
+            for (stack_index, entry) in stack.entries.iter().enumerate() {
+                if !entry.enabled || entry.script_path.is_empty() {
+                    continue;
+                }
+                let key = (entity_bits, entry.attachment_id);
+                live_keys.insert(key);
+                desired.push(DesiredAttachmentSpec {
+                    entity_bits,
+                    attachment_id: entry.attachment_id,
+                    script_path: entry.script_path.clone(),
+                    language: entry.language,
+                    execution_order: entry.execution_order,
+                    stack_index,
+                    overrides: entry.overrides.clone(),
+                });
+            }
+        }
+
+        let stale_keys: Vec<(u64, u64)> = self
+            .instances
+            .keys()
+            .copied()
+            .filter(|k| !live_keys.contains(k))
+            .collect();
+        for key in stale_keys {
+            self.remove_instance(key);
+        }
+
+        for spec in desired {
+            let key = (spec.entity_bits, spec.attachment_id);
+            if let Some(existing) = self.instances.get_mut(&key) {
+                if existing.language == spec.language && existing.script_path == spec.script_path {
+                    existing.execution_order = spec.execution_order;
+                    existing.stack_index = spec.stack_index;
+                    continue;
+                }
+                self.remove_instance(key);
+            }
+            self.create_instance_from_spec(spec, loader);
+        }
+    }
+
+    pub(super) fn remove_instance(&mut self, key: (u64, u64)) {
+        let Some(inst) = self.instances.remove(&key) else {
+            return;
+        };
+        self.host
+            .scheduler
+            .remove_attachment(inst.entity_bits, inst.attachment_id);
+        let slot = language_slot(inst.language);
+        if let Some(backend) = self.backends[slot].as_deref_mut() {
+            backend.destroy_instance(inst.handle);
+        }
+        self.property_cache
+            .remove_attachment(inst.entity_bits, inst.attachment_id);
+    }
+
+    fn create_instance_from_spec(
+        &mut self,
+        spec: DesiredAttachmentSpec,
+        loader: &mut dyn FnMut(&str, ScriptLanguageKind) -> Option<Vec<u8>>,
+    ) {
+        let key = (spec.entity_bits, spec.attachment_id);
+        let slot = language_slot(spec.language);
+        let Some(backend) = self.backends[slot].as_deref_mut() else {
+            return;
+        };
+
+        let mut handle_res =
+            backend.instantiate(&spec.script_path, spec.entity_bits, spec.attachment_id);
+        if handle_res.is_err()
+            && let Some(bytes) = loader(&spec.script_path, spec.language)
+        {
+            match backend.load_module(&spec.script_path, &bytes) {
+                Ok(()) => {
+                    handle_res = backend.instantiate(
+                        &spec.script_path,
+                        spec.entity_bits,
+                        spec.attachment_id,
+                    );
+                }
+                Err(err) => {
+                    self.record_fault(key, spec, err);
+                    return;
+                }
+            }
+        }
+
+        let handle = match handle_res {
+            Ok(h) => h,
+            Err(err) => {
+                self.record_fault(key, spec, err);
+                return;
+            }
+        };
+
+        if let Err(err) = backend.apply_overrides(handle, &spec.overrides) {
+            backend.destroy_instance(handle);
+            self.record_fault(key, spec, err);
+            return;
+        }
+
+        let has_descriptors = !backend.describe_properties(&spec.script_path).is_empty();
+        let track_live_props = has_descriptors || !spec.overrides.is_empty();
+        if track_live_props {
+            refresh_live_properties_for_instance(
+                &mut self.property_cache,
+                backend,
+                handle,
+                spec.entity_bits,
+                spec.attachment_id,
+                &self.host.symbols,
+                &spec.overrides,
+            );
+        }
+
+        self.instances.insert(
+            key,
+            ActiveScriptInstance {
+                entity_bits: spec.entity_bits,
+                attachment_id: spec.attachment_id,
+                script_path: spec.script_path,
+                language: spec.language,
+                execution_order: spec.execution_order,
+                stack_index: spec.stack_index,
+                handle,
+                started: false,
+                track_live_props,
+                status: ScriptRuntimeStatus::Idle,
+                reload_count: 0,
+                exec_us: 0,
+            },
+        );
+    }
+
+    fn record_fault(&mut self, key: (u64, u64), spec: DesiredAttachmentSpec, message: String) {
+        self.host.logs.push(ScriptLogEntry {
+            level: ScriptLogLevel::Error,
+            entity_bits: spec.entity_bits,
+            attachment_id: spec.attachment_id,
+            message: message.clone(),
+            source_file: Some(spec.script_path.clone()),
+            source_line: None,
+        });
+        self.instances.insert(
+            key,
+            ActiveScriptInstance {
+                entity_bits: spec.entity_bits,
+                attachment_id: spec.attachment_id,
+                script_path: spec.script_path,
+                language: spec.language,
+                execution_order: spec.execution_order,
+                stack_index: spec.stack_index,
+                handle: BackendInstanceHandle(0),
+                started: false,
+                track_live_props: false,
+                status: ScriptRuntimeStatus::Faulted {
+                    message,
+                    file: None,
+                    line: None,
+                },
+                reload_count: 0,
+                exec_us: 0,
+            },
+        );
+    }
+
+    /// Converts and drains single-frame debug draw primitives into renderer-ready [`DebugLineVertex`]es.
+    pub fn take_debug_line_vertices(&mut self) -> Vec<DebugLineVertex> {
+        if self.host.debug_shapes.is_empty() {
+            return Vec::new();
+        }
+        let mut vertices = Vec::with_capacity(self.host.debug_shapes.len() * 8);
+        for shape in self.host.debug_shapes.drain(..) {
+            match shape {
+                ScriptDebugShape::Line { start, end, color } => {
+                    vertices.push(DebugLineVertex {
+                        position: start,
+                        color,
+                    });
+                    vertices.push(DebugLineVertex {
+                        position: end,
+                        color,
+                    });
+                }
+                ScriptDebugShape::Sphere {
+                    center,
+                    radius,
+                    color,
+                } => {
+                    let model = cgmath::Matrix4::from_translation(cgmath::Vector3::new(
+                        center[0], center[1], center[2],
+                    ));
+                    DebugShapes::generate_sphere_lines(&mut vertices, &model, radius, color);
+                }
+            }
+        }
+        vertices
+    }
+
+    /// Drains accumulated caller-tracked script logs for Editor Console display.
+    pub fn drain_logs(&mut self) -> Vec<ScriptLogEntry> {
+        std::mem::take(&mut self.host.logs)
+    }
+
+    /// Tears down all live script instances, timers, signals, commands, and transient debug shapes
+    /// during `Edit <-> Play` mode transitions so no simulation state leaks back to Edit mode.
+    pub fn reset_for_mode_transition(&mut self) {
+        let keys: Vec<(u64, u64)> = self.instances.keys().copied().collect();
+        for key in keys {
+            self.remove_instance(key);
+        }
+        self.host.scheduler.clear();
+        self.host.commands.clear();
+        self.host.debug_shapes.clear();
+        self.host.total_time = 0.0;
+        self.pending_collisions.clear();
+        self.pending_triggers.clear();
+        self.property_cache.by_entity.clear();
+        self.budget = ScriptBudgetSnapshot::default();
+    }
+}

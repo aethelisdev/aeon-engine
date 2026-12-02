@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Central scripting coordinator uniting runtime backends, deterministic execution order,
+//! schema-resilient hot-reload swaps, host timers/signals, and per-file telemetry.
+
+pub mod coordinator;
+pub mod dispatch;
+pub mod state;
+
+pub use coordinator::ScriptManager;
+pub use state::{ScriptHostRuntime, ScriptTickInputs};
