@@ -110,6 +110,61 @@ pub fn open_in_file_explorer(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Sanitizes an asset stem by stripping an optional matching `ext_dot` suffix and rejecting
+/// empty names, slashes, path traversal (`..`), and non-ASCII-safe characters.
+fn normalize_asset_stem(raw_name: &str, ext_dot: &str) -> Result<String, String> {
+    let trimmed = raw_name.trim();
+    let stripped = trimmed.strip_suffix(ext_dot).unwrap_or(trimmed).trim();
+    if stripped.is_empty()
+        || stripped.contains('/')
+        || stripped.contains('\\')
+        || stripped.contains("..")
+        || !stripped
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
+    {
+        return Err(format!(
+            "Invalid asset name '{raw_name}': use alphanumeric ASCII characters, '_', or '-'"
+        ));
+    }
+    Ok(stripped.to_owned())
+}
+
+/// Creates a starter shared [`ae_plugin_api::ScriptDataAsset`] JSON file (`<name>.aedata`)
+/// inside `folder`, validating the target name and refusing to overwrite an existing file.
+///
+/// # Errors
+/// Returns an error description when `raw_name` is invalid, `target` escapes via `..`,
+/// the `.aedata` file already exists, or disk I/O fails.
+pub fn create_script_data_asset(folder: &Path, raw_name: &str) -> Result<PathBuf, String> {
+    if folder
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "Refusing path traversal in target directory '{}'",
+            folder.display()
+        ));
+    }
+    let stem = normalize_asset_stem(raw_name, ".aedata")?;
+    std::fs::create_dir_all(folder)
+        .map_err(|err| format!("Failed creating '{}': {err}", folder.display()))?;
+    let target = folder.join(format!("{stem}.aedata"));
+    if target.exists() {
+        return Err(format!(
+            "Script data asset already exists: {}",
+            target.display()
+        ));
+    }
+    let starter = ae_plugin_api::ScriptDataAsset::new(&stem);
+    let encoded = ae_world::encode_script_data_json_pretty(&starter)
+        .map_err(|err| format!("Failed serializing .aedata asset: {err}"))?;
+    std::fs::write(&target, encoded)
+        .map_err(|err| format!("Failed writing '{}': {err}", target.display()))?;
+    log::info!("Created script data asset: {}", target.display());
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +193,30 @@ mod tests {
 
         delete_asset_or_folder(&root).expect("delete root directory");
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn test_create_script_data_asset_validates_writes_and_prevents_overwrite() {
+        let root = std::env::temp_dir().join(format!("ae_assets_aedata_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Negative cases: empty, invalid chars, and path traversal rejected.
+        assert!(create_script_data_asset(&root, "").is_err());
+        assert!(create_script_data_asset(&root, "../evil").is_err());
+        assert!(create_script_data_asset(Path::new("../outside"), "hero").is_err());
+
+        let created =
+            create_script_data_asset(&root, "enemy_stats.aedata").expect("create valid .aedata");
+        assert_eq!(
+            created.file_name().and_then(|n| n.to_str()),
+            Some("enemy_stats.aedata")
+        );
+        let raw = std::fs::read(&created).expect("read written .aedata");
+        let parsed = ae_world::decode_script_data_auto(&raw).expect("valid .aedata JSON");
+        assert_eq!(parsed.schema_name, "enemy_stats");
+
+        // Second creation with same name must not silently overwrite existing data.
+        assert!(create_script_data_asset(&root, "enemy_stats").is_err());
+        let _ = delete_asset_or_folder(&root);
     }
 }
