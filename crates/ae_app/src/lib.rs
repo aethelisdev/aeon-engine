@@ -22,7 +22,10 @@ pub mod simulation;
 pub mod simulation_host;
 
 #[cfg(feature = "scripting")]
-pub use ae_scripting::{ScriptLogEntry, ScriptLogLevel};
+pub use ae_scripting::{
+    EntityScriptAttachmentSnapshot, ScriptBudgetSnapshot, ScriptLogEntry, ScriptLogLevel,
+    ScriptPerFileTelemetry, ScriptPropertyDescriptor, ScriptPropertyKind, ScriptRuntimeStatus,
+};
 pub use app::AeApp;
 #[cfg(feature = "gameplay")]
 pub use behavior_runner::{
@@ -49,8 +52,8 @@ pub use scripting_host::{
 };
 #[cfg(feature = "gameplay")]
 pub use scripting_host::{
-    create_rhai_script_asset, open_script_in_external_editor, resolve_external_editor_invocation,
-    resolve_script_disk_path,
+    create_rhai_script_asset, is_wasmtime_compiled, open_script_in_external_editor,
+    resolve_external_editor_invocation, resolve_script_disk_path,
 };
 #[cfg(feature = "gameplay")]
 pub use simulation::{

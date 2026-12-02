@@ -94,7 +94,7 @@ pub struct SimulationHost {
     /// Runtime spatial chunk streamer (populated when a partitioned world is mounted).
     pub streaming: Option<RuntimeStreamingManager>,
     /// Active VFS backend used to load script bytes and prefabs requested by scripts.
-    active_vfs: Option<Arc<dyn VfsProvider>>,
+    pub(crate) active_vfs: Option<Arc<dyn VfsProvider>>,
     /// Zero-copy shared `.aedata` cache preloaded on demand across scripting runtimes.
     pub script_data_cache: ae_world::ScriptDataCache,
     /// Editor Play-mode freeze lock allowing Pause + single-frame stepping without triggering
@@ -525,20 +525,14 @@ impl SimulationHost {
         self.physics_sync_dirty = false;
     }
 
-    /// Evaluates an interactive Console Watch / REPL expression against `(entity, attachment_id)`
-    /// on the live scripting runtime without faulting existing script attachments on errors.
-    ///
-    /// # Errors
-    /// Returns a human-readable diagnostic when `expr` is empty, the target instance is unavailable,
-    /// or evaluation fails.
-    pub fn eval_script_watch(
+    /// Runs `f` with active `ScriptManager`, full `ScriptTickInputs`, and active VFS provider,
+    /// keeping `AppScriptPlatformExecutor` wiring encapsulated inside one single helper.
+    pub(crate) fn with_script_runtime<R>(
         &mut self,
         core: &mut CoreWorld,
         render: &mut RenderHost,
-        entity: Entity,
-        attachment_id: u64,
-        expr: &str,
-    ) -> Result<String, String> {
+        f: impl FnOnce(&mut ScriptManager, &mut ScriptTickInputs<'_>, Option<&dyn VfsProvider>) -> R,
+    ) -> R {
         let vfs_ref = self.active_vfs.as_deref();
         let mut platform = AppScriptPlatformExecutor {
             audio_manager: &mut self.audio_manager,
@@ -554,9 +548,34 @@ impl SimulationHost {
             event_bus: &mut core.event_bus,
             platform: Some(&mut platform),
         };
-        let result = self
-            .script_manager
-            .eval_watch(&mut inputs, entity, attachment_id, expr)?;
+        f(&mut self.script_manager, &mut inputs, vfs_ref)
+    }
+
+    /// Reads raw bytes for `path` from the active VFS provider or disk workspace fallback.
+    pub(crate) fn read_vfs_or_disk_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.active_vfs
+            .as_deref()
+            .and_then(|v| v.read_bytes(path).ok())
+            .or_else(|| std::fs::read(path).ok())
+    }
+
+    /// Evaluates an interactive Console Watch / REPL expression against `(entity, attachment_id)`
+    /// on the live scripting runtime without faulting existing script attachments on errors.
+    ///
+    /// # Errors
+    /// Returns a human-readable diagnostic when `expr` is empty, the target instance is unavailable,
+    /// or evaluation fails.
+    pub fn eval_script_watch(
+        &mut self,
+        core: &mut CoreWorld,
+        render: &mut RenderHost,
+        entity: Entity,
+        attachment_id: u64,
+        expr: &str,
+    ) -> Result<String, String> {
+        let result = self.with_script_runtime(core, render, |mgr, inputs, _| {
+            mgr.eval_watch(inputs, entity, attachment_id, expr)
+        })?;
         update_hierarchy_transforms(&mut core.world);
         self.physics_sync_dirty = true;
         Ok(result)

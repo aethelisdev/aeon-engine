@@ -22,6 +22,15 @@ pub use ae_scripting_wasm::{
     CompiledScriptLanguage, ScriptWorkspacePaths, WasmVmPreference, create_script_from_template,
 };
 
+/// Returns `true` when the desktop `Wasmtime` Cranelift JIT backend is compiled into this build.
+///
+/// Always returns `false` on Android or interpreter-only runtime builds so editor preferences
+/// can present accurate availability without probing `cfg!` flags outside `ae_app`.
+#[must_use]
+pub const fn is_wasmtime_compiled() -> bool {
+    cfg!(all(feature = "script-wasmtime", not(target_os = "android")))
+}
+
 /// Registers configured scripting runtime backends (`WasmiBackend` or desktop `WasmtimeBackend`,
 /// plus `RhaiBackend`) into `sim.script_manager`.
 ///
@@ -268,6 +277,108 @@ fn on_update(dt) {{
     }
 
     Ok(target)
+}
+
+impl SimulationHost {
+    /// Collects scripting inspection snapshots (runtime health, reflected property schemas,
+    /// and optional paused runtime field state) for every attachment on `entity`.
+    pub fn inspect_entity_scripts(
+        &mut self,
+        world: &ae_ecs::World,
+        entity: ae_ecs::Entity,
+        include_paused_fields: bool,
+    ) -> Vec<ae_scripting::EntityScriptAttachmentSnapshot> {
+        let vfs_ref = self.active_vfs.as_deref();
+        let mut loader =
+            |path: &str, _lang: ae_plugin_api::ScriptLanguageKind| -> Option<Vec<u8>> {
+                vfs_ref
+                    .and_then(|v| v.read_bytes(path).ok())
+                    .or_else(|| std::fs::read(path).ok())
+            };
+        self.script_manager.inspect_entity_attachments(
+            world,
+            entity,
+            include_paused_fields,
+            &mut loader,
+        )
+    }
+
+    /// Invokes edit-time validation (`on_validate`) immediately after an Inspector script override
+    /// or attachment property change without entering Play mode.
+    pub fn validate_script_attachment(
+        &mut self,
+        core: &mut crate::core_world::CoreWorld,
+        render: &mut crate::render_host::RenderHost,
+        entity: ae_ecs::Entity,
+        attachment_id: u64,
+    ) {
+        self.script_manager.invalidate_instance_sync();
+        self.with_script_runtime(core, render, |mgr, inputs, vfs_ref| {
+            let mut loader =
+                |path: &str, _lang: ae_plugin_api::ScriptLanguageKind| -> Option<Vec<u8>> {
+                    vfs_ref
+                        .and_then(|v| v.read_bytes(path).ok())
+                        .or_else(|| std::fs::read(path).ok())
+                };
+            mgr.invoke_on_validate(inputs, entity, attachment_id, &mut loader);
+        });
+        ae_transform::update_hierarchy_transforms(&mut core.world);
+        self.physics_sync_dirty = true;
+    }
+
+    /// Forces a fresh read + reload of the script module backing `(entity, attachment_id)` so
+    /// edited source/WASM bytes replace faulted or stale instances in-place.
+    ///
+    /// # Errors
+    /// Returns a descriptive error string when the attachment cannot be found, disk/VFS bytes
+    /// are missing, or module compilation/instantiation fails.
+    pub fn reload_script_attachment(
+        &mut self,
+        world: &ae_ecs::World,
+        entity: ae_ecs::Entity,
+        attachment_id: u64,
+    ) -> Result<usize, String> {
+        let (language, script_path) = world
+            .inspect::<ae_plugin_api::ScriptStack, Option<(ae_plugin_api::ScriptLanguageKind, String)>>(
+                entity,
+                |stack| {
+                    stack
+                        .entries
+                        .iter()
+                        .find(|a| a.attachment_id == attachment_id)
+                        .map(|a| (a.language, a.script_path.clone()))
+                },
+            )
+            .ok()
+            .flatten()
+            .ok_or_else(|| "Selected script attachment no longer exists on entity".to_owned())?;
+
+        if script_path.trim().is_empty() {
+            return Err("Script attachment path is empty".to_owned());
+        }
+        let bytes = self
+            .read_vfs_or_disk_bytes(&script_path)
+            .ok_or_else(|| format!("Failed to read script bytes for '{script_path}'"))?;
+        self.script_manager
+            .swap_reloaded_module(language, &script_path, &bytes, world)
+    }
+
+    /// Writes a paused runtime snapshot field back into `(entity, attachment_id)` so the edited
+    /// live value takes effect on subsequent `Step` or `Resume` frames.
+    pub fn update_paused_script_field(
+        &mut self,
+        entity: ae_ecs::Entity,
+        attachment_id: u64,
+        field_name: &str,
+        value: ae_plugin_api::ScriptPropertyValue,
+    ) -> bool {
+        self.script_manager.apply_paused_snapshot_field(
+            entity.to_bits().get(),
+            attachment_id,
+            field_name,
+            value,
+        )
+    }
 }
 
 #[cfg(test)]
