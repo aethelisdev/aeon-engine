@@ -20,6 +20,7 @@ impl EditorSession {
         self.window.profiler.begin_frame();
         self.core.time.tick();
         crate::actions::asset_import::poll_async_imports(self);
+        crate::actions::scripting::poll_script_dialogs(self);
 
         self.poll_texture_hot_reload();
         let was_compiling = self.scripting.is_compiling;
@@ -158,7 +159,7 @@ impl EditorSession {
         stepped
     }
 
-    fn flush_script_logs_to_logger(&mut self) {
+    pub(crate) fn flush_script_logs_to_logger(&mut self) {
         for entry in self.sim.script_manager.drain_logs() {
             let level = match entry.level {
                 ae_app::ScriptLogLevel::Info => log::Level::Info,

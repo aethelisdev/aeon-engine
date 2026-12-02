@@ -169,6 +169,16 @@ impl EditorSession {
             is_2d_mode: is_2d,
         };
 
+        let is_play_paused = self.sim.is_editor_paused();
+        let selected_ent = self.editor.selected_entities.first().copied();
+        self.scripting.refresh_inspector_snapshots(
+            &mut self.sim,
+            &self.core.world,
+            selected_ent,
+            is_play_paused,
+        );
+        let script_budget = self.sim.script_manager.budget_snapshot();
+
         let mut ui_actions = Vec::new();
         let ui = &mut self.ui;
         let window_ref = &self.window.window;
@@ -180,9 +190,16 @@ impl EditorSession {
         let snapping = &self.editor.snapping;
         let asset_manager = &self.render.asset_manager;
         let event_bus = &self.core.event_bus;
-        let scripting_status = ae_editor_ui::ui::EditorScriptingStatus {
-            is_play_paused: self.sim.is_editor_paused(),
-            is_script_compiling: self.scripting.is_compiling,
+        let scripting = ae_editor_ui::ui::EditorScriptingContext {
+            status: ae_editor_ui::ui::EditorScriptingStatus {
+                is_play_paused,
+                is_script_compiling: self.scripting.is_compiling,
+            },
+            wasm_vm_preference: self.scripting.wasm_vm_preference,
+            wasmtime_available: ae_app::is_wasmtime_compiled(),
+            entity_scripts: &self.scripting.cached_entity_scripts,
+            budget: script_budget,
+            inspected_script_data: self.scripting.inspected_script_data.as_ref(),
         };
         #[cfg(feature = "mcp")]
         let mcp = &mut self.window.mcp;
@@ -218,7 +235,7 @@ impl EditorSession {
                     shaders: &asset_manager.shaders,
                     enabled_modules: &event_bus.enabled_modules,
                     is_2d_mode: is_2d,
-                    scripting_status,
+                    scripting,
                     ui_actions: &mut ui_actions,
                 });
                 if (ui.scale_factor() - prev_scale).abs() > f32::EPSILON {

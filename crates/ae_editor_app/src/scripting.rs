@@ -6,17 +6,42 @@
 //! external `$EDITOR` line launching.
 
 use ae_app::{
-    CompileDiagnosticSeverity, LiveCompileEvent, LiveCompilerConfig, LiveScriptCompiler,
-    ScriptCompileDiagnostic, ScriptWorkspacePaths, SimulationHost, WasmVmPreference,
-    configure_script_backends, open_script_in_external_editor,
+    CompileDiagnosticSeverity, EntityScriptAttachmentSnapshot, LiveCompileEvent,
+    LiveCompilerConfig, LiveScriptCompiler, ScriptCompileDiagnostic, ScriptWorkspacePaths,
+    SimulationHost, WasmVmPreference, configure_script_backends, open_script_in_external_editor,
 };
-use ae_ecs::World;
+use ae_ecs::{Entity, World};
+use ae_editor_ui::ui::ScriptDataInspectorEntry;
 use ae_plugin_api::{ScriptLanguageKind, ScriptStack};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::SystemTime;
 
-/// Encapsulates editor-side scripting toolchain, hot-reload state, diagnostics, and cursor locks.
+/// Non-blocking OS file dialog outcome routed back to [`EditorScriptingHost`].
+pub(crate) enum PendingScriptDialogOutcome {
+    /// Attach the chosen `.wasm` or `.rhai` file onto `entity`.
+    Attach {
+        /// Target ECS entity receiving the attachment.
+        entity: Entity,
+        /// Selected script file path returned by the OS dialog.
+        path: PathBuf,
+    },
+    /// Assign a picked asset path into an existing `ScriptAttachment::overrides` entry.
+    SetAssetPathOverride {
+        /// Entity owning the [`ScriptStack`].
+        entity: Entity,
+        /// Target attachment identifier inside `ScriptStack`.
+        attachment_id: u64,
+        /// Exported `AssetPath` property key.
+        prop_name: String,
+        /// Selected workspace or OS asset file path.
+        path: PathBuf,
+    },
+}
+
+/// Encapsulates editor-side scripting toolchain, hot-reload state, diagnostics, cursor locks,
+/// Inspector schema/snapshot caches, and `.aedata` document focus.
 pub struct EditorScriptingHost {
     /// Selected WASM VM backend (`Wasmi` interpreter vs desktop `Wasmtime` JIT).
     pub wasm_vm_preference: WasmVmPreference,
@@ -28,6 +53,16 @@ pub struct EditorScriptingHost {
     pub compile_diagnostics: Vec<ScriptCompileDiagnostic>,
     /// Latest runtime script cursor lock override active while Play mode runs unpaused.
     pub script_cursor_lock_override: Option<bool>,
+    /// Active shared `.aedata` asset open inside the Inspector panel, if any.
+    pub inspected_script_data: Option<ScriptDataInspectorEntry>,
+    /// Cached schema/health/snapshot descriptors for the selected entity's [`ScriptStack`].
+    pub cached_entity_scripts: Vec<EntityScriptAttachmentSnapshot>,
+    /// Last `(entity_bits, is_play_paused, stack_signature, cache_epoch)` used to build `cached_entity_scripts`.
+    cached_inspector_key: Option<(u64, bool, u64, u64)>,
+    /// Monotonic invalidation nonce bumped after reloads, edits, or mode transitions.
+    inspector_cache_epoch: u64,
+    /// Pending async OS file-picker receivers for script attachment / `AssetPath` properties.
+    pub(crate) pending_dialogs: Vec<Receiver<PendingScriptDialogOutcome>>,
     /// Last observed filesystem timestamps for `.rhai` scripts (`0 ms` source reload).
     rhai_mtimes: HashMap<String, SystemTime>,
 }
@@ -48,6 +83,11 @@ impl EditorScriptingHost {
             is_compiling: false,
             compile_diagnostics: Vec::new(),
             script_cursor_lock_override: None,
+            inspected_script_data: None,
+            cached_entity_scripts: Vec::new(),
+            cached_inspector_key: None,
+            inspector_cache_epoch: 1,
+            pending_dialogs: Vec::new(),
             rhai_mtimes: HashMap::new(),
         }
     }
@@ -83,9 +123,60 @@ impl EditorScriptingHost {
         configure_script_backends(sim, pref);
     }
 
-    /// Clears transient Play-session script overrides across `Edit <-> Play` mode transitions.
+    /// Clears transient Play-session script overrides across `Edit <-> Play` mode transitions
+    /// and invalidates cached entity script snapshots.
     pub const fn reset_for_mode_transition(&mut self) {
         self.script_cursor_lock_override = None;
+        self.cached_inspector_key = None;
+        self.inspector_cache_epoch = self.inspector_cache_epoch.wrapping_add(1);
+    }
+
+    /// Forces the Inspector entity-script snapshot cache to refresh on the next frame.
+    pub const fn invalidate_inspector_cache(&mut self) {
+        self.cached_inspector_key = None;
+        self.inspector_cache_epoch = self.inspector_cache_epoch.wrapping_add(1);
+    }
+
+    /// Refreshes [`Self::cached_entity_scripts`] when the selected entity, Play-pause state,
+    /// attached [`ScriptStack`] structure, or invalidation epoch changes.
+    pub fn refresh_inspector_snapshots(
+        &mut self,
+        sim: &mut SimulationHost,
+        world: &World,
+        selected: Option<Entity>,
+        is_play_paused: bool,
+    ) {
+        let Some(entity) = selected else {
+            self.cached_entity_scripts.clear();
+            self.cached_inspector_key = None;
+            return;
+        };
+        let Some(sig) = entity_stack_signature(world, entity) else {
+            self.cached_entity_scripts.clear();
+            self.cached_inspector_key = None;
+            return;
+        };
+        let key = (
+            entity.to_bits().get(),
+            is_play_paused,
+            sig,
+            self.inspector_cache_epoch,
+        );
+        if self.cached_inspector_key == Some(key) {
+            return;
+        }
+        self.cached_entity_scripts = sim.inspect_entity_scripts(world, entity, is_play_paused);
+        self.cached_inspector_key = Some(key);
+    }
+
+    /// Loads and validates a shared `.aedata` asset into [`Self::inspected_script_data`].
+    pub fn inspect_script_data_file(&mut self, path: &Path) {
+        self.inspected_script_data = Some(load_script_data_entry(path));
+    }
+
+    /// Dismisses the active `.aedata` document from Inspector focus.
+    pub fn close_script_data_inspector(&mut self) {
+        self.inspected_script_data = None;
     }
 
     /// Polls live WASM compiler events and `.rhai` source timestamps, swapping updated modules
@@ -129,6 +220,7 @@ impl EditorScriptingHost {
                             status_msg =
                                 Some("Script build failed — see Console diagnostics".into());
                         } else if swapped_total > 0 {
+                            self.invalidate_inspector_cache();
                             status_msg = Some(format!(
                                 "Hot-reloaded {} WASM script instance(s)",
                                 swapped_total
@@ -144,7 +236,11 @@ impl EditorScriptingHost {
         }
 
         if frame_count > 0 && frame_count.is_multiple_of(30) {
-            status_msg = status_msg.or_else(|| self.poll_rhai_mtimes(sim, world));
+            let rhai_msg = self.poll_rhai_mtimes(sim, world);
+            if rhai_msg.is_some() {
+                self.invalidate_inspector_cache();
+            }
+            status_msg = status_msg.or(rhai_msg);
         }
 
         status_msg
@@ -203,6 +299,66 @@ impl EditorScriptingHost {
     /// Returns a descriptive error string when `path` is unsafe/missing or spawning fails.
     pub fn open_source_at_line(&self, path: &str, line: Option<u32>) -> Result<(), String> {
         open_script_in_external_editor(Path::new("."), path, line)
+    }
+}
+
+/// Computes an FNV-1a structural fingerprint of `entity`'s [`ScriptStack`], returning `None`
+/// when `entity` lacks a stack or has zero attachments.
+fn entity_stack_signature(world: &World, entity: Entity) -> Option<u64> {
+    world
+        .inspect::<ScriptStack, _>(entity, |stack| {
+            if stack.entries.is_empty() {
+                return None;
+            }
+            let mut h = 0xcbf2_9ce4_8422_2325_u64;
+            for att in &stack.entries {
+                for b in att.attachment_id.to_le_bytes() {
+                    h ^= u64::from(b);
+                    h = h.wrapping_mul(0x0100_0000_01b3);
+                }
+                h ^= u64::from(att.enabled);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+                h ^= match att.language {
+                    ScriptLanguageKind::Wasm => 1,
+                    ScriptLanguageKind::Rhai => 2,
+                };
+                h = h.wrapping_mul(0x0100_0000_01b3);
+                for b in att.script_path.as_bytes() {
+                    h ^= u64::from(*b);
+                    h = h.wrapping_mul(0x0100_0000_01b3);
+                }
+                for b in att.execution_order.to_le_bytes() {
+                    h ^= u64::from(b);
+                    h = h.wrapping_mul(0x0100_0000_01b3);
+                }
+                h ^= u64::from(att.parallel);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            Some(h)
+        })
+        .ok()?
+}
+
+/// Reads and validates an `.aedata` document from `path` with path-traversal rejection.
+#[must_use]
+pub fn load_script_data_entry(path: &Path) -> ScriptDataInspectorEntry {
+    if path.as_os_str().is_empty()
+        || path
+            .components()
+            .any(|comp| matches!(comp, Component::ParentDir))
+    {
+        return ScriptDataInspectorEntry {
+            path: path.to_path_buf(),
+            asset: Err(format!("Refusing unsafe .aedata path '{}'", path.display())),
+        };
+    }
+    let asset = match std::fs::read(path) {
+        Ok(bytes) => ae_world::decode_script_data_auto(&bytes).map_err(|e| e.to_string()),
+        Err(err) => Err(format!("Failed to read '{}': {err}", path.display())),
+    };
+    ScriptDataInspectorEntry {
+        path: path.to_path_buf(),
+        asset,
     }
 }
 
@@ -277,5 +433,71 @@ mod tests {
         assert_eq!(lock[1].level, log::Level::Warn);
         drop(lock);
         ae_editor::editor_logger::LOGGER.clear();
+    }
+
+    #[test]
+    fn test_load_script_data_entry_valid_corrupt_and_traversal_paths() {
+        let dir = std::env::temp_dir().join(format!("ae_editor_app_aedata_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        // Negative boundary: traversal and empty paths are rejected cleanly without disk reads.
+        let empty = load_script_data_entry(Path::new(""));
+        assert!(empty.asset.is_err());
+        let traversal = load_script_data_entry(Path::new("../secret.aedata"));
+        assert!(traversal.asset.is_err());
+
+        // Negative boundary: corrupt bytes yield decode error rather than panicking.
+        let corrupt_path = dir.join("broken.aedata");
+        std::fs::write(&corrupt_path, b"not-valid-aedata").expect("write corrupt");
+        assert!(load_script_data_entry(&corrupt_path).asset.is_err());
+
+        // Positive path: valid saved `.aedata` decodes cleanly via host helper.
+        let mut asset = ae_plugin_api::ScriptDataAsset::new("npc_tuning");
+        asset
+            .fields
+            .insert("hp".to_owned(), ae_plugin_api::ScriptDataValue::Int(250));
+        let valid_path = dir.join("npc.aedata");
+        ae_assets::file_ops::save_script_data_asset(&valid_path, &asset).expect("save .aedata");
+        let mut host = EditorScriptingHost::new();
+        host.inspect_script_data_file(&valid_path);
+        let loaded = host
+            .inspected_script_data
+            .as_ref()
+            .and_then(|e| e.asset.as_ref().ok())
+            .expect("valid .aedata decoded");
+        assert_eq!(loaded.schema_name, "npc_tuning");
+        assert_eq!(
+            loaded.fields.get("hp"),
+            Some(&ae_plugin_api::ScriptDataValue::Int(250))
+        );
+
+        host.close_script_data_inspector();
+        assert!(host.inspected_script_data.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_entity_stack_signature_tracks_structural_changes() {
+        let mut world = World::new();
+        let empty_ent = world.spawn(());
+        assert_eq!(entity_stack_signature(&world, empty_ent), None);
+
+        let mut stack = ScriptStack::new();
+        stack.push(ae_plugin_api::ScriptAttachment::new(
+            1,
+            "Scripts/a.rhai",
+            ScriptLanguageKind::Rhai,
+        ));
+        let scripted = world.spawn((stack,));
+        let sig_before = entity_stack_signature(&world, scripted).expect("non-empty signature");
+
+        world
+            .mutate::<ScriptStack, _>(scripted, |s| {
+                s.entries[0].execution_order = 12;
+            })
+            .expect("mutate script stack");
+        let sig_after = entity_stack_signature(&world, scripted).expect("updated signature");
+        assert_ne!(sig_before, sig_after);
     }
 }
