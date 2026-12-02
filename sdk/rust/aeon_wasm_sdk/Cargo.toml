@@ -1,0 +1,14 @@
+[package]
+name = "aeon_wasm_sdk"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Zero-dependency #![no_std] WebAssembly guest scripting SDK for Aeon Engine"
+
+[workspace]
+
+[dependencies]
+aeon_wasm_sdk_macros = { path = "../aeon_wasm_sdk_macros" }
+
+[lints.rust]
+missing_docs = "warn"
