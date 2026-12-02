@@ -12,9 +12,11 @@
 //! seed isolation without per-frame heap allocations.
 
 pub mod action_row;
+pub mod bind_values;
 pub mod color;
 pub mod color_popup;
 pub mod combobox;
+pub mod int64;
 pub mod numeric_input;
 pub mod palette;
 pub mod palette_card;
