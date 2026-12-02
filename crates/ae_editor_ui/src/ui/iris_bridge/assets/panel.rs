@@ -344,8 +344,22 @@ fn handle_select_asset(
     path: Option<PathBuf>,
 ) {
     ctx.data.asset_browser.selected_asset = path.clone();
-    click_tracker.last_path = path;
+    click_tracker.last_path = path.clone();
     click_tracker.last_instant = Some(std::time::Instant::now());
+    match path {
+        Some(data_path)
+            if data_path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("aedata")) =>
+        {
+            ctx.action_bus.emit(EngineUiAction::ScriptInspector(
+                crate::ui::scripting_types::ScriptInspectorAction::InspectScriptDataAsset(
+                    data_path,
+                ),
+            ));
+        }
+        _ => {}
+    }
 }
 
 fn emit_spawn_asset_action(
@@ -378,6 +392,13 @@ fn emit_spawn_asset_action(
             )
             .pipe_to_bus(ctx),
         AssetCategory::Scenes => ctx.action_bus.emit(EngineUiAction::LoadSceneFromPath(path)),
+        AssetCategory::Data => ctx.action_bus.emit(EngineUiAction::ScriptInspector(
+            crate::ui::scripting_types::ScriptInspectorAction::InspectScriptDataAsset(path),
+        )),
+        AssetCategory::Scripts => ctx.action_bus.emit(EngineUiAction::OpenScriptAtLine {
+            path: path.to_string_lossy().into_owned(),
+            line: Some(1),
+        }),
         _ => {}
     }
 }

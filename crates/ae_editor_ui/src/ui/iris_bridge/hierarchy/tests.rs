@@ -482,7 +482,7 @@ fn test_hierarchy_panel_rebuilds_cleanly_after_world_replacement_same_len() {
             data: EditorFrameData {
                 is_editing: true,
                 is_2d_mode: false,
-                scripting_status: crate::ui::EditorScriptingStatus::default(),
+                scripting: crate::ui::EditorScriptingContext::default(),
                 view_panel_mask: 0,
                 can_undo: false,
                 can_redo: false,

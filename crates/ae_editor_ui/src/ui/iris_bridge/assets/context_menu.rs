@@ -29,6 +29,8 @@ fn category_spawn_label(category: AssetCategory) -> &'static str {
         AssetCategory::Models3D => "Spawn into 3D Scene",
         AssetCategory::Textures2D => "Spawn as 2D Sprite",
         AssetCategory::Scenes => "Load World Scene",
+        AssetCategory::Data => "Edit Data Asset (.aedata)",
+        AssetCategory::Scripts => "Open in External Editor",
         _ => "Open / Apply Asset",
     }
 }
