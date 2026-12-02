@@ -9,6 +9,8 @@
 
 pub mod abi_contract;
 pub mod host_dispatch;
+#[cfg(feature = "live-compiler")]
+pub mod live_compiler;
 pub mod toolchain;
 pub mod types;
 pub mod wasm_sections;
@@ -33,6 +35,12 @@ pub use abi_contract::{
 pub use host_dispatch::{
     HostQueryResult, HostStateBuffer, HostWorldQuery, Vec3CommandKind, populate_frame_slab,
     resolve_world_query,
+};
+#[cfg(feature = "live-compiler")]
+pub use live_compiler::{
+    CompileBatchResult, CompileDiagnosticSeverity, CompiledWasmArtifact, CompilerExecutor,
+    CompilerOutputSnapshot, LiveCompileEvent, LiveCompilerConfig, LiveScriptCompiler,
+    ScriptCompileDiagnostic,
 };
 pub use toolchain::{
     CommandOutputSnapshot, CompiledScriptLanguage, OsProcessProbe, ProcessProbe,
