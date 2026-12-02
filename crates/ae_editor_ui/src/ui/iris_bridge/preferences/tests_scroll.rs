@@ -69,7 +69,7 @@ fn render_pref_panel(
     let frame = EditorFrameData {
         is_editing: true,
         is_2d_mode: false,
-        scripting_status: crate::ui::EditorScriptingStatus::default(),
+        scripting: crate::ui::EditorScriptingContext::default(),
         view_panel_mask: 0,
         can_undo: false,
         can_redo: false,

@@ -60,7 +60,7 @@ fn build_tab_harness(
     let frame = EditorFrameData {
         is_editing: true,
         is_2d_mode: false,
-        scripting_status: crate::ui::EditorScriptingStatus::default(),
+        scripting: crate::ui::EditorScriptingContext::default(),
         view_panel_mask: 0,
         can_undo: false,
         can_redo: false,
@@ -119,7 +119,7 @@ fn build_tab_harness(
 
 #[test]
 fn test_preferences_all_ten_tabs_render_cleanly() {
-    for tab_idx in 0..=9 {
+    for tab_idx in 0..=10 {
         let mut tree = UiTree::new();
         let mut gs = GraphicsSettings::default();
         let mut snap = SnapSettings::default();
@@ -138,6 +138,129 @@ fn test_preferences_all_ten_tabs_render_cleanly() {
             tree.len()
         );
     }
+}
+
+#[test]
+fn test_preferences_scripting_tab_emits_vm_preference_and_module_toggle() {
+    use crate::ui::scripting_types::{EditorScriptingContext, ScriptInspectorAction};
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("Root must exist");
+    let mut bus = ActionBus::new();
+    let mut enabled_modules = HashSet::new();
+    enabled_modules.insert(ae_core::modules::EngineModule::Scripting);
+
+    let world = ae_ecs::World::new();
+    let editor_state = EditorState::default();
+    let telemetry = EditorTelemetrySnapshot::default();
+    let mut asset_browser = AssetBrowserState::default();
+    let mut ui_designer = UiDesignerState::default();
+    let mut export_modal = ExportDialogState::default();
+    let textures = AssetStorage::new();
+    let models = AssetStorage::new();
+    let gs = GraphicsSettings::default();
+    let snap = SnapSettings::default();
+    let cfg = EditorConfig::default();
+    let cam = Camera {
+        position: cgmath::Point3::new(0.0, 2.0, 5.0),
+        yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 16.0 / 9.0,
+        fovy: 45.0,
+        znear: 0.1,
+        zfar: 100.0,
+        mode: ProjectionMode::Perspective,
+        ortho_scale: 1.0,
+        target: cgmath::Point3::new(0.0, 0.0, 0.0),
+    };
+
+    let mut prefs_state = PreferencesDialogState {
+        tab: 10,
+        ..Default::default()
+    };
+    let scripting = EditorScriptingContext {
+        wasm_vm_preference: ae_scripting::WasmVmPreference::Auto,
+        wasmtime_available: true,
+        ..Default::default()
+    };
+
+    // Click the Scripting module checkbox and confirm ToggleModule(Scripting) emits.
+    let toggle_tag = {
+        let sc = UiScope::new(&mut tree, root);
+        sc.tag_for("Enable Scripting Execution (EngineModule::Scripting)")
+    };
+    let events = [(
+        toggle_tag,
+        InteractionEvent::Click {
+            button: MouseButton::Left,
+        },
+    )];
+
+    {
+        let mut scope = UiScope::with_tagged_interactions(&mut tree, root, &events, None);
+        let frame = EditorFrameData {
+            is_editing: true,
+            is_2d_mode: false,
+            scripting,
+            view_panel_mask: 0,
+            can_undo: false,
+            can_redo: false,
+            has_viewport_texture: false,
+            viewport_rect: Rect::default(),
+            camera: &cam,
+            world: &world,
+            editor_state: &editor_state,
+            graphics_settings: &gs,
+            snapping_settings: &snap,
+            editor_config: &cfg,
+            enable_live_updates: false,
+            enabled_modules: &enabled_modules,
+            telemetry: &telemetry,
+            gpu_adapter_name: "TestGPU",
+            gpu_backend: "Vulkan",
+            asset_browser: &mut asset_browser,
+            ui_designer_state: &mut ui_designer,
+            export_modal: &mut export_modal,
+            textures: &textures,
+            models: &models,
+        };
+        build_preferences_view(&mut scope, &mut prefs_state, &frame, 1.0, &mut bus);
+    }
+
+    let emitted: Vec<_> = bus.drain().collect();
+    assert!(emitted.iter().any(|act| matches!(
+        act,
+        EngineUiAction::ToggleModule(ae_core::modules::EngineModule::Scripting)
+    )));
+
+    // Selecting Wasmi (index 1) from Scripting VM combobox emits SetWasmVmPreference(Wasmi).
+    let trigger_tag = UiScope::new(&mut tree, root).tag_for("WASM VM Backend:");
+    tree.active_combobox_tag = Some(trigger_tag);
+    let wasmi_option_tag = irisui::widgets::declarative::combine_seeds(trigger_tag, 2);
+    let combo_click = [(
+        wasmi_option_tag,
+        InteractionEvent::Click {
+            button: MouseButton::Left,
+        },
+    )];
+    let mut vm_bus = ActionBus::new();
+    {
+        let mut scope = UiScope::with_tagged_interactions(&mut tree, root, &combo_click, None);
+        super::tabs::build_scripting_tab(
+            &mut scope,
+            ae_scripting::WasmVmPreference::Auto,
+            false,
+            &enabled_modules,
+            &mut vm_bus,
+        );
+    }
+    let vm_actions: Vec<_> = vm_bus.drain().collect();
+    assert!(vm_actions.iter().any(|act| matches!(
+        act,
+        EngineUiAction::ScriptInspector(ScriptInspectorAction::SetWasmVmPreference(
+            ae_scripting::WasmVmPreference::Wasmi
+        ))
+    )));
 }
 
 #[test]

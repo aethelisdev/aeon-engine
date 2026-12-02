@@ -21,13 +21,20 @@ struct ModuleCardData {
     color: Color,
 }
 
-const MODULES: [ModuleCardData; 4] = [
+const MODULES: [ModuleCardData; 5] = [
     ModuleCardData {
         module: EngineModule::Physics,
         name: "Physics",
         desc: "Runs position/velocity integration, collisions, and character controller updates. Disabling halts all physical simulations and saves CPU cycles.",
         detail: "⚙ FixedUpdate Loop",
         color: Color::rgba(0.92, 0.45, 0.23, 1.0),
+    },
+    ModuleCardData {
+        module: EngineModule::Scripting,
+        name: "Scripting",
+        desc: "Executes sandboxed Rust WASM and Rhai gameplay behaviors, host timers, and collision hooks. Disable to freeze script execution.",
+        detail: "📜 WASM + Rhai VM",
+        color: Color::rgba(0.0, 0.78, 0.96, 1.0),
     },
     ModuleCardData {
         module: EngineModule::Audio,

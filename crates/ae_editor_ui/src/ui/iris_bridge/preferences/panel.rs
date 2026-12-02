@@ -21,7 +21,7 @@ use irisui::workbench::ActionBus;
 pub const SIDEBAR_WIDTH: f32 = 160.0;
 
 /// Sidebar tabs descriptor list: `(label, tab_index)`.
-pub const SIDEBAR_TABS: [(&str, u8); 10] = [
+pub const SIDEBAR_TABS: [(&str, u8); 11] = [
     ("General", 0),
     ("Graphics", 1),
     ("Editor", 2),
@@ -31,6 +31,7 @@ pub const SIDEBAR_TABS: [(&str, u8); 10] = [
     ("System", 5),
     ("Add-ons", 6),
     ("Modules", 9),
+    ("Scripting", 10),
     ("Experimental", 8),
 ];
 
@@ -121,6 +122,13 @@ fn render_active_preferences_tab(
         ),
         8 => build_experimental_tab(scroll_col),
         9 => build_modules_tab(scroll_col, frame.enabled_modules, action_bus),
+        10 => build_scripting_tab(
+            scroll_col,
+            frame.scripting.wasm_vm_preference,
+            frame.scripting.wasmtime_available,
+            frame.enabled_modules,
+            action_bus,
+        ),
         _ => {}
     }
 }

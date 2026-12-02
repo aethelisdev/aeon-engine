@@ -34,7 +34,7 @@ pub const fn preferences_scroll_style() -> ScrollAreaStyle {
 /// Collapsible card open/closed states are owned autonomously by [`irisui::prelude::UiTree`].
 #[derive(Debug, Default, Clone)]
 pub struct PreferencesDialogState {
-    /// Currently selected tab index in the Preferences panel (`0..=9`).
+    /// Currently selected tab index in the Preferences panel (`0..=10`).
     pub tab: u8,
     /// Currently active workspace theme preset (Obsidian Deep or Cold Slate).
     pub theme_preset: crate::ui::iris_bridge::theme::ThemePreset,

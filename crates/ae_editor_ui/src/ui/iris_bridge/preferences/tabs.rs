@@ -14,6 +14,7 @@ pub mod input;
 pub mod keymap;
 pub mod modules_tab;
 pub mod navigation;
+pub mod scripting;
 pub mod system;
 
 pub use addons::build_addons_tab;
@@ -25,6 +26,7 @@ pub use input::build_input_tab;
 pub use keymap::build_keymap_tab;
 pub use modules_tab::build_modules_tab;
 pub use navigation::build_navigation_tab;
+pub use scripting::build_scripting_tab;
 pub use system::build_system_tab;
 
 /// Shared aligned column layout for dropdown selectors across all Preferences tabs.
