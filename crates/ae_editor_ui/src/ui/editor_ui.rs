@@ -150,6 +150,7 @@ impl EngineUi {
                     pass.execute_with(|viewport_rect| EditorFrameData {
                         is_editing: *params.mode == ae_core::modules::EngineMode::Edit,
                         is_2d_mode: params.is_2d_mode,
+                        scripting_status: params.scripting_status,
                         view_panel_mask,
                         can_undo: !params.undo_stack.is_empty(),
                         can_redo: !params.redo_stack.is_empty(),

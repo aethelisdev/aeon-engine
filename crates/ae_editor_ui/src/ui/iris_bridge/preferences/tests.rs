@@ -92,6 +92,7 @@ fn build_test_view(
     let frame = EditorFrameData {
         is_editing: true,
         is_2d_mode: false,
+        scripting_status: crate::ui::EditorScriptingStatus::default(),
         view_panel_mask: 0,
         can_undo: false,
         can_redo: false,
@@ -546,6 +547,7 @@ fn test_preferences_build_view_uses_outer_panel_rect_for_content_area() {
     let frame = EditorFrameData {
         is_editing: true,
         is_2d_mode: false,
+        scripting_status: crate::ui::EditorScriptingStatus::default(),
         view_panel_mask: 0,
         can_undo: false,
         can_redo: false,

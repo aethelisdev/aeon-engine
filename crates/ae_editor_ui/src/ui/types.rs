@@ -38,6 +38,31 @@ pub enum EngineUiAction {
         /// Optional 1-based source line number.
         line: Option<u32>,
     },
+    /// Creates a starter Rust WASM crate or Rhai behavior script from the Asset Browser menu.
+    CreateScriptAsset {
+        /// Target folder path selected in Asset Browser.
+        folder: std::path::PathBuf,
+        /// Guest scripting language (`Rust` or `Rhai`).
+        language: crate::ui::scripting_types::CreateScriptLanguage,
+        /// User-entered script stem name.
+        name: String,
+    },
+    /// Creates a starter shared `.aedata` asset inside the specified Asset Browser folder.
+    CreateScriptDataAsset {
+        /// Target folder path selected in Asset Browser.
+        folder: std::path::PathBuf,
+        /// User-entered `.aedata` stem name.
+        name: String,
+    },
+    /// Evaluates a Console Rhai Watch / REPL expression against `(entity, attachment_id)`.
+    EvalScriptWatch {
+        /// Selected entity hosting the active script attachment.
+        entity: ae_ecs::Entity,
+        /// Target script attachment identifier inside `ScriptStack`.
+        attachment_id: u64,
+        /// Rhai expression entered in the Console Watch input field.
+        expression: String,
+    },
 
     /// Triggers an ECS-wide asset garbage collection sweep.
     ///
@@ -197,71 +222,8 @@ pub enum EngineUiAction {
     StartProjectExport(ae_export::ExportRequest),
 }
 
-/// UI state model backing the declarative `File -> Export Project...` modal dialog.
-#[derive(Debug, Clone)]
-pub struct ExportDialogState {
-    /// Selected target platform (`Linux`, `Windows GNU`, `Windows MSVC`).
-    pub target: ae_export::ExportTarget,
-    /// Block compression strategy for `game.aepak`.
-    pub compression: ae_export::CookCompressionProfile,
-    /// Destination directory path entered by the user.
-    pub output_dir: String,
-    /// Whether to compile `ae_runtime --release` alongside `game.aepak`.
-    pub build_binary: bool,
-    /// `true` while background export worker is active.
-    pub is_running: bool,
-    /// Normalized progress `[0.0, 1.0]` displayed by the live progress bar.
-    pub progress: f32,
-    /// Latest human-readable stage or completion/error diagnostic.
-    pub status_message: String,
-}
-
-impl Default for ExportDialogState {
-    fn default() -> Self {
-        Self {
-            target: ae_export::ExportTarget::LinuxX86_64,
-            compression: ae_export::CookCompressionProfile::FastLz4,
-            output_dir: "dist_export/standalone".to_string(),
-            build_binary: true,
-            is_running: false,
-            progress: 0.0,
-            status_message: "Ready to package game.aepak and standalone runtime.".to_string(),
-        }
-    }
-}
-
-impl ExportDialogState {
-    /// Marks project export active for `output_dir` and resets normalized progress.
-    pub fn begin(&mut self, output_dir: &std::path::Path) {
-        self.is_running = true;
-        self.progress = 0.0;
-        self.status_message = format!("Exporting to {}...", output_dir.display());
-    }
-
-    /// Updates progress fraction and diagnostic message while an export job runs.
-    pub fn set_progress(&mut self, progress: f32, message: impl Into<String>) {
-        self.progress = progress;
-        self.status_message = message.into();
-    }
-
-    /// Records successful project export completion metrics and output path.
-    pub fn finish_success(&mut self, worlds: usize, assets: usize, output_dir: &std::path::Path) {
-        self.is_running = false;
-        self.progress = 1.0;
-        self.status_message = format!(
-            "Exported {} worlds ({} assets) to {}",
-            worlds,
-            assets,
-            output_dir.display()
-        );
-    }
-
-    /// Records export failure diagnostics and clears active running state.
-    pub fn finish_error(&mut self, error: &str) {
-        self.is_running = false;
-        self.status_message = format!("Export failed: {error}");
-    }
-}
+pub use crate::ui::iris_bridge::export_modal::ExportDialogState;
+pub use crate::ui::scripting_types::{CreateScriptLanguage, EditorScriptingStatus};
 
 impl EngineUiAction {
     /// Creates a generic component modification action by serializing `component` data to binary `postcard` bytes.
@@ -285,6 +247,10 @@ pub struct ConsoleEntry {
     pub target: String,
     pub msg: String,
     pub timestamp: String,
+    /// Optional project-relative script source path enabling click-to-open navigation.
+    pub source_file: Option<String>,
+    /// Optional 1-based line number inside [`Self::source_file`].
+    pub source_line: Option<u32>,
 }
 
 /// Batched per-frame performance and rendering telemetry snapshot passed from `ae_editor_app`.
@@ -357,6 +323,8 @@ pub struct EditorUiRenderParams<'a> {
     pub enabled_modules: &'a std::collections::HashSet<ae_core::modules::EngineModule>,
     /// Whether the editor viewport is operating in 2D mode.
     pub is_2d_mode: bool,
+    /// Live scripting compiler & Play-pause state for the top bar and Console REPL.
+    pub scripting_status: EditorScriptingStatus,
     /// Output queue collecting UI-triggered engine actions for this frame.
     pub ui_actions: &'a mut Vec<EngineUiAction>,
 }
@@ -367,6 +335,8 @@ pub struct EditorFrameData<'frame> {
     pub is_editing: bool,
     /// Whether the scene is operating in 2D editing mode.
     pub is_2d_mode: bool,
+    /// Live scripting compiler & Play-pause state for the top bar and Console REPL.
+    pub scripting_status: EditorScriptingStatus,
     /// Bitmask tracking open panels for `View` / `Window` menu checkmarks.
     pub view_panel_mask: u64,
     /// Whether undo is currently available.

@@ -294,6 +294,7 @@ pub(super) fn with_test_frame_data<R>(
     let frame = EditorFrameData {
         is_editing,
         is_2d_mode,
+        scripting_status: crate::ui::EditorScriptingStatus::default(),
         view_panel_mask: 0,
         can_undo: false,
         can_redo: false,

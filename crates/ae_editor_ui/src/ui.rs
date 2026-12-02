@@ -11,12 +11,14 @@ pub mod icons;
 pub mod iris_bridge;
 pub mod panel_layout;
 pub mod panel_registry;
+pub mod scripting_types;
 pub mod types;
 
 // Re-exports for  engine consumption
 pub use editor_ui::EngineUi;
 pub use iris_bridge::hierarchy::HierarchyRow;
 pub use panel_layout::PanelId;
+pub use scripting_types::{CreateScriptLanguage, EditorScriptingStatus};
 pub use types::{
     ConsoleEntry, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction, UiElementType,
 };
