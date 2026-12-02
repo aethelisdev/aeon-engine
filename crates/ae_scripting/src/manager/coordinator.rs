@@ -4,18 +4,19 @@
 //! Lifecycle synchronization, atomic hot-reload swaps, debug gizmo vertex drain, and
 //! Play/Edit isolation for [`ScriptManager`].
 
+use super::parallel::ParallelExecItem;
 use super::state::{
     ActiveScriptInstance, BACKEND_COUNT, DesiredAttachmentSpec, LivePropertyStore,
     ScriptHostRuntime, find_attachment_overrides, language_slot,
     refresh_live_properties_for_instance,
 };
-use crate::backend::{BackendInstanceHandle, ScriptBackend};
+use crate::backend::ScriptBackend;
 use crate::scheduler::{HostScheduler, ScriptScheduleKey};
 use crate::shard::{ShardMergeTarget, WorkerOutputShard, merge_worker_shards};
 use crate::symbols::SymbolInterner;
 use crate::types::{
     ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptDebugShape, ScriptLogEntry, ScriptLogLevel,
-    ScriptRuntimeStatus, ScriptStateSnapshot, ScriptTriggerEvent,
+    ScriptRuntimeStatus, ScriptTriggerEvent,
 };
 use ae_core::events::{CollisionEnter, CollisionExit, DynamicEventBus, TriggerEnter, TriggerExit};
 use ae_ecs::{Entity, World};
@@ -42,6 +43,10 @@ pub struct ScriptManager {
     pub(super) desired_scratch: Vec<DesiredAttachmentSpec>,
     pub(super) live_keys_scratch: HashSet<(u64, u64)>,
     pub(super) stale_keys_scratch: Vec<(u64, u64)>,
+    pub(super) parallel_worker_count: Option<usize>,
+    pub(super) worker_shards_scratch: Vec<WorkerOutputShard>,
+    pub(super) parallel_items_scratch: Vec<ParallelExecItem>,
+    pub(super) sequential_keys_scratch: Vec<(u64, u64)>,
 }
 
 impl Default for ScriptManager {
@@ -68,6 +73,10 @@ impl ScriptManager {
             desired_scratch: Vec::new(),
             live_keys_scratch: HashSet::new(),
             stale_keys_scratch: Vec::new(),
+            parallel_worker_count: None,
+            worker_shards_scratch: Vec::new(),
+            parallel_items_scratch: Vec::new(),
+            sequential_keys_scratch: Vec::new(),
         }
     }
 
@@ -263,22 +272,24 @@ impl ScriptManager {
             let Some(inst) = self.instances.get_mut(&key) else {
                 continue;
             };
-            let snapshot: ScriptStateSnapshot =
-                backend.export_fields(inst.handle, &mut self.host.symbols);
-            backend.destroy_instance(inst.handle);
+            let old_snapshot = inst
+                .instance
+                .take()
+                .map(|mut old_inst| old_inst.export_fields(&mut self.host.symbols));
 
-            let new_handle =
+            let mut new_inst =
                 backend.instantiate(script_path, inst.entity_bits, inst.attachment_id)?;
-            backend.import_fields(new_handle, &snapshot, &self.host.symbols);
+            if let Some(snapshot) = old_snapshot {
+                new_inst.import_fields(&snapshot, &self.host.symbols);
+            }
 
             if let Some(overrides) =
                 find_attachment_overrides(world, inst.entity_bits, inst.attachment_id)
             {
-                backend.apply_overrides(new_handle, &overrides)?;
+                new_inst.apply_overrides(&overrides)?;
                 refresh_live_properties_for_instance(
                     &mut self.property_cache,
-                    backend,
-                    new_handle,
+                    &mut *new_inst,
                     inst.entity_bits,
                     inst.attachment_id,
                     &self.host.symbols,
@@ -287,7 +298,7 @@ impl ScriptManager {
                 inst.track_live_props = true;
             }
 
-            inst.handle = new_handle;
+            inst.instance = Some(new_inst);
             inst.status = if inst.started {
                 ScriptRuntimeStatus::Running
             } else {
@@ -377,10 +388,7 @@ impl ScriptManager {
         self.host
             .scheduler
             .remove_attachment(inst.entity_bits, inst.attachment_id);
-        let slot = language_slot(inst.language);
-        if let Some(backend) = self.backends[slot].as_deref_mut() {
-            backend.destroy_instance(inst.handle);
-        }
+        drop(inst.instance);
         self.property_cache
             .remove_attachment(inst.entity_bits, inst.attachment_id);
     }
@@ -396,14 +404,14 @@ impl ScriptManager {
             return;
         };
 
-        let mut handle_res =
+        let mut inst_res =
             backend.instantiate(&spec.script_path, spec.entity_bits, spec.attachment_id);
-        if handle_res.is_err()
+        if inst_res.is_err()
             && let Some(bytes) = loader(&spec.script_path, spec.language)
         {
             match backend.load_module(&spec.script_path, &bytes) {
                 Ok(()) => {
-                    handle_res = backend.instantiate(
+                    inst_res = backend.instantiate(
                         &spec.script_path,
                         spec.entity_bits,
                         spec.attachment_id,
@@ -416,16 +424,15 @@ impl ScriptManager {
             }
         }
 
-        let handle = match handle_res {
-            Ok(h) => h,
+        let mut instance = match inst_res {
+            Ok(inst) => inst,
             Err(err) => {
                 self.record_fault(key, spec, err);
                 return;
             }
         };
 
-        if let Err(err) = backend.apply_overrides(handle, &spec.overrides) {
-            backend.destroy_instance(handle);
+        if let Err(err) = instance.apply_overrides(&spec.overrides) {
             self.record_fault(key, spec, err);
             return;
         }
@@ -435,8 +442,7 @@ impl ScriptManager {
         if track_live_props {
             refresh_live_properties_for_instance(
                 &mut self.property_cache,
-                backend,
-                handle,
+                &mut *instance,
                 spec.entity_bits,
                 spec.attachment_id,
                 &self.host.symbols,
@@ -454,7 +460,7 @@ impl ScriptManager {
                 execution_order: spec.execution_order,
                 stack_index: spec.stack_index,
                 parallel: spec.parallel,
-                handle,
+                instance: Some(instance),
                 started: false,
                 track_live_props,
                 status: ScriptRuntimeStatus::Idle,
@@ -483,7 +489,7 @@ impl ScriptManager {
                 execution_order: spec.execution_order,
                 stack_index: spec.stack_index,
                 parallel: spec.parallel,
-                handle: BackendInstanceHandle(0),
+                instance: None,
                 started: false,
                 track_live_props: false,
                 status: ScriptRuntimeStatus::Faulted {

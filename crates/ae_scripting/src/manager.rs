@@ -6,6 +6,7 @@
 
 pub mod coordinator;
 pub mod dispatch;
+pub mod parallel;
 pub mod state;
 
 pub use coordinator::ScriptManager;

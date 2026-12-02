@@ -9,7 +9,7 @@ use super::state::{
     ScriptTickInputs, build_host_context, find_attachment_overrides, language_slot,
     refresh_live_properties_for_instance,
 };
-use crate::backend::{BackendInstanceHandle, ScriptBackend};
+use crate::backend::ScriptInstance;
 use crate::command_flush::{ScriptFlushContext, flush_script_commands};
 use crate::host_bridge::ScriptHostContext;
 use crate::scheduler::ScriptScheduleKey;
@@ -89,29 +89,30 @@ impl ScriptManager {
     ) {
         self.sync_instances(inputs.world, loader);
         let key = (entity.to_bits().get(), attachment_id);
-        let Some((language, handle, track_live_props)) = self
+        let track_live_props = self
             .instances
             .get(&key)
             .filter(|i| !matches!(i.status, ScriptRuntimeStatus::Faulted { .. }))
-            .map(|i| (i.language, i.handle, i.track_live_props))
-        else {
+            .map(|i| i.track_live_props);
+        let Some(track_live_props) = track_live_props else {
             return;
         };
-        if let Some(overrides) = find_attachment_overrides(inputs.world, key.0, key.1) {
-            let slot = language_slot(language);
-            if let Some(backend) = self.backends[slot].as_deref_mut() {
-                let _ = backend.apply_overrides(handle, &overrides);
-                if track_live_props {
-                    refresh_live_properties_for_instance(
-                        &mut self.property_cache,
-                        backend,
-                        handle,
-                        key.0,
-                        key.1,
-                        &self.host.symbols,
-                        &overrides,
-                    );
-                }
+        if let Some(overrides) = find_attachment_overrides(inputs.world, key.0, key.1)
+            && let Some(instance) = self
+                .instances
+                .get_mut(&key)
+                .and_then(|i| i.instance.as_deref_mut())
+        {
+            let _ = instance.apply_overrides(&overrides);
+            if track_live_props {
+                refresh_live_properties_for_instance(
+                    &mut self.property_cache,
+                    instance,
+                    key.0,
+                    key.1,
+                    &self.host.symbols,
+                    &overrides,
+                );
             }
         }
         let _ = self.call_lifecycle_instance(inputs, key, ScriptLifecyclePhase::Validate, 0.0);
@@ -119,20 +120,12 @@ impl ScriptManager {
     }
 
     fn execute_pending_starts(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
-        self.fill_schedule_scratch(false);
-        for idx in 0..self.schedule_scratch.len() {
-            let key = self.schedule_scratch[idx].1;
-            let already_started = self.instances.get(&key).is_none_or(|inst| inst.started);
-            if already_started {
-                continue;
-            }
-            if self.call_lifecycle_instance(inputs, key, ScriptLifecyclePhase::Start, dt)
-                && let Some(inst) = self.instances.get_mut(&key)
-            {
-                inst.started = true;
-                inst.status = ScriptRuntimeStatus::Running;
-            }
-        }
+        self.execute_phase_partitioned(
+            inputs,
+            ScriptLifecyclePhase::Start,
+            dt,
+            super::parallel::LifecycleFilter::OnlyUnstarted,
+        );
     }
 
     fn execute_phase(
@@ -141,14 +134,15 @@ impl ScriptManager {
         phase: ScriptLifecyclePhase,
         dt: f32,
     ) {
-        self.fill_schedule_scratch(true);
-        for idx in 0..self.schedule_scratch.len() {
-            let key = self.schedule_scratch[idx].1;
-            let _ = self.call_lifecycle_instance(inputs, key, phase, dt);
-        }
+        self.execute_phase_partitioned(
+            inputs,
+            phase,
+            dt,
+            super::parallel::LifecycleFilter::AllStarted,
+        );
     }
 
-    fn fill_schedule_scratch(&mut self, require_started: bool) {
+    pub(super) fn fill_schedule_scratch(&mut self, require_started: bool) {
         self.schedule_scratch.clear();
         for (&key, inst) in &self.instances {
             if matches!(inst.status, ScriptRuntimeStatus::Faulted { .. }) {
@@ -176,29 +170,20 @@ impl ScriptManager {
         invoke: F,
     ) -> bool
     where
-        F: FnOnce(
-            &mut dyn ScriptBackend,
-            BackendInstanceHandle,
-            &mut ScriptHostContext<'_>,
-        ) -> Result<(), String>,
+        F: FnOnce(&mut dyn ScriptInstance, &mut ScriptHostContext<'_>) -> Result<(), String>,
     {
-        let Some((language, handle, script_path, track_live_props)) = self
-            .instances
-            .get(&key)
-            .filter(|i| !matches!(i.status, ScriptRuntimeStatus::Faulted { .. }))
-            .map(|i| {
-                (
-                    i.language,
-                    i.handle,
-                    i.script_path.clone(),
-                    i.track_live_props,
-                )
-            })
-        else {
-            return false;
-        };
-        let Some(backend) = self.backends[language_slot(language)].as_deref_mut() else {
-            return false;
+        let (mut instance, script_path, track_live_props) = {
+            let Some(inst) = self
+                .instances
+                .get_mut(&key)
+                .filter(|i| !matches!(i.status, ScriptRuntimeStatus::Faulted { .. }))
+            else {
+                return false;
+            };
+            let Some(owned) = inst.instance.take() else {
+                return false;
+            };
+            (owned, inst.script_path.clone(), inst.track_live_props)
         };
 
         let start_t = Instant::now();
@@ -211,17 +196,14 @@ impl ScriptManager {
                 key.0,
                 key.1,
             );
-            invoke(backend, handle, &mut ctx)
+            invoke(&mut *instance, &mut ctx)
         };
         let elapsed_us = u64::try_from(start_t.elapsed().as_micros()).unwrap_or(u64::MAX);
 
-        if let Some(inst) = self.instances.get_mut(&key) {
-            inst.exec_us = inst.exec_us.saturating_add(elapsed_us);
-        }
-        match res {
+        let ok = match res {
             Ok(()) => {
                 if sync_props_after && track_live_props {
-                    let snapshot = backend.export_fields(handle, &mut self.host.symbols);
+                    let snapshot = instance.export_fields(&mut self.host.symbols);
                     for (sym, val) in snapshot.fields {
                         if let Some(name) = self.host.symbols.resolve(sym) {
                             self.property_cache.set_property(key.0, key.1, name, val);
@@ -234,18 +216,24 @@ impl ScriptManager {
                 self.mark_instance_faulted(key, &script_path, err);
                 false
             }
+        };
+
+        if let Some(inst) = self.instances.get_mut(&key) {
+            inst.exec_us = inst.exec_us.saturating_add(elapsed_us);
+            inst.instance = Some(instance);
         }
+        ok
     }
 
-    fn call_lifecycle_instance(
+    pub(super) fn call_lifecycle_instance(
         &mut self,
         inputs: &mut ScriptTickInputs<'_>,
         key: (u64, u64),
         phase: ScriptLifecyclePhase,
         dt: f32,
     ) -> bool {
-        self.invoke_on_instance(inputs, key, dt, true, |backend, handle, ctx| {
-            backend.invoke_lifecycle(handle, phase, ctx)
+        self.invoke_on_instance(inputs, key, dt, true, |instance, ctx| {
+            instance.invoke_lifecycle(phase, ctx)
         })
     }
 
@@ -253,8 +241,8 @@ impl ScriptManager {
         let due_list = self.host.scheduler.advance_timers(dt);
         for due in due_list {
             let key = (due.entity_bits, due.attachment_id);
-            let _ = self.invoke_on_instance(inputs, key, dt, false, |backend, handle, ctx| {
-                backend.invoke_timer(handle, due.timer_sym, ctx)
+            let _ = self.invoke_on_instance(inputs, key, dt, false, |instance, ctx| {
+                instance.invoke_timer(due.timer_sym, ctx)
             });
         }
     }
@@ -274,8 +262,8 @@ impl ScriptManager {
                 if !targeted && !subscribed {
                     continue;
                 }
-                let _ = self.invoke_on_instance(inputs, key, dt, false, |backend, handle, ctx| {
-                    backend.invoke_signal(handle, &signal, ctx)
+                let _ = self.invoke_on_instance(inputs, key, dt, false, |instance, ctx| {
+                    instance.invoke_signal(&signal, ctx)
                 });
             }
         }
@@ -334,9 +322,9 @@ impl ScriptManager {
             {
                 continue;
             }
-            let _ = self.invoke_on_instance(inputs, key, dt, true, |backend, handle, ctx| {
-                backend
-                    .invoke_custom_fn(handle, &fn_name, &call.payload, ctx)
+            let _ = self.invoke_on_instance(inputs, key, dt, true, |instance, ctx| {
+                instance
+                    .invoke_custom_fn(&fn_name, &call.payload, ctx)
                     .map(|_| ())
             });
         }
@@ -360,9 +348,8 @@ impl ScriptManager {
                     if key.0 != self_bits {
                         continue;
                     }
-                    let _ = self.invoke_on_instance(inputs, key, dt, false, |b, h, ctx| {
-                        b.invoke_collision(
-                            h,
+                    let _ = self.invoke_on_instance(inputs, key, dt, false, |instance, ctx| {
+                        instance.invoke_collision(
                             other_bits,
                             col.normal,
                             col.impulse,
@@ -384,8 +371,8 @@ impl ScriptManager {
                     if key.0 != self_bits {
                         continue;
                     }
-                    let _ = self.invoke_on_instance(inputs, key, dt, false, |b, h, ctx| {
-                        b.invoke_trigger(h, other_bits, trig.is_enter, ctx)
+                    let _ = self.invoke_on_instance(inputs, key, dt, false, |instance, ctx| {
+                        instance.invoke_trigger(other_bits, trig.is_enter, ctx)
                     });
                 }
             }
