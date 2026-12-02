@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Wasmtime Cranelift engine construction, bounded virtual-memory reservations, and atomic
-//! compiled module cache (`Faz 2B-1`).
+//! Wasmtime Cranelift engine construction, bounded virtual-memory reservations, compiled module
+//! cache, and live [`ScriptBackend`] implementation (`Faz 2B-1` + `Faz 2B-2`).
 
+use super::instance::{WasmtimeInstance, WasmtimeStoreState};
+use super::linker::build_wasmtime_linker;
 use crate::types::WasmSandboxLimits;
 use crate::wasm_sections::WasmDebugNames;
-use std::collections::HashMap;
+use ae_plugin_api::{ScriptLanguageKind, ScriptPropertyValue};
+use ae_scripting::{
+    BackendInstanceHandle, HostSignal, ScriptBackend, ScriptHostContext, ScriptLifecyclePhase,
+    ScriptPropertyDescriptor, ScriptStateSnapshot, SymbolId, SymbolInterner,
+};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use wasmtime::{
-    Config, Engine, Module, OptLevel, StoreLimits, StoreLimitsBuilder, WasmBacktraceDetails,
+    Config, Engine, Linker, Module, OptLevel, StoreLimits, StoreLimitsBuilder, WasmBacktraceDetails,
 };
 
 /// Default per-instance virtual memory reservation cap (`64 MiB`) preventing OS `vm.max_map_count`
@@ -66,15 +73,16 @@ impl CachedWasmtimeModule {
     }
 }
 
-/// Optional Cranelift JIT WebAssembly runtime core managing shared compiled modules and
-/// Linux `vm.max_map_count`-safe virtual memory limits.
-///
-/// Linker binding and live `ScriptBackend` instantiation arrive cleanly in `Faz 2B-2`.
+/// Cranelift JIT WebAssembly runtime backend implementing [`ScriptBackend`] with shared compiled
+/// modules and Linux `vm.max_map_count`-safe per-instance stores.
 pub struct WasmtimeBackend {
     engine: Engine,
+    linker: Linker<WasmtimeStoreState>,
     limits: WasmSandboxLimits,
     vm_tuning: WasmtimeVirtualMemoryTuning,
     modules: HashMap<String, CachedWasmtimeModule>,
+    instances: HashMap<BackendInstanceHandle, WasmtimeInstance>,
+    next_handle_id: u64,
 }
 
 impl Default for WasmtimeBackend {
@@ -111,12 +119,16 @@ impl WasmtimeBackend {
 
         let engine = Engine::new(&config)
             .unwrap_or_else(|err| panic!("Failed to configure Wasmtime engine: {err}"));
+        let linker = build_wasmtime_linker(&engine).unwrap_or_else(|_| Linker::new(&engine));
 
         Self {
             engine,
+            linker,
             limits,
             vm_tuning,
             modules: HashMap::new(),
+            instances: HashMap::new(),
+            next_handle_id: 1,
         }
     }
 
@@ -180,5 +192,176 @@ impl WasmtimeBackend {
         self.modules
             .get(script_path)
             .map(|m| m.debug_names.as_ref())
+    }
+
+    fn get_instance_mut(
+        &mut self,
+        handle: BackendInstanceHandle,
+    ) -> Result<&mut WasmtimeInstance, String> {
+        self.instances
+            .get_mut(&handle)
+            .ok_or_else(|| format!("Invalid Wasmtime instance handle {}", handle.0))
+    }
+}
+
+impl ScriptBackend for WasmtimeBackend {
+    fn language(&self) -> ScriptLanguageKind {
+        ScriptLanguageKind::Wasm
+    }
+
+    fn load_module(&mut self, script_path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.compile_module(script_path, bytes)
+    }
+
+    fn instantiate(
+        &mut self,
+        script_path: &str,
+        entity_bits: u64,
+        _attachment_id: u64,
+    ) -> Result<BackendInstanceHandle, String> {
+        let cached = self
+            .modules
+            .get(script_path)
+            .ok_or_else(|| format!("Wasmtime module '{script_path}' is not loaded"))?;
+
+        let instance = WasmtimeInstance::instantiate(
+            &self.engine,
+            &self.linker,
+            &cached.module,
+            Arc::clone(&cached.debug_names),
+            script_path.to_owned(),
+            entity_bits,
+            self.limits,
+        )?;
+
+        let handle = BackendInstanceHandle(self.next_handle_id);
+        self.next_handle_id = self.next_handle_id.saturating_add(1);
+        self.instances.insert(handle, instance);
+        Ok(handle)
+    }
+
+    fn describe_properties(&mut self, script_path: &str) -> Vec<ScriptPropertyDescriptor> {
+        let Some(cached) = self.modules.get(script_path) else {
+            return Vec::new();
+        };
+        let Ok(mut probe) = WasmtimeInstance::instantiate(
+            &self.engine,
+            &self.linker,
+            &cached.module,
+            Arc::clone(&cached.debug_names),
+            script_path.to_owned(),
+            0,
+            self.limits,
+        ) else {
+            return Vec::new();
+        };
+        probe.describe_properties()
+    }
+
+    fn export_fields(
+        &mut self,
+        instance: BackendInstanceHandle,
+        symbols: &mut SymbolInterner,
+    ) -> ScriptStateSnapshot {
+        self.instances
+            .get_mut(&instance)
+            .map_or_else(ScriptStateSnapshot::new, |inst| inst.export_fields(symbols))
+    }
+
+    fn import_fields(
+        &mut self,
+        instance: BackendInstanceHandle,
+        snapshot: &ScriptStateSnapshot,
+        symbols: &SymbolInterner,
+    ) {
+        if let Some(inst) = self.instances.get_mut(&instance) {
+            inst.import_fields(snapshot, symbols);
+        }
+    }
+
+    fn apply_overrides(
+        &mut self,
+        instance: BackendInstanceHandle,
+        overrides: &BTreeMap<String, ScriptPropertyValue>,
+    ) -> Result<(), String> {
+        self.get_instance_mut(instance)?.apply_overrides(overrides)
+    }
+
+    fn read_property(
+        &mut self,
+        instance: BackendInstanceHandle,
+        prop_name: &str,
+    ) -> Option<ScriptPropertyValue> {
+        self.instances
+            .get_mut(&instance)
+            .and_then(|inst| inst.read_property(prop_name))
+    }
+
+    fn invoke_lifecycle(
+        &mut self,
+        instance: BackendInstanceHandle,
+        phase: ScriptLifecyclePhase,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        self.get_instance_mut(instance)?
+            .invoke_lifecycle(phase, ctx)
+    }
+
+    fn invoke_collision(
+        &mut self,
+        instance: BackendInstanceHandle,
+        other_bits: u64,
+        normal: [f32; 3],
+        impulse: f32,
+        is_enter: bool,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        self.get_instance_mut(instance)?
+            .invoke_collision(other_bits, normal, impulse, is_enter, ctx)
+    }
+
+    fn invoke_trigger(
+        &mut self,
+        instance: BackendInstanceHandle,
+        other_bits: u64,
+        is_enter: bool,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        self.get_instance_mut(instance)?
+            .invoke_trigger(other_bits, is_enter, ctx)
+    }
+
+    fn invoke_signal(
+        &mut self,
+        instance: BackendInstanceHandle,
+        signal: &HostSignal,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        self.get_instance_mut(instance)?.invoke_signal(signal, ctx)
+    }
+
+    fn invoke_timer(
+        &mut self,
+        instance: BackendInstanceHandle,
+        timer_sym: SymbolId,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        self.get_instance_mut(instance)?
+            .invoke_timer(timer_sym.0, ctx)
+    }
+
+    fn invoke_custom_fn(
+        &mut self,
+        instance: BackendInstanceHandle,
+        fn_name: &str,
+        payload: &[u8],
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<Vec<u8>, String> {
+        self.get_instance_mut(instance)?
+            .invoke_custom_fn(fn_name, payload, ctx)
+    }
+
+    fn destroy_instance(&mut self, instance: BackendInstanceHandle) {
+        self.instances.remove(&instance);
     }
 }

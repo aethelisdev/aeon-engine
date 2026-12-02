@@ -5,6 +5,10 @@
 //! bounded virtual-memory reservations preventing `vm.max_map_count` exhaustion.
 
 pub mod engine;
+pub mod instance;
+pub mod linker;
+pub mod linker_gameplay;
+pub mod linker_transforms;
 pub mod trap_trace;
 
 pub use engine::{
