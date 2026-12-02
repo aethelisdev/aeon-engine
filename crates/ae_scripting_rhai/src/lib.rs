@@ -12,11 +12,17 @@ pub mod backend;
 pub mod bridge;
 pub mod instance;
 pub mod properties;
+pub mod stub_gen;
+pub mod timers;
 pub mod types;
+pub mod watch_repl;
 
 pub use backend::RhaiBackend;
 pub use instance::RhaiInstance;
+pub use stub_gen::{RhaiStubPaths, generate_rhai_workspace_stubs};
+pub use timers::{RhaiTimerAction, RhaiTimerRegistry, RhaiTimerTarget};
 pub use types::{
     BatchTransform, EntityHandle, RhaiAssetPath, RhaiColorRgba, RhaiEntityGuid, RhaiEnumValue,
     RhaiRaycastHit, RhaiSandboxLimits, RhaiTimeSnapshot, RhaiVec3,
 };
+pub use watch_repl::{WatchEvalTarget, eval_watch_expression};

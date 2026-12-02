@@ -8,7 +8,9 @@ use crate::bridge::{RhaiCommandSink, run_with_host_bridge};
 use crate::properties::{
     apply_scope_overrides, export_scope_fields, import_scope_fields, read_scope_property,
 };
+use crate::timers::{RhaiTimerRegistry, RhaiTimerTarget, trampoline_for_fn_ptr};
 use crate::types::{EntityHandle, RhaiVec3};
+use crate::watch_repl::{WatchEvalTarget, eval_watch_expression};
 use ae_plugin_api::ScriptPropertyValue;
 use ae_scripting::{
     HostSignal, ScriptHostContext, ScriptInstance, ScriptLifecyclePhase, ScriptStateSnapshot,
@@ -16,6 +18,7 @@ use ae_scripting::{
 };
 use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, FuncArgs, Scope};
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -141,6 +144,8 @@ pub struct RhaiInstance {
     hooks: RhaiHookTable,
     uses_live_queries: bool,
     sink: Arc<Mutex<RhaiCommandSink>>,
+    timers: RhaiTimerRegistry,
+    next_timer_id: Arc<AtomicU64>,
 }
 
 impl RhaiInstance {
@@ -170,7 +175,15 @@ impl RhaiInstance {
             hooks,
             uses_live_queries,
             sink: Arc::new(Mutex::new(RhaiCommandSink::default())),
+            timers: RhaiTimerRegistry::default(),
+            next_timer_id: Arc::new(AtomicU64::new(0)),
         })
+    }
+
+    fn sync_timer_actions(&mut self) {
+        if let Ok(mut guard) = self.sink.lock() {
+            guard.apply_timer_actions_into(&mut self.timers);
+        }
     }
 
     fn call_hook<A: FuncArgs + Send>(
@@ -185,15 +198,23 @@ impl RhaiInstance {
         let scope = &mut self.scope;
         let script_path = &self.script_path;
 
-        run_with_host_bridge(ctx, &self.sink, self.uses_live_queries, move |tag| {
-            let options = CallFnOptions::new()
-                .eval_ast(false)
-                .rewind_scope(true)
-                .with_tag(tag);
-            engine
-                .call_fn_with_options::<Dynamic>(options, scope, ast, fn_name, args)
-                .map_err(|err| format_rhai_error(script_path, phase_label, &err))
-        })
+        let res = run_with_host_bridge(
+            ctx,
+            &self.sink,
+            &self.next_timer_id,
+            self.uses_live_queries,
+            move |tag| {
+                let options = CallFnOptions::new()
+                    .eval_ast(false)
+                    .rewind_scope(true)
+                    .with_tag(tag);
+                engine
+                    .call_fn_with_options::<Dynamic>(options, scope, ast, fn_name, args)
+                    .map_err(|err| format_rhai_error(script_path, phase_label, &err))
+            },
+        );
+        self.sync_timer_actions();
+        res
     }
 
     fn invoke_entity_only_hook(
@@ -420,6 +441,38 @@ impl ScriptInstance for RhaiInstance {
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
         let timer_name = ctx.resolve_symbol(timer_sym).unwrap_or("").to_owned();
+        match self.timers.resolve_due(&timer_name) {
+            Some(RhaiTimerTarget::Closure(fp)) => {
+                let trampoline = trampoline_for_fn_ptr(&self.ast, &fp);
+                if trampoline == "__ae_timer_cb1" {
+                    let _ = self.call_hook(trampoline, "Timer", (fp, self.entity), ctx)?;
+                } else {
+                    let _ = self.call_hook(trampoline, "Timer", (fp,), ctx)?;
+                }
+                return Ok(());
+            }
+            Some(RhaiTimerTarget::ScriptFn(fn_name)) => {
+                if self.has_direct_fn(&fn_name, 1) {
+                    let _ = self.call_hook(&fn_name, "Timer", (self.entity,), ctx)?;
+                    return Ok(());
+                }
+                if self.has_direct_fn(&fn_name, 0) {
+                    let _ = self.call_hook(&fn_name, "Timer", (), ctx)?;
+                    return Ok(());
+                }
+            }
+            None => {
+                if self.has_direct_fn(&timer_name, 1) {
+                    let _ = self.call_hook(&timer_name, "Timer", (self.entity,), ctx)?;
+                    return Ok(());
+                }
+                if self.has_direct_fn(&timer_name, 0) {
+                    let _ = self.call_hook(&timer_name, "Timer", (), ctx)?;
+                    return Ok(());
+                }
+            }
+        }
+
         let hook = self.hooks.timer.clone();
         if let Some(name) = hook.pick("ae_on_timer", "on_timer", 2) {
             let _ = self.call_hook(name, "Timer", (self.entity, timer_name), ctx)?;
@@ -427,6 +480,27 @@ impl ScriptInstance for RhaiInstance {
             let _ = self.call_hook(name, "Timer", (timer_name,), ctx)?;
         }
         Ok(())
+    }
+
+    fn eval_watch(
+        &mut self,
+        expr: &str,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<String, String> {
+        let res = eval_watch_expression(
+            WatchEvalTarget {
+                engine: &self.engine,
+                ast: &self.ast,
+                scope: &mut self.scope,
+                sink: &self.sink,
+                next_timer_id: &self.next_timer_id,
+                base_uses_queries: self.uses_live_queries,
+            },
+            expr,
+            ctx,
+        );
+        self.sync_timer_actions();
+        res
     }
 
     fn invoke_custom_fn(
