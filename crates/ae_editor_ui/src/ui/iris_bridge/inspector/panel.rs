@@ -28,14 +28,34 @@ impl InspectorPanelState {
             ctx.data.editor_state.primary_selected(),
             ctx.data.editor_state.component_registry,
         );
-        build_inspector_panel(
-            scope,
-            ctx.data.world,
-            ctx.data.editor_state.primary_selected(),
-            &mut self.inspected_entity_name,
-        )
-        .into_iter()
-        .for_each(|act| ctx.action_bus.emit(act));
+        match ctx.data.scripting.inspected_script_data {
+            Some(doc) => {
+                super::script_data_editor::render_script_data_inspector(
+                    scope,
+                    self,
+                    doc,
+                    ctx.data.world,
+                    ctx.data.editor_state.primary_selected().is_some(),
+                    ctx.action_bus,
+                );
+            }
+            None => {
+                build_inspector_panel_with_scripts(
+                    scope,
+                    ctx.data.world,
+                    ctx.data.editor_state.primary_selected(),
+                    &mut self.inspected_entity_name,
+                    Some(&mut InspectorScriptParams {
+                        is_editing: ctx.data.is_editing,
+                        is_play_paused: ctx.data.scripting.status.is_play_paused,
+                        snapshots: ctx.data.scripting.entity_scripts,
+                        action_bus: ctx.action_bus,
+                    }),
+                )
+                .into_iter()
+                .for_each(|act| ctx.action_bus.emit(act));
+            }
+        }
     }
 }
 
@@ -46,6 +66,13 @@ fn entity_display_name(world: &ae_ecs::World, entity: ae_ecs::Entity) -> String 
         .unwrap_or_else(|_| format!("Entity ({:?})", entity))
 }
 
+struct InspectorScriptParams<'a> {
+    is_editing: bool,
+    is_play_paused: bool,
+    snapshots: &'a [ae_scripting::EntityScriptAttachmentSnapshot],
+    action_bus: &'a mut irisui::workbench::ActionBus<crate::ui::types::EngineUiAction>,
+}
+
 /// Builds the complete Scene Inspector layout and returns any direct [`crate::ui::types::EngineUiAction`] emitted.
 pub fn build_inspector_panel(
     scope: &mut UiScope<'_>,
@@ -53,8 +80,18 @@ pub fn build_inspector_panel(
     selected_entity: Option<ae_ecs::Entity>,
     inspected_name: &mut String,
 ) -> Option<crate::ui::types::EngineUiAction> {
+    build_inspector_panel_with_scripts(scope, world, selected_entity, inspected_name, None)
+}
+
+fn build_inspector_panel_with_scripts(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    selected_entity: Option<ae_ecs::Entity>,
+    inspected_name: &mut String,
+    script_ctx: Option<&mut InspectorScriptParams<'_>>,
+) -> Option<crate::ui::types::EngineUiAction> {
     match selected_entity.filter(|e| world.contains(*e)) {
-        Some(entity) => render_inspected_entity(scope, world, entity, inspected_name),
+        Some(entity) => render_inspected_entity(scope, world, entity, inspected_name, script_ctx),
         None => {
             render_empty_selection_view(scope);
             None
@@ -68,6 +105,7 @@ fn render_inspected_entity(
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     inspected_name: &mut String,
+    script_ctx: Option<&mut InspectorScriptParams<'_>>,
 ) -> Option<crate::ui::types::EngineUiAction> {
     combine_card_actions(
         combine_card_actions(
@@ -85,7 +123,9 @@ fn render_inspected_entity(
                             "InspectorCardsContainer",
                             TAG_INSPECTOR_CARDS_CONTAINER,
                             None,
-                            |cards_scope| render_inspector_cards(cards_scope, entity, world),
+                            |cards_scope| {
+                                render_inspector_cards(cards_scope, entity, world, script_ctx)
+                            },
                         )
                         .inner,
                 ),
@@ -102,8 +142,9 @@ fn render_inspector_cards(
     scope: &mut UiScope<'_>,
     entity: ae_ecs::Entity,
     world: &ae_ecs::World,
+    script_ctx: Option<&mut InspectorScriptParams<'_>>,
 ) -> Option<crate::ui::types::EngineUiAction> {
-    render_context_cards(scope, world, entity)
+    render_context_cards(scope, world, entity, script_ctx)
 }
 
 /// Evaluates primary cards followed by dynamic registry cards for the active rendering context.
@@ -111,13 +152,39 @@ fn render_context_cards(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    script_ctx: Option<&mut InspectorScriptParams<'_>>,
 ) -> Option<crate::ui::types::EngineUiAction> {
     combine_card_actions(
         render_primary_cards(scope, world, entity),
-        render_registry_cards(scope, world, entity).or_else(|| {
-            super::components::hierarchy::draw_parent_card_if_present(scope, world, entity)
-        }),
+        combine_card_actions(
+            render_script_stack_slot(scope, world, entity, script_ctx),
+            render_registry_cards(scope, world, entity).or_else(|| {
+                super::components::hierarchy::draw_parent_card_if_present(scope, world, entity)
+            }),
+        ),
     )
+}
+
+fn render_script_stack_slot(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    script_ctx: Option<&mut InspectorScriptParams<'_>>,
+) -> Option<crate::ui::types::EngineUiAction> {
+    scope.with_id("ScriptStack", |stack_scope| {
+        super::components::draw_script_stack_card(
+            stack_scope,
+            &mut super::components::ScriptStackUiContext {
+                world,
+                entity,
+                is_editing: script_ctx.as_ref().is_none_or(|c| c.is_editing),
+                is_play_paused: script_ctx.as_ref().is_some_and(|c| c.is_play_paused),
+                snapshots: script_ctx.as_ref().map_or(&[], |c| c.snapshots),
+                action_bus: script_ctx.map(|c| c.action_bus as &mut _),
+            },
+        );
+    });
+    header::component_delete_action(scope, entity, "ScriptStack")
 }
 
 /// Combines two optional UI actions, evaluating both child branches.
@@ -155,7 +222,7 @@ struct BuiltinComponentCard {
 /// Ordered pipeline of all built-in attachable ECS component inspector cards.
 ///
 /// Preserves deterministic inspection hierarchy layout order matching registration.
-const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 35] = [
+const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 36] = [
     // 1. Physics Components
     BuiltinComponentCard {
         name: "RigidBody",
@@ -201,6 +268,10 @@ const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 35] = [
     BuiltinComponentCard {
         name: "DestructibleTarget",
         draw: super::components::draw_destructible_target_card,
+    },
+    BuiltinComponentCard {
+        name: "ScriptTag",
+        draw: super::components::draw_script_tag_card,
     },
     // 3. Rendering, LOD & Illumination Components
     BuiltinComponentCard {

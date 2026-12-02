@@ -7,6 +7,9 @@
 //! Submenu, popup, Euler gimbal, hex string, HSV picker, saved palette swatches, rename sync,
 //! and rename edit sessions are owned natively by `irisui::core::UiTree` and `UiScope::prop_text_synced`.
 
+use crate::ui::scripting_types::ScriptDataInspectorEntry;
+use std::path::PathBuf;
+
 /// Lightweight persistent view-model state for the Scene Inspector panel.
 #[derive(Debug, Default)]
 pub struct InspectorPanelState {
@@ -16,9 +19,31 @@ pub struct InspectorPanelState {
     pub last_entity_fingerprint: Option<(u64, u64)>,
     /// Monotonic timestamp of the most recent throttled live ECS digest poll.
     pub last_live_poll_at: Option<std::time::Instant>,
+    /// Working editable draft of the currently inspected `.aedata` shared data asset.
+    pub aedata_draft: Option<(PathBuf, ae_plugin_api::ScriptDataAsset)>,
+    /// Pending new field key input for adding fields inside the `.aedata` editor.
+    pub aedata_new_field_key: String,
+    /// Pending new field value type index inside the `.aedata` editor (`0..=8`).
+    pub aedata_new_field_kind_idx: usize,
 }
 
 impl InspectorPanelState {
+    /// Synchronizes [`Self::aedata_draft`] when opening or switching `.aedata` documents cleanly
+    /// without resetting in-progress edits on the same file across redraws.
+    pub fn sync_script_data_draft(&mut self, entry: &ScriptDataInspectorEntry) {
+        match entry.asset {
+            Ok(ref asset)
+                if self
+                    .aedata_draft
+                    .as_ref()
+                    .is_none_or(|(p, _)| p != &entry.path) =>
+            {
+                self.aedata_draft = Some((entry.path.clone(), asset.clone()));
+                self.aedata_new_field_key.clear();
+            }
+            _ => {}
+        }
+    }
     /// Computes `(entity_bits, component_digest)` for `selected` when alive in `world`.
     #[must_use]
     pub fn capture_fingerprint(

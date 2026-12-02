@@ -28,6 +28,8 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"MovingPlatform" => CascadingMenuIcon::Text("🚡"),
         b"TriggerZone" => CascadingMenuIcon::Text("📡"),
         b"DestructibleTarget" => CascadingMenuIcon::Text("🎯"),
+        b"ScriptStack" => CascadingMenuIcon::Text("📜"),
+        b"ScriptTag" => CascadingMenuIcon::Text("🏷"),
         b"CameraRig" => CascadingMenuIcon::Text("📷"),
         b"Light" => CascadingMenuIcon::Texture(ICON_LIGHT),
         b"Emissive" => CascadingMenuIcon::Text("✨"),
