@@ -45,6 +45,10 @@ pub enum AssetKind {
     Shader,
     /// Fallback or extension asset category.
     Unknown,
+    /// Executable gameplay script module (`.wasm` or `.rhai`).
+    Script,
+    /// Shared immutable gameplay configuration data asset (`.aedata`).
+    ScriptData,
 }
 
 /// Deduplicated asset reference mapping an [`AssetGuid`] to an interned path index in [`WorldDocument::strings`].

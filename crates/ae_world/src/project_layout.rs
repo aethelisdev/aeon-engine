@@ -164,6 +164,37 @@ pub fn sync_content_metadata(
     Ok(results)
 }
 
+/// Exact directory names skipped during workspace asset scans and `.aemeta` synchronization.
+pub const EXCLUDED_WORKSPACE_SCAN_DIRS: &[&str] =
+    &[".aeon", ".cargo", ".cargo_target", ".git", "target"];
+
+/// Returns `true` when `dir` is or lies inside a derived compiler/VCS build tree
+/// (`Intermediate/script_target`, `.cargo_target`, `.cargo`, `.aeon`, `.git`, `target`).
+///
+/// Inspects exact path components rather than substrings so user assets named e.g.
+/// `Content/Meshes/target_dummy` are never skipped accidentally.
+#[must_use]
+pub fn is_excluded_workspace_scan_dir(dir: &Path) -> bool {
+    let mut prev_was_intermediate = false;
+    for comp in dir.components() {
+        let std::path::Component::Normal(os_name) = comp else {
+            prev_was_intermediate = false;
+            continue;
+        };
+        let Some(name) = os_name.to_str() else {
+            prev_was_intermediate = false;
+            continue;
+        };
+        if EXCLUDED_WORKSPACE_SCAN_DIRS.contains(&name)
+            || (prev_was_intermediate && name == "script_target")
+        {
+            return true;
+        }
+        prev_was_intermediate = name == "Intermediate";
+    }
+    false
+}
+
 fn sync_content_recursive(
     root: &Path,
     dir: &Path,
@@ -174,7 +205,9 @@ fn sync_content_recursive(
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            sync_content_recursive(root, &path, classify, out)?;
+            if !is_excluded_workspace_scan_dir(&path) {
+                sync_content_recursive(root, &path, classify, out)?;
+            }
         } else if path.is_file()
             && !AssetMeta::is_metadata_or_staging(&path)
             && let Some(kind) = classify(&path)
@@ -241,6 +274,18 @@ impl ProjectWorkspaceLayout {
         self.root.join("Intermediate")
     }
 
+    /// Returns `<root>/Scripts` for user gameplay scripts (`.rs`, `.wasm`, `.rhai`) and IDE metadata.
+    #[must_use]
+    pub fn scripts_dir(&self) -> PathBuf {
+        self.root.join("Scripts")
+    }
+
+    /// Returns `<root>/Intermediate/script_target` holding derived WASM compilation artifacts.
+    #[must_use]
+    pub fn script_target_dir(&self) -> PathBuf {
+        self.intermediate_dir().join("script_target")
+    }
+
     /// Returns `<root>/Saved` for autosaves, logs, and player `.aesave` slots.
     #[must_use]
     pub fn saved_dir(&self) -> PathBuf {
@@ -265,9 +310,9 @@ impl ProjectWorkspaceLayout {
         self.saved_dir().join("SaveGames")
     }
 
-    /// Creates the entire modular workspace folder hierarchy (`Config/`, `Content/`, `Worlds/`,
-    /// `Intermediate/`, `Saved/{Autosaves,Logs,SaveGames}`) and adds `.gitignore` guards inside
-    /// derived/transient directories (`Intermediate/`, `Saved/`) if missing.
+    /// Creates the entire modular workspace folder hierarchy (`Config/`, `Content/`, `Scripts/`,
+    /// `Worlds/`, `Intermediate/`, `Saved/{Autosaves,Logs,SaveGames}`) and adds `.gitignore` guards
+    /// inside derived/transient directories (`Intermediate/`, `Saved/`) if missing.
     ///
     /// # Errors
     /// Returns [`WorldIoError::Io`] if directory creation fails.
@@ -275,6 +320,7 @@ impl ProjectWorkspaceLayout {
         for dir in [
             self.config_dir(),
             self.content_dir(),
+            self.scripts_dir(),
             self.worlds_dir(),
             self.intermediate_dir(),
             self.saved_dir(),
@@ -315,6 +361,11 @@ mod tests {
 
         assert!(layout.config_dir().is_dir());
         assert!(layout.content_dir().is_dir());
+        assert!(layout.scripts_dir().is_dir());
+        assert_eq!(
+            layout.script_target_dir(),
+            layout.intermediate_dir().join("script_target")
+        );
         assert!(layout.worlds_dir().is_dir());
         assert!(layout.intermediate_dir().is_dir());
         assert!(layout.autosaves_dir().is_dir());
@@ -324,6 +375,34 @@ mod tests {
         assert!(layout.saved_dir().join(".gitignore").is_file());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_excluded_workspace_scan_dirs_exact_component_rules() {
+        assert!(is_excluded_workspace_scan_dir(Path::new(
+            "Intermediate/script_target"
+        )));
+        assert!(is_excluded_workspace_scan_dir(Path::new(
+            "project/Intermediate/script_target/wasm32-unknown-unknown/debug"
+        )));
+        assert!(is_excluded_workspace_scan_dir(Path::new(
+            "Scripts/.cargo_target"
+        )));
+        assert!(is_excluded_workspace_scan_dir(Path::new("Scripts/.cargo")));
+        assert!(is_excluded_workspace_scan_dir(Path::new("Scripts/.aeon")));
+        assert!(is_excluded_workspace_scan_dir(Path::new("Scripts/target")));
+        assert!(is_excluded_workspace_scan_dir(Path::new(".git/objects")));
+
+        // User asset directories with substring collisions must NOT be excluded.
+        assert!(!is_excluded_workspace_scan_dir(Path::new(
+            "Content/Meshes/target_dummy"
+        )));
+        assert!(!is_excluded_workspace_scan_dir(Path::new(
+            "Scripts/crates/turret_target/src"
+        )));
+        assert!(!is_excluded_workspace_scan_dir(Path::new(
+            "Intermediate/CookedTextures"
+        )));
     }
 
     #[test]

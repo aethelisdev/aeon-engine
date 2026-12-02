@@ -19,6 +19,8 @@ pub const COOKED_MESH_MAGIC: [u8; 8] = *b"AECKM001";
 pub const COOKED_TEXTURE_MAGIC: [u8; 8] = *b"AECKT001";
 /// Magic signature identifying cooked decoded/PCM audio payloads.
 pub const COOKED_AUDIO_MAGIC: [u8; 8] = *b"AECKA001";
+/// Magic signature identifying binary `.aedata` shared script data payloads.
+pub const SCRIPT_DATA_MAGIC: [u8; 8] = *b"AEDAT001";
 
 /// Fixed byte size of the common [`BinaryEnvelopeHeader`] (`8 + 4 + 4 + 8 + 4`).
 pub const ENVELOPE_HEADER_BYTES: usize = 28;
