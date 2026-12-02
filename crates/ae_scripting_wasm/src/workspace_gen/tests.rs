@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Workspace generation, multi-language template, IDE JSON schema, and negative boundary tests.
+
+use super::ide_configs::{RUST_SDK_LIB_REL, generate_workspace_manifests, regenerate_ide_configs};
+use super::paths::{ScriptWorkspacePaths, WorkspaceGenError, validate_script_ident};
+use super::templates::create_script_from_template;
+use crate::toolchain::CompiledScriptLanguage;
+use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_TEST_ID: AtomicU64 = AtomicU64::new(1);
+
+fn temp_project_root(label: &str) -> PathBuf {
+    let seq = NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("ae_wasm_ws_{label}_{seq}"))
+}
+
+#[test]
+fn test_validate_script_ident_accepts_clean_and_rejects_malformed() {
+    assert_eq!(
+        validate_script_ident("Player-Controller").expect("normalized"),
+        "player_controller"
+    );
+    assert_eq!(
+        validate_script_ident("  enemy_ai_2 ").expect("trimmed"),
+        "enemy_ai_2"
+    );
+
+    // Negative / security boundary inputs must fail cleanly without panicking.
+    for bad in [
+        "",
+        "   ",
+        "../escape",
+        "dir/sub",
+        "123robot",
+        "match",
+        "fn",
+        "bad name",
+        "turkish_ç",
+        &"a".repeat(65),
+    ] {
+        assert!(
+            matches!(
+                validate_script_ident(bad),
+                Err(WorkspaceGenError::InvalidScriptName { .. })
+            ),
+            "expected InvalidScriptName for '{bad}'"
+        );
+    }
+}
+
+#[test]
+fn test_workspace_manifests_and_all_four_language_templates_with_ide_configs() {
+    let root = temp_project_root("multi_lang");
+    let _ = fs::remove_dir_all(&root);
+    let paths = ScriptWorkspacePaths::new(&root);
+
+    // Seed fake Rust SDK entry so rust-project.json binds crate index 0 cleanly.
+    let sdk_lib = paths.scripts_dir().join(RUST_SDK_LIB_REL);
+    fs::create_dir_all(sdk_lib.parent().expect("sdk parent")).expect("mkdir sdk");
+    fs::write(&sdk_lib, "#![no_std]\n").expect("write stub sdk");
+
+    // Seed derived/excluded C file inside Intermediate that MUST NOT leak into compile_commands.json.
+    let derived_c = paths
+        .intermediate_script_target_dir()
+        .join("generated_stub.c");
+    fs::create_dir_all(derived_c.parent().expect("int parent")).expect("mkdir int");
+    fs::write(&derived_c, "void dummy(void) {}\n").expect("write derived c");
+
+    let r1 = create_script_from_template(&paths, CompiledScriptLanguage::Rust, "player_move")
+        .expect("rust template");
+    assert!(r1.created_source);
+    assert!(r1.primary_source.is_file());
+    assert!(r1.manifest_file.as_ref().is_some_and(|p| p.is_file()));
+
+    let c1 = create_script_from_template(&paths, CompiledScriptLanguage::C, "bullet_c")
+        .expect("c template");
+    let cpp1 = create_script_from_template(&paths, CompiledScriptLanguage::Cpp, "turret_cpp")
+        .expect("cpp template");
+    let zig1 = create_script_from_template(&paths, CompiledScriptLanguage::Zig, "sensor_zig")
+        .expect("zig template");
+    assert!(c1.created_source && cpp1.created_source && zig1.created_source);
+
+    let cargo_toml = fs::read_to_string(paths.cargo_workspace_toml()).expect("Cargo.toml");
+    assert!(cargo_toml.contains("members = [\"crates/*\"]"));
+    assert!(cargo_toml.contains("opt-level = 1"));
+    assert!(cargo_toml.contains("incremental = true"));
+    assert!(cargo_toml.contains("lto = false"));
+
+    let cargo_cfg = fs::read_to_string(paths.cargo_config_toml()).expect("config.toml");
+    assert!(cargo_cfg.contains("target = \"wasm32-unknown-unknown\""));
+    assert!(cargo_cfg.contains("target-dir = \"../Intermediate/script_target\""));
+
+    // Verify valid JSON & structure for rust-project.json.
+    let rust_proj_raw = fs::read_to_string(paths.rust_project_json()).expect("rust-project.json");
+    let rust_proj: Value = serde_json::from_str(&rust_proj_raw).expect("valid rust-project JSON");
+    let crates = rust_proj["crates"].as_array().expect("crates array");
+    assert_eq!(crates.len(), 2);
+    assert_eq!(crates[0]["display_name"], "aeon_wasm_sdk");
+    assert_eq!(crates[0]["is_workspace_member"], false);
+    assert_eq!(crates[1]["display_name"], "player_move");
+    assert_eq!(crates[1]["is_workspace_member"], true);
+    assert_eq!(crates[1]["deps"][0]["crate"], 0);
+
+    // Verify valid JSON & exclusion boundary for compile_commands.json.
+    let cc_raw = fs::read_to_string(paths.compile_commands_json()).expect("compile_commands");
+    let cc: Value = serde_json::from_str(&cc_raw).expect("valid compile_commands JSON");
+    let entries = cc.as_array().expect("compile_commands array");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["file"], "c/bullet_c.c");
+    assert_eq!(entries[1]["file"], "cpp/turret_cpp.cpp");
+
+    // Non-destructive protection: user edits must survive template re-invocation & IDE refresh.
+    fs::write(&r1.primary_source, "// custom edited script\n").expect("edit script");
+    let r1_again = create_script_from_template(&paths, CompiledScriptLanguage::Rust, "player_move")
+        .expect("re-invoke without overwrite");
+    assert!(!r1_again.created_source);
+    assert_eq!(
+        fs::read_to_string(&r1.primary_source).expect("read edited"),
+        "// custom edited script\n"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn test_empty_workspace_produces_valid_empty_ide_configs() {
+    let root = temp_project_root("empty_ws");
+    let _ = fs::remove_dir_all(&root);
+    let paths = ScriptWorkspacePaths::new(&root);
+
+    generate_workspace_manifests(&paths).expect("manifests");
+    regenerate_ide_configs(&paths, None).expect("ide configs");
+
+    let rust_proj: Value = serde_json::from_str(
+        &fs::read_to_string(paths.rust_project_json()).expect("rust-project.json"),
+    )
+    .expect("valid json");
+    assert_eq!(rust_proj["crates"].as_array().expect("arr").len(), 0);
+    assert!(rust_proj.get("sysroot_src").is_none());
+
+    let cc: Value = serde_json::from_str(
+        &fs::read_to_string(paths.compile_commands_json()).expect("compile_commands.json"),
+    )
+    .expect("valid json");
+    assert_eq!(cc.as_array().expect("arr").len(), 0);
+
+    let _ = fs::remove_dir_all(&root);
+}

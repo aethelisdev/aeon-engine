@@ -8,6 +8,9 @@ pub mod ide_configs;
 pub mod paths;
 pub mod templates;
 
+#[cfg(test)]
+mod tests;
+
 pub use ide_configs::{generate_workspace_manifests, regenerate_ide_configs};
 pub use paths::{
     ScriptWorkspacePaths, WorkspaceGenError, normalize_rel_posix_path, validate_script_ident,
