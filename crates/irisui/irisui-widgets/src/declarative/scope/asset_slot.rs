@@ -22,14 +22,23 @@ pub struct AssetSlotResponse {
     pub pick: WidgetResponse,
     /// Interaction response of the optional preview play/stop toggle button (`"AudioPlayToggleBtn"`).
     pub play: WidgetResponse,
+    /// Interaction response of the optional clear (`"×"`) button (`"AssetSlotClearBtn"`).
+    pub clear: WidgetResponse,
 }
 
 impl AssetSlotResponse {
-    /// Returns `true` if either the file picker button or the preview toggle button was clicked.
+    /// Returns `true` if pick, play, or clear was clicked.
     #[inline]
     #[must_use]
     pub const fn changed(&self) -> bool {
-        self.pick.clicked() || self.play.clicked()
+        self.pick.clicked() || self.play.clicked() || self.clear.clicked()
+    }
+
+    /// Returns `true` if the clear (`"×"`) button was clicked in the current frame.
+    #[inline]
+    #[must_use]
+    pub const fn cleared(&self) -> bool {
+        self.clear.clicked()
     }
 
     /// Returns `true` if the file picker trigger button was clicked in the current frame.
@@ -64,6 +73,15 @@ impl AssetSlotResponse {
         self
     }
 
+    /// Invokes `f` when the optional clear (`"×"`) button is clicked, returning `self` for fluent chaining.
+    #[inline]
+    pub fn on_clear(self, f: impl FnOnce()) -> Self {
+        if self.clear.clicked() {
+            f();
+        }
+        self
+    }
+
     /// Invokes `f` when either the file picker button or the preview play/stop toggle button is clicked.
     #[inline]
     pub fn on_change(self, f: impl FnOnce()) -> Self {
@@ -91,6 +109,8 @@ pub struct AssetSlotConfig<'a> {
     pub is_playing: bool,
     /// Optional atlas UV coordinates for the picker button icon.
     pub picker_icon_uv: Option<[f32; 4]>,
+    /// When `true` and `path` is non-empty, appends an inline clear (`"×"`) button.
+    pub clearable: bool,
 }
 
 impl<'a> AssetSlotConfig<'a> {
@@ -106,6 +126,7 @@ impl<'a> AssetSlotConfig<'a> {
             play_tag: None,
             is_playing: false,
             picker_icon_uv: None,
+            clearable: false,
         }
     }
 
@@ -141,6 +162,14 @@ impl<'a> AssetSlotConfig<'a> {
         self.picker_icon_uv = Some(uv);
         self
     }
+
+    /// Enables a trailing inline clear (`"×"`) button when `path` is non-empty.
+    #[inline]
+    #[must_use]
+    pub const fn with_clearable(mut self, clearable: bool) -> Self {
+        self.clearable = clearable;
+        self
+    }
 }
 
 impl<'a> UiScope<'a> {
@@ -158,6 +187,7 @@ impl<'a> UiScope<'a> {
 
         let mut pick_resp = WidgetResponse::default();
         let mut play_resp = WidgetResponse::default();
+        let mut clear_resp = WidgetResponse::default();
 
         self.container_named("AudioSoundRow", row_style, |row| {
             row.label_styled_passive(
@@ -292,11 +322,69 @@ impl<'a> UiScope<'a> {
                 );
                 play_resp = play_container.response;
             }
+
+            // Optional Clear Override Button
+            if cfg.clearable && !cfg.path.is_empty() {
+                clear_resp = row.button("×");
+                if clear_resp.clicked() {
+                    row.tree.mark_scope_changed();
+                }
+            }
         });
 
         AssetSlotResponse {
             pick: pick_resp,
             play: play_resp,
+            clear: clear_resp,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use irisui_core::{InteractionEvent, MouseButton, UiTree};
+
+    #[test]
+    fn test_asset_slot_row_with_clearable_emits_clear_only_when_non_empty() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root");
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            scope.asset_slot_row(
+                AssetSlotConfig::untagged("Data:", "", "Select...").with_clearable(true),
+            );
+        }
+        assert!(!tree.iter().any(|(_, n)| n.text.as_deref() == Some("×")));
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            scope.asset_slot_row(
+                AssetSlotConfig::untagged("Data:", "Assets/a.aedata", "Select...")
+                    .with_clearable(true),
+            );
+        }
+        let clear_tag = tree
+            .iter()
+            .find(|(_, n)| n.text.as_deref() == Some("×"))
+            .map(|(_, n)| n.tag)
+            .expect("clear button must render for non-empty clearable asset");
+
+        let mut tree2 = UiTree::new();
+        let root2 = tree2.create_root().expect("root2");
+        let click = [(
+            clear_tag,
+            InteractionEvent::Click {
+                button: MouseButton::Left,
+            },
+        )];
+        let mut scope2 = UiScope::with_tagged_interactions(&mut tree2, root2, &click, None);
+        let mut cleared = false;
+        let resp = scope2
+            .asset_slot_row(
+                AssetSlotConfig::untagged("Data:", "Assets/a.aedata", "Select...")
+                    .with_clearable(true),
+            )
+            .on_clear(|| cleared = true);
+        assert!(resp.cleared() && cleared);
     }
 }
