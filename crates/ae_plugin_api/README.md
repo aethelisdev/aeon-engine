@@ -1,7 +1,6 @@
-# Aeon Plugin API
+# ae_plugin_api
 
-Shared data types, POD ECS components, entity/asset GUIDs, dynamic resource map (`Resources`), `EngineModule` switches, and FFI ABI definitions.
+Shared ECS component definitions, persistent entity/asset GUIDs, dynamic `Resources` map, `EngineModule` isolation flags, and `engine_component_registry()`.
 
-## Scope
-- **In scope**: `EntityGuid`, `AssetGuid`, `component_type_hash`, POD gameplay/physics/UI components, `engine_component_registry()`, and `PluginContextFFI`.
-- **Out of scope**: Plugin loading (`ae_plugin_host`), rendering, and windowing.
+- **In scope**: `EntityGuid`, `AssetGuid`, `component_type_hash`, POD gameplay/physics/UI/scripting components (`ScriptStack`, `ScriptTag`), `DynamicEventBus`, and `engine_component_registry()`.
+- **Out of scope**: Script runtime VMs (`ae_scripting`), rendering, and windowing.

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Editor-free standalone game player shell backed by [`ae_app`], static gameplay plugins,
+//! Editor-free standalone game player shell backed by [`ae_app`], modular scripting,
 //! and `.aepak` / partitioned VFS world loading.
 
 pub mod app;
-pub mod static_plugin;
 pub mod world_loader;
 
 pub use ae_app::{
@@ -18,7 +17,6 @@ pub use ae_app::{
 #[cfg(target_os = "android")]
 pub use app::run_android_player;
 pub use app::{RuntimeSession, run_desktop_player};
-pub use static_plugin::{StaticGameLogicBackend, StaticUpdateFn, attach_static_game_logic};
 #[cfg(target_os = "android")]
 pub use world_loader::launch_args_from_android_app;
 pub use world_loader::{

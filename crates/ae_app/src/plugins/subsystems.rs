@@ -8,7 +8,7 @@
     feature = "physics",
     feature = "audio",
     feature = "state",
-    feature = "plugins",
+    feature = "scripting",
     feature = "ui"
 ))]
 use crate::app::AeApp;
@@ -16,7 +16,7 @@ use crate::app::AeApp;
     feature = "physics",
     feature = "audio",
     feature = "state",
-    feature = "plugins",
+    feature = "scripting",
     feature = "ui"
 ))]
 use crate::plugin::AppPlugin;
@@ -85,26 +85,26 @@ impl AppPlugin for StatePlugin {
     }
 }
 
-/// Attaches native/static script plugin host into [`CoreWorld::resources`](crate::CoreWorld::resources).
-#[cfg(feature = "plugins")]
+/// Attaches the modular script host coordinator into [`CoreWorld::local_resources`](crate::CoreWorld::local_resources).
+#[cfg(feature = "scripting")]
 pub struct ScriptingPlugin;
 
-#[cfg(feature = "plugins")]
+#[cfg(feature = "scripting")]
 impl AppPlugin for ScriptingPlugin {
     fn name(&self) -> &'static str {
-        "ae_plugin_host"
+        "ae_scripting"
     }
 
     fn build(&self, app: &mut AeApp) {
         if app
             .core
             .local_resources
-            .get::<ae_plugin_host::PluginManager>()
+            .get::<ae_scripting::ScriptManager>()
             .is_none()
         {
             app.core
                 .local_resources
-                .insert(ae_plugin_host::PluginManager::new());
+                .insert(ae_scripting::ScriptManager::new());
         }
     }
 }
@@ -144,7 +144,7 @@ impl PluginGroup for DefaultCorePlugins {
         let builder = builder.with_plugin(PhysicsPlugin);
         #[cfg(feature = "audio")]
         let builder = builder.with_plugin(AudioPlugin);
-        #[cfg(feature = "plugins")]
+        #[cfg(feature = "scripting")]
         let builder = builder.with_plugin(ScriptingPlugin);
         #[cfg(feature = "ui")]
         let builder = builder.with_plugin(HudPlugin);

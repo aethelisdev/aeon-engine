@@ -262,10 +262,8 @@ impl EditorSession {
         let mut audio_manager = ae_audio::AudioManager::new();
         audio_manager.set_vfs_provider(Some(Arc::clone(&active_vfs)));
 
-        let mut plugin_manager = ae_plugin_host::PluginManager::new();
-        plugin_manager.load_workspace_native_plugin("game_logic");
-
-        let mut sim = SimulationHost::new(audio_manager, plugin_manager, None);
+        let mut sim = SimulationHost::new(audio_manager, None);
+        sim.set_vfs_provider(Some(Arc::clone(&active_vfs)));
         sim.physics_sync_dirty = true;
 
         Ok(Self {

@@ -11,7 +11,7 @@ gameplay = [
     "physics",
     "audio",
     "animation",
-    "plugins",
+    "scripting",
     "state",
     "ui",
     "scene",
@@ -20,7 +20,7 @@ gameplay = [
 physics = ["dep:ae_physics", "dep:ae_transform", "dep:ae_camera"]
 audio = ["dep:ae_audio", "dep:ae_camera"]
 animation = ["dep:ae_animation", "rendering"]
-plugins = ["dep:ae_plugin_host"]
+scripting = ["dep:ae_scripting"]
 state = ["dep:ae_state"]
 2d = ["dep:ae_2d", "rendering"]
 ui = ["dep:ae_ui", "state"]
@@ -53,9 +53,9 @@ ae_camera = { workspace = true, optional = true }
 ae_camera_controller = { workspace = true, optional = true }
 ae_light = { workspace = true, optional = true }
 ae_physics = { path = "../ae_physics", optional = true }
-ae_plugin_host = { path = "../ae_plugin_host", optional = true }
 ae_renderer = { path = "../ae_renderer", optional = true }
 ae_scene = { workspace = true, optional = true }
+ae_scripting = { workspace = true, optional = true }
 ae_state = { workspace = true, optional = true }
 ae_transform = { workspace = true, optional = true }
 ae_ui = { workspace = true, optional = true }

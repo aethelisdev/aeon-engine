@@ -162,8 +162,8 @@ fn command_succeeds(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|out| out.status.success())
 }
 
-/// Invokes `cargo build --release -p <runtime_pkg> --features static-game-logic --target <triple>`
-/// inside `workspace_root` (injecting NDK toolchain variables for Android) and returns the built binary path.
+/// Invokes `cargo build --release -p <runtime_pkg> --target <triple>` inside `workspace_root`
+/// (injecting NDK toolchain variables for Android) and returns the built binary path.
 ///
 /// # Errors
 /// Returns [`ExportError::ToolchainMissing`] or [`ExportError::CargoBuildFailed`] on build errors.
@@ -191,8 +191,6 @@ pub(crate) fn build_runtime_binary(
         "--release",
         "-p",
         package_name,
-        "--features",
-        "static-game-logic",
         "--target",
         triple,
     ]);

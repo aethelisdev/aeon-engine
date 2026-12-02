@@ -10,7 +10,6 @@ crate-type = ["lib", "cdylib"]
 
 [features]
 default = []
-static-game-logic = ["ae_runtime/static-game-logic"]
 
 [dependencies]
 ae_runtime = { path = "../ae_runtime" }

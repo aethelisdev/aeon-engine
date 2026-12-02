@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 /// Stages a standalone Linux release bundle (`ae_runtime`, `game.aepak`, and `run_game.sh`)
 /// into `output_dir`.
 ///
-/// When `build_binary` is `true`, builds `ae_runtime --release --features static-game-logic`
+/// When `build_binary` is `true`, builds `ae_runtime --release`
 /// for `x86_64-unknown-linux-gnu` before copying the executable alongside `pak_path`.
 ///
 /// # Errors

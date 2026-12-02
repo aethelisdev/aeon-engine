@@ -12,7 +12,7 @@ pub use subsystems::DefaultCorePlugins;
 pub use subsystems::HudPlugin;
 #[cfg(feature = "physics")]
 pub use subsystems::PhysicsPlugin;
-#[cfg(feature = "plugins")]
+#[cfg(feature = "scripting")]
 pub use subsystems::ScriptingPlugin;
 #[cfg(feature = "state")]
 pub use subsystems::StatePlugin;

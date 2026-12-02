@@ -4,7 +4,6 @@
 //! Standalone editor-free desktop player shell executing compiled worlds from `.aepak`
 //! or workspace folders over shared [`ae_app::RenderHost`] and [`ae_app::SimulationHost`].
 
-use crate::static_plugin::attach_static_game_logic;
 use crate::world_loader::{
     LoadedRuntimeWorld, RuntimeLaunchArgs, discover_vfs_and_entry, load_world_into_runtime,
 };
@@ -16,7 +15,6 @@ use ae_audio::AudioManager;
 use ae_camera::ViewportRect;
 use ae_input::{ActionMap, InputManager, KeyCode};
 use ae_physics::PhysicsWorld;
-use ae_plugin_host::PluginManager;
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::{OverlayRenderer, RenderFrameParams, RenderOptions, RenderState};
 use ae_time::FramePacer;
@@ -95,9 +93,6 @@ impl RuntimeSession {
             dimension_mode,
         );
 
-        let mut plugin_manager = PluginManager::new();
-        attach_static_game_logic(&mut plugin_manager);
-
         let mut input = InputManager::new();
         input.set_touch_viewport(win_size.width, win_size.height, f64::from(scale));
         if let Ok(raw_input) = streaming.vfs().read_bytes("Config/input.json") {
@@ -116,7 +111,7 @@ impl RuntimeSession {
         let mut audio_manager = AudioManager::new();
         audio_manager.set_vfs_provider(Some(Arc::clone(streaming.vfs())));
 
-        let mut sim = SimulationHost::new(audio_manager, plugin_manager, Some(streaming));
+        let mut sim = SimulationHost::new(audio_manager, Some(streaming));
         sim.physics_world = physics_world;
 
         let core = CoreWorld::with_loaded(world, input, world_info.world_guid);
@@ -172,7 +167,7 @@ impl RuntimeSession {
                 cell_size: self.world_info.cell_size,
                 play_time_secs: play_secs,
                 streaming_budget_per_frame: 4,
-                tick_plugins: true,
+                tick_scripts: true,
             },
         );
 

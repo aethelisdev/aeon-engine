@@ -10,7 +10,6 @@ workspace = true
 
 [features]
 default = []
-static-game-logic = ["dep:game_logic"]
 
 [dependencies]
 ae_app = { workspace = true }
@@ -31,14 +30,12 @@ serde_json = { workspace = true }
 spin_sleep = "1.3.3"
 
 ae_plugin_api = { path = "../ae_plugin_api" }
-ae_plugin_host = { path = "../ae_plugin_host" }
 ae_core = { path = "../ae_core" }
 ae_2d = { workspace = true }
 ae_physics = { path = "../ae_physics" }
 ae_audio = { path = "../ae_audio" }
 ae_renderer = { path = "../ae_renderer" }
 ae_world = { workspace = true }
-game_logic = { path = "../game_logic", optional = true }
 
 [target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
 jemallocator = "0.5"

@@ -45,13 +45,6 @@ impl EditorSession {
             self.step_editor_play_mode();
         } else {
             self.update_edit_mode();
-            self.sim.plugin_manager.hot_reload_enabled = self.editor.enable_live_editor_updates;
-            self.sim.plugin_manager.tick(
-                &mut self.core.world,
-                &mut self.core.resources,
-                &mut self.core.event_bus,
-                self.core.time.delta_time,
-            );
             self.sim
                 .update_audio(&self.core.world, &self.core.event_bus, &self.render.camera);
             ae_app::update_skeletal_animations(
@@ -92,7 +85,6 @@ impl EditorSession {
     fn step_editor_play_mode(&mut self) {
         let save_dir = std::path::PathBuf::from("Saved").join("SaveGames");
         let play_time_secs = self.core.time.total_time as u64;
-        self.sim.plugin_manager.hot_reload_enabled = self.editor.enable_live_editor_updates;
         let pause_transition = self.sim.step_play_frame(
             &mut self.core,
             &mut self.render,
@@ -102,7 +94,7 @@ impl EditorSession {
                 cell_size: ae_scene::DEFAULT_WORLD_CELL_SIZE,
                 play_time_secs,
                 streaming_budget_per_frame: 4,
-                tick_plugins: true,
+                tick_scripts: true,
             },
         );
         match pause_transition {

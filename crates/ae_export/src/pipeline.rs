@@ -24,7 +24,7 @@ pub enum ExportStage {
     ScanningDependencies,
     /// Cooking raw assets into `Intermediate/` and packing `game.aepak`.
     CookingAndPacking,
-    /// Compiling `ae_runtime --release --features static-game-logic`.
+    /// Compiling `ae_runtime --release`.
     CompilingRuntime,
     /// Copying executable, `game.aepak`, and launch scripts into output directory.
     StagingOutput,
@@ -69,7 +69,7 @@ pub struct ExportRequest {
     pub compression: CookCompressionProfile,
     /// Destination directory where `game.aepak` and runtime executable are staged.
     pub output_dir: PathBuf,
-    /// When `true`, compiles `ae_runtime --release --features static-game-logic` for `target`.
+    /// When `true`, compiles `ae_runtime --release` for `target`.
     pub build_binary: bool,
     /// Optional workspace root containing `Cargo.toml` (defaults to current working directory).
     pub workspace_root: Option<PathBuf>,

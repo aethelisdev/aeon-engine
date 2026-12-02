@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 /// Stages a standalone Windows release bundle (`ae_runtime.exe`, `game.aepak`, and `run_game.bat`)
 /// into `output_dir`.
 ///
-/// When `build_binary` is `true`, builds `ae_runtime --release --features static-game-logic`
+/// When `build_binary` is `true`, builds `ae_runtime --release`
 /// for the requested Windows `target` (`WindowsX86_64Gnu` or `WindowsX86_64Msvc`).
 ///
 /// # Errors

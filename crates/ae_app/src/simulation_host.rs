@@ -20,16 +20,18 @@ use ae_core::events::DynamicEventBus;
 use ae_core::modules::EngineModule;
 use ae_ecs::{Entity, EntityCommandBuffer, World};
 use ae_physics::PhysicsWorld;
-use ae_plugin_api::{CameraRig, GameplayConfig};
-use ae_plugin_host::PluginManager;
+use ae_plugin_api::{CameraRig, GameplayConfig, Position, ScriptLanguageKind};
 use ae_renderer::asset::AssetManager;
-use ae_scene::{RuntimeStreamingManager, bind_entity_assets_from_binding};
+use ae_renderer::render::RenderState;
+use ae_scene::{Prefab, RuntimeStreamingManager, bind_entity_assets_from_binding};
+use ae_scripting::{ScriptManager, ScriptPlatformExecutor, ScriptTickInputs};
 use ae_state::StateManager;
 use ae_transform::{
     SpatialGrid, clear_transform_dirty, integrate_unconstrained_velocities,
     update_hierarchy_transforms,
 };
 use ae_ui::InGameHudState;
+use ae_world::VfsProvider;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -45,8 +47,8 @@ pub struct PlayFrameParams<'a> {
     pub play_time_secs: u64,
     /// Maximum streaming cells instantiated per frame.
     pub streaming_budget_per_frame: usize,
-    /// Whether plugin backends should tick during this frame.
-    pub tick_plugins: bool,
+    /// Whether attached script runtimes should tick during this frame.
+    pub tick_scripts: bool,
 }
 
 /// Pause-state transition observed during a Play frame.
@@ -76,8 +78,8 @@ impl PauseTransition {
     }
 }
 
-/// Cohesive runtime simulation container uniting physics, audio, gameplay FSM, HUD, plugins,
-/// and runtime chunk streaming.
+/// Cohesive runtime simulation container uniting physics, audio, gameplay FSM, HUD, modular
+/// scripting, and runtime chunk streaming.
 pub struct SimulationHost {
     /// Rapier3D physics world and collider caches.
     pub physics_world: PhysicsWorld,
@@ -87,33 +89,48 @@ pub struct SimulationHost {
     pub state_manager: StateManager,
     /// Gameplay event HUD state mapper.
     pub in_game_hud: InGameHudState,
-    /// Native/static scripting backend host.
-    pub plugin_manager: PluginManager,
+    /// Modular multi-language scripting host coordinator.
+    pub script_manager: ScriptManager,
     /// Runtime spatial chunk streamer (populated when a partitioned world is mounted).
     pub streaming: Option<RuntimeStreamingManager>,
+    /// Active VFS backend used to load script bytes and prefabs requested by scripts.
+    active_vfs: Option<Arc<dyn VfsProvider>>,
+    /// Pending window cursor lock transition requested from gameplay scripts.
+    pending_cursor_lock: Option<bool>,
     /// Dirty flag triggering lazy ECS->Rapier resync after structural world edits.
     pub physics_sync_dirty: bool,
     kcc_scratch: Vec<Entity>,
 }
 
 impl SimulationHost {
-    /// Creates a new [`SimulationHost`] with default subsystems.
+    /// Creates a new [`SimulationHost`] with default subsystems and derives `active_vfs`
+    /// automatically when `streaming` is present.
     #[must_use]
-    pub fn new(
-        audio_manager: AudioManager,
-        plugin_manager: PluginManager,
-        streaming: Option<RuntimeStreamingManager>,
-    ) -> Self {
+    pub fn new(audio_manager: AudioManager, streaming: Option<RuntimeStreamingManager>) -> Self {
+        let active_vfs = streaming.as_ref().map(|s| Arc::clone(s.vfs()));
         Self {
             physics_world: PhysicsWorld::new(),
             audio_manager,
             state_manager: StateManager::new(),
             in_game_hud: InGameHudState::new(),
-            plugin_manager,
+            script_manager: ScriptManager::new(),
             streaming,
+            active_vfs,
+            pending_cursor_lock: None,
             physics_sync_dirty: false,
             kcc_scratch: Vec::new(),
         }
+    }
+
+    /// Assigns the active [`VfsProvider`] used to resolve script assets and runtime `.aeprefab`
+    /// spawns (e.g. workspace disk VFS inside the editor or mounted `.aepak` at runtime).
+    pub fn set_vfs_provider(&mut self, vfs: Option<Arc<dyn VfsProvider>>) {
+        self.active_vfs = vfs;
+    }
+
+    /// Consumes the latest script-triggered cursor lock/unlock transition, if any.
+    pub fn take_script_cursor_lock_request(&mut self) -> Option<bool> {
+        self.pending_cursor_lock.take()
     }
 
     /// Returns `true` when the active Play-mode [`CameraRig`] (or default 3D mode fallback)
@@ -185,6 +202,18 @@ impl SimulationHost {
                 },
                 core.time.fixed_time_step,
                 &mut core.event_bus,
+            );
+            self.script_manager
+                .queue_physics_events_from_bus(&core.event_bus);
+            self.script_manager.step_fixed_update(
+                &mut ScriptTickInputs {
+                    world: &mut core.world,
+                    physics: Some(&mut self.physics_world),
+                    input: Some(&core.input),
+                    event_bus: &mut core.event_bus,
+                    platform: None,
+                },
+                core.time.fixed_time_step,
             );
         }
     }
@@ -338,11 +367,29 @@ impl SimulationHost {
             gameplay_cfg,
         );
 
-        if params.tick_plugins {
-            self.plugin_manager.tick(
-                &mut core.world,
-                &mut core.resources,
-                &mut core.event_bus,
+        if params.tick_scripts {
+            let vfs_ref = self.active_vfs.as_deref();
+            let mut platform = AppScriptPlatformExecutor {
+                audio_manager: &mut self.audio_manager,
+                vfs: vfs_ref,
+                asset_manager: &mut render.asset_manager,
+                render_state: &render.render_state,
+                cursor_lock_out: &mut self.pending_cursor_lock,
+            };
+            let mut loader = |path: &str, _lang: ScriptLanguageKind| -> Option<Vec<u8>> {
+                vfs_ref
+                    .and_then(|v| v.read_bytes(path).ok())
+                    .or_else(|| std::fs::read(path).ok())
+            };
+            self.script_manager.step_variable_frame(
+                &mut ScriptTickInputs {
+                    world: &mut core.world,
+                    physics: Some(&mut self.physics_world),
+                    input: Some(&core.input),
+                    event_bus: &mut core.event_bus,
+                    platform: Some(&mut platform),
+                },
+                &mut loader,
                 core.time.delta_time,
             );
         }
@@ -360,6 +407,8 @@ impl SimulationHost {
 
     /// Resets transient HUD, state machine, and Rapier poses when switching Edit ↔ Play modes.
     pub fn reset_for_mode_transition(&mut self, world: &mut World, asset_manager: &AssetManager) {
+        self.script_manager.reset_for_mode_transition();
+        self.pending_cursor_lock = None;
         self.in_game_hud.reset(world);
         self.state_manager = StateManager::new();
         self.physics_world.sync_ecs_to_physics(world, |handle| {
@@ -370,6 +419,59 @@ impl SimulationHost {
         self.physics_world.reset_simulation_poses(world);
         clear_transform_dirty(world);
         self.physics_sync_dirty = false;
+    }
+}
+
+struct AppScriptPlatformExecutor<'a> {
+    audio_manager: &'a mut AudioManager,
+    vfs: Option<&'a dyn VfsProvider>,
+    asset_manager: &'a mut AssetManager,
+    render_state: &'a RenderState,
+    cursor_lock_out: &'a mut Option<bool>,
+}
+
+impl ScriptPlatformExecutor for AppScriptPlatformExecutor<'_> {
+    fn spawn_prefab(
+        &mut self,
+        world: &mut World,
+        reserved_root: Entity,
+        path: &str,
+        position: [f32; 3],
+    ) -> Result<(), String> {
+        let bytes = self
+            .vfs
+            .and_then(|v| v.read_bytes(path).ok())
+            .or_else(|| std::fs::read(path).ok())
+            .ok_or_else(|| format!("Failed to read prefab '{path}'"))?;
+        let prefab = Prefab::from_bytes(&bytes)?;
+        let root_ent = prefab.instantiate_with_root(
+            world,
+            Some(Position::new(position[0], position[1], position[2])),
+            Some(reserved_root),
+        );
+        let binding = world
+            .get_cloned::<ae_world::SceneAssetBinding>(root_ent)
+            .ok();
+        if let Some(ref b) = binding {
+            bind_entity_assets_from_binding(
+                world,
+                self.render_state,
+                self.asset_manager,
+                self.vfs,
+                root_ent,
+                b,
+            );
+        }
+        update_hierarchy_transforms(world);
+        Ok(())
+    }
+
+    fn play_audio(&mut self, clip_path: &str, volume: f32, pitch: f32) {
+        let _ = self.audio_manager.play_one_shot(clip_path, volume, pitch);
+    }
+
+    fn set_cursor_locked(&mut self, locked: bool) {
+        *self.cursor_lock_out = Some(locked);
     }
 }
 
