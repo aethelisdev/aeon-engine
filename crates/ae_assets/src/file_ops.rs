@@ -165,6 +165,36 @@ pub fn create_script_data_asset(folder: &Path, raw_name: &str) -> Result<PathBuf
     Ok(target)
 }
 
+/// Validates and persists an edited [`ae_plugin_api::ScriptDataAsset`] back to `target` in
+/// pretty-printed JSON format, refusing parent-directory path traversal.
+///
+/// # Errors
+/// Returns a descriptive error string when path validation, asset schema validation (such as
+/// empty `schema_name`/keys or `NaN` floats), serialization, or disk writing fails.
+pub fn save_script_data_asset(
+    target: &Path,
+    asset: &ae_plugin_api::ScriptDataAsset,
+) -> Result<(), String> {
+    if target
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "Refusing path traversal in target path '{}'",
+            target.display()
+        ));
+    }
+    asset
+        .validate()
+        .map_err(|err| format!("Invalid .aedata schema: {err}"))?;
+    let encoded = ae_world::encode_script_data_json_pretty(asset)
+        .map_err(|err| format!("Failed serializing .aedata asset: {err}"))?;
+    std::fs::write(target, encoded)
+        .map_err(|err| format!("Failed writing '{}': {err}", target.display()))?;
+    log::info!("Saved script data asset: {}", target.display());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +247,30 @@ mod tests {
 
         // Second creation with same name must not silently overwrite existing data.
         assert!(create_script_data_asset(&root, "enemy_stats").is_err());
+
+        // Saving edited .aedata preserves schema & rejects invalid NaN / traversal paths.
+        let mut updated = parsed;
+        updated
+            .fields
+            .insert("damage".to_owned(), ae_plugin_api::ScriptDataValue::Int(45));
+        save_script_data_asset(&created, &updated).expect("save valid .aedata");
+        let reloaded = ae_world::decode_script_data_auto(
+            &std::fs::read(&created).expect("re-read saved .aedata"),
+        )
+        .expect("decode saved .aedata");
+        assert_eq!(
+            reloaded.fields.get("damage"),
+            Some(&ae_plugin_api::ScriptDataValue::Int(45))
+        );
+
+        let mut invalid = updated.clone();
+        invalid.fields.insert(
+            "broken".to_owned(),
+            ae_plugin_api::ScriptDataValue::Float(f32::NAN),
+        );
+        assert!(save_script_data_asset(&created, &invalid).is_err());
+        assert!(save_script_data_asset(Path::new("../evil.aedata"), &updated).is_err());
+
         let _ = delete_asset_or_folder(&root);
     }
 }
