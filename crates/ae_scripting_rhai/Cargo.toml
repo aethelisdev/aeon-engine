@@ -21,3 +21,5 @@ rhai = { workspace = true }
 ae_core = { path = "../ae_core" }
 ae_light = { workspace = true }
 ae_physics = { path = "../ae_physics" }
+ae_scripting_wasm = { path = "../ae_scripting_wasm" }
+wat = "1.262.0"

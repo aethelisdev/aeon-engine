@@ -577,9 +577,11 @@ dependencies = [
  "ae_physics",
  "ae_plugin_api",
  "ae_scripting",
+ "ae_scripting_wasm",
  "glam 0.33.12",
  "log",
  "rhai",
+ "wat",
 ]
 
 [[package]]
