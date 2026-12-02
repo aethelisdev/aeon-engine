@@ -10,10 +10,7 @@ use ae_core::events::DynamicEventBus;
 use ae_ecs::World;
 use ae_input::{ElementState, InputManager, KeyCode};
 use ae_plugin_api::{Position, ScriptAttachment, ScriptLanguageKind, ScriptStack};
-use ae_scripting::{
-    BackendInstanceHandle, ScriptBackend, ScriptManager, ScriptRuntimeStatus, ScriptTickInputs,
-};
-use std::collections::BTreeMap;
+use ae_scripting::{ScriptBackend, ScriptManager, ScriptRuntimeStatus, ScriptTickInputs};
 
 fn parse_wat(src: &str) -> Vec<u8> {
     wat::parse_str(src).expect("valid WAT module")
@@ -138,11 +135,7 @@ fn test_wasmtime_traps_invalid_handles_and_malformed_reload() {
     };
     let mut backend = WasmtimeBackend::with_limits_and_tuning(limits, Default::default());
     assert!(backend.load_module("bad.wasm", b"NOT_WASM").is_err());
-    assert!(
-        backend
-            .apply_overrides(BackendInstanceHandle(999), &BTreeMap::new())
-            .is_err()
-    );
+    assert!(backend.instantiate("missing.wasm", 1, 1).is_err());
 
     let mut manager = ScriptManager::new();
     manager.register_backend(Box::new(backend));
@@ -411,18 +404,18 @@ fn test_wasmi_and_wasmtime_output_equivalence() {
             backend
                 .load_module("props.wasm", &props_wat)
                 .expect("load props");
-            let h1 = backend
+            let mut inst1 = backend
                 .instantiate("props.wasm", 1, 1)
                 .expect("instantiate 1");
             let mut syms = SymbolInterner::new();
-            let mut restored = backend.export_fields(h1, &mut syms);
-            let h2 = backend
+            let mut restored = inst1.export_fields(&mut syms);
+            let mut inst2 = backend
                 .instantiate("props.wasm", 2, 1)
                 .expect("instantiate 2");
             let hp_sym = syms.intern("hp");
             restored.insert(hp_sym, ScriptPropertyValue::Int(777));
-            backend.import_fields(h2, &restored, &syms);
-            backend.read_property(h2, "hp")
+            inst2.import_fields(&restored, &syms);
+            inst2.read_property("hp")
         };
 
     let wasmi_prop = check_snapshot_parity(Box::<WasmiBackend>::default());

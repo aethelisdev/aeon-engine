@@ -10,7 +10,7 @@ use crate::types::WasmSandboxLimits;
 use crate::wasm_sections::WasmDebugNames;
 use ae_plugin_api::{ScriptLanguageKind, ScriptPropertyValue};
 use ae_scripting::{
-    BackendInstanceHandle, HostSignal, ScriptBackend, ScriptHostContext, ScriptLifecyclePhase,
+    HostSignal, ScriptBackend, ScriptHostContext, ScriptInstance, ScriptLifecyclePhase,
     ScriptPropertyDescriptor, ScriptStateSnapshot, SymbolId, SymbolInterner,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -25,14 +25,12 @@ struct CachedWasmModule {
 /// Bytecode-interpreted WebAssembly runtime backend implementing [`ScriptBackend`].
 ///
 /// Compiles and caches validated [`wasmi::Module`] artifacts keyed by normalized script path
-/// and instantiates fuel- and memory-bounded [`WasmiInstance`] stores per entity attachment.
+/// and instantiates owned, `Send`-safe [`WasmiInstance`] stores per entity attachment.
 pub struct WasmiBackend {
     engine: Engine,
     linker: Linker<super::instance::WasmiStoreState>,
     limits: WasmSandboxLimits,
     modules: HashMap<String, CachedWasmModule>,
-    instances: HashMap<BackendInstanceHandle, WasmiInstance>,
-    next_handle_id: u64,
 }
 
 impl Default for WasmiBackend {
@@ -63,8 +61,6 @@ impl WasmiBackend {
             linker,
             limits,
             modules: HashMap::new(),
-            instances: HashMap::new(),
-            next_handle_id: 1,
         }
     }
 
@@ -81,14 +77,79 @@ impl WasmiBackend {
             .get(script_path)
             .map(|m| m.debug_names.as_ref())
     }
+}
 
-    fn get_instance_mut(
+impl ScriptInstance for WasmiInstance {
+    fn export_fields(&mut self, symbols: &mut SymbolInterner) -> ScriptStateSnapshot {
+        Self::export_fields(self, symbols)
+    }
+
+    fn import_fields(&mut self, snapshot: &ScriptStateSnapshot, symbols: &SymbolInterner) {
+        Self::import_fields(self, snapshot, symbols);
+    }
+
+    fn apply_overrides(
         &mut self,
-        handle: BackendInstanceHandle,
-    ) -> Result<&mut WasmiInstance, String> {
-        self.instances
-            .get_mut(&handle)
-            .ok_or_else(|| format!("Invalid WASM instance handle {}", handle.0))
+        overrides: &BTreeMap<String, ScriptPropertyValue>,
+    ) -> Result<(), String> {
+        Self::apply_overrides(self, overrides)
+    }
+
+    fn read_property(&mut self, prop_name: &str) -> Option<ScriptPropertyValue> {
+        Self::read_property(self, prop_name)
+    }
+
+    fn invoke_lifecycle(
+        &mut self,
+        phase: ScriptLifecyclePhase,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        Self::invoke_lifecycle(self, phase, ctx)
+    }
+
+    fn invoke_collision(
+        &mut self,
+        other_bits: u64,
+        normal: [f32; 3],
+        impulse: f32,
+        is_enter: bool,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        Self::invoke_collision(self, other_bits, normal, impulse, is_enter, ctx)
+    }
+
+    fn invoke_trigger(
+        &mut self,
+        other_bits: u64,
+        is_enter: bool,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        Self::invoke_trigger(self, other_bits, is_enter, ctx)
+    }
+
+    fn invoke_signal(
+        &mut self,
+        signal: &HostSignal,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        Self::invoke_signal(self, signal, ctx)
+    }
+
+    fn invoke_timer(
+        &mut self,
+        timer_sym: SymbolId,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        Self::invoke_timer(self, timer_sym.0, ctx)
+    }
+
+    fn invoke_custom_fn(
+        &mut self,
+        fn_name: &str,
+        payload: &[u8],
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<Vec<u8>, String> {
+        Self::invoke_custom_fn(self, fn_name, payload, ctx)
     }
 }
 
@@ -116,7 +177,7 @@ impl ScriptBackend for WasmiBackend {
         script_path: &str,
         entity_bits: u64,
         _attachment_id: u64,
-    ) -> Result<BackendInstanceHandle, String> {
+    ) -> Result<Box<dyn ScriptInstance>, String> {
         let cached = self
             .modules
             .get(script_path)
@@ -131,11 +192,7 @@ impl ScriptBackend for WasmiBackend {
             entity_bits,
             self.limits,
         )?;
-
-        let handle = BackendInstanceHandle(self.next_handle_id);
-        self.next_handle_id = self.next_handle_id.saturating_add(1);
-        self.instances.insert(handle, instance);
-        Ok(handle)
+        Ok(Box::new(instance))
     }
 
     fn describe_properties(&mut self, script_path: &str) -> Vec<ScriptPropertyDescriptor> {
@@ -154,112 +211,5 @@ impl ScriptBackend for WasmiBackend {
             return Vec::new();
         };
         probe.describe_properties()
-    }
-
-    fn export_fields(
-        &mut self,
-        instance: BackendInstanceHandle,
-        symbols: &mut SymbolInterner,
-    ) -> ScriptStateSnapshot {
-        self.instances
-            .get_mut(&instance)
-            .map_or_else(ScriptStateSnapshot::new, |inst| inst.export_fields(symbols))
-    }
-
-    fn import_fields(
-        &mut self,
-        instance: BackendInstanceHandle,
-        snapshot: &ScriptStateSnapshot,
-        symbols: &SymbolInterner,
-    ) {
-        if let Some(inst) = self.instances.get_mut(&instance) {
-            inst.import_fields(snapshot, symbols);
-        }
-    }
-
-    fn apply_overrides(
-        &mut self,
-        instance: BackendInstanceHandle,
-        overrides: &BTreeMap<String, ScriptPropertyValue>,
-    ) -> Result<(), String> {
-        self.get_instance_mut(instance)?.apply_overrides(overrides)
-    }
-
-    fn read_property(
-        &mut self,
-        instance: BackendInstanceHandle,
-        prop_name: &str,
-    ) -> Option<ScriptPropertyValue> {
-        self.instances
-            .get_mut(&instance)
-            .and_then(|inst| inst.read_property(prop_name))
-    }
-
-    fn invoke_lifecycle(
-        &mut self,
-        instance: BackendInstanceHandle,
-        phase: ScriptLifecyclePhase,
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        self.get_instance_mut(instance)?
-            .invoke_lifecycle(phase, ctx)
-    }
-
-    fn invoke_collision(
-        &mut self,
-        instance: BackendInstanceHandle,
-        other_bits: u64,
-        normal: [f32; 3],
-        impulse: f32,
-        is_enter: bool,
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        self.get_instance_mut(instance)?
-            .invoke_collision(other_bits, normal, impulse, is_enter, ctx)
-    }
-
-    fn invoke_trigger(
-        &mut self,
-        instance: BackendInstanceHandle,
-        other_bits: u64,
-        is_enter: bool,
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        self.get_instance_mut(instance)?
-            .invoke_trigger(other_bits, is_enter, ctx)
-    }
-
-    fn invoke_signal(
-        &mut self,
-        instance: BackendInstanceHandle,
-        signal: &HostSignal,
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        self.get_instance_mut(instance)?.invoke_signal(signal, ctx)
-    }
-
-    fn invoke_timer(
-        &mut self,
-        instance: BackendInstanceHandle,
-        timer_sym: SymbolId,
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        self.get_instance_mut(instance)?
-            .invoke_timer(timer_sym.0, ctx)
-    }
-
-    fn invoke_custom_fn(
-        &mut self,
-        instance: BackendInstanceHandle,
-        fn_name: &str,
-        payload: &[u8],
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<Vec<u8>, String> {
-        self.get_instance_mut(instance)?
-            .invoke_custom_fn(fn_name, payload, ctx)
-    }
-
-    fn destroy_instance(&mut self, instance: BackendInstanceHandle) {
-        self.instances.remove(&instance);
     }
 }

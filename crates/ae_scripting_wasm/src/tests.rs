@@ -618,30 +618,30 @@ mod wasmi_tests {
             }
         );
 
-        let handle = backend
+        let mut instance = backend
             .instantiate("actor.wasm", 77, 1)
             .expect("instantiate");
         assert_eq!(
-            backend.read_property(handle, "hp"),
+            instance.read_property("hp"),
             Some(ScriptPropertyValue::Int(100))
         );
 
         let mut overrides = std::collections::BTreeMap::new();
         overrides.insert("hp".to_string(), ScriptPropertyValue::Int(250));
-        backend
-            .apply_overrides(handle, &overrides)
+        instance
+            .apply_overrides(&overrides)
             .expect("apply overrides");
         assert_eq!(
-            backend.read_property(handle, "hp"),
+            instance.read_property("hp"),
             Some(ScriptPropertyValue::Int(250))
         );
 
         let mut syms = ae_scripting::SymbolInterner::new();
-        let snapshot = backend.export_fields(handle, &mut syms);
-        let new_handle = backend.instantiate("actor.wasm", 77, 1).expect("reload");
-        backend.import_fields(new_handle, &snapshot, &syms);
+        let snapshot = instance.export_fields(&mut syms);
+        let mut new_instance = backend.instantiate("actor.wasm", 77, 1).expect("reload");
+        new_instance.import_fields(&snapshot, &syms);
         assert_eq!(
-            backend.read_property(new_handle, "hp"),
+            new_instance.read_property("hp"),
             Some(ScriptPropertyValue::Int(250))
         );
     }
