@@ -9,12 +9,14 @@
 
 pub mod abi_contract;
 pub mod host_dispatch;
+pub mod toolchain;
 pub mod types;
 pub mod wasm_sections;
 #[cfg(feature = "backend-wasmi")]
 pub mod wasmi_backend;
 #[cfg(feature = "backend-wasmtime")]
 pub mod wasmtime_backend;
+pub mod workspace_gen;
 
 #[cfg(test)]
 mod tests;
@@ -32,6 +34,12 @@ pub use host_dispatch::{
     HostQueryResult, HostStateBuffer, HostWorldQuery, Vec3CommandKind, populate_frame_slab,
     resolve_world_query,
 };
+pub use toolchain::{
+    CommandOutputSnapshot, CompiledScriptLanguage, OsProcessProbe, ProcessProbe,
+    RUST_WASM_TARGET_TRIPLE, ToolchainReport, ToolchainStatus, ensure_rust_wasm_target,
+    ensure_rust_wasm_target_with, parse_rustup_installed_targets, probe_rust_sysroot_src,
+    probe_rust_sysroot_src_with, probe_toolchain, probe_toolchain_with,
+};
 pub use types::{
     BatchTransformEntry, FrameContextSlab, FrameSlabAxisConfig, WasmRaycastHit, WasmSandboxLimits,
     WasmTrapReport, WasmVmPreference,
@@ -41,3 +49,8 @@ pub use wasm_sections::WasmDebugNames;
 pub use wasmi_backend::WasmiBackend;
 #[cfg(feature = "backend-wasmtime")]
 pub use wasmtime_backend::{WasmtimeBackend, WasmtimeVirtualMemoryTuning};
+pub use workspace_gen::{
+    GeneratedScriptFiles, ScriptWorkspacePaths, WorkspaceGenError, create_script_from_template,
+    generate_workspace_manifests, normalize_rel_posix_path, regenerate_ide_configs,
+    validate_script_ident,
+};
