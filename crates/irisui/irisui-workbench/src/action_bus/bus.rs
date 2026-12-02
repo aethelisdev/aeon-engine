@@ -54,6 +54,16 @@ impl<A: 'static + Send + Sync> ActionBus<A> {
         self.queue.push_back(action);
     }
 
+    /// Emits `action` when an optional action bus reference is present, cleanly no-oping when `None`.
+    ///
+    /// Eliminates synthetic fallback buses and imperative `if let Some(bus)` checks in component views.
+    #[inline]
+    pub fn emit_opt(bus: &mut Option<&mut Self>, action: A) {
+        if let Some(target) = bus.as_deref_mut() {
+            target.emit(action);
+        }
+    }
+
     /// Emits a sequence of actions to the back of the queue in sequential order.
     ///
     /// # Arguments
