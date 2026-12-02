@@ -14,9 +14,14 @@ use super::metrics::{
     update_vram_texts,
 };
 use super::overlays::{ViewportOverlaySettings, build_viewport_overlays_content};
+use super::script_breakdown::{
+    build_script_budget_content, script_budget_structural_digest, update_script_budget_texts,
+};
 use super::types::{STATS_TAG_VIEWPORT, StatsPanelState};
+use crate::ui::panel_layout::PanelId;
 use crate::ui::panel_registry::EditorPanelContext;
 use crate::ui::types::{EditorTelemetrySnapshot, EngineUiAction};
+use ae_scripting::ScriptBudgetSnapshot;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
@@ -26,6 +31,7 @@ impl StatsPanelState {
         build_stats_panel(
             scope,
             ctx.data.telemetry,
+            ctx.data.scripting.budget,
             (ctx.data.gpu_adapter_name, ctx.data.gpu_backend),
             ctx.data.world.len() as usize,
             ViewportOverlaySettings {
@@ -36,19 +42,25 @@ impl StatsPanelState {
             ctx.action_bus,
         );
         self.frame_ring_buffer = Some(ctx.data.telemetry.frame_pacing);
+        self.last_script_digest = script_budget_structural_digest(ctx.data.scripting.budget);
     }
 
-    /// Performs in-place oscilloscope waveform and CPU/GPU/geometry/VRAM telemetry refreshes on scheduled ticks.
+    /// Performs in-place oscilloscope waveform and CPU/GPU/script/geometry/VRAM telemetry refreshes on scheduled ticks.
     pub(crate) fn refresh_panel(
         &mut self,
         scope: &mut UiScope<'_>,
         ctx: &mut EditorPanelContext<'_>,
     ) {
+        if script_budget_structural_digest(ctx.data.scripting.budget) != self.last_script_digest {
+            self.last_script_digest = script_budget_structural_digest(ctx.data.scripting.budget);
+            ctx.notifier.tag_redraw(PanelId::Stats);
+        }
         if refresh_live_oscilloscope(
             scope,
             &ctx.data.telemetry.frame_pacing,
             &ctx.data.telemetry.frame_pacing_stats,
         ) | update_cpu_breakdown_texts(scope, &ctx.data.telemetry.cpu_timings)
+            | update_script_budget_texts(scope, ctx.data.scripting.budget)
             | update_gpu_breakdown_texts(
                 scope,
                 &ctx.data.telemetry.pass_recording_timings,
@@ -72,6 +84,7 @@ impl StatsPanelState {
 pub fn build_stats_panel(
     scope: &mut UiScope<'_>,
     telemetry: &EditorTelemetrySnapshot,
+    script_budget: &ScriptBudgetSnapshot,
     (gpu_adapter_name, gpu_backend): (&str, &str),
     active_entities_count: usize,
     overlays: ViewportOverlaySettings,
@@ -87,6 +100,9 @@ pub fn build_stats_panel(
         });
         vp_scope.telemetry_card("⏱", "CPU Thread & Synchronization", |card_scope| {
             build_cpu_breakdown_content(card_scope, &telemetry.cpu_timings);
+        });
+        vp_scope.telemetry_card("📜", "Scripting Budget (Per-File)", |card_scope| {
+            build_script_budget_content(card_scope, script_budget);
         });
         vp_scope.telemetry_card("⚡", "GPU Render Passes", |card_scope| {
             build_gpu_breakdown_content(

@@ -183,7 +183,7 @@ const ALL_STATS_TAGS: &[u64] = &[
 /// Returns `true` if the given 64-bit widget tag belongs to the Stats & Telemetry panel subsystem.
 #[inline]
 pub fn is_stats_tag(tag: u64) -> bool {
-    ALL_STATS_TAGS.contains(&tag)
+    ALL_STATS_TAGS.contains(&tag) || super::script_breakdown::is_script_stats_tag(tag)
 }
 
 /// Persistent interactive state for the Performance Stats & Telemetry panel overlay.
@@ -199,6 +199,8 @@ pub struct StatsPanelState {
     pub displayed_fps: f32,
     /// Ring buffer snapshot of recent frame pacing samples used to draw the oscilloscope polyline.
     pub frame_ring_buffer: Option<FrameRingBuffer>,
+    /// Cached digest of per-file scripting breakdown order to detect file additions/reordering.
+    pub last_script_digest: u64,
 }
 
 impl Default for StatsPanelState {
@@ -208,6 +210,7 @@ impl Default for StatsPanelState {
             last_fps_refresh: std::time::Instant::now(),
             displayed_fps: 60.0,
             frame_ring_buffer: None,
+            last_script_digest: 0,
         }
     }
 }

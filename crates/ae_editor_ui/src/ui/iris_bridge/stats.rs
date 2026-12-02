@@ -12,6 +12,7 @@ pub mod graph;
 pub mod metrics;
 pub mod overlays;
 pub mod panel;
+pub mod script_breakdown;
 #[cfg(test)]
 pub mod tests;
 pub mod types;

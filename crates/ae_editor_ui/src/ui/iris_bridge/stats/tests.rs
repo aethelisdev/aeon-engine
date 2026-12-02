@@ -10,6 +10,10 @@ use crate::ui::iris_bridge::stats::cpu_breakdown::update_cpu_breakdown_texts;
 use crate::ui::iris_bridge::stats::graph::update_oscilloscope_texts;
 use crate::ui::iris_bridge::stats::overlays::ViewportOverlaySettings;
 use crate::ui::iris_bridge::stats::panel::build_stats_panel;
+use crate::ui::iris_bridge::stats::script_breakdown::{
+    STATS_TAG_SCRIPT_FAULTED, STATS_TAG_SCRIPT_INSTANCES, STATS_TAG_SCRIPT_TOTAL,
+    script_budget_structural_digest, update_script_budget_texts,
+};
 use crate::ui::iris_bridge::stats::types::{
     STATS_TAG_AVG_FPS, STATS_TAG_CANVAS, STATS_TAG_CPU_BALANCE, STATS_TAG_CPU_TOTAL,
     STATS_TAG_PANEL_ROOT, STATS_TAG_TOGGLE_COLLIDERS, STATS_TAG_TOGGLE_GRID,
@@ -17,6 +21,8 @@ use crate::ui::iris_bridge::stats::types::{
 };
 use crate::ui::types::{EditorTelemetrySnapshot, EngineUiAction};
 use ae_diagnostic::{CpuSyncTimings, FramePacingStats, FrameRingBuffer};
+use ae_plugin_api::ScriptLanguageKind;
+use ae_scripting::{ScriptBudgetSnapshot, ScriptPerFileTelemetry};
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
@@ -54,6 +60,7 @@ fn test_build_stats_panel_declarative_structure() {
             build_stats_panel(
                 s,
                 &telemetry,
+                &ScriptBudgetSnapshot::default(),
                 ("Test Adapter", "Vulkan"),
                 42,
                 ViewportOverlaySettings {
@@ -119,6 +126,7 @@ fn test_stats_panel_state_ring_buffer_snapshot_and_live_text_refresh() {
     build_stats_panel(
         &mut UiScope::new(&mut tree, root),
         &telemetry,
+        &ScriptBudgetSnapshot::default(),
         ("TestGpu", "Vulkan"),
         1,
         ViewportOverlaySettings {
@@ -162,9 +170,11 @@ fn test_stats_panel_declarative_action_bus_emission() {
     };
 
     let mut initial_bus = ActionBus::new();
+    let empty_scripts = ScriptBudgetSnapshot::default();
     build_stats_panel(
         &mut UiScope::new(&mut tree, root),
         &telemetry,
+        &empty_scripts,
         ("MockGPU", "Vulkan"),
         10,
         ViewportOverlaySettings {
@@ -181,6 +191,7 @@ fn test_stats_panel_declarative_action_bus_emission() {
     build_stats_panel(
         &mut UiScope::new(&mut tree, root),
         &telemetry,
+        &empty_scripts,
         ("MockGPU", "Vulkan"),
         10,
         ViewportOverlaySettings {
@@ -200,6 +211,7 @@ fn test_stats_panel_declarative_action_bus_emission() {
     build_stats_panel(
         &mut UiScope::new(&mut tree, root),
         &telemetry,
+        &empty_scripts,
         ("MockGPU", "Vulkan"),
         10,
         ViewportOverlaySettings {
@@ -215,4 +227,89 @@ fn test_stats_panel_declarative_action_bus_emission() {
         collider_actions[0],
         EngineUiAction::SetShowAllColliders(true)
     ));
+}
+
+#[test]
+fn test_stats_script_breakdown_renders_per_file_and_updates_in_place() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root must exist");
+    let telemetry = EditorTelemetrySnapshot::default();
+    let initial_budget = ScriptBudgetSnapshot {
+        total_exec_us: 350,
+        total_instances: 4,
+        total_faulted: 1,
+        per_file: vec![
+            ScriptPerFileTelemetry {
+                script_path: "Scripts/ai.wasm".to_owned(),
+                language: ScriptLanguageKind::Wasm,
+                total_exec_us: 250,
+                instance_count: 3,
+                faulted_count: 0,
+            },
+            ScriptPerFileTelemetry {
+                script_path: "Scripts/quest.rhai".to_owned(),
+                language: ScriptLanguageKind::Rhai,
+                total_exec_us: 100,
+                instance_count: 1,
+                faulted_count: 1,
+            },
+        ],
+    };
+
+    let mut bus = ActionBus::new();
+    build_stats_panel(
+        &mut UiScope::new(&mut tree, root),
+        &telemetry,
+        &initial_budget,
+        ("MockGPU", "Vulkan"),
+        2,
+        ViewportOverlaySettings {
+            wireframe_enabled: false,
+            grid_enabled: true,
+            show_all_colliders: false,
+        },
+        &mut bus,
+    );
+
+    assert!(is_stats_tag(STATS_TAG_SCRIPT_TOTAL));
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_SCRIPT_INSTANCES)
+            .and_then(|n| n.text.as_deref()),
+        Some("4")
+    );
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_SCRIPT_FAULTED)
+            .and_then(|n| n.text.as_deref()),
+        Some("1")
+    );
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_SCRIPT_TOTAL)
+            .and_then(|n| n.text.as_deref()),
+        Some("350 us")
+    );
+
+    let updated_budget = ScriptBudgetSnapshot {
+        total_exec_us: 1_500,
+        total_instances: 5,
+        total_faulted: 0,
+        per_file: initial_budget.per_file.clone(),
+    };
+    assert_eq!(
+        script_budget_structural_digest(&initial_budget),
+        script_budget_structural_digest(&updated_budget)
+    );
+    assert!(update_script_budget_texts(
+        &mut UiScope::new(&mut tree, root),
+        &updated_budget
+    ));
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_SCRIPT_TOTAL)
+            .and_then(|n| n.text.as_deref()),
+        Some("1.50 ms")
+    );
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_SCRIPT_FAULTED)
+            .and_then(|n| n.text.as_deref()),
+        Some("0")
+    );
 }
