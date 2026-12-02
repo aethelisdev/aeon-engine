@@ -11,6 +11,9 @@ pub mod linker_gameplay;
 pub mod linker_transforms;
 pub mod trap_trace;
 
+#[cfg(test)]
+mod tests;
+
 pub use engine::{
     WASMTIME_MAX_WASM_STACK_BYTES, WASMTIME_MEMORY_GUARD_SIZE_BYTES,
     WASMTIME_MEMORY_RESERVATION_BYTES, WasmtimeBackend, WasmtimeVirtualMemoryTuning,
