@@ -111,20 +111,20 @@ pub type ComboBoxIndicatorFn<'a> = Box<dyn Fn(&mut UiScope<'_>, bool) + 'a>;
 ///
 /// Manages open/close toggle state autonomously via [`irisui_core::UiTree::active_combobox_tag`],
 /// renders elevated options on [`irisui_core::UiLayer::Popup`], and emits a rich [`ComboBoxResponse`].
-pub struct ComboBox<'a> {
+pub struct ComboBox<'a, S: AsRef<str> = &'a str> {
     label: Option<&'a str>,
     selected_text: &'a str,
-    options: &'a [&'a str],
+    options: &'a [S],
     tag: Option<u64>,
     width: Option<f32>,
     label_width: Option<f32>,
     indicator: Option<ComboBoxIndicatorFn<'a>>,
 }
 
-impl<'a> ComboBox<'a> {
+impl<'a, S: AsRef<str>> ComboBox<'a, S> {
     /// Creates a new [`ComboBox`] builder with currently selected text and option labels.
     #[inline]
-    pub fn new(selected_text: &'a str, options: &'a [&'a str]) -> Self {
+    pub fn new(selected_text: &'a str, options: &'a [S]) -> Self {
         Self {
             label: None,
             selected_text,
@@ -181,7 +181,7 @@ impl<'a> ComboBox<'a> {
     }
 }
 
-impl<'a> Widget for ComboBox<'a> {
+impl<'a, S: AsRef<str>> Widget for ComboBox<'a, S> {
     type Response = ComboBoxResponse;
 
     fn ui(self, scope: &mut UiScope<'_>) -> Self::Response {
@@ -350,10 +350,10 @@ impl<'a> Widget for ComboBox<'a> {
 
             let popup_resp =
                 root_scope.popup_anchored_named("ComboBoxPopup", anchor_rect, popup_w, |menu| {
-                    for (idx, &item_text) in self.options.iter().enumerate() {
+                    for (idx, item) in self.options.iter().enumerate() {
                         let item_tag =
                             crate::declarative::types::combine_seeds(tag, idx as u64 + 1);
-                        let item_resp = menu.dropdown_item(item_tag, "", item_text, None, true);
+                        let item_resp = menu.dropdown_item(item_tag, "", item.as_ref(), None, true);
                         if item_resp.clicked() {
                             selected_index = Some(idx);
                             changed = true;

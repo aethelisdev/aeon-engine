@@ -95,6 +95,15 @@ impl ScalarResponse {
                     .contains(irisui_core::response::ResponseFlags::LOST_FOCUS))
     }
 
+    /// Invokes `f` with the updated scalar value whenever edited or dragged during this frame.
+    #[inline]
+    pub fn on_change(self, f: impl FnOnce(f32)) -> Self {
+        if self.changed() {
+            f(self.value);
+        }
+        self
+    }
+
     /// Invokes `f` with the newly committed scalar value if committed during this frame.
     #[inline]
     pub fn on_commit(self, f: impl FnOnce(f32)) -> Self {
