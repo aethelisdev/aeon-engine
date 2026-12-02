@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Owned VM host runtime buffers and zero-yield write-command validation helpers.
+
+use crate::abi_contract::{read_guest_pod_vec, read_guest_utf8};
+use crate::types::{BatchTransformEntry, FrameContextSlab, FrameSlabAxisConfig, WasmSandboxLimits};
+use ae_ecs::Entity;
+use ae_input::InputManager;
+use ae_scripting::{
+    HostScheduler, HostSignal, ScriptCommand, ScriptCustomCall, ScriptDebugShape,
+    ScriptHostContext, ScriptLogEntry, ScriptLogLevel, ScriptReadView, SymbolId, SymbolInterner,
+};
+use bytemuck::bytes_of;
+
+/// Discriminant for uniform finite `[f32; 3]` deferred entity commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vec3CommandKind {
+    /// Overwrites local `Position`.
+    SetPosition,
+    /// Adds delta to local `Position`.
+    Translate,
+    /// Overwrites local `Scale`.
+    SetScale,
+    /// Updates ECS + physics linear velocity.
+    SetVelocity,
+    /// Applies continuous physics force.
+    AddForce,
+    /// Applies instantaneous physics impulse.
+    ApplyImpulse,
+    /// Sets physics angular velocity.
+    SetAngularVelocity,
+    /// Sweeps a kinematic character controller.
+    MoveCharacter,
+}
+
+/// Packed linear-memory offsets passed to [`HostStateBuffer::emit_guest_log_at`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuestLogRequest {
+    /// Severity discriminant (`0=Info, 1=Warn, 2=Error`).
+    pub level_raw: i32,
+    /// Guest message UTF-8 pointer.
+    pub msg_ptr: i32,
+    /// Guest message UTF-8 byte length.
+    pub msg_len: i32,
+    /// Guest optional source file UTF-8 pointer.
+    pub file_ptr: i32,
+    /// Guest optional source file byte length (`0` if omitted).
+    pub file_len: i32,
+    /// One-based source line number (`0` if unknown).
+    pub line: u32,
+}
+
+/// Owned host state swapped into and out of a WASM `Store` in `O(1)` time per call without
+/// `RefCell`, global singletons, or heap cloning.
+#[derive(Debug, Default)]
+pub struct HostStateBuffer {
+    /// Host symbol table synchronized around each guest call.
+    pub symbols: SymbolInterner,
+    /// Host-owned timers and signal subscriptions preserved across reloads.
+    pub scheduler: HostScheduler,
+    /// Deferred FIFO world/physics/UI/audio commands emitted during execution.
+    pub commands: Vec<ScriptCommand>,
+    /// Single-frame debug wireframe primitives emitted during execution.
+    pub debug_shapes: Vec<ScriptDebugShape>,
+    /// Structured logs emitted during execution.
+    pub logs: Vec<ScriptLogEntry>,
+    /// Deferred cross-script custom function calls emitted during execution.
+    pub pending_calls: Vec<ScriptCustomCall>,
+    /// Active caller entity packed bits.
+    pub self_entity_bits: u64,
+    /// Active caller attachment identifier.
+    pub self_attachment_id: u64,
+}
+
+impl HostStateBuffer {
+    /// Swaps host-owned runtime collections into `self` prior to executing a guest callback.
+    pub fn swap_from_ctx(&mut self, ctx: &mut ScriptHostContext<'_>) {
+        core::mem::swap(&mut self.symbols, ctx.symbols);
+        core::mem::swap(&mut self.scheduler, ctx.scheduler);
+        core::mem::swap(&mut self.commands, ctx.commands);
+        core::mem::swap(&mut self.debug_shapes, ctx.debug_shapes);
+        core::mem::swap(&mut self.logs, ctx.logs);
+        core::mem::swap(&mut self.pending_calls, ctx.pending_calls);
+        self.self_entity_bits = ctx.read.self_entity_bits;
+        self.self_attachment_id = ctx.read.self_attachment_id;
+    }
+
+    /// Restores host-owned runtime collections back into `ctx` after guest completion or trap.
+    pub fn swap_back_to_ctx(&mut self, ctx: &mut ScriptHostContext<'_>) {
+        self.swap_from_ctx(ctx);
+    }
+
+    /// Appends an error log attributed to the currently executing attachment.
+    pub fn push_error_log(&mut self, message: impl Into<String>, file: Option<String>) {
+        self.logs.push(ScriptLogEntry {
+            level: ScriptLogLevel::Error,
+            entity_bits: self.self_entity_bits,
+            attachment_id: self.self_attachment_id,
+            message: message.into(),
+            source_file: file,
+            source_line: None,
+        });
+    }
+
+    pub(super) fn as_host_context<'a>(
+        &'a mut self,
+        read: ScriptReadView<'a>,
+    ) -> ScriptHostContext<'a> {
+        ScriptHostContext {
+            read,
+            symbols: &mut self.symbols,
+            scheduler: &mut self.scheduler,
+            commands: &mut self.commands,
+            debug_shapes: &mut self.debug_shapes,
+            logs: &mut self.logs,
+            pending_calls: &mut self.pending_calls,
+        }
+    }
+
+    /// Queues a validated `[f32; 3]` entity command uniformly across transform and physics intents.
+    pub fn queue_vec3_cmd(&mut self, kind: Vec3CommandKind, entity_bits: u64, v: [f32; 3]) {
+        if !is_finite3(v) {
+            return;
+        }
+        let Some(entity) = Entity::from_bits(entity_bits) else {
+            return;
+        };
+        let cmd = match kind {
+            Vec3CommandKind::SetPosition => ScriptCommand::SetPosition { entity, pos: v },
+            Vec3CommandKind::Translate => ScriptCommand::Translate { entity, delta: v },
+            Vec3CommandKind::SetScale => ScriptCommand::SetScale { entity, scale: v },
+            Vec3CommandKind::SetVelocity => ScriptCommand::SetVelocity { entity, vel: v },
+            Vec3CommandKind::AddForce => ScriptCommand::AddForce { entity, force: v },
+            Vec3CommandKind::ApplyImpulse => ScriptCommand::ApplyImpulse { entity, impulse: v },
+            Vec3CommandKind::SetAngularVelocity => {
+                ScriptCommand::SetAngularVelocity { entity, ang_vel: v }
+            }
+            Vec3CommandKind::MoveCharacter => ScriptCommand::MoveCharacter {
+                entity,
+                desired_translation: v,
+            },
+        };
+        self.commands.push(cmd);
+    }
+
+    /// Queues overwriting local `Rotation` quaternion `[x, y, z, w]`.
+    pub fn queue_rotation_quat(&mut self, entity_bits: u64, quat: [f32; 4]) {
+        if !is_finite4(quat) {
+            return;
+        }
+        let Some(entity) = Entity::from_bits(entity_bits) else {
+            return;
+        };
+        self.commands.push(ScriptCommand::SetRotationQuat {
+            entity,
+            quat: normalize_quat(quat),
+        });
+    }
+
+    /// Queues Euler `[pitch, yaw, roll]` (degrees) local rotation.
+    pub fn queue_euler_rotation(&mut self, entity_bits: u64, euler_deg: [f32; 3]) {
+        if !is_finite3(euler_deg) {
+            return;
+        }
+        let q = glam::Quat::from_euler(
+            glam::EulerRot::YXZ,
+            euler_deg[1].to_radians(),
+            euler_deg[0].to_radians(),
+            euler_deg[2].to_radians(),
+        )
+        .normalize();
+        self.queue_rotation_quat(entity_bits, [q.x, q.y, q.z, q.w]);
+    }
+
+    /// Queues despawning `entity_bits`.
+    pub fn queue_despawn(&mut self, entity_bits: u64) {
+        if let Some(entity) = Entity::from_bits(entity_bits) {
+            self.commands.push(ScriptCommand::Despawn { entity });
+        }
+    }
+
+    /// Queues hierarchy reparenting (`parent_bits == 0` detaches child).
+    pub fn queue_reparent(&mut self, child_bits: u64, parent_bits: u64) {
+        let Some(child) = Entity::from_bits(child_bits) else {
+            return;
+        };
+        if parent_bits == 0 {
+            self.commands.push(ScriptCommand::Unparent { child });
+        } else if let Some(parent) = Entity::from_bits(parent_bits)
+            && child != parent
+        {
+            self.commands
+                .push(ScriptCommand::SetParent { child, parent });
+        }
+    }
+
+    /// Queues toggling `Hidden` visibility state.
+    pub fn queue_set_visible(&mut self, entity_bits: u64, visible: bool) {
+        if let Some(entity) = Entity::from_bits(entity_bits) {
+            self.commands
+                .push(ScriptCommand::SetVisible { entity, visible });
+        }
+    }
+
+    /// Queues updating point/directional/spot `Light` color & intensity.
+    pub fn queue_light_params(&mut self, entity_bits: u64, color: [f32; 3], intensity: f32) {
+        if !is_finite3(color) || !intensity.is_finite() {
+            return;
+        }
+        if let Some(entity) = Entity::from_bits(entity_bits) {
+            self.commands.push(ScriptCommand::SetLightParams {
+                entity,
+                color: [color[0].max(0.0), color[1].max(0.0), color[2].max(0.0)],
+                intensity: intensity.max(0.0),
+            });
+        }
+    }
+
+    /// Queues updating `PbrMaterial` scalar factors.
+    pub fn queue_pbr_params(
+        &mut self,
+        entity_bits: u64,
+        base_color: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+        emissive: [f32; 3],
+        emissive_intensity: f32,
+    ) {
+        if !is_finite4(base_color)
+            || !metallic.is_finite()
+            || !roughness.is_finite()
+            || !is_finite3(emissive)
+            || !emissive_intensity.is_finite()
+        {
+            return;
+        }
+        if let Some(entity) = Entity::from_bits(entity_bits) {
+            self.commands.push(ScriptCommand::SetPbrScalarParams {
+                entity,
+                base_color,
+                metallic: metallic.clamp(0.0, 1.0),
+                roughness: roughness.clamp(0.04, 1.0),
+                emissive_color: emissive,
+                emissive_intensity: emissive_intensity.max(0.0),
+            });
+        }
+    }
+
+    /// Queues updating `CameraRig::fov_y`.
+    pub fn queue_camera_fov(&mut self, entity_bits: u64, fov_y: f32) {
+        if fov_y.is_finite()
+            && let Some(entity) = Entity::from_bits(entity_bits)
+        {
+            self.commands.push(ScriptCommand::SetCameraFov {
+                entity,
+                fov_y: fov_y.clamp(10.0, 160.0),
+            });
+        }
+    }
+
+    /// Queues updating `UiText::text` read from guest memory.
+    pub fn queue_guest_ui_text(
+        &mut self,
+        mem: &[u8],
+        entity_bits: u64,
+        ptr: i32,
+        len: i32,
+        max_len: usize,
+    ) {
+        let Some(entity) = Entity::from_bits(entity_bits) else {
+            return;
+        };
+        if let Ok(text) = read_guest_utf8(mem, ptr, len, max_len) {
+            self.commands.push(ScriptCommand::SetUiText {
+                entity,
+                text: text.to_owned(),
+            });
+        }
+    }
+
+    /// Queues updating `UiProgressBar::value`.
+    pub fn queue_ui_progress(&mut self, entity_bits: u64, value: f32) {
+        if value.is_finite()
+            && let Some(entity) = Entity::from_bits(entity_bits)
+        {
+            self.commands
+                .push(ScriptCommand::SetUiProgress { entity, value });
+        }
+    }
+
+    /// Queues playing audio asset `clip_sym`.
+    pub fn queue_play_audio(&mut self, clip_sym: u32, volume: f32, pitch: f32) {
+        let sym = SymbolId(clip_sym);
+        if !sym.is_invalid() && volume.is_finite() && pitch.is_finite() {
+            self.commands.push(ScriptCommand::PlayAudio {
+                clip_sym: sym,
+                volume: volume.clamp(0.0, 4.0),
+                pitch: pitch.clamp(0.1, 4.0),
+            });
+        }
+    }
+
+    /// Queues a `CustomGameplayEvent` broadcast onto `DynamicEventBus`.
+    pub fn queue_named_event(&mut self, event_sym: u32, payload_f32: f32) {
+        let sym = SymbolId(event_sym);
+        if !sym.is_invalid() && payload_f32.is_finite() {
+            self.commands.push(ScriptCommand::EmitNamedEvent {
+                event_sym: sym,
+                payload_f32,
+            });
+        }
+    }
+
+    /// Queues cursor lock/unlock update.
+    pub fn queue_cursor_locked(&mut self, locked: bool) {
+        self.commands.push(ScriptCommand::SetCursorLocked(locked));
+    }
+
+    /// Queues targeted or broadcast script signal (`target_bits == 0` broadcasts).
+    pub fn queue_signal(&mut self, target_bits: u64, signal_sym: u32, payload: [f32; 4]) {
+        if is_finite4(payload) {
+            self.scheduler.push_signal(HostSignal {
+                sender_bits: self.self_entity_bits,
+                target_bits: (target_bits != 0).then_some(target_bits),
+                signal_sym: SymbolId(signal_sym),
+                payload,
+            });
+        }
+    }
+
+    /// Subscribes or unsubscribes current script attachment from broadcast signal.
+    pub fn set_signal_subscription(&mut self, signal_sym: u32, subscribed: bool) {
+        if subscribed {
+            self.scheduler
+                .subscribe_signal(self.self_attachment_id, SymbolId(signal_sym));
+        } else {
+            self.scheduler
+                .unsubscribe_signal(self.self_attachment_id, SymbolId(signal_sym));
+        }
+    }
+
+    /// Schedules, resets, or cancels a host timer on the current script attachment.
+    pub fn schedule_timer(&mut self, timer_sym: u32, delay_sec: f32, repeat: bool) {
+        self.scheduler.schedule_timer(
+            self.self_entity_bits,
+            self.self_attachment_id,
+            SymbolId(timer_sym),
+            delay_sec,
+            repeat,
+        );
+    }
+
+    /// Cancels an active timer on the current script attachment.
+    pub fn cancel_timer(&mut self, timer_sym: u32) {
+        self.scheduler.cancel_timer(
+            self.self_entity_bits,
+            self.self_attachment_id,
+            SymbolId(timer_sym),
+        );
+    }
+
+    /// Pushes a single-frame debug wireframe line segment.
+    pub fn queue_debug_line(&mut self, start: [f32; 3], end: [f32; 3], color: [f32; 3]) {
+        if is_finite3(start) && is_finite3(end) && is_finite3(color) {
+            self.debug_shapes
+                .push(ScriptDebugShape::Line { start, end, color });
+        }
+    }
+
+    /// Pushes a single-frame 3-ring debug wireframe sphere.
+    pub fn queue_debug_sphere(&mut self, center: [f32; 3], radius: f32, color: [f32; 3]) {
+        if is_finite3(center) && radius.is_finite() && radius > 0.0 && is_finite3(color) {
+            self.debug_shapes.push(ScriptDebugShape::Sphere {
+                center,
+                radius,
+                color,
+            });
+        }
+    }
+
+    /// Interns a guest UTF-8 string directly into `self.symbols`.
+    #[must_use]
+    pub fn intern_guest_symbol(&mut self, mem: &[u8], ptr: i32, len: i32, max_len: usize) -> u32 {
+        match read_guest_utf8(mem, ptr, len, max_len) {
+            Ok(text) => self.symbols.intern(text).0,
+            Err(_) => SymbolId::INVALID.0,
+        }
+    }
+
+    /// Emits a caller-located log entry from guest linear memory.
+    pub fn emit_guest_log_at(&mut self, mem: &[u8], req: GuestLogRequest, max_len: usize) {
+        let Ok(msg) = read_guest_utf8(mem, req.msg_ptr, req.msg_len, max_len) else {
+            return;
+        };
+        let source_file = if req.file_len > 0 {
+            read_guest_utf8(mem, req.file_ptr, req.file_len, max_len)
+                .ok()
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        let level = match req.level_raw {
+            1 => ScriptLogLevel::Warn,
+            2 => ScriptLogLevel::Error,
+            _ => ScriptLogLevel::Info,
+        };
+        self.logs.push(ScriptLogEntry {
+            level,
+            entity_bits: self.self_entity_bits,
+            attachment_id: self.self_attachment_id,
+            message: msg.to_owned(),
+            source_file,
+            source_line: (req.line > 0).then_some(req.line),
+        });
+    }
+
+    /// Applies `ae_batch_set_transforms(in_ptr, count)` cleanly against `mem`.
+    #[must_use]
+    pub fn apply_batch_set_transforms(
+        &mut self,
+        mem: &[u8],
+        in_ptr: i32,
+        count: i32,
+        limits: &WasmSandboxLimits,
+    ) -> i32 {
+        let Ok(entries) =
+            read_guest_pod_vec::<BatchTransformEntry>(mem, in_ptr, count, limits.max_batch_items)
+        else {
+            return -1;
+        };
+        let mut queued = 0i32;
+        for entry in entries {
+            let Some(entity) = Entity::from_bits(entry.entity_bits) else {
+                continue;
+            };
+            if !is_finite3(entry.position)
+                || !is_finite4(entry.rotation_quat)
+                || !is_finite3(entry.scale)
+            {
+                continue;
+            }
+            self.commands.push(ScriptCommand::SetPosition {
+                entity,
+                pos: entry.position,
+            });
+            self.commands.push(ScriptCommand::SetRotationQuat {
+                entity,
+                quat: normalize_quat(entry.rotation_quat),
+            });
+            self.commands.push(ScriptCommand::SetScale {
+                entity,
+                scale: entry.scale,
+            });
+            queued = queued.saturating_add(1);
+        }
+        queued
+    }
+}
+
+/// Builds a compact [`FrameContextSlab`] snapshot for direct linear-memory injection before a call.
+#[must_use]
+pub fn populate_frame_slab(
+    read: &ScriptReadView<'_>,
+    axes: &FrameSlabAxisConfig,
+) -> FrameContextSlab {
+    let (move_xy, look_xy, mouse_delta_xy) = match read.input {
+        Some(input) => {
+            let mx = input.get_axis(axes.move_x_axis);
+            let my = input.get_axis(axes.move_y_axis);
+            let lx = input.get_axis(axes.look_x_axis);
+            let ly = input.get_axis(axes.look_y_axis);
+            let (dx, dy) = InputManager::mouse_delta(input);
+            ([mx, my], [lx, ly], [dx, dy])
+        }
+        None => ([0.0, 0.0], [0.0, 0.0], [0.0, 0.0]),
+    };
+
+    FrameContextSlab {
+        dt: read.delta_time,
+        fixed_dt: read.fixed_delta_time,
+        elapsed_time: read.total_time,
+        _pad0: 0,
+        frame_count: read.frame_count,
+        move_xy,
+        look_xy,
+        mouse_delta_xy,
+    }
+}
+
+/// Returns raw byte view of [`FrameContextSlab`] for single-copy guest injection.
+#[must_use]
+pub fn frame_slab_bytes(slab: &FrameContextSlab) -> &[u8] {
+    bytes_of(slab)
+}
+
+const fn is_finite3(v: [f32; 3]) -> bool {
+    v[0].is_finite() && v[1].is_finite() && v[2].is_finite()
+}
+
+const fn is_finite4(v: [f32; 4]) -> bool {
+    v[0].is_finite() && v[1].is_finite() && v[2].is_finite() && v[3].is_finite()
+}
+
+fn normalize_quat(q: [f32; 4]) -> [f32; 4] {
+    let raw = glam::Quat::from_xyzw(q[0], q[1], q[2], q[3]);
+    let norm = if raw.length_squared() > 1e-12 {
+        raw.normalize()
+    } else {
+        glam::Quat::IDENTITY
+    };
+    [norm.x, norm.y, norm.z, norm.w]
+}
