@@ -9,9 +9,13 @@
 
 use crate::asset::AssetManager;
 use crate::render::engine::frame::forward::PreparedModelBatch;
+use crate::render::engine::frame::forward_types::{
+    is_override_double_sided, resolve_material_override,
+};
 use crate::render::engine::state::RenderState;
 use crate::render::resources::resolve_surface_material_spec;
 use crate::render::types::ExtractedReflectionProbe;
+use ae_mesh::SubmeshAlphaMode;
 use ae_pbr::ibl::{CubemapTarget, EnvironmentSignature};
 use ae_pbr::{
     INSTANCE_SIZE, ProbeCapturePipelines, ReflectionProbeUniform, RenderInstanceItem,
@@ -19,6 +23,24 @@ use ae_pbr::{
 };
 use std::collections::{HashMap, HashSet};
 use wgpu::util::DeviceExt;
+
+#[inline]
+fn select_probe_pipeline(
+    pipelines: &ProbeCapturePipelines,
+    is_cutout: bool,
+    mirrored: bool,
+    double_sided: bool,
+) -> &wgpu::RenderPipeline {
+    // Cubemap face view-proj has det = -1, so normal meshes flip CCW -> CW.
+    match (is_cutout, double_sided, mirrored) {
+        (true, true, _) => &pipelines.cutout_1x_double_sided,
+        (true, false, true) => &pipelines.cutout_1x_ccw,
+        (true, false, false) => &pipelines.cutout_1x_cw,
+        (false, true, _) => &pipelines.pbr_1x_double_sided,
+        (false, false, true) => &pipelines.pbr_1x_ccw,
+        (false, false, false) => &pipelines.pbr_1x_cw,
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ProbeBakeSignature {
@@ -61,12 +83,22 @@ struct CachedProbeEntry {
     last_dirty: bool,
 }
 
+/// Maps any sanitized probe face size (`64`, `128`, `256`) to its fixed depth pool slot index.
+#[inline]
+const fn probe_depth_bucket(size: u32) -> (usize, u32) {
+    match size {
+        0..=95 => (0, 64),
+        96..=191 => (1, 128),
+        _ => (2, 256),
+    }
+}
+
 /// Persistent GPU cache owning localized cubemap targets and `@group(1)` bind groups for active
 /// scene [`ae_plugin_api::ReflectionProbe`] entities.
 #[derive(Default)]
 pub struct ReflectionProbeCache {
     pipelines: Option<ProbeCapturePipelines>,
-    depth_target: Option<(u32, wgpu::TextureView)>,
+    depth_targets: [Option<wgpu::TextureView>; 3],
     entries: HashMap<u64, CachedProbeEntry>,
     seen_ids: HashSet<u64>,
     last_screen_space_rev: u64,
@@ -99,37 +131,32 @@ impl ReflectionProbeCache {
             .map_or(global_fallback, |entry| &entry.light_bind_group)
     }
 
-    fn ensure_depth_view(&mut self, device: &wgpu::Device, size: u32) -> &wgpu::TextureView {
-        let safe = size.max(1);
-        let rebuild = self
-            .depth_target
-            .as_ref()
-            .is_none_or(|(cur, _)| *cur < safe);
-        if rebuild {
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("ReflectionProbe 1x Depth Target"),
-                size: wgpu::Extent3d {
-                    width: safe,
-                    height: safe,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: ae_pbr::PBR_DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            self.depth_target = Some((
-                safe,
-                tex.create_view(&wgpu::TextureViewDescriptor::default()),
-            ));
+    fn ensure_depth_view(&mut self, device: &wgpu::Device, size: u32) {
+        let (bucket, exact) = probe_depth_bucket(size);
+        if self.depth_targets[bucket].is_some() {
+            return;
         }
-        &self
-            .depth_target
-            .as_ref()
-            .expect("depth target initialized")
-            .1
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ReflectionProbe 1x Depth Target"),
+            size: wgpu::Extent3d {
+                width: exact,
+                height: exact,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: ae_pbr::PBR_DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        self.depth_targets[bucket] = Some(tex.create_view(&wgpu::TextureViewDescriptor::default()));
+    }
+
+    #[inline]
+    fn depth_view_for(&self, size: u32) -> Option<&wgpu::TextureView> {
+        let (bucket, _) = probe_depth_bucket(size);
+        self.depth_targets[bucket].as_ref()
     }
 }
 
@@ -328,12 +355,10 @@ impl RenderState {
             return;
         }
 
-        let max_res = dirty_probes
-            .iter()
-            .map(|p| p.probe.sanitized().resolution)
-            .max()
-            .unwrap_or(128);
-        self.probe_cache.ensure_depth_view(&self.device, max_res);
+        for item in &dirty_probes {
+            self.probe_cache
+                .ensure_depth_view(&self.device, item.probe.sanitized().resolution);
+        }
 
         let mut enc = encoder.unwrap_or_else(|| {
             self.device
@@ -355,7 +380,7 @@ impl RenderState {
             let Some(pipelines) = self.probe_cache.pipelines.as_ref() else {
                 continue;
             };
-            let Some((_, depth_view)) = self.probe_cache.depth_target.as_ref() else {
+            let Some(depth_view) = self.probe_cache.depth_view_for(entry.env_target.size) else {
                 continue;
             };
 
@@ -503,16 +528,15 @@ impl RenderState {
                 {
                     cur += 1;
                 }
-                // Cubemap face view-proj has det = -1, so normal meshes flip CCW -> CW.
-                let pipe = if mirrored {
-                    &pipelines.pbr_1x_ccw
-                } else {
-                    &pipelines.pbr_1x_cw
-                };
-                pass.set_pipeline(pipe);
-                let mat_ov = mat_id
-                    .checked_sub(1)
-                    .and_then(|i| ctx.scene.material_overrides.get(i as usize));
+                let ov_double_sided =
+                    is_override_double_sided(&ctx.scene.material_overrides, mat_id);
+                pass.set_pipeline(select_probe_pipeline(
+                    pipelines,
+                    false,
+                    mirrored,
+                    ov_double_sided,
+                ));
+                let mat_ov = resolve_material_override(&ctx.scene.material_overrides, mat_id);
                 let (uniform, slots) = resolve_surface_material_spec(
                     None,
                     None,
@@ -554,19 +578,18 @@ impl RenderState {
                 {
                     cur += 1;
                 }
-                let pipe = if mirrored {
-                    &pipelines.pbr_1x_ccw
-                } else {
-                    &pipelines.pbr_1x_cw
-                };
-                pass.set_pipeline(pipe);
                 let offset_bytes = ((batch.buffer_offset + start) * INSTANCE_SIZE) as u64;
                 pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
                 let count = (cur - start) as u32;
-                let mat_ov = mat_id
-                    .checked_sub(1)
-                    .and_then(|i| ctx.scene.material_overrides.get(i as usize));
+                let mat_ov = resolve_material_override(&ctx.scene.material_overrides, mat_id);
+                let ov_double_sided = mat_ov.is_some_and(|m| m.double_sided);
                 if model.submeshes.is_empty() {
+                    pass.set_pipeline(select_probe_pipeline(
+                        pipelines,
+                        false,
+                        mirrored,
+                        ov_double_sided,
+                    ));
                     let (uniform, slots) = resolve_surface_material_spec(
                         Some(model),
                         None,
@@ -583,9 +606,17 @@ impl RenderState {
                     pass.draw_indexed(0..model.num_indices, 0, 0..count);
                 } else {
                     for submesh in &model.submeshes {
-                        if submesh.alpha_mode != ae_mesh::SubmeshAlphaMode::Opaque {
-                            continue;
-                        }
+                        let is_cutout = match submesh.alpha_mode {
+                            SubmeshAlphaMode::Opaque => false,
+                            SubmeshAlphaMode::Mask => true,
+                            SubmeshAlphaMode::Blend => continue,
+                        };
+                        pass.set_pipeline(select_probe_pipeline(
+                            pipelines,
+                            is_cutout,
+                            mirrored,
+                            submesh.double_sided || ov_double_sided,
+                        ));
                         let (uniform, slots) = resolve_surface_material_spec(
                             Some(model),
                             Some(submesh),
@@ -613,5 +644,19 @@ impl RenderState {
     #[inline]
     fn tri_start_offset(&self, _scene: &crate::render::RenderScene) -> usize {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::probe_depth_bucket;
+
+    #[test]
+    fn test_probe_depth_bucket_maps_exact_probe_resolutions() {
+        assert_eq!(probe_depth_bucket(0), (0, 64));
+        assert_eq!(probe_depth_bucket(64), (0, 64));
+        assert_eq!(probe_depth_bucket(128), (1, 128));
+        assert_eq!(probe_depth_bucket(256), (2, 256));
+        assert_eq!(probe_depth_bucket(4096), (2, 256));
     }
 }

@@ -560,9 +560,11 @@ impl RenderState {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("3D Forward Command Encoder"),
             });
+        let gpu_slot = self.gpu_poll_and_reserve();
 
         let shadow_timer = std::time::Instant::now();
         if shading_mode == super::forward::ForwardShadingMode::Lit {
+            self.gpu_span_begin(&mut encoder, gpu_slot, 0);
             self.execute_shadow_passes(
                 &mut encoder,
                 super::shadow::ShadowBatchOffsets {
@@ -582,7 +584,9 @@ impl RenderState {
                 },
                 asset_manager,
                 model_instance_data,
+                &scene.material_overrides,
             );
+            self.gpu_span_end(&mut encoder, gpu_slot, 0);
         }
         let shadow_pass_record_ms = shadow_timer.elapsed().as_secs_f32() * 1000.0;
 
@@ -618,6 +622,7 @@ impl RenderState {
             && let Some((prepass_depth, prepass_normal)) =
                 self.post_process.screen_space.prepass_targets()
         {
+            self.gpu_span_begin(&mut encoder, gpu_slot, 1);
             self.execute_depth_normal_prepass(
                 &mut encoder,
                 prepass_depth,
@@ -636,11 +641,24 @@ impl RenderState {
                 &ss_camera,
                 ss_config,
             );
+            super::super::GpuPassProfiler::end_span_opt(
+                &mut self.gpu_profiler,
+                &mut encoder,
+                gpu_slot,
+                1,
+            );
         }
 
         // PASS 1: MAIN FORWARD PASS (renders to decoupled scene_texture / MSAA target)
+        self.gpu_span_begin(&mut encoder, gpu_slot, 2);
         self.last_render_stats = self.execute_main_forward_pass(&mut encoder, forward_ctx);
         self.record_volumetric_composite(&mut encoder, camera, volumetric_config);
+        super::super::GpuPassProfiler::end_span_opt(
+            &mut self.gpu_profiler,
+            &mut encoder,
+            gpu_slot,
+            2,
+        );
         let main_opaque_pass_record_ms = main_timer.elapsed().as_secs_f32() * 1000.0;
         self.last_render_stats.culled_meshes = scene.culled_entities_count;
 
@@ -670,6 +688,7 @@ impl RenderState {
         } else {
             return Ok(());
         };
+        self.gpu_span_begin(&mut encoder, gpu_slot, 3);
         Self::record_post_process_composite(
             &mut encoder,
             post_pass::PostProcessStageContext {
@@ -701,6 +720,7 @@ impl RenderState {
             (target_view, target_w, target_h, overlay_msaa),
             editor_overlays,
         );
+        self.gpu_span_end(&mut encoder, gpu_slot, 3);
         let post_process_pass_record_ms = post_timer.elapsed().as_secs_f32() * 1000.0;
 
         // Acquire swapchain surface now if it was deferred during decoupled viewport rendering
@@ -716,6 +736,7 @@ impl RenderState {
 
         let ui_timer = std::time::Instant::now();
         if let Some(render_ui) = ui_renderer {
+            self.gpu_span_begin(&mut encoder, gpu_slot, 4);
             let vt_view = self.viewport_texture.as_ref().map(|vt| &vt.view);
             self.last_viewport_rect = render_ui(
                 &self.device,
@@ -725,6 +746,7 @@ impl RenderState {
                 vt_view,
                 surface_size,
             );
+            self.gpu_span_end(&mut encoder, gpu_slot, 4);
         }
         let ui_pass_record_ms = ui_timer.elapsed().as_secs_f32() * 1000.0;
 
@@ -740,7 +762,9 @@ impl RenderState {
             total_record_ms,
         };
 
+        self.gpu_resolve_and_copy(&mut encoder, gpu_slot);
         self.submit_and_present(encoder, output, acquire_wait);
+        self.gpu_begin_readback(gpu_slot);
 
         Ok(())
     }

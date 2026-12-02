@@ -353,6 +353,7 @@ impl EditorSession {
                 profiler_frame_ms: self.window.profiler.total_frame_time,
                 cpu_timings: self.window.profiler.get_cpu_sync_timings(present_wait_ms),
                 pass_recording_timings: self.render.render_state.last_recording_timings,
+                gpu_timings: self.render.render_state.last_gpu_timings,
                 frame_pacing: self.window.profiler.frame_pacing,
                 frame_pacing_stats: heavy.pacing_stats,
                 draw_call_stats: self.render.render_state.last_render_stats.to_breakdown(),

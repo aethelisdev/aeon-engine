@@ -49,7 +49,11 @@ impl StatsPanelState {
             &ctx.data.telemetry.frame_pacing,
             &ctx.data.telemetry.frame_pacing_stats,
         ) | update_cpu_breakdown_texts(scope, &ctx.data.telemetry.cpu_timings)
-            | update_gpu_breakdown_texts(scope, &ctx.data.telemetry.pass_recording_timings)
+            | update_gpu_breakdown_texts(
+                scope,
+                &ctx.data.telemetry.pass_recording_timings,
+                &ctx.data.telemetry.gpu_timings,
+            )
             | update_scene_geometry_texts(
                 scope,
                 &ctx.data.telemetry.draw_call_stats,
@@ -88,6 +92,7 @@ pub fn build_stats_panel(
             build_gpu_breakdown_content(
                 card_scope,
                 &telemetry.pass_recording_timings,
+                &telemetry.gpu_timings,
                 gpu_adapter_name,
                 gpu_backend,
             );

@@ -8,10 +8,12 @@
 
 use super::cpu_breakdown::{build_timing_row_tagged, write_ms_fixed2};
 use super::types::{
+    STATS_TAG_GPU_EXEC_FORWARD, STATS_TAG_GPU_EXEC_POST, STATS_TAG_GPU_EXEC_PREPASS,
+    STATS_TAG_GPU_EXEC_SHADOW, STATS_TAG_GPU_EXEC_TOTAL, STATS_TAG_GPU_EXEC_UI,
     STATS_TAG_GPU_FORWARD, STATS_TAG_GPU_POST, STATS_TAG_GPU_SHADOW, STATS_TAG_GPU_TOTAL,
     STATS_TAG_GPU_UI,
 };
-use ae_diagnostic::RenderPassRecordingTimings;
+use ae_diagnostic::{GpuPassExecutionTimings, RenderPassRecordingTimings};
 use irisui::prelude::*;
 
 #[inline]
@@ -23,16 +25,18 @@ fn total_record_ms(rec: &RenderPassRecordingTimings) -> f32 {
         .max(0.0001)
 }
 
-/// Builds the Render Pass Command Recording breakdown section inside the stats card.
+/// Builds the Render Pass Command Recording and hardware GPU Timestamp breakdown inside the stats card.
 pub fn build_gpu_breakdown_content(
     scope: &mut UiScope<'_>,
     pass_recording_timings: &RenderPassRecordingTimings,
+    gpu_timings: &GpuPassExecutionTimings,
     gpu_adapter_name: &str,
     gpu_backend: &str,
 ) {
     build_gpu_breakdown_with_total(
         scope,
         pass_recording_timings,
+        gpu_timings,
         total_record_ms(pass_recording_timings),
         gpu_adapter_name,
         gpu_backend,
@@ -42,6 +46,7 @@ pub fn build_gpu_breakdown_content(
 fn build_gpu_breakdown_with_total(
     scope: &mut UiScope<'_>,
     rec: &RenderPassRecordingTimings,
+    gpu: &GpuPassExecutionTimings,
     total_ms: f32,
     adapter: &str,
     backend: &str,
@@ -98,13 +103,58 @@ fn build_gpu_breakdown_with_total(
         .for_each(|&(name, val, col, tag)| build_timing_row_tagged(s, name, val, col, tag));
 
         build_gpu_total_row(s, "Total Command Recording:", total_ms, STATS_TAG_GPU_TOTAL);
+
+        s.when(gpu.supported, |hw| {
+            hw.divider(Color::rgba(0.18, 0.20, 0.24, 0.9));
+            [
+                (
+                    "GPU Exec (Shadow)",
+                    gpu.shadow_gpu_ms,
+                    Color::rgba(0.96, 0.57, 0.12, 1.0),
+                    STATS_TAG_GPU_EXEC_SHADOW,
+                ),
+                (
+                    "GPU Exec (Prepass+SS)",
+                    gpu.prepass_ss_gpu_ms,
+                    Color::rgba(0.28, 0.80, 0.75, 1.0),
+                    STATS_TAG_GPU_EXEC_PREPASS,
+                ),
+                (
+                    "GPU Exec (Forward+Vol)",
+                    gpu.main_forward_gpu_ms,
+                    Color::rgba(0.35, 0.51, 0.94, 1.0),
+                    STATS_TAG_GPU_EXEC_FORWARD,
+                ),
+                (
+                    "GPU Exec (Post+Overlay)",
+                    gpu.post_process_gpu_ms,
+                    Color::rgba(0.86, 0.35, 0.67, 1.0),
+                    STATS_TAG_GPU_EXEC_POST,
+                ),
+                (
+                    "GPU Exec (UI)",
+                    gpu.ui_gpu_ms,
+                    Color::rgba(0.86, 0.71, 0.20, 1.0),
+                    STATS_TAG_GPU_EXEC_UI,
+                ),
+            ]
+            .iter()
+            .for_each(|&(name, val, col, tag)| build_timing_row_tagged(hw, name, val, col, tag));
+            build_gpu_total_row(
+                hw,
+                "Total Hardware GPU:",
+                gpu.total_gpu_ms,
+                STATS_TAG_GPU_EXEC_TOTAL,
+            );
+        });
     });
 }
 
-/// Updates GPU pass recording timing labels in-place without tree reconstruction.
+/// Updates GPU pass recording and hardware timestamp labels in-place without tree reconstruction.
 pub fn update_gpu_breakdown_texts(
     scope: &mut UiScope<'_>,
     rec: &RenderPassRecordingTimings,
+    gpu: &GpuPassExecutionTimings,
 ) -> bool {
     scope.update_live_text_fmt::<24, _>(STATS_TAG_GPU_SHADOW, |b| {
         write_ms_fixed2(b, rec.shadow_pass_record_ms);
@@ -116,7 +166,20 @@ pub fn update_gpu_breakdown_texts(
         write_ms_fixed2(b, rec.ui_pass_record_ms);
     }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_GPU_TOTAL, |b| {
         write_ms_fixed2(b, total_record_ms(rec));
-    })
+    }) | (gpu.supported
+        && (scope.update_live_text_fmt::<24, _>(STATS_TAG_GPU_EXEC_SHADOW, |b| {
+            write_ms_fixed2(b, gpu.shadow_gpu_ms);
+        }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_GPU_EXEC_PREPASS, |b| {
+            write_ms_fixed2(b, gpu.prepass_ss_gpu_ms);
+        }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_GPU_EXEC_FORWARD, |b| {
+            write_ms_fixed2(b, gpu.main_forward_gpu_ms);
+        }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_GPU_EXEC_POST, |b| {
+            write_ms_fixed2(b, gpu.post_process_gpu_ms);
+        }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_GPU_EXEC_UI, |b| {
+            write_ms_fixed2(b, gpu.ui_gpu_ms);
+        }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_GPU_EXEC_TOTAL, |b| {
+            write_ms_fixed2(b, gpu.total_gpu_ms);
+        })))
 }
 
 fn build_gpu_device_row(scope: &mut UiScope<'_>, adapter: &str, backend: &str) {

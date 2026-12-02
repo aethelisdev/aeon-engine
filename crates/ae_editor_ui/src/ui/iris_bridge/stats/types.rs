@@ -80,6 +80,24 @@ pub const STATS_TAG_GPU_UI: u64 = UiTag::from_str("stats.gpu.ui").raw();
 /// Semantic tag assigned to the GPU Total Frame timing telemetry label.
 pub const STATS_TAG_GPU_TOTAL: u64 = UiTag::from_str("stats.gpu.total").raw();
 
+/// Semantic tag assigned to hardware GPU shadow pass execution time.
+pub const STATS_TAG_GPU_EXEC_SHADOW: u64 = UiTag::from_str("stats.gpu_exec.shadow").raw();
+
+/// Semantic tag assigned to hardware GPU prepass and screen-space compute time.
+pub const STATS_TAG_GPU_EXEC_PREPASS: u64 = UiTag::from_str("stats.gpu_exec.prepass").raw();
+
+/// Semantic tag assigned to hardware GPU forward and volumetric composite time.
+pub const STATS_TAG_GPU_EXEC_FORWARD: u64 = UiTag::from_str("stats.gpu_exec.forward").raw();
+
+/// Semantic tag assigned to hardware GPU post-process, outline, and overlay time.
+pub const STATS_TAG_GPU_EXEC_POST: u64 = UiTag::from_str("stats.gpu_exec.post").raw();
+
+/// Semantic tag assigned to hardware GPU Iris UI pass execution time.
+pub const STATS_TAG_GPU_EXEC_UI: u64 = UiTag::from_str("stats.gpu_exec.ui").raw();
+
+/// Semantic tag assigned to total decoded hardware GPU execution time.
+pub const STATS_TAG_GPU_EXEC_TOTAL: u64 = UiTag::from_str("stats.gpu_exec.total").raw();
+
 /// Semantic tag assigned to the Draw Calls total telemetry label.
 pub const STATS_TAG_GEO_DRAW_CALLS: u64 = UiTag::from_str("stats.geo.draw_calls").raw();
 

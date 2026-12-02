@@ -92,7 +92,9 @@ impl RenderState {
         };
 
         let optional_features = wgpu::Features::POLYGON_MODE_LINE
-            | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+            | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+            | wgpu::Features::TIMESTAMP_QUERY
+            | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
         let supported_features = adapter.features() & optional_features;
 
         let device_result = adapter
@@ -214,7 +216,7 @@ impl RenderState {
         let shadow = ae_pbr::ShadowSystem::new(
             &device,
             &graphics_settings.to_cascade_config(),
-            &uniforms.texture_bind_group_layout,
+            &uniforms.material_bind_group_layout,
         );
 
         let scene_format = ae_post_process::select_scene_hdr_format(&adapter, config.format);
@@ -270,6 +272,11 @@ impl RenderState {
         let probe_cache = crate::render::resources::ReflectionProbeCache::new();
 
         let adapter_info = adapter.get_info();
+        let gpu_profiler = super::engine::GpuPassProfiler::try_new(&device, &queue);
+        let initial_gpu_timings = ae_diagnostic::GpuPassExecutionTimings {
+            supported: gpu_profiler.is_some(),
+            ..Default::default()
+        };
 
         let state = Self {
             instance,
@@ -298,6 +305,8 @@ impl RenderState {
             last_present_wait_secs: 0.0,
             last_render_stats: super::types::FrameRenderStats::default(),
             last_recording_timings: ae_diagnostic::RenderPassRecordingTimings::default(),
+            gpu_profiler,
+            last_gpu_timings: initial_gpu_timings,
             adapter_info,
             frame_scratch: super::engine::RenderFrameScratch::default(),
             last_screen_space_gen: 0,

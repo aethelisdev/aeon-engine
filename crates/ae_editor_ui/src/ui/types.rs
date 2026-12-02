@@ -287,6 +287,7 @@ pub struct EditorTelemetrySnapshot {
     pub profiler_frame_ms: f32,
     pub cpu_timings: ae_diagnostic::CpuSyncTimings,
     pub pass_recording_timings: ae_diagnostic::RenderPassRecordingTimings,
+    pub gpu_timings: ae_diagnostic::GpuPassExecutionTimings,
     pub frame_pacing: ae_diagnostic::FrameRingBuffer<240>,
     pub frame_pacing_stats: ae_diagnostic::FramePacingStats,
     pub draw_call_stats: ae_diagnostic::DrawCallBreakdown,

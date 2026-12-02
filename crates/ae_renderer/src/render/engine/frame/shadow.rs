@@ -3,10 +3,12 @@
 
 //! Adapter feeding scene primitive and model geometry into [`ae_pbr::ShadowSystem`].
 
-use super::forward::resolve_submesh_texture;
+use super::forward_types::resolve_material_override;
 use crate::render::engine::state::RenderState;
+use crate::render::resources::resolve_surface_material_spec;
 use ae_mesh::SubmeshAlphaMode;
 use ae_pbr::{INSTANCE_SIZE, RenderInstanceItem};
+use ae_plugin_api::PbrMaterial;
 use std::collections::HashMap;
 
 /// Per-primitive buffer offsets for depth-only directional shadow passes.
@@ -35,6 +37,7 @@ impl RenderState {
         offsets: ShadowBatchOffsets,
         asset_manager: &crate::asset::AssetManager,
         model_instance_data: &HashMap<crate::asset::AssetHandle, Vec<RenderInstanceItem>>,
+        material_overrides: &[PbrMaterial],
     ) {
         let primitives = &self.geometry;
         let inst_buf = &primitives.instance_buffer;
@@ -156,23 +159,34 @@ impl RenderState {
                     while cur < insts.len() {
                         let start = cur;
                         let override_tex = insts[cur].texture;
-                        while cur < insts.len() && insts[cur].texture == override_tex {
+                        let mat_id = insts[cur].material_id;
+                        while cur < insts.len()
+                            && insts[cur].texture == override_tex
+                            && insts[cur].material_id == mat_id
+                        {
                             cur += 1;
                         }
                         let count = (cur - start) as u32;
                         let inst_slice =
                             inst_buf.slice(((start_offset + start) * INSTANCE_SIZE) as u64..);
+                        let mat_override = resolve_material_override(material_overrides, mat_id);
 
                         for submesh in &model.submeshes {
                             if submesh.alpha_mode == SubmeshAlphaMode::Mask {
-                                let (_, bg) = resolve_submesh_texture(
-                                    model,
-                                    submesh,
+                                let (uniform, slots) = resolve_surface_material_spec(
+                                    Some(model),
+                                    Some(submesh),
                                     override_tex,
-                                    asset_manager,
-                                    &self.default_white_texture.bind_group,
+                                    mat_override,
+                                    &asset_manager.textures,
                                 );
-                                cascade_pass.set_cutout_texture(bg);
+                                let cache_id = self.material_cache.resolve_id(
+                                    &uniform,
+                                    &slots,
+                                    &asset_manager.textures,
+                                );
+                                cascade_pass
+                                    .set_cutout_material(self.material_cache.bind_group(cache_id));
                                 cascade_pass.draw_indexed(
                                     model.vertex_buffer.slice(..),
                                     model.index_buffer.slice(..),

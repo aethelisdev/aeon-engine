@@ -7,8 +7,8 @@
 //! to minimize CPU-side submission overhead and GPU state thrashing.
 
 use crate::render::engine::state::RenderState;
-use crate::render::types::{FrameRenderStats, ModelAsset};
-use ae_mesh::{ModelSubmesh, SubmeshAlphaMode};
+use crate::render::types::FrameRenderStats;
+use ae_mesh::SubmeshAlphaMode;
 use ae_pbr::INSTANCE_SIZE;
 
 pub(crate) use super::forward_types::{
@@ -17,31 +17,6 @@ pub(crate) use super::forward_types::{
     resolve_material_override,
 };
 pub use super::forward_types::{ForwardPassContext, PreparedModelBatch, TransparentSubmeshDraw};
-
-/// Resolves the diffuse texture handle and single-texture GPU bind group for cutout shadow passes.
-#[inline]
-pub(crate) fn resolve_submesh_texture<'a>(
-    model: &'a ModelAsset,
-    submesh: &ModelSubmesh,
-    override_tex: Option<crate::asset::AssetHandle>,
-    asset_manager: &'a crate::asset::AssetManager,
-    default_white: &'a wgpu::BindGroup,
-) -> (Option<crate::asset::AssetHandle>, &'a wgpu::BindGroup) {
-    let resolved_handle = crate::render::resources::resolve_submesh_albedo_handle(
-        model,
-        submesh,
-        override_tex,
-        &asset_manager.textures,
-    );
-
-    if let Some(handle) = resolved_handle
-        && let Some(tex) = asset_manager.textures.get(handle)
-    {
-        return (Some(handle), &tex.bind_group);
-    }
-
-    (None, default_white)
-}
 
 /// Configuration descriptor for batching model submeshes by alpha blending mode.
 struct ModelBatchPassConfig<'a> {

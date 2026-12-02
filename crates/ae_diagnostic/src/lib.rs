@@ -11,4 +11,7 @@ pub mod timings;
 pub use frame_pacing::{FramePacingStats, FrameRingBuffer};
 pub use gpu_stats::{DrawCallBreakdown, VramStats};
 pub use profiler::Profiler;
-pub use timings::{CpuSyncTimings, RenderPassRecordingTimings};
+pub use timings::{
+    CpuSyncTimings, GPU_SPAN_FORWARD, GPU_SPAN_POST, GPU_SPAN_PREPASS_SS, GPU_SPAN_SHADOW,
+    GPU_SPAN_UI, GpuPassExecutionTimings, RenderPassRecordingTimings, decode_timestamp_deltas_ms,
+};

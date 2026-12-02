@@ -225,6 +225,9 @@ pub(crate) fn create_pbr_pipelines(
 }
 
 /// 1x-MSAA HDR `Rgba16Float` pipelines used for offline/dirty cubemap capture on local reflection probes.
+///
+/// Covers single-sided mirrored (`CCW`/`CW`), double-sided (`cull_mode: None`), and alpha-cutout
+/// (`fs_cutout`) variants so reflection probes match main forward opaque/mask visibility.
 pub struct ProbeCapturePipelines {
     /// Fullscreen procedural sky capture pipeline targeting 1x `Rgba16Float` cubemap faces.
     pub sky_1x: wgpu::RenderPipeline,
@@ -232,6 +235,14 @@ pub struct ProbeCapturePipelines {
     pub pbr_1x_ccw: wgpu::RenderPipeline,
     /// Opaque PBR capture pipeline (`FrontFace::Cw`) for standard-winding meshes inside cubemap faces.
     pub pbr_1x_cw: wgpu::RenderPipeline,
+    /// Opaque PBR capture pipeline (`cull_mode: None`) for double-sided meshes inside cubemap faces.
+    pub pbr_1x_double_sided: wgpu::RenderPipeline,
+    /// Alpha-tested cutout PBR capture pipeline (`FrontFace::Ccw`) for inverted-parity faces.
+    pub cutout_1x_ccw: wgpu::RenderPipeline,
+    /// Alpha-tested cutout PBR capture pipeline (`FrontFace::Cw`) for standard-winding cutout faces.
+    pub cutout_1x_cw: wgpu::RenderPipeline,
+    /// Alpha-tested cutout PBR capture pipeline (`cull_mode: None`) for double-sided cutout meshes.
+    pub cutout_1x_double_sided: wgpu::RenderPipeline,
 }
 
 impl ProbeCapturePipelines {
@@ -259,7 +270,10 @@ impl ProbeCapturePipelines {
             ],
             immediate_size: 0,
         });
-        let make_pbr = |label: &str, front_face: wgpu::FrontFace| {
+        let make_pbr = |label: &'static str,
+                        fragment_entry: &'static str,
+                        front_face: wgpu::FrontFace,
+                        cull_mode: Option<wgpu::Face>| {
             build_pbr_variant(
                 device,
                 &layout,
@@ -268,10 +282,10 @@ impl ProbeCapturePipelines {
                 1,
                 PbrVariantSpec {
                     label,
-                    fragment_entry: "fs_main",
+                    fragment_entry,
                     blend: wgpu::BlendState::REPLACE,
                     front_face,
-                    cull_mode: Some(wgpu::Face::Back),
+                    cull_mode,
                     polygon_mode: wgpu::PolygonMode::Fill,
                     depth_write_enabled: true,
                     depth_bias: wgpu::DepthBiasState::default(),
@@ -280,8 +294,42 @@ impl ProbeCapturePipelines {
         };
         Self {
             sky_1x,
-            pbr_1x_ccw: make_pbr("Probe PBR CCW 1x", wgpu::FrontFace::Ccw),
-            pbr_1x_cw: make_pbr("Probe PBR CW 1x", wgpu::FrontFace::Cw),
+            pbr_1x_ccw: make_pbr(
+                "Probe PBR CCW 1x",
+                "fs_main",
+                wgpu::FrontFace::Ccw,
+                Some(wgpu::Face::Back),
+            ),
+            pbr_1x_cw: make_pbr(
+                "Probe PBR CW 1x",
+                "fs_main",
+                wgpu::FrontFace::Cw,
+                Some(wgpu::Face::Back),
+            ),
+            pbr_1x_double_sided: make_pbr(
+                "Probe PBR Double-Sided 1x",
+                "fs_main",
+                wgpu::FrontFace::Ccw,
+                None,
+            ),
+            cutout_1x_ccw: make_pbr(
+                "Probe Cutout CCW 1x",
+                "fs_cutout",
+                wgpu::FrontFace::Ccw,
+                Some(wgpu::Face::Back),
+            ),
+            cutout_1x_cw: make_pbr(
+                "Probe Cutout CW 1x",
+                "fs_cutout",
+                wgpu::FrontFace::Cw,
+                Some(wgpu::Face::Back),
+            ),
+            cutout_1x_double_sided: make_pbr(
+                "Probe Cutout Double-Sided 1x",
+                "fs_cutout",
+                wgpu::FrontFace::Ccw,
+                None,
+            ),
         }
     }
 }

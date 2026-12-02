@@ -47,6 +47,74 @@ pub struct RenderPassRecordingTimings {
     pub total_record_ms: f32,
 }
 
+/// Bitflag for shadow pass timestamp pair `0..=1`.
+pub const GPU_SPAN_SHADOW: u8 = 1 << 0;
+/// Bitflag for depth prepass and screen-space compute pass timestamp pair `2..=3`.
+pub const GPU_SPAN_PREPASS_SS: u8 = 1 << 1;
+/// Bitflag for main forward and volumetric composite timestamp pair `4..=5`.
+pub const GPU_SPAN_FORWARD: u8 = 1 << 2;
+/// Bitflag for post-processing, outline, and overlay timestamp pair `6..=7`.
+pub const GPU_SPAN_POST: u8 = 1 << 3;
+/// Bitflag for Iris UI render pass timestamp pair `8..=9`.
+pub const GPU_SPAN_UI: u8 = 1 << 4;
+
+/// Hardware GPU pass execution durations decoded from non-blocking `TimestampQuery` readbacks (ms).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GpuPassExecutionTimings {
+    /// `true` when the active GPU adapter supports encoder/pass timestamp queries.
+    pub supported: bool,
+    /// Actual hardware GPU execution duration for CSM shadow passes in milliseconds.
+    pub shadow_gpu_ms: f32,
+    /// Actual hardware GPU execution duration for 1x Z-Prepass, Hi-Z MIN, GTAO, and SSR compute passes.
+    pub prepass_ss_gpu_ms: f32,
+    /// Actual hardware GPU execution duration for Main Forward PBR and Volumetric Fog passes.
+    pub main_forward_gpu_ms: f32,
+    /// Actual hardware GPU execution duration for Post-Processing, Outlines, and Overlays.
+    pub post_process_gpu_ms: f32,
+    /// Actual hardware GPU execution duration for Iris UI composite passes.
+    pub ui_gpu_ms: f32,
+    /// Combined hardware GPU execution duration across active render/compute stages.
+    pub total_gpu_ms: f32,
+}
+
+/// Converts raw start/end hardware GPU timestamp pairs `[s0, e0, ..., s4, e4]` into milliseconds.
+///
+/// Guards against zero/non-finite `ns_per_tick`, inactive pass bits, and counter wrap-around.
+#[must_use]
+pub fn decode_timestamp_deltas_ms(
+    raw_ticks: &[u64; 10],
+    active_mask: u8,
+    ns_per_tick: f32,
+) -> GpuPassExecutionTimings {
+    if !ns_per_tick.is_finite() || ns_per_tick <= 0.0 {
+        return GpuPassExecutionTimings::default();
+    }
+    let scale_ms = f64::from(ns_per_tick) * 1e-6;
+    let span_ms = |idx: usize| -> f32 {
+        if (active_mask & (1u8 << idx)) == 0 {
+            return 0.0;
+        }
+        let ticks = raw_ticks[idx * 2 + 1].saturating_sub(raw_ticks[idx * 2]);
+        ((ticks as f64) * scale_ms) as f32
+    };
+    let shadow_gpu_ms = span_ms(0);
+    let prepass_ss_gpu_ms = span_ms(1);
+    let main_forward_gpu_ms = span_ms(2);
+    let post_process_gpu_ms = span_ms(3);
+    let ui_gpu_ms = span_ms(4);
+    let total_gpu_ms =
+        shadow_gpu_ms + prepass_ss_gpu_ms + main_forward_gpu_ms + post_process_gpu_ms + ui_gpu_ms;
+    GpuPassExecutionTimings {
+        supported: true,
+        shadow_gpu_ms,
+        prepass_ss_gpu_ms,
+        main_forward_gpu_ms,
+        post_process_gpu_ms,
+        ui_gpu_ms,
+        total_gpu_ms,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +136,24 @@ mod tests {
             ..cpu_heavy
         };
         assert!(!gpu_stalled.is_cpu_bound(5.0));
+    }
+
+    #[test]
+    fn test_decode_timestamp_deltas_ms_handles_wrapped_and_invalid_periods() {
+        // 1 tick = 10 ns -> 100_000 ticks = 1.0 ms
+        let raw = [100, 100_100, 500, 200, 1000, 201_000, 0, 50_000, 0, 0];
+        let mask = GPU_SPAN_SHADOW | GPU_SPAN_PREPASS_SS | GPU_SPAN_FORWARD;
+        let out = decode_timestamp_deltas_ms(&raw, mask, 10.0);
+        assert!(out.supported);
+        assert!((out.shadow_gpu_ms - 1.0).abs() < 1e-5);
+        // Wrapped end < start saturates cleanly to 0.0 instead of underflowing u64.
+        assert_eq!(out.prepass_ss_gpu_ms, 0.0);
+        assert!((out.main_forward_gpu_ms - 2.0).abs() < 1e-5);
+        // Inactive span bit (POST even though raw buffer held garbage ticks) stays 0.0.
+        assert_eq!(out.post_process_gpu_ms, 0.0);
+        assert!((out.total_gpu_ms - 3.0).abs() < 1e-5);
+
+        assert!(!decode_timestamp_deltas_ms(&raw, mask, f32::NAN).supported);
+        assert!(!decode_timestamp_deltas_ms(&raw, mask, 0.0).supported);
     }
 }

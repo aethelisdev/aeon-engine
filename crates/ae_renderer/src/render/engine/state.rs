@@ -128,6 +128,10 @@ pub struct RenderState {
     pub last_render_stats: crate::render::types::FrameRenderStats,
     /// Measured CPU command buffer recording and pass orchestration timings for the last completed frame.
     pub last_recording_timings: ae_diagnostic::RenderPassRecordingTimings,
+    /// Non-blocking triple-buffered hardware GPU timestamp profiler (`None` if unsupported).
+    pub gpu_profiler: Option<super::gpu_profiler::GpuPassProfiler>,
+    /// Latest decoded hardware GPU pass execution durations from completed timestamp readbacks.
+    pub last_gpu_timings: ae_diagnostic::GpuPassExecutionTimings,
     /// Physical GPU adapter information (name, backend, device type, driver).
     pub adapter_info: wgpu::AdapterInfo,
     /// Persistent frame scratch buffers for zero-allocation rendering in hot paths.

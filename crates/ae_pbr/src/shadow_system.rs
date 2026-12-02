@@ -75,8 +75,8 @@ impl<'a, 'enc> ShadowCascadePass<'a, 'enc> {
         self.pass.set_pipeline(self.cutout_pipeline);
     }
 
-    /// Binds a texture bind group at slot `1` for cutout alpha-mask sampling.
-    pub fn set_cutout_texture(&mut self, bind_group: &'a wgpu::BindGroup) {
+    /// Binds a shared PBR material bind group at slot `1` for cutout `uv1`, `uv_tiling`, and `alpha_cutoff` sampling.
+    pub fn set_cutout_material(&mut self, bind_group: &'a wgpu::BindGroup) {
         self.pass.set_bind_group(1, bind_group, &[]);
     }
 }
@@ -168,7 +168,7 @@ impl ShadowSystem {
     pub fn new(
         device: &wgpu::Device,
         config: &CascadeShadowConfig,
-        texture_bind_group_layout: &wgpu::BindGroupLayout,
+        material_bind_group_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         let (shadow_depth_texture, shadow_cascade_views, array_view, sampler) =
             build_cascade_depth_resources(device, config.resolution.as_u32());
@@ -282,7 +282,7 @@ impl ShadowSystem {
 
         let shadow_pipeline = create_shadow_pipeline(device, &light_space_bgl_vs);
         let shadow_cutout_pipeline =
-            create_shadow_cutout_pipeline(device, &light_space_bgl_vs, texture_bind_group_layout);
+            create_shadow_cutout_pipeline(device, &light_space_bgl_vs, material_bind_group_layout);
 
         Self {
             shadow_pipeline,

@@ -55,16 +55,17 @@ pub(crate) fn create_shadow_pipeline(
     })
 }
 
-/// Creates the alpha-tested cutout shadow rendering pipeline (`fs_shadow_cutout`).
+/// Creates the alpha-tested cutout shadow rendering pipeline (`fs_shadow_cutout`) bound
+/// against the shared `@group(3)` PBR material bind group layout (`material`, `t_albedo`, `s_material`).
 pub(crate) fn create_shadow_cutout_pipeline(
     device: &wgpu::Device,
     light_space_bgl_vs: &wgpu::BindGroupLayout,
-    texture_bgl: &wgpu::BindGroupLayout,
+    material_bgl: &wgpu::BindGroupLayout,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/shadow.wgsl"));
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Shadow Cutout Pipeline Layout"),
-        bind_group_layouts: &[Some(light_space_bgl_vs), Some(texture_bgl)],
+        bind_group_layouts: &[Some(light_space_bgl_vs), Some(material_bgl)],
         immediate_size: 0,
     });
 
@@ -95,4 +96,17 @@ pub(crate) fn create_shadow_cutout_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_shadow_cutout_shader_uses_uv1_tiling_and_material_cutoff() {
+        let src = include_str!("shaders/shadow.wgsl");
+        assert!(src.contains("struct PbrMaterialUniform"));
+        assert!(src.contains("@location(11) uv1: vec2<f32>"));
+        assert!(src.contains("material.flags.w & TEX_ALBEDO"));
+        assert!(src.contains("material.uv_tiling_offset"));
+        assert!(src.contains("material.surface_params.y"));
+    }
 }
