@@ -5,13 +5,78 @@
 //! statements using [`UiScope::modal_tagged`] and two-way property bindings.
 
 use crate::ui::EngineUiAction;
-use crate::ui::types::ExportDialogState;
 use ae_export::{CookCompressionProfile, ExportRequest, ExportTarget};
 use irisui::prelude::*;
 use irisui::widgets::declarative::ActionBarButton;
 use irisui::widgets::declarative::scope::ComboRowLayout;
 use irisui::workbench::ActionBus;
 use std::path::PathBuf;
+
+/// UI state model backing the declarative `File -> Export Project...` modal dialog.
+#[derive(Debug, Clone)]
+pub struct ExportDialogState {
+    /// Selected target platform (`Linux`, `Windows GNU`, `Windows MSVC`, `Android`).
+    pub target: ExportTarget,
+    /// Block compression strategy for `game.aepak`.
+    pub compression: CookCompressionProfile,
+    /// Destination directory path entered by the user.
+    pub output_dir: String,
+    /// Whether to compile `ae_runtime --release` alongside `game.aepak`.
+    pub build_binary: bool,
+    /// `true` while background export worker is active.
+    pub is_running: bool,
+    /// Normalized progress `[0.0, 1.0]` displayed by the live progress bar.
+    pub progress: f32,
+    /// Latest human-readable stage or completion/error diagnostic.
+    pub status_message: String,
+}
+
+impl Default for ExportDialogState {
+    fn default() -> Self {
+        Self {
+            target: ExportTarget::LinuxX86_64,
+            compression: CookCompressionProfile::FastLz4,
+            output_dir: "dist_export/standalone".to_string(),
+            build_binary: true,
+            is_running: false,
+            progress: 0.0,
+            status_message: "Ready to package game.aepak and standalone runtime.".to_string(),
+        }
+    }
+}
+
+impl ExportDialogState {
+    /// Marks project export active for `output_dir` and resets normalized progress.
+    pub fn begin(&mut self, output_dir: &std::path::Path) {
+        self.is_running = true;
+        self.progress = 0.0;
+        self.status_message = format!("Exporting to {}...", output_dir.display());
+    }
+
+    /// Updates progress fraction and diagnostic message while an export job runs.
+    pub fn set_progress(&mut self, progress: f32, message: impl Into<String>) {
+        self.progress = progress;
+        self.status_message = message.into();
+    }
+
+    /// Records successful project export completion metrics and output path.
+    pub fn finish_success(&mut self, worlds: usize, assets: usize, output_dir: &std::path::Path) {
+        self.is_running = false;
+        self.progress = 1.0;
+        self.status_message = format!(
+            "Exported {} worlds ({} assets) to {}",
+            worlds,
+            assets,
+            output_dir.display()
+        );
+    }
+
+    /// Records export failure diagnostics and clears active running state.
+    pub fn finish_error(&mut self, error: &str) {
+        self.is_running = false;
+        self.status_message = format!("Export failed: {error}");
+    }
+}
 
 /// Semantic modal tag reserved for the `File -> Export Project...` dialog.
 pub const EXPORT_MODAL_TAG: UiTag = UiTag::from_str("modal.export_project");

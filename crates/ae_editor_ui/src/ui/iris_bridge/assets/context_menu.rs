@@ -7,6 +7,7 @@
 //! and directories on [`UiLayer::Popup`] via [`UiScope`].
 
 use super::types::AssetsPanelAction;
+use crate::ui::CreateScriptLanguage;
 use ae_assets::types::{AssetCategory, AssetItem};
 use irisui::prelude::*;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,9 @@ pub fn render_asset_context_menu_items(
 }
 
 /// Renders declarative context menu items for a directory into an active menu [`UiScope`].
+///
+/// Offers subfolder creation, pure Rust (WASM) & Rhai script generators, `.aedata` template
+/// creation, folder rename/delete, and OS file explorer reveal with zero imperative `let` statements.
 pub fn render_folder_context_menu_items(
     menu: &mut UiScope<'_>,
     folder: &Path,
@@ -81,7 +85,31 @@ pub fn render_folder_context_menu_items(
         actions.push(AssetsPanelAction::OpenCreateSubfolder(folder.to_path_buf()));
     });
 
+    menu.context_menu_separator();
+
+    menu.context_menu_item("Create Rust Script (WASM)")
+        .on_click(|| {
+            actions.push(AssetsPanelAction::OpenCreateScript(
+                folder.to_path_buf(),
+                CreateScriptLanguage::Rust,
+            ));
+        });
+    menu.context_menu_item("Create Rhai Script (.rhai)")
+        .on_click(|| {
+            actions.push(AssetsPanelAction::OpenCreateScript(
+                folder.to_path_buf(),
+                CreateScriptLanguage::Rhai,
+            ));
+        });
+    menu.context_menu_item("Create Script Data (.aedata)")
+        .on_click(|| {
+            actions.push(AssetsPanelAction::OpenCreateScriptData(
+                folder.to_path_buf(),
+            ));
+        });
+
     if folder != Path::new("assets") && !folder.as_os_str().is_empty() {
+        menu.context_menu_separator();
         menu.context_menu_item("Rename").on_click(|| {
             actions.push(AssetsPanelAction::OpenRename(
                 folder.to_path_buf(),
@@ -100,4 +128,56 @@ pub fn render_folder_context_menu_items(
     menu.context_menu_separator();
     menu.context_menu_item("Reveal in Explorer")
         .on_click(|| actions.push(AssetsPanelAction::RevealFolder(folder.to_path_buf())));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_folder_context_menu_emits_rust_rhai_and_aedata_create_actions() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root node");
+        let folder = Path::new("Scripts");
+        let mut actions = Vec::new();
+
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            render_folder_context_menu_items(&mut scope, folder, &mut actions);
+        }
+        assert!(actions.is_empty());
+
+        let rust_tag = UiScope::new(&mut tree, root).tag_for("Create Rust Script (WASM)");
+        let rhai_tag = UiScope::new(&mut tree, root).tag_for("Create Rhai Script (.rhai)");
+        let data_tag = UiScope::new(&mut tree, root).tag_for("Create Script Data (.aedata)");
+
+        for (tag, expected) in [
+            (
+                rust_tag,
+                AssetsPanelAction::OpenCreateScript(
+                    folder.to_path_buf(),
+                    CreateScriptLanguage::Rust,
+                ),
+            ),
+            (
+                rhai_tag,
+                AssetsPanelAction::OpenCreateScript(
+                    folder.to_path_buf(),
+                    CreateScriptLanguage::Rhai,
+                ),
+            ),
+            (
+                data_tag,
+                AssetsPanelAction::OpenCreateScriptData(folder.to_path_buf()),
+            ),
+        ] {
+            tree.clear();
+            let root = tree.create_root().expect("root node");
+            tree.event_state.frame_clicked_tag = Some(tag);
+            let mut scope = UiScope::new(&mut tree, root);
+            let mut emitted = Vec::new();
+            render_folder_context_menu_items(&mut scope, folder, &mut emitted);
+            assert_eq!(emitted, vec![expected]);
+        }
+    }
 }

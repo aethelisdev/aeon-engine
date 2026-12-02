@@ -59,6 +59,10 @@ pub enum AssetsPanelAction {
     CleanVram,
     /// Requests creation of a new subfolder in the specified parent directory.
     OpenCreateSubfolder(PathBuf),
+    /// Requests creation of a starter guest script (Rust WASM or Rhai) inside the folder.
+    OpenCreateScript(PathBuf, crate::ui::CreateScriptLanguage),
+    /// Requests creation of a shared `.aedata` asset inside the specified directory.
+    OpenCreateScriptData(PathBuf),
     /// Spawns the specified asset into the active 3D scene.
     SpawnAsset(PathBuf, AssetCategory),
     /// Opens the Quick Asset Inspector modal preview window for the item.

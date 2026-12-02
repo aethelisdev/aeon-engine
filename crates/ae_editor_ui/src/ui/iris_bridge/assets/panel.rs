@@ -428,6 +428,35 @@ fn handle_modal_fs_or_drag_action(
                     }
                 });
         }
+        AssetsPanelAction::OpenCreateScript(folder, language) => {
+            ctx.dialog_host.open_input(
+                match language {
+                    crate::ui::CreateScriptLanguage::Rust => "Create Rust WASM Script",
+                    crate::ui::CreateScriptLanguage::Rhai => "Create Rhai Script",
+                },
+                "Script Identifier:",
+                match language {
+                    crate::ui::CreateScriptLanguage::Rust => "player_wasm",
+                    crate::ui::CreateScriptLanguage::Rhai => "player_behavior",
+                },
+                move |name| EngineUiAction::CreateScriptAsset {
+                    folder: folder.clone(),
+                    language,
+                    name,
+                },
+            );
+        }
+        AssetsPanelAction::OpenCreateScriptData(folder) => {
+            ctx.dialog_host.open_input(
+                "Create Script Data (.aedata)",
+                "Data Asset Name:",
+                "game_config",
+                move |name| EngineUiAction::CreateScriptDataAsset {
+                    folder: folder.clone(),
+                    name,
+                },
+            );
+        }
         AssetsPanelAction::OpenRename(target, current_name, _) => {
             ctx.dialog_host.open_input(
                 "Rename Asset",
