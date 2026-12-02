@@ -187,38 +187,60 @@ fn collect_workspace_snapshot(
     textures: &[TextureScanEntry],
     shaders: &[ShaderScanEntry],
 ) -> AssetScanSnapshot {
+    collect_workspace_snapshot_at(Path::new("."), true, models, textures, shaders)
+}
+
+fn collect_workspace_snapshot_at(
+    project_root: &Path,
+    create_legacy_assets_if_missing: bool,
+    models: &[ModelScanEntry],
+    textures: &[TextureScanEntry],
+    shaders: &[ShaderScanEntry],
+) -> AssetScanSnapshot {
     let mut discovered_items = Vec::new();
     let mut discovered_subfolders = Vec::new();
+    let layout = ae_world::ProjectWorkspaceLayout::new(project_root);
 
-    // 1. Recursive File System Walk under `Content/` + `Worlds/` (modular project) or `assets/` fallback
-    let content_dir = Path::new("Content");
+    // 1. Recursive File System Walk under `Content/` + `Worlds/` + `Scripts/` (or legacy `assets/`).
+    let content_dir = layout.content_dir();
     if content_dir.is_dir() {
-        let _ = ae_world::sync_content_metadata(content_dir, classify_world_asset_kind);
+        let _ = ae_world::sync_content_metadata(&content_dir, classify_world_asset_kind);
         walk_directory(
-            content_dir,
+            &content_dir,
             AssetSource::Project,
             &mut discovered_items,
             &mut discovered_subfolders,
         );
-        let worlds_dir = Path::new("Worlds");
+        let worlds_dir = layout.worlds_dir();
         if worlds_dir.is_dir() {
             walk_directory(
-                worlds_dir,
+                &worlds_dir,
                 AssetSource::Project,
                 &mut discovered_items,
                 &mut discovered_subfolders,
             );
         }
     } else {
-        let root_path = Path::new("assets");
-        if !root_path.exists() {
-            let _ = std::fs::create_dir_all("assets/models");
-            let _ = std::fs::create_dir_all("assets/textures");
-            let _ = std::fs::create_dir_all("assets/shaders");
-            let _ = std::fs::create_dir_all("assets/scenes");
+        let root_path = project_root.join("assets");
+        if create_legacy_assets_if_missing && !root_path.exists() {
+            let _ = std::fs::create_dir_all(root_path.join("models"));
+            let _ = std::fs::create_dir_all(root_path.join("textures"));
+            let _ = std::fs::create_dir_all(root_path.join("shaders"));
+            let _ = std::fs::create_dir_all(root_path.join("scenes"));
         }
         walk_directory(
-            root_path,
+            &root_path,
+            AssetSource::Project,
+            &mut discovered_items,
+            &mut discovered_subfolders,
+        );
+    }
+
+    let scripts_dir = layout.scripts_dir();
+    if scripts_dir.is_dir() {
+        let _ = ae_world::sync_content_metadata(&scripts_dir, classify_world_asset_kind);
+        walk_directory(
+            &scripts_dir,
             AssetSource::Project,
             &mut discovered_items,
             &mut discovered_subfolders,
@@ -226,7 +248,7 @@ fn collect_workspace_snapshot(
     }
 
     let internal_shaders_path = Path::new("crates/ae_renderer/src/shaders");
-    if internal_shaders_path.exists() {
+    if project_root == Path::new(".") && internal_shaders_path.exists() {
         walk_directory(
             internal_shaders_path,
             AssetSource::Engine,
@@ -385,8 +407,10 @@ fn walk_directory(
             };
 
         if path.is_dir() {
-            subfolders.push(path.clone());
-            walk_directory(&path, effective_source, items, subfolders);
+            if !ae_world::is_excluded_workspace_scan_dir(&path) {
+                subfolders.push(path.clone());
+                walk_directory(&path, effective_source, items, subfolders);
+            }
         } else if path.is_file()
             && let Some(category) = classify_asset_category(&path)
         {
@@ -452,6 +476,8 @@ pub fn classify_asset_category(path: &Path) -> Option<AssetCategory> {
         "aeworld" => Some(AssetCategory::Scenes),
         "mat" => Some(AssetCategory::Materials),
         "wav" | "ogg" | "mp3" | "flac" => Some(AssetCategory::Audio),
+        "wasm" | "rhai" => Some(AssetCategory::Scripts),
+        "aedata" => Some(AssetCategory::Data),
         _ => None,
     }
 }
@@ -465,6 +491,8 @@ pub fn classify_world_asset_kind(path: &Path) -> Option<ae_world::AssetKind> {
         Some(AssetCategory::Shaders) => Some(ae_world::AssetKind::Shader),
         Some(AssetCategory::Materials) => Some(ae_world::AssetKind::Material),
         Some(AssetCategory::Audio) => Some(ae_world::AssetKind::Audio),
+        Some(AssetCategory::Scripts) => Some(ae_world::AssetKind::Script),
+        Some(AssetCategory::Data) => Some(ae_world::AssetKind::ScriptData),
         _ => path
             .extension()
             .and_then(|e| e.to_str())
@@ -500,9 +528,78 @@ mod tests {
             Some(AssetCategory::Audio)
         );
         assert_eq!(
+            classify_asset_category(Path::new("Scripts/player.WASM")),
+            Some(AssetCategory::Scripts)
+        );
+        assert_eq!(
+            classify_asset_category(Path::new("Scripts/ai.rhai")),
+            Some(AssetCategory::Scripts)
+        );
+        assert_eq!(
+            classify_asset_category(Path::new("Content/Data/weapons.aedata")),
+            Some(AssetCategory::Data)
+        );
+        assert_eq!(
+            classify_world_asset_kind(Path::new("Scripts/player.wasm")),
+            Some(ae_world::AssetKind::Script)
+        );
+        assert_eq!(
+            classify_world_asset_kind(Path::new("Content/Data/weapons.aedata")),
+            Some(ae_world::AssetKind::ScriptData)
+        );
+        assert_eq!(
             classify_asset_category(Path::new("random_file.unknown")),
             None
         );
+    }
+
+    #[test]
+    fn test_scanner_discovers_scripts_and_aedata_while_excluding_build_targets() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("ae_assets_scan_scripts_{unique}"));
+        let _ = std::fs::remove_dir_all(&root);
+        let layout = ae_world::ProjectWorkspaceLayout::new(&root);
+        layout.ensure_directories().expect("ensure workspace tree");
+
+        let data_dir = layout.content_dir().join("Data");
+        let target_enemy_dir = layout.scripts_dir().join("crates").join("target_enemy");
+        let cargo_target_dir = layout.scripts_dir().join(".cargo_target").join("debug");
+        let aeon_stub_dir = layout.scripts_dir().join(".aeon");
+        let script_target_dir = layout.script_target_dir().join("release");
+
+        for dir in [
+            &data_dir,
+            &target_enemy_dir,
+            &cargo_target_dir,
+            &aeon_stub_dir,
+            &script_target_dir,
+        ] {
+            std::fs::create_dir_all(dir).expect("mkdir test tree");
+        }
+
+        std::fs::write(data_dir.join("rifle.aedata"), b"{}").expect("write aedata");
+        std::fs::write(layout.scripts_dir().join("player.wasm"), b"\0asm")
+            .expect("write player wasm");
+        std::fs::write(target_enemy_dir.join("turret.rhai"), b"fn ae_update(dt) {}")
+            .expect("write turret rhai");
+        std::fs::write(cargo_target_dir.join("ignored.wasm"), b"\0asm")
+            .expect("write cargo target wasm");
+        std::fs::write(aeon_stub_dir.join("aeon_api.rhai"), b"fn stub() {}")
+            .expect("write stub rhai");
+        std::fs::write(script_target_dir.join("ignored2.wasm"), b"\0asm")
+            .expect("write intermediate wasm");
+
+        let snap = collect_workspace_snapshot_at(&root, false, &[], &[], &[]);
+        let mut names: Vec<String> = snap.items.iter().map(|i| i.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, vec!["player.wasm", "rifle.aedata", "turret.rhai"]);
+        assert!(data_dir.join("rifle.aedata.aemeta").is_file());
+        assert!(!aeon_stub_dir.join("aeon_api.rhai.aemeta").exists());
+        assert!(!cargo_target_dir.join("ignored.wasm.aemeta").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

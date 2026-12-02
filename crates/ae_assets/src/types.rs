@@ -21,11 +21,13 @@ pub enum AssetCategory {
     Materials,
     Scenes,
     Audio,
+    Scripts,
+    Data,
 }
 
 impl AssetCategory {
     /// All asset categories in canonical display order for zero-allocation indexed access.
-    pub const ALL: [AssetCategory; 7] = [
+    pub const ALL: [AssetCategory; 9] = [
         AssetCategory::All,
         AssetCategory::Models3D,
         AssetCategory::Textures2D,
@@ -33,6 +35,8 @@ impl AssetCategory {
         AssetCategory::Scenes,
         AssetCategory::Materials,
         AssetCategory::Audio,
+        AssetCategory::Scripts,
+        AssetCategory::Data,
     ];
 
     /// Human-readable label with category icon.
@@ -45,6 +49,8 @@ impl AssetCategory {
             AssetCategory::Materials => "🎨 Materials",
             AssetCategory::Scenes => "🎬 Scenes",
             AssetCategory::Audio => "🔊 Audio",
+            AssetCategory::Scripts => "📜 Scripts",
+            AssetCategory::Data => "🗂 Data",
         }
     }
 
@@ -58,6 +64,8 @@ impl AssetCategory {
             AssetCategory::Materials => "MAT",
             AssetCategory::Scenes => "SCENE",
             AssetCategory::Audio => "AUD",
+            AssetCategory::Scripts => "SCR",
+            AssetCategory::Data => "DATA",
         }
     }
 }
@@ -259,6 +267,8 @@ mod tests {
         assert_eq!(AssetCategory::Materials.badge(), "MAT");
         assert_eq!(AssetCategory::Scenes.badge(), "SCENE");
         assert_eq!(AssetCategory::Audio.badge(), "AUD");
+        assert_eq!(AssetCategory::Scripts.badge(), "SCR");
+        assert_eq!(AssetCategory::Data.badge(), "DATA");
     }
 
     #[test]

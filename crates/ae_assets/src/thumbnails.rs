@@ -26,6 +26,8 @@ pub fn generate_thumbnail_rgba_64(path: &Path, category: AssetCategory) -> Optio
         AssetCategory::Scenes => Some(rasterize_scene_thumbnail(64, 64)),
         AssetCategory::Materials => Some(rasterize_material_thumbnail(64, 64)),
         AssetCategory::Audio => Some(rasterize_audio_thumbnail(64, 64)),
+        AssetCategory::Scripts => Some(rasterize_script_thumbnail(64, 64)),
+        AssetCategory::Data => Some(rasterize_data_thumbnail(64, 64)),
         AssetCategory::All => None,
     }
 }
@@ -514,4 +516,81 @@ fn rasterize_audio_thumbnail(width: usize, height: usize) -> Vec<u8> {
     }
 
     pixels
+}
+
+struct ThumbCanvas {
+    pixels: Vec<u8>,
+    width: usize,
+    height: usize,
+}
+
+impl ThumbCanvas {
+    fn new(width: usize, height: usize) -> Self {
+        let mut pixels = vec![0u8; width * height * 4];
+        for y in 0..height {
+            for x in 0..width {
+                let dx = (x as f32 - (width as f32 * 0.5)) / (width as f32 * 0.5);
+                let dy = (y as f32 - (height as f32 * 0.5)) / (height as f32 * 0.5);
+                let dist_sq = (dx * dx + dy * dy).min(1.0);
+                let idx = (y * width + x) * 4;
+                pixels[idx] = (20.0 - dist_sq * 9.0) as u8;
+                pixels[idx + 1] = (23.0 - dist_sq * 11.0) as u8;
+                pixels[idx + 2] = (32.0 - dist_sq * 14.0) as u8;
+                pixels[idx + 3] = 255;
+            }
+        }
+        Self {
+            pixels,
+            width,
+            height,
+        }
+    }
+
+    fn fill_rect(&mut self, rect: [usize; 4], rgb: [u8; 3]) {
+        let [x0, y0, x1, y1] = rect;
+        let max_x = x1.min(self.width);
+        let max_y = y1.min(self.height);
+        for py in y0..max_y {
+            for px in x0..max_x {
+                let idx = (py * self.width + px) * 4;
+                self.pixels[idx] = rgb[0];
+                self.pixels[idx + 1] = rgb[1];
+                self.pixels[idx + 2] = rgb[2];
+            }
+        }
+    }
+}
+
+/// Rasterizes script asset code-block thumbnail into RGBA pixels.
+fn rasterize_script_thumbnail(width: usize, height: usize) -> Vec<u8> {
+    let mut canvas = ThumbCanvas::new(width, height);
+    let pad_x = width / 5;
+    let bar_h = (height / 14).max(2);
+    let accent = [110, 175, 255];
+    let bright = [165, 220, 255];
+    for (row, (indent_num, span_num)) in [(0, 6), (2, 7), (4, 4), (2, 6), (0, 5)].iter().enumerate()
+    {
+        let y = height / 4 + row * (bar_h * 2);
+        let x0 = pad_x + (width * indent_num) / 24;
+        let x1 = x0 + (width * span_num) / 14;
+        let color = if row == 0 || row == 4 { bright } else { accent };
+        canvas.fill_rect([x0, y, x1, y + bar_h], color);
+    }
+    canvas.pixels
+}
+
+/// Rasterizes structured `.aedata` key/value table thumbnail into RGBA pixels.
+fn rasterize_data_thumbnail(width: usize, height: usize) -> Vec<u8> {
+    let mut canvas = ThumbCanvas::new(width, height);
+    let pad_x = width / 6;
+    let key_w = (width * 2) / 9;
+    let val_x = pad_x + key_w + (width / 12);
+    let val_w = width - val_x - pad_x;
+    let row_h = (height / 11).max(3);
+    for row in 0..4 {
+        let y = height / 5 + row * (row_h + height / 12);
+        canvas.fill_rect([pad_x, y, pad_x + key_w, y + row_h], [235, 195, 85]);
+        canvas.fill_rect([val_x, y, val_x + val_w, y + row_h], [95, 220, 180]);
+    }
+    canvas.pixels
 }
