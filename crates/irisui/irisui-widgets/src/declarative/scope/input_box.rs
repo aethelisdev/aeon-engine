@@ -8,11 +8,13 @@
 
 pub mod bound_field;
 pub mod box_widget;
+pub mod command_bar;
 pub mod interaction;
 pub mod rendering;
 pub mod types;
 
 pub use bound_field::TextInputField;
+pub use command_bar::{CommandInputBarResponse, CommandInputBarSpec};
 pub use interaction::*;
 pub use irisui_text::measure_text_advance;
 pub use types::*;

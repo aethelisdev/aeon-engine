@@ -89,8 +89,8 @@ pub use display::{
 };
 pub use input::ComboRowLayout;
 pub use input_box::{
-    InputBoxProps, InputBoxStyle, TextInputField, calculate_visible_slice_and_caret,
-    measure_text_advance,
+    CommandInputBarResponse, CommandInputBarSpec, InputBoxProps, InputBoxStyle, TextInputField,
+    calculate_visible_slice_and_caret, measure_text_advance,
 };
 pub use menu::{CascadingMenuEntry, CascadingPopupConfig, PopupExt, PopupPlacement};
 pub use properties::{
