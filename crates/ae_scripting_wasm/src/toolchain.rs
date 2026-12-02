@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Host toolchain verification, `wasm32-unknown-unknown` target auto-provisioning,
-//! and structured setup diagnostics for compiled WASM scripting languages (`Rust`, `C`, `C++`, `Zig`).
+//! and structured setup diagnostics for compiled Rust WASM scripting.
 //!
 //! All external CLI invocations are isolated behind [`ProcessProbe`] so availability parsing,
 //! version extraction, and remediation messages execute deterministically in unit tests.
@@ -19,26 +19,17 @@ pub const RUST_WASM_TARGET_TRIPLE: &str = "wasm32-unknown-unknown";
 pub enum CompiledScriptLanguage {
     /// Rust (`#![no_std]` `cdylib` compiled via `cargo build --target wasm32-unknown-unknown`).
     Rust,
-    /// C (`C11` freestanding compiled via `clang --target=wasm32` + `wasm-ld`).
-    C,
-    /// C++ (`C++20` freestanding compiled via `clang++ --target=wasm32` + `wasm-ld`).
-    Cpp,
-    /// Zig (`wasm32-freestanding` compiled directly via `zig build-lib`).
-    Zig,
 }
 
 impl CompiledScriptLanguage {
     /// Returns every supported compiled WASM guest language in canonical display order.
-    pub const ALL: [Self; 4] = [Self::Rust, Self::C, Self::Cpp, Self::Zig];
+    pub const ALL: [Self; 1] = [Self::Rust];
 
     /// Human-readable language label for UI menus and diagnostics.
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::Rust => "Rust",
-            Self::C => "C",
-            Self::Cpp => "C++",
-            Self::Zig => "Zig",
         }
     }
 
@@ -47,9 +38,6 @@ impl CompiledScriptLanguage {
     pub const fn source_extension(self) -> &'static str {
         match self {
             Self::Rust => "rs",
-            Self::C => "c",
-            Self::Cpp => "cpp",
-            Self::Zig => "zig",
         }
     }
 }
@@ -65,7 +53,7 @@ pub struct CommandOutputSnapshot {
     pub stderr: String,
 }
 
-/// Abstracts external process invocation (`rustup`, `cargo`, `clang`, `wasm-ld`, `zig`) for
+/// Abstracts external process invocation (`rustup`, `cargo`, `rustc`) for
 /// deterministic testing without modifying the developer's environment.
 pub trait ProcessProbe {
     /// Executes `program` with `args` and returns its captured output, or `None` if not found on `PATH`.
@@ -92,12 +80,12 @@ impl ProcessProbe for OsProcessProbe {
 pub enum ToolchainStatus {
     /// Toolchain binary, target stdlib, and WebAssembly linker are verified ready.
     Ready {
-        /// Primary compiler banner line (e.g., `rustc 1.100.0`, `clang version 18.1.3`).
+        /// Primary compiler banner line (e.g., `rustc 1.100.0`).
         version_line: String,
     },
     /// Required executable is absent from `PATH` or failed version query.
     MissingTool {
-        /// Name of the missing binary (`rustup`, `cargo`, `clang`, `wasm-ld`, `zig`).
+        /// Name of the missing binary (`rustup`, `cargo`).
         binary: &'static str,
         /// Actionable user-facing installation instruction.
         remediation: &'static str,
@@ -187,9 +175,6 @@ pub fn probe_toolchain_with(
 ) -> ToolchainReport {
     let status = match language {
         CompiledScriptLanguage::Rust => probe_rust(probe),
-        CompiledScriptLanguage::C => probe_clang_and_lld("clang", probe),
-        CompiledScriptLanguage::Cpp => probe_clang_and_lld("clang++", probe),
-        CompiledScriptLanguage::Zig => probe_zig(probe),
     };
     ToolchainReport {
         language,
@@ -295,42 +280,6 @@ fn probe_rust(probe: &dyn ProcessProbe) -> ToolchainStatus {
         .or_else(|| first_non_empty_line(&cargo_out.stdout))
         .unwrap_or_else(|| "rustc".to_owned());
     ToolchainStatus::Ready { version_line }
-}
-
-fn probe_clang_and_lld(compiler: &'static str, probe: &dyn ProcessProbe) -> ToolchainStatus {
-    let Some(cc_out) = probe.run(compiler, &["--version"]).filter(|o| o.success) else {
-        return ToolchainStatus::MissingTool {
-            binary: compiler,
-            remediation: "Install LLVM/Clang with WebAssembly target support and ensure it is on PATH.",
-        };
-    };
-    let lld_ok = probe
-        .run("wasm-ld", &["--version"])
-        .is_some_and(|o| o.success)
-        || probe
-            .run("lld", &["-flavor", "wasm", "--version"])
-            .is_some_and(|o| o.success);
-    if !lld_ok {
-        return ToolchainStatus::MissingTool {
-            binary: "wasm-ld",
-            remediation: "Install LLVM LLD (`wasm-ld`) to link freestanding C/C++ WebAssembly binaries.",
-        };
-    }
-    let version_line = first_non_empty_line(&cc_out.stdout).unwrap_or_else(|| compiler.to_owned());
-    ToolchainStatus::Ready { version_line }
-}
-
-fn probe_zig(probe: &dyn ProcessProbe) -> ToolchainStatus {
-    let Some(zig_out) = probe.run("zig", &["version"]).filter(|o| o.success) else {
-        return ToolchainStatus::MissingTool {
-            binary: "zig",
-            remediation: "Install Zig (>= 0.13) from https://ziglang.org/download/ and add it to PATH.",
-        };
-    };
-    let ver = first_non_empty_line(&zig_out.stdout).unwrap_or_else(|| "zig".to_owned());
-    ToolchainStatus::Ready {
-        version_line: format!("zig {ver}"),
-    }
 }
 
 #[cfg(test)]
@@ -474,50 +423,27 @@ mod tests {
     }
 
     #[test]
-    fn test_probe_c_cpp_and_zig_toolchains_and_missing_lld() {
-        let mut mock = MockProbe::new();
-        mock.set(
-            "clang",
-            &["--version"],
-            true,
-            "clang version 18.1.3\nTarget: x86_64",
-        );
-        mock.set(
-            "clang++",
-            &["--version"],
-            true,
-            "clang version 18.1.3\nTarget: x86_64",
-        );
-
-        // C/C++ must report MissingTool("wasm-ld") if LLVM wasm linker is absent.
-        let c_missing_lld = probe_toolchain_with(CompiledScriptLanguage::C, &mock);
+    fn test_probe_rust_missing_cargo_and_missing_rustup() {
+        let empty_mock = MockProbe::new();
+        let no_cargo = probe_toolchain_with(CompiledScriptLanguage::Rust, &empty_mock);
         assert!(matches!(
-            c_missing_lld.status,
+            no_cargo.status,
             ToolchainStatus::MissingTool {
-                binary: "wasm-ld",
+                binary: "cargo",
                 ..
             }
         ));
 
-        mock.set("wasm-ld", &["--version"], true, "LLD 18.1.3");
-        mock.set("zig", &["version"], true, "0.14.0\n");
-
-        let c_ok = probe_toolchain_with(CompiledScriptLanguage::C, &mock);
-        let cpp_ok = probe_toolchain_with(CompiledScriptLanguage::Cpp, &mock);
-        let zig_ok = probe_toolchain_with(CompiledScriptLanguage::Zig, &mock);
-        assert_eq!(
-            c_ok.status,
-            ToolchainStatus::Ready {
-                version_line: "clang version 18.1.3".to_owned()
+        let mut cargo_only = MockProbe::new();
+        cargo_only.set("cargo", &["--version"], true, "cargo 1.100.0");
+        let no_rustup = probe_toolchain_with(CompiledScriptLanguage::Rust, &cargo_only);
+        assert!(matches!(
+            no_rustup.status,
+            ToolchainStatus::MissingTool {
+                binary: "rustup",
+                ..
             }
-        );
-        assert!(cpp_ok.status.is_ready());
-        assert_eq!(
-            zig_ok.status,
-            ToolchainStatus::Ready {
-                version_line: "zig 0.14.0".to_owned()
-            }
-        );
+        ));
     }
 
     #[test]
