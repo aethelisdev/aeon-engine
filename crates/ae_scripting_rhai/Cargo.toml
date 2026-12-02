@@ -1,0 +1,23 @@
+[package]
+name = "ae_scripting_rhai"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Sandboxed, thread-safe Rhai gameplay scripting backend for Aeon Engine with AST caching, Entity/Vec3/BatchTransform APIs, and isolated per-entity Scope"
+
+[lints]
+workspace = true
+
+[dependencies]
+ae_ecs = { workspace = true }
+ae_input = { workspace = true }
+ae_plugin_api = { path = "../ae_plugin_api" }
+ae_scripting = { workspace = true }
+glam = { workspace = true }
+log = { workspace = true }
+rhai = { workspace = true }
+
+[dev-dependencies]
+ae_core = { path = "../ae_core" }
+ae_light = { workspace = true }
+ae_physics = { path = "../ae_physics" }
