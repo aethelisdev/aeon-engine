@@ -18,6 +18,8 @@ pub enum EngineModule {
     Render,
     /// Hardware-accelerated 2D sprite batching, sorting, and tile rendering pipeline.
     Render2D,
+    /// Modular scripting runtimes (WASM sandbox and embedded Rhai scripts).
+    Scripting,
 }
 
 /// The mode in which the engine runs: Edit or Play.
@@ -44,6 +46,7 @@ impl DynamicEventBus {
         enabled_modules.insert(EngineModule::Audio);
         enabled_modules.insert(EngineModule::Render);
         enabled_modules.insert(EngineModule::Render2D);
+        enabled_modules.insert(EngineModule::Scripting);
         Self {
             queues: HashMap::new(),
             enabled_modules,
@@ -78,6 +81,16 @@ impl DynamicEventBus {
             .and_then(|any| any.downcast_ref::<VecDeque<E>>())
             .map(|q| !q.is_empty())
             .unwrap_or(false)
+    }
+
+    /// Borrows the currently queued events of type `E` without draining them.
+    ///
+    /// Enables multiple observers (such as behavior runners and script hosts) to read
+    /// transient physics events within the same frame cleanly.
+    pub fn inspect_events<E: Event>(&self) -> Option<&VecDeque<E>> {
+        self.queues
+            .get(&TypeId::of::<E>())
+            .and_then(|any| any.downcast_ref::<VecDeque<E>>())
     }
 
     /// Clears all event queues across the bus.

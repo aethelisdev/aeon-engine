@@ -26,7 +26,6 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<Emissive>("Emissive", Emissive::default);
     registry.register_with_default::<PbrMaterial>("PbrMaterial", PbrMaterial::default);
     registry.register_with_default::<ReflectionProbe>("ReflectionProbe", ReflectionProbe::default);
-    registry.register_with_default::<ReflectionProbe>("ReflectionProbe", ReflectionProbe::default);
     registry.register_with_default::<Light>("Light", Light::default);
     registry.register_with_default::<SpriteId>("SpriteId", SpriteId::default);
     registry.register_with_default::<ModelId>("ModelId", ModelId::default);
@@ -77,6 +76,8 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<ScoreDisplayTag>("ScoreDisplayTag", || ScoreDisplayTag);
     registry.register_with_default::<ReticleTag>("ReticleTag", || ReticleTag);
     registry.register_with_default::<SpriteRenderer>("SpriteRenderer", SpriteRenderer::default);
+    registry.register_with_default::<ScriptStack>("ScriptStack", ScriptStack::default);
+    registry.register_with_default::<ScriptTag>("ScriptTag", ScriptTag::default);
 }
 
 /// Returns the shared process-wide [`ComponentRegistry`] populated with all core engine components.
