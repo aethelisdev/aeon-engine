@@ -10,6 +10,9 @@ pub mod filter;
 pub mod runner;
 pub mod watcher;
 
+#[cfg(test)]
+mod tests;
+
 pub use diagnostics::{
     CompileDiagnosticSeverity, ScriptCompileDiagnostic, parse_cargo_json_diagnostics,
     parse_clang_or_zig_diagnostics,
