@@ -1,0 +1,14 @@
+[package]
+name = "aeon_wasm_sdk_macros"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Zero-dependency proc-macro helpers (#[aeon_sequence]) for Aeon Engine #![no_std] WASM guest scripts"
+
+[workspace]
+
+[lib]
+proc-macro = true
+
+[lints.rust]
+unsafe_code = "forbid"
