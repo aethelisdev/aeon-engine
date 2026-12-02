@@ -11,6 +11,7 @@ pub mod action_card;
 pub mod asset_slot;
 pub mod buttons;
 pub mod collapsing;
+pub mod collections;
 pub mod compass;
 pub mod conditional;
 pub mod containers;
@@ -51,6 +52,7 @@ pub mod virtual_grid;
 
 pub use action_card::{ActionCardButton, ActionCardConfig};
 pub use collapsing::{CollapsingBuilder, CollapsingCardBuilder, CollapsingResponse};
+pub use collections::{CollectionEditResponse, EditableListRow, EditableMapRow};
 pub use data_table::{DataTableBuilder, DataTableConfig, TableColumnSpec, TableColumnWidth};
 pub use labeled_input::{LabeledInputButton, LabeledInputConfig};
 pub use menu_bar::{
