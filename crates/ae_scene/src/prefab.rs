@@ -116,17 +116,36 @@ impl Prefab {
     }
 
     /// Spawns all entities of this prefab into `world` with fresh [`EntityGuid`]s,
-    /// reconstructing `Parent`/`Children` links and optionally overriding the root's `Position`.
+    /// reconstructing `Parent`/`Children` links, remapping intra-prefab script [`EntityGuid`]
+    /// references, and optionally overriding the root's `Position`.
     pub fn instantiate(&self, world: &mut World, target_pos: Option<Position>) -> Entity {
+        self.instantiate_with_root(world, target_pos, None)
+    }
+
+    /// Instantiates this prefab onto an optional pre-reserved `root_override` [`Entity`] handle
+    /// so same-frame script commands referencing the reserved handle resolve to the root entity.
+    pub fn instantiate_with_root(
+        &self,
+        world: &mut World,
+        target_pos: Option<Position>,
+        mut root_override: Option<Entity>,
+    ) -> Entity {
         let registry = crate::scene_component_registry();
         let mut guid_gen = GuidGenerator::new();
         let mut old_to_new_ent: HashMap<EntityGuid, Entity> =
             HashMap::with_capacity(self.entities.len());
+        let mut old_to_new_guid: HashMap<EntityGuid, EntityGuid> =
+            HashMap::with_capacity(self.entities.len());
         let mut spawned_order: Vec<(Entity, EntityRecord)> =
             Vec::with_capacity(self.entities.len());
 
-        for rec in &self.entities {
-            let ent = world.spawn(());
+        for (idx, rec) in self.entities.iter().enumerate() {
+            let is_root = rec.guid == self.root_guid || idx == 0;
+            let ent = if is_root {
+                root_override.take().unwrap_or_else(|| world.spawn(()))
+            } else {
+                world.spawn(())
+            };
             let fresh_guid = guid_gen.next_entity_guid();
             let _ = world.insert_one(ent, fresh_guid);
 
@@ -139,7 +158,14 @@ impl Prefab {
             let _ = world.insert_one(ent, TransformDirty);
             let _ = world.remove_one::<ae_plugin_api::GlobalTransform>(ent);
             old_to_new_ent.insert(rec.guid, ent);
+            old_to_new_guid.insert(rec.guid, fresh_guid);
             spawned_order.push((ent, rec.clone()));
+        }
+
+        for (ent, _) in &spawned_order {
+            let _ = world.mutate::<ae_plugin_api::ScriptStack, _>(*ent, |stack| {
+                stack.remap_entity_guids(&old_to_new_guid);
+            });
         }
 
         for (ent, rec) in &spawned_order {
@@ -322,5 +348,91 @@ mod tests {
         assert_eq!(loaded.name, "TreePrefab");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_prefab_instantiation_remaps_intra_prefab_script_guids_and_preserves_external() {
+        use ae_plugin_api::{
+            ScriptAttachment, ScriptLanguageKind, ScriptPropertyValue, ScriptStack,
+        };
+
+        let mut world = World::new();
+        let door_guid = EntityGuid::from_raw(0x1111_2222);
+        let trigger_guid = EntityGuid::from_raw(0x3333_4444);
+        let external_guid = EntityGuid::from_raw(0x9999_AAAA);
+
+        let door_ent = world.spawn((Name("Door".to_string()), door_guid, Position::zero()));
+        let mut trig_stack = ScriptStack::new();
+        let mut trig_att = ScriptAttachment::new(1, "trigger.wasm", ScriptLanguageKind::Wasm);
+        trig_att.overrides.insert(
+            "door".to_string(),
+            ScriptPropertyValue::EntityGuid(door_guid),
+        );
+        trig_att.overrides.insert(
+            "boss".to_string(),
+            ScriptPropertyValue::EntityGuid(external_guid),
+        );
+        trig_stack.push(trig_att);
+
+        let trigger_ent = world.spawn((
+            Name("Trigger".to_string()),
+            trigger_guid,
+            Position::new(2.0, 0.0, 0.0),
+            trig_stack,
+        ));
+        let root_ent = world.spawn((
+            Name("DoorPair".to_string()),
+            Position::zero(),
+            Children(vec![door_ent, trigger_ent]),
+        ));
+        let _ = world.insert_one(door_ent, Parent(root_ent));
+        let _ = world.insert_one(trigger_ent, Parent(root_ent));
+
+        let prefab = Prefab::create_from_entity(&world, root_ent);
+
+        let reserved_a = world.reserve_entity();
+        let copy_a_root = prefab.instantiate_with_root(
+            &mut world,
+            Some(Position::new(10.0, 0.0, 0.0)),
+            Some(reserved_a),
+        );
+        assert_eq!(copy_a_root, reserved_a);
+
+        let copy_b_root = prefab.instantiate(&mut world, Some(Position::new(20.0, 0.0, 0.0)));
+        assert_ne!(copy_a_root, copy_b_root);
+
+        let children_a = world
+            .get_cloned::<Children>(copy_a_root)
+            .expect("children a");
+        let children_b = world
+            .get_cloned::<Children>(copy_b_root)
+            .expect("children b");
+        let door_a_guid = world
+            .get_copied::<EntityGuid>(children_a.0[0])
+            .expect("door a guid");
+        let door_b_guid = world
+            .get_copied::<EntityGuid>(children_b.0[0])
+            .expect("door b guid");
+        assert_ne!(door_a_guid, door_guid);
+        assert_ne!(door_a_guid, door_b_guid);
+
+        let stack_a = world
+            .get_cloned::<ScriptStack>(children_a.0[1])
+            .expect("stack a");
+        let stack_b = world
+            .get_cloned::<ScriptStack>(children_b.0[1])
+            .expect("stack b");
+        assert_eq!(
+            stack_a.entries[0].overrides.get("door"),
+            Some(&ScriptPropertyValue::EntityGuid(door_a_guid))
+        );
+        assert_eq!(
+            stack_b.entries[0].overrides.get("door"),
+            Some(&ScriptPropertyValue::EntityGuid(door_b_guid))
+        );
+        assert_eq!(
+            stack_a.entries[0].overrides.get("boss"),
+            Some(&ScriptPropertyValue::EntityGuid(external_guid))
+        );
     }
 }
