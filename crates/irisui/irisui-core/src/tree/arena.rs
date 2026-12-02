@@ -79,6 +79,10 @@ pub struct UiTree {
     pub caret_blink: bool,
     /// Retained tree expansion, selection, and flattened DFS row caches keyed by tree tag.
     pub retained_trees: HashMap<u64, super::retained_tree::RetainedTreeState>,
+    /// Nesting depth of active `UiScope::on_any_change` observation scopes.
+    change_scope_depth: u32,
+    /// Allocation-free bitmask recording whether any widget inside each active scope changed.
+    change_scope_mask: u64,
 }
 
 impl UiTree {
@@ -110,6 +114,8 @@ impl UiTree {
             theme: crate::theme::Theme::default(),
             caret_blink: false,
             retained_trees: HashMap::new(),
+            change_scope_depth: 0,
+            change_scope_mask: 0,
         }
     }
 
@@ -144,6 +150,8 @@ impl UiTree {
             theme: crate::theme::Theme::default(),
             caret_blink: false,
             retained_trees: HashMap::new(),
+            change_scope_depth: 0,
+            change_scope_mask: 0,
         }
     }
 
@@ -689,5 +697,42 @@ impl UiTree {
     #[must_use]
     pub fn take_static_text_sync_needed(&mut self) -> bool {
         std::mem::replace(&mut self.pending_static_text_sync, false)
+    }
+
+    /// Pushes a nested reactive change-tracking scope onto [`Self`].
+    #[inline]
+    pub fn push_change_scope(&mut self) {
+        if self.change_scope_depth < 64 {
+            self.change_scope_mask &= !(1_u64 << self.change_scope_depth);
+        }
+        self.change_scope_depth = self.change_scope_depth.saturating_add(1);
+    }
+
+    /// Signals to all active enclosing change scopes that an interactive widget modified its value.
+    #[inline]
+    pub fn mark_scope_changed(&mut self) {
+        let active = self.change_scope_depth.min(64);
+        if active == 64 {
+            self.change_scope_mask = u64::MAX;
+        } else if active > 0 {
+            self.change_scope_mask |= (1_u64 << active) - 1;
+        }
+    }
+
+    /// Pops the innermost change-tracking scope and returns `true` if any widget within it changed.
+    #[inline]
+    pub fn pop_change_scope(&mut self) -> bool {
+        if self.change_scope_depth == 0 {
+            return false;
+        }
+        self.change_scope_depth -= 1;
+        if self.change_scope_depth < 64 {
+            let bit = 1_u64 << self.change_scope_depth;
+            let changed = (self.change_scope_mask & bit) != 0;
+            self.change_scope_mask &= !bit;
+            changed
+        } else {
+            false
+        }
     }
 }
