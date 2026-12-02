@@ -15,12 +15,18 @@ gameplay = [
     "state",
     "ui",
     "scene",
+    "script-wasmi",
+    "script-rhai",
     "dep:ae_camera_controller",
 ]
 physics = ["dep:ae_physics", "dep:ae_transform", "dep:ae_camera"]
 audio = ["dep:ae_audio", "dep:ae_camera"]
 animation = ["dep:ae_animation", "rendering"]
-scripting = ["dep:ae_scripting"]
+scripting = ["dep:ae_scripting", "dep:ae_gizmos"]
+script-wasmi = ["scripting", "dep:ae_scripting_wasm"]
+script-wasmtime = ["script-wasmi", "ae_scripting_wasm/backend-wasmtime"]
+script-live-compiler = ["script-wasmi", "ae_scripting_wasm/live-compiler"]
+script-rhai = ["scripting", "dep:ae_scripting_rhai"]
 state = ["dep:ae_state"]
 2d = ["dep:ae_2d", "rendering"]
 ui = ["dep:ae_ui", "state"]
@@ -51,11 +57,14 @@ ae_animation = { path = "../ae_animation", optional = true }
 ae_audio = { path = "../ae_audio", optional = true }
 ae_camera = { workspace = true, optional = true }
 ae_camera_controller = { workspace = true, optional = true }
+ae_gizmos = { workspace = true, optional = true }
 ae_light = { workspace = true, optional = true }
 ae_physics = { path = "../ae_physics", optional = true }
 ae_renderer = { path = "../ae_renderer", optional = true }
 ae_scene = { workspace = true, optional = true }
 ae_scripting = { workspace = true, optional = true }
+ae_scripting_rhai = { path = "../ae_scripting_rhai", optional = true }
+ae_scripting_wasm = { path = "../ae_scripting_wasm", default-features = false, features = ["backend-wasmi"], optional = true }
 ae_state = { workspace = true, optional = true }
 ae_transform = { workspace = true, optional = true }
 ae_ui = { workspace = true, optional = true }

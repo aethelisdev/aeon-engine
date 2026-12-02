@@ -165,6 +165,8 @@ pub struct EditorSession {
     pub gizmos: EditorGizmos,
     /// Async I/O queues, differential world tracking, VFS, and hot-reload file watchers.
     pub host_io: EditorHostIo,
+    /// Scripting runtime backend selector, live WASM compiler watcher, and `$EDITOR` launcher.
+    pub scripting: crate::scripting::EditorScriptingHost,
     /// Window input arbiter, profiling, active mode, cursor grab, and optional MCP server.
     pub window: EditorWindowState,
 }
@@ -265,6 +267,8 @@ impl EditorSession {
         let mut sim = SimulationHost::new(audio_manager, None);
         sim.set_vfs_provider(Some(Arc::clone(&active_vfs)));
         sim.physics_sync_dirty = true;
+        let mut scripting = crate::scripting::EditorScriptingHost::new();
+        scripting.initialize(&mut sim);
 
         Ok(Self {
             core,
@@ -283,6 +287,7 @@ impl EditorSession {
                 autosave: ae_scene::EditorAutosaveState::default(),
                 active_vfs: Some(active_vfs),
             },
+            scripting,
             window: EditorWindowState {
                 winit_state: irisui::winit::WinitState::new(window.scale_factor()),
                 window,

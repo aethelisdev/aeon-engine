@@ -27,6 +27,17 @@ pub enum EngineUiAction {
     SpawnSpritePathAt(std::path::PathBuf, [f32; 3]),
     ChangeMode(ae_core::modules::EngineMode),
     ResumeGame,
+    /// Engages or releases the editor Play-mode pause lock cleanly without toggling HUD pause UI.
+    SetPlayPaused(bool),
+    /// Advances exactly one deterministic simulation step while Play mode is paused.
+    StepPlayFrame,
+    /// Opens a script source file in `$VISUAL` / `$EDITOR` positioned at optional 1-based line.
+    OpenScriptAtLine {
+        /// Project-relative or workspace script file path.
+        path: String,
+        /// Optional 1-based source line number.
+        line: Option<u32>,
+    },
 
     /// Triggers an ECS-wide asset garbage collection sweep.
     ///

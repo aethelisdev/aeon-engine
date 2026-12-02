@@ -5,10 +5,12 @@
 //! and referenced models, textures, audio clips, shaders, and prefabs.
 
 use crate::error::{ExportError, ExportResult};
+use ae_plugin_api::{ScriptDataValue, ScriptPropertyValue, ScriptStack};
 use ae_world::pak::normalize_pak_path;
 use ae_world::{
     AssetGuid, AssetKind, AssetMeta, ProjectWorkspaceLayout, SCENE_ASSET_BINDING_TYPE,
     SceneAssetBinding, WorldDocument, asset_guid_from_virtual_path, component_type_hash,
+    decode_script_data_auto, is_excluded_workspace_scan_dir,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -136,6 +138,7 @@ pub fn collect_project_dependencies(
     }
 
     let binding_hash = component_type_hash(SCENE_ASSET_BINDING_TYPE);
+    let script_stack_hash = component_type_hash("ScriptStack");
     let mut worlds = Vec::with_capacity(world_candidates.len());
     let mut asset_map: BTreeMap<String, (AssetKind, Option<AssetGuid>)> = BTreeMap::new();
     let mut first_world_is_2d = false;
@@ -166,30 +169,7 @@ pub fn collect_project_dependencies(
             }
         }
 
-        for asset_ref in &doc.asset_refs {
-            if let Some(raw_path) = doc.strings.get(asset_ref.path_string_idx as usize) {
-                let norm = normalize_pak_path(raw_path);
-                if !norm.is_empty() {
-                    asset_map
-                        .entry(norm)
-                        .or_insert((asset_ref.kind, Some(asset_ref.guid)));
-                }
-            }
-        }
-
-        let all_entities = doc
-            .persistent_entities
-            .iter()
-            .chain(doc.cells.values().flat_map(|c| c.entities.iter()));
-        for ent in all_entities {
-            for comp in &ent.components {
-                if comp.type_hash == binding_hash
-                    && let Ok(binding) = comp.decode_as::<SceneAssetBinding>()
-                {
-                    collect_binding_paths(&binding, &mut asset_map);
-                }
-            }
-        }
+        collect_world_asset_refs(&doc, binding_hash, script_stack_hash, &mut asset_map);
 
         worlds.push(DiscoveredWorld {
             virtual_path: world_virt,
@@ -198,6 +178,9 @@ pub fn collect_project_dependencies(
             chunk_files,
         });
     }
+
+    scan_project_scripts_and_data(project_root, &layout, &mut asset_map);
+    expand_nested_script_data_refs(project_root, &layout, &mut asset_map);
 
     let mut assets = Vec::new();
     let mut warnings = Vec::new();
@@ -259,6 +242,174 @@ pub fn collect_project_dependencies(
         assets,
         warnings,
     })
+}
+
+fn collect_world_asset_refs(
+    doc: &WorldDocument,
+    binding_hash: u64,
+    script_stack_hash: u64,
+    asset_map: &mut BTreeMap<String, (AssetKind, Option<AssetGuid>)>,
+) {
+    for asset_ref in &doc.asset_refs {
+        if let Some(raw_path) = doc.strings.get(asset_ref.path_string_idx as usize) {
+            let norm = normalize_pak_path(raw_path);
+            if !norm.is_empty() {
+                asset_map
+                    .entry(norm)
+                    .or_insert((asset_ref.kind, Some(asset_ref.guid)));
+            }
+        }
+    }
+
+    let all_entities = doc
+        .persistent_entities
+        .iter()
+        .chain(doc.cells.values().flat_map(|c| c.entities.iter()));
+    for ent in all_entities {
+        for comp in &ent.components {
+            if comp.type_hash == binding_hash
+                && let Ok(binding) = comp.decode_as::<SceneAssetBinding>()
+            {
+                collect_binding_paths(&binding, asset_map);
+            } else if comp.type_hash == script_stack_hash
+                && let Ok(stack) = comp.decode_as::<ScriptStack>()
+            {
+                collect_script_stack_paths(&stack, asset_map);
+            }
+        }
+    }
+}
+
+fn collect_script_stack_paths(
+    stack: &ScriptStack,
+    asset_map: &mut BTreeMap<String, (AssetKind, Option<AssetGuid>)>,
+) {
+    for attachment in &stack.entries {
+        let script_norm = normalize_pak_path(&attachment.script_path);
+        if !script_norm.is_empty() {
+            asset_map
+                .entry(script_norm)
+                .or_insert((AssetKind::Script, None));
+        }
+        for value in attachment.overrides.values() {
+            if let ScriptPropertyValue::AssetPath(raw) = value {
+                let norm = normalize_pak_path(raw);
+                if !norm.is_empty() {
+                    let kind = classify_asset_extension(Path::new(&norm));
+                    asset_map.entry(norm).or_insert((kind, None));
+                }
+            }
+        }
+    }
+}
+
+fn scan_project_scripts_and_data(
+    project_root: &Path,
+    layout: &ProjectWorkspaceLayout,
+    asset_map: &mut BTreeMap<String, (AssetKind, Option<AssetGuid>)>,
+) {
+    for (dir, only_kinds) in [
+        (
+            layout.scripts_dir(),
+            [AssetKind::Script, AssetKind::ScriptData],
+        ),
+        (
+            layout.content_dir(),
+            [AssetKind::ScriptData, AssetKind::ScriptData],
+        ),
+    ] {
+        if dir.is_dir() {
+            walk_filtered_project_assets(project_root, &dir, &only_kinds, asset_map);
+        }
+    }
+}
+
+fn walk_filtered_project_assets(
+    project_root: &Path,
+    dir: &Path,
+    accepted: &[AssetKind; 2],
+    asset_map: &mut BTreeMap<String, (AssetKind, Option<AssetGuid>)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if !is_excluded_workspace_scan_dir(&path) {
+                walk_filtered_project_assets(project_root, &path, accepted, asset_map);
+            }
+            continue;
+        }
+        if !path.is_file() {
+            continue;
+        }
+        let kind = classify_asset_extension(&path);
+        if kind != accepted[0] && kind != accepted[1] {
+            continue;
+        }
+        let virt = to_project_virtual_path(project_root, &path);
+        if !virt.is_empty() {
+            asset_map.entry(virt).or_insert((kind, None));
+        }
+    }
+}
+
+fn expand_nested_script_data_refs(
+    project_root: &Path,
+    layout: &ProjectWorkspaceLayout,
+    asset_map: &mut BTreeMap<String, (AssetKind, Option<AssetGuid>)>,
+) {
+    let mut visited = HashSet::new();
+    let mut queue: Vec<String> = asset_map
+        .iter()
+        .filter(|(_, (kind, _))| *kind == AssetKind::ScriptData)
+        .map(|(path, _)| path.clone())
+        .collect();
+
+    while let Some(virt) = queue.pop() {
+        if !visited.insert(virt.clone()) {
+            continue;
+        }
+        let Some(disk_path) = resolve_asset_disk_path(project_root, layout, &virt) else {
+            continue;
+        };
+        let Ok(raw) = std::fs::read(&disk_path) else {
+            continue;
+        };
+        let Ok(data_asset) = decode_script_data_auto(&raw) else {
+            continue;
+        };
+        for value in data_asset.fields.values() {
+            collect_script_data_asset_refs(value, asset_map, &mut queue);
+        }
+    }
+}
+
+fn collect_script_data_asset_refs(
+    value: &ScriptDataValue,
+    asset_map: &mut BTreeMap<String, (AssetKind, Option<AssetGuid>)>,
+    data_queue: &mut Vec<String>,
+) {
+    match value {
+        ScriptDataValue::AssetPath(raw) => {
+            let norm = normalize_pak_path(raw);
+            if norm.is_empty() {
+                return;
+            }
+            let kind = classify_asset_extension(Path::new(&norm));
+            asset_map.entry(norm.clone()).or_insert((kind, None));
+            if kind == AssetKind::ScriptData {
+                data_queue.push(norm);
+            }
+        }
+        ScriptDataValue::List(items) => {
+            for item in items {
+                collect_script_data_asset_refs(item, asset_map, data_queue);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn collect_binding_paths(

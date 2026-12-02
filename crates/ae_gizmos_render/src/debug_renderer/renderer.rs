@@ -51,10 +51,16 @@ pub struct DebugRenderer {
     vertex_count: u32,
     /// Maximum vertex capacity (auto-grows when needed).
     buffer_capacity: usize,
-    /// Reusable CPU staging buffer preventing per-frame allocations during rebuilds.
+    /// Reusable cached ECS collider/KCC geometry rebuilt only on structural/transform change.
+    static_vertices_scratch: Vec<DebugLineVertex>,
+    /// Reusable combined CPU staging buffer uploaded to GPU.
     vertices_scratch: Vec<DebugLineVertex>,
     /// Structural/transform signature of the last uploaded wireframe geometry.
     cached_signature: Option<u64>,
+    /// Whether the previous upload included ECS collider wireframes.
+    last_included_colliders: bool,
+    /// Whether the previous upload included transient script debug lines.
+    last_had_dynamic_lines: bool,
     /// Last uploaded camera view-projection matrix to avoid redundant uniform writes on static frames.
     cached_view_proj: Option<[[f32; 4]; 4]>,
     /// Per-mesh cached 3D convex hull boundary wireframes computed once per [`AssetHandle`].
@@ -165,8 +171,11 @@ impl DebugRenderer {
             bind_group,
             vertex_count: 0,
             buffer_capacity: initial_capacity,
+            static_vertices_scratch: Vec::with_capacity(initial_capacity),
             vertices_scratch: Vec::with_capacity(initial_capacity),
             cached_signature: None,
+            last_included_colliders: false,
+            last_had_dynamic_lines: false,
             cached_view_proj: None,
             convex_hull_cache: HashMap::new(),
         }
@@ -245,28 +254,61 @@ impl DebugRenderer {
         });
     }
 
+    /// Returns `true` when at least one wireframe line vertex is queued for rendering.
+    #[must_use]
+    pub const fn has_vertices(&self) -> bool {
+        self.vertex_count > 0
+    }
+
     /// Updates the camera VP uniform and lazily regenerates collider wireframes only when
     /// entity transforms, colliders, selection, or mesh asset availability change.
     pub fn collect_lines(&mut self, params: DebugCollectParams<'_>) {
-        let vp: [[f32; 4]; 4] = params.view_proj.into();
-        let signature = compute_debug_signature(
-            params.world,
-            Some(params.asset_manager),
-            params.selected_entities,
-            params.show_all_colliders,
-        );
-        if self.cached_signature != Some(signature) {
-            self.cached_signature = Some(signature);
+        self.collect_lines_with_scripts(params, true, &[]);
+    }
 
-            populate_debug_vertices(
+    /// Updates the camera VP uniform, optionally keeps cached ECS collider wireframes, and merges
+    /// single-frame script debug line vertices into the GPU vertex buffer without reallocating when
+    /// capacities are already warm.
+    pub fn collect_lines_with_scripts(
+        &mut self,
+        params: DebugCollectParams<'_>,
+        include_colliders: bool,
+        script_lines: &[DebugLineVertex],
+    ) {
+        let vp: [[f32; 4]; 4] = params.view_proj.into();
+        let mut static_dirty = include_colliders != self.last_included_colliders;
+        if include_colliders {
+            let signature = compute_debug_signature(
                 params.world,
                 Some(params.asset_manager),
                 params.selected_entities,
                 params.show_all_colliders,
-                &mut self.convex_hull_cache,
-                &mut self.vertices_scratch,
             );
+            if self.cached_signature != Some(signature) {
+                self.cached_signature = Some(signature);
+                populate_debug_vertices(
+                    params.world,
+                    Some(params.asset_manager),
+                    params.selected_entities,
+                    params.show_all_colliders,
+                    &mut self.convex_hull_cache,
+                    &mut self.static_vertices_scratch,
+                );
+                static_dirty = true;
+            }
+        } else if !self.static_vertices_scratch.is_empty() || self.cached_signature.is_some() {
+            self.static_vertices_scratch.clear();
+            self.cached_signature = None;
+        }
 
+        let has_dynamic = !script_lines.is_empty();
+        if static_dirty || has_dynamic || self.last_had_dynamic_lines {
+            merge_debug_vertex_slices(
+                &mut self.vertices_scratch,
+                &self.static_vertices_scratch,
+                include_colliders,
+                script_lines,
+            );
             self.vertex_count = self.vertices_scratch.len() as u32;
             if !self.vertices_scratch.is_empty() {
                 if self.vertices_scratch.len() > self.buffer_capacity {
@@ -279,13 +321,14 @@ impl DebugRenderer {
                         mapped_at_creation: false,
                     });
                 }
-
                 params.queue.write_buffer(
                     &self.vertex_buffer,
                     0,
                     bytemuck::cast_slice(&self.vertices_scratch),
                 );
             }
+            self.last_included_colliders = include_colliders;
+            self.last_had_dynamic_lines = has_dynamic;
         }
 
         if self.vertex_count > 0 && self.cached_view_proj != Some(vp) {
@@ -295,6 +338,21 @@ impl DebugRenderer {
             self.cached_view_proj = Some(vp);
         }
     }
+}
+
+pub(super) fn merge_debug_vertex_slices(
+    out: &mut Vec<DebugLineVertex>,
+    static_lines: &[DebugLineVertex],
+    include_colliders: bool,
+    script_lines: &[DebugLineVertex],
+) {
+    out.clear();
+    if include_colliders {
+        out.extend_from_slice(static_lines);
+    }
+    // Enforce complete line pairs (`LineList` topology drops trailing odd vertex silently otherwise).
+    let paired_len = script_lines.len() & !1;
+    out.extend_from_slice(&script_lines[..paired_len]);
 }
 
 type EntityDebugComponents<'a> = (
@@ -456,7 +514,7 @@ impl std::hash::Hasher for FnvHasher {
     }
 }
 
-fn compute_debug_signature(
+pub(super) fn compute_debug_signature(
     world: &ae_ecs::World,
     asset_manager: Option<&ae_renderer::asset::AssetManager>,
     selected_entities: &[ae_ecs::Entity],
@@ -489,7 +547,7 @@ fn compute_debug_signature(
     fnv_mix(fnv_mix(state, acc), count)
 }
 
-fn populate_debug_vertices(
+pub(super) fn populate_debug_vertices(
     world: &ae_ecs::World,
     asset_manager: Option<&ae_renderer::asset::AssetManager>,
     selected_entities: &[ae_ecs::Entity],
@@ -646,74 +704,5 @@ impl ae_renderer::render::OverlayRenderer for DebugRenderer {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         pass.draw(0..self.vertex_count, 0..1);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_selected_only_vs_show_all_and_hidden_filtering() {
-        let mut world = ae_ecs::World::new();
-        let selected = world.spawn((
-            ae_plugin_api::Position::default(),
-            ae_plugin_api::Collider::default(),
-        ));
-        let _unselected = world.spawn((
-            ae_plugin_api::Position::new(5.0, 0.0, 0.0),
-            ae_plugin_api::Collider::default(),
-        ));
-        let hidden = world.spawn((
-            ae_plugin_api::Position::new(10.0, 0.0, 0.0),
-            ae_plugin_api::Collider::default(),
-            ae_plugin_api::Hidden,
-        ));
-
-        let mut cache = HashMap::new();
-        let mut verts = Vec::new();
-
-        // No selection + show_all=false must emit zero vertices
-        populate_debug_vertices(&world, None, &[], false, &mut cache, &mut verts);
-        assert!(verts.is_empty());
-
-        // Default mode draws strictly selected entities (1 box = 24 vertices)
-        populate_debug_vertices(&world, None, &[selected], false, &mut cache, &mut verts);
-        assert_eq!(verts.len(), 24);
-
-        // show_all=true draws visible colliders (selected + unselected = 48), skips hidden unselected
-        populate_debug_vertices(&world, None, &[selected], true, &mut cache, &mut verts);
-        assert_eq!(verts.len(), 48);
-
-        // Selecting a Hidden entity still visualizes its collider wireframe
-        populate_debug_vertices(&world, None, &[hidden], false, &mut cache, &mut verts);
-        assert_eq!(verts.len(), 24);
-    }
-
-    #[test]
-    fn test_signature_tracks_selection_toggle_and_transform_changes() {
-        let mut world = ae_ecs::World::new();
-        let entity = world.spawn((
-            ae_plugin_api::Position::default(),
-            ae_plugin_api::Collider::default(),
-        ));
-
-        let sig_a = compute_debug_signature(&world, None, &[entity], false);
-        let sig_b = compute_debug_signature(&world, None, &[entity], false);
-        assert_eq!(sig_a, sig_b);
-
-        let sig_all = compute_debug_signature(&world, None, &[entity], true);
-        assert_ne!(sig_a, sig_all);
-
-        let sig_empty = compute_debug_signature(&world, None, &[], false);
-        assert_ne!(sig_a, sig_empty);
-
-        let mut pos = world
-            .get_copied::<ae_plugin_api::Position>(entity)
-            .expect("position");
-        pos.x = 3.5;
-        world.insert_one(entity, pos).expect("insert pos");
-        let sig_moved = compute_debug_signature(&world, None, &[entity], false);
-        assert_ne!(sig_a, sig_moved);
     }
 }

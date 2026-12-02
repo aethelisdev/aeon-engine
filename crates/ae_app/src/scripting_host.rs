@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Modular scripting backend selection, live compiler re-exports, and external `$EDITOR`
+//! script-line launcher helpers for [`crate::SimulationHost`].
+//!
+//! Keeps [`crate::simulation_host`] strictly focused on simulation stepping while isolating
+//! feature-gated WASM (`WasmiBackend`/`WasmtimeBackend`) and Rhai (`RhaiBackend`) wiring as well
+//! as desktop IDE process invocation.
+
+use crate::simulation_host::SimulationHost;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+#[cfg(feature = "script-live-compiler")]
+pub use ae_scripting_wasm::{
+    CompileBatchResult, CompileDiagnosticSeverity, CompiledWasmArtifact, LiveCompileEvent,
+    LiveCompilerConfig, LiveScriptCompiler, ScriptCompileDiagnostic,
+};
+#[cfg(feature = "script-wasmi")]
+pub use ae_scripting_wasm::{ScriptWorkspacePaths, WasmVmPreference};
+
+/// Registers configured scripting runtime backends (`WasmiBackend` or desktop `WasmtimeBackend`,
+/// plus `RhaiBackend`) into `sim.script_manager`.
+///
+/// Android and default runtime builds enable `script-wasmi` + `script-rhai` only, while desktop
+/// editor builds may select [`WasmVmPreference::Wasmtime`] when compiled with `script-wasmtime`.
+#[cfg(feature = "script-wasmi")]
+pub fn configure_script_backends(sim: &mut SimulationHost, wasm_preference: WasmVmPreference) {
+    let use_wasmtime = match wasm_preference {
+        WasmVmPreference::Auto => {
+            cfg!(all(feature = "script-wasmtime", not(target_os = "android")))
+        }
+        WasmVmPreference::Wasmi => false,
+        WasmVmPreference::Wasmtime => true,
+    };
+
+    if use_wasmtime {
+        #[cfg(feature = "script-wasmtime")]
+        {
+            sim.script_manager
+                .register_backend(Box::new(ae_scripting_wasm::WasmtimeBackend::new()));
+        }
+        #[cfg(not(feature = "script-wasmtime"))]
+        {
+            log::warn!(
+                "WasmVmPreference::Wasmtime requested without 'script-wasmtime' feature; using WasmiBackend"
+            );
+            sim.script_manager
+                .register_backend(Box::new(ae_scripting_wasm::WasmiBackend::new()));
+        }
+    } else {
+        sim.script_manager
+            .register_backend(Box::new(ae_scripting_wasm::WasmiBackend::new()));
+    }
+
+    #[cfg(feature = "script-rhai")]
+    sim.script_manager
+        .register_backend(Box::new(ae_scripting_rhai::RhaiBackend::new()));
+}
+
+/// Validates a project-relative or workspace script file path against directory traversal and
+/// resolves it under `project_root`.
+///
+/// # Errors
+/// Returns an error string when `file` is empty, escapes `project_root` (`..`), or is missing.
+pub fn resolve_script_disk_path(project_root: &Path, file: &str) -> Result<PathBuf, String> {
+    let trimmed = file.trim();
+    if trimmed.is_empty() {
+        return Err("Script file path cannot be empty".to_string());
+    }
+    let raw = Path::new(trimmed);
+    for comp in raw.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err(format!(
+                "Refusing path traversal in script path '{trimmed}'"
+            ));
+        }
+    }
+    let resolved = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        project_root.join(raw)
+    };
+    if !resolved.exists() {
+        return Err(format!(
+            "Script source file not found: {}",
+            resolved.display()
+        ));
+    }
+    Ok(resolved)
+}
+
+/// Computes `(program, args)` to open `target_path` at optional 1-based `line` in `$VISUAL`/`$EDITOR`,
+/// falling back to the host OS file opener (`xdg-open`, `open`, `cmd`) when neither env var is set.
+#[must_use]
+pub fn resolve_external_editor_invocation(
+    env_editor: Option<&str>,
+    target_path: &Path,
+    line: Option<u32>,
+) -> (String, Vec<String>) {
+    let path_str = target_path.to_string_lossy().into_owned();
+    let Some(raw_editor) = env_editor.map(str::trim).filter(|s| !s.is_empty()) else {
+        return fallback_os_open_invocation(path_str);
+    };
+
+    let mut tokens = raw_editor.split_whitespace();
+    let program = tokens.next().unwrap_or(raw_editor).to_string();
+    let mut args: Vec<String> = tokens.map(str::to_owned).collect();
+
+    let stem = Path::new(&program)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let target_line = line.filter(|&n| n > 0);
+
+    match (stem.as_str(), target_line) {
+        ("code" | "code-insiders" | "codium" | "cursor", Some(ln)) => {
+            args.push("--goto".to_string());
+            args.push(format!("{path_str}:{ln}"));
+        }
+        ("subl" | "sublime_text" | "zed", Some(ln)) => {
+            args.push(format!("{path_str}:{ln}"));
+        }
+        ("vim" | "nvim" | "vi" | "nano" | "emacs" | "hx" | "kak", Some(ln)) => {
+            args.push(format!("+{ln}"));
+            args.push(path_str);
+        }
+        _ => args.push(path_str),
+    }
+
+    (program, args)
+}
+
+fn fallback_os_open_invocation(path_str: String) -> (String, Vec<String>) {
+    if cfg!(target_os = "windows") {
+        (
+            "cmd".to_string(),
+            vec![
+                "/C".to_string(),
+                "start".to_string(),
+                String::new(),
+                path_str,
+            ],
+        )
+    } else if cfg!(target_os = "macos") {
+        ("open".to_string(), vec![path_str])
+    } else {
+        ("xdg-open".to_string(), vec![path_str])
+    }
+}
+
+/// Launches the configured external editor (`$VISUAL` / `$EDITOR` / OS fallback) non-blockingly at
+/// `file` (and optional 1-based `line`).
+///
+/// # Errors
+/// Returns an error string when path validation fails or spawning the editor process returns an OS error.
+pub fn open_script_in_external_editor(
+    project_root: &Path,
+    file: &str,
+    line: Option<u32>,
+) -> Result<(), String> {
+    let resolved = resolve_script_disk_path(project_root, file)?;
+    let env_editor = std::env::var("VISUAL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            std::env::var("EDITOR")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        });
+    let (program, args) =
+        resolve_external_editor_invocation(env_editor.as_deref(), &resolved, line);
+    Command::new(&program).args(&args).spawn().map_err(|err| {
+        format!(
+            "Failed launching '{program}' for '{}': {err}",
+            resolved.display()
+        )
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_external_editor_invocation_builds_line_jump_args_per_editor() {
+        let script = Path::new("Scripts/player.rhai");
+
+        let (prog, args) = resolve_external_editor_invocation(Some("code -r"), script, Some(42));
+        assert_eq!(prog, "code");
+        assert_eq!(args, vec!["-r", "--goto", "Scripts/player.rhai:42"]);
+
+        let (prog_vim, args_vim) =
+            resolve_external_editor_invocation(Some("/usr/bin/nvim"), script, Some(18));
+        assert_eq!(prog_vim, "/usr/bin/nvim");
+        assert_eq!(args_vim, vec!["+18", "Scripts/player.rhai"]);
+
+        let (prog_zed, args_zed) = resolve_external_editor_invocation(Some("zed"), script, Some(7));
+        assert_eq!(prog_zed, "zed");
+        assert_eq!(args_zed, vec!["Scripts/player.rhai:7"]);
+
+        // Zero/absent line number opens file without corrupting line flags.
+        let (_, args_no_line) = resolve_external_editor_invocation(Some("code"), script, Some(0));
+        assert_eq!(args_no_line, vec!["Scripts/player.rhai"]);
+    }
+
+    #[test]
+    fn test_resolve_script_disk_path_rejects_empty_traversal_and_missing_files() {
+        let root = std::env::temp_dir();
+        assert!(resolve_script_disk_path(&root, "").is_err());
+        assert!(resolve_script_disk_path(&root, "../etc/passwd").is_err());
+        assert!(resolve_script_disk_path(&root, "nonexistent_aeon_script_42.rhai").is_err());
+    }
+
+    #[test]
+    fn test_configure_script_backends_executes_rhai_debug_lines_and_cursor_lock() {
+        use ae_audio::AudioManager;
+        use ae_core::events::DynamicEventBus;
+        use ae_plugin_api::{ScriptAttachment, ScriptLanguageKind, ScriptStack};
+        use ae_scripting::{ScriptPlatformExecutor, ScriptTickInputs};
+
+        struct DummyPlatform {
+            cursor_locked: Option<bool>,
+        }
+        impl ScriptPlatformExecutor for DummyPlatform {
+            fn spawn_prefab(
+                &mut self,
+                _world: &mut ae_ecs::World,
+                _reserved_root: ae_ecs::Entity,
+                _path: &str,
+                _position: [f32; 3],
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn play_audio(&mut self, _clip_path: &str, _volume: f32, _pitch: f32) {}
+            fn set_cursor_locked(&mut self, locked: bool) {
+                self.cursor_locked = Some(locked);
+            }
+        }
+
+        let mut sim = SimulationHost::new(AudioManager::new(), None);
+        configure_script_backends(&mut sim, WasmVmPreference::Auto);
+
+        let mut world = ae_ecs::World::new();
+        let mut stack = ScriptStack::new();
+        stack.push(ScriptAttachment::new(
+            1,
+            "Scripts/debug_cursor.rhai",
+            ScriptLanguageKind::Rhai,
+        ));
+        world.spawn((stack,));
+
+        let mut bus = DynamicEventBus::new();
+        let mut platform = DummyPlatform {
+            cursor_locked: None,
+        };
+        let mut loader = |path: &str, _lang: ScriptLanguageKind| -> Option<Vec<u8>> {
+            (path == "Scripts/debug_cursor.rhai").then(|| {
+                br#"
+                    fn on_update(dt) {
+                        debug_draw_line(vec3(0.0, 0.0, 0.0), vec3(1.0, 2.0, 3.0), vec3(1.0, 0.25, 0.0));
+                        set_cursor_locked(true);
+                    }
+                "#
+                .to_vec()
+            })
+        };
+
+        sim.script_manager.step_variable_frame(
+            &mut ScriptTickInputs {
+                world: &mut world,
+                physics: None,
+                input: None,
+                event_bus: &mut bus,
+                platform: Some(&mut platform),
+            },
+            &mut loader,
+            1.0 / 60.0,
+        );
+
+        assert_eq!(platform.cursor_locked, Some(true));
+        let lines = sim.script_manager.take_debug_line_vertices();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].position, [0.0, 0.0, 0.0]);
+        assert_eq!(lines[1].position, [1.0, 2.0, 3.0]);
+    }
+}

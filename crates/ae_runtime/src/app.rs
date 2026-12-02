@@ -36,6 +36,7 @@ pub struct RuntimeSession {
     world_info: LoadedRuntimeWorld,
     mouse_sensitivity: f32,
     start_instant: std::time::Instant,
+    script_cursor_lock_override: Option<bool>,
     is_cursor_grabbed: bool,
     should_exit: bool,
 }
@@ -112,6 +113,7 @@ impl RuntimeSession {
         audio_manager.set_vfs_provider(Some(Arc::clone(streaming.vfs())));
 
         let mut sim = SimulationHost::new(audio_manager, Some(streaming));
+        ae_app::configure_script_backends(&mut sim, ae_app::WasmVmPreference::Wasmi);
         sim.physics_world = physics_world;
 
         let core = CoreWorld::with_loaded(world, input, world_info.world_guid);
@@ -125,6 +127,7 @@ impl RuntimeSession {
             world_info,
             mouse_sensitivity: 0.005,
             start_instant: std::time::Instant::now(),
+            script_cursor_lock_override: None,
             is_cursor_grabbed: false,
             should_exit: false,
         })
@@ -171,16 +174,23 @@ impl RuntimeSession {
             },
         );
 
+        if let Some(locked) = self.sim.take_script_cursor_lock_request() {
+            self.script_cursor_lock_override = Some(locked);
+            if !pause_transition.is_paused() {
+                self.set_cursor_grab(locked);
+            }
+        }
+
         match pause_transition {
             PauseTransition::EnteredPause => self.set_cursor_grab(false),
-            PauseTransition::ExitedPause
-                if self
-                    .sim
-                    .camera_wants_cursor_lock(&self.core.world, self.world_info.is_2d) =>
-            {
-                self.set_cursor_grab(true);
+            PauseTransition::ExitedPause => {
+                let locked = self.script_cursor_lock_override.unwrap_or_else(|| {
+                    self.sim
+                        .camera_wants_cursor_lock(&self.core.world, self.world_info.is_2d)
+                });
+                self.set_cursor_grab(locked);
             }
-            PauseTransition::ExitedPause | PauseTransition::Unchanged { .. } => {}
+            PauseTransition::Unchanged { .. } => {}
         }
 
         self.render_frame();

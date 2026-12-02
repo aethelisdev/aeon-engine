@@ -4,5 +4,7 @@
 //! WGPU collider debug wireframe overlay renderer.
 
 pub mod renderer;
+#[cfg(test)]
+mod tests;
 
 pub use renderer::{DebugCollectParams, DebugRenderer, debug_line_vertex_layout};

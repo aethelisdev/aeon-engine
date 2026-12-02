@@ -51,6 +51,7 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
     }
     engine.window.mode = mode;
     engine.window.previous_mode = mode;
+    engine.scripting.reset_for_mode_transition();
     engine
         .sim
         .reset_for_mode_transition(&mut engine.core.world, &engine.render.asset_manager);
@@ -88,6 +89,7 @@ fn start_project_export(engine: &mut EditorSession, req: ae_export::ExportReques
 }
 
 fn resume_paused_game(engine: &mut EditorSession) {
+    engine.sim.set_editor_paused(false);
     if !engine.sim.state_manager.is_paused() {
         return;
     }
@@ -100,10 +102,11 @@ fn resume_paused_game(engine: &mut EditorSession) {
         0.0,
     );
     pop_cmd.apply(&mut engine.core.world);
-    if engine
-        .sim
-        .camera_wants_cursor_lock(&engine.core.world, engine.render.dimension_mode.is_2d())
-    {
+    if engine.scripting.effective_cursor_lock(
+        &engine.sim,
+        &engine.core.world,
+        engine.render.dimension_mode.is_2d(),
+    ) {
         engine.set_cursor_grab(true);
     }
     engine.core.input.clear_mouse_delta();
@@ -159,6 +162,26 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         EngineUiAction::ResumeGame => {
             resume_paused_game(engine);
             (true, true)
+        }
+        EngineUiAction::SetPlayPaused(paused) => {
+            engine.sim.set_editor_paused(paused);
+            if paused {
+                engine.set_cursor_grab(false);
+            }
+            (false, true)
+        }
+        EngineUiAction::StepPlayFrame => {
+            let stepped = engine.step_editor_single_play_frame();
+            (stepped, stepped)
+        }
+        EngineUiAction::OpenScriptAtLine { path, line } => {
+            if let Err(err) = engine.scripting.open_source_at_line(&path, line) {
+                log::warn!("{err}");
+                engine
+                    .ui
+                    .set_status_message(err, irisui::prelude::Color::RED);
+            }
+            (false, false)
         }
         EngineUiAction::Undo => {
             ae_editor::history::undo(&mut engine.editor, &mut engine.core.world);

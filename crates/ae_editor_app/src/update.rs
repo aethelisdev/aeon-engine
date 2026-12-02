@@ -22,6 +22,14 @@ impl EditorSession {
         crate::actions::asset_import::poll_async_imports(self);
 
         self.poll_texture_hot_reload();
+        if let Some(msg) = self.scripting.poll_hot_reload(
+            &mut self.sim,
+            &self.core.world,
+            self.core.time.frame_count,
+        ) {
+            self.ui
+                .set_status_message(msg, irisui::prelude::Color::rgb(0.0, 0.898, 1.0));
+        }
 
         let world_ref = &self.core.world;
         self.editor
@@ -97,16 +105,69 @@ impl EditorSession {
                 tick_scripts: true,
             },
         );
+        self.flush_script_logs_to_logger();
+        if let Some(locked) = self.sim.take_script_cursor_lock_request() {
+            self.scripting.script_cursor_lock_override = Some(locked);
+            if !pause_transition.is_paused() {
+                self.set_cursor_grab(locked);
+            }
+        }
         match pause_transition {
             PauseTransition::EnteredPause => self.set_cursor_grab(false),
-            PauseTransition::ExitedPause
-                if self
-                    .sim
-                    .camera_wants_cursor_lock(&self.core.world, self.render.is_2d()) =>
-            {
-                self.set_cursor_grab(true);
+            PauseTransition::ExitedPause => {
+                let locked = self.scripting.effective_cursor_lock(
+                    &self.sim,
+                    &self.core.world,
+                    self.render.is_2d(),
+                );
+                self.set_cursor_grab(locked);
             }
-            PauseTransition::ExitedPause | PauseTransition::Unchanged { .. } => {}
+            PauseTransition::Unchanged { .. } => {}
+        }
+    }
+
+    pub(crate) fn step_editor_single_play_frame(&mut self) -> bool {
+        if self.window.mode != EngineMode::Play {
+            return false;
+        }
+        let save_dir = std::path::PathBuf::from("Saved").join("SaveGames");
+        let play_time_secs = self.core.time.total_time as u64;
+        let stepped = self.sim.step_single_frame(
+            &mut self.core,
+            &mut self.render,
+            &PlayFrameParams {
+                mouse_sensitivity: self.editor.config.mouse_sensitivity,
+                save_games_dir: &save_dir,
+                cell_size: ae_scene::DEFAULT_WORLD_CELL_SIZE,
+                play_time_secs,
+                streaming_budget_per_frame: 4,
+                tick_scripts: true,
+            },
+            None,
+        );
+        if stepped {
+            self.flush_script_logs_to_logger();
+            if let Some(locked) = self.sim.take_script_cursor_lock_request() {
+                self.scripting.script_cursor_lock_override = Some(locked);
+            }
+        }
+        stepped
+    }
+
+    fn flush_script_logs_to_logger(&mut self) {
+        for entry in self.sim.script_manager.drain_logs() {
+            let loc = match (&entry.source_file, entry.source_line) {
+                (Some(file), Some(line)) => format!(" [{file}:{line}]"),
+                (Some(file), None) => format!(" [{file}]"),
+                _ => String::new(),
+            };
+            match entry.level {
+                ae_app::ScriptLogLevel::Info => log::info!("[Script]{loc} {}", entry.message),
+                ae_app::ScriptLogLevel::Warn => log::warn!("[Script]{loc} {}", entry.message),
+                ae_app::ScriptLogLevel::Error => {
+                    log::error!("[Script]{loc} {}", entry.message);
+                }
+            }
         }
     }
 

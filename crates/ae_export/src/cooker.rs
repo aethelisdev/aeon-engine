@@ -14,7 +14,8 @@ use ae_world::{
     AlignedBuffer, AssetGuid, AssetKind, CookedAlphaMode, CookedMesh, CookedMipLevel,
     CookedSubmesh, CookedTexture, CookedTextureFormat, PakBuilder, PakCodec,
     ProjectWorkspaceLayout, TargetTextureProfile, compute_asset_content_hash,
-    read_cached_cook_bytes, write_cached_cook_bytes,
+    decode_script_data_auto, encode_script_data_binary, read_cached_cook_bytes,
+    write_cached_cook_bytes,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -168,18 +169,23 @@ fn cook_single_asset(
 
     let (final_bytes, entry_codec) = match cook_ext_for_kind(asset.kind) {
         Some(ext) => {
+            let pak_codec = match asset.kind {
+                // Binary ScriptData envelopes do not pre-compress sections; allow .aepak block LZ4.
+                AssetKind::ScriptData => codec,
+                // Mesh/texture/audio cooked blobs already use internal LZ4 compression.
+                _ => PakCodec::Raw,
+            };
             if let Some(cached) =
                 read_cached_cook_bytes(intermediate_dir, profile, content_hash, ext)
             {
                 cache_hits.fetch_add(1, Ordering::Relaxed);
-                // Cooked envelopes already store LZ4-compressed sections; store Raw in pak to avoid double-compression
-                (cached, PakCodec::Raw)
+                (cached, pak_codec)
             } else {
                 let cooked = encode_cooked_asset(asset, &raw_bytes, profile)?;
                 let _ =
                     write_cached_cook_bytes(intermediate_dir, profile, content_hash, ext, &cooked)?;
                 cooked_fresh.fetch_add(1, Ordering::Relaxed);
-                (cooked, PakCodec::Raw)
+                (cooked, pak_codec)
             }
         }
         None => {
@@ -202,6 +208,7 @@ const fn cook_ext_for_kind(kind: AssetKind) -> Option<&'static str> {
         AssetKind::Model => Some("ckmesh"),
         AssetKind::Texture => Some("cktex"),
         AssetKind::Audio => Some("ckaud"),
+        AssetKind::ScriptData => Some("ckdata"),
         _ => None,
     }
 }
@@ -244,6 +251,17 @@ fn encode_cooked_asset(
                 }
             })?;
             Ok(cooked.encode()?)
+        }
+        AssetKind::ScriptData => {
+            let parsed =
+                decode_script_data_auto(raw_bytes).map_err(|err| ExportError::AssetCookFailed {
+                    asset: asset.virtual_path.clone(),
+                    reason: err.to_string(),
+                })?;
+            encode_script_data_binary(&parsed).map_err(|err| ExportError::AssetCookFailed {
+                asset: asset.virtual_path.clone(),
+                reason: err.to_string(),
+            })
         }
         _ => Ok(raw_bytes.to_vec()),
     }

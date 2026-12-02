@@ -15,10 +15,14 @@ pub mod plugins;
 pub mod render_host;
 pub mod schedule;
 #[cfg(feature = "gameplay")]
+pub mod scripting_host;
+#[cfg(feature = "gameplay")]
 pub mod simulation;
 #[cfg(feature = "gameplay")]
 pub mod simulation_host;
 
+#[cfg(feature = "scripting")]
+pub use ae_scripting::{ScriptLogEntry, ScriptLogLevel};
 pub use app::AeApp;
 #[cfg(feature = "gameplay")]
 pub use behavior_runner::{
@@ -33,6 +37,17 @@ pub use render_host::prepare_2d_overlay;
 #[cfg(feature = "rendering")]
 pub use render_host::{PreparedRenderScene, RenderHost, empty_render_scene};
 pub use schedule::{AppPhase, AppSchedule, AppSystemFn};
+#[cfg(feature = "script-live-compiler")]
+pub use scripting_host::{
+    CompileBatchResult, CompileDiagnosticSeverity, CompiledWasmArtifact, LiveCompileEvent,
+    LiveCompilerConfig, LiveScriptCompiler, ScriptCompileDiagnostic,
+};
+#[cfg(feature = "script-wasmi")]
+pub use scripting_host::{ScriptWorkspacePaths, WasmVmPreference, configure_script_backends};
+#[cfg(feature = "gameplay")]
+pub use scripting_host::{
+    open_script_in_external_editor, resolve_external_editor_invocation, resolve_script_disk_path,
+};
 #[cfg(feature = "gameplay")]
 pub use simulation::{
     PlayerMovementParams, SaveLoadDispatchContext, apply_runtime_save_snapshot,

@@ -70,7 +70,7 @@ impl EditorSession {
             (empty_set, None)
         };
         let physics_active =
-            self.window.mode == EngineMode::Play && !self.sim.state_manager.is_paused();
+            self.window.mode == EngineMode::Play && !self.sim.is_simulation_paused();
         let prepared = self.render.prepare_scene(
             &mut self.core.world,
             &mut self.core.resources,
@@ -96,10 +96,10 @@ impl EditorSession {
         );
 
         let has_gizmo_overlay = self.prepare_edit_gizmo_overlay(render_enabled, is_2d);
-        if render_enabled && self.window.mode == EngineMode::Edit {
-            self.gizmos
-                .debug
-                .collect_lines(ae_gizmos_render::DebugCollectParams {
+        if render_enabled {
+            let include_colliders = self.window.mode == EngineMode::Edit;
+            self.gizmos.debug.collect_lines_with_scripts(
+                ae_gizmos_render::DebugCollectParams {
                     device: &self.render.render_state.device,
                     queue: &self.render.render_state.queue,
                     world: &self.core.world,
@@ -107,8 +107,11 @@ impl EditorSession {
                     view_proj: self.render.camera.build_view_projection_matrix(),
                     selected_entities: &self.editor.selected_entities[..],
                     show_all_colliders: self.editor.show_all_colliders,
-                });
-            if !is_2d {
+                },
+                include_colliders,
+                self.sim.script_debug_lines(),
+            );
+            if include_colliders && !is_2d {
                 let vp_rect = self.render.render_state.last_viewport_rect;
                 let vp_w = (vp_rect.max_x - vp_rect.min_x).max(1.0);
                 let vp_h = (vp_rect.max_y - vp_rect.min_y).max(1.0);
@@ -143,8 +146,10 @@ impl EditorSession {
         if let Some(ref so) = sprite_overlay {
             overlays.push(so);
         }
-        if render_enabled && self.window.mode == EngineMode::Edit {
+        if render_enabled && self.gizmos.debug.has_vertices() {
             overlays.push(&self.gizmos.debug);
+        }
+        if render_enabled && self.window.mode == EngineMode::Edit {
             if !is_2d {
                 editor_overlays.push(&self.gizmos.billboards);
             }
@@ -374,10 +379,12 @@ impl EditorSession {
 
     fn sync_play_cursor_grab(&mut self) {
         let should_grab = self.window.mode == EngineMode::Play
-            && !self.sim.state_manager.is_paused()
-            && self
-                .sim
-                .camera_wants_cursor_lock(&self.core.world, self.render.is_2d());
+            && !self.sim.is_simulation_paused()
+            && self.scripting.effective_cursor_lock(
+                &self.sim,
+                &self.core.world,
+                self.render.is_2d(),
+            );
         if should_grab && !self.window.is_cursor_grabbed {
             self.set_cursor_grab(true);
         } else if !should_grab && self.window.is_cursor_grabbed {

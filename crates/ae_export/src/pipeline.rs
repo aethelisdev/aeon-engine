@@ -332,4 +332,132 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn test_export_pipeline_packs_wasm_rhai_and_cooked_aedata_and_skips_build_dirs() {
+        use ae_plugin_api::{
+            ScriptAttachment, ScriptDataAsset, ScriptDataValue, ScriptLanguageKind,
+            ScriptPropertyValue, ScriptStack,
+        };
+        use ae_world::{
+            ComponentRecord, PakFileVfsProvider, SCRIPT_DATA_MAGIC, ScriptDataCache, WorldDocument,
+            encode_script_data_json_pretty,
+        };
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("ae_export_scripts_{nanos}"));
+        let layout = ProjectWorkspaceLayout::new(&root);
+        layout.ensure_directories().expect("ensure dirs");
+
+        std::fs::write(
+            root.join("aeon_project.json"),
+            br#"{"name":"ScriptPack","entry_scene":"Worlds/MainWorld/world.aeworld","is_2d":false}"#,
+        )
+        .expect("write project json");
+
+        // Author .wasm, .rhai, and JSON .aedata (including nested .aedata ref) + excluded dirs.
+        std::fs::create_dir_all(layout.content_dir().join("Data")).expect("mkdir data");
+        let nested_data = encode_script_data_json_pretty(
+            &ScriptDataAsset::new("AmmoType").with_field("caliber", ScriptDataValue::Int(9)),
+        )
+        .expect("encode ammo");
+        std::fs::write(layout.content_dir().join("Data/ammo.aedata"), nested_data)
+            .expect("write ammo");
+
+        let weapon_data = encode_script_data_json_pretty(
+            &ScriptDataAsset::new("WeaponStats")
+                .with_field("damage", ScriptDataValue::Float(55.0))
+                .with_field(
+                    "ammo_ref",
+                    ScriptDataValue::AssetPath("Content/Data/ammo.aedata".to_string()),
+                ),
+        )
+        .expect("encode weapon");
+        std::fs::write(layout.content_dir().join("Data/rifle.aedata"), weapon_data)
+            .expect("write rifle");
+
+        std::fs::write(layout.scripts_dir().join("mover.wasm"), b"\0asm\x01\0\0\0")
+            .expect("write wasm");
+        std::fs::write(
+            layout.scripts_dir().join("enemy_ai.rhai"),
+            b"fn ae_update(dt) {}",
+        )
+        .expect("write rhai");
+
+        let excluded_target = layout.script_target_dir().join("debug");
+        std::fs::create_dir_all(&excluded_target).expect("mkdir excluded target");
+        std::fs::write(excluded_target.join("noise.wasm"), b"\0asm").expect("write noise wasm");
+
+        let mut stack = ScriptStack::new();
+        let mut att = ScriptAttachment::new(1, "Scripts/mover.wasm", ScriptLanguageKind::Wasm);
+        att.overrides.insert(
+            "stats".to_string(),
+            ScriptPropertyValue::AssetPath("Content/Data/rifle.aedata".to_string()),
+        );
+        stack.push(att);
+        stack.push(ScriptAttachment::new(
+            2,
+            "Scripts/enemy_ai.rhai",
+            ScriptLanguageKind::Rhai,
+        ));
+
+        let mut ids = GuidGenerator::from_seed(303);
+        let mut doc = WorldDocument::new(ids.next_entity_guid(), false, 128.0);
+        let mut ent = EntityRecord::new(ids.next_entity_guid(), None);
+        ent.components
+            .push(ComponentRecord::from_value("ScriptStack", 1, &stack).expect("encode stack"));
+        doc.insert_entity_at([0.0, 0.0, 0.0], ent);
+        doc.save_partitioned_dir(&layout.worlds_dir().join("MainWorld"), None)
+            .expect("save world");
+
+        let out_dir = root.join("dist_scripts");
+        let outcome = run_export_pipeline(
+            &ExportRequest {
+                project_root: root.clone(),
+                selected_worlds: Vec::new(),
+                target: ExportTarget::LinuxX86_64,
+                compression: CookCompressionProfile::FastLz4,
+                output_dir: out_dir,
+                build_binary: false,
+                workspace_root: None,
+            },
+            |_| {},
+        )
+        .expect("export scripts and data");
+
+        assert_eq!(outcome.summary.total_assets, 4);
+        assert!(outcome.warnings.is_empty());
+
+        let pak_reader = open_pak_file(&outcome.pak_path).expect("open game.aepak");
+        let entries: Vec<String> = pak_reader
+            .index()
+            .entries
+            .iter()
+            .map(|e| e.virtual_path.clone())
+            .collect();
+        assert!(entries.contains(&"Scripts/mover.wasm".to_string()));
+        assert!(entries.contains(&"Scripts/enemy_ai.rhai".to_string()));
+        assert!(entries.contains(&"Content/Data/rifle.aedata".to_string()));
+        assert!(entries.contains(&"Content/Data/ammo.aedata".to_string()));
+        assert!(!entries.iter().any(|p| p.contains("noise.wasm")));
+
+        let vfs = PakFileVfsProvider::open(&outcome.pak_path).expect("mount pak vfs");
+        let raw_rifle = ae_world::VfsProvider::read_bytes(&vfs, "Content/Data/rifle.aedata")
+            .expect("read cooked rifle.aedata");
+        assert!(raw_rifle.starts_with(&SCRIPT_DATA_MAGIC));
+
+        let mut cache = ScriptDataCache::new();
+        let cached_rifle = cache
+            .load_from_vfs(&vfs, "Content/Data/rifle.aedata")
+            .expect("decode rifle via ScriptDataCache");
+        let cached_ammo = cache
+            .load_from_vfs(&vfs, "Content/Data/ammo.aedata")
+            .expect("decode ammo via ScriptDataCache");
+        assert_eq!(cached_rifle.get_f32("damage"), Some(55.0));
+        assert_eq!(cached_ammo.get_i64("caliber"), Some(9));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

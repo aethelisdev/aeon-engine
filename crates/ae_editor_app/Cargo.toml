@@ -11,7 +11,7 @@ mcp = ["dep:ae_mcp"]
 editor-dialogs = ["dep:rfd"]
 
 [dependencies]
-ae_app = { workspace = true }
+ae_app = { workspace = true, features = ["script-wasmtime", "script-live-compiler"] }
 winit = "0.30.13"
 wgpu = "30.0.2"
 pollster = { workspace = true }

@@ -95,6 +95,13 @@ pub struct SimulationHost {
     pub streaming: Option<RuntimeStreamingManager>,
     /// Active VFS backend used to load script bytes and prefabs requested by scripts.
     active_vfs: Option<Arc<dyn VfsProvider>>,
+    /// Zero-copy shared `.aedata` cache preloaded on demand across scripting runtimes.
+    pub script_data_cache: ae_world::ScriptDataCache,
+    /// Editor Play-mode freeze lock allowing Pause + single-frame stepping without triggering
+    /// the in-game pause menu stack (`StateManager`).
+    editor_paused: bool,
+    /// Single-frame script debug wireframe vertices retained across paused inspection frames.
+    last_script_debug_lines: Vec<ae_gizmos::DebugLineVertex>,
     /// Pending window cursor lock transition requested from gameplay scripts.
     pending_cursor_lock: Option<bool>,
     /// Dirty flag triggering lazy ECS->Rapier resync after structural world edits.
@@ -116,6 +123,9 @@ impl SimulationHost {
             script_manager: ScriptManager::new(),
             streaming,
             active_vfs,
+            script_data_cache: ae_world::ScriptDataCache::new(),
+            editor_paused: false,
+            last_script_debug_lines: Vec::new(),
             pending_cursor_lock: None,
             physics_sync_dirty: false,
             kcc_scratch: Vec::new(),
@@ -126,11 +136,53 @@ impl SimulationHost {
     /// spawns (e.g. workspace disk VFS inside the editor or mounted `.aepak` at runtime).
     pub fn set_vfs_provider(&mut self, vfs: Option<Arc<dyn VfsProvider>>) {
         self.active_vfs = vfs;
+        self.script_data_cache.clear();
+    }
+
+    /// Loads (or returns zero-copy cached `Arc`) a `.aedata` asset using `active_vfs`
+    /// (falling back to workspace disk VFS when `active_vfs` is unset).
+    ///
+    /// # Errors
+    /// Returns [`ae_world::WorldIoError`] on invalid virtual paths, missing files, or decode errors.
+    pub fn load_script_data(
+        &mut self,
+        virtual_path: &str,
+    ) -> ae_world::WorldResult<Arc<ae_world::ScriptDataAsset>> {
+        if let Some(vfs) = self.active_vfs.as_deref() {
+            return self.script_data_cache.load_from_vfs(vfs, virtual_path);
+        }
+        let disk = ae_world::DiskVfsProvider::new(".");
+        self.script_data_cache.load_from_vfs(&disk, virtual_path)
     }
 
     /// Consumes the latest script-triggered cursor lock/unlock transition, if any.
     pub fn take_script_cursor_lock_request(&mut self) -> Option<bool> {
         self.pending_cursor_lock.take()
+    }
+
+    /// Engages or releases the editor Play-mode pause lock cleanly without altering the game's
+    /// internal [`StateManager`] pause menu stack.
+    pub const fn set_editor_paused(&mut self, paused: bool) {
+        self.editor_paused = paused;
+    }
+
+    /// Returns `true` when the editor Play-mode freeze lock is engaged.
+    #[must_use]
+    pub const fn is_editor_paused(&self) -> bool {
+        self.editor_paused
+    }
+
+    /// Returns `true` when simulation is halted either by the editor freeze lock or in-game FSM pause.
+    #[must_use]
+    pub fn is_simulation_paused(&self) -> bool {
+        self.editor_paused || self.state_manager.is_paused()
+    }
+
+    /// Returns the script debug wireframe vertices captured on the most recently executed simulation
+    /// step (retained while paused so `Step Frame` inspection keeps lines visible).
+    #[must_use]
+    pub fn script_debug_lines(&self) -> &[ae_gizmos::DebugLineVertex] {
+        &self.last_script_debug_lines
     }
 
     /// Returns `true` when the active Play-mode [`CameraRig`] (or default 3D mode fallback)
@@ -159,63 +211,66 @@ impl SimulationHost {
             return;
         }
 
-        let default_gameplay = GameplayConfig::default();
-        let is_2d = render.is_2d();
-
         while core.time.consume_fixed_step() {
-            if !run_play_simulation || self.state_manager.is_paused() {
+            if !run_play_simulation || self.is_simulation_paused() {
                 continue;
             }
-            integrate_unconstrained_velocities(&mut core.world, core.time.fixed_time_step);
-
-            let mut state_cmd = EntityCommandBuffer::new();
-            self.state_manager.fixed_update(
-                &mut core.world,
-                &mut core.event_bus,
-                &mut state_cmd,
-                core.time.fixed_time_step,
-            );
-            state_cmd.apply(&mut core.world);
-
-            let gameplay_cfg = core
-                .resources
-                .get::<GameplayConfig>()
-                .unwrap_or(&default_gameplay);
-            step_player_movement(PlayerMovementParams {
-                input: &core.input,
-                world: &mut core.world,
-                physics_world: &mut self.physics_world,
-                camera: &render.camera,
-                is_2d,
-                dt: core.time.fixed_time_step,
-                config: gameplay_cfg,
-                kcc_scratch: &mut self.kcc_scratch,
-            });
-
-            self.physics_world.step(
-                &mut core.world,
-                |handle| {
-                    render
-                        .asset_manager
-                        .get_physics_mesh_data(handle)
-                        .map(|(v, i)| (v.as_slice(), i.as_slice()))
-                },
-                core.time.fixed_time_step,
-                &mut core.event_bus,
-            );
-            self.script_manager
-                .queue_physics_events_from_bus(&core.event_bus);
-            self.script_manager.step_fixed_update(
-                &mut ScriptTickInputs {
-                    world: &mut core.world,
-                    physics: Some(&mut self.physics_world),
-                    input: Some(&core.input),
-                    event_bus: &mut core.event_bus,
-                    platform: None,
-                },
-                core.time.fixed_time_step,
-            );
+            self.run_single_fixed_physics_step(core, render);
         }
+    }
+
+    fn run_single_fixed_physics_step(&mut self, core: &mut CoreWorld, render: &RenderHost) {
+        let default_gameplay = GameplayConfig::default();
+        let is_2d = render.is_2d();
+        integrate_unconstrained_velocities(&mut core.world, core.time.fixed_time_step);
+
+        let mut state_cmd = EntityCommandBuffer::new();
+        self.state_manager.fixed_update(
+            &mut core.world,
+            &mut core.event_bus,
+            &mut state_cmd,
+            core.time.fixed_time_step,
+        );
+        state_cmd.apply(&mut core.world);
+
+        let gameplay_cfg = core
+            .resources
+            .get::<GameplayConfig>()
+            .unwrap_or(&default_gameplay);
+        step_player_movement(PlayerMovementParams {
+            input: &core.input,
+            world: &mut core.world,
+            physics_world: &mut self.physics_world,
+            camera: &render.camera,
+            is_2d,
+            dt: core.time.fixed_time_step,
+            config: gameplay_cfg,
+            kcc_scratch: &mut self.kcc_scratch,
+        });
+
+        self.physics_world.step(
+            &mut core.world,
+            |handle| {
+                render
+                    .asset_manager
+                    .get_physics_mesh_data(handle)
+                    .map(|(v, i)| (v.as_slice(), i.as_slice()))
+            },
+            core.time.fixed_time_step,
+            &mut core.event_bus,
+        );
+        self.script_manager
+            .queue_physics_events_from_bus(&core.event_bus);
+        self.script_manager.step_fixed_update(
+            &mut ScriptTickInputs {
+                world: &mut core.world,
+                physics: Some(&mut self.physics_world),
+                input: Some(&core.input),
+                event_bus: &mut core.event_bus,
+                platform: None,
+            },
+            core.time.fixed_time_step,
+        );
     }
 
     /// Performs lazy ECS-to-Rapier synchronization when [`Self::physics_sync_dirty`] is set,
@@ -269,12 +324,60 @@ impl SimulationHost {
             _ => PauseTransition::Unchanged { is_paused },
         };
 
-        if !is_paused {
+        if !self.is_simulation_paused() {
             self.step_active_play_systems(core, render, params);
         } else {
             core.input.clear_mouse_delta();
         }
 
+        self.finalize_play_frame(core, render, params);
+
+        if self.editor_paused {
+            PauseTransition::Unchanged { is_paused: true }
+        } else {
+            transition
+        }
+    }
+
+    /// Executes exactly one deterministic simulation step (physics + variable systems + scripts)
+    /// while Play mode is locked in Pause, then immediately re-engages the pause lock.
+    ///
+    /// Returns `false` safely without double-stepping if simulation is not currently paused.
+    pub fn step_single_frame(
+        &mut self,
+        core: &mut CoreWorld,
+        render: &mut RenderHost,
+        params: &PlayFrameParams<'_>,
+        step_dt: Option<f32>,
+    ) -> bool {
+        if !self.is_simulation_paused() {
+            return false;
+        }
+        let dt = step_dt
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(core.time.fixed_time_step)
+            .clamp(1e-5, 0.1);
+        core.time.tick_with_delta(dt);
+
+        if core.event_bus.is_module_enabled(EngineModule::Physics) {
+            while core.time.consume_fixed_step() {
+                self.run_single_fixed_physics_step(core, render);
+            }
+        } else {
+            while core.time.consume_fixed_step() {}
+        }
+
+        self.step_active_play_systems(core, render, params);
+        self.finalize_play_frame(core, render, params);
+        true
+    }
+
+    fn finalize_play_frame(
+        &mut self,
+        core: &mut CoreWorld,
+        render: &mut RenderHost,
+        params: &PlayFrameParams<'_>,
+    ) {
         if process_save_load_requests(&mut SaveLoadDispatchContext {
             save_games_dir: params.save_games_dir,
             world_guid: core.active_world_guid,
@@ -296,8 +399,6 @@ impl SimulationHost {
             &mut render.asset_manager,
             core.time.delta_time,
         );
-
-        transition
     }
 
     fn step_active_play_systems(
@@ -392,6 +493,7 @@ impl SimulationHost {
                 &mut loader,
                 core.time.delta_time,
             );
+            self.last_script_debug_lines = self.script_manager.take_debug_line_vertices();
         }
     }
 
@@ -408,6 +510,8 @@ impl SimulationHost {
     /// Resets transient HUD, state machine, and Rapier poses when switching Edit ↔ Play modes.
     pub fn reset_for_mode_transition(&mut self, world: &mut World, asset_manager: &AssetManager) {
         self.script_manager.reset_for_mode_transition();
+        self.editor_paused = false;
+        self.last_script_debug_lines.clear();
         self.pending_cursor_lock = None;
         self.in_game_hud.reset(world);
         self.state_manager = StateManager::new();
@@ -567,5 +671,20 @@ mod tests {
         sync_world_transforms_and_physics(&mut world, &mut grid_2d, &assets, true, &mut physics);
         assert!(!world.has::<TransformDirty>(emblem));
         assert!(grid_2d.cells.is_empty());
+    }
+
+    #[test]
+    fn test_editor_pause_and_step_single_frame_lock_semantics() {
+        let mut sim = SimulationHost::new(AudioManager::new(), None);
+        assert!(!sim.is_simulation_paused());
+        sim.set_editor_paused(true);
+        assert!(sim.is_editor_paused());
+        assert!(sim.is_simulation_paused());
+
+        sim.set_editor_paused(false);
+        assert!(!sim.is_simulation_paused());
+        sim.reset_for_mode_transition(&mut World::new(), &AssetManager::new());
+        assert!(!sim.is_editor_paused());
+        assert!(sim.script_debug_lines().is_empty());
     }
 }

@@ -9,6 +9,7 @@ description = "Asset dependency scanner, parallel Intermediate cooker, 16-byte a
 workspace = true
 
 [dependencies]
+ae_plugin_api = { path = "../ae_plugin_api" }
 ae_world = { workspace = true }
 ae_texture = { path = "../ae_texture" }
 ae_audio = { path = "../ae_audio" }

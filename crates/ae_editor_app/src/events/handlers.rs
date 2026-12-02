@@ -53,11 +53,13 @@ impl EditorSession {
         self.core.input.process_mouse_button_event(button, state);
 
         if self.window.mode == EngineMode::Play
-            && !self.sim.state_manager.is_paused()
+            && !self.sim.is_simulation_paused()
             && state == winit::event::ElementState::Pressed
-            && self
-                .sim
-                .camera_wants_cursor_lock(&self.core.world, self.render.is_2d())
+            && self.scripting.effective_cursor_lock(
+                &self.sim,
+                &self.core.world,
+                self.render.is_2d(),
+            )
         {
             self.set_cursor_grab(true);
         }

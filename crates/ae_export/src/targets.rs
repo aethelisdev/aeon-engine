@@ -162,6 +162,28 @@ fn command_succeeds(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|out| out.status.success())
 }
 
+/// Returns the exact `cargo build` argument list for building `target`'s runtime binary.
+///
+/// Enforces Android ARM64 builds strictly against `ae_runtime_android` (`backend-wasmi`-only
+/// runtime profile without Cranelift/Wasmtime or live file watcher dependencies).
+#[must_use]
+pub fn runtime_cargo_build_args(target: ExportTarget, triple: &str) -> [&str; 7] {
+    let package_name = if target == ExportTarget::AndroidArm64 {
+        "ae_runtime_android"
+    } else {
+        "ae_runtime"
+    };
+    [
+        "build",
+        "--release",
+        "-p",
+        package_name,
+        "--target",
+        triple,
+        "--locked",
+    ]
+}
+
 /// Invokes `cargo build --release -p <runtime_pkg> --target <triple>` inside `workspace_root`
 /// (injecting NDK toolchain variables for Android) and returns the built binary path.
 ///
@@ -179,21 +201,11 @@ pub(crate) fn build_runtime_binary(
     }
 
     let triple = target.cargo_triple();
-    let package_name = if target == ExportTarget::AndroidArm64 {
-        "ae_runtime_android"
-    } else {
-        "ae_runtime"
-    };
+    let args = runtime_cargo_build_args(target, triple);
+    let package_name = args[3];
 
     let mut cmd = Command::new("cargo");
-    cmd.current_dir(workspace_root).args([
-        "build",
-        "--release",
-        "-p",
-        package_name,
-        "--target",
-        triple,
-    ]);
+    cmd.current_dir(workspace_root).args(args);
 
     if target == ExportTarget::AndroidArm64 {
         let android_tools = android_toolchain::detect_android_toolchain();
@@ -230,4 +242,25 @@ pub(crate) fn build_runtime_binary(
     }
 
     Ok(built_bin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_android_target_uses_wasmi_only_runtime_package_without_wasmtime_flags() {
+        let args = runtime_cargo_build_args(
+            ExportTarget::AndroidArm64,
+            ExportTarget::AndroidArm64.cargo_triple(),
+        );
+        assert_eq!(args[3], "ae_runtime_android");
+        assert!(!args.iter().any(|a| a.contains("wasmtime")));
+
+        let linux_args = runtime_cargo_build_args(
+            ExportTarget::LinuxX86_64,
+            ExportTarget::LinuxX86_64.cargo_triple(),
+        );
+        assert_eq!(linux_args[3], "ae_runtime");
+    }
 }
