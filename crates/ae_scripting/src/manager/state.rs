@@ -4,7 +4,7 @@
 //! Internal state types, live cross-script property cache, and shared lookup helpers for
 //! [`crate::ScriptManager`].
 
-use crate::backend::{BackendInstanceHandle, ScriptBackend};
+use crate::backend::ScriptInstance;
 use crate::host_bridge::{ScriptCommand, ScriptHostContext, ScriptPropertyLookup, ScriptReadView};
 use crate::scheduler::HostScheduler;
 use crate::symbols::SymbolInterner;
@@ -38,7 +38,7 @@ pub struct ScriptTickInputs<'a> {
     pub platform: Option<&'a mut dyn crate::command_flush::ScriptPlatformExecutor>,
 }
 
-/// Host-owned state mutated cleanly via split borrows while backend VMs execute.
+/// Host-owned state mutated cleanly via split borrows on the main thread.
 #[derive(Debug)]
 pub struct ScriptHostRuntime {
     /// Interned integer symbol registry shared with all backends.
@@ -125,7 +125,6 @@ impl ScriptPropertyLookup for LivePropertyStore {
     }
 }
 
-#[derive(Debug, Clone)]
 pub(crate) struct ActiveScriptInstance {
     pub entity_bits: u64,
     pub attachment_id: u64,
@@ -134,7 +133,7 @@ pub(crate) struct ActiveScriptInstance {
     pub execution_order: i32,
     pub stack_index: usize,
     pub parallel: bool,
-    pub handle: BackendInstanceHandle,
+    pub instance: Option<Box<dyn ScriptInstance>>,
     pub started: bool,
     pub track_live_props: bool,
     pub status: ScriptRuntimeStatus,
@@ -161,12 +160,13 @@ pub(super) fn build_host_context<'a>(
     self_entity_bits: u64,
     self_attachment_id: u64,
 ) -> ScriptHostContext<'a> {
-    ScriptHostContext {
-        read: ScriptReadView {
+    ScriptHostContext::direct(
+        ScriptReadView {
             world: inputs.world,
             physics: inputs.physics.as_deref(),
             input: inputs.input,
             properties: property_cache,
+            global_symbols: None,
             delta_time: dt,
             fixed_delta_time: host.last_fixed_dt,
             total_time: host.total_time,
@@ -174,13 +174,13 @@ pub(super) fn build_host_context<'a>(
             self_entity_bits,
             self_attachment_id,
         },
-        symbols: &mut host.symbols,
-        scheduler: &mut host.scheduler,
-        commands: &mut host.commands,
-        debug_shapes: &mut host.debug_shapes,
-        logs: &mut host.logs,
-        pending_calls: &mut host.pending_calls,
-    }
+        &mut host.symbols,
+        &mut host.scheduler,
+        &mut host.commands,
+        &mut host.debug_shapes,
+        &mut host.logs,
+        &mut host.pending_calls,
+    )
 }
 
 pub(super) fn find_attachment_overrides(
@@ -203,8 +203,7 @@ pub(super) fn find_attachment_overrides(
 
 pub(super) fn refresh_live_properties_for_instance(
     cache: &mut LivePropertyStore,
-    backend: &mut dyn ScriptBackend,
-    handle: BackendInstanceHandle,
+    instance: &mut dyn ScriptInstance,
     entity_bits: u64,
     attachment_id: u64,
     symbols: &SymbolInterner,
@@ -215,7 +214,7 @@ pub(super) fn refresh_live_properties_for_instance(
         cache.set_property(entity_bits, attachment_id, name, val.clone());
     }
     let mut temp_symbols = SymbolInterner::new();
-    let exported = backend.export_fields(handle, &mut temp_symbols);
+    let exported = instance.export_fields(&mut temp_symbols);
     for (sym, val) in exported.fields {
         if let Some(name) = temp_symbols.resolve(sym).or_else(|| symbols.resolve(sym)) {
             cache.set_property(entity_bits, attachment_id, name, val);

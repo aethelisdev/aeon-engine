@@ -1,157 +1,156 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Backend-agnostic trait interface implemented by sandboxed WASM and embedded Rhai runtimes.
+//! Backend-agnostic trait interfaces implemented by sandboxed WASM and embedded Rhai runtimes.
+//!
+//! [`ScriptBackend`] owns compiled/parsed module caches and constructs owned, `Send`-safe
+//! [`ScriptInstance`] handles that execute cleanly on either main or worker threads without locks.
 
 use crate::host_bridge::ScriptHostContext;
 use crate::scheduler::HostSignal;
+use crate::shard::WorkerOutputShard;
 use crate::symbols::{SymbolId, SymbolInterner};
 use crate::types::{ScriptLifecyclePhase, ScriptPropertyDescriptor, ScriptStateSnapshot};
 use ae_plugin_api::{ScriptLanguageKind, ScriptPropertyValue};
 use std::collections::BTreeMap;
 
-/// Opaque backend-owned instance token stored alongside an entity attachment in [`crate::ScriptManager`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BackendInstanceHandle(pub u64);
-
-/// Common contract implemented by modular scripting runtimes (`ae_scripting_wasm`, `ae_scripting_rhai`).
+/// Owned, isolated script VM/AST instance safe to move across `std::thread::scope` workers.
 ///
-/// Implementations manage their own module/AST caches and isolated per-instance VM memory,
-/// while receiving host-owned state (timers, signals, symbols, world queries) strictly through
-/// [`ScriptHostContext`].
-pub trait ScriptBackend: Send {
-    /// Returns the runtime kind served by this backend.
-    fn language(&self) -> ScriptLanguageKind;
-
-    /// Compiles or parses raw script bytes for `script_path` into the backend module cache.
-    ///
-    /// Used both on initial load and atomic hot-reload swaps without disturbing active instances
-    /// if compilation fails.
-    fn load_module(&mut self, script_path: &str, bytes: &[u8]) -> Result<(), String>;
-
-    /// Creates an isolated script instance bound to `(entity_bits, attachment_id)` for `script_path`.
-    fn instantiate(
-        &mut self,
-        script_path: &str,
-        entity_bits: u64,
-        attachment_id: u64,
-    ) -> Result<BackendInstanceHandle, String>;
-
-    /// Returns reflected property descriptors exported by `script_path`, if any.
-    fn describe_properties(&mut self, script_path: &str) -> Vec<ScriptPropertyDescriptor> {
-        let _ = script_path;
-        Vec::new()
-    }
-
-    /// Captures a schema-resilient key-value snapshot of mutable runtime fields from `instance`.
-    fn export_fields(
-        &mut self,
-        instance: BackendInstanceHandle,
-        symbols: &mut SymbolInterner,
-    ) -> ScriptStateSnapshot {
-        let _ = (instance, symbols);
+/// Dropping a [`ScriptInstance`] disposes all per-entity VM memory via RAII without calling back
+/// into the parent [`ScriptBackend`].
+pub trait ScriptInstance: Send {
+    /// Captures a schema-resilient key-value snapshot of mutable runtime fields from `self`.
+    fn export_fields(&mut self, symbols: &mut SymbolInterner) -> ScriptStateSnapshot {
+        let _ = symbols;
         ScriptStateSnapshot::new()
     }
 
-    /// Restores matching name+type fields from `snapshot` into a newly swapped `instance`.
-    fn import_fields(
+    /// Captures updated exported runtime fields directly into a worker-local [`WorkerOutputShard`]
+    /// using read-only `global_symbols` (zero locks).
+    fn export_fields_into_shard(
         &mut self,
-        instance: BackendInstanceHandle,
-        snapshot: &ScriptStateSnapshot,
-        symbols: &SymbolInterner,
+        global_symbols: &SymbolInterner,
+        shard: &mut WorkerOutputShard,
     ) {
-        let _ = (instance, snapshot, symbols);
+        let mut scratch_symbols = SymbolInterner::new();
+        let snapshot = self.export_fields(&mut scratch_symbols);
+        for (sym, value) in snapshot.fields {
+            if let Some(name) = scratch_symbols
+                .resolve(sym)
+                .or_else(|| global_symbols.resolve(sym))
+            {
+                let mapped = shard.intern_symbol(global_symbols, name);
+                shard.push_live_export(mapped, value);
+            }
+        }
     }
 
-    /// Applies Inspector property overrides onto `instance` (invoked after spawn, reload, or edit).
+    /// Restores matching name+type fields from `snapshot` into `self` after hot-reload.
+    fn import_fields(&mut self, snapshot: &ScriptStateSnapshot, symbols: &SymbolInterner) {
+        let _ = (snapshot, symbols);
+    }
+
+    /// Applies Inspector property overrides onto `self` (invoked after spawn, reload, or edit).
     fn apply_overrides(
         &mut self,
-        instance: BackendInstanceHandle,
         overrides: &BTreeMap<String, ScriptPropertyValue>,
     ) -> Result<(), String> {
-        let _ = (instance, overrides);
+        let _ = overrides;
         Ok(())
     }
 
-    /// Reads the live value of a single named property directly from `instance`, if exposed.
-    fn read_property(
-        &mut self,
-        instance: BackendInstanceHandle,
-        prop_name: &str,
-    ) -> Option<ScriptPropertyValue> {
-        let _ = (instance, prop_name);
+    /// Reads the live value of a single named property directly from `self`, if exposed.
+    fn read_property(&mut self, prop_name: &str) -> Option<ScriptPropertyValue> {
+        let _ = prop_name;
         None
     }
 
     /// Executes a standard lifecycle callback (`Validate`, `Start`, `FixedUpdate`, `Update`,
-    /// `LateUpdate`, `Destroy`) on `instance`.
+    /// `LateUpdate`, `Destroy`) on `self`.
     fn invoke_lifecycle(
         &mut self,
-        instance: BackendInstanceHandle,
         phase: ScriptLifecyclePhase,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String>;
 
-    /// Dispatches a physical collision contact event onto `instance`.
+    /// Dispatches a physical collision contact event onto `self`.
     fn invoke_collision(
         &mut self,
-        instance: BackendInstanceHandle,
         other_bits: u64,
         normal: [f32; 3],
         impulse: f32,
         is_enter: bool,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let _ = (instance, other_bits, normal, impulse, is_enter, ctx);
+        let _ = (other_bits, normal, impulse, is_enter, ctx);
         Ok(())
     }
 
-    /// Dispatches a sensor trigger overlap event onto `instance`.
+    /// Dispatches a sensor trigger overlap event onto `self`.
     fn invoke_trigger(
         &mut self,
-        instance: BackendInstanceHandle,
         other_bits: u64,
         is_enter: bool,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let _ = (instance, other_bits, is_enter, ctx);
+        let _ = (other_bits, is_enter, ctx);
         Ok(())
     }
 
-    /// Dispatches a cross-language host signal onto `instance`.
+    /// Dispatches a cross-language host signal onto `self`.
     fn invoke_signal(
         &mut self,
-        instance: BackendInstanceHandle,
         signal: &HostSignal,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let _ = (instance, signal, ctx);
+        let _ = (signal, ctx);
         Ok(())
     }
 
-    /// Dispatches a due host timer callback onto `instance`.
+    /// Dispatches a due host timer callback onto `self`.
     fn invoke_timer(
         &mut self,
-        instance: BackendInstanceHandle,
         timer_sym: SymbolId,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let _ = (instance, timer_sym, ctx);
+        let _ = (timer_sym, ctx);
         Ok(())
     }
 
     /// Invokes a custom exported or declared script function by `fn_name` with opaque `payload`.
     fn invoke_custom_fn(
         &mut self,
-        instance: BackendInstanceHandle,
         fn_name: &str,
         payload: &[u8],
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<Vec<u8>, String> {
-        let _ = (instance, fn_name, payload, ctx);
+        let _ = (fn_name, payload, ctx);
         Ok(Vec::new())
     }
+}
 
-    /// Disposes VM state owned by `instance` after destruction or prior to hot-reload swap.
-    fn destroy_instance(&mut self, instance: BackendInstanceHandle);
+/// Common runtime factory implemented by scripting backends (`ae_scripting_wasm`, `ae_scripting_rhai`).
+///
+/// Manages compiled/parsed module caches and constructs isolated `Send` [`ScriptInstance`] objects
+/// per attached script entry.
+pub trait ScriptBackend: Send {
+    /// Returns the runtime kind served by this backend.
+    fn language(&self) -> ScriptLanguageKind;
+
+    /// Compiles or parses raw script bytes for `script_path` into the backend module cache.
+    fn load_module(&mut self, script_path: &str, bytes: &[u8]) -> Result<(), String>;
+
+    /// Creates an isolated, owned [`ScriptInstance`] bound to `(entity_bits, attachment_id)`.
+    fn instantiate(
+        &mut self,
+        script_path: &str,
+        entity_bits: u64,
+        attachment_id: u64,
+    ) -> Result<Box<dyn ScriptInstance>, String>;
+
+    /// Returns reflected property descriptors exported by `script_path`, if any.
+    fn describe_properties(&mut self, script_path: &str) -> Vec<ScriptPropertyDescriptor> {
+        let _ = script_path;
+        Vec::new()
+    }
 }

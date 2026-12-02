@@ -17,11 +17,11 @@ pub mod types;
 #[cfg(test)]
 mod tests;
 
-pub use backend::{BackendInstanceHandle, ScriptBackend};
+pub use backend::{ScriptBackend, ScriptInstance};
 pub use command_flush::{
     PlatformSpawnOutcome, ScriptFlushReport, ScriptPlatformExecutor, flush_script_commands,
 };
-pub use host_bridge::{ScriptCommand, ScriptHostContext, ScriptReadView};
+pub use host_bridge::{ScriptCommand, ScriptHostContext, ScriptHostOutput, ScriptReadView};
 pub use manager::{ScriptHostRuntime, ScriptManager, ScriptTickInputs};
 pub use scheduler::{HostScheduler, HostSignal, HostTimer, ScriptScheduleKey};
 pub use shard::{
