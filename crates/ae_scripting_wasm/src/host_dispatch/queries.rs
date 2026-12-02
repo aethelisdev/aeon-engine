@@ -237,6 +237,7 @@ pub fn resolve_world_query(
         physics: read.physics,
         input: read.input,
         properties: read.properties,
+        global_symbols: read.global_symbols,
         delta_time: read.delta_time,
         fixed_delta_time: read.fixed_delta_time,
         total_time: read.total_time,

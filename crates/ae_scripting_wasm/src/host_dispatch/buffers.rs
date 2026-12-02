@@ -9,7 +9,8 @@ use ae_ecs::Entity;
 use ae_input::InputManager;
 use ae_scripting::{
     HostScheduler, HostSignal, ScriptCommand, ScriptCustomCall, ScriptDebugShape,
-    ScriptHostContext, ScriptLogEntry, ScriptLogLevel, ScriptReadView, SymbolId, SymbolInterner,
+    ScriptHostContext, ScriptHostOutput, ScriptLogEntry, ScriptLogLevel, ScriptReadView,
+    ShardSignalOp, ShardTimerOp, SymbolId, SymbolInterner, WorkerOutputShard,
 };
 use bytemuck::bytes_of;
 
@@ -67,6 +68,10 @@ pub struct HostStateBuffer {
     pub logs: Vec<ScriptLogEntry>,
     /// Deferred cross-script custom function calls emitted during execution.
     pub pending_calls: Vec<ScriptCustomCall>,
+    /// Thread-local worker output buffer swapped in when running in Phase 1 parallel mode.
+    pub shard: WorkerOutputShard,
+    /// `true` while executing against a sharded [`ScriptHostOutput::Sharded`] worker context.
+    pub sharded: bool,
     /// Active caller entity packed bits.
     pub self_entity_bits: u64,
     /// Active caller attachment identifier.
@@ -76,24 +81,86 @@ pub struct HostStateBuffer {
 impl HostStateBuffer {
     /// Swaps host-owned runtime collections into `self` prior to executing a guest callback.
     pub fn swap_from_ctx(&mut self, ctx: &mut ScriptHostContext<'_>) {
-        core::mem::swap(&mut self.symbols, ctx.symbols);
-        core::mem::swap(&mut self.scheduler, ctx.scheduler);
-        core::mem::swap(&mut self.commands, ctx.commands);
-        core::mem::swap(&mut self.debug_shapes, ctx.debug_shapes);
-        core::mem::swap(&mut self.logs, ctx.logs);
-        core::mem::swap(&mut self.pending_calls, ctx.pending_calls);
+        match &mut ctx.output {
+            ScriptHostOutput::Direct {
+                symbols,
+                scheduler,
+                commands,
+                debug_shapes,
+                logs,
+                pending_calls,
+            } => {
+                self.sharded = false;
+                core::mem::swap(&mut self.symbols, symbols);
+                core::mem::swap(&mut self.scheduler, scheduler);
+                core::mem::swap(&mut self.commands, commands);
+                core::mem::swap(&mut self.debug_shapes, debug_shapes);
+                core::mem::swap(&mut self.logs, logs);
+                core::mem::swap(&mut self.pending_calls, pending_calls);
+            }
+            ScriptHostOutput::Sharded(shard) => {
+                self.sharded = true;
+                core::mem::swap(&mut self.shard, shard);
+            }
+        }
         self.self_entity_bits = ctx.read.self_entity_bits;
         self.self_attachment_id = ctx.read.self_attachment_id;
     }
 
     /// Restores host-owned runtime collections back into `ctx` after guest completion or trap.
     pub fn swap_back_to_ctx(&mut self, ctx: &mut ScriptHostContext<'_>) {
-        self.swap_from_ctx(ctx);
+        match &mut ctx.output {
+            ScriptHostOutput::Direct {
+                symbols,
+                scheduler,
+                commands,
+                debug_shapes,
+                logs,
+                pending_calls,
+            } => {
+                core::mem::swap(&mut self.symbols, symbols);
+                core::mem::swap(&mut self.scheduler, scheduler);
+                core::mem::swap(&mut self.commands, commands);
+                core::mem::swap(&mut self.debug_shapes, debug_shapes);
+                core::mem::swap(&mut self.logs, logs);
+                core::mem::swap(&mut self.pending_calls, pending_calls);
+            }
+            ScriptHostOutput::Sharded(shard) => {
+                core::mem::swap(&mut self.shard, shard);
+            }
+        }
+        self.sharded = false;
+        self.self_entity_bits = ctx.read.self_entity_bits;
+        self.self_attachment_id = ctx.read.self_attachment_id;
+    }
+
+    fn push_cmd(&mut self, cmd: ScriptCommand) {
+        if self.sharded {
+            self.shard.push_command(cmd);
+        } else {
+            self.commands.push(cmd);
+        }
+    }
+
+    fn push_debug_shape(&mut self, shape: ScriptDebugShape) {
+        if self.sharded {
+            self.shard.push_debug_shape(shape);
+        } else {
+            self.debug_shapes.push(shape);
+        }
+    }
+
+    fn push_log(&mut self, entry: ScriptLogEntry) {
+        if self.sharded {
+            self.shard.push_log(entry);
+        } else {
+            self.logs.push(entry);
+        }
     }
 
     /// Appends an error log attributed to the currently executing attachment.
     pub fn push_error_log(&mut self, message: impl Into<String>, file: Option<String>) {
-        self.logs.push(ScriptLogEntry {
+        self.push_log(ScriptLogEntry {
             level: ScriptLogLevel::Error,
             entity_bits: self.self_entity_bits,
             attachment_id: self.self_attachment_id,
@@ -107,14 +174,18 @@ impl HostStateBuffer {
         &'a mut self,
         read: ScriptReadView<'a>,
     ) -> ScriptHostContext<'a> {
-        ScriptHostContext {
-            read,
-            symbols: &mut self.symbols,
-            scheduler: &mut self.scheduler,
-            commands: &mut self.commands,
-            debug_shapes: &mut self.debug_shapes,
-            logs: &mut self.logs,
-            pending_calls: &mut self.pending_calls,
+        if self.sharded {
+            ScriptHostContext::sharded(read, &mut self.shard)
+        } else {
+            ScriptHostContext::direct(
+                read,
+                &mut self.symbols,
+                &mut self.scheduler,
+                &mut self.commands,
+                &mut self.debug_shapes,
+                &mut self.logs,
+                &mut self.pending_calls,
+            )
         }
     }
 
@@ -141,7 +212,7 @@ impl HostStateBuffer {
                 desired_translation: v,
             },
         };
-        self.commands.push(cmd);
+        self.push_cmd(cmd);
     }
 
     /// Queues overwriting local `Rotation` quaternion `[x, y, z, w]`.
@@ -152,7 +223,7 @@ impl HostStateBuffer {
         let Some(entity) = Entity::from_bits(entity_bits) else {
             return;
         };
-        self.commands.push(ScriptCommand::SetRotationQuat {
+        self.push_cmd(ScriptCommand::SetRotationQuat {
             entity,
             quat: normalize_quat(quat),
         });
@@ -176,7 +247,7 @@ impl HostStateBuffer {
     /// Queues despawning `entity_bits`.
     pub fn queue_despawn(&mut self, entity_bits: u64) {
         if let Some(entity) = Entity::from_bits(entity_bits) {
-            self.commands.push(ScriptCommand::Despawn { entity });
+            self.push_cmd(ScriptCommand::Despawn { entity });
         }
     }
 
@@ -186,20 +257,18 @@ impl HostStateBuffer {
             return;
         };
         if parent_bits == 0 {
-            self.commands.push(ScriptCommand::Unparent { child });
+            self.push_cmd(ScriptCommand::Unparent { child });
         } else if let Some(parent) = Entity::from_bits(parent_bits)
             && child != parent
         {
-            self.commands
-                .push(ScriptCommand::SetParent { child, parent });
+            self.push_cmd(ScriptCommand::SetParent { child, parent });
         }
     }
 
     /// Queues toggling `Hidden` visibility state.
     pub fn queue_set_visible(&mut self, entity_bits: u64, visible: bool) {
         if let Some(entity) = Entity::from_bits(entity_bits) {
-            self.commands
-                .push(ScriptCommand::SetVisible { entity, visible });
+            self.push_cmd(ScriptCommand::SetVisible { entity, visible });
         }
     }
 
@@ -209,7 +278,7 @@ impl HostStateBuffer {
             return;
         }
         if let Some(entity) = Entity::from_bits(entity_bits) {
-            self.commands.push(ScriptCommand::SetLightParams {
+            self.push_cmd(ScriptCommand::SetLightParams {
                 entity,
                 color: [color[0].max(0.0), color[1].max(0.0), color[2].max(0.0)],
                 intensity: intensity.max(0.0),
@@ -236,7 +305,7 @@ impl HostStateBuffer {
             return;
         }
         if let Some(entity) = Entity::from_bits(entity_bits) {
-            self.commands.push(ScriptCommand::SetPbrScalarParams {
+            self.push_cmd(ScriptCommand::SetPbrScalarParams {
                 entity,
                 base_color,
                 metallic: metallic.clamp(0.0, 1.0),
@@ -252,7 +321,7 @@ impl HostStateBuffer {
         if fov_y.is_finite()
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
-            self.commands.push(ScriptCommand::SetCameraFov {
+            self.push_cmd(ScriptCommand::SetCameraFov {
                 entity,
                 fov_y: fov_y.clamp(10.0, 160.0),
             });
@@ -272,7 +341,7 @@ impl HostStateBuffer {
             return;
         };
         if let Ok(text) = read_guest_utf8(mem, ptr, len, max_len) {
-            self.commands.push(ScriptCommand::SetUiText {
+            self.push_cmd(ScriptCommand::SetUiText {
                 entity,
                 text: text.to_owned(),
             });
@@ -284,8 +353,7 @@ impl HostStateBuffer {
         if value.is_finite()
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
-            self.commands
-                .push(ScriptCommand::SetUiProgress { entity, value });
+            self.push_cmd(ScriptCommand::SetUiProgress { entity, value });
         }
     }
 
@@ -293,7 +361,7 @@ impl HostStateBuffer {
     pub fn queue_play_audio(&mut self, clip_sym: u32, volume: f32, pitch: f32) {
         let sym = SymbolId(clip_sym);
         if !sym.is_invalid() && volume.is_finite() && pitch.is_finite() {
-            self.commands.push(ScriptCommand::PlayAudio {
+            self.push_cmd(ScriptCommand::PlayAudio {
                 clip_sym: sym,
                 volume: volume.clamp(0.0, 4.0),
                 pitch: pitch.clamp(0.1, 4.0),
@@ -305,7 +373,7 @@ impl HostStateBuffer {
     pub fn queue_named_event(&mut self, event_sym: u32, payload_f32: f32) {
         let sym = SymbolId(event_sym);
         if !sym.is_invalid() && payload_f32.is_finite() {
-            self.commands.push(ScriptCommand::EmitNamedEvent {
+            self.push_cmd(ScriptCommand::EmitNamedEvent {
                 event_sym: sym,
                 payload_f32,
             });
@@ -314,64 +382,99 @@ impl HostStateBuffer {
 
     /// Queues cursor lock/unlock update.
     pub fn queue_cursor_locked(&mut self, locked: bool) {
-        self.commands.push(ScriptCommand::SetCursorLocked(locked));
+        self.push_cmd(ScriptCommand::SetCursorLocked(locked));
     }
 
     /// Queues targeted or broadcast script signal (`target_bits == 0` broadcasts).
     pub fn queue_signal(&mut self, target_bits: u64, signal_sym: u32, payload: [f32; 4]) {
         if is_finite4(payload) {
-            self.scheduler.push_signal(HostSignal {
+            let signal = HostSignal {
                 sender_bits: self.self_entity_bits,
                 target_bits: (target_bits != 0).then_some(target_bits),
                 signal_sym: SymbolId(signal_sym),
                 payload,
-            });
+            };
+            if self.sharded {
+                self.shard.push_signal_op(ShardSignalOp::Push(signal));
+            } else {
+                self.scheduler.push_signal(signal);
+            }
         }
     }
 
     /// Subscribes or unsubscribes current script attachment from broadcast signal.
     pub fn set_signal_subscription(&mut self, signal_sym: u32, subscribed: bool) {
-        if subscribed {
+        let sym = SymbolId(signal_sym);
+        if self.sharded {
+            let op = if subscribed {
+                ShardSignalOp::Subscribe {
+                    attachment_id: self.self_attachment_id,
+                    signal_sym: sym,
+                }
+            } else {
+                ShardSignalOp::Unsubscribe {
+                    attachment_id: self.self_attachment_id,
+                    signal_sym: sym,
+                }
+            };
+            self.shard.push_signal_op(op);
+        } else if subscribed {
             self.scheduler
-                .subscribe_signal(self.self_attachment_id, SymbolId(signal_sym));
+                .subscribe_signal(self.self_attachment_id, sym);
         } else {
             self.scheduler
-                .unsubscribe_signal(self.self_attachment_id, SymbolId(signal_sym));
+                .unsubscribe_signal(self.self_attachment_id, sym);
         }
     }
 
     /// Schedules, resets, or cancels a host timer on the current script attachment.
     pub fn schedule_timer(&mut self, timer_sym: u32, delay_sec: f32, repeat: bool) {
-        self.scheduler.schedule_timer(
-            self.self_entity_bits,
-            self.self_attachment_id,
-            SymbolId(timer_sym),
-            delay_sec,
-            repeat,
-        );
+        let sym = SymbolId(timer_sym);
+        if self.sharded {
+            self.shard.push_timer_op(ShardTimerOp::Schedule {
+                entity_bits: self.self_entity_bits,
+                attachment_id: self.self_attachment_id,
+                timer_sym: sym,
+                delay_sec,
+                repeat,
+            });
+        } else {
+            self.scheduler.schedule_timer(
+                self.self_entity_bits,
+                self.self_attachment_id,
+                sym,
+                delay_sec,
+                repeat,
+            );
+        }
     }
 
     /// Cancels an active timer on the current script attachment.
     pub fn cancel_timer(&mut self, timer_sym: u32) {
-        self.scheduler.cancel_timer(
-            self.self_entity_bits,
-            self.self_attachment_id,
-            SymbolId(timer_sym),
-        );
+        let sym = SymbolId(timer_sym);
+        if self.sharded {
+            self.shard.push_timer_op(ShardTimerOp::Cancel {
+                entity_bits: self.self_entity_bits,
+                attachment_id: self.self_attachment_id,
+                timer_sym: sym,
+            });
+        } else {
+            self.scheduler
+                .cancel_timer(self.self_entity_bits, self.self_attachment_id, sym);
+        }
     }
 
     /// Pushes a single-frame debug wireframe line segment.
     pub fn queue_debug_line(&mut self, start: [f32; 3], end: [f32; 3], color: [f32; 3]) {
         if is_finite3(start) && is_finite3(end) && is_finite3(color) {
-            self.debug_shapes
-                .push(ScriptDebugShape::Line { start, end, color });
+            self.push_debug_shape(ScriptDebugShape::Line { start, end, color });
         }
     }
 
     /// Pushes a single-frame 3-ring debug wireframe sphere.
     pub fn queue_debug_sphere(&mut self, center: [f32; 3], radius: f32, color: [f32; 3]) {
         if is_finite3(center) && radius.is_finite() && radius > 0.0 && is_finite3(color) {
-            self.debug_shapes.push(ScriptDebugShape::Sphere {
+            self.push_debug_shape(ScriptDebugShape::Sphere {
                 center,
                 radius,
                 color,
@@ -379,10 +482,11 @@ impl HostStateBuffer {
         }
     }
 
-    /// Interns a guest UTF-8 string directly into `self.symbols`.
+    /// Interns a guest UTF-8 string into either shard-local or direct host symbols.
     #[must_use]
     pub fn intern_guest_symbol(&mut self, mem: &[u8], ptr: i32, len: i32, max_len: usize) -> u32 {
         match read_guest_utf8(mem, ptr, len, max_len) {
+            Ok(text) if self.sharded => self.shard.intern_local_only(text).0,
             Ok(text) => self.symbols.intern(text).0,
             Err(_) => SymbolId::INVALID.0,
         }
@@ -405,7 +509,7 @@ impl HostStateBuffer {
             2 => ScriptLogLevel::Error,
             _ => ScriptLogLevel::Info,
         };
-        self.logs.push(ScriptLogEntry {
+        self.push_log(ScriptLogEntry {
             level,
             entity_bits: self.self_entity_bits,
             attachment_id: self.self_attachment_id,
@@ -440,15 +544,15 @@ impl HostStateBuffer {
             {
                 continue;
             }
-            self.commands.push(ScriptCommand::SetPosition {
+            self.push_cmd(ScriptCommand::SetPosition {
                 entity,
                 pos: entry.position,
             });
-            self.commands.push(ScriptCommand::SetRotationQuat {
+            self.push_cmd(ScriptCommand::SetRotationQuat {
                 entity,
                 quat: normalize_quat(entry.rotation_quat),
             });
-            self.commands.push(ScriptCommand::SetScale {
+            self.push_cmd(ScriptCommand::SetScale {
                 entity,
                 scale: entry.scale,
             });
