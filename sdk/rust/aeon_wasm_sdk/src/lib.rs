@@ -41,5 +41,5 @@ pub use world::{
     frame_context, frame_context_ptr, get_children, get_parent, get_position, get_rotation_quat,
     get_scale, get_script_property, get_world_position, host_scratch_ptr, instantiate_prefab,
     intern, is_alive, look_at, set_parent, set_position, set_rotation_euler, set_rotation_quat,
-    set_scale, spawn_empty, spawn_prefab, translate,
+    set_scale, set_tick_hooks, spawn_empty, spawn_prefab, translate,
 };

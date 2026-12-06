@@ -229,6 +229,12 @@ impl ScriptManager {
         phase: ScriptLifecyclePhase,
         dt: f32,
     ) -> bool {
+        if let Some(inst) = self.instances.get(&key)
+            && let Some(owned_ref) = inst.instance.as_ref()
+            && !owned_ref.wants_lifecycle_phase(phase)
+        {
+            return true;
+        }
         self.invoke_on_instance(inputs, key, dt, true, |instance, ctx| {
             instance.invoke_lifecycle(phase, ctx)
         })

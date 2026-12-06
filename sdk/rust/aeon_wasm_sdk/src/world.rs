@@ -327,3 +327,23 @@ pub fn call_script(
     let fn_sym = intern(fn_name);
     ffi::call_script_raw(target.into().0, script_sym, fn_sym, payload)
 }
+
+/// Configures which per-frame lifecycle callbacks (`Update`, `FixedUpdate`, `LateUpdate`) remain
+/// active for the calling script instance.
+///
+/// Disabling unused hooks in `ae_on_start` eliminates host-side `FrameContextSlab` writes,
+/// worker dispatch, and VM entry for passive entities while keeping collisions, signals, timers,
+/// and custom calls active.
+pub fn set_tick_hooks(update: bool, fixed_update: bool, late_update: bool) {
+    let mut mask: i32 = 0;
+    if update {
+        mask |= 1 << 0;
+    }
+    if fixed_update {
+        mask |= 1 << 1;
+    }
+    if late_update {
+        mask |= 1 << 2;
+    }
+    ffi::ae_set_tick_hooks(mask);
+}

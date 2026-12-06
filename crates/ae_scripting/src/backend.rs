@@ -73,6 +73,16 @@ pub trait ScriptInstance: Send {
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String>;
 
+    /// Returns whether this instance currently wants execution during `phase`.
+    ///
+    /// Backends override this to skip phases that lack exported/declared callbacks or were
+    /// dynamically silenced at runtime (e.g. via `set_tick_hooks`), avoiding worker dispatch,
+    /// `FrameContextSlab` writes, and VM entry altogether.
+    fn wants_lifecycle_phase(&self, phase: ScriptLifecyclePhase) -> bool {
+        let _ = phase;
+        true
+    }
+
     /// Dispatches a physical collision contact event onto `self`.
     fn invoke_collision(
         &mut self,

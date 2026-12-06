@@ -153,6 +153,15 @@ impl ScriptManager {
             if mark_started_on_ok && inst.started {
                 continue;
             }
+            if let Some(owned_ref) = inst.instance.as_ref()
+                && !owned_ref.wants_lifecycle_phase(phase)
+            {
+                if mark_started_on_ok {
+                    inst.started = true;
+                    inst.status = ScriptRuntimeStatus::Running;
+                }
+                continue;
+            }
             if !inst.parallel {
                 sequential_keys.push(map_key);
                 continue;

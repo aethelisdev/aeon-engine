@@ -7,6 +7,7 @@ use super::instance::WasmiStoreState;
 use super::linker::{bind_vec3_mut, caller_memory, yield_query};
 use crate::abi_contract::AEON_IMPORT_MODULE;
 use crate::host_dispatch::{HostWorldQuery, Vec3CommandKind};
+use crate::types::WASM_TICK_ALL;
 use wasmi::{Caller, Error, Linker};
 
 /// Binds spatial hierarchy, batch transform exchange, and Rapier3D physics C-ABI imports.
@@ -330,6 +331,17 @@ fn bind_physics(linker: &mut Linker<WasmiStoreState>) -> Result<(), String> {
                     out_ptr,
                     out_cap,
                 }))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+    linker
+        .func_wrap(
+            AEON_IMPORT_MODULE,
+            "ae_set_tick_hooks",
+            |mut caller: Caller<'_, WasmiStoreState>, mask: i32| {
+                let clamped = (mask.max(0) as u32 & u32::from(WASM_TICK_ALL)) as u8;
+                caller.data_mut().tick_mask = clamped;
             },
         )
         .map_err(|e| e.to_string())?;

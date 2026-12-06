@@ -99,6 +99,10 @@ impl ScriptInstance for WasmiInstance {
         Self::read_property(self, prop_name)
     }
 
+    fn wants_lifecycle_phase(&self, phase: ScriptLifecyclePhase) -> bool {
+        Self::wants_lifecycle_phase(self, phase)
+    }
+
     fn invoke_lifecycle(
         &mut self,
         phase: ScriptLifecyclePhase,

@@ -216,3 +216,4 @@ pub(crate) fn ae_debug_draw_sphere(
 ) {
 }
 pub(crate) fn log_at_raw(_level: i32, _msg: &[u8], _file: &[u8], _line: u32) {}
+pub(crate) fn ae_set_tick_hooks(_mask: i32) {}

@@ -8,6 +8,15 @@ use bytemuck::{Pod, Zeroable};
 
 pub use ae_scripting::WasmVmPreference;
 
+/// Lifecycle bitmask bit enabling `ae_on_update` dispatch.
+pub const WASM_TICK_UPDATE: u8 = 1 << 0;
+/// Lifecycle bitmask bit enabling `ae_on_fixed_update` dispatch.
+pub const WASM_TICK_FIXED_UPDATE: u8 = 1 << 1;
+/// Lifecycle bitmask bit enabling `ae_on_late_update` dispatch.
+pub const WASM_TICK_LATE_UPDATE: u8 = 1 << 2;
+/// Lifecycle bitmask enabling all variable/fixed/late per-frame WASM ticks by default.
+pub const WASM_TICK_ALL: u8 = WASM_TICK_UPDATE | WASM_TICK_FIXED_UPDATE | WASM_TICK_LATE_UPDATE;
+
 /// Configurable axis names populated into [`FrameContextSlab`] prior to guest execution.
 ///
 /// Driven by `ActionMap` profile identifiers so projects with custom axis bindings can configure

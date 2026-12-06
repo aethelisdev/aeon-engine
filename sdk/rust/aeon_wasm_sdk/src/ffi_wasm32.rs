@@ -90,6 +90,7 @@ unsafe extern "C" {
     pub(crate) safe fn ae_play_audio(clip_sym: u32, volume: f32, pitch: f32);
     pub(crate) safe fn ae_emit_named_event(event_sym: u32, payload_f32: f32);
     pub(crate) safe fn ae_set_cursor_locked(locked: i32);
+    pub(crate) safe fn ae_set_tick_hooks(mask: i32);
 
     unsafe fn ae_intern(ptr: i32, len: i32) -> u32;
     pub(crate) safe fn ae_is_alive(entity: u64) -> i32;

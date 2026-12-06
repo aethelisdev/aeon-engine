@@ -50,6 +50,13 @@ struct NamedHook {
 }
 
 impl NamedHook {
+    fn has_up_to(&self, max_arity: usize) -> bool {
+        let check = |a: &CallbackArity| {
+            a.has_zero || (max_arity >= 1 && a.has_one) || (max_arity >= 2 && a.has_two)
+        };
+        check(&self.ae_prefixed) || check(&self.plain)
+    }
+
     fn pick(
         &self,
         ae_name: &'static str,
@@ -277,6 +284,17 @@ impl ScriptInstance for RhaiInstance {
 
     fn read_property(&mut self, prop_name: &str) -> Option<ScriptPropertyValue> {
         read_scope_property(&self.scope, prop_name)
+    }
+
+    fn wants_lifecycle_phase(&self, phase: ScriptLifecyclePhase) -> bool {
+        match phase {
+            ScriptLifecyclePhase::Validate => self.hooks.validate.has_up_to(1),
+            ScriptLifecyclePhase::Start => self.hooks.start.has_up_to(1),
+            ScriptLifecyclePhase::FixedUpdate => self.hooks.fixed_update.has_up_to(2),
+            ScriptLifecyclePhase::Update => self.hooks.update.has_up_to(2),
+            ScriptLifecyclePhase::LateUpdate => self.hooks.late_update.has_up_to(2),
+            ScriptLifecyclePhase::Destroy => self.hooks.destroy.has_up_to(1),
+        }
     }
 
     fn invoke_lifecycle(

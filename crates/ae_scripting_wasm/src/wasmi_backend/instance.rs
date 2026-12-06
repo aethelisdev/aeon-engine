@@ -20,7 +20,10 @@ use crate::host_dispatch::buffers::frame_slab_bytes;
 use crate::host_dispatch::{
     HostQueryResult, HostStateBuffer, populate_frame_slab, resolve_world_query,
 };
-use crate::types::WasmSandboxLimits;
+use crate::types::{
+    WASM_TICK_ALL, WASM_TICK_FIXED_UPDATE, WASM_TICK_LATE_UPDATE, WASM_TICK_UPDATE,
+    WasmSandboxLimits,
+};
 use crate::wasm_sections::WasmDebugNames;
 use ae_plugin_api::ScriptPropertyValue;
 use ae_scripting::{
@@ -42,6 +45,8 @@ pub struct WasmiStoreState {
     pub host: HostStateBuffer,
     /// Wasmi linear memory and table growth limiter.
     pub store_limits: StoreLimits,
+    /// Per-instance bitmask controlling `Update`/`FixedUpdate`/`LateUpdate` dispatch.
+    pub tick_mask: u8,
 }
 
 type CollisionEnterFunc = TypedFunc<(u64, u64, f32, f32, f32, f32), ()>;
@@ -143,6 +148,7 @@ impl WasmiInstance {
             limits,
             host: HostStateBuffer::default(),
             store_limits,
+            tick_mask: WASM_TICK_ALL,
         };
         let mut store = Store::new(engine, state);
         store.limiter(|s| &mut s.store_limits);
@@ -330,6 +336,25 @@ impl WasmiInstance {
         )
         .ok()?;
         decode_property_value(payload)
+    }
+
+    /// Returns `true` when `phase` is both exported by the module and enabled in `tick_mask`.
+    pub fn wants_lifecycle_phase(&self, phase: ScriptLifecyclePhase) -> bool {
+        let mask = self.store.data().tick_mask;
+        match phase {
+            ScriptLifecyclePhase::Validate => self.exports.on_validate.is_some(),
+            ScriptLifecyclePhase::Start => self.exports.on_start.is_some(),
+            ScriptLifecyclePhase::FixedUpdate => {
+                self.exports.on_fixed_update.is_some() && (mask & WASM_TICK_FIXED_UPDATE) != 0
+            }
+            ScriptLifecyclePhase::Update => {
+                self.exports.on_update.is_some() && (mask & WASM_TICK_UPDATE) != 0
+            }
+            ScriptLifecyclePhase::LateUpdate => {
+                self.exports.on_late_update.is_some() && (mask & WASM_TICK_LATE_UPDATE) != 0
+            }
+            ScriptLifecyclePhase::Destroy => self.exports.on_destroy.is_some(),
+        }
     }
 
     /// Invokes a standard engine lifecycle callback on this WASM instance.

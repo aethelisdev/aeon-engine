@@ -719,6 +719,105 @@ mod wasmi_tests {
         assert!((vel.x - 10.0).abs() < 1e-4);
     }
 
+    #[test]
+    fn test_set_tick_hooks_silences_update_and_fixed_update_while_keeping_collisions() {
+        let wat = r#"
+        (module
+            (import "aeon" "ae_set_tick_hooks" (func $set_hooks (param i32)))
+            (import "aeon" "ae_translate" (func $translate (param i64 f32 f32 f32)))
+            (memory (export "memory") 1)
+            (func (export "ae_on_start") (param $ent i64)
+                ;; Silence Update(1), FixedUpdate(2), LateUpdate(4) dynamically.
+                (call $set_hooks (i32.const 0))
+            )
+            (func (export "ae_on_update") (param $ent i64) (param $dt f32)
+                (call $translate (local.get $ent) (f32.const 10.0) (f32.const 0.0) (f32.const 0.0))
+            )
+            (func (export "ae_on_fixed_update") (param $ent i64) (param $fdt f32)
+                (call $translate (local.get $ent) (f32.const 0.0) (f32.const 5.0) (f32.const 0.0))
+            )
+            (func (export "ae_on_collision_enter") (param $ent i64) (param $other i64) (param $nx f32) (param $ny f32) (param $nz f32) (param $imp f32)
+                ;; Re-enable Update only via bit 1; FixedUpdate remains silenced.
+                (call $set_hooks (i32.const 1))
+            )
+        )
+        "#;
+        let wasm = parse_wat(wat);
+        let mut world = World::new();
+        let mut stack = ScriptStack::new();
+        stack.push(ScriptAttachment::new(
+            1,
+            "Scripts/silent.wasm",
+            ScriptLanguageKind::Wasm,
+        ));
+        let actor = world.spawn((stack, Position::zero()));
+
+        let mut manager = ScriptManager::new();
+        manager.register_backend(Box::new(WasmiBackend::new()));
+        let mut loader =
+            |p: &str, _k: ScriptLanguageKind| (p == "Scripts/silent.wasm").then(|| wasm.clone());
+        let mut bus = DynamicEventBus::new();
+
+        // Step variable + fixed: Start sets mask=0, so Update and FixedUpdate must NOT translate!
+        manager.step_variable_frame(
+            &mut ScriptTickInputs {
+                world: &mut world,
+                physics: None,
+                input: None,
+                event_bus: &mut bus,
+                platform: None,
+            },
+            &mut loader,
+            0.016,
+        );
+        manager.step_fixed_update(
+            &mut ScriptTickInputs {
+                world: &mut world,
+                physics: None,
+                input: None,
+                event_bus: &mut bus,
+                platform: None,
+            },
+            0.016,
+        );
+        assert_eq!(world.get_copied::<Position>(actor), Ok(Position::zero()));
+
+        // Re-enable Update via CollisionEnter (silenced instance still receives collision events),
+        // then run another frame: Update runs (+10 X), FixedUpdate still suppressed (0 Y).
+        bus.send(CollisionEnter {
+            entity_a: actor,
+            entity_b: actor,
+            contact_point: Some([0.0, 0.0, 0.0]),
+            normal: Some([0.0, 1.0, 0.0]),
+            impulse: 1.0,
+        });
+        manager.queue_physics_events_from_bus(&bus);
+        manager.step_fixed_update(
+            &mut ScriptTickInputs {
+                world: &mut world,
+                physics: None,
+                input: None,
+                event_bus: &mut bus,
+                platform: None,
+            },
+            0.016,
+        );
+        manager.step_variable_frame(
+            &mut ScriptTickInputs {
+                world: &mut world,
+                physics: None,
+                input: None,
+                event_bus: &mut bus,
+                platform: None,
+            },
+            &mut loader,
+            0.016,
+        );
+        assert_eq!(
+            world.get_copied::<Position>(actor),
+            Ok(Position::new(10.0, 0.0, 0.0))
+        );
+    }
 }
 
 #[cfg(feature = "backend-wasmtime")]
