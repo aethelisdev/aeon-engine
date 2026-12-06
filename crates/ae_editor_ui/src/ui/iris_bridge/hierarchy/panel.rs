@@ -33,6 +33,39 @@ pub const fn scene_domain_revision(
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
+/// Retained visibility-gated and Play-throttled scene domain revision tracker for [`EngineUi`].
+#[derive(Debug, Default)]
+pub(crate) struct DomainRevisionTracker {
+    pub(crate) last_revision: u64,
+    last_sync: Option<std::time::Instant>,
+}
+
+impl DomainRevisionTracker {
+    /// Updates and returns cached domain revision, skipping hidden `Hierarchy` passes and
+    /// throttling Play/Paused recalculations to `250 ms`.
+    pub(crate) fn update(
+        &mut self,
+        is_visible: bool,
+        world: &ae_ecs::World,
+        editor_state: &ae_editor::editor_state::EditorState,
+        mode: ae_core::modules::EngineMode,
+        now: std::time::Instant,
+    ) {
+        if !is_visible {
+            return;
+        }
+        if mode != ae_core::modules::EngineMode::Edit
+            && self.last_sync.is_some_and(|prev| {
+                now.duration_since(prev) < std::time::Duration::from_millis(250)
+            })
+        {
+            return;
+        }
+        self.last_sync = Some(now);
+        self.last_revision = scene_domain_revision(world, editor_state);
+    }
+}
+
 impl HierarchyPanelState {
     /// Entrypoint invoked directly by [`irisui::workbench::ScopedPanelRegistry`].
     pub(crate) fn draw_panel(&mut self, scope: &mut UiScope<'_>, ctx: &mut EditorPanelContext<'_>) {

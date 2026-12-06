@@ -9,8 +9,9 @@
 
 use crate::ui::iris_bridge::{
     VIEWPORT_TEXTURE_ID, assets::AssetsPanelState, console::ConsolePanelState,
-    editor_dock_style_with_tokens, inspector::InspectorPanelState, menubar::VIEW_PANEL_IDS,
-    preferences::PreferencesDialogState, theme::ThemePreset, viewport_hud::sync_viewport_play_hud,
+    editor_dock_style_with_tokens, inspector::state::sync_inspector_live_changes,
+    menubar::VIEW_PANEL_IDS, preferences::PreferencesDialogState, theme::ThemePreset,
+    viewport_hud::sync_viewport_play_hud,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::panel_registry::{EditorPanelApp, build_editor_workbench_host};
@@ -36,6 +37,7 @@ pub struct EngineUi {
     pub ui_designer_state: ae_uidesign::UiDesignerState,
     pub(crate) export_modal: ExportDialogState,
     pub(crate) host: WorkbenchHost<EditorPanelApp>,
+    domain_sync: crate::ui::iris_bridge::hierarchy::panel::DomainRevisionTracker,
 }
 
 impl EngineUi {
@@ -52,6 +54,7 @@ impl EngineUi {
             asset_scanner: ae_assets::scanner::BackgroundAssetScanner::new(),
             ui_designer_state: ae_uidesign::UiDesignerState::default(),
             export_modal: ExportDialogState::default(),
+            domain_sync: crate::ui::iris_bridge::hierarchy::panel::DomainRevisionTracker::default(),
         }
     }
 
@@ -72,10 +75,11 @@ impl EngineUi {
             params.models,
             params.textures,
             params.shaders,
-        ) {
+        ) && self.host.is_panel_visible(&PanelId::Assets)
+        {
             self.host.tag_redraw(PanelId::Assets);
         }
-        if self.host.is_panel_open(&PanelId::Console)
+        if self.host.is_panel_visible(&PanelId::Console)
             && self
                 .host
                 .panel_state_mut::<ConsolePanelState>(&PanelId::Console)
@@ -83,24 +87,7 @@ impl EngineUi {
         {
             self.host.tag_redraw(PanelId::Console);
         }
-        if self.host.is_panel_open(&PanelId::Inspector)
-            && !self.host.wants_keyboard_input()
-            && !self.host.ui_inspection_summary().popup_active
-            && self
-                .host
-                .panel_state_mut::<InspectorPanelState>(&PanelId::Inspector)
-                .is_some_and(|inspector| {
-                    inspector.sync_live_changes_at(
-                        params.world,
-                        params.editor_state.primary_selected(),
-                        params.editor_state.component_registry,
-                        std::time::Instant::now(),
-                        std::time::Duration::from_millis(33),
-                    )
-                })
-        {
-            self.host.tag_redraw(PanelId::Inspector);
-        }
+        sync_inspector_live_changes(&mut self.host, &params);
         sync_viewport_play_hud(&mut self.host, &params);
         self.host
             .registry
@@ -126,6 +113,13 @@ impl EngineUi {
         view_panel_mask: u64,
         mut params: EditorUiRenderParams<'_>,
     ) -> ae_camera::ViewportRect {
+        self.domain_sync.update(
+            self.host.is_panel_visible(&PanelId::Hierarchy),
+            params.world,
+            params.editor_state,
+            *params.mode,
+            std::time::Instant::now(),
+        );
         drop(
             self.host.render_frame_with(
                 WorkbenchHostFrameParams {
@@ -139,10 +133,7 @@ impl EngineUi {
                         .editor_state
                         .primary_selected()
                         .map(|e| e.to_bits().get()),
-                    domain_revision: crate::ui::iris_bridge::hierarchy::scene_domain_revision(
-                        params.world,
-                        params.editor_state,
-                    ),
+                    domain_revision: self.domain_sync.last_revision,
                     drag_active: self.asset_browser.drag_payload.is_some(),
                     surface_revision: u64::from(params.viewport_texture_view.is_some()),
                 },

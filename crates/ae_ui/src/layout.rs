@@ -92,6 +92,32 @@ impl UiLayoutResolver {
         mouse_pos: Option<[f32; 2]>,
         _mouse_clicked: bool,
     ) -> Vec<UiDrawCommand> {
+        Self::resolve_draw_commands_with_standalone_texts(
+            world, screen_w, screen_h, mouse_pos, true,
+        )
+    }
+
+    /// Resolves active UI primitives excluding standalone [`UiText`] entities, which retained
+    /// hosts emit as tagged volatile text nodes for zero-rebuild in-place updates.
+    #[must_use]
+    pub fn resolve_non_text_entity_draw_commands(
+        world: &World,
+        screen_w: f32,
+        screen_h: f32,
+        mouse_pos: Option<[f32; 2]>,
+    ) -> Vec<UiDrawCommand> {
+        Self::resolve_draw_commands_with_standalone_texts(
+            world, screen_w, screen_h, mouse_pos, false,
+        )
+    }
+
+    fn resolve_draw_commands_with_standalone_texts(
+        world: &World,
+        screen_w: f32,
+        screen_h: f32,
+        mouse_pos: Option<[f32; 2]>,
+        include_standalone_texts: bool,
+    ) -> Vec<UiDrawCommand> {
         if !screen_w.is_finite() || !screen_h.is_finite() || screen_w <= 0.0 || screen_h <= 0.0 {
             return Vec::new();
         }
@@ -102,7 +128,9 @@ impl UiLayoutResolver {
         Self::emit_progress_bars(world, screen_w, screen_h, &mut commands);
         Self::emit_sliders(world, screen_w, screen_h, &mut commands);
         Self::emit_checkboxes(world, screen_w, screen_h, &mut commands);
-        Self::emit_texts(world, screen_w, screen_h, &mut commands);
+        if include_standalone_texts {
+            Self::emit_texts(world, screen_w, screen_h, &mut commands);
+        }
         Self::emit_images(world, screen_w, screen_h, &mut commands);
         Self::emit_text_inputs(world, screen_w, screen_h, &mut commands);
         commands.sort_by_key(UiDrawCommand::z_index);

@@ -90,3 +90,32 @@ impl InspectorPanelState {
 
 /// Semantic alias for [`InspectorPanelState`].
 pub type InspectorState = InspectorPanelState;
+
+/// Synchronizes visible Inspector live component polling (`33 ms` in Edit, `250 ms` in Play/Paused)
+/// without intermediate bindings in callers.
+pub(crate) fn sync_inspector_live_changes(
+    host: &mut irisui::workbench::WorkbenchHost<crate::ui::panel_registry::EditorPanelApp>,
+    params: &crate::ui::types::EditorUiRenderParams<'_>,
+) {
+    if host.is_panel_visible(&crate::ui::panel_layout::PanelId::Inspector)
+        && !host.wants_keyboard_input()
+        && !host.ui_inspection_summary().popup_active
+        && host
+            .panel_state_mut::<InspectorPanelState>(&crate::ui::panel_layout::PanelId::Inspector)
+            .is_some_and(|inspector| {
+                inspector.sync_live_changes_at(
+                    params.world,
+                    params.editor_state.primary_selected(),
+                    params.editor_state.component_registry,
+                    std::time::Instant::now(),
+                    if *params.mode == ae_core::modules::EngineMode::Edit {
+                        std::time::Duration::from_millis(33)
+                    } else {
+                        std::time::Duration::from_millis(250)
+                    },
+                )
+            })
+    {
+        host.tag_redraw(crate::ui::panel_layout::PanelId::Inspector);
+    }
+}

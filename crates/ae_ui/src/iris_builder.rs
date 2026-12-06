@@ -4,10 +4,14 @@
 //! Declarative Iris UI builders translating gameplay ECS UI commands and pause overlays into
 //! `UiScope` trees shared between the editor Play viewport and standalone runtime player.
 
+use crate::in_game_hud::hud_text_tag;
 use crate::layout::{UiDrawCommand, UiLayoutResolver};
-use ae_plugin_api::UiTextAlignment;
-use irisui_core::{AlignItems, Color, Insets, JustifyContent, Point, Rect, Style, TextAlign};
-use irisui_widgets::{Button, UiScope};
+use ae_ecs::Entity;
+use ae_plugin_api::{UiElement, UiText, UiTextAlignment};
+use irisui_core::{
+    AlignItems, Color, Insets, JustifyContent, Point, Rect, Style, TextAlign, TextWrap,
+};
+use irisui_widgets::{Button, LiveTextProps, UiScope};
 
 /// Semantic tag assigned to the In-Game Pause Menu Resume button.
 pub const TAG_PLAY_RESUME: u64 = 2040;
@@ -15,8 +19,23 @@ pub const TAG_PLAY_RESUME: u64 = 2040;
 /// Semantic tag assigned to the In-Game Pause Menu Exit button.
 pub const TAG_PLAY_EXIT: u64 = 2041;
 
+/// Updates all visible standalone in-game [`UiText`] entities in place on `scope` without
+/// triggering a structural UI tree rebuild or static text glyph shaping.
+pub fn refresh_ingame_ecs_ui_live_texts(scope: &mut UiScope<'_>, world: &ae_ecs::World) {
+    for (entity, elem, text) in world.query::<(Entity, &UiElement, &UiText)>().iter() {
+        if !elem.visible {
+            continue;
+        }
+        scope.update_live_text_colored(
+            hud_text_tag(entity),
+            &text.text,
+            Color::rgba(text.color[0], text.color[1], text.color[2], text.color[3]),
+        );
+    }
+}
+
 /// Builds active in-game ECS UI components (health bars, score labels, panels) into declarative
-/// [`UiScope`] nodes.
+/// [`UiScope`] nodes, registering standalone [`UiText`] HUD entities as tagged volatile text.
 pub fn build_ingame_ecs_ui(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -33,12 +52,82 @@ pub fn build_ingame_ecs_ui(
         cursor_pos.x - viewport_rect.x,
         cursor_pos.y - viewport_rect.y,
     ]);
-    let draw_commands =
-        UiLayoutResolver::resolve_draw_commands(world, screen_w, screen_h, mouse_pos, false);
+    let non_text_cmds = UiLayoutResolver::resolve_non_text_entity_draw_commands(
+        world, screen_w, screen_h, mouse_pos,
+    );
+    let mut text_query = world.query::<(Entity, &UiElement, &UiText)>();
+    let mut text_entities: Vec<(Entity, &UiElement, &UiText)> = text_query
+        .iter()
+        .filter(|(_, elem, _)| elem.visible)
+        .collect();
+    text_entities.sort_by_key(|(_, elem, _)| elem.z_index);
 
-    for cmd in &draw_commands {
-        emit_iris_draw_command(scope, cmd);
+    let mut cmd_idx = 0usize;
+    let mut txt_idx = 0usize;
+    while cmd_idx < non_text_cmds.len() && txt_idx < text_entities.len() {
+        if non_text_cmds[cmd_idx].z_index() <= text_entities[txt_idx].1.z_index {
+            emit_iris_draw_command(scope, &non_text_cmds[cmd_idx]);
+            cmd_idx += 1;
+        } else {
+            let (entity, elem, text) = text_entities[txt_idx];
+            emit_live_hud_text(scope, entity, elem, text, screen_w, screen_h);
+            txt_idx += 1;
+        }
     }
+    while cmd_idx < non_text_cmds.len() {
+        emit_iris_draw_command(scope, &non_text_cmds[cmd_idx]);
+        cmd_idx += 1;
+    }
+    while txt_idx < text_entities.len() {
+        let (entity, elem, text) = text_entities[txt_idx];
+        emit_live_hud_text(scope, entity, elem, text, screen_w, screen_h);
+        txt_idx += 1;
+    }
+}
+
+fn emit_live_hud_text(
+    scope: &mut UiScope<'_>,
+    entity: Entity,
+    elem: &UiElement,
+    text: &UiText,
+    screen_w: f32,
+    screen_h: f32,
+) {
+    let rect = elem.compute_rect(screen_w, screen_h);
+    let approx_h = (text.font_size * 1.35).max(rect.height());
+    let text_w = rect
+        .width()
+        .max((text.text.len() as f32) * (text.font_size * 0.65))
+        .max(320.0);
+    let text_x = match text.alignment {
+        UiTextAlignment::Left => rect.min_x,
+        UiTextAlignment::Center => rect.min_x + rect.width() * 0.5 - text_w * 0.5,
+        UiTextAlignment::Right => rect.max_x - text_w,
+    };
+    let text_y = rect.min_y + rect.height() * 0.5 - approx_h * 0.5;
+    let iris_align = match text.alignment {
+        UiTextAlignment::Left => TextAlign::Left,
+        UiTextAlignment::Center => TextAlign::Center,
+        UiTextAlignment::Right => TextAlign::Right,
+    };
+    let style = Style::new()
+        .position_absolute()
+        .left(text_x)
+        .top(text_y)
+        .width(text_w)
+        .height(approx_h);
+    scope.live_text(
+        LiveTextProps::new(
+            "HudLiveText",
+            hud_text_tag(entity),
+            &text.text,
+            text.font_size,
+            Color::rgba(text.color[0], text.color[1], text.color[2], text.color[3]),
+            style,
+        )
+        .with_align(iris_align)
+        .with_wrap(TextWrap::None),
+    );
 }
 
 fn emit_iris_draw_command(scope: &mut UiScope<'_>, cmd: &UiDrawCommand) {
@@ -268,5 +357,42 @@ mod tests {
         assert!(texts.iter().any(|t| t == "GAME PAUSED"));
         assert!(tree.find_node_by_tag(TAG_PLAY_RESUME).is_some());
         assert!(tree.find_node_by_tag(TAG_PLAY_EXIT).is_some());
+    }
+
+    #[test]
+    fn test_ingame_ecs_ui_live_text_refreshes_in_place_without_quad_reupload() {
+        let mut world = ae_ecs::World::new();
+        let score_entity = world.spawn((
+            UiElement::new(UiAnchor::TopLeft, [16.0, 16.0], [200.0, 32.0]),
+            UiText::new("SCORE: 00000", 16.0),
+        ));
+
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root");
+        let vp = Rect::new(0.0, 0.0, 1280.0, 720.0);
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            build_ingame_ecs_ui(&mut scope, &world, vp, Point::new(0.0, 0.0));
+        }
+        let _ = tree.take_live_refresh_flags();
+        let _ = tree.take_static_text_sync_needed();
+        tree.clear_dirty_boundaries();
+
+        if let Ok(t) = world.get_mut::<UiText>(score_entity) {
+            t.text = "SCORE: 04200".to_string();
+        }
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            refresh_ingame_ecs_ui_live_texts(&mut scope, &world);
+        }
+        assert_eq!(tree.take_live_refresh_flags(), (true, false));
+        assert!(!tree.has_dirty_boundaries());
+        let updated_node = tree
+            .find_node_by_tag(hud_text_tag(score_entity))
+            .expect("tagged live text node");
+        assert_eq!(
+            tree.get(updated_node).and_then(|n| n.text.as_deref()),
+            Some("SCORE: 04200")
+        );
     }
 }

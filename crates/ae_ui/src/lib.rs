@@ -16,9 +16,10 @@ pub use ae_plugin_api::{
     UiImage, UiLayoutGroup, UiLayoutType, UiPanel, UiProgressBar, UiRect, UiSliceMode, UiSlider,
     UiText, UiTextAlignment, UiTextInput,
 };
-pub use in_game_hud::{InGameHudState, compute_play_hud_digest};
+pub use in_game_hud::{InGameHudState, compute_play_hud_digest, hud_text_tag};
 pub use iris_builder::{
     TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu, build_ingame_ecs_ui,
+    refresh_ingame_ecs_ui_live_texts,
 };
 pub use iris_pass::{IrisRenderPassParams, iris_render_pass};
 pub use layout::{PauseMenuUiTag, UiDrawCommand, UiLayoutResolver};

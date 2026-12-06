@@ -114,11 +114,38 @@ impl InGameHudState {
     }
 }
 
-/// Computes a deterministic 64-bit FNV-1a digest across live Play-mode HUD entities (`UiElement`),
-/// pause menu markers (`PauseMenuUiTag`), and weapon-reticle selection state without heap allocations.
+/// Derives a deterministic 64-bit Iris UI semantic tag for a standalone in-game [`UiText`] entity,
+/// allowing Play HUD counters and labels to update via `InPlaceRefresh` without rebuilding `Viewport`.
+#[inline]
+#[must_use]
+pub const fn hud_text_tag(entity: Entity) -> u64 {
+    0xAE01_0000_0000_0000 ^ (entity.to_bits().get() & 0x0000_FFFF_FFFF_FFFF)
+}
+
+#[inline]
+fn mix_hash(acc: &mut u64, val: u64) {
+    *acc ^= val;
+    *acc = acc.wrapping_mul(0x0100_0000_01b3);
+}
+
+#[inline]
+fn hash_ui_element_layout(acc: &mut u64, elem: &UiElement) {
+    mix_hash(acc, u64::from(elem.visible));
+    mix_hash(acc, elem.z_index as i64 as u64);
+    mix_hash(acc, elem.anchor as u64);
+    mix_hash(acc, u64::from(elem.offset[0].to_bits()));
+    mix_hash(acc, u64::from(elem.offset[1].to_bits()));
+    mix_hash(acc, u64::from(elem.size[0].to_bits()));
+    mix_hash(acc, u64::from(elem.size[1].to_bits()));
+}
+
+/// Computes a deterministic 64-bit FNV-1a structural digest across live Play-mode HUD entities
+/// (`UiElement`), pause menu markers (`PauseMenuUiTag`), and weapon-reticle selection state without
+/// heap allocations.
 ///
-/// Used by retained viewport hosts to detect in-place `UiText`/`UiProgressBar` score or health
-/// updates without rebuilding HUD trees on unchanged frames.
+/// Does NOT hash unrelated world structural revisions (e.g. non-UI bullet/enemy spawns) and
+/// excludes mutable [`UiText::text`] / [`UiText::color`] fields on text-only HUD labels so score,
+/// wave, and timer updates stay inside `InPlaceRefresh` without rebuilding the Viewport panel.
 #[must_use]
 pub fn compute_play_hud_digest(
     world: &World,
@@ -126,12 +153,7 @@ pub fn compute_play_hud_digest(
     registry: &ComponentRegistry,
 ) -> u64 {
     let mut digest = 0xcbf2_9ce4_8422_2325_u64;
-    let mix = |acc: &mut u64, val: u64| {
-        *acc ^= val;
-        *acc = acc.wrapping_mul(0x0100_0000_01b3);
-    };
-    mix(&mut digest, world.structural_revision());
-    mix(
+    mix_hash(
         &mut digest,
         u64::from(
             world
@@ -141,14 +163,47 @@ pub fn compute_play_hud_digest(
                 .is_some(),
         ),
     );
-    mix(
-        &mut digest,
-        u64::from(selected_entity.is_some_and(|e| world.has::<CharacterAction>(e))),
-    );
-    for (entity, _) in world.query::<(Entity, &UiElement)>().iter() {
-        mix(&mut digest, entity.to_bits().get());
-        if let Some(comp_hash) = registry.hash_entity(world, entity) {
-            mix(&mut digest, comp_hash);
+    let has_action = selected_entity
+        .filter(|&sel| {
+            world.has::<ae_plugin_api::PlayerTag>(sel)
+                || world.has::<ae_plugin_api::CharacterController>(sel)
+        })
+        .map_or_else(
+            || {
+                world
+                    .query::<(&ae_plugin_api::PlayerTag, &CharacterAction)>()
+                    .iter()
+                    .next()
+                    .is_some()
+                    || world
+                        .query::<(&ae_plugin_api::CharacterController, &CharacterAction)>()
+                        .iter()
+                        .next()
+                        .is_some()
+            },
+            |sel| world.has::<CharacterAction>(sel),
+        );
+    mix_hash(&mut digest, u64::from(has_action));
+
+    for (entity, elem) in world.query::<(Entity, &UiElement)>().iter() {
+        mix_hash(&mut digest, entity.to_bits().get());
+        hash_ui_element_layout(&mut digest, elem);
+        let is_pure_live_text = world.has::<UiText>(entity)
+            && !world.has::<ae_plugin_api::UiPanel>(entity)
+            && !world.has::<ae_plugin_api::UiButton>(entity)
+            && !world.has::<UiProgressBar>(entity)
+            && !world.has::<ae_plugin_api::UiSlider>(entity)
+            && !world.has::<ae_plugin_api::UiCheckbox>(entity)
+            && !world.has::<ae_plugin_api::UiImage>(entity)
+            && !world.has::<ae_plugin_api::UiTextInput>(entity);
+        if is_pure_live_text {
+            let _ = world.inspect::<UiText, _>(entity, |t| {
+                mix_hash(&mut digest, u64::from(t.font_size.to_bits()));
+                mix_hash(&mut digest, t.alignment as u64);
+                mix_hash(&mut digest, u64::from(t.shadow_color.is_some()));
+            });
+        } else if let Some(comp_hash) = registry.hash_entity(world, entity) {
+            mix_hash(&mut digest, comp_hash);
         }
     }
     digest
@@ -224,5 +279,37 @@ mod tests {
             .inspect::<UiText, _>(score_ent, |t| t.text.clone())
             .expect("score text");
         assert_eq!(score_text, "SCORE: 00250");
+    }
+
+    #[test]
+    fn test_compute_play_hud_digest_ignores_non_hud_spawns_and_live_text_content() {
+        let mut world = World::new();
+        let registry = ComponentRegistry::new();
+        let score_ent = world.spawn((
+            ScoreDisplayTag,
+            UiElement::new(UiAnchor::TopLeft, [20.0, 20.0], [200.0, 24.0]),
+            UiText::new("SCORE: 00000", 16.0),
+        ));
+        let baseline = compute_play_hud_digest(&world, None, &registry);
+
+        // Spawning and despawning gameplay entities (bullets/enemies) must NOT invalidate HUD digest.
+        let bullet = world.spawn((PlayerTag,));
+        assert_eq!(compute_play_hud_digest(&world, None, &registry), baseline);
+        assert!(world.despawn(bullet).is_ok());
+        assert_eq!(compute_play_hud_digest(&world, None, &registry), baseline);
+
+        // Updating live score text content/color must stay inside InPlaceRefresh without HUD rebuild.
+        if let Ok(t) = world.get_mut::<UiText>(score_ent) {
+            t.text = "SCORE: 09999".to_owned();
+            t.color = [0.2, 1.0, 0.4, 1.0];
+        }
+        assert_eq!(compute_play_hud_digest(&world, None, &registry), baseline);
+
+        // Changing HUD layout/visibility or spawning PauseMenuUiTag MUST invalidate HUD digest.
+        if let Ok(e) = world.get_mut::<UiElement>(score_ent) {
+            e.visible = false;
+        }
+        let after_hide = compute_play_hud_digest(&world, None, &registry);
+        assert_ne!(after_hide, baseline);
     }
 }

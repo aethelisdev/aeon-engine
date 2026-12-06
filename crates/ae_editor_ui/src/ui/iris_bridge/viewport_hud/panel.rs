@@ -79,7 +79,11 @@ impl ViewportHudState {
             ctx.data.camera.position.y,
             ctx.data.camera.position.z,
         );
-        if !ctx.data.is_editing || ctx.data.is_2d_mode {
+        if !ctx.data.is_editing {
+            ae_ui::refresh_ingame_ecs_ui_live_texts(scope, ctx.data.world);
+            return;
+        }
+        if ctx.data.is_2d_mode {
             return;
         }
         if self.last_camera_hud_key != Some(camera_hud_key(ctx.data.camera, ctx.data.viewport_rect))
@@ -380,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn test_viewport_hud_sync_play_hud_changes_detects_score_text_mutation() {
+    fn test_viewport_hud_sync_play_hud_changes_keeps_live_text_in_place_and_detects_structural() {
         let registry = ae_plugin_api::engine_component_registry();
         let mut world = World::new();
         let score_ent = world.spawn((
@@ -394,14 +398,28 @@ mod tests {
         assert!(hud_state.sync_play_hud_changes(&world, false, None, registry));
         assert!(!hud_state.sync_play_hud_changes(&world, false, None, registry));
 
-        // Simulate InGameHudState writing an updated score string in-place without structural changes
+        // Live UiText string changes refresh in-place via volatile text without rebuilding Viewport.
         world
             .mutate::<ae_plugin_api::UiText, _>(score_ent, |t| {
                 t.text = "SCORE: 00035".to_string();
             })
             .expect("UiText mutation");
+        assert!(!hud_state.sync_play_hud_changes(&world, false, None, registry));
+
+        // Structural HUD updates (e.g. progress bar or layout change) DO require a Viewport rebuild.
+        let bar_ent = world.spawn((
+            ae_plugin_api::PlayerHealthBarTag,
+            ae_plugin_api::UiElement::default(),
+            ae_plugin_api::UiProgressBar::default(),
+        ));
         assert!(hud_state.sync_play_hud_changes(&world, false, None, registry));
         assert!(!hud_state.sync_play_hud_changes(&world, false, None, registry));
+        world
+            .mutate::<ae_plugin_api::UiProgressBar, _>(bar_ent, |b| {
+                b.value = 50.0;
+            })
+            .expect("UiProgressBar mutation");
+        assert!(hud_state.sync_play_hud_changes(&world, false, None, registry));
 
         // Transitioning back to Edit mode resets the cached Play digest
         assert!(!hud_state.sync_play_hud_changes(&world, true, None, registry));
