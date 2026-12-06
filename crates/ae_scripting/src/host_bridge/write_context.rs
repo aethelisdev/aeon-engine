@@ -641,7 +641,6 @@ impl<'a> ScriptHostContext<'a> {
         };
         match &mut self.output {
             ScriptHostOutput::Direct { logs, .. } => {
-                crate::shard::emit_script_log(&entry);
                 logs.push(entry);
             }
             ScriptHostOutput::Sharded(shard) => shard.push_log(entry),

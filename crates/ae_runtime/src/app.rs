@@ -195,6 +195,7 @@ impl RuntimeSession {
         }
 
         self.render_frame();
+        self.sim.flush_script_logs_to_log();
         self.core.input.end_frame();
     }
 

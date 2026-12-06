@@ -377,10 +377,6 @@ impl ScriptManager {
     }
 
     fn mark_instance_faulted(&mut self, key: (u64, u64), script_path: &str, message: String) {
-        log::error!(
-            "[Scripting] Fault in '{script_path}' ({:?}): {message}",
-            key
-        );
         self.host.logs.push(ScriptLogEntry {
             level: ScriptLogLevel::Error,
             entity_bits: key.0,

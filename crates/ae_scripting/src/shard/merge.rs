@@ -101,7 +101,6 @@ fn merge_single_span(
 
     for idx in log_range {
         if let Some(entry) = shard.logs[idx].take() {
-            emit_script_log(&entry);
             target.host.logs.push(entry);
         }
     }
@@ -215,23 +214,6 @@ fn apply_signal_op(op: ShardSignalOp, local_syms: &[String], host: &mut ScriptHo
     }
 }
 
-pub(crate) fn emit_script_log(entry: &ScriptLogEntry) {
-    match (entry.source_file.as_deref(), entry.source_line, entry.level) {
-        (Some(file), Some(line), ScriptLogLevel::Error) => {
-            log::error!("[Script {file}:{line}] {}", entry.message);
-        }
-        (Some(file), Some(line), ScriptLogLevel::Warn) => {
-            log::warn!("[Script {file}:{line}] {}", entry.message);
-        }
-        (Some(file), Some(line), ScriptLogLevel::Info) => {
-            log::info!("[Script {file}:{line}] {}", entry.message);
-        }
-        (_, _, ScriptLogLevel::Error) => log::error!("[Script] {}", entry.message),
-        (_, _, ScriptLogLevel::Warn) => log::warn!("[Script] {}", entry.message),
-        (_, _, ScriptLogLevel::Info) => log::info!("[Script] {}", entry.message),
-    }
-}
-
 fn apply_instance_outcome(
     target: &mut ShardMergeTarget<'_>,
     key: (u64, u64),
@@ -246,11 +228,6 @@ fn apply_instance_outcome(
 
     if let Some(msg) = fault_message {
         let path_owned = fault_script_path.map(str::to_owned);
-        log::error!(
-            "[Scripting] Fault in '{}' ({:?}): {msg}",
-            fault_script_path.unwrap_or("<unknown>"),
-            key
-        );
         target.host.logs.push(ScriptLogEntry {
             level: ScriptLogLevel::Error,
             entity_bits: key.0,

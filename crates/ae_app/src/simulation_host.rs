@@ -195,6 +195,34 @@ impl SimulationHost {
         &self.last_script_debug_lines
     }
 
+    /// Drains queued script log entries once and forwards each entry to the host `log` backend,
+    /// ensuring standalone runtimes never accumulate unbounded script logs or emit duplicates.
+    pub fn flush_script_logs_to_log(&mut self) {
+        #[cfg(feature = "scripting")]
+        for entry in self.script_manager.drain_logs() {
+            match (entry.source_file.as_deref(), entry.source_line, entry.level) {
+                (Some(file), Some(line), ae_scripting::ScriptLogLevel::Error) => {
+                    log::error!("[Script {file}:{line}] {}", entry.message);
+                }
+                (Some(file), Some(line), ae_scripting::ScriptLogLevel::Warn) => {
+                    log::warn!("[Script {file}:{line}] {}", entry.message);
+                }
+                (Some(file), Some(line), ae_scripting::ScriptLogLevel::Info) => {
+                    log::info!("[Script {file}:{line}] {}", entry.message);
+                }
+                (_, _, ae_scripting::ScriptLogLevel::Error) => {
+                    log::error!("[Script] {}", entry.message);
+                }
+                (_, _, ae_scripting::ScriptLogLevel::Warn) => {
+                    log::warn!("[Script] {}", entry.message);
+                }
+                (_, _, ae_scripting::ScriptLogLevel::Info) => {
+                    log::info!("[Script] {}", entry.message);
+                }
+            }
+        }
+    }
+
     /// Returns `true` when the active Play-mode [`CameraRig`] (or default 3D mode fallback)
     /// expects OS cursor locking for mouselook.
     #[must_use]

@@ -10,7 +10,6 @@ mod storage;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use merge::emit_script_log;
 pub use merge::{ShardMergeTarget, merge_worker_shards};
 pub use storage::{
     InstanceOutputSpan, InstanceSpanOutcome, ShardSignalOp, ShardSpanCursor, ShardTimerOp,
