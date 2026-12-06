@@ -270,7 +270,7 @@ impl EditorSession {
         let mut scripting = crate::scripting::EditorScriptingHost::new();
         scripting.initialize(&mut sim);
 
-        Ok(Self {
+        let mut session = Self {
             core,
             render,
             sim,
@@ -300,6 +300,69 @@ impl EditorSession {
                 #[cfg(feature = "mcp")]
                 mcp,
             },
-        })
+        };
+
+        if cli_args.project_path.is_some()
+            && let Some(entry_world) = resolve_project_entry_world(std::path::Path::new("."))
+            && let Ok(rx) = ae_scene::begin_async_scene_load(&entry_world, cli_args.mode.is_2d())
+            && let Ok(Ok(scene_data)) = rx.recv()
+        {
+            crate::actions::scene_io::apply_loaded_scene_to_session(
+                &mut session,
+                scene_data,
+                Some(entry_world),
+            );
+        }
+
+        Ok(session)
+    }
+}
+
+fn resolve_project_entry_world(project_root: &std::path::Path) -> Option<PathBuf> {
+    let manifest_path = project_root.join("aeon_project.json");
+    if let Ok(raw) = std::fs::read_to_string(manifest_path)
+        && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(entry_rel) = parsed
+            .get("entry_scene")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        let candidate = project_root.join(entry_rel);
+        if candidate.exists() {
+            return Some(candidate);
+        }
+    }
+    let fallback = project_root.join(ae_world::ProjectWorkspaceLayout::DEFAULT_ENTRY_WORLD_REL);
+    fallback.exists().then_some(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_project_entry_world;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEST_ID: AtomicU64 = AtomicU64::new(1);
+
+    #[test]
+    fn test_resolve_project_entry_world_reads_manifest_and_rejects_missing() {
+        let seq = NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("ae_session_entry_{seq}"));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("Worlds/CustomWorld")).expect("mkdir custom");
+
+        assert!(resolve_project_entry_world(&root).is_none());
+
+        let custom_world = root.join("Worlds/CustomWorld/world.aeworld");
+        fs::write(&custom_world, b"AEWRLD").expect("write dummy world");
+        fs::write(
+            root.join("aeon_project.json"),
+            r#"{"entry_scene":"Worlds/CustomWorld/world.aeworld"}"#,
+        )
+        .expect("write manifest");
+
+        assert_eq!(resolve_project_entry_world(&root), Some(custom_world));
+        let _ = fs::remove_dir_all(&root);
     }
 }

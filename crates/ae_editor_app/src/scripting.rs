@@ -248,9 +248,14 @@ impl EditorScriptingHost {
 
     fn poll_rhai_mtimes(&mut self, sim: &mut SimulationHost, world: &World) -> Option<String> {
         let mut reloaded_instances = 0usize;
+        let mut failed_path: Option<String> = None;
+        let mut checked_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
+
         for (_, stack) in world.query::<(ae_ecs::Entity, &ScriptStack)>().iter() {
             for entry in &stack.entries {
-                if entry.language != ScriptLanguageKind::Rhai {
+                if entry.language != ScriptLanguageKind::Rhai
+                    || !checked_paths.insert(entry.script_path.clone())
+                {
                     continue;
                 }
                 let Ok(meta) = std::fs::metadata(&entry.script_path) else {
@@ -264,20 +269,61 @@ impl EditorScriptingHost {
                     .get(&entry.script_path)
                     .is_some_and(|prev| mtime > *prev);
                 self.rhai_mtimes.insert(entry.script_path.clone(), mtime);
-                if changed
-                    && let Ok(bytes) = std::fs::read(&entry.script_path)
-                    && let Ok(count) = sim.script_manager.swap_reloaded_module(
-                        ScriptLanguageKind::Rhai,
-                        &entry.script_path,
-                        &bytes,
-                        world,
-                    )
-                {
-                    reloaded_instances += count;
+                if !changed {
+                    continue;
+                }
+                let bytes = match std::fs::read(&entry.script_path) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        ae_editor::editor_logger::LOGGER.push_sourced(
+                            log::Level::Error,
+                            "rhai-hot-reload",
+                            format!("Failed reading '{}': {err}", entry.script_path),
+                            Some(entry.script_path.clone()),
+                            None,
+                        );
+                        failed_path.get_or_insert_with(|| entry.script_path.clone());
+                        continue;
+                    }
+                };
+                match sim.script_manager.swap_reloaded_module(
+                    ScriptLanguageKind::Rhai,
+                    &entry.script_path,
+                    &bytes,
+                    world,
+                ) {
+                    Ok(count) => {
+                        self.compile_diagnostics
+                            .retain(|d| d.file != entry.script_path);
+                        ae_editor::editor_logger::LOGGER.push_sourced(
+                            log::Level::Info,
+                            "rhai-hot-reload",
+                            format!(
+                                "Hot-reloaded {count} Rhai script instance(s) from '{}'",
+                                entry.script_path
+                            ),
+                            Some(entry.script_path.clone()),
+                            None,
+                        );
+                        reloaded_instances += count;
+                    }
+                    Err(err) => {
+                        let line = parse_rhai_error_line(&err);
+                        ae_editor::editor_logger::LOGGER.push_sourced(
+                            log::Level::Error,
+                            "rhai-hot-reload",
+                            format!("Rhai reload failed in '{}': {err}", entry.script_path),
+                            Some(entry.script_path.clone()),
+                            line,
+                        );
+                        failed_path.get_or_insert_with(|| entry.script_path.clone());
+                    }
                 }
             }
         }
-        if reloaded_instances > 0 {
+        if let Some(path) = failed_path {
+            Some(format!("Rhai hot-reload error in '{path}' — see Console"))
+        } else if reloaded_instances > 0 {
             Some(format!(
                 "Reloaded {reloaded_instances} Rhai script instance(s)"
             ))
@@ -300,6 +346,15 @@ impl EditorScriptingHost {
     pub fn open_source_at_line(&self, path: &str, line: Option<u32>) -> Result<(), String> {
         open_script_in_external_editor(Path::new("."), path, line)
     }
+}
+
+fn parse_rhai_error_line(err: &str) -> Option<u32> {
+    let idx = err.find("line ")?;
+    let digits: String = err[idx + 5..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse::<u32>().ok().filter(|&n| n > 0)
 }
 
 /// Computes an FNV-1a structural fingerprint of `entity`'s [`ScriptStack`], returning `None`
@@ -499,5 +554,60 @@ mod tests {
             .expect("mutate script stack");
         let sig_after = entity_stack_signature(&world, scripted).expect("updated signature");
         assert_ne!(sig_before, sig_after);
+    }
+
+    #[test]
+    fn test_poll_rhai_mtimes_logs_syntax_error_and_recovers_on_valid_save() {
+        let dir =
+            std::env::temp_dir().join(format!("ae_editor_app_rhai_reload_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let script_path = dir.join("probe.rhai");
+        let script_str = script_path.to_string_lossy().into_owned();
+        std::fs::write(&script_path, "fn on_start(_e) { log_info(\"v1\"); }\n").expect("write v1");
+
+        let mut sim = SimulationHost::new(ae_audio::AudioManager::new_silent(), None);
+        configure_script_backends(&mut sim, WasmVmPreference::Wasmi);
+        let mut host = EditorScriptingHost::new();
+        let mut world = World::new();
+        let mut stack = ScriptStack::new();
+        stack.push(ae_plugin_api::ScriptAttachment::new(
+            77,
+            &script_str,
+            ScriptLanguageKind::Rhai,
+        ));
+        world.spawn((stack,));
+
+        // First poll seeds baseline mtime cleanly with zero spurious reloads.
+        assert_eq!(host.poll_rhai_mtimes(&mut sim, &world), None);
+
+        // Save broken Rhai syntax with guaranteed newer mtime -> must log Error and report status.
+        ae_editor::editor_logger::LOGGER.clear();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&script_path, "fn on_start(_e) { let x = ; }\n").expect("write broken");
+        let err_msg = host
+            .poll_rhai_mtimes(&mut sim, &world)
+            .expect("broken syntax must surface status error");
+        assert!(err_msg.contains("error"));
+        {
+            let lock = ae_editor::editor_logger::LOGGER
+                .logs
+                .lock()
+                .expect("logger lock");
+            assert!(
+                lock.iter().any(|entry| entry.level == log::Level::Error
+                    && entry.source_file.as_deref() == Some(script_str.as_str())),
+                "broken Rhai save must emit sourced console error"
+            );
+        }
+
+        // Save valid syntax with newer mtime -> recovers cleanly without error banner.
+        ae_editor::editor_logger::LOGGER.clear();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&script_path, "fn on_start(_e) { log_info(\"v2\"); }\n").expect("write v2");
+        let ok_msg = host.poll_rhai_mtimes(&mut sim, &world);
+        assert!(ok_msg.is_none_or(|m| !m.contains("error")));
+        ae_editor::editor_logger::LOGGER.clear();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
