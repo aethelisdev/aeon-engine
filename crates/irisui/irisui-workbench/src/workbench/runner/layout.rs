@@ -226,6 +226,14 @@ where
         self.descriptor.dock_state.contains_tab(tab)
     }
 
+    /// Returns `true` when `tab` is the active visible tab in its docked leaf or in a floating
+    /// window, returning `false` for inactive stacked tabs and minimized floating windows.
+    #[inline]
+    #[must_use]
+    pub fn is_panel_visible(&self, tab: &TabId) -> bool {
+        self.descriptor.dock_state.is_tab_visible(tab)
+    }
+
     /// Computes a 64-bit visibility bitmask over `tabs`, setting bit `i` when `tabs[i]` is open.
     #[inline]
     #[must_use]

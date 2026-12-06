@@ -611,4 +611,15 @@ fn test_update_live_text_promotes_static_tag_once() {
     // Subsequent updates keep tag in volatile layer with zero static sync
     assert!(tree.update_live_text_by_tag(0x5555, "120 FPS"));
     assert!(!tree.take_static_text_sync_needed());
+
+    // Quadless volatile label updates must record text prepare without forcing quad/boundary dirtiness
+    let _ = tree.take_live_refresh_flags();
+    tree.clear_dirty_boundaries();
+    assert!(tree.update_live_text_by_tag(0x5555, "144 FPS"));
+    assert_eq!(tree.take_live_refresh_flags(), (true, false));
+    assert!(!tree.has_dirty_boundaries());
+
+    // Color-only live text update must still flag volatile text prepare
+    assert!(tree.update_live_text_colored_by_tag(0x5555, "144 FPS", crate::color::Color::RED));
+    assert_eq!(tree.take_live_refresh_flags(), (true, false));
 }

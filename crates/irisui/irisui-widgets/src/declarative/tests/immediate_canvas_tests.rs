@@ -240,12 +240,12 @@ fn test_declarative_live_canvas_and_live_text_in_place_updates() {
     assert_eq!(tree.len(), initial_count);
     assert_eq!(tree.take_live_refresh_flags(), (false, true));
 
-    // Updating with changed text must set both needs_text_prepare and needs_quad_reupload
+    // Updating quadless live text sets needs_text_prepare without forcing needs_quad_reupload
     {
         let mut ui = UiScope::new(&mut tree, root);
         assert!(ui.update_live_text(text_tag, "120 FPS"));
     }
-    assert_eq!(tree.take_live_refresh_flags(), (true, true));
+    assert_eq!(tree.take_live_refresh_flags(), (true, false));
     let text_node = tree.node_tagged(text_tag).unwrap();
     assert_eq!(text_node.text.as_deref(), Some("120 FPS"));
 }

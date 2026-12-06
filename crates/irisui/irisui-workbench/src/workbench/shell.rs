@@ -330,8 +330,26 @@ where
         .with_menu_active(self.tree.active_menu_bar_tag.is_some())
         .with_modal_active(self.tree.is_any_modal_open() || self.dialog_host.is_active())
         .with_popup_active(self.tree.has_open_popup() || self.tree.has_active_popup_nodes());
+        let resolved_inputs = host_inputs(base);
+        let has_volatile = resolved_inputs.has_volatile_updates;
         self.lifecycle.ingest_notifier(&self.notifier);
-        self.lifecycle.evaluate(host_inputs(base))
+        match self.lifecycle.evaluate(resolved_inputs) {
+            LifecycleBranch::GranularPanels(mut tabs)
+                if dock.tree.root().is_some() || !dock.floating_windows.is_empty() =>
+            {
+                tabs.retain(|tab| dock.is_tab_visible(tab));
+                if tabs.is_empty() {
+                    if has_volatile {
+                        LifecycleBranch::InPlaceRefresh
+                    } else {
+                        LifecycleBranch::Dormant
+                    }
+                } else {
+                    LifecycleBranch::GranularPanels(tabs)
+                }
+            }
+            branch => branch,
+        }
     }
 
     /// Synchronizes caret blink, opaque selection, domain revision, and dock lifecycle in a single

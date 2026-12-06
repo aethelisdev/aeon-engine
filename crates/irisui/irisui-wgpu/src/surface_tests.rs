@@ -127,3 +127,91 @@ fn test_viewport_external_texture_and_hud_z_order_preserve_cutout_window() {
         "Foreground HUD SDF quads must follow external texture cutout so they composite cleanly over the hole"
     );
 }
+
+#[test]
+fn test_granular_panel_surface_flags_patch_in_place_and_fallback_forces_full_upload() {
+    assert_eq!(
+        IrisSurfaceHost::quad_upload_policy(SurfaceRefreshMode::StructuralRebuild {
+            is_full_shell: true,
+        }),
+        (false, true)
+    );
+    assert_eq!(
+        IrisSurfaceHost::quad_upload_policy(SurfaceRefreshMode::StructuralRebuild {
+            is_full_shell: false,
+        }),
+        (true, false)
+    );
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let leaf_a = tree.create_node();
+    let leaf_b = tree.create_node();
+    tree.add_child(root, leaf_a).expect("leaf_a");
+    tree.add_child(root, leaf_b).expect("leaf_b");
+    if let Some(n) = tree.get_mut(leaf_a) {
+        n.is_boundary = true;
+        n.style = Style::new().background(Color::RED);
+        n.computed_rect = Rect::new(0.0, 0.0, 100.0, 100.0);
+    }
+    if let Some(n) = tree.get_mut(leaf_b) {
+        n.is_boundary = true;
+        n.style = Style::new().background(Color::BLUE);
+        n.computed_rect = Rect::new(100.0, 0.0, 100.0, 100.0);
+    }
+
+    let mut command_list = DrawCommandList::default();
+    let mut scratch = TreeCompilerScratch::default();
+    let mut opts = TreeCompilerOptions::new();
+    assert!(IrisSurfaceHost::update_command_list_with_policy(
+        &tree,
+        &mut opts,
+        &mut scratch,
+        &mut command_list,
+        false,
+    ));
+    assert_eq!(command_list.quads.len(), 2);
+    tree.clear_dirty_boundaries();
+
+    // Matching-count granular panel update on leaf_a must patch in-place without full upload.
+    if let Some(n) = tree.get_mut(leaf_a) {
+        n.style = Style::new().background(Color::GREEN);
+    }
+    let _ = tree.mark_dirty(leaf_a, irisui_core::DirtyFlags::PAINT);
+    let (allow_patch, _) =
+        IrisSurfaceHost::quad_upload_policy(SurfaceRefreshMode::StructuralRebuild {
+            is_full_shell: false,
+        });
+    assert!(allow_patch);
+    let full_upload_after_patch = IrisSurfaceHost::update_command_list_with_policy(
+        &tree,
+        &mut opts,
+        &mut scratch,
+        &mut command_list,
+        allow_patch,
+    );
+    assert!(!full_upload_after_patch);
+    assert_eq!(command_list.quads.len(), 2);
+    tree.clear_dirty_boundaries();
+
+    // Growing dirty boundary forces full command-list recompile, which MUST request full quad upload.
+    let extra = tree.create_node();
+    tree.add_child(leaf_a, extra).expect("extra");
+    if let Some(n) = tree.get_mut(extra) {
+        n.style = Style::new().background(Color::WHITE);
+        n.computed_rect = Rect::new(10.0, 10.0, 20.0, 20.0);
+    }
+    let _ = tree.mark_dirty(leaf_a, irisui_core::DirtyFlags::PAINT);
+    let full_upload_after_growth = IrisSurfaceHost::update_command_list_with_policy(
+        &tree,
+        &mut opts,
+        &mut scratch,
+        &mut command_list,
+        allow_patch,
+    );
+    assert!(
+        full_upload_after_growth,
+        "Fallback recompile on slice-length mismatch must trigger full quad upload"
+    );
+    assert_eq!(command_list.quads.len(), 3);
+}

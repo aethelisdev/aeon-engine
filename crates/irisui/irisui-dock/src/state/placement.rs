@@ -50,6 +50,42 @@ impl<T: PartialEq + Clone> DockState<T> {
         self.tree.find_tab(tab).is_some() || self.is_tab_in_floating_window(tab)
     }
 
+    /// Returns `true` when `tab` is currently the active, visible tab in its docked leaf
+    /// (respecting [`Self::maximized_leaf`]) or in a non-minimized floating window.
+    ///
+    /// Background tabs stacked behind another active tab return `false` so frame loops can
+    /// skip hidden DOM synchronization until the user switches back to them.
+    #[must_use]
+    pub fn is_tab_visible(&self, tab: &T) -> bool {
+        let visible_in_dock = if let Some(max_leaf) = self.maximized_leaf {
+            matches!(
+                self.tree.get(max_leaf),
+                Some(crate::tree::DockNode::Leaf { tabs, active_tab })
+                    if tabs.get(*active_tab) == Some(tab)
+            )
+        } else if let Some((leaf_id, tab_idx)) = self.tree.find_tab(tab) {
+            matches!(
+                self.tree.get(leaf_id),
+                Some(crate::tree::DockNode::Leaf { active_tab, .. }) if *active_tab == tab_idx
+            )
+        } else {
+            false
+        };
+        if visible_in_dock {
+            return true;
+        }
+        self.floating_windows.iter().any(|window| {
+            !window.is_minimized
+                && window.tree.iter().any(|(_, node)| {
+                    matches!(
+                        node,
+                        crate::tree::DockNode::Leaf { tabs, active_tab }
+                            if tabs.get(*active_tab) == Some(tab)
+                    )
+                })
+        })
+    }
+
     /// Computes a 64-bit visibility bitmask for `tabs`, setting bit `i` when `tabs[i]` is open.
     ///
     /// Tabs beyond index `63` are ignored.
@@ -361,5 +397,52 @@ mod tests {
         dock.dock_floating_by_placement(win_id, placement_for);
         assert!(dock.floating_windows.is_empty());
         assert!(dock.tree.find_tab(&SampleTab::Inspector).is_some());
+    }
+
+    #[test]
+    fn test_dock_state_is_tab_visible_distinguishes_active_stacked_maximized_and_floating() {
+        let mut tree = DockTree::new();
+        let left_leaf = tree.create_leaf(vec![SampleTab::Hierarchy, SampleTab::Stats]);
+        let right_leaf = tree.create_leaf(vec![SampleTab::Viewport]);
+        tree.set_root(left_leaf);
+        let _ = tree.dock_tab(left_leaf, DropZone::Right, SampleTab::Viewport);
+        let mut dock = DockState::new(tree);
+        // Re-find left leaf containing Hierarchy & Stats after split.
+        let (h_leaf, _) = dock
+            .tree
+            .find_tab(&SampleTab::Hierarchy)
+            .expect("hierarchy");
+        let _ = dock.tree.set_active_tab(h_leaf, 0);
+
+        assert!(dock.is_tab_visible(&SampleTab::Hierarchy));
+        assert!(
+            !dock.is_tab_visible(&SampleTab::Stats),
+            "Inactive stacked tab behind Hierarchy must not report visible"
+        );
+        assert!(dock.contains_tab(&SampleTab::Stats));
+
+        // Switching to Stats hides Hierarchy.
+        let _ = dock.tree.set_active_tab(h_leaf, 1);
+        assert!(dock.is_tab_visible(&SampleTab::Stats));
+        assert!(!dock.is_tab_visible(&SampleTab::Hierarchy));
+
+        // Maximizing Viewport hides docked Stats in sibling leaf.
+        let _ = dock.tree.set_active_tab(right_leaf, 0);
+        let (vp_leaf, _) = dock.tree.find_tab(&SampleTab::Viewport).expect("viewport");
+        dock.maximized_leaf = Some(vp_leaf);
+        assert!(dock.is_tab_visible(&SampleTab::Viewport));
+        assert!(!dock.is_tab_visible(&SampleTab::Stats));
+        dock.maximized_leaf = None;
+
+        // Floating active window is visible unless minimized.
+        dock.open_or_focus_centered_floating(
+            SampleTab::Preferences,
+            "Preferences",
+            Size::new(300.0, 260.0),
+            Some(Size::new(1920.0, 1080.0)),
+        );
+        assert!(dock.is_tab_visible(&SampleTab::Preferences));
+        dock.floating_windows[0].is_minimized = true;
+        assert!(!dock.is_tab_visible(&SampleTab::Preferences));
     }
 }

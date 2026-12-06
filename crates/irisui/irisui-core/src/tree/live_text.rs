@@ -12,8 +12,9 @@ use crate::DirtyFlags;
 impl UiTree {
     /// Updates the retained text of the node tagged `tag` in place without mutating layout.
     ///
-    /// Marks `DirtyFlags::PAINT | DirtyFlags::TEXT` and records live text + quad refresh flags
-    /// only when the text actually changed. Returns `true` when the text was updated.
+    /// Marks `DirtyFlags::TEXT` (plus `DirtyFlags::PAINT` when the node has quad primitives)
+    /// and records live text (and quad, if applicable) refresh flags only when text changed.
+    /// Returns `true` when the text was updated.
     pub fn update_live_text_by_tag(&mut self, tag: u64, text: &str) -> bool {
         self.update_live_text_inner(tag, text, None)
     }
@@ -21,7 +22,8 @@ impl UiTree {
     /// Updates both the retained text and foreground color of the node tagged `tag` in place
     /// without mutating layout.
     ///
-    /// Marks `DirtyFlags::PAINT | DirtyFlags::TEXT` only when either text or color changed.
+    /// Marks `DirtyFlags::TEXT` (plus `DirtyFlags::PAINT` when the node has quad primitives)
+    /// only when either text or color changed.
     pub fn update_live_text_colored_by_tag(
         &mut self,
         tag: u64,
@@ -43,6 +45,7 @@ impl UiTree {
         if tag != 0 && self.live_node_tags.insert(tag) {
             self.pending_static_text_sync = true;
         }
+        let has_canvas = self.canvas_primitives(id).is_some();
         let Some(node) = self.nodes.get_mut(id) else {
             return false;
         };
@@ -62,11 +65,26 @@ impl UiTree {
         if let Some(next_color) = color {
             node.text_color = next_color;
         }
-        self.mark_dirty(id, DirtyFlags::PAINT | DirtyFlags::TEXT);
-        if !text_same {
-            self.record_live_text_update();
+        let has_border_quad = node.style.border.color.a > 0.0
+            && (node.style.border.width.top > 0.0
+                || node.style.border.width.bottom > 0.0
+                || node.style.border.width.left > 0.0
+                || node.style.border.width.right > 0.0);
+        let emits_quad = has_canvas
+            || node.style.background_color.a > 0.0
+            || node.style.hover_background.is_some()
+            || node.style.focus_background.is_some()
+            || node.style.box_shadow.is_some()
+            || has_border_quad
+            || node.texture_uv.is_some()
+            || node.external_texture.is_some();
+        if emits_quad {
+            self.mark_dirty(id, DirtyFlags::PAINT | DirtyFlags::TEXT);
+            self.record_live_quad_update();
+        } else {
+            node.mark_dirty(DirtyFlags::TEXT);
         }
-        self.record_live_quad_update();
+        self.record_live_text_update();
         true
     }
 }

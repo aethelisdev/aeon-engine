@@ -419,19 +419,53 @@ impl IrisSurfaceHost {
         }
 
         if flags.needs_quad_reupload {
-            let (allow_in_place_patch, force_full_upload) = match flags.mode {
-                SurfaceRefreshMode::StructuralRebuild { is_full_shell } => (false, is_full_shell),
-                SurfaceRefreshMode::InPlaceRefresh | SurfaceRefreshMode::Dormant => (true, false),
-            };
+            let (allow_in_place_patch, _force_full_upload) = Self::quad_upload_policy(flags.mode);
             self.recompile_or_patch_draw_commands(
                 tree,
                 blink_caret,
                 hovered_tag,
                 allow_in_place_patch,
-                force_full_upload,
+                _force_full_upload,
                 custom_drawer,
             );
         }
+    }
+
+    /// Resolves `(allow_in_place_patch, force_full_upload)` policy from [`SurfaceRefreshMode`].
+    #[inline]
+    #[must_use]
+    pub const fn quad_upload_policy(mode: SurfaceRefreshMode) -> (bool, bool) {
+        match mode {
+            SurfaceRefreshMode::StructuralRebuild { is_full_shell } => {
+                (!is_full_shell, is_full_shell)
+            }
+            SurfaceRefreshMode::InPlaceRefresh | SurfaceRefreshMode::Dormant => (true, false),
+        }
+    }
+
+    /// Patches dirty boundaries inside `command_list` when `allow_in_place_patch` succeeds, or
+    /// recompiles the full tree and returns `true` to signal that full quad upload is required.
+    pub fn update_command_list_with_policy(
+        tree: &UiTree,
+        options: &mut TreeCompilerOptions<'_>,
+        scratch: &mut TreeCompilerScratch,
+        command_list: &mut DrawCommandList,
+        allow_in_place_patch: bool,
+    ) -> bool {
+        let Some(root) = tree.root() else {
+            command_list.clear();
+            return true;
+        };
+        if allow_in_place_patch
+            && tree.has_dirty_boundaries()
+            && !command_list.is_empty()
+            && patch_dirty_boundaries_with_scratch(tree, options, scratch, command_list)
+        {
+            return false;
+        }
+        command_list.clear();
+        compile_tree_draw_commands_with_scratch(tree, root, options, scratch, command_list);
+        true
     }
 
     /// Incrementally patches dirty invalidation boundaries in [`Self::command_list`] or recompiles
@@ -442,15 +476,10 @@ impl IrisSurfaceHost {
         blink_caret: bool,
         hovered_tag: Option<u64>,
         allow_in_place_patch: bool,
-        force_full_upload: bool,
+        _force_full_upload: bool,
         custom_drawer: Option<CustomDrawFn<'_>>,
     ) {
         self.invalidate_surface_cache();
-        let Some(root) = tree.root() else {
-            self.command_list.clear();
-            return;
-        };
-
         let mut options = TreeCompilerOptions::new()
             .with_hovered_tag(hovered_tag)
             .with_hovered_id(tree.event_state.hovered)
@@ -460,29 +489,13 @@ impl IrisSurfaceHost {
         if let Some(drawer) = custom_drawer {
             options = options.with_custom_drawer(drawer);
         }
-
-        if allow_in_place_patch
-            && tree.has_dirty_boundaries()
-            && !self.command_list.is_empty()
-            && patch_dirty_boundaries_with_scratch(
-                tree,
-                &mut options,
-                &mut self.compiler_scratch,
-                &mut self.command_list,
-            )
-        {
-            return;
-        }
-
-        self.command_list.clear();
-        compile_tree_draw_commands_with_scratch(
+        if Self::update_command_list_with_policy(
             tree,
-            root,
             &mut options,
             &mut self.compiler_scratch,
             &mut self.command_list,
-        );
-        if force_full_upload || !tree.has_dirty_boundaries() {
+            allow_in_place_patch,
+        ) {
             self.needs_full_quad_upload = true;
         }
     }

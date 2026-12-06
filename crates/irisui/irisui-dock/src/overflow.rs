@@ -177,6 +177,11 @@ pub fn build_dock_overflow_menu<Tab, V: TabViewer<Tab>>(
         node.set_layer(UiLayer::Popup);
         node.computed_rect = menu_rect;
         node.style = Style::new()
+            .position_absolute()
+            .left(menu_rect.x)
+            .top(menu_rect.y)
+            .width(menu_rect.width)
+            .height(menu_rect.height)
             .background(style.background)
             .border(style.border_width, style.border_color)
             .corner_radii(CornerRadii::all(style.corner_radius))
@@ -216,6 +221,11 @@ pub fn build_dock_overflow_menu<Tab, V: TabViewer<Tab>>(
             node.set_tag(index as u64);
             node.computed_rect = item_rect;
             node.style = Style::new()
+                .position_absolute()
+                .left(item_rect.x - menu_rect.x)
+                .top(item_rect.y - menu_rect.y)
+                .width(item_rect.width)
+                .height(item_rect.height)
                 .background(item_bg)
                 .border(1.0, item_border_col)
                 .corner_radii(CornerRadii::all(3.0));
@@ -234,8 +244,15 @@ pub fn build_dock_overflow_menu<Tab, V: TabViewer<Tab>>(
             let icon_id = tree.create_node();
             if let Some(node) = tree.get_mut(icon_id) {
                 node.set_name("IrisDockOverflowItemIcon");
+                node.set_layer(UiLayer::Popup);
                 node.interactive = false;
                 node.computed_rect = Rect::new(item_rect.x + 6.0, item_rect.y + 5.0, 16.0, 16.0);
+                node.style = Style::new()
+                    .position_absolute()
+                    .left(6.0)
+                    .top(5.0)
+                    .width(16.0)
+                    .height(16.0);
                 node.set_texture_uv(uv);
                 let tint = if is_active {
                     style.accent_color
@@ -269,8 +286,15 @@ pub fn build_dock_overflow_menu<Tab, V: TabViewer<Tab>>(
         let label_id = tree.create_node();
         if let Some(node) = tree.get_mut(label_id) {
             node.set_name("IrisDockOverflowItemLabel");
+            node.set_layer(UiLayer::Popup);
             node.interactive = false;
             node.computed_rect = label_rect;
+            node.style = Style::new()
+                .position_absolute()
+                .left(label_offset_x)
+                .top(4.0)
+                .width(label_width)
+                .height(18.0);
             node.set_text(&title);
             node.font_size = style.font_size;
             node.text_color = text_col;
@@ -284,8 +308,15 @@ pub fn build_dock_overflow_menu<Tab, V: TabViewer<Tab>>(
             let check_id = tree.create_node();
             if let Some(node) = tree.get_mut(check_id) {
                 node.set_name("IrisDockOverflowItemCheck");
+                node.set_layer(UiLayer::Popup);
                 node.interactive = false;
                 node.computed_rect = check_rect;
+                node.style = Style::new()
+                    .position_absolute()
+                    .left((item_rect.width - 20.0).max(0.0))
+                    .top(4.0)
+                    .width(16.0)
+                    .height(18.0);
                 node.set_text("✓");
                 node.font_size = style.font_size;
                 node.text_color = style.accent_color;
@@ -381,6 +412,21 @@ mod tests {
 
         assert_eq!(frame.items.len(), 4);
         assert!(frame.menu_rect.width > 100.0);
+
+        let menu_node = tree.get(frame.menu_node_id).expect("menu node");
+        assert_eq!(menu_node.style.position, irisui_core::Position::Absolute);
+        assert_eq!(menu_node.style.width, Some(style.menu_width));
+        assert_eq!(menu_node.style.height, Some(frame.menu_rect.height));
+        for &item_id in &menu_node.children {
+            let item = tree.get(item_id).expect("item node");
+            assert_eq!(item.layer, UiLayer::Popup);
+            assert_eq!(item.style.position, irisui_core::Position::Absolute);
+            for &child_id in &item.children {
+                let child = tree.get(child_id).expect("child node");
+                assert_eq!(child.layer, UiLayer::Popup);
+                assert_eq!(child.style.position, irisui_core::Position::Absolute);
+            }
+        }
 
         // Verify that items are properly tagged with their indices and roles in UiTree
         for (expected_idx, item_target) in frame.items.iter().enumerate() {

@@ -442,6 +442,14 @@ impl<A: WorkbenchAppData> WorkbenchHost<A> {
         self.workbench.is_panel_open(tab)
     }
 
+    /// Returns `true` when `tab` is actively visible in its docked leaf or non-minimized floating
+    /// window, excluding hidden background tabs.
+    #[inline]
+    #[must_use]
+    pub fn is_panel_visible(&self, tab: &A::TabId) -> bool {
+        self.workbench.is_panel_visible(tab)
+    }
+
     /// Returns the active clamped UI scale factor (`[0.6, 2.0]`).
     #[inline]
     #[must_use]
