@@ -162,7 +162,7 @@ impl ScriptManager {
                     key: sort_key,
                     attachment_id: inst.attachment_id,
                     track_live_props: inst.track_live_props,
-                    script_path: inst.script_path.clone(),
+                    script_path: std::mem::take(&mut inst.script_path),
                     instance: owned,
                 });
             }
@@ -173,6 +173,7 @@ impl ScriptManager {
             for item in parallel_items.drain(..) {
                 let map_key = (item.key.entity_bits, item.attachment_id);
                 if let Some(slot) = self.instances.get_mut(&map_key) {
+                    slot.script_path = item.script_path;
                     slot.instance = Some(item.instance);
                 }
             }

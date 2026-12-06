@@ -169,7 +169,7 @@ impl ScriptManager {
     where
         F: FnOnce(&mut dyn ScriptInstance, &mut ScriptHostContext<'_>) -> Result<(), String>,
     {
-        let (mut instance, script_path, track_live_props) = {
+        let (mut instance, track_live_props) = {
             let Some(inst) = self
                 .instances
                 .get_mut(&key)
@@ -180,7 +180,7 @@ impl ScriptManager {
             let Some(owned) = inst.instance.take() else {
                 return false;
             };
-            (owned, inst.script_path.clone(), inst.track_live_props)
+            (owned, inst.track_live_props)
         };
 
         let start_t = Instant::now();
@@ -205,6 +205,11 @@ impl ScriptManager {
                 true
             }
             Err(err) => {
+                let script_path = self
+                    .instances
+                    .get(&key)
+                    .map(|i| i.script_path.clone())
+                    .unwrap_or_default();
                 self.mark_instance_faulted(key, &script_path, err);
                 false
             }
