@@ -104,35 +104,37 @@ pub(super) fn expect_f32(res: RhaiHostQueryResult) -> Result<f32, Box<EvalAltRes
     }
 }
 
-pub(super) fn expect_opt_f64(res: RhaiHostQueryResult) -> Result<f64, Box<EvalAltResult>> {
+pub(super) fn expect_opt_f64(res: RhaiHostQueryResult) -> Result<Dynamic, Box<EvalAltResult>> {
     match res {
-        RhaiHostQueryResult::OptFloat(v) => Ok(v.map_or(-1.0, f64::from)),
+        RhaiHostQueryResult::OptFloat(Some(v)) => Ok(Dynamic::from(f64::from(v))),
+        RhaiHostQueryResult::OptFloat(None) => Ok(Dynamic::UNIT),
         _ => Err(runtime_err(
             "Unexpected host query response type (expected OptFloat)",
         )),
     }
 }
 
-pub(super) fn expect_opt_vec3(res: RhaiHostQueryResult) -> Result<RhaiVec3, Box<EvalAltResult>> {
+pub(super) fn expect_opt_vec3(res: RhaiHostQueryResult) -> Result<Dynamic, Box<EvalAltResult>> {
     match res {
-        RhaiHostQueryResult::OptVec3(v) => Ok(RhaiVec3::from_array(v.unwrap_or([0.0; 3]))),
+        RhaiHostQueryResult::OptVec3(Some(v)) => Ok(Dynamic::from(RhaiVec3::from_array(v))),
+        RhaiHostQueryResult::OptVec3(None) => Ok(Dynamic::UNIT),
         _ => Err(runtime_err(
             "Unexpected host query response type (expected OptVec3)",
         )),
     }
 }
 
-pub(super) fn expect_opt_vec4_array(res: RhaiHostQueryResult) -> Result<Array, Box<EvalAltResult>> {
+pub(super) fn expect_opt_vec4_array(
+    res: RhaiHostQueryResult,
+) -> Result<Dynamic, Box<EvalAltResult>> {
     match res {
-        RhaiHostQueryResult::OptVec4(v) => {
-            let [x, y, z, w] = v.unwrap_or([0.0, 0.0, 0.0, 1.0]);
-            Ok(vec![
-                Dynamic::from(f64::from(x)),
-                Dynamic::from(f64::from(y)),
-                Dynamic::from(f64::from(z)),
-                Dynamic::from(f64::from(w)),
-            ])
-        }
+        RhaiHostQueryResult::OptVec4(Some([x, y, z, w])) => Ok(Dynamic::from(vec![
+            Dynamic::from(f64::from(x)),
+            Dynamic::from(f64::from(y)),
+            Dynamic::from(f64::from(z)),
+            Dynamic::from(f64::from(w)),
+        ])),
+        RhaiHostQueryResult::OptVec4(None) => Ok(Dynamic::UNIT),
         _ => Err(runtime_err(
             "Unexpected host query response type (expected OptVec4)",
         )),

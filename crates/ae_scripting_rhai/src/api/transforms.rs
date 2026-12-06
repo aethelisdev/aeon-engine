@@ -246,13 +246,16 @@ fn register_read_transforms(engine: &mut Engine) {
          yaw_deg: Dynamic|
          -> Result<(), Box<EvalAltResult>> {
             let dyaw = dyn_to_f32(yaw_deg)?;
-            let current =
-                expect_opt_vec3(query_host(&ctx, RhaiHostQuery::GetRotationEuler(e.bits))?)?;
+            let RhaiHostQueryResult::OptVec3(Some(current)) =
+                query_host(&ctx, RhaiHostQuery::GetRotationEuler(e.bits))?
+            else {
+                return Ok(());
+            };
             push_deferred(
                 &ctx,
                 RhaiDeferredOp::SetRotationEulerDeg {
                     entity_bits: e.bits,
-                    euler_deg: [current.x, current.y + dyaw, current.z],
+                    euler_deg: [current[0], current[1] + dyaw, current[2]],
                 },
             )
         },
