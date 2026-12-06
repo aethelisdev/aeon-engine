@@ -185,44 +185,17 @@ pub fn try_select_entity(
 
             if let Ok((gt, pos, rot, scale, bbox)) = q.get() {
                 let model = ae_transform::resolve_world_matrix(gt, pos, rot, scale);
+                let (min, max) = if let Some(b) = bbox {
+                    (b.min, b.max)
+                } else {
+                    ([-0.5; 3], [0.5; 3])
+                };
 
-                let inv_model = model.invert().unwrap_or_else(|| {
-                    cgmath::Matrix4::from_translation(Vector3::new(model.w.x, model.w.y, model.w.z))
-                        .invert()
-                        .unwrap_or(cgmath::Matrix4::identity())
-                });
+                if let Some(t_world) = intersect_model_aabb(ray, model, min, max)
+                    && t_world < closest_dist
                 {
-                    let l_org_v4 = inv_model * ray.origin.to_homogeneous();
-                    let l_dir_v4 = inv_model
-                        * cgmath::Vector4::new(
-                            ray.direction.x,
-                            ray.direction.y,
-                            ray.direction.z,
-                            0.0,
-                        );
-                    let l_org = Point3::from_vec(l_org_v4.truncate() / l_org_v4.w);
-                    let l_dir = l_dir_v4.truncate();
-
-                    let l_max_dist = ray.max_dist / ray.direction.magnitude() * l_dir.magnitude();
-                    let local_ray = picking::Ray {
-                        origin: l_org,
-                        direction: l_dir.normalize(),
-                        max_dist: l_max_dist,
-                    };
-
-                    let (min, max) = if let Some(b) = bbox {
-                        (b.min, b.max)
-                    } else {
-                        ([-0.5; 3], [0.5; 3])
-                    };
-
-                    if let Some(t_local) = picking::intersect_aabb(&local_ray, min, max) {
-                        let t_world = t_local * (ray.direction.magnitude() / l_dir.magnitude());
-                        if t_world < closest_dist {
-                            closest_dist = t_world;
-                            selected = Some(ent);
-                        }
-                    }
+                    closest_dist = t_world;
+                    selected = Some(ent);
                 }
             }
         }
@@ -240,64 +213,42 @@ pub fn try_select_entity(
 
         for (ent, gt, pos, rot, scale, shape_opt, col_opt, bbox) in query.iter() {
             let model = ae_transform::resolve_world_matrix(gt, pos, rot, scale);
-
-            let inv_model = model.invert().unwrap_or_else(|| {
-                cgmath::Matrix4::from_translation(Vector3::new(model.w.x, model.w.y, model.w.z))
-                    .invert()
-                    .unwrap_or(cgmath::Matrix4::identity())
-            });
-            {
-                let l_org_v4 = inv_model * ray.origin.to_homogeneous();
-                let l_dir_v4 = inv_model
-                    * cgmath::Vector4::new(ray.direction.x, ray.direction.y, ray.direction.z, 0.0);
-                let l_org = Point3::from_vec(l_org_v4.truncate() / l_org_v4.w);
-                let l_dir = l_dir_v4.truncate();
-
-                let l_max_dist = ray.max_dist / ray.direction.magnitude() * l_dir.magnitude();
-                let local_ray = picking::Ray {
-                    origin: l_org,
-                    direction: l_dir.normalize(),
-                    max_dist: l_max_dist,
-                };
-
-                let (min, max) = if let Some(b) = bbox {
-                    (b.min, b.max)
-                } else if let Some(shape) = shape_opt {
-                    match shape {
-                        ae_plugin_api::Shape::Capsule => ([-0.35, -0.5, -0.35], [0.35, 0.5, 0.35]),
-                        ae_plugin_api::Shape::Torus => ([-0.5, -0.15, -0.5], [0.5, 0.15, 0.5]),
-                        _ => ([-0.5; 3], [0.5; 3]),
-                    }
-                } else if let Some(col) = col_opt {
-                    match col.shape {
-                        ae_plugin_api::ColliderShape::Box { half_extents } => (
-                            [-half_extents[0], -half_extents[1], -half_extents[2]],
-                            [half_extents[0], half_extents[1], half_extents[2]],
-                        ),
-                        ae_plugin_api::ColliderShape::Sphere { radius } => {
-                            ([-radius, -radius, -radius], [radius, radius, radius])
-                        }
-                        ae_plugin_api::ColliderShape::Capsule {
-                            half_height,
-                            radius,
-                            center_y,
-                        } => (
-                            [-radius, -half_height - radius + center_y, -radius],
-                            [radius, half_height + radius + center_y, radius],
-                        ),
-                        _ => ([-0.5; 3], [0.5; 3]),
-                    }
-                } else {
-                    ([-0.5; 3], [0.5; 3])
-                };
-
-                if let Some(t_local) = picking::intersect_aabb(&local_ray, min, max) {
-                    let t_world = t_local * (ray.direction.magnitude() / l_dir.magnitude());
-                    if t_world < closest_dist {
-                        closest_dist = t_world;
-                        selected = Some(ent);
-                    }
+            let (min, max) = if let Some(b) = bbox {
+                (b.min, b.max)
+            } else if let Some(shape) = shape_opt {
+                match shape {
+                    ae_plugin_api::Shape::Capsule => ([-0.35, -0.5, -0.35], [0.35, 0.5, 0.35]),
+                    ae_plugin_api::Shape::Torus => ([-0.5, -0.15, -0.5], [0.5, 0.15, 0.5]),
+                    _ => ([-0.5; 3], [0.5; 3]),
                 }
+            } else if let Some(col) = col_opt {
+                match col.shape {
+                    ae_plugin_api::ColliderShape::Box { half_extents } => (
+                        [-half_extents[0], -half_extents[1], -half_extents[2]],
+                        [half_extents[0], half_extents[1], half_extents[2]],
+                    ),
+                    ae_plugin_api::ColliderShape::Sphere { radius } => {
+                        ([-radius, -radius, -radius], [radius, radius, radius])
+                    }
+                    ae_plugin_api::ColliderShape::Capsule {
+                        half_height,
+                        radius,
+                        center_y,
+                    } => (
+                        [-radius, -half_height - radius + center_y, -radius],
+                        [radius, half_height + radius + center_y, radius],
+                    ),
+                    _ => ([-0.5; 3], [0.5; 3]),
+                }
+            } else {
+                ([-0.5; 3], [0.5; 3])
+            };
+
+            if let Some(t_world) = intersect_model_aabb(ray, model, min, max)
+                && t_world < closest_dist
+            {
+                closest_dist = t_world;
+                selected = Some(ent);
             }
         }
     }
@@ -398,5 +349,91 @@ pub fn on_left_click_released(
             crate::history::commit_undo_history(editor, world, sel);
         }
         editor.gizmo_dragging = false;
+    }
+}
+
+fn intersect_model_aabb(
+    ray: &picking::Ray,
+    model: cgmath::Matrix4<f32>,
+    min: [f32; 3],
+    max: [f32; 3],
+) -> Option<f32> {
+    let ray_mag = ray.direction.magnitude();
+    if !ray_mag.is_finite() || ray_mag <= 1e-6 {
+        return None;
+    }
+
+    let inv_model = model.invert().unwrap_or_else(|| {
+        cgmath::Matrix4::from_translation(Vector3::new(model.w.x, model.w.y, model.w.z))
+            .invert()
+            .unwrap_or_else(cgmath::Matrix4::identity)
+    });
+
+    let l_org_v4 = inv_model * ray.origin.to_homogeneous();
+    if !l_org_v4.w.is_finite() || l_org_v4.w.abs() <= 1e-6 {
+        return None;
+    }
+
+    let l_dir_v4 =
+        inv_model * cgmath::Vector4::new(ray.direction.x, ray.direction.y, ray.direction.z, 0.0);
+    let l_dir = l_dir_v4.truncate();
+    let l_mag = l_dir.magnitude();
+    if !l_mag.is_finite() || l_mag <= 1e-6 {
+        return None;
+    }
+
+    let l_max_dist = ray.max_dist / ray_mag * l_mag;
+    if !l_max_dist.is_finite() {
+        return None;
+    }
+
+    let local_ray = picking::Ray {
+        origin: Point3::from_vec(l_org_v4.truncate() / l_org_v4.w),
+        direction: l_dir / l_mag,
+        max_dist: l_max_dist,
+    };
+    let t_local = picking::intersect_aabb(&local_ray, min, max)?;
+    let t_world = t_local * (ray_mag / l_mag);
+    t_world.is_finite().then_some(t_world)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_intersect_model_aabb_rejects_degenerate_rays_and_singular_matrices() {
+        let valid_ray = picking::Ray {
+            origin: Point3::new(0.0, 0.0, 5.0),
+            direction: Vector3::new(0.0, 0.0, -1.0),
+            max_dist: 100.0,
+        };
+        let t = intersect_model_aabb(&valid_ray, cgmath::Matrix4::identity(), [-0.5; 3], [0.5; 3])
+            .expect("valid center hit");
+        assert!((t - 4.5).abs() < 1e-4);
+
+        // Zero-length ray direction must return None cleanly instead of NaN.
+        let zero_ray = picking::Ray {
+            origin: Point3::new(0.0, 0.0, 5.0),
+            direction: Vector3::new(0.0, 0.0, 0.0),
+            max_dist: 100.0,
+        };
+        assert_eq!(
+            intersect_model_aabb(&zero_ray, cgmath::Matrix4::identity(), [-0.5; 3], [0.5; 3]),
+            None
+        );
+
+        // Zero-scale singular matrix falls back safely to translation picking without NaN.
+        let zero_scale = cgmath::Matrix4::from_scale(0.0);
+        let fallback_hit = intersect_model_aabb(&valid_ray, zero_scale, [-0.5; 3], [0.5; 3]);
+        assert!(fallback_hit.is_some_and(f32::is_finite));
+
+        // Explicit NaN matrix position must return None cleanly instead of propagating NaN.
+        let mut nan_mat = cgmath::Matrix4::identity();
+        nan_mat.w.x = f32::NAN;
+        assert_eq!(
+            intersect_model_aabb(&valid_ray, nan_mat, [-0.5; 3], [0.5; 3]),
+            None
+        );
     }
 }
