@@ -10,6 +10,7 @@ use super::ide_configs::{
 use super::paths::{
     ScriptWorkspacePaths, WorkspaceGenError, validate_script_ident, write_if_missing,
 };
+use super::sdk_sync::sync_embedded_rust_sdk;
 use crate::toolchain::CompiledScriptLanguage;
 use std::path::PathBuf;
 
@@ -41,7 +42,10 @@ pub fn create_script_from_template(
     generate_workspace_manifests(paths)?;
 
     let (primary_source, manifest_file, created_source) = match language {
-        CompiledScriptLanguage::Rust => create_rust_crate(paths, &ident)?,
+        CompiledScriptLanguage::Rust => {
+            sync_embedded_rust_sdk(paths)?;
+            create_rust_crate(paths, &ident)?
+        }
     };
 
     regenerate_ide_configs(paths, None)?;

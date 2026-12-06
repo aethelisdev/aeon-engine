@@ -297,3 +297,31 @@ fn test_real_notify_watcher_ignores_wasm_and_builds_source_save() {
     drop(compiler);
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn test_resolve_cargo_invocation_paths_handles_relative_dot_root() {
+    use super::runner::resolve_cargo_invocation_paths;
+
+    let temp = temp_compiler_root("rel_manifest");
+    let _ = fs::remove_dir_all(&temp);
+    let paths = ScriptWorkspacePaths::new(&temp);
+    generate_workspace_manifests(&paths).expect("manifests");
+
+    let rel_paths = ScriptWorkspacePaths::new(Path::new("."));
+    let (scripts_dir, manifest) = resolve_cargo_invocation_paths(&rel_paths);
+    if Path::new("Scripts/Cargo.toml").is_file() {
+        assert!(scripts_dir.is_absolute());
+        assert!(manifest.is_absolute());
+        assert_eq!(manifest, scripts_dir.join("Cargo.toml"));
+    } else {
+        assert_eq!(manifest, std::path::PathBuf::from("Cargo.toml"));
+    }
+
+    let (real_scripts, real_manifest) = resolve_cargo_invocation_paths(&paths);
+    assert_eq!(
+        real_manifest,
+        real_scripts.join("Cargo.toml"),
+        "manifest must never double-prefix Scripts/Scripts/Cargo.toml"
+    );
+    let _ = fs::remove_dir_all(&temp);
+}

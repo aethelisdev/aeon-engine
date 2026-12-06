@@ -245,11 +245,26 @@ pub fn decode_property_assignment(bytes: &[u8]) -> Option<(&str, PropertyValue)>
     Some((key, val))
 }
 
+/// Decodes a host-provided property assignment slice (`in_ptr..in_ptr + in_len`) for `ae_apply_property`.
+#[must_use]
+pub fn decode_property_assignment_ptr<'a>(in_ptr: i32, in_len: i32) -> Option<(&'a str, PropertyValue)> {
+    let slice = read_guest_slice(in_ptr, in_len)?;
+    decode_property_assignment(slice)
+}
+
 /// Encodes one live property value into `out_ptr..out_ptr + out_cap` for `ae_read_property`.
 pub fn write_property_value_into_guest(value: &PropertyValue, out_ptr: i32, out_cap: i32) -> i32 {
     let mut buf = Vec::with_capacity(24);
     push_property_value(&mut buf, value);
     write_guest_slice(&buf, out_ptr, out_cap)
+}
+
+/// Safely borrows a host-provided UTF-8 slice from guest linear memory (e.g. `ae_on_custom_call`
+/// or `ae_read_property` name pointers), returning `None` when pointers are non-positive or invalid UTF-8.
+#[must_use]
+pub fn read_guest_str<'a>(ptr: i32, len: i32) -> Option<&'a str> {
+    let slice = read_guest_slice(ptr, len)?;
+    core::str::from_utf8(slice).ok()
 }
 
 fn read_guest_slice<'a>(ptr: i32, len: i32) -> Option<&'a [u8]> {

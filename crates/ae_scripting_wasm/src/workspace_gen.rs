@@ -6,6 +6,7 @@
 
 pub mod ide_configs;
 pub mod paths;
+pub mod sdk_sync;
 pub mod templates;
 
 #[cfg(test)]
@@ -15,4 +16,5 @@ pub use ide_configs::{generate_workspace_manifests, regenerate_ide_configs};
 pub use paths::{
     ScriptWorkspacePaths, WorkspaceGenError, normalize_rel_posix_path, validate_script_ident,
 };
+pub use sdk_sync::sync_embedded_rust_sdk;
 pub use templates::{GeneratedScriptFiles, create_script_from_template};

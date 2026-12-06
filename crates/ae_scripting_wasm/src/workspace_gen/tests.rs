@@ -131,3 +131,32 @@ fn test_empty_workspace_produces_valid_empty_ide_configs() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn test_create_rust_script_populates_embedded_sdk_idempotently() {
+    let root = temp_project_root("sdk_sync");
+    let _ = fs::remove_dir_all(&root);
+    let paths = ScriptWorkspacePaths::new(&root);
+
+    let generated = create_script_from_template(&paths, CompiledScriptLanguage::Rust, "wave_ai")
+        .expect("rust template");
+    assert!(generated.created_source);
+
+    let sdk_manifest = paths.sdk_dir().join("rust/aeon_wasm_sdk/Cargo.toml");
+    let sdk_lib = paths.scripts_dir().join(RUST_SDK_LIB_REL);
+    let macros_manifest = paths.sdk_dir().join("rust/aeon_wasm_sdk_macros/Cargo.toml");
+    assert!(sdk_manifest.is_file());
+    assert!(sdk_lib.is_file());
+    assert!(macros_manifest.is_file());
+
+    let mtime_before = fs::metadata(&sdk_manifest)
+        .and_then(|m| m.modified())
+        .expect("mtime before");
+    super::sdk_sync::sync_embedded_rust_sdk(&paths).expect("idempotent resync");
+    let mtime_after = fs::metadata(&sdk_manifest)
+        .and_then(|m| m.modified())
+        .expect("mtime after");
+    assert_eq!(mtime_before, mtime_after);
+
+    let _ = fs::remove_dir_all(&root);
+}

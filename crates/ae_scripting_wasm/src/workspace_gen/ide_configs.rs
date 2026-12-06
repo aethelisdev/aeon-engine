@@ -20,6 +20,7 @@ pub const RUST_CRATE_TO_SDK_REL: &str = "../../.aeon/sdk/rust/aeon_wasm_sdk";
 const WORKSPACE_CARGO_TOML: &str = r#"[workspace]
 resolver = "2"
 members = ["crates/*"]
+exclude = [".aeon"]
 
 [profile.dev]
 opt-level = 1

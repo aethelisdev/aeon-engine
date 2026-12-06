@@ -62,15 +62,35 @@ pub trait CompilerExecutor: Send + Sync {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsCompilerExecutor;
 
+/// Resolves `(working_dir, manifest_arg)` for spawning Cargo inside `Scripts/`.
+///
+/// Canonicalizes relative `ScriptWorkspacePaths` (such as `Path::new(".")`) before passing
+/// `--manifest-path`, falling back to `Cargo.toml` inside `scripts_dir` so relative manifest
+/// flags never resolve twice (`Scripts/Scripts/Cargo.toml`).
+#[must_use]
+pub(crate) fn resolve_cargo_invocation_paths(paths: &ScriptWorkspacePaths) -> (PathBuf, PathBuf) {
+    let raw_dir = paths.scripts_dir();
+    let scripts_dir = fs::canonicalize(&raw_dir).unwrap_or(raw_dir);
+    let raw_manifest = paths.cargo_workspace_toml();
+    let manifest = fs::canonicalize(&raw_manifest).unwrap_or_else(|_| {
+        if raw_manifest.is_absolute() {
+            raw_manifest
+        } else {
+            PathBuf::from("Cargo.toml")
+        }
+    });
+    (scripts_dir, manifest)
+}
+
 impl CompilerExecutor for OsCompilerExecutor {
     fn run_cargo_wasm(
         &self,
         paths: &ScriptWorkspacePaths,
         release: bool,
     ) -> CommandExecutionOutput {
-        let manifest = paths.cargo_workspace_toml();
+        let (scripts_dir, manifest) = resolve_cargo_invocation_paths(paths);
         let mut cmd = Command::new("cargo");
-        cmd.current_dir(paths.scripts_dir())
+        cmd.current_dir(&scripts_dir)
             .arg("build")
             .arg("--workspace")
             .arg("--manifest-path")
