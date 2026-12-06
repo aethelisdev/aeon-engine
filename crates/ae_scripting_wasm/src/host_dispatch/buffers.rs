@@ -4,7 +4,10 @@
 //! Owned VM host runtime buffers and zero-yield write-command validation helpers.
 
 use crate::abi_contract::{read_guest_pod_vec, read_guest_utf8};
-use crate::types::{BatchTransformEntry, FrameContextSlab, FrameSlabAxisConfig, WasmSandboxLimits};
+use crate::types::{
+    BatchTransformEntry, BatchVelocityEntry, FrameContextSlab, FrameSlabAxisConfig,
+    WasmSandboxLimits,
+};
 use ae_ecs::Entity;
 use ae_input::InputManager;
 use ae_scripting::{

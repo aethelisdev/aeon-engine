@@ -11,7 +11,7 @@
 use crate::abi_contract::{
     decode_property_descriptors, decode_state_snapshot, encode_state_snapshot,
 };
-use crate::types::{BatchTransformEntry, FrameContextSlab, WasmRaycastHit};
+use crate::types::{BatchTransformEntry, BatchVelocityEntry, FrameContextSlab, WasmRaycastHit};
 use crate::wasm_sections::WasmDebugNames;
 use ae_plugin_api::{EntityGuid, ScriptPropertyValue};
 use ae_scripting::{ScriptStateSnapshot, SymbolInterner};
@@ -22,6 +22,8 @@ fn test_c_abi_struct_layouts_and_wire_codecs() {
     assert_eq!(core::mem::align_of::<FrameContextSlab>(), 8);
     assert_eq!(core::mem::size_of::<BatchTransformEntry>(), 48);
     assert_eq!(core::mem::align_of::<BatchTransformEntry>(), 8);
+    assert_eq!(core::mem::size_of::<BatchVelocityEntry>(), 24);
+    assert_eq!(core::mem::align_of::<BatchVelocityEntry>(), 8);
     assert_eq!(core::mem::size_of::<WasmRaycastHit>(), 40);
     assert_eq!(core::mem::align_of::<WasmRaycastHit>(), 8);
 
@@ -117,7 +119,7 @@ mod wasmi_tests {
     use ae_light::Light;
     use ae_plugin_api::{
         CameraRig, Position, Rotation, Scale, ScriptAttachment, ScriptLanguageKind,
-        ScriptPropertyValue, ScriptStack, ScriptTag,
+        ScriptPropertyValue, ScriptStack, ScriptTag, Velocity,
     };
     use ae_scripting::{
         ScriptBackend, ScriptManager, ScriptPropertyKind, ScriptRuntimeStatus, ScriptTickInputs,
@@ -645,6 +647,78 @@ mod wasmi_tests {
             Some(ScriptPropertyValue::Int(250))
         );
     }
+
+    #[test]
+    fn test_batch_get_and_set_velocities_abi_and_negative_bounds() {
+        let wat = r#"
+        (module
+            (import "aeon" "ae_intern" (func $intern (param i32 i32) (result i32)))
+            (import "aeon" "ae_find_by_tag" (func $find_tag (param i32 i32 i32) (result i32)))
+            (import "aeon" "ae_batch_get_velocities" (func $batch_get_v (param i32 i32 i32) (result i32)))
+            (import "aeon" "ae_batch_set_velocities" (func $batch_set_v (param i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 64) "Mover")
+            (func (export "ae_on_update") (param $ent i64) (param $dt f32)
+                (local $sym i32)
+                (local.set $sym (call $intern (i32.const 64) (i32.const 5)))
+                (if (i32.eq (call $find_tag (local.get $sym) (i32.const 256) (i32.const 4)) (i32.const 1))
+                    (then
+                        ;; Inject an invalid entity handle in slot[1] to verify host skips dead IDs.
+                        (i64.store (i32.const 264) (i64.const 999999))
+                        (if (i32.eq (call $batch_get_v (i32.const 256) (i32.const 512) (i32.const 2)) (i32.const 1))
+                            (then
+                                ;; BatchVelocityEntry: entity_bits(0..8), linear(8..20), _pad0(20..24)
+                                (f32.store (i32.const 520)
+                                    (f32.add (f32.load (i32.const 520)) (f32.const 7.5)))
+                                (drop (call $batch_set_v (i32.const 512) (i32.const 2)))
+                            )
+                        )
+                        ;; Negative bounds must reject cleanly without corrupting host state.
+                        (drop (call $batch_get_v (i32.const 256) (i32.const 512) (i32.const -1)))
+                        (drop (call $batch_set_v (i32.const 512) (i32.const 10000)))
+                    )
+                )
+            )
+        )
+        "#;
+        let wasm = parse_wat(wat);
+        let mut world = World::new();
+        let mover = world.spawn((
+            Velocity {
+                x: 2.5,
+                y: 0.0,
+                z: 0.0,
+            },
+            ScriptTag::new("Mover"),
+        ));
+        let mut host_stack = ScriptStack::new();
+        host_stack.push(ScriptAttachment::new(
+            1,
+            "Scripts/host.wasm",
+            ScriptLanguageKind::Wasm,
+        ));
+        world.spawn((host_stack,));
+
+        let mut manager = ScriptManager::new();
+        manager.register_backend(Box::new(WasmiBackend::new()));
+        let mut loader =
+            |p: &str, _k: ScriptLanguageKind| (p == "Scripts/host.wasm").then(|| wasm.clone());
+        let mut bus = DynamicEventBus::new();
+        manager.step_variable_frame(
+            &mut ScriptTickInputs {
+                world: &mut world,
+                physics: None,
+                input: None,
+                event_bus: &mut bus,
+                platform: None,
+            },
+            &mut loader,
+            0.016,
+        );
+        let vel = world.get_copied::<Velocity>(mover).expect("vel");
+        assert!((vel.x - 10.0).abs() < 1e-4);
+    }
+
 }
 
 #[cfg(feature = "backend-wasmtime")]

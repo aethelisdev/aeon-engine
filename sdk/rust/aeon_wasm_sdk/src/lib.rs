@@ -15,12 +15,14 @@ extern crate self as aeon_wasm_sdk;
 pub mod ffi;
 pub mod gameplay;
 pub mod prelude;
+pub mod runtime;
 pub mod timer;
 pub mod wire;
 pub mod world;
 
 pub use aeon_wasm_sdk_macros::aeon_sequence;
-pub use ffi::{BatchTransformEntry, FrameContext, LightParams, RaycastHit};
+pub use runtime::{WasmHeapAllocator, on_wasm_panic};
+pub use ffi::{BatchTransformEntry, BatchVelocityEntry, FrameContext, LightParams, RaycastHit};
 pub use gameplay::{
     KeyCode, MouseButton, add_force, apply_impulse, debug, emit_named_event, get_axis,
     get_camera_fov, get_light_params, get_linear_velocity, is_action_just_pressed,
@@ -34,9 +36,10 @@ pub use wire::{
     StateSnapshotWriter,
 };
 pub use world::{
-    Entity, Symbol, batch_get_transforms, batch_set_transforms, call_script, despawn, find_by_guid,
-    find_by_tag, find_player, frame_context, frame_context_ptr, get_children, get_parent,
-    get_position, get_rotation_quat, get_scale, get_script_property, get_world_position,
-    host_scratch_ptr, instantiate_prefab, intern, is_alive, look_at, set_parent, set_position,
-    set_rotation_euler, set_rotation_quat, set_scale, spawn_empty, spawn_prefab, translate,
+    Entity, Symbol, batch_get_transforms, batch_get_velocities, batch_set_transforms,
+    batch_set_velocities, call_script, despawn, find_by_guid, find_by_tag, find_player,
+    frame_context, frame_context_ptr, get_children, get_parent, get_position, get_rotation_quat,
+    get_scale, get_script_property, get_world_position, host_scratch_ptr, instantiate_prefab,
+    intern, is_alive, look_at, set_parent, set_position, set_rotation_euler, set_rotation_quat,
+    set_scale, spawn_empty, spawn_prefab, translate,
 };

@@ -48,6 +48,20 @@ pub struct BatchTransformEntry {
     pub scale: [f32; 3],
 }
 
+/// Packed 24-byte `#[repr(C)]` velocity row exchanged via `batch_get/set_velocities`.
+///
+/// Mirrors `ae_scripting_wasm::BatchVelocityEntry` (`size = 24`, `align = 8`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BatchVelocityEntry {
+    /// Target entity identifier (`0` when skipping invalid slot).
+    pub entity_bits: u64,
+    /// Linear velocity `[vx, vy, vz]` in world units per second.
+    pub velocity: [f32; 3],
+    /// Explicit alignment padding keeping stride 24 bytes (multiple of 8).
+    pub _pad0: u32,
+}
+
 /// Packed 40-byte `#[repr(C)]` physics raycast hit result.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

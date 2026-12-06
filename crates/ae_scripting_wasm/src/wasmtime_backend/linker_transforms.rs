@@ -213,6 +213,40 @@ fn bind_transforms_and_batch(linker: &mut Linker<WasmtimeStoreState>) -> Result<
         )
         .map_err(|e| e.to_string())?;
 
+    linker
+        .func_wrap_async(
+            AEON_IMPORT_MODULE,
+            "ae_batch_get_velocities",
+            |caller, (ids_ptr, out_ptr, count): (i32, i32, i32)| {
+                Box::new(await_i32(
+                    caller,
+                    HostWorldQuery::BatchGetVelocities {
+                        ids_ptr,
+                        out_ptr,
+                        count,
+                    },
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+    linker
+        .func_wrap(
+            AEON_IMPORT_MODULE,
+            "ae_batch_set_velocities",
+            |mut caller: Caller<'_, WasmtimeStoreState>,
+             in_ptr: i32,
+             count: i32|
+             -> Result<i32, Error> {
+                let mem = caller_memory(&mut caller)?;
+                let (bytes, state) = mem.data_and_store_mut(&mut caller);
+                Ok(state
+                    .host
+                    .apply_batch_set_velocities(bytes, in_ptr, count, &state.limits))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
     Ok(())
 }
 

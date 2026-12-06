@@ -9,7 +9,7 @@ use crate::abi_contract::{
     encode_property_assignment, keycode_from_abi, mouse_button_from_abi, read_guest_bytes,
     read_guest_pod_vec, write_guest_bytes, write_guest_pod,
 };
-use crate::types::{BatchTransformEntry, WasmRaycastHit, WasmSandboxLimits};
+use crate::types::{BatchTransformEntry, BatchVelocityEntry, WasmRaycastHit, WasmSandboxLimits};
 use ae_plugin_api::EntityGuid;
 use ae_scripting::{ScriptHostContext, ScriptReadView, SymbolId};
 
@@ -88,6 +88,15 @@ pub enum HostWorldQuery {
         /// Guest pointer to `[u64; count]`.
         ids_ptr: i32,
         /// Guest destination pointer to `[BatchTransformEntry; count]`.
+        out_ptr: i32,
+        /// Number of elements in both arrays.
+        count: i32,
+    },
+    /// Batch-reads linear velocities (`[BatchVelocityEntry]`) for `count` entities (`-> i32` live written).
+    BatchGetVelocities {
+        /// Guest slice pointer `[u64; count]`.
+        ids_ptr: i32,
+        /// Guest output pointer `[BatchVelocityEntry; count]`.
         out_ptr: i32,
         /// Number of elements in both arrays.
         count: i32,
@@ -238,6 +247,7 @@ pub fn resolve_world_query(
         input: read.input,
         properties: read.properties,
         global_symbols: read.global_symbols,
+        player_cache: read.player_cache,
         delta_time: read.delta_time,
         fixed_delta_time: read.fixed_delta_time,
         total_time: read.total_time,
@@ -304,6 +314,11 @@ fn dispatch_query_inner(
             out_ptr,
             count,
         } => resolve_batch_get_transforms(mem, ctx, ids_ptr, out_ptr, count, limits),
+        HostWorldQuery::BatchGetVelocities {
+            ids_ptr,
+            out_ptr,
+            count,
+        } => resolve_batch_get_velocities(mem, ctx, ids_ptr, out_ptr, count, limits),
         HostWorldQuery::PhysicsRaycast {
             origin,
             direction,
@@ -552,6 +567,40 @@ fn resolve_batch_get_transforms(
             return HostQueryResult::I32(-1);
         }
         cursor = cursor.saturating_add(core::mem::size_of::<BatchTransformEntry>() as i32);
+    }
+    HostQueryResult::I32(live_written)
+}
+
+fn resolve_batch_get_velocities(
+    mem: &mut [u8],
+    ctx: &ScriptHostContext<'_>,
+    ids_ptr: i32,
+    out_ptr: i32,
+    count: i32,
+    limits: &WasmSandboxLimits,
+) -> HostQueryResult {
+    let Ok(ids) = read_guest_pod_vec::<u64>(mem, ids_ptr, count, limits.max_batch_items) else {
+        return HostQueryResult::I32(-1);
+    };
+    let mut cursor = out_ptr;
+    let mut live_written = 0i32;
+    for entity_bits in ids {
+        let entry = if ctx.is_alive(entity_bits) {
+            live_written = live_written.saturating_add(1);
+            BatchVelocityEntry {
+                entity_bits,
+                velocity: ctx
+                    .get_linear_velocity(entity_bits)
+                    .unwrap_or([0.0, 0.0, 0.0]),
+                _pad0: 0,
+            }
+        } else {
+            BatchVelocityEntry::default()
+        };
+        if write_guest_pod(mem, cursor, &entry).is_err() {
+            return HostQueryResult::I32(-1);
+        }
+        cursor = cursor.saturating_add(core::mem::size_of::<BatchVelocityEntry>() as i32);
     }
     HostQueryResult::I32(live_written)
 }

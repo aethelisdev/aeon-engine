@@ -121,6 +121,21 @@ pub struct BatchTransformEntry {
     pub scale: [f32; 3],
 }
 
+/// Packed `#[repr(C)]` entity linear velocity entry transferred across
+/// `ae_batch_get_velocities` and `ae_batch_set_velocities` in a single host boundary call.
+///
+/// Binary layout (24 bytes total, 8-byte aligned, zero internal padding holes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
+pub struct BatchVelocityEntry {
+    /// Target entity identifier (`Entity::to_bits().get()`).
+    pub entity_bits: u64,
+    /// Linear velocity vector `[vx, vy, vz]` in world meters per second.
+    pub velocity: [f32; 3],
+    /// Explicit alignment padding keeping struct stride 24 bytes (multiple of 8).
+    pub _pad0: u32,
+}
+
 /// Packed `#[repr(C)]` physics raycast result written to guest memory by `ae_physics_raycast`.
 ///
 /// Binary layout (40 bytes total, 8-byte aligned).

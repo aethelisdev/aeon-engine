@@ -36,6 +36,8 @@ unsafe extern "C" {
     unsafe fn ae_get_children(entity: u64, out_ptr: i32, out_cap: i32) -> i32;
     unsafe fn ae_batch_get_transforms(ids_ptr: i32, out_ptr: i32, count: i32) -> i32;
     unsafe fn ae_batch_set_transforms(in_ptr: i32, count: i32) -> i32;
+    unsafe fn ae_batch_get_velocities(ids_ptr: i32, out_ptr: i32, count: i32) -> i32;
+    unsafe fn ae_batch_set_velocities(in_ptr: i32, count: i32) -> i32;
 
     pub(crate) safe fn ae_set_velocity(entity: u64, vx: f32, vy: f32, vz: f32);
     pub(crate) safe fn ae_add_force(entity: u64, fx: f32, fy: f32, fz: f32);
@@ -203,6 +205,21 @@ pub(crate) fn batch_get_transforms_raw(
 
 pub(crate) fn batch_set_transforms_raw(entries: &[BatchTransformEntry], count: i32) -> i32 {
     unsafe { ae_batch_set_transforms(entries.as_ptr() as usize as i32, count) }
+}
+
+pub(crate) fn batch_get_velocities_raw(
+    ids: *const u64,
+    out: *mut crate::ffi::BatchVelocityEntry,
+    count: i32,
+) -> i32 {
+    unsafe { ae_batch_get_velocities(ids as usize as i32, out as usize as i32, count) }
+}
+
+pub(crate) fn batch_set_velocities_raw(
+    entries: &[crate::ffi::BatchVelocityEntry],
+    count: i32,
+) -> i32 {
+    unsafe { ae_batch_set_velocities(entries.as_ptr() as usize as i32, count) }
 }
 
 pub(crate) fn find_by_tag_raw(tag_sym: u32, out_ptr: *mut u64, cap: i32) -> i32 {

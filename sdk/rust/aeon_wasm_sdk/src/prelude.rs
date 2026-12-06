@@ -5,7 +5,10 @@
 
 pub use crate::aeon_sequence;
 pub use crate::export_runtime_buffers;
-pub use crate::ffi::{BatchTransformEntry, FrameContext, LightParams, RaycastHit};
+pub use crate::runtime::{WasmHeapAllocator, on_wasm_panic};
+pub use crate::ffi::{
+    BatchTransformEntry, BatchVelocityEntry, FrameContext, LightParams, RaycastHit,
+};
 pub use crate::gameplay::{
     KeyCode, MouseButton, add_force, apply_impulse, debug, emit_named_event, get_axis,
     get_camera_fov, get_light_params, get_linear_velocity, is_action_just_pressed,
@@ -17,21 +20,34 @@ pub use crate::gameplay::{
 pub use crate::timer::{self, SequenceState};
 pub use crate::wire::{
     PropertyDescriptor, PropertyKind, PropertySchemaEncoder, PropertyValue, StateSnapshotReader,
-    StateSnapshotWriter,
+    StateSnapshotWriter, decode_property_assignment, decode_property_assignment_ptr,
+    read_guest_str, write_property_value_into_guest,
 };
 pub use crate::world::{
-    Entity, Symbol, batch_get_transforms, batch_set_transforms, call_script, despawn, find_by_guid,
-    find_by_tag, find_player, frame_context, frame_context_ptr, get_children, get_parent,
-    get_position, get_rotation_quat, get_scale, get_script_property, get_world_position,
-    host_scratch_ptr, instantiate_prefab, intern, is_alive, look_at, set_parent, set_position,
-    set_rotation_euler, set_rotation_quat, set_scale, spawn_empty, spawn_prefab, translate,
+    Entity, Symbol, batch_get_transforms, batch_get_velocities, batch_set_transforms,
+    batch_set_velocities, call_script, despawn, find_by_guid, find_by_tag, find_player,
+    frame_context, frame_context_ptr, get_children, get_parent, get_position, get_rotation_quat,
+    get_scale, get_script_property, get_world_position, host_scratch_ptr, instantiate_prefab,
+    intern, is_alive, look_at, set_parent, set_position, set_rotation_euler, set_rotation_quat,
+    set_scale, spawn_empty, spawn_prefab, translate,
 };
 
 /// Exports `ae_frame_context_ptr` and `ae_host_scratch_ptr` in guest scripts using the SDK's
-/// zero-copy `FrameContext` slab and `16 KiB` host scratch buffer.
+/// zero-copy `FrameContext` slab and `16 KiB` host scratch buffer, and installs the `wasm32`
+/// guest `#![no_std]` heap allocator and trap panic handler.
 #[macro_export]
 macro_rules! export_runtime_buffers {
     () => {
+        #[cfg(target_arch = "wasm32")]
+        #[global_allocator]
+        static AE_WASM_ALLOCATOR: $crate::WasmHeapAllocator = $crate::WasmHeapAllocator::new();
+
+        #[cfg(target_arch = "wasm32")]
+        #[panic_handler]
+        fn ae_wasm_panic_handler(info: &core::panic::PanicInfo<'_>) -> ! {
+            $crate::on_wasm_panic(info)
+        }
+
         /// Returns guest linear-memory pointer to the 48-byte zero-copy `FrameContext` slab.
         #[unsafe(no_mangle)]
         pub extern "C" fn ae_frame_context_ptr() -> i32 {

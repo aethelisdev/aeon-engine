@@ -191,6 +191,40 @@ pub fn batch_set_transforms(entries: &[BatchTransformEntry]) -> usize {
     usize::try_from(res).unwrap_or(0)
 }
 
+/// Reads linear velocities for all `entities` into `out_entries` in a single host boundary call.
+///
+/// `out_entries.len()` must be `>= entities.len()`. Returns the number of live entities populated.
+pub fn batch_get_velocities(
+    entities: &[Entity],
+    out_entries: &mut [crate::ffi::BatchVelocityEntry],
+) -> usize {
+    let count = entities.len().min(out_entries.len());
+    let Ok(count_i32) = i32::try_from(count) else {
+        return 0;
+    };
+    if count_i32 <= 0 {
+        return 0;
+    }
+    let res = ffi::batch_get_velocities_raw(
+        entities.as_ptr().cast::<u64>(),
+        out_entries.as_mut_ptr(),
+        count_i32,
+    );
+    usize::try_from(res).unwrap_or(0)
+}
+
+/// Pushes a batch of mutated [`crate::ffi::BatchVelocityEntry`] structs to the host in one call.
+pub fn batch_set_velocities(entries: &[crate::ffi::BatchVelocityEntry]) -> usize {
+    let Ok(count_i32) = i32::try_from(entries.len()) else {
+        return 0;
+    };
+    if count_i32 <= 0 {
+        return 0;
+    }
+    let res = ffi::batch_set_velocities_raw(entries, count_i32);
+    usize::try_from(res).unwrap_or(0)
+}
+
 /// Interns a UTF-8 identifier on the host engine and caches/returns its integer [`Symbol`].
 #[must_use]
 pub fn intern(name: &str) -> u32 {

@@ -217,6 +217,41 @@ fn bind_transforms_and_batch(linker: &mut Linker<WasmiStoreState>) -> Result<(),
         )
         .map_err(|e| e.to_string())?;
 
+    linker
+        .func_wrap(
+            AEON_IMPORT_MODULE,
+            "ae_batch_get_velocities",
+            |_c: Caller<'_, WasmiStoreState>,
+             ids_ptr: i32,
+             out_ptr: i32,
+             count: i32|
+             -> Result<i32, Error> {
+                Err(yield_query(HostWorldQuery::BatchGetVelocities {
+                    ids_ptr,
+                    out_ptr,
+                    count,
+                }))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+    linker
+        .func_wrap(
+            AEON_IMPORT_MODULE,
+            "ae_batch_set_velocities",
+            |mut caller: Caller<'_, WasmiStoreState>,
+             in_ptr: i32,
+             count: i32|
+             -> Result<i32, Error> {
+                let mem = caller_memory(&caller)?;
+                let (bytes, state) = mem.data_and_store_mut(&mut caller);
+                Ok(state
+                    .host
+                    .apply_batch_set_velocities(bytes, in_ptr, count, &state.limits))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
     Ok(())
 }
 

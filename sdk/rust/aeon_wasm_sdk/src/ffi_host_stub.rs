@@ -68,6 +68,19 @@ pub(crate) fn batch_get_transforms_raw(
 pub(crate) fn batch_set_transforms_raw(_entries: &[BatchTransformEntry], _count: i32) -> i32 {
     0
 }
+pub(crate) fn batch_get_velocities_raw(
+    _ids: *const u64,
+    _out: *mut crate::ffi::BatchVelocityEntry,
+    _count: i32,
+) -> i32 {
+    0
+}
+pub(crate) fn batch_set_velocities_raw(
+    _entries: &[crate::ffi::BatchVelocityEntry],
+    _count: i32,
+) -> i32 {
+    0
+}
 
 pub(crate) fn ae_set_velocity(_e: u64, _vx: f32, _vy: f32, _vz: f32) {}
 pub(crate) fn ae_add_force(_e: u64, _fx: f32, _fy: f32, _fz: f32) {}
