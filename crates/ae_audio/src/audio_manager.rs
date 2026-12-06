@@ -22,10 +22,14 @@ pub struct AudioManager {
     stream_handle: Option<rodio::OutputStreamHandle>,
     sinks: HashMap<Entity, (rodio::Sink, String)>,
     one_shot_sinks: Vec<rodio::Sink>,
+    clip_bytes_cache: HashMap<String, Arc<[u8]>>,
     vfs: Option<Arc<dyn VfsProvider>>,
     master_volume: f32,
     is_muted: bool,
 }
+
+const MAX_CONCURRENT_ONE_SHOTS: usize = 32;
+const MAX_CACHED_AUDIO_CLIPS: usize = 128;
 
 impl Default for AudioManager {
     fn default() -> Self {
@@ -43,6 +47,7 @@ impl AudioManager {
             stream_handle: None,
             sinks: HashMap::new(),
             one_shot_sinks: Vec::new(),
+            clip_bytes_cache: HashMap::new(),
             vfs: None,
             master_volume: 1.0,
             is_muted: false,
@@ -86,6 +91,7 @@ impl AudioManager {
             stream_handle,
             sinks: HashMap::new(),
             one_shot_sinks: Vec::new(),
+            clip_bytes_cache: HashMap::new(),
             vfs: None,
             master_volume: 1.0,
             is_muted: false,
@@ -96,6 +102,7 @@ impl AudioManager {
     /// `.aepak` bundles or partitioned project directories without raw disk paths.
     pub fn set_vfs_provider(&mut self, vfs: Option<Arc<dyn VfsProvider>>) {
         self.vfs = vfs;
+        self.clip_bytes_cache.clear();
     }
 
     /// Returns the attached [`VfsProvider`], if any.
@@ -130,14 +137,14 @@ impl AudioManager {
         if self.is_muted || source.sound_path.trim().is_empty() {
             return false;
         }
-        let bytes = match self.read_audio_bytes(&source.sound_path) {
+        let bytes = match self.read_audio_bytes_cached(&source.sound_path) {
             Ok(b) => b,
             Err(e) => {
                 log::warn!("Failed to read audio '{}': {}", source.sound_path, e);
                 return false;
             }
         };
-        self.play_sound_from_bytes(entity, source, bytes)
+        self.play_sound_shared(entity, source, bytes)
     }
 
     /// Triggers sound playback for `entity` by reading `source.sound_path` directly from `vfs`.
@@ -162,16 +169,30 @@ impl AudioManager {
 
     /// Triggers fire-and-forget audio playback for script sound effects without requiring an
     /// attached entity [`AudioSource`].
+    ///
+    /// Reuses cached encoded audio bytes to avoid per-call disk I/O and bounds concurrent
+    /// one-shot mixer sinks to [`MAX_CONCURRENT_ONE_SHOTS`].
     pub fn play_one_shot(&mut self, clip_path: &str, volume: f32, pitch: f32) -> bool {
-        if self.is_muted || clip_path.trim().is_empty() {
+        if self.is_muted
+            || clip_path.trim().is_empty()
+            || !volume.is_finite()
+            || !pitch.is_finite()
+            || volume < 0.0
+            || pitch <= 0.0
+        {
             return false;
         }
-        let Ok(bytes) = self.read_audio_bytes(clip_path) else {
+        let Ok(bytes) = self.read_audio_bytes_cached(clip_path) else {
             return false;
         };
         let Some(sink) = self.create_decoded_sink(clip_path, bytes, volume, pitch, false) else {
             return false;
         };
+        self.one_shot_sinks.retain(|s| !s.empty());
+        if self.one_shot_sinks.len() >= MAX_CONCURRENT_ONE_SHOTS {
+            let evicted = self.one_shot_sinks.remove(0);
+            evicted.stop();
+        }
         self.one_shot_sinks.push(sink);
         true
     }
@@ -179,7 +200,7 @@ impl AudioManager {
     fn create_decoded_sink(
         &mut self,
         label: &str,
-        bytes: Vec<u8>,
+        bytes: Arc<[u8]>,
         volume: f32,
         pitch: f32,
         looping: bool,
@@ -218,6 +239,15 @@ impl AudioManager {
         source: &AudioSource,
         bytes: Vec<u8>,
     ) -> bool {
+        self.play_sound_shared(entity, source, Arc::<[u8]>::from(bytes))
+    }
+
+    fn play_sound_shared(
+        &mut self,
+        entity: Entity,
+        source: &AudioSource,
+        bytes: Arc<[u8]>,
+    ) -> bool {
         let Some(sink) = self.create_decoded_sink(
             &source.sound_path,
             bytes,
@@ -235,6 +265,20 @@ impl AudioManager {
             entity
         );
         true
+    }
+
+    fn read_audio_bytes_cached(&mut self, sound_path: &str) -> Result<Arc<[u8]>, String> {
+        if let Some(cached) = self.clip_bytes_cache.get(sound_path) {
+            return Ok(Arc::clone(cached));
+        }
+        let raw = self.read_audio_bytes(sound_path)?;
+        let shared: Arc<[u8]> = Arc::from(raw);
+        if self.clip_bytes_cache.len() >= MAX_CACHED_AUDIO_CLIPS {
+            self.clip_bytes_cache.clear();
+        }
+        self.clip_bytes_cache
+            .insert(sound_path.to_owned(), Arc::clone(&shared));
+        Ok(shared)
     }
 
     fn read_audio_bytes(&self, sound_path: &str) -> Result<Vec<u8>, String> {
@@ -272,11 +316,20 @@ impl AudioManager {
             for (sink, _) in self.sinks.values() {
                 sink.pause();
             }
+            for sink in &self.one_shot_sinks {
+                sink.pause();
+            }
+            self.one_shot_sinks.retain(|sink| !sink.empty());
             return;
         }
 
         // Unpause any paused sinks when re-enabled
         for (sink, _) in self.sinks.values() {
+            if sink.is_paused() {
+                sink.play();
+            }
+        }
+        for sink in &self.one_shot_sinks {
             if sink.is_paused() {
                 sink.play();
             }
@@ -393,7 +446,7 @@ fn read_audio_from_vfs(vfs: &dyn VfsProvider, sound_path: &str) -> Result<Vec<u8
 /// in memory and queues them onto `sink`.
 fn append_decoded_audio_to_sink(
     sink: &rodio::Sink,
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
     looping: bool,
 ) -> Result<(), String> {
     if bytes.starts_with(&COOKED_AUDIO_MAGIC) {
@@ -466,5 +519,44 @@ mod vfs_tests {
             decoded.samples_i16().expect("pcm samples"),
             &[0, 500, -500, 1000, -1000]
         );
+    }
+
+    #[test]
+    fn test_audio_clip_cache_reuses_bytes_and_rejects_invalid_one_shot_params() {
+        let cooked = CookedAudio::from_samples_i16(22_050, 1, &[120, -120, 64]);
+        let cooked_bytes = cooked.encode().expect("encode cooked audio");
+        let mut builder = PakBuilder::new();
+        builder.add_asset(
+            "Content/sfx/hit.cookaud",
+            AssetKind::Audio,
+            PakCodec::Raw,
+            cooked_bytes,
+        );
+        let vfs: Arc<dyn VfsProvider> = Arc::new(
+            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("mount"),
+        );
+
+        let mut audio = AudioManager::new_silent();
+        audio.set_vfs_provider(Some(vfs));
+        let first = audio
+            .read_audio_bytes_cached("sfx/hit.cookaud")
+            .expect("first cached load");
+        // Drop VFS provider: subsequent lookup must hit in-memory clip_bytes_cache without I/O.
+        audio.vfs = None;
+        let second = audio
+            .read_audio_bytes_cached("sfx/hit.cookaud")
+            .expect("second cached hit");
+        assert!(Arc::ptr_eq(&first, &second));
+
+        // Re-mounting VFS invalidates stale cached payloads.
+        audio.set_vfs_provider(None);
+        assert!(audio.clip_bytes_cache.is_empty());
+
+        // Negative bounds: NaN/negative volume or non-positive/NaN pitch must reject safely.
+        assert!(!audio.play_one_shot("sfx/hit.cookaud", f32::NAN, 1.0));
+        assert!(!audio.play_one_shot("sfx/hit.cookaud", -0.5, 1.0));
+        assert!(!audio.play_one_shot("sfx/hit.cookaud", 0.5, 0.0));
+        assert!(!audio.play_one_shot("sfx/hit.cookaud", 0.5, -1.0));
+        assert!(!audio.play_one_shot("sfx/hit.cookaud", 0.5, f32::INFINITY));
     }
 }
