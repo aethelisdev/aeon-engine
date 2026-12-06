@@ -5,7 +5,9 @@
 //! [`crate::ScriptManager`].
 
 use crate::backend::ScriptInstance;
-use crate::host_bridge::{ScriptCommand, ScriptHostContext, ScriptPropertyLookup, ScriptReadView};
+use crate::host_bridge::{
+    PlayerLookupCache, ScriptCommand, ScriptHostContext, ScriptPropertyLookup, ScriptReadView,
+};
 use crate::scheduler::HostScheduler;
 use crate::symbols::SymbolInterner;
 use crate::types::{ScriptCustomCall, ScriptDebugShape, ScriptLogEntry, ScriptRuntimeStatus};
@@ -167,6 +169,7 @@ pub(super) fn build_host_context<'a>(
             input: inputs.input,
             properties: property_cache,
             global_symbols: None,
+            player_cache: PlayerLookupCache::Uncached,
             delta_time: dt,
             fixed_delta_time: host.last_fixed_dt,
             total_time: host.total_time,

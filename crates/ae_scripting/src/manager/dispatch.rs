@@ -52,9 +52,6 @@ impl ScriptManager {
         }
         self.host.frame_count = self.host.frame_count.saturating_add(1);
         self.host.total_time += dt.max(0.0);
-        for inst in self.instances.values_mut() {
-            inst.exec_us = 0;
-        }
 
         self.sync_instances(inputs.world, loader);
         self.execute_pending_starts(inputs, dt);
@@ -472,6 +469,9 @@ impl ScriptManager {
             total_faulted,
             per_file,
         };
+        for inst in self.instances.values_mut() {
+            inst.exec_us = 0;
+        }
     }
 
     /// Evaluates an interactive Console Watch / REPL expression against `(entity, attachment_id)`'s

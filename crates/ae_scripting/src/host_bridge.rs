@@ -7,5 +7,5 @@ pub mod commands;
 pub mod read_queries;
 pub mod write_context;
 
-pub use commands::{ScriptCommand, ScriptPropertyLookup, ScriptReadView};
+pub use commands::{PlayerLookupCache, ScriptCommand, ScriptPropertyLookup, ScriptReadView};
 pub use write_context::{ScriptHostContext, ScriptHostOutput};

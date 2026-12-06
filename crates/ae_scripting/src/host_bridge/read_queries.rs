@@ -203,12 +203,17 @@ impl<'a> ScriptHostContext<'a> {
     /// Returns the first entity carrying [`PlayerTag`], ordered deterministically by bits.
     #[must_use]
     pub fn find_player(&self) -> Option<u64> {
-        self.read
-            .world
-            .query::<(Entity, &PlayerTag)>()
-            .iter()
-            .map(|(ent, _)| ent.to_bits().get())
-            .min()
+        match self.read.player_cache {
+            super::commands::PlayerLookupCache::Entity(bits) => Some(bits),
+            super::commands::PlayerLookupCache::Missing => None,
+            super::commands::PlayerLookupCache::Uncached => self
+                .read
+                .world
+                .query::<(Entity, &PlayerTag)>()
+                .iter()
+                .map(|(ent, _)| ent.to_bits().get())
+                .min(),
+        }
     }
 
     /// Resolves a persistent [`EntityGuid`] back to live packed entity bits.

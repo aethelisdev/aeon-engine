@@ -21,7 +21,9 @@ pub use backend::{ScriptBackend, ScriptInstance};
 pub use command_flush::{
     PlatformSpawnOutcome, ScriptFlushReport, ScriptPlatformExecutor, flush_script_commands,
 };
-pub use host_bridge::{ScriptCommand, ScriptHostContext, ScriptHostOutput, ScriptReadView};
+pub use host_bridge::{
+    PlayerLookupCache, ScriptCommand, ScriptHostContext, ScriptHostOutput, ScriptReadView,
+};
 pub use manager::{
     EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,
 };

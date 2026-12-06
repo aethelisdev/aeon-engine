@@ -155,7 +155,8 @@ impl RuntimeSession {
         }
         self.core.time.tick();
 
-        self.sim
+        let _ = self
+            .sim
             .step_fixed_physics(&mut self.core, &self.render, true);
         self.sim
             .sync_dirty_physics(&mut self.core.world, &mut self.render);

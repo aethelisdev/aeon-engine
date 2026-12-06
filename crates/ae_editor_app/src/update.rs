@@ -43,17 +43,20 @@ impl EditorSession {
 
         self.process_editor_shortcuts();
 
-        self.window.profiler.begin_ecs();
-        self.window.profiler.begin_physics();
         let is_play = self.window.mode == EngineMode::Play;
-        self.sim
+        let fixed_timings = self
+            .sim
             .step_fixed_physics(&mut self.core, &self.render, is_play);
+        let mut physics_ms = fixed_timings.physics_ms;
         if !is_play {
+            let sync_t0 = std::time::Instant::now();
             self.sim
                 .sync_dirty_physics(&mut self.core.world, &mut self.render);
+            physics_ms += sync_t0.elapsed().as_secs_f32() * 1000.0;
         }
-        self.window.profiler.end_physics();
+        self.window.profiler.record_physics_time_ms(physics_ms);
 
+        self.window.profiler.begin_ecs();
         if is_play {
             self.step_editor_play_mode();
         } else {
@@ -70,7 +73,9 @@ impl EditorSession {
         }
 
         self.poll_async_export();
-        self.window.profiler.end_ecs();
+        self.window
+            .profiler
+            .end_ecs_with_fixed_ms(fixed_timings.fixed_script_ms);
     }
 
     fn poll_texture_hot_reload(&mut self) {

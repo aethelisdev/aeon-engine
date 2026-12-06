@@ -83,8 +83,21 @@ impl Profiler {
 
     /// Finalizes the ECS phase measurement and stores elapsed time in `ecs_time` (ms).
     pub fn end_ecs(&mut self) {
+        self.end_ecs_with_fixed_ms(0.0);
+    }
+
+    /// Finalizes the ECS phase measurement adding `fixed_logic_ms` (e.g. `FixedUpdate` script
+    /// and state execution separated from physics solver timings) into `ecs_time`.
+    pub fn end_ecs_with_fixed_ms(&mut self, fixed_logic_ms: f32) {
+        let base = if fixed_logic_ms.is_finite() && fixed_logic_ms >= 0.0 {
+            fixed_logic_ms
+        } else {
+            0.0
+        };
         if let Some(start) = self.ecs_start {
-            self.ecs_time = start.elapsed().as_secs_f32() * 1000.0;
+            self.ecs_time = base + start.elapsed().as_secs_f32() * 1000.0;
+        } else {
+            self.ecs_time = base;
         }
     }
 
@@ -98,6 +111,15 @@ impl Profiler {
         if let Some(start) = self.physics_start {
             self.physics_time = start.elapsed().as_secs_f32() * 1000.0;
         }
+    }
+
+    /// Records externally isolated fixed-step physics solver time in milliseconds.
+    pub fn record_physics_time_ms(&mut self, physics_ms: f32) {
+        self.physics_time = if physics_ms.is_finite() && physics_ms >= 0.0 {
+            physics_ms
+        } else {
+            0.0
+        };
     }
 
     /// Marks the beginning of the GPU render pass phase.
@@ -201,5 +223,17 @@ mod tests {
         profiler.begin_frame();
         profiler.end_frame();
         assert_eq!(profiler.frame_pacing.count(), 1);
+
+        profiler.record_physics_time_ms(f32::NAN);
+        assert_eq!(profiler.physics_time, 0.0);
+        profiler.record_physics_time_ms(3.25);
+        assert_eq!(profiler.physics_time, 3.25);
+
+        profiler.ecs_start = None;
+        profiler.end_ecs_with_fixed_ms(f32::INFINITY);
+        assert_eq!(profiler.ecs_time, 0.0);
+        profiler.begin_ecs();
+        profiler.end_ecs_with_fixed_ms(4.5);
+        assert!(profiler.ecs_time >= 4.5);
     }
 }

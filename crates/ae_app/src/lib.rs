@@ -63,5 +63,6 @@ pub use simulation::{
 };
 #[cfg(feature = "gameplay")]
 pub use simulation_host::{
-    PauseTransition, PlayFrameParams, SimulationHost, sync_world_transforms_and_physics,
+    FixedStepTimings, PauseTransition, PlayFrameParams, SimulationHost,
+    sync_world_transforms_and_physics,
 };

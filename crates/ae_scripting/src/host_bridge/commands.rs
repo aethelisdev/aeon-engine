@@ -193,6 +193,35 @@ pub enum ScriptCommand {
     SetCursorLocked(bool),
 }
 
+/// Optional per-wave cache for [`ae_plugin_api::PlayerTag`] entity resolution so parallel
+/// scripts calling `find_player()` run in `O(1)` without rescanning ECS archetypes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayerLookupCache {
+    /// No cached scan was performed for the active wave; query live world archetypes directly.
+    #[default]
+    Uncached,
+    /// Scanned the live world for the active wave and found zero [`ae_plugin_api::PlayerTag`] entities.
+    Missing,
+    /// Scanned the live world for the active wave and cached the deterministic player bits.
+    Entity(u64),
+}
+
+impl PlayerLookupCache {
+    /// Scans `world` once and captures an immutable per-wave player cache.
+    #[must_use]
+    pub fn from_world(world: &World) -> Self {
+        match world
+            .query::<(Entity, &ae_plugin_api::PlayerTag)>()
+            .iter()
+            .map(|(ent, _)| ent.to_bits().get())
+            .min()
+        {
+            Some(bits) => Self::Entity(bits),
+            None => Self::Missing,
+        }
+    }
+}
+
 /// Immutable world/physics/input/symbol snapshot view passed inside [`crate::ScriptHostContext`].
 ///
 /// Fully `Sync` so `std::thread::scope` worker threads read engine state without locks.
@@ -207,6 +236,8 @@ pub struct ScriptReadView<'a> {
     pub properties: &'a (dyn ScriptPropertyLookup + Sync),
     /// Optional shared immutable snapshot of host-interned symbols for parallel worker reads.
     pub global_symbols: Option<&'a SymbolInterner>,
+    /// Optional precomputed per-wave `PlayerTag` resolution cache.
+    pub player_cache: PlayerLookupCache,
     /// Current step duration (`dt` or `fixed_dt`) in seconds.
     pub delta_time: f32,
     /// Latest fixed-timestep duration (`fixed_dt`) in seconds.

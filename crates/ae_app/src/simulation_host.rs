@@ -35,6 +35,16 @@ use ae_world::VfsProvider;
 use std::path::Path;
 use std::sync::Arc;
 
+/// CPU timing split captured across [`SimulationHost::step_fixed_physics`] so physics solver
+/// telemetry stays strictly isolated from `FixedUpdate` script execution.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FixedStepTimings {
+    /// Elapsed milliseconds spent in unconstrained integration, KCC movement, and Rapier stepping.
+    pub physics_ms: f32,
+    /// Elapsed milliseconds spent in state fixed updates, physics callback queuing, and `FixedUpdate` scripts.
+    pub fixed_script_ms: f32,
+}
+
 /// Configuration parameters passed to [`SimulationHost::step_play_frame`].
 pub struct PlayFrameParams<'a> {
     /// Mouse look sensitivity applied to [`update_follow_camera`].
@@ -204,35 +214,42 @@ impl SimulationHost {
         core: &mut CoreWorld,
         render: &RenderHost,
         run_play_simulation: bool,
-    ) {
+    ) -> FixedStepTimings {
+        let mut timings = FixedStepTimings::default();
         let physics_enabled = core.event_bus.is_module_enabled(EngineModule::Physics);
         if !physics_enabled {
             while core.time.consume_fixed_step() {}
-            return;
+            return timings;
         }
 
+        const MAX_FIXED_STEPS_PER_FRAME: u32 = 3;
+        let mut executed_steps = 0u32;
         while core.time.consume_fixed_step() {
             if !run_play_simulation || self.is_simulation_paused() {
                 continue;
             }
-            self.run_single_fixed_physics_step(core, render);
+            let step = self.run_single_fixed_physics_step(core, render);
+            timings.physics_ms += step.physics_ms;
+            timings.fixed_script_ms += step.fixed_script_ms;
+            executed_steps += 1;
+            if executed_steps >= MAX_FIXED_STEPS_PER_FRAME {
+                while core.time.consume_fixed_step() {}
+                break;
+            }
         }
+        timings
     }
 
-    fn run_single_fixed_physics_step(&mut self, core: &mut CoreWorld, render: &RenderHost) {
+    fn run_single_fixed_physics_step(
+        &mut self,
+        core: &mut CoreWorld,
+        render: &RenderHost,
+    ) -> FixedStepTimings {
         let default_gameplay = GameplayConfig::default();
         let is_2d = render.is_2d();
+
+        let physics_t0 = std::time::Instant::now();
         integrate_unconstrained_velocities(&mut core.world, core.time.fixed_time_step);
-
-        let mut state_cmd = EntityCommandBuffer::new();
-        self.state_manager.fixed_update(
-            &mut core.world,
-            &mut core.event_bus,
-            &mut state_cmd,
-            core.time.fixed_time_step,
-        );
-        state_cmd.apply(&mut core.world);
-
         let gameplay_cfg = core
             .resources
             .get::<GameplayConfig>()
@@ -247,7 +264,6 @@ impl SimulationHost {
             config: gameplay_cfg,
             kcc_scratch: &mut self.kcc_scratch,
         });
-
         self.physics_world.step(
             &mut core.world,
             |handle| {
@@ -259,6 +275,17 @@ impl SimulationHost {
             core.time.fixed_time_step,
             &mut core.event_bus,
         );
+        let physics_ms = physics_t0.elapsed().as_secs_f32() * 1000.0;
+
+        let script_t0 = std::time::Instant::now();
+        let mut state_cmd = EntityCommandBuffer::new();
+        self.state_manager.fixed_update(
+            &mut core.world,
+            &mut core.event_bus,
+            &mut state_cmd,
+            core.time.fixed_time_step,
+        );
+        state_cmd.apply(&mut core.world);
         self.script_manager
             .queue_physics_events_from_bus(&core.event_bus);
         self.script_manager.step_fixed_update(
@@ -271,6 +298,12 @@ impl SimulationHost {
             },
             core.time.fixed_time_step,
         );
+        let fixed_script_ms = script_t0.elapsed().as_secs_f32() * 1000.0;
+
+        FixedStepTimings {
+            physics_ms,
+            fixed_script_ms,
+        }
     }
 
     /// Performs lazy ECS-to-Rapier synchronization when [`Self::physics_sync_dirty`] is set,

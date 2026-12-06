@@ -164,3 +164,12 @@ wgpu-core = { git = "https://github.com/aethelisdev/aeongpu.git", branch = "aeon
 wgpu-hal = { git = "https://github.com/aethelisdev/aeongpu.git", branch = "aeon-v30" }
 wgpu-types = { git = "https://github.com/aethelisdev/aeongpu.git", branch = "aeon-v30" }
 naga = { git = "https://github.com/aethelisdev/aeongpu.git", branch = "aeon-v30" }
+
+[profile.dev]
+# Line tables keep file:line in panics/backtraces while dropping full variable
+# debuginfo, which dominated target/ size (hundreds of MB per crate variant).
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
