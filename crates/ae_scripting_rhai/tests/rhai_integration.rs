@@ -15,8 +15,9 @@ use ae_plugin_api::{
     ScriptTag,
 };
 use ae_scripting::{
-    ScriptBackend, ScriptHostContext, ScriptLifecyclePhase, ScriptLogLevel, ScriptManager,
-    ScriptPropertyKind, ScriptReadView, ScriptRuntimeStatus, ScriptTickInputs, SymbolInterner,
+    PlayerLookupCache, ScriptBackend, ScriptHostContext, ScriptLifecyclePhase, ScriptLogLevel,
+    ScriptManager, ScriptPropertyKind, ScriptReadView, ScriptRuntimeStatus, ScriptTickInputs,
+    SymbolInterner,
 };
 use ae_scripting_rhai::{RhaiBackend, RhaiSandboxLimits};
 use std::collections::BTreeMap;
@@ -220,6 +221,7 @@ fn on_custom_call(self_ent, fn_name, payload) {
             input: None,
             properties: &no_props,
             global_symbols: None,
+            player_cache: PlayerLookupCache::Uncached,
             delta_time: 0.016,
             fixed_delta_time: 0.016,
             total_time: 0.0,
@@ -684,6 +686,7 @@ fn on_update(self_ent, _dt) {
             input: None,
             properties: &no_props,
             global_symbols: None,
+            player_cache: PlayerLookupCache::Uncached,
             delta_time: 0.016,
             fixed_delta_time: 0.016,
             total_time: 0.0,
@@ -761,4 +764,183 @@ fn on_update(self_ent, _dt) {
     let res_1 = run_query_workers(1);
     let res_4 = run_query_workers(4);
     assert_eq!(res_1, res_4);
+}
+
+#[test]
+fn test_dangling_entity_getters_return_unit_without_mutating_recycled_slot() {
+    let mut manager = ScriptManager::new();
+    manager.register_backend(Box::new(RhaiBackend::new()));
+
+    let mut world = World::new();
+    let victim = world.spawn((
+        Position::new(3.0, 4.0, 5.0),
+        Rotation::identity(),
+        ScriptTag {
+            tag: "victim".to_owned(),
+        },
+    ));
+    let mut stack = ScriptStack::new();
+    stack.push(ScriptAttachment::new(
+        1,
+        "Scripts/dangling_probe.rhai",
+        ScriptLanguageKind::Rhai,
+    ));
+    let observer = world.spawn((stack, Position::new(0.0, 0.0, 0.0)));
+
+    let src = br#"
+let saved = entity_invalid();
+fn on_start(_self) {
+    let list = find_by_tag("victim");
+    if list.len() > 0 {
+        saved = list[0];
+    }
+}
+fn on_update(_self, _dt) {
+    if !is_alive(saved) {
+        let p = get_position(saved);
+        let wp = get_world_position(saved);
+        let v = get_linear_velocity(saved);
+        let rq = get_rotation_quat(saved);
+        let re = get_rotation_euler(saved);
+        let fov = get_camera_fov(saved);
+        let lp = get_light_params(saved);
+        set_position(saved, 999.0, 999.0, 999.0);
+        rotate_y(saved, 45.0);
+        if p == () && wp == () && v == () && rq == () && re == () && fov == () && lp == () {
+            log_info("DANGLING_UNIT_PASS");
+        } else {
+            log_error("DANGLING_UNIT_FAIL");
+        }
+    }
+}
+"#;
+    let mut bus = DynamicEventBus::new();
+    let mut loader = |path: &str, _: ScriptLanguageKind| -> Option<Vec<u8>> {
+        (path == "Scripts/dangling_probe.rhai").then(|| src.to_vec())
+    };
+
+    // Frame 1: victim alive -> saved captured.
+    manager.step_variable_frame(
+        &mut make_inputs(&mut world, None, None, &mut bus),
+        &mut loader,
+        0.016,
+    );
+    assert!(world.despawn(victim).is_ok());
+
+    // Reuse slot with new sentinel entity (must keep its exact position cleanly).
+    let sentinel = world.spawn((Position::new(10.0, 2.0, 10.0), Rotation::identity()));
+
+    // Frame 2: victim is dead/stale -> all getters return (), writes are safe no-ops.
+    manager.step_variable_frame(
+        &mut make_inputs(&mut world, None, None, &mut bus),
+        &mut loader,
+        0.016,
+    );
+    let logs = manager.drain_logs();
+    assert!(logs.iter().any(|l| l.message == "DANGLING_UNIT_PASS"));
+    assert!(!logs.iter().any(|l| l.message == "DANGLING_UNIT_FAIL"));
+    assert_eq!(
+        world
+            .get_copied::<Position>(sentinel)
+            .expect("sentinel pos"),
+        Position::new(10.0, 2.0, 10.0)
+    );
+    let _ = observer;
+}
+
+#[test]
+fn test_hot_reload_and_override_with_const_variable_never_panics() {
+    let src_v1 = br#"
+let MAX_LIMIT = 10;
+let counter = 7;
+"#;
+    let src_v2 = br#"
+const MAX_LIMIT = 48;
+let counter = 0;
+"#;
+
+    let mut backend = RhaiBackend::new();
+    backend
+        .load_module("Scripts/const_reload.rhai", src_v1)
+        .expect("load v1");
+    let mut inst_v1 = backend
+        .instantiate("Scripts/const_reload.rhai", 1, 1)
+        .expect("inst v1");
+    let mut symbols = SymbolInterner::new();
+    let snap = inst_v1.export_fields(&mut symbols);
+
+    // Hot-reload to v2 where MAX_LIMIT changed from `let` to `const`:
+    // import_fields must skip the constant instead of panicking inside rhai::Scope::set_value.
+    backend
+        .load_module("Scripts/const_reload.rhai", src_v2)
+        .expect("load v2");
+    let mut inst_v2 = backend
+        .instantiate("Scripts/const_reload.rhai", 1, 1)
+        .expect("inst v2");
+    inst_v2.import_fields(&snap, &symbols);
+
+    assert_eq!(
+        inst_v2.read_property("counter"),
+        Some(ScriptPropertyValue::Int(7))
+    );
+    assert_eq!(
+        inst_v2.read_property("MAX_LIMIT"),
+        Some(ScriptPropertyValue::Int(48))
+    );
+
+    // Negative path: Inspector override targeting `const` must return Err instead of panicking.
+    let mut overrides = std::collections::BTreeMap::new();
+    overrides.insert("MAX_LIMIT".to_string(), ScriptPropertyValue::Int(99));
+    let err = inst_v2
+        .apply_overrides(&overrides)
+        .expect_err("overriding const property must return Err cleanly");
+    assert!(err.contains("constant"), "unexpected error: {err}");
+}
+
+#[test]
+fn test_rhai_top_level_const_accessible_in_helper_functions_after_timer_merge() {
+    let mut world = World::new();
+    let mut stack = ScriptStack::new();
+    stack.push(ScriptAttachment::new(
+        1,
+        "Scripts/const_helper.rhai",
+        ScriptLanguageKind::Rhai,
+    ));
+    world.spawn((stack,));
+
+    let mut manager = ScriptManager::new();
+    manager.register_backend(Box::new(RhaiBackend::new()));
+
+    let src = br#"
+const MAX_LIMIT = 48;
+const TAG_PREFIX = "CAP";
+
+fn compute_capped(n) {
+    let cap = if n > MAX_LIMIT { MAX_LIMIT } else { n };
+    TAG_PREFIX + ":" + cap
+}
+
+fn on_start(_self) {
+    log_info(compute_capped(120));
+}
+"#;
+
+    let mut bus = DynamicEventBus::new();
+    let mut loader = |p: &str, _: ScriptLanguageKind| -> Option<Vec<u8>> {
+        (p == "Scripts/const_helper.rhai").then(|| src.to_vec())
+    };
+    manager.step_variable_frame(
+        &mut make_inputs(&mut world, None, None, &mut bus),
+        &mut loader,
+        0.016,
+    );
+
+    let logs = manager.drain_logs();
+    assert_eq!(
+        logs.len(),
+        1,
+        "expected exactly 1 log entry without duplicates"
+    );
+    assert_eq!(logs[0].message, "CAP:48");
+    assert!(manager.drain_logs().is_empty());
 }

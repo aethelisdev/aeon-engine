@@ -318,6 +318,9 @@ pub fn import_scope_fields(
         let Some(name) = symbols.resolve(*sym) else {
             continue;
         };
+        if scope.is_constant(name).unwrap_or(false) {
+            continue;
+        }
         let Some(existing_dyn) = scope.get(name) else {
             continue;
         };
@@ -339,6 +342,11 @@ pub fn apply_scope_overrides(
     overrides: &BTreeMap<String, ScriptPropertyValue>,
 ) -> Result<(), String> {
     for (name, override_val) in overrides {
+        if scope.is_constant(name).unwrap_or(false) {
+            return Err(format!(
+                "Rhai property '{name}' is constant and cannot be overridden"
+            ));
+        }
         let Some(existing_dyn) = scope.get(name) else {
             return Err(format!(
                 "Rhai property '{name}' does not exist in script scope"

@@ -15,7 +15,7 @@ use crate::timers::TIMER_TRAMPOLINE_SOURCE;
 use crate::types::RhaiSandboxLimits;
 use ae_plugin_api::ScriptLanguageKind;
 use ae_scripting::{ScriptBackend, ScriptInstance, ScriptPropertyDescriptor};
-use rhai::{AST, Engine};
+use rhai::{AST, Dynamic, Engine, OptimizationLevel, Scope};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -94,6 +94,7 @@ impl ScriptBackend for RhaiBackend {
             .engine
             .compile(source)
             .map_err(|e| format!("Failed to compile Rhai script '{script_path}': {e}"))?;
+        let compiled = propagate_top_level_constants(&self.engine, compiled);
         let mut ast = compiled.merge(&self.timer_trampoline);
         ast.set_source(script_path);
 
@@ -136,5 +137,22 @@ impl ScriptBackend for RhaiBackend {
             return Vec::new();
         };
         describe_properties_from_ast(&self.engine, &cached.ast, &cached.metadata)
+    }
+}
+
+fn propagate_top_level_constants(engine: &Engine, ast: AST) -> AST {
+    let mut probe_scope = Scope::new();
+    let _ = engine.eval_ast_with_scope::<Dynamic>(&mut probe_scope, &ast);
+
+    let mut const_scope = Scope::new();
+    for (name, is_const, val) in probe_scope.iter_raw() {
+        if is_const && !name.starts_with("__") {
+            const_scope.push_constant(name, val.clone());
+        }
+    }
+    if const_scope.is_empty() {
+        ast
+    } else {
+        engine.optimize_ast(&const_scope, ast, OptimizationLevel::Simple)
     }
 }
