@@ -23,5 +23,8 @@ pub use matrix::{
     extract_world_position_and_scale, get_world_matrix, resolve_world_matrix,
     world_translation_for_entity,
 };
-pub use reparent::{parent_entity_keep_world_transform, unparent_entity_keep_world_transform};
+pub use reparent::{
+    despawn_entity_recursive, parent_entity_keep_world_transform,
+    unparent_entity_keep_world_transform,
+};
 pub use spatial::{AABB, SpatialGrid};

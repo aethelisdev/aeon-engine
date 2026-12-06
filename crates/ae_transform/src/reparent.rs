@@ -111,6 +111,44 @@ pub fn unparent_entity_keep_world_transform(world: &mut World, child: Entity) ->
     true
 }
 
+/// Recursively despawns `root` and all reachable hierarchy descendants while cleanly detaching
+/// `root` from its parent's [`Children`] list and guarding against malformed hierarchy cycles.
+///
+/// Returns the total number of entities despawned (`0` if `root` does not exist).
+pub fn despawn_entity_recursive(world: &mut World, root: Entity) -> usize {
+    if !world.contains(root) {
+        return 0;
+    }
+
+    detach_from_current_parent(world, root);
+
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    let mut ordered = Vec::new();
+
+    while let Some(ent) = stack.pop() {
+        if !visited.insert(ent) || !world.contains(ent) {
+            continue;
+        }
+        ordered.push(ent);
+        if let Ok(children) = world.inspect::<Children, Vec<Entity>>(ent, |c| c.0.clone()) {
+            for child in children {
+                if !visited.contains(&child) {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+
+    let mut despawned = 0usize;
+    for ent in ordered.into_iter().rev() {
+        if world.despawn(ent).is_ok() {
+            despawned += 1;
+        }
+    }
+    despawned
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +213,45 @@ mod tests {
             &mut world, valid, ghost
         ));
         assert!(!unparent_entity_keep_world_transform(&mut world, ghost));
+    }
+
+    #[test]
+    fn test_despawn_entity_recursive_clears_descendants_parent_links_and_cycles() {
+        let mut world = World::new();
+        let grandparent = world.spawn((Position::zero(),));
+        let parent = world.spawn((Position::zero(),));
+        let child = world.spawn((Position::zero(),));
+        let grandchild = world.spawn((Position::zero(),));
+
+        assert!(parent_entity_keep_world_transform(
+            &mut world,
+            parent,
+            grandparent
+        ));
+        assert!(parent_entity_keep_world_transform(
+            &mut world, child, parent
+        ));
+        assert!(parent_entity_keep_world_transform(
+            &mut world, grandchild, child
+        ));
+
+        // Despawn `parent`: removes parent + child + grandchild (3), keeps grandparent alive without Children.
+        let count = despawn_entity_recursive(&mut world, parent);
+        assert_eq!(count, 3);
+        assert!(world.contains(grandparent));
+        assert!(!world.has::<Children>(grandparent));
+        assert!(!world.contains(parent));
+        assert!(!world.contains(child));
+        assert!(!world.contains(grandchild));
+
+        // Negative boundary: dangling entity returns 0, malformed cycle terminates safely.
+        assert_eq!(despawn_entity_recursive(&mut world, parent), 0);
+        let cyc_a = world.spawn((Position::zero(),));
+        let cyc_b = world.spawn((Position::zero(),));
+        let _ = world.insert_one(cyc_a, Children(vec![cyc_b]));
+        let _ = world.insert_one(cyc_b, Children(vec![cyc_a]));
+        assert_eq!(despawn_entity_recursive(&mut world, cyc_a), 2);
+        assert!(!world.contains(cyc_a));
+        assert!(!world.contains(cyc_b));
     }
 }

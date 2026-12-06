@@ -14,7 +14,10 @@ use ae_plugin_api::{
     CameraRig, Hidden, Name, PbrMaterial, Position, Rotation, Scale, TransformDirty, UiProgressBar,
     UiText, Velocity,
 };
-use ae_transform::{parent_entity_keep_world_transform, unparent_entity_keep_world_transform};
+use ae_transform::{
+    despawn_entity_recursive, parent_entity_keep_world_transform,
+    unparent_entity_keep_world_transform,
+};
 use ae_world::GuidGenerator;
 use glam::Vec3;
 
@@ -128,7 +131,7 @@ fn apply_command(
             rotation,
         } => apply_spawn_prefab(entity, path_sym, position, rotation, ctx, report),
         ScriptCommand::Despawn { entity } => {
-            if ctx.world.despawn(entity).is_ok() {
+            if despawn_entity_recursive(ctx.world, entity) > 0 {
                 report.world_mutated = true;
                 report.transforms_mutated = true;
             }
