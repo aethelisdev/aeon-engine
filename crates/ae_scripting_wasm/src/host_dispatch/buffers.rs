@@ -411,11 +411,13 @@ impl HostStateBuffer {
         if self.sharded {
             let op = if subscribed {
                 ShardSignalOp::Subscribe {
+                    entity_bits: self.self_entity_bits,
                     attachment_id: self.self_attachment_id,
                     signal_sym: sym,
                 }
             } else {
                 ShardSignalOp::Unsubscribe {
+                    entity_bits: self.self_entity_bits,
                     attachment_id: self.self_attachment_id,
                     signal_sym: sym,
                 }
@@ -423,10 +425,10 @@ impl HostStateBuffer {
             self.shard.push_signal_op(op);
         } else if subscribed {
             self.scheduler
-                .subscribe_signal(self.self_attachment_id, sym);
+                .subscribe_signal(self.self_entity_bits, self.self_attachment_id, sym);
         } else {
             self.scheduler
-                .unsubscribe_signal(self.self_attachment_id, sym);
+                .unsubscribe_signal(self.self_entity_bits, self.self_attachment_id, sym);
         }
     }
 
@@ -558,6 +560,37 @@ impl HostStateBuffer {
             self.push_cmd(ScriptCommand::SetScale {
                 entity,
                 scale: entry.scale,
+            });
+            queued = queued.saturating_add(1);
+        }
+        queued
+    }
+
+    /// Applies `ae_batch_set_velocities(in_ptr, count)` cleanly against `mem`.
+    #[must_use]
+    pub fn apply_batch_set_velocities(
+        &mut self,
+        mem: &[u8],
+        in_ptr: i32,
+        count: i32,
+        limits: &WasmSandboxLimits,
+    ) -> i32 {
+        let Ok(entries) =
+            read_guest_pod_vec::<BatchVelocityEntry>(mem, in_ptr, count, limits.max_batch_items)
+        else {
+            return -1;
+        };
+        let mut queued = 0i32;
+        for entry in entries {
+            let Some(entity) = Entity::from_bits(entry.entity_bits) else {
+                continue;
+            };
+            if !is_finite3(entry.velocity) {
+                continue;
+            }
+            self.push_cmd(ScriptCommand::SetVelocity {
+                entity,
+                vel: entry.velocity,
             });
             queued = queued.saturating_add(1);
         }

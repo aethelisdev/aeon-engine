@@ -261,7 +261,10 @@ impl ScriptManager {
                 let key = self.schedule_scratch[idx].1;
                 let targeted = signal.target_bits.is_some_and(|tb| tb == key.0);
                 let subscribed = signal.target_bits.is_none()
-                    && self.host.scheduler.is_subscribed(key.1, signal.signal_sym);
+                    && self
+                        .host
+                        .scheduler
+                        .is_subscribed(key.0, key.1, signal.signal_sym);
                 if !targeted && !subscribed {
                     continue;
                 }

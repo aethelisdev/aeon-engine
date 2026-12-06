@@ -69,7 +69,7 @@ pub struct HostSignal {
 pub struct HostScheduler {
     timers: Vec<HostTimer>,
     pending_signals: Vec<HostSignal>,
-    subscriptions: HashMap<u64, HashSet<SymbolId>>,
+    subscriptions: HashMap<(u64, u64), HashSet<SymbolId>>,
 }
 
 impl HostScheduler {
@@ -125,34 +125,46 @@ impl HostScheduler {
         });
     }
 
-    /// Subscribes `attachment_id` to broadcast signals matching `signal_sym`.
+    /// Subscribes `(entity_bits, attachment_id)` to broadcast signals matching `signal_sym`.
     ///
-    /// Subscriptions live on the host so hot-reloading the script keeps listeners intact.
-    pub fn subscribe_signal(&mut self, attachment_id: u64, signal_sym: SymbolId) {
-        if signal_sym.is_invalid() {
+    /// Keyed per `(entity_bits, attachment_id)` so prefab clones sharing an `attachment_id`
+    /// never clobber or purge each other's subscriptions when one entity despawns.
+    pub fn subscribe_signal(&mut self, entity_bits: u64, attachment_id: u64, signal_sym: SymbolId) {
+        if entity_bits == 0 || signal_sym.is_invalid() {
             return;
         }
         self.subscriptions
-            .entry(attachment_id)
+            .entry((entity_bits, attachment_id))
             .or_default()
             .insert(signal_sym);
     }
 
-    /// Unsubscribes `attachment_id` from `signal_sym`.
-    pub fn unsubscribe_signal(&mut self, attachment_id: u64, signal_sym: SymbolId) {
-        if let Some(set) = self.subscriptions.get_mut(&attachment_id) {
+    /// Unsubscribes `(entity_bits, attachment_id)` from `signal_sym`.
+    pub fn unsubscribe_signal(
+        &mut self,
+        entity_bits: u64,
+        attachment_id: u64,
+        signal_sym: SymbolId,
+    ) {
+        if let Some(set) = self.subscriptions.get_mut(&(entity_bits, attachment_id)) {
             set.remove(&signal_sym);
             if set.is_empty() {
-                self.subscriptions.remove(&attachment_id);
+                self.subscriptions.remove(&(entity_bits, attachment_id));
             }
         }
     }
 
-    /// Returns `true` when `attachment_id` is subscribed to broadcast signals of type `signal_sym`.
+    /// Returns `true` when `(entity_bits, attachment_id)` is subscribed to broadcast signals of
+    /// type `signal_sym`.
     #[must_use]
-    pub fn is_subscribed(&self, attachment_id: u64, signal_sym: SymbolId) -> bool {
+    pub fn is_subscribed(
+        &self,
+        entity_bits: u64,
+        attachment_id: u64,
+        signal_sym: SymbolId,
+    ) -> bool {
         self.subscriptions
-            .get(&attachment_id)
+            .get(&(entity_bits, attachment_id))
             .is_some_and(|set| set.contains(&signal_sym))
     }
 
@@ -209,7 +221,7 @@ impl HostScheduler {
     pub fn remove_attachment(&mut self, entity_bits: u64, attachment_id: u64) {
         self.timers
             .retain(|t| !(t.entity_bits == entity_bits && t.attachment_id == attachment_id));
-        self.subscriptions.remove(&attachment_id);
+        self.subscriptions.remove(&(entity_bits, attachment_id));
     }
 
     /// Returns a read-only view of all active host timers (useful for diagnostics and tests).

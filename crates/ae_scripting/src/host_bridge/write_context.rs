@@ -150,13 +150,15 @@ impl<'a> ScriptHostContext<'a> {
             ScriptHostOutput::Direct { scheduler, .. } => match op {
                 ShardSignalOp::Push(sig) => scheduler.push_signal(sig),
                 ShardSignalOp::Subscribe {
+                    entity_bits,
                     attachment_id,
                     signal_sym,
-                } => scheduler.subscribe_signal(attachment_id, signal_sym),
+                } => scheduler.subscribe_signal(entity_bits, attachment_id, signal_sym),
                 ShardSignalOp::Unsubscribe {
+                    entity_bits,
                     attachment_id,
                     signal_sym,
-                } => scheduler.unsubscribe_signal(attachment_id, signal_sym),
+                } => scheduler.unsubscribe_signal(entity_bits, attachment_id, signal_sym),
             },
             ScriptHostOutput::Sharded(shard) => shard.push_signal_op(op),
         }
@@ -534,8 +536,10 @@ impl<'a> ScriptHostContext<'a> {
 
     /// Subscribes the currently executing script attachment to broadcast `signal_sym`.
     pub fn subscribe_signal(&mut self, signal_sym: SymbolId) {
+        let entity_bits = self.read.self_entity_bits;
         let attachment_id = self.read.self_attachment_id;
         self.push_signal_op(ShardSignalOp::Subscribe {
+            entity_bits,
             attachment_id,
             signal_sym,
         });
@@ -543,8 +547,10 @@ impl<'a> ScriptHostContext<'a> {
 
     /// Unsubscribes the currently executing script attachment from `signal_sym`.
     pub fn unsubscribe_signal(&mut self, signal_sym: SymbolId) {
+        let entity_bits = self.read.self_entity_bits;
         let attachment_id = self.read.self_attachment_id;
         self.push_signal_op(ShardSignalOp::Unsubscribe {
+            entity_bits,
             attachment_id,
             signal_sym,
         });

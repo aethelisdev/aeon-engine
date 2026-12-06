@@ -757,3 +757,33 @@ fn test_custom_script_calls_prefab_rotation_and_component_read_queries() {
         )]
     );
 }
+
+#[test]
+fn test_prefab_clones_sharing_attachment_id_keep_signal_subscriptions_on_despawn() {
+    let mut syms = crate::SymbolInterner::new();
+    let trap_sig = syms.intern("trap_zap");
+    let mut sched = crate::HostScheduler::new();
+
+    // Two distinct prefab entities sharing identical prefab attachment_id = 201.
+    let clone_a = 1001_u64;
+    let clone_b = 1002_u64;
+    let shared_att_id = 201_u64;
+
+    sched.subscribe_signal(clone_a, shared_att_id, trap_sig);
+    sched.subscribe_signal(clone_b, shared_att_id, trap_sig);
+    assert!(sched.is_subscribed(clone_a, shared_att_id, trap_sig));
+    assert!(sched.is_subscribed(clone_b, shared_att_id, trap_sig));
+
+    // Negative boundary: entity_bits == 0 or invalid symbol must be rejected safely.
+    sched.subscribe_signal(0, shared_att_id, trap_sig);
+    assert!(!sched.is_subscribed(0, shared_att_id, trap_sig));
+
+    // Despawning clone_a must ONLY remove clone_a's subscription, leaving clone_b subscribed.
+    sched.remove_attachment(clone_a, shared_att_id);
+    assert!(!sched.is_subscribed(clone_a, shared_att_id, trap_sig));
+    assert!(sched.is_subscribed(clone_b, shared_att_id, trap_sig));
+
+    // Unsubscribing clone_b clears clone_b without touching other state.
+    sched.unsubscribe_signal(clone_b, shared_att_id, trap_sig);
+    assert!(!sched.is_subscribed(clone_b, shared_att_id, trap_sig));
+}

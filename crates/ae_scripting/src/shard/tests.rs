@@ -255,6 +255,7 @@ fn record_synthetic_instance(
             let novel_sig = shard.intern_symbol(global_syms, "enemy_alert");
             let novel_evt = shard.intern_symbol(global_syms, "alert_wave");
             shard.push_signal_op(ShardSignalOp::Subscribe {
+                entity_bits: e_bits,
                 attachment_id: att_id,
                 signal_sym: novel_sig,
             });

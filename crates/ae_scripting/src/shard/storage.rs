@@ -45,15 +45,19 @@ pub enum ShardTimerOp {
 pub enum ShardSignalOp {
     /// Enqueues a targeted or broadcast gameplay signal.
     Push(HostSignal),
-    /// Subscribes `attachment_id` to broadcast signals matching `signal_sym`.
+    /// Subscribes `(entity_bits, attachment_id)` to broadcast signals matching `signal_sym`.
     Subscribe {
+        /// Target owner entity packed bits.
+        entity_bits: u64,
         /// Target script attachment identifier.
         attachment_id: u64,
         /// Signal symbol (either global or shard-local pending merge remap).
         signal_sym: SymbolId,
     },
-    /// Unsubscribes `attachment_id` from broadcast signals matching `signal_sym`.
+    /// Unsubscribes `(entity_bits, attachment_id)` from broadcast signals matching `signal_sym`.
     Unsubscribe {
+        /// Target owner entity packed bits.
+        entity_bits: u64,
         /// Target script attachment identifier.
         attachment_id: u64,
         /// Signal symbol (either global or shard-local pending merge remap).

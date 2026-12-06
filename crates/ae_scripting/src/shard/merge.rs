@@ -198,18 +198,22 @@ fn apply_signal_op(op: ShardSignalOp, local_syms: &[String], host: &mut ScriptHo
             host.scheduler.push_signal(signal);
         }
         ShardSignalOp::Subscribe {
+            entity_bits,
             attachment_id,
             signal_sym,
         } => {
             let sym = resolve_symbol(signal_sym, local_syms, &mut host.symbols);
-            host.scheduler.subscribe_signal(attachment_id, sym);
+            host.scheduler
+                .subscribe_signal(entity_bits, attachment_id, sym);
         }
         ShardSignalOp::Unsubscribe {
+            entity_bits,
             attachment_id,
             signal_sym,
         } => {
             let sym = resolve_symbol(signal_sym, local_syms, &mut host.symbols);
-            host.scheduler.unsubscribe_signal(attachment_id, sym);
+            host.scheduler
+                .unsubscribe_signal(entity_bits, attachment_id, sym);
         }
     }
 }
