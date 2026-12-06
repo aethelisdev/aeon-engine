@@ -216,3 +216,67 @@ fn test_extract_emissive_nearest_lights_and_reflection_probe_priority() {
     assert_eq!(scene.light_uniform.point_lights[0].position_range[0], 2.0);
     assert_eq!(scene.light_uniform.point_lights[0].color_intensity[3], 1.0);
 }
+
+#[test]
+fn test_render_scene_deduplicates_pbr_materials_and_sorts_instances_for_hw_instancing() {
+    let mut world = ae_ecs::World::new();
+    let grid = ae_transform::SpatialGrid::new(128.0);
+    let assets = crate::asset::AssetManager::new();
+    let selected = std::collections::HashSet::new();
+    let camera = ae_camera::Camera {
+        position: cgmath::Point3::new(0.0, 2.0, 12.0),
+        yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 16.0 / 9.0,
+        fovy: 45.0,
+        znear: 0.1,
+        zfar: 1000.0,
+        mode: ae_camera::ProjectionMode::Perspective,
+        ortho_scale: 10.0,
+        target: cgmath::Point3::new(0.0, 0.0, 0.0),
+    };
+
+    let mat_a = ae_plugin_api::PbrMaterial {
+        base_color: [0.9, 0.2, 0.4, 1.0],
+        metallic: 0.2,
+        roughness: 0.35,
+        ..Default::default()
+    };
+    let mat_b = ae_plugin_api::PbrMaterial {
+        base_color: [0.1, 0.7, 0.9, 1.0],
+        metallic: 0.8,
+        roughness: 0.15,
+        ..Default::default()
+    };
+
+    // Interleave Mat A / Mat B across 40 spheres so naive ECS iteration would break instancing.
+    for i in 0..40_u32 {
+        world.spawn((
+            ae_plugin_api::Position::new((i % 8) as f32 - 3.5, 0.0, (i / 8) as f32 - 2.0),
+            ae_plugin_api::Shape::Sphere,
+            if i % 2 == 0 { mat_a } else { mat_b },
+        ));
+    }
+
+    let scene = RenderScene::extract(&world, &camera, &assets, &selected, None, &grid);
+    assert_eq!(scene.sphere_instances.len(), 40);
+    assert_eq!(
+        scene.material_overrides.len(),
+        2,
+        "Identical PbrMaterial components must deduplicate to 2 overrides for GPU instancing"
+    );
+
+    // Count contiguous (material_id, probe_id, texture, is_mirrored) draw runs -> must be 2 runs total.
+    let runs = scene
+        .sphere_instances
+        .windows(2)
+        .filter(|w| {
+            w[0].material_id != w[1].material_id
+                || w[0].texture != w[1].texture
+                || w[0].probe_id != w[1].probe_id
+                || w[0].is_mirrored != w[1].is_mirrored
+        })
+        .count()
+        + 1;
+    assert_eq!(runs, 2);
+}

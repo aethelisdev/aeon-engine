@@ -8,11 +8,83 @@
 use ae_light::{LightUniform, MAX_POINT_LIGHTS, PointLightUniform};
 use ae_pbr::{Instance, RenderInstanceItem};
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PbrMaterialKey {
+    shading_model: u8,
+    base_color: [u32; 4],
+    scalars: [u32; 8],
+    emissive_color: [u32; 3],
+    uv_tiling: [u32; 2],
+    uv_offset: [u32; 2],
+    clear_coat_and_detail: [u32; 5],
+    flags: [bool; 2],
+    textures: [Option<ae_plugin_api::AssetHandle>; 7],
+}
+
+impl PbrMaterialKey {
+    fn from_component(m: &ae_plugin_api::PbrMaterial) -> Self {
+        Self {
+            shading_model: m.shading_model as u8,
+            base_color: m.base_color.map(f32::to_bits),
+            scalars: [
+                m.metallic.to_bits(),
+                m.roughness.to_bits(),
+                m.reflectance.to_bits(),
+                m.ao_strength.to_bits(),
+                m.normal_scale.to_bits(),
+                m.emissive_intensity.to_bits(),
+                m.alpha_cutoff.to_bits(),
+                0,
+            ],
+            emissive_color: m.emissive_color.map(f32::to_bits),
+            uv_tiling: m.uv_tiling.map(f32::to_bits),
+            uv_offset: m.uv_offset.map(f32::to_bits),
+            clear_coat_and_detail: [
+                m.clear_coat.to_bits(),
+                m.clear_coat_roughness.to_bits(),
+                m.anisotropy.to_bits(),
+                m.detail_uv_scale.to_bits(),
+                m.detail_normal_strength.to_bits(),
+            ],
+            flags: [m.double_sided, m.override_submesh_pbr],
+            textures: [
+                m.albedo_texture,
+                m.normal_texture,
+                m.metallic_roughness_texture,
+                m.ao_texture,
+                m.emissive_texture,
+                m.detail_albedo_texture,
+                m.detail_normal_texture,
+            ],
+        }
+    }
+}
+
+#[inline]
+fn instance_batch_sort_key(
+    item: &RenderInstanceItem,
+) -> (bool, u32, u32, Option<crate::asset::AssetHandle>) {
+    (
+        item.is_mirrored,
+        item.probe_id,
+        item.material_id,
+        item.texture,
+    )
+}
+
+#[inline]
+fn sort_instance_bucket(items: &mut [RenderInstanceItem]) {
+    if items.len() > 1 {
+        items.sort_unstable_by_key(instance_batch_sort_key);
+    }
+}
+
 /// Reusable scratch buffers avoiding per-frame heap allocations during [`RenderScene`] extraction.
 #[derive(Default)]
 pub struct RenderSceneScratch {
     visible_set: std::collections::HashSet<ae_ecs::Entity>,
     entity_id_map: std::collections::HashMap<ae_ecs::Entity, f32>,
+    material_dedup: std::collections::HashMap<PbrMaterialKey, u32>,
     model_vec_pool: Vec<Vec<RenderInstanceItem>>,
     point_light_scratch: Vec<(f32, PointLightUniform)>,
 }
@@ -243,6 +315,7 @@ impl RenderScene {
         let total_ents = world.len() as usize;
         Self::collect_reflection_probes_into(world, &mut self.reflection_probes);
         scratch.entity_id_map.clear();
+        scratch.material_dedup.clear();
         for (idx, &e) in selected_entities.iter().enumerate() {
             scratch
                 .entity_id_map
@@ -416,8 +489,11 @@ impl RenderScene {
                 );
                 let material_id = match pbr_material {
                     Some(mat) => {
-                        self.material_overrides.push(*mat);
-                        self.material_overrides.len() as u32
+                        let key = PbrMaterialKey::from_component(mat);
+                        *scratch.material_dedup.entry(key).or_insert_with(|| {
+                            self.material_overrides.push(*mat);
+                            self.material_overrides.len() as u32
+                        })
                     }
                     None => 0,
                 };
@@ -484,6 +560,16 @@ impl RenderScene {
                         .push((dist, tex_handle, sprite_instance));
                 }
             }
+        }
+
+        sort_instance_bucket(&mut self.triangle_instances);
+        sort_instance_bucket(&mut self.cube_instances);
+        sort_instance_bucket(&mut self.sphere_instances);
+        sort_instance_bucket(&mut self.cylinder_instances);
+        sort_instance_bucket(&mut self.capsule_instances);
+        sort_instance_bucket(&mut self.torus_instances);
+        for insts in self.model_instance_data.values_mut() {
+            sort_instance_bucket(insts);
         }
 
         self.culled_entities_count = total_ents.saturating_sub(self.visible_entities.len()) as u32;
