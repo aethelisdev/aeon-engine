@@ -43,10 +43,18 @@ impl Default for SpriteAnimation {
 
 impl SpriteAnimation {
     /// Creates a new sprite animation with a list of UV frames and a playback frame rate.
+    ///
+    /// Clamps `frame_rate` to a safe finite range (`[0.001, 10_000.0]`), falling back to `12.0`
+    /// when non-finite.
     pub fn new(frames: Vec<[f32; 4]>, frame_rate: f32, looping: bool) -> Self {
+        let safe_fps = if frame_rate.is_finite() {
+            frame_rate.clamp(0.001, 10_000.0)
+        } else {
+            12.0
+        };
         Self {
             frames,
-            frame_rate: frame_rate.max(0.001),
+            frame_rate: safe_fps,
             elapsed_time: 0.0,
             current_frame: 0,
             looping,
@@ -60,7 +68,7 @@ impl SpriteAnimation {
     pub fn from_grid(columns: usize, rows: usize, total_frames: usize, fps: f32) -> Self {
         let cols = columns.max(1);
         let rws = rows.max(1);
-        let max_frames = (cols * rws).min(total_frames.max(1));
+        let max_frames = cols.saturating_mul(rws).min(total_frames.max(1));
 
         let tile_w = 1.0 / cols as f32;
         let tile_h = 1.0 / rws as f32;
@@ -81,25 +89,56 @@ impl SpriteAnimation {
         Self::new(frames, fps, true)
     }
 
-    /// Advances the animation by `delta_time` seconds and returns the currently active UV rectangle.
+    /// Advances the animation by `delta_time` seconds in $O(1)$ time and returns the currently
+    /// active UV rectangle.
+    ///
+    /// Rejects non-finite or non-positive `delta_time`, sanitizes `frame_rate` and `elapsed_time`,
+    /// and clamps large frame jumps without unbounded loops.
     pub fn update(&mut self, delta_time: f32) -> Option<[f32; 4]> {
         if self.frames.is_empty() {
             return None;
         }
+        let total = self.frames.len();
+        if self.current_frame >= total {
+            self.current_frame = 0;
+        }
+        if !self.elapsed_time.is_finite() || self.elapsed_time < 0.0 {
+            self.elapsed_time = 0.0;
+        }
 
-        if self.is_playing && delta_time > 0.0 {
-            self.elapsed_time += delta_time;
-            let frame_duration = 1.0 / self.frame_rate.max(0.001);
-
-            while self.elapsed_time >= frame_duration {
-                self.elapsed_time -= frame_duration;
-                if self.current_frame + 1 < self.frames.len() {
-                    self.current_frame += 1;
-                } else if self.looping {
-                    self.current_frame = 0;
-                } else {
-                    self.is_playing = false;
-                    break;
+        if self.is_playing && delta_time.is_finite() && delta_time > 0.0 {
+            let safe_fps = if self.frame_rate.is_finite() {
+                self.frame_rate.clamp(0.001, 10_000.0)
+            } else {
+                12.0
+            };
+            let frame_duration = 1.0 / safe_fps;
+            let next_elapsed = self.elapsed_time + delta_time;
+            if next_elapsed.is_finite() {
+                self.elapsed_time = next_elapsed;
+                let steps_f = (self.elapsed_time / frame_duration).floor();
+                if steps_f.is_finite() && steps_f >= 1.0 {
+                    let remainder = self.elapsed_time - steps_f * frame_duration;
+                    self.elapsed_time = if remainder.is_finite() && remainder >= 0.0 {
+                        remainder
+                    } else {
+                        0.0
+                    };
+                    if self.looping {
+                        let wrapped = (steps_f % total as f32).floor();
+                        let advance_mod = if wrapped.is_finite() && wrapped >= 0.0 {
+                            (wrapped as usize) % total
+                        } else {
+                            0
+                        };
+                        self.current_frame = (self.current_frame + advance_mod) % total;
+                    } else if steps_f >= (total - self.current_frame) as f32 {
+                        self.current_frame = total - 1;
+                        self.elapsed_time = 0.0;
+                        self.is_playing = false;
+                    } else {
+                        self.current_frame = self.current_frame.saturating_add(steps_f as usize);
+                    }
                 }
             }
         }
