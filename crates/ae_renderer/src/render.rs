@@ -4,6 +4,7 @@
 //! Rendering Engine Module — Manages WGPU device state, render passes, pipelines, materials, and post-processing.
 
 pub mod engine;
+pub mod gpu_scene;
 pub mod primitives;
 pub mod resources;
 pub mod setup;

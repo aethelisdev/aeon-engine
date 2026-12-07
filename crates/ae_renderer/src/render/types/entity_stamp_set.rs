@@ -13,7 +13,7 @@ use std::collections::HashSet;
 const MAX_DIRECT_SLOTS: usize = 2_097_152;
 
 /// Generation-checked flat slot set replacing per-frame `HashSet<Entity>` visibility tracking.
-pub(super) struct EntityStampSet {
+pub(crate) struct EntityStampSet {
     slots: Vec<u64>,
     epoch: u64,
     overflow: HashSet<Entity>,
@@ -32,7 +32,7 @@ impl Default for EntityStampSet {
 impl EntityStampSet {
     /// Resets membership in `O(1)` without zeroing `slots` on steady-state frames.
     #[inline]
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 || self.epoch > u64::from(u32::MAX) {
             self.slots.fill(0);
@@ -48,7 +48,7 @@ impl EntityStampSet {
     /// Rejects [`Entity::DANGLING`] cleanly (`false`) and routes sparse out-of-bounds indices
     /// (`slot >= MAX_DIRECT_SLOTS`) into a retained fallback set to prevent unbounded growth.
     #[inline]
-    pub fn insert(&mut self, entity: Entity) -> bool {
+    pub(crate) fn insert(&mut self, entity: Entity) -> bool {
         if entity == Entity::DANGLING {
             return false;
         }

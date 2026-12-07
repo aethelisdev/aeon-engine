@@ -15,14 +15,14 @@ use std::collections::{HashMap, HashSet};
 pub(super) const PARALLEL_ENTITY_THRESHOLD: usize = 512;
 pub(super) const ARCHETYPE_BATCH_SIZE: u32 = 2048;
 
-pub(super) type TransformComponents<'a> = (
+pub(crate) type TransformComponents<'a> = (
     &'a ae_plugin_api::Position,
     Option<&'a ae_plugin_api::Rotation>,
     Option<&'a ae_plugin_api::Scale>,
     Option<&'a ae_plugin_api::GlobalTransform>,
 );
 
-pub(super) type AppearanceComponents<'a> = (
+pub(crate) type AppearanceComponents<'a> = (
     Option<&'a ae_plugin_api::Color>,
     Option<&'a ae_plugin_api::Emissive>,
     Option<&'a ae_plugin_api::ModelId>,
@@ -33,14 +33,56 @@ pub(super) type AppearanceComponents<'a> = (
     Option<&'a ae_plugin_api::PbrMaterial>,
 );
 
-pub(super) type CullingMetaComponents<'a> = (
+pub(crate) type CullingMetaComponents<'a> = (
     Option<&'a ae_plugin_api::BoundingRadius>,
     Option<&'a ae_plugin_api::CharacterController>,
     Option<&'a ae_plugin_api::PlayerTag>,
     ae_ecs::Without<ae_plugin_api::Hidden>,
 );
 
-pub(super) type ParallelSceneQuery<'a> = (
+/// Computes the world-space conservative bounding sphere radius used for frustum and GPU culling.
+#[inline]
+pub(crate) fn compute_culling_bounding_radius(
+    asset_manager: &crate::asset::AssetManager,
+    bounding_radius: Option<&ae_plugin_api::BoundingRadius>,
+    model_id: Option<&ae_plugin_api::ModelId>,
+    scale: [f32; 3],
+) -> f32 {
+    let base_radius = if let Some(r) = bounding_radius {
+        if r.0.is_finite() && r.0 > 0.0 {
+            r.0
+        } else {
+            1.0
+        }
+    } else if let Some(m_handle) = model_id.map(|m| m.0) {
+        asset_manager
+            .models
+            .get(m_handle)
+            .map(|asset| asset.bounding_radius())
+            .unwrap_or(1.0)
+    } else {
+        1.0
+    };
+    let sx = if scale[0].is_finite() {
+        scale[0].abs()
+    } else {
+        1.0
+    };
+    let sy = if scale[1].is_finite() {
+        scale[1].abs()
+    } else {
+        1.0
+    };
+    let sz = if scale[2].is_finite() {
+        scale[2].abs()
+    } else {
+        1.0
+    };
+    let scale_extent = sx.max(sy).max(sz).max(1.0);
+    (base_radius * scale_extent * 1.25 + 0.5).max(1.5)
+}
+
+pub(crate) type ParallelSceneQuery<'a> = (
     ae_ecs::Entity,
     TransformComponents<'a>,
     AppearanceComponents<'a>,
@@ -155,19 +197,12 @@ impl WorkerExtractBucket {
                 || (!ctx.selected_entities.is_empty() && ctx.selected_entities.contains(&entity));
 
             if !is_exempt {
-                let base_radius = if let Some(r) = bounding_radius {
-                    r.0
-                } else if let Some(m_handle) = model_id.map(|m| m.0) {
-                    ctx.asset_manager
-                        .models
-                        .get(m_handle)
-                        .map(|asset| asset.bounding_radius())
-                        .unwrap_or(1.0)
-                } else {
-                    1.0
-                };
-                let scale_extent = sx.abs().max(sy.abs()).max(sz.abs()).max(1.0);
-                let culling_radius = (base_radius * scale_extent * 1.25 + 0.5).max(1.5);
+                let culling_radius = compute_culling_bounding_radius(
+                    ctx.asset_manager,
+                    bounding_radius,
+                    model_id,
+                    [sx, sy, sz],
+                );
                 let culled = !ctx.frustum.is_sphere_visible(p_world, culling_radius)
                     && !(ctx.use_spatial_exempt_lookup
                         && ctx.spatial_grid.is_always_visible(entity));

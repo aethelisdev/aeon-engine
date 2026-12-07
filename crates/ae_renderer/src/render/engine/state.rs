@@ -92,6 +92,8 @@ pub struct RenderState {
     pub pipelines: ae_pbr::PipelineManager,
     pub uniforms: ae_pbr::SceneUniforms,
     pub geometry: crate::render::primitives::GeometrySystem,
+    /// Retained GPU instance & metadata buffers paired with incremental delta slot allocation.
+    pub gpu_scene: crate::render::gpu_scene::GpuSceneBuffer,
     pub default_white_texture: crate::render::TextureAsset,
     /// Deduplicated GPU cache of `@group(3)` PBR material buffers and 7-slot bind groups.
     pub material_cache: crate::render::resources::PbrMaterialCache,
@@ -186,6 +188,7 @@ impl RenderState {
         // 3. Dynamic Instance & Scene Uniform Buffers
         let mut dynamic_uniform_bytes: usize = 0;
         dynamic_uniform_bytes += self.geometry.instance_buffer_capacity * ae_pbr::INSTANCE_SIZE;
+        dynamic_uniform_bytes += self.gpu_scene.vram_bytes();
         dynamic_uniform_bytes += 1024 + 512; // Scene + shadow cascade uniforms
 
         // 4. Shadow Map & Post-Process Render Targets / MSAA

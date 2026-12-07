@@ -6,9 +6,9 @@
 //! Re-exports textures, 3D models, scene extraction, and viewport metrics.
 
 pub mod assets;
-mod entity_stamp_set;
+pub(crate) mod entity_stamp_set;
 pub mod scene;
-mod scene_extract;
+pub(crate) mod scene_extract;
 mod scene_sort;
 pub mod viewport;
 

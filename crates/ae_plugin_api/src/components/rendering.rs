@@ -319,6 +319,11 @@ const fn sanitize_emissive_lane(v: f32) -> f32 {
     if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
+/// Transient runtime marker flagging entities whose visual appearance (`Color`, `Emissive`,
+/// `PbrMaterial`, `SpriteId`, `Shape`, or `ModelId`) changed without altering transforms.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VisualDirty;
+
 #[cfg(test)]
 mod tests {
     use super::Emissive;

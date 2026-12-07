@@ -10,7 +10,7 @@ use ae_pbr::{Instance, RenderInstanceItem};
 use rayon::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct PbrMaterialKey {
+pub(crate) struct PbrMaterialKey {
     shading_model: u8,
     base_color: [u32; 4],
     scalars: [u32; 8],
@@ -23,7 +23,7 @@ pub(super) struct PbrMaterialKey {
 }
 
 impl PbrMaterialKey {
-    pub(super) fn from_component(m: &ae_plugin_api::PbrMaterial) -> Self {
+    pub(crate) fn from_component(m: &ae_plugin_api::PbrMaterial) -> Self {
         Self {
             shading_model: m.shading_model as u8,
             base_color: m.base_color.map(f32::to_bits),
@@ -71,8 +71,6 @@ pub struct RenderSceneScratch {
     worker_buckets: Vec<super::scene_extract::WorkerExtractBucket>,
     model_trackers:
         std::collections::HashMap<crate::asset::AssetHandle, super::scene_sort::BucketRunTracker>,
-    mat_remap: Vec<u32>,
-    model_trackers: std::collections::HashMap<crate::asset::AssetHandle, super::scene_sort::BucketRunTracker>,
     mat_remap: Vec<u32>,
     point_light_scratch: Vec<(f32, PointLightUniform)>,
     last_sorted_buckets_count: u32,
@@ -519,7 +517,7 @@ impl RenderScene {
         active_workers
     }
 
-    fn collect_reflection_probes_into(
+    pub(crate) fn collect_reflection_probes_into(
         world: &ae_ecs::World,
         out_probes: &mut Vec<ExtractedReflectionProbe>,
     ) {
@@ -556,7 +554,7 @@ impl RenderScene {
     }
 
     #[inline]
-    pub(super) fn select_probe_for_point(
+    pub(crate) fn select_probe_for_point(
         probes: &[ExtractedReflectionProbe],
         point: [f32; 3],
     ) -> u32 {

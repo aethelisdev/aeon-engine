@@ -212,6 +212,7 @@ impl RenderState {
             &ibl_system.brdf_lut_view,
         );
         let geometry = crate::render::primitives::GeometrySystem::new(&device);
+        let gpu_scene = super::gpu_scene::GpuSceneBuffer::new(&device);
 
         let shadow = ae_pbr::ShadowSystem::new(
             &device,
@@ -289,6 +290,7 @@ impl RenderState {
             pipelines,
             uniforms,
             geometry,
+            gpu_scene,
             default_white_texture,
             material_cache,
             sky_atmosphere,
