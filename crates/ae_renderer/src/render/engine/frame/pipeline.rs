@@ -402,9 +402,15 @@ impl RenderState {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("3D Forward Command Encoder"),
             });
-        self.gpu_scene.record_scatter_pass(&mut encoder);
-        self.gpu_culling.record_passes(&mut encoder);
         let gpu_slot = self.gpu_poll_and_reserve();
+        let cull_readback_slot = self
+            .gpu_culling
+            .poll_and_reserve_readback(&self.device, staged.use_gpu_indirect);
+        let mut compute_dispatches = 0_u32;
+        compute_dispatches += self.gpu_scene.record_scatter_pass(&mut encoder);
+        compute_dispatches += self.gpu_culling.record_passes(&mut encoder);
+        self.gpu_culling
+            .record_readback_copy(&mut encoder, cull_readback_slot);
 
         let indirect_sources =
             staged
@@ -415,6 +421,7 @@ impl RenderState {
                     model_counts: self.gpu_scene.tracker.indirect_model_counts(),
                     prim_indirect_buffer: &self.gpu_culling.prim_indirect_buffer,
                     model_indirect_buffer: &self.gpu_culling.model_indirect_buffer,
+                    readback: self.gpu_culling.readback.latest(),
                 });
         let (tri_slice, cube_slice, sphere_slice, cyl_slice, cap_slice, tor_slice) =
             if staged.use_gpu_indirect {
@@ -514,7 +521,7 @@ impl RenderState {
                 prepass_normal,
                 &forward_ctx,
             );
-            gpu_cull::record_occlusion_hiz_build(
+            compute_dispatches += gpu_cull::record_occlusion_hiz_build(
                 &self.device,
                 &mut self.gpu_culling.hiz,
                 self.post_process.prepass_depth_target(),
@@ -527,7 +534,7 @@ impl RenderState {
                 proj_inv: self.uniforms.camera_uniform.proj_inv,
                 camera_pos: self.uniforms.camera_uniform.camera_pos,
             };
-            self.post_process.execute_screen_space_compute(
+            compute_dispatches += self.post_process.execute_screen_space_compute(
                 &mut encoder,
                 &self.queue,
                 &ss_camera,
@@ -544,7 +551,8 @@ impl RenderState {
         // PASS 1: MAIN FORWARD PASS (renders to decoupled scene_texture / MSAA target)
         self.gpu_span_begin(&mut encoder, gpu_slot, 2);
         self.last_render_stats = self.execute_main_forward_pass(&mut encoder, forward_ctx);
-        self.record_volumetric_composite(&mut encoder, camera, volumetric_config);
+        compute_dispatches +=
+            self.record_volumetric_composite(&mut encoder, camera, volumetric_config);
         super::super::GpuPassProfiler::end_span_opt(
             &mut self.gpu_profiler,
             &mut encoder,
@@ -552,7 +560,16 @@ impl RenderState {
             2,
         );
         let main_opaque_pass_record_ms = main_timer.elapsed().as_secs_f32() * 1000.0;
-        self.last_render_stats.culled_meshes = scene.culled_entities_count;
+        let gpu_culled_meshes = if staged.use_gpu_indirect {
+            self.gpu_culling.latest_readback().map_or(0, |rb| {
+                rb.main_frustum_culled.saturating_add(rb.main_hiz_culled)
+            })
+        } else {
+            0
+        };
+        self.last_render_stats.culled_meshes = scene
+            .culled_entities_count
+            .saturating_add(gpu_culled_meshes);
 
         // Late Swapchain Acquisition:
         // When decoupled ViewportTexture is active, defer swapchain surface acquisition
@@ -581,7 +598,7 @@ impl RenderState {
             return Ok(());
         };
         self.gpu_span_begin(&mut encoder, gpu_slot, 3);
-        Self::record_post_process_composite(
+        compute_dispatches += Self::record_post_process_composite(
             &mut encoder,
             post_pass::PostProcessStageContext {
                 post_process: &mut self.post_process,
@@ -654,9 +671,11 @@ impl RenderState {
             total_record_ms,
         };
 
+        self.last_render_stats.dispatched_compute = compute_dispatches;
         self.gpu_resolve_and_copy(&mut encoder, gpu_slot);
         self.submit_and_present(encoder, output, acquire_wait);
         self.gpu_begin_readback(gpu_slot);
+        self.gpu_culling.begin_readback(cull_readback_slot);
 
         Ok(())
     }

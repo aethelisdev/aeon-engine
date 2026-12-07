@@ -104,9 +104,9 @@ impl GpuSceneBuffer {
     }
 
     /// Encodes the GPU compute scatter pass onto `encoder` when [`Self::stage_pending_uploads`]
-    /// selected sparse compute scatter (`0` compute passes when direct or idle).
-    pub fn record_scatter_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        self.scatter.record_compute_pass(encoder);
+    /// selected sparse compute scatter, returning the recorded compute dispatch count (`0` or `1`).
+    pub fn record_scatter_pass(&mut self, encoder: &mut wgpu::CommandEncoder) -> u32 {
+        self.scatter.record_compute_pass(encoder)
     }
 
     /// Grows GPU buffers geometrically (`next_power_of_two`) when `required_slots > self.capacity`,

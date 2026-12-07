@@ -275,7 +275,8 @@ impl AutoExposurePass {
         }
     }
 
-    /// Dispatches the histogram and eye-adaptation compute passes when enabled, or resets unity once (`0.0 ms` when off).
+    /// Dispatches the histogram and eye-adaptation compute passes when enabled, returning the number
+    /// of compute dispatches recorded (`2` when active, `0` when disabled or unbound).
     pub fn execute(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -284,15 +285,15 @@ impl AutoExposurePass {
         extent: (u32, u32),
         delta_time: f32,
         config: AutoExposureConfig,
-    ) {
+    ) -> u32 {
         if !config.enabled {
             self.reset_to_unity(queue);
-            return;
+            return 0;
         }
 
         let Some(scene_bg) = self.scene_tex_bgs.get(slot_idx).and_then(Option::as_ref) else {
             self.reset_to_unity(queue);
-            return;
+            return 0;
         };
 
         let uniform = config.to_uniform(delta_time);
@@ -322,6 +323,7 @@ impl AutoExposurePass {
             pass.set_bind_group(0, &self.adapt_bg, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
+        2
     }
 }
 

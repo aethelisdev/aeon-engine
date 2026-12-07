@@ -28,9 +28,9 @@ impl RenderState {
         encoder: &mut wgpu::CommandEncoder,
         camera: &Camera,
         volumetric_config: ae_post_process::VolumetricConfig,
-    ) {
+    ) -> u32 {
         if !volumetric_config.is_active() {
-            return;
+            return 0;
         }
         let vol_inputs = ae_post_process::VolumetricLightInputs {
             view_proj: self.uniforms.camera_uniform.view_proj,
@@ -55,15 +55,15 @@ impl RenderState {
             &self.queue,
             &vol_inputs,
             volumetric_config,
-        );
+        )
     }
 
     /// Executes Stage 7 compute histogram auto-exposure (when enabled), bloom pyramid, and
-    /// final filmic tonemapping composite onto `ctx.target_view`.
+    /// final filmic tonemapping composite onto `ctx.target_view`, returning compute dispatches.
     pub(crate) fn record_post_process_composite(
         encoder: &mut wgpu::CommandEncoder,
         ctx: PostProcessStageContext<'_>,
-    ) {
+    ) -> u32 {
         let completed_vp = (ctx.shading_mode == ForwardShadingMode::Lit).then_some(ctx.view_proj);
         let auto_exposure = if ctx.shading_mode == ForwardShadingMode::Lit {
             ctx.settings.to_auto_exposure_config()
@@ -80,6 +80,6 @@ impl RenderState {
                 auto_exposure,
                 completed_view_proj: completed_vp,
             },
-        );
+        )
     }
 }

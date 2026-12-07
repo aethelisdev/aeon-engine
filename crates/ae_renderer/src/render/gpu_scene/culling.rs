@@ -12,6 +12,7 @@ use super::culling_math::{
     GpuCullingStats, MAX_CULL_SHADOW_CASCADES, MeshCullPlanOutput, MeshCullPlanParams,
     MeshCullRoute, build_mesh_cull_plan,
 };
+use super::culling_readback::{GpuCullReadbackRing, GpuCullReadbackStats};
 use super::hiz::GpuOcclusionHiz;
 use std::borrow::Cow;
 
@@ -30,6 +31,8 @@ struct PlanScratch {
     last_slot_count: u32,
     pending_slots: u32,
     pending_cascade_count: u32,
+    pending_prim_routes: u32,
+    pending_model_routes: u32,
     pending_prim_cmds: u32,
     pending_model_cmds: u32,
 }
@@ -45,6 +48,8 @@ impl Default for PlanScratch {
             last_slot_count: 0,
             pending_slots: 0,
             pending_cascade_count: 0,
+            pending_prim_routes: 0,
+            pending_model_routes: 0,
             pending_prim_cmds: 0,
             pending_model_cmds: 0,
         }
@@ -74,6 +79,7 @@ pub struct GpuCullingSystem {
     /// Conservative `MAX` Hi-Z depth pyramid updated from completed Z-prepass depth each frame.
     pub hiz: GpuOcclusionHiz,
     plan: PlanScratch,
+    pub(crate) readback: GpuCullReadbackRing,
     /// Synchronous dispatch telemetry for the active frame.
     pub last_stats: GpuCullingStats,
 }
@@ -187,6 +193,7 @@ impl GpuCullingSystem {
             bound_hiz_gen: u64::MAX,
             hiz: GpuOcclusionHiz::new(device, queue),
             plan: PlanScratch::default(),
+            readback: GpuCullReadbackRing::new(device),
             last_stats: GpuCullingStats::default(),
         }
     }
@@ -203,6 +210,12 @@ impl GpuCullingSystem {
         let cascade_count = (inputs.shadow_frustums.len() as u32).min(MAX_CULL_SHADOW_CASCADES);
         self.plan.pending_slots = slot_count;
         if slot_count == 0 {
+            self.plan.pending_cascade_count = 0;
+            self.plan.pending_prim_routes = 0;
+            self.plan.pending_model_routes = 0;
+            self.plan.pending_prim_cmds = 0;
+            self.plan.pending_model_cmds = 0;
+            self.readback.invalidate_latest();
             self.last_stats = GpuCullingStats::default();
             return self.last_stats;
         }
@@ -325,6 +338,8 @@ impl GpuCullingSystem {
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
 
         self.plan.pending_cascade_count = cascade_count;
+        self.plan.pending_prim_routes = prim_route_count;
+        self.plan.pending_model_routes = model_route_count;
         self.plan.pending_prim_cmds = total_prim_cmds;
         self.plan.pending_model_cmds = total_model_cmds;
         self.last_stats = GpuCullingStats {
@@ -337,14 +352,15 @@ impl GpuCullingSystem {
     }
 
     /// Encodes `cs_reset_cull_args`, `cs_cull_main`, and active `cs_cull_shadow_0..3` passes onto
-    /// `encoder` directly after [`GpuSceneBuffer::record_scatter_pass`].
-    pub fn record_passes(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// `encoder` directly after [`GpuSceneBuffer::record_scatter_pass`], returning the total count
+    /// of compute dispatches recorded onto `encoder`.
+    pub fn record_passes(&self, encoder: &mut wgpu::CommandEncoder) -> u32 {
         let slots = self.plan.pending_slots;
         if slots == 0 {
-            return;
+            return 0;
         }
         let Some(ref bg) = self.bind_group else {
-            return;
+            return 0;
         };
 
         let reset_groups = self
@@ -367,14 +383,62 @@ impl GpuCullingSystem {
         pass.set_pipeline(&self.main_pipeline);
         pass.dispatch_workgroups(slot_groups, 1, 1);
 
-        for pipeline in self
-            .shadow_pipelines
-            .iter()
-            .take((self.plan.pending_cascade_count as usize).min(4))
-        {
+        let shadow_passes = (self.plan.pending_cascade_count as usize).min(4);
+        for pipeline in self.shadow_pipelines.iter().take(shadow_passes) {
             pass.set_pipeline(pipeline);
             pass.dispatch_workgroups(slot_groups, 1, 1);
         }
+        2 + shadow_passes as u32
+    }
+
+    /// Non-blockingly polls completed GPU culling readbacks and optionally reserves an idle
+    /// ring slot for this frame when `capture_stats` is `true` and live slots exist.
+    pub fn poll_and_reserve_readback(
+        &mut self,
+        device: &wgpu::Device,
+        capture_stats: bool,
+    ) -> Option<usize> {
+        let reserve = capture_stats && self.plan.pending_slots > 0;
+        self.readback.poll_and_reserve(
+            device,
+            reserve,
+            self.plan.pending_prim_routes,
+            self.plan.pending_model_routes,
+        )
+    }
+
+    /// Copies atomic culling stats and pass-0 indirect command counts into the reserved staging slot.
+    pub fn record_readback_copy(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        slot: Option<usize>,
+    ) {
+        if let Some(slot_idx) = slot
+            && self.plan.pending_slots > 0
+            && self.bind_group.is_some()
+        {
+            self.readback.record_copy(
+                encoder,
+                slot_idx,
+                &self.stats_buffer,
+                &self.prim_indirect_buffer,
+                &self.model_indirect_buffer,
+            );
+        }
+    }
+
+    /// Initiates non-blocking `map_async(Read)` for `slot` immediately after `queue.submit`.
+    pub fn begin_readback(&mut self, slot: Option<usize>) {
+        if let Some(slot_idx) = slot {
+            self.readback.begin_async_readback(slot_idx);
+        }
+    }
+
+    /// Returns decoded GPU culling and surviving indirect instance telemetry from the latest completed frame.
+    #[inline]
+    #[must_use]
+    pub const fn latest_readback(&self) -> Option<&GpuCullReadbackStats> {
+        self.readback.latest()
     }
 
     /// Returns an immutable reference to the compacted GPU `VisibleInstanceIds` storage buffer.

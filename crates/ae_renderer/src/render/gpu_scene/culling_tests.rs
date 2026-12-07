@@ -531,15 +531,48 @@ fn test_real_gpu_indirect_shaders_and_pipelines_validate() {
         },
     );
     let mut enc1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    gpu_scene.record_scatter_pass(&mut enc1);
-    culling.record_passes(&mut enc1);
-    culling
-        .hiz
-        .record_build(&device, &mut enc1, Some((&depth_64, 64, 64, 1)), vp);
+    let scatter_dispatches = gpu_scene.record_scatter_pass(&mut enc1);
+    assert!(scatter_dispatches <= 1);
+    assert_eq!(culling.record_passes(&mut enc1), 2);
+    // Clear `depth_64` to 0.25 (opaque near wall filling screen) so subsequent far cubes are Hi-Z occluded.
+    {
+        let _rpass = enc1.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Fill Prepass Near Depth"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_64,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.25),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+    }
+    let hiz_dispatches_64 =
+        culling
+            .hiz
+            .record_build(&device, &mut enc1, Some((&depth_64, 64, 64, 1)), vp);
+    assert_eq!(hiz_dispatches_64, 7);
     queue.submit(std::iter::once(enc1.finish()));
     culling.hiz.flush_retired();
 
-    // Frame 2: culling reads 64x64 Hi-Z, then indirect shadow/prepass/forward execute,
+    // Add 1 frustum-culled cube behind camera (+20) and 1 Hi-Z-occluded cube far ahead (-50, depth ~0.98 > 0.25).
+    world.spawn((Position::new(0.0, 0.0, 20.0), Shape::Cube));
+    world.spawn((Position::new(0.0, 0.0, -50.0), Shape::Cube));
+    grid.sync_with_physics_active(&world, false);
+    gpu_scene.sync_delta(&GpuSceneSyncParams {
+        world: &world,
+        asset_manager: &assets,
+        selected_entities: &selected,
+        active_entity: None,
+        spatial_grid: &grid,
+        extra_dirty_entities: &[],
+    });
+    gpu_scene.stage_pending_uploads(&device, &queue);
+
+    // Frame 2: culling reads 64x64 Hi-Z (occluding z=-50 and frustum-culling z=+20), copies readback stats,
     // then SAME encoder resizes Hi-Z to 128x128 before submit.
     culling.prepare_frame(
         &device,
@@ -552,6 +585,8 @@ fn test_real_gpu_indirect_shaders_and_pipelines_validate() {
             model_index_counts: &[],
         },
     );
+    let readback_slot = culling.poll_and_reserve_readback(&device, true);
+    assert!(readback_slot.is_some());
     let gen_key = (
         gpu_scene.buffer_generation(),
         culling.visible_ids_generation(),
@@ -570,7 +605,9 @@ fn test_real_gpu_indirect_shaders_and_pipelines_validate() {
         gen_key,
     );
     let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    culling.record_passes(&mut enc2);
+    assert!(gpu_scene.record_scatter_pass(&mut enc2) <= 1);
+    assert_eq!(culling.record_passes(&mut enc2), 2);
+    culling.record_readback_copy(&mut enc2, readback_slot);
     shadow.execute_pass(&mut enc2, true, 1, true, |cp| {
         cp.begin_indirect_opaque_stage();
         cp.draw_indirect(
@@ -629,6 +666,19 @@ fn test_real_gpu_indirect_shaders_and_pipelines_validate() {
         .record_build(&device, &mut enc2, Some((&depth_128, 128, 128, 2)), vp);
     queue.submit(std::iter::once(enc2.finish()));
     culling.hiz.flush_retired();
+    culling.begin_readback(readback_slot);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let _ = culling.poll_and_reserve_readback(&device, false);
+    let rb = culling
+        .latest_readback()
+        .expect("GPU culling readback must populate after wait poll");
+    assert_eq!(rb.main_frustum_culled, 1);
+    assert!(rb.main_hiz_culled >= 1);
+    assert_eq!(
+        rb.main_visible + rb.main_frustum_culled + rb.main_hiz_culled,
+        3
+    );
+    assert_eq!(rb.prim_survived_counts[1], rb.main_visible);
 
     if let Some(err) = block_immediate(guard.pop()) {
         panic!("WGSL/WGPU validation failed for indirect pipelines or Hi-Z lifetime: {err}");

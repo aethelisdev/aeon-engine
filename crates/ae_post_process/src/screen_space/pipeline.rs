@@ -536,7 +536,8 @@ impl ScreenSpacePass {
         }
     }
 
-    /// Executes Hi-Z `MIN`, GTAO, and Hi-Z SSR compute passes after Z-Prepass and before Forward Pass.
+    /// Executes Hi-Z `MIN`, GTAO, and Hi-Z SSR compute passes after Z-Prepass and before Forward Pass,
+    /// returning the exact count of compute dispatches recorded onto `encoder`.
     ///
     /// `prev_scene_slot_idx` (`0` or `1`) identifies the read-only ping-pong HDR buffer rendered on
     /// the previous frame (`!active_scene_idx`), guaranteeing zero WebGPU barrier conflict.
@@ -548,17 +549,17 @@ impl ScreenSpacePass {
         config: ScreenSpaceConfig,
         prev_scene_slot_idx: usize,
         has_valid_prev_scene: bool,
-    ) {
+    ) -> u32 {
         let Some(ref targets) = self.targets else {
-            return;
+            return 0;
         };
         let Some(ref binds) = self.binds else {
-            return;
+            return 0;
         };
 
         let clean = config.sanitized();
         if !clean.is_active() {
-            return;
+            return 0;
         }
 
         let prev_vp = if self.has_prev_camera {
@@ -579,6 +580,8 @@ impl ScreenSpacePass {
             queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
             self.last_uploaded_uniform = Some(uniform);
         }
+
+        let mut dispatches = 1_u32;
 
         // 1. Copy 1x Z-Prepass depth to Hi-Z Mip[0] and build conservative Forward-Z MIN pyramid.
         dispatch_compute_2d(
@@ -611,6 +614,7 @@ impl ScreenSpacePass {
                 mw,
                 mh,
             );
+            dispatches += 1;
         }
 
         // 2. GTAO Horizon Integration + Bilateral Edge-Preserving Denoise -> gtao_view
@@ -631,6 +635,7 @@ impl ScreenSpacePass {
                 targets.width,
                 targets.height,
             );
+            dispatches += 2;
         }
 
         // 3. Hi-Z SSR Trace (sampling previous-frame HDR buffer via prev_view_proj) + Bilateral Resolve
@@ -656,7 +661,9 @@ impl ScreenSpacePass {
                 targets.width,
                 targets.height,
             );
+            dispatches += 2;
         }
+        dispatches
     }
 
     /// Commits the current frame's `view_proj` as next frame's `prev_view_proj` for SSR reprojection.

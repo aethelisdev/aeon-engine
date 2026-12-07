@@ -351,6 +351,6 @@ pub(super) fn record_occlusion_hiz_build(
     prepass_target: Option<(&wgpu::TextureView, u32, u32, u64)>,
     completed_view_proj: [[f32; 4]; 4],
     encoder: &mut wgpu::CommandEncoder,
-) {
-    hiz.record_build(device, encoder, prepass_target, completed_view_proj);
+) -> u32 {
+    hiz.record_build(device, encoder, prepass_target, completed_view_proj)
 }

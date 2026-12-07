@@ -302,15 +302,16 @@ impl GpuScatterUploader {
         }
     }
 
-    /// Dispatches the compute scatter pass onto `encoder` when [`Self::stage`] queued sparse writes.
-    pub fn record_compute_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    /// Dispatches the compute scatter pass onto `encoder` when [`Self::stage`] queued sparse writes,
+    /// returning the number of compute dispatches recorded (`1` when active, `0` otherwise).
+    pub fn record_compute_pass(&mut self, encoder: &mut wgpu::CommandEncoder) -> u32 {
         let count = self.pending_scatter_count;
         if count == 0 {
-            return;
+            return 0;
         }
         let Some(ref bind_group) = self.bind_group else {
             self.pending_scatter_count = 0;
-            return;
+            return 0;
         };
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -322,6 +323,7 @@ impl GpuScatterUploader {
             pass.dispatch_workgroups(count.div_ceil(SCATTER_WORKGROUP_SIZE), 1, 1);
         }
         self.pending_scatter_count = 0;
+        1
     }
 
     /// Returns allocated VRAM bytes across uniform and sparse staging buffers.

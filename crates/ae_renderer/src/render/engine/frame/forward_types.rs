@@ -63,6 +63,8 @@ pub struct IndirectDrawSources<'a> {
     pub prim_indirect_buffer: &'a wgpu::Buffer,
     /// GPU buffer storing 20-byte `DrawIndexedIndirectArgs` per pass and model route.
     pub model_indirect_buffer: &'a wgpu::Buffer,
+    /// Optional latest decoded GPU culling readback providing surviving pass-0 instance counts.
+    pub readback: Option<&'a crate::render::gpu_scene::GpuCullReadbackStats>,
 }
 
 impl IndirectDrawSources<'_> {

@@ -409,14 +409,15 @@ impl PostProcessSystem {
     }
 
     /// Executes half-res CSM-shadowed volumetric raymarch and bilateral upsample composite onto
-    /// the resolved single-sample HDR scene texture right before Bloom.
+    /// the resolved single-sample HDR scene texture right before Bloom, returning the number of
+    /// compute dispatches recorded onto `encoder`.
     pub fn execute_volumetric_composite(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         queue: &wgpu::Queue,
         inputs: &VolumetricLightInputs,
         config: VolumetricConfig,
-    ) {
+    ) -> u32 {
         let scene_view = if self.active_scene_idx == 1 {
             if let Some(ref slot_1) = self.scene_slot_1 {
                 &slot_1.view
@@ -427,17 +428,18 @@ impl PostProcessSystem {
             &self.scene_slot_0.view
         };
         self.volumetric
-            .execute(encoder, queue, scene_view, inputs, config);
+            .execute(encoder, queue, scene_view, inputs, config)
     }
 
-    /// Runs Hi-Z `MIN` generation, GTAO, and Hi-Z SSR compute passes after Z-Prepass.
+    /// Runs Hi-Z `MIN` generation, GTAO, and Hi-Z SSR compute passes after Z-Prepass, returning
+    /// the number of compute dispatches recorded onto `encoder`.
     pub fn execute_screen_space_compute(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         queue: &wgpu::Queue,
         camera: &ScreenSpaceCameraData,
         config: ScreenSpaceConfig,
-    ) {
+    ) -> u32 {
         let prev_slot_idx = 1usize.saturating_sub(self.active_scene_idx);
         let has_prev = self.has_valid_prev_scene && self.scene_slot_1.is_some();
         self.screen_space.execute_compute_passes(
@@ -447,7 +449,7 @@ impl PostProcessSystem {
             config,
             prev_slot_idx,
             has_prev,
-        );
+        )
     }
 
     /// Returns active Z-prepass depth metadata `(depth_view, width, height, generation)` when allocated.
@@ -518,7 +520,7 @@ impl PostProcessSystem {
     }
 
     /// Executes compute histogram auto-exposure (when enabled), mip-chain bloom pyramid,
-    /// and the final tonemapping composite pass.
+    /// and the final tonemapping composite pass, returning compute dispatches recorded onto `encoder`.
     ///
     /// When `bloom_enabled` is `false` or intensity is `0.0`, all downsample/upsample passes
     /// are bypassed cleanly and only the tonemapping composite executes onto `surface_view`.
@@ -529,14 +531,14 @@ impl PostProcessSystem {
         encoder: &mut wgpu::CommandEncoder,
         queue: &wgpu::Queue,
         params: PostProcessFrameParams<'_>,
-    ) {
+    ) -> u32 {
         if !params.bloom_enabled {
             self.set_bloom_intensity(queue, 0.0);
         } else {
             self.set_bloom_params(queue, self.last_uploaded_params);
         }
 
-        self.auto_exposure.execute(
+        let compute_dispatches = self.auto_exposure.execute(
             encoder,
             queue,
             self.active_scene_idx,
@@ -546,7 +548,7 @@ impl PostProcessSystem {
         );
 
         let Some(top_bloom_bg) = self.bloom_mips.top_sample_bind_group() else {
-            return;
+            return compute_dispatches;
         };
         let scene_bg = &self.current_scene_slot().bloom_bg;
 
@@ -574,5 +576,6 @@ impl PostProcessSystem {
                 self.has_valid_prev_scene = true;
             }
         }
+        compute_dispatches
     }
 }

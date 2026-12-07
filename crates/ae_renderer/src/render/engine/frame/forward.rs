@@ -301,7 +301,15 @@ impl RenderState {
             pass.set_vertex_buffer(0, vb.slice(..));
             let offset = indirect_cmd_byte_offset(0, 6, prim_idx as u32, stride_prim);
             pass.draw_indirect(ind.prim_indirect_buffer, offset);
-            record_draw_stats(stats, count, u64::from(num_verts) / 3, u64::from(num_verts));
+            let reported_count = ind
+                .readback
+                .map_or(count, |rb| rb.prim_survived_counts[prim_idx].min(count));
+            record_draw_stats(
+                stats,
+                reported_count,
+                u64::from(num_verts) / 3,
+                u64::from(num_verts),
+            );
         }
 
         let model_routes = ind.model_handles.len() as u32;
@@ -321,9 +329,16 @@ impl RenderState {
             tracker.bind_model_buffers(pass, handle, model);
             let offset = indirect_cmd_byte_offset(0, model_routes, model_idx as u32, stride_model);
             pass.draw_indexed_indirect(ind.model_indirect_buffer, offset);
+            let reported_count = ind.readback.map_or(count, |rb| {
+                rb.model_survived_counts
+                    .get(model_idx)
+                    .copied()
+                    .unwrap_or(count)
+                    .min(count)
+            });
             record_draw_stats(
                 stats,
-                count,
+                reported_count,
                 u64::from(model.num_indices) / 3,
                 model.raw_vertices.len() as u64,
             );

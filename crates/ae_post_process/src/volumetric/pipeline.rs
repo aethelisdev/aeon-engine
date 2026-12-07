@@ -378,15 +378,15 @@ impl VolumetricFogPass {
         scene_view: &wgpu::TextureView,
         inputs: &VolumetricLightInputs,
         config: VolumetricConfig,
-    ) {
+    ) -> u32 {
         let Some(ref res) = self.resources else {
-            return;
+            return 0;
         };
         let (Some(compute_bg), Some(upsample_bg)) = (&res.compute_bg, &res.upsample_bg) else {
-            return;
+            return 0;
         };
         if !config.is_active() {
-            return;
+            return 0;
         }
 
         let uniform = VolumetricUniform::build(inputs, (res.full_width, res.full_height), config);
@@ -430,5 +430,6 @@ impl VolumetricFogPass {
             rpass.set_bind_group(0, upsample_bg, &[]);
             rpass.draw(0..3, 0..1);
         }
+        1
     }
 }

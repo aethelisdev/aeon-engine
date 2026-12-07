@@ -11,6 +11,7 @@ mod allocator;
 mod buffer;
 mod culling;
 mod culling_math;
+mod culling_readback;
 mod hiz;
 mod scatter;
 mod sync;
@@ -33,6 +34,7 @@ pub use culling_math::{
     MeshCullRoute, NUM_PRIMITIVE_CULL_ROUTES, SphereHizProjection, build_mesh_cull_plan,
     cpu_is_sphere_in_frustum, cpu_is_sphere_visible_in_prev_hiz, cpu_project_sphere_hiz_bounds,
 };
+pub use culling_readback::{GpuCullReadbackStats, decode_cull_readback_bytes};
 pub use hiz::GpuOcclusionHiz;
 pub use scatter::{
     ContiguousSlotRange, GpuScatterTarget, GpuScatterUploader, GpuSceneUploadPlan,

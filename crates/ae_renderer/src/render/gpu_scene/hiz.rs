@@ -182,20 +182,22 @@ impl GpuOcclusionHiz {
     /// Automatically reallocates the pyramid (retiring old textures until post-submit
     /// [`Self::flush_retired`]) when dimensions or `prepass_gen` change, then commits
     /// `completed_view_proj` for next frame.
+    /// Rebuilds the conservative `MAX` occlusion Hi-Z pyramid from the active 1x Z-prepass depth
+    /// view and records the view-projection matrix for the next frame, returning compute dispatches.
     pub fn record_build(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         prepass_target: Option<(&wgpu::TextureView, u32, u32, u64)>,
         completed_view_proj: [[f32; 4]; 4],
-    ) {
+    ) -> u32 {
         let Some((depth_view, width, height, prepass_gen)) = prepass_target else {
             self.release_targets();
-            return;
+            return 0;
         };
         if width == 0 || height == 0 {
             self.release_targets();
-            return;
+            return 0;
         }
 
         let needs_rebuild = match &self.pyramid {
@@ -207,7 +209,7 @@ impl GpuOcclusionHiz {
         }
 
         let Some(ref p) = self.pyramid else {
-            return;
+            return 0;
         };
 
         dispatch_2d(
@@ -232,6 +234,7 @@ impl GpuOcclusionHiz {
 
         self.prev_view_proj = completed_view_proj;
         self.has_valid_history = true;
+        1 + p.downsample_bgs.len() as u32
     }
 
     /// Returns estimated VRAM footprint (in bytes) held by the `MAX` Hi-Z mip pyramid.
