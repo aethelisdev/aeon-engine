@@ -178,12 +178,13 @@ mod tests {
         assert_eq!(
             actions.len(),
             1,
-            "Clicking AudioPlayToggleBtn must emit one ModifyComponent action"
+            "Clicking AudioPlayToggleBtn must emit one CommitComponentModify action"
         );
         match &actions[0] {
-            EngineUiAction::ModifyComponent(e, name, bytes) => {
+            EngineUiAction::CommitComponentModify(e, name, old_bytes, bytes) => {
                 assert_eq!(*e, entity);
                 assert_eq!(*name, "AudioSource");
+                assert_ne!(old_bytes, bytes);
                 let decoded: ae_audio::AudioSource =
                     postcard::from_bytes(bytes).expect("AudioSource payload must decode");
                 world.insert_one(entity, decoded).unwrap();
@@ -194,7 +195,7 @@ mod tests {
             world
                 .inspect::<ae_audio::AudioSource, _>(entity, |a| a.is_playing)
                 .unwrap(),
-            "Applying AudioPlayToggleBtn ModifyComponent payload must toggle is_playing to true"
+            "Applying AudioPlayToggleBtn CommitComponentModify payload must toggle is_playing to true"
         );
 
         // Test in-place audio file path selection and undo snapshotting

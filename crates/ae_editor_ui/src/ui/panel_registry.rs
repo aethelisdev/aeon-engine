@@ -153,7 +153,8 @@ pub(crate) fn build_editor_workbench_host(
             IrisSurfaceHost::new(device, output_color_format),
         )
         .with_surface_init(|surface| register_editor_icon_atlas(surface, device))
-        .with_chrome_builder(draw_editor_chrome),
+        .with_chrome_builder(draw_editor_chrome)
+        .with_numeric_undo_enabled(false),
     )
 }
 

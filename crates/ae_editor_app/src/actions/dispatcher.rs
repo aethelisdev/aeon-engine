@@ -194,14 +194,17 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         }
         EngineUiAction::Undo => {
             ae_editor::history::undo(&mut engine.editor, &mut engine.core.world);
+            engine.scripting.invalidate_inspector_cache();
             (true, true)
         }
         EngineUiAction::Redo => {
             ae_editor::history::redo(&mut engine.editor, &mut engine.core.world);
+            engine.scripting.invalidate_inspector_cache();
             (true, true)
         }
         EngineUiAction::UndoBatch(batch) => {
             ae_editor::actions::undo_batch(&mut engine.editor, &mut engine.core.world, batch);
+            engine.scripting.invalidate_inspector_cache();
             (true, true)
         }
         EngineUiAction::ToggleModule(module) => {
@@ -579,6 +582,7 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         }
         EngineUiAction::CommitComponentModify(ent, type_name, old_data, new_data) => {
             scene_comp::modify_component(&mut engine.core.world, ent, type_name, &new_data);
+            engine.scripting.invalidate_inspector_cache();
             push_property_undo(&mut engine.editor, ent, old_data != new_data, || {
                 ae_editor::undo_redo::Property::Component {
                     type_name: type_name.to_string(),

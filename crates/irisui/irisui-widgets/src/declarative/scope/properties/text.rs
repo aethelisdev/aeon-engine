@@ -185,6 +185,11 @@ impl<'a> UiScope<'a> {
         if input_resp.changed() {
             self.tree.mark_scope_changed();
         }
+        if input_resp.submitted() {
+            self.tree.mark_scope_committed();
+        } else if input_resp.focused() {
+            self.tree.mark_scope_live_drag();
+        }
         input_resp
     }
 
@@ -221,6 +226,11 @@ impl<'a> UiScope<'a> {
 
         if input_resp.changed() {
             self.tree.mark_scope_changed();
+        }
+        if input_resp.submitted() {
+            self.tree.mark_scope_committed();
+        } else if input_resp.focused() {
+            self.tree.mark_scope_live_drag();
         }
         input_resp
     }

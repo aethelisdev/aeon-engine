@@ -23,8 +23,29 @@ pub fn emit_component_modify<T: serde::Serialize>(
     });
 }
 
+/// Serializes `origin` and `updated` via `postcard` and emits
+/// [`EngineUiAction::CommitComponentModify`] onto `action_bus`.
+pub fn emit_component_commit<T: serde::Serialize>(
+    entity: ae_ecs::Entity,
+    type_name: &'static str,
+    origin: &T,
+    updated: &T,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    postcard::to_stdvec(origin)
+        .ok()
+        .zip(postcard::to_stdvec(updated).ok())
+        .into_iter()
+        .for_each(|(old_bytes, new_bytes)| {
+            action_bus.emit(EngineUiAction::CommitComponentModify(
+                entity, type_name, old_bytes, new_bytes,
+            ));
+        });
+}
+
 /// Inspects component `T` on `entity`, evaluates declarative widgets against a local draft
-/// via [`UiScope::edit_snapshot`], and emits [`EngineUiAction::ModifyComponent`] only when mutated.
+/// via [`UiScope::edit_snapshot_committed_with`], emitting [`EngineUiAction::ModifyComponent`]
+/// during continuous drags/typing and [`EngineUiAction::CommitComponentModify`] upon commit.
 ///
 /// Allocates zero heap memory on unchanged frames for `Copy` components.
 pub fn edit_component_with<T>(
@@ -39,9 +60,18 @@ pub fn edit_component_with<T>(
 {
     world
         .inspect::<T, _>(entity, |current| {
-            scope.edit_snapshot(current, draw, |_, updated| {
-                emit_component_modify(entity, type_name, &updated, action_bus);
-            });
+            scope.edit_snapshot_committed_with(
+                action_bus,
+                scope.tag_for(type_name) ^ entity.to_bits().get(),
+                current,
+                |card_scope, _, draft| draw(card_scope, draft),
+                |bus, _, updated| {
+                    emit_component_modify(entity, type_name, &updated, bus);
+                },
+                |bus, origin, updated| {
+                    emit_component_commit(entity, type_name, &origin, &updated, bus);
+                },
+            );
         })
         .ok();
 }

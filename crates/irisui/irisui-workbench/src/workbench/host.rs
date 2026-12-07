@@ -174,6 +174,13 @@ impl<A: WorkbenchAppData> WorkbenchHost<A> {
         self
     }
 
+    /// Configures whether Iris UI's internal numeric undo/redo stack (`Ctrl+Z` / `Ctrl+Y`) is active.
+    #[must_use]
+    pub fn with_numeric_undo_enabled(mut self, enabled: bool) -> Self {
+        self.workbench.set_numeric_undo_enabled(enabled);
+        self
+    }
+
     /// Displays temporary color-coded spans inside the workbench status bar until expired.
     pub fn set_status_message(
         &mut self,
@@ -468,6 +475,12 @@ impl<A: WorkbenchAppData> WorkbenchHost<A> {
     #[inline]
     pub fn clear_interaction_history(&mut self) {
         self.workbench.clear_interaction_history();
+    }
+
+    /// Enables or disables Iris UI's internal numeric undo/redo stack (`Ctrl+Z` / `Ctrl+Y`).
+    #[inline]
+    pub fn set_numeric_undo_enabled(&mut self, enabled: bool) {
+        self.workbench.set_numeric_undo_enabled(enabled);
     }
 
     /// Clears all retained tree caches across scene or world replacements.

@@ -440,6 +440,7 @@ impl<'a> NumericDrag<'a> {
                     }
                 }
             } else if let Some(delta) = drag_delta {
+                scope.tree.event_state.begin_scalar_drag(tag, *self.value);
                 if self.undo_enabled {
                     scope
                         .tree
@@ -629,7 +630,12 @@ impl<'a> NumericDrag<'a> {
             resp = resp.with_dragged(true);
         }
         let old_val = if is_drag_released {
-            let (_, start_opt) = if self.undo_enabled && !is_editing {
+            let scalar_start = if !is_editing {
+                scope.tree.event_state.take_scalar_drag_origin(tag)
+            } else {
+                None
+            };
+            let (_, undo_start) = if self.undo_enabled && !is_editing {
                 scope
                     .tree
                     .event_state
@@ -645,13 +651,19 @@ impl<'a> NumericDrag<'a> {
                     scope.tree.event_state.focused_tag = Some(tag);
                 }
             }
-            start_opt.unwrap_or(initial_val)
-        } else if self.undo_enabled && !is_editing {
+            scalar_start.or(undo_start).unwrap_or(initial_val)
+        } else if !is_editing {
             scope
                 .tree
                 .event_state
-                .numeric_undo
-                .active_drag_start(tag)
+                .active_scalar_drag_origin(tag)
+                .or_else(|| {
+                    if self.undo_enabled {
+                        scope.tree.event_state.numeric_undo.active_drag_start(tag)
+                    } else {
+                        None
+                    }
+                })
                 .unwrap_or(initial_val)
         } else {
             initial_val
@@ -661,6 +673,11 @@ impl<'a> NumericDrag<'a> {
                 .flags
                 .union(irisui_core::response::ResponseFlags::LOST_FOCUS)
                 .union(irisui_core::response::ResponseFlags::SUBMITTED);
+        }
+        if submitted || is_drag_released {
+            scope.tree.mark_scope_committed();
+        } else if is_dragging && !is_editing {
+            scope.tree.mark_scope_live_drag();
         }
 
         (resp, old_val)

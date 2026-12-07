@@ -124,6 +124,66 @@ impl<'a> UiScope<'a> {
             on_change(shared, current, draft);
         }
     }
+
+    /// Evaluates `build` against a cloned local draft of `current`, separating continuous
+    /// preview edits (`on_live`) from discrete finalized commits (`on_commit`).
+    ///
+    /// During continuous pointer dragging or un-submitted typing inside child widgets, retains
+    /// the pre-gesture baseline on [`UiTree`] indexed by `tag` and invokes `on_live(current, updated)`
+    /// without pushing redundant undo steps. When editing concludes (Enter, blur, drag release,
+    /// reset button, checkbox, or combobox) and the final value diverges from the stored baseline,
+    /// consumes the baseline and invokes `on_commit(origin, final_value)`.
+    pub fn edit_snapshot_committed<T: Clone + PartialEq + Send + Sync + 'static>(
+        &mut self,
+        tag: u64,
+        current: &T,
+        build: impl FnOnce(&mut Self, &mut T),
+        on_live: impl FnOnce(&T, T),
+        on_commit: impl FnOnce(T, T),
+    ) {
+        let mut unit = ();
+        self.edit_snapshot_committed_with(
+            &mut unit,
+            tag,
+            current,
+            |s, (), draft| build(s, draft),
+            |(), prev, next| on_live(prev, next),
+            |(), origin, next| on_commit(origin, next),
+        );
+    }
+
+    /// Two-phase live/commit snapshot editor threading mutable `shared` state sequentially
+    /// across `build`, `on_live`, and `on_commit` without borrow conflicts.
+    pub fn edit_snapshot_committed_with<Shared, T: Clone + PartialEq + Send + Sync + 'static>(
+        &mut self,
+        shared: &mut Shared,
+        tag: u64,
+        current: &T,
+        build: impl FnOnce(&mut Self, &mut Shared, &mut T),
+        on_live: impl FnOnce(&mut Shared, &T, T),
+        on_commit: impl FnOnce(&mut Shared, T, T),
+    ) {
+        let mut draft = current.clone();
+        self.tree.push_commit_scope();
+        build(self, shared, &mut draft);
+        let (committed, live_drag) = self.tree.pop_commit_scope();
+
+        if live_drag && !committed {
+            if &draft != current {
+                self.tree.record_snapshot_origin(tag, current);
+                on_live(shared, current, draft);
+            }
+            return;
+        }
+
+        let origin = self
+            .tree
+            .take_snapshot_origin::<T>(tag)
+            .unwrap_or_else(|| current.clone());
+        if draft != origin {
+            on_commit(shared, origin, draft);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -212,5 +272,100 @@ mod tests {
         }
         assert!(emitted.is_some_and(|v| v > 50));
         assert!(inner_changed && outer_changed);
+    }
+
+    #[test]
+    fn test_edit_snapshot_committed_tracks_live_drag_and_commits_origin_on_release() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root");
+        let scope_tag = 0xAA01_u64;
+        let drag_tag = {
+            let mut probe = UiScope::new(&mut tree, root);
+            probe.prop_f32("Intensity", &mut 1.0, 0.0..=10.0, 0.1);
+            probe.tree.clear();
+            let s = UiScope::new(&mut tree, root);
+            s.tag_for("Intensity")
+        };
+
+        // Re-create clean tree and seed drag tag rect so drag interactions hit.
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root");
+        tree.tag_rects
+            .insert(drag_tag, Rect::new(0.0, 0.0, 80.0, 22.0));
+
+        let mut model = 1.0_f32;
+        let mut live_calls = Vec::new();
+        let mut commits = Vec::new();
+
+        // 1. Live drag frames must emit only on_live and keep origin=1.0.
+        let drag1 = [(
+            drag_tag,
+            InteractionEvent::Drag {
+                delta: Point::new(10.0, 0.0),
+            },
+        )];
+        tree.event_state.is_pointer_drag_active = true;
+        tree.event_state.pointer_capture_tag = Some(drag_tag);
+        {
+            let cur = model;
+            let mut scope = UiScope::with_tagged_interactions(&mut tree, root, &drag1, None);
+            scope.edit_snapshot_committed(
+                scope_tag,
+                &cur,
+                |s, draft| {
+                    s.prop_f32("Intensity", draft, 0.0..=10.0, 0.1);
+                },
+                |prev, next| {
+                    live_calls.push((*prev, next));
+                    model = next;
+                },
+                |orig, final_v| commits.push((orig, final_v)),
+            );
+        }
+        assert_eq!(live_calls.len(), 1);
+        assert!(commits.is_empty());
+        assert!((model - 2.0).abs() < 1e-4);
+
+        // 2. Drag release frame must emit exactly one commit with full origin=1.0 -> 2.0.
+        tree.clear();
+        let root2 = tree.create_root().expect("root2");
+        tree.event_state.is_pointer_drag_active = false;
+        tree.event_state.pointer_capture_tag = None;
+        tree.event_state.frame_drag_released_tag = Some(drag_tag);
+        {
+            let mut scope = UiScope::new(&mut tree, root2);
+            scope.edit_snapshot_committed(
+                scope_tag,
+                &model,
+                |s, draft| {
+                    s.prop_f32("Intensity", draft, 0.0..=10.0, 0.1);
+                },
+                |_, _| panic!("drag release must commit instead of calling on_live"),
+                |orig, final_v| commits.push((orig, final_v)),
+            );
+        }
+        assert_eq!(commits.len(), 1);
+        assert!((commits[0].0 - 1.0).abs() < 1e-4);
+        assert!((commits[0].1 - 2.0).abs() < 1e-4);
+
+        // 3. Negative case: unchanged idle frame must emit neither live nor commit.
+        tree.clear();
+        let root3 = tree.create_root().expect("root3");
+        tree.event_state.frame_drag_released_tag = None;
+        let mut unexpected_live = false;
+        let mut unexpected_commit = false;
+        {
+            let mut scope = UiScope::new(&mut tree, root3);
+            scope.edit_snapshot_committed(
+                scope_tag,
+                &model,
+                |s, draft| {
+                    s.prop_f32("Intensity", draft, 0.0..=10.0, 0.1);
+                },
+                |_, _| unexpected_live = true,
+                |_, _| unexpected_commit = true,
+            );
+        }
+        assert!(!unexpected_live && !unexpected_commit);
     }
 }

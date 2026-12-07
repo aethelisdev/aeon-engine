@@ -114,7 +114,8 @@ impl EngineUi {
         mut params: EditorUiRenderParams<'_>,
     ) -> ae_camera::ViewportRect {
         self.domain_sync.update(
-            self.host.is_panel_visible(&PanelId::Hierarchy),
+            self.host.is_panel_visible(&PanelId::Hierarchy)
+                || self.host.is_panel_visible(&PanelId::Inspector),
             params.world,
             params.editor_state,
             *params.mode,

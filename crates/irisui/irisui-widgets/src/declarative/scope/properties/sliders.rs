@@ -141,7 +141,18 @@ impl<'a> UiScope<'a> {
 
             let mut changed = false;
             let mut submitted = false;
-            if let Some(restored) = row.tree.event_state.numeric_undo.take_pending_scalar(tag) {
+            let restored_pending = row
+                .tree
+                .event_state
+                .numeric_undo
+                .take_pending_scalar(tag)
+                .or_else(|| {
+                    row.tree
+                        .event_state
+                        .numeric_undo
+                        .take_pending_scalar(num_box_tag)
+                });
+            if let Some(restored) = restored_pending {
                 let next = restored.clamp(options.min, options.max);
                 if (next - *value).abs() > f32::EPSILON {
                     *value = next;
@@ -195,6 +206,7 @@ impl<'a> UiScope<'a> {
                         }
                     }
                 } else if is_track_pressed || track_clicked {
+                    row.tree.event_state.begin_scalar_drag(tag, *value);
                     row.tree.event_state.numeric_undo.begin_drag(tag, *value);
                     let track_rect = if tag != 0
                         && let Some(r) = row.tree.tag_rect(tag)
@@ -241,6 +253,7 @@ impl<'a> UiScope<'a> {
                         }
                     }
                 } else if let Some(delta) = track_drag {
+                    row.tree.event_state.begin_scalar_drag(tag, *value);
                     row.tree.event_state.numeric_undo.begin_drag(tag, *value);
                     let next = (*value + delta.x * options.speed).clamp(options.min, options.max);
                     if (next - *value).abs() > f32::EPSILON {
@@ -396,6 +409,7 @@ impl<'a> UiScope<'a> {
 
             let mut resp = WidgetResponse::new(active_id, clicked, hovered, changed);
             if is_drag_released {
+                let _ = row.tree.event_state.take_scalar_drag_origin(tag);
                 row.tree.event_state.numeric_undo.commit_drag(tag, *value);
                 resp = resp.with_drag_released(true);
             }
@@ -404,6 +418,11 @@ impl<'a> UiScope<'a> {
                     .flags
                     .union(irisui_core::response::ResponseFlags::LOST_FOCUS)
                     .union(irisui_core::response::ResponseFlags::SUBMITTED);
+            }
+            if is_drag_released || submitted || (track_clicked && !is_track_pressed) {
+                row.tree.mark_scope_committed();
+            } else if is_track_dragging {
+                row.tree.mark_scope_live_drag();
             }
             response = resp;
         };
@@ -518,6 +537,8 @@ impl<'a> UiScope<'a> {
         let tag = self.tag_for(label);
         let mut response = WidgetResponse::default();
         let mut slot_executed = false;
+        let mut drag_committed = false;
+        let mut drag_active = false;
 
         let row_id = self.property_row(label, |slot| {
             let drag_id = slot.tree.create_node();
@@ -563,6 +584,7 @@ impl<'a> UiScope<'a> {
                 }
             }
             if let Some(delta) = drag_delta {
+                slot.tree.event_state.begin_scalar_drag(tag, *value);
                 slot.tree.event_state.numeric_undo.begin_drag(tag, *value);
                 let next = (*value + delta.x * speed).clamp(min, max);
                 if (next - *value).abs() > f32::EPSILON {
@@ -573,11 +595,17 @@ impl<'a> UiScope<'a> {
             let is_drag_released = (slot.tree.event_state.frame_drag_released_tag == Some(tag)
                 && tag != 0)
                 || slot.tree.event_state.frame_drag_released_id == Some(drag_id);
+            let mut resp = WidgetResponse::new(drag_id, clicked, hovered, changed);
             if is_drag_released {
+                let _ = slot.tree.event_state.take_scalar_drag_origin(tag);
                 slot.tree.event_state.numeric_undo.commit_drag(tag, *value);
+                resp = resp.with_drag_released(true);
+                drag_committed = true;
+            } else if is_dragging {
+                drag_active = true;
             }
 
-            response = WidgetResponse::new(drag_id, clicked, hovered, changed);
+            response = resp;
             slot_executed = true;
         });
 
@@ -586,6 +614,11 @@ impl<'a> UiScope<'a> {
         }
         if response.changed() {
             self.tree.mark_scope_changed();
+        }
+        if drag_committed {
+            self.tree.mark_scope_committed();
+        } else if drag_active {
+            self.tree.mark_scope_live_drag();
         }
         response
     }

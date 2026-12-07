@@ -11,7 +11,67 @@ use irisui_core::event::{
 };
 use irisui_core::geometry::Point;
 use winit::event::{ElementState, Ime as WinitIme, MouseButton as WinitMouseButton, WindowEvent};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode as WinitKeyCode, NamedKey, PhysicalKey};
+
+fn physical_key_to_ctrl_letter(physical_key: PhysicalKey) -> Option<char> {
+    let PhysicalKey::Code(code) = physical_key else {
+        return None;
+    };
+    Some(match code {
+        WinitKeyCode::KeyA => 'a',
+        WinitKeyCode::KeyC => 'c',
+        WinitKeyCode::KeyV => 'v',
+        WinitKeyCode::KeyX => 'x',
+        WinitKeyCode::KeyY => 'y',
+        WinitKeyCode::KeyZ => 'z',
+        _ => return None,
+    })
+}
+
+fn resolve_keyboard_input(
+    logical_key: &Key,
+    physical_key: PhysicalKey,
+    raw_text: Option<&str>,
+    is_pressed: bool,
+    ctrl_held: bool,
+    shift_held: bool,
+) -> UiEvent {
+    let (mut key, mapped_text) = winit_key_to_iris(logical_key);
+    if ctrl_held {
+        if let IrisKeyCode::Character(c) = key
+            && ('\x01'..='\x1a').contains(&c)
+        {
+            key = IrisKeyCode::Character(char::from((c as u8) - 1 + b'a'));
+        } else if matches!(key, IrisKeyCode::Other)
+            && let Some(ch) = physical_key_to_ctrl_letter(physical_key)
+        {
+            key = IrisKeyCode::Character(ch);
+        }
+    }
+    let text = if is_pressed && !ctrl_held {
+        if matches!(
+            key,
+            IrisKeyCode::Enter
+                | IrisKeyCode::Escape
+                | IrisKeyCode::Backspace
+                | IrisKeyCode::Delete
+                | IrisKeyCode::Tab
+        ) {
+            None
+        } else {
+            raw_text.map(str::to_owned).or(mapped_text)
+        }
+    } else {
+        None
+    };
+    UiEvent::KeyboardInput {
+        key,
+        text,
+        is_pressed,
+        ctrl_held,
+        shift_held,
+    }
+}
 
 /// Translates a native Winit [`WindowEvent`] into an Iris UI [`UiEvent`] including keyboard modifier state.
 #[must_use]
@@ -23,33 +83,14 @@ pub fn winit_to_ui_event_with_modifiers(
     shift_held: bool,
 ) -> Option<UiEvent> {
     match event {
-        WindowEvent::KeyboardInput { event: key_ev, .. } => {
-            let is_pressed = key_ev.state == ElementState::Pressed;
-            let (key, mapped_text) = winit_key_to_iris(&key_ev.logical_key);
-            let text = if is_pressed {
-                if matches!(
-                    key,
-                    IrisKeyCode::Enter
-                        | IrisKeyCode::Escape
-                        | IrisKeyCode::Backspace
-                        | IrisKeyCode::Delete
-                        | IrisKeyCode::Tab
-                ) {
-                    None
-                } else {
-                    key_ev.text.as_ref().map(|t| t.to_string()).or(mapped_text)
-                }
-            } else {
-                None
-            };
-            Some(UiEvent::KeyboardInput {
-                key,
-                text,
-                is_pressed,
-                ctrl_held,
-                shift_held,
-            })
-        }
+        WindowEvent::KeyboardInput { event: key_ev, .. } => Some(resolve_keyboard_input(
+            &key_ev.logical_key,
+            key_ev.physical_key,
+            key_ev.text.as_deref(),
+            key_ev.state == ElementState::Pressed,
+            ctrl_held,
+            shift_held,
+        )),
         _ => winit_to_ui_event(event, cursor_pos, scale_factor),
     }
 }
@@ -96,33 +137,14 @@ pub fn winit_to_ui_event(
                 point: cursor_pos,
             })
         }
-        WindowEvent::KeyboardInput { event: key_ev, .. } => {
-            let is_pressed = key_ev.state == ElementState::Pressed;
-            let (key, mapped_text) = winit_key_to_iris(&key_ev.logical_key);
-            let text = if is_pressed {
-                if matches!(
-                    key,
-                    IrisKeyCode::Enter
-                        | IrisKeyCode::Escape
-                        | IrisKeyCode::Backspace
-                        | IrisKeyCode::Delete
-                        | IrisKeyCode::Tab
-                ) {
-                    None
-                } else {
-                    key_ev.text.as_ref().map(|t| t.to_string()).or(mapped_text)
-                }
-            } else {
-                None
-            };
-            Some(UiEvent::KeyboardInput {
-                key,
-                text,
-                is_pressed,
-                ctrl_held: false,
-                shift_held: false,
-            })
-        }
+        WindowEvent::KeyboardInput { event: key_ev, .. } => Some(resolve_keyboard_input(
+            &key_ev.logical_key,
+            key_ev.physical_key,
+            key_ev.text.as_deref(),
+            key_ev.state == ElementState::Pressed,
+            false,
+            false,
+        )),
         WindowEvent::Ime(ime) => Some(UiEvent::Ime(winit_ime_to_iris(ime))),
         WindowEvent::HoveredFile(path) => Some(UiEvent::FileHovered {
             path: path.clone(),
@@ -196,5 +218,96 @@ pub fn winit_ime_to_iris(ime: &WinitIme) -> IrisImeEvent {
         WinitIme::Preedit(str, cursor) => IrisImeEvent::Preedit(str.clone(), *cursor),
         WinitIme::Commit(str) => IrisImeEvent::Commit(str.clone()),
         WinitIme::Disabled => IrisImeEvent::Disabled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_keyboard_input;
+    use irisui_core::event::{KeyCode as IrisKeyCode, UiEvent};
+    use winit::keyboard::{Key, KeyCode as WinitKeyCode, NativeKey, NativeKeyCode, PhysicalKey};
+
+    #[test]
+    fn ctrl_z_control_char_normalizes_to_lowercase_z_without_text() {
+        let logical = Key::Character("\u{1a}".into());
+        let ev = resolve_keyboard_input(
+            &logical,
+            PhysicalKey::Code(WinitKeyCode::KeyZ),
+            Some("\u{1a}"),
+            true,
+            true,
+            false,
+        );
+        assert!(matches!(
+            ev,
+            UiEvent::KeyboardInput {
+                key: IrisKeyCode::Character('z'),
+                text: None,
+                is_pressed: true,
+                ctrl_held: true,
+                shift_held: false,
+            }
+        ));
+    }
+
+    #[test]
+    fn ctrl_z_unidentified_logical_falls_back_to_physical_key() {
+        let logical = Key::Unidentified(NativeKey::Unidentified);
+        let ev = resolve_keyboard_input(
+            &logical,
+            PhysicalKey::Code(WinitKeyCode::KeyZ),
+            None,
+            true,
+            true,
+            false,
+        );
+        assert!(matches!(
+            ev,
+            UiEvent::KeyboardInput {
+                key: IrisKeyCode::Character('z'),
+                text: None,
+                is_pressed: true,
+                ctrl_held: true,
+                shift_held: false,
+            }
+        ));
+    }
+
+    #[test]
+    fn plain_typing_preserves_text_and_unidentified_key_stays_other() {
+        let typed = Key::Character("5".into());
+        assert!(matches!(
+            resolve_keyboard_input(
+                &typed,
+                PhysicalKey::Code(WinitKeyCode::Digit5),
+                Some("5"),
+                true,
+                false,
+                false,
+            ),
+            UiEvent::KeyboardInput {
+                key: IrisKeyCode::Character('5'),
+                text: Some(ref t),
+                ctrl_held: false,
+                ..
+            } if t == "5"
+        ));
+
+        let invalid = Key::Unidentified(NativeKey::Unidentified);
+        assert!(matches!(
+            resolve_keyboard_input(
+                &invalid,
+                PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+                None,
+                true,
+                true,
+                false,
+            ),
+            UiEvent::KeyboardInput {
+                key: IrisKeyCode::Other,
+                text: None,
+                ..
+            }
+        ));
     }
 }

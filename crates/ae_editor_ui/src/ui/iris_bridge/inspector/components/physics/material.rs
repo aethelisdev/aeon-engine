@@ -169,18 +169,19 @@ mod tests {
         assert_eq!(
             actions.len(),
             1,
-            "Clicking PresetBtn must emit ModifyComponent"
+            "Clicking PresetBtn must emit CommitComponentModify"
         );
-        if let EngineUiAction::ModifyComponent(e, name, bytes) = &actions[0] {
+        if let EngineUiAction::CommitComponentModify(e, name, old_bytes, bytes) = &actions[0] {
             assert_eq!(*e, entity);
             assert_eq!(*name, "PhysicsMaterial");
+            assert_ne!(old_bytes, bytes);
             ae_plugin_api::engine_component_registry()
                 .get_by_name(name)
                 .expect("PhysicsMaterial must be registered")
                 .apply(&mut world, entity, bytes)
                 .unwrap();
         } else {
-            panic!("Expected ModifyComponent, got {:?}", actions[0]);
+            panic!("Expected CommitComponentModify, got {:?}", actions[0]);
         }
 
         let expected =

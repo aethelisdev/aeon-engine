@@ -466,7 +466,7 @@ impl<'a> UiScope<'a> {
         values: &mut [f32; 3],
         options: PropertyVec3Options<'_>,
     ) -> PropertyVec3Response {
-        let initial_values = *values;
+        let mut initial_values = *values;
         let (visible_label, _) = crate::declarative::types::split_label_id(label);
         let axis_names = ["X", "Y", "Z"];
 
@@ -478,6 +478,8 @@ impl<'a> UiScope<'a> {
         let mut committed_axis_out = None;
         let mut reset_clicked_out = false;
         let mut slot_executed = false;
+        let mut any_committed = false;
+        let mut any_live_drag = false;
 
         let row_id = self.property_row_styled(label, Some(options.label_width), |slot| {
             let axes_meta = [
@@ -547,6 +549,7 @@ impl<'a> UiScope<'a> {
                     }
                     if res.submitted {
                         committed_axis_out = Some(idx);
+                        any_committed = true;
                     }
                 }
 
@@ -556,6 +559,9 @@ impl<'a> UiScope<'a> {
                             && slot.tree.event_state.pointer_capture_tag == Some(axis_tag)));
 
                 if !is_editing && let Some(delta) = drag_delta {
+                    slot.tree
+                        .event_state
+                        .begin_scalar_drag(axis_tag, values[idx]);
                     slot.tree
                         .event_state
                         .numeric_undo
@@ -579,16 +585,37 @@ impl<'a> UiScope<'a> {
                     && axis_tag != 0)
                     || slot.tree.event_state.frame_drag_released_id == Some(axis_box_id);
                 if is_drag_released {
-                    slot.tree
+                    let scalar_start = slot.tree.event_state.take_scalar_drag_origin(axis_tag);
+                    let (_, undo_start) = slot
+                        .tree
                         .event_state
                         .numeric_undo
-                        .commit_drag(axis_tag, values[idx]);
+                        .commit_drag_with_start(axis_tag, values[idx]);
+                    if let Some(start_val) = scalar_start.or(undo_start) {
+                        initial_values[idx] = start_val;
+                    }
                     committed_axis_out = Some(idx);
+                    any_committed = true;
                     if !is_editing {
                         slot.tree.event_state.focused = Some(axis_box_id);
                         if axis_tag != 0 {
                             slot.tree.event_state.focused_tag = Some(axis_tag);
                         }
+                    }
+                } else if !is_editing && is_dragging {
+                    any_live_drag = true;
+                    if let Some(start_val) = slot
+                        .tree
+                        .event_state
+                        .active_scalar_drag_origin(axis_tag)
+                        .or_else(|| {
+                            slot.tree
+                                .event_state
+                                .numeric_undo
+                                .active_drag_start(axis_tag)
+                        })
+                    {
+                        initial_values[idx] = start_val;
                     }
                 }
 
@@ -821,6 +848,7 @@ impl<'a> UiScope<'a> {
                     *values = reset_val;
                     any_changed = true;
                     reset_clicked_out = true;
+                    any_committed = true;
                 }
                 any_clicked |= reset_clicked;
                 any_hovered |= reset_hovered;
@@ -841,6 +869,11 @@ impl<'a> UiScope<'a> {
         }
         if widget_response.changed() {
             self.tree.mark_scope_changed();
+        }
+        if any_committed {
+            self.tree.mark_scope_committed();
+        } else if any_live_drag {
+            self.tree.mark_scope_live_drag();
         }
 
         PropertyVec3Response {
@@ -945,7 +978,7 @@ impl<'a> UiScope<'a> {
         values: &mut [f32; 2],
         options: PropertyVec2Options<'_>,
     ) -> PropertyVec2Response {
-        let initial_values = *values;
+        let mut initial_values = *values;
         let (visible_label, _) = crate::declarative::types::split_label_id(label);
         let base_tag = self.tag_for(label);
         let mut widget_response = WidgetResponse::default();
@@ -953,6 +986,8 @@ impl<'a> UiScope<'a> {
         let mut changed_axis_out = None;
         let mut committed_axis_out = None;
         let mut slot_executed = false;
+        let mut any_committed = false;
+        let mut any_live_drag = false;
 
         let row_id = self.property_row_styled(label, Some(options.label_width), |slot| {
             let colors = [
@@ -1004,6 +1039,9 @@ impl<'a> UiScope<'a> {
                 if let Some(delta) = drag_delta {
                     slot.tree
                         .event_state
+                        .begin_scalar_drag(axis_tag, values[idx]);
+                    slot.tree
+                        .event_state
                         .numeric_undo
                         .begin_drag(axis_tag, values[idx]);
                     let step = options.curve.compute_delta_f32(
@@ -1025,14 +1063,35 @@ impl<'a> UiScope<'a> {
                     && axis_tag != 0)
                     || slot.tree.event_state.frame_drag_released_id == Some(axis_box_id);
                 if is_drag_released {
-                    slot.tree
+                    let scalar_start = slot.tree.event_state.take_scalar_drag_origin(axis_tag);
+                    let (_, undo_start) = slot
+                        .tree
                         .event_state
                         .numeric_undo
-                        .commit_drag(axis_tag, values[idx]);
+                        .commit_drag_with_start(axis_tag, values[idx]);
+                    if let Some(start_val) = scalar_start.or(undo_start) {
+                        initial_values[idx] = start_val;
+                    }
                     committed_axis_out = Some(idx);
+                    any_committed = true;
                     slot.tree.event_state.focused = Some(axis_box_id);
                     if axis_tag != 0 {
                         slot.tree.event_state.focused_tag = Some(axis_tag);
+                    }
+                } else if is_dragging {
+                    any_live_drag = true;
+                    if let Some(start_val) = slot
+                        .tree
+                        .event_state
+                        .active_scalar_drag_origin(axis_tag)
+                        .or_else(|| {
+                            slot.tree
+                                .event_state
+                                .numeric_undo
+                                .active_drag_start(axis_tag)
+                        })
+                    {
+                        initial_values[idx] = start_val;
                     }
                 }
 
@@ -1098,6 +1157,11 @@ impl<'a> UiScope<'a> {
         if widget_response.changed() {
             self.tree.mark_scope_changed();
         }
+        if any_committed {
+            self.tree.mark_scope_committed();
+        } else if any_live_drag {
+            self.tree.mark_scope_live_drag();
+        }
 
         PropertyVec2Response {
             response: widget_response,
@@ -1120,6 +1184,9 @@ impl<'a> UiScope<'a> {
         let base_tag = self.tag_for(label);
         let mut response = WidgetResponse::default();
         let mut slot_executed = false;
+
+        let mut any_committed = false;
+        let mut any_live_drag = false;
 
         let row_id = self.property_row_styled(label, Some(52.0), |slot| {
             let axes = [
@@ -1198,6 +1265,7 @@ impl<'a> UiScope<'a> {
                     }
                 }
                 if let Some(delta) = drag_delta {
+                    slot.tree.event_state.begin_scalar_drag(axis_tag, rgb[idx]);
                     slot.tree
                         .event_state
                         .numeric_undo
@@ -1213,10 +1281,14 @@ impl<'a> UiScope<'a> {
                     && axis_tag != 0)
                     || slot.tree.event_state.frame_drag_released_id == Some(axis_box_id);
                 if is_drag_released {
+                    let _ = slot.tree.event_state.take_scalar_drag_origin(axis_tag);
                     slot.tree
                         .event_state
                         .numeric_undo
                         .commit_drag(axis_tag, rgb[idx]);
+                    any_committed = true;
+                } else if is_dragging {
+                    any_live_drag = true;
                 }
                 any_clicked |= clicked;
                 any_hovered |= hovered;
@@ -1228,6 +1300,11 @@ impl<'a> UiScope<'a> {
 
         if !slot_executed {
             response = self.response(row_id);
+        }
+        if any_committed {
+            self.tree.mark_scope_committed();
+        } else if any_live_drag {
+            self.tree.mark_scope_live_drag();
         }
         response
     }

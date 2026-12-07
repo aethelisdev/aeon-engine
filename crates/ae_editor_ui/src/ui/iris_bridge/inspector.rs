@@ -28,6 +28,8 @@ mod tests_popups;
 mod tests_remove_component;
 #[cfg(test)]
 mod tests_scripting;
+#[cfg(test)]
+mod tests_undo;
 
 pub use appearance::{
     DEFAULT_PALETTE, appearance_color_swatch_tag, appearance_hex_input_tag,

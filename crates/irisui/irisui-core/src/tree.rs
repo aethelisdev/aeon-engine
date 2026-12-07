@@ -4,6 +4,7 @@
 //! Generational arena-based UI tree manager guaranteeing 100% safe memory operations.
 
 pub mod arena;
+mod commit_scope;
 pub mod dirty;
 pub mod focus_sync;
 pub mod hit_test;

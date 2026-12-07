@@ -42,9 +42,11 @@ pub fn draw_transform_card(
     });
 }
 
-/// Renders the `📐 Transform` card declaratively from read-only ECS inspection and emits
+/// Renders the `📐 Transform` card declaratively from read-only ECS inspection, emitting
 /// [`EngineUiAction::LiveUpdatePosition`] / [`EngineUiAction::LiveUpdateRotation`] /
-/// [`EngineUiAction::LiveUpdateScale`] onto `action_bus` only for changed axes.
+/// [`EngineUiAction::LiveUpdateScale`] during continuous drags and finalized
+/// [`EngineUiAction::ModifyPosition`] / [`EngineUiAction::ModifyRotation`] /
+/// [`EngineUiAction::ModifyScale`] commands upon commit.
 pub fn build_transform_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -57,23 +59,33 @@ pub fn build_transform_card(
                 .inspect::<ae_plugin_api::Rotation, _>(entity, |r| {
                     world
                         .inspect::<ae_plugin_api::Scale, _>(entity, |s| {
-                            scope.edit_snapshot(
+                            scope.edit_snapshot_committed_with(
+                                action_bus,
+                                scope.tag_for("TransformCard") ^ entity.to_bits().get(),
                                 &(*p, *r, *s),
-                                |card_scope, (dp, dr, ds)| {
+                                |card_scope, _, (dp, dr, ds)| {
                                     draw_transform_card(card_scope, dp, dr, ds);
                                 },
-                                |(op, or, os), (np, nr, ns)| {
+                                |bus, (op, or, os), (np, nr, ns)| {
                                     if np != *op {
-                                        action_bus
-                                            .emit(EngineUiAction::LiveUpdatePosition(entity, np));
+                                        bus.emit(EngineUiAction::LiveUpdatePosition(entity, np));
                                     }
                                     if nr != *or {
-                                        action_bus
-                                            .emit(EngineUiAction::LiveUpdateRotation(entity, nr));
+                                        bus.emit(EngineUiAction::LiveUpdateRotation(entity, nr));
                                     }
                                     if ns != *os {
-                                        action_bus
-                                            .emit(EngineUiAction::LiveUpdateScale(entity, ns));
+                                        bus.emit(EngineUiAction::LiveUpdateScale(entity, ns));
+                                    }
+                                },
+                                |bus, (op, or, os), (np, nr, ns)| {
+                                    if np != op {
+                                        bus.emit(EngineUiAction::ModifyPosition(entity, op, np));
+                                    }
+                                    if nr != or {
+                                        bus.emit(EngineUiAction::ModifyRotation(entity, or, nr));
+                                    }
+                                    if ns != os {
+                                        bus.emit(EngineUiAction::ModifyScale(entity, os, ns));
                                     }
                                 },
                             );

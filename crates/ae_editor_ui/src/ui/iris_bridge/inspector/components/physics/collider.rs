@@ -414,24 +414,29 @@ mod tests {
             draw_collider_card(&mut scope, &world, entity, &mut bus);
         }
         let actions: Vec<_> = bus.drain().collect();
-        assert_eq!(actions.len(), 1, "Checkbox click must emit ModifyComponent");
-        if let EngineUiAction::ModifyComponent(e, name, bytes) = &actions[0] {
+        assert_eq!(
+            actions.len(),
+            1,
+            "Checkbox click must emit CommitComponentModify"
+        );
+        if let EngineUiAction::CommitComponentModify(e, name, old_bytes, bytes) = &actions[0] {
             assert_eq!(*e, entity);
             assert_eq!(*name, "Collider");
+            assert_ne!(old_bytes, bytes);
             ae_plugin_api::engine_component_registry()
                 .get_by_name(name)
                 .expect("Collider must be registered")
                 .apply(&mut world, entity, bytes)
                 .unwrap();
         } else {
-            panic!("Expected ModifyComponent, got {:?}", actions[0]);
+            panic!("Expected CommitComponentModify, got {:?}", actions[0]);
         }
         assert!(
             world
                 .get_copied::<ae_plugin_api::Collider>(entity)
                 .unwrap()
                 .is_sensor,
-            "Applying ModifyComponent must set is_sensor=true in ECS"
+            "Applying CommitComponentModify must set is_sensor=true in ECS"
         );
 
         // Next frame unclicked: must stay true and emit zero actions

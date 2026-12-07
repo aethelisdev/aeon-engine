@@ -202,6 +202,9 @@ pub struct EventState {
     /// Whether an outside-click gesture was detected and dismissed open popups or context menus
     /// during the current event cycle.
     pub frame_popups_dismissed: bool,
+    /// Tracks `(tag, start_value)` for an in-flight scalar pointer drag independently of
+    /// whether `NumericUndoStack` is enabled.
+    scalar_drag_origin: Option<(u64, f32)>,
 }
 
 impl EventState {
@@ -256,6 +259,7 @@ impl EventState {
             color_edit_origin: None,
             numeric_undo: NumericUndoStack::new(),
             frame_popups_dismissed: false,
+            scalar_drag_origin: None,
         }
     }
 
@@ -649,6 +653,34 @@ impl EventState {
         self.color_edit_origin = None;
         self.focused = None;
         self.focused_tag = None;
+        self.scalar_drag_origin = None;
+    }
+
+    /// Records the initial baseline value when a scalar pointer drag begins for `tag`.
+    ///
+    /// Subsequent calls while the same `tag` remains active preserve the original pre-drag value.
+    #[inline]
+    pub fn begin_scalar_drag(&mut self, tag: u64, start_value: f32) {
+        if tag != 0 && self.scalar_drag_origin.is_none_or(|(t, _)| t != tag) {
+            self.scalar_drag_origin = Some((tag, start_value));
+        }
+    }
+
+    /// Returns the stored pre-drag scalar baseline if an active drag is tracked for `tag`.
+    #[inline]
+    #[must_use]
+    pub fn active_scalar_drag_origin(&self, tag: u64) -> Option<f32> {
+        self.scalar_drag_origin
+            .filter(|(t, _)| tag != 0 && *t == tag)
+            .map(|(_, v)| v)
+    }
+
+    /// Consumes and clears the stored pre-drag scalar baseline for `tag` upon drag completion.
+    #[inline]
+    pub fn take_scalar_drag_origin(&mut self, tag: u64) -> Option<f32> {
+        let origin = self.active_scalar_drag_origin(tag)?;
+        self.scalar_drag_origin = None;
+        Some(origin)
     }
 
     /// Returns `true` if any widget node, semantic tag, or text/numeric edit currently holds keyboard focus.

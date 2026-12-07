@@ -288,12 +288,16 @@ impl EditorSession {
     pub fn undo(&mut self) {
         ae_editor::history::undo(&mut self.editor, &mut self.core.world);
         self.sim.physics_sync_dirty = true;
+        self.scripting.invalidate_inspector_cache();
+        self.window.window.request_redraw();
     }
 
     /// Redoes the last undone editor command and marks physics for resync.
     pub fn redo(&mut self) {
         ae_editor::history::redo(&mut self.editor, &mut self.core.world);
         self.sim.physics_sync_dirty = true;
+        self.scripting.invalidate_inspector_cache();
+        self.window.window.request_redraw();
     }
 
     /// Smoothly frames the primary selected entity inside the viewport camera.

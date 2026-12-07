@@ -455,6 +455,15 @@ where
         self.notifier.tag_all();
     }
 
+    /// Enables or disables Iris UI's internal numeric undo/redo stack (`Ctrl+Z` / `Ctrl+Y`).
+    ///
+    /// Consumers owning an authoritative document/scene undo stack (such as an editor command history)
+    /// disable internal numeric undo so `Ctrl+Z` routes cleanly to the external stack once edits commit.
+    #[inline]
+    pub fn set_numeric_undo_enabled(&mut self, enabled: bool) {
+        self.tree.set_numeric_undo_enabled(enabled);
+    }
+
     /// Clears all retained tree expansion, selection, and flattened DFS caches across scene replacements.
     pub fn clear_retained_trees(&mut self) {
         self.tree.clear_retained_trees();

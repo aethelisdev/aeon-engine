@@ -644,13 +644,17 @@ fn test_camera_rig_auto_projection_survives_hover_move_and_live_refresh() {
         let comp_reg = ae_plugin_api::engine_component_registry();
         let mut applied = false;
         for action in ctx.action_bus.drain() {
-            if let EngineUiAction::ModifyComponent(e, name, bytes) = action
-                && let Some(handler) = comp_reg.get_by_name(name)
-            {
-                handler
-                    .apply(ctx.world, e, &bytes)
-                    .expect("ModifyComponent test payload must apply");
-                applied = true;
+            match action {
+                EngineUiAction::ModifyComponent(e, name, bytes)
+                | EngineUiAction::CommitComponentModify(e, name, _, bytes) => {
+                    if let Some(handler) = comp_reg.get_by_name(name) {
+                        handler
+                            .apply(ctx.world, e, &bytes)
+                            .expect("Component test payload must apply");
+                        applied = true;
+                    }
+                }
+                _ => {}
             }
         }
         if applied {
@@ -1120,13 +1124,17 @@ fn test_inspector_scrollbar_reaches_very_bottom_and_shows_last_card() {
         let comp_reg = ae_plugin_api::engine_component_registry();
         let mut applied = false;
         for action in ctx.action_bus.drain() {
-            if let EngineUiAction::ModifyComponent(e, name, bytes) = action
-                && let Some(handler) = comp_reg.get_by_name(name)
-            {
-                handler
-                    .apply(ctx.world, e, &bytes)
-                    .expect("ModifyComponent test payload must apply");
-                applied = true;
+            match action {
+                EngineUiAction::ModifyComponent(e, name, bytes)
+                | EngineUiAction::CommitComponentModify(e, name, _, bytes) => {
+                    if let Some(handler) = comp_reg.get_by_name(name) {
+                        handler
+                            .apply(ctx.world, e, &bytes)
+                            .expect("Component test payload must apply");
+                        applied = true;
+                    }
+                }
+                _ => {}
             }
         }
         if applied {
