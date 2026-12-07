@@ -173,3 +173,87 @@ fn test_primitive_palette_coalescing_and_boundary_safety() {
         ]
     );
 }
+
+#[test]
+fn test_indirect_eligibility_command_offsets_and_canonical_remapping() {
+    use crate::render::engine::frame::forward_types::{
+        indirect_cmd_byte_offset, is_item_indirect_eligible,
+    };
+
+    let custom_tex = ae_plugin_api::AssetHandle::default();
+    let plain = ae_plugin_api::PbrMaterial::metallic([0.2, 0.8, 0.3], 0.0, 0.5);
+    let double = ae_plugin_api::PbrMaterial {
+        double_sided: true,
+        ..plain
+    };
+    let textured = ae_plugin_api::PbrMaterial {
+        albedo_texture: Some(custom_tex),
+        ..plain
+    };
+    let overrides = [plain, double, textured];
+
+    let mk = |is_mirrored, probe_id, material_id, texture| RenderInstanceItem {
+        instance: Instance::default(),
+        world_position: [0.0; 3],
+        texture,
+        is_mirrored,
+        material_id,
+        probe_id,
+    };
+
+    // Eligible: CCW, global probe (0), zero custom textures, back-culled.
+    assert!(is_item_indirect_eligible(
+        &mk(false, 0, 0, None),
+        &overrides
+    ));
+    assert!(is_item_indirect_eligible(
+        &mk(false, 0, 1, None),
+        &overrides
+    ));
+    // Negative / boundary cases rejected into direct fallback path.
+    assert!(!is_item_indirect_eligible(
+        &mk(true, 0, 1, None),
+        &overrides
+    ));
+    assert!(!is_item_indirect_eligible(
+        &mk(false, 2, 1, None),
+        &overrides
+    ));
+    assert!(!is_item_indirect_eligible(
+        &mk(false, 0, 2, None),
+        &overrides
+    ));
+    assert!(!is_item_indirect_eligible(
+        &mk(false, 0, 3, None),
+        &overrides
+    ));
+    assert!(!is_item_indirect_eligible(
+        &mk(false, 0, 1, Some(custom_tex)),
+        &overrides
+    ));
+    // Out-of-bounds material_id resolves cleanly as untextured default override -> eligible.
+    assert!(is_item_indirect_eligible(
+        &mk(false, 0, 99, None),
+        &overrides
+    ));
+
+    // Verify 16-byte primitive and 20-byte model indirect byte offsets for Main & Cascade 3.
+    assert_eq!(indirect_cmd_byte_offset(0, 6, 1, 16), 16);
+    assert_eq!(indirect_cmd_byte_offset(4, 6, 1, 16), 400);
+    assert_eq!(indirect_cmd_byte_offset(2, 3, 2, 20), 160);
+
+    // Canonical remapping translates valid untextured overrides and keeps textures/empty at 0.
+    let mut scratch = crate::render::engine::state::RenderFrameScratch::default();
+    scratch.push_primitives_mapped(
+        &[mk(false, 0, 1, None), mk(false, 0, 3, None)],
+        &overrides,
+        |id, _| id + 10,
+    );
+    assert_eq!(
+        scratch.all_instance_materials,
+        vec![
+            InstanceMaterialIndex { material_idx: 11 },
+            InstanceMaterialIndex::FALLBACK,
+        ]
+    );
+}

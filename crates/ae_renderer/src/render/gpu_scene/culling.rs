@@ -62,9 +62,10 @@ pub struct GpuCullingSystem {
     routes_cap: u32,
     visible_ids_buffer: wgpu::Buffer,
     visible_ids_cap: u32,
-    prim_indirect_buffer: wgpu::Buffer,
+    visible_ids_gen: u64,
+    pub(crate) prim_indirect_buffer: wgpu::Buffer,
     prim_cmd_cap: u32,
-    model_indirect_buffer: wgpu::Buffer,
+    pub(crate) model_indirect_buffer: wgpu::Buffer,
     model_cmd_cap: u32,
     stats_buffer: wgpu::Buffer,
     bind_group: Option<wgpu::BindGroup>,
@@ -175,6 +176,7 @@ impl GpuCullingSystem {
             routes_cap: INITIAL_ROUTE_CAP,
             visible_ids_buffer,
             visible_ids_cap: INITIAL_VISIBLE_ID_CAP,
+            visible_ids_gen: 0,
             prim_indirect_buffer,
             prim_cmd_cap: INITIAL_PRIM_CMD_CAP,
             model_indirect_buffer,
@@ -208,8 +210,8 @@ impl GpuCullingSystem {
         let (pass_stride, prim_route_count, model_route_count) = build_mesh_cull_plan(
             &MeshCullPlanParams {
                 primitive_vertex_counts: inputs.primitive_vertex_counts,
-                primitive_counts: *inputs.gpu_scene.tracker.primitive_mesh_counts(),
-                model_counts: inputs.gpu_scene.tracker.model_mesh_counts(),
+                primitive_counts: *inputs.gpu_scene.tracker.indirect_primitive_counts(),
+                model_counts: inputs.gpu_scene.tracker.indirect_model_counts(),
                 model_index_counts: inputs.model_index_counts,
                 cascade_count,
             },
@@ -382,6 +384,14 @@ impl GpuCullingSystem {
         &self.visible_ids_buffer
     }
 
+    /// Returns the monotonic generation counter incremented whenever [`Self::visible_ids_buffer`]
+    /// is reallocated.
+    #[inline]
+    #[must_use]
+    pub const fn visible_ids_generation(&self) -> u64 {
+        self.visible_ids_gen
+    }
+
     /// Returns an immutable reference to the non-indexed primitive `DrawIndirectCmd` buffer.
     #[inline]
     #[must_use]
@@ -425,7 +435,7 @@ impl GpuCullingSystem {
             "GpuCulling Routes Buffer",
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
-        resized |= grow_storage_buf(
+        let visible_resized = grow_storage_buf(
             device,
             &mut self.visible_ids_buffer,
             &mut self.visible_ids_cap,
@@ -434,6 +444,10 @@ impl GpuCullingSystem {
             "VisibleInstanceIds Buffer",
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
+        if visible_resized {
+            self.visible_ids_gen = self.visible_ids_gen.wrapping_add(1);
+        }
+        resized |= visible_resized;
         let indirect_usage = wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::INDIRECT
             | wgpu::BufferUsages::COPY_DST

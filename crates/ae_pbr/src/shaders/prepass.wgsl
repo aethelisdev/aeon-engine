@@ -66,9 +66,29 @@ struct PbrMaterialUniform {
     flags: vec4<u32>,
 }
 
+struct PrepassGpuInstance {
+    model_matrix_0: vec4<f32>,
+    model_matrix_1: vec4<f32>,
+    model_matrix_2: vec4<f32>,
+    model_matrix_3: vec4<f32>,
+    color: vec4<f32>,
+    emissive: vec4<f32>,
+}
+
+struct PrepassGpuInstanceMeta {
+    bounding_sphere: vec4<f32>,
+    material_id: u32,
+    probe_id: u32,
+    mesh_id: u32,
+    flags: u32,
+}
+
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
 @group(0) @binding(1) var<uniform> pbr_config: PbrGlobalConfig;
 @group(0) @binding(2) var<storage, read> material_palette: array<PbrMaterialUniform>;
+@group(0) @binding(3) var<storage, read> gpu_instances: array<PrepassGpuInstance>;
+@group(0) @binding(4) var<storage, read> gpu_metas: array<PrepassGpuInstanceMeta>;
+@group(0) @binding(5) var<storage, read> visible_ids: array<u32>;
 
 @group(1) @binding(0) var<uniform> material: PbrMaterialUniform;
 @group(1) @binding(1) var t_albedo: texture_2d<f32>;
@@ -130,22 +150,20 @@ fn resolve_prepass_material(material_idx: u32) -> PbrMaterialUniform {
     return material;
 }
 
-@vertex
-fn vs_prepass(
+fn build_prepass_vertex_output(
     model: VertexInput,
-    instance: InstanceInput,
-    mat_in: InstanceMaterialInput,
+    m0: vec4<f32>,
+    m1: vec4<f32>,
+    m2: vec4<f32>,
+    m3: vec4<f32>,
+    inst_alpha: f32,
+    material_idx: u32,
 ) -> VertexOutput {
-    let model_matrix = mat4x4<f32>(
-        instance.model_matrix_0,
-        instance.model_matrix_1,
-        instance.model_matrix_2,
-        instance.model_matrix_3,
-    );
+    let model_matrix = mat4x4<f32>(m0, m1, m2, m3);
     var out: VertexOutput;
     let world_p = model_matrix * vec4<f32>(model.position, 1.0);
     out.clip_position = camera.view_proj * world_p;
-    out.instance_alpha = instance.color.a;
+    out.instance_alpha = inst_alpha;
 
     let c0 = model_matrix[0].xyz;
     let c1 = model_matrix[1].xyz;
@@ -165,8 +183,54 @@ fn vs_prepass(
     out.world_tangent = vec4<f32>(world_t, t_sign);
     out.uv = model.uv;
     out.uv1 = model.uv1;
-    out.material_idx = mat_in.material_idx;
+    out.material_idx = material_idx;
     return out;
+}
+
+@vertex
+fn vs_prepass(
+    model: VertexInput,
+    instance: InstanceInput,
+    mat_in: InstanceMaterialInput,
+) -> VertexOutput {
+    return build_prepass_vertex_output(
+        model,
+        instance.model_matrix_0,
+        instance.model_matrix_1,
+        instance.model_matrix_2,
+        instance.model_matrix_3,
+        instance.color.a,
+        mat_in.material_idx,
+    );
+}
+
+@vertex
+fn vs_prepass_indirect(
+    model: VertexInput,
+    @builtin(instance_index) instance_idx: u32,
+) -> VertexOutput {
+    if instance_idx >= arrayLength(&visible_ids) {
+        var degenerate: VertexOutput;
+        degenerate.clip_position = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        return degenerate;
+    }
+    let slot = visible_ids[instance_idx];
+    if slot >= arrayLength(&gpu_instances) || slot >= arrayLength(&gpu_metas) {
+        var degenerate: VertexOutput;
+        degenerate.clip_position = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        return degenerate;
+    }
+    let inst = gpu_instances[slot];
+    let meta = gpu_metas[slot];
+    return build_prepass_vertex_output(
+        model,
+        inst.model_matrix_0,
+        inst.model_matrix_1,
+        inst.model_matrix_2,
+        inst.model_matrix_3,
+        inst.color.a,
+        meta.material_id,
+    );
 }
 
 struct PrepassSamples {

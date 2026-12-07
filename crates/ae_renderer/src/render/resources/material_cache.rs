@@ -557,6 +557,7 @@ impl crate::render::RenderState {
         &mut self,
         scene: &crate::render::RenderScene,
         asset_manager: &crate::asset::AssetManager,
+        use_indirect_fallback: bool,
     ) {
         let resolve_ov = |material_id: u32| -> Option<&PbrMaterial> {
             material_id
@@ -584,14 +585,25 @@ impl crate::render::RenderState {
             );
         };
 
-        let primitive_lists: [&[ae_pbr::RenderInstanceItem]; 6] = [
-            &scene.triangle_instances,
-            &scene.cube_instances,
-            &scene.sphere_instances,
-            &scene.cylinder_instances,
-            &scene.capsule_instances,
-            &scene.torus_instances,
-        ];
+        let primitive_lists: [&[ae_pbr::RenderInstanceItem]; 6] = if use_indirect_fallback {
+            [
+                &self.frame_scratch.fallback_primitives[0],
+                &self.frame_scratch.fallback_primitives[1],
+                &self.frame_scratch.fallback_primitives[2],
+                &self.frame_scratch.fallback_primitives[3],
+                &self.frame_scratch.fallback_primitives[4],
+                &self.frame_scratch.fallback_primitives[5],
+            ]
+        } else {
+            [
+                &scene.triangle_instances,
+                &scene.cube_instances,
+                &scene.sphere_instances,
+                &scene.cylinder_instances,
+                &scene.capsule_instances,
+                &scene.torus_instances,
+            ]
+        };
         for list in primitive_lists {
             let mut cur = 0;
             while cur < list.len() {

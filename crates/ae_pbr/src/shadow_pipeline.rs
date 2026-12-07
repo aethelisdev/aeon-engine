@@ -55,6 +55,44 @@ pub(crate) fn create_shadow_pipeline(
     })
 }
 
+/// Creates the indirect depth-only directional shadow pipeline reading GPU-culled instances
+/// from `@group(1)` (`gpu_instances`, `visible_ids`) without per-instance vertex buffers.
+pub(crate) fn create_shadow_indirect_pipeline(
+    device: &wgpu::Device,
+    light_space_bgl_vs: &wgpu::BindGroupLayout,
+    indirect_scene_bgl: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/shadow.wgsl"));
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("Shadow Indirect Pipeline Layout"),
+        bind_group_layouts: &[Some(light_space_bgl_vs), Some(indirect_scene_bgl)],
+        immediate_size: 0,
+    });
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Shadow Indirect Pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_shadow_indirect"),
+            buffers: &[Some(vertex_buffer_layout())],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: None,
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            unclipped_depth: false,
+            ..Default::default()
+        },
+        depth_stencil: Some(shadow_depth_stencil_state()),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// Creates the alpha-tested cutout shadow rendering pipeline (`fs_shadow_cutout`) bound
 /// against the shared `@group(3)` PBR material bind group layout (`material`, `t_albedo`, `s_material`).
 pub(crate) fn create_shadow_cutout_pipeline(
@@ -108,5 +146,6 @@ mod tests {
         assert!(src.contains("material.flags.w & TEX_ALBEDO"));
         assert!(src.contains("material.uv_tiling_offset"));
         assert!(src.contains("material.surface_params.y"));
+        assert!(src.contains("fn vs_shadow_indirect("));
     }
 }

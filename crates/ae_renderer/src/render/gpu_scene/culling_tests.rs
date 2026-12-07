@@ -259,3 +259,81 @@ fn test_gpu_scene_tracker_maintains_exact_mesh_counts_and_disjoint_cull_plan() {
     assert_eq!(empty_stride, 1);
     assert_eq!(model_cmds.len(), 1);
 }
+
+#[test]
+fn test_gpu_scene_tracker_tracks_indirect_eligibility_and_canonical_materials() {
+    use ae_plugin_api::{PbrMaterial, Scale};
+
+    let cull_wgsl = include_str!("../../shaders/gpu_culling.wgsl");
+    assert!(cull_wgsl.contains(&format!(
+        "const GPU_FLAG_INDIRECT_ELIGIBLE: u32 = {}u;",
+        super::GPU_FLAG_INDIRECT_ELIGIBLE
+    )));
+
+    let mut world = World::new();
+    let assets = AssetManager::new();
+    let mut grid = SpatialGrid::new(128.0);
+    let selected = HashSet::new();
+    let mut tracker = GpuSceneTracker::default();
+    let mut delta = GpuSceneDeltaBatch::default();
+
+    let red = PbrMaterial::metallic([1.0, 0.0, 0.0], 0.0, 0.4);
+    let double_blue = PbrMaterial {
+        double_sided: true,
+        ..PbrMaterial::metallic([0.0, 0.0, 1.0], 0.0, 0.4)
+    };
+    let e_indirect = world.spawn((Position::new(0.0, 0.0, -5.0), Shape::Cube, red));
+    let _e_mirrored = world.spawn((
+        Position::new(2.0, 0.0, -5.0),
+        Scale::new(-1.0, 1.0, 1.0),
+        Shape::Cube,
+        red,
+    ));
+    let _e_double = world.spawn((Position::new(4.0, 0.0, -5.0), Shape::Cube, double_blue));
+    let _e_unloaded_model = world.spawn((
+        Position::new(6.0, 0.0, -5.0),
+        ModelId(AssetHandle::default()),
+    ));
+    grid.sync_with_physics_active(&world, false);
+
+    tracker.sync_from_world(
+        &GpuSceneSyncParams {
+            world: &world,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+            extra_dirty_entities: &[],
+        },
+        &mut delta,
+    );
+
+    assert_eq!(*tracker.primitive_mesh_counts(), [0, 3, 0, 0, 0, 0]);
+    assert_eq!(*tracker.indirect_primitive_counts(), [0, 1, 0, 0, 0, 0]);
+    assert_eq!(tracker.indirect_model_counts(), &[0]);
+    assert_eq!(tracker.indirect_eligible_total(), 1);
+    assert!(tracker.lookup_material_id(&red) > 0);
+    assert_eq!(
+        tracker.lookup_material_id(&PbrMaterial::metallic([0.5, 0.5, 0.5], 0.1, 0.9)),
+        0
+    );
+
+    // Flip `e_indirect` mirrored via Scale -> must drop indirect count cleanly to 0.
+    let _ = world.insert_one(e_indirect, Scale::new(-1.0, 1.0, 1.0));
+    let _ = world.insert_one(e_indirect, TransformDirty);
+    tracker.sync_from_world(
+        &GpuSceneSyncParams {
+            world: &world,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+            extra_dirty_entities: &[],
+        },
+        &mut delta,
+    );
+
+    assert_eq!(*tracker.primitive_mesh_counts(), [0, 3, 0, 0, 0, 0]);
+    assert_eq!(*tracker.indirect_primitive_counts(), [0, 0, 0, 0, 0, 0]);
+    assert_eq!(tracker.indirect_eligible_total(), 0);
+}

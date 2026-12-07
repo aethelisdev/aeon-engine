@@ -4,13 +4,245 @@
 //! GPU-driven compute frustum and previous-frame `MAX` Hi-Z occlusion culling integration for [`RenderState`].
 
 use crate::asset::AssetManager;
+use crate::render::engine::frame::forward::{PreparedModelBatch, TransparentSubmeshDraw};
+use crate::render::engine::frame::forward_types::{
+    ForwardShadingMode, is_item_indirect_eligible, primitive_instance_material_index_mapped,
+};
 use crate::render::engine::state::RenderState;
 use crate::render::gpu_scene::{GpuCullingInputs, MAX_CULL_SHADOW_CASCADES};
+use crate::render::types::RenderScene;
 use ae_camera::{Camera, Frustum};
 
+/// Per-frame staging offsets produced by [`RenderState::stage_frame_geometry`].
+pub(super) struct StagedGeometryOffsets {
+    pub use_gpu_indirect: bool,
+    pub tri_start: usize,
+    pub cube_start: usize,
+    pub sphere_start: usize,
+    pub cylinder_start: usize,
+    pub capsule_start: usize,
+    pub torus_start: usize,
+    pub sprite_start: usize,
+}
+
 impl RenderState {
-    /// Updates GPU compute culling uniforms, mesh routing tables, and indirect buffer capacities
-    /// for the active frame using the freshly built camera and directional shadow frustums.
+    /// Flattens either full direct geometry or strictly non-indirect fallback geometry into
+    /// `self.frame_scratch`, uploads dirty dynamic instance/palette buffers, and returns staging offsets.
+    ///
+    /// On Lit frames with indirect-eligible meshes and clean reflection probes, buckets whose
+    /// indirect count equals their scene count skip CPU iteration and GPU upload completely.
+    pub(super) fn stage_frame_geometry(
+        &mut self,
+        scene: &RenderScene,
+        camera: &Camera,
+        asset_manager: &AssetManager,
+        shading_mode: ForwardShadingMode,
+    ) -> StagedGeometryOffsets {
+        let tracker = &self.gpu_scene.tracker;
+        let use_gpu_indirect = shading_mode == ForwardShadingMode::Lit
+            && self
+                .device
+                .features()
+                .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
+            && tracker.indirect_eligible_total() > 0
+            && !self.has_dirty_probes(&scene.reflection_probes);
+
+        let scratch = &mut self.frame_scratch;
+        scratch.clear();
+
+        let scene_prims: [&[ae_pbr::RenderInstanceItem]; 6] = [
+            &scene.triangle_instances,
+            &scene.cube_instances,
+            &scene.sphere_instances,
+            &scene.cylinder_instances,
+            &scene.capsule_instances,
+            &scene.torus_instances,
+        ];
+
+        let mut prim_starts = [0_usize; 6];
+        if use_gpu_indirect {
+            scratch.populate_material_palette(tracker.materials());
+            let ind_prim = *tracker.indirect_primitive_counts();
+            let tot_prim = *tracker.primitive_mesh_counts();
+            for (shape_idx, items) in scene_prims.iter().enumerate() {
+                let item_len = items.len() as u32;
+                if ind_prim[shape_idx] == tot_prim[shape_idx] && ind_prim[shape_idx] == item_len {
+                    continue;
+                }
+                for item in *items {
+                    if !is_item_indirect_eligible(item, &scene.material_overrides) {
+                        scratch.fallback_primitives[shape_idx].push(*item);
+                    }
+                }
+                if !scratch.fallback_primitives[shape_idx].is_empty() {
+                    prim_starts[shape_idx] = scratch.all_instances.len();
+                    for item in &scratch.fallback_primitives[shape_idx] {
+                        scratch.all_instances.push(item.instance);
+                        scratch.all_instance_materials.push(
+                            primitive_instance_material_index_mapped(
+                                &scene.material_overrides,
+                                item.material_id,
+                                item.texture,
+                                |_, mat| tracker.lookup_material_id(mat),
+                            ),
+                        );
+                    }
+                }
+            }
+        } else {
+            let total_primitive_instances: usize =
+                scene_prims.iter().map(|s| s.len()).sum::<usize>() + scene.transparent_objs.len();
+            let total_model_instances: usize =
+                scene.model_instance_data.values().map(Vec::len).sum();
+            scratch
+                .all_instances
+                .reserve(total_primitive_instances + total_model_instances);
+            scratch
+                .all_instance_materials
+                .reserve(total_primitive_instances + total_model_instances);
+            scratch.populate_material_palette(&scene.material_overrides);
+            for (shape_idx, items) in scene_prims.iter().enumerate() {
+                prim_starts[shape_idx] = scratch.push_primitives(items, &scene.material_overrides);
+            }
+        }
+
+        let sprite_start = scratch.all_instances.len();
+        scratch
+            .all_instances
+            .extend(scene.transparent_objs.iter().map(|(_, _, i)| *i));
+        scratch.all_instance_materials.extend(std::iter::repeat_n(
+            ae_pbr::InstanceMaterialIndex::FALLBACK,
+            scene.transparent_objs.len(),
+        ));
+
+        let cam_pos = camera.position_vec3();
+        for (handle, insts) in &scene.model_instance_data {
+            if insts.is_empty() {
+                continue;
+            }
+            let Some(model) = asset_manager.models.get(*handle) else {
+                continue;
+            };
+            let indirect_model_capable = model.num_indices > 0
+                && model.submeshes.is_empty()
+                && model.default_texture.is_none();
+            let model_slot_idx = if use_gpu_indirect && indirect_model_capable {
+                tracker.model_index(*handle)
+            } else {
+                None
+            };
+            let ind_count = model_slot_idx
+                .and_then(|i| tracker.indirect_model_counts().get(i).copied())
+                .unwrap_or(0);
+            let tot_count = model_slot_idx
+                .and_then(|i| tracker.model_mesh_counts().get(i).copied())
+                .unwrap_or(0);
+
+            if use_gpu_indirect
+                && indirect_model_capable
+                && ind_count == insts.len() as u32
+                && ind_count == tot_count
+            {
+                continue;
+            }
+
+            let filter_indirect = use_gpu_indirect && indirect_model_capable && ind_count > 0;
+            let buffer_offset = scratch.all_instances.len();
+            let instance_start = scratch.model_instances.len();
+            if filter_indirect {
+                for item in insts {
+                    if !is_item_indirect_eligible(item, &scene.material_overrides) {
+                        scratch.all_instances.push(item.instance);
+                        scratch
+                            .all_instance_materials
+                            .push(ae_pbr::InstanceMaterialIndex::FALLBACK);
+                        scratch.model_instances.push(*item);
+                    }
+                }
+            } else {
+                scratch.model_starts.insert(*handle, buffer_offset);
+                scratch
+                    .all_instances
+                    .extend(insts.iter().map(|item| item.instance));
+                scratch.all_instance_materials.extend(std::iter::repeat_n(
+                    ae_pbr::InstanceMaterialIndex::FALLBACK,
+                    insts.len(),
+                ));
+                scratch.model_instances.extend_from_slice(insts);
+            }
+
+            let instance_count = scratch.model_instances.len() - instance_start;
+            if instance_count == 0 {
+                continue;
+            }
+            if filter_indirect {
+                scratch.model_starts.insert(*handle, buffer_offset);
+            }
+            scratch.model_batches.push(PreparedModelBatch {
+                handle: *handle,
+                instance_start,
+                instance_count,
+                buffer_offset,
+            });
+
+            if model
+                .submeshes
+                .iter()
+                .any(|s| s.alpha_mode == ae_mesh::SubmeshAlphaMode::Blend)
+            {
+                for (inst_idx, item) in insts.iter().enumerate() {
+                    let dx = item.world_position[0] - cam_pos.x;
+                    let dy = item.world_position[1] - cam_pos.y;
+                    let dz = item.world_position[2] - cam_pos.z;
+                    let dist_sq = dx * dx + dy * dy + dz * dz;
+
+                    for (submesh_index, submesh) in model.submeshes.iter().enumerate() {
+                        if submesh.alpha_mode == ae_mesh::SubmeshAlphaMode::Blend {
+                            scratch
+                                .transparent_model_draws
+                                .push(TransparentSubmeshDraw {
+                                    distance_sq: dist_sq,
+                                    handle: *handle,
+                                    submesh_index,
+                                    buffer_offset,
+                                    instance_index: inst_idx,
+                                    override_tex: item.texture,
+                                    material_id: item.material_id,
+                                    probe_id: item.probe_id,
+                                });
+                        }
+                    }
+                }
+            }
+        }
+
+        scratch.sort_transparent_model_draws();
+        self.geometry.update_instances_with_materials(
+            &self.device,
+            &self.queue,
+            &self.frame_scratch.all_instances,
+            &self.frame_scratch.all_instance_materials,
+        );
+        self.uniforms.update_material_palette(
+            &self.device,
+            &self.queue,
+            &self.frame_scratch.material_palette,
+        );
+
+        StagedGeometryOffsets {
+            use_gpu_indirect,
+            tri_start: prim_starts[0],
+            cube_start: prim_starts[1],
+            sphere_start: prim_starts[2],
+            cylinder_start: prim_starts[3],
+            capsule_start: prim_starts[4],
+            torus_start: prim_starts[5],
+            sprite_start,
+        }
+    }
+
+    /// Updates GPU compute culling uniforms, mesh routing tables, indirect capacities, and binds
+    /// the resulting storage buffers to PBR `@group(0)` and Shadow `@group(1)` indirect passes.
     pub(super) fn prepare_gpu_culling(
         &mut self,
         camera: &Camera,
@@ -66,6 +298,24 @@ impl RenderState {
                 primitive_vertex_counts,
                 model_index_counts: &self.frame_scratch.model_index_counts,
             },
+        );
+
+        let indirect_gen_key = (
+            self.gpu_scene.buffer_generation(),
+            self.gpu_culling.visible_ids_generation(),
+        );
+        self.uniforms.bind_indirect_scene(
+            &self.device,
+            &self.gpu_scene.instance_buffer,
+            &self.gpu_scene.meta_buffer,
+            self.gpu_culling.visible_ids_buffer(),
+            indirect_gen_key,
+        );
+        self.shadow.update_indirect_sources(
+            &self.device,
+            &self.gpu_scene.instance_buffer,
+            self.gpu_culling.visible_ids_buffer(),
+            indirect_gen_key,
         );
     }
 }

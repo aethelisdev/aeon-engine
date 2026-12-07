@@ -14,6 +14,7 @@ mod culling_math;
 mod hiz;
 mod scatter;
 mod sync;
+mod sync_counts;
 pub mod types;
 
 #[cfg(test)]

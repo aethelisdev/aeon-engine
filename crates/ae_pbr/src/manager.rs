@@ -10,6 +10,8 @@ use crate::{grid, pbr, prepass, sky, sprite};
 /// Supports full pipeline rebuild when MSAA sample count changes at runtime.
 pub struct PipelineManager {
     pub render_pipeline: wgpu::RenderPipeline,
+    /// Indirect CCW opaque PBR pipeline reading surviving slot indices from `@group(0) @binding(3..5)`.
+    pub render_pipeline_indirect: wgpu::RenderPipeline,
     pub render_pipeline_cw: wgpu::RenderPipeline,
     pub render_pipeline_double_sided: wgpu::RenderPipeline,
     pub cutout_pipeline: wgpu::RenderPipeline,
@@ -86,6 +88,7 @@ impl PipelineManager {
 
         Self {
             render_pipeline: pbr_pipes.render_pipeline,
+            render_pipeline_indirect: pbr_pipes.render_pipeline_indirect,
             render_pipeline_cw: pbr_pipes.render_pipeline_cw,
             render_pipeline_double_sided: pbr_pipes.render_pipeline_double_sided,
             cutout_pipeline: pbr_pipes.cutout_pipeline,

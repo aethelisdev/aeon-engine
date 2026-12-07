@@ -18,6 +18,8 @@ pub const PREPASS_NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba
 pub struct PrepassPipelines {
     /// Solid opaque geometry with counter-clockwise front face.
     pub opaque_ccw: wgpu::RenderPipeline,
+    /// Indirect CCW opaque pre-pass pipeline fetching slot indices from `@group(0) @binding(3..5)`.
+    pub opaque_ccw_indirect: wgpu::RenderPipeline,
     /// Solid opaque geometry with clockwise mirrored winding.
     pub opaque_cw: wgpu::RenderPipeline,
     /// Double-sided solid opaque geometry without backface culling.
@@ -30,31 +32,44 @@ pub struct PrepassPipelines {
     pub cutout_double_sided: wgpu::RenderPipeline,
 }
 
+struct PrepassVariantSpec<'a> {
+    label: &'a str,
+    vertex_entry: &'a str,
+    indirect_vertex: bool,
+    fragment_entry: &'a str,
+    front_face: wgpu::FrontFace,
+    cull_mode: Option<wgpu::Face>,
+}
+
 fn build_prepass_variant(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
-    label: &str,
-    fragment_entry: &str,
-    front_face: wgpu::FrontFace,
-    cull_mode: Option<wgpu::Face>,
+    spec: PrepassVariantSpec<'_>,
 ) -> wgpu::RenderPipeline {
+    let direct_buffers = [
+        Some(vertex_buffer_layout()),
+        Some(Instance::desc()),
+        Some(crate::vertex::InstanceMaterialIndex::desc()),
+    ];
+    let indirect_buffers = [Some(vertex_buffer_layout())];
+    let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = if spec.indirect_vertex {
+        &indirect_buffers
+    } else {
+        &direct_buffers
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(label),
+        label: Some(spec.label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_prepass"),
-            buffers: &[
-                Some(vertex_buffer_layout()),
-                Some(Instance::desc()),
-                Some(crate::vertex::InstanceMaterialIndex::desc()),
-            ],
+            entry_point: Some(spec.vertex_entry),
+            buffers,
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some(fragment_entry),
+            entry_point: Some(spec.fragment_entry),
             targets: &[Some(wgpu::ColorTargetState {
                 format: PREPASS_NORMAL_FORMAT,
                 blend: Some(wgpu::BlendState::REPLACE),
@@ -64,8 +79,8 @@ fn build_prepass_variant(
         }),
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
-            front_face,
-            cull_mode,
+            front_face: spec.front_face,
+            cull_mode: spec.cull_mode,
             polygon_mode: wgpu::PolygonMode::Fill,
             ..Default::default()
         },
@@ -103,60 +118,63 @@ pub fn create_prepass_pipelines(
         immediate_size: 0,
     });
 
+    let mk = |spec| build_prepass_variant(device, &layout, &shader, spec);
     PrepassPipelines {
-        opaque_ccw: build_prepass_variant(
-            device,
-            &layout,
-            &shader,
-            "Z-Prepass Opaque (CCW)",
-            "fs_prepass_opaque",
-            wgpu::FrontFace::Ccw,
-            Some(wgpu::Face::Back),
-        ),
-        opaque_cw: build_prepass_variant(
-            device,
-            &layout,
-            &shader,
-            "Z-Prepass Opaque (CW)",
-            "fs_prepass_opaque",
-            wgpu::FrontFace::Cw,
-            Some(wgpu::Face::Back),
-        ),
-        opaque_double_sided: build_prepass_variant(
-            device,
-            &layout,
-            &shader,
-            "Z-Prepass Opaque (Double-Sided)",
-            "fs_prepass_opaque",
-            wgpu::FrontFace::Ccw,
-            None,
-        ),
-        cutout_ccw: build_prepass_variant(
-            device,
-            &layout,
-            &shader,
-            "Z-Prepass Cutout (CCW)",
-            "fs_prepass_cutout",
-            wgpu::FrontFace::Ccw,
-            Some(wgpu::Face::Back),
-        ),
-        cutout_cw: build_prepass_variant(
-            device,
-            &layout,
-            &shader,
-            "Z-Prepass Cutout (CW)",
-            "fs_prepass_cutout",
-            wgpu::FrontFace::Cw,
-            Some(wgpu::Face::Back),
-        ),
-        cutout_double_sided: build_prepass_variant(
-            device,
-            &layout,
-            &shader,
-            "Z-Prepass Cutout (Double-Sided)",
-            "fs_prepass_cutout",
-            wgpu::FrontFace::Ccw,
-            None,
-        ),
+        opaque_ccw: mk(PrepassVariantSpec {
+            label: "Z-Prepass Opaque (CCW)",
+            vertex_entry: "vs_prepass",
+            indirect_vertex: false,
+            fragment_entry: "fs_prepass_opaque",
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+        }),
+        opaque_ccw_indirect: mk(PrepassVariantSpec {
+            label: "Z-Prepass Opaque Indirect (CCW)",
+            vertex_entry: "vs_prepass_indirect",
+            indirect_vertex: true,
+            fragment_entry: "fs_prepass_opaque",
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+        }),
+        opaque_cw: mk(PrepassVariantSpec {
+            label: "Z-Prepass Opaque (CW)",
+            vertex_entry: "vs_prepass",
+            indirect_vertex: false,
+            fragment_entry: "fs_prepass_opaque",
+            front_face: wgpu::FrontFace::Cw,
+            cull_mode: Some(wgpu::Face::Back),
+        }),
+        opaque_double_sided: mk(PrepassVariantSpec {
+            label: "Z-Prepass Opaque (Double-Sided)",
+            vertex_entry: "vs_prepass",
+            indirect_vertex: false,
+            fragment_entry: "fs_prepass_opaque",
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+        }),
+        cutout_ccw: mk(PrepassVariantSpec {
+            label: "Z-Prepass Cutout (CCW)",
+            vertex_entry: "vs_prepass",
+            indirect_vertex: false,
+            fragment_entry: "fs_prepass_cutout",
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+        }),
+        cutout_cw: mk(PrepassVariantSpec {
+            label: "Z-Prepass Cutout (CW)",
+            vertex_entry: "vs_prepass",
+            indirect_vertex: false,
+            fragment_entry: "fs_prepass_cutout",
+            front_face: wgpu::FrontFace::Cw,
+            cull_mode: Some(wgpu::Face::Back),
+        }),
+        cutout_double_sided: mk(PrepassVariantSpec {
+            label: "Z-Prepass Cutout (Double-Sided)",
+            vertex_entry: "vs_prepass",
+            indirect_vertex: false,
+            fragment_entry: "fs_prepass_cutout",
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+        }),
     }
 }

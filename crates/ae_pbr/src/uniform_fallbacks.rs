@@ -101,6 +101,132 @@ impl EnvironmentFallbackBindings {
     }
 }
 
+/// Dummy read-only storage buffers bound at `@group(0) @binding(3..5)` prior to GPU-scene linking.
+pub(crate) struct IndirectSceneFallbacks {
+    pub instance_buffer: wgpu::Buffer,
+    pub meta_buffer: wgpu::Buffer,
+    pub visible_ids_buffer: wgpu::Buffer,
+}
+
+impl IndirectSceneFallbacks {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let create_ro_storage = |label: &'static str, size: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            instance_buffer: create_ro_storage(
+                "Indirect Fallback Instance Buffer",
+                crate::INSTANCE_SIZE as u64,
+            ),
+            meta_buffer: create_ro_storage("Indirect Fallback Meta Buffer", 32),
+            visible_ids_buffer: create_ro_storage("Indirect Fallback Visible IDs Buffer", 16),
+        }
+    }
+}
+
+pub(crate) fn create_camera_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let ro_storage = |binding: u32, visibility: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("camera_bind_group_layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            ro_storage(2, wgpu::ShaderStages::FRAGMENT),
+            ro_storage(3, wgpu::ShaderStages::VERTEX),
+            ro_storage(4, wgpu::ShaderStages::VERTEX),
+            ro_storage(5, wgpu::ShaderStages::VERTEX),
+        ],
+    })
+}
+
+pub(crate) struct CameraBindGroupSources<'a> {
+    pub camera_buffer: &'a wgpu::Buffer,
+    pub pbr_config_buffer: &'a wgpu::Buffer,
+    pub material_palette_buffer: &'a wgpu::Buffer,
+    pub indirect_instances: &'a wgpu::Buffer,
+    pub indirect_metas: &'a wgpu::Buffer,
+    pub indirect_visible_ids: &'a wgpu::Buffer,
+}
+
+pub(crate) fn build_camera_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    src: &CameraBindGroupSources<'_>,
+    label: &'static str,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: src.camera_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: src.pbr_config_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: src.material_palette_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: src.indirect_instances.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: src.indirect_metas.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: src.indirect_visible_ids.as_entire_binding(),
+            },
+        ],
+    })
+}
+
+pub(crate) fn hash_material_palette(palette: &[crate::PbrMaterialUniform]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in bytemuck::cast_slice::<crate::PbrMaterialUniform, u8>(palette) {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
 fn create_1x1_2d_view(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

@@ -8,10 +8,11 @@
 //! without re-scanning static 100k+ entity archetypes on clean frames.
 
 use super::allocator::GpuSceneSlotAllocator;
+use super::sync_counts::SlotMeshCounts;
 use super::types::{
-    GPU_FLAG_ACTIVE, GPU_FLAG_ALWAYS_VISIBLE, GPU_FLAG_MIRRORED, GPU_FLAG_SELECTED,
-    GPU_FLAG_TRANSPARENT, GPU_FLAG_VISIBLE, GpuInstanceMeta, GpuInstanceSlot, GpuMeshId,
-    GpuSceneDeltaBatch, GpuSceneSyncStats,
+    GPU_FLAG_ACTIVE, GPU_FLAG_ALWAYS_VISIBLE, GPU_FLAG_INDIRECT_ELIGIBLE, GPU_FLAG_MIRRORED,
+    GPU_FLAG_SELECTED, GPU_FLAG_TRANSPARENT, GPU_FLAG_VISIBLE, GpuInstanceMeta, GpuInstanceSlot,
+    GpuMeshId, GpuSceneDeltaBatch, GpuSceneSyncStats,
 };
 use crate::asset::{AssetHandle, AssetManager};
 use crate::render::types::entity_stamp_set::EntityStampSet;
@@ -70,9 +71,7 @@ pub struct GpuSceneSyncParams<'a> {
 struct SyncEmitContext<'a> {
     allocator: &'a mut GpuSceneSlotAllocator,
     slot_digests: &'a mut Vec<u64>,
-    slot_mesh_ids: &'a mut Vec<u32>,
-    primitive_mesh_counts: &'a mut [u32; 6],
-    model_mesh_counts: &'a mut Vec<u32>,
+    mesh_counts: &'a mut SlotMeshCounts,
     visited: &'a mut EntityStampSet,
     asset_manager: &'a AssetManager,
     selected_entities: &'a HashSet<Entity>,
@@ -95,9 +94,7 @@ pub struct GpuSceneTracker {
     last_structural_revision: u64,
     has_initialized: bool,
     slot_digests: Vec<u64>,
-    slot_mesh_ids: Vec<u32>,
-    primitive_mesh_counts: [u32; 6],
-    model_mesh_counts: Vec<u32>,
+    mesh_counts: SlotMeshCounts,
     material_dedup: HashMap<PbrMaterialKey, u32>,
     materials: Vec<PbrMaterial>,
     reflection_probes: Vec<ExtractedReflectionProbe>,
@@ -177,14 +174,52 @@ impl GpuSceneTracker {
     #[inline]
     #[must_use]
     pub const fn primitive_mesh_counts(&self) -> &[u32; 6] {
-        &self.primitive_mesh_counts
+        &self.mesh_counts.primitive_mesh_counts
+    }
+
+    /// Returns exact live GPU-indirect-eligible primitive slot counts ordered by [`Shape`] code (`0..=5`).
+    #[inline]
+    #[must_use]
+    pub const fn indirect_primitive_counts(&self) -> &[u32; 6] {
+        &self.mesh_counts.indirect_primitive_counts
     }
 
     /// Returns exact live opaque slot counts per registered model index (`model_id_to_handle`).
     #[inline]
     #[must_use]
     pub fn model_mesh_counts(&self) -> &[u32] {
-        &self.model_mesh_counts
+        &self.mesh_counts.model_mesh_counts
+    }
+
+    /// Returns exact live GPU-indirect-eligible slot counts per registered model index.
+    #[inline]
+    #[must_use]
+    pub fn indirect_model_counts(&self) -> &[u32] {
+        &self.mesh_counts.indirect_model_counts
+    }
+
+    /// Returns total live slots marked with [`GPU_FLAG_INDIRECT_ELIGIBLE`].
+    #[inline]
+    #[must_use]
+    pub const fn indirect_eligible_total(&self) -> u32 {
+        self.mesh_counts.indirect_eligible_total
+    }
+
+    /// Returns the registered model index for `handle` inside [`Self::model_handles`], if any.
+    #[inline]
+    #[must_use]
+    pub fn model_index(&self, handle: AssetHandle) -> Option<usize> {
+        self.model_handle_to_id.get(&handle).map(|&id| id as usize)
+    }
+
+    /// Resolves the canonical 1-based material palette index for `mat`, or `0` if unregistered.
+    #[inline]
+    #[must_use]
+    pub fn lookup_material_id(&self, mat: &PbrMaterial) -> u32 {
+        self.material_dedup
+            .get(&PbrMaterialKey::from_component(mat))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Returns registered model asset handles indexed identically to [`Self::model_mesh_counts`].
@@ -226,9 +261,7 @@ impl GpuSceneTracker {
         self.last_structural_revision = 0;
         self.has_initialized = false;
         self.slot_digests.clear();
-        self.slot_mesh_ids.clear();
-        self.primitive_mesh_counts = [0; 6];
-        self.model_mesh_counts.clear();
+        self.mesh_counts.clear();
         self.material_dedup.clear();
         self.materials.clear();
         self.reflection_probes.clear();
@@ -323,12 +356,9 @@ impl GpuSceneTracker {
             }
         }
         for &slot in &self.stale_slots_scratch {
-            free_and_emit_slot(
+            self.mesh_counts.free_slot_and_emit(
                 &mut self.allocator,
                 &mut self.slot_digests,
-                &mut self.slot_mesh_ids,
-                &mut self.primitive_mesh_counts,
-                &mut self.model_mesh_counts,
                 slot,
                 delta,
             );
@@ -337,9 +367,7 @@ impl GpuSceneTracker {
         let mut ctx = SyncEmitContext {
             allocator: &mut self.allocator,
             slot_digests: &mut self.slot_digests,
-            slot_mesh_ids: &mut self.slot_mesh_ids,
-            primitive_mesh_counts: &mut self.primitive_mesh_counts,
-            model_mesh_counts: &mut self.model_mesh_counts,
+            mesh_counts: &mut self.mesh_counts,
             visited: &mut self.visited_this_frame,
             asset_manager: params.asset_manager,
             selected_entities: params.selected_entities,
@@ -371,13 +399,7 @@ impl GpuSceneTracker {
                 continue;
             };
             ctx.visited.insert(entity);
-            record_slot_mesh(
-                ctx.slot_mesh_ids,
-                ctx.primitive_mesh_counts,
-                ctx.model_mesh_counts,
-                slot,
-                opaque_mesh_tracking_id(&meta),
-            );
+            ctx.mesh_counts.record_slot(slot, &meta);
             let digest = compute_payload_digest(&instance, &meta);
             if ctx.slot_digests.len() <= slot.index() {
                 ctx.slot_digests.resize(slot.index() + 1, 0);
@@ -405,12 +427,9 @@ impl GpuSceneTracker {
             }
         }
         for &slot in &self.stale_slots_scratch {
-            free_and_emit_slot(
+            self.mesh_counts.free_slot_and_emit(
                 &mut self.allocator,
                 &mut self.slot_digests,
-                &mut self.slot_mesh_ids,
-                &mut self.primitive_mesh_counts,
-                &mut self.model_mesh_counts,
                 slot,
                 delta,
             );
@@ -426,9 +445,7 @@ impl GpuSceneTracker {
         let mut ctx = SyncEmitContext {
             allocator: &mut self.allocator,
             slot_digests: &mut self.slot_digests,
-            slot_mesh_ids: &mut self.slot_mesh_ids,
-            primitive_mesh_counts: &mut self.primitive_mesh_counts,
-            model_mesh_counts: &mut self.model_mesh_counts,
+            mesh_counts: &mut self.mesh_counts,
             visited: &mut self.visited_this_frame,
             asset_manager: params.asset_manager,
             selected_entities: params.selected_entities,
@@ -472,99 +489,9 @@ impl GpuSceneTracker {
     }
 }
 
-#[inline]
-const fn opaque_mesh_tracking_id(meta: &GpuInstanceMeta) -> Option<u32> {
-    if (meta.flags & GPU_FLAG_TRANSPARENT) != 0 {
-        return None;
-    }
-    Some(meta.mesh_id)
-}
-
-#[inline]
-fn adjust_mesh_count(
-    prim_counts: &mut [u32; 6],
-    model_counts: &mut Vec<u32>,
-    mesh_id: u32,
-    delta: i32,
-) {
-    let id = GpuMeshId(mesh_id);
-    if id.is_model() {
-        let idx = (mesh_id & !(1 << 31)) as usize;
-        if idx >= model_counts.len() {
-            if delta <= 0 {
-                return;
-            }
-            model_counts.resize(idx + 1, 0);
-        }
-        model_counts[idx] = model_counts[idx].saturating_add_signed(delta);
-    } else if (mesh_id as usize) < prim_counts.len() {
-        let idx = mesh_id as usize;
-        prim_counts[idx] = prim_counts[idx].saturating_add_signed(delta);
-    }
-}
-
-fn record_slot_mesh(
-    slot_mesh_ids: &mut Vec<u32>,
-    prim_counts: &mut [u32; 6],
-    model_counts: &mut Vec<u32>,
-    slot: GpuInstanceSlot,
-    new_mesh_id: Option<u32>,
-) {
-    let idx = slot.index();
-    if slot_mesh_ids.len() <= idx {
-        slot_mesh_ids.resize(idx + 1, u32::MAX);
-    }
-    let old = slot_mesh_ids[idx];
-    let target = new_mesh_id.unwrap_or(u32::MAX);
-    if old == target {
-        return;
-    }
-    if old != u32::MAX {
-        adjust_mesh_count(prim_counts, model_counts, old, -1);
-    }
-    if target != u32::MAX {
-        adjust_mesh_count(prim_counts, model_counts, target, 1);
-    }
-    slot_mesh_ids[idx] = target;
-}
-
-fn clear_slot_metadata(
-    slot_digests: &mut [u64],
-    slot_mesh_ids: &mut Vec<u32>,
-    prim_counts: &mut [u32; 6],
-    model_counts: &mut Vec<u32>,
-    slot: GpuInstanceSlot,
-) {
-    if let Some(d) = slot_digests.get_mut(slot.index()) {
-        *d = 0;
-    }
-    record_slot_mesh(slot_mesh_ids, prim_counts, model_counts, slot, None);
-}
-
-fn free_and_emit_slot(
-    allocator: &mut GpuSceneSlotAllocator,
-    slot_digests: &mut [u64],
-    slot_mesh_ids: &mut Vec<u32>,
-    prim_counts: &mut [u32; 6],
-    model_counts: &mut Vec<u32>,
-    slot: GpuInstanceSlot,
-    delta: &mut GpuSceneDeltaBatch,
-) {
-    if allocator.free_slot(slot).is_some() {
-        clear_slot_metadata(slot_digests, slot_mesh_ids, prim_counts, model_counts, slot);
-        delta.push_freed(slot);
-    }
-}
-
 fn free_ctx_entity(ctx: &mut SyncEmitContext<'_>, entity: Entity) {
     if let Some(slot) = ctx.allocator.free_entity(entity) {
-        clear_slot_metadata(
-            ctx.slot_digests,
-            ctx.slot_mesh_ids,
-            ctx.primitive_mesh_counts,
-            ctx.model_mesh_counts,
-            slot,
-        );
+        ctx.mesh_counts.clear_slot(ctx.slot_digests, slot);
         ctx.delta.push_freed(slot);
     }
 }
@@ -602,13 +529,7 @@ fn emit_dirty_entity(
     let Some((slot, _is_new)) = ctx.allocator.allocate_or_get(entity) else {
         return;
     };
-    record_slot_mesh(
-        ctx.slot_mesh_ids,
-        ctx.primitive_mesh_counts,
-        ctx.model_mesh_counts,
-        slot,
-        opaque_mesh_tracking_id(&meta),
-    );
+    ctx.mesh_counts.record_slot(slot, &meta);
     let digest = compute_payload_digest(&instance, &meta);
     if ctx.slot_digests.len() <= slot.index() {
         ctx.slot_digests.resize(slot.index() + 1, 0);
@@ -728,6 +649,21 @@ fn build_slot_payload(
         None => 0,
     };
 
+    let has_custom_mat_render =
+        pbr_material.is_some_and(|m| m.double_sided || ae_pbr::material_has_any_texture(m));
+    let mesh_indirect_eligible = if let Some(m_handle) = active_model_handle {
+        ctx.asset_manager.models.get(m_handle).is_some_and(|m| {
+            m.num_indices > 0 && m.submeshes.is_empty() && m.default_texture.is_none()
+        })
+    } else {
+        shape.is_some()
+    };
+    let indirect_eligible = !transparent
+        && !is_mirrored
+        && probe_id == 0
+        && !has_custom_mat_render
+        && mesh_indirect_eligible;
+
     let mut flags = GPU_FLAG_ACTIVE | GPU_FLAG_VISIBLE;
     if is_mirrored {
         flags |= GPU_FLAG_MIRRORED;
@@ -740,6 +676,9 @@ fn build_slot_payload(
     }
     if transparent {
         flags |= GPU_FLAG_TRANSPARENT;
+    }
+    if indirect_eligible {
+        flags |= GPU_FLAG_INDIRECT_ELIGIBLE;
     }
     let _ = ctx.active_entity;
 

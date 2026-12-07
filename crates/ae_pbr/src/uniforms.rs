@@ -5,7 +5,10 @@
 
 use crate::config::PbrGlobalConfigUniform;
 use crate::material::create_material_bind_group_layout;
-use crate::uniform_fallbacks::EnvironmentFallbackBindings;
+use crate::uniform_fallbacks::{
+    CameraBindGroupSources, EnvironmentFallbackBindings, IndirectSceneFallbacks,
+    build_camera_bind_group, create_camera_bind_group_layout, hash_material_palette,
+};
 use ae_light::{EnvironmentLightConfig, LightUniform, SkyUniform, evaluate_environment};
 use wgpu::util::DeviceExt;
 
@@ -51,6 +54,9 @@ pub struct SceneUniforms {
     live_ssr_view: Option<wgpu::TextureView>,
     screen_space_rev: u64,
     _env_fallbacks: EnvironmentFallbackBindings,
+    indirect_fallbacks: IndirectSceneFallbacks,
+    live_indirect_sources: Option<(wgpu::Buffer, wgpu::Buffer, wgpu::Buffer)>,
+    bound_indirect_key: (u64, u64),
 }
 
 fn create_sky_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -130,47 +136,11 @@ fn assemble_sky_bind_group(
 /// Initial slot count allocated for `@group(0) @binding(2) material_palette`.
 const INITIAL_MATERIAL_PALETTE_CAPACITY: usize = 64;
 
-fn hash_material_palette(palette: &[crate::PbrMaterialUniform]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &byte in bytemuck::cast_slice::<crate::PbrMaterialUniform, u8>(palette) {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-    hash
-}
-
-fn build_camera_bind_group(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    camera_buffer: &wgpu::Buffer,
-    pbr_config_buffer: &wgpu::Buffer,
-    material_palette_buffer: &wgpu::Buffer,
-    label: &'static str,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(label),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: camera_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: pbr_config_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: material_palette_buffer.as_entire_binding(),
-            },
-        ],
-    })
-}
-
 fn create_camera_group(
     device: &wgpu::Device,
     camera_uniform: &ae_camera::CameraUniform,
     pbr_config: &PbrGlobalConfigUniform,
+    indirect_fallbacks: &IndirectSceneFallbacks,
 ) -> (
     wgpu::Buffer,
     wgpu::Buffer,
@@ -195,47 +165,18 @@ fn create_camera_group(
         contents: bytemuck::cast_slice(&initial_palette),
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
     });
-    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("camera_bind_group_layout"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ],
-    });
+    let bgl = create_camera_bind_group_layout(device);
     let bg = build_camera_bind_group(
         device,
         &bgl,
-        &camera_buffer,
-        &pbr_config_buffer,
-        &material_palette_buffer,
+        &CameraBindGroupSources {
+            camera_buffer: &camera_buffer,
+            pbr_config_buffer: &pbr_config_buffer,
+            material_palette_buffer: &material_palette_buffer,
+            indirect_instances: &indirect_fallbacks.instance_buffer,
+            indirect_metas: &indirect_fallbacks.meta_buffer,
+            indirect_visible_ids: &indirect_fallbacks.visible_ids_buffer,
+        },
         "camera_bind_group",
     );
     (
@@ -389,13 +330,19 @@ impl SceneUniforms {
         let mut camera_uniform = ae_camera::CameraUniform::new();
         camera_uniform.update_view_proj(camera);
         let pbr_config_uniform = PbrGlobalConfigUniform::default();
+        let indirect_fallbacks = IndirectSceneFallbacks::new(device);
         let (
             camera_buffer,
             pbr_config_buffer,
             material_palette_buffer,
             camera_bind_group_layout,
             camera_bind_group,
-        ) = create_camera_group(device, &camera_uniform, &pbr_config_uniform);
+        ) = create_camera_group(
+            device,
+            &camera_uniform,
+            &pbr_config_uniform,
+            &indirect_fallbacks,
+        );
 
         let light_uniform = LightUniform::default();
         let light_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -489,6 +436,9 @@ impl SceneUniforms {
             live_ssr_view: None,
             screen_space_rev: 0,
             _env_fallbacks: env_fallbacks,
+            indirect_fallbacks,
+            live_indirect_sources: None,
+            bound_indirect_key: (u64::MAX, u64::MAX),
         }
     }
 
@@ -650,6 +600,55 @@ impl SceneUniforms {
         )
     }
 
+    fn active_indirect_buffers(&self) -> (&wgpu::Buffer, &wgpu::Buffer, &wgpu::Buffer) {
+        match &self.live_indirect_sources {
+            Some((inst, meta, vis)) => (inst, meta, vis),
+            None => (
+                &self.indirect_fallbacks.instance_buffer,
+                &self.indirect_fallbacks.meta_buffer,
+                &self.indirect_fallbacks.visible_ids_buffer,
+            ),
+        }
+    }
+
+    fn rebuild_camera_bind_group(&mut self, device: &wgpu::Device) {
+        let (indirect_instances, indirect_metas, indirect_visible_ids) =
+            self.active_indirect_buffers();
+        self.camera_bind_group = build_camera_bind_group(
+            device,
+            &self.camera_bind_group_layout,
+            &CameraBindGroupSources {
+                camera_buffer: &self.camera_buffer,
+                pbr_config_buffer: &self.pbr_config_buffer,
+                material_palette_buffer: &self.material_palette_buffer,
+                indirect_instances,
+                indirect_metas,
+                indirect_visible_ids,
+            },
+            "camera_bind_group",
+        );
+    }
+
+    /// Rebinds `@group(0) @binding(3..5)` onto retained GPU scene instance/meta and visible ID
+    /// buffers whenever `(scene_gen, visible_ids_gen)` changes (zero steady-state work).
+    pub fn bind_indirect_scene(
+        &mut self,
+        device: &wgpu::Device,
+        instances: &wgpu::Buffer,
+        metas: &wgpu::Buffer,
+        visible_ids: &wgpu::Buffer,
+        gen_key: (u64, u64),
+    ) -> bool {
+        if self.live_indirect_sources.is_some() && self.bound_indirect_key == gen_key {
+            return false;
+        }
+        self.live_indirect_sources = Some((instances.clone(), metas.clone(), visible_ids.clone()));
+        self.bound_indirect_key = gen_key;
+        self.rebuild_camera_bind_group(device);
+        self.material_palette_gen = self.material_palette_gen.wrapping_add(1);
+        true
+    }
+
     /// Creates a `@group(0)` camera bind group for an auxiliary camera buffer (such as a probe face
     /// capture view) paired with the live global PBR config uniform buffer.
     #[must_use]
@@ -658,12 +657,19 @@ impl SceneUniforms {
         device: &wgpu::Device,
         camera_buffer: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
+        let (indirect_instances, indirect_metas, indirect_visible_ids) =
+            self.active_indirect_buffers();
         build_camera_bind_group(
             device,
             &self.camera_bind_group_layout,
-            camera_buffer,
-            &self.pbr_config_buffer,
-            &self.material_palette_buffer,
+            &CameraBindGroupSources {
+                camera_buffer,
+                pbr_config_buffer: &self.pbr_config_buffer,
+                material_palette_buffer: &self.material_palette_buffer,
+                indirect_instances,
+                indirect_metas,
+                indirect_visible_ids,
+            },
             "Auxiliary Camera BindGroup",
         )
     }
@@ -707,14 +713,7 @@ impl SceneUniforms {
                 mapped_at_creation: false,
             });
             self.material_palette_capacity = new_cap;
-            self.camera_bind_group = build_camera_bind_group(
-                device,
-                &self.camera_bind_group_layout,
-                &self.camera_buffer,
-                &self.pbr_config_buffer,
-                &self.material_palette_buffer,
-                "camera_bind_group",
-            );
+            self.rebuild_camera_bind_group(device);
             self.material_palette_gen = self.material_palette_gen.wrapping_add(1);
             resized = true;
         }

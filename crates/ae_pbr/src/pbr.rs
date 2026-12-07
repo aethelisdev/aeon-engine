@@ -24,6 +24,7 @@ fn create_pbr_shader_module(device: &wgpu::Device) -> wgpu::ShaderModule {
 /// Holds all 3D PBR pipeline variants (CCW, CW mirrored, double-sided, cutout, transparent, wireframe).
 pub(crate) struct PbrPipelines {
     pub render_pipeline: wgpu::RenderPipeline,
+    pub render_pipeline_indirect: wgpu::RenderPipeline,
     pub render_pipeline_cw: wgpu::RenderPipeline,
     pub render_pipeline_double_sided: wgpu::RenderPipeline,
     pub cutout_pipeline: wgpu::RenderPipeline,
@@ -45,6 +46,8 @@ pub(crate) struct PbrPipelineParams<'a> {
 
 struct PbrVariantSpec<'a> {
     label: &'a str,
+    vertex_entry: &'a str,
+    indirect_vertex: bool,
     fragment_entry: &'a str,
     blend: wgpu::BlendState,
     front_face: wgpu::FrontFace,
@@ -58,6 +61,8 @@ struct PbrVariantSpec<'a> {
 fn wireframe_pipeline_spec() -> PbrVariantSpec<'static> {
     PbrVariantSpec {
         label: "Wireframe Pipeline",
+        vertex_entry: "vs_main",
+        indirect_vertex: false,
         fragment_entry: "fs_wireframe",
         blend: wgpu::BlendState::REPLACE,
         front_face: wgpu::FrontFace::Ccw,
@@ -76,17 +81,24 @@ fn build_pbr_variant(
     msaa_samples: u32,
     spec: PbrVariantSpec<'_>,
 ) -> wgpu::RenderPipeline {
+    let direct_buffers = [
+        Some(vertex_buffer_layout()),
+        Some(Instance::desc()),
+        Some(crate::vertex::InstanceMaterialIndex::desc()),
+    ];
+    let indirect_buffers = [Some(vertex_buffer_layout())];
+    let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = if spec.indirect_vertex {
+        &indirect_buffers
+    } else {
+        &direct_buffers
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(spec.label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_main"),
-            buffers: &[
-                Some(vertex_buffer_layout()),
-                Some(Instance::desc()),
-                Some(crate::vertex::InstanceMaterialIndex::desc()),
-            ],
+            entry_point: Some(spec.vertex_entry),
+            buffers,
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -153,6 +165,20 @@ pub(crate) fn create_pbr_pipelines(
     PbrPipelines {
         render_pipeline: build(PbrVariantSpec {
             label: "PBR Pipeline (CCW)",
+            vertex_entry: "vs_main",
+            indirect_vertex: false,
+            fragment_entry: "fs_main",
+            blend: wgpu::BlendState::REPLACE,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: Some(wgpu::Face::Back),
+            polygon_mode: wgpu::PolygonMode::Fill,
+            depth_write_enabled: true,
+            depth_bias: wgpu::DepthBiasState::default(),
+        }),
+        render_pipeline_indirect: build(PbrVariantSpec {
+            label: "PBR Indirect Pipeline (CCW)",
+            vertex_entry: "vs_main_indirect",
+            indirect_vertex: true,
             fragment_entry: "fs_main",
             blend: wgpu::BlendState::REPLACE,
             front_face: wgpu::FrontFace::Ccw,
@@ -163,6 +189,8 @@ pub(crate) fn create_pbr_pipelines(
         }),
         render_pipeline_cw: build(PbrVariantSpec {
             label: "PBR Pipeline (CW Mirrored)",
+            vertex_entry: "vs_main",
+            indirect_vertex: false,
             fragment_entry: "fs_main",
             blend: wgpu::BlendState::REPLACE,
             front_face: wgpu::FrontFace::Cw,
@@ -173,6 +201,8 @@ pub(crate) fn create_pbr_pipelines(
         }),
         render_pipeline_double_sided: build(PbrVariantSpec {
             label: "PBR Pipeline (Double-Sided)",
+            vertex_entry: "vs_main",
+            indirect_vertex: false,
             fragment_entry: "fs_main",
             blend: wgpu::BlendState::REPLACE,
             front_face: wgpu::FrontFace::Ccw,
@@ -183,6 +213,8 @@ pub(crate) fn create_pbr_pipelines(
         }),
         cutout_pipeline: build(PbrVariantSpec {
             label: "PBR Cutout Pipeline (CCW)",
+            vertex_entry: "vs_main",
+            indirect_vertex: false,
             fragment_entry: "fs_cutout",
             blend: wgpu::BlendState::REPLACE,
             front_face: wgpu::FrontFace::Ccw,
@@ -193,6 +225,8 @@ pub(crate) fn create_pbr_pipelines(
         }),
         cutout_pipeline_cw: build(PbrVariantSpec {
             label: "PBR Cutout Pipeline (CW Mirrored)",
+            vertex_entry: "vs_main",
+            indirect_vertex: false,
             fragment_entry: "fs_cutout",
             blend: wgpu::BlendState::REPLACE,
             front_face: wgpu::FrontFace::Cw,
@@ -203,6 +237,8 @@ pub(crate) fn create_pbr_pipelines(
         }),
         cutout_pipeline_double_sided: build(PbrVariantSpec {
             label: "PBR Cutout Pipeline (Double-Sided)",
+            vertex_entry: "vs_main",
+            indirect_vertex: false,
             fragment_entry: "fs_cutout",
             blend: wgpu::BlendState::REPLACE,
             front_face: wgpu::FrontFace::Ccw,
@@ -213,6 +249,8 @@ pub(crate) fn create_pbr_pipelines(
         }),
         transparent_pipeline: build(PbrVariantSpec {
             label: "PBR Transparent Pipeline",
+            vertex_entry: "vs_main",
+            indirect_vertex: false,
             fragment_entry: "fs_transparent",
             blend: wgpu::BlendState::ALPHA_BLENDING,
             front_face: wgpu::FrontFace::Ccw,
@@ -286,6 +324,8 @@ impl ProbeCapturePipelines {
                 1,
                 PbrVariantSpec {
                     label,
+                    vertex_entry: "vs_main",
+                    indirect_vertex: false,
                     fragment_entry,
                     blend: wgpu::BlendState::REPLACE,
                     front_face,
@@ -386,13 +426,17 @@ mod tests {
         }
 
         let prepass_src = include_str!("shaders/prepass.wgsl");
+        let shadow_src = include_str!("shaders/shadow.wgsl");
         assert!(PBR_SHADER_SOURCE.contains("var<storage, read> material_palette:"));
         assert!(PBR_SHADER_SOURCE.contains("@location(12) material_idx: u32"));
         assert!(prepass_src.contains("var<storage, read> material_palette:"));
         assert!(prepass_src.contains("@location(12) material_idx: u32"));
+        assert!(prepass_src.contains("fn vs_prepass_indirect("));
+        assert!(shadow_src.contains("fn vs_shadow_indirect("));
 
         for entry in [
             "fn vs_main(",
+            "fn vs_main_indirect(",
             "fn fs_main(",
             "fn fs_cutout(",
             "fn fs_transparent(",

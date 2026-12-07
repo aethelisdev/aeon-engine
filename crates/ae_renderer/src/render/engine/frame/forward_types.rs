@@ -50,10 +50,62 @@ pub struct TransparentSubmeshDraw {
     pub probe_id: u32,
 }
 
+/// GPU-driven indirect draw buffers and eligible instance counts shared across Shadow, Prepass, and Forward passes.
+#[derive(Copy, Clone, Debug)]
+pub struct IndirectDrawSources<'a> {
+    /// Indirect-eligible instance counts per built-in primitive `[Triangle, Cube, Sphere, Cylinder, Capsule, Torus]`.
+    pub prim_counts: [u32; 6],
+    /// Registered model handles ordered identically to GPU culling's `model_indirect_buffer` routes.
+    pub model_handles: &'a [crate::asset::AssetHandle],
+    /// Indirect-eligible instance counts aligned 1:1 with `model_handles`.
+    pub model_counts: &'a [u32],
+    /// GPU buffer storing 16-byte `DrawIndirectArgs` per pass and primitive route.
+    pub prim_indirect_buffer: &'a wgpu::Buffer,
+    /// GPU buffer storing 20-byte `DrawIndexedIndirectArgs` per pass and model route.
+    pub model_indirect_buffer: &'a wgpu::Buffer,
+}
+
+impl IndirectDrawSources<'_> {
+    /// Returns `true` when at least one indirect-eligible primitive or model route exists.
+    #[inline]
+    #[must_use]
+    pub fn has_any(&self) -> bool {
+        self.prim_counts.iter().any(|&c| c > 0) || self.model_counts.iter().any(|&c| c > 0)
+    }
+}
+
+/// Computes the byte offset into an indirect command buffer for `pass_id` (`0` = main, `1..=4` = cascade `0..=3`).
+#[inline]
+#[must_use]
+pub(crate) const fn indirect_cmd_byte_offset(
+    pass_id: u32,
+    route_count: u32,
+    route_idx: u32,
+    stride_bytes: u64,
+) -> u64 {
+    ((pass_id as u64) * (route_count as u64) + (route_idx as u64)) * stride_bytes
+}
+
+/// Returns `true` when an opaque primitive or single-mesh model instance qualifies for GPU indirect rendering.
+#[inline]
+#[must_use]
+pub(crate) fn is_item_indirect_eligible(
+    item: &RenderInstanceItem,
+    overrides: &[ae_plugin_api::PbrMaterial],
+) -> bool {
+    !item.is_mirrored
+        && item.probe_id == 0
+        && item.texture.is_none()
+        && resolve_material_override(overrides, item.material_id)
+            .is_none_or(|mat| !mat.double_sided && !ae_pbr::material_has_any_texture(mat))
+}
+
 /// Context parameters required for executing the forward geometry and lighting pass.
 pub struct ForwardPassContext<'a> {
     /// Viewport visual options (grid, wireframe, scale factor).
     pub options: &'a RenderOptions,
+    /// GPU-driven indirect draw sources (`Some` on Lit frames when indirect-eligible meshes exist).
+    pub indirect: Option<IndirectDrawSources<'a>>,
     /// Total number of valid instances staged in the global GPU instance buffer.
     pub all_instances_len: usize,
     /// Contiguous primitive triangle instances.
@@ -106,6 +158,7 @@ pub(crate) enum ActivePipeline {
     Sky,
     Grid,
     RenderCcw,
+    RenderIndirect,
     RenderCw,
     RenderDoubleSided,
     CutoutCcw,
@@ -115,6 +168,7 @@ pub(crate) enum ActivePipeline {
     Transparent,
     Sprite,
     PrepassOpaqueCcw,
+    PrepassOpaqueCcwIndirect,
     PrepassOpaqueCw,
     PrepassOpaqueDoubleSided,
     PrepassCutoutCcw,
@@ -243,6 +297,34 @@ pub(crate) fn is_primitive_palette_eligible(
         .is_none_or(|mat| !ae_pbr::material_has_any_texture(mat))
 }
 
+/// Resolves the GPU `@location(12)` material palette index for a primitive instance and remaps
+/// untextured override IDs through `remap_id` for canonical palette tables.
+#[inline]
+#[must_use]
+pub(crate) fn primitive_instance_material_index_mapped<F>(
+    overrides: &[ae_plugin_api::PbrMaterial],
+    material_id: u32,
+    override_tex: Option<crate::asset::AssetHandle>,
+    remap_id: F,
+) -> ae_pbr::InstanceMaterialIndex
+where
+    F: FnOnce(u32, &ae_plugin_api::PbrMaterial) -> u32,
+{
+    if override_tex.is_some() {
+        return ae_pbr::InstanceMaterialIndex::FALLBACK;
+    }
+    let Some(mat) = resolve_material_override(overrides, material_id) else {
+        return ae_pbr::InstanceMaterialIndex::FALLBACK;
+    };
+    if ae_pbr::material_has_any_texture(mat) {
+        ae_pbr::InstanceMaterialIndex::FALLBACK
+    } else {
+        ae_pbr::InstanceMaterialIndex {
+            material_idx: remap_id(material_id, mat),
+        }
+    }
+}
+
 /// Computes the GPU `@location(12)` material palette index for a flattened primitive instance.
 ///
 /// Eligible untextured overrides resolve directly to `material_id` (`0` = default material);
@@ -254,16 +336,9 @@ pub(crate) fn primitive_instance_material_index(
     material_id: u32,
     override_tex: Option<crate::asset::AssetHandle>,
 ) -> ae_pbr::InstanceMaterialIndex {
-    if material_id != 0
-        && is_primitive_palette_eligible(overrides, material_id, override_tex)
-        && (material_id as usize) <= overrides.len()
-    {
-        ae_pbr::InstanceMaterialIndex {
-            material_idx: material_id,
-        }
-    } else {
-        ae_pbr::InstanceMaterialIndex::FALLBACK
-    }
+    primitive_instance_material_index_mapped(overrides, material_id, override_tex, |mat_id, _| {
+        mat_id
+    })
 }
 
 /// Resolved pipeline and `@group(3)` binding state shared across a coalesced primitive draw run.

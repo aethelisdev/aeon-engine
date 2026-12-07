@@ -92,6 +92,7 @@ impl RenderState {
         };
 
         let optional_features = wgpu::Features::POLYGON_MODE_LINE
+            | wgpu::Features::INDIRECT_FIRST_INSTANCE
             | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
             | wgpu::Features::TIMESTAMP_QUERY
             | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;

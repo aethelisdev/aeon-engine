@@ -166,6 +166,33 @@ struct ProbeSceneDrawCtx<'a> {
 }
 
 impl RenderState {
+    /// Returns `true` when any active scene [`ae_plugin_api::ReflectionProbe`] requires cubemap
+    /// baking this frame so callers keep full scene instances staged for 6-face capture.
+    ///
+    /// Returns `false` in `O(1)` when no local probes are present.
+    #[must_use]
+    pub(crate) fn has_dirty_probes(&self, probes: &[ExtractedReflectionProbe]) -> bool {
+        if probes.is_empty() {
+            return false;
+        }
+        let sky_sig = EnvironmentSignature::from_sky(
+            &self.uniforms.sky_uniform,
+            self.graphics_settings.shadow_resolution.as_u32().min(256),
+        );
+        probes.iter().any(|item| {
+            let res = item.probe.sanitized().resolution;
+            let sig = ProbeBakeSignature::from_probe(item, sky_sig);
+            match self.probe_cache.entries.get(&item.entity_bits) {
+                None => true,
+                Some(entry) => {
+                    entry.env_target.size != res
+                        || (item.probe.dirty && !entry.last_dirty)
+                        || entry.last_signature != Some(sig)
+                }
+            }
+        })
+    }
+
     /// Synchronizes global procedural sky IBL and dirty/moved local [`ae_plugin_api::ReflectionProbe`]
     /// cubemaps before encoding the main forward render pass.
     ///

@@ -3,13 +3,14 @@
 
 //! Adapter feeding scene primitive and model geometry into [`ae_pbr::ShadowSystem`].
 
-use super::forward_types::resolve_material_override;
+use super::forward_types::{
+    IndirectDrawSources, PreparedModelBatch, indirect_cmd_byte_offset, resolve_material_override,
+};
 use crate::render::engine::state::RenderState;
 use crate::render::resources::resolve_surface_material_spec;
 use ae_mesh::SubmeshAlphaMode;
 use ae_pbr::{INSTANCE_SIZE, RenderInstanceItem};
 use ae_plugin_api::PbrMaterial;
-use std::collections::HashMap;
 
 /// Per-primitive buffer offsets for depth-only directional shadow passes.
 #[derive(Debug, Clone, Copy, Default)]
@@ -29,18 +30,34 @@ pub(crate) struct ShadowBatchOffsets {
     pub torus_start: usize,
 }
 
+/// Grouped scene geometry and indirect sources passed into [`RenderState::execute_shadow_passes`].
+pub(crate) struct ShadowPassParams<'a> {
+    pub offsets: ShadowBatchOffsets,
+    pub indirect: Option<IndirectDrawSources<'a>>,
+    pub asset_manager: &'a crate::asset::AssetManager,
+    pub model_batches: &'a [PreparedModelBatch],
+    pub model_instances: &'a [RenderInstanceItem],
+    pub material_overrides: &'a [PbrMaterial],
+}
+
 impl RenderState {
     /// Executes all active directional shadow cascade passes against current scene geometry.
     pub(crate) fn execute_shadow_passes(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        offsets: ShadowBatchOffsets,
-        asset_manager: &crate::asset::AssetManager,
-        model_instance_data: &HashMap<crate::asset::AssetHandle, Vec<RenderInstanceItem>>,
-        material_overrides: &[PbrMaterial],
+        params: ShadowPassParams<'_>,
     ) {
+        let ShadowPassParams {
+            offsets,
+            indirect,
+            asset_manager,
+            model_batches,
+            model_instances,
+            material_overrides,
+        } = params;
         let primitives = &self.geometry;
         let inst_buf = &primitives.instance_buffer;
+        let prim_meshes = self.primitive_vertex_meshes();
         let prim_draws = [
             (
                 offsets.triangle_instances_count,
@@ -80,12 +97,60 @@ impl RenderState {
             ),
         ];
 
+        let has_indirect = indirect.as_ref().is_some_and(IndirectDrawSources::has_any);
+        let has_casters = offsets.all_instances_count > 0 || has_indirect;
+        let stride_prim = std::mem::size_of::<crate::render::gpu_scene::DrawIndirectCmd>() as u64;
+        let stride_model =
+            std::mem::size_of::<crate::render::gpu_scene::DrawIndexedIndirectCmd>() as u64;
+
         self.shadow.execute_pass(
             encoder,
             self.graphics_settings.shadow_enabled,
             self.graphics_settings.shadow_cascades,
-            offsets.all_instances_count > 0,
+            has_casters,
             |cascade_pass| {
+                if let Some(ind) = indirect
+                    && ind.has_any()
+                {
+                    cascade_pass.begin_indirect_opaque_stage();
+                    let pass_id = 1 + cascade_pass.cascade_index() as u32;
+                    for (prim_idx, (vb, _)) in prim_meshes.iter().enumerate() {
+                        if ind.prim_counts[prim_idx] > 0 {
+                            let offset =
+                                indirect_cmd_byte_offset(pass_id, 6, prim_idx as u32, stride_prim);
+                            cascade_pass.draw_indirect(
+                                vb.slice(..),
+                                ind.prim_indirect_buffer,
+                                offset,
+                            );
+                        }
+                    }
+                    let model_routes = ind.model_handles.len() as u32;
+                    for (model_idx, &handle) in ind.model_handles.iter().enumerate() {
+                        if ind.model_counts.get(model_idx).copied().unwrap_or(0) > 0
+                            && let Some(model) = asset_manager.models.get(handle)
+                            && model.num_indices > 0
+                        {
+                            let offset = indirect_cmd_byte_offset(
+                                pass_id,
+                                model_routes,
+                                model_idx as u32,
+                                stride_model,
+                            );
+                            cascade_pass.draw_indexed_indirect(
+                                model.vertex_buffer.slice(..),
+                                model.index_buffer.slice(..),
+                                ind.model_indirect_buffer,
+                                offset,
+                            );
+                        }
+                    }
+                    if offsets.all_instances_count == 0 {
+                        return;
+                    }
+                    cascade_pass.begin_direct_opaque_stage();
+                }
+
                 for (count, start, vb, vert_count) in prim_draws {
                     if count > 0 {
                         cascade_pass.draw_vertices(
@@ -97,13 +162,15 @@ impl RenderState {
                     }
                 }
 
-                for (handle, model) in asset_manager.models.iter() {
-                    let count = model_instance_data.get(&handle).map_or(0, Vec::len) as u32;
-                    if count == 0 {
+                for batch in model_batches {
+                    if batch.instance_count == 0 {
                         continue;
                     }
-                    let start = *self.frame_scratch.model_starts.get(&handle).unwrap_or(&0);
-                    let inst_slice = inst_buf.slice((start * INSTANCE_SIZE) as u64..);
+                    let Some(model) = asset_manager.models.get(batch.handle) else {
+                        continue;
+                    };
+                    let count = batch.instance_count as u32;
+                    let inst_slice = inst_buf.slice((batch.buffer_offset * INSTANCE_SIZE) as u64..);
                     if model.submeshes.is_empty() {
                         cascade_pass.draw_indexed(
                             model.vertex_buffer.slice(..),
@@ -128,33 +195,36 @@ impl RenderState {
                     }
                 }
 
-                let has_any_cutout = asset_manager.models.iter().any(|(handle, model)| {
-                    model_instance_data
-                        .get(&handle)
-                        .is_some_and(|v| !v.is_empty())
-                        && model
-                            .submeshes
-                            .iter()
-                            .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
+                let has_any_cutout = model_batches.iter().any(|batch| {
+                    batch.instance_count > 0
+                        && asset_manager.models.get(batch.handle).is_some_and(|model| {
+                            model
+                                .submeshes
+                                .iter()
+                                .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
+                        })
                 });
                 if !has_any_cutout {
                     return;
                 }
 
                 cascade_pass.begin_cutout_stage();
-                for (handle, model) in asset_manager.models.iter() {
-                    let Some(insts) = model_instance_data.get(&handle) else {
+                for batch in model_batches {
+                    if batch.instance_count == 0 {
+                        continue;
+                    }
+                    let Some(model) = asset_manager.models.get(batch.handle) else {
                         continue;
                     };
-                    if insts.is_empty()
-                        || !model
-                            .submeshes
-                            .iter()
-                            .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
+                    if !model
+                        .submeshes
+                        .iter()
+                        .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
                     {
                         continue;
                     }
-                    let start_offset = *self.frame_scratch.model_starts.get(&handle).unwrap_or(&0);
+                    let insts = &model_instances
+                        [batch.instance_start..batch.instance_start + batch.instance_count];
                     let mut cur = 0;
                     while cur < insts.len() {
                         let start = cur;
@@ -167,8 +237,8 @@ impl RenderState {
                             cur += 1;
                         }
                         let count = (cur - start) as u32;
-                        let inst_slice =
-                            inst_buf.slice(((start_offset + start) * INSTANCE_SIZE) as u64..);
+                        let inst_slice = inst_buf
+                            .slice(((batch.buffer_offset + start) * INSTANCE_SIZE) as u64..);
                         let mat_override = resolve_material_override(material_overrides, mat_id);
 
                         for submesh in &model.submeshes {

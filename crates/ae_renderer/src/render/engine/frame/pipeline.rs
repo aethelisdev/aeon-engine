@@ -355,162 +355,7 @@ impl RenderState {
                 .sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         }
 
-        let triangle_instances = &scene.triangle_instances;
-        let cube_instances = &scene.cube_instances;
-        let sphere_instances = &scene.sphere_instances;
-        let cylinder_instances = &scene.cylinder_instances;
-        let capsule_instances = &scene.capsule_instances;
-        let torus_instances = &scene.torus_instances;
-        let transparent_objs = &scene.transparent_objs;
-        let model_instance_data = &scene.model_instance_data;
-
-        self.frame_scratch.clear();
-
-        let total_primitive_instances = triangle_instances.len()
-            + cube_instances.len()
-            + sphere_instances.len()
-            + cylinder_instances.len()
-            + capsule_instances.len()
-            + torus_instances.len()
-            + transparent_objs.len();
-
-        let total_model_instances: usize = model_instance_data.values().map(Vec::len).sum();
-
-        self.frame_scratch
-            .all_instances
-            .reserve(total_primitive_instances + total_model_instances);
-        self.frame_scratch
-            .all_instance_materials
-            .reserve(total_primitive_instances + total_model_instances);
-        self.frame_scratch
-            .populate_material_palette(&scene.material_overrides);
-
-        // Buffer Prep
-        let tri_start = self
-            .frame_scratch
-            .push_primitives(triangle_instances, &scene.material_overrides);
-        let cube_start = self
-            .frame_scratch
-            .push_primitives(cube_instances, &scene.material_overrides);
-        let sphere_start = self
-            .frame_scratch
-            .push_primitives(sphere_instances, &scene.material_overrides);
-        let cylinder_start = self
-            .frame_scratch
-            .push_primitives(cylinder_instances, &scene.material_overrides);
-        let capsule_start = self
-            .frame_scratch
-            .push_primitives(capsule_instances, &scene.material_overrides);
-        let torus_start = self
-            .frame_scratch
-            .push_primitives(torus_instances, &scene.material_overrides);
-
-        let sprite_start = self.frame_scratch.all_instances.len();
-        self.frame_scratch
-            .all_instances
-            .extend(transparent_objs.iter().map(|(_, _, i)| *i));
-        self.frame_scratch
-            .all_instance_materials
-            .extend(std::iter::repeat_n(
-                ae_pbr::InstanceMaterialIndex::FALLBACK,
-                transparent_objs.len(),
-            ));
-        self.frame_scratch
-            .all_instance_materials
-            .extend(std::iter::repeat_n(
-                ae_pbr::InstanceMaterialIndex::FALLBACK,
-                transparent_objs.len(),
-            ));
-
-        let cam_pos = camera.position_vec3();
-
-        for (handle, insts) in model_instance_data {
-            if insts.is_empty() {
-                continue;
-            }
-            if let Some(model) = asset_manager.models.get(*handle) {
-                let buffer_offset = self.frame_scratch.all_instances.len();
-                self.frame_scratch
-                    .model_starts
-                    .insert(*handle, buffer_offset);
-                self.frame_scratch
-                    .all_instances
-                    .extend(insts.iter().map(|item| item.instance));
-                self.frame_scratch
-                    .all_instance_materials
-                    .extend(std::iter::repeat_n(
-                        ae_pbr::InstanceMaterialIndex::FALLBACK,
-                        insts.len(),
-                    ));
-                self.frame_scratch
-                    .all_instance_materials
-                    .extend(std::iter::repeat_n(
-                        ae_pbr::InstanceMaterialIndex::FALLBACK,
-                        insts.len(),
-                    ));
-                let instance_start = self.frame_scratch.model_instances.len();
-                self.frame_scratch.model_instances.extend_from_slice(insts);
-                let instance_count = insts.len();
-
-                self.frame_scratch
-                    .model_batches
-                    .push(forward::PreparedModelBatch {
-                        handle: *handle,
-                        instance_start,
-                        instance_count,
-                        buffer_offset,
-                    });
-
-                // O(N) Camera Distance Evaluation for Transparent Submeshes
-                // If any submesh requires alpha blending, computes distance squared ONCE per instance
-                // and reuses it across all blended submeshes instead of repeating O(N * M) calculations.
-                let has_blend_submeshes = model
-                    .submeshes
-                    .iter()
-                    .any(|s| s.alpha_mode == ae_mesh::SubmeshAlphaMode::Blend);
-
-                if has_blend_submeshes {
-                    for (inst_idx, item) in insts.iter().enumerate() {
-                        let dx = item.world_position[0] - cam_pos.x;
-                        let dy = item.world_position[1] - cam_pos.y;
-                        let dz = item.world_position[2] - cam_pos.z;
-                        let dist_sq = dx * dx + dy * dy + dz * dz;
-
-                        for (submesh_index, submesh) in model.submeshes.iter().enumerate() {
-                            if submesh.alpha_mode == ae_mesh::SubmeshAlphaMode::Blend {
-                                self.frame_scratch.transparent_model_draws.push(
-                                    forward::TransparentSubmeshDraw {
-                                        distance_sq: dist_sq,
-                                        handle: *handle,
-                                        submesh_index,
-                                        buffer_offset,
-                                        instance_index: inst_idx,
-                                        override_tex: item.texture,
-                                        material_id: item.material_id,
-                                        probe_id: item.probe_id,
-                                    },
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Sort transparent model submeshes Back-to-Front (descending distance) using engine scratch method
-        self.frame_scratch.sort_transparent_model_draws();
-
-        self.geometry.update_instances_with_materials(
-            &self.device,
-            &self.queue,
-            &self.frame_scratch.all_instances,
-            &self.frame_scratch.all_instance_materials,
-        );
-        self.uniforms.update_material_palette(
-            &self.device,
-            &self.queue,
-            &self.frame_scratch.material_palette,
-        );
+        let staged = self.stage_frame_geometry(scene, camera, asset_manager, shading_mode);
 
         self.uniforms.update(&self.queue, camera);
         self.uniforms.light_uniform.grid_scale = if options.grid_scale > 0.001 {
@@ -544,11 +389,11 @@ impl RenderState {
         self.post_process
             .set_bloom_params(&self.queue, self.graphics_settings.to_bloom_params());
 
-        self.prepare_frame_materials(scene, asset_manager);
-        self.prepare_ibl_and_probes(scene, asset_manager);
         self.gpu_scene
             .stage_pending_uploads(&self.device, &self.queue);
         self.prepare_gpu_culling(camera, asset_manager, self.graphics_settings.shadow_enabled);
+        self.prepare_frame_materials(scene, asset_manager, staged.use_gpu_indirect);
+        self.prepare_ibl_and_probes(scene, asset_manager);
         self.last_gpu_upload_ms = upload_timer.elapsed().as_secs_f32() * 1000.0;
 
         let mut encoder = self
@@ -560,51 +405,92 @@ impl RenderState {
         self.gpu_culling.record_passes(&mut encoder);
         let gpu_slot = self.gpu_poll_and_reserve();
 
+        let indirect_sources =
+            staged
+                .use_gpu_indirect
+                .then(|| super::forward_types::IndirectDrawSources {
+                    prim_counts: *self.gpu_scene.tracker.indirect_primitive_counts(),
+                    model_handles: self.gpu_scene.tracker.model_handles(),
+                    model_counts: self.gpu_scene.tracker.indirect_model_counts(),
+                    prim_indirect_buffer: &self.gpu_culling.prim_indirect_buffer,
+                    model_indirect_buffer: &self.gpu_culling.model_indirect_buffer,
+                });
+        let (tri_slice, cube_slice, sphere_slice, cyl_slice, cap_slice, tor_slice) =
+            if staged.use_gpu_indirect {
+                (
+                    self.frame_scratch.fallback_primitives[0].as_slice(),
+                    self.frame_scratch.fallback_primitives[1].as_slice(),
+                    self.frame_scratch.fallback_primitives[2].as_slice(),
+                    self.frame_scratch.fallback_primitives[3].as_slice(),
+                    self.frame_scratch.fallback_primitives[4].as_slice(),
+                    self.frame_scratch.fallback_primitives[5].as_slice(),
+                )
+            } else {
+                (
+                    scene.triangle_instances.as_slice(),
+                    scene.cube_instances.as_slice(),
+                    scene.sphere_instances.as_slice(),
+                    scene.cylinder_instances.as_slice(),
+                    scene.capsule_instances.as_slice(),
+                    scene.torus_instances.as_slice(),
+                )
+            };
+
         let shadow_timer = std::time::Instant::now();
         if shading_mode == super::forward::ForwardShadingMode::Lit {
             self.gpu_span_begin(&mut encoder, gpu_slot, 0);
             self.execute_shadow_passes(
                 &mut encoder,
-                super::shadow::ShadowBatchOffsets {
-                    all_instances_count: self.frame_scratch.all_instances.len(),
-                    triangle_instances_count: triangle_instances.len(),
-                    tri_start,
-                    cube_instances_count: cube_instances.len(),
-                    cube_start,
-                    sphere_instances_count: sphere_instances.len(),
-                    sphere_start,
-                    cylinder_instances_count: cylinder_instances.len(),
-                    cylinder_start,
-                    capsule_instances_count: capsule_instances.len(),
-                    capsule_start,
-                    torus_instances_count: torus_instances.len(),
-                    torus_start,
+                super::shadow::ShadowPassParams {
+                    offsets: super::shadow::ShadowBatchOffsets {
+                        all_instances_count: self.frame_scratch.all_instances.len(),
+                        triangle_instances_count: tri_slice.len(),
+                        tri_start: staged.tri_start,
+                        cube_instances_count: cube_slice.len(),
+                        cube_start: staged.cube_start,
+                        sphere_instances_count: sphere_slice.len(),
+                        sphere_start: staged.sphere_start,
+                        cylinder_instances_count: cyl_slice.len(),
+                        cylinder_start: staged.cylinder_start,
+                        capsule_instances_count: cap_slice.len(),
+                        capsule_start: staged.capsule_start,
+                        torus_instances_count: tor_slice.len(),
+                        torus_start: staged.torus_start,
+                    },
+                    indirect: indirect_sources,
+                    asset_manager,
+                    model_batches: &self.frame_scratch.model_batches,
+                    model_instances: &self.frame_scratch.model_instances,
+                    material_overrides: &scene.material_overrides,
                 },
-                asset_manager,
-                model_instance_data,
-                &scene.material_overrides,
             );
-            self.gpu_span_end(&mut encoder, gpu_slot, 0);
+            super::super::GpuPassProfiler::end_span_opt(
+                &mut self.gpu_profiler,
+                &mut encoder,
+                gpu_slot,
+                0,
+            );
         }
         let shadow_pass_record_ms = shadow_timer.elapsed().as_secs_f32() * 1000.0;
 
         let forward_ctx = forward::ForwardPassContext {
             options,
+            indirect: indirect_sources,
             all_instances_len: self.frame_scratch.all_instances.len(),
-            triangle_instances,
-            tri_start,
-            cube_instances,
-            cube_start,
-            sphere_instances,
-            sphere_start,
-            cylinder_instances,
-            cylinder_start,
-            capsule_instances,
-            capsule_start,
-            torus_instances,
-            torus_start,
-            transparent_objs,
-            sprite_start,
+            triangle_instances: tri_slice,
+            tri_start: staged.tri_start,
+            cube_instances: cube_slice,
+            cube_start: staged.cube_start,
+            sphere_instances: sphere_slice,
+            sphere_start: staged.sphere_start,
+            cylinder_instances: cyl_slice,
+            cylinder_start: staged.cylinder_start,
+            capsule_instances: cap_slice,
+            capsule_start: staged.capsule_start,
+            torus_instances: tor_slice,
+            torus_start: staged.torus_start,
+            transparent_objs: &scene.transparent_objs,
+            sprite_start: staged.sprite_start,
             model_batches: &self.frame_scratch.model_batches,
             model_instances: &self.frame_scratch.model_instances,
             transparent_model_draws: &self.frame_scratch.transparent_model_draws,

@@ -18,6 +18,9 @@ pub const GPU_FLAG_ALWAYS_VISIBLE: u32 = 1 << 3;
 pub const GPU_FLAG_SELECTED: u32 = 1 << 4;
 /// Flag indicating alpha-blended sprite/billboard submission rather than opaque instancing.
 pub const GPU_FLAG_TRANSPARENT: u32 = 1 << 5;
+/// Flag indicating the slot qualifies for GPU-driven indirect Forward/Prepass/Shadow execution
+/// (opaque, positive-determinant winding, global sky IBL, single-mesh, zero custom textures).
+pub const GPU_FLAG_INDIRECT_ELIGIBLE: u32 = 1 << 6;
 
 const MODEL_MESH_BIT: u32 = 1 << 31;
 

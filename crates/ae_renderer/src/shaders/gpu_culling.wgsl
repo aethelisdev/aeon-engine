@@ -8,6 +8,7 @@ const GPU_FLAG_ACTIVE: u32 = 1u;
 const GPU_FLAG_VISIBLE: u32 = 2u;
 const GPU_FLAG_ALWAYS_VISIBLE: u32 = 8u;
 const GPU_FLAG_TRANSPARENT: u32 = 32u;
+const GPU_FLAG_INDIRECT_ELIGIBLE: u32 = 64u;
 const MODEL_MESH_BIT: u32 = 0x80000000u;
 const NUM_PRIMITIVE_ROUTES: u32 = 6u;
 
@@ -150,7 +151,7 @@ fn cull_slot(slot_idx: u32, pass_id: u32) {
         return;
     }
     let meta = metas[slot_idx];
-    let required = GPU_FLAG_ACTIVE | GPU_FLAG_VISIBLE;
+    let required = GPU_FLAG_ACTIVE | GPU_FLAG_VISIBLE | GPU_FLAG_INDIRECT_ELIGIBLE;
     if (meta.flags & required) != required || (meta.flags & GPU_FLAG_TRANSPARENT) != 0u {
         return;
     }

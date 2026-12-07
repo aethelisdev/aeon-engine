@@ -8,8 +8,9 @@
 //! retain clean occlusion and never produce self-reflecting transparency artifacts.
 
 use super::forward_types::{
-    ActivePipeline, ForwardPassContext, PreparedModelBatch, PrimitiveBatchSpec, RenderPassTracker,
-    SurfaceMaterialQuery, is_override_double_sided,
+    ActivePipeline, ForwardPassContext, IndirectDrawSources, PreparedModelBatch,
+    PrimitiveBatchSpec, RenderPassTracker, SurfaceMaterialQuery, indirect_cmd_byte_offset,
+    is_override_double_sided,
 };
 use crate::render::engine::state::RenderState;
 use ae_mesh::SubmeshAlphaMode;
@@ -274,12 +275,26 @@ impl RenderState {
             multiview_mask: None,
         });
 
-        if ctx.all_instances_len == 0 {
+        let has_indirect = ctx
+            .indirect
+            .as_ref()
+            .is_some_and(IndirectDrawSources::has_any);
+        if ctx.all_instances_len == 0 && !has_indirect {
             return;
         }
 
         pass.set_bind_group(0, &self.uniforms.camera_bind_group, &[]);
         let mut tracker = RenderPassTracker::default();
+
+        if let Some(ind) = ctx.indirect
+            && ind.has_any()
+        {
+            self.draw_prepass_indirect(&mut pass, &ind, ctx, &mut tracker);
+        }
+
+        if ctx.all_instances_len == 0 {
+            return;
+        }
 
         self.draw_prepass_primitives(&mut pass, ctx, &mut tracker);
         self.draw_prepass_model_batches(
@@ -306,6 +321,50 @@ impl RenderState {
                 &mut tracker,
                 ctx,
             );
+        }
+    }
+
+    fn draw_prepass_indirect<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        ind: &IndirectDrawSources<'a>,
+        ctx: &ForwardPassContext<'a>,
+        tracker: &mut RenderPassTracker,
+    ) {
+        tracker.reset_model_buffers();
+        tracker.set_pipeline(
+            pass,
+            ActivePipeline::PrepassOpaqueCcwIndirect,
+            &self.pipelines.prepass.opaque_ccw_indirect,
+        );
+        tracker.bind_material_at(pass, 1, 0, self.material_cache.default_bind_group());
+
+        let stride_prim = std::mem::size_of::<crate::render::gpu_scene::DrawIndirectCmd>() as u64;
+        for (prim_idx, (vb, _)) in self.primitive_vertex_meshes().into_iter().enumerate() {
+            if ind.prim_counts[prim_idx] == 0 {
+                continue;
+            }
+            pass.set_vertex_buffer(0, vb.slice(..));
+            let offset = indirect_cmd_byte_offset(0, 6, prim_idx as u32, stride_prim);
+            pass.draw_indirect(ind.prim_indirect_buffer, offset);
+        }
+
+        let model_routes = ind.model_handles.len() as u32;
+        let stride_model =
+            std::mem::size_of::<crate::render::gpu_scene::DrawIndexedIndirectCmd>() as u64;
+        for (model_idx, &handle) in ind.model_handles.iter().enumerate() {
+            if ind.model_counts.get(model_idx).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            let Some(model) = ctx.asset_manager.models.get(handle) else {
+                continue;
+            };
+            if model.num_indices == 0 {
+                continue;
+            }
+            tracker.bind_model_buffers(pass, handle, model);
+            let offset = indirect_cmd_byte_offset(0, model_routes, model_idx as u32, stride_model);
+            pass.draw_indexed_indirect(ind.model_indirect_buffer, offset);
         }
     }
 }

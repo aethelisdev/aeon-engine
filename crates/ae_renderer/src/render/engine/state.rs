@@ -32,6 +32,9 @@ pub struct RenderFrameScratch {
     /// Compacted frame palette (`slot 0 = default`, `1..=N = scene.material_overrides`) uploaded to
     /// `@group(0) @binding(2) material_palette`.
     pub material_palette: Vec<ae_pbr::PbrMaterialUniform>,
+    /// Flattened fallback primitive buckets populated only when GPU-indirect mode runs with mixed
+    /// mirrored/double-sided/textured/probe-local primitives.
+    pub fallback_primitives: [Vec<ae_pbr::RenderInstanceItem>; 6],
     /// Flattened model instance items referencing textures and reflection states.
     pub model_instances: Vec<ae_pbr::RenderInstanceItem>,
     /// Active 3D model batches prepared for the current frame.
@@ -50,6 +53,9 @@ impl RenderFrameScratch {
         self.all_instances.clear();
         self.all_instance_materials.clear();
         self.material_palette.clear();
+        for fallback in &mut self.fallback_primitives {
+            fallback.clear();
+        }
         self.model_instances.clear();
         self.model_batches.clear();
         self.model_starts.clear();
@@ -86,6 +92,32 @@ impl RenderFrameScratch {
                 material_overrides,
                 item.material_id,
                 item.texture,
+            )
+        }));
+        start
+    }
+
+    /// Appends primitive `items` while remapping `@location(12)` palette indices through `remap_id`
+    /// so direct fallback draws match a canonical GPU material palette table.
+    #[inline]
+    pub fn push_primitives_mapped<F>(
+        &mut self,
+        items: &[ae_pbr::RenderInstanceItem],
+        material_overrides: &[ae_plugin_api::PbrMaterial],
+        mut remap_id: F,
+    ) -> usize
+    where
+        F: FnMut(u32, &ae_plugin_api::PbrMaterial) -> u32,
+    {
+        let start = self.all_instances.len();
+        self.all_instances
+            .extend(items.iter().map(|item| item.instance));
+        self.all_instance_materials.extend(items.iter().map(|item| {
+            super::frame::forward_types::primitive_instance_material_index_mapped(
+                material_overrides,
+                item.material_id,
+                item.texture,
+                &mut remap_id,
             )
         }));
         start

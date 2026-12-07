@@ -12,8 +12,8 @@ use ae_mesh::SubmeshAlphaMode;
 use ae_pbr::INSTANCE_SIZE;
 
 pub(crate) use super::forward_types::{
-    ActivePipeline, ForwardShadingMode, PrimitiveBatchSpec, RenderPassTracker,
-    SurfaceMaterialQuery, is_override_double_sided, record_draw_stats,
+    ActivePipeline, ForwardShadingMode, IndirectDrawSources, PrimitiveBatchSpec, RenderPassTracker,
+    SurfaceMaterialQuery, indirect_cmd_byte_offset, is_override_double_sided, record_draw_stats,
     resolve_forward_shading_mode, resolve_material_override,
 };
 pub use super::forward_types::{ForwardPassContext, PreparedModelBatch, TransparentSubmeshDraw};
@@ -154,61 +154,78 @@ impl RenderState {
             ctx.options.wireframe_enabled,
             self.pipelines.wireframe_pipeline.is_some(),
         );
+        let has_indirect = ctx
+            .indirect
+            .as_ref()
+            .is_some_and(IndirectDrawSources::has_any);
 
-        if ctx.all_instances_len > 0 {
+        if ctx.all_instances_len > 0 || (shading_mode == ForwardShadingMode::Lit && has_indirect) {
             match shading_mode {
                 ForwardShadingMode::Lit => {
-                    // --- PRIMITIVES (OPAQUE) ---
-                    self.draw_all_primitives(&mut pass, &ctx, &mut tracker, &mut stats);
+                    if let Some(ind) = ctx.indirect
+                        && ind.has_any()
+                    {
+                        self.draw_indirect_geometry(
+                            &mut pass,
+                            &ind,
+                            &ctx,
+                            &mut tracker,
+                            &mut stats,
+                        );
+                    }
+                    if ctx.all_instances_len > 0 {
+                        // --- PRIMITIVES (OPAQUE FALLBACK) ---
+                        self.draw_all_primitives(&mut pass, &ctx, &mut tracker, &mut stats);
 
-                    // --- PASS 1a: OPAQUE SUBMESHES ---
-                    self.draw_model_batches(
-                        &mut pass,
-                        ModelBatchPassConfig {
-                            batches: ctx.model_batches,
-                            target_mode: SubmeshAlphaMode::Opaque,
-                            is_cutout: false,
-                        },
-                        &mut tracker,
-                        &ctx,
-                        &mut stats,
-                    );
-
-                    // --- PASS 1b: CUTOUT / MASK SUBMESHES ---
-                    let has_cutout = ctx.model_batches.iter().any(|b| {
-                        ctx.asset_manager
-                            .models
-                            .get(b.handle)
-                            .map(|m| {
-                                m.submeshes
-                                    .iter()
-                                    .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
-                            })
-                            .unwrap_or(false)
-                    });
-                    if has_cutout {
+                        // --- PASS 1a: OPAQUE SUBMESHES ---
                         self.draw_model_batches(
                             &mut pass,
                             ModelBatchPassConfig {
                                 batches: ctx.model_batches,
-                                target_mode: SubmeshAlphaMode::Mask,
-                                is_cutout: true,
+                                target_mode: SubmeshAlphaMode::Opaque,
+                                is_cutout: false,
                             },
                             &mut tracker,
                             &ctx,
                             &mut stats,
                         );
-                    }
 
-                    // --- PASS 2: TRANSPARENT SUBMESHES (BACK-TO-FRONT SORTED) ---
-                    if !ctx.transparent_model_draws.is_empty() {
-                        self.draw_transparent_submeshes(
-                            &mut pass,
-                            ctx.transparent_model_draws,
-                            &mut tracker,
-                            &ctx,
-                            &mut stats,
-                        );
+                        // --- PASS 1b: CUTOUT / MASK SUBMESHES ---
+                        let has_cutout = ctx.model_batches.iter().any(|b| {
+                            ctx.asset_manager
+                                .models
+                                .get(b.handle)
+                                .map(|m| {
+                                    m.submeshes
+                                        .iter()
+                                        .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
+                                })
+                                .unwrap_or(false)
+                        });
+                        if has_cutout {
+                            self.draw_model_batches(
+                                &mut pass,
+                                ModelBatchPassConfig {
+                                    batches: ctx.model_batches,
+                                    target_mode: SubmeshAlphaMode::Mask,
+                                    is_cutout: true,
+                                },
+                                &mut tracker,
+                                &ctx,
+                                &mut stats,
+                            );
+                        }
+
+                        // --- PASS 2: TRANSPARENT SUBMESHES (BACK-TO-FRONT SORTED) ---
+                        if !ctx.transparent_model_draws.is_empty() {
+                            self.draw_transparent_submeshes(
+                                &mut pass,
+                                ctx.transparent_model_draws,
+                                &mut tracker,
+                                &ctx,
+                                &mut stats,
+                            );
+                        }
                     }
                 }
                 ForwardShadingMode::Wireframe => {
@@ -230,6 +247,87 @@ impl RenderState {
 
         drop(pass);
         stats
+    }
+
+    pub(crate) fn primitive_vertex_meshes(&self) -> [(&wgpu::Buffer, u32); 6] {
+        [
+            (
+                &self.geometry.vertex_buffer,
+                self.geometry.triangle_num_vertices,
+            ),
+            (&self.geometry.cube_vertex_buffer, 36),
+            (
+                &self.geometry.sphere_vertex_buffer,
+                self.geometry.sphere_num_vertices,
+            ),
+            (
+                &self.geometry.cylinder_vertex_buffer,
+                self.geometry.cylinder_num_vertices,
+            ),
+            (
+                &self.geometry.capsule_vertex_buffer,
+                self.geometry.capsule_num_vertices,
+            ),
+            (
+                &self.geometry.torus_vertex_buffer,
+                self.geometry.torus_num_vertices,
+            ),
+        ]
+    }
+
+    fn draw_indirect_geometry<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        ind: &IndirectDrawSources<'a>,
+        ctx: &ForwardPassContext<'a>,
+        tracker: &mut RenderPassTracker,
+        stats: &mut FrameRenderStats,
+    ) {
+        tracker.reset_model_buffers();
+        tracker.set_pipeline(
+            pass,
+            ActivePipeline::RenderIndirect,
+            &self.pipelines.render_pipeline_indirect,
+        );
+        tracker.bind_light_probe(pass, 0, &self.uniforms.light_bind_group);
+        tracker.bind_material(pass, 0, self.material_cache.default_bind_group());
+
+        let stride_prim = std::mem::size_of::<crate::render::gpu_scene::DrawIndirectCmd>() as u64;
+        for (prim_idx, (vb, num_verts)) in self.primitive_vertex_meshes().into_iter().enumerate() {
+            let count = ind.prim_counts[prim_idx];
+            if count == 0 {
+                continue;
+            }
+            pass.set_vertex_buffer(0, vb.slice(..));
+            let offset = indirect_cmd_byte_offset(0, 6, prim_idx as u32, stride_prim);
+            pass.draw_indirect(ind.prim_indirect_buffer, offset);
+            record_draw_stats(stats, count, u64::from(num_verts) / 3, u64::from(num_verts));
+        }
+
+        let model_routes = ind.model_handles.len() as u32;
+        let stride_model =
+            std::mem::size_of::<crate::render::gpu_scene::DrawIndexedIndirectCmd>() as u64;
+        for (model_idx, &handle) in ind.model_handles.iter().enumerate() {
+            let count = ind.model_counts.get(model_idx).copied().unwrap_or(0);
+            if count == 0 {
+                continue;
+            }
+            let Some(model) = ctx.asset_manager.models.get(handle) else {
+                continue;
+            };
+            if model.num_indices == 0 {
+                continue;
+            }
+            tracker.bind_model_buffers(pass, handle, model);
+            let offset = indirect_cmd_byte_offset(0, model_routes, model_idx as u32, stride_model);
+            pass.draw_indexed_indirect(ind.model_indirect_buffer, offset);
+            record_draw_stats(
+                stats,
+                count,
+                u64::from(model.num_indices) / 3,
+                model.raw_vertices.len() as u64,
+            );
+        }
     }
 
     /// Draws all primitive geometry batches (triangles, cubes, spheres, cylinders, capsules, toruses).
