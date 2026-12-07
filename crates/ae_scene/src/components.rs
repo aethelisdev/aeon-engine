@@ -12,7 +12,7 @@ use ae_light::Light;
 use ae_mesh::{ModelSubmesh, SubmeshAlphaMode, uv1_channel_bits};
 use ae_plugin_api::{
     CharacterController, Collider, ColliderShape, Color, Hidden, LodGroup, Name, PbrMaterial,
-    PbrTextureSlot, Position, Rotation, Scale, SpriteId, TransformDirty, Velocity,
+    PbrTextureSlot, Position, Rotation, Scale, SpriteId, TransformDirty, Velocity, VisualDirty,
 };
 use ae_renderer::asset::{AssetHandle, AssetManager};
 use ae_renderer::render::RenderState;
@@ -126,7 +126,7 @@ pub fn modify_component(world: &mut World, entity: Entity, type_name: &str, data
             if type_name == "Collider" {
                 sync_collider_capsule_to_controller(world, entity);
             }
-            let _ = world.insert_one(entity, TransformDirty);
+            let _ = world.insert(entity, (TransformDirty, VisualDirty));
         }
     } else {
         log::warn!(
@@ -192,6 +192,7 @@ pub fn modify_color(world: &mut World, entity: Entity, color: Color) {
     } else {
         let _ = world.insert_one(entity, color);
     }
+    let _ = world.insert_one(entity, VisualDirty);
 }
 
 /// Updates or inserts an entity's [`Light`] RGB color and marks [`TransformDirty`].
@@ -219,13 +220,14 @@ pub fn assign_texture_path(
     path: &str,
 ) {
     let handle = render_state.load_texture(asset_manager, path);
-    let _ = world.insert_one(entity, SpriteId(handle));
+    let _ = world.insert(entity, (SpriteId(handle), VisualDirty));
     log::info!("🖼️ Assigned texture '{}' to entity {:?}", path, entity);
 }
 
 /// Removes [`SpriteId`] from `entity`.
 pub fn remove_texture(world: &mut World, entity: Entity) {
     let _ = world.remove_one::<SpriteId>(entity);
+    let _ = world.insert_one(entity, VisualDirty);
     log::info!("🖼️ Removed SpriteId texture from entity {:?}", entity);
 }
 
@@ -433,6 +435,7 @@ pub fn set_entity_pbr_material_texture_slot(
     };
     if let Ok(mat) = world.get_mut::<PbrMaterial>(entity) {
         *mat.texture_slot_mut(slot) = resolved;
+        let _ = world.insert_one(entity, VisualDirty);
     }
 }
 
@@ -453,6 +456,7 @@ pub fn modify_lod_thresholds(world: &mut World, entity: Entity, t1: f32, t2: f32
     if let Ok(lod) = world.get_mut::<LodGroup>(entity) {
         lod.threshold_1 = t1;
         lod.threshold_2 = t2;
+        let _ = world.insert_one(entity, VisualDirty);
     }
 }
 
@@ -474,6 +478,7 @@ pub fn modify_lod_model(
             2 => lod.lod_2 = handle_opt,
             _ => {}
         }
+        let _ = world.insert_one(entity, VisualDirty);
     }
 }
 
@@ -564,5 +569,69 @@ mod tests {
         assert_eq!(target.reflectance, 0.5);
         assert!(target.double_sided);
         assert_eq!(target.uv_scale, [1.0, 1.0]);
+    }
+
+    #[test]
+    fn test_modify_color_and_component_insert_visual_and_transform_dirty_markers() {
+        let mut world = World::new();
+        let entity = world.spawn((
+            Position::new(0.0, 0.0, 0.0),
+            Scale::one(),
+            Color::white(),
+            PbrMaterial::default(),
+            ae_audio::AudioSource::default(),
+        ));
+
+        modify_color(&mut world, entity, Color::red());
+        assert_eq!(world.get_copied::<Color>(entity).unwrap(), Color::red());
+        assert!(
+            world.has::<VisualDirty>(entity),
+            "modify_color must attach VisualDirty so GPU scene updates immediately"
+        );
+        let _ = world.remove_one::<VisualDirty>(entity);
+
+        let updated_pbr = PbrMaterial {
+            metallic: 0.9,
+            roughness: 0.15,
+            ..PbrMaterial::default()
+        };
+        let pbr_bytes = postcard::to_stdvec(&updated_pbr).expect("encode PbrMaterial");
+        modify_component(&mut world, entity, "PbrMaterial", &pbr_bytes);
+        assert_eq!(
+            world.get_copied::<PbrMaterial>(entity).unwrap().metallic,
+            0.9
+        );
+        assert!(world.has::<VisualDirty>(entity));
+        assert!(world.has::<TransformDirty>(entity));
+        let _ = world.remove_one::<VisualDirty>(entity);
+        let _ = world.remove_one::<TransformDirty>(entity);
+
+        let updated_audio = ae_audio::AudioSource {
+            is_playing: true,
+            volume: 0.4,
+            ..ae_audio::AudioSource::default()
+        };
+        let audio_bytes = postcard::to_stdvec(&updated_audio).expect("encode AudioSource");
+        modify_component(&mut world, entity, "AudioSource", &audio_bytes);
+        assert!(
+            world
+                .inspect::<ae_audio::AudioSource, _>(entity, |a| a.is_playing)
+                .unwrap()
+        );
+        assert!(world.has::<VisualDirty>(entity));
+        let _ = world.remove_one::<VisualDirty>(entity);
+        let _ = world.remove_one::<TransformDirty>(entity);
+
+        // Negative & boundary cases: dangling entity and malformed binary bytes must be safely ignored.
+        let dangling = Entity::DANGLING;
+        modify_color(&mut world, dangling, Color::soft_blue());
+        modify_component(&mut world, dangling, "PbrMaterial", &pbr_bytes);
+        modify_component(&mut world, entity, "PbrMaterial", &[0xFF, 0x00, 0x42]);
+        assert!(!world.has::<VisualDirty>(entity));
+        assert!(!world.has::<TransformDirty>(entity));
+        assert_eq!(
+            world.get_copied::<PbrMaterial>(entity).unwrap().metallic,
+            0.9
+        );
     }
 }

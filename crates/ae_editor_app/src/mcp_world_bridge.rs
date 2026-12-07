@@ -16,7 +16,7 @@ use ae_mcp::{
     McpExportRequestSpec, McpGameInputCommand, McpMouseButton, McpSaveSlotReport,
     McpSpawnEntitySpec, McpSpawnResult,
 };
-use ae_plugin_api::{EntityGuid, Name, Position, Rotation, TransformDirty};
+use ae_plugin_api::{EntityGuid, Name, Position, Rotation, TransformDirty, VisualDirty};
 use ae_world::{
     GuidGenerator, ProjectWorkspaceLayout, SaveSlotMetadata, atomic_write_save,
     load_save_with_fallback,
@@ -83,7 +83,7 @@ pub fn apply_component_json_on_entity(
     let binary = handler.transcode_json_to_binary(&json_text)?;
     handler.apply(world, entity, &binary)?;
 
-    let _ = world.insert_one(entity, TransformDirty);
+    let _ = world.insert(entity, (TransformDirty, VisualDirty));
     let normalized = handler
         .capture_debug_json(world, entity)
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())

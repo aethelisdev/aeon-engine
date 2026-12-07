@@ -5,7 +5,10 @@
 //!
 //! Provides a declarative inspector card for configuring action speed, range, and cooldown times.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Renders the declarative Character Action component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
@@ -14,10 +17,16 @@ pub fn draw_character_action_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::CharacterAction, _>(entity, |a| {
-            scope.card_panel("CharacterActionCard", |card| {
+    edit_component_with::<ae_plugin_api::CharacterAction>(
+        scope,
+        world,
+        entity,
+        "CharacterAction",
+        action_bus,
+        |s, a| {
+            s.card_panel("CharacterActionCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "CharacterAction",
                     "CharacterAction",
@@ -47,8 +56,8 @@ pub fn draw_character_action_card(
                     0.1,
                 );
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -63,7 +72,8 @@ mod tests {
         let root = tree.create_root().expect("Root node");
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_character_action_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_character_action_card(&mut scope, &world, entity, &mut bus);
 
         let del_tag = UiScope::action_tag("CharacterAction");
         assert!(
@@ -105,8 +115,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_character_action_card(&mut scope, &world, entity);
+        draw_character_action_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.has_node_named("CharacterActionCard"),
@@ -129,8 +140,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_character_action_card(&mut scope, &world, entity);
+        draw_character_action_card(&mut scope, &world, entity, &mut bus);
 
         assert_eq!(
             tree.len(),

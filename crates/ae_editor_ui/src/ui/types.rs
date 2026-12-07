@@ -130,6 +130,7 @@ pub enum EngineUiAction {
     ),
     LiveUpdateScale(ae_ecs::Entity, ae_plugin_api::Scale),
     ModifyScale(ae_ecs::Entity, ae_plugin_api::Scale, ae_plugin_api::Scale),
+    LiveUpdateColor(ae_ecs::Entity, ae_plugin_api::Color),
     ModifyColor(ae_ecs::Entity, ae_plugin_api::Color, ae_plugin_api::Color),
     ModifyLightColor(ae_ecs::Entity, [f32; 3], [f32; 3]),
     AssignTextureToEntity(ae_ecs::Entity, String),

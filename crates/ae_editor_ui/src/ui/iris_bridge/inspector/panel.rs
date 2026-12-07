@@ -12,7 +12,9 @@ use super::state::InspectorPanelState;
 use super::transform;
 use super::ui_transform;
 use crate::ui::panel_registry::EditorPanelContext;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Semantic tag for the Inspector root scroll panel container.
 pub const TAG_INSPECTOR_PANEL_ROOT: u64 = 0xDAFF_0000;
@@ -45,15 +47,13 @@ impl InspectorPanelState {
                     ctx.data.world,
                     ctx.data.editor_state.primary_selected(),
                     &mut self.inspected_entity_name,
-                    Some(&mut InspectorScriptParams {
+                    Some(&InspectorScriptCtx {
                         is_editing: ctx.data.is_editing,
                         is_play_paused: ctx.data.scripting.status.is_play_paused,
                         snapshots: ctx.data.scripting.entity_scripts,
-                        action_bus: ctx.action_bus,
                     }),
-                )
-                .into_iter()
-                .for_each(|act| ctx.action_bus.emit(act));
+                    ctx.action_bus,
+                );
             }
         }
     }
@@ -66,21 +66,28 @@ fn entity_display_name(world: &ae_ecs::World, entity: ae_ecs::Entity) -> String 
         .unwrap_or_else(|_| format!("Entity ({:?})", entity))
 }
 
-struct InspectorScriptParams<'a> {
+struct InspectorScriptCtx<'a> {
     is_editing: bool,
     is_play_paused: bool,
     snapshots: &'a [ae_scripting::EntityScriptAttachmentSnapshot],
-    action_bus: &'a mut irisui::workbench::ActionBus<crate::ui::types::EngineUiAction>,
 }
 
-/// Builds the complete Scene Inspector layout and returns any direct [`crate::ui::types::EngineUiAction`] emitted.
+/// Builds the complete Scene Inspector layout and emits all [`EngineUiAction`] commands onto `action_bus`.
 pub fn build_inspector_panel(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     selected_entity: Option<ae_ecs::Entity>,
     inspected_name: &mut String,
-) -> Option<crate::ui::types::EngineUiAction> {
-    build_inspector_panel_with_scripts(scope, world, selected_entity, inspected_name, None)
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    build_inspector_panel_with_scripts(
+        scope,
+        world,
+        selected_entity,
+        inspected_name,
+        None,
+        action_bus,
+    );
 }
 
 fn build_inspector_panel_with_scripts(
@@ -88,15 +95,20 @@ fn build_inspector_panel_with_scripts(
     world: &ae_ecs::World,
     selected_entity: Option<ae_ecs::Entity>,
     inspected_name: &mut String,
-    script_ctx: Option<&mut InspectorScriptParams<'_>>,
-) -> Option<crate::ui::types::EngineUiAction> {
+    script_ctx: Option<&InspectorScriptCtx<'_>>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
     match selected_entity.filter(|e| world.contains(*e)) {
-        Some(entity) => render_inspected_entity(scope, world, entity, inspected_name, script_ctx),
-        None => {
-            render_empty_selection_view(scope);
-            None
+        Some(entity) => {
+            render_inspected_entity(scope, world, entity, inspected_name, script_ctx, action_bus)
         }
+        None => render_empty_selection_view(scope),
     }
+}
+
+#[inline]
+fn emit_opt(bus: &mut ActionBus<EngineUiAction>, action: Option<EngineUiAction>) {
+    action.into_iter().for_each(|act| bus.emit(act));
 }
 
 /// Renders the full inspected entity view combining header, scrollable cards, and footer controls.
@@ -105,36 +117,34 @@ fn render_inspected_entity(
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     inspected_name: &mut String,
-    script_ctx: Option<&mut InspectorScriptParams<'_>>,
-) -> Option<crate::ui::types::EngineUiAction> {
-    combine_card_actions(
-        combine_card_actions(
-            combine_card_actions(
-                combine_card_actions(
-                    header::build_entity_header_modify_action(
-                        scope,
-                        entity,
-                        &entity_display_name(world, entity),
-                        inspected_name,
-                        0.0,
-                    ),
-                    scope
-                        .scroll_area(
-                            "InspectorCardsContainer",
-                            TAG_INSPECTOR_CARDS_CONTAINER,
-                            None,
-                            |cards_scope| {
-                                render_inspector_cards(cards_scope, entity, world, script_ctx)
-                            },
-                        )
-                        .inner,
-                ),
-                footer::build_inspector_footer(scope, world, Some(entity)),
-            ),
-            add_menu::draw_add_component_menu(scope, world, Some(entity)).1,
+    script_ctx: Option<&InspectorScriptCtx<'_>>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    emit_opt(
+        action_bus,
+        header::build_entity_header_modify_action(
+            scope,
+            entity,
+            &entity_display_name(world, entity),
+            inspected_name,
+            0.0,
         ),
-        color_picker_popup::build_color_picker_popup_with_action(scope, world, Some(entity)).1,
-    )
+    );
+    scope.scroll_area(
+        "InspectorCardsContainer",
+        TAG_INSPECTOR_CARDS_CONTAINER,
+        None,
+        |cards_scope| render_inspector_cards(cards_scope, entity, world, script_ctx, action_bus),
+    );
+    emit_opt(
+        action_bus,
+        footer::build_inspector_footer(scope, world, Some(entity)),
+    );
+    emit_opt(
+        action_bus,
+        add_menu::draw_add_component_menu(scope, world, Some(entity)).1,
+    );
+    color_picker_popup::build_color_picker_popup(scope, world, Some(entity), action_bus);
 }
 
 /// Renders all registered and primary component inspection cards in a declarative flex column.
@@ -142,58 +152,42 @@ fn render_inspector_cards(
     scope: &mut UiScope<'_>,
     entity: ae_ecs::Entity,
     world: &ae_ecs::World,
-    script_ctx: Option<&mut InspectorScriptParams<'_>>,
-) -> Option<crate::ui::types::EngineUiAction> {
-    render_context_cards(scope, world, entity, script_ctx)
-}
-
-/// Evaluates primary cards followed by dynamic registry cards for the active rendering context.
-fn render_context_cards(
-    scope: &mut UiScope<'_>,
-    world: &ae_ecs::World,
-    entity: ae_ecs::Entity,
-    script_ctx: Option<&mut InspectorScriptParams<'_>>,
-) -> Option<crate::ui::types::EngineUiAction> {
-    combine_card_actions(
-        render_primary_cards(scope, world, entity),
-        combine_card_actions(
-            render_script_stack_slot(scope, world, entity, script_ctx),
-            render_registry_cards(scope, world, entity).or_else(|| {
-                super::components::hierarchy::draw_parent_card_if_present(scope, world, entity)
-            }),
-        ),
-    )
+    script_ctx: Option<&InspectorScriptCtx<'_>>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    render_primary_cards(scope, world, entity, action_bus);
+    render_script_stack_slot(scope, world, entity, script_ctx, action_bus);
+    render_registry_cards(scope, world, entity, action_bus);
+    emit_opt(
+        action_bus,
+        super::components::hierarchy::draw_parent_card_if_present(scope, world, entity),
+    );
 }
 
 fn render_script_stack_slot(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
-    script_ctx: Option<&mut InspectorScriptParams<'_>>,
-) -> Option<crate::ui::types::EngineUiAction> {
+    script_ctx: Option<&InspectorScriptCtx<'_>>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
     scope.with_id("ScriptStack", |stack_scope| {
         super::components::draw_script_stack_card(
             stack_scope,
             &mut super::components::ScriptStackUiContext {
                 world,
                 entity,
-                is_editing: script_ctx.as_ref().is_none_or(|c| c.is_editing),
-                is_play_paused: script_ctx.as_ref().is_some_and(|c| c.is_play_paused),
-                snapshots: script_ctx.as_ref().map_or(&[], |c| c.snapshots),
-                action_bus: script_ctx.map(|c| c.action_bus as &mut _),
+                is_editing: script_ctx.is_none_or(|c| c.is_editing),
+                is_play_paused: script_ctx.is_some_and(|c| c.is_play_paused),
+                snapshots: script_ctx.map_or(&[], |c| c.snapshots),
+                action_bus: Some(action_bus),
             },
         );
     });
-    header::component_delete_action(scope, entity, "ScriptStack")
-}
-
-/// Combines two optional UI actions, evaluating both child branches.
-#[inline]
-pub fn combine_card_actions(
-    primary: Option<crate::ui::types::EngineUiAction>,
-    hierarchy: Option<crate::ui::types::EngineUiAction>,
-) -> Option<crate::ui::types::EngineUiAction> {
-    primary.or(hierarchy)
+    emit_opt(
+        action_bus,
+        header::component_delete_action(scope, entity, "ScriptStack"),
+    );
 }
 
 /// Renders the primary transform or UI layout card followed by the appearance card.
@@ -201,13 +195,20 @@ pub fn render_primary_cards(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
-) -> Option<crate::ui::types::EngineUiAction> {
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
     if world.has::<ae_plugin_api::UiElement>(entity) {
-        ui_transform::build_ui_transform_card(scope, world, entity);
-        header::component_delete_action(scope, entity, ui_transform::UI_ELEMENT_COMPONENT_NAME)
+        ui_transform::build_ui_transform_card(scope, world, entity, action_bus);
+        emit_opt(
+            action_bus,
+            header::component_delete_action(scope, entity, ui_transform::UI_ELEMENT_COMPONENT_NAME),
+        );
     } else {
-        transform::build_transform_card(scope, world, entity);
-        appearance::build_appearance_card(scope, world, entity)
+        transform::build_transform_card(scope, world, entity, action_bus);
+        emit_opt(
+            action_bus,
+            appearance::build_appearance_card(scope, world, entity),
+        );
     }
 }
 
@@ -215,8 +216,8 @@ pub fn render_primary_cards(
 struct BuiltinComponentCard {
     /// Canonical component type name matching the card header action tag.
     name: &'static str,
-    /// Pure rendering function pointer drawing the component card if present on entity.
-    draw: fn(&mut UiScope<'_>, &ae_ecs::World, ae_ecs::Entity),
+    /// Pure rendering function pointer drawing the component card and emitting actions onto `ActionBus`.
+    draw: fn(&mut UiScope<'_>, &ae_ecs::World, ae_ecs::Entity, &mut ActionBus<EngineUiAction>),
 }
 
 /// Ordered pipeline of all built-in attachable ECS component inspector cards.
@@ -376,22 +377,22 @@ const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 36] = [
 ];
 
 /// Renders all non-hierarchy component inspector cards via a direct pure function pipeline
-/// and returns the first [`crate::ui::types::EngineUiAction::RemoveComponent`] whose card delete
-/// button was clicked in this frame.
-///
-/// Every visible card is unconditionally evaluated: [`Option::or_else`] preserves the first
-/// triggered action while guaranteeing that remaining cards are rendered without early returns.
+/// and emits card edit or remove actions directly onto `action_bus`.
 pub fn render_registry_cards(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
-) -> Option<crate::ui::types::EngineUiAction> {
-    BUILTIN_COMPONENT_CARDS.iter().fold(None, |action, card| {
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    BUILTIN_COMPONENT_CARDS.iter().for_each(|card| {
         scope.with_id(card.name, |card_scope| {
-            (card.draw)(card_scope, world, entity);
+            (card.draw)(card_scope, world, entity, action_bus);
         });
-        action.or_else(|| header::component_delete_action(scope, entity, card.name))
-    })
+        emit_opt(
+            action_bus,
+            header::component_delete_action(scope, entity, card.name),
+        );
+    });
 }
 
 /// Renders the empty state placeholder when no entity is selected in the editor,
@@ -518,12 +519,13 @@ mod tests {
             ae_plugin_api::RigidBody::default(),
             ae_light::Light::default(),
         ));
+        let mut bus = ActionBus::new();
 
         {
             let mut scope = UiScope::new(&mut tree, root);
-            let action = render_registry_cards(&mut scope, &world, entity);
+            render_registry_cards(&mut scope, &world, entity, &mut bus);
             assert!(
-                action.is_none(),
+                bus.drain().next().is_none(),
                 "No delete action should be emitted initially"
             );
         }
@@ -543,14 +545,12 @@ mod tests {
 
         {
             let mut scope = UiScope::new(&mut tree, root);
-            let action = render_registry_cards(&mut scope, &world, entity);
+            render_registry_cards(&mut scope, &world, entity, &mut bus);
+            let emitted: Vec<_> = bus.drain().collect();
             assert!(
                 matches!(
-                    action,
-                    Some(crate::ui::types::EngineUiAction::RemoveComponent(
-                        ent,
-                        "RigidBody"
-                    )) if ent == entity
+                    emitted.as_slice(),
+                    [EngineUiAction::RemoveComponent(ent, "RigidBody")] if *ent == entity
                 ),
                 "Delete action must emit EngineUiAction::RemoveComponent for clicked card"
             );

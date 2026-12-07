@@ -5,7 +5,10 @@
 //!
 //! Provides handlers for `🚶 Kinematic Character Controller` and `🎮 PlayerTag`.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 #[inline]
 const fn grounded_label(is_grounded: bool) -> &'static str {
@@ -53,10 +56,16 @@ pub fn draw_character_controller_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::CharacterController, _>(entity, |c| {
-            scope.card_panel("CharacterControllerCard", |card| {
+    edit_component_with::<ae_plugin_api::CharacterController>(
+        scope,
+        world,
+        entity,
+        "CharacterController",
+        action_bus,
+        |s, c| {
+            s.card_panel("CharacterControllerCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "CharacterController",
                     "Kinematic Character Controller",
@@ -98,8 +107,8 @@ pub fn draw_character_controller_card(
                     grounded_color(card.theme(), c.is_grounded),
                 );
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative PlayerTag component card into [`UiScope`] if present on [`ae_ecs::Entity`].
@@ -109,6 +118,7 @@ pub fn draw_player_tag_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     world
         .inspect::<ae_plugin_api::PlayerTag, _>(entity, |_tag| {
@@ -143,7 +153,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_player_tag_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_player_tag_card(&mut scope, &world, entity, &mut bus);
 
         let del_tag = UiScope::action_tag("PlayerTag");
         assert!(
@@ -159,8 +170,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_player_tag_card(&mut scope, &world, entity);
+        draw_player_tag_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.has_node_named("PlayerTagCard"),
@@ -183,8 +195,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_player_tag_card(&mut scope, &world, entity);
+        draw_player_tag_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree.has_node_named("PlayerTagCard"),
@@ -208,7 +221,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_character_controller_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_character_controller_card(&mut scope, &world, entity, &mut bus);
 
         let del_tag = UiScope::action_tag("CharacterController");
         assert!(
@@ -279,8 +293,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_character_controller_card(&mut scope, &world, entity);
+        draw_character_controller_card(&mut scope, &world, entity, &mut bus);
 
         let has_in_air = tree
             .iter()
@@ -303,8 +318,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_character_controller_card(&mut scope, &world, entity);
+        draw_character_controller_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree.has_node_named("CharacterControllerCard"),

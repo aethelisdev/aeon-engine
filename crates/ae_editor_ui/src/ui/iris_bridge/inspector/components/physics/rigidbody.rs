@@ -8,7 +8,10 @@
 //! and paired component attachment with `Collider`.
 
 use crate::ui::iris_bridge::icons::ICON_GEAR;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Maps a [`ae_plugin_api::RigidBodyType`] variant to its zero-based combobox option index.
 #[inline]
@@ -36,10 +39,20 @@ pub const fn index_to_body_type(idx: usize) -> ae_plugin_api::RigidBodyType {
 ///
 /// Encapsulates the entire component card hierarchy, header descriptor, two-way bound body type dropdown,
 /// and mass/gravity numeric scrubbers with zero intermediate variable plumbing.
-pub fn draw_rigidbody_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::RigidBody, _>(entity, |rb| {
-            scope.card_panel("RigidBodyCard", |card| {
+pub fn draw_rigidbody_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::RigidBody>(
+        scope,
+        world,
+        entity,
+        "RigidBody",
+        action_bus,
+        |s, rb| {
+            s.card_panel("RigidBodyCard", |card| {
                 card.card_header_desc(
                     CardHeaderDescriptor::new("RigidBody")
                         .icon("⚙")
@@ -57,8 +70,8 @@ pub fn draw_rigidbody_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entit
                 card.prop_f32("Mass:", &mut rb.mass, 0.001..=100_000.0, 0.1);
                 card.prop_f32("Gravity:", &mut rb.gravity_scale, -100.0..=100.0, 0.1);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -77,7 +90,8 @@ mod tests {
         },));
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_rigidbody_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_rigidbody_card(&mut scope, &world, entity, &mut bus);
 
         let has_gear_icon = tree.iter().any(|(_, n)| {
             n.name.as_deref() == Some("CardAtlasIcon") && n.texture_uv == Some(ICON_GEAR)
@@ -104,10 +118,11 @@ mod tests {
         let mut world = ae_ecs::World::new();
         let entity = world.spawn((ae_plugin_api::RigidBody::default(),));
 
+        let mut bus = ActionBus::new();
         // First pass: render once to get the tag of the ComboPill
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_rigidbody_card(&mut scope, &world, entity);
+            draw_rigidbody_card(&mut scope, &world, entity, &mut bus);
         }
 
         let combo_tag = tree
@@ -122,7 +137,7 @@ mod tests {
         tree2.active_combobox_tag = Some(combo_tag);
 
         let mut scope2 = UiScope::new(&mut tree2, root2);
-        draw_rigidbody_card(&mut scope2, &world, entity);
+        draw_rigidbody_card(&mut scope2, &world, entity, &mut bus);
 
         let has_chevron_up = tree2.iter().any(|(_, n)| {
             n.name.as_deref() == Some("ComboChevron") && n.text.as_deref() == Some("▴")
@@ -187,7 +202,8 @@ mod tests {
         },));
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_rigidbody_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_rigidbody_card(&mut scope, &world, entity, &mut bus);
 
         let has_mass_label = tree.iter().any(|(_, n)| {
             n.name.as_deref() == Some("NumLbl") && n.text.as_deref() == Some("Mass:")
@@ -226,7 +242,8 @@ mod tests {
         let entity = world.spawn(());
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_rigidbody_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_rigidbody_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree

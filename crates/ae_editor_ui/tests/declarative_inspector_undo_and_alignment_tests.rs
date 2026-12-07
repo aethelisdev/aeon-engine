@@ -39,11 +39,13 @@ fn test_property_label_width_alignment_across_cards() {
     ));
 
     let mut name = String::new();
+    let mut bus = irisui::workbench::ActionBus::new();
     build_inspector_panel(
         &mut UiScope::new(&mut tree, root),
         &world,
         Some(entity),
         &mut name,
+        &mut bus,
     );
 
     // Verify canonical default label width constant is 105px
@@ -98,15 +100,16 @@ fn test_velocity_and_rigidbody_declarative_binding_and_undo() {
     ));
 
     let mut scope = UiScope::new(&mut tree, root);
+    let mut bus = irisui::workbench::ActionBus::new();
 
     // 1. Test Velocity binding
     ae_editor_ui::ui::iris_bridge::inspector::components::gameplay::velocity::draw_velocity_card(
-        &mut scope, &world, entity,
+        &mut scope, &world, entity, &mut bus,
     );
 
     // 2. Test RigidBody binding
     ae_editor_ui::ui::iris_bridge::inspector::components::physics::rigidbody::draw_rigidbody_card(
-        &mut scope, &world, entity,
+        &mut scope, &world, entity, &mut bus,
     );
 
     // Verify UI tree contains Velocity "Linear" DragVec3 and RigidBody cards
@@ -146,10 +149,11 @@ fn test_velocity_and_rigidbody_active_borrow_drag_no_panic() {
     tree.event_state.is_pointer_drag_active = true;
 
     let mut scope = UiScope::new(&mut tree, root);
+    let mut bus = irisui::workbench::ActionBus::new();
 
-    // Both cards MUST render cleanly without panicking with "already borrowed"!
-    draw_velocity_card(&mut scope, &world, entity);
-    draw_rigidbody_card(&mut scope, &world, entity);
+    // Both cards MUST render cleanly and emit updates via ActionBus without interior borrow conflicts.
+    draw_velocity_card(&mut scope, &world, entity, &mut bus);
+    draw_rigidbody_card(&mut scope, &world, entity, &mut bus);
 
     // Verify values exist in the world without crash
     let v = world.get_copied::<Velocity>(entity).unwrap();

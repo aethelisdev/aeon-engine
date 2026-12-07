@@ -429,3 +429,70 @@ fn test_editor_ui_zero_non_test_let_statements() {
         violations
     );
 }
+
+#[test]
+fn test_editor_ui_zero_production_world_mutate() {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let ui_dir = Path::new(manifest_dir).join("src/ui");
+    if !ui_dir.exists() {
+        return;
+    }
+
+    let mut violations = Vec::new();
+    for file in collect_rs_files(&ui_dir) {
+        let name = file
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if name.starts_with("tests") || name.ends_with("_tests.rs") {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let mut in_cfg_test = false;
+        let mut entered_block = false;
+        let mut brace_depth = 0usize;
+        for (line_idx, line) in content.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("#[cfg(test)]") {
+                in_cfg_test = true;
+                entered_block = line.contains('{');
+                brace_depth = line
+                    .matches('{')
+                    .count()
+                    .saturating_sub(line.matches('}').count());
+                if (entered_block && brace_depth == 0) || (!entered_block && trimmed.ends_with(';'))
+                {
+                    in_cfg_test = false;
+                }
+                continue;
+            }
+            if in_cfg_test {
+                if line.contains('{') {
+                    entered_block = true;
+                }
+                brace_depth += line.matches('{').count();
+                brace_depth = brace_depth.saturating_sub(line.matches('}').count());
+                if (entered_block && brace_depth == 0) || (!entered_block && trimmed.ends_with(';'))
+                {
+                    in_cfg_test = false;
+                }
+                continue;
+            }
+            if !trimmed.starts_with("//") && line.contains(".mutate::") {
+                violations.push((
+                    file.display().to_string(),
+                    line_idx + 1,
+                    trimmed.to_string(),
+                ));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Rule 16 Architecture Guard Violation: production UI must emit EngineUiAction instead of mutating &World in-place via `.mutate`:\n{:#?}",
+        violations
+    );
+}

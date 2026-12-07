@@ -8,13 +8,16 @@
 //! - `ScoreDisplayTag`: Binds a UI text element to the current game score readout
 //! - `ReticleTag`: Marks a UI element as the primary HUD crosshair reticle
 
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Renders the declarative PlayerHealthBarTag HUD marker component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 pub fn draw_player_health_bar_tag_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     world
         .inspect::<ae_plugin_api::PlayerHealthBarTag, _>(entity, |_tag| {
@@ -43,6 +46,7 @@ pub fn draw_score_display_tag_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     world
         .inspect::<ae_plugin_api::ScoreDisplayTag, _>(entity, |_tag| {
@@ -71,6 +75,7 @@ pub fn draw_reticle_tag_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     world
         .inspect::<ae_plugin_api::ReticleTag, _>(entity, |_tag| {
@@ -106,7 +111,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_player_health_bar_tag_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_player_health_bar_tag_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -128,7 +134,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_score_display_tag_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_score_display_tag_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -150,7 +157,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_reticle_tag_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_reticle_tag_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()

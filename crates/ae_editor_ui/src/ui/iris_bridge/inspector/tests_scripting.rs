@@ -99,7 +99,7 @@ fn test_script_stack_card_renders_groups_schema_fault_reset_and_paused_snapshots
     let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        draw_script_tag_card(&mut scope, &world, hero);
+        draw_script_tag_card(&mut scope, &world, hero, &mut bus);
         draw_script_stack_card(
             &mut scope,
             &mut ScriptStackUiContext {

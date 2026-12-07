@@ -6,7 +6,10 @@
 //! Provides declarative inspector cards for `💡 Light`, `📦 ModelId`, and `🎲 Shape`.
 
 use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_LIGHT};
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Converts a [`ae_plugin_api::CameraFollowMode`] variant to its combobox option index.
 #[inline]
@@ -61,10 +64,16 @@ pub fn draw_camera_rig_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::CameraRig, _>(entity, |rig| {
-            scope.card_panel("CameraRigCard", |card| {
+    edit_component_with::<ae_plugin_api::CameraRig>(
+        scope,
+        world,
+        entity,
+        "CameraRig",
+        action_bus,
+        |s, rig| {
+            s.card_panel("CameraRigCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "CameraRig",
                     "Camera Rig",
@@ -105,18 +114,28 @@ pub fn draw_camera_rig_card(
                 card.prop_checkbox("Follow Player", &mut rig.follow_player);
                 card.prop_checkbox("Lock Cursor", &mut rig.lock_cursor);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative Light component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Encapsulates position offset, RGB illumination color, HDR intensity, and attenuation range
 /// scrubbers with zero intermediate variable plumbing.
-pub fn draw_light_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_light::Light, _>(entity, |light| {
-            scope.card_panel("LightCard", |card| {
+pub fn draw_light_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_light::Light>(
+        scope,
+        world,
+        entity,
+        "Light",
+        action_bus,
+        |s, light| {
+            s.card_panel("LightCard", |card| {
                 card.card_header_desc(
                     UiScope::comp_card_desc(
                         "Light",
@@ -138,15 +157,25 @@ pub fn draw_light_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: a
                 card.prop_f32("Intensity:", &mut light.intensity, 0.0..=64.0, 0.05);
                 card.prop_f32("Range:", &mut light.range, 0.5..=200.0, 0.25);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative [`ae_plugin_api::Emissive`] HDR self-illumination card into [`UiScope`].
-pub fn draw_emissive_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::Emissive, _>(entity, |emissive| {
-            scope.card_panel("EmissiveCard", |card| {
+pub fn draw_emissive_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::Emissive>(
+        scope,
+        world,
+        entity,
+        "Emissive",
+        action_bus,
+        |s, emissive| {
+            s.card_panel("EmissiveCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "Emissive",
                     "Emissive HDR Glow",
@@ -158,8 +187,8 @@ pub fn draw_emissive_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity
                 card.prop_f32("Color B:", &mut emissive.color[2], 0.0..=1.0, 0.01);
                 card.prop_f32("Intensity:", &mut emissive.intensity, 0.0..=64.0, 0.05);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative 3D Model / Mesh component card into [`UiScope`] if present on [`ae_ecs::Entity`].
@@ -169,6 +198,7 @@ pub fn draw_model_mesh_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     scope.card_panel_desc_when_ok(
         "ModelMeshCard",
@@ -218,10 +248,20 @@ pub const fn index_to_shape(index: usize) -> ae_plugin_api::Shape {
 /// Renders the declarative procedural Shape component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Encapsulates geometry selection dropdown with zero intermediate variable plumbing.
-pub fn draw_shape_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::Shape, _>(entity, |s| {
-            scope.card_panel("ShapeCard", |card| {
+pub fn draw_shape_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::Shape>(
+        scope,
+        world,
+        entity,
+        "Shape",
+        action_bus,
+        |s, shape| {
+            s.card_panel("ShapeCard", |card| {
                 card.card_header_desc(
                     UiScope::comp_card_desc(
                         "Shape",
@@ -233,15 +273,15 @@ pub fn draw_shape_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: a
                 );
                 card.prop_combobox_mapped_styled(
                     "Geometry:",
-                    shape_to_index(*s),
+                    shape_to_index(*shape),
                     &["Cube", "Sphere", "Cylinder", "Capsule", "Torus", "Triangle"],
                     ComboRowLayout::new(65.0, 96.0),
-                    s,
+                    shape,
                     index_to_shape,
                 );
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -261,7 +301,9 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_light_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_light_card(&mut scope, &world, entity, &mut bus);
+        assert!(bus.is_empty());
 
         let del_tag = UiScope::action_tag("Light");
         assert!(
@@ -303,8 +345,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_light_card(&mut scope, &world, entity);
+        draw_light_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -329,10 +372,12 @@ mod tests {
 
         let mut tree = UiTree::new();
         let root = WidgetId::default();
+        let mut bus = ActionBus::new();
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_emissive_card(&mut scope, &world, missing);
+            draw_emissive_card(&mut scope, &world, missing, &mut bus);
         }
+        assert!(bus.is_empty());
         assert!(
             !tree
                 .iter()
@@ -341,7 +386,7 @@ mod tests {
 
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_emissive_card(&mut scope, &world, entity);
+            draw_emissive_card(&mut scope, &world, entity, &mut bus);
         }
         assert!(
             tree.iter()
@@ -361,8 +406,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_light_card(&mut scope, &world, entity);
+        draw_light_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree
@@ -379,8 +425,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_model_mesh_card(&mut scope, &world, entity);
+        draw_model_mesh_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -401,8 +448,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_model_mesh_card(&mut scope, &world, entity);
+        draw_model_mesh_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree
@@ -419,8 +467,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_shape_card(&mut scope, &world, entity);
+        draw_shape_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -441,8 +490,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_shape_card(&mut scope, &world, entity);
+        draw_shape_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree
@@ -475,7 +525,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_shape_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_shape_card(&mut scope, &world, entity, &mut bus);
 
         let del_tag = UiScope::action_tag("Shape");
         assert!(
@@ -512,10 +563,11 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
 
+        let mut bus = ActionBus::new();
         // First pass: render once to obtain ComboPill tag
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_shape_card(&mut scope, &world, entity);
+            draw_shape_card(&mut scope, &world, entity, &mut bus);
         }
 
         let combo_tag = tree
@@ -530,7 +582,7 @@ mod tests {
         tree2.active_combobox_tag = Some(combo_tag);
 
         let mut scope2 = UiScope::new(&mut tree2, root2);
-        draw_shape_card(&mut scope2, &world, entity);
+        draw_shape_card(&mut scope2, &world, entity, &mut bus);
 
         let has_chevron_up = tree2.iter().any(|(_, n)| {
             n.name.as_deref() == Some("ComboChevron") && n.text.as_deref() == Some("▴")
@@ -566,7 +618,8 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
-        draw_camera_rig_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_camera_rig_card(&mut scope, &world, entity, &mut bus);
 
         assert!(tree.has_node_named("CameraRigCard"));
         let del_tag = UiScope::action_tag("CameraRig");
@@ -575,7 +628,7 @@ mod tests {
         let mut empty_tree = UiTree::new();
         let empty_root = empty_tree.create_root().expect("Root node");
         let mut empty_scope = UiScope::new(&mut empty_tree, empty_root);
-        draw_camera_rig_card(&mut empty_scope, &world, empty);
+        draw_camera_rig_card(&mut empty_scope, &world, empty, &mut bus);
         assert!(!empty_tree.has_node_named("CameraRigCard"));
     }
 }

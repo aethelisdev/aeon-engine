@@ -90,12 +90,78 @@ impl<'a> UiScope<'a> {
             on_change(draft);
         }
     }
+
+    /// Evaluates `build` against a cloned local draft of `current` and invokes `on_change(current, updated)`
+    /// only when the edited value diverges from `current`.
+    ///
+    /// Enables snapshot-based declarative editing of `Clone + PartialEq` component models without
+    /// interior-mutable world borrows or intermediate UI bindings.
+    pub fn edit_snapshot<T: Clone + PartialEq>(
+        &mut self,
+        current: &T,
+        build: impl FnOnce(&mut Self, &mut T),
+        on_change: impl FnOnce(&T, T),
+    ) {
+        let mut draft = current.clone();
+        build(self, &mut draft);
+        if &draft != current {
+            on_change(current, draft);
+        }
+    }
+
+    /// Snapshot-editing variant of [`Self::edit_snapshot`] threading mutable `shared` state
+    /// sequentially into both `build` and `on_change` without borrow conflicts.
+    pub fn edit_snapshot_with<Shared, T: Clone + PartialEq>(
+        &mut self,
+        shared: &mut Shared,
+        current: &T,
+        build: impl FnOnce(&mut Self, &mut Shared, &mut T),
+        on_change: impl FnOnce(&mut Shared, &T, T),
+    ) {
+        let mut draft = current.clone();
+        build(self, shared, &mut draft);
+        if &draft != current {
+            on_change(shared, current, draft);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use irisui_core::{InteractionEvent, Point, Rect, UiTree, WidgetRole};
+
+    #[test]
+    fn test_edit_snapshot_invokes_callback_only_on_mutation() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root");
+        let mut scope = UiScope::new(&mut tree, root);
+        let base = ("initial".to_string(), 10_i32);
+        let mut calls = 0_u32;
+
+        scope.edit_snapshot(
+            &base,
+            |_s, draft| {
+                let _ = draft.1;
+            },
+            |_old, _new| calls += 1,
+        );
+        assert_eq!(calls, 0);
+
+        let mut captured = None;
+        scope.edit_snapshot(
+            &base,
+            |_s, draft| {
+                draft.0.push_str("_edited");
+                draft.1 = 25;
+            },
+            |old, new| {
+                assert_eq!(old.1, 10);
+                captured = Some(new);
+            },
+        );
+        assert_eq!(captured, Some(("initial_edited".to_string(), 25)));
+    }
 
     #[test]
     fn test_prop_val_and_on_any_change_scope_emit_without_manual_flags() {

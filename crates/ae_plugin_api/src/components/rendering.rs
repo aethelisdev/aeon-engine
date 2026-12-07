@@ -245,7 +245,7 @@ impl SpriteRenderer {
 }
 
 /// Level of Detail (LOD) model selection component based on camera distance.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LodGroup {
     /// LOD 0 model handle (High detail).
     pub lod_0: AssetHandle,

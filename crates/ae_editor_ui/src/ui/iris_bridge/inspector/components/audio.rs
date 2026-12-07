@@ -5,7 +5,10 @@
 //!
 //! Provides inspection cards for AudioSource and AudioListener components.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Opens the native audio file picker dialog and returns the selected file path string, if chosen.
 #[must_use]
@@ -29,10 +32,16 @@ pub fn draw_audio_source_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_audio::AudioSource, _>(entity, |audio| {
-            scope.card_panel("AudioSourceCard", |card| {
+    edit_component_with::<ae_audio::AudioSource>(
+        scope,
+        world,
+        entity,
+        "AudioSource",
+        action_bus,
+        |s, audio| {
+            s.card_panel("AudioSourceCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "AudioSource",
                     "Audio Source",
@@ -59,8 +68,8 @@ pub fn draw_audio_source_card(
                 card.prop_checkbox("Looping", &mut audio.looping);
                 card.prop_checkbox("Play on Start", &mut audio.play_on_start);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative Audio Listener component card into [`UiScope`] if present on [`ae_ecs::Entity`].
@@ -70,6 +79,7 @@ pub fn draw_audio_listener_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     world
         .inspect::<ae_audio::AudioListener, _>(entity, |_listener| {
@@ -109,11 +119,16 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node must exist");
 
+        let mut bus = ActionBus::new();
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_audio_source_card(&mut scope, &world, entity);
+            draw_audio_source_card(&mut scope, &world, entity, &mut bus);
             scope.finish_layout(Rect::new(0.0, 0.0, 300.0, 600.0));
         }
+        assert!(
+            bus.is_empty(),
+            "Initial AudioSource render must not emit actions"
+        );
 
         let del_tag = UiScope::action_tag("AudioSource");
         assert!(
@@ -157,13 +172,29 @@ mod tests {
 
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_audio_source_card(&mut scope, &world, entity);
+            draw_audio_source_card(&mut scope, &world, entity, &mut bus);
+        }
+        let actions: Vec<_> = bus.drain().collect();
+        assert_eq!(
+            actions.len(),
+            1,
+            "Clicking AudioPlayToggleBtn must emit one ModifyComponent action"
+        );
+        match &actions[0] {
+            EngineUiAction::ModifyComponent(e, name, bytes) => {
+                assert_eq!(*e, entity);
+                assert_eq!(*name, "AudioSource");
+                let decoded: ae_audio::AudioSource =
+                    postcard::from_bytes(bytes).expect("AudioSource payload must decode");
+                world.insert_one(entity, decoded).unwrap();
+            }
+            other => panic!("Unexpected action: {other:?}"),
         }
         assert!(
             world
                 .inspect::<ae_audio::AudioSource, _>(entity, |a| a.is_playing)
                 .unwrap(),
-            "Clicking AudioPlayToggleBtn must toggle is_playing in-place to true"
+            "Applying AudioPlayToggleBtn ModifyComponent payload must toggle is_playing to true"
         );
 
         // Test in-place audio file path selection and undo snapshotting
@@ -188,7 +219,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_audio_listener_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_audio_listener_card(&mut scope, &world, entity, &mut bus);
 
         let del_tag = UiScope::action_tag("AudioListener");
         assert!(
@@ -204,8 +236,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_audio_source_card(&mut scope, &world, entity);
+        draw_audio_source_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -237,8 +270,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_audio_source_card(&mut scope, &world, entity);
+        draw_audio_source_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree
@@ -255,8 +289,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_audio_listener_card(&mut scope, &world, entity);
+        draw_audio_listener_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -277,8 +312,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_audio_listener_card(&mut scope, &world, entity);
+        draw_audio_listener_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree

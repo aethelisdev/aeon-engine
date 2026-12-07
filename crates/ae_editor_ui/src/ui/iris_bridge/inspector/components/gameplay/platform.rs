@@ -5,7 +5,10 @@
 //!
 //! Provides a declarative inspector card for waypoint-driven moving platforms.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Renders the declarative Moving Platform component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
@@ -14,10 +17,16 @@ pub fn draw_moving_platform_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::MovingPlatform, _>(entity, |plat| {
-            scope.card_panel("MovingPlatformCard", |card| {
+    edit_component_with::<ae_plugin_api::MovingPlatform>(
+        scope,
+        world,
+        entity,
+        "MovingPlatform",
+        action_bus,
+        |s, plat| {
+            s.card_panel("MovingPlatformCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "MovingPlatform",
                     "Moving Platform",
@@ -27,8 +36,8 @@ pub fn draw_moving_platform_card(
                 card.prop_f32("Speed (m/s):", &mut plat.speed, 0.0..=100.0, 0.1);
                 card.prop_vec3("Target Pos:", &mut plat.target_position, 0.1, None);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -43,7 +52,8 @@ mod tests {
         let root = tree.create_root().expect("Root node");
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_moving_platform_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_moving_platform_card(&mut scope, &world, entity, &mut bus);
 
         let del_tag = UiScope::action_tag("MovingPlatform");
         assert!(tree.iter().any(|(_, n)| n.tag == del_tag));
@@ -61,8 +71,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_moving_platform_card(&mut scope, &world, entity);
+        draw_moving_platform_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.has_node_named("MovingPlatformCard"),
@@ -81,8 +92,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_moving_platform_card(&mut scope, &world, entity);
+        draw_moving_platform_card(&mut scope, &world, entity, &mut bus);
 
         assert_eq!(
             tree.len(),

@@ -219,7 +219,15 @@ impl RuntimeSession {
             !self.sim.state_manager.is_paused(),
         );
         if !self.sim.physics_sync_dirty {
+            let rev_before = self.core.world.structural_revision();
             ae_transform::clear_transform_dirty(&mut self.core.world);
+            if self.core.world.structural_revision() != rev_before {
+                self.render
+                    .render_state
+                    .gpu_scene
+                    .tracker
+                    .acknowledge_marker_cleanup(self.core.world.structural_revision());
+            }
         }
 
         let is_paused = self.sim.state_manager.is_paused();

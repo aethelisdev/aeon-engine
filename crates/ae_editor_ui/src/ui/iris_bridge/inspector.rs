@@ -9,6 +9,7 @@
 pub mod add_menu;
 pub mod appearance;
 pub mod color_picker_popup;
+pub mod component_edit;
 pub mod components;
 pub mod footer;
 pub mod header;

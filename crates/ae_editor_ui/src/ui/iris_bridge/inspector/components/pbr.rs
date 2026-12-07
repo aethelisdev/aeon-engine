@@ -7,7 +7,10 @@
 //! and [`ae_plugin_api::ReflectionProbe`], supporting in-place property editing, dropdown
 //! mappers, clear-coat/anisotropy/detail lobes, and automatic cubemap recapture triggers.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 const SHADING_MODEL_LABELS: [&str; 5] = [
     "Default Lit",
@@ -139,10 +142,16 @@ pub fn draw_pbr_material_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::PbrMaterial, _>(entity, |mat| {
-            scope.card_panel("PbrMaterialCard", |card| {
+    edit_component_with::<ae_plugin_api::PbrMaterial>(
+        scope,
+        world,
+        entity,
+        "PbrMaterial",
+        action_bus,
+        |s, mat| {
+            s.card_panel("PbrMaterialCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "PbrMaterial",
                     "PBR Material",
@@ -151,8 +160,8 @@ pub fn draw_pbr_material_card(
                 ));
                 draw_pbr_material_properties(card, mat);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative [`ae_plugin_api::ReflectionProbe`] component card into [`UiScope`].
@@ -160,10 +169,16 @@ pub fn draw_reflection_probe_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::ReflectionProbe, _>(entity, |probe| {
-            scope.card_panel("ReflectionProbeCard", |card| {
+    edit_component_with::<ae_plugin_api::ReflectionProbe>(
+        scope,
+        world,
+        entity,
+        "ReflectionProbe",
+        action_bus,
+        |s, probe| {
+            s.card_panel("ReflectionProbeCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "ReflectionProbe",
                     "Reflection Probe",
@@ -198,8 +213,8 @@ pub fn draw_reflection_probe_card(
                 );
                 card.prop_checkbox("Recapture (Dirty)", &mut probe.dirty);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -221,12 +236,14 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_pbr_material_card(&mut scope, &world, mat_entity);
-        draw_reflection_probe_card(&mut scope, &world, probe_entity);
+        draw_pbr_material_card(&mut scope, &world, mat_entity, &mut bus);
+        draw_reflection_probe_card(&mut scope, &world, probe_entity, &mut bus);
         // Negative/empty entity checks: must silently emit zero cards when components are absent.
-        draw_pbr_material_card(&mut scope, &world, empty_entity);
-        draw_reflection_probe_card(&mut scope, &world, empty_entity);
+        draw_pbr_material_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_reflection_probe_card(&mut scope, &world, empty_entity, &mut bus);
+        assert!(bus.is_empty());
 
         assert!(
             tree.iter()

@@ -9,6 +9,7 @@
 
 use super::paused_fields::draw_paused_snapshot_section;
 use super::schema_fields::{SchemaEditContext, draw_attachment_property_schema};
+use crate::ui::iris_bridge::inspector::component_edit::emit_component_modify;
 use crate::ui::scripting_types::ScriptInspectorAction;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{ScriptAttachment, ScriptLanguageKind, ScriptStack};
@@ -67,27 +68,44 @@ fn status_badge_info(status: &ScriptRuntimeStatus, reloads: u32) -> (&'static st
 /// Renders the declarative [`ScriptStack`] component card for `ctx.entity` if attached.
 pub fn draw_script_stack_card(scope: &mut UiScope<'_>, ctx: &mut ScriptStackUiContext<'_>) {
     ctx.world
-        .mutate::<ScriptStack, _>(ctx.entity, |stack| {
-            scope.card_panel("ScriptStackCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "ScriptStack",
-                    "Script Stack",
-                    "📜",
-                    Color::rgba(0.0, 0.78, 0.96, 1.0),
-                ));
-                render_stack_toolbar(card, stack.entries.len(), ctx);
-                card.when(stack.entries.is_empty(), |empty| {
-                    empty.label_desc(
-                        "EmptyScriptStackDesc",
-                        "No scripts attached. Click '+ Attach Script' to bind a .wasm or .rhai file.",
-                    );
-                });
-                card.editable_list(
-                    &mut stack.entries,
-                    |_, entry| entry.attachment_id,
-                    |entry_scope, entry, row| render_single_attachment(entry_scope, entry, row, ctx),
-                );
-            });
+        .inspect::<ScriptStack, _>(ctx.entity, |current| {
+            scope.edit_snapshot_with(
+                ctx,
+                current,
+                |s, ui_ctx, stack| {
+                    s.card_panel("ScriptStackCard", |card| {
+                        card.card_header_desc(UiScope::comp_card_desc(
+                            "ScriptStack",
+                            "Script Stack",
+                            "📜",
+                            Color::rgba(0.0, 0.78, 0.96, 1.0),
+                        ));
+                        render_stack_toolbar(card, stack.entries.len(), ui_ctx);
+                        card.when(stack.entries.is_empty(), |empty| {
+                            empty.label_desc(
+                                "EmptyScriptStackDesc",
+                                "No scripts attached. Click '+ Attach Script' to bind a .wasm or .rhai file.",
+                            );
+                        });
+                        card.editable_list(
+                            &mut stack.entries,
+                            |_, entry| entry.attachment_id,
+                            |entry_scope, entry, row| {
+                                render_single_attachment(entry_scope, entry, row, ui_ctx);
+                            },
+                        );
+                    });
+                },
+                |ui_ctx, _, updated| {
+                    ui_ctx
+                        .action_bus
+                        .as_deref_mut()
+                        .into_iter()
+                        .for_each(|bus| {
+                            emit_component_modify(ui_ctx.entity, "ScriptStack", &updated, bus);
+                        });
+                },
+            );
         })
         .ok();
 }

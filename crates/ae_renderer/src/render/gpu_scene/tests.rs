@@ -350,3 +350,96 @@ fn test_gpu_scene_delta_batch_merge_preserves_writes_across_skipped_renders() {
     assert_eq!(batch_a.instances[0].color, [0.0, 1.0, 0.0, 1.0]);
     assert!(batch_a.freed_slots.is_empty());
 }
+
+#[test]
+fn test_gpu_scene_tracker_preserves_incremental_fast_path_across_marker_cleanup() {
+    let mut world = World::new();
+    let entity = world.spawn((
+        Position::new(1.0, 2.0, 3.0),
+        Shape::Cube,
+        Color::white(),
+        PbrMaterial::default(),
+    ));
+    let assets = AssetManager::new();
+    let selected = HashSet::new();
+    let grid = SpatialGrid::new(4.0);
+    let mut tracker = GpuSceneTracker::default();
+    let mut delta = GpuSceneDeltaBatch::default();
+
+    // Frame 1: initial registration allocates slot 0.
+    let s1 = tracker.sync_from_world(
+        &GpuSceneSyncParams {
+            world: &world,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+            extra_dirty_entities: &[],
+        },
+        &mut delta,
+    );
+    assert!(s1.structural_scan);
+    let slot = tracker.allocator.slot_of(entity).expect("slot exists");
+
+    // Frame 2: attach TransformDirty + VisualDirty, sync, then strip markers & acknowledge cleanup.
+    if let Ok(pos) = world.get_mut::<Position>(entity) {
+        pos.x = 7.5;
+    }
+    if let Ok(col) = world.get_mut::<Color>(entity) {
+        *col = Color::new(1.0, 0.0, 0.0, 1.0);
+    }
+    let _ = world.insert_one(entity, TransformDirty);
+    let _ = world.insert_one(entity, VisualDirty);
+    let s2 = tracker.sync_from_world(
+        &GpuSceneSyncParams {
+            world: &world,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+            extra_dirty_entities: &[],
+        },
+        &mut delta,
+    );
+    assert_eq!(s2.dirty_updates, 1);
+    assert_eq!(delta.slots, vec![slot]);
+    assert_eq!(delta.instances[0].model_matrix[3][0], 7.5);
+    assert_eq!(delta.instances[0].color, [1.0, 0.0, 0.0, 1.0]);
+
+    let _ = world.remove_one::<TransformDirty>(entity);
+    tracker.clear_visual_dirty(&mut world);
+    tracker.acknowledge_marker_cleanup(world.structural_revision());
+
+    // Frame 3: clean idle frame must NOT trigger a full O(N) structural scan after marker cleanup.
+    let s3 = tracker.sync_from_world(
+        &GpuSceneSyncParams {
+            world: &world,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+            extra_dirty_entities: &[],
+        },
+        &mut delta,
+    );
+    assert!(!s3.structural_scan);
+    assert_eq!(s3.dirty_updates, 0);
+    assert!(delta.is_empty());
+
+    // Negative/boundary case: acknowledging a stale revision keeps structural_scan protection active.
+    tracker.acknowledge_marker_cleanup(0);
+    let _ = world.insert_one(entity, VisualDirty);
+    let _ = world.remove_one::<VisualDirty>(entity);
+    let s4 = tracker.sync_from_world(
+        &GpuSceneSyncParams {
+            world: &world,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+            extra_dirty_entities: &[],
+        },
+        &mut delta,
+    );
+    assert!(s4.structural_scan);
+}

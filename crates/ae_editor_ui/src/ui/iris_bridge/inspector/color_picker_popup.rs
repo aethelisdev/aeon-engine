@@ -10,6 +10,7 @@
 use super::appearance::appearance_color_swatch_tag;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Semantic tag for the floating 2D HSV Color Picker popup card container.
 pub const TAG_INSPECTOR_COLOR_PICKER_CARD: u64 =
@@ -36,12 +37,6 @@ const fn to_ecs_color(color: Color) -> ae_plugin_api::Color {
     }
 }
 
-fn map_some_rect(
-    (rect, action): (Rect, Option<EngineUiAction>),
-) -> (Option<Rect>, Option<EngineUiAction>) {
-    (Some(rect), action)
-}
-
 /// Constructs the [`ColorPickerPopupConfig`] for the Inspector floating 2D HSV Color Picker popup.
 #[must_use]
 pub fn inspector_color_picker_config() -> ColorPickerPopupConfig<'static> {
@@ -57,74 +52,71 @@ pub fn inspector_color_picker_config() -> ColorPickerPopupConfig<'static> {
     )
 }
 
-/// Renders the floating 2D HSV Color Picker popup bound directly to `entity`'s [`ae_plugin_api::Color`]
-/// component in-place when active in [`irisui::prelude::UiTree`], returning `(Option<Rect>, Option<EngineUiAction>)`.
+/// Renders the floating 2D HSV Color Picker popup bound read-only to `color` when active in
+/// [`irisui::prelude::UiTree`], emitting [`EngineUiAction::LiveUpdateColor`] during live drags
+/// and [`EngineUiAction::ModifyColor`] on commit onto `action_bus`.
 pub fn draw_entity_color_picker_popup(
     scope: &mut UiScope<'_>,
     entity: ae_ecs::Entity,
-    color: &mut ae_plugin_api::Color,
-) -> (Option<Rect>, Option<EngineUiAction>) {
-    scope
-        .scoped_color_picker_popup_rgba(
-            (&mut color.r, &mut color.g, &mut color.b, &mut color.a),
-            inspector_color_picker_config(),
-        )
-        .map(|resp| {
-            map_some_rect(resp.into_rect_and_commit(|old_c, new_c| {
-                EngineUiAction::ModifyColor(entity, to_ecs_color(old_c), to_ecs_color(new_c))
-            }))
-        })
-        .unwrap_or((None, None))
+    color: ae_plugin_api::Color,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) -> Option<Rect> {
+    scope.scoped_color_picker_popup_val(
+        action_bus,
+        Color::rgba(color.r, color.g, color.b, color.a),
+        inspector_color_picker_config(),
+        |bus, live| bus.emit(EngineUiAction::LiveUpdateColor(entity, to_ecs_color(live))),
+        |bus, old_c, new_c| {
+            bus.emit(EngineUiAction::ModifyColor(
+                entity,
+                to_ecs_color(old_c),
+                to_ecs_color(new_c),
+            ));
+        },
+    )
 }
 
 /// Renders the floating 2D HSV Color Picker popup when no [`ae_plugin_api::Color`] component
-/// is currently attached and the swatch popup tag is active, returning `(Option<Rect>, Option<EngineUiAction>)`.
+/// is currently attached and the swatch popup tag is active, emitting any commit onto `action_bus`.
 pub fn draw_detached_color_picker_popup(
     scope: &mut UiScope<'_>,
     selected_entity: Option<ae_ecs::Entity>,
-) -> (Option<Rect>, Option<EngineUiAction>) {
+    action_bus: &mut ActionBus<EngineUiAction>,
+) -> Option<Rect> {
     scope
         .scoped_color_picker_popup_detached(
             Color::rgba(0.60, 0.75, 0.95, 1.0),
             inspector_color_picker_config(),
         )
         .map(|resp| {
-            map_some_rect(resp.into_rect_and_opt_commit(|old_c, new_c| {
+            resp.into_rect_and_opt_commit(|old_c, new_c| {
                 selected_entity.map(|entity| {
                     EngineUiAction::ModifyColor(entity, to_ecs_color(old_c), to_ecs_color(new_c))
                 })
-            }))
+            })
         })
-        .unwrap_or((None, None))
+        .map(|(rect, act)| {
+            act.into_iter().for_each(|a| action_bus.emit(a));
+            rect
+        })
 }
 
 /// Builds the floating 2D HSV Color Picker popup for the currently active Inspector entity when active,
-/// mutating [`ae_plugin_api::Color`] live in-place and returning `(Option<Rect>, Option<EngineUiAction>)`.
-pub fn build_color_picker_popup_with_action(
-    scope: &mut UiScope<'_>,
-    world: &ae_ecs::World,
-    selected_entity: Option<ae_ecs::Entity>,
-) -> (Option<Rect>, Option<EngineUiAction>) {
-    selected_entity
-        .and_then(|ent| {
-            world
-                .mutate::<ae_plugin_api::Color, _>(ent, |color| {
-                    draw_entity_color_picker_popup(scope, ent, color)
-                })
-                .ok()
-        })
-        .unwrap_or_else(|| draw_detached_color_picker_popup(scope, selected_entity))
-}
-
-/// Builds the floating 2D HSV Color Picker popup for the currently active Inspector entity using declarative [`UiScope`].
-///
-/// Returns the screen-space bounding box of the constructed color picker popup, if active.
+/// emitting live drag and committed [`EngineUiAction`] commands onto `action_bus`.
 pub fn build_color_picker_popup(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     selected_entity: Option<ae_ecs::Entity>,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) -> Option<Rect> {
-    build_color_picker_popup_with_action(scope, world, selected_entity).0
+    selected_entity
+        .and_then(|ent| {
+            world
+                .get_copied::<ae_plugin_api::Color>(ent)
+                .ok()
+                .and_then(|color| draw_entity_color_picker_popup(scope, ent, color, action_bus))
+        })
+        .or_else(|| draw_detached_color_picker_popup(scope, selected_entity, action_bus))
 }
 
 #[cfg(test)]
@@ -170,7 +162,12 @@ mod tests {
 
         tree.open_popup(appearance_color_swatch_tag());
         let mut scope = UiScope::new(&mut tree, root);
-        build_color_picker_popup(&mut scope, &world, Some(entity));
+        let mut bus = ActionBus::new();
+        build_color_picker_popup(&mut scope, &world, Some(entity), &mut bus);
+        assert!(
+            bus.is_empty(),
+            "Opening popup without dragging must not emit updates"
+        );
 
         let popup_card = tree
             .iter()

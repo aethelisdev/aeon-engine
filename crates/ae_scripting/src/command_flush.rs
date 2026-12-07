@@ -12,7 +12,7 @@ use ae_light::Light;
 use ae_physics::PhysicsWorld;
 use ae_plugin_api::{
     CameraRig, Hidden, Name, PbrMaterial, Position, Rotation, Scale, TransformDirty, UiProgressBar,
-    UiText, Velocity,
+    UiText, Velocity, VisualDirty,
 };
 use ae_transform::{
     despawn_entity_recursive, parent_entity_keep_world_transform,
@@ -326,6 +326,7 @@ fn apply_component_and_platform_command(
                 mat.emissive_color = emissive_color;
                 mat.emissive_intensity = emissive_intensity;
             });
+            let _ = ctx.world.insert_one(entity, VisualDirty);
             report.world_mutated = true;
         }
         ScriptCommand::SetCameraFov { entity, fov_y } if ctx.world.contains(entity) => {

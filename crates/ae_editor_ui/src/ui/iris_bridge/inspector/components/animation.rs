@@ -5,7 +5,10 @@
 //!
 //! Provides inspection and playback feedback for AnimationPlayer components.
 
+use crate::ui::iris_bridge::inspector::component_edit::emit_component_modify;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 #[inline]
 const fn status_color(theme: Theme, state: ae_animation::AnimationState) -> Color {
@@ -23,44 +26,68 @@ pub fn draw_animation_player_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     world
-        .mutate::<ae_animation::AnimationPlayer, _>(entity, |player| {
-            scope.card_panel("AnimationPlayerCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "AnimationPlayer",
-                    "Animation Player",
-                    "🎬",
-                    Color::rgba(0.95, 0.45, 0.70, 1.0),
-                ));
-                card.labeled_status(
-                    "Status:",
-                    player.state.label(),
-                    status_color(card.theme(), player.state),
-                );
-                card.key_value("Clip", player.clip_name());
-                card.branch_ok(
-                    world.inspect::<ae_animation::Skeleton, _>(entity, |skel| skel.joints.len()),
-                    |card, joint_count| {
-                        card.key_value_number_named(
-                            "AnimSkeletonInfo",
-                            "Joints",
-                            joint_count as f64,
-                            0,
+        .inspect::<ae_animation::AnimationPlayer, _>(entity, |player| {
+            scope.edit_snapshot(
+                &(player.speed, player.looping),
+                |s, (speed, looping)| {
+                    s.card_panel("AnimationPlayerCard", |card| {
+                        card.card_header_desc(UiScope::comp_card_desc(
+                            "AnimationPlayer",
+                            "Animation Player",
+                            "🎬",
+                            Color::rgba(0.95, 0.45, 0.70, 1.0),
+                        ));
+                        card.labeled_status(
+                            "Status:",
+                            player.state.label(),
+                            status_color(card.theme(), player.state),
                         );
-                        card.key_value_number("Duration (s)", player.clip_duration() as f64, 2);
-                    },
-                    |card, _| {
-                        card.label_desc_colored(
-                            "AnimSkeletonInfo",
-                            "ℹ Static 3D Mesh (No Armature found)",
-                            card.theme().warning,
+                        card.key_value("Clip", player.clip_name());
+                        card.branch_ok(
+                            world.inspect::<ae_animation::Skeleton, _>(entity, |skel| {
+                                skel.joints.len()
+                            }),
+                            |card, joint_count| {
+                                card.key_value_number_named(
+                                    "AnimSkeletonInfo",
+                                    "Joints",
+                                    joint_count as f64,
+                                    0,
+                                );
+                                card.key_value_number(
+                                    "Duration (s)",
+                                    player.clip_duration() as f64,
+                                    2,
+                                );
+                            },
+                            |card, _| {
+                                card.label_desc_colored(
+                                    "AnimSkeletonInfo",
+                                    "ℹ Static 3D Mesh (No Armature found)",
+                                    card.theme().warning,
+                                );
+                            },
                         );
-                    },
-                );
-                card.prop_f32("Speed:", &mut player.speed, 0.0..=10.0, 0.05);
-                card.prop_checkbox("Looping", &mut player.looping);
-            });
+                        card.prop_f32("Speed:", speed, 0.0..=10.0, 0.05);
+                        card.prop_checkbox("Looping", looping);
+                    });
+                },
+                |_, (speed, looping)| {
+                    emit_component_modify(
+                        entity,
+                        "AnimationPlayer",
+                        &ae_animation::AnimationPlayer {
+                            speed,
+                            looping,
+                            ..player.clone()
+                        },
+                        action_bus,
+                    );
+                },
+            );
         })
         .ok();
 }
@@ -77,7 +104,9 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_animation_player_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_animation_player_card(&mut scope, &world, entity, &mut bus);
+        assert!(bus.is_empty());
 
         let del_tag = UiScope::action_tag("AnimationPlayer");
         assert!(
@@ -98,8 +127,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_animation_player_card(&mut scope, &world, entity);
+        draw_animation_player_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -142,8 +172,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_animation_player_card(&mut scope, &world, entity);
+        draw_animation_player_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree

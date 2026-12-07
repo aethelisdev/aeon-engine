@@ -11,8 +11,11 @@
 //! - `UiButton`: Interactive button with enable/disable checkbox
 //! - `UiImage`: Sprite image display with slice mode label
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use ae_ui::UiTextAlignment;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Maps [`UiTextAlignment`] enum variant to combo dropdown selection index.
 #[inline]
@@ -64,17 +67,28 @@ pub fn draw_ui_element_card(
     _scope: &mut UiScope<'_>,
     _world: &ae_ecs::World,
     _entity: ae_ecs::Entity,
+    _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     // Handled as the primary 2D Screen Transform card at the top of the Inspector
 }
 
 /// Renders the declarative UI Background Panel component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Modifies border width and corner radius in-place via [`UiScope::prop_f32`] with zero intermediate variable plumbing.
-pub fn draw_ui_panel_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::UiPanel, _>(entity, |p| {
-            scope.card_panel("UiPanelCard", |card| {
+/// Emits [`EngineUiAction::ModifyComponent`] when border width or corner radius change.
+pub fn draw_ui_panel_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::UiPanel>(
+        scope,
+        world,
+        entity,
+        "UiPanel",
+        action_bus,
+        |s, p| {
+            s.card_panel("UiPanelCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "UiPanel",
                     "UI Background Panel",
@@ -84,17 +98,27 @@ pub fn draw_ui_panel_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity
                 card.prop_f32("Border Width:", &mut p.border_width, 0.0..=50.0, 0.5);
                 card.prop_f32("Corner Radius:", &mut p.corner_radius, 0.0..=100.0, 0.5);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative UI Text Label component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Modifies text string, font size, and text alignment in-place with zero intermediate variable plumbing.
-pub fn draw_ui_text_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::UiText, _>(entity, |t| {
-            scope.card_panel("UiTextCard", |card| {
+/// Emits [`EngineUiAction::ModifyComponent`] when text string, font size, or alignment change.
+pub fn draw_ui_text_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::UiText>(
+        scope,
+        world,
+        entity,
+        "UiText",
+        action_bus,
+        |s, t| {
+            s.card_panel("UiTextCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "UiText",
                     "UI Text Label",
@@ -112,21 +136,27 @@ pub fn draw_ui_text_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity:
                     index_to_alignment,
                 );
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative UI Progress Bar component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Modifies min, max, and current value scrubbers with visual bar rendering and zero intermediate variable plumbing.
+/// Emits [`EngineUiAction::ModifyComponent`] when min, max, or current value change.
 pub fn draw_ui_progress_bar_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::UiProgressBar, _>(entity, |pb| {
-            scope.card_panel("UiProgressBarCard", |card| {
+    edit_component_with::<ae_plugin_api::UiProgressBar>(
+        scope,
+        world,
+        entity,
+        "UiProgressBar",
+        action_bus,
+        |s, pb| {
+            s.card_panel("UiProgressBarCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "UiProgressBar",
                     "UI Progress Bar",
@@ -145,17 +175,27 @@ pub fn draw_ui_progress_bar_card(
                     card.theme().accent,
                 );
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative Interactive Button component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Modifies button enabled state in-place with zero intermediate variable plumbing.
-pub fn draw_ui_button_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::UiButton, _>(entity, |b| {
-            scope.card_panel("UiButtonCard", |card| {
+/// Emits [`EngineUiAction::ModifyComponent`] when button enabled state changes.
+pub fn draw_ui_button_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::UiButton>(
+        scope,
+        world,
+        entity,
+        "UiButton",
+        action_bus,
+        |s, b| {
+            s.card_panel("UiButtonCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "UiButton",
                     "Interactive Button",
@@ -164,14 +204,19 @@ pub fn draw_ui_button_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entit
                 ));
                 card.prop_checkbox("Enabled", &mut b.is_enabled);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative UI Sprite Image component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Displays the active sprite slice mode with zero intermediate variable plumbing.
-pub fn draw_ui_image_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
+pub fn draw_ui_image_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    _action_bus: &mut ActionBus<EngineUiAction>,
+) {
     scope.card_panel_desc_when_ok(
         "UiImageCard",
         UiScope::comp_card_desc(
@@ -207,9 +252,10 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("root node");
 
+        let mut bus = ActionBus::new();
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_ui_panel_card(&mut scope, &world, entity);
+            draw_ui_panel_card(&mut scope, &world, entity, &mut bus);
         }
 
         // Verify direct in-place mutation
@@ -234,7 +280,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_panel_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_panel_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -259,7 +306,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_text_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_text_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -290,7 +338,9 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_progress_bar_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_progress_bar_card(&mut scope, &world, entity, &mut bus);
+        assert!(bus.is_empty());
 
         assert!(
             tree.iter()
@@ -325,7 +375,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_progress_bar_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_progress_bar_card(&mut scope, &world, entity, &mut bus);
         assert!(
             tree.iter()
                 .any(|(_, n)| n.name.as_deref() == Some("UiProgressBarCard"))
@@ -343,9 +394,10 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("root node");
 
+        let mut bus = ActionBus::new();
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_ui_button_card(&mut scope, &world, entity);
+            draw_ui_button_card(&mut scope, &world, entity, &mut bus);
         }
 
         {
@@ -367,7 +419,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_button_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_button_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -391,7 +444,8 @@ mod tests {
         },));
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_image_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_image_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()

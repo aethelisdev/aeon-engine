@@ -144,6 +144,9 @@ pub fn process_ui_actions(engine: &mut EditorSession, actions: Vec<EngineUiActio
     if full_ui_invalidate {
         engine.ui.invalidate_all();
     }
+    if physics_dirty || full_ui_invalidate {
+        engine.window.window.request_redraw();
+    }
     physics_dirty
 }
 
@@ -486,6 +489,10 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             push_property_undo(&mut engine.editor, ent, changed, || {
                 ae_editor::undo_redo::Property::Name(old, new_name)
             });
+            (false, true)
+        }
+        EngineUiAction::LiveUpdateColor(ent, color) => {
+            scene_comp::modify_color(&mut engine.core.world, ent, color);
             (false, true)
         }
         EngineUiAction::ModifyColor(ent, old, color) => {

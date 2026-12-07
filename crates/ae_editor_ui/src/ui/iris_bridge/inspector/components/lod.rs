@@ -5,7 +5,10 @@
 //!
 //! Provides inspection and distance threshold visualization for `📊 LodGroup` components.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Returns the static summary string for LOD slots availability without heap allocations.
 #[inline]
@@ -22,10 +25,20 @@ pub const fn lod_slots_text(has_lod1: bool, has_lod2: bool) -> &'static str {
 /// Renders the declarative Level of Detail (LOD) Group component card with slots and distance thresholds.
 ///
 /// Modifies `threshold_1` and `threshold_2` in-place via [`UiScope::prop_f32`] with zero heap allocations.
-pub fn draw_lod_group_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::LodGroup, _>(entity, |lod| {
-            scope.card_panel("LodGroupCard", |card| {
+pub fn draw_lod_group_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::LodGroup>(
+        scope,
+        world,
+        entity,
+        "LodGroup",
+        action_bus,
+        |s, lod| {
+            s.card_panel("LodGroupCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "LodGroup",
                     "LOD Group",
@@ -65,8 +78,8 @@ pub fn draw_lod_group_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entit
 
                 card.prop_f32("LOD 1 ➔ 2 (m):", &mut lod.threshold_2, 5.0..=200.0, 1.0);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -81,7 +94,9 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_lod_group_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_lod_group_card(&mut scope, &world, entity, &mut bus);
+        assert!(bus.is_empty());
 
         let del_tag = UiScope::action_tag("LodGroup");
         assert!(
@@ -104,7 +119,9 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_lod_group_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_lod_group_card(&mut scope, &world, entity, &mut bus);
+        assert!(bus.is_empty());
 
         assert!(
             tree.iter()
@@ -148,7 +165,9 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_lod_group_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_lod_group_card(&mut scope, &world, entity, &mut bus);
+        assert!(bus.is_empty());
 
         assert!(
             !tree

@@ -31,9 +31,10 @@ fn test_ui_transform_card_declarative_structure() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        build_ui_transform_card(&mut scope, &world, entity);
+        build_ui_transform_card(&mut scope, &world, entity, &mut bus);
     }
 
     // Delete button tag
@@ -71,9 +72,10 @@ fn test_ui_panel_card_declarative_structure() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_panel_card(&mut scope, &world, entity);
+        draw_ui_panel_card(&mut scope, &world, entity, &mut bus);
     }
 
     let has_delete = tree
@@ -107,9 +109,10 @@ fn test_ui_text_card_declarative_structure() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_text_card(&mut scope, &world, entity);
+        draw_ui_text_card(&mut scope, &world, entity, &mut bus);
     }
 
     let has_delete = tree
@@ -138,9 +141,10 @@ fn test_ui_progress_bar_card_declarative_structure() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_progress_bar_card(&mut scope, &world, entity);
+        draw_ui_progress_bar_card(&mut scope, &world, entity, &mut bus);
     }
 
     let has_delete = tree
@@ -172,9 +176,10 @@ fn test_ui_button_card_declarative_structure() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_button_card(&mut scope, &world, entity);
+        draw_ui_button_card(&mut scope, &world, entity, &mut bus);
     }
 
     let has_delete = tree
@@ -199,9 +204,10 @@ fn test_ui_image_card_declarative_structure() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_image_card(&mut scope, &world, entity);
+        draw_ui_image_card(&mut scope, &world, entity, &mut bus);
     }
 
     let has_delete = tree
@@ -234,11 +240,12 @@ fn test_ui_controls_declarative_structure() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_slider_card(&mut scope, &world, entity);
-        draw_ui_checkbox_card(&mut scope, &world, entity);
-        draw_ui_text_input_card(&mut scope, &world, entity);
+        draw_ui_slider_card(&mut scope, &world, entity, &mut bus);
+        draw_ui_checkbox_card(&mut scope, &world, entity, &mut bus);
+        draw_ui_text_input_card(&mut scope, &world, entity, &mut bus);
     }
 
     let has_slider_del = tree
@@ -283,11 +290,12 @@ fn test_ui_hud_tags_declarative_structure() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        draw_player_health_bar_tag_card(&mut scope, &world, entity);
-        draw_score_display_tag_card(&mut scope, &world, entity);
-        draw_reticle_tag_card(&mut scope, &world, entity);
+        draw_player_health_bar_tag_card(&mut scope, &world, entity, &mut bus);
+        draw_score_display_tag_card(&mut scope, &world, entity, &mut bus);
+        draw_reticle_tag_card(&mut scope, &world, entity, &mut bus);
     }
 
     let has_health_del = tree
@@ -334,12 +342,13 @@ fn test_ui_element_and_layout_group_cards_declarative_structure() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
         // Note: draw_ui_element_card is a documented no-op because UiElement is rendered
         // as the primary 2D Screen Transform card via build_ui_transform_card at the top
-        draw_ui_element_card(&mut scope, &world, entity);
-        draw_ui_layout_group_card(&mut scope, &world, entity);
+        draw_ui_element_card(&mut scope, &world, entity, &mut bus);
+        draw_ui_layout_group_card(&mut scope, &world, entity, &mut bus);
     }
 
     let has_layout_del = tree
@@ -376,23 +385,25 @@ fn test_ui_canvas_cards_missing_components_safely_ignored() {
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
+    let mut bus = ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        build_ui_transform_card(&mut scope, &world, empty_entity);
-        draw_ui_element_card(&mut scope, &world, empty_entity);
-        draw_ui_panel_card(&mut scope, &world, empty_entity);
-        draw_ui_text_card(&mut scope, &world, empty_entity);
-        draw_ui_progress_bar_card(&mut scope, &world, empty_entity);
-        draw_ui_button_card(&mut scope, &world, empty_entity);
-        draw_ui_image_card(&mut scope, &world, empty_entity);
-        draw_ui_slider_card(&mut scope, &world, empty_entity);
-        draw_ui_checkbox_card(&mut scope, &world, empty_entity);
-        draw_ui_text_input_card(&mut scope, &world, empty_entity);
-        draw_ui_layout_group_card(&mut scope, &world, empty_entity);
-        draw_player_health_bar_tag_card(&mut scope, &world, empty_entity);
-        draw_score_display_tag_card(&mut scope, &world, empty_entity);
-        draw_reticle_tag_card(&mut scope, &world, empty_entity);
+        build_ui_transform_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_element_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_panel_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_text_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_progress_bar_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_button_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_image_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_slider_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_checkbox_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_text_input_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_ui_layout_group_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_player_health_bar_tag_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_score_display_tag_card(&mut scope, &world, empty_entity, &mut bus);
+        draw_reticle_tag_card(&mut scope, &world, empty_entity, &mut bus);
     }
+    assert!(bus.is_empty());
 
     assert_eq!(
         tree.len(),

@@ -6,7 +6,10 @@
 //! Provides the declarative `PhysicsMaterial` inspector card implementing declarative UI rendering, surface type
 //! combobox with preset action button, and friction / restitution numeric controls with two-way data-binding.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Maps a [`ae_plugin_api::SurfaceType`] variant to its zero-based dropdown option index.
 #[inline]
@@ -48,10 +51,16 @@ pub fn draw_physics_material_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::PhysicsMaterial, _>(entity, |m| {
-            scope.card_panel("PhysicsMaterialCard", |card| {
+    edit_component_with::<ae_plugin_api::PhysicsMaterial>(
+        scope,
+        world,
+        entity,
+        "PhysicsMaterial",
+        action_bus,
+        |s, m| {
+            s.card_panel("PhysicsMaterialCard", |card| {
                 card.card_header_desc(
                     CardHeaderDescriptor::new("Physics Material")
                         .icon("🧱")
@@ -74,8 +83,8 @@ pub fn draw_physics_material_card(
                 card.prop_f32("Friction:", &mut m.friction, 0.0..=100.0, 0.05);
                 card.prop_f32("Restitution:", &mut m.restitution, 0.0..=1.0, 0.05);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -94,7 +103,8 @@ mod tests {
         },));
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_physics_material_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_physics_material_card(&mut scope, &world, entity, &mut bus);
 
         let has_del = tree
             .iter()
@@ -132,9 +142,10 @@ mod tests {
             surface_type: ae_plugin_api::SurfaceType::Rubber,
         },));
 
+        let mut bus = ActionBus::new();
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_physics_material_card(&mut scope, &world, entity);
+            draw_physics_material_card(&mut scope, &world, entity, &mut bus);
             scope.finish_layout(Rect::new(0.0, 0.0, 300.0, 600.0));
         }
 
@@ -152,7 +163,24 @@ mod tests {
 
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_physics_material_card(&mut scope, &world, entity);
+            draw_physics_material_card(&mut scope, &world, entity, &mut bus);
+        }
+        let actions: Vec<_> = bus.drain().collect();
+        assert_eq!(
+            actions.len(),
+            1,
+            "Clicking PresetBtn must emit ModifyComponent"
+        );
+        if let EngineUiAction::ModifyComponent(e, name, bytes) = &actions[0] {
+            assert_eq!(*e, entity);
+            assert_eq!(*name, "PhysicsMaterial");
+            ae_plugin_api::engine_component_registry()
+                .get_by_name(name)
+                .expect("PhysicsMaterial must be registered")
+                .apply(&mut world, entity, bytes)
+                .unwrap();
+        } else {
+            panic!("Expected ModifyComponent, got {:?}", actions[0]);
         }
 
         let expected =
@@ -203,7 +231,8 @@ mod tests {
             let entity = world.spawn((ae_plugin_api::PhysicsMaterial::from_preset(surface),));
 
             let mut scope = UiScope::new(&mut tree, root);
-            draw_physics_material_card(&mut scope, &world, entity);
+            let mut bus = ActionBus::new();
+            draw_physics_material_card(&mut scope, &world, entity, &mut bus);
 
             let has_card = tree
                 .iter()
@@ -224,7 +253,8 @@ mod tests {
         let entity = world.spawn(());
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_physics_material_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_physics_material_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree

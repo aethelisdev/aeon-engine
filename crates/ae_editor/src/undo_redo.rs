@@ -212,7 +212,10 @@ impl Command {
                         if let Some(handler) = registry.get_by_name(type_name) {
                             let _ = handler.apply(world, *entity, old_data);
                         }
-                        let _ = world.insert_one(*entity, ae_plugin_api::TransformDirty);
+                        let _ = world.insert(
+                            *entity,
+                            (ae_plugin_api::TransformDirty, ae_plugin_api::VisualDirty),
+                        );
                     }
                     Property::Position(old, _) => {
                         let _ = world.insert_one(*entity, *old);
@@ -233,7 +236,7 @@ impl Command {
                         let _ = world.insert_one(*entity, *old);
                     }
                     Property::Color(old, _) => {
-                        let _ = world.insert_one(*entity, *old);
+                        let _ = world.insert(*entity, (*old, ae_plugin_api::VisualDirty));
                     }
                 }
                 None
@@ -282,7 +285,10 @@ impl Command {
                         if let Some(handler) = registry.get_by_name(type_name) {
                             let _ = handler.apply(world, *entity, new_data);
                         }
-                        let _ = world.insert_one(*entity, ae_plugin_api::TransformDirty);
+                        let _ = world.insert(
+                            *entity,
+                            (ae_plugin_api::TransformDirty, ae_plugin_api::VisualDirty),
+                        );
                     }
                     Property::Position(_, new) => {
                         let _ = world.insert_one(*entity, *new);
@@ -303,7 +309,7 @@ impl Command {
                         let _ = world.insert_one(*entity, *new);
                     }
                     Property::Color(_, new) => {
-                        let _ = world.insert_one(*entity, *new);
+                        let _ = world.insert(*entity, (*new, ae_plugin_api::VisualDirty));
                     }
                 }
                 None

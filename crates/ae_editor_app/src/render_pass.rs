@@ -83,7 +83,15 @@ impl EditorSession {
         self.window.profiler.render_prep.spatial_grid_ms = prepared.spatial_grid_ms;
         self.window.profiler.render_prep.scene_extract_ms = prepared.scene_extract_ms;
         if !self.sim.physics_sync_dirty {
+            let rev_before = self.core.world.structural_revision();
             ae_transform::clear_transform_dirty(&mut self.core.world);
+            if self.core.world.structural_revision() != rev_before {
+                self.render
+                    .render_state
+                    .gpu_scene
+                    .tracker
+                    .acknowledge_marker_cleanup(self.core.world.structural_revision());
+            }
         }
         let is_2d = prepared.is_2d;
         let render_enabled = prepared.render_enabled;

@@ -6,7 +6,9 @@
 //! Renders the 3D Position, Rotation Euler, and Scale axes using high-level
 //! declarative [`UiScope`] cards and property row primitives.
 
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Renders the `📐 Transform` card declaratively by mutating `Position`, `Rotation`, and `Scale` in-place
 /// without intermediate `let` variables or heap allocations.
@@ -40,23 +42,41 @@ pub fn draw_transform_card(
     });
 }
 
-/// Builds the `📐 Transform` card declaratively in the `UiTree`.
-///
-/// Encapsulates the entire Transform inspector interface within a pure declarative [`UiScope`]
-/// container hierarchy, managing flex layout, hover states, caret blinking, and Select-All highlight
-/// capsules without manual coordinate arithmetic or imperative target buffers.
+/// Renders the `📐 Transform` card declaratively from read-only ECS inspection and emits
+/// [`EngineUiAction::LiveUpdatePosition`] / [`EngineUiAction::LiveUpdateRotation`] /
+/// [`EngineUiAction::LiveUpdateScale`] onto `action_bus` only for changed axes.
 pub fn build_transform_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     world
-        .mutate::<ae_plugin_api::Position, _>(entity, |p| {
+        .inspect::<ae_plugin_api::Position, _>(entity, |p| {
             world
-                .mutate::<ae_plugin_api::Rotation, _>(entity, |r| {
+                .inspect::<ae_plugin_api::Rotation, _>(entity, |r| {
                     world
-                        .mutate::<ae_plugin_api::Scale, _>(entity, |s| {
-                            draw_transform_card(scope, p, r, s);
+                        .inspect::<ae_plugin_api::Scale, _>(entity, |s| {
+                            scope.edit_snapshot(
+                                &(*p, *r, *s),
+                                |card_scope, (dp, dr, ds)| {
+                                    draw_transform_card(card_scope, dp, dr, ds);
+                                },
+                                |(op, or, os), (np, nr, ns)| {
+                                    if np != *op {
+                                        action_bus
+                                            .emit(EngineUiAction::LiveUpdatePosition(entity, np));
+                                    }
+                                    if nr != *or {
+                                        action_bus
+                                            .emit(EngineUiAction::LiveUpdateRotation(entity, nr));
+                                    }
+                                    if ns != *os {
+                                        action_bus
+                                            .emit(EngineUiAction::LiveUpdateScale(entity, ns));
+                                    }
+                                },
+                            );
                         })
                         .ok();
                 })
@@ -84,8 +104,10 @@ mod tests {
         ));
 
         let mut scope = UiScope::new(&mut tree, root);
-        build_transform_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        build_transform_card(&mut scope, &world, entity, &mut bus);
         scope.finish_layout(Rect::new(6.0, 10.0, 308.0, 300.0));
+        assert!(bus.is_empty(), "Idle frame must emit zero actions");
 
         // Declarative assertions (zero imperative loop or let boilerplate)
         tree.assert_node_exists("TransformCard");
@@ -135,7 +157,8 @@ mod tests {
 
         // 1. Render in a standard narrow card (308px)
         let mut scope_narrow = UiScope::new(&mut tree, root);
-        build_transform_card(&mut scope_narrow, &world, entity);
+        let mut bus = ActionBus::new();
+        build_transform_card(&mut scope_narrow, &world, entity, &mut bus);
         scope_narrow.finish_layout(Rect::new(6.0, 10.0, 308.0, 300.0));
 
         // Verify all 3 rows have identical X coordinates (column aligned) declaratively
@@ -161,7 +184,7 @@ mod tests {
         let mut tree_wide = UiTree::new();
         let root_wide = tree_wide.create_root().expect("Root must be created");
         let mut scope_wide = UiScope::new(&mut tree_wide, root_wide);
-        build_transform_card(&mut scope_wide, &world, entity);
+        build_transform_card(&mut scope_wide, &world, entity, &mut bus);
         scope_wide.finish_layout(Rect::new(6.0, 10.0, 600.0, 300.0));
 
         // In the wide card, the inputs must REMAIN at the exact same left-aligned X position
@@ -207,7 +230,8 @@ mod tests {
         tree.event_state.set_cached_euler(rot_tag, euler);
 
         let mut scope = UiScope::new(&mut tree, root);
-        build_transform_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        build_transform_card(&mut scope, &world, entity, &mut bus);
 
         tree.assert_node_text("NumText_Rotation_X", "X: -34.0");
         tree.assert_node_text("NumText_Rotation_Y", "Y: 120.0");
@@ -229,7 +253,8 @@ mod tests {
         let pos_base = scope.tag_for("Position");
         let rot_base = scope.tag_for("Rotation");
         let scale_base = scope.tag_for("Scale");
-        build_transform_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        build_transform_card(&mut scope, &world, entity, &mut bus);
 
         let pairs = [
             ("NumBox_Position_X", property_vec3_axis_tag(pos_base, 0)),

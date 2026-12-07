@@ -12,9 +12,12 @@
 //! - Alpha (opacity scalar scrubber)
 //! - Visibility toggle checkbox
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{UiAnchor, UiElement};
 use irisui::prelude::*;
 use irisui::widgets::declarative::scope::ComboRowLayout;
+use irisui::workbench::ActionBus;
 
 /// Converts a [`UiAnchor`] enum variant into its zero-based combobox dropdown index.
 #[inline]
@@ -108,17 +111,21 @@ pub fn draw_ui_transform_card(scope: &mut UiScope<'_>, u: &mut UiElement) {
     });
 }
 
-/// Builds the `📐 2D Screen Transform` card inside the declarative [`UiScope`].
+/// Builds the `📐 2D Screen Transform` card inside [`UiScope`] and dispatches any edit onto `action_bus`.
 pub fn build_ui_transform_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<UiElement, _>(entity, |u| {
-            draw_ui_transform_card(scope, u);
-        })
-        .ok();
+    edit_component_with::<UiElement>(
+        scope,
+        world,
+        entity,
+        UI_ELEMENT_COMPONENT_NAME,
+        action_bus,
+        draw_ui_transform_card,
+    );
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ fn test_inspector_empty_selection_renders_placeholder() {
         &world,
         None,
         &mut String::new(),
+        &mut irisui::workbench::ActionBus::new(),
     );
 
     let has_empty_label = tree
@@ -50,7 +51,15 @@ fn test_inspector_3d_entity_renders_transform_and_appearance() {
         scope
             .panel("InspectorTestHost")
             .bounds(Rect::new(0.0, 0.0, 320.0, 900.0))
-            .show(|s| build_inspector_panel(s, &world, Some(entity), &mut String::new()));
+            .show(|s| {
+                build_inspector_panel(
+                    s,
+                    &world,
+                    Some(entity),
+                    &mut String::new(),
+                    &mut irisui::workbench::ActionBus::new(),
+                )
+            });
     }
 
     // Verify 3D Transform inputs are present via declarative assertions
@@ -80,7 +89,15 @@ fn test_inspector_transform_geometry_is_invariant_between_layout_passes() {
         scope
             .panel("InspectorTestHost")
             .bounds(Rect::new(0.0, 0.0, 320.0, 900.0))
-            .show(|s| build_inspector_panel(s, &world, Some(entity), &mut String::new()));
+            .show(|s| {
+                build_inspector_panel(
+                    s,
+                    &world,
+                    Some(entity),
+                    &mut String::new(),
+                    &mut irisui::workbench::ActionBus::new(),
+                )
+            });
     }
 
     // Capture initial geometric positions immediately after declarative build (layout_subtree pass)
@@ -162,7 +179,15 @@ fn test_inspector_2d_ui_entity_replaces_3d_transform_with_screen_transform() {
         scope
             .panel("InspectorTestHost")
             .bounds(Rect::new(0.0, 0.0, 320.0, 900.0))
-            .show(|s| build_inspector_panel(s, &world, Some(entity), &mut String::new()));
+            .show(|s| {
+                build_inspector_panel(
+                    s,
+                    &world,
+                    Some(entity),
+                    &mut String::new(),
+                    &mut irisui::workbench::ActionBus::new(),
+                )
+            });
     }
 
     // Verify 3D Transform inputs are NOT present
@@ -246,6 +271,7 @@ fn test_inspector_entity_isolation_invariant() {
         &world,
         Some(ent_a),
         &mut String::new(),
+        &mut irisui::workbench::ActionBus::new(),
     );
 
     // Verify reset transform button exists on UiTree declaratively
@@ -270,6 +296,7 @@ fn test_inspector_rotation_reflects_entity_component_and_undo() {
         &world,
         Some(ent),
         &mut String::new(),
+        &mut irisui::workbench::ActionBus::new(),
     );
     let mut rot_y_text = None;
     tree.traverse_depth_first(root, &mut |_id, node| {
@@ -296,6 +323,7 @@ fn test_inspector_rotation_reflects_entity_component_and_undo() {
         &world,
         Some(ent),
         &mut String::new(),
+        &mut irisui::workbench::ActionBus::new(),
     );
     let mut rot_y_text2 = None;
     tree2.traverse_depth_first(root2, &mut |_id, node| {
@@ -316,6 +344,7 @@ fn test_inspector_rotation_reflects_entity_component_and_undo() {
         &world,
         Some(ent),
         &mut String::new(),
+        &mut irisui::workbench::ActionBus::new(),
     );
     let mut rot_y_text3 = None;
     tree3.traverse_depth_first(root3, &mut |_id, node| {
@@ -386,7 +415,15 @@ fn test_inspector_layout_dual_engine_invariants_zero_jitter() {
         scope
             .panel("InspectorTestHost")
             .bounds(Rect::new(0.0, 0.0, 320.0, 900.0))
-            .show(|s| build_inspector_panel(s, &world, Some(entity), &mut String::new()));
+            .show(|s| {
+                build_inspector_panel(
+                    s,
+                    &world,
+                    Some(entity),
+                    &mut String::new(),
+                    &mut irisui::workbench::ActionBus::new(),
+                )
+            });
     }
 
     let find_node_rect = |tree: &UiTree, label: &str| -> Option<Rect> {
@@ -469,7 +506,13 @@ fn test_inspector_live_sync_detects_play_transform_and_grounded_mutations() {
             .panel("InspectorLiveHost")
             .bounds(Rect::new(0.0, 0.0, 320.0, 900.0))
             .show(|s| {
-                build_inspector_panel(s, world, Some(entity), &mut state.inspected_entity_name)
+                build_inspector_panel(
+                    s,
+                    world,
+                    Some(entity),
+                    &mut state.inspected_entity_name,
+                    &mut irisui::workbench::ActionBus::new(),
+                )
             });
         tree
     };

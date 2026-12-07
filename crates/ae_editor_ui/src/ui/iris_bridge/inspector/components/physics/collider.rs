@@ -7,7 +7,10 @@
 //! selection (`Capsule`, `Box`, `Sphere`, `Trimesh`, `Convex Hull`), dynamic dimension
 //! scalar drag bindings, sensor toggle, and default component attachment.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Maps a [`ae_plugin_api::ColliderShape`] to its corresponding zero-based combobox option index.
 #[inline]
@@ -117,10 +120,16 @@ fn draw_collider_card_with_context(
     entity: ae_ecs::Entity,
     bounds: Option<ae_plugin_api::BoundingBox>,
     kcc: Option<ae_plugin_api::CharacterController>,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::Collider, _>(entity, |c| {
-            scope.card_panel("ColliderCard", |card| {
+    edit_component_with::<ae_plugin_api::Collider>(
+        scope,
+        world,
+        entity,
+        "Collider",
+        action_bus,
+        |s, c| {
+            s.card_panel("ColliderCard", |card| {
                 card.card_header_desc(
                     CardHeaderDescriptor::new("Collider")
                         .icon("🛡")
@@ -162,15 +171,20 @@ fn draw_collider_card_with_context(
                 card.prop_f32("Restitution:", &mut c.restitution, 0.0..=1.0, 0.02);
                 card.prop_checkbox("Is Sensor (Trigger)", &mut c.is_sensor);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative Collider component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Encapsulates the entire component card hierarchy, header descriptor, two-way bound shape dropdown,
 /// dynamic shape dimension scrubbers, friction/restitution controls, and trigger sensor toggle.
-pub fn draw_collider_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
+pub fn draw_collider_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
     draw_collider_card_with_context(
         scope,
         world,
@@ -179,6 +193,7 @@ pub fn draw_collider_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity
         world
             .get_copied::<ae_plugin_api::CharacterController>(entity)
             .ok(),
+        action_bus,
     );
 }
 
@@ -202,7 +217,8 @@ mod tests {
         },));
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_collider_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_collider_card(&mut scope, &world, entity, &mut bus);
 
         let has_wireframe_icon = tree.iter().any(|(_, n)| {
             n.name.as_deref() == Some("CardAtlasIcon") && n.texture_uv == Some(ICON_WIREFRAME)
@@ -242,7 +258,8 @@ mod tests {
         },));
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_collider_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_collider_card(&mut scope, &world, entity, &mut bus);
 
         // Verify initial state
         {
@@ -352,7 +369,8 @@ mod tests {
             },));
 
             let mut scope = UiScope::new(&mut tree, root);
-            draw_collider_card(&mut scope, &world, entity);
+            let mut bus = ActionBus::new();
+            draw_collider_card(&mut scope, &world, entity, &mut bus);
 
             let has_card = tree
                 .iter()
@@ -375,11 +393,13 @@ mod tests {
 
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node must exist");
+        let mut bus = ActionBus::new();
         let tag = {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_collider_card(&mut scope, &world, entity);
+            draw_collider_card(&mut scope, &world, entity, &mut bus);
             scope.tag_for("Is Sensor (Trigger)")
         };
+        assert!(bus.is_empty());
         assert!(
             !world
                 .get_copied::<ae_plugin_api::Collider>(entity)
@@ -391,22 +411,36 @@ mod tests {
         tree.event_state.frame_clicked_tag = Some(tag);
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_collider_card(&mut scope, &world, entity);
+            draw_collider_card(&mut scope, &world, entity, &mut bus);
+        }
+        let actions: Vec<_> = bus.drain().collect();
+        assert_eq!(actions.len(), 1, "Checkbox click must emit ModifyComponent");
+        if let EngineUiAction::ModifyComponent(e, name, bytes) = &actions[0] {
+            assert_eq!(*e, entity);
+            assert_eq!(*name, "Collider");
+            ae_plugin_api::engine_component_registry()
+                .get_by_name(name)
+                .expect("Collider must be registered")
+                .apply(&mut world, entity, bytes)
+                .unwrap();
+        } else {
+            panic!("Expected ModifyComponent, got {:?}", actions[0]);
         }
         assert!(
             world
                 .get_copied::<ae_plugin_api::Collider>(entity)
                 .unwrap()
                 .is_sensor,
-            "Click must set is_sensor=true in ECS"
+            "Applying ModifyComponent must set is_sensor=true in ECS"
         );
 
-        // Next frame unclicked: must stay true
+        // Next frame unclicked: must stay true and emit zero actions
         tree.event_state.frame_clicked_tag = None;
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_collider_card(&mut scope, &world, entity);
+            draw_collider_card(&mut scope, &world, entity, &mut bus);
         }
+        assert!(bus.is_empty());
         assert!(
             world
                 .get_copied::<ae_plugin_api::Collider>(entity)
@@ -424,7 +458,8 @@ mod tests {
         let entity = world.spawn(());
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_collider_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_collider_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree

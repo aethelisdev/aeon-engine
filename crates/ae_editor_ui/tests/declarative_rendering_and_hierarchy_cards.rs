@@ -28,7 +28,8 @@ fn test_light_card_declarative_structure() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_light_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_light_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -53,7 +54,8 @@ fn test_model_mesh_card_declarative_structure() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_model_mesh_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_model_mesh_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -83,7 +85,8 @@ fn test_lod_group_card_declarative_structure() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_lod_group_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_lod_group_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -139,7 +142,8 @@ fn test_shape_card_in_rendering_integration() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_shape_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_shape_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -160,10 +164,11 @@ fn test_rendering_and_hierarchy_cards_missing_components_safely_ignored() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_light_card(&mut scope, &world, entity);
-    draw_model_mesh_card(&mut scope, &world, entity);
-    draw_shape_card(&mut scope, &world, entity);
-    draw_lod_group_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_light_card(&mut scope, &world, entity, &mut bus);
+    draw_model_mesh_card(&mut scope, &world, entity, &mut bus);
+    draw_shape_card(&mut scope, &world, entity, &mut bus);
+    draw_lod_group_card(&mut scope, &world, entity, &mut bus);
     draw_parent_card_if_present(&mut scope, &world, entity);
 
     assert_eq!(

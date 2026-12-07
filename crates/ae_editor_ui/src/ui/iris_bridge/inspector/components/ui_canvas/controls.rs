@@ -9,7 +9,10 @@
 //! - `UiTextInput`: Text input field with placeholder property
 //! - `UiLayoutGroup`: Automatic horizontal, vertical, and grid layout arranger
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Maps [`ae_plugin_api::UiLayoutType`] enum variant to combo dropdown selection index.
 #[inline]
@@ -44,10 +47,20 @@ const fn layout_props_prefix(layout_type: ae_plugin_api::UiLayoutType) -> &'stat
 /// Renders the declarative UI Slider component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Modifies slider min, max, and current value in-place with zero intermediate variable plumbing.
-pub fn draw_ui_slider_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::UiSlider, _>(entity, |s| {
-            scope.card_panel("UiSliderCard", |card| {
+pub fn draw_ui_slider_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::UiSlider>(
+        scope,
+        world,
+        entity,
+        "UiSlider",
+        action_bus,
+        |s_scope, s| {
+            s_scope.card_panel("UiSliderCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "UiSlider",
                     "UI Numeric Slider",
@@ -58,21 +71,27 @@ pub fn draw_ui_slider_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entit
                 card.prop_f32("Max:", &mut s.max, -100_000.0..=100_000.0, 0.1);
                 card.prop_f32("Value:", &mut s.value, s.min..=s.max.max(s.min), 0.05);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative UI Checkbox component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Modifies checkbox checked state in-place with zero intermediate variable plumbing.
+/// Emits [`EngineUiAction::ModifyComponent`] when checkbox state changes.
 pub fn draw_ui_checkbox_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::UiCheckbox, _>(entity, |c| {
-            scope.card_panel("UiCheckboxCard", |card| {
+    edit_component_with::<ae_plugin_api::UiCheckbox>(
+        scope,
+        world,
+        entity,
+        "UiCheckbox",
+        action_bus,
+        |s, c| {
+            s.card_panel("UiCheckboxCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "UiCheckbox",
                     "UI Checkbox",
@@ -81,21 +100,27 @@ pub fn draw_ui_checkbox_card(
                 ));
                 card.prop_checkbox("Checked", &mut c.is_checked);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative UI Text Input component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Modifies placeholder text in-place with zero intermediate variable plumbing.
+/// Emits [`EngineUiAction::ModifyComponent`] when placeholder text changes.
 pub fn draw_ui_text_input_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::UiTextInput, _>(entity, |input| {
-            scope.card_panel("UiTextInputCard", |card| {
+    edit_component_with::<ae_plugin_api::UiTextInput>(
+        scope,
+        world,
+        entity,
+        "UiTextInput",
+        action_bus,
+        |s, input| {
+            s.card_panel("UiTextInputCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "UiTextInput",
                     "UI Text Input Field",
@@ -104,21 +129,27 @@ pub fn draw_ui_text_input_card(
                 ));
                 card.prop_text("Placeholder", &mut input.placeholder);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 /// Renders the declarative UI Layout Group auto-layout container component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Modifies layout type and spacing in-place without heap allocations or intermediate plumbing.
+/// Emits [`EngineUiAction::ModifyComponent`] when layout type or spacing changes.
 pub fn draw_ui_layout_group_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::UiLayoutGroup, _>(entity, |lg| {
-            scope.card_panel("UiLayoutGroupCard", |card| {
+    edit_component_with::<ae_plugin_api::UiLayoutGroup>(
+        scope,
+        world,
+        entity,
+        "UiLayoutGroup",
+        action_bus,
+        |s, lg| {
+            s.card_panel("UiLayoutGroupCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "UiLayoutGroup",
                     "UI Layout Group",
@@ -147,8 +178,8 @@ pub fn draw_ui_layout_group_card(
 
                 card.prop_f32("Spacing:", &mut lg.spacing, 0.0..=500.0, 0.5);
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -168,7 +199,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_slider_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_slider_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -196,7 +228,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_checkbox_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_checkbox_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -220,7 +253,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_text_input_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_text_input_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()
@@ -245,7 +279,8 @@ mod tests {
         let root = WidgetId::default();
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_ui_layout_group_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_ui_layout_group_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.iter()

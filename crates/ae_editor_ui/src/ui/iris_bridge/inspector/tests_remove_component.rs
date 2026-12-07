@@ -21,15 +21,17 @@ fn click_delete_and_rebuild(
     let mut tree = UiTree::new();
     let root = tree.create_root().expect("root node");
     let mut name = String::new();
+    let mut bus = irisui::workbench::ActionBus::new();
 
+    build_inspector_panel(
+        &mut UiScope::new(&mut tree, root),
+        world,
+        Some(entity),
+        &mut name,
+        &mut bus,
+    );
     assert!(
-        build_inspector_panel(
-            &mut UiScope::new(&mut tree, root),
-            world,
-            Some(entity),
-            &mut name
-        )
-        .is_none(),
+        bus.drain().next().is_none(),
         "No action may be emitted before any click"
     );
     let _ = LayoutEngine::new().compute_layout(&mut tree, Size::new(320.0, 900.0));
@@ -56,7 +58,9 @@ fn click_delete_and_rebuild(
         world,
         Some(entity),
         &mut name,
-    )
+        &mut bus,
+    );
+    bus.drain().next()
 }
 
 #[test]

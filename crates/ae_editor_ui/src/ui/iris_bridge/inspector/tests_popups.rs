@@ -131,7 +131,8 @@ fn test_inspector_color_picker_popup_declarative_scope_and_hit_testing() {
     // Build color picker popup via declarative UiScope
     tree.open_popup(appearance_color_swatch_tag());
     let mut scope = UiScope::new(&mut tree, root);
-    color_picker_popup::build_color_picker_popup(&mut scope, &world, Some(entity));
+    let mut bus = irisui::workbench::ActionBus::new();
+    color_picker_popup::build_color_picker_popup(&mut scope, &world, Some(entity), &mut bus);
 
     // Verify popup elements exist with UiLayer::Popup
     let mut sv_box_found = false;
@@ -189,11 +190,13 @@ fn test_clicking_appearance_color_swatch_does_not_double_toggle() {
     let entity = world.spawn((Position::default(),));
 
     let mut name = String::new();
-    let _ = panel::build_inspector_panel(
+    let mut bus = irisui::workbench::ActionBus::new();
+    panel::build_inspector_panel(
         &mut UiScope::new(&mut tree, root),
         &world,
         Some(entity),
         &mut name,
+        &mut bus,
     );
     let _ = LayoutEngine::new().compute_layout(&mut tree, Size::new(320.0, 900.0));
 
@@ -219,11 +222,12 @@ fn test_clicking_appearance_color_swatch_does_not_double_toggle() {
 
     tree.clear();
     let root2 = tree.create_root().expect("root2");
-    let _ = panel::build_inspector_panel(
+    panel::build_inspector_panel(
         &mut UiScope::new(&mut tree, root2),
         &world,
         Some(entity),
         &mut name,
+        &mut bus,
     );
 
     assert!(
@@ -250,14 +254,15 @@ fn test_color_picker_drag_and_undo_restoration() {
 
     tree.open_popup(appearance_color_swatch_tag());
     let mut ui_actions = Vec::new();
+    let mut bus = irisui::workbench::ActionBus::new();
     // 0. Initial popup build to register SV box bounds
-    let (_, init_act) =
-        crate::ui::iris_bridge::inspector::color_picker_popup::build_color_picker_popup_with_action(
-            &mut UiScope::new(&mut tree, root),
-            &world,
-            Some(entity),
-        );
-    assert!(init_act.is_none());
+    color_picker_popup::build_color_picker_popup(
+        &mut UiScope::new(&mut tree, root),
+        &world,
+        Some(entity),
+        &mut bus,
+    );
+    assert!(bus.drain().next().is_none());
 
     let sv_rect = tree
         .iter()
@@ -272,21 +277,22 @@ fn test_color_picker_drag_and_undo_restoration() {
         point: start_pt,
     });
     let _ = tree.clear_children(root);
-    if let (_, Some(act)) =
-        crate::ui::iris_bridge::inspector::color_picker_popup::build_color_picker_popup_with_action(
-            &mut UiScope::new(&mut tree, root),
-            &world,
-            Some(entity),
-        )
-    {
-        ui_actions.push(act);
-    }
+    color_picker_popup::build_color_picker_popup(
+        &mut UiScope::new(&mut tree, root),
+        &world,
+        Some(entity),
+        &mut bus,
+    );
+    ui_actions.extend(bus.drain());
     assert!(
-        ui_actions.is_empty(),
-        "MouseDown must not produce undo actions prematurely"
+        !ui_actions
+            .iter()
+            .any(|a| matches!(a, crate::ui::EngineUiAction::ModifyColor(..))),
+        "MouseDown must not produce undo ModifyColor actions prematurely"
     );
 
     // 2. Simulate 20 continuous drag frames (mouse movement)
+    let mut live_updates = 0_usize;
     for i in 1..=20 {
         let drag_pt = Point::new(
             sv_rect.x + 15.0 + (i as f32) * 5.0,
@@ -294,14 +300,25 @@ fn test_color_picker_drag_and_undo_restoration() {
         );
         let _ = tree.dispatch_event(&UiEvent::MouseMove { point: drag_pt });
         let _ = tree.clear_children(root);
-        if let (_, Some(act)) =
-            crate::ui::iris_bridge::inspector::color_picker_popup::build_color_picker_popup_with_action(
-                &mut UiScope::new(&mut tree, root),
-                &world,
-                Some(entity),
-            )
-        {
-            ui_actions.push(act);
+        color_picker_popup::build_color_picker_popup(
+            &mut UiScope::new(&mut tree, root),
+            &world,
+            Some(entity),
+            &mut bus,
+        );
+        for act in bus.drain() {
+            match act {
+                crate::ui::EngineUiAction::LiveUpdateColor(ent, col) => {
+                    assert_eq!(ent, entity);
+                    ae_scene::components::modify_color(&mut world, ent, col);
+                    assert!(
+                        world.has::<ae_plugin_api::VisualDirty>(ent),
+                        "LiveUpdateColor dispatch must flag VisualDirty for Viewport refresh"
+                    );
+                    live_updates += 1;
+                }
+                other => ui_actions.push(other),
+            }
         }
         let cur = world.get_copied::<ae_plugin_api::Color>(entity).unwrap();
         assert_ne!(
@@ -309,26 +326,33 @@ fn test_color_picker_drag_and_undo_restoration() {
             "Entity color in world must update live during drag"
         );
     }
+    assert!(live_updates > 0, "Live dragging must emit LiveUpdateColor");
     assert!(
-        ui_actions.is_empty(),
-        "Live dragging must not spam undo actions during dragging"
+        !ui_actions
+            .iter()
+            .any(|a| matches!(a, crate::ui::EngineUiAction::ModifyColor(..))),
+        "Live dragging must not spam undo ModifyColor actions during dragging"
     );
 
     // 3. Mouse released -> commits atomic ModifyColor
+    ui_actions.clear();
     let end_pt = Point::new(sv_rect.x + 115.0, sv_rect.y + 95.0);
     let _ = tree.dispatch_event(&UiEvent::MouseUp {
         button: MouseButton::Left,
         point: end_pt,
     });
     let _ = tree.clear_children(root);
-    if let (_, Some(act)) =
-        crate::ui::iris_bridge::inspector::color_picker_popup::build_color_picker_popup_with_action(
-            &mut UiScope::new(&mut tree, root),
-            &world,
-            Some(entity),
-        )
-    {
-        ui_actions.push(act);
+    color_picker_popup::build_color_picker_popup(
+        &mut UiScope::new(&mut tree, root),
+        &world,
+        Some(entity),
+        &mut bus,
+    );
+    for act in bus.drain() {
+        if let crate::ui::EngineUiAction::ModifyColor(ent, old_c, new_c) = act {
+            ae_scene::components::modify_color(&mut world, ent, new_c);
+            ui_actions.push(crate::ui::EngineUiAction::ModifyColor(ent, old_c, new_c));
+        }
     }
     assert_eq!(
         ui_actions.len(),
@@ -366,9 +390,10 @@ fn test_color_picker_popup_close_button_interaction() {
     let world = ae_ecs::World::new();
 
     tree.open_popup(appearance_color_swatch_tag());
+    let mut bus = irisui::workbench::ActionBus::new();
     {
         let mut scope = UiScope::new(&mut tree, root);
-        color_picker_popup::build_color_picker_popup(&mut scope, &world, None);
+        color_picker_popup::build_color_picker_popup(&mut scope, &world, None, &mut bus);
     }
     let _ = LayoutEngine::new().compute_layout(&mut tree, Size::new(800.0, 600.0));
 
@@ -399,7 +424,7 @@ fn test_color_picker_popup_close_button_interaction() {
     let root2 = tree.create_root().expect("root2");
     {
         let mut scope = UiScope::new(&mut tree, root2);
-        color_picker_popup::build_color_picker_popup(&mut scope, &world, None);
+        color_picker_popup::build_color_picker_popup(&mut scope, &world, None, &mut bus);
     }
 
     assert!(
@@ -514,7 +539,8 @@ fn test_inspector_color_picker_popup_outside_click() {
     // 2. Build color picker popup
     {
         let mut scope = UiScope::new(&mut tree, root);
-        color_picker_popup::build_color_picker_popup(&mut scope, &world, Some(entity));
+        let mut bus = irisui::workbench::ActionBus::new();
+        color_picker_popup::build_color_picker_popup(&mut scope, &world, Some(entity), &mut bus);
     }
 
     // 3. Verify swatch tag is registered as active popup tag
@@ -608,7 +634,8 @@ fn test_inspector_real_panel_popups_open_on_right_side() {
         });
     }
     registry.register_domain_panel(PanelId::Inspector, |scope, ctx| {
-        let _ = panel::build_inspector_panel(scope, ctx.world, Some(ctx.entity), ctx.name);
+        let mut bus = irisui::workbench::ActionBus::new();
+        panel::build_inspector_panel(scope, ctx.world, Some(ctx.entity), ctx.name, &mut bus);
     });
 
     let mut ctx = Ctx {
@@ -836,7 +863,8 @@ fn test_camera_rig_and_character_controller_comboboxes_stay_open_across_frames()
         });
     }
     registry.register_domain_panel(PanelId::Inspector, |scope, ctx| {
-        let _ = panel::build_inspector_panel(scope, ctx.world, Some(ctx.entity), ctx.name);
+        let mut bus = irisui::workbench::ActionBus::new();
+        panel::build_inspector_panel(scope, ctx.world, Some(ctx.entity), ctx.name, &mut bus);
     });
     let mut ctx = Ctx {
         world: &world,

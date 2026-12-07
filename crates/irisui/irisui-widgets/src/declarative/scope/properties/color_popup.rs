@@ -330,6 +330,30 @@ impl<'a> UiScope<'a> {
         Some(self.color_picker_popup_detached(fallback, config))
     }
 
+    /// Renders a value-bound scoped 2D HSV Color Picker popup when `config.tags.anchor_tag`
+    /// is active, emitting `on_live(new_color)` during interactive drags and `on_commit(old_color, new_color)`
+    /// upon pointer release.
+    pub fn scoped_color_picker_popup_val<S>(
+        &mut self,
+        shared: &mut S,
+        color: Color,
+        config: ColorPickerPopupConfig<'_>,
+        on_live: impl FnOnce(&mut S, Color),
+        on_commit: impl FnOnce(&mut S, Color, Color),
+    ) -> Option<Rect> {
+        let mut draft = color;
+        let resp = self.scoped_color_picker_popup(&mut draft, config)?;
+        let rect = resp.rect;
+        let committed = resp.committed;
+        if resp.changed {
+            on_live(shared, resp.color);
+        }
+        if let Some((old_c, new_c)) = committed {
+            on_commit(shared, old_c, new_c);
+        }
+        Some(rect)
+    }
+
     fn render_color_picker_popup_internal(
         &mut self,
         color: &mut Color,

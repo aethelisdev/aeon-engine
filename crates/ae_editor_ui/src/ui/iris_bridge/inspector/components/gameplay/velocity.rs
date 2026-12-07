@@ -5,15 +5,28 @@
 //!
 //! Provides a declarative inspector card for 3D linear velocity components (`X`, `Y`, `Z`).
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Renders the declarative Velocity component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Encapsulates 3D linear velocity coordinate vector scrubbers (X, Y, Z) with zero intermediate variable plumbing.
-pub fn draw_velocity_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::Velocity, _>(entity, |v| {
-            scope.card_panel("VelocityCard", |card| {
+pub fn draw_velocity_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::Velocity>(
+        scope,
+        world,
+        entity,
+        "Velocity",
+        action_bus,
+        |s, v| {
+            s.card_panel("VelocityCard", |card| {
                 card.card_header_desc(UiScope::component_card_desc(
                     "Velocity",
                     "📎",
@@ -26,8 +39,8 @@ pub fn draw_velocity_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity
                     Some([0.0, 0.0, 0.0]),
                 );
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -46,7 +59,8 @@ mod tests {
         let root = tree.create_root().expect("Root node");
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_velocity_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_velocity_card(&mut scope, &world, entity, &mut bus);
 
         let del_tag = UiScope::action_tag("Velocity");
         assert!(
@@ -96,8 +110,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_velocity_card(&mut scope, &world, entity);
+        draw_velocity_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.has_node_named("VelocityCard"),
@@ -124,8 +139,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_velocity_card(&mut scope, &world, entity);
+        draw_velocity_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree.has_node_named("VelocityCard"),

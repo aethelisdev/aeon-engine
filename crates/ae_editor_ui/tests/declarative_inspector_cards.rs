@@ -6,6 +6,7 @@
 //! Verifies the declarative `UiScope` widget creation, container nesting, and semantic tags
 //! for physics, character, gameplay, and audio components without legacy targets buffers.
 
+use ae_editor_ui::ui::EngineUiAction;
 use ae_editor_ui::ui::iris_bridge::inspector::components::animation::draw_animation_player_card;
 use ae_editor_ui::ui::iris_bridge::inspector::components::audio::{
     draw_audio_listener_card, draw_audio_source_card,
@@ -29,7 +30,8 @@ fn test_player_tag_card_declarative_structure() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_player_tag_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_player_tag_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -57,7 +59,8 @@ fn test_velocity_card_declarative_structure() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_velocity_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_velocity_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -88,7 +91,8 @@ fn test_shape_card_declarative_structure_and_chevron() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_shape_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_shape_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -119,7 +123,8 @@ fn test_shape_card_declarative_structure_and_chevron() {
     let open_root = open_tree.create_root().expect("Root node must exist");
     open_tree.active_combobox_tag = Some(combo_tag);
     let mut open_scope = UiScope::new(&mut open_tree, open_root);
-    draw_shape_card(&mut open_scope, &world, entity);
+    let mut open_bus = ActionBus::new();
+    draw_shape_card(&mut open_scope, &world, entity, &mut open_bus);
 
     let has_chevron_up = open_tree
         .iter()
@@ -142,7 +147,8 @@ fn test_character_controller_card_declarative_structure() {
     let mut tree = UiTree::new();
 
     let mut scope = UiScope::new(&mut tree, WidgetId::default());
-    draw_character_controller_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_character_controller_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -195,11 +201,13 @@ fn test_gameplay_cards_declarative_structure() {
         ae_plugin_api::DestructibleTarget::new(100.0),
     ));
 
+    let mut bus = ActionBus::new();
+
     // CharacterAction
     {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
-        draw_character_action_card(&mut scope, &world, entity);
+        draw_character_action_card(&mut scope, &world, entity, &mut bus);
         let numeric_pills = tree
             .iter()
             .filter(|(_, n)| n.name.as_deref() == Some("NumericDrag"))
@@ -214,7 +222,7 @@ fn test_gameplay_cards_declarative_structure() {
     {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
-        draw_rotator_card(&mut scope, &world, entity);
+        draw_rotator_card(&mut scope, &world, entity, &mut bus);
         let numeric_pills = tree
             .iter()
             .filter(|(_, n)| n.role == irisui::core::WidgetRole::NumericInput)
@@ -233,7 +241,7 @@ fn test_gameplay_cards_declarative_structure() {
     {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
-        draw_moving_platform_card(&mut scope, &world, entity);
+        draw_moving_platform_card(&mut scope, &world, entity, &mut bus);
         let has_delete = tree
             .iter()
             .any(|(_, n)| n.tag == UiScope::action_tag("MovingPlatform"));
@@ -251,7 +259,7 @@ fn test_gameplay_cards_declarative_structure() {
     {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
-        draw_trigger_zone_card(&mut scope, &world, entity);
+        draw_trigger_zone_card(&mut scope, &world, entity, &mut bus);
         let has_idle = tree.iter().any(|(_, n)| {
             n.name.as_deref() == Some("TriggerStatusLbl")
                 && n.text.as_deref().is_some_and(|t| t.contains("IDLE"))
@@ -263,7 +271,7 @@ fn test_gameplay_cards_declarative_structure() {
     {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
-        draw_destructible_target_card(&mut scope, &world, entity);
+        draw_destructible_target_card(&mut scope, &world, entity, &mut bus);
         let has_track = tree
             .iter()
             .any(|(_, n)| n.name.as_deref() == Some("HealthBarTrack"));
@@ -291,11 +299,13 @@ fn test_animation_and_ui_layout_cards_declarative_structure() {
         },
     ));
 
+    let mut bus = ActionBus::new();
+
     // AnimationPlayer
     {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
-        draw_animation_player_card(&mut scope, &world, entity);
+        draw_animation_player_card(&mut scope, &world, entity, &mut bus);
         let has_playing = tree.iter().any(|(_, n)| {
             (n.name.as_deref() == Some("AnimStatusVal")
                 || n.name.as_deref() == Some("LabeledStatusValue"))
@@ -308,7 +318,7 @@ fn test_animation_and_ui_layout_cards_declarative_structure() {
     {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
-        draw_ui_layout_group_card(&mut scope, &world, entity);
+        draw_ui_layout_group_card(&mut scope, &world, entity, &mut bus);
         let has_vertical = tree.iter().any(|(_, n)| {
             n.name.as_deref() == Some("UiLayoutProps")
                 && n.text
@@ -331,7 +341,8 @@ fn test_physics_material_card_declarative_structure() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_physics_material_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_physics_material_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -375,11 +386,13 @@ fn test_audio_cards_declarative_structure() {
         ae_audio::AudioListener,
     ));
 
+    let mut bus = ActionBus::new();
+
     // AudioSource test
     {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
-        draw_audio_source_card(&mut scope, &world, entity);
+        draw_audio_source_card(&mut scope, &world, entity, &mut bus);
 
         let has_delete = tree
             .iter()
@@ -420,7 +433,7 @@ fn test_audio_cards_declarative_structure() {
     {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
-        draw_audio_listener_card(&mut scope, &world, entity);
+        draw_audio_listener_card(&mut scope, &world, entity, &mut bus);
 
         let has_delete = tree
             .iter()
@@ -449,7 +462,8 @@ fn test_rigidbody_card_declarative_structure() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_rigidbody_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_rigidbody_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -486,7 +500,8 @@ fn test_collider_card_declarative_structure() {
     let root = WidgetId::default();
 
     let mut scope = UiScope::new(&mut tree, root);
-    draw_collider_card(&mut scope, &world, entity);
+    let mut bus = ActionBus::new();
+    draw_collider_card(&mut scope, &world, entity, &mut bus);
 
     let has_delete = tree
         .iter()
@@ -552,9 +567,10 @@ fn test_camera_rig_auto_projection_survives_hover_move_and_live_refresh() {
     }
 
     struct Ctx<'a> {
-        world: &'a ae_ecs::World,
+        world: &'a mut ae_ecs::World,
         entity: ae_ecs::Entity,
         name: String,
+        action_bus: ActionBus<EngineUiAction>,
     }
     let mut registry = WorkbenchPanelRegistry::<PanelId, Ctx<'_>>::new();
     for p in PanelId::all() {
@@ -563,12 +579,19 @@ fn test_camera_rig_auto_projection_survives_hover_move_and_live_refresh() {
         });
     }
     registry.register_domain_panel(PanelId::Inspector, |scope, ctx| {
-        let _ = panel::build_inspector_panel(scope, ctx.world, Some(ctx.entity), &mut ctx.name);
+        panel::build_inspector_panel(
+            scope,
+            ctx.world,
+            Some(ctx.entity),
+            &mut ctx.name,
+            &mut ctx.action_bus,
+        );
     });
     let mut ctx = Ctx {
-        world: &world,
+        world: &mut world,
         entity,
         name: String::new(),
+        action_bus: ActionBus::new(),
     };
 
     struct NoopWindow;
@@ -618,6 +641,21 @@ fn test_camera_rig_auto_projection_survives_hover_move_and_live_refresh() {
             |_s, _c| {},
         )
         .expect("frame");
+        let comp_reg = ae_plugin_api::engine_component_registry();
+        let mut applied = false;
+        for action in ctx.action_bus.drain() {
+            if let EngineUiAction::ModifyComponent(e, name, bytes) = action
+                && let Some(handler) = comp_reg.get_by_name(name)
+            {
+                handler
+                    .apply(ctx.world, e, &bytes)
+                    .expect("ModifyComponent test payload must apply");
+                applied = true;
+            }
+        }
+        if applied {
+            wb.notifier.tag_redraw(PanelId::Inspector);
+        }
     }
 
     fn send_event(wb: &mut Workbench<PanelId, (), ()>, win: &mut NoopWindow, ev: UiEvent) {
@@ -1005,9 +1043,10 @@ fn test_inspector_scrollbar_reaches_very_bottom_and_shows_last_card() {
     .with_screen_size((1920.0, 960.0));
 
     struct Ctx<'a> {
-        world: &'a ae_ecs::World,
+        world: &'a mut ae_ecs::World,
         entity: ae_ecs::Entity,
         name: String,
+        action_bus: ActionBus<EngineUiAction>,
     }
     let mut registry = WorkbenchPanelRegistry::<PanelId, Ctx<'_>>::new();
     for p in PanelId::all() {
@@ -1016,12 +1055,19 @@ fn test_inspector_scrollbar_reaches_very_bottom_and_shows_last_card() {
         });
     }
     registry.register_domain_panel(PanelId::Inspector, |scope, ctx| {
-        let _ = panel::build_inspector_panel(scope, ctx.world, Some(ctx.entity), &mut ctx.name);
+        panel::build_inspector_panel(
+            scope,
+            ctx.world,
+            Some(ctx.entity),
+            &mut ctx.name,
+            &mut ctx.action_bus,
+        );
     });
     let mut ctx = Ctx {
-        world: &world,
+        world: &mut world,
         entity,
         name: String::new(),
+        action_bus: ActionBus::new(),
     };
 
     struct NoopWindow;
@@ -1071,6 +1117,21 @@ fn test_inspector_scrollbar_reaches_very_bottom_and_shows_last_card() {
             |_s, _c| {},
         )
         .expect("frame");
+        let comp_reg = ae_plugin_api::engine_component_registry();
+        let mut applied = false;
+        for action in ctx.action_bus.drain() {
+            if let EngineUiAction::ModifyComponent(e, name, bytes) = action
+                && let Some(handler) = comp_reg.get_by_name(name)
+            {
+                handler
+                    .apply(ctx.world, e, &bytes)
+                    .expect("ModifyComponent test payload must apply");
+                applied = true;
+            }
+        }
+        if applied {
+            wb.notifier.tag_redraw(PanelId::Inspector);
+        }
     }
 
     step_frame(&mut wb, &mut registry, &mut ctx);

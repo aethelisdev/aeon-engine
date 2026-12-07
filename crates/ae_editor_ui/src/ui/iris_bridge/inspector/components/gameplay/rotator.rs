@@ -5,15 +5,28 @@
 //!
 //! Provides a declarative inspector card for continuous rotation components around an arbitrary 3D axis.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Renders the declarative Rotator component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Encapsulates continuous rotation speed and 3D rotational axis vector scrubbers with zero intermediate variable plumbing.
-pub fn draw_rotator_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity: ae_ecs::Entity) {
-    world
-        .mutate::<ae_plugin_api::Rotator, _>(entity, |r| {
-            scope.card_panel("RotatorCard", |card| {
+pub fn draw_rotator_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    edit_component_with::<ae_plugin_api::Rotator>(
+        scope,
+        world,
+        entity,
+        "Rotator",
+        action_bus,
+        |s, r| {
+            s.card_panel("RotatorCard", |card| {
                 card.card_header_desc(
                     CardHeaderDescriptor::new("Rotator (Continuous Spin)")
                         .icon("🔄")
@@ -23,8 +36,8 @@ pub fn draw_rotator_card(scope: &mut UiScope<'_>, world: &ae_ecs::World, entity:
                 card.prop_f32("Speed (rad/s):", &mut r.speed, -100.0..=100.0, 0.05);
                 card.prop_vec3("Axis:", &mut r.axis, 0.05, Some([0.0, 1.0, 0.0]));
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -42,7 +55,8 @@ mod tests {
         let root = tree.create_root().expect("Root node");
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_rotator_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_rotator_card(&mut scope, &world, entity, &mut bus);
 
         let del_tag = UiScope::action_tag("Rotator");
         assert!(
@@ -83,8 +97,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_rotator_card(&mut scope, &world, entity);
+        draw_rotator_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.has_node_named("RotatorCard"),
@@ -111,8 +126,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_rotator_card(&mut scope, &world, entity);
+        draw_rotator_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             !tree.has_node_named("RotatorCard"),

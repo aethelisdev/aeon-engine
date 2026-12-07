@@ -5,7 +5,10 @@
 //!
 //! Provides a declarative inspector card for proximity-activated trigger zones and elevation targets.
 
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 #[inline]
 const fn trigger_status_text(is_triggered: bool) -> &'static str {
@@ -32,10 +35,16 @@ pub fn draw_trigger_zone_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .mutate::<ae_plugin_api::TriggerZone, _>(entity, |zone| {
-            scope.card_panel("TriggerZoneCard", |card| {
+    edit_component_with::<ae_plugin_api::TriggerZone>(
+        scope,
+        world,
+        entity,
+        "TriggerZone",
+        action_bus,
+        |s, zone| {
+            s.card_panel("TriggerZoneCard", |card| {
                 card.card_header_desc(UiScope::comp_card_desc(
                     "TriggerZone",
                     "Trigger Zone",
@@ -51,8 +60,8 @@ pub fn draw_trigger_zone_card(
                     trigger_status_color(card.theme(), zone.is_triggered),
                 );
             });
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
@@ -67,7 +76,8 @@ mod tests {
         let root = tree.create_root().expect("Root node");
 
         let mut scope = UiScope::new(&mut tree, root);
-        draw_trigger_zone_card(&mut scope, &world, entity);
+        let mut bus = ActionBus::new();
+        draw_trigger_zone_card(&mut scope, &world, entity, &mut bus);
 
         let del_tag = UiScope::action_tag("TriggerZone");
         assert!(tree.iter().any(|(_, n)| n.tag == del_tag));
@@ -85,8 +95,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_trigger_zone_card(&mut scope, &world, entity);
+        draw_trigger_zone_card(&mut scope, &world, entity, &mut bus);
 
         assert!(
             tree.has_node_named("TriggerZoneCard"),
@@ -109,8 +120,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node");
         let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
 
-        draw_trigger_zone_card(&mut scope, &world, entity);
+        draw_trigger_zone_card(&mut scope, &world, entity, &mut bus);
 
         assert_eq!(
             tree.len(),
