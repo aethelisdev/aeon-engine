@@ -123,9 +123,23 @@ impl GpuSceneBuffer {
         if required_slots <= self.capacity {
             return false;
         }
-        let new_capacity = required_slots
-            .max(INITIAL_SLOT_CAPACITY)
-            .next_power_of_two();
+        let max_slots = super::culling_math::max_storage_elements_for_device(device, INSTANCE_SIZE as u64)
+            .min(super::culling_math::max_storage_elements_for_device(
+                device,
+                std::mem::size_of::<GpuInstanceMeta>() as u64,
+            ));
+        let new_capacity = super::culling_math::compute_scaled_buffer_capacity(
+            required_slots,
+            INITIAL_SLOT_CAPACITY,
+            max_slots,
+        );
+        if new_capacity <= self.capacity {
+            log::error!(
+                "GpuSceneBuffer reached GPU storage binding limit ({} slots); clamping requested {required_slots} slots",
+                self.capacity
+            );
+            return false;
+        }
         let (new_instance_buf, new_meta_buf) = create_buffers(device, new_capacity);
 
         let copy_slots = u64::from(self.capacity);

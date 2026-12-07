@@ -139,6 +139,39 @@ fn test_prev_frame_hiz_projection_and_occlusion_guards_edge_cases() {
 }
 
 #[test]
+fn test_compute_2d_dispatch_dims_and_scaled_capacity_handle_10m_plus() {
+    use super::culling_math::{
+        MAX_COMPUTE_WORKGROUPS_PER_DIM, compute_2d_dispatch_dims, compute_scaled_buffer_capacity,
+    };
+
+    // Exact 65535 * 64 boundary fits inside 1D row.
+    assert_eq!(
+        compute_2d_dispatch_dims(65_535 * 64, 64, MAX_COMPUTE_WORKGROUPS_PER_DIM),
+        (65_535, 1)
+    );
+    // Crossing 4,194,240 spills safely to 2D Y axis without exceeding 65535.
+    assert_eq!(
+        compute_2d_dispatch_dims(65_535 * 64 + 1, 64, MAX_COMPUTE_WORKGROUPS_PER_DIM),
+        (65_535, 2)
+    );
+    // Exact 10,000,004 crash case (`div_ceil(64) = 156_251`) maps to (65535, 3).
+    let (gx, gy) = compute_2d_dispatch_dims(10_000_004, 64, MAX_COMPUTE_WORKGROUPS_PER_DIM);
+    assert_eq!((gx, gy), (65_535, 3));
+    assert!(u64::from(gx) * u64::from(gy) * 64 >= 10_000_004);
+
+    // Negative / degenerate inputs never zero-divide or exceed bounds.
+    assert_eq!(compute_2d_dispatch_dims(0, 0, 0), (1, 1));
+
+    // Large capacity avoids power-of-two jump (10M -> 12.51M instead of 16.77M) and clamps to device limit.
+    let cap_10m = compute_scaled_buffer_capacity(10_000_004, 256, 20_000_000);
+    assert_eq!(cap_10m, 12_517_376);
+    assert_eq!(
+        compute_scaled_buffer_capacity(10_000_004, 256, 8_000_000),
+        8_000_000
+    );
+}
+
+#[test]
 fn test_gpu_scene_tracker_maintains_exact_mesh_counts_and_disjoint_cull_plan() {
     let mut world = World::new();
     let mut assets = AssetManager::new();
@@ -679,6 +712,48 @@ fn test_real_gpu_indirect_shaders_and_pipelines_validate() {
         3
     );
     assert_eq!(rb.prim_survived_counts[1], rb.main_visible);
+
+    // Frame 3: verify 2D multi-row compute dispatch (`gid.y > 0`) processes slots > 128 on real GPU.
+    for _ in 0..129 {
+        world.spawn((Position::new(0.0, 0.0, -5.0), Shape::Cube));
+    }
+    grid.sync_with_physics_active(&world, false);
+    gpu_scene.sync_delta(&GpuSceneSyncParams {
+        world: &world,
+        asset_manager: &assets,
+        selected_entities: &selected,
+        active_entity: None,
+        spatial_grid: &grid,
+        extra_dirty_entities: &[],
+    });
+    gpu_scene.stage_pending_uploads(&device, &queue);
+    culling.hiz.invalidate_history();
+    culling.prepare_frame(
+        &device,
+        &queue,
+        &super::GpuCullingInputs {
+            gpu_scene: &gpu_scene,
+            camera_frustum: cam_frustum,
+            shadow_frustums: &[],
+            primitive_vertex_counts: [3, 36, 120, 96, 120, 96],
+            model_index_counts: &[],
+        },
+    );
+    let slot_2d = culling.poll_and_reserve_readback(&device, true);
+    let mut enc3 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let _ = gpu_scene.record_scatter_pass(&mut enc3);
+    assert_eq!(culling.record_passes_with_limit(&mut enc3, 2), 2);
+    culling.record_readback_copy(&mut enc3, slot_2d);
+    queue.submit(std::iter::once(enc3.finish()));
+    culling.begin_readback(slot_2d);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let _ = culling.poll_and_reserve_readback(&device, false);
+    let rb_2d = culling
+        .latest_readback()
+        .expect("2D multi-row GPU culling readback must populate");
+    assert_eq!(rb_2d.main_visible, 131);
+    assert_eq!(rb_2d.main_frustum_culled, 1);
+    assert_eq!(rb_2d.prim_survived_counts[1], 131);
 
     if let Some(err) = block_immediate(guard.pop()) {
         panic!("WGSL/WGPU validation failed for indirect pipelines or Hi-Z lifetime: {err}");

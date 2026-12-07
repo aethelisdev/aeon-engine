@@ -36,8 +36,11 @@ struct ScatterUniform {
 @group(0) @binding(5) var<storage, read_write> dst_metas: array<GpuInstanceMeta>;
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let idx = gid.x;
+fn cs_scatter(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let idx = gid.y * (num_wgs.x * 64u) + gid.x;
     if idx >= params.update_count {
         return;
     }

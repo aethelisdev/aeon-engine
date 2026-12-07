@@ -215,9 +215,16 @@ fn cull_slot(slot_idx: u32, pass_id: u32) {
     }
 }
 
+fn linear_invocation_index(gid: vec3<u32>, num_wgs: vec3<u32>) -> u32 {
+    return gid.y * (num_wgs.x * 64u) + gid.x;
+}
+
 @compute @workgroup_size(64, 1, 1)
-fn cs_reset_cull_args(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let idx = gid.x;
+fn cs_reset_cull_args(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    let idx = linear_invocation_index(gid, num_wgs);
     if idx == 0u {
         atomicStore(&stats.main_visible, 0u);
         atomicStore(&stats.main_frustum_culled, 0u);
@@ -233,26 +240,41 @@ fn cs_reset_cull_args(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_cull_main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    cull_slot(gid.x, 0u);
+fn cs_cull_main(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    cull_slot(linear_invocation_index(gid, num_wgs), 0u);
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_cull_shadow_0(@builtin(global_invocation_id) gid: vec3<u32>) {
-    cull_slot(gid.x, 1u);
+fn cs_cull_shadow_0(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    cull_slot(linear_invocation_index(gid, num_wgs), 1u);
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_cull_shadow_1(@builtin(global_invocation_id) gid: vec3<u32>) {
-    cull_slot(gid.x, 2u);
+fn cs_cull_shadow_1(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    cull_slot(linear_invocation_index(gid, num_wgs), 2u);
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_cull_shadow_2(@builtin(global_invocation_id) gid: vec3<u32>) {
-    cull_slot(gid.x, 3u);
+fn cs_cull_shadow_2(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    cull_slot(linear_invocation_index(gid, num_wgs), 3u);
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_cull_shadow_3(@builtin(global_invocation_id) gid: vec3<u32>) {
-    cull_slot(gid.x, 4u);
+fn cs_cull_shadow_3(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(num_workgroups) num_wgs: vec3<u32>,
+) {
+    cull_slot(linear_invocation_index(gid, num_wgs), 4u);
 }

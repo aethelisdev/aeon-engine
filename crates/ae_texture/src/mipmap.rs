@@ -65,7 +65,10 @@ pub fn generate_mipmap_chain(
     let mut cur_h = base_height;
 
     while cur_w > 1 || cur_h > 1 {
-        let cur_bytes = &chain.last().unwrap().bytes;
+        let Some(prev) = chain.last() else {
+            break;
+        };
+        let cur_bytes = &prev.bytes;
         let next_w = (cur_w / 2).max(1);
         let next_h = (cur_h / 2).max(1);
         let mut next_bytes = Vec::with_capacity((next_w * next_h * 4) as usize);

@@ -9,8 +9,9 @@
 
 use super::culling_math::{
     CullFrameUniform, CullFrustum, DrawIndexedIndirectCmd, DrawIndirectCmd, GpuCullingInputs,
-    GpuCullingStats, MAX_CULL_SHADOW_CASCADES, MeshCullPlanOutput, MeshCullPlanParams,
-    MeshCullRoute, build_mesh_cull_plan,
+    GpuCullingStats, MAX_COMPUTE_WORKGROUPS_PER_DIM, MAX_CULL_SHADOW_CASCADES, MeshCullPlanOutput,
+    MeshCullPlanParams, MeshCullRoute, build_mesh_cull_plan, compute_2d_dispatch_dims,
+    compute_scaled_buffer_capacity, max_storage_elements_for_device,
 };
 use super::culling_readback::{GpuCullReadbackRing, GpuCullReadbackStats};
 use super::hiz::GpuOcclusionHiz;
@@ -80,6 +81,7 @@ pub struct GpuCullingSystem {
     pub hiz: GpuOcclusionHiz,
     plan: PlanScratch,
     pub(crate) readback: GpuCullReadbackRing,
+    max_workgroups_per_dim: u32,
     /// Synchronous dispatch telemetry for the active frame.
     pub last_stats: GpuCullingStats,
 }
@@ -167,6 +169,11 @@ impl GpuCullingSystem {
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
 
+        let max_workgroups_per_dim = device
+            .limits()
+            .max_compute_workgroups_per_dimension
+            .clamp(1, MAX_COMPUTE_WORKGROUPS_PER_DIM);
+
         Self {
             bind_group_layout,
             reset_pipeline: mk_pipe("GpuCulling Reset Indirect", "cs_reset_cull_args"),
@@ -194,6 +201,7 @@ impl GpuCullingSystem {
             hiz: GpuOcclusionHiz::new(device, queue),
             plan: PlanScratch::default(),
             readback: GpuCullReadbackRing::new(device),
+            max_workgroups_per_dim,
             last_stats: GpuCullingStats::default(),
         }
     }
@@ -355,6 +363,16 @@ impl GpuCullingSystem {
     /// `encoder` directly after [`GpuSceneBuffer::record_scatter_pass`], returning the total count
     /// of compute dispatches recorded onto `encoder`.
     pub fn record_passes(&self, encoder: &mut wgpu::CommandEncoder) -> u32 {
+        self.record_passes_with_limit(encoder, self.max_workgroups_per_dim)
+    }
+
+    /// Test-accessible inner dispatch helper parameterized by `max_dim` to verify multi-row 2D
+    /// workgroup execution (`gid.y > 0`) on compact buffers without multi-million-slot allocations.
+    pub(super) fn record_passes_with_limit(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        max_dim: u32,
+    ) -> u32 {
         let slots = self.plan.pending_slots;
         if slots == 0 {
             return 0;
@@ -363,13 +381,13 @@ impl GpuCullingSystem {
             return 0;
         };
 
-        let reset_groups = self
+        let max_cmds = self
             .plan
             .pending_prim_cmds
             .max(self.plan.pending_model_cmds)
-            .max(1)
-            .div_ceil(CULL_WORKGROUP_SIZE);
-        let slot_groups = slots.div_ceil(CULL_WORKGROUP_SIZE);
+            .max(1);
+        let (reset_gx, reset_gy) = compute_2d_dispatch_dims(max_cmds, CULL_WORKGROUP_SIZE, max_dim);
+        let (slot_gx, slot_gy) = compute_2d_dispatch_dims(slots, CULL_WORKGROUP_SIZE, max_dim);
 
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("GpuScene Frustum + Hi-Z Culling Pass"),
@@ -378,15 +396,15 @@ impl GpuCullingSystem {
         pass.set_bind_group(0, bg, &[]);
 
         pass.set_pipeline(&self.reset_pipeline);
-        pass.dispatch_workgroups(reset_groups, 1, 1);
+        pass.dispatch_workgroups(reset_gx, reset_gy, 1);
 
         pass.set_pipeline(&self.main_pipeline);
-        pass.dispatch_workgroups(slot_groups, 1, 1);
+        pass.dispatch_workgroups(slot_gx, slot_gy, 1);
 
         let shadow_passes = (self.plan.pending_cascade_count as usize).min(4);
         for pipeline in self.shadow_pipelines.iter().take(shadow_passes) {
             pass.set_pipeline(pipeline);
-            pass.dispatch_workgroups(slot_groups, 1, 1);
+            pass.dispatch_workgroups(slot_gx, slot_gy, 1);
         }
         2 + shadow_passes as u32
     }
@@ -623,7 +641,16 @@ fn grow_storage_buf(
     if required <= *cap {
         return false;
     }
-    *cap = required.next_power_of_two();
+    let max_supported = max_storage_elements_for_device(device, elem_stride);
+    let next_cap = compute_scaled_buffer_capacity(required, *cap, max_supported);
+    if next_cap <= *cap {
+        log::error!(
+            "{label} reached GPU storage limit ({} elements); cannot grow to {required}",
+            *cap
+        );
+        return false;
+    }
+    *cap = next_cap;
     buf.destroy();
     *buf = create_storage_buf(device, label, u64::from(*cap) * elem_stride, usage);
     true

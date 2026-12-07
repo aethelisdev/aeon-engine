@@ -129,6 +129,7 @@ pub struct GpuScatterUploader {
     staging_instances: wgpu::Buffer,
     staging_metas: wgpu::Buffer,
     staging_capacity: u32,
+    max_workgroups_per_dim: u32,
     bind_group: Option<wgpu::BindGroup>,
     bound_dst_generation: u64,
     pending_scatter_count: u32,
@@ -186,6 +187,11 @@ impl GpuScatterUploader {
         let (staging_slots, staging_instances, staging_metas) =
             create_staging_buffers(device, staging_capacity);
 
+        let max_workgroups_per_dim = device
+            .limits()
+            .max_compute_workgroups_per_dimension
+            .clamp(1, super::culling_math::MAX_COMPUTE_WORKGROUPS_PER_DIM);
+
         Self {
             pipeline,
             bind_group_layout,
@@ -194,6 +200,7 @@ impl GpuScatterUploader {
             staging_instances,
             staging_metas,
             staging_capacity,
+            max_workgroups_per_dim,
             bind_group: None,
             bound_dst_generation: u64::MAX,
             pending_scatter_count: 0,
@@ -258,6 +265,10 @@ impl GpuScatterUploader {
         }
 
         let staging_resized = self.ensure_staging_capacity(device, dirty_count);
+        let dispatch_count = dirty_count.min(self.staging_capacity);
+        if dispatch_count == 0 {
+            return GpuSceneUploadStats::default();
+        }
         if staging_resized
             || self.bind_group.is_none()
             || self.bound_dst_generation != target.generation
@@ -277,14 +288,15 @@ impl GpuScatterUploader {
         }
 
         let uniform = ScatterUniform {
-            update_count: dirty_count,
+            update_count: dispatch_count,
             dst_capacity: target.capacity,
             _pad0: 0,
             _pad1: 0,
         };
-        let slot_bytes = bytemuck::cast_slice(&self.filtered_slots_scratch);
-        let inst_bytes = bytemuck::cast_slice(&self.filtered_instances_scratch);
-        let meta_bytes = bytemuck::cast_slice(&self.filtered_metas_scratch);
+        let used = dispatch_count as usize;
+        let slot_bytes = bytemuck::cast_slice(&self.filtered_slots_scratch[..used]);
+        let inst_bytes = bytemuck::cast_slice(&self.filtered_instances_scratch[..used]);
+        let meta_bytes = bytemuck::cast_slice(&self.filtered_metas_scratch[..used]);
         let uniform_bytes = bytemuck::bytes_of(&uniform);
 
         queue.write_buffer(&self.uniform_buffer, 0, uniform_bytes);
@@ -292,9 +304,11 @@ impl GpuScatterUploader {
         queue.write_buffer(&self.staging_instances, 0, inst_bytes);
         queue.write_buffer(&self.staging_metas, 0, meta_bytes);
 
-        self.pending_scatter_count = dirty_count;
+        self.pending_scatter_count = dispatch_count;
         GpuSceneUploadStats {
-            mode: GpuSceneUploadPlan::ComputeScatter { dirty_count },
+            mode: GpuSceneUploadPlan::ComputeScatter {
+                dirty_count: dispatch_count,
+            },
             uploaded_bytes: (uniform_bytes.len()
                 + slot_bytes.len()
                 + inst_bytes.len()
@@ -320,7 +334,12 @@ impl GpuScatterUploader {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, bind_group, &[]);
-            pass.dispatch_workgroups(count.div_ceil(SCATTER_WORKGROUP_SIZE), 1, 1);
+            let (gx, gy) = super::culling_math::compute_2d_dispatch_dims(
+                count,
+                SCATTER_WORKGROUP_SIZE,
+                self.max_workgroups_per_dim,
+            );
+            pass.dispatch_workgroups(gx, gy, 1);
         }
         self.pending_scatter_count = 0;
         1
@@ -341,7 +360,19 @@ impl GpuScatterUploader {
         if required <= self.staging_capacity {
             return false;
         }
-        let new_cap = required.max(INITIAL_STAGING_CAPACITY).next_power_of_two();
+        let max_slots = super::culling_math::max_storage_elements_for_device(device, INSTANCE_SIZE as u64);
+        let new_cap = super::culling_math::compute_scaled_buffer_capacity(
+            required,
+            INITIAL_STAGING_CAPACITY,
+            max_slots,
+        );
+        if new_cap <= self.staging_capacity {
+            log::error!(
+                "GpuScene scatter staging reached GPU storage limit ({} elements); truncating batch from {required}",
+                self.staging_capacity
+            );
+            return false;
+        }
         let (new_slots, new_instances, new_metas) = create_staging_buffers(device, new_cap);
         self.staging_slots.destroy();
         self.staging_instances.destroy();

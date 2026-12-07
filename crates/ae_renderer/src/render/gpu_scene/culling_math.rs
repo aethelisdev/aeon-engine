@@ -5,6 +5,87 @@
 
 use super::buffer::GpuSceneBuffer;
 
+/// Maximum compute workgroups allowed per dispatch dimension by WebGPU (`65535`).
+pub const MAX_COMPUTE_WORKGROUPS_PER_DIM: u32 = 65_535;
+const LINEAR_GROWTH_THRESHOLD_SLOTS: u32 = 1_048_576;
+const LARGE_CAPACITY_ALIGNMENT: u32 = 65_536;
+
+/// Maps `total_items` into a `[gx, gy, 1]` compute dispatch grid (`workgroup_size` threads along X
+/// per group) so neither dispatch axis exceeds `max_dim` (`<= 65535`).
+///
+/// Paired WGSL shaders recover flat thread indices cleanly via
+/// `gid.y * (num_workgroups.x * workgroup_size) + gid.x`.
+#[inline]
+#[must_use]
+pub const fn compute_2d_dispatch_dims(
+    total_items: u32,
+    workgroup_size: u32,
+    max_dim: u32,
+) -> (u32, u32) {
+    let wg = if workgroup_size == 0 {
+        1
+    } else {
+        workgroup_size
+    };
+    let limit = if max_dim == 0 || max_dim > MAX_COMPUTE_WORKGROUPS_PER_DIM {
+        MAX_COMPUTE_WORKGROUPS_PER_DIM
+    } else {
+        max_dim
+    };
+    let total_groups = if total_items == 0 {
+        1
+    } else {
+        total_items.div_ceil(wg)
+    };
+    if total_groups <= limit {
+        (total_groups, 1)
+    } else {
+        (limit, total_groups.div_ceil(limit))
+    }
+}
+
+/// Computes a bounded growth capacity for large storage buffers (`next_power_of_two` up to `1M`,
+/// then `+25%` aligned to `65536` slots) clamped to `max_supported_slots`.
+#[inline]
+#[must_use]
+pub const fn compute_scaled_buffer_capacity(
+    required: u32,
+    min_cap: u32,
+    max_supported_slots: u32,
+) -> u32 {
+    let target = if required < min_cap {
+        min_cap
+    } else {
+        required
+    };
+    let grown = if target <= LINEAR_GROWTH_THRESHOLD_SLOTS {
+        target.next_power_of_two()
+    } else {
+        let padded = target.saturating_add(target / 4);
+        let align = LARGE_CAPACITY_ALIGNMENT;
+        padded.div_ceil(align).saturating_mul(align)
+    };
+    if max_supported_slots == 0 || grown <= max_supported_slots {
+        grown
+    } else {
+        max_supported_slots
+    }
+}
+
+/// Returns the maximum element capacity supported for a GPU storage buffer of element size `stride`.
+#[inline]
+#[must_use]
+pub fn max_storage_elements_for_device(device: &wgpu::Device, elem_stride: u64) -> u32 {
+    if elem_stride == 0 {
+        return u32::MAX;
+    }
+    let limits = device.limits();
+    let max_bytes = limits
+        .max_buffer_size
+        .min(limits.max_storage_buffer_binding_size);
+    (max_bytes / elem_stride).min(u64::from(u32::MAX)) as u32
+}
+
 /// Number of built-in opaque primitive mesh routes (`Triangle=0..=Torus=5`).
 pub const NUM_PRIMITIVE_CULL_ROUTES: usize = 6;
 /// Maximum shadow cascades evaluated alongside the main camera frustum (`4`).
