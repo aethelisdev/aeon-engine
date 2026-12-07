@@ -33,6 +33,7 @@ pub struct GpuOcclusionHiz {
     fallback_tex: wgpu::Texture,
     fallback_view: wgpu::TextureView,
     pyramid: Option<HizPyramidResources>,
+    retired_textures: Vec<wgpu::Texture>,
     view_generation: u64,
     has_valid_history: bool,
     prev_view_proj: [[f32; 4]; 4],
@@ -109,6 +110,7 @@ impl GpuOcclusionHiz {
             fallback_tex,
             fallback_view,
             pyramid: None,
+            retired_textures: Vec::new(),
             view_generation: 0,
             has_valid_history: false,
             prev_view_proj: identity,
@@ -116,15 +118,30 @@ impl GpuOcclusionHiz {
     }
 
     /// Marks previous-frame Hi-Z occlusion data stale (after resize, teleport, or disabling 3D).
+    ///
+    /// Advances `view_generation` when invalidating active history so [`super::GpuCullingSystem`]
+    /// rebinds to the `1x1` fallback view before encoding.
     #[inline]
     pub fn invalidate_history(&mut self) {
-        self.has_valid_history = false;
+        if self.has_valid_history {
+            self.has_valid_history = false;
+            self.view_generation = self.view_generation.wrapping_add(1);
+        }
     }
 
-    /// Releases allocated Hi-Z pyramid textures when pre-pass depth targets are released.
+    /// Destroys retired Hi-Z textures deferred until after `Queue::submit` completes command
+    /// recording, reclaiming VRAM without invalidating in-frame compute dispatches.
+    pub fn flush_retired(&mut self) {
+        for tex in self.retired_textures.drain(..) {
+            tex.destroy();
+        }
+    }
+
+    /// Retires allocated Hi-Z pyramid textures when pre-pass depth targets are released,
+    /// deferring `.destroy()` until [`Self::flush_retired`] runs after `Queue::submit`.
     pub fn release_targets(&mut self) {
         if let Some(old) = self.pyramid.take() {
-            old.texture.destroy();
+            self.retired_textures.push(old.texture);
             self.view_generation = self.view_generation.wrapping_add(1);
         }
         self.has_valid_history = false;
@@ -132,26 +149,24 @@ impl GpuOcclusionHiz {
 
     /// Returns `(texture_view, width, height, mip_count, has_valid_history, view_generation)` for
     /// the current-frame compute culling shader before the new Z-prepass overwrites history.
+    ///
+    /// Binds `fallback_view` whenever history is invalid so pending mid-frame target rebuilds
+    /// cannot invalidate active compute culling dispatches.
     #[must_use]
     pub fn culling_binding_info(&self) -> (&wgpu::TextureView, u32, u32, u32, bool, u64) {
-        match &self.pyramid {
-            Some(p) if self.has_valid_history => (
+        if self.has_valid_history
+            && let Some(ref p) = self.pyramid
+        {
+            (
                 &p.full_view,
                 p.width,
                 p.height,
                 p.mip_count,
                 true,
                 self.view_generation,
-            ),
-            Some(p) => (
-                &p.full_view,
-                p.width,
-                p.height,
-                p.mip_count,
-                false,
-                self.view_generation,
-            ),
-            None => (&self.fallback_view, 1, 1, 1, false, self.view_generation),
+            )
+        } else {
+            (&self.fallback_view, 1, 1, 1, false, self.view_generation)
         }
     }
 
@@ -164,8 +179,9 @@ impl GpuOcclusionHiz {
 
     /// Records `cs_hiz_max_copy` + full `MAX` downsample chain from the newly rendered `prepass_depth`.
     ///
-    /// Automatically reallocates the pyramid (calling `.destroy()` on old textures) when
-    /// dimensions or `prepass_gen` change, then commits `completed_view_proj` for next frame.
+    /// Automatically reallocates the pyramid (retiring old textures until post-submit
+    /// [`Self::flush_retired`]) when dimensions or `prepass_gen` change, then commits
+    /// `completed_view_proj` for next frame.
     pub fn record_build(
         &mut self,
         device: &wgpu::Device,
@@ -237,7 +253,8 @@ impl GpuOcclusionHiz {
         prepass_gen: u64,
     ) {
         if let Some(old) = self.pyramid.take() {
-            old.texture.destroy();
+            self.retired_textures.push(old.texture);
+            self.view_generation = self.view_generation.wrapping_add(1);
         }
         let mip_count = compute_hiz_mip_count(width, height);
         let texture = device.create_texture(&wgpu::TextureDescriptor {

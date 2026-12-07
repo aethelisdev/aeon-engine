@@ -150,16 +150,16 @@ fn cull_slot(slot_idx: u32, pass_id: u32) {
     if slot_idx >= cull.dispatch_params.x {
         return;
     }
-    let meta = metas[slot_idx];
+    let inst_meta = metas[slot_idx];
     let required = GPU_FLAG_ACTIVE | GPU_FLAG_VISIBLE | GPU_FLAG_INDIRECT_ELIGIBLE;
-    if (meta.flags & required) != required || (meta.flags & GPU_FLAG_TRANSPARENT) != 0u {
+    if (inst_meta.flags & required) != required || (inst_meta.flags & GPU_FLAG_TRANSPARENT) != 0u {
         return;
     }
 
-    let is_model = (meta.mesh_id & MODEL_MESH_BIT) != 0u;
+    let is_model = (inst_meta.mesh_id & MODEL_MESH_BIT) != 0u;
     let route_idx = select(
-        meta.mesh_id,
-        NUM_PRIMITIVE_ROUTES + (meta.mesh_id & ~MODEL_MESH_BIT),
+        inst_meta.mesh_id,
+        NUM_PRIMITIVE_ROUTES + (inst_meta.mesh_id & ~MODEL_MESH_BIT),
         is_model,
     );
     if route_idx >= cull.dispatch_params.y {
@@ -170,15 +170,15 @@ fn cull_slot(slot_idx: u32, pass_id: u32) {
         return;
     }
 
-    if (meta.flags & GPU_FLAG_ALWAYS_VISIBLE) == 0u {
-        if !is_sphere_in_frustum(cull.frustums[pass_id], meta.bounding_sphere) {
+    if (inst_meta.flags & GPU_FLAG_ALWAYS_VISIBLE) == 0u {
+        if !is_sphere_in_frustum(cull.frustums[pass_id], inst_meta.bounding_sphere) {
             if pass_id == 0u {
                 atomicAdd(&stats.main_frustum_culled, 1u);
             }
             return;
         }
         if pass_id == 0u && cull.hiz_params.w != 0u {
-            if !is_sphere_visible_in_prev_hiz(meta.bounding_sphere) {
+            if !is_sphere_visible_in_prev_hiz(inst_meta.bounding_sphere) {
                 atomicAdd(&stats.main_hiz_culled, 1u);
                 return;
             }

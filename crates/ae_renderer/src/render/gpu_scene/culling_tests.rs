@@ -337,3 +337,258 @@ fn test_gpu_scene_tracker_tracks_indirect_eligibility_and_canonical_materials() 
     assert_eq!(*tracker.indirect_primitive_counts(), [0, 0, 0, 0, 0, 0]);
     assert_eq!(tracker.indirect_eligible_total(), 0);
 }
+
+#[test]
+fn test_real_gpu_indirect_shaders_and_pipelines_validate() {
+    for (name, src) in [
+        (
+            "gpu_culling.wgsl",
+            include_str!("../../shaders/gpu_culling.wgsl"),
+        ),
+        (
+            "pbr_bindings.wgsl",
+            include_str!("../../../../ae_pbr/src/shaders/pbr_bindings.wgsl"),
+        ),
+        (
+            "prepass.wgsl",
+            include_str!("../../../../ae_pbr/src/shaders/prepass.wgsl"),
+        ),
+        (
+            "shadow.wgsl",
+            include_str!("../../../../ae_pbr/src/shaders/shadow.wgsl"),
+        ),
+        (
+            "shadow_indirect.wgsl",
+            include_str!("../../../../ae_pbr/src/shaders/shadow_indirect.wgsl"),
+        ),
+    ] {
+        assert!(
+            !src.contains("let meta ") && !src.contains("let meta:"),
+            "{name} must never declare identifier `meta` (reserved WGSL keyword)"
+        );
+    }
+
+    fn block_immediate<F: std::future::Future>(fut: F) -> F::Output {
+        let mut fut = std::pin::pin!(fut);
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        match fut.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(out) => out,
+            std::task::Poll::Pending => {
+                panic!("wgpu synchronous adapter/device future stayed pending")
+            }
+        }
+    }
+
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::all(),
+        flags: wgpu::InstanceFlags::from_build_config(),
+        backend_options: wgpu::BackendOptions::default(),
+        display: Default::default(),
+        memory_budget_thresholds: Default::default(),
+    });
+    let Ok(adapter) = block_immediate(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        ..Default::default()
+    })) else {
+        return;
+    };
+
+    let Ok((device, queue)) = block_immediate(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("Indirect Shader Validation Device"),
+        required_features: adapter.features() & wgpu::Features::INDIRECT_FIRST_INSTANCE,
+        required_limits: adapter.limits(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+        experimental_features: Default::default(),
+    })) else {
+        return;
+    };
+
+    let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut culling = super::GpuCullingSystem::new(&device, &queue);
+    let mut uniforms = ae_pbr::SceneUniforms::new(&device, &queue, &test_camera());
+    let shadow_cfg = crate::graphics_settings::GraphicsSettings::default().to_cascade_config();
+    let mut shadow =
+        ae_pbr::ShadowSystem::new(&device, &shadow_cfg, &uniforms.material_bind_group_layout);
+    let pipelines = ae_pbr::PipelineManager::new(
+        &device,
+        &ae_pbr::PipelineConfigParams {
+            camera_bgl: &uniforms.camera_bind_group_layout,
+            light_bgl: &uniforms.light_bind_group_layout,
+            shadow_bgl: &shadow.shadow_bind_group_layout,
+            material_bgl: &uniforms.material_bind_group_layout,
+            texture_bgl: &uniforms.texture_bind_group_layout,
+            sky_bgl: &uniforms.sky_bind_group_layout,
+            scene_format: wgpu::TextureFormat::Rgba16Float,
+            msaa_samples: 1,
+        },
+    );
+    let mat_cache = crate::render::resources::PbrMaterialCache::new(
+        &device,
+        &queue,
+        &uniforms.material_bind_group_layout,
+    );
+    let geom = crate::render::primitives::GeometrySystem::new(&device);
+
+    // Regression: rebuilding or releasing the Hi-Z pyramid inside the same unsubmitted encoder
+    // after `gpu_culling.record_passes` must never trigger a destroyed-texture Queue::submit panic.
+    let mut world = World::new();
+    let assets = AssetManager::new();
+    let mut grid = SpatialGrid::new(128.0);
+    world.spawn((Position::new(0.0, 0.0, -5.0), Shape::Cube));
+    grid.sync_with_physics_active(&world, false);
+    let mut gpu_scene = super::GpuSceneBuffer::new(&device);
+    let selected = HashSet::new();
+    gpu_scene.sync_delta(&GpuSceneSyncParams {
+        world: &world,
+        asset_manager: &assets,
+        selected_entities: &selected,
+        active_entity: None,
+        spatial_grid: &grid,
+        extra_dirty_entities: &[],
+    });
+    gpu_scene.stage_pending_uploads(&device, &queue);
+
+    let make_depth = |w: u32, h: u32| {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Test Prepass Depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        tex.create_view(&wgpu::TextureViewDescriptor::default())
+    };
+
+    let depth_64 = make_depth(64, 64);
+    let depth_128 = make_depth(128, 128);
+    let cam = test_camera();
+    let vp: [[f32; 4]; 4] = cam.build_view_projection_matrix().into();
+    let cam_frustum = Frustum::from_matrix(cam.build_view_projection_matrix()).to_array();
+
+    // Frame 1: build 64x64 Hi-Z pyramid.
+    culling.prepare_frame(
+        &device,
+        &queue,
+        &super::GpuCullingInputs {
+            gpu_scene: &gpu_scene,
+            camera_frustum: cam_frustum,
+            shadow_frustums: &[],
+            primitive_vertex_counts: [3, 36, 120, 96, 120, 96],
+            model_index_counts: &[],
+        },
+    );
+    let mut enc1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    gpu_scene.record_scatter_pass(&mut enc1);
+    culling.record_passes(&mut enc1);
+    culling
+        .hiz
+        .record_build(&device, &mut enc1, Some((&depth_64, 64, 64, 1)), vp);
+    queue.submit(std::iter::once(enc1.finish()));
+    culling.hiz.flush_retired();
+
+    // Frame 2: culling reads 64x64 Hi-Z, then indirect shadow/prepass/forward execute,
+    // then SAME encoder resizes Hi-Z to 128x128 before submit.
+    culling.prepare_frame(
+        &device,
+        &queue,
+        &super::GpuCullingInputs {
+            gpu_scene: &gpu_scene,
+            camera_frustum: cam_frustum,
+            shadow_frustums: &[],
+            primitive_vertex_counts: [3, 36, 120, 96, 120, 96],
+            model_index_counts: &[],
+        },
+    );
+    let gen_key = (
+        gpu_scene.buffer_generation(),
+        culling.visible_ids_generation(),
+    );
+    uniforms.bind_indirect_scene(
+        &device,
+        &gpu_scene.instance_buffer,
+        &gpu_scene.meta_buffer,
+        culling.visible_ids_buffer(),
+        gen_key,
+    );
+    shadow.update_indirect_sources(
+        &device,
+        &gpu_scene.instance_buffer,
+        culling.visible_ids_buffer(),
+        gen_key,
+    );
+    let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    culling.record_passes(&mut enc2);
+    shadow.execute_pass(&mut enc2, true, 1, true, |cp| {
+        cp.begin_indirect_opaque_stage();
+        cp.draw_indirect(
+            geom.cube_vertex_buffer.slice(..),
+            &culling.prim_indirect_buffer,
+            16,
+        );
+    });
+    let hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Test HDR Target"),
+        size: wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    {
+        let mut fpass = enc2.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Test Indirect Forward Pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &hdr_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_64,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        fpass.set_pipeline(&pipelines.render_pipeline_indirect);
+        fpass.set_bind_group(0, &uniforms.camera_bind_group, &[]);
+        fpass.set_bind_group(1, &uniforms.light_bind_group, &[]);
+        fpass.set_bind_group(2, &shadow.shadow_bind_group, &[]);
+        fpass.set_bind_group(3, mat_cache.default_bind_group(), &[]);
+        fpass.set_vertex_buffer(0, geom.cube_vertex_buffer.slice(..));
+        fpass.draw_indirect(&culling.prim_indirect_buffer, 16);
+    }
+    culling
+        .hiz
+        .record_build(&device, &mut enc2, Some((&depth_128, 128, 128, 2)), vp);
+    queue.submit(std::iter::once(enc2.finish()));
+    culling.hiz.flush_retired();
+
+    if let Some(err) = block_immediate(guard.pop()) {
+        panic!("WGSL/WGPU validation failed for indirect pipelines or Hi-Z lifetime: {err}");
+    }
+}

@@ -327,7 +327,7 @@ fn vs_main_indirect(
         return degenerate;
     }
     let inst = gpu_instances[slot];
-    let meta = gpu_metas[slot];
+    let inst_meta = gpu_metas[slot];
     return build_pbr_vertex_output(
         model,
         inst.model_matrix_0,
@@ -336,6 +336,6 @@ fn vs_main_indirect(
         inst.model_matrix_3,
         inst.color,
         inst.emissive.rgb,
-        meta.material_id,
+        inst_meta.material_id,
     );
 }

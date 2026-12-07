@@ -426,7 +426,7 @@ mod tests {
         }
 
         let prepass_src = include_str!("shaders/prepass.wgsl");
-        let shadow_src = include_str!("shaders/shadow.wgsl");
+        let shadow_src = include_str!("shaders/shadow_indirect.wgsl");
         assert!(PBR_SHADER_SOURCE.contains("var<storage, read> material_palette:"));
         assert!(PBR_SHADER_SOURCE.contains("@location(12) material_idx: u32"));
         assert!(prepass_src.contains("var<storage, read> material_palette:"));

@@ -102,6 +102,7 @@ impl RenderState {
     ) {
         let submit_start = std::time::Instant::now();
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.gpu_culling.hiz.flush_retired();
         let submit_wait = submit_start.elapsed();
 
         let present_start = std::time::Instant::now();

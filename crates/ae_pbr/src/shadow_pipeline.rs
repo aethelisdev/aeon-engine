@@ -62,7 +62,7 @@ pub(crate) fn create_shadow_indirect_pipeline(
     light_space_bgl_vs: &wgpu::BindGroupLayout,
     indirect_scene_bgl: &wgpu::BindGroupLayout,
 ) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/shadow.wgsl"));
+    let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/shadow_indirect.wgsl"));
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Shadow Indirect Pipeline Layout"),
         bind_group_layouts: &[Some(light_space_bgl_vs), Some(indirect_scene_bgl)],
@@ -146,6 +146,10 @@ mod tests {
         assert!(src.contains("material.flags.w & TEX_ALBEDO"));
         assert!(src.contains("material.uv_tiling_offset"));
         assert!(src.contains("material.surface_params.y"));
-        assert!(src.contains("fn vs_shadow_indirect("));
+        assert!(!src.contains("shadow_gpu_instances"));
+
+        let indirect_src = include_str!("shaders/shadow_indirect.wgsl");
+        assert!(indirect_src.contains("fn vs_shadow_indirect("));
+        assert!(indirect_src.contains("var<storage, read> shadow_gpu_instances"));
     }
 }
