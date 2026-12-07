@@ -25,6 +25,24 @@ use ae_transform::{
 };
 use std::collections::{HashMap, HashSet};
 
+/// Input parameters for [`RenderHost::prepare_scene`].
+pub struct PrepareSceneParams<'a> {
+    /// Active ECS world holding entity transforms, lights, and visual components.
+    pub world: &'a mut World,
+    /// Shared engine resources map updated with active visible entity IDs.
+    pub resources: &'a mut Resources,
+    /// Dynamic event bus checked for 2D/3D render disable flags.
+    pub event_bus: &'a DynamicEventBus,
+    /// Active editor selection handles highlighted with selection tint and silhouette outlines.
+    pub selected_entities: &'a HashSet<Entity>,
+    /// Primary active selected entity rendered with primary highlight weight, if any.
+    pub primary_selected: Option<Entity>,
+    /// Whether active physics owns `TransformDirty` clearing boundaries this frame.
+    pub physics_active: bool,
+    /// Whether triangle wireframe shading is enabled, forcing direct CPU scene extraction.
+    pub wireframe_enabled: bool,
+}
+
 /// Cohesive GPU device/pipeline, asset storage, camera, spatial culling grid, and 2D sprite host.
 pub struct RenderHost {
     /// Core WGPU surface, swapchain, and 3D PBR/post-process renderer.
@@ -228,17 +246,19 @@ impl RenderHost {
         }
     }
 
-    /// Syncs spatial grid, hierarchy transforms, light positions, extracts [`RenderScene`],
+    /// Syncs spatial grid, hierarchy transforms, light positions, extracts [`RenderScene`]
+    /// (skipping indirect-eligible archetype scans when GPU compute culling is active),
     /// and updates [`VisibleEntities`] without retaining any long-lived borrow on `self`.
-    pub fn prepare_scene(
-        &mut self,
-        world: &mut World,
-        resources: &mut Resources,
-        event_bus: &DynamicEventBus,
-        selected_entities: &HashSet<Entity>,
-        primary_selected: Option<Entity>,
-        physics_active: bool,
-    ) -> PreparedRenderScene {
+    pub fn prepare_scene(&mut self, params: PrepareSceneParams<'_>) -> PreparedRenderScene {
+        let PrepareSceneParams {
+            world,
+            resources,
+            event_bus,
+            selected_entities,
+            primary_selected,
+            physics_active,
+            wireframe_enabled,
+        } = params;
         let is_2d = self.is_2d();
         let render_enabled = self.is_render_enabled(event_bus);
 
@@ -281,17 +301,25 @@ impl RenderHost {
             for (pos, light) in world.query_mut::<(&Position, &mut Light)>() {
                 light.position = [pos.x, pos.y, pos.z];
             }
-            self.reusable_scene.extract_into_with_scratch(
-                &RenderSceneExtractParams {
-                    world,
-                    camera: &self.camera,
-                    asset_manager: &self.asset_manager,
-                    selected_entities,
-                    active_entity: primary_selected,
-                    spatial_grid: &self.spatial_grid,
-                },
-                &mut self.scene_scratch,
-            );
+            let extract_params = RenderSceneExtractParams {
+                world,
+                camera: &self.camera,
+                asset_manager: &self.asset_manager,
+                selected_entities,
+                active_entity: primary_selected,
+                spatial_grid: &self.spatial_grid,
+            };
+            if self.render_state.can_use_gpu_indirect(wireframe_enabled) {
+                self.reusable_scene.extract_non_indirect_with_scratch(
+                    &extract_params,
+                    self.render_state.gpu_scene.tracker.non_indirect_entities(),
+                    self.render_state.gpu_scene.tracker.reflection_probes(),
+                    &mut self.scene_scratch,
+                );
+            } else {
+                self.reusable_scene
+                    .extract_into_with_scratch(&extract_params, &mut self.scene_scratch);
+            }
         } else {
             self.reusable_scene.clear_for_reuse(&mut self.scene_scratch);
         }

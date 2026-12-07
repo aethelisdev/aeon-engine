@@ -38,7 +38,7 @@ pub use plugins::DefaultCorePlugins;
 #[cfg(all(feature = "rendering", feature = "2d"))]
 pub use render_host::prepare_2d_overlay;
 #[cfg(feature = "rendering")]
-pub use render_host::{PreparedRenderScene, RenderHost, empty_render_scene};
+pub use render_host::{PrepareSceneParams, PreparedRenderScene, RenderHost, empty_render_scene};
 pub use schedule::{AppPhase, AppSchedule, AppSystemFn};
 #[cfg(feature = "script-live-compiler")]
 pub use scripting_host::{

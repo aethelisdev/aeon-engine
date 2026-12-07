@@ -71,14 +71,15 @@ impl EditorSession {
         };
         let physics_active =
             self.window.mode == EngineMode::Play && !self.sim.is_simulation_paused();
-        let prepared = self.render.prepare_scene(
-            &mut self.core.world,
-            &mut self.core.resources,
-            &self.core.event_bus,
-            selected_set,
-            active_ent,
+        let prepared = self.render.prepare_scene(ae_app::PrepareSceneParams {
+            world: &mut self.core.world,
+            resources: &mut self.core.resources,
+            event_bus: &self.core.event_bus,
+            selected_entities: selected_set,
+            primary_selected: active_ent,
             physics_active,
-        );
+            wireframe_enabled: self.editor.wireframe_enabled,
+        });
         self.window.profiler.render_prep.transforms_ms = prepared.transforms_ms;
         self.window.profiler.render_prep.spatial_grid_ms = prepared.spatial_grid_ms;
         self.window.profiler.render_prep.scene_extract_ms = prepared.scene_extract_ms;

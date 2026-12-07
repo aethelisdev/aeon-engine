@@ -205,6 +205,15 @@ impl GpuSceneTracker {
         self.mesh_counts.indirect_eligible_total
     }
 
+    /// Returns live non-indirect renderable entities tracked incrementally in `O(1)` per slot
+    /// transition (sprites, mirrored/double-sided/textured materials, probe receivers, LOD groups,
+    /// and multi-submesh models).
+    #[inline]
+    #[must_use]
+    pub fn non_indirect_entities(&self) -> &[Entity] {
+        &self.mesh_counts.non_indirect_entities
+    }
+
     /// Returns the registered model index for `handle` inside [`Self::model_handles`], if any.
     #[inline]
     #[must_use]
@@ -399,7 +408,7 @@ impl GpuSceneTracker {
                 continue;
             };
             ctx.visited.insert(entity);
-            ctx.mesh_counts.record_slot(slot, &meta);
+            ctx.mesh_counts.record_slot(slot, entity, &meta);
             let digest = compute_payload_digest(&instance, &meta);
             if ctx.slot_digests.len() <= slot.index() {
                 ctx.slot_digests.resize(slot.index() + 1, 0);
@@ -529,7 +538,7 @@ fn emit_dirty_entity(
     let Some((slot, _is_new)) = ctx.allocator.allocate_or_get(entity) else {
         return;
     };
-    ctx.mesh_counts.record_slot(slot, &meta);
+    ctx.mesh_counts.record_slot(slot, entity, &meta);
     let digest = compute_payload_digest(&instance, &meta);
     if ctx.slot_digests.len() <= slot.index() {
         ctx.slot_digests.resize(slot.index() + 1, 0);
@@ -662,6 +671,7 @@ fn build_slot_payload(
         && !is_mirrored
         && probe_id == 0
         && !has_custom_mat_render
+        && lod_group.is_none()
         && mesh_indirect_eligible;
 
     let mut flags = GPU_FLAG_ACTIVE | GPU_FLAG_VISIBLE;

@@ -8,6 +8,7 @@ use super::types::{
     GPU_FLAG_INDIRECT_ELIGIBLE, GPU_FLAG_TRANSPARENT, GpuInstanceMeta, GpuInstanceSlot, GpuMeshId,
     GpuSceneDeltaBatch,
 };
+use ae_ecs::Entity;
 
 #[inline]
 pub(super) const fn opaque_mesh_tracking_id(meta: &GpuInstanceMeta) -> Option<u32> {
@@ -85,6 +86,9 @@ pub(super) struct SlotMeshCounts {
     pub model_mesh_counts: Vec<u32>,
     pub indirect_model_counts: Vec<u32>,
     pub indirect_eligible_total: u32,
+    pub non_indirect_entities: Vec<Entity>,
+    pub non_indirect_slots: Vec<u32>,
+    pub slot_non_indirect_pos: Vec<u32>,
 }
 
 impl SlotMeshCounts {
@@ -96,9 +100,28 @@ impl SlotMeshCounts {
         self.model_mesh_counts.clear();
         self.indirect_model_counts.clear();
         self.indirect_eligible_total = 0;
+        self.non_indirect_entities.clear();
+        self.non_indirect_slots.clear();
+        self.slot_non_indirect_pos.clear();
     }
 
-    pub fn record_slot(&mut self, slot: GpuInstanceSlot, meta: &GpuInstanceMeta) {
+    fn remove_non_indirect_at(&mut self, slot_idx: usize) {
+        let Some(&pos) = self.slot_non_indirect_pos.get(slot_idx) else {
+            return;
+        };
+        if pos == u32::MAX {
+            return;
+        }
+        self.slot_non_indirect_pos[slot_idx] = u32::MAX;
+        let idx = pos as usize;
+        self.non_indirect_entities.swap_remove(idx);
+        self.non_indirect_slots.swap_remove(idx);
+        if let Some(&moved_slot) = self.non_indirect_slots.get(idx) {
+            self.slot_non_indirect_pos[moved_slot as usize] = pos;
+        }
+    }
+
+    pub fn record_slot(&mut self, slot: GpuInstanceSlot, entity: Entity, meta: &GpuInstanceMeta) {
         let idx = slot.index();
         update_slot_table(
             &mut self.slot_mesh_ids,
@@ -121,6 +144,25 @@ impl SlotMeshCounts {
         self.indirect_eligible_total = self
             .indirect_eligible_total
             .saturating_add_signed(indirect_delta);
+
+        let is_non_indirect = (meta.flags & GPU_FLAG_INDIRECT_ELIGIBLE) == 0;
+        if is_non_indirect {
+            if self.slot_non_indirect_pos.len() <= idx {
+                self.slot_non_indirect_pos.resize(idx + 1, u32::MAX);
+            }
+            let pos = self.slot_non_indirect_pos[idx];
+            if pos == u32::MAX {
+                let new_pos = self.non_indirect_entities.len() as u32;
+                self.non_indirect_entities.push(entity);
+                self.non_indirect_slots.push(slot.0);
+                self.slot_non_indirect_pos[idx] = new_pos;
+            } else {
+                self.non_indirect_entities[pos as usize] = entity;
+                self.non_indirect_slots[pos as usize] = slot.0;
+            }
+        } else {
+            self.remove_non_indirect_at(idx);
+        }
     }
 
     pub fn clear_slot(&mut self, slot_digests: &mut [u64], slot: GpuInstanceSlot) {
@@ -145,6 +187,7 @@ impl SlotMeshCounts {
         self.indirect_eligible_total = self
             .indirect_eligible_total
             .saturating_add_signed(indirect_delta);
+        self.remove_non_indirect_at(idx);
     }
 
     pub fn free_slot_and_emit(

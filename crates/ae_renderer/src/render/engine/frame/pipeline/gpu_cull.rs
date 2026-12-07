@@ -7,6 +7,7 @@ use crate::asset::AssetManager;
 use crate::render::engine::frame::forward::{PreparedModelBatch, TransparentSubmeshDraw};
 use crate::render::engine::frame::forward_types::{
     ForwardShadingMode, is_item_indirect_eligible, primitive_instance_material_index_mapped,
+    resolve_forward_shading_mode,
 };
 use crate::render::engine::state::RenderState;
 use crate::render::gpu_scene::{GpuCullingInputs, MAX_CULL_SHADOW_CASCADES};
@@ -26,11 +27,43 @@ pub(super) struct StagedGeometryOffsets {
 }
 
 impl RenderState {
+    /// Returns `true` when GPU-driven compute culling and indirect draw paths will execute on the
+    /// upcoming frame for `wireframe_enabled`, without requiring prior full CPU scene extraction.
+    ///
+    /// Evaluates the exact same hardware feature, indirect-count, shading mode, and clean-probe
+    /// conditions checked by [`Self::stage_frame_geometry`].
+    #[must_use]
+    pub fn can_use_gpu_indirect(&self, wireframe_enabled: bool) -> bool {
+        let shading_mode = resolve_forward_shading_mode(
+            wireframe_enabled,
+            self.pipelines.wireframe_pipeline.is_some(),
+        );
+        self.can_use_gpu_indirect_with_probes(
+            shading_mode,
+            self.gpu_scene.tracker.reflection_probes(),
+        )
+    }
+
+    #[inline]
+    pub(super) fn can_use_gpu_indirect_with_probes(
+        &self,
+        shading_mode: ForwardShadingMode,
+        probes: &[crate::render::types::ExtractedReflectionProbe],
+    ) -> bool {
+        shading_mode == ForwardShadingMode::Lit
+            && self
+                .device
+                .features()
+                .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
+            && self.gpu_scene.tracker.indirect_eligible_total() > 0
+            && !self.has_dirty_probes(probes)
+    }
+
     /// Flattens either full direct geometry or strictly non-indirect fallback geometry into
     /// `self.frame_scratch`, uploads dirty dynamic instance/palette buffers, and returns staging offsets.
     ///
     /// On Lit frames with indirect-eligible meshes and clean reflection probes, buckets whose
-    /// indirect count equals their scene count skip CPU iteration and GPU upload completely.
+    /// indirect count equals their total slot count skip CPU iteration and GPU upload completely.
     pub(super) fn stage_frame_geometry(
         &mut self,
         scene: &RenderScene,
@@ -38,14 +71,9 @@ impl RenderState {
         asset_manager: &AssetManager,
         shading_mode: ForwardShadingMode,
     ) -> StagedGeometryOffsets {
+        let use_gpu_indirect =
+            self.can_use_gpu_indirect_with_probes(shading_mode, &scene.reflection_probes);
         let tracker = &self.gpu_scene.tracker;
-        let use_gpu_indirect = shading_mode == ForwardShadingMode::Lit
-            && self
-                .device
-                .features()
-                .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
-            && tracker.indirect_eligible_total() > 0
-            && !self.has_dirty_probes(&scene.reflection_probes);
 
         let scratch = &mut self.frame_scratch;
         scratch.clear();
@@ -65,8 +93,7 @@ impl RenderState {
             let ind_prim = *tracker.indirect_primitive_counts();
             let tot_prim = *tracker.primitive_mesh_counts();
             for (shape_idx, items) in scene_prims.iter().enumerate() {
-                let item_len = items.len() as u32;
-                if ind_prim[shape_idx] == tot_prim[shape_idx] && ind_prim[shape_idx] == item_len {
+                if ind_prim[shape_idx] == tot_prim[shape_idx] {
                     continue;
                 }
                 for item in *items {
@@ -138,11 +165,7 @@ impl RenderState {
                 .and_then(|i| tracker.model_mesh_counts().get(i).copied())
                 .unwrap_or(0);
 
-            if use_gpu_indirect
-                && indirect_model_capable
-                && ind_count == insts.len() as u32
-                && ind_count == tot_count
-            {
+            if use_gpu_indirect && indirect_model_capable && ind_count == tot_count {
                 continue;
             }
 

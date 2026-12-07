@@ -219,6 +219,17 @@ impl RenderScene {
     }
 }
 
+/// Internal state bundle passed into `RenderScene::finalize_worker_merge_and_lights`.
+struct FinalizeMergeParams<'a> {
+    world: &'a ae_ecs::World,
+    camera: &'a ae_camera::Camera,
+    scratch: &'a mut RenderSceneScratch,
+    reflection_probes: Vec<ExtractedReflectionProbe>,
+    active_workers: usize,
+    append_visible_entities: bool,
+    cull_source_count: usize,
+}
+
 /// Input references passed to [`RenderScene::extract_into_with_scratch`].
 pub struct RenderSceneExtractParams<'a> {
     /// Active ECS world containing entities and transform/render components.
@@ -278,13 +289,8 @@ impl RenderScene {
 
         let total_ents = world.len() as usize;
         Self::collect_reflection_probes_into(world, &mut self.reflection_probes);
-        scratch.entity_id_map.clear();
+        Self::populate_entity_id_map(selected_entities, &mut scratch.entity_id_map);
         scratch.material_dedup.clear();
-        for (idx, &e) in selected_entities.iter().enumerate() {
-            scratch
-                .entity_id_map
-                .insert(e, ((idx % 250) + 1) as f32 / 255.0);
-        }
 
         // Use dedicated culling matrix (shorter zfar=400) to aggressively cull distant objects
         // on the CPU. The actual render matrix uses zfar=2000 for visual depth quality.
@@ -326,6 +332,7 @@ impl RenderScene {
                 world,
                 &self.visible_entities,
                 &mut scratch.worker_buckets,
+                false,
             )
         } else {
             let worker_ctx = super::scene_extract::ExtractWorkerContext {
@@ -348,23 +355,145 @@ impl RenderScene {
             )
         };
 
-        let (sorted_buckets, skipped_sort_buckets) = super::scene_extract::merge_worker_buckets(
-            self,
-            &mut scratch.worker_buckets,
+        self.finalize_worker_merge_and_lights(FinalizeMergeParams {
+            world,
+            camera,
+            scratch,
+            reflection_probes,
             active_workers,
-            &mut super::scene_extract::MergeBucketScratch {
-                material_dedup: &mut scratch.material_dedup,
-                model_vec_pool: &mut scratch.model_vec_pool,
-                model_trackers: &mut scratch.model_trackers,
-                mat_remap: &mut scratch.mat_remap,
-            },
-            !use_sparse_spatial_path,
-        );
-        scratch.last_sorted_buckets_count = sorted_buckets;
-        scratch.last_skipped_sort_buckets_count = skipped_sort_buckets;
-        self.reflection_probes = reflection_probes;
+            append_visible_entities: !use_sparse_spatial_path,
+            cull_source_count: total_ents,
+        });
+    }
 
-        self.culled_entities_count = total_ents.saturating_sub(self.visible_entities.len()) as u32;
+    /// Extracts strictly non-indirect fallback geometry, selection outlines for active indirect
+    /// entities, point lights, and cloned reflection probes on GPU-indirect-driven frames.
+    ///
+    /// Skips full-world archetype scans and CPU frustum culling over indirect-eligible entities,
+    /// keeping per-frame CPU preparation `O(non_indirect + selected + point_lights)`.
+    pub fn extract_non_indirect_with_scratch(
+        &mut self,
+        params: &RenderSceneExtractParams<'_>,
+        non_indirect_entities: &[ae_ecs::Entity],
+        cached_probes: &[ExtractedReflectionProbe],
+        scratch: &mut RenderSceneScratch,
+    ) {
+        self.clear_for_reuse(scratch);
+        self.reflection_probes.extend_from_slice(cached_probes);
+        Self::populate_entity_id_map(params.selected_entities, &mut scratch.entity_id_map);
+        scratch.material_dedup.clear();
+
+        let frustum = ae_camera::Frustum::from_matrix(params.camera.build_culling_matrix());
+        let has_spatial = !params.spatial_grid.cells.is_empty()
+            || !params.spatial_grid.always_visible_entities().is_empty();
+        let reflection_probes = std::mem::take(&mut self.reflection_probes);
+        let worker_ctx = super::scene_extract::ExtractWorkerContext {
+            camera_pos: params.camera.position_vec3(),
+            frustum: &frustum,
+            asset_manager: params.asset_manager,
+            selected_entities: params.selected_entities,
+            entity_id_map: &scratch.entity_id_map,
+            active_entity: params.active_entity,
+            spatial_grid: params.spatial_grid,
+            use_spatial_exempt_lookup: has_spatial,
+            reflection_probes: &reflection_probes,
+            perform_frustum_cull: true,
+        };
+
+        let mut active_workers = Self::extract_sparse_visible_list(
+            &worker_ctx,
+            params.world,
+            non_indirect_entities,
+            &mut scratch.worker_buckets,
+            true,
+        );
+
+        if !params.selected_entities.is_empty() {
+            scratch.visible_set.clear();
+            for &entity in non_indirect_entities {
+                scratch.visible_set.insert(entity);
+            }
+            if active_workers == 0 {
+                super::scene_extract::prepare_worker_buckets(&mut scratch.worker_buckets, 1);
+                active_workers = 1;
+            }
+            let bucket = &mut scratch.worker_buckets[0];
+            for &sel in params.selected_entities {
+                if !scratch.visible_set.insert(sel) {
+                    continue;
+                }
+                let mut query = params
+                    .world
+                    .query_one::<super::scene_extract::SingleEntityFullQuery<'_>>(sel);
+                if let Ok((transforms, appearance, (r, kcc, tag, _))) = query.get() {
+                    bucket.push_entity_with_request(
+                        &worker_ctx,
+                        super::scene_extract::EntityExtractRequest {
+                            entity: sel,
+                            transforms,
+                            appearance,
+                            culling: Some((r, kcc, tag)),
+                            record_visible: false,
+                            mode: super::scene_extract::ExtractEmitMode::OutlineOnly,
+                        },
+                    );
+                }
+            }
+        }
+
+        self.finalize_worker_merge_and_lights(FinalizeMergeParams {
+            world: params.world,
+            camera: params.camera,
+            scratch,
+            reflection_probes,
+            active_workers,
+            append_visible_entities: true,
+            cull_source_count: non_indirect_entities.len(),
+        });
+    }
+
+    fn populate_entity_id_map(
+        selected_entities: &std::collections::HashSet<ae_ecs::Entity>,
+        entity_id_map: &mut std::collections::HashMap<ae_ecs::Entity, f32>,
+    ) {
+        entity_id_map.clear();
+        for (idx, &e) in selected_entities.iter().enumerate() {
+            entity_id_map.insert(e, ((idx % 250) + 1) as f32 / 255.0);
+        }
+    }
+
+    fn finalize_worker_merge_and_lights(&mut self, params: FinalizeMergeParams<'_>) {
+        let FinalizeMergeParams {
+            world,
+            camera,
+            scratch,
+            reflection_probes,
+            active_workers,
+            append_visible_entities,
+            cull_source_count,
+        } = params;
+        if active_workers > 0 {
+            let (sorted_buckets, skipped_sort_buckets) = super::scene_extract::merge_worker_buckets(
+                self,
+                &mut scratch.worker_buckets,
+                active_workers,
+                &mut super::scene_extract::MergeBucketScratch {
+                    material_dedup: &mut scratch.material_dedup,
+                    model_vec_pool: &mut scratch.model_vec_pool,
+                    model_trackers: &mut scratch.model_trackers,
+                    mat_remap: &mut scratch.mat_remap,
+                },
+                append_visible_entities,
+            );
+            scratch.last_sorted_buckets_count = sorted_buckets;
+            scratch.last_skipped_sort_buckets_count = skipped_sort_buckets;
+        } else {
+            scratch.last_sorted_buckets_count = 0;
+            scratch.last_skipped_sort_buckets_count = 0;
+        }
+        self.reflection_probes = reflection_probes;
+        self.culled_entities_count =
+            cull_source_count.saturating_sub(self.visible_entities.len()) as u32;
         Self::collect_point_lights_into(
             world,
             camera,
@@ -405,11 +534,39 @@ impl RenderScene {
         count
     }
 
+    fn push_sparse_entity(
+        ctx: &super::scene_extract::ExtractWorkerContext<'_>,
+        world: &ae_ecs::World,
+        entity: ae_ecs::Entity,
+        query_culling_and_record: bool,
+        bucket: &mut super::scene_extract::WorkerExtractBucket,
+    ) {
+        if query_culling_and_record {
+            let mut q = world.query_one::<super::scene_extract::SingleEntityFullQuery<'_>>(entity);
+            if let Ok((transforms, appearance, (r, kcc, tag, _))) = q.get() {
+                bucket.push_entity_components(
+                    ctx,
+                    entity,
+                    transforms,
+                    appearance,
+                    Some((r, kcc, tag)),
+                    true,
+                );
+            }
+        } else {
+            let mut q = world.query_one::<super::scene_extract::SingleEntitySceneQuery<'_>>(entity);
+            if let Ok((transforms, appearance)) = q.get() {
+                bucket.push_entity_components(ctx, entity, transforms, appearance, None, false);
+            }
+        }
+    }
+
     fn extract_sparse_visible_list(
         ctx: &super::scene_extract::ExtractWorkerContext<'_>,
         world: &ae_ecs::World,
         visible_entities: &[ae_ecs::Entity],
         worker_buckets: &mut Vec<super::scene_extract::WorkerExtractBucket>,
+        query_culling_and_record: bool,
     ) -> usize {
         if visible_entities.is_empty() {
             return 0;
@@ -427,11 +584,7 @@ impl RenderScene {
         if active_workers == 1 {
             let bucket = &mut worker_buckets[0];
             for &entity in visible_entities {
-                let mut q =
-                    world.query_one::<super::scene_extract::SingleEntitySceneQuery<'_>>(entity);
-                if let Ok((transforms, appearance)) = q.get() {
-                    bucket.push_entity_components(ctx, entity, transforms, appearance, None, false);
-                }
+                Self::push_sparse_entity(ctx, world, entity, query_culling_and_record, bucket);
             }
         } else {
             visible_entities
@@ -439,13 +592,13 @@ impl RenderScene {
                 .zip(worker_buckets[..active_workers].par_iter_mut())
                 .for_each(|(chunk, bucket)| {
                     for &entity in chunk {
-                        let mut q = world
-                            .query_one::<super::scene_extract::SingleEntitySceneQuery<'_>>(entity);
-                        if let Ok((transforms, appearance)) = q.get() {
-                            bucket.push_entity_components(
-                                ctx, entity, transforms, appearance, None, false,
-                            );
-                        }
+                        Self::push_sparse_entity(
+                            ctx,
+                            world,
+                            entity,
+                            query_culling_and_record,
+                            bucket,
+                        );
                     }
                 });
         }

@@ -674,3 +674,107 @@ fn test_multi_archetype_contiguous_buckets_skip_sort_while_interleaved_sorts() {
         + 1;
     assert_eq!(runs, 2);
 }
+
+#[test]
+fn test_extract_non_indirect_skips_indirect_preserves_outlines_lights_and_probes() {
+    let mut handles: slotmap::SlotMap<crate::asset::AssetHandle, ()> = slotmap::SlotMap::default();
+    let sprite_tex = handles.insert(());
+    let mut world = ae_ecs::World::new();
+    for i in 0..64_u32 {
+        world.spawn((
+            ae_plugin_api::Position::new((i % 8) as f32 - 3.5, 0.0, -5.0 - (i / 8) as f32),
+            ae_plugin_api::Shape::Cube,
+        ));
+    }
+    let selected_indirect = world.spawn((
+        ae_plugin_api::Position::new(0.0, 2.0, -6.0),
+        ae_plugin_api::Shape::Cube,
+    ));
+    let hidden_selected_indirect = world.spawn((
+        ae_plugin_api::Position::new(0.0, 3.0, -6.0),
+        ae_plugin_api::Shape::Cube,
+        ae_plugin_api::Hidden,
+    ));
+    let mirrored_double_selected = world.spawn((
+        ae_plugin_api::Position::new(1.5, 1.0, -6.0),
+        ae_plugin_api::Scale::new(-1.0, 1.0, 1.0),
+        ae_plugin_api::Shape::Cube,
+        ae_plugin_api::PbrMaterial {
+            double_sided: true,
+            ..ae_plugin_api::PbrMaterial::default()
+        },
+    ));
+    let culled_mirrored = world.spawn((
+        ae_plugin_api::Position::new(0.0, 0.0, 500.0),
+        ae_plugin_api::Scale::new(-1.0, 1.0, 1.0),
+        ae_plugin_api::Shape::Cube,
+    ));
+    let sprite_ent = world.spawn((
+        ae_plugin_api::Position::new(-1.5, 1.0, -6.0),
+        ae_plugin_api::SpriteId(sprite_tex),
+    ));
+    world.spawn((
+        ae_plugin_api::Position::new(2.0, 4.0, -4.0),
+        ae_light::Light {
+            color: [1.0, 0.8, 0.6],
+            intensity: 3.0,
+            range: 20.0,
+            ..Default::default()
+        },
+    ));
+    let probe_ent = world.spawn((
+        ae_plugin_api::Position::new(0.0, 1.0, -6.0),
+        ae_plugin_api::ReflectionProbe::default(),
+    ));
+
+    let assets = crate::asset::AssetManager::new();
+    let grid = ae_transform::SpatialGrid::new(128.0);
+    let camera = ae_camera::Camera {
+        position: cgmath::Point3::new(0.0, 0.0, 5.0),
+        yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 16.0 / 9.0,
+        fovy: 45.0,
+        znear: 0.1,
+        zfar: 1000.0,
+        mode: ae_camera::ProjectionMode::Perspective,
+        ortho_scale: 10.0,
+        target: cgmath::Point3::new(0.0, 0.0, 0.0),
+    };
+    let mut selected = std::collections::HashSet::new();
+    selected.insert(selected_indirect);
+    selected.insert(hidden_selected_indirect);
+    selected.insert(mirrored_double_selected);
+
+    let non_indirect_entities = [mirrored_double_selected, culled_mirrored, sprite_ent];
+    let cached_probes = [super::ExtractedReflectionProbe {
+        entity_bits: probe_ent.to_bits().get(),
+        center: [0.0, 1.0, -6.0],
+        probe: ae_plugin_api::ReflectionProbe::default(),
+    }];
+
+    let mut scene = RenderScene::default();
+    let mut scratch = RenderSceneScratch::default();
+    scene.extract_non_indirect_with_scratch(
+        &RenderSceneExtractParams {
+            world: &world,
+            camera: &camera,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: Some(selected_indirect),
+            spatial_grid: &grid,
+        },
+        &non_indirect_entities,
+        &cached_probes,
+        &mut scratch,
+    );
+
+    assert_eq!(scene.cube_instances.len(), 1);
+    assert!(scene.cube_instances[0].is_mirrored);
+    assert_eq!(scene.transparent_objs.len(), 1);
+    assert_eq!(scene.selected_primitive_instances.len(), 2);
+    assert_eq!(scene.light_uniform.point_light_count, 1);
+    assert_eq!(scene.reflection_probes.len(), 1);
+    assert_eq!(scene.culled_entities_count, 1);
+    assert!(!scene.visible_entities.contains(&hidden_selected_indirect));
+}

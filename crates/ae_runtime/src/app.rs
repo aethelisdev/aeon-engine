@@ -210,14 +210,15 @@ impl RuntimeSession {
                 .resize_dimensions(live_size.width, live_size.height);
         }
         let empty_selected = HashSet::new();
-        let prepared = self.render.prepare_scene(
-            &mut self.core.world,
-            &mut self.core.resources,
-            &self.core.event_bus,
-            &empty_selected,
-            None,
-            !self.sim.state_manager.is_paused(),
-        );
+        let prepared = self.render.prepare_scene(ae_app::PrepareSceneParams {
+            world: &mut self.core.world,
+            resources: &mut self.core.resources,
+            event_bus: &self.core.event_bus,
+            selected_entities: &empty_selected,
+            primary_selected: None,
+            physics_active: !self.sim.state_manager.is_paused(),
+            wireframe_enabled: false,
+        });
         if !self.sim.physics_sync_dirty {
             let rev_before = self.core.world.structural_revision();
             ae_transform::clear_transform_dirty(&mut self.core.world);

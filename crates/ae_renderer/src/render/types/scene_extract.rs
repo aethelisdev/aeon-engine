@@ -94,6 +94,26 @@ pub(crate) type ParallelSceneQuery<'a> = (
 
 pub(super) type SingleEntitySceneQuery<'a> = (TransformComponents<'a>, AppearanceComponents<'a>);
 
+pub(super) type SingleEntityFullQuery<'a> = (
+    TransformComponents<'a>,
+    AppearanceComponents<'a>,
+    CullingMetaComponents<'a>,
+);
+
+/// Input descriptor for extracting a single entity into [`WorkerExtractBucket`].
+pub(super) struct EntityExtractRequest<'a> {
+    pub entity: ae_ecs::Entity,
+    pub transforms: TransformComponents<'a>,
+    pub appearance: AppearanceComponents<'a>,
+    pub culling: Option<(
+        Option<&'a ae_plugin_api::BoundingRadius>,
+        Option<&'a ae_plugin_api::CharacterController>,
+        Option<&'a ae_plugin_api::PlayerTag>,
+    )>,
+    pub record_visible: bool,
+    pub mode: ExtractEmitMode,
+}
+
 /// Read-only shared context broadcast to all extraction workers without locking or cloning.
 pub(super) struct ExtractWorkerContext<'a> {
     pub camera_pos: cgmath::Vector3<f32>,
@@ -131,6 +151,15 @@ pub(super) struct WorkerExtractBucket {
     cap_tracker: BucketRunTracker,
     torus_tracker: BucketRunTracker,
     model_trackers: HashMap<crate::asset::AssetHandle, BucketRunTracker>,
+}
+
+/// Controls whether entity extraction emits full forward/shadow instances or selection outlines only.
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(super) enum ExtractEmitMode {
+    /// Emits selection outlines (when selected) and full forward/shadow geometry instances.
+    Full,
+    /// Emits strictly selection outline entries for indirect-rendered selected entities.
+    OutlineOnly,
 }
 
 impl WorkerExtractBucket {
@@ -174,6 +203,37 @@ impl WorkerExtractBucket {
         )>,
         record_visible: bool,
     ) {
+        self.push_entity_with_request(
+            ctx,
+            EntityExtractRequest {
+                entity,
+                transforms,
+                appearance,
+                culling,
+                record_visible,
+                mode: ExtractEmitMode::Full,
+            },
+        );
+    }
+
+    pub fn push_entity_with_request(
+        &mut self,
+        ctx: &ExtractWorkerContext<'_>,
+        req: EntityExtractRequest<'_>,
+    ) {
+        let EntityExtractRequest {
+            entity,
+            transforms,
+            appearance,
+            culling,
+            record_visible,
+            mode,
+        } = req;
+        let is_selected =
+            !ctx.selected_entities.is_empty() && ctx.selected_entities.contains(&entity);
+        if mode == ExtractEmitMode::OutlineOnly && !is_selected {
+            return;
+        }
         let (pos, rot, scale, global_transform) = transforms;
         let (color, emissive, model_id, shape, sprite_id, sprite_renderer, lod_group, pbr_material) =
             appearance;
@@ -193,11 +253,8 @@ impl WorkerExtractBucket {
         if ctx.perform_frustum_cull {
             let (bounding_radius, kcc, player_tag) = culling.unwrap_or((None, None, None));
             let [sx, sy, sz] = scale.map_or([1.0, 1.0, 1.0], |s| [s.x, s.y, s.z]);
-            let is_exempt = kcc.is_some()
-                || player_tag.is_some()
-                || sx > 10.0
-                || sz > 10.0
-                || (!ctx.selected_entities.is_empty() && ctx.selected_entities.contains(&entity));
+            let is_exempt =
+                kcc.is_some() || player_tag.is_some() || sx > 10.0 || sz > 10.0 || is_selected;
 
             if !is_exempt {
                 let culling_radius = compute_culling_bounding_radius(
@@ -222,8 +279,6 @@ impl WorkerExtractBucket {
         let base_color = color
             .map(|c| [c.r, c.g, c.b, c.a])
             .unwrap_or([1.0, 1.0, 1.0, 1.0]);
-        let is_selected =
-            !ctx.selected_entities.is_empty() && ctx.selected_entities.contains(&entity);
         let final_color = if is_selected {
             [
                 (base_color[0] * 1.1 + 0.1).min(1.0),
@@ -268,6 +323,9 @@ impl WorkerExtractBucket {
             } else if let Some(s) = shape {
                 self.selected_primitive_instances.push((*s, sel_instance));
             }
+        }
+        if mode == ExtractEmitMode::OutlineOnly {
+            return;
         }
 
         let probe_id = if ctx.reflection_probes.is_empty() {

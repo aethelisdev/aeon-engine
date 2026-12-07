@@ -283,16 +283,26 @@ fn test_gpu_scene_tracker_tracks_indirect_eligibility_and_canonical_materials() 
         ..PbrMaterial::metallic([0.0, 0.0, 1.0], 0.0, 0.4)
     };
     let e_indirect = world.spawn((Position::new(0.0, 0.0, -5.0), Shape::Cube, red));
-    let _e_mirrored = world.spawn((
+    let e_mirrored = world.spawn((
         Position::new(2.0, 0.0, -5.0),
         Scale::new(-1.0, 1.0, 1.0),
         Shape::Cube,
         red,
     ));
-    let _e_double = world.spawn((Position::new(4.0, 0.0, -5.0), Shape::Cube, double_blue));
-    let _e_unloaded_model = world.spawn((
+    let e_double = world.spawn((Position::new(4.0, 0.0, -5.0), Shape::Cube, double_blue));
+    let e_unloaded_model = world.spawn((
         Position::new(6.0, 0.0, -5.0),
         ModelId(AssetHandle::default()),
+    ));
+    let e_lod = world.spawn((
+        Position::new(8.0, 0.0, -5.0),
+        ae_plugin_api::LodGroup {
+            lod_0: AssetHandle::default(),
+            lod_1: None,
+            lod_2: None,
+            threshold_1: 15.0,
+            threshold_2: 40.0,
+        },
     ));
     grid.sync_with_physics_active(&world, false);
 
@@ -312,13 +322,19 @@ fn test_gpu_scene_tracker_tracks_indirect_eligibility_and_canonical_materials() 
     assert_eq!(*tracker.indirect_primitive_counts(), [0, 1, 0, 0, 0, 0]);
     assert_eq!(tracker.indirect_model_counts(), &[0]);
     assert_eq!(tracker.indirect_eligible_total(), 1);
+    assert_eq!(tracker.non_indirect_entities().len(), 4);
+    assert!(!tracker.non_indirect_entities().contains(&e_indirect));
+    assert!(tracker.non_indirect_entities().contains(&e_mirrored));
+    assert!(tracker.non_indirect_entities().contains(&e_double));
+    assert!(tracker.non_indirect_entities().contains(&e_unloaded_model));
+    assert!(tracker.non_indirect_entities().contains(&e_lod));
     assert!(tracker.lookup_material_id(&red) > 0);
     assert_eq!(
         tracker.lookup_material_id(&PbrMaterial::metallic([0.5, 0.5, 0.5], 0.1, 0.9)),
         0
     );
 
-    // Flip `e_indirect` mirrored via Scale -> must drop indirect count cleanly to 0.
+    // Flip `e_indirect` mirrored via Scale -> must drop indirect count cleanly to 0 and track it as non-indirect.
     let _ = world.insert_one(e_indirect, Scale::new(-1.0, 1.0, 1.0));
     let _ = world.insert_one(e_indirect, TransformDirty);
     tracker.sync_from_world(
@@ -336,6 +352,32 @@ fn test_gpu_scene_tracker_tracks_indirect_eligibility_and_canonical_materials() 
     assert_eq!(*tracker.primitive_mesh_counts(), [0, 3, 0, 0, 0, 0]);
     assert_eq!(*tracker.indirect_primitive_counts(), [0, 0, 0, 0, 0, 0]);
     assert_eq!(tracker.indirect_eligible_total(), 0);
+    assert_eq!(tracker.non_indirect_entities().len(), 5);
+    assert!(tracker.non_indirect_entities().contains(&e_indirect));
+
+    // Restore positive scale on `e_indirect` and hide/despawn `e_double` -> must remove both from non_indirect_entities cleanly.
+    let _ = world.insert_one(e_indirect, Scale::new(1.0, 1.0, 1.0));
+    let _ = world.insert_one(e_indirect, TransformDirty);
+    let _ = world.insert_one(e_double, ae_plugin_api::Hidden);
+    let _ = world.despawn(e_mirrored);
+    tracker.sync_from_world(
+        &GpuSceneSyncParams {
+            world: &world,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+            extra_dirty_entities: &[],
+        },
+        &mut delta,
+    );
+    assert_eq!(tracker.indirect_eligible_total(), 1);
+    assert_eq!(tracker.non_indirect_entities().len(), 2);
+    assert!(!tracker.non_indirect_entities().contains(&e_indirect));
+    assert!(!tracker.non_indirect_entities().contains(&e_double));
+    assert!(!tracker.non_indirect_entities().contains(&e_mirrored));
+    assert!(tracker.non_indirect_entities().contains(&e_unloaded_model));
+    assert!(tracker.non_indirect_entities().contains(&e_lod));
 }
 
 #[test]
