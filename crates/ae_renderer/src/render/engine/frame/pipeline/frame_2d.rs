@@ -95,6 +95,7 @@ impl RenderState {
 
         // Reset 3D render stats for 2D mode
         self.last_render_stats = FrameRenderStats::default();
+        self.last_gpu_upload_ms = 0.0;
 
         // UI pass
         let ui_timer = std::time::Instant::now();

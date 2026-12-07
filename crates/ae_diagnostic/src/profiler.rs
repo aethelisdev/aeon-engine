@@ -4,7 +4,7 @@
 //! Per-frame CPU performance profiler and stage duration accumulator.
 
 use crate::frame_pacing::{FramePacingStats, FrameRingBuffer};
-use crate::timings::CpuSyncTimings;
+use crate::timings::{CpuSyncTimings, RenderPrepTimings};
 use std::time::Instant;
 
 /// Per-frame CPU-side performance profiler and frame pacing analyzer.
@@ -16,6 +16,9 @@ pub struct Profiler {
     pub physics_time: f32,
     /// Render preparation and command recording time in milliseconds.
     pub render_time: f32,
+    /// Sub-stage breakdown for the most recent `Render Preparation` pass (`Transforms`,
+    /// `SpatialGrid`, `SceneExtract`, `GpuUpload`, `CmdRecord`).
+    pub render_prep: RenderPrepTimings,
     /// Editor UI layout calculation and drawing time in milliseconds.
     pub ui_time: f32,
     /// Total wall-clock time elapsed for the last complete frame in milliseconds.
@@ -169,6 +172,7 @@ impl Profiler {
             main_logic_ms: self.ecs_time,
             physics_ms: self.physics_time,
             render_prep_ms,
+            render_prep_breakdown: self.render_prep.sanitize(),
             wait_for_gpu_ms: safe_wait,
             ui_editor_ms: self.ui_time,
             total_cpu_ms,
@@ -195,9 +199,15 @@ mod tests {
         profiler.physics_time = 1.5;
         profiler.render_time = 5.0;
         profiler.ui_time = 1.0;
+        profiler.render_prep.transforms_ms = -0.5;
+        profiler.render_prep.scene_extract_ms = 2.5;
+        profiler.render_prep.gpu_upload_ms = f32::NAN;
 
         let clamped = profiler.get_cpu_sync_timings(10.0);
         assert_eq!(clamped.render_prep_ms, 0.0);
+        assert_eq!(clamped.render_prep_breakdown.transforms_ms, 0.0);
+        assert_eq!(clamped.render_prep_breakdown.scene_extract_ms, 2.5);
+        assert_eq!(clamped.render_prep_breakdown.gpu_upload_ms, 0.0);
         assert_eq!(clamped.wait_for_gpu_ms, 10.0);
         assert!((clamped.total_cpu_ms - 14.5).abs() < 1e-4);
 

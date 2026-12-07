@@ -278,6 +278,7 @@ impl RenderState {
         };
 
         if !render_enabled {
+            self.last_gpu_upload_ms = 0.0;
             self.post_process.invalidate_screen_space_history();
             self.last_ss_camera_pos = None;
             let AcquiredFrameSurface {
@@ -381,6 +382,7 @@ impl RenderState {
         }
         self.last_ss_camera_pos = Some(cam_p);
 
+        let upload_timer = std::time::Instant::now();
         if scene.transparent_objs.len() > 1 {
             scene
                 .transparent_objs
@@ -554,6 +556,7 @@ impl RenderState {
 
         self.prepare_frame_materials(scene, asset_manager);
         self.prepare_ibl_and_probes(scene, asset_manager);
+        self.last_gpu_upload_ms = upload_timer.elapsed().as_secs_f32() * 1000.0;
 
         let mut encoder = self
             .device

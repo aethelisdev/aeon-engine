@@ -79,6 +79,9 @@ impl EditorSession {
             active_ent,
             physics_active,
         );
+        self.window.profiler.render_prep.transforms_ms = prepared.transforms_ms;
+        self.window.profiler.render_prep.spatial_grid_ms = prepared.spatial_grid_ms;
+        self.window.profiler.render_prep.scene_extract_ms = prepared.scene_extract_ms;
         if !self.sim.physics_sync_dirty {
             ae_transform::clear_transform_dirty(&mut self.core.world);
         }
@@ -343,7 +346,13 @@ impl EditorSession {
             .render_state
             .last_recording_timings
             .ui_pass_record_ms;
+        let rec = self.render.render_state.last_recording_timings;
         self.window.profiler.ui_time = ui_pass_ms;
+        self.window.profiler.render_prep.gpu_upload_ms =
+            self.render.render_state.last_gpu_upload_ms;
+        self.window.profiler.render_prep.cmd_record_ms = rec.shadow_pass_record_ms
+            + rec.main_opaque_pass_record_ms
+            + rec.post_process_pass_record_ms;
 
         if self.ui.is_stats_panel_open() {
             let now = std::time::Instant::now();

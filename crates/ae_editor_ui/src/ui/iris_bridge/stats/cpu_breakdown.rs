@@ -8,7 +8,9 @@
 //! calls and zero-heap [`StackString`] formatting.
 
 use super::types::{
-    STATS_TAG_CPU_BALANCE, STATS_TAG_CPU_ECS, STATS_TAG_CPU_PHYSICS, STATS_TAG_CPU_RENDER,
+    STATS_TAG_CPU_BALANCE, STATS_TAG_CPU_ECS, STATS_TAG_CPU_PHYSICS, STATS_TAG_CPU_PREP_CMD_RECORD,
+    STATS_TAG_CPU_PREP_GPU_UPLOAD, STATS_TAG_CPU_PREP_SCENE_EXTRACT,
+    STATS_TAG_CPU_PREP_SPATIAL_GRID, STATS_TAG_CPU_PREP_TRANSFORMS, STATS_TAG_CPU_RENDER,
     STATS_TAG_CPU_TOTAL, STATS_TAG_CPU_UI, STATS_TAG_CPU_WAIT,
 };
 use ae_diagnostic::CpuSyncTimings;
@@ -75,6 +77,36 @@ fn build_cpu_breakdown_with_total(scope: &mut UiScope<'_>, cpu: &CpuSyncTimings,
                 cpu.render_prep_ms,
                 Color::rgba(0.35, 0.51, 0.94, 1.0),
                 STATS_TAG_CPU_RENDER,
+            ),
+            (
+                "  Transforms",
+                cpu.render_prep_breakdown.transforms_ms,
+                Color::rgba(0.45, 0.60, 0.96, 0.72),
+                STATS_TAG_CPU_PREP_TRANSFORMS,
+            ),
+            (
+                "  SpatialGrid",
+                cpu.render_prep_breakdown.spatial_grid_ms,
+                Color::rgba(0.45, 0.60, 0.96, 0.72),
+                STATS_TAG_CPU_PREP_SPATIAL_GRID,
+            ),
+            (
+                "  SceneExtract",
+                cpu.render_prep_breakdown.scene_extract_ms,
+                Color::rgba(0.45, 0.60, 0.96, 0.72),
+                STATS_TAG_CPU_PREP_SCENE_EXTRACT,
+            ),
+            (
+                "  GpuUpload",
+                cpu.render_prep_breakdown.gpu_upload_ms,
+                Color::rgba(0.45, 0.60, 0.96, 0.72),
+                STATS_TAG_CPU_PREP_GPU_UPLOAD,
+            ),
+            (
+                "  CmdRecord",
+                cpu.render_prep_breakdown.cmd_record_ms,
+                Color::rgba(0.45, 0.60, 0.96, 0.72),
+                STATS_TAG_CPU_PREP_CMD_RECORD,
             ),
             (
                 "Wait for GPU (VSync)",
@@ -208,6 +240,16 @@ fn update_cpu_breakdown_with_total(
         write_ms_fixed2(b, cpu.physics_ms);
     }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_CPU_RENDER, |b| {
         write_ms_fixed2(b, cpu.render_prep_ms);
+    }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_CPU_PREP_TRANSFORMS, |b| {
+        write_ms_fixed2(b, cpu.render_prep_breakdown.transforms_ms);
+    }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_CPU_PREP_SPATIAL_GRID, |b| {
+        write_ms_fixed2(b, cpu.render_prep_breakdown.spatial_grid_ms);
+    }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_CPU_PREP_SCENE_EXTRACT, |b| {
+        write_ms_fixed2(b, cpu.render_prep_breakdown.scene_extract_ms);
+    }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_CPU_PREP_GPU_UPLOAD, |b| {
+        write_ms_fixed2(b, cpu.render_prep_breakdown.gpu_upload_ms);
+    }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_CPU_PREP_CMD_RECORD, |b| {
+        write_ms_fixed2(b, cpu.render_prep_breakdown.cmd_record_ms);
     }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_CPU_WAIT, |b| {
         write_ms_fixed2(b, cpu.wait_for_gpu_ms);
     }) | scope.update_live_text_fmt::<24, _>(STATS_TAG_CPU_UI, |b| {

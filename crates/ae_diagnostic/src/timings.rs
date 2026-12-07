@@ -3,6 +3,46 @@
 
 //! CPU synchronization stage timings and render pass command recording telemetry.
 
+/// Sub-stage CPU breakdown of the `Render Preparation` budget (in milliseconds).
+///
+/// Tracks `Transforms`, `SpatialGrid`, `SceneExtract`, `GpuUpload`, and `CmdRecord` so scene
+/// extraction and upload bottlenecks are directly distinguishable from driver/present waits.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RenderPrepTimings {
+    /// Hierarchy and dirty transform matrix updates (`ae_transform`).
+    pub transforms_ms: f32,
+    /// Incremental spatial partitioning and always-visible synchronization (`SpatialGrid::sync`).
+    pub spatial_grid_ms: f32,
+    /// Frustum culling, light collection, and instance bucket sorting (`RenderScene::extract`).
+    pub scene_extract_ms: f32,
+    /// Staging buffer assembly, `queue.write_buffer` uploads, material, and probe prep.
+    pub gpu_upload_ms: f32,
+    /// Non-UI pass command buffer recording (`Shadow` + `Prepass/Forward` + `PostProcess`).
+    pub cmd_record_ms: f32,
+}
+
+impl RenderPrepTimings {
+    /// Clamps negative, `NaN`, and infinite stage timings safely to `0.0`.
+    #[must_use]
+    pub fn sanitize(self) -> Self {
+        let clean = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
+        Self {
+            transforms_ms: clean(self.transforms_ms),
+            spatial_grid_ms: clean(self.spatial_grid_ms),
+            scene_extract_ms: clean(self.scene_extract_ms),
+            gpu_upload_ms: clean(self.gpu_upload_ms),
+            cmd_record_ms: clean(self.cmd_record_ms),
+        }
+    }
+
+    /// Returns the sanitized sum of all five `Render Preparation` sub-stages in milliseconds.
+    #[must_use]
+    pub fn sanitized_total(self) -> f32 {
+        let s = self.sanitize();
+        s.transforms_ms + s.spatial_grid_ms + s.scene_extract_ms + s.gpu_upload_ms + s.cmd_record_ms
+    }
+}
+
 /// High-resolution CPU thread execution and synchronization stage timings (in milliseconds).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CpuSyncTimings {
@@ -12,6 +52,8 @@ pub struct CpuSyncTimings {
     pub physics_ms: f32,
     /// Render preparation, instance buffer staging, and command encoder recording.
     pub render_prep_ms: f32,
+    /// Granular sub-stage timings breaking down [`Self::render_prep_ms`].
+    pub render_prep_breakdown: RenderPrepTimings,
     /// Wall-clock time spent waiting on GPU presentation.
     pub wait_for_gpu_ms: f32,
     /// Editor UI layout calculation, widget tessellation, and event handling.
@@ -155,5 +197,23 @@ mod tests {
 
         assert!(!decode_timestamp_deltas_ms(&raw, mask, f32::NAN).supported);
         assert!(!decode_timestamp_deltas_ms(&raw, mask, 0.0).supported);
+    }
+
+    #[test]
+    fn test_render_prep_timings_sanitize_rejects_negative_and_non_finite() {
+        let dirty = RenderPrepTimings {
+            transforms_ms: f32::NAN,
+            spatial_grid_ms: -2.5,
+            scene_extract_ms: 3.5,
+            gpu_upload_ms: f32::INFINITY,
+            cmd_record_ms: 1.5,
+        };
+        let cleaned = dirty.sanitize();
+        assert_eq!(cleaned.transforms_ms, 0.0);
+        assert_eq!(cleaned.spatial_grid_ms, 0.0);
+        assert_eq!(cleaned.scene_extract_ms, 3.5);
+        assert_eq!(cleaned.gpu_upload_ms, 0.0);
+        assert_eq!(cleaned.cmd_record_ms, 1.5);
+        assert!((dirty.sanitized_total() - 5.0).abs() < 1e-5);
     }
 }

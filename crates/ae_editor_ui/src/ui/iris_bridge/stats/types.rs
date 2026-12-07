@@ -56,6 +56,23 @@ pub const STATS_TAG_CPU_PHYSICS: u64 = UiTag::from_str("stats.cpu.physics").raw(
 /// Semantic tag assigned to the CPU Render Prep timing telemetry label.
 pub const STATS_TAG_CPU_RENDER: u64 = UiTag::from_str("stats.cpu.render").raw();
 
+/// Semantic tag assigned to Render Prep Transforms sub-stage timing telemetry.
+pub const STATS_TAG_CPU_PREP_TRANSFORMS: u64 = UiTag::from_str("stats.cpu.prep.transforms").raw();
+
+/// Semantic tag assigned to Render Prep SpatialGrid sub-stage timing telemetry.
+pub const STATS_TAG_CPU_PREP_SPATIAL_GRID: u64 =
+    UiTag::from_str("stats.cpu.prep.spatial_grid").raw();
+
+/// Semantic tag assigned to Render Prep SceneExtract sub-stage timing telemetry.
+pub const STATS_TAG_CPU_PREP_SCENE_EXTRACT: u64 =
+    UiTag::from_str("stats.cpu.prep.scene_extract").raw();
+
+/// Semantic tag assigned to Render Prep GpuUpload sub-stage timing telemetry.
+pub const STATS_TAG_CPU_PREP_GPU_UPLOAD: u64 = UiTag::from_str("stats.cpu.prep.gpu_upload").raw();
+
+/// Semantic tag assigned to Render Prep CmdRecord sub-stage timing telemetry.
+pub const STATS_TAG_CPU_PREP_CMD_RECORD: u64 = UiTag::from_str("stats.cpu.prep.cmd_record").raw();
+
 /// Semantic tag assigned to the CPU Wait for GPU timing telemetry label.
 pub const STATS_TAG_CPU_WAIT: u64 = UiTag::from_str("stats.cpu.wait").raw();
 

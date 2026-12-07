@@ -46,7 +46,7 @@ pub struct RenderHost {
     transform_scratch: HierarchyTransformScratch,
 }
 
-/// Prepared per-frame mode flags ready for overlay preparation and [`RenderState::render`].
+/// Prepared per-frame mode flags and CPU scene-prep timings ready for [`RenderState::render`].
 ///
 /// The extracted geometry buffers reside in [`RenderHost::reusable_scene`].
 pub struct PreparedRenderScene {
@@ -54,6 +54,12 @@ pub struct PreparedRenderScene {
     pub is_2d: bool,
     /// Whether the active render module (`Render2D` or `Render`) is enabled.
     pub render_enabled: bool,
+    /// Hierarchy transform propagation duration in milliseconds.
+    pub transforms_ms: f32,
+    /// Incremental `SpatialGrid` synchronization duration in milliseconds.
+    pub spatial_grid_ms: f32,
+    /// ECS scene extraction, frustum culling, and bucket sorting duration in milliseconds.
+    pub scene_extract_ms: f32,
 }
 
 /// Prepares the 2D instanced sprite batch overlay when `render_enabled && is_2d`.
@@ -235,11 +241,18 @@ impl RenderHost {
         let is_2d = self.is_2d();
         let render_enabled = self.is_render_enabled(event_bus);
 
+        let t_transform = std::time::Instant::now();
         update_hierarchy_transforms_with_scratch(world, &mut self.transform_scratch);
+        let transforms_ms = t_transform.elapsed().as_secs_f32() * 1000.0;
+
+        let t_grid = std::time::Instant::now();
         if render_enabled && !is_2d {
             self.spatial_grid
                 .sync_with_physics_active(world, physics_active);
         }
+        let spatial_grid_ms = t_grid.elapsed().as_secs_f32() * 1000.0;
+
+        let t_extract = std::time::Instant::now();
         clear_non_physics_transform_dirty_with_scratch(world, &mut self.transform_scratch);
 
         if render_enabled && !is_2d {
@@ -272,10 +285,14 @@ impl RenderHost {
                 });
             }
         }
+        let scene_extract_ms = t_extract.elapsed().as_secs_f32() * 1000.0;
 
         PreparedRenderScene {
             is_2d,
             render_enabled,
+            transforms_ms,
+            spatial_grid_ms,
+            scene_extract_ms,
         }
     }
 }

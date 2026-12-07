@@ -305,6 +305,7 @@ impl RenderState {
             last_present_wait_secs: 0.0,
             last_render_stats: super::types::FrameRenderStats::default(),
             last_recording_timings: ae_diagnostic::RenderPassRecordingTimings::default(),
+            last_gpu_upload_ms: 0.0,
             gpu_profiler,
             last_gpu_timings: initial_gpu_timings,
             adapter_info,

@@ -15,7 +15,9 @@ use crate::ui::iris_bridge::stats::script_breakdown::{
     script_budget_structural_digest, update_script_budget_texts,
 };
 use crate::ui::iris_bridge::stats::types::{
-    STATS_TAG_AVG_FPS, STATS_TAG_CANVAS, STATS_TAG_CPU_BALANCE, STATS_TAG_CPU_TOTAL,
+    STATS_TAG_AVG_FPS, STATS_TAG_CANVAS, STATS_TAG_CPU_BALANCE, STATS_TAG_CPU_PREP_CMD_RECORD,
+    STATS_TAG_CPU_PREP_GPU_UPLOAD, STATS_TAG_CPU_PREP_SCENE_EXTRACT,
+    STATS_TAG_CPU_PREP_SPATIAL_GRID, STATS_TAG_CPU_PREP_TRANSFORMS, STATS_TAG_CPU_TOTAL,
     STATS_TAG_PANEL_ROOT, STATS_TAG_TOGGLE_COLLIDERS, STATS_TAG_TOGGLE_GRID,
     STATS_TAG_TOGGLE_WIREFRAME, STATS_TAG_VIEWPORT, StatsPanelState, is_stats_tag,
 };
@@ -138,6 +140,13 @@ fn test_stats_panel_state_ring_buffer_snapshot_and_live_text_refresh() {
     );
 
     cpu_timings.main_logic_ms = 5.5;
+    cpu_timings.render_prep_breakdown = ae_diagnostic::RenderPrepTimings {
+        transforms_ms: 0.42,
+        spatial_grid_ms: 0.35,
+        scene_extract_ms: 4.18,
+        gpu_upload_ms: 1.25,
+        cmd_record_ms: f32::NAN,
+    };
     let next_pacing = FramePacingStats {
         average_fps: 144.0,
         average_frametime_ms: 6.94,
@@ -155,6 +164,31 @@ fn test_stats_panel_state_ring_buffer_snapshot_and_live_text_refresh() {
         tree.node_tagged(STATS_TAG_CPU_TOTAL)
             .and_then(|n| n.text.as_deref()),
         Some("5.50 ms")
+    );
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_CPU_PREP_TRANSFORMS)
+            .and_then(|n| n.text.as_deref()),
+        Some("0.42 ms")
+    );
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_CPU_PREP_SPATIAL_GRID)
+            .and_then(|n| n.text.as_deref()),
+        Some("0.35 ms")
+    );
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_CPU_PREP_SCENE_EXTRACT)
+            .and_then(|n| n.text.as_deref()),
+        Some("4.18 ms")
+    );
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_CPU_PREP_GPU_UPLOAD)
+            .and_then(|n| n.text.as_deref()),
+        Some("1.25 ms")
+    );
+    assert_eq!(
+        tree.node_tagged(STATS_TAG_CPU_PREP_CMD_RECORD)
+            .and_then(|n| n.text.as_deref()),
+        Some("0.00 ms")
     );
 }
 
