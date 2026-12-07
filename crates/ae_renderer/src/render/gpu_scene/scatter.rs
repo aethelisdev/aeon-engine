@@ -360,7 +360,8 @@ impl GpuScatterUploader {
         if required <= self.staging_capacity {
             return false;
         }
-        let max_slots = super::culling_math::max_storage_elements_for_device(device, INSTANCE_SIZE as u64);
+        let max_slots =
+            super::culling_math::max_storage_elements_for_device(device, INSTANCE_SIZE as u64);
         let new_cap = super::culling_math::compute_scaled_buffer_capacity(
             required,
             INITIAL_STAGING_CAPACITY,

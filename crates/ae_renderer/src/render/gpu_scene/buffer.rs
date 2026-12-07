@@ -123,11 +123,13 @@ impl GpuSceneBuffer {
         if required_slots <= self.capacity {
             return false;
         }
-        let max_slots = super::culling_math::max_storage_elements_for_device(device, INSTANCE_SIZE as u64)
-            .min(super::culling_math::max_storage_elements_for_device(
-                device,
-                std::mem::size_of::<GpuInstanceMeta>() as u64,
-            ));
+        let max_slots =
+            super::culling_math::max_storage_elements_for_device(device, INSTANCE_SIZE as u64).min(
+                super::culling_math::max_storage_elements_for_device(
+                    device,
+                    std::mem::size_of::<GpuInstanceMeta>() as u64,
+                ),
+            );
         let new_capacity = super::culling_math::compute_scaled_buffer_capacity(
             required_slots,
             INITIAL_SLOT_CAPACITY,

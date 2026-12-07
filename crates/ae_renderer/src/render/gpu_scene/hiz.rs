@@ -177,13 +177,14 @@ impl GpuOcclusionHiz {
         self.prev_view_proj
     }
 
-    /// Records `cs_hiz_max_copy` + full `MAX` downsample chain from the newly rendered `prepass_depth`.
+    /// Records `cs_hiz_max_copy` + full `MAX` downsample chain from the active 1x `prepass_depth`
+    /// view and records the completed view-projection matrix for the next frame, returning compute
+    /// dispatches.
     ///
     /// Automatically reallocates the pyramid (retiring old textures until post-submit
-    /// [`Self::flush_retired`]) when dimensions or `prepass_gen` change, then commits
-    /// `completed_view_proj` for next frame.
-    /// Rebuilds the conservative `MAX` occlusion Hi-Z pyramid from the active 1x Z-prepass depth
-    /// view and records the view-projection matrix for the next frame, returning compute dispatches.
+    /// [`Self::flush_retired`]) when dimensions or `prepass_gen` change, and advances
+    /// `view_generation` on `false -> true` history activation so compute culling rebinds from the
+    /// `1x1` fallback view even when the pyramid texture is reused in place.
     pub fn record_build(
         &mut self,
         device: &wgpu::Device,
@@ -233,7 +234,12 @@ impl GpuOcclusionHiz {
         }
 
         self.prev_view_proj = completed_view_proj;
-        self.has_valid_history = true;
+        if !self.has_valid_history {
+            self.has_valid_history = true;
+            // Advance generation when switching back from `fallback_view` so `GpuCullingSystem`
+            // rebinds `hiz_max_tex` to the multi-mip pyramid even without a texture rebuild.
+            self.view_generation = self.view_generation.wrapping_add(1);
+        }
         1 + p.downsample_bgs.len() as u32
     }
 
@@ -406,4 +412,186 @@ fn dispatch_2d(
         height.max(1).div_ceil(HIZ_WORKGROUP_SIZE),
         1,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{GpuCullingInputs, GpuCullingSystem, GpuSceneBuffer, GpuSceneSyncParams};
+    use crate::asset::AssetManager;
+    use ae_camera::{Camera, Frustum, ProjectionMode};
+    use ae_ecs::World;
+    use ae_plugin_api::{Position, Shape};
+    use ae_transform::SpatialGrid;
+    use cgmath::{Point3, Rad};
+    use std::collections::HashSet;
+
+    fn block_immediate<F: std::future::Future>(fut: F) -> F::Output {
+        let mut fut = std::pin::pin!(fut);
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        match fut.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(out) => out,
+            std::task::Poll::Pending => {
+                panic!("wgpu synchronous adapter/device future stayed pending")
+            }
+        }
+    }
+
+    #[test]
+    fn test_hiz_reactivation_after_invalidate_advances_generation_and_rebinds_pyramid() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = block_immediate(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        })) else {
+            return;
+        };
+        let Ok((device, queue)) =
+            block_immediate(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("HiZ Rebind Test Device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: adapter.limits(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+                experimental_features: Default::default(),
+            }))
+        else {
+            return;
+        };
+
+        let mut world = World::new();
+        let assets = AssetManager::new();
+        let mut grid = SpatialGrid::new(128.0);
+        let selected = HashSet::new();
+        for i in 0..8_u32 {
+            world.spawn((
+                Position::new((i as f32) * 1.5 - 5.0, 0.0, -15.0),
+                Shape::Cube,
+            ));
+        }
+        grid.sync_with_physics_active(&world, false);
+
+        let mut gpu_scene = GpuSceneBuffer::new(&device);
+        gpu_scene.sync_delta(&GpuSceneSyncParams {
+            world: &world,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+            extra_dirty_entities: &[],
+        });
+        gpu_scene.stage_pending_uploads(&device, &queue);
+
+        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Test Depth 64"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let cam = Camera {
+            position: Point3::new(0.0, 0.0, 0.0),
+            yaw: Rad(-std::f32::consts::FRAC_PI_2),
+            pitch: Rad(0.0),
+            aspect: 1.0,
+            fovy: 60.0,
+            znear: 0.5,
+            zfar: 200.0,
+            mode: ProjectionMode::Perspective,
+            ortho_scale: 10.0,
+            target: Point3::new(0.0, 0.0, -1.0),
+        };
+        let vp: [[f32; 4]; 4] = cam.build_view_projection_matrix().into();
+        let frustum = Frustum::from_matrix(cam.build_view_projection_matrix()).to_array();
+        let mut culling = GpuCullingSystem::new(&device, &queue);
+
+        // 0. Boundary check: None / 0x0 prepass target releases targets safely and keeps history inactive.
+        let mut enc0 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        assert_eq!(culling.hiz.record_build(&device, &mut enc0, None, vp), 0);
+        assert_eq!(
+            culling
+                .hiz
+                .record_build(&device, &mut enc0, Some((&depth_view, 0, 0, 1)), vp),
+            0
+        );
+        assert!(!culling.hiz.culling_binding_info().4);
+        queue.submit(std::iter::once(enc0.finish()));
+
+        // 1. Build pyramid cleanly at 64x64 (`gen 2`).
+        let mut enc1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let _ = gpu_scene.record_scatter_pass(&mut enc1);
+        culling
+            .hiz
+            .record_build(&device, &mut enc1, Some((&depth_view, 64, 64, 1)), vp);
+        queue.submit(std::iter::once(enc1.finish()));
+
+        let inputs = GpuCullingInputs {
+            gpu_scene: &gpu_scene,
+            camera_frustum: frustum,
+            shadow_frustums: &[],
+            primitive_vertex_counts: [3, 36, 120, 96, 120, 96],
+            model_index_counts: &[],
+        };
+
+        // 2. Invalidate history (simulating camera jump/scroll > 25u) -> binds 1x1 fallback_view!
+        culling.hiz.invalidate_history();
+        let gen_invalid = culling.hiz.culling_binding_info().5;
+        culling.prepare_frame(&device, &queue, &inputs);
+
+        // 3. Re-activate Hi-Z at the SAME 64x64 resolution (`needs_rebuild == false`) with empty far depth `1.0`.
+        let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let _clr = enc2.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Clear Far 1.0"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+        }
+        culling
+            .hiz
+            .record_build(&device, &mut enc2, Some((&depth_view, 64, 64, 1)), vp);
+        queue.submit(std::iter::once(enc2.finish()));
+
+        let (_, _, _, _, active_now, gen_rebuilt) = culling.hiz.culling_binding_info();
+        assert!(active_now);
+        assert_ne!(
+            gen_rebuilt, gen_invalid,
+            "Reactivating Hi-Z history must bump view_generation so culling rebinds multi-mip pyramid"
+        );
+
+        // 4. Subsequent cull pass must rebind multi-mip pyramid (NOT sample mip>0 == 0.0 on 1x1 fallback).
+        culling.prepare_frame(&device, &queue, &inputs);
+        let slot = culling.poll_and_reserve_readback(&device, true);
+        let mut enc3 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        culling.record_passes(&mut enc3);
+        culling.record_readback_copy(&mut enc3, slot);
+        queue.submit(std::iter::once(enc3.finish()));
+        culling.begin_readback(slot);
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let _ = culling.poll_and_reserve_readback(&device, false);
+        let rb = culling
+            .latest_readback()
+            .expect("GPU culling readback must populate");
+        assert_eq!(rb.main_hiz_culled, 0);
+        assert_eq!(rb.main_visible, 8);
+    }
 }
