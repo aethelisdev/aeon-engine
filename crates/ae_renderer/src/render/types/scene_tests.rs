@@ -469,3 +469,115 @@ fn test_parallel_archetype_and_sparse_spatial_extraction_handles_materials_and_n
     assert_eq!(scene.cube_instances.len(), 2500);
     assert_eq!(scene.material_overrides.len(), 2);
 }
+
+#[test]
+fn test_multi_archetype_contiguous_buckets_skip_sort_while_interleaved_sorts() {
+    let mut handles = AssetStorage::<()>::new();
+    let tex_ground = handles.insert(());
+    let assets = crate::asset::AssetManager::new();
+    let selected = std::collections::HashSet::new();
+    let grid = ae_transform::SpatialGrid::new(128.0);
+    let camera = ae_camera::Camera {
+        position: cgmath::Point3::new(0.0, 2.0, 14.0),
+        yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 16.0 / 9.0,
+        fovy: 45.0,
+        znear: 0.1,
+        zfar: 1000.0,
+        mode: ae_camera::ProjectionMode::Perspective,
+        ortho_scale: 10.0,
+        target: cgmath::Point3::new(0.0, 0.0, 0.0),
+    };
+
+    // 1. Multi-archetype scene: 1200 textured ground cubes (key with texture > None) spawned before
+    // 1200 plain cubes (default key), forming descending contiguous runs across archetypes.
+    let mut contiguous_world = ae_ecs::World::new();
+    for i in 0..1200_u32 {
+        contiguous_world.spawn((
+            ae_plugin_api::Position::new(
+                (i % 30) as f32 * 0.4 - 6.0,
+                -1.0,
+                -((i / 30) as f32) * 0.4,
+            ),
+            ae_plugin_api::Shape::Cube,
+            ae_plugin_api::SpriteId(tex_ground),
+        ));
+    }
+    for i in 0..1200_u32 {
+        contiguous_world.spawn((
+            ae_plugin_api::Position::new(
+                (i % 30) as f32 * 0.4 - 6.0,
+                0.5,
+                -((i / 30) as f32) * 0.4,
+            ),
+            ae_plugin_api::Shape::Cube,
+        ));
+    }
+
+    let mut scene = RenderScene::default();
+    let mut scratch = RenderSceneScratch::default();
+    scene.extract_into_with_scratch(
+        &RenderSceneExtractParams {
+            world: &contiguous_world,
+            camera: &camera,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+        },
+        &mut scratch,
+    );
+    assert_eq!(scene.cube_instances.len(), 2400);
+    assert_eq!(
+        scratch.sorted_buckets_count(),
+        0,
+        "Contiguous multi-archetype runs must skip sorting in O(1)"
+    );
+    assert!(scratch.skipped_sort_buckets_count() >= 1);
+
+    // 2. Interleaved heterogeneous entities in the same archetype must still sort cleanly into 2 runs.
+    let mut interleaved_world = ae_ecs::World::new();
+    let mat_a = ae_plugin_api::PbrMaterial {
+        base_color: [0.9, 0.2, 0.1, 1.0],
+        ..Default::default()
+    };
+    let mat_b = ae_plugin_api::PbrMaterial {
+        base_color: [0.1, 0.3, 0.9, 1.0],
+        ..Default::default()
+    };
+    for i in 0..64_u32 {
+        interleaved_world.spawn((
+            ae_plugin_api::Position::new((i % 8) as f32 - 3.5, 0.0, -((i / 8) as f32)),
+            ae_plugin_api::Shape::Cube,
+            if i % 2 == 0 { mat_a } else { mat_b },
+        ));
+    }
+    // Negative boundary: NaN position in the same archetype must be safely ignored.
+    interleaved_world.spawn((
+        ae_plugin_api::Position::new(f32::NAN, 0.0, 0.0),
+        ae_plugin_api::Shape::Cube,
+        mat_a,
+    ));
+
+    scene.extract_into_with_scratch(
+        &RenderSceneExtractParams {
+            world: &interleaved_world,
+            camera: &camera,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+        },
+        &mut scratch,
+    );
+    assert_eq!(scene.cube_instances.len(), 64);
+    assert_eq!(scratch.sorted_buckets_count(), 1);
+    let runs = scene
+        .cube_instances
+        .windows(2)
+        .filter(|w| w[0].material_id != w[1].material_id || w[0].texture != w[1].texture)
+        .count()
+        + 1;
+    assert_eq!(runs, 2);
+}

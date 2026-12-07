@@ -69,7 +69,32 @@ pub struct RenderSceneScratch {
     material_dedup: std::collections::HashMap<PbrMaterialKey, u32>,
     model_vec_pool: Vec<Vec<RenderInstanceItem>>,
     worker_buckets: Vec<super::scene_extract::WorkerExtractBucket>,
+    model_trackers:
+        std::collections::HashMap<crate::asset::AssetHandle, super::scene_sort::BucketRunTracker>,
+    mat_remap: Vec<u32>,
+    model_trackers: std::collections::HashMap<crate::asset::AssetHandle, super::scene_sort::BucketRunTracker>,
+    mat_remap: Vec<u32>,
     point_light_scratch: Vec<(f32, PointLightUniform)>,
+    last_sorted_buckets_count: u32,
+    last_skipped_sort_buckets_count: u32,
+}
+
+impl RenderSceneScratch {
+    /// Returns how many non-trivial (`len > 1`) heterogeneous buckets required sorting during the
+    /// most recent [`RenderScene::extract_into_with_scratch`] call.
+    #[must_use]
+    #[inline]
+    pub const fn sorted_buckets_count(&self) -> u32 {
+        self.last_sorted_buckets_count
+    }
+
+    /// Returns how many non-trivial (`len > 1`) buckets skipped sorting in `O(1)` during the most
+    /// recent [`RenderScene::extract_into_with_scratch`] call because draw keys were already grouped.
+    #[must_use]
+    #[inline]
+    pub const fn skipped_sort_buckets_count(&self) -> u32 {
+        self.last_skipped_sort_buckets_count
+    }
 }
 
 /// Active world-space reflection probe volume collected during scene extraction.
@@ -325,14 +350,20 @@ impl RenderScene {
             )
         };
 
-        super::scene_extract::merge_worker_buckets(
+        let (sorted_buckets, skipped_sort_buckets) = super::scene_extract::merge_worker_buckets(
             self,
             &mut scratch.worker_buckets,
             active_workers,
-            &mut scratch.material_dedup,
-            &mut scratch.model_vec_pool,
+            &mut super::scene_extract::MergeBucketScratch {
+                material_dedup: &mut scratch.material_dedup,
+                model_vec_pool: &mut scratch.model_vec_pool,
+                model_trackers: &mut scratch.model_trackers,
+                mat_remap: &mut scratch.mat_remap,
+            },
             !use_sparse_spatial_path,
         );
+        scratch.last_sorted_buckets_count = sorted_buckets;
+        scratch.last_skipped_sort_buckets_count = skipped_sort_buckets;
         self.reflection_probes = reflection_probes;
 
         self.culled_entities_count = total_ents.saturating_sub(self.visible_entities.len()) as u32;

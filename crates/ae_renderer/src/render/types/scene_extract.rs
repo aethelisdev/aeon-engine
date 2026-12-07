@@ -8,13 +8,12 @@
 //! results into [`super::scene::RenderScene`] and skipping redundant sorts on uniform buckets.
 
 use super::scene::{ExtractedReflectionProbe, PbrMaterialKey, RenderScene};
+use super::scene_sort::{BucketRunTracker, SortOutcome, batch_sort_key, sort_bucket_if_needed};
 use ae_pbr::{Instance, RenderInstanceItem};
-use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 pub(super) const PARALLEL_ENTITY_THRESHOLD: usize = 512;
 pub(super) const ARCHETYPE_BATCH_SIZE: u32 = 2048;
-const PARALLEL_SORT_THRESHOLD: usize = 2048;
 
 pub(super) type TransformComponents<'a> = (
     &'a ae_plugin_api::Position,
@@ -64,79 +63,6 @@ pub(super) struct ExtractWorkerContext<'a> {
     pub perform_frustum_cull: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct UniformKeyTracker {
-    first_key: Option<(bool, u32, u32, Option<crate::asset::AssetHandle>)>,
-    all_uniform: bool,
-}
-
-impl Default for UniformKeyTracker {
-    fn default() -> Self {
-        Self {
-            first_key: None,
-            all_uniform: true,
-        }
-    }
-}
-
-impl UniformKeyTracker {
-    #[inline]
-    fn clear(&mut self) {
-        self.first_key = None;
-        self.all_uniform = true;
-    }
-
-    #[inline]
-    fn record_key(&mut self, key: (bool, u32, u32, Option<crate::asset::AssetHandle>)) {
-        if !self.all_uniform {
-            return;
-        }
-        match self.first_key {
-            Some(first) if first == key => {}
-            Some(_) => self.all_uniform = false,
-            None => self.first_key = Some(key),
-        }
-    }
-
-    #[inline]
-    fn merge_other(&mut self, other: &Self) {
-        if !self.all_uniform {
-            return;
-        }
-        if !other.all_uniform {
-            self.all_uniform = false;
-            return;
-        }
-        if let Some(other_first) = other.first_key {
-            self.record_key(other_first);
-        }
-    }
-}
-
-#[inline]
-fn batch_sort_key(
-    item: &RenderInstanceItem,
-) -> (bool, u32, u32, Option<crate::asset::AssetHandle>) {
-    (
-        item.is_mirrored,
-        item.probe_id,
-        item.material_id,
-        item.texture,
-    )
-}
-
-#[inline]
-fn sort_bucket_if_needed(items: &mut [RenderInstanceItem], tracker: UniformKeyTracker) {
-    if items.len() <= 1 || tracker.all_uniform {
-        return;
-    }
-    if items.len() >= PARALLEL_SORT_THRESHOLD {
-        items.par_sort_unstable_by_key(batch_sort_key);
-    } else {
-        items.sort_unstable_by_key(batch_sort_key);
-    }
-}
-
 /// Retained thread-local accumulation bucket reused across frames with zero steady-state allocs.
 #[derive(Default)]
 pub(super) struct WorkerExtractBucket {
@@ -153,13 +79,13 @@ pub(super) struct WorkerExtractBucket {
     pub selected_model_instances: Vec<(crate::asset::AssetHandle, Instance)>,
     pub material_overrides: Vec<ae_plugin_api::PbrMaterial>,
     pub material_dedup: HashMap<PbrMaterialKey, u32>,
-    tri_uniform: UniformKeyTracker,
-    cube_uniform: UniformKeyTracker,
-    sphere_uniform: UniformKeyTracker,
-    cyl_uniform: UniformKeyTracker,
-    cap_uniform: UniformKeyTracker,
-    torus_uniform: UniformKeyTracker,
-    model_uniforms: HashMap<crate::asset::AssetHandle, UniformKeyTracker>,
+    tri_tracker: BucketRunTracker,
+    cube_tracker: BucketRunTracker,
+    sphere_tracker: BucketRunTracker,
+    cyl_tracker: BucketRunTracker,
+    cap_tracker: BucketRunTracker,
+    torus_tracker: BucketRunTracker,
+    model_trackers: HashMap<crate::asset::AssetHandle, BucketRunTracker>,
 }
 
 impl WorkerExtractBucket {
@@ -179,13 +105,13 @@ impl WorkerExtractBucket {
         self.selected_model_instances.clear();
         self.material_overrides.clear();
         self.material_dedup.clear();
-        self.tri_uniform.clear();
-        self.cube_uniform.clear();
-        self.sphere_uniform.clear();
-        self.cyl_uniform.clear();
-        self.cap_uniform.clear();
-        self.torus_uniform.clear();
-        for tracker in self.model_uniforms.values_mut() {
+        self.tri_tracker.clear();
+        self.cube_tracker.clear();
+        self.sphere_tracker.clear();
+        self.cyl_tracker.clear();
+        self.cap_tracker.clear();
+        self.torus_tracker.clear();
+        for tracker in self.model_trackers.values_mut() {
             tracker.clear();
         }
     }
@@ -333,7 +259,7 @@ impl WorkerExtractBucket {
                 .entry(m_handle)
                 .or_default()
                 .push(render_item);
-            self.model_uniforms
+            self.model_trackers
                 .entry(m_handle)
                 .or_default()
                 .record_key(key);
@@ -344,27 +270,27 @@ impl WorkerExtractBucket {
             match s {
                 ae_plugin_api::Shape::Cube => {
                     self.cube_instances.push(render_item);
-                    self.cube_uniform.record_key(key);
+                    self.cube_tracker.record_key(key);
                 }
                 ae_plugin_api::Shape::Triangle => {
                     self.triangle_instances.push(render_item);
-                    self.tri_uniform.record_key(key);
+                    self.tri_tracker.record_key(key);
                 }
                 ae_plugin_api::Shape::Sphere => {
                     self.sphere_instances.push(render_item);
-                    self.sphere_uniform.record_key(key);
+                    self.sphere_tracker.record_key(key);
                 }
                 ae_plugin_api::Shape::Cylinder => {
                     self.cylinder_instances.push(render_item);
-                    self.cyl_uniform.record_key(key);
+                    self.cyl_tracker.record_key(key);
                 }
                 ae_plugin_api::Shape::Capsule => {
                     self.capsule_instances.push(render_item);
-                    self.cap_uniform.record_key(key);
+                    self.cap_tracker.record_key(key);
                 }
                 ae_plugin_api::Shape::Torus => {
                     self.torus_instances.push(render_item);
-                    self.torus_uniform.record_key(key);
+                    self.torus_tracker.record_key(key);
                 }
             }
         } else if let Some(tex_handle) = sprite_id
@@ -427,39 +353,47 @@ pub(super) fn prepare_worker_buckets(
     }
 }
 
+/// Reusable merge scratch avoiding per-frame `HashMap`/`Vec` allocations during bucket merge.
+pub(super) struct MergeBucketScratch<'a> {
+    pub material_dedup: &'a mut HashMap<PbrMaterialKey, u32>,
+    pub model_vec_pool: &'a mut Vec<Vec<RenderInstanceItem>>,
+    pub model_trackers: &'a mut HashMap<crate::asset::AssetHandle, BucketRunTracker>,
+    pub mat_remap: &'a mut Vec<u32>,
+}
+
 /// Merges `active_workers` into `scene` cleanly, remapping thread-local material IDs only when used,
-/// and sorts heterogeneous draw buckets (skipping uniform-key buckets in `O(1)`).
+/// and sorts heterogeneous draw buckets (skipping uniform or contiguous-run buckets in `O(1)`).
+///
+/// Returns `(sorted_buckets_count, skipped_sort_buckets_count)`.
 pub(super) fn merge_worker_buckets(
     scene: &mut RenderScene,
     worker_buckets: &mut [WorkerExtractBucket],
     active_workers: usize,
-    material_dedup: &mut HashMap<PbrMaterialKey, u32>,
-    model_vec_pool: &mut Vec<Vec<RenderInstanceItem>>,
+    scratch: &mut MergeBucketScratch<'_>,
     append_visible_entities: bool,
-) {
-    let mut tri_tracker = UniformKeyTracker::default();
-    let mut cube_tracker = UniformKeyTracker::default();
-    let mut sphere_tracker = UniformKeyTracker::default();
-    let mut cyl_tracker = UniformKeyTracker::default();
-    let mut cap_tracker = UniformKeyTracker::default();
-    let mut torus_tracker = UniformKeyTracker::default();
-    let mut model_trackers: HashMap<crate::asset::AssetHandle, UniformKeyTracker> = HashMap::new();
-    let mut mat_remap: Vec<u32> = Vec::new();
+) -> (u32, u32) {
+    let mut tri_tracker = BucketRunTracker::default();
+    let mut cube_tracker = BucketRunTracker::default();
+    let mut sphere_tracker = BucketRunTracker::default();
+    let mut cyl_tracker = BucketRunTracker::default();
+    let mut cap_tracker = BucketRunTracker::default();
+    let mut torus_tracker = BucketRunTracker::default();
+    scratch.model_trackers.clear();
 
     for bucket in worker_buckets.iter_mut().take(active_workers) {
         let has_mats = !bucket.material_overrides.is_empty();
         if has_mats {
-            mat_remap.clear();
-            mat_remap.push(0);
+            scratch.mat_remap.clear();
+            scratch.mat_remap.push(0);
             for mat in &bucket.material_overrides {
                 let key = PbrMaterialKey::from_component(mat);
-                let global_id = *material_dedup.entry(key).or_insert_with(|| {
+                let global_id = *scratch.material_dedup.entry(key).or_insert_with(|| {
                     scene.material_overrides.push(*mat);
                     scene.material_overrides.len() as u32
                 });
-                mat_remap.push(global_id);
+                scratch.mat_remap.push(global_id);
             }
-            remap_bucket_materials(bucket, &mat_remap);
+            remap_bucket_materials(bucket, scratch.mat_remap);
         }
 
         if append_visible_entities {
@@ -495,12 +429,12 @@ pub(super) fn merge_worker_buckets(
             .selected_model_instances
             .extend_from_slice(&bucket.selected_model_instances);
 
-        tri_tracker.merge_other(&bucket.tri_uniform);
-        cube_tracker.merge_other(&bucket.cube_uniform);
-        sphere_tracker.merge_other(&bucket.sphere_uniform);
-        cyl_tracker.merge_other(&bucket.cyl_uniform);
-        cap_tracker.merge_other(&bucket.cap_uniform);
-        torus_tracker.merge_other(&bucket.torus_uniform);
+        tri_tracker.merge_other(&bucket.tri_tracker);
+        cube_tracker.merge_other(&bucket.cube_tracker);
+        sphere_tracker.merge_other(&bucket.sphere_tracker);
+        cyl_tracker.merge_other(&bucket.cyl_tracker);
+        cap_tracker.merge_other(&bucket.cap_tracker);
+        torus_tracker.merge_other(&bucket.torus_tracker);
 
         for (&handle, list) in &bucket.model_instance_data {
             if list.is_empty() {
@@ -509,28 +443,66 @@ pub(super) fn merge_worker_buckets(
             scene
                 .model_instance_data
                 .entry(handle)
-                .or_insert_with(|| model_vec_pool.pop().unwrap_or_default())
+                .or_insert_with(|| scratch.model_vec_pool.pop().unwrap_or_default())
                 .extend_from_slice(list);
-            if let Some(t) = bucket.model_uniforms.get(&handle) {
-                model_trackers.entry(handle).or_default().merge_other(t);
+            if let Some(t) = bucket.model_trackers.get(&handle) {
+                scratch
+                    .model_trackers
+                    .entry(handle)
+                    .or_default()
+                    .merge_other(t);
             }
         }
     }
 
-    sort_bucket_if_needed(&mut scene.triangle_instances, tri_tracker);
-    sort_bucket_if_needed(&mut scene.cube_instances, cube_tracker);
-    sort_bucket_if_needed(&mut scene.sphere_instances, sphere_tracker);
-    sort_bucket_if_needed(&mut scene.cylinder_instances, cyl_tracker);
-    sort_bucket_if_needed(&mut scene.capsule_instances, cap_tracker);
-    sort_bucket_if_needed(&mut scene.torus_instances, torus_tracker);
+    let mut sorted_count = 0u32;
+    let mut skipped_count = 0u32;
+    let mut record_outcome = |outcome: SortOutcome| match outcome {
+        SortOutcome::Trivial => {}
+        SortOutcome::SkippedContiguous => skipped_count += 1,
+        SortOutcome::Sorted => sorted_count += 1,
+    };
+
+    record_outcome(sort_bucket_if_needed(
+        &mut scene.triangle_instances,
+        &tri_tracker,
+    ));
+    record_outcome(sort_bucket_if_needed(
+        &mut scene.cube_instances,
+        &cube_tracker,
+    ));
+    record_outcome(sort_bucket_if_needed(
+        &mut scene.sphere_instances,
+        &sphere_tracker,
+    ));
+    record_outcome(sort_bucket_if_needed(
+        &mut scene.cylinder_instances,
+        &cyl_tracker,
+    ));
+    record_outcome(sort_bucket_if_needed(
+        &mut scene.capsule_instances,
+        &cap_tracker,
+    ));
+    record_outcome(sort_bucket_if_needed(
+        &mut scene.torus_instances,
+        &torus_tracker,
+    ));
     for (handle, insts) in &mut scene.model_instance_data {
-        let tracker = model_trackers.get(handle).copied().unwrap_or_default();
-        sort_bucket_if_needed(insts, tracker);
+        if let Some(tracker) = scratch.model_trackers.get(handle) {
+            record_outcome(sort_bucket_if_needed(insts, tracker));
+        } else {
+            let mut fallback = BucketRunTracker::default();
+            for item in insts.iter() {
+                fallback.record_key(batch_sort_key(item));
+            }
+            record_outcome(sort_bucket_if_needed(insts, &fallback));
+        }
     }
+    (sorted_count, skipped_count)
 }
 
 fn remap_bucket_materials(bucket: &mut WorkerExtractBucket, mat_remap: &[u32]) {
-    let remap_slice = |items: &mut [RenderInstanceItem], tracker: &mut UniformKeyTracker| {
+    let remap_slice = |items: &mut [RenderInstanceItem], tracker: &mut BucketRunTracker| {
         tracker.clear();
         for item in items.iter_mut() {
             if item.material_id != 0
@@ -541,14 +513,15 @@ fn remap_bucket_materials(bucket: &mut WorkerExtractBucket, mat_remap: &[u32]) {
             tracker.record_key(batch_sort_key(item));
         }
     };
-    remap_slice(&mut bucket.triangle_instances, &mut bucket.tri_uniform);
-    remap_slice(&mut bucket.cube_instances, &mut bucket.cube_uniform);
-    remap_slice(&mut bucket.sphere_instances, &mut bucket.sphere_uniform);
-    remap_slice(&mut bucket.cylinder_instances, &mut bucket.cyl_uniform);
-    remap_slice(&mut bucket.capsule_instances, &mut bucket.cap_uniform);
-    remap_slice(&mut bucket.torus_instances, &mut bucket.torus_uniform);
+    remap_slice(&mut bucket.triangle_instances, &mut bucket.tri_tracker);
+    remap_slice(&mut bucket.cube_instances, &mut bucket.cube_tracker);
+    remap_slice(&mut bucket.sphere_instances, &mut bucket.sphere_tracker);
+    remap_slice(&mut bucket.cylinder_instances, &mut bucket.cyl_tracker);
+    remap_slice(&mut bucket.capsule_instances, &mut bucket.cap_tracker);
+    remap_slice(&mut bucket.torus_instances, &mut bucket.torus_tracker);
     for (handle, list) in &mut bucket.model_instance_data {
-        let mut tracker = UniformKeyTracker::default();
+        let tracker = bucket.model_trackers.entry(*handle).or_default();
+        tracker.clear();
         for item in list.iter_mut() {
             if item.material_id != 0
                 && let Some(&global_id) = mat_remap.get(item.material_id as usize)
@@ -557,6 +530,5 @@ fn remap_bucket_materials(bucket: &mut WorkerExtractBucket, mat_remap: &[u32]) {
             }
             tracker.record_key(batch_sort_key(item));
         }
-        bucket.model_uniforms.insert(*handle, tracker);
     }
 }

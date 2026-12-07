@@ -9,6 +9,7 @@ pub mod assets;
 mod entity_stamp_set;
 pub mod scene;
 mod scene_extract;
+mod scene_sort;
 pub mod viewport;
 
 pub use assets::{ModelAsset, TextureAsset};
