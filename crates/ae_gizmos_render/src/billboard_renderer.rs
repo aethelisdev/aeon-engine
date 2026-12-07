@@ -3,6 +3,7 @@
 
 //! WGPU billboard overlay rendering subsystem.
 
+mod collector;
 pub mod pipeline;
 pub mod system;
 #[cfg(test)]
