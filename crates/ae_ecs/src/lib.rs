@@ -26,7 +26,7 @@ pub use commands::{CommandFn, EntityCommandBuffer};
 pub use component::{BatchBundle, Bundle, Component, ComponentBundle};
 pub use entity::{BuiltEntity, Entity, EntityBuilder, EntityRef};
 pub use error::{ComponentError, NoSuchEntity, QueryOneError};
-pub use query::{EcsQuery, QueryBorrow, QueryIter, QueryMut, QueryOne};
+pub use query::{EcsQuery, QueryBorrow, QueryIter, QueryMut, QueryOne, Without};
 pub use registry::{
     ComponentHandler, ComponentRegistry, TypedComponentHandler, component_type_hash,
 };

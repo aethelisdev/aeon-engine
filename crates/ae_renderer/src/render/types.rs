@@ -6,6 +6,7 @@
 //! Re-exports textures, 3D models, scene extraction, and viewport metrics.
 
 pub mod assets;
+mod entity_stamp_set;
 pub mod scene;
 pub mod viewport;
 

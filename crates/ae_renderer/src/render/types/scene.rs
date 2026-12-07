@@ -82,7 +82,7 @@ fn sort_instance_bucket(items: &mut [RenderInstanceItem]) {
 /// Reusable scratch buffers avoiding per-frame heap allocations during [`RenderScene`] extraction.
 #[derive(Default)]
 pub struct RenderSceneScratch {
-    visible_set: std::collections::HashSet<ae_ecs::Entity>,
+    visible_set: super::entity_stamp_set::EntityStampSet,
     entity_id_map: std::collections::HashMap<ae_ecs::Entity, f32>,
     material_dedup: std::collections::HashMap<PbrMaterialKey, u32>,
     model_vec_pool: Vec<Vec<RenderInstanceItem>>,
@@ -153,18 +153,18 @@ impl RenderScene {
     }
 
     /// Helper method to collect candidate visible entities using SpatialGrid cell-frustum culling,
-    /// player tag guarantees, and ground safeguards without per-frame `Vec`/`HashSet` reallocations.
+    /// retained always-visible safeguards, and a hash-free generation-stamped `EntityStampSet`.
     fn collect_visible_entities_into(
         world: &ae_ecs::World,
         camera: &ae_camera::Camera,
         selected_entities: &std::collections::HashSet<ae_ecs::Entity>,
         spatial_grid: &ae_transform::SpatialGrid,
         frustum: &ae_camera::Frustum,
-        visible_set: &mut std::collections::HashSet<ae_ecs::Entity>,
+        visible_set: &mut super::entity_stamp_set::EntityStampSet,
         visible_entities: &mut Vec<ae_ecs::Entity>,
     ) {
         visible_entities.clear();
-        if spatial_grid.cells.is_empty() {
+        if spatial_grid.cells.is_empty() && spatial_grid.always_visible_entities().is_empty() {
             return;
         }
 
@@ -199,59 +199,17 @@ impl RenderScene {
             },
         );
 
+        for &always_vis in spatial_grid.always_visible_entities() {
+            if visible_set.insert(always_vis) {
+                visible_entities.push(always_vis);
+            }
+        }
+
         for &selected in selected_entities {
-            if visible_set.insert(selected) {
+            if !world.has::<ae_plugin_api::Hidden>(selected) && visible_set.insert(selected) {
                 visible_entities.push(selected);
             }
         }
-
-        // Guaranteed Player Visibility: Controlled entities are never culled by SpatialGrid
-        for (ent, _ctrl) in world
-            .query::<(ae_ecs::Entity, &ae_plugin_api::CharacterController)>()
-            .iter()
-        {
-            if visible_set.insert(ent) {
-                visible_entities.push(ent);
-            }
-        }
-        for (ent, _tag) in world
-            .query::<(ae_ecs::Entity, &ae_plugin_api::PlayerTag)>()
-            .iter()
-        {
-            if visible_set.insert(ent) {
-                visible_entities.push(ent);
-            }
-        }
-
-        // Ground & Large Entity Safeguard: Ensures Ground Plane and large environment platforms (Static RigidBody, large scale, or Ground/Floor/Zemin/Plane names) are ALWAYS visible
-        let mut ground_query = world.query::<(
-            ae_ecs::Entity,
-            Option<&ae_plugin_api::Name>,
-            Option<&ae_plugin_api::RigidBody>,
-            Option<&ae_plugin_api::Scale>,
-        )>();
-        for (ent, name, rb, scale) in ground_query.iter() {
-            let is_static_body = rb
-                .map(|r| r.body_type == ae_plugin_api::RigidBodyType::Static)
-                .unwrap_or(false);
-            let is_large_scale = scale.map(|s| s.x >= 20.0 || s.z >= 20.0).unwrap_or(false);
-            let is_ground_name = name
-                .map(|n| {
-                    let s = n.0.as_bytes();
-                    s.windows(6).any(|w| w.eq_ignore_ascii_case(b"ground"))
-                        || s.windows(5).any(|w| w.eq_ignore_ascii_case(b"floor"))
-                        || s.windows(5).any(|w| w.eq_ignore_ascii_case(b"zemin"))
-                        || s.windows(5).any(|w| w.eq_ignore_ascii_case(b"plane"))
-                })
-                .unwrap_or(false);
-
-            if (is_static_body || is_large_scale || is_ground_name) && visible_set.insert(ent) {
-                visible_entities.push(ent);
-            }
-        }
-
-        // Filter out explicitly hidden entities
-        visible_entities.retain(|&e| !world.has::<ae_plugin_api::Hidden>(e));
     }
 }
 
@@ -325,7 +283,7 @@ impl RenderScene {
         // Use dedicated culling matrix (shorter zfar=400) to aggressively cull distant objects
         // on the CPU. The actual render matrix uses zfar=2000 for visual depth quality.
         let frustum = ae_camera::Frustum::from_matrix(camera.build_culling_matrix());
-        if !spatial_grid.cells.is_empty() {
+        if !spatial_grid.cells.is_empty() || !spatial_grid.always_visible_entities().is_empty() {
             Self::collect_visible_entities_into(
                 world,
                 camera,
@@ -345,6 +303,7 @@ impl RenderScene {
                 Option<&ae_plugin_api::Scale>,
                 Option<&ae_plugin_api::CharacterController>,
                 Option<&ae_plugin_api::PlayerTag>,
+                ae_ecs::Without<ae_plugin_api::Hidden>,
             )>();
             for (
                 entity,
@@ -355,12 +314,9 @@ impl RenderScene {
                 scale,
                 kcc,
                 player_tag,
+                _visible,
             ) in query.iter()
             {
-                if world.has::<ae_plugin_api::Hidden>(entity) {
-                    continue;
-                }
-
                 let (p_world, [sx, sy, sz]) = ae_transform::extract_world_position_and_scale(
                     global_transform,
                     Some(pos),

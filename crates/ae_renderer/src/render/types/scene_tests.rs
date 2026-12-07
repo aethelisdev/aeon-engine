@@ -280,3 +280,75 @@ fn test_render_scene_deduplicates_pbr_materials_and_sorts_instances_for_hw_insta
         + 1;
     assert_eq!(runs, 2);
 }
+
+#[test]
+fn test_render_scene_spatial_grid_uses_always_visible_cache_and_excludes_hidden() {
+    let mut world = ae_ecs::World::new();
+    let near_cube = world.spawn((
+        ae_plugin_api::Position::new(0.0, 1.0, 0.0),
+        ae_plugin_api::Shape::Cube,
+    ));
+    // Outside 450m view_distance, regular cube is culled, while always-visible ground & player stay.
+    let far_culled_cube = world.spawn((
+        ae_plugin_api::Position::new(0.0, 1.0, -900.0),
+        ae_plugin_api::Shape::Cube,
+    ));
+    let far_ground = world.spawn((
+        ae_plugin_api::Name("Ground_Far".to_string()),
+        ae_plugin_api::Position::new(0.0, -1.0, -900.0),
+        ae_plugin_api::Shape::Cube,
+    ));
+    let far_player = world.spawn((
+        ae_plugin_api::PlayerTag,
+        ae_plugin_api::Position::new(0.0, 1.0, -900.0),
+        ae_plugin_api::Shape::Capsule,
+    ));
+    let hidden_ground = world.spawn((
+        ae_plugin_api::Name("HiddenFloor".to_string()),
+        ae_plugin_api::Position::new(0.0, -1.0, 0.0),
+        ae_plugin_api::Shape::Cube,
+        ae_plugin_api::Hidden,
+    ));
+
+    let mut grid = ae_transform::SpatialGrid::new(64.0);
+    grid.sync_with_physics_active(&world, false);
+
+    let camera = ae_camera::Camera {
+        position: cgmath::Point3::new(0.0, 2.0, 12.0),
+        yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 16.0 / 9.0,
+        fovy: 45.0,
+        znear: 0.1,
+        zfar: 1000.0,
+        mode: ae_camera::ProjectionMode::Perspective,
+        ortho_scale: 10.0,
+        target: cgmath::Point3::new(0.0, 0.0, 0.0),
+    };
+    let assets = crate::asset::AssetManager::new();
+    let mut selected = std::collections::HashSet::new();
+    // Selecting a Hidden entity must still exclude it from visible_entities.
+    selected.insert(hidden_ground);
+
+    let mut scene = RenderScene::default();
+    let mut scratch = RenderSceneScratch::default();
+    scene.extract_into_with_scratch(
+        &RenderSceneExtractParams {
+            world: &world,
+            camera: &camera,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+        },
+        &mut scratch,
+    );
+
+    assert!(scene.visible_entities.contains(&near_cube));
+    assert!(scene.visible_entities.contains(&far_ground));
+    assert!(scene.visible_entities.contains(&far_player));
+    assert!(!scene.visible_entities.contains(&far_culled_cube));
+    assert!(!scene.visible_entities.contains(&hidden_ground));
+    assert_eq!(scene.cube_instances.len(), 2);
+    assert_eq!(scene.capsule_instances.len(), 1);
+}

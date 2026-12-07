@@ -75,6 +75,20 @@ impl EcsQuery for Entity {
     }
 }
 
+/// Zero-sized query filter excluding archetypes that carry component `T`.
+///
+/// Filters at the archetype level during iteration so callers avoid per-entity `has::<T>()` lookups
+/// in hot queries.
+pub struct Without<T>(std::marker::PhantomData<fn() -> T>);
+
+impl<T: Component> EcsQuery for Without<T> {
+    type Raw = hecs::Without<(), &'static T>;
+    type Item<'a> = ();
+
+    #[inline]
+    fn map_item<'a>(_raw: <Self::Raw as hecs::Query>::Item<'a>) -> Self::Item<'a> {}
+}
+
 macro_rules! impl_ecs_query_tuple {
     ($($idx:tt : $name:ident),+) => {
         impl<$($name: EcsQuery),+> EcsQuery for ($($name,)+) {
