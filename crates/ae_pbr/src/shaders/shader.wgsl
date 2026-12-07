@@ -230,7 +230,8 @@ fn build_surface_properties(
 ) -> SurfaceProperties {
     var p: SurfaceProperties;
 
-    let flip = select(1.0, -1.0, !front_facing && mat.flags.z != 0u);
+    let is_geometric_front = select(!front_facing, front_facing, in.handedness_sign >= 0.0);
+    let flip = select(1.0, -1.0, !is_geometric_front && mat.flags.z != 0u);
     let geom_n = safe_normalize(in.world_normal * flip, vec3<f32>(0.0, 1.0, 0.0));
     let t_raw = in.world_tangent.xyz - geom_n * dot(geom_n, in.world_tangent.xyz);
     let geom_t = safe_normalize(t_raw, fallback_tangent_from_normal(geom_n));

@@ -105,6 +105,7 @@ struct VertexOutput {
     @location(3) uv: vec2<f32>,
     @location(4) uv1: vec2<f32>,
     @location(5) @interpolate(flat) material_idx: u32,
+    @location(6) @interpolate(flat) handedness_sign: f32,
 }
 
 fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
@@ -184,6 +185,7 @@ fn build_prepass_vertex_output(
     out.uv = model.uv;
     out.uv1 = model.uv1;
     out.material_idx = material_idx;
+    out.handedness_sign = handedness_sign;
     return out;
 }
 
@@ -212,12 +214,14 @@ fn vs_prepass_indirect(
     if instance_idx >= arrayLength(&visible_ids) {
         var degenerate: VertexOutput;
         degenerate.clip_position = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        degenerate.handedness_sign = 1.0;
         return degenerate;
     }
     let slot = visible_ids[instance_idx];
     if slot >= arrayLength(&gpu_instances) || slot >= arrayLength(&gpu_metas) {
         var degenerate: VertexOutput;
         degenerate.clip_position = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        degenerate.handedness_sign = 1.0;
         return degenerate;
     }
     let inst = gpu_instances[slot];
@@ -280,7 +284,8 @@ fn encode_prepass_output(
     mat: PbrMaterialUniform,
     front_facing: bool,
 ) -> vec4<f32> {
-    let flip = select(1.0, -1.0, !front_facing && mat.flags.z != 0u);
+    let is_geometric_front = select(!front_facing, front_facing, in.handedness_sign >= 0.0);
+    let flip = select(1.0, -1.0, !is_geometric_front && mat.flags.z != 0u);
     let geom_n = safe_normalize(in.world_normal * flip, vec3<f32>(0.0, 1.0, 0.0));
     let t_raw = in.world_tangent.xyz - geom_n * dot(geom_n, in.world_tangent.xyz);
     let geom_t = safe_normalize(t_raw, fallback_tangent_from_normal(geom_n));

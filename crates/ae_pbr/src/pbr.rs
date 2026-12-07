@@ -353,7 +353,7 @@ impl ProbeCapturePipelines {
             pbr_1x_double_sided: make_pbr(
                 "Probe PBR Double-Sided 1x",
                 "fs_main",
-                wgpu::FrontFace::Ccw,
+                wgpu::FrontFace::Cw,
                 None,
             ),
             cutout_1x_ccw: make_pbr(
@@ -371,7 +371,7 @@ impl ProbeCapturePipelines {
             cutout_1x_double_sided: make_pbr(
                 "Probe Cutout Double-Sided 1x",
                 "fs_cutout",
-                wgpu::FrontFace::Ccw,
+                wgpu::FrontFace::Cw,
                 None,
             ),
         }
@@ -468,5 +468,18 @@ mod tests {
             "const TIER_STYLIZED: u32 = {}u;",
             PbrQualityTier::Stylized as u32
         )));
+
+        let bindings_src = include_str!("shaders/pbr_bindings.wgsl");
+        let shader_src = include_str!("shaders/shader.wgsl");
+        assert!(
+            bindings_src.contains("handedness_sign: f32")
+                && prepass_src.contains("handedness_sign: f32"),
+            "Both Forward and Prepass VertexOutput must forward vertex handedness parity"
+        );
+        assert!(
+            shader_src.contains("in.handedness_sign >= 0.0")
+                && prepass_src.contains("in.handedness_sign >= 0.0"),
+            "Both Forward and Prepass fragment double-sided flips must account for mirrored winding parity"
+        );
     }
 }

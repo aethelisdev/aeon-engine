@@ -190,6 +190,7 @@ struct VertexOutput {
     @location(5) emissive: vec3<f32>,
     @location(6) uv1: vec2<f32>,
     @location(7) @interpolate(flat) material_idx: u32,
+    @location(8) @interpolate(flat) handedness_sign: f32,
 }
 
 struct SurfaceTextureSamples {
@@ -289,6 +290,7 @@ fn build_pbr_vertex_output(
     out.uv1 = model.uv1;
     out.emissive = max(inst_emissive, vec3<f32>(0.0));
     out.material_idx = material_idx;
+    out.handedness_sign = handedness_sign;
     return out;
 }
 
@@ -318,12 +320,14 @@ fn vs_main_indirect(
     if instance_idx >= arrayLength(&visible_ids) {
         var degenerate: VertexOutput;
         degenerate.clip_position = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        degenerate.handedness_sign = 1.0;
         return degenerate;
     }
     let slot = visible_ids[instance_idx];
     if slot >= arrayLength(&gpu_instances) || slot >= arrayLength(&gpu_metas) {
         var degenerate: VertexOutput;
         degenerate.clip_position = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        degenerate.handedness_sign = 1.0;
         return degenerate;
     }
     let inst = gpu_instances[slot];
