@@ -11,6 +11,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 #![deny(clippy::allow_attributes)]
 
+pub mod chunk;
 pub mod commands;
 pub mod component;
 pub mod entity;
@@ -22,11 +23,14 @@ pub mod world;
 #[cfg(test)]
 mod tests;
 
+pub use chunk::ArchetypeChunk;
 pub use commands::{CommandFn, EntityCommandBuffer};
 pub use component::{BatchBundle, Bundle, Component, ComponentBundle};
 pub use entity::{BuiltEntity, Entity, EntityBuilder, EntityRef};
 pub use error::{ComponentError, NoSuchEntity, QueryOneError};
-pub use query::{EcsQuery, QueryBorrow, QueryIter, QueryMut, QueryOne, Without};
+pub use query::{
+    EcsQuery, QueryBatch, QueryBatches, QueryBorrow, QueryIter, QueryMut, QueryOne, Without,
+};
 pub use registry::{
     ComponentHandler, ComponentRegistry, TypedComponentHandler, component_type_hash,
 };

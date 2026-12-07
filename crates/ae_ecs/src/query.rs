@@ -125,6 +125,61 @@ impl<Q: EcsQuery> QueryBorrow<'_, Q> {
     pub fn iter(&mut self) -> QueryIter<'_, Q> {
         QueryIter(self.0.iter())
     }
+
+    /// Splits matching archetypes into `Send + Sync` batch iterators of at most `batch_size`
+    /// entities each (clamping `0` safely to `1`), ready for multi-threaded traversal.
+    #[inline]
+    pub fn iter_batched(&mut self, batch_size: u32) -> QueryBatches<'_, Q> {
+        QueryBatches(self.0.iter_batched(batch_size.max(1)))
+    }
+
+    /// Appends all matching [`QueryBatch`] chunks of at most `batch_size` entities into `out`,
+    /// preserving `out`'s existing heap capacity across frames.
+    #[inline]
+    pub fn collect_batches_into<'b>(
+        &'b mut self,
+        batch_size: u32,
+        out: &mut Vec<QueryBatch<'b, Q>>,
+    ) {
+        out.clear();
+        out.extend(self.iter_batched(batch_size));
+    }
+}
+
+/// Iterator yielding `Send + Sync` contiguous [`QueryBatch`] slices across matching archetypes.
+pub struct QueryBatches<'q, Q: EcsQuery>(hecs::BatchedIter<'q, Q::Raw>);
+
+impl<'q, Q: EcsQuery> Iterator for QueryBatches<'q, Q> {
+    type Item = QueryBatch<'q, Q>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(QueryBatch)
+    }
+}
+
+/// Contiguous sub-range of a single matching archetype yielded by [`QueryBorrow::iter_batched`].
+///
+/// Automatically `Send + Sync` whenever `Q::Item<'_>` is `Send`, allowing downstream systems
+/// to fan chunks out over worker thread pools safely.
+pub struct QueryBatch<'q, Q: EcsQuery>(hecs::Batch<'q, Q::Raw>);
+
+impl<'q, Q: EcsQuery> Iterator for QueryBatch<'q, Q> {
+    type Item = Q::Item<'q>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(Q::map_item)
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        Self: Sized,
+        F: FnMut(B, Self::Item) -> B,
+    {
+        self.0.fold(init, |acc, raw| f(acc, Q::map_item(raw)))
+    }
 }
 
 /// Iterator yielded by [`QueryBorrow::iter`].

@@ -4,7 +4,8 @@
 //! Deterministic unit and fault-injection tests for the swappable `ae_ecs` layer.
 
 use crate::{
-    ComponentError, Entity, EntityBuilder, EntityCommandBuffer, NoSuchEntity, QueryOneError, World,
+    ComponentError, Entity, EntityBuilder, EntityCommandBuffer, NoSuchEntity, QueryOneError,
+    Without, World,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -153,4 +154,122 @@ fn test_world_structural_revision_tracks_mutations_and_separates_instances() {
 
     world_a.clear();
     assert!(world_a.structural_revision() > rev4);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HiddenMarker;
+
+#[test]
+fn test_query_batches_parallel_scope_without_filter_and_zero_batch_clamp() {
+    let empty_world = World::new();
+    let mut visited_empty = 0usize;
+    empty_world.query_chunks::<(&Position, Without<HiddenMarker>)>(0, |batch| {
+        visited_empty += batch.count();
+    });
+    assert_eq!(visited_empty, 0);
+
+    let mut world = World::new();
+    assert_eq!(
+        world
+            .spawn_batch((0..500).map(|i| (Position(i as f32, 1.0, 0.0),)))
+            .count(),
+        500
+    );
+    assert_eq!(
+        world
+            .spawn_batch((0..20).map(|_| (Position(999.0, 999.0, 999.0), HiddenMarker)))
+            .count(),
+        20
+    );
+
+    // Negative / clamp guard: batch_size = 0 clamps to 1 without panicking.
+    let clamped_batches = world
+        .query::<(Entity, &Position, Without<HiddenMarker>)>()
+        .iter_batched(0)
+        .count();
+    assert_eq!(clamped_batches, 500);
+
+    // Parallel Send + Sync batch execution across OS threads via collect_batches_into.
+    let mut query = world.query::<(Entity, &Position, Without<HiddenMarker>)>();
+    let mut batches = Vec::with_capacity(16);
+    query.collect_batches_into(64, &mut batches);
+    let cap_before = batches.capacity();
+
+    let per_batch_sums: Vec<(usize, f64)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = batches
+            .into_iter()
+            .map(|batch| {
+                scope.spawn(move || {
+                    batch.fold((0usize, 0.0f64), |(cnt, sum), (_ent, pos, _)| {
+                        (cnt + 1, sum + f64::from(pos.0))
+                    })
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("worker must finish"))
+            .collect()
+    });
+
+    let total_count: usize = per_batch_sums.iter().map(|(c, _)| *c).sum();
+    let total_x: f64 = per_batch_sums.iter().map(|(_, s)| *s).sum();
+    assert_eq!(total_count, 500);
+    // Arithmetic series sum(0..500) = 499 * 500 / 2 = 124_750
+    assert!((total_x - 124_750.0).abs() < 1e-6);
+
+    // Scratch capacity reuse on repeat batch collection.
+    let mut reuse_vec = Vec::with_capacity(cap_before);
+    query.collect_batches_into(64, &mut reuse_vec);
+    assert_eq!(reuse_vec.capacity(), cap_before);
+}
+
+#[test]
+fn test_archetype_chunks_metadata_and_scoped_column_slices() {
+    let mut world = World::new();
+    let visible_ents: Vec<Entity> = world
+        .spawn_batch((0..8).map(|i| (Position(i as f32, 0.0, 0.0),)))
+        .collect();
+    let hidden_ent = world.spawn((Position(42.0, 0.0, 0.0), HiddenMarker));
+
+    assert_eq!(world.archetype_count(), 3); // Includes built-in empty `()` archetype + 2 populated archetypes
+    assert_eq!(world.archetypes().filter(|c| !c.is_empty()).count(), 2);
+
+    let mut visible_chunks = 0usize;
+    let mut skipped_hidden_chunks = 0usize;
+    for chunk in world.archetypes() {
+        if chunk.is_empty() {
+            assert!(!chunk.satisfies::<(&Position, Without<HiddenMarker>)>());
+            continue;
+        }
+        if chunk.has::<HiddenMarker>() {
+            skipped_hidden_chunks += 1;
+            assert!(!chunk.satisfies::<(&Position, Without<HiddenMarker>)>());
+            assert_eq!(chunk.len(), 1);
+            continue;
+        }
+        visible_chunks += 1;
+        assert!(chunk.satisfies::<(&Position, Without<HiddenMarker>)>());
+        assert!(!chunk.is_empty());
+        assert_eq!(chunk.entity_ids().len(), visible_ents.len());
+        let sum_x = chunk
+            .inspect_column::<Position, f32>(|positions| positions.iter().map(|p| p.0).sum())
+            .expect("Position column present");
+        assert!((sum_x - 28.0).abs() < 1e-6);
+        assert!(
+            chunk
+                .inspect_column::<Velocity, usize>(|s| s.len())
+                .is_none()
+        );
+    }
+    assert_eq!(visible_chunks, 1);
+    assert_eq!(skipped_hidden_chunks, 1);
+
+    // Emptying an archetype preserves valid chunk metadata (`is_empty() == true`).
+    assert_eq!(world.despawn(hidden_ent), Ok(()));
+    assert!(
+        world
+            .archetypes()
+            .any(|c| c.has::<HiddenMarker>() && c.is_empty())
+    );
 }

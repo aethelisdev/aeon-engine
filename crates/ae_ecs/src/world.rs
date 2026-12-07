@@ -3,10 +3,11 @@
 
 //! Primary archetype-backed ECS world container and iteration primitives.
 
+use crate::chunk::ArchetypeChunk;
 use crate::component::{BatchBundle, Bundle, Component, ComponentBundle};
 use crate::entity::{Entity, EntityRef};
 use crate::error::{ComponentError, NoSuchEntity, QueryOneError};
-use crate::query::{EcsQuery, QueryBorrow, QueryMut, QueryOne};
+use crate::query::{EcsQuery, QueryBatch, QueryBorrow, QueryMut, QueryOne};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_WORLD_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -256,6 +257,33 @@ impl World {
     #[inline]
     pub fn query<Q: EcsQuery>(&self) -> QueryBorrow<'_, Q> {
         QueryBorrow(self.inner.query::<Q::Raw>())
+    }
+
+    /// Visits matching archetype batches sequentially using chunks of up to `chunk_size` entities
+    /// (clamping `0` safely to `1`).
+    #[inline]
+    pub fn query_chunks<Q: EcsQuery>(
+        &self,
+        chunk_size: u32,
+        mut visitor: impl FnMut(QueryBatch<'_, Q>),
+    ) {
+        let mut borrow = self.query::<Q>();
+        for batch in borrow.iter_batched(chunk_size) {
+            visitor(batch);
+        }
+    }
+
+    /// Returns an exact-size iterator over all archetype storage blocks in this world.
+    #[inline]
+    pub fn archetypes(&self) -> impl ExactSizeIterator<Item = ArchetypeChunk<'_>> + '_ {
+        self.inner.archetypes().map(ArchetypeChunk::from_raw)
+    }
+
+    /// Returns the total number of distinct archetype storage blocks currently allocated.
+    #[must_use]
+    #[inline]
+    pub fn archetype_count(&self) -> usize {
+        self.inner.archetypes().len()
     }
 
     /// Executes an exclusive mutable query without runtime borrow-check overhead.
