@@ -9,6 +9,7 @@
 
 mod allocator;
 mod buffer;
+mod scatter;
 mod sync;
 pub mod types;
 
@@ -17,5 +18,9 @@ mod tests;
 
 pub use allocator::GpuSceneSlotAllocator;
 pub use buffer::GpuSceneBuffer;
+pub use scatter::{
+    ContiguousSlotRange, GpuScatterTarget, GpuScatterUploader, GpuSceneUploadPlan,
+    GpuSceneUploadStats, coalesce_contiguous_ranges,
+};
 pub use sync::{GpuSceneSyncParams, GpuSceneTracker};
 pub use types::*;

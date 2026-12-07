@@ -256,3 +256,97 @@ fn test_gpu_scene_tracker_processes_only_dirty_spawn_and_despawn_deltas() {
     assert_eq!(s5.live_slots, 1499);
     assert_eq!(s5.high_water_mark, 1500);
 }
+
+#[test]
+fn test_coalesce_contiguous_ranges_merges_runs_rejects_sparse_scatter_and_clamps_oob() {
+    let mut ranges = Vec::new();
+
+    // 1. Contiguous block [0..1000) coalesces into exactly 1 direct range.
+    let contiguous: Vec<GpuInstanceSlot> = (0..1000).map(GpuInstanceSlot).collect();
+    assert!(coalesce_contiguous_ranges(&contiguous, 1024, &mut ranges));
+    assert_eq!(
+        ranges,
+        vec![ContiguousSlotRange {
+            delta_start: 0,
+            count: 1000,
+            dst_start_slot: 0,
+        }]
+    );
+
+    // 2. Disjoint bounded runs (3 runs <= 8) coalesce cleanly while OOB slots are ignored safely.
+    let disjoint = [
+        GpuInstanceSlot(2),
+        GpuInstanceSlot(3),
+        GpuInstanceSlot(10),
+        GpuInstanceSlot(9999),
+        GpuInstanceSlot(20),
+        GpuInstanceSlot(21),
+    ];
+    assert!(coalesce_contiguous_ranges(&disjoint, 128, &mut ranges));
+    assert_eq!(
+        ranges,
+        vec![
+            ContiguousSlotRange {
+                delta_start: 0,
+                count: 2,
+                dst_start_slot: 2,
+            },
+            ContiguousSlotRange {
+                delta_start: 2,
+                count: 1,
+                dst_start_slot: 10,
+            },
+            ContiguousSlotRange {
+                delta_start: 4,
+                count: 2,
+                dst_start_slot: 20,
+            },
+        ]
+    );
+
+    // 3. Sparse scattered batch (> 8 disjoint runs) must switch to compute scatter (`false`).
+    let sparse: Vec<GpuInstanceSlot> = (0..12).map(|i| GpuInstanceSlot(i * 10)).collect();
+    assert!(!coalesce_contiguous_ranges(&sparse, 512, &mut ranges));
+    assert!(ranges.is_empty());
+
+    // 4. Negative boundary: empty or 100% OOB slots produce 0 ranges safely.
+    assert!(coalesce_contiguous_ranges(
+        &[GpuInstanceSlot(500)],
+        256,
+        &mut ranges
+    ));
+    assert!(ranges.is_empty());
+}
+
+#[test]
+fn test_gpu_scene_delta_batch_merge_preserves_writes_across_skipped_renders() {
+    let mut batch_a = GpuSceneDeltaBatch::default();
+    let inst_first = ae_pbr::Instance {
+        color: [1.0, 0.0, 0.0, 1.0],
+        ..Default::default()
+    };
+    let meta_active = GpuInstanceMeta {
+        flags: GPU_FLAG_ACTIVE | GPU_FLAG_VISIBLE,
+        ..Default::default()
+    };
+    batch_a.push_update(GpuInstanceSlot(4), inst_first, meta_active);
+    batch_a.push_freed(GpuInstanceSlot(9));
+
+    let mut batch_b = GpuSceneDeltaBatch::default();
+    let inst_second = ae_pbr::Instance {
+        color: [0.0, 1.0, 0.0, 1.0],
+        ..Default::default()
+    };
+    // Overwrites slot 4 and re-activates slot 9 in a later skipped frame.
+    batch_b.push_update(GpuInstanceSlot(4), inst_second, meta_active);
+    batch_b.push_update(GpuInstanceSlot(9), inst_second, meta_active);
+    batch_b.push_update(GpuInstanceSlot(12), inst_second, meta_active);
+
+    batch_a.merge_from(&batch_b);
+    assert_eq!(
+        batch_a.slots,
+        vec![GpuInstanceSlot(4), GpuInstanceSlot(9), GpuInstanceSlot(12)]
+    );
+    assert_eq!(batch_a.instances[0].color, [0.0, 1.0, 0.0, 1.0]);
+    assert!(batch_a.freed_slots.is_empty());
+}

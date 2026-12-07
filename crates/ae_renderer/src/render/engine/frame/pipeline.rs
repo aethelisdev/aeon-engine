@@ -7,26 +7,17 @@
 mod frame_2d;
 #[path = "pipeline/post_pass.rs"]
 mod post_pass;
+#[path = "pipeline/surface.rs"]
+mod surface;
+
+pub(crate) use surface::AcquiredFrameSurface;
+pub use surface::{VIEWPORT_BUCKET_SIZE, quantize_dimension, resolve_surface_target_size};
 
 use super::forward;
 use crate::render::engine::state::{RenderOptions, RenderState};
 use crate::render::types::{OverlayRenderer, RenderError};
 use crate::render::viewport_texture::ViewportTexture;
 use ae_camera::{Camera, ViewportRect};
-
-/// Granularity in pixels for viewport texture bucket allocation to prevent GPU target thrashing during interactive resizing.
-pub const VIEWPORT_BUCKET_SIZE: u32 = 64;
-
-/// Computes the quantized bucket dimension rounded up to the nearest multiple of `bucket_size`.
-///
-/// Returns 0 if `dim` is 0 to avoid empty render target allocation.
-#[inline]
-pub fn quantize_dimension(dim: u32, bucket_size: u32) -> u32 {
-    if dim == 0 || bucket_size == 0 {
-        return 0;
-    }
-    dim.div_ceil(bucket_size) * bucket_size
-}
 
 /// Type alias for the UI render callback to reduce type complexity.
 ///
@@ -53,37 +44,6 @@ pub struct RenderFrameParams<'a> {
     pub enabled_modules: &'a std::collections::HashSet<ae_core::modules::EngineModule>,
     pub options: &'a RenderOptions,
     pub ui_renderer: Option<UiRenderCallback<'a>>,
-}
-
-/// Context holding the acquired swapchain surface texture, its view, physical dimensions, and presentation latency.
-pub(crate) struct AcquiredFrameSurface {
-    /// Active swapchain output texture acquired from the surface.
-    pub output: wgpu::SurfaceTexture,
-    /// Default texture view created for presentation rendering.
-    pub surface_view: wgpu::TextureView,
-    /// Authoritative physical pixel dimensions `(width, height)` of the acquired swapchain texture.
-    pub surface_size: (u32, u32),
-    /// Latency elapsed during swapchain texture acquisition.
-    pub acquire_wait: std::time::Duration,
-}
-
-/// Resolves the authoritative physical `(width, height)` for UI and post-process passes targeting
-/// a swapchain texture, falling back to `fallback_size` only if either texture dimension is zero.
-///
-/// Prevents asynchronous OS window-manager maximize/resize races where `window.inner_size()` reports
-/// a new resolution before the WGPU swapchain texture has been reconfigured, which would otherwise
-/// cause `set_scissor_rect` validation panics against the active render target.
-#[inline]
-#[must_use]
-pub const fn resolve_surface_target_size(
-    texture_size: (u32, u32),
-    fallback_size: (u32, u32),
-) -> (u32, u32) {
-    if texture_size.0 > 0 && texture_size.1 > 0 {
-        texture_size
-    } else {
-        fallback_size
-    }
 }
 
 impl RenderState {
@@ -556,6 +516,8 @@ impl RenderState {
 
         self.prepare_frame_materials(scene, asset_manager);
         self.prepare_ibl_and_probes(scene, asset_manager);
+        self.gpu_scene
+            .stage_pending_uploads(&self.device, &self.queue);
         self.last_gpu_upload_ms = upload_timer.elapsed().as_secs_f32() * 1000.0;
 
         let mut encoder = self
@@ -563,6 +525,7 @@ impl RenderState {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("3D Forward Command Encoder"),
             });
+        self.gpu_scene.record_scatter_pass(&mut encoder);
         let gpu_slot = self.gpu_poll_and_reserve();
 
         let shadow_timer = std::time::Instant::now();

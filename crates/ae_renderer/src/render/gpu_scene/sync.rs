@@ -183,6 +183,16 @@ impl GpuSceneTracker {
         }
     }
 
+    /// Advances the cached structural revision cleanly when transient frame markers
+    /// ([`TransformDirty`] / [`VisualDirty`]) are cleared right after [`Self::sync_from_world`]
+    /// so the next static frame avoids triggering a spurious full structural rescan.
+    #[inline]
+    pub fn acknowledge_marker_cleanup(&mut self, current_structural_revision: u64) {
+        if self.has_initialized {
+            self.last_structural_revision = current_structural_revision;
+        }
+    }
+
     /// Resets all tracked slot assignments and caches while preserving allocated heap capacity.
     pub fn clear(&mut self) {
         self.allocator.clear();

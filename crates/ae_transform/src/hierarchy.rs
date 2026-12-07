@@ -65,6 +65,7 @@ fn propagate_subtree(
     parent_transform: &cgmath::Matrix4<f32>,
     parent_to_children: &HashMap<Entity, Vec<Entity>>,
     visited: &mut HashSet<Entity>,
+    propagated: &mut Vec<Entity>,
     parent_is_dirty: bool,
 ) {
     if !visited.insert(entity) {
@@ -76,6 +77,9 @@ fn propagate_subtree(
     let is_dirty = parent_is_dirty || self_is_dirty || !has_gt;
 
     let global_matrix = if is_dirty {
+        if !self_is_dirty {
+            propagated.push(entity);
+        }
         let local_matrix = compose_local_matrix(
             world.get_copied::<Position>(entity).ok(),
             world.get_copied::<Rotation>(entity).ok(),
@@ -103,6 +107,7 @@ fn propagate_subtree(
                 &global_matrix,
                 parent_to_children,
                 visited,
+                propagated,
                 is_dirty,
             );
         }
@@ -117,10 +122,19 @@ pub struct HierarchyTransformScratch {
     visited: HashSet<Entity>,
     root_entities: HashSet<Entity>,
     dirty_entities: Vec<Entity>,
+    propagated_entities: Vec<Entity>,
     list_pool: Vec<Vec<Entity>>,
 }
 
 impl HierarchyTransformScratch {
+    /// Returns child entities whose `GlobalTransform` was updated by ancestor propagation without
+    /// carrying a [`TransformDirty`] component of their own during the last update pass.
+    #[must_use]
+    #[inline]
+    pub fn propagated_entities(&self) -> &[Entity] {
+        &self.propagated_entities
+    }
+
     fn clear_for_reuse(&mut self) {
         for (_, mut list) in self.parent_to_children.drain() {
             list.clear();
@@ -129,6 +143,7 @@ impl HierarchyTransformScratch {
         self.visited.clear();
         self.root_entities.clear();
         self.dirty_entities.clear();
+        self.propagated_entities.clear();
     }
 }
 
@@ -174,6 +189,7 @@ pub fn update_hierarchy_transforms_with_scratch(
                 &identity,
                 &scratch.parent_to_children,
                 &mut scratch.visited,
+                &mut scratch.propagated_entities,
                 root_is_dirty,
             );
         }

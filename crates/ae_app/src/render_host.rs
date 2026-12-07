@@ -17,6 +17,7 @@ use ae_light::{Light, LightUniform};
 use ae_plugin_api::{Position, VisibleEntities};
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
+use ae_renderer::render::gpu_scene::GpuSceneSyncParams;
 use ae_renderer::render::types::{RenderScene, RenderSceneExtractParams, RenderSceneScratch};
 use ae_transform::{
     HierarchyTransformScratch, SpatialGrid, clear_non_physics_transform_dirty_with_scratch,
@@ -253,7 +254,28 @@ impl RenderHost {
         let spatial_grid_ms = t_grid.elapsed().as_secs_f32() * 1000.0;
 
         let t_extract = std::time::Instant::now();
+        if render_enabled && !is_2d {
+            self.render_state.gpu_scene.sync_delta(&GpuSceneSyncParams {
+                world,
+                asset_manager: &self.asset_manager,
+                selected_entities,
+                active_entity: primary_selected,
+                spatial_grid: &self.spatial_grid,
+                extra_dirty_entities: self.transform_scratch.propagated_entities(),
+            });
+            self.render_state
+                .gpu_scene
+                .tracker
+                .clear_visual_dirty(world);
+        }
+        let rev_before_clear = world.structural_revision();
         clear_non_physics_transform_dirty_with_scratch(world, &mut self.transform_scratch);
+        if render_enabled && !is_2d && world.structural_revision() != rev_before_clear {
+            self.render_state
+                .gpu_scene
+                .tracker
+                .acknowledge_marker_cleanup(world.structural_revision());
+        }
 
         if render_enabled && !is_2d {
             for (pos, light) in world.query_mut::<(&Position, &mut Light)>() {

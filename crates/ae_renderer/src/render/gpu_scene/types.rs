@@ -176,6 +176,44 @@ impl GpuSceneDeltaBatch {
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
+
+    /// Merges `newer` slot updates into `self` in-place (overwriting matching slots cleanly) so
+    /// deltas accumulated across skipped render frames never lose writes or duplicate slots.
+    pub fn merge_from(&mut self, newer: &Self) {
+        if newer.is_empty() {
+            return;
+        }
+        if self.is_empty() {
+            self.slots.extend_from_slice(&newer.slots);
+            self.instances.extend_from_slice(&newer.instances);
+            self.metas.extend_from_slice(&newer.metas);
+            self.freed_slots.extend_from_slice(&newer.freed_slots);
+            return;
+        }
+        for (i, &slot) in newer.slots.iter().enumerate() {
+            if let Some(pos) = self.slots.iter().position(|&s| s == slot) {
+                self.instances[pos] = newer.instances[i];
+                self.metas[pos] = newer.metas[i];
+            } else {
+                self.slots.push(slot);
+                self.instances.push(newer.instances[i]);
+                self.metas.push(newer.metas[i]);
+            }
+        }
+        for &freed in &newer.freed_slots {
+            if !self.freed_slots.contains(&freed) {
+                self.freed_slots.push(freed);
+            }
+        }
+        // If a freed slot was later re-allocated and updated, drop it from freed_slots cleanly.
+        self.freed_slots.retain(|&freed| {
+            !newer
+                .slots
+                .iter()
+                .enumerate()
+                .any(|(i, &s)| s == freed && (newer.metas[i].flags & GPU_FLAG_ACTIVE) != 0)
+        });
+    }
 }
 
 /// Summary telemetry emitted by [`super::GpuSceneTracker::sync_from_world`].
