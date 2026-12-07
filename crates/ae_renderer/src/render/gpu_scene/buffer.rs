@@ -164,6 +164,14 @@ impl GpuSceneBuffer {
         &self.tracker.allocator
     }
 
+    /// Returns the monotonic generation counter incremented whenever `instance_buffer` or
+    /// `meta_buffer` is reallocated on capacity growth.
+    #[inline]
+    #[must_use]
+    pub const fn buffer_generation(&self) -> u64 {
+        self.dst_generation
+    }
+
     /// Returns total allocated Video RAM footprint (in bytes) across destination and scatter buffers.
     #[inline]
     #[must_use]

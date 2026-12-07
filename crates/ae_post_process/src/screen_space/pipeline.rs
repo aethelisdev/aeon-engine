@@ -329,6 +329,16 @@ impl ScreenSpacePass {
             .map(|t| (&t.prepass_depth_view, &t.prepass_normal_view))
     }
 
+    /// Returns active Z-prepass depth target metadata `(depth_view, width, height, generation)`
+    /// for building hierarchical occlusion pyramids.
+    #[inline]
+    #[must_use]
+    pub fn prepass_depth_target(&self) -> Option<(&wgpu::TextureView, u32, u32, u64)> {
+        self.targets
+            .as_ref()
+            .map(|t| (&t.prepass_depth_view, t.width, t.height, self.generation))
+    }
+
     /// Returns live `(gtao_view, ssr_view)` output views when active.
     #[inline]
     #[must_use]

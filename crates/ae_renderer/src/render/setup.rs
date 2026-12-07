@@ -213,6 +213,7 @@ impl RenderState {
         );
         let geometry = crate::render::primitives::GeometrySystem::new(&device);
         let gpu_scene = super::gpu_scene::GpuSceneBuffer::new(&device);
+        let gpu_culling = super::gpu_scene::GpuCullingSystem::new(&device, &queue);
 
         let shadow = ae_pbr::ShadowSystem::new(
             &device,
@@ -291,6 +292,7 @@ impl RenderState {
             uniforms,
             geometry,
             gpu_scene,
+            gpu_culling,
             default_white_texture,
             material_cache,
             sky_atmosphere,
@@ -385,6 +387,7 @@ impl RenderState {
             }
             self.post_process
                 .resize(&self.device, &self.config, self.post_process.msaa_samples);
+            self.gpu_culling.hiz.invalidate_history();
         }
     }
 

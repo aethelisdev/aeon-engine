@@ -40,6 +40,20 @@ impl Frustum {
         Self { planes }
     }
 
+    /// Returns an immutable slice of all 6 normalized clip planes (`Left, Right, Bottom, Top, Near, Far`).
+    #[inline]
+    #[must_use]
+    pub const fn planes(&self) -> &[cgmath::Vector4<f32>; 6] {
+        &self.planes
+    }
+
+    /// Exports all 6 normalized clip planes as raw `[f32; 4]` rows for GPU uniform upload.
+    #[inline]
+    #[must_use]
+    pub fn to_array(&self) -> [[f32; 4]; 6] {
+        self.planes.map(|p| [p.x, p.y, p.z, p.w])
+    }
+
     /// Tests whether a bounding sphere is at least partially inside the frustum.
     #[must_use]
     pub fn is_sphere_visible(&self, center: cgmath::Vector3<f32>, radius: f32) -> bool {

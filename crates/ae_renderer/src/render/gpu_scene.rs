@@ -9,15 +9,28 @@
 
 mod allocator;
 mod buffer;
+mod culling;
+mod culling_math;
+mod hiz;
 mod scatter;
 mod sync;
 pub mod types;
 
 #[cfg(test)]
+mod culling_tests;
+#[cfg(test)]
 mod tests;
 
 pub use allocator::GpuSceneSlotAllocator;
 pub use buffer::GpuSceneBuffer;
+pub use culling::GpuCullingSystem;
+pub use culling_math::{
+    CullFrameUniform, CullFrustum, DrawIndexedIndirectCmd, DrawIndirectCmd, GpuCullingInputs,
+    GpuCullingStats, MAX_CULL_SHADOW_CASCADES, MeshCullPlanOutput, MeshCullPlanParams,
+    MeshCullRoute, NUM_PRIMITIVE_CULL_ROUTES, SphereHizProjection, build_mesh_cull_plan,
+    cpu_is_sphere_in_frustum, cpu_is_sphere_visible_in_prev_hiz, cpu_project_sphere_hiz_bounds,
+};
+pub use hiz::GpuOcclusionHiz;
 pub use scatter::{
     ContiguousSlotRange, GpuScatterTarget, GpuScatterUploader, GpuSceneUploadPlan,
     GpuSceneUploadStats, coalesce_contiguous_ranges,

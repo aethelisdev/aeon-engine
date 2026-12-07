@@ -5,6 +5,8 @@
 
 #[path = "pipeline/frame_2d.rs"]
 mod frame_2d;
+#[path = "pipeline/gpu_cull.rs"]
+mod gpu_cull;
 #[path = "pipeline/post_pass.rs"]
 mod post_pass;
 #[path = "pipeline/surface.rs"]
@@ -220,6 +222,7 @@ impl RenderState {
                     &vp_config,
                     self.graphics_settings.msaa_samples,
                 );
+                self.gpu_culling.hiz.invalidate_history();
             } else if let Some(vt) = &mut self.viewport_texture {
                 vt.logical_width = vp_w;
                 vt.logical_height = vp_h;
@@ -240,6 +243,7 @@ impl RenderState {
         if !render_enabled {
             self.last_gpu_upload_ms = 0.0;
             self.post_process.invalidate_screen_space_history();
+            self.gpu_culling.hiz.invalidate_history();
             self.last_ss_camera_pos = None;
             let AcquiredFrameSurface {
                 output,
@@ -290,6 +294,7 @@ impl RenderState {
 
         if is_2d_mode {
             self.post_process.invalidate_screen_space_history();
+            self.gpu_culling.hiz.invalidate_history();
             self.last_ss_camera_pos = None;
             return self.render_2d_frame(overlays, editor_overlays, ui_renderer);
         }
@@ -338,6 +343,7 @@ impl RenderState {
                 + (cam_p[2] - prev_p[2]).powi(2);
             if jump_sq > 625.0 {
                 self.post_process.invalidate_screen_space_history();
+                self.gpu_culling.hiz.invalidate_history();
             }
         }
         self.last_ss_camera_pos = Some(cam_p);
@@ -409,12 +415,12 @@ impl RenderState {
                 ae_pbr::InstanceMaterialIndex::FALLBACK,
                 transparent_objs.len(),
             ));
-        self.frame_scratch.all_instance_materials.extend(
-            std::iter::repeat_n(
+        self.frame_scratch
+            .all_instance_materials
+            .extend(std::iter::repeat_n(
                 ae_pbr::InstanceMaterialIndex::FALLBACK,
                 transparent_objs.len(),
-            ),
-        );
+            ));
 
         let cam_pos = camera.position_vec3();
 
@@ -436,9 +442,12 @@ impl RenderState {
                         ae_pbr::InstanceMaterialIndex::FALLBACK,
                         insts.len(),
                     ));
-                self.frame_scratch.all_instance_materials.extend(
-                    std::iter::repeat_n(ae_pbr::InstanceMaterialIndex::FALLBACK, insts.len()),
-                );
+                self.frame_scratch
+                    .all_instance_materials
+                    .extend(std::iter::repeat_n(
+                        ae_pbr::InstanceMaterialIndex::FALLBACK,
+                        insts.len(),
+                    ));
                 let instance_start = self.frame_scratch.model_instances.len();
                 self.frame_scratch.model_instances.extend_from_slice(insts);
                 let instance_count = insts.len();
@@ -539,6 +548,7 @@ impl RenderState {
         self.prepare_ibl_and_probes(scene, asset_manager);
         self.gpu_scene
             .stage_pending_uploads(&self.device, &self.queue);
+        self.prepare_gpu_culling(camera, asset_manager, self.graphics_settings.shadow_enabled);
         self.last_gpu_upload_ms = upload_timer.elapsed().as_secs_f32() * 1000.0;
 
         let mut encoder = self
@@ -547,6 +557,7 @@ impl RenderState {
                 label: Some("3D Forward Command Encoder"),
             });
         self.gpu_scene.record_scatter_pass(&mut encoder);
+        self.gpu_culling.record_passes(&mut encoder);
         let gpu_slot = self.gpu_poll_and_reserve();
 
         let shadow_timer = std::time::Instant::now();
@@ -615,6 +626,13 @@ impl RenderState {
                 prepass_depth,
                 prepass_normal,
                 &forward_ctx,
+            );
+            gpu_cull::record_occlusion_hiz_build(
+                &self.device,
+                &mut self.gpu_culling.hiz,
+                self.post_process.prepass_depth_target(),
+                self.uniforms.camera_uniform.view_proj,
+                &mut encoder,
             );
             let ss_camera = ae_post_process::ScreenSpaceCameraData {
                 view_proj: self.uniforms.camera_uniform.view_proj,

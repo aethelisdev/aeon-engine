@@ -40,6 +40,8 @@ pub struct RenderFrameScratch {
     pub model_starts: std::collections::HashMap<crate::asset::AssetHandle, usize>,
     /// Sorted transparent model submesh draw operations.
     pub transparent_model_draws: Vec<TransparentSubmeshDraw>,
+    /// Reusable model index counts scratch passed to [`crate::render::gpu_scene::GpuCullingSystem`].
+    pub model_index_counts: Vec<u32>,
 }
 
 impl RenderFrameScratch {
@@ -52,6 +54,7 @@ impl RenderFrameScratch {
         self.model_batches.clear();
         self.model_starts.clear();
         self.transparent_model_draws.clear();
+        self.model_index_counts.clear();
     }
 
     /// Sorts transparent model submesh draws back-to-front (descending distance) for correct alpha blending.
@@ -135,6 +138,8 @@ pub struct RenderState {
     pub geometry: crate::render::primitives::GeometrySystem,
     /// Retained GPU instance & metadata buffers paired with incremental delta slot allocation.
     pub gpu_scene: crate::render::gpu_scene::GpuSceneBuffer,
+    /// GPU compute frustum + previous-frame `MAX` Hi-Z occlusion culling pipeline and indirect buffers.
+    pub gpu_culling: crate::render::gpu_scene::GpuCullingSystem,
     pub default_white_texture: crate::render::TextureAsset,
     /// Deduplicated GPU cache of `@group(3)` PBR material buffers and 7-slot bind groups.
     pub material_cache: crate::render::resources::PbrMaterialCache,
@@ -233,6 +238,7 @@ impl RenderState {
         dynamic_uniform_bytes += self.uniforms.material_palette_capacity
             * std::mem::size_of::<ae_pbr::PbrMaterialUniform>();
         dynamic_uniform_bytes += self.gpu_scene.vram_bytes();
+        dynamic_uniform_bytes += self.gpu_culling.vram_bytes();
         dynamic_uniform_bytes += 1024 + 512; // Scene + shadow cascade uniforms
 
         // 4. Shadow Map & Post-Process Render Targets / MSAA

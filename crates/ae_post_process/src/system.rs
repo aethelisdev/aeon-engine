@@ -450,6 +450,13 @@ impl PostProcessSystem {
         );
     }
 
+    /// Returns active Z-prepass depth metadata `(depth_view, width, height, generation)` when allocated.
+    #[inline]
+    #[must_use]
+    pub fn prepass_depth_target(&self) -> Option<(&wgpu::TextureView, u32, u32, u64)> {
+        self.screen_space.prepass_depth_target()
+    }
+
     /// Invalidates SSR temporal reprojection history (call when bypassing 3D passes or switching cameras).
     #[inline]
     pub fn invalidate_screen_space_history(&mut self) {
