@@ -7,9 +7,10 @@
 
 use ae_light::{LightUniform, MAX_POINT_LIGHTS, PointLightUniform};
 use ae_pbr::{Instance, RenderInstanceItem};
+use rayon::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct PbrMaterialKey {
+pub(super) struct PbrMaterialKey {
     shading_model: u8,
     base_color: [u32; 4],
     scalars: [u32; 8],
@@ -22,7 +23,7 @@ struct PbrMaterialKey {
 }
 
 impl PbrMaterialKey {
-    fn from_component(m: &ae_plugin_api::PbrMaterial) -> Self {
+    pub(super) fn from_component(m: &ae_plugin_api::PbrMaterial) -> Self {
         Self {
             shading_model: m.shading_model as u8,
             base_color: m.base_color.map(f32::to_bits),
@@ -60,25 +61,6 @@ impl PbrMaterialKey {
     }
 }
 
-#[inline]
-fn instance_batch_sort_key(
-    item: &RenderInstanceItem,
-) -> (bool, u32, u32, Option<crate::asset::AssetHandle>) {
-    (
-        item.is_mirrored,
-        item.probe_id,
-        item.material_id,
-        item.texture,
-    )
-}
-
-#[inline]
-fn sort_instance_bucket(items: &mut [RenderInstanceItem]) {
-    if items.len() > 1 {
-        items.sort_unstable_by_key(instance_batch_sort_key);
-    }
-}
-
 /// Reusable scratch buffers avoiding per-frame heap allocations during [`RenderScene`] extraction.
 #[derive(Default)]
 pub struct RenderSceneScratch {
@@ -86,6 +68,7 @@ pub struct RenderSceneScratch {
     entity_id_map: std::collections::HashMap<ae_ecs::Entity, f32>,
     material_dedup: std::collections::HashMap<PbrMaterialKey, u32>,
     model_vec_pool: Vec<Vec<RenderInstanceItem>>,
+    worker_buckets: Vec<super::scene_extract::WorkerExtractBucket>,
     point_light_scratch: Vec<(f32, PointLightUniform)>,
 }
 
@@ -283,7 +266,17 @@ impl RenderScene {
         // Use dedicated culling matrix (shorter zfar=400) to aggressively cull distant objects
         // on the CPU. The actual render matrix uses zfar=2000 for visual depth quality.
         let frustum = ae_camera::Frustum::from_matrix(camera.build_culling_matrix());
-        if !spatial_grid.cells.is_empty() || !spatial_grid.always_visible_entities().is_empty() {
+        let has_spatial =
+            !spatial_grid.cells.is_empty() || !spatial_grid.always_visible_entities().is_empty();
+        let use_sparse_spatial_path = if has_spatial && total_ents > 4096 {
+            let candidate_count = Self::count_spatial_candidates(camera, spatial_grid, &frustum);
+            candidate_count.saturating_mul(2) < total_ents
+        } else {
+            false
+        };
+
+        let reflection_probes = std::mem::take(&mut self.reflection_probes);
+        let active_workers = if use_sparse_spatial_path {
             Self::collect_visible_entities_into(
                 world,
                 camera,
@@ -293,240 +286,54 @@ impl RenderScene {
                 &mut scratch.visible_set,
                 &mut self.visible_entities,
             );
+            let worker_ctx = super::scene_extract::ExtractWorkerContext {
+                camera_pos: camera.position_vec3(),
+                frustum: &frustum,
+                asset_manager,
+                selected_entities,
+                entity_id_map: &scratch.entity_id_map,
+                active_entity,
+                spatial_grid,
+                use_spatial_exempt_lookup: has_spatial,
+                reflection_probes: &reflection_probes,
+                perform_frustum_cull: false,
+            };
+            Self::extract_sparse_visible_list(
+                &worker_ctx,
+                world,
+                &self.visible_entities,
+                &mut scratch.worker_buckets,
+            )
         } else {
-            let mut query = world.query::<(
-                ae_ecs::Entity,
-                &ae_plugin_api::Position,
-                Option<&ae_plugin_api::ModelId>,
-                Option<&ae_plugin_api::BoundingRadius>,
-                Option<&ae_plugin_api::GlobalTransform>,
-                Option<&ae_plugin_api::Scale>,
-                Option<&ae_plugin_api::CharacterController>,
-                Option<&ae_plugin_api::PlayerTag>,
-                ae_ecs::Without<ae_plugin_api::Hidden>,
-            )>();
-            for (
-                entity,
-                pos,
-                model_id,
-                bounding_radius,
-                global_transform,
-                scale,
-                kcc,
-                player_tag,
-                _visible,
-            ) in query.iter()
-            {
-                let (p_world, [sx, sy, sz]) = ae_transform::extract_world_position_and_scale(
-                    global_transform,
-                    Some(pos),
-                    scale,
-                );
+            let worker_ctx = super::scene_extract::ExtractWorkerContext {
+                camera_pos: camera.position_vec3(),
+                frustum: &frustum,
+                asset_manager,
+                selected_entities,
+                entity_id_map: &scratch.entity_id_map,
+                active_entity,
+                spatial_grid,
+                use_spatial_exempt_lookup: has_spatial,
+                reflection_probes: &reflection_probes,
+                perform_frustum_cull: true,
+            };
+            Self::extract_parallel_archetype_batches(
+                &worker_ctx,
+                world,
+                total_ents,
+                &mut scratch.worker_buckets,
+            )
+        };
 
-                let is_exempt = kcc.is_some() || player_tag.is_some() || sx > 10.0 || sz > 10.0;
-
-                if !is_exempt {
-                    let base_radius = if let Some(r) = bounding_radius {
-                        r.0
-                    } else if let Some(m_handle) = model_id.map(|m| m.0) {
-                        asset_manager
-                            .models
-                            .get(m_handle)
-                            .map(|asset| asset.bounding_radius())
-                            .unwrap_or(1.0)
-                    } else {
-                        1.0
-                    };
-
-                    let scale_extent = sx.max(sy).max(sz).max(1.0);
-                    let raw_radius = base_radius * scale_extent;
-                    let culling_radius = (raw_radius * 1.25 + 0.5).max(1.5);
-
-                    if !frustum.is_sphere_visible(p_world, culling_radius) {
-                        continue;
-                    }
-                }
-                self.visible_entities.push(entity);
-            }
-        }
-
-        // Unified Instance Processing Loop (reusing scratch/scene storage without per-frame heap allocs)
-        for &entity in &self.visible_entities {
-            let mut q = world.query_one::<(
-                &ae_plugin_api::Position,
-                Option<&ae_plugin_api::Rotation>,
-                Option<&ae_plugin_api::Scale>,
-                Option<&ae_plugin_api::Color>,
-                Option<&ae_plugin_api::Emissive>,
-                Option<&ae_plugin_api::ModelId>,
-                Option<&ae_plugin_api::Shape>,
-                Option<&ae_plugin_api::SpriteId>,
-                Option<&ae_plugin_api::SpriteRenderer>,
-                Option<&ae_plugin_api::GlobalTransform>,
-                Option<&ae_plugin_api::LodGroup>,
-                Option<&ae_plugin_api::PbrMaterial>,
-            )>(entity);
-
-            if let Ok((
-                pos,
-                rot,
-                scale,
-                color,
-                emissive,
-                model_id,
-                shape,
-                sprite_id,
-                sprite_renderer,
-                global_transform,
-                lod_group,
-                pbr_material,
-            )) = q.get()
-            {
-                let model_matrix =
-                    ae_transform::resolve_world_matrix(global_transform, Some(pos), rot, scale);
-                let p_world =
-                    cgmath::Vector3::new(model_matrix.w.x, model_matrix.w.y, model_matrix.w.z);
-
-                let base_color = color
-                    .map(|c| [c.r, c.g, c.b, c.a])
-                    .unwrap_or([1.0, 1.0, 1.0, 1.0]);
-                let is_selected = selected_entities.contains(&entity);
-                let final_color = if is_selected {
-                    [
-                        (base_color[0] * 1.1 + 0.1).min(1.0),
-                        (base_color[1] * 1.1 + 0.15).min(1.0),
-                        (base_color[2] * 1.1 + 0.2).min(1.0),
-                        base_color[3],
-                    ]
-                } else {
-                    base_color
-                };
-                let emissive_rgb = emissive.map_or([0.0; 3], |em| em.hdr_color());
-
-                let instance = Instance {
-                    model_matrix: Into::<[[f32; 4]; 4]>::into(model_matrix),
-                    color: final_color,
-                    emissive: [emissive_rgb[0], emissive_rgb[1], emissive_rgb[2], 1.0],
-                };
-
-                let mut active_model_handle = model_id.map(|m| m.0);
-
-                if let Some(lod) = lod_group {
-                    use cgmath::InnerSpace;
-                    let cam_pos = camera.position_vec3();
-                    let dist = (p_world - cam_pos).magnitude();
-
-                    if dist < lod.threshold_1 {
-                        active_model_handle = Some(lod.lod_0);
-                    } else if dist < lod.threshold_2 {
-                        active_model_handle = lod.lod_1.or(Some(lod.lod_0));
-                    } else {
-                        active_model_handle = lod.lod_2.or(lod.lod_1).or(Some(lod.lod_0));
-                    }
-                }
-
-                if is_selected {
-                    let mut sel_instance = instance;
-                    let is_primary = active_entity == Some(entity);
-                    let sel_level = if is_primary { 1.0 } else { 0.5 };
-                    let entity_id = scratch.entity_id_map.get(&entity).copied().unwrap_or(0.1);
-                    sel_instance.color = [sel_level, entity_id, 0.0, 1.0];
-
-                    if let Some(m_handle) = active_model_handle {
-                        self.selected_model_instances.push((m_handle, sel_instance));
-                    } else if let Some(s) = shape {
-                        self.selected_primitive_instances.push((*s, sel_instance));
-                    }
-                }
-
-                let probe_id = Self::select_probe_for_point(
-                    &self.reflection_probes,
-                    [p_world.x, p_world.y, p_world.z],
-                );
-                let material_id = match pbr_material {
-                    Some(mat) => {
-                        let key = PbrMaterialKey::from_component(mat);
-                        *scratch.material_dedup.entry(key).or_insert_with(|| {
-                            self.material_overrides.push(*mat);
-                            self.material_overrides.len() as u32
-                        })
-                    }
-                    None => 0,
-                };
-
-                if let Some(m_handle) = active_model_handle {
-                    let tex_handle = sprite_id.map(|s_id| s_id.0);
-                    let is_mirrored = if let Some(s) = scale {
-                        (s.x * s.y * s.z) < 0.0
-                    } else {
-                        instance.is_mirrored()
-                    };
-                    let render_item = RenderInstanceItem {
-                        instance,
-                        world_position: [p_world.x, p_world.y, p_world.z],
-                        texture: tex_handle,
-                        is_mirrored,
-                        material_id,
-                        probe_id,
-                    };
-                    self.model_instance_data
-                        .entry(m_handle)
-                        .or_insert_with(|| scratch.model_vec_pool.pop().unwrap_or_default())
-                        .push(render_item);
-                } else if let Some(s) = shape {
-                    let tex_handle = sprite_id.map(|s_id| s_id.0);
-                    let is_mirrored = if let Some(s) = scale {
-                        (s.x * s.y * s.z) < 0.0
-                    } else {
-                        instance.is_mirrored()
-                    };
-                    let render_item = RenderInstanceItem {
-                        instance,
-                        world_position: [p_world.x, p_world.y, p_world.z],
-                        texture: tex_handle,
-                        is_mirrored,
-                        material_id,
-                        probe_id,
-                    };
-                    match s {
-                        ae_plugin_api::Shape::Cube => self.cube_instances.push(render_item),
-                        ae_plugin_api::Shape::Triangle => self.triangle_instances.push(render_item),
-                        ae_plugin_api::Shape::Sphere => self.sphere_instances.push(render_item),
-                        ae_plugin_api::Shape::Cylinder => self.cylinder_instances.push(render_item),
-                        ae_plugin_api::Shape::Capsule => self.capsule_instances.push(render_item),
-                        ae_plugin_api::Shape::Torus => self.torus_instances.push(render_item),
-                    }
-                } else if let Some(tex_handle) = sprite_id
-                    .map(|s_id| s_id.0)
-                    .or_else(|| sprite_renderer.and_then(|sr| sr.texture))
-                {
-                    use cgmath::InnerSpace;
-                    let cam_pos = camera.position_vec3();
-                    let dist = (p_world - cam_pos).magnitude();
-                    let mut sprite_instance = instance;
-                    if let Some(sr) = sprite_renderer {
-                        sprite_instance.color = [
-                            instance.color[0] * sr.tint[0],
-                            instance.color[1] * sr.tint[1],
-                            instance.color[2] * sr.tint[2],
-                            instance.color[3] * sr.tint[3],
-                        ];
-                    }
-                    self.transparent_objs
-                        .push((dist, tex_handle, sprite_instance));
-                }
-            }
-        }
-
-        sort_instance_bucket(&mut self.triangle_instances);
-        sort_instance_bucket(&mut self.cube_instances);
-        sort_instance_bucket(&mut self.sphere_instances);
-        sort_instance_bucket(&mut self.cylinder_instances);
-        sort_instance_bucket(&mut self.capsule_instances);
-        sort_instance_bucket(&mut self.torus_instances);
-        for insts in self.model_instance_data.values_mut() {
-            sort_instance_bucket(insts);
-        }
+        super::scene_extract::merge_worker_buckets(
+            self,
+            &mut scratch.worker_buckets,
+            active_workers,
+            &mut scratch.material_dedup,
+            &mut scratch.model_vec_pool,
+            !use_sparse_spatial_path,
+        );
+        self.reflection_probes = reflection_probes;
 
         self.culled_entities_count = total_ents.saturating_sub(self.visible_entities.len()) as u32;
         Self::collect_point_lights_into(
@@ -535,6 +342,150 @@ impl RenderScene {
             &mut scratch.point_light_scratch,
             &mut self.light_uniform,
         );
+    }
+
+    fn count_spatial_candidates(
+        camera: &ae_camera::Camera,
+        spatial_grid: &ae_transform::SpatialGrid,
+        frustum: &ae_camera::Frustum,
+    ) -> usize {
+        let cam_pos_vec =
+            cgmath::Vector3::new(camera.position.x, camera.position.y, camera.position.z);
+        let view_distance = 450.0_f32;
+        let cell_size = spatial_grid.cell_size;
+        let mut count = spatial_grid.always_visible_entities().len();
+        spatial_grid.for_each_cell_near_camera(
+            cam_pos_vec,
+            view_distance,
+            |cx, cy, cz, entities| {
+                let cell_min = cgmath::Vector3::new(
+                    cx as f32 * cell_size,
+                    cy as f32 * cell_size,
+                    cz as f32 * cell_size,
+                );
+                let cell_max = cgmath::Vector3::new(
+                    (cx as f32 + 1.0) * cell_size,
+                    (cy as f32 + 1.0) * cell_size,
+                    (cz as f32 + 1.0) * cell_size,
+                );
+                if frustum.is_aabb_visible(cell_min, cell_max) {
+                    count += entities.len();
+                }
+            },
+        );
+        count
+    }
+
+    fn extract_sparse_visible_list(
+        ctx: &super::scene_extract::ExtractWorkerContext<'_>,
+        world: &ae_ecs::World,
+        visible_entities: &[ae_ecs::Entity],
+        worker_buckets: &mut Vec<super::scene_extract::WorkerExtractBucket>,
+    ) -> usize {
+        if visible_entities.is_empty() {
+            return 0;
+        }
+        let use_parallel =
+            visible_entities.len() >= super::scene_extract::PARALLEL_ENTITY_THRESHOLD;
+        let active_workers = if use_parallel {
+            rayon::current_num_threads().clamp(1, visible_entities.len())
+        } else {
+            1
+        };
+        super::scene_extract::prepare_worker_buckets(worker_buckets, active_workers);
+
+        let chunk_len = visible_entities.len().div_ceil(active_workers).max(1);
+        if active_workers == 1 {
+            let bucket = &mut worker_buckets[0];
+            for &entity in visible_entities {
+                let mut q =
+                    world.query_one::<super::scene_extract::SingleEntitySceneQuery<'_>>(entity);
+                if let Ok((transforms, appearance)) = q.get() {
+                    bucket.push_entity_components(ctx, entity, transforms, appearance, None, false);
+                }
+            }
+        } else {
+            visible_entities
+                .par_chunks(chunk_len)
+                .zip(worker_buckets[..active_workers].par_iter_mut())
+                .for_each(|(chunk, bucket)| {
+                    for &entity in chunk {
+                        let mut q = world
+                            .query_one::<super::scene_extract::SingleEntitySceneQuery<'_>>(entity);
+                        if let Ok((transforms, appearance)) = q.get() {
+                            bucket.push_entity_components(
+                                ctx, entity, transforms, appearance, None, false,
+                            );
+                        }
+                    }
+                });
+        }
+        active_workers
+    }
+
+    fn extract_parallel_archetype_batches(
+        ctx: &super::scene_extract::ExtractWorkerContext<'_>,
+        world: &ae_ecs::World,
+        total_ents: usize,
+        worker_buckets: &mut Vec<super::scene_extract::WorkerExtractBucket>,
+    ) -> usize {
+        let mut query = world.query::<super::scene_extract::ParallelSceneQuery<'_>>();
+        let mut batches: Vec<
+            Option<ae_ecs::QueryBatch<'_, super::scene_extract::ParallelSceneQuery<'_>>>,
+        > = query
+            .iter_batched(super::scene_extract::ARCHETYPE_BATCH_SIZE)
+            .map(Some)
+            .collect();
+
+        if batches.is_empty() {
+            return 0;
+        }
+        let use_parallel =
+            total_ents >= super::scene_extract::PARALLEL_ENTITY_THRESHOLD && batches.len() > 1;
+        let active_workers = if use_parallel {
+            rayon::current_num_threads().clamp(1, batches.len())
+        } else {
+            1
+        };
+        super::scene_extract::prepare_worker_buckets(worker_buckets, active_workers);
+
+        if active_workers == 1 {
+            let bucket = &mut worker_buckets[0];
+            for batch in batches.into_iter().flatten() {
+                for (entity, transforms, appearance, (r, kcc, tag, _)) in batch {
+                    bucket.push_entity_components(
+                        ctx,
+                        entity,
+                        transforms,
+                        appearance,
+                        Some((r, kcc, tag)),
+                        true,
+                    );
+                }
+            }
+        } else {
+            let chunk_len = batches.len().div_ceil(active_workers).max(1);
+            batches
+                .par_chunks_mut(chunk_len)
+                .zip(worker_buckets[..active_workers].par_iter_mut())
+                .for_each(|(batch_slice, bucket)| {
+                    for slot in batch_slice {
+                        if let Some(batch) = slot.take() {
+                            for (entity, transforms, appearance, (r, kcc, tag, _)) in batch {
+                                bucket.push_entity_components(
+                                    ctx,
+                                    entity,
+                                    transforms,
+                                    appearance,
+                                    Some((r, kcc, tag)),
+                                    true,
+                                );
+                            }
+                        }
+                    }
+                });
+        }
+        active_workers
     }
 
     fn collect_reflection_probes_into(
@@ -574,7 +525,10 @@ impl RenderScene {
     }
 
     #[inline]
-    fn select_probe_for_point(probes: &[ExtractedReflectionProbe], point: [f32; 3]) -> u32 {
+    pub(super) fn select_probe_for_point(
+        probes: &[ExtractedReflectionProbe],
+        point: [f32; 3],
+    ) -> u32 {
         for (idx, item) in probes.iter().enumerate() {
             if item.probe.contains_point(item.center, point) {
                 return (idx + 1) as u32;

@@ -352,3 +352,120 @@ fn test_render_scene_spatial_grid_uses_always_visible_cache_and_excludes_hidden(
     assert_eq!(scene.cube_instances.len(), 2);
     assert_eq!(scene.capsule_instances.len(), 1);
 }
+
+#[test]
+fn test_parallel_archetype_and_sparse_spatial_extraction_handles_materials_and_nan_faults() {
+    let mut world = ae_ecs::World::new();
+    let mat_a = ae_plugin_api::PbrMaterial {
+        base_color: [0.8, 0.1, 0.2, 1.0],
+        roughness: 0.25,
+        ..Default::default()
+    };
+    let mat_b = ae_plugin_api::PbrMaterial {
+        base_color: [0.1, 0.8, 0.3, 1.0],
+        metallic: 0.9,
+        ..Default::default()
+    };
+
+    // 2,500 visible in-frustum cubes spanning multiple QueryBatches (> 2048) & mixed PbrMaterials.
+    for i in 0..2500_u32 {
+        let pos = ae_plugin_api::Position::new(
+            (i % 50) as f32 * 0.4 - 10.0,
+            0.0,
+            -((i / 50) as f32 * 0.4),
+        );
+        match i % 3 {
+            0 => world.spawn((pos, ae_plugin_api::Shape::Cube, mat_a)),
+            1 => world.spawn((pos, ae_plugin_api::Shape::Cube, mat_b)),
+            _ => world.spawn((pos, ae_plugin_api::Shape::Cube)),
+        };
+    }
+
+    // 3,500 far cubes beyond both view_distance (450m) and culling zfar (400m) -> sparse ratio < 0.5.
+    for i in 0..3500_u32 {
+        world.spawn((
+            ae_plugin_api::Position::new((i % 70) as f32, 0.0, -900.0 - (i / 70) as f32),
+            ae_plugin_api::Shape::Cube,
+        ));
+    }
+
+    // Negative / fault-injection entities: Hidden entities + NaN/Infinity positions must not leak.
+    for _ in 0..16 {
+        world.spawn((
+            ae_plugin_api::Position::new(0.0, 0.0, -5.0),
+            ae_plugin_api::Shape::Cube,
+            ae_plugin_api::Hidden,
+        ));
+    }
+    world.spawn((
+        ae_plugin_api::Position::new(f32::NAN, 0.0, -5.0),
+        ae_plugin_api::Shape::Cube,
+    ));
+    world.spawn((
+        ae_plugin_api::Position::new(0.0, f32::INFINITY, -5.0),
+        ae_plugin_api::Shape::Cube,
+    ));
+
+    let camera = ae_camera::Camera {
+        position: cgmath::Point3::new(0.0, 2.0, 12.0),
+        yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 16.0 / 9.0,
+        fovy: 60.0,
+        znear: 0.1,
+        zfar: 1000.0,
+        mode: ae_camera::ProjectionMode::Perspective,
+        ortho_scale: 10.0,
+        target: cgmath::Point3::new(0.0, 0.0, -10.0),
+    };
+    let assets = crate::asset::AssetManager::new();
+    let selected = std::collections::HashSet::new();
+    let mut scene = RenderScene::default();
+    let mut scratch = RenderSceneScratch::default();
+
+    // 1. Dense / Unindexed Parallel QueryBatch Path (empty SpatialGrid).
+    let empty_grid = ae_transform::SpatialGrid::new(64.0);
+    scene.extract_into_with_scratch(
+        &RenderSceneExtractParams {
+            world: &world,
+            camera: &camera,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &empty_grid,
+        },
+        &mut scratch,
+    );
+    assert_eq!(scene.cube_instances.len(), 2500);
+    assert_eq!(scene.material_overrides.len(), 2);
+    assert!(
+        scene
+            .cube_instances
+            .iter()
+            .all(|it| it.world_position.iter().all(|c| c.is_finite()))
+    );
+    let runs = scene
+        .cube_instances
+        .windows(2)
+        .filter(|w| w[0].material_id != w[1].material_id)
+        .count()
+        + 1;
+    assert_eq!(runs, 3);
+
+    // 2. Sparse SpatialGrid Parallel Extraction Path (<50% candidates near camera).
+    let mut synced_grid = ae_transform::SpatialGrid::new(64.0);
+    synced_grid.sync_with_physics_active(&world, false);
+    scene.extract_into_with_scratch(
+        &RenderSceneExtractParams {
+            world: &world,
+            camera: &camera,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &synced_grid,
+        },
+        &mut scratch,
+    );
+    assert_eq!(scene.cube_instances.len(), 2500);
+    assert_eq!(scene.material_overrides.len(), 2);
+}

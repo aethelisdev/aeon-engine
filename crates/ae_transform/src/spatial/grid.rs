@@ -100,6 +100,13 @@ impl SpatialGrid {
         &self.always_visible_entities
     }
 
+    /// Returns `true` in `O(1)` if `entity` is currently in the retained always-visible cache.
+    #[must_use]
+    #[inline]
+    pub fn is_always_visible(&self, entity: Entity) -> bool {
+        self.always_visible_set.contains(&entity)
+    }
+
     /// Converts world coordinates to grid cell coordinates, clamping non-finite inputs to origin.
     #[must_use]
     pub fn world_to_grid(&self, pos: [f32; 3]) -> (i32, i32, i32) {

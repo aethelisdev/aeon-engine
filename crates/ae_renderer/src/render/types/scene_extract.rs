@@ -1,0 +1,562 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! # Parallel Worker-Bucket Render Scene Extraction
+//!
+//! Splits archetype batches and spatial entity slices across `rayon` worker threads using
+//! pre-allocated retained [`WorkerExtractBucket`] storage (`0` steady-state allocations), merging
+//! results into [`super::scene::RenderScene`] and skipping redundant sorts on uniform buckets.
+
+use super::scene::{ExtractedReflectionProbe, PbrMaterialKey, RenderScene};
+use ae_pbr::{Instance, RenderInstanceItem};
+use rayon::prelude::*;
+use std::collections::{HashMap, HashSet};
+
+pub(super) const PARALLEL_ENTITY_THRESHOLD: usize = 512;
+pub(super) const ARCHETYPE_BATCH_SIZE: u32 = 2048;
+const PARALLEL_SORT_THRESHOLD: usize = 2048;
+
+pub(super) type TransformComponents<'a> = (
+    &'a ae_plugin_api::Position,
+    Option<&'a ae_plugin_api::Rotation>,
+    Option<&'a ae_plugin_api::Scale>,
+    Option<&'a ae_plugin_api::GlobalTransform>,
+);
+
+pub(super) type AppearanceComponents<'a> = (
+    Option<&'a ae_plugin_api::Color>,
+    Option<&'a ae_plugin_api::Emissive>,
+    Option<&'a ae_plugin_api::ModelId>,
+    Option<&'a ae_plugin_api::Shape>,
+    Option<&'a ae_plugin_api::SpriteId>,
+    Option<&'a ae_plugin_api::SpriteRenderer>,
+    Option<&'a ae_plugin_api::LodGroup>,
+    Option<&'a ae_plugin_api::PbrMaterial>,
+);
+
+pub(super) type CullingMetaComponents<'a> = (
+    Option<&'a ae_plugin_api::BoundingRadius>,
+    Option<&'a ae_plugin_api::CharacterController>,
+    Option<&'a ae_plugin_api::PlayerTag>,
+    ae_ecs::Without<ae_plugin_api::Hidden>,
+);
+
+pub(super) type ParallelSceneQuery<'a> = (
+    ae_ecs::Entity,
+    TransformComponents<'a>,
+    AppearanceComponents<'a>,
+    CullingMetaComponents<'a>,
+);
+
+pub(super) type SingleEntitySceneQuery<'a> = (TransformComponents<'a>, AppearanceComponents<'a>);
+
+/// Read-only shared context broadcast to all extraction workers without locking or cloning.
+pub(super) struct ExtractWorkerContext<'a> {
+    pub camera_pos: cgmath::Vector3<f32>,
+    pub frustum: &'a ae_camera::Frustum,
+    pub asset_manager: &'a crate::asset::AssetManager,
+    pub selected_entities: &'a HashSet<ae_ecs::Entity>,
+    pub entity_id_map: &'a HashMap<ae_ecs::Entity, f32>,
+    pub active_entity: Option<ae_ecs::Entity>,
+    pub spatial_grid: &'a ae_transform::SpatialGrid,
+    pub use_spatial_exempt_lookup: bool,
+    pub reflection_probes: &'a [ExtractedReflectionProbe],
+    pub perform_frustum_cull: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct UniformKeyTracker {
+    first_key: Option<(bool, u32, u32, Option<crate::asset::AssetHandle>)>,
+    all_uniform: bool,
+}
+
+impl Default for UniformKeyTracker {
+    fn default() -> Self {
+        Self {
+            first_key: None,
+            all_uniform: true,
+        }
+    }
+}
+
+impl UniformKeyTracker {
+    #[inline]
+    fn clear(&mut self) {
+        self.first_key = None;
+        self.all_uniform = true;
+    }
+
+    #[inline]
+    fn record_key(&mut self, key: (bool, u32, u32, Option<crate::asset::AssetHandle>)) {
+        if !self.all_uniform {
+            return;
+        }
+        match self.first_key {
+            Some(first) if first == key => {}
+            Some(_) => self.all_uniform = false,
+            None => self.first_key = Some(key),
+        }
+    }
+
+    #[inline]
+    fn merge_other(&mut self, other: &Self) {
+        if !self.all_uniform {
+            return;
+        }
+        if !other.all_uniform {
+            self.all_uniform = false;
+            return;
+        }
+        if let Some(other_first) = other.first_key {
+            self.record_key(other_first);
+        }
+    }
+}
+
+#[inline]
+fn batch_sort_key(
+    item: &RenderInstanceItem,
+) -> (bool, u32, u32, Option<crate::asset::AssetHandle>) {
+    (
+        item.is_mirrored,
+        item.probe_id,
+        item.material_id,
+        item.texture,
+    )
+}
+
+#[inline]
+fn sort_bucket_if_needed(items: &mut [RenderInstanceItem], tracker: UniformKeyTracker) {
+    if items.len() <= 1 || tracker.all_uniform {
+        return;
+    }
+    if items.len() >= PARALLEL_SORT_THRESHOLD {
+        items.par_sort_unstable_by_key(batch_sort_key);
+    } else {
+        items.sort_unstable_by_key(batch_sort_key);
+    }
+}
+
+/// Retained thread-local accumulation bucket reused across frames with zero steady-state allocs.
+#[derive(Default)]
+pub(super) struct WorkerExtractBucket {
+    pub visible_entities: Vec<ae_ecs::Entity>,
+    pub triangle_instances: Vec<RenderInstanceItem>,
+    pub cube_instances: Vec<RenderInstanceItem>,
+    pub sphere_instances: Vec<RenderInstanceItem>,
+    pub cylinder_instances: Vec<RenderInstanceItem>,
+    pub capsule_instances: Vec<RenderInstanceItem>,
+    pub torus_instances: Vec<RenderInstanceItem>,
+    pub transparent_objs: Vec<(f32, crate::asset::AssetHandle, Instance)>,
+    pub model_instance_data: HashMap<crate::asset::AssetHandle, Vec<RenderInstanceItem>>,
+    pub selected_primitive_instances: Vec<(ae_plugin_api::Shape, Instance)>,
+    pub selected_model_instances: Vec<(crate::asset::AssetHandle, Instance)>,
+    pub material_overrides: Vec<ae_plugin_api::PbrMaterial>,
+    pub material_dedup: HashMap<PbrMaterialKey, u32>,
+    tri_uniform: UniformKeyTracker,
+    cube_uniform: UniformKeyTracker,
+    sphere_uniform: UniformKeyTracker,
+    cyl_uniform: UniformKeyTracker,
+    cap_uniform: UniformKeyTracker,
+    torus_uniform: UniformKeyTracker,
+    model_uniforms: HashMap<crate::asset::AssetHandle, UniformKeyTracker>,
+}
+
+impl WorkerExtractBucket {
+    pub fn clear_for_reuse(&mut self) {
+        self.visible_entities.clear();
+        self.triangle_instances.clear();
+        self.cube_instances.clear();
+        self.sphere_instances.clear();
+        self.cylinder_instances.clear();
+        self.capsule_instances.clear();
+        self.torus_instances.clear();
+        self.transparent_objs.clear();
+        for list in self.model_instance_data.values_mut() {
+            list.clear();
+        }
+        self.selected_primitive_instances.clear();
+        self.selected_model_instances.clear();
+        self.material_overrides.clear();
+        self.material_dedup.clear();
+        self.tri_uniform.clear();
+        self.cube_uniform.clear();
+        self.sphere_uniform.clear();
+        self.cyl_uniform.clear();
+        self.cap_uniform.clear();
+        self.torus_uniform.clear();
+        for tracker in self.model_uniforms.values_mut() {
+            tracker.clear();
+        }
+    }
+
+    pub fn push_entity_components(
+        &mut self,
+        ctx: &ExtractWorkerContext<'_>,
+        entity: ae_ecs::Entity,
+        transforms: TransformComponents<'_>,
+        appearance: AppearanceComponents<'_>,
+        culling: Option<(
+            Option<&ae_plugin_api::BoundingRadius>,
+            Option<&ae_plugin_api::CharacterController>,
+            Option<&ae_plugin_api::PlayerTag>,
+        )>,
+        record_visible: bool,
+    ) {
+        let (pos, rot, scale, global_transform) = transforms;
+        let (color, emissive, model_id, shape, sprite_id, sprite_renderer, lod_group, pbr_material) =
+            appearance;
+
+        if global_transform.is_none()
+            && (!pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite())
+        {
+            return;
+        }
+        let model_matrix =
+            ae_transform::resolve_world_matrix(global_transform, Some(pos), rot, scale);
+        let p_world = cgmath::Vector3::new(model_matrix.w.x, model_matrix.w.y, model_matrix.w.z);
+        if !p_world.x.is_finite() || !p_world.y.is_finite() || !p_world.z.is_finite() {
+            return;
+        }
+
+        if ctx.perform_frustum_cull {
+            let (bounding_radius, kcc, player_tag) = culling.unwrap_or((None, None, None));
+            let [sx, sy, sz] = scale.map_or([1.0, 1.0, 1.0], |s| [s.x, s.y, s.z]);
+            let is_exempt = kcc.is_some()
+                || player_tag.is_some()
+                || sx > 10.0
+                || sz > 10.0
+                || (!ctx.selected_entities.is_empty() && ctx.selected_entities.contains(&entity));
+
+            if !is_exempt {
+                let base_radius = if let Some(r) = bounding_radius {
+                    r.0
+                } else if let Some(m_handle) = model_id.map(|m| m.0) {
+                    ctx.asset_manager
+                        .models
+                        .get(m_handle)
+                        .map(|asset| asset.bounding_radius())
+                        .unwrap_or(1.0)
+                } else {
+                    1.0
+                };
+                let scale_extent = sx.abs().max(sy.abs()).max(sz.abs()).max(1.0);
+                let culling_radius = (base_radius * scale_extent * 1.25 + 0.5).max(1.5);
+                let culled = !ctx.frustum.is_sphere_visible(p_world, culling_radius)
+                    && !(ctx.use_spatial_exempt_lookup
+                        && ctx.spatial_grid.is_always_visible(entity));
+                if culled {
+                    return;
+                }
+            }
+        }
+
+        if record_visible {
+            self.visible_entities.push(entity);
+        }
+
+        let base_color = color
+            .map(|c| [c.r, c.g, c.b, c.a])
+            .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+        let is_selected =
+            !ctx.selected_entities.is_empty() && ctx.selected_entities.contains(&entity);
+        let final_color = if is_selected {
+            [
+                (base_color[0] * 1.1 + 0.1).min(1.0),
+                (base_color[1] * 1.1 + 0.15).min(1.0),
+                (base_color[2] * 1.1 + 0.2).min(1.0),
+                base_color[3],
+            ]
+        } else {
+            base_color
+        };
+        let emissive_rgb = emissive.map_or([0.0; 3], |em| em.hdr_color());
+        let instance = Instance {
+            model_matrix: Into::<[[f32; 4]; 4]>::into(model_matrix),
+            color: final_color,
+            emissive: [emissive_rgb[0], emissive_rgb[1], emissive_rgb[2], 1.0],
+        };
+
+        let mut active_model_handle = model_id.map(|m| m.0);
+        if let Some(lod) = lod_group {
+            use cgmath::InnerSpace;
+            let dist = (p_world - ctx.camera_pos).magnitude();
+            if dist < lod.threshold_1 {
+                active_model_handle = Some(lod.lod_0);
+            } else if dist < lod.threshold_2 {
+                active_model_handle = lod.lod_1.or(Some(lod.lod_0));
+            } else {
+                active_model_handle = lod.lod_2.or(lod.lod_1).or(Some(lod.lod_0));
+            }
+        }
+
+        if is_selected {
+            let mut sel_instance = instance;
+            let sel_level = if ctx.active_entity == Some(entity) {
+                1.0
+            } else {
+                0.5
+            };
+            let entity_id = ctx.entity_id_map.get(&entity).copied().unwrap_or(0.1);
+            sel_instance.color = [sel_level, entity_id, 0.0, 1.0];
+            if let Some(m_handle) = active_model_handle {
+                self.selected_model_instances.push((m_handle, sel_instance));
+            } else if let Some(s) = shape {
+                self.selected_primitive_instances.push((*s, sel_instance));
+            }
+        }
+
+        let probe_id = if ctx.reflection_probes.is_empty() {
+            0
+        } else {
+            RenderScene::select_probe_for_point(
+                ctx.reflection_probes,
+                [p_world.x, p_world.y, p_world.z],
+            )
+        };
+        let material_id = match pbr_material {
+            Some(mat) => {
+                let key = PbrMaterialKey::from_component(mat);
+                *self.material_dedup.entry(key).or_insert_with(|| {
+                    self.material_overrides.push(*mat);
+                    self.material_overrides.len() as u32
+                })
+            }
+            None => 0,
+        };
+
+        if let Some(m_handle) = active_model_handle {
+            let render_item =
+                build_render_item(instance, p_world, sprite_id, scale, material_id, probe_id);
+            let key = batch_sort_key(&render_item);
+            self.model_instance_data
+                .entry(m_handle)
+                .or_default()
+                .push(render_item);
+            self.model_uniforms
+                .entry(m_handle)
+                .or_default()
+                .record_key(key);
+        } else if let Some(s) = shape {
+            let render_item =
+                build_render_item(instance, p_world, sprite_id, scale, material_id, probe_id);
+            let key = batch_sort_key(&render_item);
+            match s {
+                ae_plugin_api::Shape::Cube => {
+                    self.cube_instances.push(render_item);
+                    self.cube_uniform.record_key(key);
+                }
+                ae_plugin_api::Shape::Triangle => {
+                    self.triangle_instances.push(render_item);
+                    self.tri_uniform.record_key(key);
+                }
+                ae_plugin_api::Shape::Sphere => {
+                    self.sphere_instances.push(render_item);
+                    self.sphere_uniform.record_key(key);
+                }
+                ae_plugin_api::Shape::Cylinder => {
+                    self.cylinder_instances.push(render_item);
+                    self.cyl_uniform.record_key(key);
+                }
+                ae_plugin_api::Shape::Capsule => {
+                    self.capsule_instances.push(render_item);
+                    self.cap_uniform.record_key(key);
+                }
+                ae_plugin_api::Shape::Torus => {
+                    self.torus_instances.push(render_item);
+                    self.torus_uniform.record_key(key);
+                }
+            }
+        } else if let Some(tex_handle) = sprite_id
+            .map(|s_id| s_id.0)
+            .or_else(|| sprite_renderer.and_then(|sr| sr.texture))
+        {
+            use cgmath::InnerSpace;
+            let dist = (p_world - ctx.camera_pos).magnitude();
+            let mut sprite_instance = instance;
+            if let Some(sr) = sprite_renderer {
+                sprite_instance.color = [
+                    instance.color[0] * sr.tint[0],
+                    instance.color[1] * sr.tint[1],
+                    instance.color[2] * sr.tint[2],
+                    instance.color[3] * sr.tint[3],
+                ];
+            }
+            self.transparent_objs
+                .push((dist, tex_handle, sprite_instance));
+        }
+    }
+}
+
+#[inline]
+fn build_render_item(
+    instance: Instance,
+    p_world: cgmath::Vector3<f32>,
+    sprite_id: Option<&ae_plugin_api::SpriteId>,
+    scale: Option<&ae_plugin_api::Scale>,
+    material_id: u32,
+    probe_id: u32,
+) -> RenderInstanceItem {
+    let tex_handle = sprite_id.map(|s_id| s_id.0);
+    let is_mirrored = if let Some(s) = scale {
+        (s.x * s.y * s.z) < 0.0
+    } else {
+        instance.is_mirrored()
+    };
+    RenderInstanceItem {
+        instance,
+        world_position: [p_world.x, p_world.y, p_world.z],
+        texture: tex_handle,
+        is_mirrored,
+        material_id,
+        probe_id,
+    }
+}
+
+/// Ensures `worker_buckets` has `target_len` cleared reusable worker buckets without shrinking.
+pub(super) fn prepare_worker_buckets(
+    worker_buckets: &mut Vec<WorkerExtractBucket>,
+    target_len: usize,
+) {
+    let clamped_len = target_len.max(1);
+    while worker_buckets.len() < clamped_len {
+        worker_buckets.push(WorkerExtractBucket::default());
+    }
+    for bucket in worker_buckets.iter_mut().take(clamped_len) {
+        bucket.clear_for_reuse();
+    }
+}
+
+/// Merges `active_workers` into `scene` cleanly, remapping thread-local material IDs only when used,
+/// and sorts heterogeneous draw buckets (skipping uniform-key buckets in `O(1)`).
+pub(super) fn merge_worker_buckets(
+    scene: &mut RenderScene,
+    worker_buckets: &mut [WorkerExtractBucket],
+    active_workers: usize,
+    material_dedup: &mut HashMap<PbrMaterialKey, u32>,
+    model_vec_pool: &mut Vec<Vec<RenderInstanceItem>>,
+    append_visible_entities: bool,
+) {
+    let mut tri_tracker = UniformKeyTracker::default();
+    let mut cube_tracker = UniformKeyTracker::default();
+    let mut sphere_tracker = UniformKeyTracker::default();
+    let mut cyl_tracker = UniformKeyTracker::default();
+    let mut cap_tracker = UniformKeyTracker::default();
+    let mut torus_tracker = UniformKeyTracker::default();
+    let mut model_trackers: HashMap<crate::asset::AssetHandle, UniformKeyTracker> = HashMap::new();
+    let mut mat_remap: Vec<u32> = Vec::new();
+
+    for bucket in worker_buckets.iter_mut().take(active_workers) {
+        let has_mats = !bucket.material_overrides.is_empty();
+        if has_mats {
+            mat_remap.clear();
+            mat_remap.push(0);
+            for mat in &bucket.material_overrides {
+                let key = PbrMaterialKey::from_component(mat);
+                let global_id = *material_dedup.entry(key).or_insert_with(|| {
+                    scene.material_overrides.push(*mat);
+                    scene.material_overrides.len() as u32
+                });
+                mat_remap.push(global_id);
+            }
+            remap_bucket_materials(bucket, &mat_remap);
+        }
+
+        if append_visible_entities {
+            scene
+                .visible_entities
+                .extend_from_slice(&bucket.visible_entities);
+        }
+        scene
+            .triangle_instances
+            .extend_from_slice(&bucket.triangle_instances);
+        scene
+            .cube_instances
+            .extend_from_slice(&bucket.cube_instances);
+        scene
+            .sphere_instances
+            .extend_from_slice(&bucket.sphere_instances);
+        scene
+            .cylinder_instances
+            .extend_from_slice(&bucket.cylinder_instances);
+        scene
+            .capsule_instances
+            .extend_from_slice(&bucket.capsule_instances);
+        scene
+            .torus_instances
+            .extend_from_slice(&bucket.torus_instances);
+        scene
+            .transparent_objs
+            .extend_from_slice(&bucket.transparent_objs);
+        scene
+            .selected_primitive_instances
+            .extend_from_slice(&bucket.selected_primitive_instances);
+        scene
+            .selected_model_instances
+            .extend_from_slice(&bucket.selected_model_instances);
+
+        tri_tracker.merge_other(&bucket.tri_uniform);
+        cube_tracker.merge_other(&bucket.cube_uniform);
+        sphere_tracker.merge_other(&bucket.sphere_uniform);
+        cyl_tracker.merge_other(&bucket.cyl_uniform);
+        cap_tracker.merge_other(&bucket.cap_uniform);
+        torus_tracker.merge_other(&bucket.torus_uniform);
+
+        for (&handle, list) in &bucket.model_instance_data {
+            if list.is_empty() {
+                continue;
+            }
+            scene
+                .model_instance_data
+                .entry(handle)
+                .or_insert_with(|| model_vec_pool.pop().unwrap_or_default())
+                .extend_from_slice(list);
+            if let Some(t) = bucket.model_uniforms.get(&handle) {
+                model_trackers.entry(handle).or_default().merge_other(t);
+            }
+        }
+    }
+
+    sort_bucket_if_needed(&mut scene.triangle_instances, tri_tracker);
+    sort_bucket_if_needed(&mut scene.cube_instances, cube_tracker);
+    sort_bucket_if_needed(&mut scene.sphere_instances, sphere_tracker);
+    sort_bucket_if_needed(&mut scene.cylinder_instances, cyl_tracker);
+    sort_bucket_if_needed(&mut scene.capsule_instances, cap_tracker);
+    sort_bucket_if_needed(&mut scene.torus_instances, torus_tracker);
+    for (handle, insts) in &mut scene.model_instance_data {
+        let tracker = model_trackers.get(handle).copied().unwrap_or_default();
+        sort_bucket_if_needed(insts, tracker);
+    }
+}
+
+fn remap_bucket_materials(bucket: &mut WorkerExtractBucket, mat_remap: &[u32]) {
+    let remap_slice = |items: &mut [RenderInstanceItem], tracker: &mut UniformKeyTracker| {
+        tracker.clear();
+        for item in items.iter_mut() {
+            if item.material_id != 0
+                && let Some(&global_id) = mat_remap.get(item.material_id as usize)
+            {
+                item.material_id = global_id;
+            }
+            tracker.record_key(batch_sort_key(item));
+        }
+    };
+    remap_slice(&mut bucket.triangle_instances, &mut bucket.tri_uniform);
+    remap_slice(&mut bucket.cube_instances, &mut bucket.cube_uniform);
+    remap_slice(&mut bucket.sphere_instances, &mut bucket.sphere_uniform);
+    remap_slice(&mut bucket.cylinder_instances, &mut bucket.cyl_uniform);
+    remap_slice(&mut bucket.capsule_instances, &mut bucket.cap_uniform);
+    remap_slice(&mut bucket.torus_instances, &mut bucket.torus_uniform);
+    for (handle, list) in &mut bucket.model_instance_data {
+        let mut tracker = UniformKeyTracker::default();
+        for item in list.iter_mut() {
+            if item.material_id != 0
+                && let Some(&global_id) = mat_remap.get(item.material_id as usize)
+            {
+                item.material_id = global_id;
+            }
+            tracker.record_key(batch_sort_key(item));
+        }
+        bucket.model_uniforms.insert(*handle, tracker);
+    }
+}
