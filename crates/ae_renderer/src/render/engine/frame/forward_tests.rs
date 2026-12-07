@@ -4,9 +4,14 @@
 //! Unit tests for forward pass shading mode selection and draw statistics accumulation.
 
 use super::{
-    ForwardShadingMode, record_draw_stats, resolve_forward_shading_mode, resolve_material_override,
+    ForwardShadingMode, PrimitiveBatchSpec, record_draw_stats, resolve_forward_shading_mode,
+    resolve_material_override,
+};
+use crate::render::engine::frame::forward_types::{
+    is_primitive_palette_eligible, primitive_instance_material_index,
 };
 use crate::render::types::FrameRenderStats;
+use ae_pbr::{Instance, InstanceMaterialIndex, RenderInstanceItem};
 
 #[test]
 fn test_wireframe_mode_replaces_solid_lit_pass_when_pipeline_supported() {
@@ -66,4 +71,105 @@ fn test_resolve_material_override_maps_one_based_ids_and_guards_bounds() {
     assert_eq!(resolve_material_override(&overrides, 1), Some(&mat0));
     assert!(resolve_material_override(&overrides, 2).is_none());
     assert!(resolve_material_override(&[], 1).is_none());
+}
+
+#[test]
+fn test_primitive_palette_coalescing_and_boundary_safety() {
+    let custom_tex = ae_plugin_api::AssetHandle::default();
+    let mat_red = ae_plugin_api::PbrMaterial::metallic([1.0, 0.1, 0.1], 0.9, 0.2);
+    let mat_blue = ae_plugin_api::PbrMaterial::metallic([0.1, 0.2, 1.0], 0.0, 0.7);
+    let mat_double = ae_plugin_api::PbrMaterial {
+        double_sided: true,
+        ..mat_red
+    };
+    let mat_tex = ae_plugin_api::PbrMaterial {
+        normal_texture: Some(custom_tex),
+        ..mat_red
+    };
+    let overrides = [mat_red, mat_blue, mat_double, mat_tex];
+
+    // Negative / out-of-bounds and texture boundaries must resolve safely to FALLBACK (`0`).
+    assert_eq!(
+        primitive_instance_material_index(&overrides, 0, None),
+        InstanceMaterialIndex::FALLBACK
+    );
+    assert_eq!(
+        primitive_instance_material_index(&overrides, 99, None),
+        InstanceMaterialIndex::FALLBACK
+    );
+    assert!(!is_primitive_palette_eligible(
+        &overrides,
+        1,
+        Some(custom_tex)
+    ));
+    assert_eq!(
+        primitive_instance_material_index(&overrides, 1, Some(custom_tex)),
+        InstanceMaterialIndex::FALLBACK
+    );
+    assert!(!is_primitive_palette_eligible(&overrides, 4, None));
+    assert_eq!(
+        primitive_instance_material_index(&overrides, 4, None),
+        InstanceMaterialIndex::FALLBACK
+    );
+
+    // Untextured overrides resolve directly to 1-based palette indices.
+    assert!(is_primitive_palette_eligible(&overrides, 1, None));
+    assert_eq!(
+        primitive_instance_material_index(&overrides, 1, None),
+        InstanceMaterialIndex { material_idx: 1 }
+    );
+    assert_eq!(
+        primitive_instance_material_index(&overrides, 2, None),
+        InstanceMaterialIndex { material_idx: 2 }
+    );
+
+    let make_item =
+        |material_id: u32, probe_id: u32, texture: Option<ae_plugin_api::AssetHandle>| {
+            RenderInstanceItem {
+                instance: Instance::default(),
+                world_position: [0.0; 3],
+                texture,
+                is_mirrored: false,
+                material_id,
+                probe_id,
+            }
+        };
+
+    let red = make_item(1, 0, None);
+    let blue = make_item(2, 0, None);
+    let double = make_item(3, 0, None);
+    let textured = make_item(4, 0, None);
+    let red_probe = make_item(1, 1, None);
+    let red_tex_ov = make_item(1, 0, Some(custom_tex));
+
+    let spec = PrimitiveBatchSpec::from_item(&red, &overrides);
+    assert!(spec.same_draw_batch(&blue, &overrides, true));
+    assert!(!spec.same_draw_batch(&double, &overrides, true));
+    assert!(!spec.same_draw_batch(&textured, &overrides, true));
+    assert!(!spec.same_draw_batch(&red_tex_ov, &overrides, true));
+    // Forward compares probe_id (splits), while Z-prepass / probe capture ignores probe_id (merges).
+    assert!(!spec.same_draw_batch(&red_probe, &overrides, true));
+    assert!(spec.same_draw_batch(&red_probe, &overrides, false));
+
+    let mut scratch = crate::render::engine::state::RenderFrameScratch::default();
+    scratch.populate_material_palette(&overrides);
+    assert_eq!(scratch.material_palette.len(), 5);
+    assert_eq!(
+        scratch.material_palette[0],
+        ae_pbr::PbrMaterialUniform::default()
+    );
+    assert_eq!(
+        scratch.material_palette[1],
+        ae_pbr::PbrMaterialUniform::from_component(&mat_red, 0)
+    );
+    let offset = scratch.push_primitives(&[red, blue, textured], &overrides);
+    assert_eq!(offset, 0);
+    assert_eq!(
+        scratch.all_instance_materials,
+        vec![
+            InstanceMaterialIndex { material_idx: 1 },
+            InstanceMaterialIndex { material_idx: 2 },
+            InstanceMaterialIndex::FALLBACK,
+        ]
+    );
 }

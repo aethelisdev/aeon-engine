@@ -82,7 +82,11 @@ fn build_pbr_variant(
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some("vs_main"),
-            buffers: &[Some(vertex_buffer_layout()), Some(Instance::desc())],
+            buffers: &[
+                Some(vertex_buffer_layout()),
+                Some(Instance::desc()),
+                Some(crate::vertex::InstanceMaterialIndex::desc()),
+            ],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -369,6 +373,7 @@ mod tests {
             ),
             ("pbr_bsdf.wgsl", include_str!("shaders/pbr_bsdf.wgsl")),
             ("shader.wgsl", include_str!("shaders/shader.wgsl")),
+            ("prepass.wgsl", include_str!("shaders/prepass.wgsl")),
         ] {
             assert!(
                 src.starts_with("// SPDX-License-Identifier: MPL-2.0"),
@@ -379,6 +384,12 @@ mod tests {
                 "{name} must obey 800-line modularity bound"
             );
         }
+
+        let prepass_src = include_str!("shaders/prepass.wgsl");
+        assert!(PBR_SHADER_SOURCE.contains("var<storage, read> material_palette:"));
+        assert!(PBR_SHADER_SOURCE.contains("@location(12) material_idx: u32"));
+        assert!(prepass_src.contains("var<storage, read> material_palette:"));
+        assert!(prepass_src.contains("@location(12) material_idx: u32"));
 
         for entry in [
             "fn vs_main(",

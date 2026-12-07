@@ -9,17 +9,14 @@
 
 use crate::asset::AssetManager;
 use crate::render::engine::frame::forward::PreparedModelBatch;
-use crate::render::engine::frame::forward_types::{
-    is_override_double_sided, resolve_material_override,
-};
+use crate::render::engine::frame::forward_types::{PrimitiveBatchSpec, resolve_material_override};
 use crate::render::engine::state::RenderState;
 use crate::render::resources::resolve_surface_material_spec;
 use crate::render::types::ExtractedReflectionProbe;
 use ae_mesh::SubmeshAlphaMode;
 use ae_pbr::ibl::{CubemapTarget, EnvironmentSignature};
 use ae_pbr::{
-    INSTANCE_SIZE, ProbeCapturePipelines, ReflectionProbeUniform, RenderInstanceItem,
-    cubemap_face_view_proj,
+    ProbeCapturePipelines, ReflectionProbeUniform, RenderInstanceItem, cubemap_face_view_proj,
 };
 use std::collections::{HashMap, HashSet};
 use wgpu::util::DeviceExt;
@@ -102,6 +99,7 @@ pub struct ReflectionProbeCache {
     entries: HashMap<u64, CachedProbeEntry>,
     seen_ids: HashSet<u64>,
     last_screen_space_rev: u64,
+    last_material_palette_gen: u64,
 }
 
 impl ReflectionProbeCache {
@@ -238,6 +236,16 @@ impl RenderState {
                 );
             }
             self.probe_cache.last_screen_space_rev = current_ss_rev;
+        }
+        let current_palette_gen = self.uniforms.material_palette_gen;
+        if self.probe_cache.last_material_palette_gen != current_palette_gen {
+            for entry in self.probe_cache.entries.values_mut() {
+                entry.face_camera_bind_groups = std::array::from_fn(|face| {
+                    self.uniforms
+                        .create_camera_bind_group(&self.device, &entry.face_camera_buffers[face])
+                });
+            }
+            self.probe_cache.last_material_palette_gen = current_palette_gen;
         }
 
         let sky_sig = EnvironmentSignature::from_sky(
@@ -518,29 +526,25 @@ impl RenderState {
             let mut cur = 0;
             while cur < instances.len() {
                 let start = cur;
-                let tex = instances[cur].texture;
-                let mat_id = instances[cur].material_id;
-                let mirrored = instances[cur].is_mirrored;
+                let spec =
+                    PrimitiveBatchSpec::from_item(&instances[cur], &ctx.scene.material_overrides);
                 while cur < instances.len()
-                    && instances[cur].texture == tex
-                    && instances[cur].material_id == mat_id
-                    && instances[cur].is_mirrored == mirrored
+                    && spec.same_draw_batch(&instances[cur], &ctx.scene.material_overrides, false)
                 {
                     cur += 1;
                 }
-                let ov_double_sided =
-                    is_override_double_sided(&ctx.scene.material_overrides, mat_id);
                 pass.set_pipeline(select_probe_pipeline(
                     pipelines,
                     false,
-                    mirrored,
-                    ov_double_sided,
+                    spec.is_mirrored,
+                    spec.double_sided,
                 ));
-                let mat_ov = resolve_material_override(&ctx.scene.material_overrides, mat_id);
+                let mat_ov =
+                    resolve_material_override(&ctx.scene.material_overrides, spec.material_id);
                 let (uniform, slots) = resolve_surface_material_spec(
                     None,
                     None,
-                    tex,
+                    spec.override_tex,
                     mat_ov,
                     &ctx.asset_manager.textures,
                 );
@@ -548,8 +552,7 @@ impl RenderState {
                     self.material_cache
                         .resolve_id(&uniform, &slots, &ctx.asset_manager.textures);
                 pass.set_bind_group(3, self.material_cache.bind_group(cache_id), &[]);
-                let offset_bytes = ((buf_start + start) * INSTANCE_SIZE) as u64;
-                pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+                self.geometry.bind_instance_streams(pass, buf_start + start);
                 pass.draw(0..num_verts, 0..(cur - start) as u32);
             }
         }
@@ -578,8 +581,8 @@ impl RenderState {
                 {
                     cur += 1;
                 }
-                let offset_bytes = ((batch.buffer_offset + start) * INSTANCE_SIZE) as u64;
-                pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+                self.geometry
+                    .bind_instance_streams(pass, batch.buffer_offset + start);
                 let count = (cur - start) as u32;
                 let mat_ov = resolve_material_override(&ctx.scene.material_overrides, mat_id);
                 let ov_double_sided = mat_ov.is_some_and(|m| m.double_sided);

@@ -1,19 +1,29 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-fn eval_channel_uv(uv0: vec2<f32>, uv1: vec2<f32>, channel_bit: u32) -> vec2<f32> {
-    let raw_uv = select(uv0, uv1, (material.flags.w & channel_bit) != 0u);
-    return raw_uv * material.uv_tiling_offset.xy + material.uv_tiling_offset.zw;
+fn eval_channel_uv(
+    uv0: vec2<f32>,
+    uv1: vec2<f32>,
+    channel_bit: u32,
+    mat: PbrMaterialUniform,
+) -> vec2<f32> {
+    let raw_uv = select(uv0, uv1, (mat.flags.w & channel_bit) != 0u);
+    return raw_uv * mat.uv_tiling_offset.xy + mat.uv_tiling_offset.zw;
 }
 
 // Samples all 7 PBR material maps (with per-slot TEXCOORD_0/TEXCOORD_1 routing) and derivative variance.
-fn sample_surface_textures(uv0: vec2<f32>, uv1: vec2<f32>, world_normal: vec3<f32>) -> SurfaceTextureSamples {
-    let uv_albedo = eval_channel_uv(uv0, uv1, TEX_ALBEDO);
-    let uv_normal = eval_channel_uv(uv0, uv1, TEX_NORMAL);
-    let uv_mr = eval_channel_uv(uv0, uv1, TEX_METALLIC_ROUGHNESS);
-    let uv_ao = eval_channel_uv(uv0, uv1, TEX_AO);
-    let uv_emissive = eval_channel_uv(uv0, uv1, TEX_EMISSIVE);
-    let detail_uv = uv_albedo * max(material.detail_params.y, 0.01);
+fn sample_surface_textures(
+    uv0: vec2<f32>,
+    uv1: vec2<f32>,
+    world_normal: vec3<f32>,
+    mat: PbrMaterialUniform,
+) -> SurfaceTextureSamples {
+    let uv_albedo = eval_channel_uv(uv0, uv1, TEX_ALBEDO, mat);
+    let uv_normal = eval_channel_uv(uv0, uv1, TEX_NORMAL, mat);
+    let uv_mr = eval_channel_uv(uv0, uv1, TEX_METALLIC_ROUGHNESS, mat);
+    let uv_ao = eval_channel_uv(uv0, uv1, TEX_AO, mat);
+    let uv_emissive = eval_channel_uv(uv0, uv1, TEX_EMISSIVE, mat);
+    let detail_uv = uv_albedo * max(mat.detail_params.y, 0.01);
 
     let dndu = dpdx(world_normal);
     let dndv = dpdy(world_normal);
@@ -215,11 +225,12 @@ fn evaluate_exponential_height_fog(
 fn build_surface_properties(
     in: VertexOutput,
     samples: SurfaceTextureSamples,
+    mat: PbrMaterialUniform,
     front_facing: bool,
 ) -> SurfaceProperties {
     var p: SurfaceProperties;
 
-    let flip = select(1.0, -1.0, !front_facing && material.flags.z != 0u);
+    let flip = select(1.0, -1.0, !front_facing && mat.flags.z != 0u);
     let geom_n = safe_normalize(in.world_normal * flip, vec3<f32>(0.0, 1.0, 0.0));
     let t_raw = in.world_tangent.xyz - geom_n * dot(geom_n, in.world_tangent.xyz);
     let geom_t = safe_normalize(t_raw, fallback_tangent_from_normal(geom_n));
@@ -227,21 +238,21 @@ fn build_surface_properties(
 
     var shading_n = geom_n;
     let use_normal_map = has_feature(FEATURE_NORMAL_MAPPING) && pbr_config.quality_tier <= TIER_MEDIUM;
-    let has_base_normal = (material.flags.y & TEX_NORMAL) != 0u;
+    let has_base_normal = (mat.flags.y & TEX_NORMAL) != 0u;
     let use_detail = has_feature(FEATURE_DETAIL_MAPS) && pbr_config.quality_tier <= TIER_HIGH;
-    let has_detail_normal = (material.flags.y & TEX_DETAIL_NORMAL) != 0u && material.detail_params.z > 0.001;
+    let has_detail_normal = (mat.flags.y & TEX_DETAIL_NORMAL) != 0u && mat.detail_params.z > 0.001;
 
     if use_normal_map && (has_base_normal || (use_detail && has_detail_normal)) {
         var n_ts = vec3<f32>(0.0, 0.0, 1.0);
         if has_base_normal {
-            let n_scale = clamp(material.surface_params.x, 0.0, 4.0);
+            let n_scale = clamp(mat.surface_params.x, 0.0, 4.0);
             n_ts = safe_normalize(
                 vec3<f32>(samples.normal_tex.xy * n_scale, max(samples.normal_tex.z, 1e-4)),
                 vec3<f32>(0.0, 0.0, 1.0),
             );
         }
         if use_detail && has_detail_normal {
-            let d_scale = clamp(material.detail_params.z, 0.0, 2.0);
+            let d_scale = clamp(mat.detail_params.z, 0.0, 2.0);
             let d_ts = safe_normalize(
                 vec3<f32>(samples.detail_normal_tex.xy * d_scale, max(samples.detail_normal_tex.z, 1e-4)),
                 vec3<f32>(0.0, 0.0, 1.0),
@@ -255,20 +266,20 @@ fn build_surface_properties(
     let ortho_b = cross(shading_n, ortho_t) * (in.world_tangent.w * flip);
     p.basis = SurfaceBasis(shading_n, ortho_t, ortho_b);
 
-    var albedo = in.color.rgb * material.base_color_factor.rgb * samples.albedo_tex.rgb;
-    if use_detail && (material.flags.y & TEX_DETAIL_ALBEDO) != 0u {
+    var albedo = in.color.rgb * mat.base_color_factor.rgb * samples.albedo_tex.rgb;
+    if use_detail && (mat.flags.y & TEX_DETAIL_ALBEDO) != 0u {
         albedo *= samples.detail_albedo_tex;
     }
     p.albedo = max(albedo, vec3<f32>(0.0));
 
-    let has_emissive_tex = (material.flags.y & TEX_EMISSIVE) != 0u;
+    let has_emissive_tex = (mat.flags.y & TEX_EMISSIVE) != 0u;
     let em_tex = select(vec3<f32>(1.0), samples.emissive_tex, has_emissive_tex);
-    let mat_em = em_tex * material.emissive_factor_intensity.rgb * material.emissive_factor_intensity.w;
+    let mat_em = em_tex * mat.emissive_factor_intensity.rgb * mat.emissive_factor_intensity.w;
     p.emissive = in.emissive + mat_em;
 
-    let has_mr_tex = (material.flags.y & TEX_METALLIC_ROUGHNESS) != 0u;
-    p.metallic = clamp(select(material.pbr_params.x, material.pbr_params.x * samples.mr_tex.b, has_mr_tex), 0.0, 1.0);
-    var roughness = clamp(select(material.pbr_params.y, material.pbr_params.y * samples.mr_tex.g, has_mr_tex), 0.04, 1.0);
+    let has_mr_tex = (mat.flags.y & TEX_METALLIC_ROUGHNESS) != 0u;
+    p.metallic = clamp(select(mat.pbr_params.x, mat.pbr_params.x * samples.mr_tex.b, has_mr_tex), 0.0, 1.0);
+    var roughness = clamp(select(mat.pbr_params.y, mat.pbr_params.y * samples.mr_tex.g, has_mr_tex), 0.04, 1.0);
 
     if has_feature(FEATURE_SPECULAR_AA) && pbr_config.quality_tier <= TIER_MEDIUM {
         let kernel_r2 = min(2.0 * samples.normal_variance, 0.18);
@@ -278,13 +289,13 @@ fn build_surface_properties(
     }
     p.roughness = roughness;
 
-    let reflectance = clamp(material.pbr_params.z, 0.0, 1.0);
+    let reflectance = clamp(mat.pbr_params.z, 0.0, 1.0);
     let dielectric_f0 = vec3<f32>(0.16 * reflectance * reflectance);
     p.f0 = mix(dielectric_f0, p.albedo, p.metallic);
     p.f90 = clamp(dot(p.f0, vec3<f32>(16.5)), 0.0, 1.0);
 
-    let ao_strength = clamp(material.pbr_params.w, 0.0, 1.0);
-    let ao_tex = select(1.0, samples.ao_tex, (material.flags.y & TEX_AO) != 0u);
+    let ao_strength = clamp(mat.pbr_params.w, 0.0, 1.0);
+    let ao_tex = select(1.0, samples.ao_tex, (mat.flags.y & TEX_AO) != 0u);
     let static_ao = mix(1.0, ao_tex, ao_strength);
 
     var gtao = 1.0;
@@ -297,10 +308,10 @@ fn build_surface_properties(
     p.gtao = gtao;
     p.ao = min(static_ao, gtao);
 
-    p.clear_coat = clamp(material.surface_params.z, 0.0, 1.0);
-    p.clear_coat_roughness = clamp(material.surface_params.w, 0.04, 1.0);
-    p.anisotropy = clamp(material.detail_params.x, -0.99, 0.99);
-    p.shading_model = material.flags.x;
+    p.clear_coat = clamp(mat.surface_params.z, 0.0, 1.0);
+    p.clear_coat_roughness = clamp(mat.surface_params.w, 0.04, 1.0);
+    p.anisotropy = clamp(mat.detail_params.x, -0.99, 0.99);
+    p.shading_model = mat.flags.x;
     return p;
 }
 
@@ -368,9 +379,10 @@ fn evaluate_debug_view(
 fn shade_pbr_surface(
     in: VertexOutput,
     samples: SurfaceTextureSamples,
+    mat: PbrMaterialUniform,
     front_facing: bool,
 ) -> vec3<f32> {
-    let surf = build_surface_properties(in, samples, front_facing);
+    let surf = build_surface_properties(in, samples, mat, front_facing);
 
     if surf.shading_model == SHADING_UNLIT && pbr_config.debug_view == DEBUG_LIT {
         return surf.albedo + surf.emissive;
@@ -416,30 +428,33 @@ fn shade_pbr_surface(
 
 @fragment
 fn fs_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let samples = sample_surface_textures(in.uv, in.uv1, in.world_normal);
-    let alpha = clamp(in.color.a * material.base_color_factor.a * samples.albedo_tex.a, 0.0, 1.0);
-    return vec4<f32>(shade_pbr_surface(in, samples, front_facing), alpha);
+    let mat = resolve_active_material(in.material_idx);
+    let samples = sample_surface_textures(in.uv, in.uv1, in.world_normal, mat);
+    let alpha = clamp(in.color.a * mat.base_color_factor.a * samples.albedo_tex.a, 0.0, 1.0);
+    return vec4<f32>(shade_pbr_surface(in, samples, mat, front_facing), alpha);
 }
 
 @fragment
 fn fs_cutout(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let samples = sample_surface_textures(in.uv, in.uv1, in.world_normal);
-    let alpha = in.color.a * material.base_color_factor.a * samples.albedo_tex.a;
-    let cutoff = max(material.surface_params.y, 0.01);
+    let mat = resolve_active_material(in.material_idx);
+    let samples = sample_surface_textures(in.uv, in.uv1, in.world_normal, mat);
+    let alpha = in.color.a * mat.base_color_factor.a * samples.albedo_tex.a;
+    let cutoff = max(mat.surface_params.y, 0.01);
     if alpha < cutoff {
         discard;
     }
-    return vec4<f32>(shade_pbr_surface(in, samples, front_facing), 1.0);
+    return vec4<f32>(shade_pbr_surface(in, samples, mat, front_facing), 1.0);
 }
 
 @fragment
 fn fs_transparent(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let samples = sample_surface_textures(in.uv, in.uv1, in.world_normal);
-    let alpha = in.color.a * material.base_color_factor.a * samples.albedo_tex.a;
+    let mat = resolve_active_material(in.material_idx);
+    let samples = sample_surface_textures(in.uv, in.uv1, in.world_normal, mat);
+    let alpha = in.color.a * mat.base_color_factor.a * samples.albedo_tex.a;
     if alpha < 0.05 {
         discard;
     }
-    return vec4<f32>(shade_pbr_surface(in, samples, front_facing), alpha);
+    return vec4<f32>(shade_pbr_surface(in, samples, mat, front_facing), alpha);
 }
 
 @fragment

@@ -45,7 +45,11 @@ fn build_prepass_variant(
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some("vs_prepass"),
-            buffers: &[Some(vertex_buffer_layout()), Some(Instance::desc())],
+            buffers: &[
+                Some(vertex_buffer_layout()),
+                Some(Instance::desc()),
+                Some(crate::vertex::InstanceMaterialIndex::desc()),
+            ],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {

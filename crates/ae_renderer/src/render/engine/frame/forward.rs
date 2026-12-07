@@ -12,9 +12,9 @@ use ae_mesh::SubmeshAlphaMode;
 use ae_pbr::INSTANCE_SIZE;
 
 pub(crate) use super::forward_types::{
-    ActivePipeline, ForwardShadingMode, RenderPassTracker, SurfaceMaterialQuery,
-    is_override_double_sided, record_draw_stats, resolve_forward_shading_mode,
-    resolve_material_override,
+    ActivePipeline, ForwardShadingMode, PrimitiveBatchSpec, RenderPassTracker,
+    SurfaceMaterialQuery, is_override_double_sided, record_draw_stats,
+    resolve_forward_shading_mode, resolve_material_override,
 };
 pub use super::forward_types::{ForwardPassContext, PreparedModelBatch, TransparentSubmeshDraw};
 
@@ -288,28 +288,27 @@ impl RenderState {
             let mut cur = 0;
             while cur < instances.len() {
                 let start = cur;
-                let tex_h = instances[cur].texture;
-                let mat_id = instances[cur].material_id;
-                let probe_id = instances[cur].probe_id;
-                let mirrored = instances[cur].is_mirrored;
+                let spec = PrimitiveBatchSpec::from_item(&instances[cur], ctx.material_overrides);
                 while cur < instances.len()
-                    && instances[cur].texture == tex_h
-                    && instances[cur].material_id == mat_id
-                    && instances[cur].probe_id == probe_id
-                    && instances[cur].is_mirrored == mirrored
+                    && spec.same_draw_batch(&instances[cur], ctx.material_overrides, true)
                 {
                     cur += 1;
                 }
                 let count = (cur - start) as u32;
-                let mat_double_sided = is_override_double_sided(ctx.material_overrides, mat_id);
 
-                self.bind_forward_model_pipeline(pass, tracker, false, mirrored, mat_double_sided);
+                self.bind_forward_model_pipeline(
+                    pass,
+                    tracker,
+                    false,
+                    spec.is_mirrored,
+                    spec.double_sided,
+                );
 
                 tracker.bind_light_probe(
                     pass,
-                    probe_id,
+                    spec.probe_id,
                     self.probe_cache.bind_group_for_probe_id(
-                        probe_id,
+                        spec.probe_id,
                         ctx.reflection_probes,
                         &self.uniforms.light_bind_group,
                     ),
@@ -321,13 +320,12 @@ impl RenderState {
                     SurfaceMaterialQuery {
                         model: None,
                         submesh: None,
-                        override_tex: tex_h,
-                        material_id: mat_id,
+                        override_tex: spec.override_tex,
+                        material_id: spec.material_id,
                     },
                 );
 
-                let offset_bytes = ((buf_start + start) * INSTANCE_SIZE) as u64;
-                pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+                self.geometry.bind_instance_streams(pass, buf_start + start);
                 pass.draw(0..num_verts, 0..count);
 
                 record_draw_stats(stats, count, num_verts as u64 / 3, num_verts as u64);
@@ -393,8 +391,8 @@ impl RenderState {
                         &self.uniforms.light_bind_group,
                     ),
                 );
-                let offset_bytes = ((batch.buffer_offset + start) * INSTANCE_SIZE) as u64;
-                pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+                self.geometry
+                    .bind_instance_streams(pass, batch.buffer_offset + start);
                 let mat_double_sided = is_override_double_sided(ctx.material_overrides, mat_id);
 
                 if model.submeshes.is_empty() {
@@ -511,8 +509,8 @@ impl RenderState {
                 },
             );
 
-            let offset_bytes = ((draw.buffer_offset + draw.instance_index) * INSTANCE_SIZE) as u64;
-            pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+            self.geometry
+                .bind_instance_streams(pass, draw.buffer_offset + draw.instance_index);
             pass.draw_indexed(
                 submesh.start_index..(submesh.start_index + submesh.index_count),
                 0,
@@ -621,8 +619,7 @@ impl RenderState {
         for (count, start, v_buf, num_verts) in primitives {
             if count > 0 {
                 pass.set_vertex_buffer(0, v_buf.slice(..));
-                let offset_bytes = (start * INSTANCE_SIZE) as u64;
-                pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+                self.geometry.bind_instance_streams(pass, start);
                 pass.draw(0..num_verts, 0..count as u32);
                 record_draw_stats(stats, count as u32, num_verts as u64 / 3, num_verts as u64);
             }
@@ -634,8 +631,8 @@ impl RenderState {
                 && let Some(model) = ctx.asset_manager.models.get(batch.handle)
             {
                 tracker.bind_model_buffers(pass, batch.handle, model);
-                let offset_bytes = (batch.buffer_offset * INSTANCE_SIZE) as u64;
-                pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+                self.geometry
+                    .bind_instance_streams(pass, batch.buffer_offset);
                 pass.draw_indexed(0..model.num_indices, 0, 0..count);
                 record_draw_stats(
                     stats,

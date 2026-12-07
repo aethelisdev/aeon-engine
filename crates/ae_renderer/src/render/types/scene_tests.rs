@@ -222,6 +222,9 @@ fn test_render_scene_deduplicates_pbr_materials_and_sorts_instances_for_hw_insta
     let mut world = ae_ecs::World::new();
     let grid = ae_transform::SpatialGrid::new(128.0);
     let assets = crate::asset::AssetManager::new();
+    let mut dummy_handles = AssetStorage::<()>::new();
+    let tex_a = dummy_handles.insert(());
+    let tex_b = dummy_handles.insert(());
     let selected = std::collections::HashSet::new();
     let camera = ae_camera::Camera {
         position: cgmath::Point3::new(0.0, 2.0, 12.0),
@@ -235,7 +238,6 @@ fn test_render_scene_deduplicates_pbr_materials_and_sorts_instances_for_hw_insta
         ortho_scale: 10.0,
         target: cgmath::Point3::new(0.0, 0.0, 0.0),
     };
-
     let mat_a = ae_plugin_api::PbrMaterial {
         base_color: [0.9, 0.2, 0.4, 1.0],
         metallic: 0.2,
@@ -249,7 +251,8 @@ fn test_render_scene_deduplicates_pbr_materials_and_sorts_instances_for_hw_insta
         ..Default::default()
     };
 
-    // Interleave Mat A / Mat B across 40 spheres so naive ECS iteration would break instancing.
+    // Interleave untextured Mat A / Mat B across 40 spheres: palette indexing keeps them in
+    // 1 coalesced GPU draw batch without CPU sorting.
     for i in 0..40_u32 {
         world.spawn((
             ae_plugin_api::Position::new((i % 8) as f32 - 3.5, 0.0, (i / 8) as f32 - 2.0),
@@ -266,19 +269,54 @@ fn test_render_scene_deduplicates_pbr_materials_and_sorts_instances_for_hw_insta
         "Identical PbrMaterial components must deduplicate to 2 overrides for GPU instancing"
     );
 
-    // Count contiguous (material_id, probe_id, texture, is_mirrored) draw runs -> must be 2 runs total.
-    let runs = scene
+    let batch_runs = scene
         .sphere_instances
         .windows(2)
         .filter(|w| {
-            w[0].material_id != w[1].material_id
-                || w[0].texture != w[1].texture
-                || w[0].probe_id != w[1].probe_id
-                || w[0].is_mirrored != w[1].is_mirrored
+            !crate::render::engine::frame::forward_types::PrimitiveBatchSpec::from_item(
+                &w[0],
+                &scene.material_overrides,
+            )
+            .same_draw_batch(&w[1], &scene.material_overrides, true)
         })
         .count()
         + 1;
-    assert_eq!(runs, 2);
+    assert_eq!(
+        batch_runs, 1,
+        "Untextured multi-material spheres must coalesce into 1 GPU palette draw batch"
+    );
+
+    // Textured overrides require distinct @group(3) bindings and must still sort into 2 runs.
+    let mut textured_world = ae_ecs::World::new();
+    let tex_mat_a = ae_plugin_api::PbrMaterial {
+        albedo_texture: Some(tex_a),
+        ..mat_a
+    };
+    let tex_mat_b = ae_plugin_api::PbrMaterial {
+        albedo_texture: Some(tex_b),
+        ..mat_b
+    };
+    for i in 0..40_u32 {
+        textured_world.spawn((
+            ae_plugin_api::Position::new((i % 8) as f32 - 3.5, 0.0, (i / 8) as f32 - 2.0),
+            ae_plugin_api::Shape::Sphere,
+            if i % 2 == 0 { tex_mat_a } else { tex_mat_b },
+        ));
+    }
+    let tex_scene = RenderScene::extract(&textured_world, &camera, &assets, &selected, None, &grid);
+    let tex_runs = tex_scene
+        .sphere_instances
+        .windows(2)
+        .filter(|w| {
+            !crate::render::engine::frame::forward_types::PrimitiveBatchSpec::from_item(
+                &w[0],
+                &tex_scene.material_overrides,
+            )
+            .same_draw_batch(&w[1], &tex_scene.material_overrides, true)
+        })
+        .count()
+        + 1;
+    assert_eq!(tex_runs, 2);
 }
 
 #[test]
@@ -447,10 +485,17 @@ fn test_parallel_archetype_and_sparse_spatial_extraction_handles_materials_and_n
     let runs = scene
         .cube_instances
         .windows(2)
-        .filter(|w| w[0].material_id != w[1].material_id)
+        .filter(|w| {
+            !crate::render::engine::frame::forward_types::PrimitiveBatchSpec::from_item(
+                &w[0],
+                &scene.material_overrides,
+            )
+            .same_draw_batch(&w[1], &scene.material_overrides, true)
+        })
         .count()
         + 1;
-    assert_eq!(runs, 3);
+    assert_eq!(runs, 1);
+    assert_eq!(scratch.sorted_buckets_count(), 0);
 
     // 2. Sparse SpatialGrid Parallel Extraction Path (<50% candidates near camera).
     let mut synced_grid = ae_transform::SpatialGrid::new(64.0);
@@ -563,6 +608,54 @@ fn test_multi_archetype_contiguous_buckets_skip_sort_while_interleaved_sorts() {
     scene.extract_into_with_scratch(
         &RenderSceneExtractParams {
             world: &interleaved_world,
+            camera: &camera,
+            asset_manager: &assets,
+            selected_entities: &selected,
+            active_entity: None,
+            spatial_grid: &grid,
+        },
+        &mut scratch,
+    );
+    assert_eq!(scene.cube_instances.len(), 64);
+    assert_eq!(
+        scratch.sorted_buckets_count(),
+        0,
+        "Interleaved untextured multi-material primitives must skip CPU sorting via GPU material palette"
+    );
+    let coalesced_runs = scene
+        .cube_instances
+        .windows(2)
+        .filter(|w| {
+            !crate::render::engine::frame::forward_types::PrimitiveBatchSpec::from_item(
+                &w[0],
+                &scene.material_overrides,
+            )
+            .same_draw_batch(&w[1], &scene.material_overrides, true)
+        })
+        .count()
+        + 1;
+    assert_eq!(coalesced_runs, 1);
+
+    // 3. Interleaved custom-textured materials still trigger CPU sort cleanly into 2 @group(3) runs.
+    let mut tex_interleaved_world = ae_ecs::World::new();
+    let tex_mat_a = ae_plugin_api::PbrMaterial {
+        albedo_texture: Some(handles.insert(())),
+        ..mat_a
+    };
+    let tex_mat_b = ae_plugin_api::PbrMaterial {
+        albedo_texture: Some(handles.insert(())),
+        ..mat_b
+    };
+    for i in 0..64_u32 {
+        tex_interleaved_world.spawn((
+            ae_plugin_api::Position::new((i % 8) as f32 - 3.5, 0.0, -((i / 8) as f32)),
+            ae_plugin_api::Shape::Cube,
+            if i % 2 == 0 { tex_mat_a } else { tex_mat_b },
+        ));
+    }
+    scene.extract_into_with_scratch(
+        &RenderSceneExtractParams {
+            world: &tex_interleaved_world,
             camera: &camera,
             asset_manager: &assets,
             selected_entities: &selected,

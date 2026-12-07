@@ -8,12 +8,11 @@
 //! retain clean occlusion and never produce self-reflecting transparency artifacts.
 
 use super::forward_types::{
-    ActivePipeline, ForwardPassContext, PreparedModelBatch, RenderPassTracker,
+    ActivePipeline, ForwardPassContext, PreparedModelBatch, PrimitiveBatchSpec, RenderPassTracker,
     SurfaceMaterialQuery, is_override_double_sided,
 };
 use crate::render::engine::state::RenderState;
 use ae_mesh::SubmeshAlphaMode;
-use ae_pbr::INSTANCE_SIZE;
 
 impl RenderState {
     fn draw_prepass_primitives<'a>(
@@ -69,20 +68,21 @@ impl RenderState {
             let mut cur = 0;
             while cur < instances.len() {
                 let start = cur;
-                let tex_h = instances[cur].texture;
-                let mat_id = instances[cur].material_id;
-                let mirrored = instances[cur].is_mirrored;
+                let spec = PrimitiveBatchSpec::from_item(&instances[cur], ctx.material_overrides);
                 while cur < instances.len()
-                    && instances[cur].texture == tex_h
-                    && instances[cur].material_id == mat_id
-                    && instances[cur].is_mirrored == mirrored
+                    && spec.same_draw_batch(&instances[cur], ctx.material_overrides, false)
                 {
                     cur += 1;
                 }
                 let count = (cur - start) as u32;
-                let mat_double_sided = is_override_double_sided(ctx.material_overrides, mat_id);
 
-                self.bind_prepass_model_pipeline(pass, tracker, false, mirrored, mat_double_sided);
+                self.bind_prepass_model_pipeline(
+                    pass,
+                    tracker,
+                    false,
+                    spec.is_mirrored,
+                    spec.double_sided,
+                );
                 self.bind_surface_material_at(
                     pass,
                     tracker,
@@ -91,12 +91,11 @@ impl RenderState {
                     SurfaceMaterialQuery {
                         model: None,
                         submesh: None,
-                        override_tex: tex_h,
-                        material_id: mat_id,
+                        override_tex: spec.override_tex,
+                        material_id: spec.material_id,
                     },
                 );
-                let offset_bytes = ((buf_start + start) * INSTANCE_SIZE) as u64;
-                pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+                self.geometry.bind_instance_streams(pass, buf_start + start);
                 pass.draw(0..num_verts, 0..count);
             }
         }
@@ -182,8 +181,8 @@ impl RenderState {
                 }
                 let count = (cur - start) as u32;
 
-                let offset_bytes = ((batch.buffer_offset + start) * INSTANCE_SIZE) as u64;
-                pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
+                self.geometry
+                    .bind_instance_streams(pass, batch.buffer_offset + start);
                 let mat_double_sided = is_override_double_sided(ctx.material_overrides, mat_id);
 
                 if model.submeshes.is_empty() {

@@ -34,6 +34,10 @@ struct InstanceInput {
     @location(9) emissive: vec4<f32>,
 }
 
+struct InstanceMaterialInput {
+    @location(12) material_idx: u32,
+}
+
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     view_inv: mat4x4<f32>,
@@ -52,9 +56,6 @@ struct PbrGlobalConfig {
     _padding: u32,
 }
 
-@group(0) @binding(0) var<uniform> camera: CameraUniform;
-@group(0) @binding(1) var<uniform> pbr_config: PbrGlobalConfig;
-
 struct PbrMaterialUniform {
     base_color_factor: vec4<f32>,
     emissive_factor_intensity: vec4<f32>,
@@ -64,6 +65,10 @@ struct PbrMaterialUniform {
     detail_params: vec4<f32>,
     flags: vec4<u32>,
 }
+
+@group(0) @binding(0) var<uniform> camera: CameraUniform;
+@group(0) @binding(1) var<uniform> pbr_config: PbrGlobalConfig;
+@group(0) @binding(2) var<storage, read> material_palette: array<PbrMaterialUniform>;
 
 @group(1) @binding(0) var<uniform> material: PbrMaterialUniform;
 @group(1) @binding(1) var t_albedo: texture_2d<f32>;
@@ -79,6 +84,7 @@ struct VertexOutput {
     @location(2) world_tangent: vec4<f32>,
     @location(3) uv: vec2<f32>,
     @location(4) uv1: vec2<f32>,
+    @location(5) @interpolate(flat) material_idx: u32,
 }
 
 fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
@@ -117,8 +123,19 @@ fn oct_encode(n: vec3<f32>) -> vec2<f32> {
     return p;
 }
 
+fn resolve_prepass_material(material_idx: u32) -> PbrMaterialUniform {
+    if material_idx != 0u && material_idx < arrayLength(&material_palette) {
+        return material_palette[material_idx];
+    }
+    return material;
+}
+
 @vertex
-fn vs_prepass(model: VertexInput, instance: InstanceInput) -> VertexOutput {
+fn vs_prepass(
+    model: VertexInput,
+    instance: InstanceInput,
+    mat_in: InstanceMaterialInput,
+) -> VertexOutput {
     let model_matrix = mat4x4<f32>(
         instance.model_matrix_0,
         instance.model_matrix_1,
@@ -148,6 +165,7 @@ fn vs_prepass(model: VertexInput, instance: InstanceInput) -> VertexOutput {
     out.world_tangent = vec4<f32>(world_t, t_sign);
     out.uv = model.uv;
     out.uv1 = model.uv1;
+    out.material_idx = mat_in.material_idx;
     return out;
 }
 
@@ -159,9 +177,14 @@ struct PrepassSamples {
     normal_variance: f32,
 }
 
-fn eval_prepass_uv(uv0: vec2<f32>, uv1: vec2<f32>, channel_bit: u32) -> vec2<f32> {
-    let raw_uv = select(uv0, uv1, (material.flags.w & channel_bit) != 0u);
-    return raw_uv * material.uv_tiling_offset.xy + material.uv_tiling_offset.zw;
+fn eval_prepass_uv(
+    uv0: vec2<f32>,
+    uv1: vec2<f32>,
+    channel_bit: u32,
+    mat: PbrMaterialUniform,
+) -> vec2<f32> {
+    let raw_uv = select(uv0, uv1, (mat.flags.w & channel_bit) != 0u);
+    return raw_uv * mat.uv_tiling_offset.xy + mat.uv_tiling_offset.zw;
 }
 
 fn sample_prepass_maps(
@@ -169,16 +192,17 @@ fn sample_prepass_maps(
     uv1: vec2<f32>,
     world_normal: vec3<f32>,
     inst_alpha: f32,
+    mat: PbrMaterialUniform,
 ) -> PrepassSamples {
-    let uv_albedo = eval_prepass_uv(uv0, uv1, TEX_ALBEDO);
-    let uv_normal = eval_prepass_uv(uv0, uv1, TEX_NORMAL);
-    let uv_mr = eval_prepass_uv(uv0, uv1, TEX_METALLIC_ROUGHNESS);
-    let detail_uv = uv_albedo * max(material.detail_params.y, 0.01);
+    let uv_albedo = eval_prepass_uv(uv0, uv1, TEX_ALBEDO, mat);
+    let uv_normal = eval_prepass_uv(uv0, uv1, TEX_NORMAL, mat);
+    let uv_mr = eval_prepass_uv(uv0, uv1, TEX_METALLIC_ROUGHNESS, mat);
+    let detail_uv = uv_albedo * max(mat.detail_params.y, 0.01);
     let dndu = dpdx(world_normal);
     let dndv = dpdy(world_normal);
 
     var s: PrepassSamples;
-    s.alpha = inst_alpha * material.base_color_factor.a * textureSample(t_albedo, s_material, uv_albedo).a;
+    s.alpha = inst_alpha * mat.base_color_factor.a * textureSample(t_albedo, s_material, uv_albedo).a;
     s.normal_ts = textureSample(t_normal, s_material, uv_normal).xyz * 2.0 - vec3<f32>(1.0);
     s.detail_normal_ts = textureSample(t_detail_normal, s_material, detail_uv).xyz * 2.0 - vec3<f32>(1.0);
     s.roughness_tex = textureSample(t_metallic_roughness, s_material, uv_mr).g;
@@ -186,8 +210,13 @@ fn sample_prepass_maps(
     return s;
 }
 
-fn encode_prepass_output(in: VertexOutput, s: PrepassSamples, front_facing: bool) -> vec4<f32> {
-    let flip = select(1.0, -1.0, !front_facing && material.flags.z != 0u);
+fn encode_prepass_output(
+    in: VertexOutput,
+    s: PrepassSamples,
+    mat: PbrMaterialUniform,
+    front_facing: bool,
+) -> vec4<f32> {
+    let flip = select(1.0, -1.0, !front_facing && mat.flags.z != 0u);
     let geom_n = safe_normalize(in.world_normal * flip, vec3<f32>(0.0, 1.0, 0.0));
     let t_raw = in.world_tangent.xyz - geom_n * dot(geom_n, in.world_tangent.xyz);
     let geom_t = safe_normalize(t_raw, fallback_tangent_from_normal(geom_n));
@@ -195,21 +224,21 @@ fn encode_prepass_output(in: VertexOutput, s: PrepassSamples, front_facing: bool
 
     var shading_n = geom_n;
     let use_normal_map = has_feature(FEATURE_NORMAL_MAPPING) && pbr_config.quality_tier <= TIER_MEDIUM;
-    let has_base_normal = (material.flags.y & TEX_NORMAL) != 0u;
+    let has_base_normal = (mat.flags.y & TEX_NORMAL) != 0u;
     let use_detail = has_feature(FEATURE_DETAIL_MAPS) && pbr_config.quality_tier <= TIER_HIGH;
-    let has_detail_normal = (material.flags.y & TEX_DETAIL_NORMAL) != 0u && material.detail_params.z > 0.001;
+    let has_detail_normal = (mat.flags.y & TEX_DETAIL_NORMAL) != 0u && mat.detail_params.z > 0.001;
 
     if use_normal_map && (has_base_normal || (use_detail && has_detail_normal)) {
         var n_ts = vec3<f32>(0.0, 0.0, 1.0);
         if has_base_normal {
-            let n_scale = clamp(material.surface_params.x, 0.0, 4.0);
+            let n_scale = clamp(mat.surface_params.x, 0.0, 4.0);
             n_ts = safe_normalize(
                 vec3<f32>(s.normal_ts.xy * n_scale, max(s.normal_ts.z, 1e-4)),
                 vec3<f32>(0.0, 0.0, 1.0),
             );
         }
         if use_detail && has_detail_normal {
-            let d_scale = clamp(material.detail_params.z, 0.0, 2.0);
+            let d_scale = clamp(mat.detail_params.z, 0.0, 2.0);
             let d_ts = safe_normalize(
                 vec3<f32>(s.detail_normal_ts.xy * d_scale, max(s.detail_normal_ts.z, 1e-4)),
                 vec3<f32>(0.0, 0.0, 1.0),
@@ -219,8 +248,8 @@ fn encode_prepass_output(in: VertexOutput, s: PrepassSamples, front_facing: bool
         shading_n = safe_normalize(geom_t * n_ts.x + geom_b * n_ts.y + geom_n * n_ts.z, geom_n);
     }
 
-    let has_mr_tex = (material.flags.y & TEX_METALLIC_ROUGHNESS) != 0u;
-    var roughness = clamp(select(material.pbr_params.y, material.pbr_params.y * s.roughness_tex, has_mr_tex), 0.04, 1.0);
+    let has_mr_tex = (mat.flags.y & TEX_METALLIC_ROUGHNESS) != 0u;
+    var roughness = clamp(select(mat.pbr_params.y, mat.pbr_params.y * s.roughness_tex, has_mr_tex), 0.04, 1.0);
     if has_feature(FEATURE_SPECULAR_AA) && pbr_config.quality_tier <= TIER_MEDIUM {
         let kernel_r2 = min(2.0 * s.normal_variance, 0.18);
         let alpha = roughness * roughness;
@@ -233,16 +262,18 @@ fn encode_prepass_output(in: VertexOutput, s: PrepassSamples, front_facing: bool
 
 @fragment
 fn fs_prepass_opaque(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let s = sample_prepass_maps(in.uv, in.uv1, in.world_normal, in.instance_alpha);
-    return encode_prepass_output(in, s, front_facing);
+    let mat = resolve_prepass_material(in.material_idx);
+    let s = sample_prepass_maps(in.uv, in.uv1, in.world_normal, in.instance_alpha, mat);
+    return encode_prepass_output(in, s, mat, front_facing);
 }
 
 @fragment
 fn fs_prepass_cutout(in: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    let s = sample_prepass_maps(in.uv, in.uv1, in.world_normal, in.instance_alpha);
-    let cutoff = max(material.surface_params.y, 0.01);
+    let mat = resolve_prepass_material(in.material_idx);
+    let s = sample_prepass_maps(in.uv, in.uv1, in.world_normal, in.instance_alpha, mat);
+    let cutoff = max(mat.surface_params.y, 0.01);
     if s.alpha < cutoff {
         discard;
     }
-    return encode_prepass_output(in, s, front_facing);
+    return encode_prepass_output(in, s, mat, front_facing);
 }

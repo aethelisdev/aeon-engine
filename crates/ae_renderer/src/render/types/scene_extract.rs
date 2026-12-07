@@ -8,7 +8,10 @@
 //! results into [`super::scene::RenderScene`] and skipping redundant sorts on uniform buckets.
 
 use super::scene::{ExtractedReflectionProbe, PbrMaterialKey, RenderScene};
-use super::scene_sort::{BucketRunTracker, SortOutcome, batch_sort_key, sort_bucket_if_needed};
+use super::scene_sort::{
+    BucketRunTracker, SortOutcome, batch_sort_key, primitive_batch_sort_key, sort_bucket_if_needed,
+    sort_primitive_bucket_if_needed,
+};
 use ae_pbr::{Instance, RenderInstanceItem};
 use std::collections::{HashMap, HashSet};
 
@@ -301,7 +304,7 @@ impl WorkerExtractBucket {
         } else if let Some(s) = shape {
             let render_item =
                 build_render_item(instance, p_world, sprite_id, scale, material_id, probe_id);
-            let key = batch_sort_key(&render_item);
+            let key = primitive_batch_sort_key(&render_item, &self.material_overrides);
             match s {
                 ae_plugin_api::Shape::Cube => {
                     self.cube_instances.push(render_item);
@@ -428,7 +431,7 @@ pub(super) fn merge_worker_buckets(
                 });
                 scratch.mat_remap.push(global_id);
             }
-            remap_bucket_materials(bucket, scratch.mat_remap);
+            remap_bucket_materials(bucket, scratch.mat_remap, &scene.material_overrides);
         }
 
         if append_visible_entities {
@@ -498,29 +501,35 @@ pub(super) fn merge_worker_buckets(
         SortOutcome::Sorted => sorted_count += 1,
     };
 
-    record_outcome(sort_bucket_if_needed(
+    record_outcome(sort_primitive_bucket_if_needed(
         &mut scene.triangle_instances,
         &tri_tracker,
+        &scene.material_overrides,
     ));
-    record_outcome(sort_bucket_if_needed(
+    record_outcome(sort_primitive_bucket_if_needed(
         &mut scene.cube_instances,
         &cube_tracker,
+        &scene.material_overrides,
     ));
-    record_outcome(sort_bucket_if_needed(
+    record_outcome(sort_primitive_bucket_if_needed(
         &mut scene.sphere_instances,
         &sphere_tracker,
+        &scene.material_overrides,
     ));
-    record_outcome(sort_bucket_if_needed(
+    record_outcome(sort_primitive_bucket_if_needed(
         &mut scene.cylinder_instances,
         &cyl_tracker,
+        &scene.material_overrides,
     ));
-    record_outcome(sort_bucket_if_needed(
+    record_outcome(sort_primitive_bucket_if_needed(
         &mut scene.capsule_instances,
         &cap_tracker,
+        &scene.material_overrides,
     ));
-    record_outcome(sort_bucket_if_needed(
+    record_outcome(sort_primitive_bucket_if_needed(
         &mut scene.torus_instances,
         &torus_tracker,
+        &scene.material_overrides,
     ));
     for (handle, insts) in &mut scene.model_instance_data {
         if let Some(tracker) = scratch.model_trackers.get(handle) {
@@ -536,8 +545,13 @@ pub(super) fn merge_worker_buckets(
     (sorted_count, skipped_count)
 }
 
-fn remap_bucket_materials(bucket: &mut WorkerExtractBucket, mat_remap: &[u32]) {
-    let remap_slice = |items: &mut [RenderInstanceItem], tracker: &mut BucketRunTracker| {
+fn remap_bucket_materials(
+    bucket: &mut WorkerExtractBucket,
+    mat_remap: &[u32],
+    material_overrides: &[ae_plugin_api::PbrMaterial],
+) {
+    let remap_primitive_slice = |items: &mut [RenderInstanceItem],
+                                 tracker: &mut BucketRunTracker| {
         tracker.clear();
         for item in items.iter_mut() {
             if item.material_id != 0
@@ -545,15 +559,15 @@ fn remap_bucket_materials(bucket: &mut WorkerExtractBucket, mat_remap: &[u32]) {
             {
                 item.material_id = global_id;
             }
-            tracker.record_key(batch_sort_key(item));
+            tracker.record_key(primitive_batch_sort_key(item, material_overrides));
         }
     };
-    remap_slice(&mut bucket.triangle_instances, &mut bucket.tri_tracker);
-    remap_slice(&mut bucket.cube_instances, &mut bucket.cube_tracker);
-    remap_slice(&mut bucket.sphere_instances, &mut bucket.sphere_tracker);
-    remap_slice(&mut bucket.cylinder_instances, &mut bucket.cyl_tracker);
-    remap_slice(&mut bucket.capsule_instances, &mut bucket.cap_tracker);
-    remap_slice(&mut bucket.torus_instances, &mut bucket.torus_tracker);
+    remap_primitive_slice(&mut bucket.triangle_instances, &mut bucket.tri_tracker);
+    remap_primitive_slice(&mut bucket.cube_instances, &mut bucket.cube_tracker);
+    remap_primitive_slice(&mut bucket.sphere_instances, &mut bucket.sphere_tracker);
+    remap_primitive_slice(&mut bucket.cylinder_instances, &mut bucket.cyl_tracker);
+    remap_primitive_slice(&mut bucket.capsule_instances, &mut bucket.cap_tracker);
+    remap_primitive_slice(&mut bucket.torus_instances, &mut bucket.torus_tracker);
     for (handle, list) in &mut bucket.model_instance_data {
         let tracker = bucket.model_trackers.entry(*handle).or_default();
         tracker.clear();

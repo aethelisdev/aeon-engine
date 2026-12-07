@@ -227,6 +227,108 @@ pub(crate) fn is_override_double_sided(
     resolve_material_override(overrides, material_id).is_some_and(|m| m.double_sided)
 }
 
+/// Returns `true` when a primitive instance can read its scalar PBR parameters directly from
+/// `@group(0) @binding(2) material_palette` without requiring a custom `@group(3)` texture bind group.
+#[inline]
+#[must_use]
+pub(crate) fn is_primitive_palette_eligible(
+    overrides: &[ae_plugin_api::PbrMaterial],
+    material_id: u32,
+    override_tex: Option<crate::asset::AssetHandle>,
+) -> bool {
+    if override_tex.is_some() {
+        return false;
+    }
+    resolve_material_override(overrides, material_id)
+        .is_none_or(|mat| !ae_pbr::material_has_any_texture(mat))
+}
+
+/// Computes the GPU `@location(12)` material palette index for a flattened primitive instance.
+///
+/// Eligible untextured overrides resolve directly to `material_id` (`0` = default material);
+/// textured overrides fall back to `0` so fragment shaders sample `@group(3)`.
+#[inline]
+#[must_use]
+pub(crate) fn primitive_instance_material_index(
+    overrides: &[ae_plugin_api::PbrMaterial],
+    material_id: u32,
+    override_tex: Option<crate::asset::AssetHandle>,
+) -> ae_pbr::InstanceMaterialIndex {
+    if material_id != 0
+        && is_primitive_palette_eligible(overrides, material_id, override_tex)
+        && (material_id as usize) <= overrides.len()
+    {
+        ae_pbr::InstanceMaterialIndex {
+            material_idx: material_id,
+        }
+    } else {
+        ae_pbr::InstanceMaterialIndex::FALLBACK
+    }
+}
+
+/// Resolved pipeline and `@group(3)` binding state shared across a coalesced primitive draw run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PrimitiveBatchSpec {
+    /// Local reflection probe index (`0` = global sky IBL).
+    pub probe_id: u32,
+    /// Negative-determinant winding indicator (`FrontFace::Cw` when `true`).
+    pub is_mirrored: bool,
+    /// Disables backface culling when `true`.
+    pub double_sided: bool,
+    /// `true` when per-instance scalars resolve via `material_palette[material_idx]`.
+    pub palette_eligible: bool,
+    /// `@group(3)` material override ID (`0` when coalesced into palette).
+    pub material_id: u32,
+    /// `@group(3)` texture override handle (`None` when coalesced into palette).
+    pub override_tex: Option<crate::asset::AssetHandle>,
+}
+
+impl PrimitiveBatchSpec {
+    /// Extracts the canonical draw state for a primitive instance.
+    #[inline]
+    #[must_use]
+    pub(crate) fn from_item(
+        item: &RenderInstanceItem,
+        overrides: &[ae_plugin_api::PbrMaterial],
+    ) -> Self {
+        let palette_eligible =
+            is_primitive_palette_eligible(overrides, item.material_id, item.texture);
+        let double_sided = is_override_double_sided(overrides, item.material_id);
+        Self {
+            probe_id: item.probe_id,
+            is_mirrored: item.is_mirrored,
+            double_sided,
+            palette_eligible,
+            material_id: if palette_eligible {
+                0
+            } else {
+                item.material_id
+            },
+            override_tex: if palette_eligible { None } else { item.texture },
+        }
+    }
+
+    /// Returns `true` when `item` can merge into the same GPU `draw` call without changing
+    /// pipeline, `@group(3)` material bind group, or (when `compare_probe` is `true`) `@group(1)` probe.
+    #[inline]
+    #[must_use]
+    pub(crate) fn same_draw_batch(
+        self,
+        item: &RenderInstanceItem,
+        overrides: &[ae_plugin_api::PbrMaterial],
+        compare_probe: bool,
+    ) -> bool {
+        let other = Self::from_item(item, overrides);
+        let probe_ok = !compare_probe || self.probe_id == other.probe_id;
+        probe_ok
+            && self.is_mirrored == other.is_mirrored
+            && self.double_sided == other.double_sided
+            && self.palette_eligible == other.palette_eligible
+            && self.material_id == other.material_id
+            && self.override_tex == other.override_tex
+    }
+}
+
 /// Selected shading strategy for forward geometry within a single frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ForwardShadingMode {

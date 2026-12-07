@@ -66,6 +66,10 @@ struct InstanceInput {
     @location(9) emissive: vec4<f32>,
 }
 
+struct InstanceMaterialInput {
+    @location(12) material_idx: u32,
+}
+
 struct PointLight {
     position_range: vec4<f32>,
     color_intensity: vec4<f32>,
@@ -118,8 +122,19 @@ struct PbrGlobalConfig {
     _padding: u32,
 }
 
+struct PbrMaterialUniform {
+    base_color_factor: vec4<f32>,
+    emissive_factor_intensity: vec4<f32>,
+    pbr_params: vec4<f32>,      // x: metallic, y: roughness, z: reflectance, w: ao_strength
+    surface_params: vec4<f32>,  // x: normal_scale, y: alpha_cutoff, z: clear_coat, w: clear_coat_roughness
+    uv_tiling_offset: vec4<f32>,
+    detail_params: vec4<f32>,   // x: anisotropy, y: detail_uv_scale, z: detail_normal_strength, w: reserved
+    flags: vec4<u32>,           // x: shading_model, y: texture_mask, z: double_sided, w: uv1_channel_mask
+}
+
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
 @group(0) @binding(1) var<uniform> pbr_config: PbrGlobalConfig;
+@group(0) @binding(2) var<storage, read> material_palette: array<PbrMaterialUniform>;
 
 struct LightSpaceUniform {
     matrices: array<mat4x4<f32>, 4>,
@@ -134,16 +149,6 @@ struct LightSpaceUniform {
 @group(2) @binding(0) var shadow_map: texture_depth_2d_array;
 @group(2) @binding(1) var shadow_sampler: sampler_comparison;
 @group(2) @binding(2) var<uniform> light_space: LightSpaceUniform;
-
-struct PbrMaterialUniform {
-    base_color_factor: vec4<f32>,
-    emissive_factor_intensity: vec4<f32>,
-    pbr_params: vec4<f32>,      // x: metallic, y: roughness, z: reflectance, w: ao_strength
-    surface_params: vec4<f32>,  // x: normal_scale, y: alpha_cutoff, z: clear_coat, w: clear_coat_roughness
-    uv_tiling_offset: vec4<f32>,
-    detail_params: vec4<f32>,   // x: anisotropy, y: detail_uv_scale, z: detail_normal_strength, w: reserved
-    flags: vec4<u32>,           // x: shading_model, y: texture_mask, z: double_sided, w: uv1_channel_mask
-}
 
 @group(3) @binding(0) var<uniform> material: PbrMaterialUniform;
 @group(3) @binding(1) var t_albedo: texture_2d<f32>;
@@ -164,6 +169,7 @@ struct VertexOutput {
     @location(4) uv: vec2<f32>,
     @location(5) emissive: vec3<f32>,
     @location(6) uv1: vec2<f32>,
+    @location(7) @interpolate(flat) material_idx: u32,
 }
 
 struct SurfaceTextureSamples {
@@ -217,8 +223,19 @@ fn has_feature(flag: u32) -> bool {
     return (pbr_config.feature_flags & flag) != 0u;
 }
 
+fn resolve_active_material(material_idx: u32) -> PbrMaterialUniform {
+    if material_idx != 0u && material_idx < arrayLength(&material_palette) {
+        return material_palette[material_idx];
+    }
+    return material;
+}
+
 @vertex
-fn vs_main(model: VertexInput, instance: InstanceInput) -> VertexOutput {
+fn vs_main(
+    model: VertexInput,
+    instance: InstanceInput,
+    mat_in: InstanceMaterialInput,
+) -> VertexOutput {
     let model_matrix = mat4x4<f32>(
         instance.model_matrix_0,
         instance.model_matrix_1,
@@ -252,5 +269,6 @@ fn vs_main(model: VertexInput, instance: InstanceInput) -> VertexOutput {
     out.uv = model.uv;
     out.uv1 = model.uv1;
     out.emissive = max(instance.emissive.rgb, vec3<f32>(0.0));
+    out.material_idx = mat_in.material_idx;
     return out;
 }

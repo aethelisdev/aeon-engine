@@ -13,8 +13,18 @@ use rayon::prelude::*;
 pub(super) const PARALLEL_SORT_THRESHOLD: usize = 2048;
 const MAX_INLINE_RUN_KEYS: usize = 8;
 
-/// Hardware-instancing draw state key `(is_mirrored, probe_id, material_id, texture)`.
-pub(super) type DrawBatchKey = (bool, u32, u32, Option<crate::asset::AssetHandle>);
+/// Hardware-instancing draw state key.
+///
+/// Palette-eligible primitive materials share `(double_sided, material_group = 0, texture = None)` so
+/// multi-material untextured objects skip CPU sorting and coalesce into one GPU instanced batch.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub(super) struct DrawBatchKey {
+    pub is_mirrored: bool,
+    pub probe_id: u32,
+    pub double_sided: bool,
+    pub material_group: u32,
+    pub texture: Option<crate::asset::AssetHandle>,
+}
 
 /// Stack-only, zero-allocation tracker verifying whether a bucket's draw keys already form
 /// contiguous runs acceptable to forward/prepass/shadow batching without sorting.
@@ -39,7 +49,7 @@ impl Default for BucketRunTracker {
             is_non_decreasing: true,
             is_contiguous: true,
             run_len: 0,
-            run_keys: [(false, 0, 0, None); MAX_INLINE_RUN_KEYS],
+            run_keys: [DrawBatchKey::default(); MAX_INLINE_RUN_KEYS],
         }
     }
 }
@@ -132,18 +142,41 @@ impl BucketRunTracker {
     }
 }
 
-/// Extracts the canonical hardware-instancing batch key for `item`.
+/// Extracts the canonical hardware-instancing batch key for model/submesh instances.
 #[inline]
 pub(super) fn batch_sort_key(item: &RenderInstanceItem) -> DrawBatchKey {
-    (
-        item.is_mirrored,
-        item.probe_id,
-        item.material_id,
-        item.texture,
-    )
+    DrawBatchKey {
+        is_mirrored: item.is_mirrored,
+        probe_id: item.probe_id,
+        double_sided: false,
+        material_group: item.material_id,
+        texture: item.texture,
+    }
 }
 
-/// Result indicating whether [`sort_bucket_if_needed`] executed a sort or skipped in `O(1)`.
+/// Extracts the GPU-palette-aware draw state key for primitive instances.
+///
+/// Untextured primitives with `material_overrides` coalesce into `material_group = 0` (split
+/// solely by `double_sided`, `probe_id`, and `is_mirrored`), eliminating CPU sorting on multi-material scenes.
+#[inline]
+pub(super) fn primitive_batch_sort_key(
+    item: &RenderInstanceItem,
+    material_overrides: &[ae_plugin_api::PbrMaterial],
+) -> DrawBatchKey {
+    let spec = crate::render::engine::frame::forward_types::PrimitiveBatchSpec::from_item(
+        item,
+        material_overrides,
+    );
+    DrawBatchKey {
+        is_mirrored: spec.is_mirrored,
+        probe_id: spec.probe_id,
+        double_sided: spec.double_sided,
+        material_group: spec.material_id,
+        texture: spec.override_tex,
+    }
+}
+
+/// Result indicating whether bucket sorting ran or skipped in `O(1)`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum SortOutcome {
     Trivial,
@@ -151,12 +184,14 @@ pub(super) enum SortOutcome {
     Sorted,
 }
 
-/// Sorts `items` by [`batch_sort_key`] only when `items.len() > 1` and `tracker.needs_sort()`.
-#[inline]
-pub(super) fn sort_bucket_if_needed(
+fn sort_bucket_with_key<F>(
     items: &mut [RenderInstanceItem],
     tracker: &BucketRunTracker,
-) -> SortOutcome {
+    key_fn: F,
+) -> SortOutcome
+where
+    F: Fn(&RenderInstanceItem) -> DrawBatchKey + Sync,
+{
     if items.len() <= 1 {
         return SortOutcome::Trivial;
     }
@@ -164,11 +199,32 @@ pub(super) fn sort_bucket_if_needed(
         return SortOutcome::SkippedContiguous;
     }
     if items.len() >= PARALLEL_SORT_THRESHOLD {
-        items.par_sort_unstable_by_key(batch_sort_key);
+        items.par_sort_unstable_by_key(key_fn);
     } else {
-        items.sort_unstable_by_key(batch_sort_key);
+        items.sort_unstable_by_key(key_fn);
     }
     SortOutcome::Sorted
+}
+
+/// Sorts model/submesh `items` by [`batch_sort_key`] only when `items.len() > 1` and `tracker.needs_sort()`.
+#[inline]
+pub(super) fn sort_bucket_if_needed(
+    items: &mut [RenderInstanceItem],
+    tracker: &BucketRunTracker,
+) -> SortOutcome {
+    sort_bucket_with_key(items, tracker, batch_sort_key)
+}
+
+/// Sorts primitive `items` by [`primitive_batch_sort_key`] only when `items.len() > 1` and `tracker.needs_sort()`.
+#[inline]
+pub(super) fn sort_primitive_bucket_if_needed(
+    items: &mut [RenderInstanceItem],
+    tracker: &BucketRunTracker,
+    material_overrides: &[ae_plugin_api::PbrMaterial],
+) -> SortOutcome {
+    sort_bucket_with_key(items, tracker, |item| {
+        primitive_batch_sort_key(item, material_overrides)
+    })
 }
 
 #[cfg(test)]
@@ -176,7 +232,13 @@ mod tests {
     use super::*;
 
     fn key_with_mat(material_id: u32) -> DrawBatchKey {
-        (false, 0, material_id, None)
+        DrawBatchKey {
+            is_mirrored: false,
+            probe_id: 0,
+            double_sided: false,
+            material_group: material_id,
+            texture: None,
+        }
     }
 
     #[test]

@@ -223,6 +223,22 @@ impl PbrMaterialUniform {
     }
 }
 
+/// Returns `true` when any of the 7 PBR surface texture slots on `mat` holds an asset handle.
+///
+/// Untextured primitives (`false`) qualify for GPU `material_palette` indexing without splitting
+/// `@group(3)` texture bind groups across draw calls.
+#[inline]
+#[must_use]
+pub const fn material_has_any_texture(mat: &PbrMaterial) -> bool {
+    mat.albedo_texture.is_some()
+        || mat.normal_texture.is_some()
+        || mat.metallic_roughness_texture.is_some()
+        || mat.ao_texture.is_some()
+        || mat.emissive_texture.is_some()
+        || mat.detail_albedo_texture.is_some()
+        || mat.detail_normal_texture.is_some()
+}
+
 /// Creates the `@group(3)` PBR material bind group layout with 1 uniform buffer, 7 sampled 2D maps,
 /// and 1 shared filtering sampler.
 #[must_use]
@@ -353,5 +369,44 @@ mod tests {
         assert_eq!(u_over.emissive_factor_intensity, [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(u_over.flags[2], 1);
         assert_eq!(u_over.flags[3], material_texture_mask::METALLIC_ROUGHNESS);
+    }
+
+    #[test]
+    fn test_material_has_any_texture_detects_all_seven_slots() {
+        assert!(!material_has_any_texture(&PbrMaterial::default()));
+        let handle = ae_plugin_api::AssetHandle::default();
+        let variants = [
+            PbrMaterial {
+                albedo_texture: Some(handle),
+                ..Default::default()
+            },
+            PbrMaterial {
+                normal_texture: Some(handle),
+                ..Default::default()
+            },
+            PbrMaterial {
+                metallic_roughness_texture: Some(handle),
+                ..Default::default()
+            },
+            PbrMaterial {
+                ao_texture: Some(handle),
+                ..Default::default()
+            },
+            PbrMaterial {
+                emissive_texture: Some(handle),
+                ..Default::default()
+            },
+            PbrMaterial {
+                detail_albedo_texture: Some(handle),
+                ..Default::default()
+            },
+            PbrMaterial {
+                detail_normal_texture: Some(handle),
+                ..Default::default()
+            },
+        ];
+        for mat in variants {
+            assert!(material_has_any_texture(&mat));
+        }
     }
 }

@@ -147,6 +147,37 @@ impl Instance {
     }
 }
 
+/// Per-instance 1-based index into `@group(0) @binding(2) material_palette` (`0` = `@group(3)` fallback).
+///
+/// Carried in a dedicated 4-byte vertex attribute slot (`@location(12)`) rather than bitcasting into
+/// float instance attributes so integer indices never flush to zero on DAZ/FTZ vertex fetch hardware.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct InstanceMaterialIndex {
+    /// 1-based material palette entry (`0` reads `@group(3)` uniform material).
+    pub material_idx: u32,
+}
+
+/// Byte stride of a single [`InstanceMaterialIndex`] GPU vertex-step element (`4` bytes).
+pub const INSTANCE_MATERIAL_INDEX_SIZE: usize = std::mem::size_of::<InstanceMaterialIndex>();
+
+impl InstanceMaterialIndex {
+    /// Default fallback index instructing shaders to read the bound `@group(3)` uniform material.
+    pub const FALLBACK: Self = Self { material_idx: 0 };
+
+    const ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![12 => Uint32];
+
+    /// Vertex buffer layout descriptor for slot `2` (`VertexStepMode::Instance`, `@location(12)`).
+    #[must_use]
+    pub const fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: INSTANCE_MATERIAL_INDEX_SIZE as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
+}
+
 /// Pre-evaluated render instance pairing GPU matrix/color with cached translation and reflection parity.
 #[derive(Copy, Clone, Debug)]
 pub struct RenderInstanceItem {
@@ -271,5 +302,18 @@ mod tests {
         assert_eq!(layout.attributes[5].shader_location, 11);
         assert_eq!(layout.attributes[5].offset, 60);
         assert_eq!(layout.attributes[5].format, wgpu::VertexFormat::Float32x2);
+    }
+
+    #[test]
+    fn test_instance_material_index_layout_is_4_byte_uint32_at_location_12() {
+        assert_eq!(INSTANCE_MATERIAL_INDEX_SIZE, 4);
+        assert_eq!(InstanceMaterialIndex::FALLBACK.material_idx, 0);
+        let layout = InstanceMaterialIndex::desc();
+        assert_eq!(layout.array_stride, 4);
+        assert_eq!(layout.step_mode, wgpu::VertexStepMode::Instance);
+        assert_eq!(layout.attributes.len(), 1);
+        assert_eq!(layout.attributes[0].shader_location, 12);
+        assert_eq!(layout.attributes[0].offset, 0);
+        assert_eq!(layout.attributes[0].format, wgpu::VertexFormat::Uint32);
     }
 }

@@ -373,42 +373,48 @@ impl RenderState {
         self.frame_scratch
             .all_instances
             .reserve(total_primitive_instances + total_model_instances);
+        self.frame_scratch
+            .all_instance_materials
+            .reserve(total_primitive_instances + total_model_instances);
+        self.frame_scratch
+            .populate_material_palette(&scene.material_overrides);
 
         // Buffer Prep
-        let tri_start = 0;
-        self.frame_scratch
-            .all_instances
-            .extend(triangle_instances.iter().map(|item| item.instance));
-
-        let cube_start = self.frame_scratch.all_instances.len();
-        self.frame_scratch
-            .all_instances
-            .extend(cube_instances.iter().map(|item| item.instance));
-
-        let sphere_start = self.frame_scratch.all_instances.len();
-        self.frame_scratch
-            .all_instances
-            .extend(sphere_instances.iter().map(|item| item.instance));
-
-        let cylinder_start = self.frame_scratch.all_instances.len();
-        self.frame_scratch
-            .all_instances
-            .extend(cylinder_instances.iter().map(|item| item.instance));
-
-        let capsule_start = self.frame_scratch.all_instances.len();
-        self.frame_scratch
-            .all_instances
-            .extend(capsule_instances.iter().map(|item| item.instance));
-
-        let torus_start = self.frame_scratch.all_instances.len();
-        self.frame_scratch
-            .all_instances
-            .extend(torus_instances.iter().map(|item| item.instance));
+        let tri_start = self
+            .frame_scratch
+            .push_primitives(triangle_instances, &scene.material_overrides);
+        let cube_start = self
+            .frame_scratch
+            .push_primitives(cube_instances, &scene.material_overrides);
+        let sphere_start = self
+            .frame_scratch
+            .push_primitives(sphere_instances, &scene.material_overrides);
+        let cylinder_start = self
+            .frame_scratch
+            .push_primitives(cylinder_instances, &scene.material_overrides);
+        let capsule_start = self
+            .frame_scratch
+            .push_primitives(capsule_instances, &scene.material_overrides);
+        let torus_start = self
+            .frame_scratch
+            .push_primitives(torus_instances, &scene.material_overrides);
 
         let sprite_start = self.frame_scratch.all_instances.len();
         self.frame_scratch
             .all_instances
             .extend(transparent_objs.iter().map(|(_, _, i)| *i));
+        self.frame_scratch
+            .all_instance_materials
+            .extend(std::iter::repeat_n(
+                ae_pbr::InstanceMaterialIndex::FALLBACK,
+                transparent_objs.len(),
+            ));
+        self.frame_scratch.all_instance_materials.extend(
+            std::iter::repeat_n(
+                ae_pbr::InstanceMaterialIndex::FALLBACK,
+                transparent_objs.len(),
+            ),
+        );
 
         let cam_pos = camera.position_vec3();
 
@@ -424,6 +430,15 @@ impl RenderState {
                 self.frame_scratch
                     .all_instances
                     .extend(insts.iter().map(|item| item.instance));
+                self.frame_scratch
+                    .all_instance_materials
+                    .extend(std::iter::repeat_n(
+                        ae_pbr::InstanceMaterialIndex::FALLBACK,
+                        insts.len(),
+                    ));
+                self.frame_scratch.all_instance_materials.extend(
+                    std::iter::repeat_n(ae_pbr::InstanceMaterialIndex::FALLBACK, insts.len()),
+                );
                 let instance_start = self.frame_scratch.model_instances.len();
                 self.frame_scratch.model_instances.extend_from_slice(insts);
                 let instance_count = insts.len();
@@ -476,10 +491,16 @@ impl RenderState {
         // Sort transparent model submeshes Back-to-Front (descending distance) using engine scratch method
         self.frame_scratch.sort_transparent_model_draws();
 
-        self.geometry.update_instances(
+        self.geometry.update_instances_with_materials(
             &self.device,
             &self.queue,
             &self.frame_scratch.all_instances,
+            &self.frame_scratch.all_instance_materials,
+        );
+        self.uniforms.update_material_palette(
+            &self.device,
+            &self.queue,
+            &self.frame_scratch.material_palette,
         );
 
         self.uniforms.update(&self.queue, camera);

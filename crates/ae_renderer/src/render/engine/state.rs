@@ -27,6 +27,11 @@ impl RenderSurfaceSize {
 pub struct RenderFrameScratch {
     /// Combined flat instance data uploaded to GPU instance buffer.
     pub all_instances: Vec<ae_pbr::Instance>,
+    /// Per-instance GPU `material_palette` indices (`@location(12)`) aligned 1:1 with `all_instances`.
+    pub all_instance_materials: Vec<ae_pbr::InstanceMaterialIndex>,
+    /// Compacted frame palette (`slot 0 = default`, `1..=N = scene.material_overrides`) uploaded to
+    /// `@group(0) @binding(2) material_palette`.
+    pub material_palette: Vec<ae_pbr::PbrMaterialUniform>,
     /// Flattened model instance items referencing textures and reflection states.
     pub model_instances: Vec<ae_pbr::RenderInstanceItem>,
     /// Active 3D model batches prepared for the current frame.
@@ -41,6 +46,8 @@ impl RenderFrameScratch {
     /// Clears all scratch buffers while retaining allocated heap capacities.
     pub fn clear(&mut self) {
         self.all_instances.clear();
+        self.all_instance_materials.clear();
+        self.material_palette.clear();
         self.model_instances.clear();
         self.model_batches.clear();
         self.model_starts.clear();
@@ -58,6 +65,40 @@ impl RenderFrameScratch {
             self.transparent_model_draws
                 .sort_unstable_by(|a, b| b.distance_sq.total_cmp(&a.distance_sq));
         }
+    }
+
+    /// Appends primitive `items` into `all_instances` and `all_instance_materials`, returning the
+    /// starting element offset inside the flat instance buffer.
+    #[inline]
+    pub fn push_primitives(
+        &mut self,
+        items: &[ae_pbr::RenderInstanceItem],
+        material_overrides: &[ae_plugin_api::PbrMaterial],
+    ) -> usize {
+        let start = self.all_instances.len();
+        self.all_instances
+            .extend(items.iter().map(|item| item.instance));
+        self.all_instance_materials.extend(items.iter().map(|item| {
+            super::frame::forward_types::primitive_instance_material_index(
+                material_overrides,
+                item.material_id,
+                item.texture,
+            )
+        }));
+        start
+    }
+
+    /// Rebuilds the compacted GPU material palette (`slot 0 = default`, `1..=N = material_overrides`).
+    pub fn populate_material_palette(&mut self, material_overrides: &[ae_plugin_api::PbrMaterial]) {
+        self.material_palette.clear();
+        self.material_palette.reserve(1 + material_overrides.len());
+        self.material_palette
+            .push(ae_pbr::PbrMaterialUniform::default());
+        self.material_palette.extend(
+            material_overrides
+                .iter()
+                .map(|mat| ae_pbr::PbrMaterialUniform::from_component(mat, 0)),
+        );
     }
 }
 
@@ -187,7 +228,10 @@ impl RenderState {
 
         // 3. Dynamic Instance & Scene Uniform Buffers
         let mut dynamic_uniform_bytes: usize = 0;
-        dynamic_uniform_bytes += self.geometry.instance_buffer_capacity * ae_pbr::INSTANCE_SIZE;
+        dynamic_uniform_bytes += self.geometry.instance_buffer_capacity
+            * (ae_pbr::INSTANCE_SIZE + ae_pbr::INSTANCE_MATERIAL_INDEX_SIZE);
+        dynamic_uniform_bytes += self.uniforms.material_palette_capacity
+            * std::mem::size_of::<ae_pbr::PbrMaterialUniform>();
         dynamic_uniform_bytes += self.gpu_scene.vram_bytes();
         dynamic_uniform_bytes += 1024 + 512; // Scene + shadow cascade uniforms
 

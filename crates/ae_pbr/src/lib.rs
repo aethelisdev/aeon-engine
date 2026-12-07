@@ -34,12 +34,15 @@ pub use ibl::{
     cubemap_face_view_proj, parallax_correct_reflection,
 };
 pub use manager::{PipelineConfigParams, PipelineManager};
-pub use material::{PbrMaterialUniform, create_material_bind_group_layout, material_texture_mask};
+pub use material::{
+    PbrMaterialUniform, create_material_bind_group_layout, material_has_any_texture,
+    material_texture_mask,
+};
 pub use pbr::ProbeCapturePipelines;
 pub use prepass::{PREPASS_NORMAL_FORMAT, PrepassPipelines, create_prepass_pipelines};
 pub use shadow_system::{ShadowCascadePass, ShadowSystem};
 pub use uniforms::SceneUniforms;
 pub use vertex::{
-    INSTANCE_SIZE, Instance, PBR_DEPTH_FORMAT, RenderInstanceItem, sprite_vertex_buffer_layout,
-    vertex_buffer_layout,
+    INSTANCE_MATERIAL_INDEX_SIZE, INSTANCE_SIZE, Instance, InstanceMaterialIndex, PBR_DEPTH_FORMAT,
+    RenderInstanceItem, sprite_vertex_buffer_layout, vertex_buffer_layout,
 };
