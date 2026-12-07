@@ -173,3 +173,8 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+[profile.dev.package.wasmi]
+# Work around upstream wasmi#2061 on x86_64-pc-windows-msvc where building wasmi at
+# opt-level >= 2 against opt-level = 0 embedder crates faults in Caller::get_export.
+opt-level = 0

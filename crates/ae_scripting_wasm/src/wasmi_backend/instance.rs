@@ -47,6 +47,9 @@ pub struct WasmiStoreState {
     pub store_limits: StoreLimits,
     /// Per-instance bitmask controlling `Update`/`FixedUpdate`/`LateUpdate` dispatch.
     pub tick_mask: u8,
+    /// Cached exported linear `"memory"` handle populated right after instantiation so
+    /// runtime host imports bypass `Caller::get_export` lookups.
+    pub memory: Option<Memory>,
 }
 
 type CollisionEnterFunc = TypedFunc<(u64, u64, f32, f32, f32, f32), ()>;
@@ -149,6 +152,7 @@ impl WasmiInstance {
             host: HostStateBuffer::default(),
             store_limits,
             tick_mask: WASM_TICK_ALL,
+            memory: None,
         };
         let mut store = Store::new(engine, state);
         store.limiter(|s| &mut s.store_limits);
@@ -161,6 +165,7 @@ impl WasmiInstance {
             .map_err(|e| format_wasmi_trap(&e, &debug_names, &script_path, "<start>").summary)?;
 
         let memory = instance.get_memory(&store, EXPORT_MEMORY);
+        store.data_mut().memory = memory;
         let frame_ctx_ptr = instance
             .get_typed_func::<(), i32>(&store, EXPORT_FRAME_CONTEXT_PTR)
             .ok()
