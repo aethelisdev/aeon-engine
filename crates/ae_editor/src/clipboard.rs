@@ -47,6 +47,7 @@ pub fn paste_clipboard(world: &mut ae_ecs::World, editor: &mut EditorState) {
         if let Ok(pos) = world.get_mut::<Position>(new_ent) {
             pos.x += 0.5;
             pos.y += 0.5;
+            let _ = world.insert_one(new_ent, ae_plugin_api::TransformDirty);
         }
 
         // Append (Copy) suffix to name

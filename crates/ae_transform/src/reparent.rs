@@ -162,12 +162,14 @@ mod tests {
             Rotation::identity(),
             Scale::new(2.0, 2.0, 2.0),
             GlobalTransform(cgmath::Matrix4::identity()),
+            TransformDirty,
         ));
         let child = world.spawn((
             Position::new(10.0, 6.0, -2.0),
             Rotation::identity(),
             Scale::new(1.0, 1.0, 1.0),
             GlobalTransform(cgmath::Matrix4::identity()),
+            TransformDirty,
         ));
 
         assert!(!parent_entity_keep_world_transform(

@@ -15,7 +15,8 @@ pub use glam;
 pub use hierarchy::{
     HierarchyTransformScratch, clear_non_physics_transform_dirty,
     clear_non_physics_transform_dirty_with_scratch, clear_transform_dirty,
-    integrate_unconstrained_velocities, update_hierarchy_transforms,
+    clear_transform_dirty_with_scratch, integrate_unconstrained_velocities,
+    integrate_unconstrained_velocities_with_scratch, update_hierarchy_transforms,
     update_hierarchy_transforms_with_scratch,
 };
 pub use matrix::{

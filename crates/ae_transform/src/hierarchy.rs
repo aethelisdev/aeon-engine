@@ -15,26 +15,48 @@ use ae_plugin_api::{
 use cgmath::SquareMatrix;
 use std::collections::{HashMap, HashSet};
 
-/// Integrates linear velocity into `Position` for entities not controlled by the physics solver.
+/// Integrates linear velocity into `Position` for entities not controlled by the physics solver,
+/// marking translated entities with [`TransformDirty`] via `scratch` with zero steady-state allocations.
 ///
 /// Entities holding neither `RigidBody` nor `Collider` advance by `vel * delta_time`
-/// when velocity is non-zero and `delta_time` is finite.
-pub fn integrate_unconstrained_velocities(world: &mut World, delta_time: f32) {
-    if !delta_time.is_finite() {
+/// when `vel` is finite and non-zero and `delta_time` is finite and non-zero.
+pub fn integrate_unconstrained_velocities_with_scratch(
+    world: &mut World,
+    delta_time: f32,
+    scratch: &mut HierarchyTransformScratch,
+) {
+    if !delta_time.is_finite() || delta_time == 0.0 {
         return;
     }
-    for (pos, vel, rb, col) in world.query_mut::<(
+    scratch.dirty_entities.clear();
+    for (entity, pos, vel, rb, col) in world.query_mut::<(
+        Entity,
         &mut Position,
         &Velocity,
         Option<&RigidBody>,
         Option<&Collider>,
     )>() {
-        if rb.is_none() && col.is_none() && (vel.x != 0.0 || vel.y != 0.0 || vel.z != 0.0) {
+        let is_finite_vel = vel.x.is_finite() && vel.y.is_finite() && vel.z.is_finite();
+        let is_non_zero = vel.x != 0.0 || vel.y != 0.0 || vel.z != 0.0;
+        if rb.is_none() && col.is_none() && is_finite_vel && is_non_zero {
             pos.x += vel.x * delta_time;
             pos.y += vel.y * delta_time;
             pos.z += vel.z * delta_time;
+            scratch.dirty_entities.push(entity);
         }
     }
+    for &entity in &scratch.dirty_entities {
+        let _ = world.insert_one(entity, TransformDirty);
+    }
+}
+
+/// Integrates linear velocity into `Position` for entities not controlled by the physics solver.
+///
+/// Convenience wrapper allocating a temporary [`HierarchyTransformScratch`]; hot simulation loops
+/// should call [`integrate_unconstrained_velocities_with_scratch`].
+pub fn integrate_unconstrained_velocities(world: &mut World, delta_time: f32) {
+    let mut scratch = HierarchyTransformScratch::default();
+    integrate_unconstrained_velocities_with_scratch(world, delta_time, &mut scratch);
 }
 
 fn propagate_subtree(
@@ -87,10 +109,6 @@ fn propagate_subtree(
     }
 }
 
-/// Updates world-space [`GlobalTransform`] matrices for all parent-child hierarchies and
-/// synchronizes standalone entities holding `GlobalTransform`.
-///
-/// Uses dirty propagation (`TransformDirty`): unchanged subtrees skip matrix multiplication.
 /// Reusable scratch buffers eliminating per-frame heap allocations during transform hierarchy
 /// updates and dirty-marker cleanup.
 #[derive(Debug, Default)]
@@ -161,11 +179,12 @@ pub fn update_hierarchy_transforms_with_scratch(
         }
     }
 
-    for (entity, (gt, pos_opt, rot_opt, scale_opt)) in world
+    for (entity, (gt, _dirty, pos_opt, rot_opt, scale_opt)) in world
         .query_mut::<(
             Entity,
             (
                 &mut GlobalTransform,
+                &TransformDirty,
                 Option<&Position>,
                 Option<&Rotation>,
                 Option<&Scale>,
@@ -179,19 +198,28 @@ pub fn update_hierarchy_transforms_with_scratch(
     }
 }
 
+/// Clears [`TransformDirty`] marker components across all entities in `world` using `scratch`.
+pub fn clear_transform_dirty_with_scratch(
+    world: &mut World,
+    scratch: &mut HierarchyTransformScratch,
+) {
+    scratch.dirty_entities.clear();
+    for (entity, _) in world.query::<(Entity, &TransformDirty)>().iter() {
+        scratch.dirty_entities.push(entity);
+    }
+    for &entity in &scratch.dirty_entities {
+        let _ = world.remove_one::<TransformDirty>(entity);
+    }
+}
+
 /// Clears [`TransformDirty`] marker components across all entities in `world`.
 ///
 /// Allocates nothing when no entities currently carry [`TransformDirty`]. Call only after
 /// hierarchy transforms, spatial grid partitioning, and any pending physics pose sync have
 /// consumed the dirty markers for the current frame or mutation batch.
 pub fn clear_transform_dirty(world: &mut World) {
-    let mut dirty_entities = Vec::new();
-    for (entity, _) in world.query::<(Entity, &TransformDirty)>().iter() {
-        dirty_entities.push(entity);
-    }
-    for entity in dirty_entities {
-        let _ = world.remove_one::<TransformDirty>(entity);
-    }
+    let mut scratch = HierarchyTransformScratch::default();
+    clear_transform_dirty_with_scratch(world, &mut scratch);
 }
 
 /// Clears [`TransformDirty`] only from entities without physics simulation components
@@ -238,8 +266,15 @@ mod tests {
     #[test]
     fn test_update_hierarchy_transforms_standalone_sync() {
         let mut world = World::new();
-        let entity = world.spawn((
+        let dirty_entity = world.spawn((
             Position::new(10.0, 5.0, -2.0),
+            Rotation::identity(),
+            Scale::one(),
+            GlobalTransform(cgmath::Matrix4::identity()),
+            TransformDirty,
+        ));
+        let clean_sentinel = world.spawn((
+            Position::new(99.0, 88.0, 77.0),
             Rotation::identity(),
             Scale::one(),
             GlobalTransform(cgmath::Matrix4::identity()),
@@ -247,10 +282,22 @@ mod tests {
 
         update_hierarchy_transforms(&mut world);
 
-        let gt = world
-            .get_copied::<GlobalTransform>(entity)
+        let gt_dirty = world
+            .get_copied::<GlobalTransform>(dirty_entity)
             .expect("GlobalTransform query must succeed");
-        assert_eq!([gt.0.w.x, gt.0.w.y, gt.0.w.z], [10.0, 5.0, -2.0]);
+        assert_eq!(
+            [gt_dirty.0.w.x, gt_dirty.0.w.y, gt_dirty.0.w.z],
+            [10.0, 5.0, -2.0]
+        );
+
+        // Negative / static invariance: clean standalone entity without TransformDirty is skipped.
+        let gt_clean = world
+            .get_copied::<GlobalTransform>(clean_sentinel)
+            .expect("Clean sentinel GlobalTransform query must succeed");
+        assert_eq!(
+            [gt_clean.0.w.x, gt_clean.0.w.y, gt_clean.0.w.z],
+            [0.0, 0.0, 0.0]
+        );
     }
 
     #[test]
@@ -280,12 +327,22 @@ mod tests {
     #[test]
     fn test_integrate_unconstrained_velocities_skips_physics_and_nan_dt() {
         let mut world = World::new();
+        let mut scratch = HierarchyTransformScratch::default();
         let free_ent = world.spawn((
             Position::new(1.0, 2.0, 3.0),
             Velocity {
                 x: 2.0,
                 y: -4.0,
                 z: 0.5,
+            },
+            GlobalTransform(cgmath::Matrix4::identity()),
+        ));
+        let bad_vel_ent = world.spawn((
+            Position::new(5.0, 6.0, 7.0),
+            Velocity {
+                x: f32::NAN,
+                y: 1.0,
+                z: 0.0,
             },
         ));
         let physics_ent = world.spawn((
@@ -298,17 +355,34 @@ mod tests {
             RigidBody::default(),
         ));
 
-        integrate_unconstrained_velocities(&mut world, f32::NAN);
+        integrate_unconstrained_velocities_with_scratch(&mut world, f32::NAN, &mut scratch);
+        integrate_unconstrained_velocities_with_scratch(&mut world, 0.0, &mut scratch);
         let unchanged = world.get_copied::<Position>(free_ent).expect("unchanged");
         assert_eq!([unchanged.x, unchanged.y, unchanged.z], [1.0, 2.0, 3.0]);
+        assert!(!world.has::<TransformDirty>(free_ent));
 
-        integrate_unconstrained_velocities(&mut world, 0.5);
+        integrate_unconstrained_velocities_with_scratch(&mut world, 0.5, &mut scratch);
 
         let free_pos = world.get_copied::<Position>(free_ent).expect("free pos");
         assert_eq!([free_pos.x, free_pos.y, free_pos.z], [2.0, 0.0, 3.25]);
+        assert!(world.has::<TransformDirty>(free_ent));
+
+        update_hierarchy_transforms_with_scratch(&mut world, &mut scratch);
+        let free_gt = world
+            .get_copied::<GlobalTransform>(free_ent)
+            .expect("free gt");
+        assert_eq!(
+            [free_gt.0.w.x, free_gt.0.w.y, free_gt.0.w.z],
+            [2.0, 0.0, 3.25]
+        );
+
+        let bad_pos = world.get_copied::<Position>(bad_vel_ent).expect("bad pos");
+        assert_eq!([bad_pos.x, bad_pos.y, bad_pos.z], [5.0, 6.0, 7.0]);
+        assert!(!world.has::<TransformDirty>(bad_vel_ent));
 
         let phys_pos = world.get_copied::<Position>(physics_ent).expect("phys pos");
         assert_eq!([phys_pos.x, phys_pos.y, phys_pos.z], [1.0, 2.0, 3.0]);
+        assert!(!world.has::<TransformDirty>(physics_ent));
     }
 
     #[test]

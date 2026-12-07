@@ -27,8 +27,8 @@ use ae_scene::{Prefab, RuntimeStreamingManager, bind_entity_assets_from_binding}
 use ae_scripting::{ScriptManager, ScriptPlatformExecutor, ScriptTickInputs};
 use ae_state::StateManager;
 use ae_transform::{
-    SpatialGrid, clear_transform_dirty, integrate_unconstrained_velocities,
-    update_hierarchy_transforms,
+    HierarchyTransformScratch, SpatialGrid, clear_transform_dirty,
+    integrate_unconstrained_velocities_with_scratch, update_hierarchy_transforms,
 };
 use ae_ui::InGameHudState;
 use ae_world::VfsProvider;
@@ -117,6 +117,7 @@ pub struct SimulationHost {
     /// Dirty flag triggering lazy ECS->Rapier resync after structural world edits.
     pub physics_sync_dirty: bool,
     kcc_scratch: Vec<Entity>,
+    transform_scratch: HierarchyTransformScratch,
 }
 
 impl SimulationHost {
@@ -139,6 +140,7 @@ impl SimulationHost {
             pending_cursor_lock: None,
             physics_sync_dirty: false,
             kcc_scratch: Vec::new(),
+            transform_scratch: HierarchyTransformScratch::default(),
         }
     }
 
@@ -277,7 +279,11 @@ impl SimulationHost {
         let is_2d = render.is_2d();
 
         let physics_t0 = std::time::Instant::now();
-        integrate_unconstrained_velocities(&mut core.world, core.time.fixed_time_step);
+        integrate_unconstrained_velocities_with_scratch(
+            &mut core.world,
+            core.time.fixed_time_step,
+            &mut self.transform_scratch,
+        );
         let gameplay_cfg = core
             .resources
             .get::<GameplayConfig>()

@@ -3,7 +3,7 @@
 
 /// AE Physics — Rapier3D to ECS synchronization module.
 use ae_ecs::World;
-use ae_plugin_api::{CharacterController, Position, Rotation, Velocity};
+use ae_plugin_api::{CharacterController, Children, Position, Rotation, TransformDirty, Velocity};
 
 use super::PhysicsWorld;
 
@@ -12,6 +12,9 @@ impl PhysicsWorld {
     ///
     /// Ignores Kinematic Character Controller (KCC) entities as their movement is managed by `move_character`.
     pub fn sync_physics_to_ecs(&mut self, world: &mut World) {
+        let mut child_dirty = std::mem::take(&mut self.scratch_dirty_to_clear);
+        child_dirty.clear();
+
         for (&entity, &handle) in &self.entity_to_body {
             if !world.contains(entity) {
                 continue;
@@ -80,6 +83,9 @@ impl PhysicsWorld {
                         );
                         gt.0 = ae_transform::cgmath::Matrix4::from(glam_mat.to_cols_array_2d());
                     }
+                    let _ = world.inspect::<Children, _>(entity, |children| {
+                        child_dirty.extend_from_slice(&children.0);
+                    });
                     if body.is_dynamic()
                         && let Ok(vel) = world.get_mut::<Velocity>(entity)
                     {
@@ -91,6 +97,13 @@ impl PhysicsWorld {
                 }
             }
         }
+
+        for &child in &child_dirty {
+            if world.contains(child) {
+                let _ = world.insert_one(child, TransformDirty);
+            }
+        }
+        self.scratch_dirty_to_clear = child_dirty;
     }
 
     /// Force-resets all Rapier3D rigid body positions and velocities from current ECS transforms.

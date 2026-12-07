@@ -146,6 +146,7 @@ pub fn step_player_movement(params: PlayerMovementParams<'_>) {
                         r.y = rot_quat.y;
                         r.z = rot_quat.z;
                         r.w = rot_quat.w;
+                        let _ = world.insert_one(ent, ae_plugin_api::TransformDirty);
                     }
                     if let Some(&handle) = physics_world.entity_to_body.get(&ent)
                         && let Some(body) = physics_world.rigid_body_set.get_mut(handle)

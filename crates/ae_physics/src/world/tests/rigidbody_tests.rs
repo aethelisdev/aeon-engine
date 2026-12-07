@@ -527,4 +527,54 @@ mod tests {
             "Residual angular velocity must be 0 after collider rebuild"
         );
     }
+
+    #[test]
+    fn test_dynamic_rigidbody_sync_marks_living_children_dirty_without_dirtying_parent() {
+        let mut world = World::new();
+        let mut physics = PhysicsWorld::new();
+        let mut event_bus = ae_core::events::DynamicEventBus::new();
+
+        let parent = world.spawn((
+            Position::new(0.0, 10.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Dynamic,
+                mass: 1.0,
+                gravity_scale: 1.0,
+            },
+            Collider::default(),
+            ae_plugin_api::TransformDirty,
+        ));
+        let living_child = world.spawn((
+            ae_plugin_api::Parent(parent),
+            Position::new(0.0, 2.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+        ));
+        let stale_child = world.spawn((Position::zero(),));
+        let _ = world.despawn(stale_child);
+        let _ = world.insert_one(
+            parent,
+            ae_plugin_api::Children(vec![living_child, stale_child]),
+        );
+
+        ae_transform::update_hierarchy_transforms(&mut world);
+        physics.sync_ecs_to_physics(&mut world, |_| None);
+        ae_transform::clear_transform_dirty(&mut world);
+
+        physics.step(&mut world, |_| None, 1.0 / 60.0, &mut event_bus);
+
+        assert!(!world.has::<ae_plugin_api::TransformDirty>(parent));
+        assert!(world.has::<ae_plugin_api::TransformDirty>(living_child));
+
+        let parent_pos = world.get_copied::<Position>(parent).expect("parent pos");
+        assert!(parent_pos.y < 10.0);
+
+        ae_transform::update_hierarchy_transforms(&mut world);
+        let child_gt = world
+            .get_copied::<ae_plugin_api::GlobalTransform>(living_child)
+            .expect("child gt");
+        assert!((child_gt.0.w.y - (parent_pos.y + 2.0)).abs() < 1e-4);
+    }
 }
