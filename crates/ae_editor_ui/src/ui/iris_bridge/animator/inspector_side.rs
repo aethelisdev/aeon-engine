@@ -12,7 +12,7 @@
 use super::toolbar::emit_controller_sync;
 use super::types::{
     ANIMATOR_TAG_OVERLAP_CANVAS, AnimatorPanelState, AnimatorSelection, AnimatorUiAction,
-    indexed_tag,
+    MachineHubKind, indexed_tag,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
@@ -130,60 +130,111 @@ pub fn build_animator_inspector_sidebar(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.container_tagged(
-        "AnimatorRightInspector",
-        Style::new()
-            .width(288.0)
-            .flex_shrink(0.0)
-            .min_height(0.0)
-            .flex_col()
-            .gap(8.0)
-            .padding(8.0)
-            .background(Color::rgba(0.072, 0.080, 0.102, 0.96))
-            .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.80)),
-        WidgetRole::Default,
-        indexed_tag("animator.inspector.root", 1),
-        |panel| {
-            ScrollAreaView::new("AnimatorInspectorScroll")
-                .scroll_key(indexed_tag("animator.inspector.scroll", 1))
-                .show_scrolled(panel, |col| {
-                    match state.selection.clone() {
-                        AnimatorSelection::None => {
-                            col.heading("Animator Inspector");
-                            col.empty_notice(
+    scope.when(
+        state.show_inspector_panel || !matches!(state.selection, AnimatorSelection::None),
+        |sidebar| {
+            sidebar.container_tagged(
+                "AnimatorRightInspector",
+                Style::new()
+                    .width(220.0)
+                    .flex_shrink(0.0)
+                    .min_height(0.0)
+                    .flex_col()
+                    .gap(8.0)
+                    .padding(8.0)
+                    .background(sidebar.theme().panel_bg)
+                    .border(1.0, sidebar.theme().card_border),
+                WidgetRole::Default,
+                indexed_tag("animator.inspector.root", 1),
+                |panel| {
+                    ScrollAreaView::new("AnimatorInspectorScroll")
+                        .scroll_key(indexed_tag("animator.inspector.scroll", 1))
+                        .show_scrolled(panel, |col| {
+                            match state.selection.clone() {
+                                AnimatorSelection::None => {
+                                    col.heading("Animator Inspector");
+                                    col.empty_notice(
                                 "AnimatorNoSelection",
-                                "Select a state card or transition arrow on the graph canvas.",
+                                "Select any node, hub, or transition arrow on the graph canvas.",
                             );
-                        }
-                        AnimatorSelection::Nodes(nodes) => {
-                            render_nodes_inspector(
-                                col,
-                                state,
-                                &nodes,
-                                live_entity,
-                                action_bus,
-                                notifier,
-                            );
-                        }
-                        AnimatorSelection::Transition {
-                            machine_guid,
-                            index,
-                        } => {
-                            render_transition_inspector(
-                                col,
-                                state,
-                                machine_guid,
-                                index,
-                                action_bus,
-                                notifier,
-                            );
-                        }
-                    }
-                    col.divider_themed();
-                    render_edit_scrub_card(col, state, live_entity, action_bus, notifier);
-                });
+                                }
+                                AnimatorSelection::Nodes(nodes) => {
+                                    render_nodes_inspector(
+                                        col,
+                                        state,
+                                        &nodes,
+                                        live_entity,
+                                        action_bus,
+                                        notifier,
+                                    );
+                                }
+                                AnimatorSelection::Hub { machine_guid, kind } => {
+                                    render_hub_inspector(col, state, machine_guid, kind, notifier);
+                                }
+                                AnimatorSelection::Transition {
+                                    machine_guid,
+                                    index,
+                                } => {
+                                    render_transition_inspector(
+                                        col,
+                                        state,
+                                        machine_guid,
+                                        index,
+                                        action_bus,
+                                        notifier,
+                                    );
+                                }
+                            }
+                            col.divider_themed();
+                            render_edit_scrub_card(col, state, live_entity, action_bus, notifier);
+                        });
+                },
+            );
         },
     );
+}
+
+fn render_hub_inspector(
+    scope: &mut UiScope<'_>,
+    state: &mut AnimatorPanelState,
+    machine_guid: StableMachineId,
+    kind: MachineHubKind,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.row(|r| {
+        r.heading(match kind {
+            MachineHubKind::AnyState => "Any State Hub",
+            MachineHubKind::Entry => "Entry Hub",
+            MachineHubKind::Exit => "Exit Hub",
+        });
+        r.empty_box(Style::new().flex_grow(1.0));
+        r.status_badge("Movable", r.theme().accent);
+    });
+    scope.on_any_change_with(
+        state,
+        |s, st| {
+            s.prop_f32(
+                "Canvas X",
+                &mut st.hub_layout_mut(machine_guid).pos_mut(kind)[0],
+                0.0..=1870.0,
+                2.0,
+            );
+            s.prop_f32(
+                "Canvas Y",
+                &mut st.hub_layout_mut(machine_guid).pos_mut(kind)[1],
+                0.0..=1340.0,
+                2.0,
+            );
+        },
+        |_| notifier.tag_redraw(PanelId::Animator),
+    );
+    scope
+        .add(ToolbarButton::new("Reset Hub Position").tag(indexed_tag("animator.hub.reset_pos", 1)))
+        .on_click(|| {
+            *state.hub_layout_mut(machine_guid).pos_mut(kind) =
+                super::types::MachineHubLayout::default().pos(kind);
+            notifier.tag_redraw(PanelId::Animator);
+        });
 }
 
 fn render_nodes_inspector(
@@ -215,7 +266,7 @@ fn render_nodes_inspector(
                     } else {
                         "Active"
                     },
-                    Color::rgba(0.24, 0.82, 1.0, 1.0),
+                    r.theme().accent,
                 );
             });
 

@@ -142,7 +142,9 @@ fn render_body(
                         action_bus,
                         notifier,
                     );
-                    build_animator_graph_canvas(body, state, live_anim, is_editing, notifier);
+                    build_animator_graph_canvas(
+                        body, state, live_anim, is_editing, action_bus, notifier,
+                    );
                     build_animator_inspector_sidebar(
                         body,
                         state,

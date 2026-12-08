@@ -7,17 +7,15 @@
 //! mutation helpers, starter state-machine graphs, and `AnimatorUiAction` variants dispatched
 //! back to `ae_editor_app` cleanly.
 
+use super::starter::{default_rig_mappings, starter_controller_asset, starter_skeleton};
 use ae_animation::{HumanoidBoneRole, JointMask, RigAvatar, RigBoneMapping, Skeleton};
 use ae_animator::{
     ANIMATOR_FORMAT_VERSION, AnimationCodecId, AnimatorControllerAsset, AnimatorOverrideAsset,
-    BlendCurve, BlendPoint2DAsset, ClipSlotAsset, CompileDiagnostic, CompiledAnimatorController,
-    ConditionMode, LayerAsset, LayerBlendMode, ParameterAsset, ParameterDefault, RootMotionMode,
-    StableClipId, StableLayerId, StableMachineId, StableNodeId, StableParamId, StateAsset,
-    StateMachineAsset, StateMotionAsset, TransitionAsset, TransitionBlendMode,
-    TransitionConditionAsset, TransitionDestination, TransitionOrigin, compile_controller,
-    stable_guid_from_bytes,
+    CompileDiagnostic, CompiledAnimatorController, StableMachineId, StableNodeId, StableParamId,
+    StateMachineAsset, StateMotionAsset, compile_controller,
 };
 use irisui::prelude::*;
+use std::collections::HashMap;
 
 /// Tag for the Animator Studio panel root container.
 pub const ANIMATOR_TAG_PANEL_ROOT: u64 = UiTag::from_str("animator.panel_root").raw();
@@ -50,6 +48,63 @@ pub enum AnimatorSubView {
     RigAndMasks,
 }
 
+/// Built-in anchor hub node kinds present in every state-machine graph canvas.
+///
+/// All hubs (`AnyState`, `Entry`, `Exit`) are freely movable and selectable alongside state nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MachineHubKind {
+    /// Global transition source firing regardless of active state.
+    AnyState,
+    /// Initial entry hub pointing into the machine's entry state.
+    Entry,
+    /// Sub-machine exit hub returning control to the parent state machine.
+    Exit,
+}
+
+/// Editable canvas coordinates `[x, y]` for `AnyState`, `Entry`, and `Exit` hub nodes per machine.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MachineHubLayout {
+    /// Virtual canvas coordinates of `Any State`.
+    pub any_state_pos: [f32; 2],
+    /// Virtual canvas coordinates of `Entry`.
+    pub entry_pos: [f32; 2],
+    /// Virtual canvas coordinates of `Exit`.
+    pub exit_pos: [f32; 2],
+}
+
+impl Default for MachineHubLayout {
+    fn default() -> Self {
+        Self {
+            any_state_pos: [50.0, 80.0],
+            entry_pos: [50.0, 220.0],
+            exit_pos: [780.0, 220.0],
+        }
+    }
+}
+
+impl MachineHubLayout {
+    /// Returns the `[x, y]` position of `kind`.
+    #[inline]
+    #[must_use]
+    pub const fn pos(self, kind: MachineHubKind) -> [f32; 2] {
+        match kind {
+            MachineHubKind::AnyState => self.any_state_pos,
+            MachineHubKind::Entry => self.entry_pos,
+            MachineHubKind::Exit => self.exit_pos,
+        }
+    }
+
+    /// Returns a mutable `[x, y]` position slot for `kind`.
+    #[inline]
+    pub fn pos_mut(&mut self, kind: MachineHubKind) -> &mut [f32; 2] {
+        match kind {
+            MachineHubKind::AnyState => &mut self.any_state_pos,
+            MachineHubKind::Entry => &mut self.entry_pos,
+            MachineHubKind::Exit => &mut self.exit_pos,
+        }
+    }
+}
+
 /// Active selection target inside the state-machine graph editor.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum AnimatorSelection {
@@ -58,6 +113,13 @@ pub enum AnimatorSelection {
     None,
     /// One or more state/sub-machine nodes selected (supports marquee multi-selection).
     Nodes(Vec<StableNodeId>),
+    /// Built-in movable graph hub node (`AnyState`, `Entry`, or `Exit`) selected.
+    Hub {
+        /// Owning state machine persistent GUID.
+        machine_guid: StableMachineId,
+        /// Selected hub kind.
+        kind: MachineHubKind,
+    },
     /// Single directed transition selected by `(machine_guid, transition_index)`.
     Transition {
         /// Owning state machine persistent GUID.
@@ -213,6 +275,8 @@ pub struct AnimatorPanelState {
     pub new_transition_target_idx: usize,
     /// Graph viewport pan/zoom camera state.
     pub graph_cam: GraphCameraState,
+    /// Movable per-machine virtual canvas coordinates for `AnyState`, `Entry`, and `Exit` hubs.
+    pub hub_layouts: HashMap<StableMachineId, MachineHubLayout>,
     /// Drag start coordinate for graph marquee rubber-band box selection.
     pub box_select_anchor: Option<[f32; 2]>,
     /// 2D Blend Space viewport pan/zoom camera state.
@@ -227,6 +291,10 @@ pub struct AnimatorPanelState {
     pub pending_frame_selected: bool,
     /// Pending one-shot frame-all bounds zoom request (`Frame All` button).
     pub pending_frame_all: bool,
+    /// When `true`, the left Layers & Parameters sidebar is visible in `StateGraph` view.
+    pub show_layers_panel: bool,
+    /// When `true` (or when an item is selected), the right Inspector sidebar is visible in `StateGraph` view.
+    pub show_inspector_panel: bool,
     /// When `true`, Play mode automatically follows the active entity's `AnimatorInstance`.
     pub play_live_link: bool,
     /// Live Edit-mode scene scrubber playback position in seconds.
@@ -297,6 +365,7 @@ impl AnimatorPanelState {
             selection: AnimatorSelection::None,
             new_transition_target_idx: 0,
             graph_cam: GraphCameraState::default(),
+            hub_layouts: HashMap::new(),
             box_select_anchor: None,
             blend2d_cam: GraphCameraState::default(),
             active_blend2d_state: find_first_blend2d_state(&controller),
@@ -304,6 +373,8 @@ impl AnimatorPanelState {
             blend2d_hint: 0,
             pending_frame_selected: false,
             pending_frame_all: false,
+            show_layers_panel: true,
+            show_inspector_panel: false,
             play_live_link: true,
             edit_scrub_time: 0.0,
             next_guid_counter: 0x1000,
@@ -383,6 +454,20 @@ impl AnimatorPanelState {
             .and_then(|mg| self.controller.state_machines.iter().find(|m| m.guid == mg))
     }
 
+    /// Returns the stored or default movable hub layout for `machine_guid`.
+    #[must_use]
+    pub fn hub_layout(&self, machine_guid: StableMachineId) -> MachineHubLayout {
+        self.hub_layouts
+            .get(&machine_guid)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Returns mutable coordinates for `machine_guid`'s movable hub nodes (`AnyState`/`Entry`/`Exit`).
+    pub fn hub_layout_mut(&mut self, machine_guid: StableMachineId) -> &mut MachineHubLayout {
+        self.hub_layouts.entry(machine_guid).or_default()
+    }
+
     /// Returns a mutable borrow of the active [`StateMachineAsset`], if valid.
     pub fn current_machine_mut(&mut self) -> Option<&mut StateMachineAsset> {
         self.current_machine_guid().and_then(|mg| {
@@ -456,306 +541,4 @@ fn find_first_blend2d_state(controller: &AnimatorControllerAsset) -> Option<Stab
         .flat_map(|m| m.states.iter())
         .find(|s| matches!(s.motion, StateMotionAsset::BlendTree2D { .. }))
         .map(|s| s.guid)
-}
-
-fn starter_skeleton() -> Skeleton {
-    Skeleton::from_joints(vec![
-        ae_animation::Joint::new(
-            "Hips",
-            None,
-            glam::Mat4::from_translation(glam::Vec3::new(0.0, 1.0, 0.0)),
-            glam::Mat4::from_translation(glam::Vec3::new(0.0, -1.0, 0.0)),
-        ),
-        ae_animation::Joint::new(
-            "Spine",
-            Some(0),
-            glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.25, 0.0)),
-            glam::Mat4::from_translation(glam::Vec3::new(0.0, -1.25, 0.0)),
-        ),
-        ae_animation::Joint::new(
-            "Chest",
-            Some(1),
-            glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.30, 0.0)),
-            glam::Mat4::from_translation(glam::Vec3::new(0.0, -1.55, 0.0)),
-        ),
-        ae_animation::Joint::new(
-            "Head",
-            Some(2),
-            glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.28, 0.0)),
-            glam::Mat4::from_translation(glam::Vec3::new(0.0, -1.83, 0.0)),
-        ),
-        ae_animation::Joint::new(
-            "UpperArm_L",
-            Some(2),
-            glam::Mat4::from_translation(glam::Vec3::new(-0.22, 0.22, 0.0)),
-            glam::Mat4::from_translation(glam::Vec3::new(0.22, -1.77, 0.0)),
-        ),
-        ae_animation::Joint::new(
-            "UpperArm_R",
-            Some(2),
-            glam::Mat4::from_translation(glam::Vec3::new(0.22, 0.22, 0.0)),
-            glam::Mat4::from_translation(glam::Vec3::new(-0.22, -1.77, 0.0)),
-        ),
-    ])
-}
-
-fn default_rig_mappings(skeleton: &Skeleton) -> Vec<RigBoneMapping> {
-    if skeleton.len() < 4 {
-        Vec::new()
-    } else {
-        vec![
-            RigBoneMapping::new(HumanoidBoneRole::Hips, 0),
-            RigBoneMapping::new(HumanoidBoneRole::Spine, 1),
-            RigBoneMapping::new(HumanoidBoneRole::Chest, 2),
-            RigBoneMapping::new(HumanoidBoneRole::Head, 3),
-        ]
-    }
-}
-
-fn starter_state_template(
-    guid: StableNodeId,
-    name: &str,
-    motion: StateMotionAsset,
-    editor_pos: [f32; 2],
-) -> StateAsset {
-    StateAsset {
-        guid,
-        name: name.to_string(),
-        motion,
-        speed: 1.0,
-        speed_param_guid: None,
-        motion_time_param_guid: None,
-        cycle_offset: 0.0,
-        cycle_offset_param_guid: None,
-        mirror: false,
-        mirror_param_guid: None,
-        looping: true,
-        sync_group: None,
-        root_motion_mode: RootMotionMode::default(),
-        warp_target: None,
-        events: Vec::new(),
-        event_windows: Vec::new(),
-        curves: Vec::new(),
-        warp_windows: Vec::new(),
-        editor_pos,
-    }
-}
-
-fn starter_controller_asset() -> AnimatorControllerAsset {
-    AnimatorControllerAsset {
-        format_version: ANIMATOR_FORMAT_VERSION,
-        codec_id: AnimationCodecId::UncompressedF32,
-        guid: stable_guid_from_bytes(b"aeon.starter.animator"),
-        name: "DefaultLocomotion".to_string(),
-        clip_slots: vec![
-            ClipSlotAsset {
-                guid: StableClipId(1),
-                name: "Idle".to_string(),
-                default_clip_asset_guid: 1001,
-                duration_secs: 1.6,
-            },
-            ClipSlotAsset {
-                guid: StableClipId(2),
-                name: "Walk".to_string(),
-                default_clip_asset_guid: 1002,
-                duration_secs: 0.9,
-            },
-            ClipSlotAsset {
-                guid: StableClipId(3),
-                name: "Run".to_string(),
-                default_clip_asset_guid: 1003,
-                duration_secs: 0.65,
-            },
-        ],
-        parameters: vec![
-            ParameterAsset {
-                guid: StableParamId(1),
-                name: "MoveX".to_string(),
-                default_value: ParameterDefault::Float {
-                    default: 0.0,
-                    damp_time: 0.08,
-                },
-            },
-            ParameterAsset {
-                guid: StableParamId(2),
-                name: "MoveY".to_string(),
-                default_value: ParameterDefault::Float {
-                    default: 0.35,
-                    damp_time: 0.08,
-                },
-            },
-            ParameterAsset {
-                guid: StableParamId(3),
-                name: "IsMoving".to_string(),
-                default_value: ParameterDefault::Bool(false),
-            },
-            ParameterAsset {
-                guid: StableParamId(4),
-                name: "Action".to_string(),
-                default_value: ParameterDefault::Trigger,
-            },
-        ],
-        curve_names: Vec::new(),
-        state_machines: vec![
-            StateMachineAsset {
-                guid: StableMachineId(1),
-                name: "BaseMachine".to_string(),
-                entry_state_guid: Some(StableNodeId(1)),
-                states: vec![
-                    starter_state_template(
-                        StableNodeId(1),
-                        "Idle",
-                        StateMotionAsset::Clip(StableClipId(1)),
-                        [180.0, 220.0],
-                    ),
-                    starter_state_template(
-                        StableNodeId(2),
-                        "Locomotion2D",
-                        StateMotionAsset::BlendTree2D {
-                            param_x_guid: StableParamId(1),
-                            param_y_guid: StableParamId(2),
-                            sync_group: None,
-                            points: vec![
-                                BlendPoint2DAsset {
-                                    clip_guid: StableClipId(1),
-                                    position: [0.0, 0.0],
-                                    speed: 1.0,
-                                },
-                                BlendPoint2DAsset {
-                                    clip_guid: StableClipId(2),
-                                    position: [0.0, 0.5],
-                                    speed: 1.0,
-                                },
-                                BlendPoint2DAsset {
-                                    clip_guid: StableClipId(3),
-                                    position: [0.0, 1.0],
-                                    speed: 1.2,
-                                },
-                                BlendPoint2DAsset {
-                                    clip_guid: StableClipId(2),
-                                    position: [-0.7, 0.25],
-                                    speed: 1.0,
-                                },
-                                BlendPoint2DAsset {
-                                    clip_guid: StableClipId(2),
-                                    position: [0.7, 0.25],
-                                    speed: 1.0,
-                                },
-                            ],
-                        },
-                        [500.0, 220.0],
-                    ),
-                    starter_state_template(
-                        StableNodeId(3),
-                        "CombatSubFSM",
-                        StateMotionAsset::SubStateMachine(StableMachineId(2)),
-                        [340.0, 410.0],
-                    ),
-                ],
-                transitions: vec![
-                    TransitionAsset {
-                        origin: TransitionOrigin::State(StableNodeId(1)),
-                        destination: TransitionDestination::State(StableNodeId(2)),
-                        has_exit_time: false,
-                        exit_time: 0.9,
-                        duration: 0.2,
-                        can_transition_to_self: false,
-                        priority: 1,
-                        mute: false,
-                        solo: false,
-                        interruption_source: ae_animator::InterruptionSource::CurrentThenNext,
-                        ordered_interruption: true,
-                        blend_mode: TransitionBlendMode::Crossfade,
-                        blend_curve: BlendCurve::EaseInOut,
-                        blend_profile: None,
-                        conditions: vec![TransitionConditionAsset {
-                            param_guid: StableParamId(3),
-                            mode: ConditionMode::IfTrue,
-                            threshold: 1.0,
-                        }],
-                    },
-                    TransitionAsset {
-                        origin: TransitionOrigin::State(StableNodeId(2)),
-                        destination: TransitionDestination::State(StableNodeId(1)),
-                        has_exit_time: false,
-                        exit_time: 0.9,
-                        duration: 0.25,
-                        can_transition_to_self: false,
-                        priority: 0,
-                        mute: false,
-                        solo: false,
-                        interruption_source: ae_animator::InterruptionSource::None,
-                        ordered_interruption: true,
-                        blend_mode: TransitionBlendMode::Inertialization,
-                        blend_curve: BlendCurve::Linear,
-                        blend_profile: None,
-                        conditions: vec![TransitionConditionAsset {
-                            param_guid: StableParamId(3),
-                            mode: ConditionMode::IfFalse,
-                            threshold: 0.0,
-                        }],
-                    },
-                    TransitionAsset {
-                        origin: TransitionOrigin::AnyState,
-                        destination: TransitionDestination::State(StableNodeId(3)),
-                        has_exit_time: false,
-                        exit_time: 0.0,
-                        duration: 0.12,
-                        can_transition_to_self: false,
-                        priority: 2,
-                        mute: false,
-                        solo: false,
-                        interruption_source: ae_animator::InterruptionSource::NextState,
-                        ordered_interruption: true,
-                        blend_mode: TransitionBlendMode::Crossfade,
-                        blend_curve: BlendCurve::Linear,
-                        blend_profile: None,
-                        conditions: vec![TransitionConditionAsset {
-                            param_guid: StableParamId(4),
-                            mode: ConditionMode::Trigger,
-                            threshold: 1.0,
-                        }],
-                    },
-                ],
-            },
-            StateMachineAsset {
-                guid: StableMachineId(2),
-                name: "CombatSubFSM".to_string(),
-                entry_state_guid: Some(StableNodeId(10)),
-                states: vec![starter_state_template(
-                    StableNodeId(10),
-                    "Slash",
-                    StateMotionAsset::Clip(StableClipId(3)),
-                    [300.0, 220.0],
-                )],
-                transitions: vec![TransitionAsset {
-                    origin: TransitionOrigin::State(StableNodeId(10)),
-                    destination: TransitionDestination::Exit,
-                    has_exit_time: true,
-                    exit_time: 0.92,
-                    duration: 0.15,
-                    can_transition_to_self: false,
-                    priority: 0,
-                    mute: false,
-                    solo: false,
-                    interruption_source: ae_animator::InterruptionSource::None,
-                    ordered_interruption: true,
-                    blend_mode: TransitionBlendMode::Crossfade,
-                    blend_curve: BlendCurve::Linear,
-                    blend_profile: None,
-                    conditions: Vec::new(),
-                }],
-            },
-        ],
-        layers: vec![LayerAsset {
-            guid: StableLayerId(1),
-            name: "Base Layer".to_string(),
-            root_machine_guid: StableMachineId(1),
-            default_weight: 1.0,
-            blend_mode: LayerBlendMode::Override,
-            mask_name: None,
-            montage_slot: None,
-            sync_group: None,
-        }],
-    }
 }

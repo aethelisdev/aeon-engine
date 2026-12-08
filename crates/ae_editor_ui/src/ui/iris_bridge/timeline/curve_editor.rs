@@ -107,8 +107,8 @@ fn render_curve_channel_sidebar(
             .min_height(0.0)
             .padding(8.0)
             .gap(5.0)
-            .background(Color::rgba(0.068, 0.075, 0.098, 0.96))
-            .border(1.0, Color::rgba(0.20, 0.24, 0.32, 0.65)),
+            .background(scope.theme().panel_bg)
+            .border(1.0, scope.theme().card_border),
         WidgetRole::Default,
         timeline_tag("timeline.curve.sidebar", 1),
         |panel| {
@@ -204,6 +204,7 @@ fn render_curve_viewport_split(
                 &mut cam.pan,
             )
             .with_names("TimelineCurveViewport", "TimelineCurveCanvas")
+            .themed(&scope.theme())
             .grid(true, 48.0)
             .show_dimensions_badge(false),
             |pz| {

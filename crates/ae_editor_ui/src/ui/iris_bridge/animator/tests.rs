@@ -599,3 +599,102 @@ fn test_animator_marquee_box_select_and_overrides_apply() {
         "Apply Overrides Live must emit SyncOverrideAsset action"
     );
 }
+
+#[test]
+fn test_animator_graph_hub_nodes_are_freely_draggable_and_selectable() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let mut state = AnimatorPanelState::default();
+    let world = ae_ecs::World::new();
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::default();
+    let panel_rect = Rect::new(0.0, 0.0, 1280.0, 720.0);
+
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("AnimatorHost").bounds(panel_rect).show(|p| {
+            build_animator_panel(p, &mut state, &world, None, true, &mut bus, &mut notifier);
+        });
+        scope.finish_layout(panel_rect);
+    }
+
+    let root_m_guid = state.current_machine_guid().expect("root machine");
+    let before_entry = state.hub_layout(root_m_guid).entry_pos;
+    let entry_tag = indexed_tag("animator.hub.entry", root_m_guid.0);
+    let entry_rect = tree
+        .tag_rects
+        .get(&entry_tag)
+        .copied()
+        .expect("entry hub rect");
+    let p0 = Point::new(
+        entry_rect.x + entry_rect.width * 0.5,
+        entry_rect.y + entry_rect.height * 0.5,
+    );
+    let p1 = Point::new(p0.x + 72.0, p0.y - 36.0);
+
+    // Drag Entry hub freely -> updates hub_layouts[root_m_guid].entry_pos cleanly!
+    tree.clear_frame_clicks();
+    let _ = tree.dispatch_event(&UiEvent::MouseMove { point: p0 });
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: p0,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseMove { point: p1 });
+
+    let _ = tree.clear_children(root);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("AnimatorHost").bounds(panel_rect).show(|p| {
+            build_animator_panel(p, &mut state, &world, None, true, &mut bus, &mut notifier);
+        });
+        scope.finish_layout(panel_rect);
+    }
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: p1,
+    });
+
+    let after_entry = state.hub_layout(root_m_guid).entry_pos;
+    assert!(
+        (after_entry[0] - before_entry[0]).abs() > 10.0
+            && (after_entry[1] - before_entry[1]).abs() > 10.0,
+        "Entry hub must move freely when dragged: before={before_entry:?}, after={after_entry:?}"
+    );
+
+    // Click Any State hub -> selects AnimatorSelection::Hub { kind: AnyState }
+    let any_tag = indexed_tag("animator.hub.anystate", root_m_guid.0);
+    let any_rect = tree
+        .tag_rects
+        .get(&any_tag)
+        .copied()
+        .expect("any state rect");
+    let any_pt = Point::new(
+        any_rect.x + any_rect.width * 0.5,
+        any_rect.y + any_rect.height * 0.5,
+    );
+    tree.clear_frame_clicks();
+    let _ = tree.dispatch_event(&UiEvent::MouseMove { point: any_pt });
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: any_pt,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: any_pt,
+    });
+    let _ = tree.clear_children(root);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("AnimatorHost").bounds(panel_rect).show(|p| {
+            build_animator_panel(p, &mut state, &world, None, true, &mut bus, &mut notifier);
+        });
+        scope.finish_layout(panel_rect);
+    }
+    assert_eq!(
+        state.selection,
+        AnimatorSelection::Hub {
+            machine_guid: root_m_guid,
+            kind: super::types::MachineHubKind::AnyState,
+        }
+    );
+}

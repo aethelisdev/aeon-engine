@@ -32,21 +32,6 @@ pub const SPEED_PRESETS: &[(f32, &str, u64)] = &[
     (2.0, "2x", UiTag::from_str("timeline.speed.200").raw()),
 ];
 
-const TRANSPORT_BG: Color = Color::rgba(0.08, 0.09, 0.12, 0.98);
-const TRANSPORT_BORDER: Color = Color::rgba(0.18, 0.21, 0.28, 0.70);
-const BTN_IDLE_BG: Color = Color::rgba(0.12, 0.14, 0.18, 0.95);
-const BTN_BORDER: Color = Color::rgba(0.25, 0.28, 0.38, 0.60);
-const PLAY_ACTIVE_BG: Color = Color::rgba(0.08, 0.25, 0.15, 0.95);
-const PLAY_ACTIVE_BORDER: Color = Color::rgba(0.20, 0.85, 0.40, 0.80);
-const LOOP_ACTIVE_BG: Color = Color::rgba(0.0, 0.40, 0.55, 0.35);
-const LOOP_ACTIVE_BORDER: Color = Color::rgba(0.0, 0.92, 1.0, 1.0);
-const CLIP_BADGE_BG: Color = Color::rgba(0.22, 0.12, 0.18, 0.70);
-const CLIP_BADGE_BORDER: Color = Color::rgba(0.85, 0.40, 0.65, 0.40);
-const CLIP_BADGE_TEXT: Color = Color::rgba(0.95, 0.55, 0.75, 1.0);
-const READOUT_BG: Color = Color::rgba(0.06, 0.08, 0.11, 0.85);
-const READOUT_BORDER: Color = Color::rgba(0.18, 0.22, 0.28, 0.60);
-const READOUT_TEXT: Color = Color::rgba(0.0, 0.88, 1.0, 1.0);
-
 /// Builds the playback transport controls toolbar at the top of the animation timeline panel.
 pub fn build_transport_toolbar(
     scope: &mut UiScope<'_>,
@@ -63,8 +48,8 @@ pub fn build_transport_toolbar(
             .align_items(AlignItems::Center)
             .gap(6.0)
             .padding_insets(Insets::new(0.0, 8.0, 0.0, 8.0))
-            .background(TRANSPORT_BG)
-            .border(1.0, TRANSPORT_BORDER)
+            .background(scope.theme().toolbar_bg)
+            .border(1.0, scope.theme().divider)
             .clip_children(true),
         |row| {
             render_transport_button(
@@ -73,8 +58,8 @@ pub fn build_transport_toolbar(
                 "⏮",
                 TIMELINE_TAG_STEP_BACK,
                 false,
-                BTN_IDLE_BG,
-                BTN_BORDER,
+                row.theme().button_idle_bg,
+                row.theme().button_border,
             )
             .on_click(|| {
                 emit_player_mutation(entity, player, action_bus, |p| {
@@ -92,8 +77,13 @@ pub fn build_transport_toolbar(
                 },
                 TIMELINE_TAG_PLAY_PAUSE,
                 player.state == ae_animation::AnimationState::Playing,
-                PLAY_ACTIVE_BG,
-                PLAY_ACTIVE_BORDER,
+                Color::rgba(
+                    row.theme().success.r,
+                    row.theme().success.g,
+                    row.theme().success.b,
+                    0.22,
+                ),
+                row.theme().success,
             )
             .on_click(|| {
                 emit_player_mutation(entity, player, action_bus, |p| {
@@ -111,8 +101,8 @@ pub fn build_transport_toolbar(
                 "⏹",
                 TIMELINE_TAG_STOP,
                 false,
-                BTN_IDLE_BG,
-                BTN_BORDER,
+                row.theme().button_idle_bg,
+                row.theme().button_border,
             )
             .on_click(|| {
                 emit_player_mutation(entity, player, action_bus, |p| {
@@ -127,8 +117,8 @@ pub fn build_transport_toolbar(
                 "⏭",
                 TIMELINE_TAG_STEP_FWD,
                 false,
-                BTN_IDLE_BG,
-                BTN_BORDER,
+                row.theme().button_idle_bg,
+                row.theme().button_border,
             )
             .on_click(|| {
                 emit_player_mutation(entity, player, action_bus, |p| {
@@ -136,7 +126,7 @@ pub fn build_transport_toolbar(
                 });
             });
 
-            row.vertical_divider(18.0, Color::rgba(0.25, 0.28, 0.38, 0.70));
+            row.vertical_divider(18.0, row.theme().divider);
 
             render_loop_pill(row, player.looping, TIMELINE_TAG_LOOP).on_click(|| {
                 emit_player_mutation(entity, player, action_bus, |p| {
@@ -144,7 +134,7 @@ pub fn build_transport_toolbar(
                 });
             });
 
-            row.vertical_divider(18.0, Color::rgba(0.25, 0.28, 0.38, 0.70));
+            row.vertical_divider(18.0, row.theme().divider);
 
             SPEED_PRESETS.iter().for_each(|&(preset, label, tag)| {
                 row.add(
@@ -184,8 +174,19 @@ pub fn render_transport_button(
             Style::new()
                 .width(26.0)
                 .height(24.0)
-                .background(if is_active { active_bg } else { BTN_IDLE_BG })
-                .border(1.0, if is_active { active_border } else { BTN_BORDER })
+                .background(if is_active {
+                    active_bg
+                } else {
+                    scope.theme().button_idle_bg
+                })
+                .border(
+                    1.0,
+                    if is_active {
+                        active_border
+                    } else {
+                        scope.theme().button_border
+                    },
+                )
                 .border_radius(4.0)
                 .flex_row()
                 .align_items(AlignItems::Center)
@@ -198,9 +199,9 @@ pub fn render_transport_button(
                     glyph,
                     12.0,
                     if is_active {
-                        Color::rgba(0.95, 0.98, 1.0, 1.0)
+                        btn.theme().text_primary
                     } else {
-                        Color::rgba(0.80, 0.84, 0.90, 1.0)
+                        btn.theme().text_secondary
                     },
                     TextAlign::Center,
                 );
@@ -218,16 +219,21 @@ pub fn render_loop_pill(scope: &mut UiScope<'_>, is_looping: bool, tag: u64) -> 
                 .width(48.0)
                 .height(24.0)
                 .background(if is_looping {
-                    LOOP_ACTIVE_BG
+                    Color::rgba(
+                        scope.theme().accent.r,
+                        scope.theme().accent.g,
+                        scope.theme().accent.b,
+                        0.20,
+                    )
                 } else {
-                    BTN_IDLE_BG
+                    scope.theme().button_idle_bg
                 })
                 .border(
                     1.0,
                     if is_looping {
-                        LOOP_ACTIVE_BORDER
+                        scope.theme().accent
                     } else {
-                        BTN_BORDER
+                        scope.theme().button_border
                     },
                 )
                 .border_radius(4.0)
@@ -242,9 +248,9 @@ pub fn render_loop_pill(scope: &mut UiScope<'_>, is_looping: bool, tag: u64) -> 
                     "Loop",
                     10.5,
                     if is_looping {
-                        Color::rgba(0.0, 0.92, 1.0, 1.0)
+                        btn.theme().accent
                     } else {
-                        Color::rgba(0.75, 0.80, 0.88, 1.0)
+                        btn.theme().text_secondary
                     },
                     TextAlign::Center,
                 );
@@ -259,9 +265,9 @@ pub fn render_clip_badge(scope: &mut UiScope<'_>, clip_name: Option<&str>) {
         BadgePillSpec::new(
             "TimelineClipBadge",
             TIMELINE_TAG_CLIP_BADGE,
-            CLIP_BADGE_BG,
-            CLIP_BADGE_BORDER,
-            CLIP_BADGE_TEXT,
+            scope.theme().card_bg,
+            scope.theme().card_border,
+            scope.theme().text_secondary,
         )
         .typography(10.0, 6.2),
         |buf| {
@@ -279,9 +285,9 @@ pub fn render_time_readout(scope: &mut UiScope<'_>, current_time: f32, duration:
         BadgePillSpec::new(
             "TimelineTimeReadout",
             TIMELINE_TAG_TIME_READOUT,
-            READOUT_BG,
-            READOUT_BORDER,
-            READOUT_TEXT,
+            scope.theme().scrollbar_track,
+            scope.theme().card_border,
+            scope.theme().accent,
         )
         .min_width(146.0)
         .typography(10.5, 6.5),
@@ -331,8 +337,8 @@ pub fn build_studio_sub_toolbar(
             .align_items(AlignItems::Center)
             .gap(5.0)
             .padding_insets(Insets::new(0.0, 8.0, 0.0, 8.0))
-            .background(Color::rgba(0.068, 0.078, 0.105, 0.98))
-            .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.55))
+            .background(scope.theme().toolbar_bg)
+            .border(1.0, scope.theme().divider)
             .clip_children(true),
         |row| {
             [
@@ -362,7 +368,7 @@ pub fn build_studio_sub_toolbar(
                 });
             });
 
-            row.vertical_divider(16.0, Color::rgba(0.25, 0.28, 0.38, 0.70));
+            row.vertical_divider(16.0, row.theme().divider);
 
             row.add(ToolbarButton::new("+ Curve").tag(timeline_tag("timeline.sub.add_curve", 1)))
                 .on_click(|| {

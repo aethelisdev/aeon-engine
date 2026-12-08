@@ -3,13 +3,12 @@
 
 //! # Animator State-Machine Transition Arrow & Diagnostic Rendering
 //!
-//! Renders directed transition edges with perpendicular parallel separation for bidirectional
-//! pairs, `Mute`/`Solo`/condition counts, amber compiler diagnostic badges, and Play Live Link
-//! active highlights cleanly without production `let` statements.
+//! Renders directed transition edges anchored dynamically to movable hubs (`AnyState`, `Exit`)
+//! and state nodes, with perpendicular parallel separation for bidirectional pairs, `Mute`/`Solo`/
+//! diagnostic badges, theme-synced strokes, and Play Live Link highlights cleanly without `let`.
 
 use super::graph_canvas::{
-    ANY_STATE_POS, EXIT_POS, GraphCanvasDoc, HUB_HEIGHT, HUB_WIDTH, LiveGraphPlayState,
-    NODE_HEIGHT, NODE_WIDTH,
+    GraphCanvasDoc, HUB_HEIGHT, HUB_WIDTH, LiveGraphPlayState, NODE_HEIGHT, NODE_WIDTH,
 };
 use super::types::{AnimatorSelection, indexed_tag};
 use crate::ui::panel_layout::PanelId;
@@ -46,7 +45,7 @@ fn has_reverse_transition(machine: &StateMachineAsset, tr_idx: usize) -> bool {
     }
 }
 
-/// Emits one directed transition arrow (and selectable midpoint badge hitbox) into `pz`.
+/// Emits one directed transition arrow (and selectable midpoint hitbox) into `pz`.
 pub(super) fn render_transition_edge(
     pz: &mut PanZoomScope<'_, '_>,
     doc: &mut GraphCanvasDoc<'_>,
@@ -58,15 +57,15 @@ pub(super) fn render_transition_edge(
     match machine.transitions[tr_idx].origin {
         TransitionOrigin::State(g) => state_center_by_guid(machine, g),
         TransitionOrigin::AnyState => Some([
-            ANY_STATE_POS[0] + HUB_WIDTH * 0.5,
-            ANY_STATE_POS[1] + HUB_HEIGHT * 0.5,
+            doc.hubs_for(machine.guid).any_state_pos[0] + HUB_WIDTH * 0.5,
+            doc.hubs_for(machine.guid).any_state_pos[1] + HUB_HEIGHT * 0.5,
         ]),
     }
     .zip(match machine.transitions[tr_idx].destination {
         TransitionDestination::State(g) => state_center_by_guid(machine, g),
         TransitionDestination::Exit => Some([
-            EXIT_POS[0] + HUB_WIDTH * 0.5,
-            EXIT_POS[1] + HUB_HEIGHT * 0.5,
+            doc.hubs_for(machine.guid).exit_pos[0] + HUB_WIDTH * 0.5,
+            doc.hubs_for(machine.guid).exit_pos[1] + HUB_HEIGHT * 0.5,
         ]),
     })
     .into_iter()
@@ -92,49 +91,73 @@ fn build_transition_arrow_spec<'a>(
     to_pt: [f32; 2],
     live: LiveGraphPlayState,
 ) -> TransitionArrowSpec<'a> {
-    TransitionArrowSpec::new(
-        indexed_tag("animator.transition", machine.guid.0 ^ (tr_idx as u64 + 1)),
-        from_pt,
-        to_pt,
-    )
-    .parallel_offset(if has_reverse_transition(machine, tr_idx) {
-        18.0
-    } else {
-        0.0
-    })
-    .colors(
-        transition_edge_color(machine, tr_idx, live),
-        Color::rgba(0.24, 0.82, 1.0, 1.0),
-        *doc.selection
-            == AnimatorSelection::Transition {
-                machine_guid: machine.guid,
-                index: tr_idx,
-            },
-    )
-    .badge(
-        transition_badge_text(doc, machine, tr_idx),
-        transition_badge_bg(doc, machine, tr_idx),
+    with_optional_badge(
+        TransitionArrowSpec::new(
+            indexed_tag("animator.transition", machine.guid.0 ^ (tr_idx as u64 + 1)),
+            from_pt,
+            to_pt,
+        )
+        .parallel_offset(if has_reverse_transition(machine, tr_idx) {
+            16.0
+        } else {
+            0.0
+        })
+        .colors(
+            transition_edge_color(doc.theme, machine, tr_idx, live),
+            doc.theme.accent,
+            *doc.selection
+                == AnimatorSelection::Transition {
+                    machine_guid: machine.guid,
+                    index: tr_idx,
+                },
+        ),
+        doc,
+        machine,
+        tr_idx,
     )
 }
 
+fn with_optional_badge<'a>(
+    spec: TransitionArrowSpec<'a>,
+    doc: &GraphCanvasDoc<'_>,
+    machine: &StateMachineAsset,
+    tr_idx: usize,
+) -> TransitionArrowSpec<'a> {
+    match transition_badge_opt(doc, machine, tr_idx) {
+        Some((label, bg)) => spec.badge(label, bg),
+        None => spec,
+    }
+}
+
 fn transition_edge_color(
+    theme: Theme,
     machine: &StateMachineAsset,
     tr_idx: usize,
     live: LiveGraphPlayState,
 ) -> Color {
     if machine.transitions[tr_idx].mute {
-        Color::rgba(0.45, 0.45, 0.50, 0.45)
+        Color::rgba(
+            theme.text_muted.r,
+            theme.text_muted.g,
+            theme.text_muted.b,
+            0.45,
+        )
     } else if machine.transitions[tr_idx].solo {
-        Color::rgba(0.95, 0.80, 0.20, 0.95)
+        theme.warning
     } else if live.transition_progress.is_some()
         && matches!(
             machine.transitions[tr_idx].destination,
             TransitionDestination::State(g) if live.transition_target_guid == Some(g)
         )
     {
-        Color::rgba(0.20, 0.95, 0.65, 1.0)
+        theme.success
     } else {
-        Color::rgba(0.70, 0.76, 0.86, 0.88)
+        Color::rgba(
+            theme.text_secondary.r,
+            theme.text_secondary.g,
+            theme.text_secondary.b,
+            0.68,
+        )
     }
 }
 
@@ -156,39 +179,33 @@ fn transition_has_diagnostic(
     }
 }
 
-fn transition_badge_text(
+fn transition_badge_opt(
     doc: &GraphCanvasDoc<'_>,
     machine: &StateMachineAsset,
     tr_idx: usize,
-) -> &'static str {
+) -> Option<(&'static str, Color)> {
     if transition_has_diagnostic(doc, machine, tr_idx) {
-        "⚠"
+        Some(("⚠", doc.theme.warning))
     } else if machine.transitions[tr_idx].mute {
-        "MUTE"
+        Some(("MUTE", doc.theme.card_header_bg))
     } else if machine.transitions[tr_idx].solo {
-        "SOLO"
+        Some(("SOLO", doc.theme.warning))
+    } else if *doc.selection
+        == (AnimatorSelection::Transition {
+            machine_guid: machine.guid,
+            index: tr_idx,
+        })
+    {
+        Some((
+            match machine.transitions[tr_idx].conditions.len() {
+                0 => "auto",
+                1 => "1 cond",
+                2 => "2 cond",
+                _ => "3+ cond",
+            },
+            doc.theme.card_bg,
+        ))
     } else {
-        match machine.transitions[tr_idx].conditions.len() {
-            0 => "auto",
-            1 => "1 cond",
-            2 => "2 cond",
-            _ => "3+ cond",
-        }
-    }
-}
-
-fn transition_badge_bg(
-    doc: &GraphCanvasDoc<'_>,
-    machine: &StateMachineAsset,
-    tr_idx: usize,
-) -> Color {
-    if transition_has_diagnostic(doc, machine, tr_idx) {
-        Color::rgba(0.92, 0.68, 0.14, 0.88)
-    } else if machine.transitions[tr_idx].mute {
-        Color::rgba(0.28, 0.28, 0.34, 0.88)
-    } else if machine.transitions[tr_idx].solo {
-        Color::rgba(0.80, 0.60, 0.12, 0.92)
-    } else {
-        Color::rgba(0.14, 0.18, 0.25, 0.92)
+        None
     }
 }

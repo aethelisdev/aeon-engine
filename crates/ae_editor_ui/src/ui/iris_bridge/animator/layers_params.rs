@@ -50,41 +50,43 @@ pub fn build_layers_params_sidebar(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.container_tagged(
-        "AnimatorLeftSidebar",
-        Style::new()
-            .width(252.0)
-            .flex_shrink(0.0)
-            .min_height(0.0)
-            .flex_col()
-            .gap(8.0)
-            .padding(8.0)
-            .background(Color::rgba(0.072, 0.080, 0.102, 0.96))
-            .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.80)),
-        WidgetRole::Default,
-        indexed_tag("animator.sidebar.left", 1),
-        |side| {
-            ScrollAreaView::new("AnimatorLeftScroll")
-                .scroll_key(indexed_tag("animator.sidebar.scroll", 1))
-                .show_scrolled(side, |col| {
-                    render_layers_section(col, state, action_bus, notifier);
-                    col.divider_themed();
-                    render_parameters_section(
-                        col,
-                        state,
-                        live_entity,
-                        live_anim,
-                        is_editing,
-                        action_bus,
-                        notifier,
-                    );
-                    col.when(!state.diagnostics.is_empty(), |diag_col| {
-                        diag_col.divider_themed();
-                        render_diagnostics_section(diag_col, state);
+    scope.when(state.show_layers_panel, |sidebar| {
+        sidebar.container_tagged(
+            "AnimatorLeftSidebar",
+            Style::new()
+                .width(196.0)
+                .flex_shrink(0.0)
+                .min_height(0.0)
+                .flex_col()
+                .gap(8.0)
+                .padding(8.0)
+                .background(sidebar.theme().panel_bg)
+                .border(1.0, sidebar.theme().card_border),
+            WidgetRole::Default,
+            indexed_tag("animator.sidebar.left", 1),
+            |side| {
+                ScrollAreaView::new("AnimatorLeftScroll")
+                    .scroll_key(indexed_tag("animator.sidebar.scroll", 1))
+                    .show_scrolled(side, |col| {
+                        render_layers_section(col, state, action_bus, notifier);
+                        col.divider_themed();
+                        render_parameters_section(
+                            col,
+                            state,
+                            live_entity,
+                            live_anim,
+                            is_editing,
+                            action_bus,
+                            notifier,
+                        );
+                        col.when(!state.diagnostics.is_empty(), |diag_col| {
+                            diag_col.divider_themed();
+                            render_diagnostics_section(diag_col, state);
+                        });
                     });
-                });
-        },
-    );
+            },
+        );
+    });
 }
 
 fn render_layers_section(
@@ -124,7 +126,7 @@ fn render_layers_section(
                 r.empty_box(Style::new().flex_grow(1.0));
                 r.status_badge(
                     BLEND_MODE_OPTIONS[layer_blend_index(state.controller.layers[idx].blend_mode)],
-                    Color::rgba(0.45, 0.78, 0.96, 0.90),
+                    r.theme().accent,
                 );
             });
         });
@@ -306,14 +308,19 @@ fn render_single_parameter_row(
                 r.label_fixed(
                     state.controller.parameters[idx].name.as_str(),
                     11.0,
-                    Color::WHITE,
+                    r.theme().text_primary,
                     110.0,
                     TextAlign::Left,
                 );
                 r.add(
                     Button::new("Fire Trigger")
-                        .fill(Color::rgba(0.95, 0.55, 0.20, 0.30))
-                        .text_color(Color::rgba(1.0, 0.78, 0.40, 1.0))
+                        .fill(Color::rgba(
+                            r.theme().warning.r,
+                            r.theme().warning.g,
+                            r.theme().warning.b,
+                            0.22,
+                        ))
+                        .text_color(r.theme().warning)
                         .tag(indexed_tag("animator.param.trigger", idx as u64)),
                 )
                 .on_click(|| {
@@ -531,8 +538,8 @@ fn render_diagnostics_section(scope: &mut UiScope<'_>, state: &AnimatorPanelStat
                         DiagnosticSeverity::Error => "Error",
                     },
                     match diag.severity {
-                        DiagnosticSeverity::Warning => Color::rgba(1.0, 0.78, 0.20, 1.0),
-                        DiagnosticSeverity::Error => Color::rgba(0.98, 0.35, 0.35, 1.0),
+                        DiagnosticSeverity::Warning => ds.theme().warning,
+                        DiagnosticSeverity::Error => ds.theme().danger,
                     },
                 );
             });

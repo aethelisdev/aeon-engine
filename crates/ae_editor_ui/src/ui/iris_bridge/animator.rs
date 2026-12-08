@@ -11,10 +11,12 @@
 pub mod blend_space_view;
 pub mod graph_canvas;
 pub mod graph_edges;
+mod graph_nodes;
 pub mod inspector_side;
 pub mod layers_params;
 pub mod panel;
 pub mod rig_mask_panel;
+mod starter;
 #[cfg(test)]
 mod tests;
 pub mod toolbar;
@@ -23,5 +25,5 @@ pub mod types;
 pub use panel::build_animator_panel;
 pub use types::{
     ANIMATOR_TAG_PANEL_ROOT, AnimatorPanelState, AnimatorSelection, AnimatorSubView,
-    AnimatorUiAction,
+    AnimatorUiAction, MachineHubKind, MachineHubLayout,
 };

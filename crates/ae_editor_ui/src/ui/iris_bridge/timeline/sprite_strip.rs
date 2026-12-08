@@ -36,7 +36,7 @@ pub fn build_sprite_2d_strip_view(
             .min_width(0.0)
             .padding(8.0)
             .gap(6.0)
-            .background(Color::rgba(0.064, 0.072, 0.092, 0.96)),
+            .background(scope.theme().panel_bg),
         WidgetRole::Default,
         timeline_tag("timeline.sprite2d.root", 1),
         |panel| {
@@ -88,8 +88,13 @@ fn render_sprite2d_controls(
             });
         r.add(
             Button::new("Apply 2D Clip")
-                .fill(Color::rgba(0.20, 0.78, 0.50, 0.28))
-                .text_color(Color::rgba(0.35, 0.95, 0.65, 1.0))
+                .fill(Color::rgba(
+                    r.theme().success.r,
+                    r.theme().success.g,
+                    r.theme().success.b,
+                    0.22,
+                ))
+                .text_color(r.theme().success)
                 .tag(timeline_tag("timeline.sprite2d.apply", 1)),
         )
         .on_click(|| {
@@ -154,9 +159,14 @@ fn render_sprite_frame_card(
                 .border_radius(5.0)
                 .flex_shrink(0.0)
                 .background(if is_playhead {
-                    Color::rgba(0.10, 0.30, 0.24, 0.92)
+                    Color::rgba(
+                        scope.theme().success.r * 0.35,
+                        scope.theme().success.g * 0.35,
+                        scope.theme().success.b * 0.35,
+                        0.92,
+                    )
                 } else {
-                    Color::rgba(0.11, 0.13, 0.18, 0.92)
+                    scope.theme().card_bg
                 })
                 .border(
                     if state.selection == TimelineSelection::SpriteFrame(idx) || is_playhead {
@@ -165,20 +175,20 @@ fn render_sprite_frame_card(
                         1.0
                     },
                     if state.selection == TimelineSelection::SpriteFrame(idx) {
-                        Color::rgba(0.24, 0.85, 1.0, 1.0)
+                        scope.theme().accent
                     } else if is_playhead {
-                        Color::rgba(0.25, 0.95, 0.55, 0.95)
+                        scope.theme().success
                     } else {
-                        Color::rgba(0.25, 0.28, 0.36, 0.70)
+                        scope.theme().card_border
                     },
                 ),
             WidgetRole::Button,
             timeline_tag("timeline.sprite2d.frame", idx as u64),
             |card| {
-                card.text_colored_fmt::<24, _>(Color::WHITE, |buf| {
+                card.text_colored_fmt::<24, _>(card.theme().text_primary, |buf| {
                     write!(buf, "Frame #{idx}").ok();
                 });
-                card.text_colored_fmt::<32, _>(Color::rgba(0.68, 0.74, 0.84, 1.0), |buf| {
+                card.text_colored_fmt::<32, _>(card.theme().text_muted, |buf| {
                     write!(
                         buf,
                         "UV [{:.2}..{:.2}]",
@@ -187,7 +197,7 @@ fn render_sprite_frame_card(
                     )
                     .ok();
                 });
-                card.text_colored_fmt::<24, _>(Color::rgba(0.32, 0.88, 0.96, 1.0), |buf| {
+                card.text_colored_fmt::<24, _>(card.theme().accent, |buf| {
                     write!(
                         buf,
                         "{:.0}ms{}{}",
@@ -274,8 +284,8 @@ pub fn build_timeline_selection_inspector(
             .min_height(0.0)
             .padding(8.0)
             .gap(5.0)
-            .background(Color::rgba(0.068, 0.075, 0.098, 0.98))
-            .border(1.0, Color::rgba(0.20, 0.24, 0.32, 0.65)),
+            .background(scope.theme().panel_bg)
+            .border(1.0, scope.theme().card_border),
         WidgetRole::Default,
         timeline_tag("timeline.inspector.root", 1),
         |panel| {

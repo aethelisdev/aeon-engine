@@ -33,7 +33,7 @@ pub fn build_overrides_view(
             .flex_col()
             .gap(8.0)
             .padding(12.0)
-            .background(Color::rgba(0.068, 0.075, 0.095, 0.98)),
+            .background(scope.theme().panel_bg),
         WidgetRole::Default,
         indexed_tag("animator.overrides.root", 1),
         |panel| {
@@ -42,8 +42,13 @@ pub fn build_overrides_view(
                 r.empty_box(Style::new().flex_grow(1.0));
                 r.add(
                     Button::new("Apply Overrides Live")
-                        .fill(Color::rgba(0.20, 0.78, 0.50, 0.28))
-                        .text_color(Color::rgba(0.35, 0.95, 0.65, 1.0))
+                        .fill(Color::rgba(
+                            r.theme().success.r,
+                            r.theme().success.g,
+                            r.theme().success.b,
+                            0.22,
+                        ))
+                        .text_color(r.theme().success)
                         .tag(indexed_tag("animator.overrides.apply", 1)),
                 )
                 .on_click(|| {
@@ -95,7 +100,7 @@ fn render_override_slot_row(
         r.label_fixed(
             state.controller.clip_slots[slot_idx].name.as_str(),
             11.0,
-            Color::WHITE,
+            r.theme().text_primary,
             150.0,
             TextAlign::Left,
         );
@@ -105,7 +110,7 @@ fn render_override_slot_row(
                 state.controller.clip_slots[slot_idx].default_clip_asset_guid
             ),
             11.0,
-            Color::rgba(0.65, 0.72, 0.82, 0.95),
+            r.theme().text_muted,
             120.0,
             TextAlign::Left,
         );
@@ -191,8 +196,8 @@ fn render_joint_mask_column(
             .flex_col()
             .gap(6.0)
             .padding(10.0)
-            .background(Color::rgba(0.068, 0.075, 0.095, 0.98))
-            .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.80)),
+            .background(scope.theme().panel_bg)
+            .border(1.0, scope.theme().card_border),
         WidgetRole::Default,
         indexed_tag("animator.mask.col", 1),
         |panel| {
@@ -328,8 +333,8 @@ fn render_rig_avatar_column(
             .flex_col()
             .gap(6.0)
             .padding(10.0)
-            .background(Color::rgba(0.068, 0.075, 0.095, 0.98))
-            .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.80)),
+            .background(scope.theme().panel_bg)
+            .border(1.0, scope.theme().card_border),
         WidgetRole::Default,
         indexed_tag("animator.rig.col", 1),
         |panel| {
@@ -343,7 +348,7 @@ fn render_rig_avatar_column(
                             avatar.hips_rest_height,
                             avatar.mappings.len()
                         ),
-                        Color::rgba(0.24, 0.85, 0.56, 1.0),
+                        rs.theme().success,
                     );
                 });
             });

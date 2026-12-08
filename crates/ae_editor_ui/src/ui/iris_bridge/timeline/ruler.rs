@@ -38,7 +38,8 @@ pub fn build_ruler_and_scrubber(
                 TimeRulerSpec::new(TIMELINE_TAG_RULER_ROOT, duration)
                     .name("TimelineRulerRoot")
                     .height(DEFAULT_RULER_HEIGHT)
-                    .sidebar_width(TIMELINE_SIDEBAR_WIDTH),
+                    .sidebar_width(TIMELINE_SIDEBAR_WIDTH)
+                    .style(TimeRulerStyle::from_theme(&col.theme())),
             );
             col.scrubber_track_value(
                 ScrubberTrackSpec::new(TIMELINE_TAG_SCRUBBER_TRACK, duration)
@@ -47,6 +48,7 @@ pub fn build_ruler_and_scrubber(
                     .cap_tag(TIMELINE_TAG_PLAYHEAD_CAP)
                     .height(DEFAULT_SCRUBBER_HEIGHT)
                     .sidebar_width(TIMELINE_SIDEBAR_WIDTH)
+                    .style(TimeRulerStyle::from_theme(&col.theme()))
                     .markers(cache.markers()),
                 player.current_time.clamp(0.0, duration),
             )
@@ -66,6 +68,6 @@ pub fn refresh_scrubber_live(scope: &mut UiScope<'_>, duration: f32, current_tim
         duration,
         current_time,
         DEFAULT_SCRUBBER_HEIGHT,
-        TimeRulerStyle::dark_default(),
+        TimeRulerStyle::from_theme(&scope.theme()),
     )
 }

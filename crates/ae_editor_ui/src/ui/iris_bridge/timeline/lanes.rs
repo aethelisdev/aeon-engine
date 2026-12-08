@@ -78,7 +78,8 @@ pub fn build_dope_sheet_lanes(
                             duration,
                             player.current_time,
                         )
-                        .sidebar_width(TIMELINE_SIDEBAR_WIDTH),
+                        .sidebar_width(TIMELINE_SIDEBAR_WIDTH)
+                        .style(TimeRulerStyle::from_theme(&section.theme())),
                         |group| {
                             clip.channels
                                 .iter()
@@ -96,6 +97,7 @@ pub fn build_dope_sheet_lanes(
                                         .row_index(idx)
                                         .height(CHANNEL_LANE_HEIGHT)
                                         .sidebar_width(TIMELINE_SIDEBAR_WIDTH)
+                                        .style(TimeRulerStyle::from_theme(&group.theme()))
                                         .show_playhead(false),
                                         channel_marker_times(channel),
                                         |buf| {
@@ -121,7 +123,7 @@ pub fn refresh_lanes_playhead_live(
         TIMELINE_TAG_LANES_PLAYHEAD,
         duration,
         current_time,
-        TimeRulerStyle::dark_default(),
+        TimeRulerStyle::from_theme(&scope.theme()),
     )
 }
 
@@ -134,12 +136,12 @@ fn render_lanes_header(scope: &mut UiScope<'_>, channel_count: usize) {
             .align_items(AlignItems::Center)
             .justify_content(JustifyContent::SpaceBetween)
             .padding_insets(Insets::new(0.0, 6.0, 0.0, 6.0))
-            .background(Color::rgba(0.07, 0.08, 0.11, 0.70))
-            .border(1.0, Color::rgba(0.18, 0.20, 0.28, 0.50))
+            .background(scope.theme().toolbar_bg)
+            .border(1.0, scope.theme().card_border)
             .border_radius(3.0),
         |header| {
-            header.colored_label(Color::rgba(0.65, 0.70, 0.82, 1.0), "✦ Dope Sheet Channels");
-            header.text_colored_fmt::<32, _>(Color::rgba(0.45, 0.50, 0.62, 1.0), |buf| {
+            header.colored_label(header.theme().text_secondary, "✦ Dope Sheet Channels");
+            header.text_colored_fmt::<32, _>(header.theme().text_muted, |buf| {
                 write!(buf, "{channel_count} Active Channels").ok();
             });
         },
@@ -155,16 +157,16 @@ fn render_empty_lanes_placeholder(scope: &mut UiScope<'_>) {
             .justify_content(JustifyContent::Center)
             .align_items(AlignItems::Center)
             .gap(3.0)
-            .background(Color::rgba(0.06, 0.07, 0.10, 0.40))
-            .border(1.0, Color::rgba(0.16, 0.18, 0.25, 0.35))
+            .background(scope.theme().panel_bg)
+            .border(1.0, scope.theme().card_border)
             .border_radius(3.0),
         |holder| {
             holder.colored_label(
-                Color::rgba(0.48, 0.52, 0.64, 1.0),
+                holder.theme().text_secondary,
                 "✦ Dope Sheet — No Recorded Channels in Active Clip",
             );
             holder.colored_label(
-                Color::rgba(0.35, 0.38, 0.48, 1.0),
+                holder.theme().text_muted,
                 "Keyframe markers and joint tracks will be displayed here during animation playback.",
             );
         },
@@ -224,7 +226,7 @@ fn render_custom_curve_lanes(
                     tr.track_lane_from_iter(
                         TrackLaneSpec::new(
                             "FC",
-                            Color::rgba(0.24, 0.85, 0.98, 0.95),
+                            tr.theme().accent,
                             state.clip_asset.float_curves[c_idx].name.as_str(),
                             duration,
                             playhead_time.clamp(0.0, duration),
@@ -232,6 +234,7 @@ fn render_custom_curve_lanes(
                         .row_index(c_idx)
                         .height(CHANNEL_LANE_HEIGHT)
                         .sidebar_width(82.0)
+                        .style(TimeRulerStyle::from_theme(&tr.theme()))
                         .show_playhead(true),
                         state.clip_asset.float_curves[c_idx]
                             .keys
@@ -290,13 +293,14 @@ fn render_sync_markers_lane(
     scope.track_lane_from_iter(
         TrackLaneSpec::new(
             "SYNC",
-            Color::rgba(0.24, 0.80, 1.0, 0.95),
+            scope.theme().accent,
             "SyncMarkers",
             duration,
             playhead_time.clamp(0.0, duration),
         )
         .height(CHANNEL_LANE_HEIGHT)
         .sidebar_width(TIMELINE_SIDEBAR_WIDTH)
+        .style(TimeRulerStyle::from_theme(&scope.theme()))
         .show_playhead(true),
         state
             .clip_asset

@@ -158,7 +158,8 @@ fn render_blend2d_controls(
             .flex_col()
             .gap(6.0)
             .padding(8.0)
-            .background(Color::rgba(0.072, 0.080, 0.102, 0.96)),
+            .background(scope.theme().panel_bg)
+            .border(1.0, scope.theme().card_border),
         WidgetRole::Default,
         indexed_tag("animator.blend2d.controls", 1),
         |panel| {
@@ -349,7 +350,7 @@ fn render_point_weights_list(
                                     .get(slot_id.0 as usize)
                                     .map_or("Clip", |c| c.name.as_str()),
                                 11.0,
-                                Color::WHITE,
+                                r.theme().text_primary,
                                 120.0,
                                 TextAlign::Left,
                             );
@@ -359,7 +360,7 @@ fn render_point_weights_list(
                                 90.0,
                                 8.0,
                                 weight.clamp(0.0, 1.0),
-                                Color::rgba(0.22, 0.85, 0.98, 0.90),
+                                r.theme().accent,
                             );
                         });
                     });
@@ -418,6 +419,7 @@ fn render_blend2d_canvas_split(
                 &mut cam.pan,
             )
             .with_names("Blend2DViewport", "Blend2DCanvas")
+            .themed(&scope.theme())
             .grid(true, 40.0)
             .show_dimensions_badge(false),
             |pz| {

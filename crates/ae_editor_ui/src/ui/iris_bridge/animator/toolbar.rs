@@ -31,20 +31,20 @@ const SUBVIEW_TABS: [(AnimatorSubView, &str); 4] = [
 pub fn build_animator_toolbar(
     scope: &mut UiScope<'_>,
     state: &mut AnimatorPanelState,
-    action_bus: &mut ActionBus<EngineUiAction>,
+    _action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     scope.container_tagged(
         "AnimatorToolbar",
         Style::new()
-            .height(34.0)
+            .height(32.0)
             .flex_shrink(0.0)
             .flex_row()
             .align_items(AlignItems::Center)
-            .padding_insets(Insets::new(4.0, 8.0, 4.0, 8.0))
-            .gap(6.0)
-            .background(Color::rgba(0.080, 0.088, 0.110, 0.98))
-            .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.90)),
+            .padding_insets(Insets::new(3.0, 6.0, 3.0, 6.0))
+            .gap(4.0)
+            .background(scope.theme().toolbar_bg)
+            .border(1.0, scope.theme().divider),
         WidgetRole::Default,
         indexed_tag("animator.toolbar", 1),
         |tb| {
@@ -64,15 +64,39 @@ pub fn build_animator_toolbar(
                     });
                 });
 
-            tb.vertical_divider(20.0, Color::rgba(0.22, 0.25, 0.32, 0.80));
+            tb.empty_box(Style::new().flex_grow(1.0));
 
             tb.when(state.active_view == AnimatorSubView::StateGraph, |g_tb| {
-                render_breadcrumbs(g_tb, state, notifier);
-                g_tb.vertical_divider(20.0, Color::rgba(0.22, 0.25, 0.32, 0.80));
-                render_add_node_controls(g_tb, state, action_bus, notifier);
-            });
+                g_tb.add(
+                    ToolbarButton::new("Layers")
+                        .active(state.show_layers_panel)
+                        .tag(indexed_tag("animator.toolbar.layers", 1))
+                        .tooltip("Toggle Layers & Parameters sidebar"),
+                )
+                .on_click(|| {
+                    state.show_layers_panel = !state.show_layers_panel;
+                    notifier.tag_redraw(PanelId::Animator);
+                });
 
-            tb.empty_box(Style::new().flex_grow(1.0));
+                g_tb.add(
+                    ToolbarButton::new("Inspector")
+                        .active(
+                            state.show_inspector_panel
+                                || !matches!(state.selection, AnimatorSelection::None),
+                        )
+                        .tag(indexed_tag("animator.toolbar.inspector", 1))
+                        .tooltip("Toggle State & Transition Inspector sidebar"),
+                )
+                .on_click(|| {
+                    if matches!(state.selection, AnimatorSelection::None) {
+                        state.show_inspector_panel = !state.show_inspector_panel;
+                    } else {
+                        state.selection = AnimatorSelection::None;
+                        state.show_inspector_panel = false;
+                    }
+                    notifier.tag_redraw(PanelId::Animator);
+                });
+            });
 
             tb.add(
                 ToolbarButton::new("Frame (F)")
@@ -86,9 +110,9 @@ pub fn build_animator_toolbar(
 
             tb.add(
                 ToolbarButton::new(if state.play_live_link {
-                    "Live Link: ON"
+                    "Live: ON"
                 } else {
-                    "Live Link: OFF"
+                    "Live: OFF"
                 })
                 .active(state.play_live_link)
                 .tag(indexed_tag("animator.toolbar.live", 1))
@@ -104,6 +128,34 @@ pub fn build_animator_toolbar(
     );
 }
 
+/// Emits the compact graph-canvas sub-bar with machine breadcrumbs and node creation controls.
+pub(super) fn render_graph_sub_toolbar(
+    scope: &mut UiScope<'_>,
+    state: &mut AnimatorPanelState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.container_tagged(
+        "AnimatorGraphSubToolbar",
+        Style::new()
+            .height(28.0)
+            .flex_shrink(0.0)
+            .flex_row()
+            .align_items(AlignItems::Center)
+            .padding_insets(Insets::new(2.0, 6.0, 2.0, 6.0))
+            .gap(4.0)
+            .background(scope.theme().card_header_bg)
+            .border(1.0, scope.theme().divider),
+        WidgetRole::Default,
+        indexed_tag("animator.graph.subtoolbar", 1),
+        |tb| {
+            render_breadcrumbs(tb, state, notifier);
+            tb.empty_box(Style::new().flex_grow(1.0));
+            render_add_node_controls(tb, state, action_bus, notifier);
+        },
+    );
+}
+
 fn render_breadcrumbs(
     tb: &mut UiScope<'_>,
     state: &mut AnimatorPanelState,
@@ -112,7 +164,7 @@ fn render_breadcrumbs(
     (0..state.machine_stack.len()).for_each(|depth| {
         tb.when(depth < state.machine_stack.len(), |row_s| {
             row_s.when(depth > 0, |s| {
-                s.text_colored(">", Color::rgba(0.55, 0.62, 0.72, 0.85));
+                s.text_colored(">", s.theme().text_muted);
             });
             row_s.when_some(
                 state.machine_stack.get(depth).copied().and_then(|mg| {
@@ -183,11 +235,11 @@ fn render_add_node_controls(
 fn render_diagnostics_badge(tb: &mut UiScope<'_>, state: &AnimatorPanelState) {
     tb.branch(
         state.diagnostics.is_empty(),
-        |s| s.status_badge("Valid", Color::rgba(0.20, 0.85, 0.50, 1.0)),
+        |s| s.status_badge("Valid", s.theme().success),
         |s| {
             s.status_badge(
                 format!("{} diag", state.diagnostics.len()),
-                Color::rgba(1.0, 0.84, 0.30, 1.0),
+                s.theme().warning,
             );
         },
     );
