@@ -13,6 +13,8 @@ pub mod assets;
 pub mod ik_cache;
 pub mod pose_3d;
 pub mod root_motion;
+#[cfg(feature = "2d")]
+mod skeleton_2d;
 pub mod step;
 mod step_events;
 
@@ -20,6 +22,8 @@ mod step_events;
 mod pose3d_tests;
 #[cfg(test)]
 mod rig_ik_pipeline_tests;
+#[cfg(all(test, feature = "2d"))]
+mod skeleton_2d_tests;
 #[cfg(test)]
 mod tests;
 

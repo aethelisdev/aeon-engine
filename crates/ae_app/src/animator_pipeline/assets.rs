@@ -6,6 +6,10 @@
 
 #[cfg(feature = "2d")]
 use ae_2d::animation::{CompiledSpriteClip2D, SpriteClip2D, SpriteClipLibrary};
+#[cfg(feature = "2d")]
+use ae_2d::skeleton::{
+    BoneMask2D, SkeletalClip2DAsset, SkeletalClipLibrary2D, Skeleton2D, SpriteMesh2D,
+};
 use ae_animation::{AnimationClipAsset, BlendProfile, ClipAssetLookup, JointMask};
 use ae_animator::{
     AnimatorControllerAsset, AnimatorOverrideAsset, CompileDiagnostic, CompiledAnimatorController,
@@ -15,6 +19,8 @@ use ae_animator::{
 };
 use ae_plugin_api::AssetGuid;
 use std::collections::HashMap;
+#[cfg(feature = "2d")]
+use std::sync::Arc;
 
 /// Authored clip root-motion velocity & yaw rate bound by persistent clip asset GUID (`u64`).
 ///
@@ -73,6 +79,12 @@ pub struct AnimatorAssetStore {
     sprite_libraries: HashMap<AssetGuid, SpriteClipLibrary>,
     #[cfg(feature = "2d")]
     texture_handles: HashMap<u128, ae_plugin_api::AssetHandle>,
+    #[cfg(feature = "2d")]
+    skeletons_2d: HashMap<u128, Arc<Skeleton2D>>,
+    #[cfg(feature = "2d")]
+    skeletal_clips_2d: HashMap<AssetGuid, SkeletalClipLibrary2D>,
+    #[cfg(feature = "2d")]
+    meshes_2d: HashMap<u128, Arc<SpriteMesh2D>>,
 }
 
 impl AnimatorAssetStore {
@@ -326,6 +338,35 @@ impl AnimatorAssetStore {
         self.texture_handles.insert(texture_guid, handle);
     }
 
+    /// Registers a reusable [`Skeleton2D`] hierarchy under its persistent `u128` asset GUID.
+    #[cfg(feature = "2d")]
+    pub fn register_skeleton_2d(&mut self, skeleton_guid: u128, skeleton: Skeleton2D) {
+        self.skeletons_2d.insert(skeleton_guid, Arc::new(skeleton));
+    }
+
+    /// Registers compiled 2D skeletal animation clips and optional bone masks for `controller_guid`.
+    ///
+    /// Unregistered `controller_guid` entries are ignored without panicking.
+    #[cfg(feature = "2d")]
+    pub fn register_skeletal_clips_2d(
+        &mut self,
+        controller_guid: AssetGuid,
+        clips: &[SkeletalClip2DAsset],
+        masks: Vec<BoneMask2D>,
+    ) {
+        let Some(reg) = self.controllers.get(&controller_guid) else {
+            return;
+        };
+        let lib = SkeletalClipLibrary2D::from_controller(&reg.compiled, clips, masks);
+        self.skeletal_clips_2d.insert(controller_guid, lib);
+    }
+
+    /// Registers a triangulated [`SpriteMesh2D`] asset under its persistent `u128` asset GUID.
+    #[cfg(feature = "2d")]
+    pub fn register_sprite_mesh_2d(&mut self, mesh_guid: u128, mesh: SpriteMesh2D) {
+        self.meshes_2d.insert(mesh_guid, Arc::new(mesh));
+    }
+
     /// Resolves a registered controller bundle.
     #[must_use]
     pub fn controller(&self, guid: AssetGuid) -> Option<&RegisteredController> {
@@ -364,6 +405,51 @@ impl AnimatorAssetStore {
         self.texture_handles.get(&texture_guid).copied()
     }
 
+    /// Resolves a registered 2D skeletal hierarchy asset by GUID.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub fn skeleton_2d(&self, skeleton_guid: u128) -> Option<&Arc<Skeleton2D>> {
+        self.skeletons_2d.get(&skeleton_guid)
+    }
+
+    /// Resolves a registered 2D skeletal clip library bound to `controller_guid`.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub fn skeletal_library_2d(
+        &self,
+        controller_guid: AssetGuid,
+    ) -> Option<&SkeletalClipLibrary2D> {
+        self.skeletal_clips_2d.get(&controller_guid)
+    }
+
+    /// Resolves a registered triangulated 2D mesh asset by GUID.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub fn sprite_mesh_2d(&self, mesh_guid: u128) -> Option<&Arc<SpriteMesh2D>> {
+        self.meshes_2d.get(&mesh_guid)
+    }
+
+    /// Resolves a registered 2D skeletal hierarchy asset by GUID.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub fn skeleton_2d(&self, skeleton_guid: u128) -> Option<&Arc<Skeleton2D>> {
+        self.skeletons_2d.get(&skeleton_guid)
+    }
+
+    /// Resolves a registered 2D skeletal clip library bound to `controller_guid`.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub fn skeletal_library_2d(&self, controller_guid: AssetGuid) -> Option<&SkeletalClipLibrary2D> {
+        self.skeletal_clips_2d.get(&controller_guid)
+    }
+
+    /// Resolves a registered triangulated 2D mesh asset by GUID.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub fn sprite_mesh_2d(&self, mesh_guid: u128) -> Option<&Arc<SpriteMesh2D>> {
+        self.meshes_2d.get(&mesh_guid)
+    }
+
     /// Clears transient registered assets while keeping container allocations when resetting worlds.
     pub fn clear(&mut self) {
         self.controllers.clear();
@@ -379,6 +465,9 @@ impl AnimatorAssetStore {
         {
             self.sprite_libraries.clear();
             self.texture_handles.clear();
+            self.skeletons_2d.clear();
+            self.skeletal_clips_2d.clear();
+            self.meshes_2d.clear();
         }
     }
 }

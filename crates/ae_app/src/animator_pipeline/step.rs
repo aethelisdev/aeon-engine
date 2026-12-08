@@ -17,6 +17,11 @@ use super::root_motion::{
     extract_entity_root_motion_isolated,
 };
 #[cfg(feature = "2d")]
+use super::skeleton_2d::{
+    MeshSkin2DEvalJob, collect_mesh_skin_2d_job, evaluate_mesh_skin_2d_worker,
+    merge_mesh_skin_2d_job,
+};
+#[cfg(feature = "2d")]
 use super::step_events::merge_2d_curves_into_snapshot;
 use super::step_events::{populate_read_snapshot, queue_step6_events};
 #[cfg(feature = "2d")]
@@ -24,6 +29,8 @@ use ae_2d::animation::{
     AUTHORED_POS_X, AUTHORED_POS_Y, AUTHORED_ROTATION, AUTHORED_SCALE_X, AUTHORED_SCALE_Y,
     EvaluatedSprite2DPose, SpriteEvaluator2D,
 };
+#[cfg(feature = "2d")]
+use ae_2d::skeleton::{IkScratch2D, SkeletalEvaluator2D};
 use ae_animation::{PoseEvaluator, PoseRuntimeSnapshot, Skeleton, SkinningPalette};
 use ae_animator::{
     AnimatorEvalOutput, CompiledClipOverrideTable, LayerId, MontagePlayRequest, StableNodeId,
@@ -72,6 +79,8 @@ struct EvalJob {
     pose_3d: Option<PoseEvaluator>,
     #[cfg(feature = "2d")]
     pose_2d: EvaluatedSprite2DPose,
+    #[cfg(feature = "2d")]
+    mesh_skin_2d: Option<MeshSkin2DEvalJob>,
 }
 
 /// Owned runtime animation coordinator embedded directly in [`crate::SimulationHost`].
@@ -89,6 +98,8 @@ pub struct AnimatorPipeline {
     skeleton_cache: HashMap<u64, Arc<Skeleton>>,
     last_skeleton_revision: Option<u64>,
     pose_evaluators: HashMap<u64, PoseEvaluator>,
+    #[cfg(feature = "2d")]
+    skeletal_2d_evaluators: HashMap<u64, (SkeletalEvaluator2D, IkScratch2D)>,
     prev_state_guids: HashMap<u64, HashMap<(LayerId, u32), StableNodeId>>,
     pending_script_events: Vec<AnimatorScriptEvent>,
     job_scratch: Vec<EvalJob>,
@@ -203,6 +214,8 @@ impl AnimatorPipeline {
         self.skeleton_cache.clear();
         self.last_skeleton_revision = None;
         self.pose_evaluators.clear();
+        #[cfg(feature = "2d")]
+        self.skeletal_2d_evaluators.clear();
         self.prev_state_guids.clear();
         self.pending_script_events.clear();
         self.job_scratch.clear();
@@ -474,6 +487,15 @@ impl AnimatorPipeline {
             inst.evaluate(&reg.compiled, overrides, montages, eff_dt, &mut eval_output);
 
             let tracker = self.root_motion.snapshot_tracker(entity_bits);
+            #[cfg(feature = "2d")]
+            let mesh_skin_2d = collect_mesh_skin_2d_job(
+                world,
+                entity,
+                entity_bits,
+                assets,
+                skip_visual_apply,
+                &mut self.skeletal_2d_evaluators,
+            );
             self.job_scratch.push(EvalJob {
                 entity_bits,
                 entity,
@@ -491,6 +513,8 @@ impl AnimatorPipeline {
                 pose_3d,
                 #[cfg(feature = "2d")]
                 pose_2d: EvaluatedSprite2DPose::default(),
+                #[cfg(feature = "2d")]
+                mesh_skin_2d,
             });
         }
     }
@@ -510,6 +534,17 @@ impl AnimatorPipeline {
             #[cfg(feature = "2d")]
             if !job.skip_visual_apply {
                 apply_2d_pose_to_entity(world, job.entity, &job.pose_2d, &self.assets);
+            }
+            #[cfg(feature = "2d")]
+            if let Some(sk_job) = job.mesh_skin_2d.take() {
+                merge_mesh_skin_2d_job(
+                    world,
+                    job.entity,
+                    job.entity_bits,
+                    sk_job,
+                    job.skip_visual_apply,
+                    &mut self.skeletal_2d_evaluators,
+                );
             }
 
             let Some(reg) = self.assets.controller(job.controller_guid) else {
@@ -554,6 +589,16 @@ fn run_worker_pose_evaluation(
     if let Some(lib) = assets.sprite_library(job.controller_guid) {
         let mut eval_2d = SpriteEvaluator2D::new();
         eval_2d.evaluate_into(lib, &job.eval_output, &mut job.pose_2d);
+    }
+    #[cfg(feature = "2d")]
+    if let Some(sk_job) = job.mesh_skin_2d.as_mut() {
+        evaluate_mesh_skin_2d_worker(
+            sk_job,
+            assets,
+            job.controller_guid,
+            &job.eval_output,
+            job.skip_visual_apply,
+        );
     }
 
     if let (Some(skel), Some(pe)) = (job.skeleton_3d.as_ref(), job.pose_3d.as_mut()) {
