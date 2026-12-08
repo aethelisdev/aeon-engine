@@ -6,29 +6,37 @@
 //! deterministic ascending `Entity::to_bits()` order, Step-4 fixed-step root motion physics,
 //! Step-5 `alpha`-interpolated & cached IK queries, and Step-6 script callback ordering.
 
-use super::assets::{AnimatorAssetStore, RegisteredController};
+use super::assets::AnimatorAssetStore;
 use super::ik_cache::{IkInterpolationCache, IkPassMetrics};
+use super::pose_3d::{
+    WorkerPose3DParams, capture_combined_snapshot, evaluate_pose_3d_worker,
+    restore_combined_snapshot,
+};
 use super::root_motion::{
     PendingRootMotion, RootMotionAccumulator, RootMotionEntityState, RootMotionEvalContext,
     extract_entity_root_motion_isolated,
 };
 #[cfg(feature = "2d")]
+use super::step_events::merge_2d_curves_into_snapshot;
+use super::step_events::{populate_read_snapshot, queue_step6_events};
+#[cfg(feature = "2d")]
 use ae_2d::animation::{
     AUTHORED_POS_X, AUTHORED_POS_Y, AUTHORED_ROTATION, AUTHORED_SCALE_X, AUTHORED_SCALE_Y,
     EvaluatedSprite2DPose, SpriteEvaluator2D,
 };
+use ae_animation::{PoseEvaluator, PoseRuntimeSnapshot, Skeleton, SkinningPalette};
 use ae_animator::{
     AnimatorEvalOutput, CompiledClipOverrideTable, LayerId, MontagePlayRequest, StableNodeId,
-    StatePhase,
 };
 use ae_ecs::{Entity, World};
 use ae_physics::PhysicsWorld;
-use ae_plugin_api::{Animator, AnimatorCullingMode, AssetGuid, Position, Rotation};
+use ae_plugin_api::{
+    Animator, AnimatorComponentSnapshot, AnimatorCullingMode, AssetGuid, Position, Rotation,
+};
 #[cfg(feature = "2d")]
 use ae_plugin_api::{Scale, SpriteRenderer};
 use ae_scripting::{
-    AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
-    AnimatorScriptEvent, AnimatorStatePhase, EntityAnimatorSnapshot,
+    AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand, AnimatorScriptEvent,
 };
 use ae_transform::glam::{Quat, Vec3};
 use rayon::prelude::*;
@@ -55,11 +63,12 @@ struct EvalJob {
     entity_rot: Quat,
     eff_dt: f32,
     apply_root_motion: bool,
-    #[cfg(feature = "2d")]
     skip_visual_apply: bool,
     eval_output: AnimatorEvalOutput,
     tracker: RootMotionEntityState,
     root_delta: PendingRootMotion,
+    skeleton_3d: Option<Skeleton>,
+    pose_3d: Option<PoseEvaluator>,
     #[cfg(feature = "2d")]
     pose_2d: EvaluatedSprite2DPose,
 }
@@ -76,6 +85,7 @@ pub struct AnimatorPipeline {
     pub root_motion: RootMotionAccumulator,
     /// Step-4 transform snapshot pair and Step-5 interpolated/cached IK probe state.
     pub ik_cache: IkInterpolationCache,
+    pose_evaluators: HashMap<u64, PoseEvaluator>,
     prev_state_guids: HashMap<u64, HashMap<(LayerId, u32), StableNodeId>>,
     pending_script_events: Vec<AnimatorScriptEvent>,
     job_scratch: Vec<EvalJob>,
@@ -179,14 +189,61 @@ impl AnimatorPipeline {
         self.last_metrics
     }
 
-    /// Clears all transient frame queues, cached read/IK/root states when changing modes.
+    /// Clears all transient frame queues, cached read/IK/root/3D-pose states when changing modes.
     pub fn reset_for_mode_transition(&mut self) {
         self.root_motion.clear();
         self.ik_cache.clear();
+        self.pose_evaluators.clear();
         self.prev_state_guids.clear();
         self.pending_script_events.clear();
         self.job_scratch.clear();
         self.last_metrics = AnimatorStepMetrics::default();
+    }
+
+    /// Returns the most recently evaluated 3D [`PoseEvaluator`] state for `entity`, if present.
+    #[must_use]
+    pub fn pose_evaluator_for(&self, entity: Entity) -> Option<&PoseEvaluator> {
+        self.pose_evaluators.get(&entity.to_bits().get())
+    }
+
+    /// Returns the most recently evaluated GPU [`SkinningPalette`] for `entity`, if present.
+    #[must_use]
+    pub fn skinning_palette_for(&self, entity: Entity) -> Option<&SkinningPalette> {
+        self.pose_evaluator_for(entity)
+            .map(PoseEvaluator::skinning_palette)
+    }
+
+    /// Captures a unified [`AnimatorComponentSnapshot`] uniting `ae_animator::AnimatorSnapshot`
+    /// with any active 3D `ae_animation::PoseRuntimeSnapshot`.
+    #[must_use]
+    pub fn capture_animator_snapshot(
+        &self,
+        world: &World,
+        entity: Entity,
+    ) -> Option<AnimatorComponentSnapshot> {
+        let pe = self.pose_evaluators.get(&entity.to_bits().get());
+        world
+            .inspect::<Animator, _>(entity, |anim| capture_combined_snapshot(anim, pe))
+            .ok()
+            .flatten()
+    }
+
+    /// Restores both `Animator` state-machine runtime and 3D `PoseEvaluator` runtime from a unified
+    /// [`AnimatorComponentSnapshot`].
+    pub fn restore_animator_snapshot(
+        &mut self,
+        world: &mut World,
+        entity: Entity,
+        snapshot: &AnimatorComponentSnapshot,
+    ) -> bool {
+        let Ok(anim) = world.get_mut::<Animator>(entity) else {
+            return false;
+        };
+        let pe = self
+            .pose_evaluators
+            .entry(entity.to_bits().get())
+            .or_default();
+        restore_combined_snapshot(anim, Some(pe), snapshot, &self.assets)
     }
 
     fn apply_single_command(&mut self, world: &mut World, cmd: &AnimatorScriptCommand) {
@@ -328,6 +385,10 @@ impl AnimatorPipeline {
                 .map_or(Quat::IDENTITY, |r| {
                     Quat::from_xyzw(r.x, r.y, r.z, r.w).normalize()
                 });
+            let skeleton_3d = assets
+                .has_3d_clips()
+                .then(|| world.get_cloned::<Skeleton>(entity).ok())
+                .flatten();
 
             let Ok(anim) = world.get_mut::<Animator>(entity) else {
                 continue;
@@ -342,9 +403,28 @@ impl AnimatorPipeline {
             let controller_guid = anim.controller_guid;
             let override_guid = anim.override_guid;
             let apply_root_motion = anim.apply_root_motion;
-            #[cfg(feature = "2d")]
             let skip_visual_apply = anim.culling_mode == AnimatorCullingMode::CullUpdateTransforms;
             let eff_dt = anim.effective_dt(dt);
+
+            let pose_3d = if skeleton_3d.is_some() {
+                let mut pe = self
+                    .pose_evaluators
+                    .remove(&entity_bits)
+                    .unwrap_or_else(|| {
+                        let mut created = PoseEvaluator::new();
+                        if let Some(ref snap) = anim.snapshot
+                            && let Some(ref bytes) = snap.pose_runtime_bytes
+                            && let Ok(decoded) = PoseRuntimeSnapshot::from_bytes(bytes)
+                        {
+                            let _ = created.restore_snapshot(&decoded);
+                        }
+                        created
+                    });
+                let _ = &mut pe;
+                Some(pe)
+            } else {
+                None
+            };
 
             let overrides: &CompiledClipOverrideTable = assets
                 .override_table(override_guid)
@@ -372,11 +452,12 @@ impl AnimatorPipeline {
                 entity_rot,
                 eff_dt,
                 apply_root_motion,
-                #[cfg(feature = "2d")]
                 skip_visual_apply,
                 eval_output,
                 tracker,
                 root_delta: PendingRootMotion::default(),
+                skeleton_3d,
+                pose_3d,
                 #[cfg(feature = "2d")]
                 pose_2d: EvaluatedSprite2DPose::default(),
             });
@@ -384,8 +465,11 @@ impl AnimatorPipeline {
     }
 
     fn merge_worker_outputs(&mut self, world: &mut World, read_cache: &mut AnimatorReadCache) {
-        let jobs = std::mem::take(&mut self.job_scratch);
-        for job in &jobs {
+        let mut jobs = std::mem::take(&mut self.job_scratch);
+        for job in &mut jobs {
+            if let Some(pe) = job.pose_3d.take() {
+                self.pose_evaluators.insert(job.entity_bits, pe);
+            }
             self.root_motion.merge_worker_result(
                 job.entity_bits,
                 job.tracker.clone(),
@@ -439,6 +523,26 @@ fn run_worker_pose_evaluation(
     if let Some(lib) = assets.sprite_library(job.controller_guid) {
         let mut eval_2d = SpriteEvaluator2D::new();
         eval_2d.evaluate_into(lib, &job.eval_output, &mut job.pose_2d);
+    }
+
+    if let (Some(skel), Some(pe)) = (job.skeleton_3d.as_ref(), job.pose_3d.as_mut()) {
+        job.root_delta = evaluate_pose_3d_worker(
+            pe,
+            &WorkerPose3DParams {
+                skeleton: skel,
+                controller_guid: job.controller_guid,
+                eval_output: &job.eval_output,
+                overrides,
+                assets,
+                warp_targets: root_motion.warp_targets_for(job.entity_bits),
+                warp_names: Some(&reg.names.warp_names),
+                entity_pos: job.entity_pos,
+                entity_rot: job.entity_rot,
+                apply_root_motion: job.apply_root_motion,
+                dt: job.eff_dt,
+            },
+        );
+        return;
     }
 
     job.root_delta = extract_entity_root_motion_isolated(
@@ -545,170 +649,4 @@ fn capture_prev_state_guids(
             }
         }
     }
-}
-
-fn populate_read_snapshot(
-    inst: &ae_animator::AnimatorInstance,
-    reg: &RegisteredController,
-    eval_output: &AnimatorEvalOutput,
-    snap: &mut EntityAnimatorSnapshot,
-) {
-    for (idx, desc) in reg.compiled.parameters.iter().enumerate() {
-        let name = reg
-            .names
-            .param_name(ae_animator::ParamId(idx as u32))
-            .unwrap_or("");
-        if name.is_empty() {
-            continue;
-        }
-        let pid = ae_animator::ParamId(idx as u32);
-        match desc.default_value {
-            ae_animator::CompiledParamDefault::Bool(_) => {
-                snap.bool_params
-                    .push((name.to_owned(), inst.params.get_bool(pid)));
-            }
-            ae_animator::CompiledParamDefault::Int(_) => {
-                snap.int_params
-                    .push((name.to_owned(), inst.params.get_int(pid)));
-            }
-            ae_animator::CompiledParamDefault::Float { .. } => {
-                snap.float_params
-                    .push((name.to_owned(), inst.params.get_float(pid)));
-            }
-            ae_animator::CompiledParamDefault::Trigger => {
-                snap.bool_params
-                    .push((name.to_owned(), inst.params.get_trigger(pid)));
-            }
-        }
-    }
-
-    for curve in &eval_output.curves {
-        if let Some(name) = reg.names.curve_name(curve.curve_id)
-            && !name.is_empty()
-        {
-            snap.curves.push((name.to_owned(), curve.value));
-        }
-    }
-
-    for (layer_idx, layer_rt) in inst.layers.iter().enumerate() {
-        for frame in &layer_rt.stack {
-            let state_name = frame
-                .machine_id
-                .index()
-                .and_then(|mi| reg.compiled.state_machines.get(mi))
-                .and_then(|m| frame.state_id.index().and_then(|si| m.states.get(si)))
-                .and_then(|s| reg.names.state_names_by_guid.get(&s.guid))
-                .map(String::as_str)
-                .unwrap_or("");
-            if !state_name.is_empty() {
-                snap.active_states
-                    .push((layer_idx as u32, state_name.to_owned()));
-            }
-        }
-    }
-}
-
-#[cfg(feature = "2d")]
-fn merge_2d_curves_into_snapshot(
-    pose: &EvaluatedSprite2DPose,
-    reg: &RegisteredController,
-    snap: &mut EntityAnimatorSnapshot,
-) {
-    for curve in &pose.curves {
-        let Some(name) = reg.names.curve_name(curve.curve_id) else {
-            continue;
-        };
-        if let Some((_, existing)) = snap.curves.iter_mut().find(|(n, _)| n == name) {
-            *existing = curve.value;
-        } else {
-            snap.curves.push((name.to_owned(), curve.value));
-        }
-    }
-}
-
-fn queue_step6_events(
-    entity_bits: u64,
-    eval_output: &AnimatorEvalOutput,
-    inst: &ae_animator::AnimatorInstance,
-    reg: &RegisteredController,
-    prev_guids: Option<&HashMap<(LayerId, u32), StableNodeId>>,
-    out: &mut Vec<AnimatorScriptEvent>,
-) {
-    for trans in &eval_output.transitions {
-        let state_name = resolve_transition_state_name(trans, inst, reg, prev_guids);
-        let phase = match trans.phase {
-            StatePhase::Enter => AnimatorStatePhase::Enter,
-            StatePhase::Exit => AnimatorStatePhase::Exit,
-        };
-        out.push(AnimatorScriptEvent::StateTransition {
-            entity_bits,
-            layer_id: trans.layer_id.0,
-            state_name,
-            state_id: trans.state_id.0,
-            phase,
-        });
-    }
-
-    for ev in &eval_output.events {
-        let event_name = reg.names.event_name(ev.event_id).to_owned();
-        if ev.phase == ae_animator::EventPhase::Point {
-            out.push(AnimatorScriptEvent::PointEvent {
-                entity_bits,
-                event_name,
-                event_id: ev.event_id.0,
-                float_val: ev.float_val,
-                int_val: ev.int_val,
-            });
-        } else {
-            let phase = match ev.phase {
-                ae_animator::EventPhase::Point => AnimationWindowPhase::Point,
-                ae_animator::EventPhase::WindowStart => AnimationWindowPhase::Start,
-                ae_animator::EventPhase::WindowTick => AnimationWindowPhase::Tick,
-                ae_animator::EventPhase::WindowEnd => AnimationWindowPhase::End,
-            };
-            out.push(AnimatorScriptEvent::EventWindow {
-                entity_bits,
-                event_name,
-                event_id: ev.event_id.0,
-                phase,
-                float_val: ev.float_val,
-                int_val: ev.int_val,
-            });
-        }
-    }
-}
-
-fn resolve_transition_state_name(
-    trans: &ae_animator::StateTransitionDispatch,
-    inst: &ae_animator::AnimatorInstance,
-    reg: &RegisteredController,
-    prev_guids: Option<&HashMap<(LayerId, u32), StableNodeId>>,
-) -> String {
-    if trans.phase == StatePhase::Enter
-        && let Some(layer_rt) = trans.layer_id.index().and_then(|i| inst.layers.get(i))
-    {
-        for frame in layer_rt.stack.iter().rev() {
-            if frame.state_id == trans.state_id
-                && let Some(name) = frame
-                    .machine_id
-                    .index()
-                    .and_then(|mi| reg.compiled.state_machines.get(mi))
-                    .and_then(|m| frame.state_id.index().and_then(|si| m.states.get(si)))
-                    .and_then(|s| reg.names.state_names_by_guid.get(&s.guid))
-            {
-                return name.clone();
-            }
-        }
-    } else if trans.phase == StatePhase::Exit
-        && let Some(guid) = prev_guids.and_then(|m| m.get(&(trans.layer_id, trans.state_id.0)))
-        && let Some(name) = reg.names.state_names_by_guid.get(guid)
-    {
-        return name.clone();
-    }
-
-    reg.names
-        .root_state_names
-        .get(&(trans.layer_id, trans.state_id))
-        .cloned()
-        .unwrap_or_default()
 }

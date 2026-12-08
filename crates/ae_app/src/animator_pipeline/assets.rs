@@ -6,6 +6,7 @@
 
 #[cfg(feature = "2d")]
 use ae_2d::animation::SpriteClipLibrary;
+use ae_animation::{AnimationClipAsset, BlendProfile, ClipAssetLookup, JointMask};
 use ae_animator::{
     AnimatorControllerAsset, AnimatorOverrideAsset, CompileDiagnostic, CompiledAnimatorController,
     CompiledClipOverrideTable, CompiledMontage, CurveId, EventId, LayerId, MontageAsset, MontageId,
@@ -64,6 +65,10 @@ pub struct AnimatorAssetStore {
     montages: Vec<CompiledMontage>,
     montage_by_name: HashMap<String, MontageId>,
     clip_root_motion: HashMap<u64, RootMotionClipMotion>,
+    clips_3d: HashMap<u64, AnimationClipAsset>,
+    masks_3d: HashMap<AssetGuid, Vec<JointMask>>,
+    blend_profiles_3d: HashMap<AssetGuid, Vec<BlendProfile>>,
+    morph_counts: HashMap<AssetGuid, usize>,
     #[cfg(feature = "2d")]
     sprite_libraries: HashMap<AssetGuid, SpriteClipLibrary>,
     #[cfg(feature = "2d")]
@@ -204,6 +209,65 @@ impl AnimatorAssetStore {
         self.clip_root_motion.insert(clip_asset_guid, motion);
     }
 
+    /// Registers a 3D `.aeanim` [`AnimationClipAsset`] keyed by `clip.guid.raw()`.
+    pub fn register_clip_3d(&mut self, clip: AnimationClipAsset) {
+        self.clips_3d.insert(clip.guid.0, clip);
+    }
+
+    /// Returns `true` when at least one 3D `.aeanim` clip is registered in this store.
+    #[must_use]
+    pub fn has_3d_clips(&self) -> bool {
+        !self.clips_3d.is_empty()
+    }
+
+    /// Binds per-mask [`JointMask`] definitions indexed by compiled `MaskId` for `controller_guid`.
+    pub fn register_controller_masks(&mut self, controller_guid: AssetGuid, masks: Vec<JointMask>) {
+        self.masks_3d.insert(controller_guid, masks);
+    }
+
+    /// Binds per-profile [`BlendProfile`] definitions indexed by compiled `BlendProfileId`.
+    pub fn register_controller_blend_profiles(
+        &mut self,
+        controller_guid: AssetGuid,
+        profiles: Vec<BlendProfile>,
+    ) {
+        self.blend_profiles_3d.insert(controller_guid, profiles);
+    }
+
+    /// Declares mesh morph-target channel count allocated for 3D pose evaluation on `controller_guid`.
+    pub fn register_controller_morph_count(
+        &mut self,
+        controller_guid: AssetGuid,
+        morph_count: usize,
+    ) {
+        self.morph_counts.insert(controller_guid, morph_count);
+    }
+
+    /// Returns registered [`JointMask`] slice for `controller_guid`.
+    #[must_use]
+    pub fn controller_masks(&self, controller_guid: AssetGuid) -> &[JointMask] {
+        self.masks_3d
+            .get(&controller_guid)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Returns registered [`BlendProfile`] slice for `controller_guid`.
+    #[must_use]
+    pub fn controller_blend_profiles(&self, controller_guid: AssetGuid) -> &[BlendProfile] {
+        self.blend_profiles_3d
+            .get(&controller_guid)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Returns morph-target channel count configured for `controller_guid` (`0` by default).
+    #[must_use]
+    pub fn controller_morph_count(&self, controller_guid: AssetGuid) -> usize {
+        self.morph_counts
+            .get(&controller_guid)
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// Resolves registered root-motion parameters for `clip_asset_guid`.
     #[must_use]
     pub fn root_motion_for_clip(&self, clip_asset_guid: u64) -> Option<RootMotionClipMotion> {
@@ -272,11 +336,21 @@ impl AnimatorAssetStore {
         self.montages.clear();
         self.montage_by_name.clear();
         self.clip_root_motion.clear();
+        self.clips_3d.clear();
+        self.masks_3d.clear();
+        self.blend_profiles_3d.clear();
+        self.morph_counts.clear();
         #[cfg(feature = "2d")]
         {
             self.sprite_libraries.clear();
             self.texture_handles.clear();
         }
+    }
+}
+
+impl ClipAssetLookup for AnimatorAssetStore {
+    fn resolve_clip(&self, asset_guid: u64) -> Option<&AnimationClipAsset> {
+        self.clips_3d.get(&asset_guid)
     }
 }
 

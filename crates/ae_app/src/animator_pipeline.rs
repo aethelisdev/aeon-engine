@@ -11,9 +11,13 @@
 
 pub mod assets;
 pub mod ik_cache;
+pub mod pose_3d;
 pub mod root_motion;
 pub mod step;
+mod step_events;
 
+#[cfg(test)]
+mod pose3d_tests;
 #[cfg(test)]
 mod tests;
 
