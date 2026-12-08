@@ -12,10 +12,12 @@ pub mod cursor_sampler;
 pub mod ik;
 pub mod import_processing;
 pub mod inertialization;
+pub mod motion_matching;
 pub mod motion_warp;
 pub mod player;
 pub mod pose;
 pub mod pose_evaluator;
+pub mod pose_graph;
 pub mod retarget;
 pub mod sampler;
 pub mod secondary_physics;
@@ -24,6 +26,8 @@ pub mod skinning;
 
 #[cfg(test)]
 mod clip_asset_tests;
+#[cfg(test)]
+mod pose_graph_tests;
 #[cfg(test)]
 mod pose_runtime_tests;
 #[cfg(test)]
@@ -62,6 +66,11 @@ pub use inertialization::{
     PoseRuntimeSnapshot, PoseSnapshotError, RootSampleCursorSnapshot, eval_quintic_decay,
     eval_quintic_vec3,
 };
+pub use motion_matching::{
+    FEATURE_BONE_COUNT, MotionBoneFeature, MotionDatabaseEntry, MotionFeatureConfig,
+    MotionMatchResult, MotionMatcherState, MotionMatchingWeights, MotionQuery, PoseDatabase,
+    PoseFeatureVector, TRAJECTORY_POINT_COUNT, TrajectorySamplePoint,
+};
 pub use motion_warp::{
     MotionWarpSolver, MotionWarpTarget, RootMotionDelta, cancel_extracted_root_in_pose,
     extract_root_motion_interval, remaining_track_translation_len,
@@ -74,6 +83,10 @@ pub use pose::{
 };
 pub use pose_evaluator::{
     ClipAssetLookup, PoseEvalBindings, PoseEvalInputs, PoseEvaluator, WarpTargetLookup,
+};
+pub use pose_graph::{
+    CompiledPoseGraph, MAX_SUBGRAPH_DEPTH, PoseGraphAsset, PoseGraphDiagnostic, PoseGraphEvaluator,
+    PoseGraphLibrary, PoseGraphRuntimeContext, PoseNodeId, PoseNodeKind,
 };
 pub use retarget::{
     HumanoidBoneRole, RetargetScratch, RetargetTranslationMode, RigAvatar, RigBoneMapping,

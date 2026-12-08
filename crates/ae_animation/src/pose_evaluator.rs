@@ -12,6 +12,7 @@ use crate::inertialization::{
     InertializationSolver, POSE_RUNTIME_SNAPSHOT_VERSION, PoseRuntimeSnapshot,
     RootSampleCursorSnapshot,
 };
+use crate::motion_matching::MotionQuery;
 use crate::motion_warp::{
     MotionWarpSolver, MotionWarpTarget, RootMotionDelta, cancel_extracted_root_in_pose,
     extract_root_motion_interval,
@@ -20,6 +21,7 @@ use crate::pose::{
     AdditiveMeshScratch, BlendProfile, JointMask, MirrorJointMap, POSE_WEIGHT_EPSILON, PoseBuffer,
     apply_additive_pose, blend_override_masked, finalize_weighted_pose, weighted_accumulate_pose,
 };
+use crate::pose_graph::{PoseGraphEvaluator, PoseGraphLibrary, PoseGraphRuntimeContext};
 use crate::skeleton::Skeleton;
 use crate::skinning::SkinningPalette;
 use ae_animator::{
@@ -61,6 +63,10 @@ pub struct PoseEvalBindings<'a> {
     pub mirror_map: Option<&'a MirrorJointMap>,
     /// Optional runtime `MotionWarping` target resolver.
     pub warp_targets: Option<&'a dyn WarpTargetLookup>,
+    /// Optional free `PoseGraph` + `PoseDatabase` library resolving `PoseGraphSample` nodes.
+    pub pose_graphs: Option<&'a PoseGraphLibrary>,
+    /// Runtime Motion Matching query forwarded to `MotionMatch` nodes inside active pose graphs.
+    pub motion_query: MotionQuery,
 }
 
 /// Per-frame inputs required by [`PoseEvaluator::evaluate_into`].
@@ -116,6 +122,10 @@ pub struct PoseEvaluator {
     next_root_samples: Vec<RootSampleCursorSnapshot>,
     inertializer: InertializationSolver,
     last_root_delta: RootMotionDelta,
+    pose_graph_evaluator: PoseGraphEvaluator,
+    pg_rm_local_trans: Vec3,
+    pg_rm_accum_yaw: f32,
+    pg_rm_total_w: f32,
 }
 
 impl PoseEvaluator {
@@ -260,6 +270,10 @@ impl PoseEvaluator {
         m_count: usize,
         pending_inertial: &mut Option<InertializationRequest>,
     ) {
+        self.pg_rm_local_trans = Vec3::ZERO;
+        self.pg_rm_accum_yaw = 0.0;
+        self.pg_rm_total_w = 0.0;
+
         for (layer_idx, layer) in inputs.eval_output.layers.iter().enumerate() {
             if let Some(req) = layer.inertialization_request {
                 *pending_inertial = Some(req);
@@ -274,7 +288,13 @@ impl PoseEvaluator {
                     self.layer_sample_indices.push(s_idx);
                 }
             }
-            if self.layer_sample_indices.is_empty() {
+            let has_pose_graphs = inputs.bindings.pose_graphs.is_some()
+                && inputs.eval_output.pose_graphs.iter().any(|pg| {
+                    pg.layer_id == layer.layer_id
+                        && pg.weight.is_finite()
+                        && pg.weight > POSE_WEIGHT_EPSILON
+                });
+            if self.layer_sample_indices.is_empty() && !has_pose_graphs {
                 continue;
             }
 
@@ -291,6 +311,41 @@ impl PoseEvaluator {
                     &self.sample_pose,
                     sample.weight,
                 );
+            }
+            if let Some(pg_lib) = inputs.bindings.pose_graphs {
+                for pg in &inputs.eval_output.pose_graphs {
+                    if pg.layer_id != layer.layer_id
+                        || !pg.weight.is_finite()
+                        || pg.weight <= POSE_WEIGHT_EPSILON
+                    {
+                        continue;
+                    }
+                    let pg_rm = self.pose_graph_evaluator.evaluate_into(
+                        pg_lib,
+                        pg.graph_guid,
+                        &PoseGraphRuntimeContext {
+                            skeleton: inputs.skeleton,
+                            morph_count: m_count,
+                            clips: inputs.clips,
+                            dt: inputs.dt,
+                            float_params: &inputs.eval_output.param_scalars,
+                            motion_query: inputs.bindings.motion_query,
+                            apply_root_motion: inputs.apply_root_motion,
+                        },
+                        &mut self.sample_pose,
+                    );
+                    weighted_accumulate_pose(
+                        &mut self.layer_pose,
+                        &mut total_w,
+                        &self.sample_pose,
+                        pg.weight,
+                    );
+                    if inputs.apply_root_motion {
+                        self.pg_rm_local_trans += pg_rm.translation * pg.weight;
+                        self.pg_rm_accum_yaw += pg_rm.yaw_delta_rad() * pg.weight;
+                        self.pg_rm_total_w += pg.weight;
+                    }
+                }
             }
             if total_w <= POSE_WEIGHT_EPSILON {
                 continue;
@@ -426,9 +481,9 @@ impl PoseEvaluator {
     ) -> RootMotionDelta {
         self.next_root_samples.clear();
 
-        let mut local_trans = Vec3::ZERO;
-        let mut accum_yaw = 0.0f32;
-        let mut total_w = 0.0f32;
+        let mut local_trans = self.pg_rm_local_trans;
+        let mut accum_yaw = self.pg_rm_accum_yaw;
+        let mut total_w = self.pg_rm_total_w;
         let mut primary_track: Option<(&AnimationClipAsset, f32)> = None;
 
         for sample in &inputs.eval_output.samples {
