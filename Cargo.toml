@@ -37,6 +37,7 @@ members = [
     "crates/ae_2d/ae-2d-render",
     "crates/ae_2d/ae-2d-physics",
     "crates/ae_2d/ae-2d-animation",
+    "crates/ae_2d/ae-2d-skeleton",
     "crates/ae_2d/ae_2d",
     "crates/ae_launcher",
     "crates/ae_mcp",
@@ -105,6 +106,7 @@ ae_app = { path = "crates/ae_app" }
 ae-2d-render = { path = "crates/ae_2d/ae-2d-render" }
 ae-2d-physics = { path = "crates/ae_2d/ae-2d-physics" }
 ae-2d-animation = { path = "crates/ae_2d/ae-2d-animation" }
+ae-2d-skeleton = { path = "crates/ae_2d/ae-2d-skeleton" }
 ae_2d = { path = "crates/ae_2d/ae_2d" }
 ae_animator = { path = "crates/ae_animator" }
 ae_camera = { path = "crates/ae_camera" }

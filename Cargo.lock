@@ -76,6 +76,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ae-2d-skeleton"
+version = "0.1.0"
+dependencies = [
+ "ae_animator",
+ "serde",
+]
+
+[[package]]
 name = "ae_2d"
 version = "0.1.0"
 dependencies = [
@@ -83,6 +91,7 @@ dependencies = [
  "ae-2d-core",
  "ae-2d-physics",
  "ae-2d-render",
+ "ae-2d-skeleton",
  "ae_camera",
  "ae_ecs",
  "ae_plugin_api",
