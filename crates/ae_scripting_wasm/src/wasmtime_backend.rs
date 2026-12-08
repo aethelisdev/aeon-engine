@@ -4,13 +4,9 @@
 //! Optional native-JIT WebAssembly backend (`backend-wasmtime`) powered by Cranelift with
 //! bounded virtual-memory reservations preventing `vm.max_map_count` exhaustion.
 
-pub mod animator_hooks;
 pub mod engine;
 pub mod instance;
 pub mod linker;
-pub mod linker_animator;
-pub mod linker_gameplay;
-pub mod linker_transforms;
 pub mod trap_trace;
 
 #[cfg(test)]

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Backend-agnostic `"aeon"` C-ABI import binding macros and shared animator hook helpers shared
+//! across `WasmiBackend` and `WasmtimeBackend` without duplicating host bindings.
+
+pub mod animator_hooks;
+pub mod query_bindings;
+pub mod sync_bindings;
+
+pub use animator_hooks::encode_window_phase;

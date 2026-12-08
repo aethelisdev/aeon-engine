@@ -741,3 +741,17 @@ fn poll_future_with_exchange<F: Future>(
         }
     }
 }
+
+crate::impl_wasm_animator_hooks!(
+    instance: WasmtimeInstance,
+    func_ref: clone,
+    entity_bits: |this| this.runner.entity_bits,
+    write_scratch: |this, bytes| this.runner.write_to_scratch(bytes),
+    get_event: |this| this.exports.on_animation_event.clone(),
+    get_window: |this| this.exports.on_animation_event_window.clone(),
+    get_enter: |this| this.exports.on_state_enter.clone(),
+    get_exit: |this| this.exports.on_state_exit.clone(),
+    run_resumable: |this, func, params, ctx, export| {
+        this.runner.run_resumable(&func, params, ctx, export)
+    }
+);

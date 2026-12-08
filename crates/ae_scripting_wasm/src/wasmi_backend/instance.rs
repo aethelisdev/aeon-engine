@@ -766,3 +766,15 @@ fn host_query_result_to_vals(res: HostQueryResult) -> ResumeVals {
         HostQueryResult::F32(v) => ResumeVals::One([Val::F32(v.into())]),
     }
 }
+
+crate::impl_wasm_animator_hooks!(
+    instance: WasmiInstance,
+    func_ref: copy,
+    entity_bits: |this| this.entity_bits,
+    write_scratch: |this, bytes| this.write_to_scratch(bytes),
+    get_event: |this| this.exports.on_animation_event,
+    get_window: |this| this.exports.on_animation_event_window,
+    get_enter: |this| this.exports.on_state_enter,
+    get_exit: |this| this.exports.on_state_exit,
+    run_resumable: |this, func, params, ctx, export| this.run_resumable(func, params, ctx, export)
+);

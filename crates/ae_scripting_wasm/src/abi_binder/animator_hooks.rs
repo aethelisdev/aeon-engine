@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Shared Step-6 animator export encoding and hook invocation macro eliminating duplicated
+//! `animator_hooks.rs` logic across `WasmiBackend` and `WasmtimeBackend`.
+
+use ae_animator::EventPhase;
+
+/// Encodes [`EventPhase`] into the canonical C-ABI window phase integer passed to guest exports.
+#[must_use]
+pub const fn encode_window_phase(phase: EventPhase) -> u32 {
+    match phase {
+        EventPhase::Point | EventPhase::WindowStart => 0,
+        EventPhase::WindowTick => 1,
+        EventPhase::WindowEnd => 2,
+    }
+}
+
+/// Implements shared Step-6 animator export dispatchers (`dispatch_animation_event`,
+/// `dispatch_animation_event_window`, `dispatch_animator_state_change`) for any WASM backend
+/// instance struct.
+#[macro_export]
+macro_rules! impl_wasm_animator_hooks {
+    (
+        instance: $inst_ty:ty,
+        func_ref: $fn_mode:ident,
+        entity_bits: |$e_self:ident| $e_bits:expr,
+        write_scratch: |$s_self:ident, $s_bytes:ident| $write_fn:expr,
+        get_event: |$ge_self:ident| $get_event:expr,
+        get_window: |$gw_self:ident| $get_window:expr,
+        get_enter: |$gn_self:ident| $get_enter:expr,
+        get_exit: |$gx_self:ident| $get_exit:expr,
+        run_resumable: |$r_self:ident, $r_func:ident, $r_params:ident, $r_ctx:ident, $r_export:ident| $run_fn:expr
+    ) => {
+        impl $inst_ty {
+            fn write_name_to_scratch_or_empty(&mut self, name: &str) -> (i32, i32) {
+                if name.is_empty() {
+                    return (0, 0);
+                }
+                let $s_bytes = name.as_bytes();
+                let $s_self = self;
+                if let Some(ptr) = $write_fn {
+                    (ptr, i32::try_from($s_bytes.len()).unwrap_or(0))
+                } else {
+                    (0, 0)
+                }
+            }
+
+            pub(super) fn dispatch_animation_event(
+                &mut self,
+                event_name: &str,
+                event_id: u32,
+                float_val: f32,
+                int_val: i32,
+                $r_ctx: &mut ae_scripting::ScriptHostContext<'_>,
+            ) -> Result<(), String> {
+                let $ge_self = &*self;
+                let Some($r_func) = $get_event else {
+                    return Ok(());
+                };
+                let (ptr, len) = self.write_name_to_scratch_or_empty(event_name);
+                let $e_self = &*self;
+                let $r_params = ($e_bits, event_id, ptr, len, float_val, int_val);
+                let $r_export = $crate::abi_contract::EXPORT_ON_ANIMATION_EVENT;
+                let $r_self = self;
+                $run_fn
+            }
+
+            pub(super) fn dispatch_animation_event_window(
+                &mut self,
+                event_name: &str,
+                event_id: u32,
+                phase: ae_animator::EventPhase,
+                float_val: f32,
+                int_val: i32,
+                $r_ctx: &mut ae_scripting::ScriptHostContext<'_>,
+            ) -> Result<(), String> {
+                let $gw_self = &*self;
+                let Some($r_func) = $get_window else {
+                    return Ok(());
+                };
+                let phase_u32 = $crate::abi_binder::encode_window_phase(phase);
+                let (ptr, len) = self.write_name_to_scratch_or_empty(event_name);
+                let $e_self = &*self;
+                let $r_params = ($e_bits, event_id, phase_u32, ptr, len, float_val, int_val);
+                let $r_export = $crate::abi_contract::EXPORT_ON_ANIMATION_EVENT_WINDOW;
+                let $r_self = self;
+                $run_fn
+            }
+
+            pub(super) fn dispatch_animator_state_change(
+                &mut self,
+                layer_id: u32,
+                state_name: &str,
+                state_id: u32,
+                entering: bool,
+                $r_ctx: &mut ae_scripting::ScriptHostContext<'_>,
+            ) -> Result<(), String> {
+                let (func_opt, $r_export) = if entering {
+                    let $gn_self = &*self;
+                    ($get_enter, $crate::abi_contract::EXPORT_ON_STATE_ENTER)
+                } else {
+                    let $gx_self = &*self;
+                    ($get_exit, $crate::abi_contract::EXPORT_ON_STATE_EXIT)
+                };
+                let Some($r_func) = func_opt else {
+                    return Ok(());
+                };
+                let (ptr, len) = self.write_name_to_scratch_or_empty(state_name);
+                let $e_self = &*self;
+                let $r_params = ($e_bits, layer_id, state_id, ptr, len);
+                let $r_self = self;
+                $run_fn
+            }
+        }
+    };
+}

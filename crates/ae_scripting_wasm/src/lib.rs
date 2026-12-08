@@ -7,6 +7,8 @@
 //! transform exchange, `"name"` custom section parsing, VM-agnostic host dispatch, and
 //! feature-isolated interpreter (`backend-wasmi`) execution.
 
+#[cfg(any(feature = "backend-wasmi", feature = "backend-wasmtime"))]
+pub(crate) mod abi_binder;
 pub mod abi_contract;
 pub mod host_dispatch;
 #[cfg(feature = "live-compiler")]

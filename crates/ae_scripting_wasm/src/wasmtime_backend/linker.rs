@@ -5,9 +5,8 @@
 //! staging helpers delegating 100% of query/mutation semantics to `host_dispatch`.
 
 use super::instance::WasmtimeStoreState;
-use super::{linker_animator, linker_gameplay, linker_transforms};
-use crate::abi_contract::{AEON_IMPORT_MODULE, EXPORT_MEMORY, read_guest_bytes, write_guest_bytes};
-use crate::host_dispatch::{HostQueryResult, HostStateBuffer, HostWorldQuery, Vec3CommandKind};
+use crate::abi_contract::{EXPORT_MEMORY, read_guest_bytes, write_guest_bytes};
+use crate::host_dispatch::{HostQueryResult, HostStateBuffer, HostWorldQuery};
 use crate::types::{BatchTransformEntry, WasmRaycastHit, WasmSandboxLimits};
 use core::future::Future;
 use core::pin::Pin;
@@ -63,30 +62,6 @@ pub(super) fn caller_memory<T>(caller: &mut Caller<'_, T>) -> Result<Memory, Err
         .get_export(EXPORT_MEMORY)
         .and_then(Extern::into_memory)
         .ok_or_else(|| Error::msg("WASM module must export linear memory 'memory'"))
-}
-
-pub(super) fn bind_vec3_mut(
-    linker: &mut Linker<WasmtimeStoreState>,
-    name: &str,
-    kind: Vec3CommandKind,
-) -> Result<(), String> {
-    linker
-        .func_wrap(
-            AEON_IMPORT_MODULE,
-            name,
-            move |mut caller: Caller<'_, WasmtimeStoreState>,
-                  entity_bits: u64,
-                  x: f32,
-                  y: f32,
-                  z: f32| {
-                caller
-                    .data_mut()
-                    .host
-                    .queue_vec3_cmd(kind, entity_bits, [x, y, z]);
-            },
-        )
-        .map(|_| ())
-        .map_err(|e| e.to_string())
 }
 
 enum StagedWriteBack {
@@ -541,6 +516,10 @@ fn apply_write_back(
     }
 }
 
+pub(super) async fn await_unit(caller: Caller<'_, WasmtimeStoreState>, query: HostWorldQuery) {
+    let _ = await_world_query(caller, query).await;
+}
+
 pub(super) async fn await_i32(
     caller: Caller<'_, WasmtimeStoreState>,
     query: HostWorldQuery,
@@ -574,8 +553,20 @@ pub(super) async fn await_f32(
 /// Registers every `"aeon"` C-ABI import function on a fresh `Linker<WasmtimeStoreState>`.
 pub fn build_wasmtime_linker(engine: &Engine) -> Result<Linker<WasmtimeStoreState>, String> {
     let mut linker = Linker::new(engine);
-    linker_transforms::bind(&mut linker)?;
-    linker_gameplay::bind(&mut linker)?;
-    linker_animator::bind(&mut linker)?;
+    crate::bind_aeon_sync_imports!(
+        linker: &mut linker,
+        caller: Caller,
+        error: Error,
+        state: WasmtimeStoreState,
+        caller_memory: caller_memory
+    )?;
+    crate::bind_aeon_query_imports!(
+        backend: wasmtime,
+        linker: &mut linker,
+        await_unit: await_unit,
+        await_i32: await_i32,
+        await_i64: await_i64,
+        await_f32: await_f32
+    )?;
     Ok(linker)
 }

@@ -312,6 +312,7 @@ fn run_backend_animator_suite(backend: Box<dyn ScriptBackend>) {
     assert_eq!(exit_pos, Position::new(2.0, 55.0, -1.0));
 }
 
+#[cfg(feature = "backend-wasmi")]
 #[test]
 fn test_wasmi_animator_api_and_callbacks() {
     run_backend_animator_suite(Box::new(crate::WasmiBackend::new()));
