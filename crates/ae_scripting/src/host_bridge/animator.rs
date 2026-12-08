@@ -466,11 +466,24 @@ impl AnimatorReadCache {
         }
     }
 
+    /// Removes cached entries whose keys are absent from `sorted_active_bits` while preserving
+    /// active entity `String` and `Vec` heap allocations across steady frames.
+    pub fn retain_sorted_entities(&mut self, sorted_active_bits: &[u64]) {
+        self.by_entity
+            .retain(|bits, _| sorted_active_bits.binary_search(bits).is_ok());
+    }
+
     /// Returns a cleared or newly inserted mutable snapshot buffer for `entity_bits`.
     pub fn entry_mut(&mut self, entity_bits: u64) -> &mut EntityAnimatorSnapshot {
         let entry = self.by_entity.entry(entity_bits).or_default();
         entry.clear();
         entry
+    }
+
+    /// Returns an existing mutable snapshot buffer for `entity_bits` without clearing `String`
+    /// heap allocations so steady-frame updates overwrite parameter slots in-place.
+    pub fn entry_reused_mut(&mut self, entity_bits: u64) -> &mut EntityAnimatorSnapshot {
+        self.by_entity.entry(entity_bits).or_default()
     }
 
     /// Reads boolean parameter `param_name` on `entity_bits`, if bound.

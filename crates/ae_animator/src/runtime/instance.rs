@@ -201,6 +201,7 @@ impl AnimatorInstance {
             self.frame_counter = (self.frame_counter + 1) % interval;
             if !step_due {
                 // Replay cached pose/layers/curves while draining only immediate queued events.
+                out.pose_reused_from_cache = true;
                 out.layers
                     .extend_from_slice(&self.last_cached_output.layers);
                 out.samples

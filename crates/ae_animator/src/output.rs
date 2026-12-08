@@ -173,6 +173,8 @@ pub struct AnimatorEvalOutput {
     pub events: Vec<EventDispatch>,
     /// State entry and exit notifications emitted on this frame.
     pub transitions: Vec<StateTransitionDispatch>,
+    /// True when LOD frame skipping (`update_interval > 1`) replayed cached state outputs without advancing clips.
+    pub pose_reused_from_cache: bool,
 }
 
 impl AnimatorEvalOutput {
@@ -186,5 +188,6 @@ impl AnimatorEvalOutput {
         self.warp_windows.clear();
         self.events.clear();
         self.transitions.clear();
+        self.pose_reused_from_cache = false;
     }
 }

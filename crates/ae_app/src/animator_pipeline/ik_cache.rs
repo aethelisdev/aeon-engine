@@ -120,6 +120,7 @@ pub struct IkInterpolationCache {
     snapshots: HashMap<u64, TransformSnapshot>,
     ik_states: HashMap<u64, EntityIkState>,
     biped_configs: HashMap<u64, BipedPelvisIkParams>,
+    entities_scratch: Vec<(u64, Entity, bool)>,
     last_metrics: IkPassMetrics,
 }
 
@@ -148,6 +149,12 @@ impl IkInterpolationCache {
     /// Removes registered bipedal IK settings for `entity`.
     pub fn unregister_biped_ik(&mut self, entity: Entity) {
         self.biped_configs.remove(&entity.to_bits().get());
+    }
+
+    /// Returns whether bipedal pelvis/feet IK is registered for `entity_bits`.
+    #[must_use]
+    pub fn has_biped_ik(&self, entity_bits: u64) -> bool {
+        self.biped_configs.contains_key(&entity_bits)
     }
 
     /// Snapshots entity positions and orientations before a fixed physics step executes.
@@ -253,16 +260,19 @@ impl IkInterpolationCache {
         pose_evaluators: &mut HashMap<u64, PoseEvaluator>,
     ) -> IkPassMetrics {
         let mut metrics = IkPassMetrics::default();
-        let mut entities: Vec<(u64, Entity, bool)> = world
-            .query::<(Entity, &Animator)>()
-            .iter()
-            .map(|(entity, anim)| {
-                let skip = !anim.enabled
-                    || anim.skip_ik_pass
-                    || anim.culling_mode != AnimatorCullingMode::AlwaysAnimate;
-                (entity.to_bits().get(), entity, skip)
-            })
-            .collect();
+        let mut entities = std::mem::take(&mut self.entities_scratch);
+        entities.clear();
+        entities.extend(
+            world
+                .query::<(Entity, &Animator)>()
+                .iter()
+                .map(|(entity, anim)| {
+                    let skip = !anim.enabled
+                        || anim.skip_ik_pass
+                        || anim.culling_mode != AnimatorCullingMode::AlwaysAnimate;
+                    (entity.to_bits().get(), entity, skip)
+                }),
+        );
         entities.sort_unstable_by_key(|(bits, _, _)| *bits);
 
         let threshold = if self.config.move_threshold_m.is_finite() {
@@ -275,7 +285,7 @@ impl IkInterpolationCache {
         let max_dist = self.config.probe_max_distance_m.max(0.1);
         let mut ik_scratch = IkSolveScratch::default();
 
-        for (bits, entity, skip_lod) in entities {
+        for &(bits, entity, skip_lod) in &entities {
             if skip_lod {
                 metrics.entities_skipped_lod += 1;
                 continue;
@@ -340,6 +350,7 @@ impl IkInterpolationCache {
             }
         }
 
+        self.entities_scratch = entities;
         self.last_metrics = metrics;
         metrics
     }

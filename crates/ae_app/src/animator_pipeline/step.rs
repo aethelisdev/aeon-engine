@@ -72,6 +72,7 @@ struct EvalJob {
     eff_dt: f32,
     apply_root_motion: bool,
     skip_visual_apply: bool,
+    skip_ik_for_lod_pose: bool,
     eval_output: AnimatorEvalOutput,
     tracker: RootMotionEntityState,
     root_delta: PendingRootMotion,
@@ -83,6 +84,8 @@ struct EvalJob {
     #[cfg(feature = "2d")]
     mesh_skin_2d: Option<MeshSkin2DEvalJob>,
 }
+
+type EntityPrevStateGuids = Vec<((LayerId, u32), StableNodeId)>;
 
 /// Owned runtime animation coordinator embedded directly in [`crate::SimulationHost`].
 ///
@@ -102,9 +105,12 @@ pub struct AnimatorPipeline {
     motion_queries: HashMap<u64, MotionQuery>,
     #[cfg(feature = "2d")]
     skeletal_2d_evaluators: HashMap<u64, (SkeletalEvaluator2D, IkScratch2D)>,
-    prev_state_guids: HashMap<u64, HashMap<(LayerId, u32), StableNodeId>>,
+    prev_state_guids: HashMap<u64, EntityPrevStateGuids>,
     pending_script_events: Vec<AnimatorScriptEvent>,
+    ordered_entities_scratch: Vec<(u64, Entity)>,
+    active_read_bits_scratch: Vec<u64>,
     job_scratch: Vec<EvalJob>,
+    job_pool: Vec<EvalJob>,
     last_metrics: AnimatorStepMetrics,
 }
 
@@ -132,12 +138,17 @@ impl AnimatorPipeline {
         dt: f32,
     ) {
         self.pending_script_events.clear();
-        self.job_scratch.clear();
-        read_cache.clear_entries();
+        while let Some(mut old_job) = self.job_scratch.pop() {
+            old_job.skeleton_3d = None;
+            old_job.pose_3d = None;
+            old_job.eval_output.clear();
+            self.job_pool.push(old_job);
+        }
 
         self.collect_and_step_controllers(world, dt);
 
         if self.job_scratch.is_empty() {
+            read_cache.clear_entries();
             self.last_metrics.entities_evaluated = 0;
             self.last_metrics.step6_events_emitted = 0;
             return;
@@ -221,7 +232,10 @@ impl AnimatorPipeline {
         self.skeletal_2d_evaluators.clear();
         self.prev_state_guids.clear();
         self.pending_script_events.clear();
+        self.ordered_entities_scratch.clear();
+        self.active_read_bits_scratch.clear();
         self.job_scratch.clear();
+        self.job_pool.clear();
         self.last_metrics = AnimatorStepMetrics::default();
     }
 
@@ -397,11 +411,14 @@ impl AnimatorPipeline {
     }
 
     fn collect_and_step_controllers(&mut self, world: &mut World, dt: f32) {
-        let mut ordered_entities: Vec<(u64, Entity)> = world
-            .query::<(Entity, &Animator)>()
-            .iter()
-            .map(|(entity, _)| (entity.to_bits().get(), entity))
-            .collect();
+        let mut ordered_entities = std::mem::take(&mut self.ordered_entities_scratch);
+        ordered_entities.clear();
+        ordered_entities.extend(
+            world
+                .query::<(Entity, &Animator)>()
+                .iter()
+                .map(|(entity, _)| (entity.to_bits().get(), entity)),
+        );
         ordered_entities.sort_unstable_by_key(|(bits, _)| *bits);
 
         let assets = &self.assets;
@@ -420,7 +437,7 @@ impl AnimatorPipeline {
             }
         }
 
-        for (entity_bits, entity) in ordered_entities {
+        for &(entity_bits, entity) in &ordered_entities {
             let entity_pos = world
                 .get_copied::<Position>(entity)
                 .map_or(Vec3::ZERO, |p| Vec3::new(p.x, p.y, p.z));
@@ -457,6 +474,8 @@ impl AnimatorPipeline {
             let override_guid = anim.override_guid;
             let apply_root_motion = anim.apply_root_motion;
             let skip_visual_apply = anim.culling_mode == AnimatorCullingMode::CullUpdateTransforms;
+            let skip_ik_for_lod_pose =
+                anim.skip_ik_pass || !self.ik_cache.has_biped_ik(entity_bits);
             let eff_dt = anim.effective_dt(dt);
 
             let pose_3d = if skeleton_3d.is_some() {
@@ -492,7 +511,13 @@ impl AnimatorPipeline {
                 &mut self.prev_state_guids,
             );
 
-            let mut eval_output = AnimatorEvalOutput::default();
+            let mut eval_output =
+                self.job_pool
+                    .pop()
+                    .map_or_else(AnimatorEvalOutput::default, |mut pooled| {
+                        pooled.eval_output.clear();
+                        pooled.eval_output
+                    });
             inst.evaluate(&reg.compiled, overrides, montages, eff_dt, &mut eval_output);
 
             let tracker = self.root_motion.snapshot_tracker(entity_bits);
@@ -515,6 +540,7 @@ impl AnimatorPipeline {
                 eff_dt,
                 apply_root_motion,
                 skip_visual_apply,
+                skip_ik_for_lod_pose,
                 eval_output,
                 tracker,
                 root_delta: PendingRootMotion::default(),
@@ -531,10 +557,12 @@ impl AnimatorPipeline {
                 mesh_skin_2d,
             });
         }
+        self.ordered_entities_scratch = ordered_entities;
     }
 
     fn merge_worker_outputs(&mut self, world: &mut World, read_cache: &mut AnimatorReadCache) {
         let mut jobs = std::mem::take(&mut self.job_scratch);
+        self.active_read_bits_scratch.clear();
         for job in &mut jobs {
             if let Some(pe) = job.pose_3d.take() {
                 self.pose_evaluators.insert(job.entity_bits, pe);
@@ -567,7 +595,8 @@ impl AnimatorPipeline {
             if let Ok(anim) = world.get_mut::<Animator>(job.entity)
                 && let Some(ref inst) = anim.runtime
             {
-                let snap = read_cache.entry_mut(job.entity_bits);
+                self.active_read_bits_scratch.push(job.entity_bits);
+                let snap = read_cache.entry_reused_mut(job.entity_bits);
                 populate_read_snapshot(inst, reg, &job.eval_output, snap);
                 #[cfg(feature = "2d")]
                 merge_2d_curves_into_snapshot(&job.pose_2d, reg, snap);
@@ -577,11 +606,14 @@ impl AnimatorPipeline {
                     &job.eval_output,
                     inst,
                     reg,
-                    self.prev_state_guids.get(&job.entity_bits),
+                    self.prev_state_guids
+                        .get(&job.entity_bits)
+                        .map(Vec::as_slice),
                     &mut self.pending_script_events,
                 );
             }
         }
+        read_cache.retain_sorted_entities(&self.active_read_bits_scratch);
         self.job_scratch = jobs;
     }
 }
@@ -616,6 +648,14 @@ fn run_worker_pose_evaluation(
     }
 
     if let (Some(skel), Some(pe)) = (job.skeleton_3d.as_ref(), job.pose_3d.as_mut()) {
+        if job.eval_output.pose_reused_from_cache
+            && !job.apply_root_motion
+            && job.skip_ik_for_lod_pose
+            && pe.skinning_palette().len() == skel.len()
+        {
+            job.root_delta = PendingRootMotion::default();
+            return;
+        }
         job.root_delta = evaluate_pose_3d_worker(
             pe,
             &WorkerPose3DParams {
@@ -722,7 +762,7 @@ fn capture_prev_state_guids(
     entity_bits: u64,
     layers: &[ae_animator::LayerRuntime],
     compiled: &ae_animator::CompiledAnimatorController,
-    prev_map: &mut HashMap<u64, HashMap<(LayerId, u32), StableNodeId>>,
+    prev_map: &mut HashMap<u64, EntityPrevStateGuids>,
 ) {
     let entry = prev_map.entry(entity_bits).or_default();
     entry.clear();
@@ -736,7 +776,7 @@ fn capture_prev_state_guids(
                 .and_then(|m| frame.state_id.index().and_then(|si| m.states.get(si)))
                 .map(|s| s.guid)
             {
-                entry.insert((lid, frame.state_id.0), state_guid);
+                entry.push(((lid, frame.state_id.0), state_guid));
             }
         }
     }

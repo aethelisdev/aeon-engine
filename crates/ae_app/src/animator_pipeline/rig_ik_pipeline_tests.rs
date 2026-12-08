@@ -482,21 +482,23 @@ fn crowd_500_characters_100_bones_lod_and_budget_profile_test7() {
     let _ = pipeline.run_step5_ik_pass(&world, &physics, 1.0);
 
     let t0 = std::time::Instant::now();
+    let mut ik_total_us = 0u128;
     for _ in 0..4 {
         pipeline.evaluate_and_merge(&mut world, &mut read_cache, 1.0 / 60.0);
         let ik_t0 = std::time::Instant::now();
         let ik = pipeline.run_step5_ik_pass(&world, &physics, 1.0);
-        let _ik_us = ik_t0.elapsed().as_micros();
+        ik_total_us += ik_t0.elapsed().as_micros();
         assert_eq!(ik.entities_skipped_lod, 200);
         assert!(ik.raycasts_executed <= pipeline.ik_cache.config.ik_raycast_budget);
     }
     let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / 4.0;
+    let avg_ik_us = ik_total_us as f64 / 4.0;
     #[cfg(not(debug_assertions))]
     assert!(
         avg_ms <= 2.5,
         "500x100 crowd avg frame wall-time {avg_ms:.3} ms exceeded 2.5 ms release budget"
     );
-    let _ = avg_ms;
+    let _ = (avg_ms, avg_ik_us);
 
     assert_eq!(pipeline.last_metrics().entities_evaluated, 500);
     let pal = pipeline
