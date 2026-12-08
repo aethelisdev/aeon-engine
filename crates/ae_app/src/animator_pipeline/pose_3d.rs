@@ -7,8 +7,8 @@
 use super::assets::AnimatorAssetStore;
 use super::root_motion::{EntityWarpTargets, PendingRootMotion};
 use ae_animation::{
-    MotionWarpTarget, PoseEvalBindings, PoseEvalInputs, PoseEvaluator, PoseRuntimeSnapshot,
-    Skeleton, WarpTargetLookup,
+    MotionQuery, MotionWarpTarget, PoseEvalBindings, PoseEvalInputs, PoseEvaluator,
+    PoseRuntimeSnapshot, Skeleton, WarpTargetLookup,
 };
 use ae_animator::{AnimatorEvalOutput, CompiledClipOverrideTable, WarpTargetId};
 use ae_plugin_api::{Animator, AnimatorComponentSnapshot, AssetGuid};
@@ -54,6 +54,7 @@ pub(super) struct WorkerPose3DParams<'a> {
     pub(super) entity_rot: Quat,
     pub(super) apply_root_motion: bool,
     pub(super) dt: f32,
+    pub(super) motion_query: MotionQuery,
 }
 
 /// Evaluates 3D pose buffers, inertialization, root-motion delta extraction, `MotionWarpSolver`,
@@ -79,6 +80,8 @@ pub(super) fn evaluate_pose_3d_worker(
                 .controller_blend_profiles(params.controller_guid),
             mirror_map: None,
             warp_targets: Some(&warp_lookup),
+            pose_graphs: Some(params.assets.pose_graph_library()),
+            motion_query: params.motion_query,
         },
         entity_pos: params.entity_pos,
         entity_rot: params.entity_rot,

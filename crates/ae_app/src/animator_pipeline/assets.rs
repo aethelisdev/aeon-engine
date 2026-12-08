@@ -10,7 +10,9 @@ use ae_2d::animation::{CompiledSpriteClip2D, SpriteClip2D, SpriteClipLibrary};
 use ae_2d::skeleton::{
     BoneMask2D, SkeletalClip2DAsset, SkeletalClipLibrary2D, Skeleton2D, SpriteMesh2D,
 };
-use ae_animation::{AnimationClipAsset, BlendProfile, ClipAssetLookup, JointMask};
+use ae_animation::{
+    AnimationClipAsset, BlendProfile, ClipAssetLookup, JointMask, PoseGraphLibrary,
+};
 use ae_animator::{
     AnimatorControllerAsset, AnimatorOverrideAsset, CompileDiagnostic, CompiledAnimatorController,
     CompiledClipOverrideTable, CompiledMontage, CurveId, EventId, LayerId, MontageAsset, MontageId,
@@ -75,6 +77,7 @@ pub struct AnimatorAssetStore {
     masks_3d: HashMap<AssetGuid, Vec<JointMask>>,
     blend_profiles_3d: HashMap<AssetGuid, Vec<BlendProfile>>,
     morph_counts: HashMap<AssetGuid, usize>,
+    pose_graphs: PoseGraphLibrary,
     #[cfg(feature = "2d")]
     sprite_libraries: HashMap<AssetGuid, SpriteClipLibrary>,
     #[cfg(feature = "2d")]
@@ -230,6 +233,23 @@ impl AnimatorAssetStore {
     #[must_use]
     pub fn has_3d_clips(&self) -> bool {
         !self.clips_3d.is_empty()
+    }
+
+    /// Returns `true` when either 3D `.aeanim` clips or compiled [`PoseGraphLibrary`] graphs exist.
+    #[must_use]
+    pub fn has_3d_pose_assets(&self) -> bool {
+        !self.clips_3d.is_empty() || self.pose_graphs.graph_count() > 0
+    }
+
+    /// Read-only access to registered 3D free pose graphs, Motion Matching databases, and masks.
+    #[must_use]
+    pub fn pose_graph_library(&self) -> &PoseGraphLibrary {
+        &self.pose_graphs
+    }
+
+    /// Mutable access to register compiled 3D pose graphs, Motion Matching databases, and masks.
+    pub fn pose_graph_library_mut(&mut self) -> &mut PoseGraphLibrary {
+        &mut self.pose_graphs
     }
 
     /// Binds per-mask [`JointMask`] definitions indexed by compiled `MaskId` for `controller_guid`.
@@ -429,27 +449,6 @@ impl AnimatorAssetStore {
         self.meshes_2d.get(&mesh_guid)
     }
 
-    /// Resolves a registered 2D skeletal hierarchy asset by GUID.
-    #[cfg(feature = "2d")]
-    #[must_use]
-    pub fn skeleton_2d(&self, skeleton_guid: u128) -> Option<&Arc<Skeleton2D>> {
-        self.skeletons_2d.get(&skeleton_guid)
-    }
-
-    /// Resolves a registered 2D skeletal clip library bound to `controller_guid`.
-    #[cfg(feature = "2d")]
-    #[must_use]
-    pub fn skeletal_library_2d(&self, controller_guid: AssetGuid) -> Option<&SkeletalClipLibrary2D> {
-        self.skeletal_clips_2d.get(&controller_guid)
-    }
-
-    /// Resolves a registered triangulated 2D mesh asset by GUID.
-    #[cfg(feature = "2d")]
-    #[must_use]
-    pub fn sprite_mesh_2d(&self, mesh_guid: u128) -> Option<&Arc<SpriteMesh2D>> {
-        self.meshes_2d.get(&mesh_guid)
-    }
-
     /// Clears transient registered assets while keeping container allocations when resetting worlds.
     pub fn clear(&mut self) {
         self.controllers.clear();
@@ -461,6 +460,7 @@ impl AnimatorAssetStore {
         self.masks_3d.clear();
         self.blend_profiles_3d.clear();
         self.morph_counts.clear();
+        self.pose_graphs.clear();
         #[cfg(feature = "2d")]
         {
             self.sprite_libraries.clear();

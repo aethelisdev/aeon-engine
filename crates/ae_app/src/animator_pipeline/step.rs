@@ -31,7 +31,7 @@ use ae_2d::animation::{
 };
 #[cfg(feature = "2d")]
 use ae_2d::skeleton::{IkScratch2D, SkeletalEvaluator2D};
-use ae_animation::{PoseEvaluator, PoseRuntimeSnapshot, Skeleton, SkinningPalette};
+use ae_animation::{MotionQuery, PoseEvaluator, PoseRuntimeSnapshot, Skeleton, SkinningPalette};
 use ae_animator::{
     AnimatorEvalOutput, CompiledClipOverrideTable, LayerId, MontagePlayRequest, StableNodeId,
 };
@@ -77,6 +77,7 @@ struct EvalJob {
     root_delta: PendingRootMotion,
     skeleton_3d: Option<Arc<Skeleton>>,
     pose_3d: Option<PoseEvaluator>,
+    motion_query: MotionQuery,
     #[cfg(feature = "2d")]
     pose_2d: EvaluatedSprite2DPose,
     #[cfg(feature = "2d")]
@@ -98,6 +99,7 @@ pub struct AnimatorPipeline {
     skeleton_cache: HashMap<u64, Arc<Skeleton>>,
     last_skeleton_revision: Option<u64>,
     pose_evaluators: HashMap<u64, PoseEvaluator>,
+    motion_queries: HashMap<u64, MotionQuery>,
     #[cfg(feature = "2d")]
     skeletal_2d_evaluators: HashMap<u64, (SkeletalEvaluator2D, IkScratch2D)>,
     prev_state_guids: HashMap<u64, HashMap<(LayerId, u32), StableNodeId>>,
@@ -214,12 +216,19 @@ impl AnimatorPipeline {
         self.skeleton_cache.clear();
         self.last_skeleton_revision = None;
         self.pose_evaluators.clear();
+        self.motion_queries.clear();
         #[cfg(feature = "2d")]
         self.skeletal_2d_evaluators.clear();
         self.prev_state_guids.clear();
         self.pending_script_events.clear();
         self.job_scratch.clear();
         self.last_metrics = AnimatorStepMetrics::default();
+    }
+
+    /// Updates the live Motion Matching query trajectory & tags consumed by any `MotionMatch` node
+    /// inside an active `PoseGraph` bound to `entity`.
+    pub fn set_motion_query(&mut self, entity: Entity, query: MotionQuery) {
+        self.motion_queries.insert(entity.to_bits().get(), query);
     }
 
     /// Returns the most recently evaluated 3D [`PoseEvaluator`] state for `entity`, if present.
@@ -397,7 +406,7 @@ impl AnimatorPipeline {
 
         let assets = &self.assets;
         let montages = assets.montages();
-        if assets.has_3d_clips() {
+        if assets.has_3d_pose_assets() {
             let rev = world.structural_revision();
             if self.last_skeleton_revision != Some(rev) {
                 self.last_skeleton_revision = Some(rev);
@@ -420,7 +429,7 @@ impl AnimatorPipeline {
                 .map_or(Quat::IDENTITY, |r| {
                     Quat::from_xyzw(r.x, r.y, r.z, r.w).normalize()
                 });
-            let skeleton_3d = if assets.has_3d_clips() {
+            let skeleton_3d = if assets.has_3d_pose_assets() {
                 if let Some(cached) = self.skeleton_cache.get(&entity_bits) {
                     Some(Arc::clone(cached))
                 } else if let Ok(skel) = world.get_cloned::<Skeleton>(entity) {
@@ -511,6 +520,11 @@ impl AnimatorPipeline {
                 root_delta: PendingRootMotion::default(),
                 skeleton_3d,
                 pose_3d,
+                motion_query: self
+                    .motion_queries
+                    .get(&entity_bits)
+                    .copied()
+                    .unwrap_or_default(),
                 #[cfg(feature = "2d")]
                 pose_2d: EvaluatedSprite2DPose::default(),
                 #[cfg(feature = "2d")]
@@ -616,6 +630,7 @@ fn run_worker_pose_evaluation(
                 entity_rot: job.entity_rot,
                 apply_root_motion: job.apply_root_motion,
                 dt: job.eff_dt,
+                motion_query: job.motion_query,
             },
         );
         return;

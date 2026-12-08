@@ -7,8 +7,9 @@
 
 use super::step::AnimatorPipeline;
 use ae_animation::{
-    AnimationClipAsset, Interpolation, Joint, JointTransformTracks, Keyframe, RotationTrack,
-    Skeleton, VectorTrack,
+    AnimationClipAsset, Interpolation, Joint, JointMask, JointTransformTracks, Keyframe,
+    MotionBoneFeature, MotionFeatureConfig, MotionQuery, PoseDatabase, PoseGraphAsset, PoseNodeId,
+    PoseNodeKind, RootMotionTrack, RotationTrack, Skeleton, TrajectorySamplePoint, VectorTrack,
 };
 use ae_animator::{
     ANIMATOR_FORMAT_VERSION, AnimationCodecId, AnimatorControllerAsset, BlendCurve, ClipSlotAsset,
@@ -339,4 +340,307 @@ fn pipeline_3d_pose_motion_warp_and_unified_snapshot_restore() {
             .unwrap()
             .matrices
     );
+}
+
+#[test]
+fn test_animator_pipeline_pose_graph_motion_matching_and_unregistered_fallback() {
+    let skel = make_3d_skeleton();
+    let walk_clip = AnimationClipAsset {
+        guid: StableClipId(701),
+        name: "WalkFwd".to_owned(),
+        duration_secs: 1.0,
+        looping: true,
+        root_motion_track: Some(RootMotionTrack {
+            translation: VectorTrack {
+                keyframes: vec![
+                    Keyframe {
+                        time: 0.0,
+                        value: Vec3::ZERO,
+                    },
+                    Keyframe {
+                        time: 1.0,
+                        value: Vec3::new(0.0, 0.0, 2.0),
+                    },
+                ],
+                interpolation: Interpolation::Linear,
+            },
+            rotation: RotationTrack::default(),
+        }),
+        joint_tracks: vec![JointTransformTracks {
+            joint_index: 1,
+            joint_name: "Spine".to_owned(),
+            translation: None,
+            rotation: Some(RotationTrack {
+                keyframes: vec![Keyframe {
+                    time: 0.0,
+                    value: Quat::from_rotation_y(0.2),
+                }],
+                interpolation: Interpolation::Linear,
+            }),
+            scale: None,
+        }],
+        ..Default::default()
+    };
+    let strafe_clip = AnimationClipAsset {
+        guid: StableClipId(702),
+        name: "StrafeRight".to_owned(),
+        duration_secs: 1.0,
+        looping: true,
+        root_motion_track: Some(RootMotionTrack {
+            translation: VectorTrack {
+                keyframes: vec![
+                    Keyframe {
+                        time: 0.0,
+                        value: Vec3::ZERO,
+                    },
+                    Keyframe {
+                        time: 1.0,
+                        value: Vec3::new(2.0, 0.0, 0.0),
+                    },
+                ],
+                interpolation: Interpolation::Linear,
+            },
+            rotation: RotationTrack::default(),
+        }),
+        joint_tracks: vec![JointTransformTracks {
+            joint_index: 1,
+            joint_name: "Spine".to_owned(),
+            translation: None,
+            rotation: Some(RotationTrack {
+                keyframes: vec![Keyframe {
+                    time: 0.0,
+                    value: Quat::from_rotation_y(0.9),
+                }],
+                interpolation: Interpolation::Linear,
+            }),
+            scale: None,
+        }],
+        ..Default::default()
+    };
+    let arm_clip = AnimationClipAsset {
+        guid: StableClipId(703),
+        name: "ArmAim".to_owned(),
+        duration_secs: 1.0,
+        looping: true,
+        joint_tracks: vec![JointTransformTracks {
+            joint_index: 2,
+            joint_name: "Arm".to_owned(),
+            translation: None,
+            rotation: Some(RotationTrack {
+                keyframes: vec![Keyframe {
+                    time: 0.0,
+                    value: Quat::from_rotation_x(0.75),
+                }],
+                interpolation: Interpolation::Linear,
+            }),
+            scale: None,
+        }],
+        ..Default::default()
+    };
+
+    let db = PoseDatabase::build(
+        &skel,
+        &[(701, &walk_clip, 1), (702, &strafe_clip, 1)],
+        MotionFeatureConfig::default(),
+    );
+
+    let graph_guid = 0x99_1122_3344_u64;
+    let ctrl_guid = AssetGuid::from_raw(0x99_AA11);
+    let m_guid = StableMachineId(1);
+    let s_pg = StableNodeId(1);
+    let p_arm_w = StableParamId(1);
+    let ctrl = AnimatorControllerAsset {
+        format_version: ANIMATOR_FORMAT_VERSION,
+        codec_id: AnimationCodecId::UncompressedF32,
+        guid: 0x99_AA11,
+        name: "PoseGraph3D".to_owned(),
+        clip_slots: Vec::new(),
+        parameters: vec![ParameterAsset {
+            guid: p_arm_w,
+            name: "ArmAimWeight".to_owned(),
+            default_value: ParameterDefault::Float {
+                default: 1.0,
+                damp_time: 0.0,
+            },
+        }],
+        curve_names: Vec::new(),
+        state_machines: vec![StateMachineAsset {
+            guid: m_guid,
+            name: "Root".to_owned(),
+            entry_state_guid: Some(s_pg),
+            states: vec![StateAsset {
+                guid: s_pg,
+                name: "GraphLocomotion".to_owned(),
+                motion: StateMotionAsset::PoseGraph { graph_guid },
+                speed: 1.0,
+                speed_param_guid: None,
+                motion_time_param_guid: None,
+                cycle_offset: 0.0,
+                cycle_offset_param_guid: None,
+                mirror: false,
+                mirror_param_guid: None,
+                looping: true,
+                sync_group: None,
+                root_motion_mode: RootMotionMode::extract_all(),
+                warp_target: None,
+                events: Vec::new(),
+                event_windows: Vec::new(),
+                curves: Vec::new(),
+                warp_windows: Vec::new(),
+                editor_pos: [0.0, 0.0],
+            }],
+            transitions: Vec::new(),
+        }],
+        layers: vec![LayerAsset {
+            guid: StableLayerId(1),
+            name: "Base".to_owned(),
+            root_machine_guid: m_guid,
+            default_weight: 1.0,
+            blend_mode: LayerBlendMode::Override,
+            mask_name: None,
+            montage_slot: None,
+            sync_group: None,
+        }],
+    };
+
+    let mut pipeline = AnimatorPipeline::new();
+    let _ = pipeline
+        .assets
+        .compile_and_register_controller(ctrl_guid, &ctrl);
+    pipeline.assets.register_clip_3d(walk_clip);
+    pipeline.assets.register_clip_3d(strafe_clip);
+    pipeline.assets.register_clip_3d(arm_clip);
+    let db_idx = pipeline.assets.pose_graph_library_mut().add_database(db);
+    let arm_mask = pipeline
+        .assets
+        .pose_graph_library_mut()
+        .add_mask(JointMask::from_subtree(&skel, 2, 1.0));
+    let pg_diags = pipeline
+        .assets
+        .pose_graph_library_mut()
+        .register_graph(&PoseGraphAsset {
+            guid: graph_guid,
+            name: "RootMM".to_owned(),
+            nodes: vec![
+                PoseNodeKind::MotionMatch {
+                    database_index: db_idx,
+                    required_tags_mask: 1,
+                    excluded_tags_mask: 0,
+                    inertial_duration_secs: 0.1,
+                },
+                PoseNodeKind::SaveCachedPose {
+                    input: PoseNodeId(0),
+                    slot_index: 0,
+                },
+                PoseNodeKind::UseCachedPose { slot_index: 0 },
+                PoseNodeKind::Clip {
+                    clip_guid: 703,
+                    speed: 1.0,
+                    looping: true,
+                },
+                PoseNodeKind::LayeredBlendPerBone {
+                    base: PoseNodeId(2),
+                    overlay: PoseNodeId(3),
+                    mask_index: arm_mask,
+                    weight_param: Some(0),
+                    default_weight: 0.0,
+                    blend_mode: LayerBlendMode::Override,
+                },
+            ],
+            output_node: PoseNodeId(4),
+        });
+    assert!(pg_diags.is_empty());
+
+    let mut world = World::new();
+    let mut cache = AnimatorReadCache::new();
+    let ent = world.spawn((
+        Animator::with_controller(ctrl_guid),
+        skel,
+        Position::default(),
+        Rotation::identity(),
+    ));
+
+    // Forward trajectory picks WalkFwd (spine_rot ~ 0.2y) + masked ArmAim (arm_rot ~ 0.75x).
+    pipeline.set_motion_query(
+        ent,
+        MotionQuery {
+            desired_trajectory: [
+                TrajectorySamplePoint {
+                    offset_xz: [0.0, 0.4],
+                    facing_xz: [0.0, 1.0],
+                },
+                TrajectorySamplePoint {
+                    offset_xz: [0.0, 0.8],
+                    facing_xz: [0.0, 1.0],
+                },
+                TrajectorySamplePoint {
+                    offset_xz: [0.0, 1.2],
+                    facing_xz: [0.0, 1.0],
+                },
+            ],
+            current_bones: [MotionBoneFeature::default(); 3],
+            bone_feature_weight_scale: 0.0,
+            required_tags_mask: 1,
+            excluded_tags_mask: 0,
+            active_clip_guid: None,
+            active_time_secs: 0.0,
+        },
+    );
+    pipeline.evaluate_and_merge(&mut world, &mut cache, 0.016);
+    {
+        let pe = pipeline.pose_evaluator_for(ent).expect("pose eval");
+        assert!(
+            pe.final_pose().joints[1]
+                .rotation
+                .angle_between(Quat::from_rotation_y(0.2))
+                < 1e-3
+        );
+        assert!(
+            pe.final_pose().joints[2]
+                .rotation
+                .angle_between(Quat::from_rotation_x(0.75))
+                < 1e-3
+        );
+    }
+
+    // Steering trajectory rightward (+X) after cooldown switches smoothly to StrafeRight (0.9y).
+    pipeline.set_motion_query(
+        ent,
+        MotionQuery {
+            desired_trajectory: [
+                TrajectorySamplePoint {
+                    offset_xz: [0.4, 0.0],
+                    facing_xz: [0.0, 1.0],
+                },
+                TrajectorySamplePoint {
+                    offset_xz: [0.8, 0.0],
+                    facing_xz: [0.0, 1.0],
+                },
+                TrajectorySamplePoint {
+                    offset_xz: [1.2, 0.0],
+                    facing_xz: [0.0, 1.0],
+                },
+            ],
+            bone_feature_weight_scale: 0.0,
+            required_tags_mask: 1,
+            ..Default::default()
+        },
+    );
+    for _ in 0..10 {
+        pipeline.evaluate_and_merge(&mut world, &mut cache, 0.033);
+    }
+    let spine_after = pipeline
+        .pose_evaluator_for(ent)
+        .expect("pose eval")
+        .final_pose()
+        .joints[1]
+        .rotation;
+    assert!(
+        spine_after.angle_between(Quat::from_rotation_y(0.9)) < 0.05,
+        "expected inertial convergence toward StrafeRight (0.9y)"
+    );
+
+    // Clearing assets mid-run safely degrades PoseGraph state back to bind pose without panicking.
+    pipeline.assets.clear();
+    pipeline.evaluate_and_merge(&mut world, &mut cache, 0.016);
 }
