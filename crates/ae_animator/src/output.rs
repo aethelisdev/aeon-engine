@@ -5,7 +5,8 @@
 
 use crate::asset::{LayerBlendMode, RootMotionMode, TransitionBlendMode};
 use crate::ids::{
-    BlendProfileId, ClipSlotId, CurveId, EventId, LayerId, MaskId, SlotId, StateId, WarpTargetId,
+    BlendProfileId, ClipSlotId, CurveId, EventId, LayerId, MaskId, PoseGraphId, SlotId, StateId,
+    WarpTargetId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +56,29 @@ pub struct ClipSample {
     /// Root motion extraction vs. pose baking policy.
     pub root_motion_mode: RootMotionMode,
     /// Whether left/right mirroring is active for this sample.
+    pub mirror: bool,
+}
+
+/// Active pose-node graph evaluation sample emitted by `CompiledStateMotion::PoseGraph` states.
+///
+/// Carries both the controller-local dense [`PoseGraphId`] and the persistent 64-bit asset
+/// `graph_guid` so downstream 3D/pose evaluators resolve standalone graph assets in $O(1)$ without
+/// touching compiler symbol tables.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PoseGraphSample {
+    /// Controller-local interned pose graph index.
+    pub graph_id: PoseGraphId,
+    /// Persistent authored 64-bit pose graph asset GUID.
+    pub graph_guid: u64,
+    /// Owning layer index.
+    pub layer_id: LayerId,
+    /// Normalized playback time in `[0.0, 1.0]`.
+    pub normalized_time: f32,
+    /// Blending weight of this pose graph within its layer.
+    pub weight: f32,
+    /// Root motion extraction vs. pose baking policy.
+    pub root_motion_mode: RootMotionMode,
+    /// Whether left/right sagittal mirroring is active.
     pub mirror: bool,
 }
 
@@ -137,6 +161,10 @@ pub struct AnimatorEvalOutput {
     pub layers: Vec<LayerEvalState>,
     /// Clip samples to be evaluated by the 2D or 3D pose evaluator.
     pub samples: Vec<ClipSample>,
+    /// Active pose-node graph requests emitted by `PoseGraph` state motions.
+    pub pose_graphs: Vec<PoseGraphSample>,
+    /// Dense snapshot of runtime parameters flattened to `f32` (`ParamId::index()` order).
+    pub param_scalars: Vec<f32>,
     /// Custom float curve values sampled on this frame.
     pub curves: Vec<CurveSample>,
     /// Active motion warping windows for 3D root motion adjustment.
@@ -152,6 +180,8 @@ impl AnimatorEvalOutput {
     pub fn clear(&mut self) {
         self.layers.clear();
         self.samples.clear();
+        self.pose_graphs.clear();
+        self.param_scalars.clear();
         self.curves.clear();
         self.warp_windows.clear();
         self.events.clear();

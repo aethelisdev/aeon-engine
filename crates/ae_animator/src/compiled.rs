@@ -277,6 +277,8 @@ pub struct CompiledAnimatorController {
     pub default_clip_assets: Vec<u64>,
     /// Default clip durations in seconds indexed by [`ClipSlotId`].
     pub default_clip_durations: Vec<f32>,
+    /// Persistent 64-bit pose graph asset GUIDs indexed by [`PoseGraphId`].
+    pub pose_graph_guids: Vec<u64>,
     /// Flat state machine pool (root machines + sub-state machines).
     pub state_machines: Vec<CompiledStateMachine>,
     /// Ordered layer stack.
@@ -348,6 +350,13 @@ impl CompiledAnimatorController {
     #[must_use]
     pub fn find_sync_group_by_name(&self, name: &str) -> Option<SyncGroupId> {
         lookup_by_name_hash(&self.sync_group_name_hashes, name)
+    }
+
+    /// Resolves the persistent 64-bit pose graph asset GUID bound to [`PoseGraphId`].
+    #[must_use]
+    pub fn find_pose_graph_guid(&self, id: PoseGraphId) -> Option<u64> {
+        id.index()
+            .and_then(|idx| self.pose_graph_guids.get(idx).copied())
     }
 
     /// Builds a default [`CompiledClipOverrideTable`] pointing to the controller's default clips.

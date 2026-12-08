@@ -57,7 +57,7 @@ pub use montage::{
 };
 pub use output::{
     ActiveWarpWindow, AnimatorEvalOutput, ClipSample, CurveSample, EventDispatch, EventPhase,
-    InertializationRequest, LayerEvalState, StatePhase, StateTransitionDispatch,
+    InertializationRequest, LayerEvalState, PoseGraphSample, StatePhase, StateTransitionDispatch,
 };
 pub use runtime::{
     ActiveMachineFrame, ActiveTransition, AnimatorInstance, AnimatorSnapshot, LayerRuntime,

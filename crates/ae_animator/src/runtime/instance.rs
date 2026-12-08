@@ -205,6 +205,10 @@ impl AnimatorInstance {
                     .extend_from_slice(&self.last_cached_output.layers);
                 out.samples
                     .extend_from_slice(&self.last_cached_output.samples);
+                out.pose_graphs
+                    .extend_from_slice(&self.last_cached_output.pose_graphs);
+                out.param_scalars
+                    .extend_from_slice(&self.last_cached_output.param_scalars);
                 out.curves
                     .extend_from_slice(&self.last_cached_output.curves);
                 out.warp_windows
@@ -255,6 +259,7 @@ impl AnimatorInstance {
                 let mut step_out = LayerStepOut {
                     layers: &mut out.layers,
                     samples: &mut out.samples,
+                    pose_graphs: &mut out.pose_graphs,
                     curves: &mut out.curves,
                     warps: &mut out.warp_windows,
                     events: &mut out.events,
@@ -275,6 +280,8 @@ impl AnimatorInstance {
             }
         }
 
+        self.params.write_scalars_into(&mut out.param_scalars);
+
         // Update cached replay output (excluding transient events/transitions).
         self.last_cached_output.layers.clear();
         self.last_cached_output
@@ -284,6 +291,14 @@ impl AnimatorInstance {
         self.last_cached_output
             .samples
             .extend_from_slice(&out.samples);
+        self.last_cached_output.pose_graphs.clear();
+        self.last_cached_output
+            .pose_graphs
+            .extend_from_slice(&out.pose_graphs);
+        self.last_cached_output.param_scalars.clear();
+        self.last_cached_output
+            .param_scalars
+            .extend_from_slice(&out.param_scalars);
         self.last_cached_output.curves.clear();
         self.last_cached_output
             .curves

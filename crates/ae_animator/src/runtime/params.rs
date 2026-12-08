@@ -235,4 +235,25 @@ impl ParameterBank {
             }
         }
     }
+
+    /// Exports all parameter slots coerced to `f32` (`ParamId::index()` order) into `out`
+    /// without allocating heap capacity on steady frames.
+    pub fn write_scalars_into(&self, out: &mut Vec<f32>) {
+        out.clear();
+        out.reserve(self.values.len());
+        for v in &self.values {
+            let s = match *v {
+                RuntimeParamValue::Bool(b) | RuntimeParamValue::Trigger(b) => {
+                    if b {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                RuntimeParamValue::Int(i) => i as f32,
+                RuntimeParamValue::Float { current, .. } => current,
+            };
+            out.push(s);
+        }
+    }
 }

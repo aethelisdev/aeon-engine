@@ -13,9 +13,9 @@ use crate::compiled::{
 use crate::curves::{CompiledFloatCurve, CompiledWarpWindow, FloatCurveAsset, WarpWindowAsset};
 use crate::diagnostics::{CompileDiagnostic, DiagnosticCode, DiagnosticLocation};
 use crate::ids::{
-    BlendProfileId, ClipSlotId, CurveId, EventId, LayerId, MaskId, ParamId, SlotId, StableClipId,
-    StableCurveId, StableEventId, StableLayerId, StableMachineId, StableParamId, StateMachineId,
-    SyncGroupId, WarpTargetId, stable_guid_from_bytes,
+    BlendProfileId, ClipSlotId, CurveId, EventId, LayerId, MaskId, ParamId, PoseGraphId, SlotId,
+    StableClipId, StableCurveId, StableEventId, StableLayerId, StableMachineId, StableParamId,
+    StateMachineId, SyncGroupId, WarpTargetId, stable_guid_from_bytes,
 };
 use std::collections::BTreeMap;
 
@@ -32,6 +32,7 @@ pub(crate) struct SymbolTables {
     pub(crate) slots: BTreeMap<String, SlotId>,
     profiles: BTreeMap<String, BlendProfileId>,
     pub(crate) warps: BTreeMap<String, WarpTargetId>,
+    pub(crate) pose_graph_guids: Vec<u64>,
 }
 
 impl SymbolTables {
@@ -49,6 +50,7 @@ impl SymbolTables {
             slots: BTreeMap::new(),
             profiles: BTreeMap::new(),
             warps: BTreeMap::new(),
+            pose_graph_guids: Vec::new(),
         }
     }
 
@@ -90,6 +92,15 @@ impl SymbolTables {
         let id = BlendProfileId(self.profiles.len() as u32);
         self.profiles.insert(trimmed.to_string(), id);
         Some(id)
+    }
+
+    pub(crate) fn intern_pose_graph(&mut self, graph_guid: u64) -> PoseGraphId {
+        if let Some(existing) = self.pose_graph_guids.iter().position(|&g| g == graph_guid) {
+            return PoseGraphId(existing as u32);
+        }
+        let id = PoseGraphId(self.pose_graph_guids.len() as u32);
+        self.pose_graph_guids.push(graph_guid);
+        id
     }
 
     pub(crate) fn intern_warp(&mut self, name: Option<&str>) -> Option<WarpTargetId> {

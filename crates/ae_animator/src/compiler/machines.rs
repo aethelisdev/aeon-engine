@@ -20,8 +20,8 @@ use crate::compiled::{
 };
 use crate::diagnostics::{CompileDiagnostic, DiagnosticCode, DiagnosticLocation};
 use crate::ids::{
-    ANIMATOR_FORMAT_VERSION, EventId, PoseGraphId, StableEventId, StableMachineId, StableNodeId,
-    StableParamId, StateId, StateMachineId,
+    ANIMATOR_FORMAT_VERSION, EventId, StableEventId, StableMachineId, StableNodeId, StableParamId,
+    StateId, StateMachineId,
 };
 use std::collections::BTreeMap;
 
@@ -94,6 +94,7 @@ pub fn compile_controller(
         parameters: param_tables.parameters,
         default_clip_assets: clip_tables.assets,
         default_clip_durations: clip_tables.durations,
+        pose_graph_guids: tables.pose_graph_guids,
         state_machines,
         layers,
         param_guid_map: param_tables.guid_map,
@@ -160,6 +161,7 @@ fn empty_compiled_controller(asset: &AnimatorControllerAsset) -> CompiledAnimato
         parameters: Vec::new(),
         default_clip_assets: Vec::new(),
         default_clip_durations: Vec::new(),
+        pose_graph_guids: Vec::new(),
         state_machines: Vec::new(),
         layers: Vec::new(),
         param_guid_map: Vec::new(),
@@ -472,7 +474,7 @@ fn compile_motion(
             CompiledStateMotion::SubStateMachine(machine_id)
         }
         StateMotionAsset::PoseGraph { graph_guid } => {
-            CompiledStateMotion::PoseGraph(PoseGraphId((*graph_guid & 0xFFFF_FFFF) as u32))
+            CompiledStateMotion::PoseGraph(tables.intern_pose_graph(*graph_guid))
         }
     }
 }

@@ -304,6 +304,7 @@ fn test_sprite_evaluator_winner_takes_all_frames_and_weighted_curves() {
         warp_windows: Vec::new(),
         events: Vec::new(),
         transitions: Vec::new(),
+        ..Default::default()
     };
 
     evaluator.evaluate_into(&library, &eval_out, &mut pose);

@@ -630,3 +630,98 @@ fn test_runtime_fuzz_evil_deltas_and_parameters_never_panic() {
     );
     assert!(out.layers.is_empty());
 }
+
+#[test]
+fn test_pose_graph_state_emits_full_64bit_guid_param_scalars_and_lod_replay() {
+    let high_guid = 0xDEAD_BEEF_CAFE_BABE_u64;
+    let m_root = StableMachineId(1);
+    let s_pg = StableNodeId(10);
+    let p_blend = StableParamId(20);
+    let p_int = StableParamId(21);
+    let asset = AnimatorControllerAsset {
+        format_version: ANIMATOR_FORMAT_VERSION,
+        codec_id: AnimationCodecId::UncompressedF32,
+        guid: 0xAA11,
+        name: "PoseGraphCtrl".to_string(),
+        clip_slots: Vec::new(),
+        parameters: vec![
+            ParameterAsset {
+                guid: p_blend,
+                name: "UpperBlend".to_string(),
+                default_value: ParameterDefault::Float {
+                    default: 0.75,
+                    damp_time: 0.0,
+                },
+            },
+            ParameterAsset {
+                guid: p_int,
+                name: "Stance".to_string(),
+                default_value: ParameterDefault::Int(2),
+            },
+        ],
+        curve_names: Vec::new(),
+        state_machines: vec![StateMachineAsset {
+            guid: m_root,
+            name: "Root".to_string(),
+            entry_state_guid: Some(s_pg),
+            states: vec![StateAsset {
+                guid: s_pg,
+                name: "LocomotionPG".to_string(),
+                motion: StateMotionAsset::PoseGraph {
+                    graph_guid: high_guid,
+                },
+                speed: 1.0,
+                speed_param_guid: None,
+                motion_time_param_guid: None,
+                cycle_offset: 0.0,
+                cycle_offset_param_guid: None,
+                mirror: false,
+                mirror_param_guid: None,
+                looping: true,
+                sync_group: None,
+                root_motion_mode: RootMotionMode::extract_all(),
+                warp_target: None,
+                events: Vec::new(),
+                event_windows: Vec::new(),
+                curves: Vec::new(),
+                warp_windows: Vec::new(),
+                editor_pos: [0.0, 0.0],
+            }],
+            transitions: Vec::new(),
+        }],
+        layers: vec![LayerAsset {
+            guid: StableLayerId(1),
+            name: "Base".to_string(),
+            root_machine_guid: m_root,
+            default_weight: 1.0,
+            blend_mode: LayerBlendMode::Override,
+            mask_name: None,
+            montage_slot: None,
+            sync_group: None,
+        }],
+    };
+
+    let (compiled, diags) = compile_controller(&asset);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    assert_eq!(
+        compiled.find_pose_graph_guid(crate::PoseGraphId(0)),
+        Some(high_guid)
+    );
+    assert_eq!(compiled.find_pose_graph_guid(crate::PoseGraphId(99)), None);
+
+    let mut inst = AnimatorInstance::new(&compiled);
+    inst.update_interval = 2;
+    let overrides = compiled.default_clip_table();
+    let mut out = AnimatorEvalOutput::default();
+
+    // Frame 0 steps live; Frame 1 replays cached pose_graphs and param_scalars.
+    inst.evaluate(&compiled, &overrides, &[], 0.016, &mut out);
+    assert_eq!(out.pose_graphs.len(), 1);
+    assert_eq!(out.pose_graphs[0].graph_guid, high_guid);
+    assert_eq!(out.param_scalars, vec![0.75, 2.0]);
+
+    inst.evaluate(&compiled, &overrides, &[], 0.016, &mut out);
+    assert_eq!(out.pose_graphs.len(), 1);
+    assert_eq!(out.pose_graphs[0].graph_guid, high_guid);
+    assert_eq!(out.param_scalars, vec![0.75, 2.0]);
+}

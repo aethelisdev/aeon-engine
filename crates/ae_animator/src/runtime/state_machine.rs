@@ -18,7 +18,7 @@ use crate::events::{
 use crate::ids::{BlendProfileId, ClipSlotId, LayerId, StateId, StateMachineId};
 use crate::output::{
     ActiveWarpWindow, ClipSample, CurveSample, EventDispatch, InertializationRequest,
-    LayerEvalState, StatePhase, StateTransitionDispatch,
+    LayerEvalState, PoseGraphSample, StatePhase, StateTransitionDispatch,
 };
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +103,7 @@ pub(super) struct LayerStepCtx<'a> {
 pub(super) struct LayerStepOut<'a> {
     pub(super) layers: &'a mut Vec<LayerEvalState>,
     pub(super) samples: &'a mut Vec<ClipSample>,
+    pub(super) pose_graphs: &'a mut Vec<PoseGraphSample>,
     pub(super) curves: &'a mut Vec<CurveSample>,
     pub(super) warps: &'a mut Vec<ActiveWarpWindow>,
     pub(super) events: &'a mut Vec<EventDispatch>,
@@ -467,7 +468,20 @@ fn emit_stack_samples(
     emit_active_warps(&st.warp_windows, frame.normalized_time, out.warps);
 
     match &st.motion {
-        CompiledStateMotion::MissingFallback | CompiledStateMotion::PoseGraph(_) => {}
+        CompiledStateMotion::MissingFallback | CompiledStateMotion::SubStateMachine(_) => {}
+        CompiledStateMotion::PoseGraph(graph_id) => {
+            if weight > 1e-4 {
+                out.pose_graphs.push(PoseGraphSample {
+                    graph_id: *graph_id,
+                    graph_guid: compiled.find_pose_graph_guid(*graph_id).unwrap_or(0),
+                    layer_id,
+                    normalized_time: frame.normalized_time,
+                    weight,
+                    root_motion_mode: st.root_motion_mode,
+                    mirror,
+                });
+            }
+        }
         CompiledStateMotion::Clip(slot) => {
             out.samples.push(ClipSample {
                 clip_slot: *slot,
@@ -525,7 +539,6 @@ fn emit_stack_samples(
                 }
             }
         }
-        CompiledStateMotion::SubStateMachine(_) => {}
     }
 }
 
