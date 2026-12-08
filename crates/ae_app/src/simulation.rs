@@ -261,6 +261,34 @@ pub fn update_skeletal_animations(
     }
 }
 
+/// Uploads evaluated Faz-6/7 [`AnimatorPipeline`] 3D `SkinningPalette` matrices and parallel
+/// `MorphTarget` weights onto active GPU [`ae_renderer::render::ModelAsset`] vertex buffers via
+/// [`ae_renderer::RenderState::update_model_deformation`].
+pub fn sync_animator_3d_deformation_to_gpu(
+    world: &ae_ecs::World,
+    pipeline: &crate::animator_pipeline::AnimatorPipeline,
+    render_state: &RenderState,
+    asset_manager: &mut AssetManager,
+) {
+    for (entity, _, model_id) in world
+        .query::<(
+            ae_ecs::Entity,
+            &ae_plugin_api::Animator,
+            &ae_plugin_api::ModelId,
+        )>()
+        .iter()
+    {
+        if let Some(pe) = pipeline.pose_evaluator_for(entity) {
+            render_state.update_model_deformation(
+                asset_manager,
+                model_id.0,
+                Some(pe.skinning_palette()),
+                &pe.final_pose().morph_weights,
+            );
+        }
+    }
+}
+
 /// Parameters controlling runtime `SaveGame` slot capture and restoration from [`DynamicEventBus`].
 pub struct SaveLoadDispatchContext<'a> {
     /// Directory containing savegame files (`Saved/SaveGames`).

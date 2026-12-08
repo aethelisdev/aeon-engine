@@ -41,6 +41,7 @@ use ae_scripting::{
 use ae_transform::glam::{Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Telemetry counters captured across a full animation evaluation frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -67,7 +68,7 @@ struct EvalJob {
     eval_output: AnimatorEvalOutput,
     tracker: RootMotionEntityState,
     root_delta: PendingRootMotion,
-    skeleton_3d: Option<Skeleton>,
+    skeleton_3d: Option<Arc<Skeleton>>,
     pose_3d: Option<PoseEvaluator>,
     #[cfg(feature = "2d")]
     pose_2d: EvaluatedSprite2DPose,
@@ -85,6 +86,8 @@ pub struct AnimatorPipeline {
     pub root_motion: RootMotionAccumulator,
     /// Step-4 transform snapshot pair and Step-5 interpolated/cached IK probe state.
     pub ik_cache: IkInterpolationCache,
+    skeleton_cache: HashMap<u64, Arc<Skeleton>>,
+    last_skeleton_revision: Option<u64>,
     pose_evaluators: HashMap<u64, PoseEvaluator>,
     prev_state_guids: HashMap<u64, HashMap<(LayerId, u32), StableNodeId>>,
     pending_script_events: Vec<AnimatorScriptEvent>,
@@ -170,9 +173,13 @@ impl AnimatorPipeline {
         physics_world: &PhysicsWorld,
         alpha: f32,
     ) -> IkPassMetrics {
-        let ik = self
-            .ik_cache
-            .run_interpolated_ik_pass(world, physics_world, alpha);
+        let ik = self.ik_cache.run_interpolated_ik_pass_with_poses(
+            world,
+            physics_world,
+            alpha,
+            &self.skeleton_cache,
+            &mut self.pose_evaluators,
+        );
         self.last_metrics.ik = ik;
         ik
     }
@@ -193,6 +200,8 @@ impl AnimatorPipeline {
     pub fn reset_for_mode_transition(&mut self) {
         self.root_motion.clear();
         self.ik_cache.clear();
+        self.skeleton_cache.clear();
+        self.last_skeleton_revision = None;
         self.pose_evaluators.clear();
         self.prev_state_guids.clear();
         self.pending_script_events.clear();
@@ -375,6 +384,19 @@ impl AnimatorPipeline {
 
         let assets = &self.assets;
         let montages = assets.montages();
+        if assets.has_3d_clips() {
+            let rev = world.structural_revision();
+            if self.last_skeleton_revision != Some(rev) {
+                self.last_skeleton_revision = Some(rev);
+                for &(entity_bits, entity) in &ordered_entities {
+                    if !self.skeleton_cache.contains_key(&entity_bits)
+                        && let Ok(skel) = world.get_cloned::<Skeleton>(entity)
+                    {
+                        self.skeleton_cache.insert(entity_bits, Arc::new(skel));
+                    }
+                }
+            }
+        }
 
         for (entity_bits, entity) in ordered_entities {
             let entity_pos = world
@@ -385,10 +407,19 @@ impl AnimatorPipeline {
                 .map_or(Quat::IDENTITY, |r| {
                     Quat::from_xyzw(r.x, r.y, r.z, r.w).normalize()
                 });
-            let skeleton_3d = assets
-                .has_3d_clips()
-                .then(|| world.get_cloned::<Skeleton>(entity).ok())
-                .flatten();
+            let skeleton_3d = if assets.has_3d_clips() {
+                if let Some(cached) = self.skeleton_cache.get(&entity_bits) {
+                    Some(Arc::clone(cached))
+                } else if let Ok(skel) = world.get_cloned::<Skeleton>(entity) {
+                    let arc = Arc::new(skel);
+                    self.skeleton_cache.insert(entity_bits, Arc::clone(&arc));
+                    Some(arc)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
 
             let Ok(anim) = world.get_mut::<Animator>(entity) else {
                 continue;

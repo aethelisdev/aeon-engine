@@ -19,6 +19,8 @@ mod step_events;
 #[cfg(test)]
 mod pose3d_tests;
 #[cfg(test)]
+mod rig_ik_pipeline_tests;
+#[cfg(test)]
 mod tests;
 
 pub use assets::{AnimatorAssetStore, RegisteredController, RootMotionClipMotion};

@@ -4,11 +4,15 @@
 //! Step-5 `alpha`-interpolated entity transform snapshots paired with movement-threshold
 //! `last_ground_hit` caching, per-frame `ik_raycast_budget` enforcement, and `skip_ik_pass` LOD.
 
+use ae_animation::{
+    BipedPelvisIkParams, IkSolveScratch, PoseEvaluator, Skeleton, solve_biped_pelvis_and_feet_ik,
+};
 use ae_ecs::{Entity, World};
 use ae_physics::PhysicsWorld;
 use ae_plugin_api::{Animator, AnimatorCullingMode, Position, Rotation};
-use ae_transform::glam::{Quat, Vec3};
+use ae_transform::glam::{Mat4, Quat, Vec3};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Configuration bounds governing the Step-5 interpolated & cached IK pass.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +87,10 @@ pub struct EntityIkState {
     pub has_probe_pos: bool,
     /// Cached ground contact hit reused while the entity stays within `move_threshold_m`.
     pub last_ground_hit: Option<CachedGroundHit>,
+    /// Left-foot world ground hit height cached for biped staircase/slope IK.
+    pub left_ground_hit: Option<CachedGroundHit>,
+    /// Right-foot world ground hit height cached for biped staircase/slope IK.
+    pub right_ground_hit: Option<CachedGroundHit>,
     /// Resolved vertical pelvis/root offset ready for downstream Faz-7 IK constraint solvers.
     pub resolved_pelvis_offset_y: f32,
     /// Interpolated world-space position observed on the most recent Step-5 pass.
@@ -111,6 +119,7 @@ pub struct IkInterpolationCache {
     pub config: IkPassConfig,
     snapshots: HashMap<u64, TransformSnapshot>,
     ik_states: HashMap<u64, EntityIkState>,
+    biped_configs: HashMap<u64, BipedPelvisIkParams>,
     last_metrics: IkPassMetrics,
 }
 
@@ -128,6 +137,17 @@ impl IkInterpolationCache {
             config,
             ..Default::default()
         }
+    }
+
+    /// Registers per-entity bipedal `Pelvis Offset + TwoBoneIK` foot-placement settings applied
+    /// automatically at Step 5 against cached/budgeted physics raycasts.
+    pub fn register_biped_ik(&mut self, entity: Entity, params: BipedPelvisIkParams) {
+        self.biped_configs.insert(entity.to_bits().get(), params);
+    }
+
+    /// Removes registered bipedal IK settings for `entity`.
+    pub fn unregister_biped_ik(&mut self, entity: Entity) {
+        self.biped_configs.remove(&entity.to_bits().get());
     }
 
     /// Snapshots entity positions and orientations before a fixed physics step executes.
@@ -211,6 +231,27 @@ impl IkInterpolationCache {
         physics_world: &PhysicsWorld,
         alpha: f32,
     ) -> IkPassMetrics {
+        let empty_skels = HashMap::new();
+        let mut empty_poses = HashMap::new();
+        self.run_interpolated_ik_pass_with_poses(
+            world,
+            physics_world,
+            alpha,
+            &empty_skels,
+            &mut empty_poses,
+        )
+    }
+
+    /// Executes Step-5 interpolated ground probes and applies [`solve_biped_pelvis_and_feet_ik`]
+    /// directly onto evaluated 3D [`PoseEvaluator`] buffers (recomputing GPU `SkinningPalette`).
+    pub fn run_interpolated_ik_pass_with_poses(
+        &mut self,
+        world: &World,
+        physics_world: &PhysicsWorld,
+        alpha: f32,
+        skeletons: &HashMap<u64, Arc<Skeleton>>,
+        pose_evaluators: &mut HashMap<u64, PoseEvaluator>,
+    ) -> IkPassMetrics {
         let mut metrics = IkPassMetrics::default();
         let mut entities: Vec<(u64, Entity, bool)> = world
             .query::<(Entity, &Animator)>()
@@ -232,13 +273,15 @@ impl IkInterpolationCache {
         let threshold_sq = threshold * threshold;
         let offset_y = self.config.probe_origin_offset_y.max(0.05);
         let max_dist = self.config.probe_max_distance_m.max(0.1);
+        let mut ik_scratch = IkSolveScratch::default();
 
         for (bits, entity, skip_lod) in entities {
             if skip_lod {
                 metrics.entities_skipped_lod += 1;
                 continue;
             }
-            let Some((interp_pos, _)) = self.sample_interpolated_transform(world, entity, alpha)
+            let Some((interp_pos, interp_rot)) =
+                self.sample_interpolated_transform(world, entity, alpha)
             else {
                 continue;
             };
@@ -249,32 +292,51 @@ impl IkInterpolationCache {
 
             let within_threshold = state.has_probe_pos
                 && (interp_pos - state.last_probe_pos).length_squared() <= threshold_sq;
+            let biped_opt = self.biped_configs.get(&bits).copied();
             if within_threshold {
                 metrics.cache_hits += 1;
-                continue;
-            }
-
-            if metrics.raycasts_executed >= self.config.ik_raycast_budget {
+            } else if metrics.raycasts_executed >= self.config.ik_raycast_budget {
                 metrics.budget_deferred += 1;
-                continue;
+            } else {
+                probe_entity_ground(
+                    &ProbeGroundCtx {
+                        physics_world,
+                        entity,
+                        interp_pos,
+                        interp_rot,
+                        offset_y,
+                        max_dist,
+                        biped: biped_opt.as_ref(),
+                        budget: self.config.ik_raycast_budget,
+                        skeleton: skeletons.get(&bits).map(Arc::as_ref),
+                        pose_eval: pose_evaluators.get(&bits),
+                    },
+                    &mut metrics,
+                    &mut ik_scratch,
+                    state,
+                );
             }
 
-            let origin = interp_pos + Vec3::new(0.0, offset_y, 0.0);
-            metrics.raycasts_executed += 1;
-            state.has_probe_pos = true;
-            state.last_probe_pos = interp_pos;
-            if let Some(hit) =
-                physics_world.raycast_filtered(origin, -Vec3::Y, max_dist, Some(entity), true)
-            {
-                state.resolved_pelvis_offset_y = hit.point[1] - interp_pos.y;
-                state.last_ground_hit = Some(CachedGroundHit {
-                    point: hit.point,
-                    normal: hit.normal,
-                    distance: hit.distance,
-                });
-            } else {
-                state.last_ground_hit = None;
-                state.resolved_pelvis_offset_y = 0.0;
+            if let (Some(mut biped), Some(skel), Some(pe)) = (
+                biped_opt,
+                skeletons.get(&bits),
+                pose_evaluators.get_mut(&bits),
+            ) {
+                if let Some(hit) = state.left_ground_hit {
+                    biped.left_ground_y = Some(hit.point[1]);
+                }
+                if let Some(hit) = state.right_ground_hit {
+                    biped.right_ground_y = Some(hit.point[1]);
+                }
+                let entity_world = Mat4::from_rotation_translation(interp_rot, interp_pos);
+                state.resolved_pelvis_offset_y = solve_biped_pelvis_and_feet_ik(
+                    skel,
+                    entity_world,
+                    &biped,
+                    pe.final_pose_mut(),
+                    &mut ik_scratch,
+                );
+                pe.refresh_skinning_palette(skel);
             }
         }
 
@@ -294,10 +356,105 @@ impl IkInterpolationCache {
         self.last_metrics
     }
 
-    /// Clears all snapshots, ground caches, and metrics on Play/Edit mode transitions.
+    /// Clears all snapshots, ground caches, biped IK configs, and metrics on Play/Edit mode resets.
     pub fn clear(&mut self) {
         self.snapshots.clear();
         self.ik_states.clear();
+        self.biped_configs.clear();
         self.last_metrics = IkPassMetrics::default();
+    }
+}
+
+struct ProbeGroundCtx<'a> {
+    physics_world: &'a PhysicsWorld,
+    entity: Entity,
+    interp_pos: Vec3,
+    interp_rot: Quat,
+    offset_y: f32,
+    max_dist: f32,
+    biped: Option<&'a BipedPelvisIkParams>,
+    budget: usize,
+    skeleton: Option<&'a Skeleton>,
+    pose_eval: Option<&'a PoseEvaluator>,
+}
+
+#[inline]
+fn probe_entity_ground(
+    ctx: &ProbeGroundCtx<'_>,
+    metrics: &mut IkPassMetrics,
+    ik_scratch: &mut IkSolveScratch,
+    state: &mut EntityIkState,
+) {
+    state.has_probe_pos = true;
+    state.last_probe_pos = ctx.interp_pos;
+
+    if let (Some(bp), Some(skel), Some(pe)) = (ctx.biped, ctx.skeleton, ctx.pose_eval)
+        && bp.left_foot < skel.len()
+        && bp.right_foot < skel.len()
+    {
+        ik_scratch.local_mats.clear();
+        ik_scratch.local_mats.extend(
+            pe.final_pose()
+                .joints
+                .iter()
+                .take(skel.len())
+                .map(|j| j.to_mat4()),
+        );
+        skel.evaluate_global_transforms_into(
+            &ik_scratch.local_mats,
+            &mut ik_scratch.global_mats,
+            &mut ik_scratch.eval_flags,
+        );
+        let entity_world = Mat4::from_rotation_translation(ctx.interp_rot, ctx.interp_pos);
+        let l_foot_w = (entity_world * ik_scratch.global_mats[bp.left_foot])
+            .w_axis
+            .truncate();
+        let r_foot_w = (entity_world * ik_scratch.global_mats[bp.right_foot])
+            .w_axis
+            .truncate();
+
+        let l_origin = Vec3::new(l_foot_w.x, ctx.interp_pos.y + ctx.offset_y, l_foot_w.z);
+        metrics.raycasts_executed += 1;
+        state.left_ground_hit = ctx
+            .physics_world
+            .raycast_filtered(l_origin, -Vec3::Y, ctx.max_dist, Some(ctx.entity), true)
+            .map(|h| CachedGroundHit {
+                point: h.point,
+                normal: h.normal,
+                distance: h.distance,
+            });
+
+        if metrics.raycasts_executed < ctx.budget {
+            let r_origin = Vec3::new(r_foot_w.x, ctx.interp_pos.y + ctx.offset_y, r_foot_w.z);
+            metrics.raycasts_executed += 1;
+            state.right_ground_hit = ctx
+                .physics_world
+                .raycast_filtered(r_origin, -Vec3::Y, ctx.max_dist, Some(ctx.entity), true)
+                .map(|h| CachedGroundHit {
+                    point: h.point,
+                    normal: h.normal,
+                    distance: h.distance,
+                });
+        }
+
+        state.last_ground_hit = state.left_ground_hit.or(state.right_ground_hit);
+        return;
+    }
+
+    let origin = ctx.interp_pos + Vec3::new(0.0, ctx.offset_y, 0.0);
+    metrics.raycasts_executed += 1;
+    if let Some(hit) =
+        ctx.physics_world
+            .raycast_filtered(origin, -Vec3::Y, ctx.max_dist, Some(ctx.entity), true)
+    {
+        state.resolved_pelvis_offset_y = hit.point[1] - ctx.interp_pos.y;
+        state.last_ground_hit = Some(CachedGroundHit {
+            point: hit.point,
+            normal: hit.normal,
+            distance: hit.distance,
+        });
+    } else {
+        state.last_ground_hit = None;
+        state.resolved_pelvis_offset_y = 0.0;
     }
 }
