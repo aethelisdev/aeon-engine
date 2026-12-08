@@ -60,6 +60,36 @@ impl UiScope<'_> {
     pub fn map_action_clicked<T>(&self, label: &str, f: impl FnOnce() -> T) -> Option<T> {
         self.action_clicked(label).then(f)
     }
+
+    /// Returns `true` when `key` was pressed during the active frame while no text input owns focus.
+    #[inline]
+    #[must_use]
+    pub fn frame_key_just_pressed(&self, key: irisui_core::event::KeyCode) -> bool {
+        !self.has_text_input_focus()
+            && self.tree.event_state.frame_key_pressed
+            && self.tree.event_state.frame_key == Some(key)
+    }
+
+    /// Returns `true` when the ASCII character shortcut key `ch` was pressed (without `Ctrl`) while
+    /// no inline text input holds focus.
+    #[inline]
+    #[must_use]
+    pub fn shortcut_char_pressed(&self, ch: char) -> bool {
+        !self.has_text_input_focus()
+            && self.tree.event_state.frame_key_pressed
+            && !self.tree.event_state.frame_ctrl_held
+            && matches!(
+                self.tree.event_state.frame_key,
+                Some(irisui_core::event::KeyCode::Character(pressed)) if pressed.eq_ignore_ascii_case(&ch)
+            )
+    }
+
+    /// Returns the most recent cursor position recorded during pointer dispatch.
+    #[inline]
+    #[must_use]
+    pub fn last_pointer_pos(&self) -> Option<irisui_core::Point> {
+        self.tree.event_state.last_pointer_pos
+    }
 }
 
 #[cfg(test)]

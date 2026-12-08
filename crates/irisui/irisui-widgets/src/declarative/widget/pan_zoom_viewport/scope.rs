@@ -467,4 +467,10 @@ impl<'a, 's> PanZoomScope<'a, 's> {
             label_style,
         );
     }
+
+    /// Exposes the underlying [`UiScope`] to peer modules inside `pan_zoom_viewport`.
+    #[inline]
+    pub(super) fn ui_mut(&mut self) -> &mut UiScope<'s> {
+        self.scope
+    }
 }

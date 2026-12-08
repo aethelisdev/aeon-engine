@@ -51,11 +51,13 @@ pub use types::{
     hash_label, hash_label_with_seed, split_label_id,
 };
 pub use widget::{
-    Button, Checkbox, Chip, ColorPicker, ColorPickerResponse, ColorSwatch, ComboBox,
-    ComboBoxResponse, DragVec3, EmptyBox, NumericDrag, PanZoomBoxResponse, PanZoomBoxSpec,
-    PanZoomScope, PanZoomSpec, PanZoomTransform, PanZoomViewportResponse, PinGuideSpec,
-    ScalarResponse, ScrollAreaView, TitleBar, TitleBarAction, TitleBarBuilder, TitleBarResponse,
-    Toolbar, ToolbarButton, ToolbarGroup, ToolbarGroupScope, ToolbarScope, Vec3Response,
-    ViewportDropOverlay, Widget, snap_scalar, title_bar_close_tag, title_bar_maximize_tag,
+    BoxSelectResponse, BoxSelectSpec, Button, Checkbox, Chip, ColorPicker, ColorPickerResponse,
+    ColorSwatch, ComboBox, ComboBoxResponse, DragVec3, EmptyBox, NumericDrag, PanZoomBoxResponse,
+    PanZoomBoxSpec, PanZoomScope, PanZoomSpec, PanZoomTransform, PanZoomViewportResponse,
+    PinGuideSpec, ScalarResponse, ScrollAreaView, TitleBar, TitleBarAction, TitleBarBuilder,
+    TitleBarResponse, Toolbar, ToolbarButton, ToolbarGroup, ToolbarGroupScope, ToolbarScope,
+    TransitionArrowResponse, TransitionArrowSpec, TransitionEdgeGeometry, Vec3Response,
+    ViewportDropOverlay, Widget, canonicalize_virtual_rect, compute_transition_edge_geometry,
+    rects_overlap_virtual, snap_scalar, title_bar_close_tag, title_bar_maximize_tag,
     title_bar_minimize_tag,
 };

@@ -42,8 +42,10 @@ pub use drop_target::{DROP_TARGET_SEED, DropTargetId, DropTargetResponse};
 pub use empty_box::EmptyBox;
 pub use numeric_drag::{DEFAULT_PROPERTY_LABEL_WIDTH, DragCurve, NumericDrag, ScalarResponse};
 pub use pan_zoom_viewport::{
-    PanZoomBoxResponse, PanZoomBoxSpec, PanZoomScope, PanZoomSpec, PanZoomTransform,
-    PanZoomViewportResponse, PinGuideSpec, snap_scalar,
+    BoxSelectResponse, BoxSelectSpec, PanZoomBoxResponse, PanZoomBoxSpec, PanZoomScope,
+    PanZoomSpec, PanZoomTransform, PanZoomViewportResponse, PinGuideSpec, TransitionArrowResponse,
+    TransitionArrowSpec, TransitionEdgeGeometry, canonicalize_virtual_rect,
+    compute_transition_edge_geometry, rects_overlap_virtual, snap_scalar,
 };
 pub use popup_hosts::{ContextMenuHost, DropdownHost, DropdownItem, POPUP_HOST_ITEM_SEED};
 pub use scroll_area::ScrollAreaView;

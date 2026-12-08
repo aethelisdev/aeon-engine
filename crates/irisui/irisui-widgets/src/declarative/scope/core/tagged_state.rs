@@ -218,6 +218,14 @@ impl<'a> UiScope<'a> {
         self.tree.node_rect_tagged(tag, offset)
     }
 
+    /// Resolves the best available non-zero screen-space bounding rectangle for `tag`, checking the
+    /// active arena node first and falling back to the preserved last-frame `tag_rects` cache.
+    #[inline]
+    #[must_use]
+    pub fn resolve_anchor_rect(&self, tag: u64) -> Option<Rect> {
+        self.tree.resolve_anchor_rect(tag)
+    }
+
     /// Sets the maximum vertical scroll boundary for the container tagged with `tag`.
     ///
     /// # Arguments

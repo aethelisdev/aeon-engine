@@ -198,4 +198,58 @@ impl PanZoomTransform {
     pub fn contains_screen_point(&self, screen_pt: Point) -> bool {
         self.canvas_rect.contains_point(screen_pt)
     }
+
+    /// Computes `(zoom, pan_offset)` framing virtual bounding box `[min_x, min_y, max_x, max_y]`
+    /// cleanly centered inside `viewport_rect` within `[min_zoom, max_zoom]`.
+    ///
+    /// Guards against degenerate, collapsed, inverted, or non-finite bounds cleanly.
+    #[must_use]
+    pub fn fit_bounds(
+        viewport_rect: Rect,
+        virtual_size: Size,
+        margin: f32,
+        bounds_virtual: [f32; 4],
+        padding_virtual: f32,
+        min_zoom: f32,
+        max_zoom: f32,
+    ) -> (f32, [f32; 2]) {
+        if bounds_virtual.iter().any(|v| !v.is_finite())
+            || !padding_virtual.is_finite()
+            || !min_zoom.is_finite()
+            || !max_zoom.is_finite()
+        {
+            return (1.0, [0.0, 0.0]);
+        }
+
+        let base = Self::compute(viewport_rect, virtual_size, margin, 1.0, [0.0, 0.0]);
+        let min_x = bounds_virtual[0].min(bounds_virtual[2]);
+        let max_x = bounds_virtual[0].max(bounds_virtual[2]);
+        let min_y = bounds_virtual[1].min(bounds_virtual[3]);
+        let max_y = bounds_virtual[1].max(bounds_virtual[3]);
+
+        let pad = padding_virtual.max(0.0);
+        let box_w = (max_x - min_x + pad * 2.0).max(40.0);
+        let box_h = (max_y - min_y + pad * 2.0).max(40.0);
+
+        let safe_margin = if margin.is_finite() {
+            margin.max(0.0)
+        } else {
+            0.0
+        };
+        let avail_w = (base.viewport_rect.width - safe_margin * 2.0).max(100.0);
+        let avail_h = (base.viewport_rect.height - safe_margin * 2.0).max(100.0);
+
+        let desired_scale = (avail_w / box_w).min(avail_h / box_h);
+        let lo_zoom = min_zoom.max(0.01);
+        let hi_zoom = max_zoom.max(lo_zoom);
+        let zoom = (desired_scale / base.fit_scale).clamp(lo_zoom, hi_zoom);
+        let eff_scale = base.fit_scale * zoom;
+
+        let cx = (min_x + max_x) * 0.5;
+        let cy = (min_y + max_y) * 0.5;
+        let pan_x = -(cx - base.virtual_size.width * 0.5) * eff_scale;
+        let pan_y = -(cy - base.virtual_size.height * 0.5) * eff_scale;
+
+        (zoom, [pan_x, pan_y])
+    }
 }

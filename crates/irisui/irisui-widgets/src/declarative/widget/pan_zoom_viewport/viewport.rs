@@ -95,7 +95,7 @@ impl<'a> UiScope<'a> {
         }
 
         let viewport_rect = self
-            .node_rect_tagged(spec.tag, Point::ZERO)
+            .resolve_anchor_rect(spec.tag)
             .filter(|r| r.width > 1.0 && r.height > 1.0)
             .unwrap_or_else(|| self.fallback_remaining_rect());
 
