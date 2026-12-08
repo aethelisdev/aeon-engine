@@ -3,7 +3,9 @@
 
 //! Disk and VFS-slice glTF 2.0 parsers alongside workspace path security validation.
 
-use super::animation::parse_gltf_skin_and_animations;
+use super::animation::{
+    ParsedGltfAnimations, parse_gltf_animations_from_doc, parse_gltf_skin_and_animations,
+};
 use super::geometry::parse_gltf_scene_geometry;
 use super::textures::extract_gltf_all_embedded_textures;
 use crate::model::ParsedModelData;
@@ -111,6 +113,38 @@ pub fn parse_gltf_bytes(
         original_path,
         final_name,
     ))
+}
+
+/// Parses ONLY the skeleton and rich [`ParsedGltfAnimations`] clips from a glTF file on disk
+/// without allocating GPU mesh geometry or decoding embedded images.
+///
+/// # Errors
+/// Returns an error string if `path` fails [`is_safe_path`] or glTF decoding fails.
+pub fn parse_gltf_animations_file(path: &str) -> Result<ParsedGltfAnimations, String> {
+    if !is_safe_path(path) {
+        core::hint::cold_path();
+        return Err(format!("Security Error: Blocked unsafe GLTF path: {path}"));
+    }
+    let (document, buffers, _images) = gltf::import(path)
+        .map_err(|e| format!("Failed to load glTF animations from '{path}': {e:?}"))?;
+    let seed = ae_animator::stable_guid_from_bytes(path.as_bytes());
+    Ok(parse_gltf_animations_from_doc(&document, &buffers, seed))
+}
+
+/// Parses ONLY the skeleton and rich [`ParsedGltfAnimations`] clips from in-memory `.glb` / self-contained
+/// `.gltf` bytes without allocating GPU mesh geometry or decoding images.
+///
+/// # Errors
+/// Returns an error string if `gltf::import_slice` fails.
+pub fn parse_gltf_animations_bytes(
+    bytes: &[u8],
+    source_label: &str,
+) -> Result<ParsedGltfAnimations, String> {
+    let (document, buffers, _images) = gltf::import_slice(bytes).map_err(|e| {
+        format!("Failed to decode glTF animation bytes for '{source_label}': {e:?}")
+    })?;
+    let seed = ae_animator::stable_guid_from_bytes(source_label.as_bytes());
+    Ok(parse_gltf_animations_from_doc(&document, &buffers, seed))
 }
 
 fn assemble_parsed_gltf_data(

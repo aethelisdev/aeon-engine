@@ -8,6 +8,8 @@ description = "Aeon Engine - Headless asset discovery, file operations, ingestio
 workspace = true
 
 [dependencies]
+ae_animation = { path = "../ae_animation" }
+ae_animator = { workspace = true }
 ae_core = { path = "../ae_core" }
 ae_mesh = { workspace = true }
 ae_plugin_api = { path = "../ae_plugin_api" }

@@ -10,7 +10,10 @@ workspace = true
 
 [dependencies]
 ae_animation = { path = "../ae_animation" }
+ae_animator = { workspace = true }
 ae_texture = { path = "../ae_texture" }
 bytemuck = { workspace = true }
 glam = { workspace = true }
-gltf = "1.4.1"
+gltf = { version = "1.4.1", features = ["extras"] }
+serde = { workspace = true }
+serde_json = { workspace = true }

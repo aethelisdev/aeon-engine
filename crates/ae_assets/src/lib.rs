@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 #![deny(clippy::allow_attributes)]
 
+pub mod clip_import;
 pub mod file_ops;
 pub mod ingestion;
 pub mod pipeline;
@@ -16,6 +17,11 @@ pub mod scene_assets;
 pub mod thumbnails;
 pub mod types;
 
+pub use clip_import::{
+    GltfClipImportOptions, ImportedClipResult, ImportedGltfAnimationBundle,
+    import_gltf_clips_from_bytes, import_gltf_clips_from_file, process_parsed_gltf_clips,
+    spawn_gltf_clip_import, write_imported_aeanim_clips,
+};
 pub use ingestion::{import_asset_path, import_dropped_paths};
 pub use pipeline::{
     AsyncImportResult, ImportAssetKind, resolve_fbx2gltf_tool_path, spawn_fbx_import,

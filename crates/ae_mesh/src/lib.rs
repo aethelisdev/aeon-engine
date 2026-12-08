@@ -20,10 +20,12 @@ pub mod tangent;
 pub mod vertex;
 
 pub use gltf::{
-    GltfExternalUris, ParsedGltfGeometry, RawMeshGeometry, collect_gltf_external_uris,
+    GltfAnimationExtras, GltfExternalUris, ParsedGltfAnimations, ParsedGltfClipEntry,
+    ParsedGltfGeometry, RawMeshGeometry, collect_gltf_external_uris,
     extract_gltf_all_embedded_textures, extract_gltf_embedded_texture, is_safe_path,
-    parse_gltf_bytes, parse_gltf_file, parse_gltf_raw_geometry, parse_gltf_scene_geometry,
-    parse_gltf_skin_and_animations,
+    parse_animation_extras, parse_gltf_animations_bytes, parse_gltf_animations_file,
+    parse_gltf_animations_from_doc, parse_gltf_bytes, parse_gltf_file, parse_gltf_raw_geometry,
+    parse_gltf_scene_geometry, parse_gltf_skin_and_animations,
 };
 pub use model::{
     ParsedModelData, compute_aabb_bounding_radius, compute_model_auto_scale, is_fbx_model_path,
