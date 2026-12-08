@@ -6,9 +6,13 @@ license = "MPL-2.0"
 description = "Skeletal Animation and Keyframe Subsystem for Aeon Engine"
 
 [dependencies]
-glam = { workspace = true, features = ["serde"] }
-serde = { version = "1.0", features = ["derive"] }
+ae_animator = { workspace = true }
 bytemuck = { version = "1.25", features = ["derive"] }
+crc32fast = { workspace = true }
+glam = { workspace = true, features = ["serde"] }
+postcard = { workspace = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

@@ -98,9 +98,13 @@ dependencies = [
 name = "ae_animation"
 version = "0.9.0"
 dependencies = [
+ "ae_animator",
  "bytemuck",
+ "crc32fast",
  "glam 0.33.12",
+ "postcard",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

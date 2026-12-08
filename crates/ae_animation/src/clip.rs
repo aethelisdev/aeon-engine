@@ -19,7 +19,7 @@ pub enum Interpolation {
 }
 
 /// A keyframe containing a time stamp and value.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Keyframe<T> {
     /// Time in seconds from the start of the clip.
     pub time: f32,
@@ -30,7 +30,7 @@ pub struct Keyframe<T> {
 /// A keyframe track for 3D vector properties (Position or Scale).
 ///
 /// Uses `Vec3::lerp` for smooth linear interpolation between keyframes.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct VectorTrack {
     /// Keyframe list ordered by timestamp.
     pub keyframes: Vec<Keyframe<Vec3>>,
@@ -74,11 +74,22 @@ impl VectorTrack {
     }
 }
 
+/// Safely normalizes a quaternion, returning `Quat::IDENTITY` for non-finite or near-zero inputs.
+#[inline]
+#[must_use]
+pub fn safe_normalize_quat(q: Quat) -> Quat {
+    if q.is_finite() && q.length_squared() > 1e-12 {
+        q.normalize()
+    } else {
+        Quat::IDENTITY
+    }
+}
+
 /// A keyframe track for Quaternion rotations.
 ///
 /// Uses `Quat::slerp` (Spherical Linear Interpolation) to prevent candy-wrapper mesh distortion
 /// when joints undergo large rotations.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct RotationTrack {
     /// Keyframe list ordered by timestamp.
     pub keyframes: Vec<Keyframe<Quat>>,
@@ -87,21 +98,20 @@ pub struct RotationTrack {
 }
 
 impl RotationTrack {
-    /// Evaluates the quaternion rotation track value at the given timestamp using Slerp.
+    /// Evaluates the quaternion rotation track value at the given timestamp using shortest-path Slerp.
     #[must_use]
     pub fn sample(&self, time: f32) -> Quat {
         if self.keyframes.is_empty() {
             return Quat::IDENTITY;
         }
         if self.keyframes.len() == 1 || time <= self.keyframes[0].time {
-            return self.keyframes[0].value.normalize();
+            return safe_normalize_quat(self.keyframes[0].value);
         }
         let last_idx = self.keyframes.len() - 1;
         if time >= self.keyframes[last_idx].time {
-            return self.keyframes[last_idx].value.normalize();
+            return safe_normalize_quat(self.keyframes[last_idx].value);
         }
 
-        // Find keyframe interval using O(log N) binary search
         let idx = self.keyframes.partition_point(|k| k.time <= time);
         let i = if idx == 0 {
             0
@@ -110,15 +120,20 @@ impl RotationTrack {
         };
         let k0 = &self.keyframes[i];
         let k1 = &self.keyframes[i + 1];
+        let q0 = safe_normalize_quat(k0.value);
+        let mut q1 = safe_normalize_quat(k1.value);
+        if q0.dot(q1) < 0.0 {
+            q1 = -q1;
+        }
         let duration = k1.time.algebraic_sub(k0.time);
         if duration <= 1e-6 {
-            return k0.value.normalize();
+            return q0;
         }
         let t = (time.algebraic_sub(k0.time)).algebraic_div(duration);
         match self.interpolation {
-            Interpolation::Step => k0.value.normalize(),
+            Interpolation::Step => q0,
             Interpolation::Linear | Interpolation::CubicSpline => {
-                k0.value.slerp(k1.value, t).normalize()
+                safe_normalize_quat(q0.slerp(q1, t))
             }
         }
     }
@@ -136,7 +151,7 @@ pub enum TargetProperty {
 }
 
 /// Animation channel targeting a specific joint and property.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Channel {
     /// Index of the joint being animated.
     pub joint_index: usize,
@@ -149,7 +164,7 @@ pub struct Channel {
 }
 
 /// A named animation clip containing channels and playback duration.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct AnimationClip {
     /// Name of the clip (e.g., "Idle", "Run", "Walk", "Attack").
     pub name: String,
