@@ -1,0 +1,16 @@
+[package]
+name = "ae_animator"
+version = "0.1.0"
+edition = "2024"
+authors = ["AethelisDEV <aethelismedia@gmail.com>"]
+license = "MPL-2.0"
+description = "Dimension-agnostic compiled state machine, blend space, and animation event controller for Aeon Engine"
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

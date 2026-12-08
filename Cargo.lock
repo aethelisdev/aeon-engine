@@ -102,6 +102,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ae_animator"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ae_app"
 version = "0.1.0"
 dependencies = [
