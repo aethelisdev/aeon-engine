@@ -29,6 +29,18 @@ pub struct EditorGizmos {
     pub debug: ae_gizmos_render::DebugRenderer,
     /// Render target format currently bound by `debug`'s pipeline (3D HDR vs 2D surface).
     debug_format: wgpu::TextureFormat,
+    /// Enables Edit-mode 3D root-motion trajectory wireframe visualization.
+    pub root_motion_preview: bool,
+    /// Authored clip snapshot providing `RootMotionTrack` + `WarpWindowAsset` preview data.
+    pub root_motion_clip: Option<ae_animation::AnimationClipAsset>,
+    /// Normalized scrubbed cursor phase `[0.0, 1.0]` highlighted along the 3D root trail.
+    pub root_motion_scrub_norm: f32,
+    /// Persistent scratch buffer storing sampled world-space root-motion waypoints.
+    pub root_motion_trail_scratch: Vec<ae_gizmos::RootMotionTrailPoint>,
+    /// Persistent scratch buffer storing motion-warp target crosshairs along the path.
+    pub root_motion_warp_scratch: Vec<ae_gizmos::RootMotionWarpGizmoMarker>,
+    /// Persistent merged dynamic debug wireframe vertex buffer (scripts + root motion trail).
+    pub debug_lines_scratch: Vec<ae_gizmos::DebugLineVertex>,
 }
 
 impl EditorGizmos {
@@ -55,6 +67,12 @@ impl EditorGizmos {
             ),
             debug: ae_gizmos_render::DebugRenderer::new(device, debug_format, scene_msaa),
             debug_format,
+            root_motion_preview: true,
+            root_motion_clip: None,
+            root_motion_scrub_norm: 0.0,
+            root_motion_trail_scratch: Vec::new(),
+            root_motion_warp_scratch: Vec::new(),
+            debug_lines_scratch: Vec::new(),
         }
     }
 

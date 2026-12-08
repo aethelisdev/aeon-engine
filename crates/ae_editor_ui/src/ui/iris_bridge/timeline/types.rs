@@ -4,9 +4,19 @@
 //! # Animation Timeline Studio Types, Cache & Semantic Tags
 //!
 //! Provides deterministic `UiTag` identifiers, cached keyframe marker extraction
-//! (`TimelineClipCache`), panel view parameters, and helper player mutation emitters.
+//! ([`TimelineClipCache`]), Faz 9 timeline view modes (`DopeSheet`, `FCurve`, `Sprite2D`),
+//! authored custom `FloatCurveAsset` / `AnimEventWindowDef` / `SyncMarker3D` /
+//! `WarpWindowAsset` / `SpriteClip2D` state, and zero-`let` `ActionBus` emitters.
 
+use super::starter::{build_starter_clip_asset, build_starter_sprite_clip};
+use crate::ui::iris_bridge::animator::AnimatorUiAction;
 use crate::ui::types::EngineUiAction;
+use ae_2d_animation::{SpriteClip2D, SpriteFrame2D};
+use ae_animation::{AnimationClipAsset, SyncMarker3D};
+use ae_animator::{
+    AnimEventWindowDef, FloatCurveAsset, FloatCurveKey, StableCurveId, StableEventId, TangentMode,
+    WarpWindowAsset,
+};
 use irisui::prelude::{ScrubberMarker, UiTag};
 use irisui::workbench::ActionBus;
 
@@ -48,10 +58,75 @@ pub const TIMELINE_TAG_TIME_READOUT_TEXT: u64 =
 pub const TIMELINE_TAG_SCRUBBER_PLAYHEAD: u64 = UiTag::from_str("timeline.scrubber.playhead").raw();
 /// Semantic tag for the non-interactive live dope-sheet vertical playhead overlay canvas.
 pub const TIMELINE_TAG_LANES_PLAYHEAD: u64 = UiTag::from_str("timeline.lanes.playhead").raw();
+/// Semantic tag for the Dope Sheet mode switcher tab button.
+pub const TIMELINE_TAG_TAB_DOPE: u64 = UiTag::from_str("timeline.view.dope").raw();
+/// Semantic tag for the F-Curve editor mode switcher tab button.
+pub const TIMELINE_TAG_TAB_CURVE: u64 = UiTag::from_str("timeline.view.curve").raw();
+/// Semantic tag for the 2D Sprite Strip mode switcher tab button.
+pub const TIMELINE_TAG_TAB_SPRITE2D: u64 = UiTag::from_str("timeline.view.sprite2d").raw();
+/// Semantic tag for the Edit-mode 3D RootMotion gizmo toggle button.
+pub const TIMELINE_TAG_TOGGLE_RM_GIZMO: u64 = UiTag::from_str("timeline.rm_gizmo.toggle").raw();
+/// Semantic tag for the interactive F-Curve viewport container.
+pub const TIMELINE_TAG_CURVE_VIEWPORT: u64 = UiTag::from_str("timeline.curve.viewport").raw();
+/// Semantic tag for the F-Curve PanZoom canvas container.
+pub const TIMELINE_TAG_CURVE_CANVAS: u64 = UiTag::from_str("timeline.curve.canvas").raw();
+
+/// Derives a deterministic 64-bit indexed semantic tag for timeline sub-elements.
+#[inline]
+#[must_use]
+pub const fn timeline_tag(salt: &str, idx: u64) -> u64 {
+    UiTag::from_str(salt).indexed(idx).raw()
+}
+
+/// Active sub-view displayed inside the Animation Timeline Studio panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimelineViewMode {
+    /// Traditional skeletal TRS lanes paired with shared FloatCurve, EventWindow, Sync, and Warp tracks.
+    #[default]
+    DopeSheet,
+    /// Interactive F-Curve scalar spline viewport supporting `Auto`/`Linear`/`Constant`/`Free` tangents.
+    FCurve,
+    /// Authorable 2D `SpriteClip2D` frame filmstrip paired with per-frame timing and flip toggles.
+    Sprite2D,
+}
+
+/// Active timeline authoring selection driving the right-hand inspector drawer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimelineSelection {
+    /// No sub-element selected; inspector displays clip root-motion gizmo & scrub settings.
+    #[default]
+    None,
+    /// Selected scalar keyframe inside `clip_asset.float_curves[curve_idx].keys[key_idx]`.
+    CurveKey { curve_idx: usize, key_idx: usize },
+    /// Selected [`AnimEventWindowDef`] inside `clip_asset.event_windows`.
+    EventWindow(usize),
+    /// Selected [`SyncMarker3D`] inside `clip_asset.sync_markers`.
+    SyncMarker(usize),
+    /// Selected [`WarpWindowAsset`] inside `clip_asset.warp_windows`.
+    WarpWindow(usize),
+    /// Selected 2D frame inside `sprite_clip.frames`.
+    SpriteFrame(usize),
+}
+
+/// Pan/zoom camera pair separated for clean disjoint field borrowing in `PanZoomViewport`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CurveViewportCamera {
+    /// Interactive viewport zoom factor.
+    pub zoom: f32,
+    /// Viewport pan offset in logical pixels `[x, y]`.
+    pub pan: [f32; 2],
+}
+
+impl Default for CurveViewportCamera {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            pan: [0.0, 0.0],
+        }
+    }
+}
 
 /// Pure domain cache extracting, deduplicating, and sorting keyframe timestamps outside view rendering.
-///
-/// Prevents per-frame `Vec` allocations and sorting passes when inspecting unchanged clips.
 #[derive(Debug, Default, Clone)]
 pub struct TimelineClipCache {
     cached_clip_name: String,
@@ -159,8 +234,8 @@ const fn mix_fnv1a(acc: u64, val: u64) -> u64 {
 }
 
 /// Computes a zero-allocation 64-bit structural fingerprint of the selected entity and animation
-/// transport/clip metadata for [`irisui::widgets::panel::PanelBuilder::retained_revision`] and
-/// [`irisui::workbench::WorkbenchPanelContext::sync_live_revision`].
+/// transport/clip metadata for `PanelBuilder::retained_revision` and
+/// `WorkbenchPanelContext::sync_live_revision`.
 pub(crate) fn timeline_structural_hash(
     entity: Option<ae_ecs::Entity>,
     player: Option<&ae_animation::AnimationPlayer>,
@@ -178,6 +253,29 @@ pub(crate) fn timeline_structural_hash(
                 ),
                 p,
             )
+        },
+    )
+}
+
+/// Computes the combined retained structural hash incorporating interactive authoring mode & edits.
+pub(crate) fn studio_structural_hash(
+    state: &TimelinePanelState,
+    entity: Option<ae_ecs::Entity>,
+    player: Option<&ae_animation::AnimationPlayer>,
+    has_animator: bool,
+) -> u64 {
+    mix_fnv1a(
+        mix_fnv1a(
+            mix_fnv1a(
+                timeline_structural_hash(entity, player),
+                state.author_revision,
+            ),
+            u64::from(has_animator),
+        ),
+        match state.view_mode {
+            TimelineViewMode::DopeSheet => 1,
+            TimelineViewMode::FCurve => 2,
+            TimelineViewMode::Sprite2D => 3,
         },
     )
 }
@@ -240,7 +338,11 @@ pub(crate) fn timeline_live_hash(player: Option<&ae_animation::AnimationPlayer>)
 }
 
 /// Runtime persistent state for the Animation Timeline Studio panel.
-#[derive(Debug, Default, Clone)]
+///
+/// Holds deduplicated keyframe markers, view mode selection, editable 3D `.aeanim` clip metadata
+/// (`FloatCurveAsset`, `AnimEventWindowDef`, `SyncMarker3D`, `WarpWindowAsset`, `RootMotionTrack`),
+/// editable 2D `SpriteClip2D` strip frames, and Edit-mode 3D trajectory gizmo visibility.
+#[derive(Debug, Clone)]
 pub struct TimelinePanelState {
     /// Deduplicated keyframe marker cache for the active animation clip.
     pub cache: TimelineClipCache,
@@ -248,6 +350,276 @@ pub struct TimelinePanelState {
     pub selected_entity: Option<ae_ecs::Entity>,
     /// Duration of the currently active animation clip in seconds.
     pub clip_duration: f32,
+    /// Active view tab inside Animation Timeline Studio.
+    pub view_mode: TimelineViewMode,
+    /// Currently inspected authoring element.
+    pub selection: TimelineSelection,
+    /// Authored 3D clip carrying `FloatCurveAsset` splines, events, syncs, warps, and root trail.
+    pub clip_asset: AnimationClipAsset,
+    /// Authored 2D sprite filmstrip synchronized with controller libraries.
+    pub sprite_clip: SpriteClip2D,
+    /// Target controller GUID used when compiling/syncing 2D sprite strips.
+    pub controller_guid: ae_plugin_api::AssetGuid,
+    /// Index of the active curve channel rendered inside [`TimelineViewMode::FCurve`].
+    pub selected_curve_idx: usize,
+    /// Pan/zoom camera for the interactive F-Curve spline canvas.
+    pub curve_cam: CurveViewportCamera,
+    /// Enables 3D `RootMotion` trajectory wireframe overlay in Edit viewport mode.
+    pub root_motion_preview: bool,
+    /// Current scrubbed Edit-mode timestamp in seconds when previewing without playback.
+    pub edit_scrub_time: f32,
+    /// Monotonic counter incremented upon authoring edits to trigger granular panel rebuilds.
+    pub author_revision: u64,
+    next_id_counter: u64,
+}
+
+impl Default for TimelinePanelState {
+    fn default() -> Self {
+        Self {
+            cache: TimelineClipCache::default(),
+            selected_entity: None,
+            clip_duration: 1.5,
+            view_mode: TimelineViewMode::DopeSheet,
+            selection: TimelineSelection::CurveKey {
+                curve_idx: 0,
+                key_idx: 0,
+            },
+            clip_asset: build_starter_clip_asset(),
+            sprite_clip: build_starter_sprite_clip(),
+            controller_guid: ae_plugin_api::AssetGuid::from_raw(0xAE00_2D01),
+            selected_curve_idx: 0,
+            curve_cam: CurveViewportCamera::default(),
+            root_motion_preview: true,
+            edit_scrub_time: 0.35,
+            author_revision: 1,
+            next_id_counter: 100,
+        }
+    }
+}
+
+impl TimelinePanelState {
+    /// Increments [`Self::author_revision`] cleanly after local authoring mutations.
+    pub fn bump_revision(&mut self) {
+        self.author_revision = self.author_revision.wrapping_add(1);
+    }
+
+    /// Emits [`AnimatorUiAction::SyncClip3DAsset`] to update runtime curves/windows/warps/root trail.
+    pub fn emit_clip_sync(&self, action_bus: &mut ActionBus<EngineUiAction>) {
+        action_bus.emit(EngineUiAction::Animator(
+            AnimatorUiAction::SyncClip3DAsset {
+                asset: Box::new(self.clip_asset.clone()),
+            },
+        ));
+    }
+
+    /// Emits [`AnimatorUiAction::SyncSpriteClip2D`] targeting [`Self::controller_guid`].
+    pub fn emit_sprite_sync(&self, action_bus: &mut ActionBus<EngineUiAction>) {
+        action_bus.emit(EngineUiAction::Animator(
+            AnimatorUiAction::SyncSpriteClip2D {
+                controller_guid: self.controller_guid,
+                clip: Box::new(self.sprite_clip.clone()),
+            },
+        ));
+    }
+
+    /// Emits [`AnimatorUiAction::SetRootMotionGizmoPreview`] with current normalized scrub phase.
+    pub fn emit_rm_gizmo_sync(&self, action_bus: &mut ActionBus<EngineUiAction>, duration: f32) {
+        action_bus.emit(EngineUiAction::Animator(
+            AnimatorUiAction::SetRootMotionGizmoPreview {
+                enabled: self.root_motion_preview,
+                scrub_norm: (self.edit_scrub_time / duration.max(0.05)).clamp(0.0, 1.0),
+            },
+        ));
+    }
+
+    /// Appends a new custom `FloatCurveAsset` channel with smooth `Auto` / `Linear` keys.
+    pub fn add_float_curve(&mut self, action_bus: &mut ActionBus<EngineUiAction>) {
+        self.next_id_counter = self.next_id_counter.wrapping_add(1);
+        self.clip_asset.float_curves.push(FloatCurveAsset {
+            guid: StableCurveId(0xC000_0000_0000_0000 ^ self.next_id_counter),
+            name: format!("Curve_{}", self.clip_asset.float_curves.len() + 1),
+            keys: vec![
+                FloatCurveKey {
+                    time_norm: 0.0,
+                    value: 0.0,
+                    in_tangent: 0.0,
+                    out_tangent: 1.5,
+                    tangent_mode: TangentMode::Auto,
+                },
+                FloatCurveKey {
+                    time_norm: 0.5,
+                    value: 1.0,
+                    in_tangent: 0.0,
+                    out_tangent: 0.0,
+                    tangent_mode: TangentMode::Linear,
+                },
+                FloatCurveKey {
+                    time_norm: 1.0,
+                    value: 0.0,
+                    in_tangent: -1.5,
+                    out_tangent: 0.0,
+                    tangent_mode: TangentMode::Auto,
+                },
+            ],
+        });
+        self.selected_curve_idx = self.clip_asset.float_curves.len().saturating_sub(1);
+        self.selection = TimelineSelection::CurveKey {
+            curve_idx: self.selected_curve_idx,
+            key_idx: 0,
+        };
+        self.bump_revision();
+        self.emit_clip_sync(action_bus);
+    }
+
+    /// Inserts a midpoint keyframe into the active float curve sorted cleanly by `time_norm`.
+    pub fn add_curve_key(&mut self, action_bus: &mut ActionBus<EngineUiAction>) {
+        self.clip_asset
+            .float_curves
+            .get_mut(self.selected_curve_idx)
+            .into_iter()
+            .for_each(|curve| {
+                curve.keys.push(FloatCurveKey {
+                    time_norm: ((self.edit_scrub_time / self.clip_duration.max(0.1))
+                        .clamp(0.0, 1.0)),
+                    value: 0.5,
+                    in_tangent: 0.0,
+                    out_tangent: 0.0,
+                    tangent_mode: TangentMode::Auto,
+                });
+                curve
+                    .keys
+                    .sort_by(|a, b| a.time_norm.total_cmp(&b.time_norm));
+            });
+        self.bump_revision();
+        self.emit_clip_sync(action_bus);
+    }
+
+    /// Removes the selected keyframe while preserving at least one boundary keyframe.
+    pub fn remove_selected_curve_key(&mut self, action_bus: &mut ActionBus<EngineUiAction>) {
+        match self.selection {
+            TimelineSelection::CurveKey { curve_idx, key_idx } => Some((curve_idx, key_idx)),
+            _ => None,
+        }
+        .into_iter()
+        .for_each(|(curve_idx, key_idx)| {
+            self.clip_asset
+                .float_curves
+                .get_mut(curve_idx)
+                .filter(|c| c.keys.len() > 1 && key_idx < c.keys.len())
+                .into_iter()
+                .for_each(|c| {
+                    c.keys.remove(key_idx);
+                    self.selection = TimelineSelection::CurveKey {
+                        curve_idx,
+                        key_idx: key_idx.min(c.keys.len().saturating_sub(1)),
+                    };
+                });
+            self.bump_revision();
+            self.emit_clip_sync(action_bus);
+        });
+    }
+
+    /// Updates the active keyframe's [`TangentMode`] cleanly without temporary `let` plumbing.
+    pub fn set_selected_key_tangent(
+        &mut self,
+        mode: TangentMode,
+        action_bus: &mut ActionBus<EngineUiAction>,
+    ) {
+        match self.selection {
+            TimelineSelection::CurveKey { curve_idx, key_idx } => Some((curve_idx, key_idx)),
+            _ => None,
+        }
+        .into_iter()
+        .for_each(|(curve_idx, key_idx)| {
+            self.clip_asset
+                .float_curves
+                .get_mut(curve_idx)
+                .and_then(|c| c.keys.get_mut(key_idx))
+                .into_iter()
+                .for_each(|key| {
+                    key.tangent_mode = mode;
+                });
+            self.bump_revision();
+            self.emit_clip_sync(action_bus);
+        });
+    }
+
+    /// Appends a new [`AnimEventWindowDef`] anchored near the scrubbed timestamp.
+    pub fn add_event_window(&mut self, action_bus: &mut ActionBus<EngineUiAction>) {
+        self.next_id_counter = self.next_id_counter.wrapping_add(1);
+        self.clip_asset.event_windows.push(AnimEventWindowDef {
+            guid: StableEventId(0xE000_0000_0000_0000 ^ self.next_id_counter),
+            name: format!("HitboxWin_{}", self.clip_asset.event_windows.len() + 1),
+            start_norm: 0.25,
+            end_norm: 0.65,
+            float_val: 1.0,
+            int_val: 1,
+        });
+        self.selection =
+            TimelineSelection::EventWindow(self.clip_asset.event_windows.len().saturating_sub(1));
+        self.bump_revision();
+        self.emit_clip_sync(action_bus);
+    }
+
+    /// Appends a normalized locomotion phase [`SyncMarker3D`].
+    pub fn add_sync_marker(&mut self, action_bus: &mut ActionBus<EngineUiAction>) {
+        self.clip_asset.sync_markers.push(SyncMarker3D {
+            name: format!("FootPlant_{}", self.clip_asset.sync_markers.len() + 1),
+            time_norm: 0.5,
+            marker_tag: (self.clip_asset.sync_markers.len() % 2) as u32,
+        });
+        self.selection =
+            TimelineSelection::SyncMarker(self.clip_asset.sync_markers.len().saturating_sub(1));
+        self.bump_revision();
+        self.emit_clip_sync(action_bus);
+    }
+
+    /// Appends a [`WarpWindowAsset`] motion-warping interval targeting root translation and rotation.
+    pub fn add_warp_window(&mut self, action_bus: &mut ActionBus<EngineUiAction>) {
+        self.clip_asset.warp_windows.push(WarpWindowAsset {
+            target_name: format!("WarpTarget_{}", self.clip_asset.warp_windows.len() + 1),
+            start_norm: 0.15,
+            end_norm: 0.70,
+            warp_translation: true,
+            warp_rotation: true,
+        });
+        self.selection =
+            TimelineSelection::WarpWindow(self.clip_asset.warp_windows.len().saturating_sub(1));
+        self.bump_revision();
+        self.emit_clip_sync(action_bus);
+    }
+
+    /// Appends a grid-sliced 2D [`SpriteFrame2D`] cell to the 2D filmstrip.
+    pub fn add_sprite_frame(&mut self, action_bus: &mut ActionBus<EngineUiAction>) {
+        self.sprite_clip.frames.push(SpriteFrame2D::from_uv_rect([
+            ((self.sprite_clip.frames.len() % 4) as f32) * 0.25,
+            0.0,
+            (((self.sprite_clip.frames.len() % 4) + 1) as f32) * 0.25,
+            1.0,
+        ]));
+        self.selection =
+            TimelineSelection::SpriteFrame(self.sprite_clip.frames.len().saturating_sub(1));
+        self.bump_revision();
+        self.emit_sprite_sync(action_bus);
+    }
+
+    /// Removes the currently selected frame from [`Self::sprite_clip`] while preserving 1 frame.
+    pub fn remove_selected_sprite_frame(&mut self, action_bus: &mut ActionBus<EngineUiAction>) {
+        match self.selection {
+            TimelineSelection::SpriteFrame(idx) => Some(idx),
+            _ => None,
+        }
+        .filter(|&idx| self.sprite_clip.frames.len() > 1 && idx < self.sprite_clip.frames.len())
+        .into_iter()
+        .for_each(|idx| {
+            self.sprite_clip.frames.remove(idx);
+            self.selection = TimelineSelection::SpriteFrame(
+                idx.min(self.sprite_clip.frames.len().saturating_sub(1)),
+            );
+            self.bump_revision();
+            self.emit_sprite_sync(action_bus);
+        });
+    }
 }
 
 /// Semantic alias for [`TimelinePanelState`].

@@ -128,10 +128,64 @@ pub(crate) fn handle_animator_action(
             {
                 player.current_time = safe_t;
                 player.state = ae_animation::AnimationState::Paused;
+                let dur = player
+                    .current_clip
+                    .as_ref()
+                    .map(|c| c.duration)
+                    .or_else(|| {
+                        engine
+                            .gizmos
+                            .root_motion_clip
+                            .as_ref()
+                            .map(|c| c.duration_secs)
+                    })
+                    .unwrap_or(1.0)
+                    .max(0.05);
+                engine.gizmos.root_motion_scrub_norm = (safe_t / dur).clamp(0.0, 1.0);
                 engine.ui.tag_panel_redraw(PanelId::Viewport);
                 engine.ui.tag_panel_redraw(PanelId::AnimationTimeline);
                 return (true, false);
             }
+            (false, false)
+        }
+        AnimatorUiAction::SyncClip3DAsset { asset } => {
+            engine.gizmos.root_motion_clip = Some((*asset).clone());
+            engine.sim.animator_pipeline.assets.register_clip_3d(*asset);
+            engine.ui.tag_panel_redraw(PanelId::Viewport);
+            engine.ui.tag_panel_redraw(PanelId::AnimationTimeline);
+            (false, false)
+        }
+        AnimatorUiAction::SyncSpriteClip2D {
+            controller_guid,
+            clip,
+        } => {
+            let diags = engine
+                .sim
+                .animator_pipeline
+                .assets
+                .upsert_sprite_clip(controller_guid, &clip);
+            if !diags.is_empty() {
+                log::warn!(
+                    "SpriteClip2D '{}' compiled with {} diagnostics",
+                    clip.name,
+                    diags.len()
+                );
+            }
+            engine.ui.tag_panel_redraw(PanelId::Viewport);
+            engine.ui.tag_panel_redraw(PanelId::AnimationTimeline);
+            (false, false)
+        }
+        AnimatorUiAction::SetRootMotionGizmoPreview {
+            enabled,
+            scrub_norm,
+        } => {
+            engine.gizmos.root_motion_preview = enabled;
+            engine.gizmos.root_motion_scrub_norm = if scrub_norm.is_finite() {
+                scrub_norm.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            engine.ui.tag_panel_redraw(PanelId::Viewport);
             (false, false)
         }
     }

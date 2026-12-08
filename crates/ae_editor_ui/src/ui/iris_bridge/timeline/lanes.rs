@@ -6,8 +6,13 @@
 //! Renders animation channel rows using [`UiScope::track_lane_fmt`] with zero-heap
 //! `StackString` labels, zero temporary keyframe vectors, and zero `let` statements.
 
-use super::types::{TIMELINE_SIDEBAR_WIDTH, TIMELINE_TAG_LANES_PLAYHEAD};
+use super::types::{
+    TIMELINE_SIDEBAR_WIDTH, TIMELINE_TAG_LANES_PLAYHEAD, TimelinePanelState, TimelineSelection,
+    TimelineViewMode, timeline_tag,
+};
+use crate::ui::panel_layout::PanelId;
 use ae_animation::clip::{Channel, TargetProperty};
+use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use std::fmt::Write;
 
@@ -164,6 +169,193 @@ fn render_empty_lanes_placeholder(scope: &mut UiScope<'_>) {
             );
         },
     );
+}
+
+/// Renders custom `FloatCurve` lanes and shared `EventWindow` / `SyncMarker` / `MotionWarp` tracks
+/// beneath the skeletal dope sheet cleanly without production `let` statements.
+pub fn build_shared_authoring_lanes(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    duration: f32,
+    playhead_time: f32,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.container_named(
+        "TimelineSharedAuthoringLanes",
+        Style::new()
+            .flex_col()
+            .padding_insets(Insets::new(2.0, 10.0, 6.0, 10.0))
+            .gap(3.0),
+        |section| {
+            render_custom_curve_lanes(section, state, duration, playhead_time, notifier);
+            render_event_windows_lane(section, state, notifier);
+            render_sync_markers_lane(section, state, duration, playhead_time, notifier);
+            render_warp_windows_lane(section, state, notifier);
+        },
+    );
+}
+
+fn render_custom_curve_lanes(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    duration: f32,
+    playhead_time: f32,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    (0..state.clip_asset.float_curves.len()).for_each(|c_idx| {
+        scope.with_id(c_idx as u64 + 400, |ls| {
+            ls.row(|r| {
+                r.add(
+                    ToolbarButton::new("CRV")
+                        .active(state.selected_curve_idx == c_idx)
+                        .tag(timeline_tag("timeline.lane.curve_btn", c_idx as u64)),
+                )
+                .on_click(|| {
+                    state.selected_curve_idx = c_idx;
+                    state.selection = TimelineSelection::CurveKey {
+                        curve_idx: c_idx,
+                        key_idx: 0,
+                    };
+                    state.view_mode = TimelineViewMode::FCurve;
+                    state.bump_revision();
+                    notifier.tag_redraw(PanelId::AnimationTimeline);
+                });
+                r.container_named("CurveTrackFlex", Style::new().flex_grow(1.0), |tr| {
+                    tr.track_lane_from_iter(
+                        TrackLaneSpec::new(
+                            "FC",
+                            Color::rgba(0.24, 0.85, 0.98, 0.95),
+                            state.clip_asset.float_curves[c_idx].name.as_str(),
+                            duration,
+                            playhead_time.clamp(0.0, duration),
+                        )
+                        .row_index(c_idx)
+                        .height(CHANNEL_LANE_HEIGHT)
+                        .sidebar_width(82.0)
+                        .show_playhead(true),
+                        state.clip_asset.float_curves[c_idx]
+                            .keys
+                            .iter()
+                            .map(|k| k.time_norm.clamp(0.0, 1.0) * duration),
+                    );
+                });
+            });
+        });
+    });
+}
+
+fn render_event_windows_lane(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.row(|r| {
+        r.badge_fmt::<24, _>(
+            BadgePillSpec::new(
+                "EWinLaneBadge",
+                timeline_tag("timeline.lane.ewin_badge", 1),
+                Color::rgba(0.10, 0.25, 0.18, 0.90),
+                Color::rgba(0.25, 0.92, 0.58, 0.65),
+                Color::rgba(0.75, 1.0, 0.85, 1.0),
+            )
+            .min_width(114.0),
+            |buf| {
+                write!(buf, "EWIN ({})", state.clip_asset.event_windows.len()).ok();
+            },
+        );
+        (0..state.clip_asset.event_windows.len()).for_each(|idx| {
+            r.with_id(idx as u64 + 600, |es| {
+                es.add(
+                    ToolbarButton::new(state.clip_asset.event_windows[idx].name.as_str())
+                        .active(state.selection == TimelineSelection::EventWindow(idx))
+                        .tag(timeline_tag("timeline.lane.ewin", idx as u64)),
+                )
+                .on_click(|| {
+                    state.selection = TimelineSelection::EventWindow(idx);
+                    state.bump_revision();
+                    notifier.tag_redraw(PanelId::AnimationTimeline);
+                });
+            });
+        });
+    });
+}
+
+fn render_sync_markers_lane(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    duration: f32,
+    playhead_time: f32,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.track_lane_from_iter(
+        TrackLaneSpec::new(
+            "SYNC",
+            Color::rgba(0.24, 0.80, 1.0, 0.95),
+            "SyncMarkers",
+            duration,
+            playhead_time.clamp(0.0, duration),
+        )
+        .height(CHANNEL_LANE_HEIGHT)
+        .sidebar_width(TIMELINE_SIDEBAR_WIDTH)
+        .show_playhead(true),
+        state
+            .clip_asset
+            .sync_markers
+            .iter()
+            .map(|m| m.time_norm.clamp(0.0, 1.0) * duration),
+    );
+    scope.row(|r| {
+        (0..state.clip_asset.sync_markers.len()).for_each(|idx| {
+            r.with_id(idx as u64 + 750, |ss| {
+                ss.add(
+                    ToolbarButton::new(state.clip_asset.sync_markers[idx].name.as_str())
+                        .active(state.selection == TimelineSelection::SyncMarker(idx))
+                        .tag(timeline_tag("timeline.lane.sync", idx as u64)),
+                )
+                .on_click(|| {
+                    state.selection = TimelineSelection::SyncMarker(idx);
+                    state.bump_revision();
+                    notifier.tag_redraw(PanelId::AnimationTimeline);
+                });
+            });
+        });
+    });
+}
+
+fn render_warp_windows_lane(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.row(|r| {
+        r.badge_fmt::<24, _>(
+            BadgePillSpec::new(
+                "WarpLaneBadge",
+                timeline_tag("timeline.lane.warp_badge", 1),
+                Color::rgba(0.28, 0.12, 0.24, 0.90),
+                Color::rgba(0.95, 0.45, 0.80, 0.65),
+                Color::rgba(1.0, 0.82, 0.95, 1.0),
+            )
+            .min_width(114.0),
+            |buf| {
+                write!(buf, "WARP ({})", state.clip_asset.warp_windows.len()).ok();
+            },
+        );
+        (0..state.clip_asset.warp_windows.len()).for_each(|idx| {
+            r.with_id(idx as u64 + 900, |ws| {
+                ws.add(
+                    ToolbarButton::new(state.clip_asset.warp_windows[idx].target_name.as_str())
+                        .active(state.selection == TimelineSelection::WarpWindow(idx))
+                        .tag(timeline_tag("timeline.lane.warp", idx as u64)),
+                )
+                .on_click(|| {
+                    state.selection = TimelineSelection::WarpWindow(idx);
+                    state.bump_revision();
+                    notifier.tag_redraw(PanelId::AnimationTimeline);
+                });
+            });
+        });
+    });
 }
 
 #[cfg(test)]

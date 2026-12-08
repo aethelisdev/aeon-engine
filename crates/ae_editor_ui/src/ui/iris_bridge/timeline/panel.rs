@@ -7,48 +7,37 @@
 //! and child transport, ruler, scrubber, and dope sheet lanes using 100% pure zero-`let`
 //! declarative [`UiScope`] composition and direct [`ActionBus`] emission.
 
-use super::lanes::{build_dope_sheet_lanes, refresh_lanes_playhead_live};
+use super::curve_editor::build_fcurve_editor_view;
+use super::lanes::{
+    build_dope_sheet_lanes, build_shared_authoring_lanes, refresh_lanes_playhead_live,
+};
 use super::ruler::{build_ruler_and_scrubber, refresh_scrubber_live};
-use super::transport::{build_transport_toolbar, update_time_readout_live};
+use super::sprite_strip::{build_sprite_2d_strip_view, build_timeline_selection_inspector};
+use super::transport::{
+    build_studio_sub_toolbar, build_transport_toolbar, update_time_readout_live,
+};
 use super::types::{
-    TIMELINE_TAG_PANEL_ROOT, TimelineClipCache, TimelinePanelState, timeline_live_hash,
-    timeline_structural_hash,
+    TIMELINE_TAG_PANEL_ROOT, TimelineClipCache, TimelinePanelState, TimelineViewMode,
+    studio_structural_hash, timeline_live_hash, timeline_structural_hash,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::panel_registry::EditorPanelContext;
 use crate::ui::types::EngineUiAction;
+use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 impl TimelinePanelState {
     /// Draws the Animation Timeline Studio panel directly using typed timeline state and workbench context.
     pub(crate) fn draw_panel(&mut self, scope: &mut UiScope<'_>, ctx: &mut EditorPanelContext<'_>) {
-        self.selected_entity = ctx.data.editor_state.primary_selected();
-        self.clip_duration = self
-            .selected_entity
-            .and_then(|ent| {
-                ctx.data
-                    .world
-                    .inspect::<ae_animation::AnimationPlayer, _>(ent, |player| {
-                        build_timeline_panel(
-                            scope,
-                            Some(ent),
-                            Some(player),
-                            &mut self.cache,
-                            ctx.action_bus,
-                        )
-                    })
-                    .ok()
-            })
-            .unwrap_or_else(|| {
-                build_timeline_panel(
-                    scope,
-                    self.selected_entity,
-                    None,
-                    &mut self.cache,
-                    ctx.action_bus,
-                )
-            });
+        build_timeline_studio_panel(
+            scope,
+            self,
+            ctx.data.world,
+            ctx.data.editor_state.primary_selected(),
+            ctx.action_bus,
+            ctx.notifier,
+        );
     }
 
     /// Streams 60 FPS playhead, scrubber, and time readout updates in place during `InPlaceRefresh`
@@ -78,6 +67,234 @@ impl TimelinePanelState {
                 );
             });
     }
+}
+
+/// Builds the complete Faz 9 Timeline Studio docked panel across `DopeSheet`, `FCurve`, and
+/// `Sprite2D` sub-views cleanly without production `let` statements.
+pub fn build_timeline_studio_panel(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    world: &ae_ecs::World,
+    selected_entity: Option<ae_ecs::Entity>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) -> f32 {
+    state.selected_entity = selected_entity;
+    state.clip_duration = selected_entity
+        .and_then(|ent| {
+            world
+                .inspect::<ae_animation::AnimationPlayer, _>(ent, |player| {
+                    draw_studio_with_player(
+                        scope,
+                        state,
+                        world,
+                        Some(ent),
+                        Some(player),
+                        action_bus,
+                        notifier,
+                    )
+                })
+                .ok()
+        })
+        .unwrap_or_else(|| {
+            draw_studio_with_player(
+                scope,
+                state,
+                world,
+                selected_entity,
+                None,
+                action_bus,
+                notifier,
+            )
+        });
+    state.clip_duration
+}
+
+fn draw_studio_with_player(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    world: &ae_ecs::World,
+    entity: Option<ae_ecs::Entity>,
+    player: Option<&ae_animation::AnimationPlayer>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) -> f32 {
+    scope.record_retained_revision(
+        TIMELINE_TAG_PANEL_ROOT,
+        studio_structural_hash(state, entity, player, has_entity_animator(world, entity)),
+        timeline_live_hash(player),
+    );
+    match (entity, player) {
+        (Some(ent), Some(p)) => build_studio_active_timeline(
+            scope,
+            state,
+            ent,
+            p,
+            p.current_clip
+                .as_ref()
+                .map_or(state.clip_asset.duration_secs.max(0.1), |c| {
+                    c.duration.max(0.1)
+                }),
+            action_bus,
+            notifier,
+        ),
+        (ent_opt, None)
+            if state.view_mode != TimelineViewMode::DopeSheet
+                || has_entity_animator(world, ent_opt) =>
+        {
+            build_studio_authoring_fallback(
+                scope,
+                state,
+                ent_opt,
+                state.clip_asset.duration_secs.max(0.1),
+                action_bus,
+                notifier,
+            )
+        }
+        (None, _) => {
+            state.cache.sync(None);
+            build_studio_sub_toolbar(
+                scope,
+                state,
+                state.clip_asset.duration_secs.max(0.1),
+                action_bus,
+                notifier,
+            );
+            render_empty_placeholder(scope);
+            0.0
+        }
+        (Some(ent), None) => {
+            state.cache.sync(None);
+            build_studio_sub_toolbar(
+                scope,
+                state,
+                state.clip_asset.duration_secs.max(0.1),
+                action_bus,
+                notifier,
+            );
+            render_missing_player_card(scope, ent, action_bus);
+            0.0
+        }
+    }
+}
+
+fn has_entity_animator(world: &ae_ecs::World, entity: Option<ae_ecs::Entity>) -> bool {
+    entity.is_some_and(|e| world.get_cloned::<ae_plugin_api::Animator>(e).is_ok())
+}
+
+fn build_studio_active_timeline(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    entity: ae_ecs::Entity,
+    player: &ae_animation::AnimationPlayer,
+    duration: f32,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) -> f32 {
+    build_transport_toolbar(scope, entity, player, duration, action_bus);
+    build_studio_sub_toolbar(scope, state, duration, action_bus, notifier);
+    build_ruler_and_scrubber(
+        scope,
+        entity,
+        player,
+        duration,
+        &mut state.cache,
+        action_bus,
+    );
+    render_studio_split_body(
+        scope,
+        state,
+        Some(player),
+        duration,
+        (player.current_time / duration.max(0.05)).clamp(0.0, 1.0),
+        action_bus,
+        notifier,
+    );
+    duration
+}
+
+fn build_studio_authoring_fallback(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    entity: Option<ae_ecs::Entity>,
+    duration: f32,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) -> f32 {
+    build_studio_sub_toolbar(scope, state, duration, action_bus, notifier);
+    entity.into_iter().for_each(|ent| {
+        scope.row(|r| {
+            r.button("➕ Attach AnimationPlayer").on_click(|| {
+                action_bus.emit(EngineUiAction::AddComponent(ent, "AnimationPlayer"));
+            });
+        });
+    });
+    render_studio_split_body(
+        scope,
+        state,
+        None,
+        duration,
+        (state.edit_scrub_time / duration.max(0.05)).clamp(0.0, 1.0),
+        action_bus,
+        notifier,
+    );
+    duration
+}
+
+fn render_studio_split_body(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    player: Option<&ae_animation::AnimationPlayer>,
+    duration: f32,
+    playhead_norm: f32,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.container_named(
+        "TimelineStudioSplitBody",
+        Style::new()
+            .flex_row()
+            .flex_grow(1.0)
+            .min_height(0.0)
+            .min_width(0.0),
+        |split| {
+            split.container_named(
+                "TimelineStudioMainArea",
+                Style::new()
+                    .flex_col()
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .min_width(0.0),
+                |main| match state.view_mode {
+                    TimelineViewMode::DopeSheet => {
+                        player.into_iter().for_each(|p| {
+                            build_dope_sheet_lanes(main, p, duration);
+                        });
+                        build_shared_authoring_lanes(
+                            main,
+                            state,
+                            duration,
+                            playhead_norm * duration,
+                            notifier,
+                        );
+                    }
+                    TimelineViewMode::FCurve => {
+                        build_fcurve_editor_view(main, state, playhead_norm, action_bus, notifier);
+                    }
+                    TimelineViewMode::Sprite2D => {
+                        build_sprite_2d_strip_view(
+                            main,
+                            state,
+                            playhead_norm,
+                            action_bus,
+                            notifier,
+                        );
+                    }
+                },
+            );
+            build_timeline_selection_inspector(split, state, duration, action_bus, notifier);
+        },
+    );
 }
 
 fn refresh_timeline_with_player(

@@ -9,10 +9,14 @@
 
 use super::types::{
     TIMELINE_TAG_CLIP_BADGE, TIMELINE_TAG_LOOP, TIMELINE_TAG_PLAY_PAUSE, TIMELINE_TAG_STEP_BACK,
-    TIMELINE_TAG_STEP_FWD, TIMELINE_TAG_STOP, TIMELINE_TAG_TIME_READOUT,
-    TIMELINE_TAG_TIME_READOUT_TEXT, emit_player_mutation,
+    TIMELINE_TAG_STEP_FWD, TIMELINE_TAG_STOP, TIMELINE_TAG_TAB_CURVE, TIMELINE_TAG_TAB_DOPE,
+    TIMELINE_TAG_TAB_SPRITE2D, TIMELINE_TAG_TIME_READOUT, TIMELINE_TAG_TIME_READOUT_TEXT,
+    TIMELINE_TAG_TOGGLE_RM_GIZMO, TimelinePanelState, TimelineViewMode, emit_player_mutation,
+    timeline_tag,
 };
+use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
+use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 use std::fmt::Write;
@@ -308,6 +312,96 @@ pub fn update_time_readout_live(
         )
         .ok();
     })
+}
+
+/// Renders the Faz 9 Studio mode tabs (`Dope Sheet`, `F-Curve`, `2D Sprite`) and quick authoring
+/// controls (`+ Curve`, `+ EventWin`, `+ Sync`, `+ Warp`, `RM Gizmo`) cleanly without `let`.
+pub fn build_studio_sub_toolbar(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    duration: f32,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.container_named(
+        "TimelineStudioSubToolbar",
+        Style::new()
+            .height(30.0)
+            .flex_row()
+            .align_items(AlignItems::Center)
+            .gap(5.0)
+            .padding_insets(Insets::new(0.0, 8.0, 0.0, 8.0))
+            .background(Color::rgba(0.068, 0.078, 0.105, 0.98))
+            .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.55))
+            .clip_children(true),
+        |row| {
+            [
+                (
+                    TimelineViewMode::DopeSheet,
+                    "Dope Sheet",
+                    TIMELINE_TAG_TAB_DOPE,
+                ),
+                (TimelineViewMode::FCurve, "F-Curve", TIMELINE_TAG_TAB_CURVE),
+                (
+                    TimelineViewMode::Sprite2D,
+                    "2D Sprite",
+                    TIMELINE_TAG_TAB_SPRITE2D,
+                ),
+            ]
+            .iter()
+            .for_each(|&(mode, label, tag)| {
+                row.add(
+                    ToolbarButton::new(label)
+                        .active(state.view_mode == mode)
+                        .tag(tag),
+                )
+                .on_click(|| {
+                    state.view_mode = mode;
+                    state.bump_revision();
+                    notifier.tag_redraw(PanelId::AnimationTimeline);
+                });
+            });
+
+            row.vertical_divider(16.0, Color::rgba(0.25, 0.28, 0.38, 0.70));
+
+            row.add(ToolbarButton::new("+ Curve").tag(timeline_tag("timeline.sub.add_curve", 1)))
+                .on_click(|| {
+                    state.add_float_curve(action_bus);
+                    state.view_mode = TimelineViewMode::FCurve;
+                    notifier.tag_redraw(PanelId::AnimationTimeline);
+                });
+            row.add(ToolbarButton::new("+ EventWin").tag(timeline_tag("timeline.sub.add_ewin", 1)))
+                .on_click(|| {
+                    state.add_event_window(action_bus);
+                    notifier.tag_redraw(PanelId::AnimationTimeline);
+                });
+            row.add(ToolbarButton::new("+ Sync").tag(timeline_tag("timeline.sub.add_sync", 1)))
+                .on_click(|| {
+                    state.add_sync_marker(action_bus);
+                    notifier.tag_redraw(PanelId::AnimationTimeline);
+                });
+            row.add(ToolbarButton::new("+ Warp").tag(timeline_tag("timeline.sub.add_warp", 1)))
+                .on_click(|| {
+                    state.add_warp_window(action_bus);
+                    notifier.tag_redraw(PanelId::AnimationTimeline);
+                });
+
+            row.spacer();
+
+            row.add(
+                ToolbarButton::new("RM Gizmo")
+                    .active(state.root_motion_preview)
+                    .tag(TIMELINE_TAG_TOGGLE_RM_GIZMO),
+            )
+            .on_click(|| {
+                state.root_motion_preview = !state.root_motion_preview;
+                state.bump_revision();
+                state.emit_clip_sync(action_bus);
+                state.emit_rm_gizmo_sync(action_bus, duration);
+                notifier.tag_redraw(PanelId::AnimationTimeline);
+            });
+        },
+    );
 }
 
 #[cfg(test)]

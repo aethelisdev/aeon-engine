@@ -25,6 +25,7 @@ ae_editor = { path = "../ae_editor" }
 ae_audio = { path = "../ae_audio" }
 ae_animation = { path = "../ae_animation" }
 ae_animator = { workspace = true }
+ae-2d-animation = { workspace = true }
 glam = { workspace = true }
 ae_renderer = { path = "../ae_renderer" }
 ae_scene = { workspace = true }

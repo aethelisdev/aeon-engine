@@ -110,6 +110,40 @@ impl EditorSession {
         let has_gizmo_overlay = self.prepare_edit_gizmo_overlay(render_enabled, is_2d);
         if render_enabled {
             let include_colliders = self.window.mode == EngineMode::Edit;
+            let (origin_pos, origin_rot) = self
+                .editor
+                .primary_selected()
+                .and_then(|ent| {
+                    let pos = self
+                        .core
+                        .world
+                        .inspect::<ae_plugin_api::Position, _>(ent, |p| [p.x, p.y, p.z])
+                        .ok()?;
+                    let rot = self
+                        .core
+                        .world
+                        .inspect::<ae_plugin_api::Rotation, _>(ent, |r| [r.x, r.y, r.z, r.w])
+                        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+                    Some((pos, rot))
+                })
+                .unwrap_or(([0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]));
+            let clip_preview = if include_colliders && !is_2d && self.gizmos.root_motion_preview {
+                self.gizmos.root_motion_clip.as_ref()
+            } else {
+                None
+            };
+            crate::render_pass_root_motion::populate_dynamic_debug_and_root_motion_lines(
+                self.sim.script_debug_lines(),
+                crate::render_pass_root_motion::RootMotionPreviewParams {
+                    clip: clip_preview,
+                    origin_pos,
+                    origin_rot_xyzw: origin_rot,
+                    scrub_norm: self.gizmos.root_motion_scrub_norm,
+                },
+                &mut self.gizmos.root_motion_trail_scratch,
+                &mut self.gizmos.root_motion_warp_scratch,
+                &mut self.gizmos.debug_lines_scratch,
+            );
             self.gizmos.debug.collect_lines_with_scripts(
                 ae_gizmos_render::DebugCollectParams {
                     device: &self.render.render_state.device,
@@ -121,7 +155,7 @@ impl EditorSession {
                     show_all_colliders: self.editor.show_all_colliders,
                 },
                 include_colliders,
-                self.sim.script_debug_lines(),
+                &self.gizmos.debug_lines_scratch,
             );
             if include_colliders && !is_2d {
                 let vp_rect = self.render.render_state.last_viewport_rect;

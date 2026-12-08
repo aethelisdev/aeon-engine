@@ -127,6 +127,25 @@ pub enum AnimatorUiAction {
         /// Clamped preview timestamp in seconds (`>= 0.0`).
         time_secs: f32,
     },
+    /// Synchronizes an authored 3D clip (custom float curves, event windows, warps, root track).
+    SyncClip3DAsset {
+        /// Authored 3D clip asset snapshot registered on the runtime clip store.
+        asset: Box<ae_animation::AnimationClipAsset>,
+    },
+    /// Compiles and upserts an authored 2D sprite clip into the runtime [`SpriteClipLibrary`].
+    SyncSpriteClip2D {
+        /// Target controller GUID whose sprite library receives this clip.
+        controller_guid: ae_plugin_api::AssetGuid,
+        /// Authored 2D sprite clip asset snapshot.
+        clip: Box<ae_2d_animation::SpriteClip2D>,
+    },
+    /// Toggles the Edit-mode 3D root-motion trajectory gizmo and updates its preview scrub phase.
+    SetRootMotionGizmoPreview {
+        /// Whether the 3D viewport root-motion trajectory wireframe is enabled.
+        enabled: bool,
+        /// Normalized clip timestamp `[0.0, 1.0]` marking the active cursor on the trail.
+        scrub_norm: f32,
+    },
 }
 
 /// Derives a deterministic persistent non-zero semantic tag for animator sub-widgets.

@@ -328,3 +328,224 @@ fn test_timeline_live_playback_updates_in_place_without_tree_rebuild() {
         })
         .unwrap();
 }
+
+#[test]
+fn test_faz9_studio_tabs_fcurve_tangents_event_warp_sprite2d_and_rm_gizmo() {
+    use super::build_timeline_studio_panel;
+    use super::types::{
+        TIMELINE_TAG_CURVE_VIEWPORT, TIMELINE_TAG_TAB_CURVE, TIMELINE_TAG_TAB_SPRITE2D,
+        TIMELINE_TAG_TOGGLE_RM_GIZMO, timeline_tag,
+    };
+    use crate::ui::iris_bridge::animator::AnimatorUiAction;
+    use ae_animator::TangentMode;
+    use irisui::dock::DeferredNotifier;
+    use irisui::prelude::{MouseButton, Point, Rect, UiEvent};
+
+    let mut world = ae_ecs::World::new();
+    let entity = world.spawn((ae_animation::AnimationPlayer {
+        current_clip: Some(ae_animation::AnimationClip::new("Lunge", 1.5)),
+        current_time: 0.4,
+        ..Default::default()
+    },));
+    let mut state = TimelinePanelState::default();
+    let mut bus = ActionBus::<EngineUiAction>::new();
+    let mut notifier = DeferredNotifier::default();
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let panel_rect = Rect::new(0.0, 0.0, 1280.0, 680.0);
+
+    // 1. DopeSheet renders shared EWIN / SYNC / WARP strips + RM Gizmo toggle
+    for _ in 0..2 {
+        let _ = tree.clear_children(root);
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("TimelineStudio").bounds(panel_rect).show(|p| {
+            build_timeline_studio_panel(
+                p,
+                &mut state,
+                &world,
+                Some(entity),
+                &mut bus,
+                &mut notifier,
+            );
+        });
+        scope.finish_layout(panel_rect);
+    }
+    assert!(tree.tag_rects.contains_key(&TIMELINE_TAG_TOGGLE_RM_GIZMO));
+    assert!(tree.node_named("TimelineSharedAuthoringLanes").is_some());
+
+    // 2. Click F-Curve tab -> renders PanZoom curve viewport + tangent buttons
+    let curve_tab_rect = tree
+        .tag_rects
+        .get(&TIMELINE_TAG_TAB_CURVE)
+        .copied()
+        .expect("curve tab");
+    let tab_pt = Point::new(
+        curve_tab_rect.x + curve_tab_rect.width * 0.5,
+        curve_tab_rect.y + curve_tab_rect.height * 0.5,
+    );
+    let _ = tree.dispatch_event(&UiEvent::MouseMove { point: tab_pt });
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: tab_pt,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: tab_pt,
+    });
+    for _ in 0..2 {
+        let _ = tree.clear_children(root);
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("TimelineStudio").bounds(panel_rect).show(|p| {
+            build_timeline_studio_panel(
+                p,
+                &mut state,
+                &world,
+                Some(entity),
+                &mut bus,
+                &mut notifier,
+            );
+        });
+        scope.finish_layout(panel_rect);
+    }
+    assert_eq!(state.view_mode, TimelineViewMode::FCurve);
+    assert!(tree.tag_rects.contains_key(&TIMELINE_TAG_CURVE_VIEWPORT));
+
+    // Switch key tangent mode to Free (index 3) -> updates FloatCurveKey & emits SyncClip3DAsset
+    tree.clear_frame_clicks();
+    let free_tag = timeline_tag("timeline.insp.tan", 3);
+    let free_rect = tree.tag_rects.get(&free_tag).copied().expect("Free btn");
+    let free_pt = Point::new(
+        free_rect.x + free_rect.width * 0.5,
+        free_rect.y + free_rect.height * 0.5,
+    );
+    let _ = tree.dispatch_event(&UiEvent::MouseMove { point: free_pt });
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: free_pt,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: free_pt,
+    });
+    let _ = tree.clear_children(root);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("TimelineStudio").bounds(panel_rect).show(|p| {
+            build_timeline_studio_panel(
+                p,
+                &mut state,
+                &world,
+                Some(entity),
+                &mut bus,
+                &mut notifier,
+            );
+        });
+        scope.finish_layout(panel_rect);
+    }
+    assert_eq!(
+        state.clip_asset.float_curves[0].keys[0].tangent_mode,
+        TangentMode::Free
+    );
+    assert!(
+        bus.drain().into_iter().any(|a| matches!(
+            a,
+            EngineUiAction::Animator(AnimatorUiAction::SyncClip3DAsset { .. })
+        )),
+        "Changing key tangent must emit SyncClip3DAsset"
+    );
+
+    // 3. Switch to 2D Sprite Strip -> click Apply 2D Clip -> emits SyncSpriteClip2D
+    tree.clear_frame_clicks();
+    let s2d_rect = tree
+        .tag_rects
+        .get(&TIMELINE_TAG_TAB_SPRITE2D)
+        .copied()
+        .expect("sprite2d tab");
+    let s2d_pt = Point::new(
+        s2d_rect.x + s2d_rect.width * 0.5,
+        s2d_rect.y + s2d_rect.height * 0.5,
+    );
+    let _ = tree.dispatch_event(&UiEvent::MouseMove { point: s2d_pt });
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: s2d_pt,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: s2d_pt,
+    });
+    let _ = tree.clear_children(root);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("TimelineStudio").bounds(panel_rect).show(|p| {
+            build_timeline_studio_panel(
+                p,
+                &mut state,
+                &world,
+                Some(entity),
+                &mut bus,
+                &mut notifier,
+            );
+        });
+        scope.finish_layout(panel_rect);
+    }
+    assert_eq!(state.view_mode, TimelineViewMode::Sprite2D);
+    let apply2d_tag = timeline_tag("timeline.sprite2d.apply", 1);
+    let apply2d_rect = tree
+        .tag_rects
+        .get(&apply2d_tag)
+        .copied()
+        .expect("apply2d btn");
+    let apply2d_pt = Point::new(
+        apply2d_rect.x + apply2d_rect.width * 0.5,
+        apply2d_rect.y + apply2d_rect.height * 0.5,
+    );
+    tree.clear_frame_clicks();
+    let _ = tree.dispatch_event(&UiEvent::MouseMove { point: apply2d_pt });
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: apply2d_pt,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: apply2d_pt,
+    });
+    let _ = tree.clear_children(root);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("TimelineStudio").bounds(panel_rect).show(|p| {
+            build_timeline_studio_panel(
+                p,
+                &mut state,
+                &world,
+                Some(entity),
+                &mut bus,
+                &mut notifier,
+            );
+        });
+        scope.finish_layout(panel_rect);
+    }
+    assert!(
+        bus.drain().into_iter().any(|a| matches!(
+            a,
+            EngineUiAction::Animator(AnimatorUiAction::SyncSpriteClip2D { .. })
+        )),
+        "Apply 2D Clip must emit SyncSpriteClip2D action"
+    );
+
+    // 4. Negative / empty-collections & 0x0 collapsed bounds safety in FCurve + Sprite2D
+    state.clip_asset.float_curves.clear();
+    state.sprite_clip.frames.clear();
+    for view in [TimelineViewMode::FCurve, TimelineViewMode::Sprite2D] {
+        state.view_mode = view;
+        let _ = tree.clear_children(root);
+        let mut scope = UiScope::new(&mut tree, root);
+        scope
+            .panel("TimelineCollapsed")
+            .bounds(Rect::ZERO)
+            .show(|p| {
+                build_timeline_studio_panel(p, &mut state, &world, None, &mut bus, &mut notifier);
+            });
+        scope.finish_layout(Rect::ZERO);
+    }
+}
