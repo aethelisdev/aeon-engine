@@ -26,7 +26,10 @@ pub use ae_2d_render as renderer;
 mod tests;
 
 // Re-export common symbols for  backwards compatibility
-pub use ae_2d_animation::SpriteAnimation;
+pub use ae_2d_animation::{
+    CompiledSpriteClip2D, EvaluatedSprite2DPose, SpriteAnimation, SpriteClip2D, SpriteClipLibrary,
+    SpriteEvaluator2D, SpriteFrame2D,
+};
 pub use ae_2d_core::{ActiveDimensionMode, Camera2D, SortMode, SpriteRenderer, SpriteSortKey};
 pub use ae_2d_physics::{BodyType2D, Collider2D, ColliderShape2D, Physics2DWorld, RigidBody2D};
 pub use ae_2d_render::{
@@ -36,7 +39,10 @@ pub use overlay::{Sprite2DOverlay, Sprite2DSystem, collect_world_sprites, config
 
 /// Convenient common imports for 2D development with Aeon Engine.
 pub mod prelude {
-    pub use ae_2d_animation::SpriteAnimation;
+    pub use ae_2d_animation::{
+        CompiledSpriteClip2D, EvaluatedSprite2DPose, SpriteAnimation, SpriteClip2D,
+        SpriteClipLibrary, SpriteEvaluator2D, SpriteFrame2D,
+    };
     pub use ae_2d_core::{ActiveDimensionMode, Camera2D, SortMode, SpriteRenderer, SpriteSortKey};
     pub use ae_2d_physics::{BodyType2D, Collider2D, ColliderShape2D, Physics2DWorld, RigidBody2D};
     pub use ae_2d_render::{

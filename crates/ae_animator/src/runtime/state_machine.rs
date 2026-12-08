@@ -198,11 +198,16 @@ impl LayerRuntime {
             inertialization_request: inertial_req,
         });
 
+        let layer_w = if self.weight.is_finite() {
+            self.weight.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let mut active_transition = self.transition.take();
         if let Some(ref mut tr) = active_transition
             && tr.blend_mode == TransitionBlendMode::Crossfade
         {
-            let from_w = (1.0 - blend_factor).clamp(0.0, 1.0);
+            let from_w = (1.0 - blend_factor).clamp(0.0, 1.0) * layer_w;
             if from_w > 1e-4 {
                 emit_stack_samples(
                     ctx.compiled,
@@ -216,15 +221,18 @@ impl LayerRuntime {
             }
         }
         self.transition = active_transition;
-        emit_stack_samples(
-            ctx.compiled,
-            layer_id,
-            blend_factor.clamp(0.0, 1.0),
-            ctx.params,
-            ctx.scratch,
-            &mut self.stack,
-            out,
-        );
+        let to_w = blend_factor.clamp(0.0, 1.0) * layer_w;
+        if to_w > 1e-4 {
+            emit_stack_samples(
+                ctx.compiled,
+                layer_id,
+                to_w,
+                ctx.params,
+                ctx.scratch,
+                &mut self.stack,
+                out,
+            );
+        }
     }
 }
 

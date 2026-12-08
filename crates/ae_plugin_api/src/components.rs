@@ -3,6 +3,7 @@
 
 //! Standard ECS component definitions shared across the engine and gameplay scripts.
 
+pub mod animator;
 pub mod camera;
 pub mod gameplay;
 pub mod material;
@@ -14,6 +15,7 @@ pub mod transform;
 pub mod ui;
 
 // Re-export all component types to preserve a flat, unified public API surface
+pub use animator::*;
 pub use camera::*;
 pub use gameplay::*;
 pub use material::*;

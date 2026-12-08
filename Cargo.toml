@@ -106,6 +106,7 @@ ae-2d-render = { path = "crates/ae_2d/ae-2d-render" }
 ae-2d-physics = { path = "crates/ae_2d/ae-2d-physics" }
 ae-2d-animation = { path = "crates/ae_2d/ae-2d-animation" }
 ae_2d = { path = "crates/ae_2d/ae_2d" }
+ae_animator = { path = "crates/ae_animator" }
 ae_camera = { path = "crates/ae_camera" }
 ae_camera_controller = { path = "crates/ae_camera_controller" }
 ae_diagnostic = { path = "crates/ae_diagnostic" }

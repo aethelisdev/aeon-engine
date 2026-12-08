@@ -76,6 +76,7 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<ScoreDisplayTag>("ScoreDisplayTag", || ScoreDisplayTag);
     registry.register_with_default::<ReticleTag>("ReticleTag", || ReticleTag);
     registry.register_with_default::<SpriteRenderer>("SpriteRenderer", SpriteRenderer::default);
+    registry.register_with_default::<Animator>("Animator", Animator::default);
     registry.register_with_default::<ScriptStack>("ScriptStack", ScriptStack::default);
     registry.register_with_default::<ScriptTag>("ScriptTag", ScriptTag::default);
 }
@@ -206,5 +207,201 @@ mod tests {
             world_dst.get_copied::<crate::PbrMaterial>(dst).ok(),
             Some(crate::PbrMaterial::metallic([0.9, 0.2, 0.1], 0.85, 0.2))
         );
+    }
+
+    #[test]
+    fn test_animator_component_registry_snapshot_postcard_json_and_negative_bounds() {
+        use ae_animator::{
+            ANIMATOR_FORMAT_VERSION, AnimationCodecId, AnimatorControllerAsset, AnimatorEvalOutput,
+            BlendCurve, ClipSlotAsset, ConditionMode, InterruptionSource, LayerAsset,
+            LayerBlendMode, ParameterAsset, ParameterDefault, RootMotionMode, StableClipId,
+            StableLayerId, StableMachineId, StableNodeId, StableParamId, StateAsset,
+            StateMachineAsset, StateMotionAsset, TransitionAsset, TransitionBlendMode,
+            TransitionConditionAsset, TransitionDestination, TransitionOrigin, compile_controller,
+        };
+
+        let registry = engine_component_registry();
+        let handler = registry
+            .get_by_name("Animator")
+            .expect("Animator must be registered in engine_component_registry");
+
+        let p_speed = StableParamId(1);
+        let state_with = |guid: StableNodeId, name: &str, clip: StableClipId| StateAsset {
+            guid,
+            name: name.to_string(),
+            motion: StateMotionAsset::Clip(clip),
+            speed: 1.0,
+            speed_param_guid: None,
+            motion_time_param_guid: None,
+            cycle_offset: 0.0,
+            cycle_offset_param_guid: None,
+            mirror: false,
+            mirror_param_guid: None,
+            looping: true,
+            sync_group: None,
+            root_motion_mode: RootMotionMode::default(),
+            warp_target: None,
+            events: Vec::new(),
+            event_windows: Vec::new(),
+            curves: Vec::new(),
+            warp_windows: Vec::new(),
+            editor_pos: [0.0, 0.0],
+        };
+
+        let ctrl_asset = AnimatorControllerAsset {
+            format_version: ANIMATOR_FORMAT_VERSION,
+            codec_id: AnimationCodecId::UncompressedF32,
+            guid: 4242,
+            name: "RegCtrl".to_string(),
+            clip_slots: vec![
+                ClipSlotAsset {
+                    guid: StableClipId(10),
+                    name: "Idle".to_string(),
+                    default_clip_asset_guid: 1,
+                    duration_secs: 1.0,
+                },
+                ClipSlotAsset {
+                    guid: StableClipId(11),
+                    name: "Run".to_string(),
+                    default_clip_asset_guid: 2,
+                    duration_secs: 1.0,
+                },
+            ],
+            parameters: vec![ParameterAsset {
+                guid: p_speed,
+                name: "Speed".to_string(),
+                default_value: ParameterDefault::Float {
+                    default: 0.0,
+                    damp_time: 0.1,
+                },
+            }],
+            curve_names: Vec::new(),
+            state_machines: vec![StateMachineAsset {
+                guid: StableMachineId(1),
+                name: "Root".to_string(),
+                entry_state_guid: Some(StableNodeId(1)),
+                states: vec![
+                    state_with(StableNodeId(1), "Idle", StableClipId(10)),
+                    state_with(StableNodeId(2), "Run", StableClipId(11)),
+                ],
+                transitions: vec![TransitionAsset {
+                    origin: TransitionOrigin::State(StableNodeId(1)),
+                    destination: TransitionDestination::State(StableNodeId(2)),
+                    has_exit_time: false,
+                    exit_time: 0.0,
+                    duration: 0.2,
+                    can_transition_to_self: false,
+                    priority: 0,
+                    mute: false,
+                    solo: false,
+                    interruption_source: InterruptionSource::None,
+                    ordered_interruption: false,
+                    blend_mode: TransitionBlendMode::Crossfade,
+                    blend_curve: BlendCurve::Linear,
+                    blend_profile: None,
+                    conditions: vec![TransitionConditionAsset {
+                        param_guid: p_speed,
+                        mode: ConditionMode::Greater,
+                        threshold: 0.5,
+                    }],
+                }],
+            }],
+            layers: vec![LayerAsset {
+                guid: StableLayerId(1),
+                name: "Base".to_string(),
+                root_machine_guid: StableMachineId(1),
+                default_weight: 1.0,
+                blend_mode: LayerBlendMode::Override,
+                mask_name: None,
+                montage_slot: None,
+                sync_group: None,
+            }],
+        };
+
+        let (compiled, diags) = compile_controller(&ctrl_asset);
+        assert!(diags.is_empty(), "{diags:?}");
+        let overrides = compiled.default_clip_table();
+        let pid = compiled.find_param_by_guid(p_speed).expect("param");
+
+        let mut anim = crate::Animator::with_controller(crate::AssetGuid::from_raw(4242))
+            .with_override(crate::AssetGuid::from_raw(9999));
+        anim.apply_root_motion = true;
+        anim.update_interval = 2;
+        anim.speed = 1.5;
+
+        let mut out_a = AnimatorEvalOutput::default();
+        {
+            let rt = anim.ensure_runtime(&compiled);
+            rt.set_float(pid, 1.0);
+            let dt = 0.05 * 1.5;
+            rt.evaluate(&compiled, &overrides, &[], dt, &mut out_a);
+            rt.evaluate(&compiled, &overrides, &[], dt, &mut out_a);
+        }
+        assert!(anim.sync_snapshot(Some(vec![1, 2, 3, 4])));
+
+        // Roundtrip through ECS ComponentRegistry (postcard binary + debug JSON transcode)
+        let mut src_world = World::new();
+        let src_ent = src_world.spawn((anim.clone(),));
+        let bin_bytes = handler
+            .capture(&src_world, src_ent)
+            .expect("capture Animator binary");
+        let debug_json = handler
+            .capture_debug_json(&src_world, src_ent)
+            .expect("capture Animator json");
+        let transcoded_bin = handler
+            .transcode_json_to_binary(&debug_json)
+            .expect("transcode Animator json -> postcard");
+
+        let mut dst_world = World::new();
+        let dst_ent = dst_world.spawn(());
+        handler
+            .apply_versioned(
+                &mut dst_world,
+                dst_ent,
+                handler.schema_version(),
+                &transcoded_bin,
+            )
+            .expect("apply versioned Animator");
+
+        let mut restored = dst_world
+            .get_cloned::<crate::Animator>(dst_ent)
+            .expect("restored Animator");
+        assert_eq!(restored, anim);
+        assert_eq!(
+            restored
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.pose_runtime_bytes.as_deref()),
+            Some([1u8, 2, 3, 4].as_slice())
+        );
+
+        // Next evaluation after restore must match live branch bit-for-bit.
+        let mut out_expected = AnimatorEvalOutput::default();
+        let mut out_restored = AnimatorEvalOutput::default();
+        let dt = anim.effective_dt(0.05);
+        anim.ensure_runtime(&compiled)
+            .evaluate(&compiled, &overrides, &[], dt, &mut out_expected);
+        restored.ensure_runtime(&compiled).evaluate(
+            &compiled,
+            &overrides,
+            &[],
+            dt,
+            &mut out_restored,
+        );
+        assert_eq!(out_restored, out_expected);
+
+        // Negative boundary cases: corrupt payload, future snapshot format_version, NaN speed.
+        assert!(
+            handler
+                .apply(&mut dst_world, dst_ent, &[0xFF, 0x00])
+                .is_err()
+        );
+        let mut future_snap = restored.capture_snapshot(None).expect("snap");
+        future_snap.format_version = ANIMATOR_FORMAT_VERSION + 10;
+        assert!(!restored.restore_snapshot(&future_snap, &compiled));
+        restored.speed = f32::NAN;
+        assert!((restored.effective_dt(0.1) - 0.1).abs() < 1e-6);
+        assert_eq!(restored.effective_dt(f32::NAN), 0.0);
+        assert!(!bin_bytes.is_empty());
     }
 }

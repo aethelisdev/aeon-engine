@@ -85,6 +85,8 @@ pub fn restore_snapshot(inst: &mut AnimatorInstance, snapshot: &AnimatorSnapshot
         0.0
     };
     inst.last_cached_output = snapshot.last_cached_output.clone();
+    inst.pending_events.clear();
+    inst.pending_transitions.clear();
     true
 }
 
