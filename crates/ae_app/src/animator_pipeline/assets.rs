@@ -5,7 +5,7 @@
 //! libraries, and authoring side-table names cleanly without polluting hot `ae_animator` loops.
 
 #[cfg(feature = "2d")]
-use ae_2d::animation::SpriteClipLibrary;
+use ae_2d::animation::{CompiledSpriteClip2D, SpriteClip2D, SpriteClipLibrary};
 use ae_animation::{AnimationClipAsset, BlendProfile, ClipAssetLookup, JointMask};
 use ae_animator::{
     AnimatorControllerAsset, AnimatorOverrideAsset, CompileDiagnostic, CompiledAnimatorController,
@@ -274,10 +274,45 @@ impl AnimatorAssetStore {
         self.clip_root_motion.get(&clip_asset_guid).copied()
     }
 
+    /// Resolves a registered 3D `.aeanim` [`AnimationClipAsset`] by clip GUID (`guid.0`).
+    #[must_use]
+    pub fn clip_3d(&self, clip_guid: u64) -> Option<&AnimationClipAsset> {
+        self.clips_3d.get(&clip_guid)
+    }
+
     /// Associates a compiled [`SpriteClipLibrary`] with `controller_guid` for Step-3 2D evaluation.
     #[cfg(feature = "2d")]
     pub fn register_sprite_library(&mut self, controller_guid: AssetGuid, lib: SpriteClipLibrary) {
         self.sprite_libraries.insert(controller_guid, lib);
+    }
+
+    /// Compiles and upserts a single [`SpriteClip2D`] into the [`SpriteClipLibrary`] bound to
+    /// `controller_guid` (allocating the library if missing), returning compiler diagnostics.
+    #[cfg(feature = "2d")]
+    pub fn upsert_sprite_clip(
+        &mut self,
+        controller_guid: AssetGuid,
+        clip: &SpriteClip2D,
+    ) -> Vec<CompileDiagnostic> {
+        let Some(reg) = self.controllers.get(&controller_guid) else {
+            return Vec::new();
+        };
+        let (compiled, diags) = CompiledSpriteClip2D::compile(clip, &reg.compiled);
+        let slot_id = reg
+            .compiled
+            .clip_guid_map
+            .binary_search_by_key(&clip.guid, |(g, _)| *g)
+            .ok()
+            .map(|idx| reg.compiled.clip_guid_map[idx].1)
+            .unwrap_or(ae_animator::ClipSlotId(0));
+        let lib = self
+            .sprite_libraries
+            .entry(controller_guid)
+            .or_insert_with(|| {
+                SpriteClipLibrary::with_slot_count(reg.compiled.clip_guid_map.len())
+            });
+        lib.insert_slot(slot_id, compiled);
+        diags
     }
 
     /// Associates a texture `u128` asset GUID with an engine [`ae_plugin_api::AssetHandle`] for
