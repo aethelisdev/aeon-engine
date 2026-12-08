@@ -153,6 +153,8 @@ dependencies = [
 name = "ae_assets"
 version = "0.9.0"
 dependencies = [
+ "ae_animation",
+ "ae_animator",
  "ae_core",
  "ae_mesh",
  "ae_plugin_api",
@@ -422,10 +424,13 @@ name = "ae_mesh"
 version = "0.1.0"
 dependencies = [
  "ae_animation",
+ "ae_animator",
  "ae_texture",
  "bytemuck",
  "glam 0.33.12",
  "gltf",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
