@@ -25,7 +25,10 @@ use ae_plugin_api::{CameraRig, GameplayConfig, Position, ScriptLanguageKind};
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
 use ae_scene::{Prefab, RuntimeStreamingManager, bind_entity_assets_from_binding};
-use ae_scripting::{ScriptManager, ScriptPlatformExecutor, ScriptTickInputs};
+use ae_scripting::{
+    AnimatorReadCache, AnimatorScriptCommand, AnimatorScriptEvent, ScriptManager,
+    ScriptPlatformExecutor, ScriptTickInputs,
+};
 use ae_state::StateManager;
 use ae_transform::{
     HierarchyTransformScratch, SpatialGrid, clear_transform_dirty,
@@ -343,7 +346,9 @@ impl SimulationHost {
             },
             core.time.fixed_time_step,
         );
-        let fixed_anim_cmds = self.script_manager.drain_animator_commands();
+        let fixed_anim_cmds = self
+            .script_manager
+            .drain_extension_commands::<AnimatorScriptCommand>();
         self.animator_pipeline
             .apply_script_commands(&mut core.world, &fixed_anim_cmds);
         let fixed_script_ms = script_t0.elapsed().as_secs_f32() * 1000.0;
@@ -491,9 +496,16 @@ impl SimulationHost {
         if params.tick_scripts && !step6_events.is_empty() {
             let step_dt = core.time.delta_time;
             self.with_script_runtime(core, render, |mgr, inputs, _| {
-                mgr.dispatch_animator_events(inputs, &step6_events, step_dt);
+                mgr.dispatch_extension_hooks(
+                    inputs,
+                    &step6_events,
+                    AnimatorScriptEvent::entity_bits,
+                    step_dt,
+                );
             });
-            let reactive_cmds = self.script_manager.drain_animator_commands();
+            let reactive_cmds = self
+                .script_manager
+                .drain_extension_commands::<AnimatorScriptCommand>();
             self.animator_pipeline
                 .apply_script_commands(&mut core.world, &reactive_cmds);
         }
@@ -601,12 +613,16 @@ impl SimulationHost {
                 .next()
                 .is_some()
         {
-            let anim_cmds = self.script_manager.drain_animator_commands();
+            let anim_cmds = self
+                .script_manager
+                .drain_extension_commands::<AnimatorScriptCommand>();
             self.animator_pipeline
                 .apply_script_commands(&mut core.world, &anim_cmds);
             self.animator_pipeline.evaluate_and_merge(
                 &mut core.world,
-                self.script_manager.animator_cache_mut(),
+                self.script_manager
+                    .extensions_mut()
+                    .get_or_default_mut::<AnimatorReadCache>(),
                 core.time.delta_time,
             );
         }

@@ -27,8 +27,8 @@ use ae_plugin_api::{Animator, AnimatorCullingMode, AssetGuid, Position, Rotation
 #[cfg(feature = "2d")]
 use ae_plugin_api::{Scale, SpriteRenderer};
 use ae_scripting::{
-    AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand, AnimatorScriptEvent,
-    EntityAnimatorSnapshot,
+    AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
+    AnimatorScriptEvent, AnimatorStatePhase, EntityAnimatorSnapshot,
 };
 use ae_transform::glam::{Quat, Vec3};
 use rayon::prelude::*;
@@ -168,7 +168,7 @@ impl AnimatorPipeline {
     }
 
     /// Takes the ordered Step-6 `AnimatorScriptEvent` queue (strictly sorted by ascending
-    /// `Entity::to_bits()`) ready for [`ae_scripting::ScriptManager::dispatch_animator_events`].
+    /// `Entity::to_bits()`) ready for [`ae_scripting::ScriptManager::dispatch_extension_hooks`].
     pub fn take_step6_events(&mut self) -> Vec<AnimatorScriptEvent> {
         std::mem::take(&mut self.pending_script_events)
     }
@@ -636,12 +636,16 @@ fn queue_step6_events(
 ) {
     for trans in &eval_output.transitions {
         let state_name = resolve_transition_state_name(trans, inst, reg, prev_guids);
+        let phase = match trans.phase {
+            StatePhase::Enter => AnimatorStatePhase::Enter,
+            StatePhase::Exit => AnimatorStatePhase::Exit,
+        };
         out.push(AnimatorScriptEvent::StateTransition {
             entity_bits,
             layer_id: trans.layer_id.0,
             state_name,
             state_id: trans.state_id.0,
-            phase: trans.phase,
+            phase,
         });
     }
 
@@ -656,11 +660,17 @@ fn queue_step6_events(
                 int_val: ev.int_val,
             });
         } else {
+            let phase = match ev.phase {
+                ae_animator::EventPhase::Point => AnimationWindowPhase::Point,
+                ae_animator::EventPhase::WindowStart => AnimationWindowPhase::Start,
+                ae_animator::EventPhase::WindowTick => AnimationWindowPhase::Tick,
+                ae_animator::EventPhase::WindowEnd => AnimationWindowPhase::End,
+            };
             out.push(AnimatorScriptEvent::EventWindow {
                 entity_bits,
                 event_name,
                 event_id: ev.event_id.0,
-                phase: ev.phase,
+                phase,
                 float_val: ev.float_val,
                 int_val: ev.int_val,
             });

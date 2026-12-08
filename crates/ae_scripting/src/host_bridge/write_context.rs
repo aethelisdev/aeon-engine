@@ -8,6 +8,7 @@
 //! worker-local buffers (`ScriptHostOutput::Sharded`) without locks or duplicated validation.
 
 use super::commands::{ScriptCommand, ScriptReadView};
+use crate::extensions::{ExtensionCommand, ExtensionCommandQueue};
 use crate::scheduler::{HostScheduler, HostSignal};
 use crate::shard::{ShardSignalOp, ShardTimerOp, WorkerOutputShard};
 use crate::symbols::{SymbolId, SymbolInterner};
@@ -17,23 +18,30 @@ use crate::types::{
 };
 use ae_ecs::Entity;
 
+/// Borrowed main-thread host buffers passed into [`ScriptHostContext::direct`].
+///
+/// Groups all mutable host queues into a single value to keep direct context construction concise.
+pub struct ScriptDirectOutput<'a> {
+    /// Mutable host symbol table.
+    pub symbols: &'a mut SymbolInterner,
+    /// Mutable continuous timer and signal scheduler.
+    pub scheduler: &'a mut HostScheduler,
+    /// FIFO deferred command buffer flushed at phase end.
+    pub commands: &'a mut Vec<ScriptCommand>,
+    /// Type-bucketed deferred extension commands drained by owning subsystems.
+    pub ext_commands: &'a mut ExtensionCommandQueue,
+    /// Single-frame 3D wireframe debug primitive buffer.
+    pub debug_shapes: &'a mut Vec<ScriptDebugShape>,
+    /// Structured caller-tracked logs forwarded to Editor Console / runtime logger.
+    pub logs: &'a mut Vec<ScriptLogEntry>,
+    /// Deferred cross-script custom function invocations drained between phases.
+    pub pending_calls: &'a mut Vec<ScriptCustomCall>,
+}
+
 /// Output sink destination bound inside [`ScriptHostContext`].
 pub enum ScriptHostOutput<'a> {
     /// Main-thread direct mutation against host runtime collections.
-    Direct {
-        /// Mutable host symbol table.
-        symbols: &'a mut SymbolInterner,
-        /// Mutable continuous timer and signal scheduler.
-        scheduler: &'a mut HostScheduler,
-        /// FIFO deferred command buffer flushed at phase end.
-        commands: &'a mut Vec<ScriptCommand>,
-        /// Single-frame 3D wireframe debug primitive buffer.
-        debug_shapes: &'a mut Vec<ScriptDebugShape>,
-        /// Structured caller-tracked logs forwarded to Editor Console / runtime logger.
-        logs: &'a mut Vec<ScriptLogEntry>,
-        /// Deferred cross-script custom function invocations drained between phases.
-        pending_calls: &'a mut Vec<ScriptCustomCall>,
-    },
+    Direct(ScriptDirectOutput<'a>),
     /// Lock-free thread-local worker shard merged deterministically in Phase 2.
     Sharded(&'a mut WorkerOutputShard),
 }
@@ -74,25 +82,10 @@ pub(super) fn normalize_finite_quat(quat: [f32; 4]) -> Option<[f32; 4]> {
 impl<'a> ScriptHostContext<'a> {
     /// Builds a direct main-thread [`ScriptHostContext`].
     #[must_use]
-    pub fn direct(
-        read: ScriptReadView<'a>,
-        symbols: &'a mut SymbolInterner,
-        scheduler: &'a mut HostScheduler,
-        commands: &'a mut Vec<ScriptCommand>,
-        debug_shapes: &'a mut Vec<ScriptDebugShape>,
-        logs: &'a mut Vec<ScriptLogEntry>,
-        pending_calls: &'a mut Vec<ScriptCustomCall>,
-    ) -> Self {
+    pub fn direct(read: ScriptReadView<'a>, output: ScriptDirectOutput<'a>) -> Self {
         Self {
             read,
-            output: ScriptHostOutput::Direct {
-                symbols,
-                scheduler,
-                commands,
-                debug_shapes,
-                logs,
-                pending_calls,
-            },
+            output: ScriptHostOutput::Direct(output),
         }
     }
 
@@ -105,30 +98,47 @@ impl<'a> ScriptHostContext<'a> {
         }
     }
 
+    /// Returns a read-only reference to registered extension cache `T`, if present.
+    #[must_use]
+    pub fn extension<T: std::any::Any + Send + Sync>(&self) -> Option<&T> {
+        self.read.extensions.and_then(|reg| reg.get::<T>())
+    }
+
+    /// Enqueues an extension command cleanly across both direct main-thread execution and
+    /// sharded parallel worker execution.
+    pub fn push_extension_command<T: ExtensionCommand>(&mut self, cmd: T) {
+        match &mut self.output {
+            ScriptHostOutput::Direct(out) => {
+                Box::new(cmd).push_resolved(out.symbols, out.ext_commands);
+            }
+            ScriptHostOutput::Sharded(shard) => shard.push_ext_command(Box::new(cmd)),
+        }
+    }
+
     pub(super) fn push_command(&mut self, command: ScriptCommand) {
         match &mut self.output {
-            ScriptHostOutput::Direct { commands, .. } => commands.push(command),
+            ScriptHostOutput::Direct(out) => out.commands.push(command),
             ScriptHostOutput::Sharded(shard) => shard.push_command(command),
         }
     }
 
     fn push_debug_shape(&mut self, shape: ScriptDebugShape) {
         match &mut self.output {
-            ScriptHostOutput::Direct { debug_shapes, .. } => debug_shapes.push(shape),
+            ScriptHostOutput::Direct(out) => out.debug_shapes.push(shape),
             ScriptHostOutput::Sharded(shard) => shard.push_debug_shape(shape),
         }
     }
 
     fn push_timer_op(&mut self, op: ShardTimerOp) {
         match &mut self.output {
-            ScriptHostOutput::Direct { scheduler, .. } => match op {
+            ScriptHostOutput::Direct(out) => match op {
                 ShardTimerOp::Schedule {
                     entity_bits,
                     attachment_id,
                     timer_sym,
                     delay_sec,
                     repeat,
-                } => scheduler.schedule_timer(
+                } => out.scheduler.schedule_timer(
                     entity_bits,
                     attachment_id,
                     timer_sym,
@@ -139,7 +149,9 @@ impl<'a> ScriptHostContext<'a> {
                     entity_bits,
                     attachment_id,
                     timer_sym,
-                } => scheduler.cancel_timer(entity_bits, attachment_id, timer_sym),
+                } => out
+                    .scheduler
+                    .cancel_timer(entity_bits, attachment_id, timer_sym),
             },
             ScriptHostOutput::Sharded(shard) => shard.push_timer_op(op),
         }
@@ -147,18 +159,22 @@ impl<'a> ScriptHostContext<'a> {
 
     fn push_signal_op(&mut self, op: ShardSignalOp) {
         match &mut self.output {
-            ScriptHostOutput::Direct { scheduler, .. } => match op {
-                ShardSignalOp::Push(sig) => scheduler.push_signal(sig),
+            ScriptHostOutput::Direct(out) => match op {
+                ShardSignalOp::Push(sig) => out.scheduler.push_signal(sig),
                 ShardSignalOp::Subscribe {
                     entity_bits,
                     attachment_id,
                     signal_sym,
-                } => scheduler.subscribe_signal(entity_bits, attachment_id, signal_sym),
+                } => out
+                    .scheduler
+                    .subscribe_signal(entity_bits, attachment_id, signal_sym),
                 ShardSignalOp::Unsubscribe {
                     entity_bits,
                     attachment_id,
                     signal_sym,
-                } => scheduler.unsubscribe_signal(entity_bits, attachment_id, signal_sym),
+                } => out
+                    .scheduler
+                    .unsubscribe_signal(entity_bits, attachment_id, signal_sym),
             },
             ScriptHostOutput::Sharded(shard) => shard.push_signal_op(op),
         }
@@ -168,7 +184,7 @@ impl<'a> ScriptHostContext<'a> {
     #[must_use]
     pub fn resolve_symbol(&self, sym: SymbolId) -> Option<&str> {
         match &self.output {
-            ScriptHostOutput::Direct { symbols, .. } => symbols.resolve(sym),
+            ScriptHostOutput::Direct(out) => out.symbols.resolve(sym),
             ScriptHostOutput::Sharded(shard) => shard
                 .resolve_local(sym)
                 .or_else(|| self.read.global_symbols.and_then(|g| g.resolve(sym))),
@@ -179,7 +195,7 @@ impl<'a> ScriptHostContext<'a> {
     #[inline]
     pub fn intern(&mut self, text: &str) -> SymbolId {
         match &mut self.output {
-            ScriptHostOutput::Direct { symbols, .. } => symbols.intern(text),
+            ScriptHostOutput::Direct(out) => out.symbols.intern(text),
             ScriptHostOutput::Sharded(shard) => {
                 if let Some(global) = self.read.global_symbols {
                     shard.intern_symbol(global, text)
@@ -602,8 +618,8 @@ impl<'a> ScriptHostContext<'a> {
             payload: payload.to_vec(),
         };
         match &mut self.output {
-            ScriptHostOutput::Direct { pending_calls, .. } => {
-                pending_calls.push(call);
+            ScriptHostOutput::Direct(out) => {
+                out.pending_calls.push(call);
                 true
             }
             ScriptHostOutput::Sharded(shard) => shard.push_custom_call(call),
@@ -646,8 +662,8 @@ impl<'a> ScriptHostContext<'a> {
             source_line,
         };
         match &mut self.output {
-            ScriptHostOutput::Direct { logs, .. } => {
-                logs.push(entry);
+            ScriptHostOutput::Direct(out) => {
+                out.logs.push(entry);
             }
             ScriptHostOutput::Sharded(shard) => shard.push_log(entry),
         }

@@ -15,9 +15,9 @@ use ae_plugin_api::{
     ScriptTag,
 };
 use ae_scripting::{
-    PlayerLookupCache, ScriptBackend, ScriptHostContext, ScriptLifecyclePhase, ScriptLogLevel,
-    ScriptManager, ScriptPropertyKind, ScriptReadView, ScriptRuntimeStatus, ScriptTickInputs,
-    SymbolInterner,
+    ExtensionCommandQueue, PlayerLookupCache, ScriptBackend, ScriptDirectOutput, ScriptHostContext,
+    ScriptLifecyclePhase, ScriptLogLevel, ScriptManager, ScriptPropertyKind, ScriptReadView,
+    ScriptRuntimeStatus, ScriptTickInputs, SymbolInterner,
 };
 use ae_scripting_rhai::{RhaiBackend, RhaiSandboxLimits};
 use std::collections::BTreeMap;
@@ -214,6 +214,7 @@ fn on_custom_call(self_ent, fn_name, payload) {
     let mut shapes = Vec::new();
     let mut direct_logs = Vec::new();
     let mut calls = Vec::new();
+    let mut ext_cmds = ExtensionCommandQueue::new();
     let mut host_ctx = ScriptHostContext::direct(
         ScriptReadView {
             world: &world,
@@ -221,7 +222,7 @@ fn on_custom_call(self_ent, fn_name, payload) {
             input: None,
             properties: &no_props,
             global_symbols: None,
-            animator_lookup: None,
+            extensions: None,
             player_cache: PlayerLookupCache::Uncached,
             delta_time: 0.016,
             fixed_delta_time: 0.016,
@@ -230,12 +231,15 @@ fn on_custom_call(self_ent, fn_name, payload) {
             self_entity_bits: ent_a.to_bits().get(),
             self_attachment_id: 1,
         },
-        &mut syms,
-        &mut sched,
-        &mut cmds,
-        &mut shapes,
-        &mut direct_logs,
-        &mut calls,
+        ScriptDirectOutput {
+            symbols: &mut syms,
+            scheduler: &mut sched,
+            commands: &mut cmds,
+            ext_commands: &mut ext_cmds,
+            debug_shapes: &mut shapes,
+            logs: &mut direct_logs,
+            pending_calls: &mut calls,
+        },
     );
     inst.invoke_lifecycle(ScriptLifecyclePhase::Destroy, &mut host_ctx)
         .expect("destroy hook");
@@ -680,6 +684,7 @@ fn on_update(self_ent, _dt) {
     let mut shapes = Vec::new();
     let mut logs = Vec::new();
     let mut calls = Vec::new();
+    let mut ext_cmds = ExtensionCommandQueue::new();
     let mut ctx = ScriptHostContext::direct(
         ScriptReadView {
             world: &empty_world,
@@ -687,7 +692,7 @@ fn on_update(self_ent, _dt) {
             input: None,
             properties: &no_props,
             global_symbols: None,
-            animator_lookup: None,
+            extensions: None,
             player_cache: PlayerLookupCache::Uncached,
             delta_time: 0.016,
             fixed_delta_time: 0.016,
@@ -696,12 +701,15 @@ fn on_update(self_ent, _dt) {
             self_entity_bits: 1,
             self_attachment_id: 1,
         },
-        &mut syms,
-        &mut sched,
-        &mut cmds,
-        &mut shapes,
-        &mut logs,
-        &mut calls,
+        ScriptDirectOutput {
+            symbols: &mut syms,
+            scheduler: &mut sched,
+            commands: &mut cmds,
+            ext_commands: &mut ext_cmds,
+            debug_shapes: &mut shapes,
+            logs: &mut logs,
+            pending_calls: &mut calls,
+        },
     );
     assert!(
         inst_div

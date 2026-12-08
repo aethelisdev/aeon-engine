@@ -11,9 +11,10 @@ use crate::types::{
 use ae_ecs::Entity;
 use ae_input::InputManager;
 use ae_scripting::{
-    HostScheduler, HostSignal, ScriptCommand, ScriptCustomCall, ScriptDebugShape,
-    ScriptHostContext, ScriptHostOutput, ScriptLogEntry, ScriptLogLevel, ScriptReadView,
-    ShardSignalOp, ShardTimerOp, SymbolId, SymbolInterner, WorkerOutputShard,
+    ExtensionCommand, ExtensionCommandQueue, HostScheduler, HostSignal, ScriptCommand,
+    ScriptCustomCall, ScriptDebugShape, ScriptDirectOutput, ScriptHostContext, ScriptHostOutput,
+    ScriptLogEntry, ScriptLogLevel, ScriptReadView, ShardSignalOp, ShardTimerOp, SymbolId,
+    SymbolInterner, WorkerOutputShard,
 };
 use bytemuck::bytes_of;
 
@@ -65,6 +66,8 @@ pub struct HostStateBuffer {
     pub scheduler: HostScheduler,
     /// Deferred FIFO world/physics/UI/audio commands emitted during execution.
     pub commands: Vec<ScriptCommand>,
+    /// Type-bucketed deferred extension commands emitted during execution.
+    pub ext_commands: ExtensionCommandQueue,
     /// Single-frame debug wireframe primitives emitted during execution.
     pub debug_shapes: Vec<ScriptDebugShape>,
     /// Structured logs emitted during execution.
@@ -85,21 +88,15 @@ impl HostStateBuffer {
     /// Swaps host-owned runtime collections into `self` prior to executing a guest callback.
     pub fn swap_from_ctx(&mut self, ctx: &mut ScriptHostContext<'_>) {
         match &mut ctx.output {
-            ScriptHostOutput::Direct {
-                symbols,
-                scheduler,
-                commands,
-                debug_shapes,
-                logs,
-                pending_calls,
-            } => {
+            ScriptHostOutput::Direct(out) => {
                 self.sharded = false;
-                core::mem::swap(&mut self.symbols, symbols);
-                core::mem::swap(&mut self.scheduler, scheduler);
-                core::mem::swap(&mut self.commands, commands);
-                core::mem::swap(&mut self.debug_shapes, debug_shapes);
-                core::mem::swap(&mut self.logs, logs);
-                core::mem::swap(&mut self.pending_calls, pending_calls);
+                core::mem::swap(&mut self.symbols, out.symbols);
+                core::mem::swap(&mut self.scheduler, out.scheduler);
+                core::mem::swap(&mut self.commands, out.commands);
+                core::mem::swap(&mut self.ext_commands, out.ext_commands);
+                core::mem::swap(&mut self.debug_shapes, out.debug_shapes);
+                core::mem::swap(&mut self.logs, out.logs);
+                core::mem::swap(&mut self.pending_calls, out.pending_calls);
             }
             ScriptHostOutput::Sharded(shard) => {
                 self.sharded = true;
@@ -113,20 +110,14 @@ impl HostStateBuffer {
     /// Restores host-owned runtime collections back into `ctx` after guest completion or trap.
     pub fn swap_back_to_ctx(&mut self, ctx: &mut ScriptHostContext<'_>) {
         match &mut ctx.output {
-            ScriptHostOutput::Direct {
-                symbols,
-                scheduler,
-                commands,
-                debug_shapes,
-                logs,
-                pending_calls,
-            } => {
-                core::mem::swap(&mut self.symbols, symbols);
-                core::mem::swap(&mut self.scheduler, scheduler);
-                core::mem::swap(&mut self.commands, commands);
-                core::mem::swap(&mut self.debug_shapes, debug_shapes);
-                core::mem::swap(&mut self.logs, logs);
-                core::mem::swap(&mut self.pending_calls, pending_calls);
+            ScriptHostOutput::Direct(out) => {
+                core::mem::swap(&mut self.symbols, out.symbols);
+                core::mem::swap(&mut self.scheduler, out.scheduler);
+                core::mem::swap(&mut self.commands, out.commands);
+                core::mem::swap(&mut self.ext_commands, out.ext_commands);
+                core::mem::swap(&mut self.debug_shapes, out.debug_shapes);
+                core::mem::swap(&mut self.logs, out.logs);
+                core::mem::swap(&mut self.pending_calls, out.pending_calls);
             }
             ScriptHostOutput::Sharded(shard) => {
                 core::mem::swap(&mut self.shard, shard);
@@ -142,6 +133,14 @@ impl HostStateBuffer {
             self.shard.push_command(cmd);
         } else {
             self.commands.push(cmd);
+        }
+    }
+
+    pub(super) fn push_ext_cmd<T: ExtensionCommand>(&mut self, cmd: T) {
+        if self.sharded {
+            self.shard.push_ext_command(Box::new(cmd));
+        } else {
+            Box::new(cmd).push_resolved(&self.symbols, &mut self.ext_commands);
         }
     }
 
@@ -182,12 +181,15 @@ impl HostStateBuffer {
         } else {
             ScriptHostContext::direct(
                 read,
-                &mut self.symbols,
-                &mut self.scheduler,
-                &mut self.commands,
-                &mut self.debug_shapes,
-                &mut self.logs,
-                &mut self.pending_calls,
+                ScriptDirectOutput {
+                    symbols: &mut self.symbols,
+                    scheduler: &mut self.scheduler,
+                    commands: &mut self.commands,
+                    ext_commands: &mut self.ext_commands,
+                    debug_shapes: &mut self.debug_shapes,
+                    logs: &mut self.logs,
+                    pending_calls: &mut self.pending_calls,
+                },
             )
         }
     }

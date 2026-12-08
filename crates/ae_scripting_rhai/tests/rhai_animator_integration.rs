@@ -3,12 +3,12 @@
 
 //! End-to-end integration tests for Rhai animator host queries, commands, and Step-6 hooks.
 
-use ae_animator::{EventPhase, StatePhase};
 use ae_core::events::DynamicEventBus;
 use ae_ecs::World;
 use ae_plugin_api::{ScriptAttachment, ScriptLanguageKind, ScriptStack};
 use ae_scripting::{
-    AnimatorReadCache, AnimatorScriptAction, AnimatorScriptEvent, ScriptManager, ScriptTickInputs,
+    AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
+    AnimatorScriptEvent, AnimatorStatePhase, ScriptManager, ScriptTickInputs,
 };
 use ae_scripting_rhai::RhaiBackend;
 
@@ -34,7 +34,7 @@ fn test_rhai_animator_api_queries_montage_warp_and_callbacks() {
     entry.float_params.push(("Speed".to_owned(), 3.5));
     entry.curves.push(("ik_weight".to_owned(), 0.75));
     entry.active_states.push((0, "Locomotion".to_owned()));
-    manager.set_animator_cache(cache);
+    manager.extensions_mut().insert(cache);
 
     let src = br#"
 fn on_update(e, dt) {
@@ -84,7 +84,7 @@ fn on_state_exit(e, layer, state) {
         0.016,
     );
 
-    let cmds = manager.drain_animator_commands();
+    let cmds = manager.drain_extension_commands::<AnimatorScriptCommand>();
     assert_eq!(cmds.len(), 4);
     assert_eq!(
         cmds[0].action,
@@ -102,7 +102,7 @@ fn on_state_exit(e, layer, state) {
         }
     );
 
-    manager.dispatch_animator_events(
+    manager.dispatch_extension_hooks(
         &mut ScriptTickInputs {
             world: &mut world,
             physics: None,
@@ -116,14 +116,14 @@ fn on_state_exit(e, layer, state) {
                 layer_id: 0,
                 state_name: "Idle".to_owned(),
                 state_id: 0,
-                phase: StatePhase::Exit,
+                phase: AnimatorStatePhase::Exit,
             },
             AnimatorScriptEvent::StateTransition {
                 entity_bits: bits,
                 layer_id: 0,
                 state_name: "Attack".to_owned(),
                 state_id: 1,
-                phase: StatePhase::Enter,
+                phase: AnimatorStatePhase::Enter,
             },
             AnimatorScriptEvent::PointEvent {
                 entity_bits: bits,
@@ -136,15 +136,16 @@ fn on_state_exit(e, layer, state) {
                 entity_bits: bits,
                 event_name: "Hitbox".to_owned(),
                 event_id: 2,
-                phase: EventPhase::WindowStart,
+                phase: AnimationWindowPhase::Start,
                 float_val: 1.0,
                 int_val: 9,
             },
         ],
+        AnimatorScriptEvent::entity_bits,
         0.016,
     );
 
-    let post_cmds = manager.drain_animator_commands();
+    let post_cmds = manager.drain_extension_commands::<AnimatorScriptCommand>();
     assert_eq!(post_cmds.len(), 1);
     assert_eq!(
         post_cmds[0].action,

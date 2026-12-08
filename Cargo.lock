@@ -570,7 +570,6 @@ dependencies = [
 name = "ae_scripting"
 version = "0.1.0"
 dependencies = [
- "ae_animator",
  "ae_core",
  "ae_ecs",
  "ae_gizmos",
@@ -590,7 +589,6 @@ dependencies = [
 name = "ae_scripting_rhai"
 version = "0.1.0"
 dependencies = [
- "ae_animator",
  "ae_core",
  "ae_ecs",
  "ae_input",
@@ -609,7 +607,6 @@ dependencies = [
 name = "ae_scripting_wasm"
 version = "0.1.0"
 dependencies = [
- "ae_animator",
  "ae_core",
  "ae_ecs",
  "ae_input",

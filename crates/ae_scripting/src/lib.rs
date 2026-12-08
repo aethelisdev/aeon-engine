@@ -7,6 +7,7 @@
 
 pub mod backend;
 pub mod command_flush;
+pub mod extensions;
 pub mod host_bridge;
 pub mod manager;
 pub mod scheduler;
@@ -23,14 +24,15 @@ pub use backend::{ScriptBackend, ScriptInstance};
 pub use command_flush::{
     PlatformSpawnOutcome, ScriptFlushReport, ScriptPlatformExecutor, flush_script_commands,
 };
+pub use extensions::{ExtensionCommand, ExtensionCommandQueue, ExtensionReadRegistry};
 pub use host_bridge::{
-    AnimatorReadCache, AnimatorReadLookup, AnimatorScriptAction, AnimatorScriptCommand,
-    EntityAnimatorSnapshot, PlayerLookupCache, ScriptCommand, ScriptHostContext, ScriptHostOutput,
-    ScriptReadView,
+    AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
+    AnimatorScriptEvent, AnimatorStatePhase, AnimatorSymbolAction, EntityAnimatorSnapshot,
+    PlayerLookupCache, QueuedAnimatorCommand, ScriptCommand, ScriptDirectOutput, ScriptHostContext,
+    ScriptHostOutput, ScriptReadView,
 };
 pub use manager::{
-    AnimatorScriptEvent, EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager,
-    ScriptTickInputs,
+    EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,
 };
 pub use scheduler::{HostScheduler, HostSignal, HostTimer, ScriptScheduleKey};
 pub use shard::{

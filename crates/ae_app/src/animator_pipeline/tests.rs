@@ -648,9 +648,15 @@ fn on_animation_event_window(e, name, phase, fv, iv) {
             &mut loader,
             0.25,
         );
-        let cmds = script_mgr.drain_animator_commands();
+        let cmds = script_mgr.drain_extension_commands::<ae_scripting::AnimatorScriptCommand>();
         pipeline.apply_script_commands(&mut world, &cmds);
-        pipeline.evaluate_and_merge(&mut world, script_mgr.animator_cache_mut(), 0.25);
+        pipeline.evaluate_and_merge(
+            &mut world,
+            script_mgr
+                .extensions_mut()
+                .get_or_default_mut::<ae_scripting::AnimatorReadCache>(),
+            0.25,
+        );
 
         let step6 = pipeline.take_step6_events();
         // Verify strict ascending Entity::to_bits() ordering across Step-6 events!
@@ -658,7 +664,7 @@ fn on_animation_event_window(e, name, phase, fv, iv) {
             assert!(pair[0].entity_bits() <= pair[1].entity_bits());
         }
 
-        script_mgr.dispatch_animator_events(
+        script_mgr.dispatch_extension_hooks(
             &mut ScriptTickInputs {
                 world: &mut world,
                 physics: None,
@@ -667,6 +673,7 @@ fn on_animation_event_window(e, name, phase, fv, iv) {
                 platform: None,
             },
             &step6,
+            ae_scripting::AnimatorScriptEvent::entity_bits,
             0.25,
         );
         for entry in script_mgr.drain_logs() {

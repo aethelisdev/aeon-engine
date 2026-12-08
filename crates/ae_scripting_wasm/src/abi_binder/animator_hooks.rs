@@ -4,21 +4,20 @@
 //! Shared Step-6 animator export encoding and hook invocation macro eliminating duplicated
 //! `animator_hooks.rs` logic across `WasmiBackend` and `WasmtimeBackend`.
 
-use ae_animator::EventPhase;
+use ae_scripting::AnimationWindowPhase;
 
-/// Encodes [`EventPhase`] into the canonical C-ABI window phase integer passed to guest exports.
+/// Encodes [`AnimationWindowPhase`] into the canonical C-ABI window phase integer passed to guest exports.
 #[must_use]
-pub const fn encode_window_phase(phase: EventPhase) -> u32 {
+pub const fn encode_window_phase(phase: AnimationWindowPhase) -> u32 {
     match phase {
-        EventPhase::Point | EventPhase::WindowStart => 0,
-        EventPhase::WindowTick => 1,
-        EventPhase::WindowEnd => 2,
+        AnimationWindowPhase::Point | AnimationWindowPhase::Start => 0,
+        AnimationWindowPhase::Tick => 1,
+        AnimationWindowPhase::End => 2,
     }
 }
 
-/// Implements shared Step-6 animator export dispatchers (`dispatch_animation_event`,
-/// `dispatch_animation_event_window`, `dispatch_animator_state_change`) for any WASM backend
-/// instance struct.
+/// Implements shared Step-6 animator export dispatchers and [`ae_scripting::ScriptInstance::invoke_extension_hook`]
+/// routing for any WASM backend instance struct.
 #[macro_export]
 macro_rules! impl_wasm_animator_hooks {
     (
@@ -46,6 +45,49 @@ macro_rules! impl_wasm_animator_hooks {
                 }
             }
 
+            pub(super) fn dispatch_extension_hook(
+                &mut self,
+                hook: &dyn std::any::Any,
+                ctx: &mut ae_scripting::ScriptHostContext<'_>,
+            ) -> Result<(), String> {
+                let Some(ev) = hook.downcast_ref::<ae_scripting::AnimatorScriptEvent>() else {
+                    return Ok(());
+                };
+                match ev {
+                    ae_scripting::AnimatorScriptEvent::PointEvent {
+                        event_name,
+                        event_id,
+                        float_val,
+                        int_val,
+                        ..
+                    } => self
+                        .dispatch_animation_event(event_name, *event_id, *float_val, *int_val, ctx),
+                    ae_scripting::AnimatorScriptEvent::EventWindow {
+                        event_name,
+                        event_id,
+                        phase,
+                        float_val,
+                        int_val,
+                        ..
+                    } => self.dispatch_animation_event_window(
+                        event_name, *event_id, *phase, *float_val, *int_val, ctx,
+                    ),
+                    ae_scripting::AnimatorScriptEvent::StateTransition {
+                        layer_id,
+                        state_name,
+                        state_id,
+                        phase,
+                        ..
+                    } => self.dispatch_animator_state_change(
+                        *layer_id,
+                        state_name,
+                        *state_id,
+                        *phase == ae_scripting::AnimatorStatePhase::Enter,
+                        ctx,
+                    ),
+                }
+            }
+
             pub(super) fn dispatch_animation_event(
                 &mut self,
                 event_name: &str,
@@ -70,7 +112,7 @@ macro_rules! impl_wasm_animator_hooks {
                 &mut self,
                 event_name: &str,
                 event_id: u32,
-                phase: ae_animator::EventPhase,
+                phase: ae_scripting::AnimationWindowPhase,
                 float_val: f32,
                 int_val: i32,
                 $r_ctx: &mut ae_scripting::ScriptHostContext<'_>,

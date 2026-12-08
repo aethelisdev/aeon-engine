@@ -34,7 +34,7 @@ pub struct ScriptManager {
     pub(super) backends: [Option<Box<dyn ScriptBackend>>; BACKEND_COUNT],
     pub(super) instances: HashMap<(u64, u64), ActiveScriptInstance>,
     pub(super) property_cache: LivePropertyStore,
-    pub(super) animator_cache: crate::host_bridge::AnimatorReadCache,
+    pub(super) extensions: crate::extensions::ExtensionReadRegistry,
     pub(super) pending_collisions: Vec<ScriptCollisionEvent>,
     pub(super) pending_triggers: Vec<ScriptTriggerEvent>,
     pub(super) budget: ScriptBudgetSnapshot,
@@ -65,7 +65,7 @@ impl ScriptManager {
             backends: [None, None],
             instances: HashMap::new(),
             property_cache: LivePropertyStore::default(),
-            animator_cache: crate::host_bridge::AnimatorReadCache::new(),
+            extensions: crate::extensions::ExtensionReadRegistry::new(),
             pending_collisions: Vec::new(),
             pending_triggers: Vec::new(),
             budget: ScriptBudgetSnapshot::default(),
@@ -553,12 +553,12 @@ impl ScriptManager {
         self.host.scheduler.clear();
         self.host.commands.clear();
         self.host.debug_shapes.clear();
-        self.host.pending_animator_commands.clear();
+        self.host.ext_commands.clear();
         self.host.total_time = 0.0;
         self.pending_collisions.clear();
         self.pending_triggers.clear();
         self.property_cache.by_entity.clear();
-        self.animator_cache.clear_entries();
+        self.extensions.clear();
         self.budget = ScriptBudgetSnapshot::default();
         self.last_synced_revision = None;
     }

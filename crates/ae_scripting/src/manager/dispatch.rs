@@ -188,7 +188,7 @@ impl ScriptManager {
             let mut ctx = build_host_context(
                 inputs,
                 &self.property_cache,
-                &self.animator_cache,
+                &self.extensions,
                 &mut self.host,
                 dt,
                 key.0,
@@ -423,7 +423,6 @@ impl ScriptManager {
                     Some(ref mut executor) => Some(&mut **executor),
                     None => None,
                 },
-                animator_commands: Some(&mut self.host.pending_animator_commands),
                 delta_time: dt,
             },
         );
@@ -518,7 +517,7 @@ impl ScriptManager {
             let mut ctx = build_host_context(
                 inputs,
                 &self.property_cache,
-                &self.animator_cache,
+                &self.extensions,
                 &mut self.host,
                 0.0,
                 key.0,

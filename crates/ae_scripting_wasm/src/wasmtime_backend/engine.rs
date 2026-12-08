@@ -8,12 +8,12 @@ use super::instance::{WasmtimeInstance, WasmtimeStoreState};
 use super::linker::build_wasmtime_linker;
 use crate::types::WasmSandboxLimits;
 use crate::wasm_sections::WasmDebugNames;
-use ae_animator::EventPhase;
 use ae_plugin_api::{ScriptLanguageKind, ScriptPropertyValue};
 use ae_scripting::{
     HostSignal, ScriptBackend, ScriptHostContext, ScriptInstance, ScriptLifecyclePhase,
     ScriptPropertyDescriptor, ScriptStateSnapshot, SymbolId, SymbolInterner,
 };
+use std::any::Any;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use wasmtime::{
@@ -269,40 +269,12 @@ impl ScriptInstance for WasmtimeInstance {
         Self::invoke_custom_fn(self, fn_name, payload, ctx)
     }
 
-    fn invoke_animation_event(
+    fn invoke_extension_hook(
         &mut self,
-        event_name: &str,
-        event_id: u32,
-        float_val: f32,
-        int_val: i32,
+        hook: &dyn Any,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        Self::dispatch_animation_event(self, event_name, event_id, float_val, int_val, ctx)
-    }
-
-    fn invoke_animation_event_window(
-        &mut self,
-        event_name: &str,
-        event_id: u32,
-        phase: EventPhase,
-        float_val: f32,
-        int_val: i32,
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        Self::dispatch_animation_event_window(
-            self, event_name, event_id, phase, float_val, int_val, ctx,
-        )
-    }
-
-    fn invoke_animator_state_change(
-        &mut self,
-        layer_id: u32,
-        state_name: &str,
-        state_id: u32,
-        entering: bool,
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        Self::dispatch_animator_state_change(self, layer_id, state_name, state_id, entering, ctx)
+        Self::dispatch_extension_hook(self, hook, ctx)
     }
 }
 

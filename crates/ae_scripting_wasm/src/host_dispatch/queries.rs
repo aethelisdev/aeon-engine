@@ -284,7 +284,7 @@ pub fn resolve_world_query(
         input: read.input,
         properties: read.properties,
         global_symbols: read.global_symbols,
-        animator_lookup: read.animator_lookup,
+        extensions: read.extensions,
         player_cache: read.player_cache,
         delta_time: read.delta_time,
         fixed_delta_time: read.fixed_delta_time,

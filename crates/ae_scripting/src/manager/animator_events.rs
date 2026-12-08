@@ -1,95 +1,39 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Step-6 deterministic animation event, window phase, and state transition dispatchers
-//! routing `ae_animator` dispatches onto live entity script attachments in `Entity::to_bits()` order.
+//! Generic subsystem extension read caches, FIFO command drainage, and ordered Step-6 hook
+//! dispatch over [`ScriptManager`].
 
 use super::coordinator::ScriptManager;
 use super::state::ScriptTickInputs;
-use crate::host_bridge::{AnimatorReadCache, AnimatorScriptCommand};
-use ae_animator::{EventPhase, StatePhase};
-
-/// Step-6 animation event, window lifecycle, or state transition queued for script dispatch.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AnimatorScriptEvent {
-    /// Point animation event crossed during timeline sweep.
-    PointEvent {
-        /// Entity owning the animator emitting this event.
-        entity_bits: u64,
-        /// Optional resolved event string name (`""` if unknown).
-        event_name: String,
-        /// Dense compiled event ID.
-        event_id: u32,
-        /// Numeric float payload.
-        float_val: f32,
-        /// Numeric integer payload.
-        int_val: i32,
-    },
-    /// Windowed animation event interval notification (`WindowStart`, `WindowTick`, `WindowEnd`).
-    EventWindow {
-        /// Entity owning the animator emitting this window phase.
-        entity_bits: u64,
-        /// Optional resolved event string name (`""` if unknown).
-        event_name: String,
-        /// Dense compiled event ID.
-        event_id: u32,
-        /// Window lifecycle phase.
-        phase: EventPhase,
-        /// Numeric float payload.
-        float_val: f32,
-        /// Numeric integer payload.
-        int_val: i32,
-    },
-    /// State machine enter or exit transition notification.
-    StateTransition {
-        /// Entity owning the animator transitioning state.
-        entity_bits: u64,
-        /// Controller layer index.
-        layer_id: u32,
-        /// Human-readable state name.
-        state_name: String,
-        /// Dense compiled state ID.
-        state_id: u32,
-        /// `StatePhase::Enter` or `StatePhase::Exit`.
-        phase: StatePhase,
-    },
-}
-
-impl AnimatorScriptEvent {
-    /// Returns owning entity packed bits used to order dispatches deterministically.
-    #[must_use]
-    pub const fn entity_bits(&self) -> u64 {
-        match self {
-            Self::PointEvent { entity_bits, .. }
-            | Self::EventWindow { entity_bits, .. }
-            | Self::StateTransition { entity_bits, .. } => *entity_bits,
-        }
-    }
-}
+use crate::extensions::ExtensionReadRegistry;
+use std::any::Any;
 
 impl ScriptManager {
-    /// Returns mutable access to the lock-free animator read cache exposed to script queries.
-    pub fn animator_cache_mut(&mut self) -> &mut AnimatorReadCache {
-        &mut self.animator_cache
+    /// Returns immutable access to the heterogeneous extension read-cache registry exposed to scripts.
+    #[must_use]
+    pub const fn extensions(&self) -> &ExtensionReadRegistry {
+        &self.extensions
     }
 
-    /// Replaces the lock-free animator read cache inspected by `anim_get_*` and `anim_is_in_state`.
-    pub fn set_animator_cache(&mut self, cache: AnimatorReadCache) {
-        self.animator_cache = cache;
+    /// Returns mutable access to the heterogeneous extension read-cache registry exposed to scripts.
+    pub fn extensions_mut(&mut self) -> &mut ExtensionReadRegistry {
+        &mut self.extensions
     }
 
-    /// Drains resolved FIFO animator commands queued during script execution phases.
-    pub fn drain_animator_commands(&mut self) -> Vec<AnimatorScriptCommand> {
-        std::mem::take(&mut self.host.pending_animator_commands)
+    /// Drains resolved FIFO extension commands of type `T` queued during prior script execution phases.
+    pub fn drain_extension_commands<T: Any + Send>(&mut self) -> Vec<T> {
+        self.host.ext_commands.drain::<T>()
     }
 
-    /// Dispatches Step-6 animation events, event windows, and state enter/exit callbacks onto
-    /// matching entity attachments in strict `(entity_bits, execution_order, stack_index)` order,
-    /// flushing reactive gameplay commands cleanly upon completion.
-    pub fn dispatch_animator_events(
+    /// Dispatches arbitrary subsystem hook payloads onto matching entity script attachments in
+    /// deterministic `(event_order, execution_order, stack_index)` order, flushing reactive script
+    /// signals, custom calls, and world commands cleanly upon completion.
+    pub fn dispatch_extension_hooks<H: Any>(
         &mut self,
         inputs: &mut ScriptTickInputs<'_>,
-        events: &[AnimatorScriptEvent],
+        events: &[H],
+        entity_bits_of: impl Fn(&H) -> u64,
         dt: f32,
     ) {
         if events.is_empty()
@@ -101,44 +45,14 @@ impl ScriptManager {
         }
         self.fill_schedule_scratch(false);
         for ev in events {
-            let target_bits = ev.entity_bits();
+            let target_bits = entity_bits_of(ev);
             for idx in 0..self.schedule_scratch.len() {
                 let key = self.schedule_scratch[idx].1;
                 if key.0 != target_bits {
                     continue;
                 }
-                let _ = self.invoke_on_instance(inputs, key, dt, false, |instance, ctx| match ev {
-                    AnimatorScriptEvent::PointEvent {
-                        event_name,
-                        event_id,
-                        float_val,
-                        int_val,
-                        ..
-                    } => instance
-                        .invoke_animation_event(event_name, *event_id, *float_val, *int_val, ctx),
-                    AnimatorScriptEvent::EventWindow {
-                        event_name,
-                        event_id,
-                        phase,
-                        float_val,
-                        int_val,
-                        ..
-                    } => instance.invoke_animation_event_window(
-                        event_name, *event_id, *phase, *float_val, *int_val, ctx,
-                    ),
-                    AnimatorScriptEvent::StateTransition {
-                        layer_id,
-                        state_name,
-                        state_id,
-                        phase,
-                        ..
-                    } => instance.invoke_animator_state_change(
-                        *layer_id,
-                        state_name,
-                        *state_id,
-                        *phase == StatePhase::Enter,
-                        ctx,
-                    ),
+                let _ = self.invoke_on_instance(inputs, key, dt, false, |instance, ctx| {
+                    instance.invoke_extension_hook(ev, ctx)
                 });
             }
         }

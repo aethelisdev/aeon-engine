@@ -5,7 +5,7 @@
 
 use super::buffers::HostStateBuffer;
 use ae_ecs::Entity;
-use ae_scripting::{ScriptCommand, SymbolId};
+use ae_scripting::{AnimatorSymbolAction, QueuedAnimatorCommand, SymbolId};
 
 impl HostStateBuffer {
     /// Buffers an animator boolean parameter write from a WASM guest call.
@@ -13,10 +13,12 @@ impl HostStateBuffer {
         if param_sym != 0
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
-            self.push_cmd(ScriptCommand::AnimSetBool {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                param_sym: SymbolId(param_sym),
-                value,
+                action: AnimatorSymbolAction::SetBool {
+                    param_sym: SymbolId(param_sym),
+                    value,
+                },
             });
         }
     }
@@ -26,10 +28,12 @@ impl HostStateBuffer {
         if param_sym != 0
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
-            self.push_cmd(ScriptCommand::AnimSetInt {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                param_sym: SymbolId(param_sym),
-                value,
+                action: AnimatorSymbolAction::SetInt {
+                    param_sym: SymbolId(param_sym),
+                    value,
+                },
             });
         }
     }
@@ -40,10 +44,12 @@ impl HostStateBuffer {
             && param_sym != 0
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
-            self.push_cmd(ScriptCommand::AnimSetFloat {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                param_sym: SymbolId(param_sym),
-                value,
+                action: AnimatorSymbolAction::SetFloat {
+                    param_sym: SymbolId(param_sym),
+                    value,
+                },
             });
         }
     }
@@ -53,9 +59,11 @@ impl HostStateBuffer {
         if param_sym != 0
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
-            self.push_cmd(ScriptCommand::AnimSetTrigger {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                param_sym: SymbolId(param_sym),
+                action: AnimatorSymbolAction::SetTrigger {
+                    param_sym: SymbolId(param_sym),
+                },
             });
         }
     }
@@ -65,9 +73,11 @@ impl HostStateBuffer {
         if param_sym != 0
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
-            self.push_cmd(ScriptCommand::AnimResetTrigger {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                param_sym: SymbolId(param_sym),
+                action: AnimatorSymbolAction::ResetTrigger {
+                    param_sym: SymbolId(param_sym),
+                },
             });
         }
     }
@@ -89,11 +99,13 @@ impl HostStateBuffer {
             } else {
                 SymbolId(section_sym)
             };
-            self.push_cmd(ScriptCommand::MontagePlay {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                montage_sym: SymbolId(montage_sym),
-                section_sym: sec,
-                play_rate: play_rate.max(0.0),
+                action: AnimatorSymbolAction::MontagePlay {
+                    montage_sym: SymbolId(montage_sym),
+                    section_sym: sec,
+                    play_rate: play_rate.max(0.0),
+                },
             });
         }
     }
@@ -104,10 +116,12 @@ impl HostStateBuffer {
             && section_sym != 0
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
-            self.push_cmd(ScriptCommand::MontageJumpToSection {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                montage_sym: SymbolId(montage_sym),
-                section_sym: SymbolId(section_sym),
+                action: AnimatorSymbolAction::MontageJumpToSection {
+                    montage_sym: SymbolId(montage_sym),
+                    section_sym: SymbolId(section_sym),
+                },
             });
         }
     }
@@ -129,11 +143,13 @@ impl HostStateBuffer {
             } else {
                 SymbolId(next_sym)
             };
-            self.push_cmd(ScriptCommand::MontageSetNextSection {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                montage_sym: SymbolId(montage_sym),
-                from_sym: SymbolId(from_sym),
-                next_sym: next,
+                action: AnimatorSymbolAction::MontageSetNextSection {
+                    montage_sym: SymbolId(montage_sym),
+                    from_sym: SymbolId(from_sym),
+                    next_sym: next,
+                },
             });
         }
     }
@@ -144,10 +160,12 @@ impl HostStateBuffer {
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
             let blend = (blend_out.is_finite() && blend_out >= 0.0).then_some(blend_out);
-            self.push_cmd(ScriptCommand::MontageStop {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                montage_sym: SymbolId(montage_sym),
-                blend_out: blend,
+                action: AnimatorSymbolAction::MontageStop {
+                    montage_sym: SymbolId(montage_sym),
+                    blend_out: blend,
+                },
             });
         }
     }
@@ -170,11 +188,13 @@ impl HostStateBuffer {
             return;
         };
         let has_rot = rotation.iter().any(|&v| v.abs() > 1e-6);
-        self.push_cmd(ScriptCommand::AnimSetWarpTarget {
+        self.push_ext_cmd(QueuedAnimatorCommand {
             entity,
-            target_sym: SymbolId(target_sym),
-            position,
-            rotation: has_rot.then_some(rotation),
+            action: AnimatorSymbolAction::SetWarpTarget {
+                target_sym: SymbolId(target_sym),
+                position,
+                rotation: has_rot.then_some(rotation),
+            },
         });
     }
 
@@ -183,9 +203,11 @@ impl HostStateBuffer {
         if target_sym != 0
             && let Some(entity) = Entity::from_bits(entity_bits)
         {
-            self.push_cmd(ScriptCommand::AnimClearWarpTarget {
+            self.push_ext_cmd(QueuedAnimatorCommand {
                 entity,
-                target_sym: SymbolId(target_sym),
+                action: AnimatorSymbolAction::ClearWarpTarget {
+                    target_sym: SymbolId(target_sym),
+                },
             });
         }
     }

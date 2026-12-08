@@ -4,7 +4,7 @@
 //! Deterministic FIFO command buffer flushing script mutations cleanly onto ECS, Rapier3D,
 //! event bus, and runtime platform executors.
 
-use crate::host_bridge::{AnimatorScriptAction, AnimatorScriptCommand, ScriptCommand};
+use crate::host_bridge::ScriptCommand;
 use crate::symbols::SymbolInterner;
 use ae_core::events::{CustomGameplayEvent, DynamicEventBus};
 use ae_ecs::{Entity, World};
@@ -71,8 +71,6 @@ pub struct ScriptFlushContext<'a, 'p> {
     pub symbols: &'a SymbolInterner,
     /// Optional platform host executing prefab instantiation, audio playback, and cursor lock.
     pub platform: Option<&'a mut (dyn ScriptPlatformExecutor + 'p)>,
-    /// Optional host queue receiving resolved animator parameter, montage, and warp mutations.
-    pub animator_commands: Option<&'a mut Vec<AnimatorScriptCommand>>,
     /// Delta time passed to KCC sweeps triggered via `ScriptCommand::MoveCharacter`.
     pub delta_time: f32,
 }
@@ -372,159 +370,6 @@ fn apply_component_and_platform_command(
         ScriptCommand::SetCursorLocked(locked) => {
             if let Some(platform) = ctx.platform.as_deref_mut() {
                 platform.set_cursor_locked(locked);
-            }
-        }
-        other => flush_animator_command(other, ctx),
-    }
-}
-
-fn flush_animator_command(cmd: ScriptCommand, ctx: &mut ScriptFlushContext<'_, '_>) {
-    let Some(out) = ctx.animator_commands.as_deref_mut() else {
-        return;
-    };
-    let resolve_opt = |sym: crate::symbols::SymbolId| -> Option<String> {
-        (!sym.is_invalid())
-            .then(|| ctx.symbols.resolve(sym).map(str::to_owned))
-            .flatten()
-    };
-    match cmd {
-        ScriptCommand::AnimSetBool {
-            entity,
-            param_sym,
-            value,
-        } => {
-            if let Some(param) = resolve_opt(param_sym) {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::SetBool { param, value },
-                });
-            }
-        }
-        ScriptCommand::AnimSetInt {
-            entity,
-            param_sym,
-            value,
-        } => {
-            if let Some(param) = resolve_opt(param_sym) {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::SetInt { param, value },
-                });
-            }
-        }
-        ScriptCommand::AnimSetFloat {
-            entity,
-            param_sym,
-            value,
-        } => {
-            if let Some(param) = resolve_opt(param_sym) {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::SetFloat { param, value },
-                });
-            }
-        }
-        ScriptCommand::AnimSetTrigger { entity, param_sym } => {
-            if let Some(param) = resolve_opt(param_sym) {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::SetTrigger { param },
-                });
-            }
-        }
-        ScriptCommand::AnimResetTrigger { entity, param_sym } => {
-            if let Some(param) = resolve_opt(param_sym) {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::ResetTrigger { param },
-                });
-            }
-        }
-        ScriptCommand::MontagePlay {
-            entity,
-            montage_sym,
-            section_sym,
-            play_rate,
-        } => {
-            if let Some(montage) = resolve_opt(montage_sym) {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::MontagePlay {
-                        montage,
-                        section: resolve_opt(section_sym),
-                        play_rate,
-                    },
-                });
-            }
-        }
-        ScriptCommand::MontageJumpToSection {
-            entity,
-            montage_sym,
-            section_sym,
-        } => {
-            if let (Some(montage), Some(section)) =
-                (resolve_opt(montage_sym), resolve_opt(section_sym))
-            {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::MontageJumpToSection { montage, section },
-                });
-            }
-        }
-        ScriptCommand::MontageSetNextSection {
-            entity,
-            montage_sym,
-            from_sym,
-            next_sym,
-        } => {
-            if let (Some(montage), Some(from_section)) =
-                (resolve_opt(montage_sym), resolve_opt(from_sym))
-            {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::MontageSetNextSection {
-                        montage,
-                        from_section,
-                        next_section: resolve_opt(next_sym),
-                    },
-                });
-            }
-        }
-        ScriptCommand::MontageStop {
-            entity,
-            montage_sym,
-            blend_out,
-        } => {
-            if let Some(montage) = resolve_opt(montage_sym) {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::MontageStop { montage, blend_out },
-                });
-            }
-        }
-        ScriptCommand::AnimSetWarpTarget {
-            entity,
-            target_sym,
-            position,
-            rotation,
-        } => {
-            if let Some(target) = resolve_opt(target_sym) {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::SetWarpTarget {
-                        target,
-                        position,
-                        rotation,
-                    },
-                });
-            }
-        }
-        ScriptCommand::AnimClearWarpTarget { entity, target_sym } => {
-            if let Some(target) = resolve_opt(target_sym) {
-                out.push(AnimatorScriptCommand {
-                    entity,
-                    action: AnimatorScriptAction::ClearWarpTarget { target },
-                });
             }
         }
         _ => {}

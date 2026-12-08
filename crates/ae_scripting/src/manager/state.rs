@@ -5,9 +5,10 @@
 //! [`crate::ScriptManager`].
 
 use crate::backend::ScriptInstance;
+use crate::extensions::{ExtensionCommandQueue, ExtensionReadRegistry};
 use crate::host_bridge::{
-    AnimatorReadCache, AnimatorScriptCommand, PlayerLookupCache, ScriptCommand, ScriptHostContext,
-    ScriptPropertyLookup, ScriptReadView,
+    PlayerLookupCache, ScriptCommand, ScriptDirectOutput, ScriptHostContext, ScriptPropertyLookup,
+    ScriptReadView,
 };
 use crate::scheduler::HostScheduler;
 use crate::symbols::SymbolInterner;
@@ -56,8 +57,8 @@ pub struct ScriptHostRuntime {
     pub logs: Vec<ScriptLogEntry>,
     /// Deferred cross-script function calls drained safely between execution phases.
     pub pending_calls: Vec<ScriptCustomCall>,
-    /// Deferred animator mutations drained by the animation pipeline after script phases.
-    pub pending_animator_commands: Vec<AnimatorScriptCommand>,
+    /// Type-bucketed deferred extension commands drained by owning subsystems.
+    pub ext_commands: ExtensionCommandQueue,
     /// Accumulated Play session elapsed time in seconds.
     pub total_time: f32,
     /// Latest observed fixed-timestep interval in seconds.
@@ -75,7 +76,7 @@ impl Default for ScriptHostRuntime {
             debug_shapes: Vec::new(),
             logs: Vec::new(),
             pending_calls: Vec::new(),
-            pending_animator_commands: Vec::new(),
+            ext_commands: ExtensionCommandQueue::new(),
             total_time: 0.0,
             last_fixed_dt: 1.0 / 60.0,
             frame_count: 0,
@@ -161,7 +162,7 @@ pub(super) struct DesiredAttachmentSpec {
 pub(super) fn build_host_context<'a>(
     inputs: &'a ScriptTickInputs<'_>,
     property_cache: &'a LivePropertyStore,
-    animator_cache: &'a AnimatorReadCache,
+    extensions: &'a ExtensionReadRegistry,
     host: &'a mut ScriptHostRuntime,
     dt: f32,
     self_entity_bits: u64,
@@ -174,7 +175,7 @@ pub(super) fn build_host_context<'a>(
             input: inputs.input,
             properties: property_cache,
             global_symbols: None,
-            animator_lookup: Some(animator_cache),
+            extensions: Some(extensions),
             player_cache: PlayerLookupCache::Uncached,
             delta_time: dt,
             fixed_delta_time: host.last_fixed_dt,
@@ -183,12 +184,15 @@ pub(super) fn build_host_context<'a>(
             self_entity_bits,
             self_attachment_id,
         },
-        &mut host.symbols,
-        &mut host.scheduler,
-        &mut host.commands,
-        &mut host.debug_shapes,
-        &mut host.logs,
-        &mut host.pending_calls,
+        ScriptDirectOutput {
+            symbols: &mut host.symbols,
+            scheduler: &mut host.scheduler,
+            commands: &mut host.commands,
+            ext_commands: &mut host.ext_commands,
+            debug_shapes: &mut host.debug_shapes,
+            logs: &mut host.logs,
+            pending_calls: &mut host.pending_calls,
+        },
     )
 }
 

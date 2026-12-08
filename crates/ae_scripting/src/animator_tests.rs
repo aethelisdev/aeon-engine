@@ -5,13 +5,14 @@
 //! lock-free `AnimatorReadCache`, and Step-6 deterministic event dispatching.
 
 use crate::{
-    AnimatorReadCache, AnimatorScriptAction, AnimatorScriptEvent, HostSignal, ScriptBackend,
-    ScriptHostContext, ScriptInstance, ScriptLifecyclePhase, ScriptManager, ScriptTickInputs,
+    AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
+    AnimatorScriptEvent, AnimatorStatePhase, HostSignal, ScriptBackend, ScriptHostContext,
+    ScriptInstance, ScriptLifecyclePhase, ScriptManager, ScriptTickInputs,
 };
-use ae_animator::{EventPhase, StatePhase};
 use ae_core::events::DynamicEventBus;
 use ae_ecs::World;
 use ae_plugin_api::{ScriptAttachment, ScriptLanguageKind, ScriptStack};
+use std::any::Any;
 use std::sync::{Arc, Mutex};
 
 struct DummyAnimInstance {
@@ -54,49 +55,54 @@ impl ScriptInstance for DummyAnimInstance {
         Ok(())
     }
 
-    fn invoke_animation_event(
+    fn invoke_extension_hook(
         &mut self,
-        event_name: &str,
-        event_id: u32,
-        float_val: f32,
-        int_val: i32,
+        hook: &dyn Any,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let reset_sym = ctx.intern("AttackTrig");
-        ctx.anim_reset_trigger(ctx.read.self_entity_bits, reset_sym);
-        self.calls
-            .lock()
-            .expect("lock")
-            .push(format!("ev:{event_name}:{event_id}:{float_val}:{int_val}"));
-        Ok(())
-    }
-
-    fn invoke_animation_event_window(
-        &mut self,
-        event_name: &str,
-        event_id: u32,
-        phase: EventPhase,
-        float_val: f32,
-        int_val: i32,
-        _ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        self.calls.lock().expect("lock").push(format!(
-            "win:{event_name}:{event_id}:{phase:?}:{float_val}:{int_val}"
-        ));
-        Ok(())
-    }
-
-    fn invoke_animator_state_change(
-        &mut self,
-        layer_id: u32,
-        state_name: &str,
-        state_id: u32,
-        entering: bool,
-        _ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        self.calls.lock().expect("lock").push(format!(
-            "state:{layer_id}:{state_name}:{state_id}:{entering}"
-        ));
+        let Some(event) = hook.downcast_ref::<AnimatorScriptEvent>() else {
+            return Ok(());
+        };
+        match event {
+            AnimatorScriptEvent::PointEvent {
+                event_name,
+                event_id,
+                float_val,
+                int_val,
+                ..
+            } => {
+                let reset_sym = ctx.intern("AttackTrig");
+                ctx.anim_reset_trigger(ctx.read.self_entity_bits, reset_sym);
+                self.calls
+                    .lock()
+                    .expect("lock")
+                    .push(format!("ev:{event_name}:{event_id}:{float_val}:{int_val}"));
+            }
+            AnimatorScriptEvent::EventWindow {
+                event_name,
+                event_id,
+                phase,
+                float_val,
+                int_val,
+                ..
+            } => {
+                self.calls.lock().expect("lock").push(format!(
+                    "win:{event_name}:{event_id}:{phase:?}:{float_val}:{int_val}"
+                ));
+            }
+            AnimatorScriptEvent::StateTransition {
+                layer_id,
+                state_name,
+                state_id,
+                phase,
+                ..
+            } => {
+                let entering = *phase == AnimatorStatePhase::Enter;
+                self.calls.lock().expect("lock").push(format!(
+                    "state:{layer_id}:{state_name}:{state_id}:{entering}"
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -156,7 +162,7 @@ fn test_animator_script_commands_parallel_remap_cache_and_step6_events() {
     entry.float_params.push(("Speed".to_owned(), 2.5));
     entry.curves.push(("FootWeight".to_owned(), 0.75));
     entry.active_states.push((0, "Run".to_owned()));
-    mgr.set_animator_cache(cache);
+    mgr.extensions_mut().insert(cache);
 
     let mut bus = DynamicEventBus::new();
     let mut loader = |_: &str, _: ScriptLanguageKind| -> Option<Vec<u8>> { Some(b"ok".to_vec()) };
@@ -172,7 +178,7 @@ fn test_animator_script_commands_parallel_remap_cache_and_step6_events() {
         0.016,
     );
 
-    let cmds = mgr.drain_animator_commands();
+    let cmds = mgr.drain_extension_commands::<AnimatorScriptCommand>();
     assert_eq!(cmds.len(), 3);
     assert_eq!(
         cmds[0].action,
@@ -195,7 +201,7 @@ fn test_animator_script_commands_parallel_remap_cache_and_step6_events() {
     ));
 
     // Verify Step 6 callback dispatch + reactive command flush.
-    mgr.dispatch_animator_events(
+    mgr.dispatch_extension_hooks(
         &mut ScriptTickInputs {
             world: &mut world,
             physics: None,
@@ -209,7 +215,7 @@ fn test_animator_script_commands_parallel_remap_cache_and_step6_events() {
                 layer_id: 0,
                 state_name: "Run".to_owned(),
                 state_id: 2,
-                phase: StatePhase::Enter,
+                phase: AnimatorStatePhase::Enter,
             },
             AnimatorScriptEvent::PointEvent {
                 entity_bits: bits,
@@ -222,15 +228,16 @@ fn test_animator_script_commands_parallel_remap_cache_and_step6_events() {
                 entity_bits: bits,
                 event_name: "Hitbox".to_owned(),
                 event_id: 9,
-                phase: EventPhase::WindowEnd,
+                phase: AnimationWindowPhase::End,
                 float_val: 1.0,
                 int_val: 2,
             },
         ],
+        AnimatorScriptEvent::entity_bits,
         0.016,
     );
 
-    let reactive = mgr.drain_animator_commands();
+    let reactive = mgr.drain_extension_commands::<AnimatorScriptCommand>();
     assert_eq!(reactive.len(), 1);
     assert_eq!(
         reactive[0].action,
@@ -243,5 +250,5 @@ fn test_animator_script_commands_parallel_remap_cache_and_step6_events() {
     assert!(recorded.iter().any(|s| s == "update:2.5:0.75:true"));
     assert!(recorded.iter().any(|s| s == "state:0:Run:2:true"));
     assert!(recorded.iter().any(|s| s == "ev:Footstep:4:0.9:1"));
-    assert!(recorded.iter().any(|s| s == "win:Hitbox:9:WindowEnd:1:2"));
+    assert!(recorded.iter().any(|s| s == "win:Hitbox:9:End:1:2"));
 }

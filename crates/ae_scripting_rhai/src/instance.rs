@@ -11,13 +11,13 @@ use crate::properties::{
 use crate::timers::{RhaiTimerRegistry, RhaiTimerTarget, trampoline_for_fn_ptr};
 use crate::types::{EntityHandle, RhaiVec3};
 use crate::watch_repl::{WatchEvalTarget, eval_watch_expression};
-use ae_animator::EventPhase;
 use ae_plugin_api::ScriptPropertyValue;
 use ae_scripting::{
-    HostSignal, ScriptHostContext, ScriptInstance, ScriptLifecyclePhase, ScriptStateSnapshot,
-    SymbolId, SymbolInterner,
+    AnimationWindowPhase, AnimatorScriptEvent, AnimatorStatePhase, HostSignal, ScriptHostContext,
+    ScriptInstance, ScriptLifecyclePhase, ScriptStateSnapshot, SymbolId, SymbolInterner,
 };
 use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, FuncArgs, Scope};
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
@@ -574,10 +574,49 @@ impl ScriptInstance for RhaiInstance {
             .unwrap_or_default())
     }
 
-    fn invoke_animation_event(
+    fn invoke_extension_hook(
+        &mut self,
+        hook: &dyn Any,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        let Some(event) = hook.downcast_ref::<AnimatorScriptEvent>() else {
+            return Ok(());
+        };
+        match event {
+            AnimatorScriptEvent::PointEvent {
+                event_name,
+                float_val,
+                int_val,
+                ..
+            } => self.dispatch_animation_event(event_name, *float_val, *int_val, ctx),
+            AnimatorScriptEvent::EventWindow {
+                event_name,
+                phase,
+                float_val,
+                int_val,
+                ..
+            } => {
+                self.dispatch_animation_event_window(event_name, *phase, *float_val, *int_val, ctx)
+            }
+            AnimatorScriptEvent::StateTransition {
+                layer_id,
+                state_name,
+                phase,
+                ..
+            } => self.dispatch_animator_state_change(
+                *layer_id,
+                state_name,
+                *phase == AnimatorStatePhase::Enter,
+                ctx,
+            ),
+        }
+    }
+}
+
+impl RhaiInstance {
+    fn dispatch_animation_event(
         &mut self,
         event_name: &str,
-        _event_id: u32,
         float_val: f32,
         int_val: i32,
         ctx: &mut ScriptHostContext<'_>,
@@ -609,11 +648,10 @@ impl ScriptInstance for RhaiInstance {
         Ok(())
     }
 
-    fn invoke_animation_event_window(
+    fn dispatch_animation_event_window(
         &mut self,
         event_name: &str,
-        _event_id: u32,
-        phase: EventPhase,
+        phase: AnimationWindowPhase,
         float_val: f32,
         int_val: i32,
         ctx: &mut ScriptHostContext<'_>,
@@ -621,10 +659,10 @@ impl ScriptInstance for RhaiInstance {
         let hook = self.hooks.animation_event_window.clone();
         let ev_str = event_name.to_owned();
         let phase_str = match phase {
-            EventPhase::Point => "point",
-            EventPhase::WindowStart => "start",
-            EventPhase::WindowTick => "tick",
-            EventPhase::WindowEnd => "end",
+            AnimationWindowPhase::Point => "point",
+            AnimationWindowPhase::Start => "start",
+            AnimationWindowPhase::Tick => "tick",
+            AnimationWindowPhase::End => "end",
         }
         .to_owned();
         if let Some(name) = hook.pick(
@@ -665,11 +703,10 @@ impl ScriptInstance for RhaiInstance {
         Ok(())
     }
 
-    fn invoke_animator_state_change(
+    fn dispatch_animator_state_change(
         &mut self,
         layer_id: u32,
         state_name: &str,
-        _state_id: u32,
         entering: bool,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {

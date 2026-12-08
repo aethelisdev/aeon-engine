@@ -3,6 +3,7 @@
 
 //! Thread-local deferred output storage recorded by parallel script workers without `Arc`/`Mutex`.
 
+use crate::extensions::ExtensionCommand;
 use crate::host_bridge::ScriptCommand;
 use crate::scheduler::{HostSignal, ScriptScheduleKey};
 use crate::symbols::{SymbolId, SymbolInterner};
@@ -84,6 +85,7 @@ pub struct ShardSpanCursor {
     key: ScriptScheduleKey,
     attachment_id: u64,
     cmd_start: usize,
+    ext_cmd_start: usize,
     timer_start: usize,
     signal_start: usize,
     shape_start: usize,
@@ -100,6 +102,7 @@ pub struct InstanceOutputSpan {
     /// Owning script attachment identifier (`instances` map key pair `(entity_bits, attachment_id)`).
     pub attachment_id: u64,
     pub(super) cmd_range: Range<usize>,
+    pub(super) ext_cmd_range: Range<usize>,
     pub(super) timer_range: Range<usize>,
     pub(super) signal_range: Range<usize>,
     pub(super) shape_range: Range<usize>,
@@ -122,9 +125,10 @@ pub struct InstanceOutputSpan {
 /// disjoint index spans, retaining backing vector capacities across frames (`Self::clear`). Phase 2
 /// sorts all spans globally by `(execution_order, entity_bits, stack_index)` and moves items into
 /// the host state cleanly without cloning.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct WorkerOutputShard {
     pub(super) commands: Vec<Option<ScriptCommand>>,
+    pub(super) ext_commands: Vec<Option<Box<dyn ExtensionCommand>>>,
     pub(super) timer_ops: Vec<Option<ShardTimerOp>>,
     pub(super) signal_ops: Vec<Option<ShardSignalOp>>,
     pub(super) debug_shapes: Vec<Option<ScriptDebugShape>>,
@@ -134,6 +138,18 @@ pub struct WorkerOutputShard {
     pub(super) local_symbols: Vec<String>,
     local_to_idx: HashMap<String, u32>,
     pub(super) spans: Vec<InstanceOutputSpan>,
+}
+
+impl std::fmt::Debug for WorkerOutputShard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkerOutputShard")
+            .field("commands", &self.commands.len())
+            .field("ext_commands", &self.ext_commands.len())
+            .field("timer_ops", &self.timer_ops.len())
+            .field("signal_ops", &self.signal_ops.len())
+            .field("spans", &self.spans.len())
+            .finish()
+    }
 }
 
 impl WorkerOutputShard {
@@ -146,6 +162,7 @@ impl WorkerOutputShard {
     /// Resets all buffered outputs and spans while preserving allocated vector heap capacity.
     pub fn clear(&mut self) {
         self.commands.clear();
+        self.ext_commands.clear();
         self.timer_ops.clear();
         self.signal_ops.clear();
         self.debug_shapes.clear();
@@ -217,6 +234,7 @@ impl WorkerOutputShard {
             key,
             attachment_id,
             cmd_start: self.commands.len(),
+            ext_cmd_start: self.ext_commands.len(),
             timer_start: self.timer_ops.len(),
             signal_start: self.signal_ops.len(),
             shape_start: self.debug_shapes.len(),
@@ -232,6 +250,7 @@ impl WorkerOutputShard {
             key: cursor.key,
             attachment_id: cursor.attachment_id,
             cmd_range: cursor.cmd_start..self.commands.len(),
+            ext_cmd_range: cursor.ext_cmd_start..self.ext_commands.len(),
             timer_range: cursor.timer_start..self.timer_ops.len(),
             signal_range: cursor.signal_start..self.signal_ops.len(),
             shape_range: cursor.shape_start..self.debug_shapes.len(),
@@ -248,6 +267,11 @@ impl WorkerOutputShard {
     /// Appends a deferred subsystem command onto the shard buffer.
     pub fn push_command(&mut self, command: ScriptCommand) {
         self.commands.push(Some(command));
+    }
+
+    /// Appends a type-erased extension command onto the shard buffer.
+    pub fn push_ext_command(&mut self, command: Box<dyn ExtensionCommand>) {
+        self.ext_commands.push(Some(command));
     }
 
     /// Appends a deferred timer schedule/cancel operation onto the shard buffer.

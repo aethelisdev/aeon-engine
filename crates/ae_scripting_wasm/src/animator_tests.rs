@@ -4,13 +4,12 @@
 //! Cross-backend WebAssembly animator API, read-cache query, and Step-6 callback tests
 //! for `WasmiBackend` and optional `WasmtimeBackend`.
 
-use ae_animator::{EventPhase, StatePhase};
 use ae_core::events::DynamicEventBus;
 use ae_ecs::World;
 use ae_plugin_api::{Position, ScriptAttachment, ScriptLanguageKind, ScriptStack};
 use ae_scripting::{
-    AnimatorReadCache, AnimatorScriptAction, AnimatorScriptEvent, ScriptBackend, ScriptManager,
-    ScriptTickInputs,
+    AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
+    AnimatorScriptEvent, AnimatorStatePhase, ScriptBackend, ScriptManager, ScriptTickInputs,
 };
 
 fn build_animator_wat() -> Vec<u8> {
@@ -155,7 +154,7 @@ fn run_backend_animator_suite(backend: Box<dyn ScriptBackend>) {
         snap.curves.push(("ik_weight".to_string(), 0.75));
         snap.active_states.push((0, "Run".to_string()));
     }
-    manager.set_animator_cache(cache);
+    manager.extensions_mut().insert(cache);
 
     let mut event_bus = DynamicEventBus::new();
     let mut loader = |path: &str, _: ScriptLanguageKind| -> Option<Vec<u8>> {
@@ -183,7 +182,7 @@ fn run_backend_animator_suite(backend: Box<dyn ScriptBackend>) {
     let other_pos = world.get_copied::<Position>(other).expect("other pos");
     assert_eq!(other_pos, Position::zero());
 
-    let cmds = manager.drain_animator_commands();
+    let cmds = manager.drain_extension_commands::<AnimatorScriptCommand>();
     let actor_cmds: Vec<_> = cmds
         .iter()
         .filter(|c| c.entity == actor)
@@ -241,7 +240,7 @@ fn run_backend_animator_suite(backend: Box<dyn ScriptBackend>) {
 
     // Register module on `other` / `actor` first so Step-6 hooks invoke cleanly without loader arg.
     let _ = loader;
-    manager.dispatch_animator_events(
+    manager.dispatch_extension_hooks(
         &mut ScriptTickInputs {
             world: &mut world,
             physics: None,
@@ -261,11 +260,12 @@ fn run_backend_animator_suite(backend: Box<dyn ScriptBackend>) {
                 entity_bits: other.to_bits().get(),
                 event_name: "Hitbox".to_string(),
                 event_id: 12,
-                phase: EventPhase::WindowEnd,
+                phase: AnimationWindowPhase::End,
                 float_val: 2.5,
                 int_val: 7,
             },
         ],
+        AnimatorScriptEvent::entity_bits,
         1.0 / 60.0,
     );
 
@@ -279,7 +279,7 @@ fn run_backend_animator_suite(backend: Box<dyn ScriptBackend>) {
     assert!((step6_other.y - 2.5).abs() < 1e-5);
     assert!((step6_other.z - 7.0).abs() < 1e-5);
 
-    manager.dispatch_animator_events(
+    manager.dispatch_extension_hooks(
         &mut ScriptTickInputs {
             world: &mut world,
             physics: None,
@@ -293,16 +293,17 @@ fn run_backend_animator_suite(backend: Box<dyn ScriptBackend>) {
                 layer_id: 1,
                 state_name: "Attack".to_string(),
                 state_id: 44,
-                phase: StatePhase::Enter,
+                phase: AnimatorStatePhase::Enter,
             },
             AnimatorScriptEvent::StateTransition {
                 entity_bits: other.to_bits().get(),
                 layer_id: 2,
                 state_name: "Idle".to_string(),
                 state_id: 55,
-                phase: StatePhase::Exit,
+                phase: AnimatorStatePhase::Exit,
             },
         ],
+        AnimatorScriptEvent::entity_bits,
         1.0 / 60.0,
     );
 

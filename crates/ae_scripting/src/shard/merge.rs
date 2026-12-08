@@ -61,6 +61,7 @@ fn merge_single_span(
     let span = &shard.spans[span_idx];
     let attachment_id = span.attachment_id;
     let cmd_range = span.cmd_range.clone();
+    let ext_cmd_range = span.ext_cmd_range.clone();
     let timer_range = span.timer_range.clone();
     let signal_range = span.signal_range.clone();
     let shape_range = span.shape_range.clone();
@@ -78,6 +79,15 @@ fn merge_single_span(
         if let Some(mut cmd) = shard.commands[idx].take() {
             remap_command_symbols(&mut cmd, local_syms, &mut target.host.symbols);
             target.host.commands.push(cmd);
+        }
+    }
+
+    for idx in ext_cmd_range {
+        if let Some(mut ext_cmd) = shard.ext_commands[idx].take() {
+            ext_cmd.remap_symbols(&mut |sym| {
+                resolve_symbol(sym, local_syms, &mut target.host.symbols)
+            });
+            ext_cmd.push_resolved(&target.host.symbols, &mut target.host.ext_commands);
         }
     }
 
@@ -160,67 +170,8 @@ fn remap_command_symbols(
         | ScriptCommand::EmitNamedEvent {
             event_sym: path_sym,
             ..
-        }
-        | ScriptCommand::AnimSetBool {
-            param_sym: path_sym,
-            ..
-        }
-        | ScriptCommand::AnimSetInt {
-            param_sym: path_sym,
-            ..
-        }
-        | ScriptCommand::AnimSetFloat {
-            param_sym: path_sym,
-            ..
-        }
-        | ScriptCommand::AnimSetTrigger {
-            param_sym: path_sym,
-            ..
-        }
-        | ScriptCommand::AnimResetTrigger {
-            param_sym: path_sym,
-            ..
-        }
-        | ScriptCommand::MontageStop {
-            montage_sym: path_sym,
-            ..
-        }
-        | ScriptCommand::AnimSetWarpTarget {
-            target_sym: path_sym,
-            ..
-        }
-        | ScriptCommand::AnimClearWarpTarget {
-            target_sym: path_sym,
-            ..
         } => {
             *path_sym = resolve_symbol(*path_sym, local_syms, global);
-        }
-        ScriptCommand::MontagePlay {
-            montage_sym,
-            section_sym,
-            ..
-        }
-        | ScriptCommand::MontageJumpToSection {
-            montage_sym,
-            section_sym,
-            ..
-        } => {
-            *montage_sym = resolve_symbol(*montage_sym, local_syms, global);
-            if !section_sym.is_invalid() {
-                *section_sym = resolve_symbol(*section_sym, local_syms, global);
-            }
-        }
-        ScriptCommand::MontageSetNextSection {
-            montage_sym,
-            from_sym,
-            next_sym,
-            ..
-        } => {
-            *montage_sym = resolve_symbol(*montage_sym, local_syms, global);
-            *from_sym = resolve_symbol(*from_sym, local_syms, global);
-            if !next_sym.is_invalid() {
-                *next_sym = resolve_symbol(*next_sym, local_syms, global);
-            }
         }
         _ => {}
     }

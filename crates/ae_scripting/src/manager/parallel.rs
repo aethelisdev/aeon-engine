@@ -11,7 +11,8 @@
 use super::coordinator::ScriptManager;
 use super::state::{LivePropertyStore, ScriptTickInputs};
 use crate::backend::ScriptInstance;
-use crate::host_bridge::{AnimatorReadCache, PlayerLookupCache, ScriptHostContext, ScriptReadView};
+use crate::extensions::ExtensionReadRegistry;
+use crate::host_bridge::{PlayerLookupCache, ScriptHostContext, ScriptReadView};
 use crate::scheduler::ScriptScheduleKey;
 use crate::shard::{InstanceSpanOutcome, WorkerOutputShard};
 use crate::symbols::SymbolInterner;
@@ -42,7 +43,7 @@ struct WorkerReadSnapshot<'a> {
     input: Option<&'a InputManager>,
     properties: &'a LivePropertyStore,
     global_symbols: &'a SymbolInterner,
-    animator_cache: &'a AnimatorReadCache,
+    extensions: &'a ExtensionReadRegistry,
     player_cache: PlayerLookupCache,
     dt: f32,
     fixed_dt: f32,
@@ -58,7 +59,7 @@ impl<'a> WorkerReadSnapshot<'a> {
             input: self.input,
             properties: self.properties,
             global_symbols: Some(self.global_symbols),
-            animator_lookup: Some(self.animator_cache),
+            extensions: Some(self.extensions),
             player_cache: self.player_cache,
             delta_time: self.dt,
             fixed_delta_time: self.fixed_dt,
@@ -222,7 +223,7 @@ impl ScriptManager {
                 input: inputs.input,
                 properties: &self.property_cache,
                 global_symbols: &self.host.symbols,
-                animator_cache: &self.animator_cache,
+                extensions: &self.extensions,
                 player_cache: PlayerLookupCache::from_world(inputs.world),
                 dt,
                 fixed_dt: self.host.last_fixed_dt,
