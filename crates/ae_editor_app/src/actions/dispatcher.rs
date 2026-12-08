@@ -452,77 +452,7 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             (false, true)
         }
 
-        // --- COMPONENT MUTATION ACTIONS ---
-        EngineUiAction::LiveUpdatePosition(ent, pos) => {
-            scene_comp::modify_position(&mut engine.core.world, ent, pos);
-            (true, true)
-        }
-        EngineUiAction::ModifyPosition(ent, old, pos) => {
-            scene_comp::modify_position(&mut engine.core.world, ent, pos);
-            push_property_undo(&mut engine.editor, ent, old != pos, || {
-                ae_editor::undo_redo::Property::Position(old, pos)
-            });
-            (true, true)
-        }
-        EngineUiAction::LiveUpdateRotation(ent, rot) => {
-            scene_comp::modify_rotation(&mut engine.core.world, ent, rot);
-            (true, true)
-        }
-        EngineUiAction::ModifyRotation(ent, old, rot) => {
-            scene_comp::modify_rotation(&mut engine.core.world, ent, rot);
-            push_property_undo(&mut engine.editor, ent, old != rot, || {
-                ae_editor::undo_redo::Property::Rotation(old, rot)
-            });
-            (true, true)
-        }
-        EngineUiAction::LiveUpdateScale(ent, scale) => {
-            scene_comp::modify_scale(&mut engine.core.world, ent, scale);
-            (true, true)
-        }
-        EngineUiAction::ModifyScale(ent, old, scale) => {
-            scene_comp::modify_scale(&mut engine.core.world, ent, scale);
-            push_property_undo(&mut engine.editor, ent, old != scale, || {
-                ae_editor::undo_redo::Property::Scale(old, scale)
-            });
-            (true, true)
-        }
-        EngineUiAction::ModifyName(ent, old, new_name) => {
-            scene_comp::modify_name(&mut engine.core.world, ent, new_name.clone());
-            let changed = old != new_name;
-            push_property_undo(&mut engine.editor, ent, changed, || {
-                ae_editor::undo_redo::Property::Name(old, new_name)
-            });
-            (false, true)
-        }
-        EngineUiAction::LiveUpdateColor(ent, color) => {
-            scene_comp::modify_color(&mut engine.core.world, ent, color);
-            (false, true)
-        }
-        EngineUiAction::ModifyColor(ent, old, color) => {
-            scene_comp::modify_color(&mut engine.core.world, ent, color);
-            push_property_undo(&mut engine.editor, ent, old != color, || {
-                ae_editor::undo_redo::Property::Color(old, color)
-            });
-            (false, true)
-        }
-        EngineUiAction::ModifyLightColor(ent, old, color) => {
-            scene_comp::modify_light_color(&mut engine.core.world, ent, color);
-            let existing = engine
-                .core
-                .world
-                .get_copied::<ae_light::Light>(ent)
-                .unwrap_or_default();
-            push_property_undo(&mut engine.editor, ent, old != color, || {
-                ae_editor::undo_redo::Property::Light(
-                    ae_light::Light {
-                        color: old,
-                        ..existing
-                    },
-                    ae_light::Light { color, ..existing },
-                )
-            });
-            (false, true)
-        }
+        // --- COMPONENT & MATERIAL MUTATION ACTIONS ---
         EngineUiAction::AssignTextureToEntity(ent, path) => {
             scene_comp::assign_texture_path(
                 &mut engine.core.world,

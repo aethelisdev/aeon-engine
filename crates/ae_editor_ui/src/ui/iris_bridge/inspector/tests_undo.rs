@@ -186,9 +186,20 @@ fn test_transform_card_enter_commit_emits_modify_position_and_ctrl_z_not_swallow
 
     let actions: Vec<_> = bus.drain().collect();
     assert_eq!(actions.len(), 1);
-    let crate::ui::types::EngineUiAction::ModifyPosition(e, old_p, new_p) = &actions[0] else {
-        panic!("expected ModifyPosition, got {:?}", actions[0]);
+    let crate::ui::types::EngineUiAction::CommitComponentModify(
+        e,
+        "Position",
+        old_bytes,
+        new_bytes,
+    ) = &actions[0]
+    else {
+        panic!(
+            "expected CommitComponentModify(Position), got {:?}",
+            actions[0]
+        );
     };
+    let old_p: Position = postcard::from_bytes(old_bytes).expect("decode old Position");
+    let new_p: Position = postcard::from_bytes(new_bytes).expect("decode new Position");
     assert_eq!(*e, entity);
     assert!((old_p.x - 1.0).abs() < 1e-4, "old_p = {old_p:?}");
     assert!((new_p.x - 42.0).abs() < 1e-4, "new_p = {new_p:?}");

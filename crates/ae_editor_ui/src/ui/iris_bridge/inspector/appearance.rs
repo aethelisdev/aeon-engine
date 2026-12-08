@@ -85,7 +85,8 @@ pub const fn to_ecs_color(c: Color) -> ae_plugin_api::Color {
     }
 }
 
-/// Renders the `🎨 Appearance` card declaratively and maps any committed color change to [`EngineUiAction::ModifyColor`].
+/// Renders the `🎨 Appearance` card declaratively and maps any committed color change to
+/// [`EngineUiAction::CommitComponentModify`] for `"Color"`.
 pub fn render_appearance_card(
     scope: &mut UiScope<'_>,
     current_col: ae_plugin_api::Color,
@@ -101,7 +102,14 @@ pub fn render_appearance_card(
             )
             .with_tags(appearance_color_swatch_tag(), appearance_hex_input_tag()),
         )
-        .map(|new_col| EngineUiAction::ModifyColor(entity, current_col, to_ecs_color(new_col)))
+        .and_then(|new_col| {
+            postcard::to_stdvec(&current_col)
+                .ok()
+                .zip(postcard::to_stdvec(&to_ecs_color(new_col)).ok())
+                .map(|(old_bytes, new_bytes)| {
+                    EngineUiAction::CommitComponentModify(entity, "Color", old_bytes, new_bytes)
+                })
+        })
 }
 
 /// Renders the declarative `🎨 Appearance` card by delegating to [`render_appearance_card`].
@@ -129,7 +137,7 @@ pub fn draw_color_property(
 }
 
 /// Builds the `🎨 Appearance` card declaratively in the `UiTree` and returns
-/// any committed color mutation directly as [`EngineUiAction::ModifyColor`].
+/// any committed color mutation directly as [`EngineUiAction::CommitComponentModify`].
 ///
 /// Fully adheres to 100% declarative [`UiScope`] architecture without intermediate
 /// `let` plumbing or manual pixel coordinate manipulations.
@@ -247,11 +255,13 @@ mod tests {
         };
 
         assert!(matches!(
-            action,
-            Some(EngineUiAction::ModifyColor(e, old, new))
-                if e == entity
-                    && (old.r - 0.1).abs() < 1e-4
-                    && (new.r - 1.0).abs() < 1e-4
+            &action,
+            Some(EngineUiAction::CommitComponentModify(e, "Color", old_bytes, new_bytes))
+                if *e == entity
+                    && postcard::from_bytes::<ae_plugin_api::Color>(old_bytes)
+                        .is_ok_and(|c| (c.r - 0.1).abs() < 1e-4)
+                    && postcard::from_bytes::<ae_plugin_api::Color>(new_bytes)
+                        .is_ok_and(|c| (c.r - 1.0).abs() < 1e-4)
         ));
     }
 

@@ -43,10 +43,8 @@ pub fn draw_transform_card(
 }
 
 /// Renders the `📐 Transform` card declaratively from read-only ECS inspection, emitting
-/// [`EngineUiAction::LiveUpdatePosition`] / [`EngineUiAction::LiveUpdateRotation`] /
-/// [`EngineUiAction::LiveUpdateScale`] during continuous drags and finalized
-/// [`EngineUiAction::ModifyPosition`] / [`EngineUiAction::ModifyRotation`] /
-/// [`EngineUiAction::ModifyScale`] commands upon commit.
+/// [`EngineUiAction::ModifyComponent`] during continuous drags and
+/// [`EngineUiAction::CommitComponentModify`] upon commit via [`super::component_edit`].
 pub fn build_transform_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -68,24 +66,36 @@ pub fn build_transform_card(
                                 },
                                 |bus, (op, or, os), (np, nr, ns)| {
                                     if np != *op {
-                                        bus.emit(EngineUiAction::LiveUpdatePosition(entity, np));
+                                        super::component_edit::emit_component_modify(
+                                            entity, "Position", &np, bus,
+                                        );
                                     }
                                     if nr != *or {
-                                        bus.emit(EngineUiAction::LiveUpdateRotation(entity, nr));
+                                        super::component_edit::emit_component_modify(
+                                            entity, "Rotation", &nr, bus,
+                                        );
                                     }
                                     if ns != *os {
-                                        bus.emit(EngineUiAction::LiveUpdateScale(entity, ns));
+                                        super::component_edit::emit_component_modify(
+                                            entity, "Scale", &ns, bus,
+                                        );
                                     }
                                 },
                                 |bus, (op, or, os), (np, nr, ns)| {
                                     if np != op {
-                                        bus.emit(EngineUiAction::ModifyPosition(entity, op, np));
+                                        super::component_edit::emit_component_commit(
+                                            entity, "Position", &op, &np, bus,
+                                        );
                                     }
                                     if nr != or {
-                                        bus.emit(EngineUiAction::ModifyRotation(entity, or, nr));
+                                        super::component_edit::emit_component_commit(
+                                            entity, "Rotation", &or, &nr, bus,
+                                        );
                                     }
                                     if ns != os {
-                                        bus.emit(EngineUiAction::ModifyScale(entity, os, ns));
+                                        super::component_edit::emit_component_commit(
+                                            entity, "Scale", &os, &ns, bus,
+                                        );
                                     }
                                 },
                             );

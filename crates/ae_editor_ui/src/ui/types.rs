@@ -114,25 +114,7 @@ pub enum EngineUiAction {
         mode: Option<ae_camera::ProjectionMode>,
     },
 
-    // --- INSPECTOR MODIFICATION ACTIONS ---
-    ModifyName(ae_ecs::Entity, String, String), // (Entity, OldName, NewName)
-    LiveUpdatePosition(ae_ecs::Entity, ae_plugin_api::Position),
-    ModifyPosition(
-        ae_ecs::Entity,
-        ae_plugin_api::Position,
-        ae_plugin_api::Position,
-    ),
-    LiveUpdateRotation(ae_ecs::Entity, ae_plugin_api::Rotation),
-    ModifyRotation(
-        ae_ecs::Entity,
-        ae_plugin_api::Rotation,
-        ae_plugin_api::Rotation,
-    ),
-    LiveUpdateScale(ae_ecs::Entity, ae_plugin_api::Scale),
-    ModifyScale(ae_ecs::Entity, ae_plugin_api::Scale, ae_plugin_api::Scale),
-    LiveUpdateColor(ae_ecs::Entity, ae_plugin_api::Color),
-    ModifyColor(ae_ecs::Entity, ae_plugin_api::Color, ae_plugin_api::Color),
-    ModifyLightColor(ae_ecs::Entity, [f32; 3], [f32; 3]),
+    // --- INSPECTOR ASSET / MATERIAL SLOT ACTIONS ---
     AssignTextureToEntity(ae_ecs::Entity, String),
     RemoveTextureFromEntity(ae_ecs::Entity),
     /// Opens the OS file dialog to pick and assign a texture to a 2D sprite entity.

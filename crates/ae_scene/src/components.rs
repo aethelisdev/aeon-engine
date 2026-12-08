@@ -8,10 +8,9 @@
 
 use crate::builtin_components::find_builtin_component;
 use ae_ecs::{Entity, World};
-use ae_light::Light;
 use ae_mesh::{ModelSubmesh, SubmeshAlphaMode, uv1_channel_bits};
 use ae_plugin_api::{
-    CharacterController, Collider, ColliderShape, Color, Hidden, LodGroup, Name, PbrMaterial,
+    CharacterController, Collider, ColliderShape, Hidden, LodGroup, Name, PbrMaterial,
     PbrTextureSlot, Position, Rotation, Scale, SpriteId, TransformDirty, Velocity, VisualDirty,
 };
 use ae_renderer::asset::{AssetHandle, AssetManager};
@@ -111,52 +110,56 @@ pub fn remove_component(world: &mut World, entity: Entity, type_name: &str) {
     }
 }
 
-/// Applies serialized `postcard` component data onto `entity` and marks transform dirty.
+/// Applies serialized `postcard` component data onto `entity` via [`ae_ecs::ComponentRegistry`]
+/// and triggers type-specific post-modify invariants (velocity reset, non-degenerate scale clamp,
+/// collider sync, structural revision bump, and dirty markers).
 pub fn modify_component(world: &mut World, entity: Entity, type_name: &str, data: &[u8]) {
+    if !world.contains(entity) {
+        return;
+    }
     let registry = crate::scene_component_registry();
-    if let Some(handler) = registry.get_by_name(type_name) {
-        if let Err(e) = handler.apply(world, entity, data) {
-            log::error!(
-                "Failed to apply component '{}' modification on entity {:?}: {}",
-                type_name,
-                entity,
-                e
-            );
-        } else {
-            if type_name == "Collider" {
-                sync_collider_capsule_to_controller(world, entity);
-            }
-            let _ = world.insert(entity, (TransformDirty, VisualDirty));
-        }
-    } else {
+    let Some(handler) = registry.get_by_name(type_name) else {
         log::warn!(
             "Attempted to modify unregistered component '{}' on entity {:?}",
             type_name,
             entity
         );
+        return;
+    };
+    let type_id = handler.type_id();
+    if type_id == std::any::TypeId::of::<Name>() {
+        match postcard::from_bytes::<Name>(data) {
+            Ok(new_name) => {
+                if let Ok(existing) = world.get_mut::<Name>(entity) {
+                    if existing.0 != new_name.0 {
+                        existing.0 = new_name.0;
+                        world.bump_structural_revision();
+                    }
+                } else if world.insert_one(entity, new_name).is_ok() {
+                    world.bump_structural_revision();
+                }
+            }
+            Err(e) => {
+                log::error!(
+                    "Failed to apply component 'Name' modification on entity {entity:?}: {e}"
+                );
+            }
+        }
+        return;
     }
+    if let Err(e) = handler.apply(world, entity, data) {
+        log::error!(
+            "Failed to apply component '{}' modification on entity {:?}: {}",
+            type_name,
+            entity,
+            e
+        );
+        return;
+    }
+    apply_post_modify_invariants(world, entity, type_id);
 }
 
-/// Updates entity [`Position`], resets velocity, and flags [`TransformDirty`].
-pub fn modify_position(world: &mut World, entity: Entity, pos: Position) {
-    if let Ok(existing) = world.get_mut::<Position>(entity) {
-        *existing = pos;
-    }
-    let _ = world.insert_one(entity, TransformDirty);
-    reset_entity_velocity(world, entity);
-}
-
-/// Updates entity [`Rotation`], resets velocity, and flags [`TransformDirty`].
-pub fn modify_rotation(world: &mut World, entity: Entity, rot: Rotation) {
-    if let Ok(existing) = world.get_mut::<Rotation>(entity) {
-        *existing = rot;
-    }
-    let _ = world.insert_one(entity, TransformDirty);
-    reset_entity_velocity(world, entity);
-}
-
-/// Updates entity [`Scale`] with non-degenerate epsilon clamping and flags [`TransformDirty`].
-pub fn modify_scale(world: &mut World, entity: Entity, mut scale: Scale) {
+fn clamp_non_degenerate_scale(scale: &mut Scale) {
     let min = 1e-4;
     if scale.x.abs() < min {
         scale.x = f32::copysign(min, scale.x);
@@ -167,48 +170,26 @@ pub fn modify_scale(world: &mut World, entity: Entity, mut scale: Scale) {
     if scale.z.abs() < min {
         scale.z = f32::copysign(min, scale.z);
     }
-
-    if let Ok(existing) = world.get_mut::<Scale>(entity) {
-        *existing = scale;
-    }
-    let _ = world.insert_one(entity, TransformDirty);
-    reset_entity_velocity(world, entity);
 }
 
-/// Updates an entity's [`Name`] component.
-pub fn modify_name(world: &mut World, entity: Entity, new_name: String) {
-    if let Ok(existing) = world.get_mut::<Name>(entity)
-        && existing.0 != new_name
+fn apply_post_modify_invariants(world: &mut World, entity: Entity, type_id: std::any::TypeId) {
+    if type_id == std::any::TypeId::of::<Scale>() {
+        let _ = world.mutate::<Scale, _>(entity, clamp_non_degenerate_scale);
+        let _ = world.insert_one(entity, TransformDirty);
+        reset_entity_velocity(world, entity);
+        return;
+    }
+    if type_id == std::any::TypeId::of::<Position>()
+        || type_id == std::any::TypeId::of::<Rotation>()
     {
-        existing.0 = new_name;
-        world.bump_structural_revision();
+        let _ = world.insert_one(entity, TransformDirty);
+        reset_entity_velocity(world, entity);
+        return;
     }
-}
-
-/// Updates or inserts an entity's [`Color`] component.
-pub fn modify_color(world: &mut World, entity: Entity, color: Color) {
-    if let Ok(existing) = world.get_mut::<Color>(entity) {
-        *existing = color;
-    } else {
-        let _ = world.insert_one(entity, color);
+    if type_id == std::any::TypeId::of::<Collider>() {
+        sync_collider_capsule_to_controller(world, entity);
     }
-    let _ = world.insert_one(entity, VisualDirty);
-}
-
-/// Updates or inserts an entity's [`Light`] RGB color and marks [`TransformDirty`].
-pub fn modify_light_color(world: &mut World, entity: Entity, color: [f32; 3]) {
-    if let Ok(existing) = world.get_mut::<Light>(entity) {
-        existing.color = color;
-    } else {
-        let _ = world.insert_one(
-            entity,
-            Light {
-                color,
-                ..Light::default()
-            },
-        );
-    }
-    let _ = world.insert_one(entity, TransformDirty);
+    let _ = world.insert(entity, (TransformDirty, VisualDirty));
 }
 
 /// Loads a texture asset from disk and attaches its [`SpriteId`] onto `entity`.
@@ -485,6 +466,7 @@ pub fn modify_lod_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ae_plugin_api::Color;
 
     #[test]
     fn test_modify_component_scale_clamp_and_unknown_component_safety() {
@@ -508,7 +490,8 @@ mod tests {
         modify_component(&mut world, entity, "Velocity", &encoded);
         assert_eq!(world.get_copied::<Velocity>(entity).unwrap().x, 10.0);
 
-        modify_scale(&mut world, entity, Scale::new(0.0, -0.0, 2.0));
+        let scale_bytes = postcard::to_stdvec(&Scale::new(0.0, -0.0, 2.0)).expect("encode scale");
+        modify_component(&mut world, entity, "Scale", &scale_bytes);
         let s = world.get_copied::<Scale>(entity).unwrap();
         assert!(s.x.abs() >= 1e-4 && s.y.abs() >= 1e-4);
         assert_eq!(world.get_copied::<Velocity>(entity).unwrap().x, 0.0);
@@ -582,13 +565,15 @@ mod tests {
             ae_audio::AudioSource::default(),
         ));
 
-        modify_color(&mut world, entity, Color::red());
+        let red_bytes = postcard::to_stdvec(&Color::red()).expect("encode red");
+        modify_component(&mut world, entity, "Color", &red_bytes);
         assert_eq!(world.get_copied::<Color>(entity).unwrap(), Color::red());
         assert!(
             world.has::<VisualDirty>(entity),
-            "modify_color must attach VisualDirty so GPU scene updates immediately"
+            "modify_component(Color) must attach VisualDirty so GPU scene updates immediately"
         );
         let _ = world.remove_one::<VisualDirty>(entity);
+        let _ = world.remove_one::<TransformDirty>(entity);
 
         let updated_pbr = PbrMaterial {
             metallic: 0.9,
@@ -624,7 +609,8 @@ mod tests {
 
         // Negative & boundary cases: dangling entity and malformed binary bytes must be safely ignored.
         let dangling = Entity::DANGLING;
-        modify_color(&mut world, dangling, Color::soft_blue());
+        let blue_bytes = postcard::to_stdvec(&Color::soft_blue()).expect("encode blue");
+        modify_component(&mut world, dangling, "Color", &blue_bytes);
         modify_component(&mut world, dangling, "PbrMaterial", &pbr_bytes);
         modify_component(&mut world, entity, "PbrMaterial", &[0xFF, 0x00, 0x42]);
         assert!(!world.has::<VisualDirty>(entity));
@@ -632,6 +618,53 @@ mod tests {
         assert_eq!(
             world.get_copied::<PbrMaterial>(entity).unwrap().metallic,
             0.9
+        );
+    }
+
+    #[test]
+    fn test_modify_component_transform_velocity_reset_and_name_revision_bump() {
+        let mut world = World::new();
+        let entity = world.spawn((
+            Name("Initial".to_string()),
+            Position::zero(),
+            Rotation::identity(),
+            Velocity {
+                x: 3.0,
+                y: 4.0,
+                z: 5.0,
+            },
+        ));
+
+        let rev0 = world.structural_revision();
+        let same_name = postcard::to_stdvec(&Name("Initial".to_string())).expect("encode name");
+        modify_component(&mut world, entity, "Name", &same_name);
+        assert_eq!(
+            world.structural_revision(),
+            rev0,
+            "Unchanged Name must not bump structural revision"
+        );
+
+        let renamed = postcard::to_stdvec(&Name("Renamed".to_string())).expect("encode rename");
+        modify_component(&mut world, entity, "Name", &renamed);
+        assert!(world.structural_revision() > rev0);
+        assert_eq!(world.get_cloned::<Name>(entity).expect("name").0, "Renamed");
+
+        let pos_bytes =
+            postcard::to_stdvec(&Position::new(1.0, 2.0, 3.0)).expect("encode position");
+        modify_component(&mut world, entity, "Position", &pos_bytes);
+        assert!(world.has::<TransformDirty>(entity));
+        assert_eq!(world.get_copied::<Velocity>(entity).unwrap().z, 0.0);
+        let _ = world.remove_one::<TransformDirty>(entity);
+
+        let rot_bytes = postcard::to_stdvec(&Rotation::default()).expect("encode rotation");
+        modify_component(&mut world, entity, "Rotation", &rot_bytes);
+        assert!(world.has::<TransformDirty>(entity));
+
+        // Boundary check: truncated bytes must be ignored without corrupting position.
+        modify_component(&mut world, entity, "Position", &[0x01]);
+        assert_eq!(
+            world.get_copied::<Position>(entity).unwrap(),
+            Position::new(1.0, 2.0, 3.0)
         );
     }
 }

@@ -53,8 +53,8 @@ pub fn inspector_color_picker_config() -> ColorPickerPopupConfig<'static> {
 }
 
 /// Renders the floating 2D HSV Color Picker popup bound read-only to `color` when active in
-/// [`irisui::prelude::UiTree`], emitting [`EngineUiAction::LiveUpdateColor`] during live drags
-/// and [`EngineUiAction::ModifyColor`] on commit onto `action_bus`.
+/// [`irisui::prelude::UiTree`], emitting [`EngineUiAction::ModifyComponent`] during live drags
+/// and [`EngineUiAction::CommitComponentModify`] on commit onto `action_bus`.
 pub fn draw_entity_color_picker_popup(
     scope: &mut UiScope<'_>,
     entity: ae_ecs::Entity,
@@ -65,13 +65,17 @@ pub fn draw_entity_color_picker_popup(
         action_bus,
         Color::rgba(color.r, color.g, color.b, color.a),
         inspector_color_picker_config(),
-        |bus, live| bus.emit(EngineUiAction::LiveUpdateColor(entity, to_ecs_color(live))),
+        |bus, live| {
+            super::component_edit::emit_component_modify(entity, "Color", &to_ecs_color(live), bus);
+        },
         |bus, old_c, new_c| {
-            bus.emit(EngineUiAction::ModifyColor(
+            super::component_edit::emit_component_commit(
                 entity,
-                to_ecs_color(old_c),
-                to_ecs_color(new_c),
-            ));
+                "Color",
+                &to_ecs_color(old_c),
+                &to_ecs_color(new_c),
+                bus,
+            );
         },
     )
 }
@@ -90,8 +94,15 @@ pub fn draw_detached_color_picker_popup(
         )
         .map(|resp| {
             resp.into_rect_and_opt_commit(|old_c, new_c| {
-                selected_entity.map(|entity| {
-                    EngineUiAction::ModifyColor(entity, to_ecs_color(old_c), to_ecs_color(new_c))
+                selected_entity.and_then(|entity| {
+                    postcard::to_stdvec(&to_ecs_color(old_c))
+                        .ok()
+                        .zip(postcard::to_stdvec(&to_ecs_color(new_c)).ok())
+                        .map(|(old_bytes, new_bytes)| {
+                            EngineUiAction::CommitComponentModify(
+                                entity, "Color", old_bytes, new_bytes,
+                            )
+                        })
                 })
             })
         })

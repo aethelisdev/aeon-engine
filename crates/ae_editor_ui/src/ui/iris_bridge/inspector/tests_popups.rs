@@ -287,8 +287,8 @@ fn test_color_picker_drag_and_undo_restoration() {
     assert!(
         !ui_actions
             .iter()
-            .any(|a| matches!(a, crate::ui::EngineUiAction::ModifyColor(..))),
-        "MouseDown must not produce undo ModifyColor actions prematurely"
+            .any(|a| matches!(a, crate::ui::EngineUiAction::CommitComponentModify(..))),
+        "MouseDown must not produce undo CommitComponentModify actions prematurely"
     );
 
     // 2. Simulate 20 continuous drag frames (mouse movement)
@@ -308,12 +308,12 @@ fn test_color_picker_drag_and_undo_restoration() {
         );
         for act in bus.drain() {
             match act {
-                crate::ui::EngineUiAction::LiveUpdateColor(ent, col) => {
+                crate::ui::EngineUiAction::ModifyComponent(ent, "Color", bytes) => {
                     assert_eq!(ent, entity);
-                    ae_scene::components::modify_color(&mut world, ent, col);
+                    ae_scene::components::modify_component(&mut world, ent, "Color", &bytes);
                     assert!(
                         world.has::<ae_plugin_api::VisualDirty>(ent),
-                        "LiveUpdateColor dispatch must flag VisualDirty for Viewport refresh"
+                        "ModifyComponent(Color) dispatch must flag VisualDirty for Viewport refresh"
                     );
                     live_updates += 1;
                 }
@@ -326,15 +326,18 @@ fn test_color_picker_drag_and_undo_restoration() {
             "Entity color in world must update live during drag"
         );
     }
-    assert!(live_updates > 0, "Live dragging must emit LiveUpdateColor");
+    assert!(
+        live_updates > 0,
+        "Live dragging must emit ModifyComponent(Color)"
+    );
     assert!(
         !ui_actions
             .iter()
-            .any(|a| matches!(a, crate::ui::EngineUiAction::ModifyColor(..))),
-        "Live dragging must not spam undo ModifyColor actions during dragging"
+            .any(|a| matches!(a, crate::ui::EngineUiAction::CommitComponentModify(..))),
+        "Live dragging must not spam undo CommitComponentModify actions during dragging"
     );
 
-    // 3. Mouse released -> commits atomic ModifyColor
+    // 3. Mouse released -> commits atomic CommitComponentModify(Color)
     ui_actions.clear();
     let end_pt = Point::new(sv_rect.x + 115.0, sv_rect.y + 95.0);
     let _ = tree.dispatch_event(&UiEvent::MouseUp {
@@ -349,27 +352,37 @@ fn test_color_picker_drag_and_undo_restoration() {
         &mut bus,
     );
     for act in bus.drain() {
-        if let crate::ui::EngineUiAction::ModifyColor(ent, old_c, new_c) = act {
-            ae_scene::components::modify_color(&mut world, ent, new_c);
-            ui_actions.push(crate::ui::EngineUiAction::ModifyColor(ent, old_c, new_c));
+        if let crate::ui::EngineUiAction::CommitComponentModify(ent, "Color", old_b, new_b) = act {
+            ae_scene::components::modify_component(&mut world, ent, "Color", &new_b);
+            ui_actions.push(crate::ui::EngineUiAction::CommitComponentModify(
+                ent, "Color", old_b, new_b,
+            ));
         }
     }
     assert_eq!(
         ui_actions.len(),
         1,
-        "Drag release must emit exactly one atomic ModifyColor action"
+        "Drag release must emit exactly one atomic CommitComponentModify(Color) action"
     );
 
     let final_color = world.get_copied::<ae_plugin_api::Color>(entity).unwrap();
-    if let crate::ui::EngineUiAction::ModifyColor(ent, old_c, new_c) = ui_actions[0] {
+    if let crate::ui::EngineUiAction::CommitComponentModify(ent, "Color", old_b, new_b) =
+        ui_actions[0].clone()
+    {
         assert_eq!(ent, entity);
+        let old_c: ae_plugin_api::Color = postcard::from_bytes(&old_b).expect("decode old color");
+        let new_c: ae_plugin_api::Color = postcard::from_bytes(&new_b).expect("decode new color");
         assert_eq!(old_c, initial_color);
         assert_eq!(new_c, final_color);
 
-        // 4. Verify Undo restoration
+        // 4. Verify Undo restoration via generic Property::Component
         let mut undo_cmd = ae_editor::undo_redo::Command::Modify(
             ent,
-            ae_editor::undo_redo::Property::Color(old_c, new_c),
+            ae_editor::undo_redo::Property::Component {
+                type_name: "Color".to_string(),
+                old_data: old_b,
+                new_data: new_b,
+            },
         );
         undo_cmd.undo(&mut world, ae_plugin_api::engine_component_registry());
         let restored_color = world.get_copied::<ae_plugin_api::Color>(entity).unwrap();
@@ -378,7 +391,7 @@ fn test_color_picker_drag_and_undo_restoration() {
             "Undo must restore the exact pre-edit color"
         );
     } else {
-        panic!("Expected EngineUiAction::ModifyColor");
+        panic!("Expected EngineUiAction::CommitComponentModify(Color)");
     }
 }
 

@@ -60,7 +60,25 @@ pub fn build_entity_header(
     )
 }
 
-/// Emits the top Entity Name header declaratively and invokes `on_modify` with [`EngineUiAction::ModifyName`] when changed.
+fn commit_name_action(
+    entity: ae_ecs::Entity,
+    old_name: &str,
+    new_name: &str,
+) -> Option<EngineUiAction> {
+    (new_name != old_name)
+        .then(|| {
+            postcard::to_stdvec(&ae_plugin_api::Name(old_name.to_owned()))
+                .ok()
+                .zip(postcard::to_stdvec(&ae_plugin_api::Name(new_name.to_owned())).ok())
+                .map(|(old_bytes, new_bytes)| {
+                    EngineUiAction::CommitComponentModify(entity, "Name", old_bytes, new_bytes)
+                })
+        })
+        .flatten()
+}
+
+/// Emits the top Entity Name header declaratively and invokes `on_modify` with
+/// [`EngineUiAction::CommitComponentModify`] for `"Name"` when changed.
 ///
 /// Eliminates intermediate imperative variable plumbing and directly generates the engine UI action.
 pub fn build_entity_header_modify<F>(
@@ -75,17 +93,14 @@ where
     F: FnMut(EngineUiAction),
 {
     build_entity_header_synced(scope, name, old_name).on_change(|| {
-        if name != old_name {
-            on_modify(EngineUiAction::ModifyName(
-                entity,
-                old_name.to_string(),
-                name.clone(),
-            ));
-        }
+        commit_name_action(entity, old_name, name)
+            .into_iter()
+            .for_each(&mut on_modify);
     })
 }
 
-/// Emits the top Entity Name header declaratively and returns an optional [`EngineUiAction::ModifyName`] when committed.
+/// Emits the top Entity Name header declaratively and returns an optional
+/// [`EngineUiAction::CommitComponentModify`] for `"Name"` when committed.
 ///
 /// Eliminates intermediate imperative variable plumbing and directly generates the engine UI action.
 pub fn build_entity_header_modify_action(
@@ -95,8 +110,10 @@ pub fn build_entity_header_modify_action(
     name: &mut String,
     _panel_w: f32,
 ) -> Option<EngineUiAction> {
-    (build_entity_header_synced(scope, name, old_name).changed() && name != old_name)
-        .then(|| EngineUiAction::ModifyName(entity, old_name.to_string(), name.clone()))
+    build_entity_header_synced(scope, name, old_name)
+        .changed()
+        .then(|| commit_name_action(entity, old_name, name))
+        .flatten()
 }
 
 /// Maps a click on the card delete button of `component_name` during the active frame directly
