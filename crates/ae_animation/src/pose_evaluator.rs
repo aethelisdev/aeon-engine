@@ -174,6 +174,24 @@ impl PoseEvaluator {
         &self.final_pose
     }
 
+    /// Returns mutable access to [`Self::final_pose`] for post-evaluation Step-5 IK or secondary
+    /// physics adjustments.
+    pub fn final_pose_mut(&mut self) -> &mut PoseBuffer {
+        &mut self.final_pose
+    }
+
+    /// Recomputes [`Self::skinning_palette`] from [`Self::final_pose`] after post-evaluation IK or
+    /// physics modifications using internal pre-allocated scratch buffers (zero heap churn).
+    pub fn refresh_skinning_palette(&mut self, skeleton: &Skeleton) {
+        self.final_pose.evaluate_skinning_into(
+            skeleton,
+            &mut self.local_mats_scratch,
+            &mut self.globals_scratch,
+            &mut self.eval_flags_scratch,
+            &mut self.skinning_palette,
+        );
+    }
+
     /// Returns the most recently computed GPU skinning matrix palette.
     #[must_use]
     pub const fn skinning_palette(&self) -> &SkinningPalette {

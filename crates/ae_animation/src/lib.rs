@@ -9,13 +9,16 @@
 pub mod clip;
 pub mod clip_asset;
 pub mod cursor_sampler;
+pub mod ik;
 pub mod import_processing;
 pub mod inertialization;
 pub mod motion_warp;
 pub mod player;
 pub mod pose;
 pub mod pose_evaluator;
+pub mod retarget;
 pub mod sampler;
+pub mod secondary_physics;
 pub mod skeleton;
 pub mod skinning;
 
@@ -25,6 +28,8 @@ mod clip_asset_tests;
 mod pose_runtime_tests;
 #[cfg(test)]
 mod pose_snapshot_tests;
+#[cfg(test)]
+mod rig_ik_tests;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +47,11 @@ pub use clip_asset::{
 pub use cursor_sampler::{
     BlendSpace2DEvalScratch, BlendSpace2DSampleParams, ClipSamplingCursor, JointTrackCursor,
     sample_blend_space_2d_into, sample_clip_cached_into,
+};
+pub use ik::{
+    AimConstraint, BipedPelvisIkParams, CcdSolver, DampedTransformConstraint, FabrikSolver,
+    IkSolveScratch, TwoBoneIkSolver, TwoBoneIkTarget, apply_multi_parent_constraint,
+    solve_biped_pelvis_and_feet_ik,
 };
 pub use import_processing::{
     CompressionConfig, LoopDetectionConfig, bake_root_motion_into_pose, convert_clip_to_additive,
@@ -65,9 +75,17 @@ pub use pose::{
 pub use pose_evaluator::{
     ClipAssetLookup, PoseEvalBindings, PoseEvalInputs, PoseEvaluator, WarpTargetLookup,
 };
+pub use retarget::{
+    HumanoidBoneRole, RetargetScratch, RetargetTranslationMode, RigAvatar, RigBoneMapping,
+    retarget_clip_asset, retarget_pose_into, retarget_root_translation,
+};
 pub use sampler::{
     SampledJointPose, StatelessPoseSample, normalize_sample_time, sample_clip_stateless,
     sample_clip_stateless_into, sample_root_motion_track,
+};
+pub use secondary_physics::{
+    SpringBoneChain, SpringBoneSolver, SpringColliderSphere, TwistBoneSpec,
+    apply_twist_distribution, blend_physics_pose_into, decompose_swing_twist,
 };
 pub use skeleton::{Joint, Skeleton};
 pub use skinning::{
