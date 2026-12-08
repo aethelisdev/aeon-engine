@@ -89,21 +89,21 @@ impl Skeleton {
         self.joints.iter().position(|j| j.name == name)
     }
 
-    /// Computes global world transforms for all joints from a slice of local pose matrices.
+    /// Evaluates global joint matrices into pre-allocated caller buffers without heap allocations.
     ///
-    /// Executes a linear $O(N)$ iteration over the topologically sorted joints, avoiding recursion
-    /// and maintaining optimal CPU L1/L2 cache locality.
-    ///
-    /// # Arguments
-    /// * `local_poses` - Slice of local joint matrices. Must have length equal to `self.len()`.
-    ///
-    /// # Returns
-    /// Vector of computed global matrices for each joint.
-    #[must_use]
-    pub fn evaluate_global_transforms(&self, local_poses: &[Mat4]) -> Vec<Mat4> {
+    /// Executes a linear $O(N)$ pass over `self.joints` while tolerating arbitrary topological order
+    /// via `evaluated_scratch` memoization.
+    pub fn evaluate_global_transforms_into(
+        &self,
+        local_poses: &[Mat4],
+        globals_out: &mut Vec<Mat4>,
+        evaluated_scratch: &mut Vec<bool>,
+    ) {
         let count = self.joints.len();
-        let mut global_transforms = vec![Mat4::IDENTITY; count];
-        let mut evaluated = vec![false; count];
+        globals_out.resize(count, Mat4::IDENTITY);
+        globals_out.fill(Mat4::IDENTITY);
+        evaluated_scratch.resize(count, false);
+        evaluated_scratch.fill(false);
 
         fn eval_joint(
             idx: usize,
@@ -131,15 +131,25 @@ impl Skeleton {
         }
 
         for i in 0..count {
-            eval_joint(
-                i,
-                &self.joints,
-                local_poses,
-                &mut global_transforms,
-                &mut evaluated,
-            );
+            eval_joint(i, &self.joints, local_poses, globals_out, evaluated_scratch);
         }
+    }
 
+    /// Computes global world transforms for all joints from a slice of local pose matrices.
+    ///
+    /// Executes a linear $O(N)$ iteration over the topologically sorted joints, avoiding recursion
+    /// and maintaining optimal CPU L1/L2 cache locality.
+    ///
+    /// # Arguments
+    /// * `local_poses` - Slice of local joint matrices. Must have length equal to `self.len()`.
+    ///
+    /// # Returns
+    /// Vector of computed global matrices for each joint.
+    #[must_use]
+    pub fn evaluate_global_transforms(&self, local_poses: &[Mat4]) -> Vec<Mat4> {
+        let mut global_transforms = Vec::with_capacity(self.joints.len());
+        let mut evaluated = Vec::with_capacity(self.joints.len());
+        self.evaluate_global_transforms_into(local_poses, &mut global_transforms, &mut evaluated);
         global_transforms
     }
 }

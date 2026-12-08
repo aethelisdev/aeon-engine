@@ -38,28 +38,63 @@ pub struct VectorTrack {
     pub interpolation: Interpolation,
 }
 
+/// Resolves the active `[idx, idx + 1]` keyframe interval index for `time` using an $O(1)$
+/// monotonic/coherent `cursor` hint before falling back to $O(\log K)$ binary search.
+///
+/// The caller must ensure `keyframes.len() >= 2` and `time` lies strictly within
+/// `(keyframes[0].time, keyframes[last].time)`.
+#[inline]
+pub fn find_keyframe_interval_with_cursor<T>(
+    keyframes: &[Keyframe<T>],
+    cursor: &mut u32,
+    time: f32,
+) -> usize {
+    let last_pair = keyframes.len() - 2;
+    let c = (*cursor as usize).min(last_pair);
+    if keyframes[c].time <= time {
+        if time < keyframes[c + 1].time {
+            return c;
+        }
+        if c < last_pair && time < keyframes[c + 2].time {
+            *cursor = (c + 1) as u32;
+            return c + 1;
+        }
+    }
+    let idx = keyframes
+        .partition_point(|k| k.time <= time)
+        .saturating_sub(1)
+        .min(last_pair);
+    *cursor = idx as u32;
+    idx
+}
+
 impl VectorTrack {
-    /// Evaluates the vector track value at the given timestamp.
+    /// Evaluates the vector track value at the given timestamp using stateless binary search.
     #[must_use]
     pub fn sample(&self, time: f32) -> Vec3 {
-        if self.keyframes.is_empty() {
+        let mut scratch_cursor = 0u32;
+        self.sample_with_cursor(time, &mut scratch_cursor)
+    }
+
+    /// Evaluates the vector track value at `time` using an $O(1)$ channel `cursor` hint cache.
+    ///
+    /// Produces bit-identical results to [`Self::sample`] regardless of the incoming `cursor`.
+    #[must_use]
+    pub fn sample_with_cursor(&self, time: f32, cursor: &mut u32) -> Vec3 {
+        if self.keyframes.is_empty() || !time.is_finite() {
             return Vec3::ZERO;
         }
         if self.keyframes.len() == 1 || time <= self.keyframes[0].time {
+            *cursor = 0;
             return self.keyframes[0].value;
         }
         let last_idx = self.keyframes.len() - 1;
         if time >= self.keyframes[last_idx].time {
+            *cursor = last_idx.saturating_sub(1) as u32;
             return self.keyframes[last_idx].value;
         }
 
-        // Find keyframe interval using O(log N) binary search
-        let idx = self.keyframes.partition_point(|k| k.time <= time);
-        let i = if idx == 0 {
-            0
-        } else {
-            (idx - 1).min(last_idx - 1)
-        };
+        let i = find_keyframe_interval_with_cursor(&self.keyframes, cursor, time);
         let k0 = &self.keyframes[i];
         let k1 = &self.keyframes[i + 1];
         let duration = k1.time.algebraic_sub(k0.time);
@@ -101,23 +136,29 @@ impl RotationTrack {
     /// Evaluates the quaternion rotation track value at the given timestamp using shortest-path Slerp.
     #[must_use]
     pub fn sample(&self, time: f32) -> Quat {
-        if self.keyframes.is_empty() {
+        let mut scratch_cursor = 0u32;
+        self.sample_with_cursor(time, &mut scratch_cursor)
+    }
+
+    /// Evaluates the quaternion rotation track at `time` using an $O(1)$ `cursor` hint cache.
+    ///
+    /// Produces bit-identical results to [`Self::sample`] regardless of the incoming `cursor`.
+    #[must_use]
+    pub fn sample_with_cursor(&self, time: f32, cursor: &mut u32) -> Quat {
+        if self.keyframes.is_empty() || !time.is_finite() {
             return Quat::IDENTITY;
         }
         if self.keyframes.len() == 1 || time <= self.keyframes[0].time {
+            *cursor = 0;
             return safe_normalize_quat(self.keyframes[0].value);
         }
         let last_idx = self.keyframes.len() - 1;
         if time >= self.keyframes[last_idx].time {
+            *cursor = last_idx.saturating_sub(1) as u32;
             return safe_normalize_quat(self.keyframes[last_idx].value);
         }
 
-        let idx = self.keyframes.partition_point(|k| k.time <= time);
-        let i = if idx == 0 {
-            0
-        } else {
-            (idx - 1).min(last_idx - 1)
-        };
+        let i = find_keyframe_interval_with_cursor(&self.keyframes, cursor, time);
         let k0 = &self.keyframes[i];
         let k1 = &self.keyframes[i + 1];
         let q0 = safe_normalize_quat(k0.value);

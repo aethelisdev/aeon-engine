@@ -101,21 +101,28 @@ impl MorphWeightTrack {
     /// Returns `0.0` when empty and guards against non-finite inputs or near-zero key intervals.
     #[must_use]
     pub fn sample(&self, time: f32) -> f32 {
+        let mut scratch_cursor = 0u32;
+        self.sample_with_cursor(time, &mut scratch_cursor)
+    }
+
+    /// Evaluates morph weight at `time` in seconds using an $O(1)$ `cursor` hint cache.
+    ///
+    /// Produces bit-identical results to [`Self::sample`] regardless of incoming `cursor`.
+    #[must_use]
+    pub fn sample_with_cursor(&self, time: f32, cursor: &mut u32) -> f32 {
         if self.keyframes.is_empty() || !time.is_finite() {
             return 0.0;
         }
         if self.keyframes.len() == 1 || time <= self.keyframes[0].time {
+            *cursor = 0;
             return sanitize_scalar(self.keyframes[0].value);
         }
         let last = self.keyframes.len() - 1;
         if time >= self.keyframes[last].time {
+            *cursor = last.saturating_sub(1) as u32;
             return sanitize_scalar(self.keyframes[last].value);
         }
-        let idx = self
-            .keyframes
-            .partition_point(|k| k.time <= time)
-            .saturating_sub(1)
-            .min(last - 1);
+        let idx = crate::clip::find_keyframe_interval_with_cursor(&self.keyframes, cursor, time);
         let k0 = &self.keyframes[idx];
         let k1 = &self.keyframes[idx + 1];
         let v0 = sanitize_scalar(k0.value);

@@ -12,9 +12,10 @@ use crate::clip_asset::{AdditiveReference, AnimationClipAsset};
 use crate::skeleton::Skeleton;
 use ae_animator::CompiledFloatCurve;
 use glam::{Mat4, Quat, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// Evaluated local joint transform (Translation, Rotation, Scale) in parent bone space.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SampledJointPose {
     /// Local translation `[x, y, z]`.
     pub translation: Vec3,

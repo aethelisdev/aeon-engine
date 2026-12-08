@@ -101,6 +101,25 @@ impl SkinningPalette {
     }
 }
 
+/// Computes final vertex skinning matrices into a reusable `palette_out` without per-frame
+/// heap allocations once `palette_out` is sized to the skeleton joint count.
+pub fn compute_skinning_matrices_into(
+    skeleton: &Skeleton,
+    global_transforms: &[Mat4],
+    palette_out: &mut SkinningPalette,
+) {
+    let count = skeleton.joints.len().min(global_transforms.len());
+    palette_out.matrices.clear();
+    palette_out.matrices.extend(
+        skeleton
+            .joints
+            .iter()
+            .take(count)
+            .zip(&global_transforms[..count])
+            .map(|(joint, &global)| JointMatrix::from_mat4(global * joint.inverse_bind_matrix)),
+    );
+}
+
 /// Computes final vertex skinning matrices for a skeleton given evaluated global joint transforms.
 ///
 /// For each joint $i$: $\text{SkinningMatrix}_i = \text{GlobalTransform}_i \times \text{InverseBindMatrix}_i$
@@ -117,17 +136,9 @@ pub fn compute_skinning_matrices(
     global_transforms: &[Mat4],
 ) -> SkinningPalette {
     let count = skeleton.joints.len().min(global_transforms.len());
-    let mut matrices = Vec::with_capacity(count);
-
-    for (joint, &global) in skeleton
-        .joints
-        .iter()
-        .take(count)
-        .zip(&global_transforms[..count])
-    {
-        let skin_mat = global * joint.inverse_bind_matrix;
-        matrices.push(JointMatrix::from_mat4(skin_mat));
-    }
-
-    SkinningPalette { matrices }
+    let mut palette = SkinningPalette {
+        matrices: Vec::with_capacity(count),
+    };
+    compute_skinning_matrices_into(skeleton, global_transforms, &mut palette);
+    palette
 }
