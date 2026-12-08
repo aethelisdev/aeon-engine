@@ -23,6 +23,8 @@ mod culling_tests;
 #[cfg(test)]
 mod mirrored_double_sided_tests;
 #[cfg(test)]
+mod morph_gpu_tests;
+#[cfg(test)]
 mod tests;
 
 pub use allocator::GpuSceneSlotAllocator;

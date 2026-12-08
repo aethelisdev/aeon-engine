@@ -701,3 +701,41 @@ fn test_gltf_texcoord1_uv1_mask_and_strict_alpha_mode() {
     assert!((parsed.all_vertices[3].uv[0] - 0.1).abs() < 1e-6);
     assert!((parsed.all_vertices[3].uv1[0] - 0.1).abs() < 1e-6);
 }
+
+#[test]
+fn test_morph_targets_and_skinning_cpu_combined_deformation() {
+    let bind_v = [crate::GpuSkinVertex {
+        bind_position: [1.0, 0.0, 0.0, 1.0],
+        bind_normal: [0.0, 1.0, 0.0, 0.0],
+        bind_tangent: [1.0, 0.0, 0.0, 1.0],
+        joint_indices: [0, 0, 0, 0],
+        joint_weights: [1.0, 0.0, 0.0, 0.0],
+    }];
+    let morphs = crate::MorphTargetSet {
+        target_count: 1,
+        vertex_count: 1,
+        target_names: vec!["StretchY".to_owned()],
+        deltas: vec![crate::GpuMorphDelta {
+            pos_delta: [0.0, 2.0, 0.0, 0.0],
+            normal_delta: [0.0, 0.0, 0.0, 0.0],
+        }],
+    };
+    let palette = ae_animation::SkinningPalette {
+        matrices: vec![ae_animation::JointMatrix::from_mat4(
+            glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 5.0)),
+        )],
+    };
+    let mut out = [Vertex {
+        position: [0.0; 3],
+        color: [1.0; 3],
+        normal: [0.0; 3],
+        uv: [0.0; 2],
+        tangent: [0.0; 4],
+        uv1: [0.0; 2],
+    }];
+    crate::apply_morphs_and_skinning_cpu(&bind_v, Some(&morphs), &[0.5], Some(&palette), &mut out);
+    assert!((out[0].position[0] - 1.0).abs() < 1e-5);
+    assert!((out[0].position[1] - 1.0).abs() < 1e-5);
+    assert!((out[0].position[2] - 5.0).abs() < 1e-5);
+    assert!((out[0].normal[1] - 1.0).abs() < 1e-5);
+}

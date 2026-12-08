@@ -12,7 +12,7 @@ pub(crate) mod scene_extract;
 mod scene_sort;
 pub mod viewport;
 
-pub use assets::{ModelAsset, TextureAsset};
+pub use assets::{ModelAsset, ModelDeformationGpu, TextureAsset};
 pub use scene::{
     ExtractedReflectionProbe, RenderScene, RenderSceneExtractParams, RenderSceneScratch,
 };

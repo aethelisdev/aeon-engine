@@ -3,7 +3,7 @@
 
 //! Forward scene WGPU pipeline registry coordinating PBR, wireframe, sprite, grid, and sky shaders.
 
-use crate::{grid, pbr, prepass, sky, sprite};
+use crate::{grid, morph_skin, pbr, prepass, sky, sprite};
 
 /// Centralized pipeline registry holding forward 3D PBR, Z-prepass, wireframe, sprite, grid, and sky pipelines.
 ///
@@ -22,6 +22,8 @@ pub struct PipelineManager {
     pub wireframe_pipeline: Option<wgpu::RenderPipeline>,
     /// Single-sample (`1x`) Depth + Octahedral Normal/Roughness pre-pass pipelines for GTAO and SSR.
     pub prepass: prepass::PrepassPipelines,
+    /// GPU compute pipeline evaluating morph-target deltas and skeletal skinning in place.
+    pub morph_skin: morph_skin::MorphSkinPipeline,
     pub sprite_pipeline: wgpu::RenderPipeline,
     pub grid_pipeline: wgpu::RenderPipeline,
     pub sky_pipeline: wgpu::RenderPipeline,
@@ -85,6 +87,7 @@ impl PipelineManager {
 
         let prepass_pipes =
             prepass::create_prepass_pipelines(device, params.camera_bgl, params.material_bgl);
+        let morph_skin = morph_skin::MorphSkinPipeline::new(device);
 
         Self {
             render_pipeline: pbr_pipes.render_pipeline,
@@ -97,6 +100,7 @@ impl PipelineManager {
             transparent_pipeline: pbr_pipes.transparent_pipeline,
             wireframe_pipeline: pbr_pipes.wireframe_pipeline,
             prepass: prepass_pipes,
+            morph_skin,
             sprite_pipeline,
             grid_pipeline,
             sky_pipeline,

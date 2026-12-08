@@ -8,6 +8,8 @@
 pub mod gltf;
 /// CPU model payload container and AABB bounding volume helpers.
 pub mod model;
+/// GPU morph target displacement buffers, bind skin vertices, and CPU fallback parity evaluators.
+pub mod morph;
 /// Static primitive vertex arrays and procedural 3D shape generators.
 pub mod primitives;
 /// CPU skeletal vertex skinning evaluation against animation joint palettes.
@@ -30,6 +32,7 @@ pub use gltf::{
 pub use model::{
     ParsedModelData, compute_aabb_bounding_radius, compute_model_auto_scale, is_fbx_model_path,
 };
+pub use morph::{GpuMorphDelta, GpuSkinVertex, MorphTargetSet, apply_morphs_and_skinning_cpu};
 pub use primitives::{
     CUBE_VERTICES, GRID_QUAD_VERTICES, PYRAMID_VERTICES, QUAD_VERTICES, VERTICES, generate_capsule,
     generate_cylinder, generate_sphere, generate_torus,

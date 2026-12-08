@@ -3,6 +3,7 @@
 
 //! CPU-side 3D model payload container and AABB bounding volume calculations.
 
+use crate::morph::{GpuSkinVertex, MorphTargetSet};
 use crate::submesh::ModelSubmesh;
 use crate::vertex::{SkinVertex, Vertex};
 use std::path::PathBuf;
@@ -21,6 +22,8 @@ pub struct ParsedModelData {
     pub raw_positions: Vec<[f32; 3]>,
     /// Optional per-vertex skinning bind attributes matching `all_vertices`.
     pub raw_skin_vertices: Vec<SkinVertex>,
+    /// Extracted blend-shape morph target displacement channels covering `all_vertices`.
+    pub morph_targets: MorphTargetSet,
     /// Minimum corner `[x, y, z]` of the model's axis-aligned bounding box.
     pub min: [f32; 3],
     /// Maximum corner `[x, y, z]` of the model's axis-aligned bounding box.
@@ -51,6 +54,20 @@ impl ParsedModelData {
     #[must_use]
     pub fn bounding_radius(&self) -> f32 {
         compute_aabb_bounding_radius(self.min, self.max)
+    }
+
+    /// Packs unmodified bind attributes into 80-byte GPU-aligned [`GpuSkinVertex`] structs,
+    /// falling back to [`Vertex`] when the mesh carries morph targets without skeletal joints.
+    #[must_use]
+    pub fn gpu_bind_vertices(&self) -> Vec<GpuSkinVertex> {
+        if !self.raw_skin_vertices.is_empty() {
+            self.raw_skin_vertices
+                .iter()
+                .map(GpuSkinVertex::from)
+                .collect()
+        } else {
+            self.all_vertices.iter().map(GpuSkinVertex::from).collect()
+        }
     }
 }
 

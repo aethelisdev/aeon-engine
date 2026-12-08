@@ -4,10 +4,10 @@
 //! 3D Model GPU buffer upload and asset deduplication logic.
 
 use crate::render::RenderState;
-use crate::render::types::ModelAsset;
+use crate::render::types::{ModelAsset, ModelDeformationGpu};
 use ae_mesh::{
-    ModelSubmesh, ParsedModelData, SubmeshAlphaMode, Vertex, is_safe_path, parse_gltf_bytes,
-    parse_gltf_file,
+    GpuMorphDelta, ModelSubmesh, MorphTargetSet, ParsedModelData, SubmeshAlphaMode, Vertex,
+    is_safe_path, parse_gltf_bytes, parse_gltf_file,
 };
 use wgpu::util::DeviceExt;
 
@@ -30,7 +30,10 @@ impl RenderState {
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&v_label),
                 contents: bytemuck::cast_slice(&data.all_vertices),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
             });
 
         let i_label = format!("{} Index Buffer", data.original_path);
@@ -40,6 +43,16 @@ impl RenderState {
                 label: Some(&i_label),
                 contents: bytemuck::cast_slice(&data.all_indices),
                 usage: wgpu::BufferUsages::INDEX,
+            });
+
+        let gpu_deform = (!data.raw_skin_vertices.is_empty() || !data.morph_targets.is_empty())
+            .then(|| {
+                build_model_deformation_gpu(
+                    &self.device,
+                    &self.pipelines.morph_skin.bind_group_layout,
+                    &vertex_buffer,
+                    &data,
+                )
             });
 
         let mut embedded_textures = Vec::new();
@@ -65,6 +78,8 @@ impl RenderState {
             raw_vertices: data.raw_positions,
             raw_indices: data.all_indices,
             raw_skin_vertices: data.raw_skin_vertices,
+            morph_targets: data.morph_targets,
+            gpu_deform,
             gpu_vertices: data.all_vertices,
             skeleton: data.skeleton,
             animations: data.animations,
@@ -158,6 +173,8 @@ impl RenderState {
             raw_vertices,
             raw_indices: indices.to_vec(),
             raw_skin_vertices: Vec::new(),
+            morph_targets: MorphTargetSet::default(),
+            gpu_deform: None,
             gpu_vertices: vertices.to_vec(),
             skeleton: None,
             animations: Vec::new(),
@@ -255,5 +272,104 @@ impl RenderState {
                 (crate::asset::AssetHandle::default(), [0.0; 3], [0.0; 3])
             }
         }
+    }
+}
+
+fn build_model_deformation_gpu(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    vertex_buffer: &wgpu::Buffer,
+    data: &ParsedModelData,
+) -> ModelDeformationGpu {
+    let vertex_count = data.all_vertices.len().max(1) as u32;
+    let bind_vertices = data.gpu_bind_vertices();
+    let deltas: &[GpuMorphDelta] = if data.morph_targets.deltas.is_empty() {
+        &[GpuMorphDelta::default()]
+    } else {
+        &data.morph_targets.deltas
+    };
+    let max_morphs = data.morph_targets.target_count.max(1);
+    let max_joints = data
+        .skeleton
+        .as_ref()
+        .map_or(1, ae_animation::Skeleton::len)
+        .max(1);
+
+    let params_init = ae_pbr::MorphSkinParamsUniform {
+        vertex_count: data.all_vertices.len() as u32,
+        morph_count: data.morph_targets.target_count as u32,
+        joint_count: max_joints as u32,
+        apply_skinning: u32::from(!data.raw_skin_vertices.is_empty()),
+    };
+
+    let params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("MorphSkin Params Buffer"),
+        contents: bytemuck::bytes_of(&params_init),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    });
+    let bind_vertices_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("MorphSkin Bind Vertices"),
+        contents: bytemuck::cast_slice(&bind_vertices),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let morph_deltas_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("MorphSkin Deltas"),
+        contents: bytemuck::cast_slice(deltas),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let zero_weights = vec![0.0f32; max_morphs];
+    let morph_weights_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("MorphSkin Weights"),
+        contents: bytemuck::cast_slice(&zero_weights),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    });
+    let identity_joints = vec![ae_animation::JointMatrix::default(); max_joints];
+    let joint_matrices_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("MorphSkin Joint Matrices"),
+        contents: bytemuck::cast_slice(&identity_joints),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    });
+
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("MorphSkin Model Bind Group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: params_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: bind_vertices_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: morph_deltas_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: morph_weights_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: joint_matrices_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: vertex_buffer.as_entire_binding(),
+            },
+        ],
+    });
+
+    ModelDeformationGpu {
+        params_buffer,
+        bind_vertices_buffer,
+        morph_deltas_buffer,
+        morph_weights_buffer,
+        joint_matrices_buffer,
+        bind_group,
+        vertex_count,
+        max_morphs,
+        max_joints,
     }
 }

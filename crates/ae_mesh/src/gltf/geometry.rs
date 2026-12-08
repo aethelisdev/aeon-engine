@@ -3,6 +3,8 @@
 
 //! glTF 2.0 scene graph traversal and primitive mesh geometry extraction.
 
+use super::animation_extras::parse_mesh_morph_target_names;
+use crate::morph::{GpuMorphDelta, MorphTargetSet, PrimitiveMorphSlice, assemble_morph_target_set};
 use crate::submesh::{ModelSubmesh, SubmeshAlphaMode, uv1_channel_bits};
 use crate::vertex::{SkinVertex, Vertex};
 use std::path::Path;
@@ -18,6 +20,8 @@ pub struct ParsedGltfGeometry {
     pub raw_positions: Vec<[f32; 3]>,
     /// Optional per-vertex skinning bind attributes when `has_skeleton` is set.
     pub raw_skin_vertices: Vec<SkinVertex>,
+    /// Extracted blend-shape morph target displacement channels covering `all_vertices`.
+    pub morph_targets: MorphTargetSet,
     /// Contiguous submesh draw ranges and PBR surface parameters.
     pub submeshes: Vec<ModelSubmesh>,
     /// Minimum corner `[x, y, z]` of the extracted geometry AABB.
@@ -100,6 +104,7 @@ pub fn parse_gltf_scene_geometry(
     let mut all_indices = Vec::new();
     let mut raw_positions = Vec::new();
     let mut raw_skin_vertices = Vec::new();
+    let mut morph_slices = Vec::new();
     let mut submeshes = Vec::new();
 
     let mut min = [f32::MAX; 3];
@@ -122,6 +127,7 @@ pub fn parse_gltf_scene_geometry(
         all_indices: &mut all_indices,
         raw_positions: &mut raw_positions,
         raw_skin_vertices: &mut raw_skin_vertices,
+        morph_slices: &mut morph_slices,
         submeshes: &mut submeshes,
         min: &mut min,
         max: &mut max,
@@ -145,11 +151,14 @@ pub fn parse_gltf_scene_geometry(
         max = [0.5; 3];
     }
 
+    let morph_targets = assemble_morph_target_set(all_vertices.len(), &morph_slices);
+
     ParsedGltfGeometry {
         all_vertices,
         all_indices,
         raw_positions,
         raw_skin_vertices,
+        morph_targets,
         submeshes,
         min,
         max,
@@ -162,6 +171,7 @@ struct GltfGeometryContext<'a> {
     all_indices: &'a mut Vec<u32>,
     raw_positions: &'a mut Vec<[f32; 3]>,
     raw_skin_vertices: &'a mut Vec<SkinVertex>,
+    morph_slices: &'a mut Vec<PrimitiveMorphSlice>,
     submeshes: &'a mut Vec<ModelSubmesh>,
     min: &'a mut [f32; 3],
     max: &'a mut [f32; 3],
@@ -366,6 +376,43 @@ fn process_gltf_primitive_mesh(
                     bind_tangent: bind_tan,
                     joint_indices: j_indices,
                     joint_weights: j_weights,
+                });
+            }
+        }
+
+        let vert_count = ctx.all_vertices.len().saturating_sub(start_vertex as usize);
+        if vert_count > 0 {
+            let mut targets_vecs = Vec::new();
+            for (pos_deltas, norm_deltas, _) in reader.read_morph_targets() {
+                let mut deltas = vec![GpuMorphDelta::default(); vert_count];
+                if let Some(p_iter) = pos_deltas {
+                    for (dst, d) in deltas.iter_mut().zip(p_iter) {
+                        let transformed = if is_skinned {
+                            glam::Vec3::from_array(d)
+                        } else {
+                            mat3 * glam::Vec3::from_array(d)
+                        };
+                        dst.pos_delta = [transformed.x, transformed.y, transformed.z, 0.0];
+                    }
+                }
+                if let Some(n_iter) = norm_deltas {
+                    for (dst, d) in deltas.iter_mut().zip(n_iter) {
+                        let transformed = if is_skinned {
+                            glam::Vec3::from_array(d)
+                        } else {
+                            normal_matrix * glam::Vec3::from_array(d)
+                        };
+                        dst.normal_delta = [transformed.x, transformed.y, transformed.z, 0.0];
+                    }
+                }
+                targets_vecs.push(deltas);
+            }
+            if !targets_vecs.is_empty() {
+                ctx.morph_slices.push(PrimitiveMorphSlice {
+                    start_vertex: start_vertex as usize,
+                    vertex_count: vert_count,
+                    names: parse_mesh_morph_target_names(mesh),
+                    targets: targets_vecs,
                 });
             }
         }

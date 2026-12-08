@@ -10,6 +10,7 @@ pub mod grid;
 pub mod ibl;
 pub mod manager;
 pub mod material;
+pub mod morph_skin;
 pub mod pbr;
 pub mod prepass;
 pub mod shadow_pipeline;
@@ -38,6 +39,7 @@ pub use material::{
     PbrMaterialUniform, create_material_bind_group_layout, material_has_any_texture,
     material_texture_mask,
 };
+pub use morph_skin::{MorphSkinParamsUniform, MorphSkinPipeline};
 pub use pbr::ProbeCapturePipelines;
 pub use prepass::{PREPASS_NORMAL_FORMAT, PrepassPipelines, create_prepass_pipelines};
 pub use shadow_system::{ShadowCascadePass, ShadowSystem};

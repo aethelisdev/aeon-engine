@@ -5,7 +5,7 @@
 //!
 //! Structures for uploaded GPU textures and 3D model buffers paired with `ae_mesh` payloads.
 
-use ae_mesh::{ModelSubmesh, SkinVertex, Vertex, compute_aabb_bounding_radius};
+use ae_mesh::{ModelSubmesh, MorphTargetSet, SkinVertex, Vertex, compute_aabb_bounding_radius};
 
 /// GPU-uploaded texture with its view, sampler, single-texture bind group, canonical path,
 /// revision counter, and pixel dimensions.
@@ -26,6 +26,29 @@ pub struct TextureAsset {
     pub height: u32,
 }
 
+/// Pre-allocated GPU storage/uniform buffers binding a [`ModelAsset`] into
+/// [`ae_pbr::MorphSkinPipeline`].
+pub struct ModelDeformationGpu {
+    /// Uniform parameters (`vertex_count`, `morph_count`, `joint_count`, `apply_skinning`).
+    pub params_buffer: wgpu::Buffer,
+    /// Read-only storage buffer containing unmodified [`ae_mesh::GpuSkinVertex`] bind data.
+    pub bind_vertices_buffer: wgpu::Buffer,
+    /// Read-only storage buffer holding flattened [`ae_mesh::GpuMorphDelta`] displacements.
+    pub morph_deltas_buffer: wgpu::Buffer,
+    /// Writable float array storing live morph-target weights.
+    pub morph_weights_buffer: wgpu::Buffer,
+    /// Writable `mat4x4<f32>` array storing live skinning joint matrices.
+    pub joint_matrices_buffer: wgpu::Buffer,
+    /// Group-0 bind group linking bind/delta/weight/matrix buffers to `ModelAsset::vertex_buffer`.
+    pub bind_group: wgpu::BindGroup,
+    /// Allocated vertex capacity for compute dispatch bounds.
+    pub vertex_count: u32,
+    /// Maximum morph target weights accepted by `morph_weights_buffer`.
+    pub max_morphs: usize,
+    /// Maximum joint matrices accepted by `joint_matrices_buffer`.
+    pub max_joints: usize,
+}
+
 /// GPU-uploaded 3D model asset with vertex/index buffers, AABB bounds,
 /// and raw mesh data for physics shape generation.
 pub struct ModelAsset {
@@ -41,6 +64,10 @@ pub struct ModelAsset {
     pub raw_indices: Vec<u32>,
     /// Raw skinning vertex data for CPU animation matrix evaluation
     pub raw_skin_vertices: Vec<SkinVertex>,
+    /// Extracted blend-shape morph target displacement channels covering `gpu_vertices`.
+    pub morph_targets: MorphTargetSet,
+    /// Optional GPU compute deformation buffers (`MORPH -> SKIN`) when model is deformable.
+    pub gpu_deform: Option<ModelDeformationGpu>,
     /// CPU mirror of GPU vertices for real-time WGPU queue.write_buffer updates
     pub gpu_vertices: Vec<Vertex>,
     /// Skeleton hierarchy (if model contains bones/skinning)

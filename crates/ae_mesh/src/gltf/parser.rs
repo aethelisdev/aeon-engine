@@ -165,6 +165,7 @@ fn assemble_parsed_gltf_data(
         all_indices: parsed_geom.all_indices,
         raw_positions: parsed_geom.raw_positions,
         raw_skin_vertices: parsed_geom.raw_skin_vertices,
+        morph_targets: parsed_geom.morph_targets,
         min: parsed_geom.min,
         max: parsed_geom.max,
         canonical_path,
