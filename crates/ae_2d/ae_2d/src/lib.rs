@@ -21,6 +21,7 @@ pub use ae_2d_core as core;
 pub use ae_2d_core::{camera, components, mode};
 pub use ae_2d_physics as physics;
 pub use ae_2d_render as renderer;
+pub use ae_2d_skeleton as skeleton;
 
 #[cfg(test)]
 mod tests;
@@ -33,9 +34,18 @@ pub use ae_2d_animation::{
 pub use ae_2d_core::{ActiveDimensionMode, Camera2D, SortMode, SpriteRenderer, SpriteSortKey};
 pub use ae_2d_physics::{BodyType2D, Collider2D, ColliderShape2D, Physics2DWorld, RigidBody2D};
 pub use ae_2d_render::{
-    Sprite2DPipeline, SpriteBatch, SpriteBatcher, SpriteInstance, SpriteVertex,
+    Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatch,
+    SpriteBatcher, SpriteInstance, SpriteVertex,
 };
-pub use overlay::{Sprite2DOverlay, Sprite2DSystem, collect_world_sprites, configure_2d_camera};
+pub use ae_2d_skeleton::{
+    Bone2D, BoneMask2D, BoneTrack2D, FabrikChain2D, MeshSkin2D, PoseBuffer2D, SkeletalClip2DAsset,
+    SkeletalClipLibrary2D, SkeletalEvaluator2D, Skeleton2D, SkinnedMesh2DVertex, SpriteMesh2D,
+    TwoBoneIk2D,
+};
+pub use overlay::{
+    Sprite2DOverlay, Sprite2DSystem, collect_world_skinned_meshes, collect_world_sprites,
+    configure_2d_camera,
+};
 
 /// Convenient common imports for 2D development with Aeon Engine.
 pub mod prelude {
@@ -46,6 +56,11 @@ pub mod prelude {
     pub use ae_2d_core::{ActiveDimensionMode, Camera2D, SortMode, SpriteRenderer, SpriteSortKey};
     pub use ae_2d_physics::{BodyType2D, Collider2D, ColliderShape2D, Physics2DWorld, RigidBody2D};
     pub use ae_2d_render::{
-        Sprite2DPipeline, SpriteBatch, SpriteBatcher, SpriteInstance, SpriteVertex,
+        Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatch,
+        SpriteBatcher, SpriteInstance, SpriteVertex,
+    };
+    pub use ae_2d_skeleton::{
+        Bone2D, BoneMask2D, MeshSkin2D, PoseBuffer2D, SkeletalClip2DAsset, SkeletalClipLibrary2D,
+        SkeletalEvaluator2D, Skeleton2D, SpriteMesh2D, TwoBoneIk2D,
     };
 }

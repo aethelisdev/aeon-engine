@@ -10,6 +10,7 @@ license = "MPL-2.0"
 ae-2d-core = { workspace = true }
 ae-2d-render = { workspace = true }
 ae-2d-animation = { workspace = true }
+ae-2d-skeleton = { workspace = true }
 ae-2d-physics = { workspace = true }
 ae_camera = { workspace = true }
 ae_ecs = { workspace = true }

@@ -10,6 +10,7 @@
 
 pub mod batcher;
 pub mod instance;
+pub mod mesh_batcher;
 pub mod pipeline;
 
 #[cfg(test)]
@@ -17,4 +18,5 @@ mod tests;
 
 pub use batcher::{SpriteBatch, SpriteBatcher};
 pub use instance::{SpriteInstance, SpriteVertex};
+pub use mesh_batcher::{Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex};
 pub use pipeline::Sprite2DPipeline;

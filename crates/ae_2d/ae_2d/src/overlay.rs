@@ -7,29 +7,45 @@
 //! player for 2D orthographic camera setup, ECS sprite extraction, batch upload, and overlay drawing.
 
 use ae_2d_core::components::{SpriteRenderer, SpriteSortKey};
-use ae_2d_render::{Sprite2DPipeline, SpriteBatcher, SpriteInstance};
+use ae_2d_render::{
+    Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatcher, SpriteInstance,
+};
+use ae_2d_skeleton::MeshSkin2D;
 use ae_camera::{Camera, ProjectionMode};
 use ae_ecs::World;
-use ae_plugin_api::{Hidden, Position, Scale};
+use ae_plugin_api::{Hidden, Position, Rotation, Scale};
 use ae_renderer::asset::{AssetHandle, AssetStorage};
 use ae_renderer::render::{OverlayRenderer, TextureAsset};
-use ae_transform::compose_2d_model_matrix;
+use ae_transform::{compose_2d_model_matrix, compose_local_matrix};
 
-/// Owns the GPU 2D sprite pipeline and dynamic instanced batcher pair.
+/// Owns the GPU 2D sprite pipeline, triangulated mesh pipeline, and dynamic batchers.
 pub struct Sprite2DSystem {
     /// Compiled WGPU pipeline for textured 2D quad instancing.
     pub pipeline: Sprite2DPipeline,
     /// Dynamic vertex/instance batcher partitioned by texture handle.
     pub batcher: SpriteBatcher,
+    /// Compiled WGPU pipeline for triangulated deformed 2D skeletal meshes.
+    pub mesh_pipeline: Mesh2DPipeline,
+    /// Zero-steady-state-allocation indexed triangle batcher for deformed 2D meshes.
+    pub mesh_batcher: Mesh2DBatcher,
+    mesh_vertex_scratch: Vec<Mesh2DVertex>,
 }
 
 impl Sprite2DSystem {
-    /// Allocates a new 2D sprite pipeline and batcher targeting `format`.
+    /// Allocates a new 2D sprite & skinned mesh pipeline/batcher pair targeting `format`.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let pipeline = Sprite2DPipeline::new(device, format, None, 1);
         let batcher = SpriteBatcher::new(device, queue, &pipeline);
-        Self { pipeline, batcher }
+        let mesh_pipeline = Mesh2DPipeline::new(device, format, None, 1);
+        let mesh_batcher = Mesh2DBatcher::new(device, queue, &mesh_pipeline);
+        Self {
+            pipeline,
+            batcher,
+            mesh_pipeline,
+            mesh_batcher,
+            mesh_vertex_scratch: Vec::with_capacity(256),
+        }
     }
 
     /// Rebuilds the 2D pipeline and resets its batcher after swapchain/settings changes.
@@ -42,7 +58,8 @@ impl Sprite2DSystem {
         *self = Self::new(device, queue, format);
     }
 
-    /// Collects visible ECS [`SpriteRenderer`] entities, uploads GPU buffers, and builds a draw overlay.
+    /// Collects visible ECS [`SpriteRenderer`] quads and [`MeshSkin2D`] triangulated meshes,
+    /// uploads GPU buffers, and builds a unified draw overlay.
     pub fn prepare_overlay<'a>(
         &'a mut self,
         device: &wgpu::Device,
@@ -52,13 +69,19 @@ impl Sprite2DSystem {
         textures: &'a AssetStorage<TextureAsset>,
     ) -> Sprite2DOverlay<'a> {
         self.batcher.begin_frame();
+        self.mesh_batcher.begin_frame();
         let view_proj = camera.build_view_projection_matrix();
         self.batcher.update_camera(queue, &view_proj);
+        self.mesh_batcher.update_camera(queue, &view_proj);
         collect_world_sprites(&mut self.batcher, world);
+        collect_world_skinned_meshes(&mut self.mesh_batcher, world, &mut self.mesh_vertex_scratch);
         self.batcher.finish_and_upload(device, queue);
+        self.mesh_batcher.finish_and_upload(device, queue);
         Sprite2DOverlay {
             pipeline: &self.pipeline,
             batcher: &self.batcher,
+            mesh_pipeline: &self.mesh_pipeline,
+            mesh_batcher: &self.mesh_batcher,
             textures,
         }
     }
@@ -103,17 +126,85 @@ fn build_sprite_draw_item(
     (key, instance)
 }
 
-/// Extracts all non-hidden [`SpriteRenderer`] entities from `world` into `batcher`.
+/// Returns `true` when `skin` holds a consistent, non-empty deformed triangle mesh ready to draw.
+#[inline]
+fn has_renderable_mesh_skin(skin: &MeshSkin2D) -> bool {
+    !skin.mesh_indices.is_empty()
+        && !skin.deformed_positions.is_empty()
+        && skin.deformed_positions.len() == skin.mesh_uvs.len()
+}
+
+/// Builds the [`SpriteSortKey`] and world-space [`Mesh2DVertex`] buffer for one skinned sprite.
 ///
-/// Assumes `batcher.begin_frame()` has already been called by the caller.
-/// Returns the number of visible sprite instances pushed.
+/// Clears and populates `out_vertices` without shrinking capacity. Non-finite local deformed
+/// coordinates are clamped to `0.0` instead of propagating `NaN` to the GPU vertex buffer.
+pub fn build_skinned_mesh_draw_item(
+    pos: Position,
+    rot: Option<Rotation>,
+    scale: Scale,
+    sprite: &SpriteRenderer,
+    skin: &MeshSkin2D,
+    out_vertices: &mut Vec<Mesh2DVertex>,
+) -> SpriteSortKey {
+    let tex_id = sprite
+        .texture
+        .map(|t| {
+            use slotmap::Key;
+            t.data().as_ffi() as u32
+        })
+        .unwrap_or(0);
+    let key = SpriteSortKey::from_layer_order_texture(
+        sprite.sorting_layer,
+        sprite.order_in_layer,
+        tex_id,
+    );
+    let model = compose_local_matrix(Some(pos), rot, Some(scale));
+    let flip_sx = if sprite.flip_x { -1.0 } else { 1.0 };
+    let flip_sy = if sprite.flip_y { -1.0 } else { 1.0 };
+    let [u0, v0, u1, v1] = sprite.uv_rect;
+    let du = u1 - u0;
+    let dv = v1 - v0;
+
+    out_vertices.clear();
+    for (idx, &local_xy) in skin.deformed_positions.iter().enumerate() {
+        let lx = if local_xy[0].is_finite() {
+            local_xy[0] * flip_sx
+        } else {
+            0.0
+        };
+        let ly = if local_xy[1].is_finite() {
+            local_xy[1] * flip_sy
+        } else {
+            0.0
+        };
+        let p = model * cgmath::Vector4::new(lx, ly, 0.0, 1.0);
+        let uv = skin.mesh_uvs[idx];
+        out_vertices.push(Mesh2DVertex {
+            position: [p.x, p.y],
+            uv: [u0 + uv[0] * du, v0 + uv[1] * dv],
+            tint: sprite.tint,
+        });
+    }
+    key
+}
+
+/// Extracts all visible unskinned [`SpriteRenderer`] quads from `world` into `batcher`.
+///
+/// Skips entities carrying active deformed [`MeshSkin2D`] geometry (which submit via
+/// [`collect_world_skinned_meshes`]). Returns the number of quad sprite instances pushed.
 pub fn collect_world_sprites(batcher: &mut SpriteBatcher, world: &World) -> usize {
     let mut pushed = 0usize;
-    for (pos, scale, sprite, hidden_opt) in world
-        .query::<(&Position, &Scale, &SpriteRenderer, Option<&Hidden>)>()
+    for (pos, scale, sprite, skin_opt, hidden_opt) in world
+        .query::<(
+            &Position,
+            &Scale,
+            &SpriteRenderer,
+            Option<&MeshSkin2D>,
+            Option<&Hidden>,
+        )>()
         .iter()
     {
-        if hidden_opt.is_some() {
+        if hidden_opt.is_some() || skin_opt.is_some_and(has_renderable_mesh_skin) {
             continue;
         }
         let (key, instance) = build_sprite_draw_item(*pos, *scale, sprite);
@@ -123,16 +214,52 @@ pub fn collect_world_sprites(batcher: &mut SpriteBatcher, world: &World) -> usiz
     pushed
 }
 
-/// Forward-pass overlay adapter rendering sorted 2D sprite batches into [`ae_renderer`].
+/// Transforms local deformed [`MeshSkin2D`] triangles into world space and queues them cleanly
+/// into `mesh_batcher`, recycling `scratch` with zero steady-state heap allocations.
+pub fn collect_world_skinned_meshes(
+    mesh_batcher: &mut Mesh2DBatcher,
+    world: &World,
+    scratch: &mut Vec<Mesh2DVertex>,
+) -> usize {
+    let mut submitted = 0usize;
+    for (pos, rot_opt, scale, sprite, skin, hidden_opt) in world
+        .query::<(
+            &Position,
+            Option<&Rotation>,
+            &Scale,
+            &SpriteRenderer,
+            &MeshSkin2D,
+            Option<&Hidden>,
+        )>()
+        .iter()
+    {
+        if hidden_opt.is_some() || !has_renderable_mesh_skin(skin) {
+            continue;
+        }
+        let key =
+            build_skinned_mesh_draw_item(*pos, rot_opt.copied(), *scale, sprite, skin, scratch);
+        mesh_batcher.push_mesh(key, scratch, &skin.mesh_indices);
+        submitted += 1;
+    }
+    submitted
+}
+
+/// Forward-pass overlay adapter rendering sorted 2D sprite quads and skinned meshes.
 pub struct Sprite2DOverlay<'a> {
     pipeline: &'a Sprite2DPipeline,
     batcher: &'a SpriteBatcher,
+    mesh_pipeline: &'a Mesh2DPipeline,
+    mesh_batcher: &'a Mesh2DBatcher,
     textures: &'a AssetStorage<TextureAsset>,
 }
 
 impl OverlayRenderer for Sprite2DOverlay<'_> {
     fn draw_overlay<'b>(&'b self, _queue: &wgpu::Queue, pass: &mut wgpu::RenderPass<'b>) {
         self.batcher.render(pass, self.pipeline, |id| {
+            let handle = AssetHandle::from(slotmap::KeyData::from_ffi(id as u64));
+            self.textures.get(handle).map(|t| &t.bind_group)
+        });
+        self.mesh_batcher.render(pass, self.mesh_pipeline, |id| {
             let handle = AssetHandle::from(slotmap::KeyData::from_ffi(id as u64));
             self.textures.get(handle).map(|t| &t.bind_group)
         });
@@ -185,5 +312,50 @@ mod tests {
         assert!((instance.model_matrix[3][1] + 4.0).abs() < 1e-6);
         assert!((instance.model_matrix[0][0] - 2.0).abs() < 1e-6);
         assert!((instance.model_matrix[1][1] - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_skinned_mesh_predicate_and_vertex_transform_with_flip_uv_and_nan_fault() {
+        let mut skin = MeshSkin2D {
+            deformed_positions: vec![[1.0, 2.0], [f32::NAN, -0.5]],
+            mesh_uvs: vec![[0.0, 0.5], [1.0, 1.0]],
+            mesh_indices: vec![0, 1, 0],
+            ..Default::default()
+        };
+        assert!(has_renderable_mesh_skin(&skin));
+
+        let sprite = SpriteRenderer {
+            sorting_layer: 3,
+            order_in_layer: -1,
+            flip_x: true,
+            uv_rect: [0.25, 0.0, 0.75, 1.0],
+            tint: [0.8, 0.4, 0.2, 1.0],
+            ..Default::default()
+        };
+        let mut verts = Vec::new();
+        let key = build_skinned_mesh_draw_item(
+            Position::new(10.0, 5.0, 0.0),
+            None,
+            Scale::new(2.0, 3.0, 1.0),
+            &sprite,
+            &skin,
+            &mut verts,
+        );
+
+        assert_eq!(key, SpriteSortKey::from_layer_order_texture(3, -1, 0));
+        assert_eq!(verts.len(), 2);
+        // Vertex 0: flip_x * scale_x + pos_x = (-1.0 * 2.0) + 10.0 = 8.0; y = 2.0 * 3.0 + 5.0 = 11.0
+        assert!((verts[0].position[0] - 8.0).abs() < 1e-5);
+        assert!((verts[0].position[1] - 11.0).abs() < 1e-5);
+        assert!((verts[0].uv[0] - 0.25).abs() < 1e-6);
+        assert!((verts[0].uv[1] - 0.5).abs() < 1e-6);
+        // Vertex 1: NaN clamped to 0.0 -> world_x = 10.0; y = -0.5 * 3.0 + 5.0 = 3.5
+        assert!((verts[1].position[0] - 10.0).abs() < 1e-5);
+        assert!((verts[1].position[1] - 3.5).abs() < 1e-5);
+        assert!((verts[1].uv[0] - 0.75).abs() < 1e-6);
+
+        // Negative fault check: mismatched UV length rejects skinned path back to quad fallback.
+        skin.mesh_uvs.pop();
+        assert!(!has_renderable_mesh_skin(&skin));
     }
 }
