@@ -109,15 +109,36 @@ impl TimeRulerStyle {
         }
     }
 
-    /// Derives a [`TimeRulerStyle`] tinted with the active [`Theme`] accent and surface colors.
+    /// Derives a complete [`TimeRulerStyle`] synchronized cleanly with the active [`Theme`]
+    /// surfaces, borders, dividers, typography, and semantic accent colors.
     #[must_use]
     pub const fn from_theme(theme: &Theme) -> Self {
-        let mut style = Self::dark_default();
-        style.track_border_active = theme.accent;
-        style.needle_color = theme.accent;
-        style.handle_color = theme.accent;
-        style.ruler_bg = theme.card_bg;
-        style
+        Self {
+            ruler_bg: theme.toolbar_bg,
+            ruler_sidebar_color: theme.text_muted,
+            track_bg: theme.scrollbar_track,
+            track_border_idle: theme.card_border,
+            track_border_active: theme.accent,
+            track_border_width: 1.0,
+            track_border_radius: 4.0,
+            progress_fill_color: Color::rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16),
+            major_tick_color: theme.text_muted,
+            minor_tick_color: theme.divider,
+            tick_label_color: theme.text_muted,
+            tick_label_font_size: 9.5,
+            marker_color: theme.warning,
+            needle_color: theme.accent,
+            handle_color: theme.accent,
+            needle_width: 2.0,
+            sidebar_badge_bg: theme.card_bg,
+            sidebar_badge_border: theme.card_border,
+            lane_even_bg: theme.panel_bg,
+            lane_odd_bg: theme.card_bg,
+            lane_border_color: theme.card_border,
+            lane_guide_color: theme.divider,
+            lane_needle_color: Color::rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.45),
+            lane_label_color: theme.text_secondary,
+        }
     }
 }
 

@@ -6,7 +6,7 @@
 //! Defines [`PanZoomSpec`] encapsulating viewport semantic tags, virtual reference bounds,
 //! two-way bound zoom/pan state, grid appearance, and letterbox styling.
 
-use irisui_core::{Color, Size};
+use irisui_core::{Color, Size, Theme};
 
 /// Configuration specification for emitting a [`PanZoomViewport`](super::viewport::PanZoomViewportResponse) via [`UiScope::pan_zoom_viewport`](crate::declarative::scope::UiScope::pan_zoom_viewport).
 ///
@@ -129,6 +129,38 @@ impl<'a> PanZoomSpec<'a> {
     #[must_use]
     pub const fn show_dimensions_badge(mut self, show: bool) -> Self {
         self.show_dimensions_badge = show;
+        self
+    }
+
+    /// Overrides the border width and stroke color framing the inner virtual canvas surface.
+    #[inline]
+    #[must_use]
+    pub const fn border(mut self, width: f32, color: Color) -> Self {
+        self.canvas_border_width = width;
+        self.canvas_border_color = color;
+        self
+    }
+
+    /// Overrides minor and major background grid stroke colors.
+    #[inline]
+    #[must_use]
+    pub const fn grid_colors(mut self, minor: Color, major: Color) -> Self {
+        self.grid_minor_color = minor;
+        self.grid_major_color = major;
+        self
+    }
+
+    /// Derives letterbox, canvas surface, subtle outline border, and neutral grid tones directly
+    /// from an active [`Theme`] palette.
+    #[inline]
+    #[must_use]
+    pub const fn themed(mut self, theme: &Theme) -> Self {
+        self.letterbox_color = theme.scrollbar_track;
+        self.canvas_background = theme.panel_bg;
+        self.canvas_border_color = theme.card_border;
+        self.canvas_border_width = 1.0;
+        self.grid_minor_color = Color::rgba(1.0, 1.0, 1.0, 0.025);
+        self.grid_major_color = Color::rgba(1.0, 1.0, 1.0, 0.065);
         self
     }
 }

@@ -14,8 +14,8 @@ use super::scope::PanZoomScope;
 use crate::canvas::ImmediateCanvas;
 use crate::declarative::scope::display::ImmediateCanvasSpec;
 use irisui_core::{
-    CanvasOrigin, Color, JustifyContent, Point, Rect, Style, TextAlign, UiTag, WidgetResponse,
-    WidgetRole,
+    CanvasOrigin, Color, JustifyContent, Point, Rect, Style, TextAlign, Theme, UiTag,
+    WidgetResponse, WidgetRole,
 };
 
 /// Computed local-pixel geometry for a directed graph transition arrow.
@@ -303,6 +303,15 @@ impl<'a> BoxSelectSpec<'a> {
     pub const fn colors(mut self, fill_color: Color, border_color: Color) -> Self {
         self.fill_color = fill_color;
         self.border_color = border_color;
+        self
+    }
+
+    /// Derives marquee fill and border colors directly from the active [`Theme`] accent.
+    #[inline]
+    #[must_use]
+    pub const fn themed(mut self, theme: &Theme) -> Self {
+        self.fill_color = Color::rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14);
+        self.border_color = theme.accent;
         self
     }
 }
