@@ -15,6 +15,7 @@ backend-wasmtime = ["dep:wasmtime"]
 live-compiler = ["dep:notify"]
 
 [dependencies]
+ae_animator = { workspace = true }
 ae_ecs = { workspace = true }
 ae_input = { workspace = true }
 ae_plugin_api = { path = "../ae_plugin_api" }

@@ -215,6 +215,43 @@ pub enum HostWorldQuery {
         /// Guest payload byte length.
         payload_len: i32,
     },
+    /// Reads animator boolean parameter (`-> i32`: 0/1).
+    AnimGetBool {
+        /// Target entity bits.
+        entity_bits: u64,
+        /// Interned parameter symbol.
+        name_sym: u32,
+    },
+    /// Reads animator integer parameter (`-> i32`).
+    AnimGetInt {
+        /// Target entity bits.
+        entity_bits: u64,
+        /// Interned parameter symbol.
+        name_sym: u32,
+    },
+    /// Reads animator damped float parameter (`-> f32`).
+    AnimGetFloat {
+        /// Target entity bits.
+        entity_bits: u64,
+        /// Interned parameter symbol.
+        name_sym: u32,
+    },
+    /// Reads animator scalar curve (`-> f32`).
+    AnimGetCurve {
+        /// Target entity bits.
+        entity_bits: u64,
+        /// Interned curve symbol.
+        name_sym: u32,
+    },
+    /// Checks whether `layer_id` rests in `state_sym` (`-> i32`: 0/1).
+    AnimIsInState {
+        /// Target entity bits.
+        entity_bits: u64,
+        /// Controller layer ID.
+        layer_id: u32,
+        /// Interned state name symbol.
+        state_sym: u32,
+    },
 }
 
 /// Scalar return value fed back into a suspended WASM frame upon resuming [`HostWorldQuery`].
@@ -247,6 +284,7 @@ pub fn resolve_world_query(
         input: read.input,
         properties: read.properties,
         global_symbols: read.global_symbols,
+        animator_lookup: read.animator_lookup,
         player_cache: read.player_cache,
         delta_time: read.delta_time,
         fixed_delta_time: read.fixed_delta_time,
@@ -434,6 +472,56 @@ fn dispatch_query_inner(
             },
             limits,
         ),
+        HostWorldQuery::AnimGetBool {
+            entity_bits,
+            name_sym,
+        } => {
+            let val = ctx
+                .resolve_symbol(SymbolId(name_sym))
+                .and_then(|n| ctx.anim_get_bool(entity_bits, n))
+                .unwrap_or(false);
+            HostQueryResult::I32(i32::from(val))
+        }
+        HostWorldQuery::AnimGetInt {
+            entity_bits,
+            name_sym,
+        } => {
+            let val = ctx
+                .resolve_symbol(SymbolId(name_sym))
+                .and_then(|n| ctx.anim_get_int(entity_bits, n))
+                .unwrap_or(0);
+            HostQueryResult::I32(val)
+        }
+        HostWorldQuery::AnimGetFloat {
+            entity_bits,
+            name_sym,
+        } => {
+            let val = ctx
+                .resolve_symbol(SymbolId(name_sym))
+                .and_then(|n| ctx.anim_get_float(entity_bits, n))
+                .unwrap_or(0.0);
+            HostQueryResult::F32(val)
+        }
+        HostWorldQuery::AnimGetCurve {
+            entity_bits,
+            name_sym,
+        } => {
+            let val = ctx
+                .resolve_symbol(SymbolId(name_sym))
+                .and_then(|n| ctx.anim_get_curve(entity_bits, n))
+                .unwrap_or(0.0);
+            HostQueryResult::F32(val)
+        }
+        HostWorldQuery::AnimIsInState {
+            entity_bits,
+            layer_id,
+            state_sym,
+        } => {
+            let active = ctx
+                .resolve_symbol(SymbolId(state_sym))
+                .is_some_and(|n| ctx.anim_is_in_state(entity_bits, layer_id, n));
+            HostQueryResult::I32(i32::from(active))
+        }
     }
 }
 

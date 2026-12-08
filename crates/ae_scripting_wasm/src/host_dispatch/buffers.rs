@@ -137,7 +137,7 @@ impl HostStateBuffer {
         self.self_attachment_id = ctx.read.self_attachment_id;
     }
 
-    fn push_cmd(&mut self, cmd: ScriptCommand) {
+    pub(super) fn push_cmd(&mut self, cmd: ScriptCommand) {
         if self.sharded {
             self.shard.push_command(cmd);
         } else {

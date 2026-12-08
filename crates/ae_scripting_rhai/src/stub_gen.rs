@@ -159,6 +159,24 @@ fn emit_named_event(event_name, payload_f32) {}
 fn set_cursor_locked(locked) {}
 fn call_script(target_entity, script_path, fn_name, payload_str) {}
 
+// --- Animator, Montage & Motion Warping ---
+fn anim_set_bool(entity, param_name, value) {}
+fn anim_set_int(entity, param_name, value) {}
+fn anim_set_float(entity, param_name, value) {}
+fn anim_set_trigger(entity, param_name) {}
+fn anim_reset_trigger(entity, param_name) {}
+fn anim_get_bool(entity, param_name) {}
+fn anim_get_int(entity, param_name) {}
+fn anim_get_float(entity, param_name) {}
+fn anim_get_curve(entity, curve_name) {}
+fn anim_is_in_state(entity, layer_id, state_name) {}
+fn montage_play(entity, montage_name, section_name, play_rate) {}
+fn montage_jump_to_section(entity, montage_name, section_name) {}
+fn montage_set_next_section(entity, montage_name, from_section, next_section) {}
+fn montage_stop(entity, montage_name, blend_out) {}
+fn anim_set_warp_target(entity, target_name, pos_vec3, qx, qy, qz, qw) {}
+fn anim_clear_warp_target(entity, target_name) {}
+
 // --- Signals & Deterministic Timers ---
 fn send_signal(target_entity, signal_name, p0, p1, p2, p3) {}
 fn broadcast_signal(signal_name, p0, p1, p2, p3) {}
@@ -197,5 +215,9 @@ fn self_entity() {}
 // fn on_signal(self_ent, sender, signal_name, payload) {}
 // fn on_timer(self_ent, timer_name) {}
 // fn on_custom_call(self_ent, fn_name, payload) {}
+// fn on_animation_event(self_ent, event_name, float_val, int_val) {}
+// fn on_animation_event_window(self_ent, event_name, phase, float_val, int_val) {}
+// fn on_state_enter(self_ent, layer_id, state_name) {}
+// fn on_state_exit(self_ent, layer_id, state_name) {}
 "#
 }

@@ -5,7 +5,7 @@
 //! staging helpers delegating 100% of query/mutation semantics to `host_dispatch`.
 
 use super::instance::WasmtimeStoreState;
-use super::{linker_gameplay, linker_transforms};
+use super::{linker_animator, linker_gameplay, linker_transforms};
 use crate::abi_contract::{AEON_IMPORT_MODULE, EXPORT_MEMORY, read_guest_bytes, write_guest_bytes};
 use crate::host_dispatch::{HostQueryResult, HostStateBuffer, HostWorldQuery, Vec3CommandKind};
 use crate::types::{BatchTransformEntry, WasmRaycastHit, WasmSandboxLimits};
@@ -576,5 +576,6 @@ pub fn build_wasmtime_linker(engine: &Engine) -> Result<Linker<WasmtimeStoreStat
     let mut linker = Linker::new(engine);
     linker_transforms::bind(&mut linker)?;
     linker_gameplay::bind(&mut linker)?;
+    linker_animator::bind(&mut linker)?;
     Ok(linker)
 }

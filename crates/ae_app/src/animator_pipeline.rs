@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Deterministic 6-step animation simulation pipeline for [`crate::SimulationHost`].
+//!
+//! Coordinates script command application (Step 1), parallel-ready controller evaluation
+//! (Step 2), `rayon` per-entity isolated pose evaluation with ascending `Entity::to_bits()`
+//! merge & lock-free `AnimatorReadCache` updates (Step 3), fixed-step `RootMotionDelta`
+//! physics integration (Step 4), `alpha`-interpolated & cached IK queries (Step 5), and
+//! deterministic animation event/state hook dispatch (Step 6).
+
+pub mod assets;
+pub mod ik_cache;
+pub mod root_motion;
+pub mod step;
+
+#[cfg(test)]
+mod tests;
+
+pub use assets::{AnimatorAssetStore, RegisteredController, RootMotionClipMotion};
+pub use ik_cache::{
+    CachedGroundHit, EntityIkState, IkPassConfig, IkPassMetrics, TransformSnapshot,
+};
+pub use root_motion::{
+    EntityWarpTargets, PendingRootMotion, RootMotionAccumulator, WarpTargetPose,
+};
+pub use step::{AnimatorPipeline, AnimatorStepMetrics};

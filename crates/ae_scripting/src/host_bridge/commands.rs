@@ -4,6 +4,7 @@
 //! Deferred script command enums, read-only world snapshot views, and cross-script property
 //! lookup traits.
 
+use super::animator::AnimatorReadLookup;
 use crate::symbols::{SymbolId, SymbolInterner};
 use ae_ecs::{Entity, World};
 use ae_input::InputManager;
@@ -191,6 +192,105 @@ pub enum ScriptCommand {
     },
     /// Requests OS cursor lock/unlock state update on the active window host.
     SetCursorLocked(bool),
+    /// Queues boolean animator parameter write.
+    AnimSetBool {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned parameter symbol.
+        param_sym: SymbolId,
+        /// Boolean value.
+        value: bool,
+    },
+    /// Queues integer animator parameter write.
+    AnimSetInt {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned parameter symbol.
+        param_sym: SymbolId,
+        /// Integer value.
+        value: i32,
+    },
+    /// Queues float animator parameter target write.
+    AnimSetFloat {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned parameter symbol.
+        param_sym: SymbolId,
+        /// Scalar value.
+        value: f32,
+    },
+    /// Arms an animator trigger parameter.
+    AnimSetTrigger {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned trigger parameter symbol.
+        param_sym: SymbolId,
+    },
+    /// Disarms an animator trigger parameter.
+    AnimResetTrigger {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned trigger parameter symbol.
+        param_sym: SymbolId,
+    },
+    /// Starts or queues playback of a compiled animation montage.
+    MontagePlay {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned montage identifier/name symbol.
+        montage_sym: SymbolId,
+        /// Optional starting section symbol (`SymbolId::INVALID` for start).
+        section_sym: SymbolId,
+        /// Playback speed multiplier.
+        play_rate: f32,
+    },
+    /// Jumps an active montage directly to `section_sym`.
+    MontageJumpToSection {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned montage identifier/name symbol.
+        montage_sym: SymbolId,
+        /// Destination section symbol.
+        section_sym: SymbolId,
+    },
+    /// Redirects the next section following `from_sym`.
+    MontageSetNextSection {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned montage identifier/name symbol.
+        montage_sym: SymbolId,
+        /// Current section symbol.
+        from_sym: SymbolId,
+        /// Next section symbol (`SymbolId::INVALID` clears override).
+        next_sym: SymbolId,
+    },
+    /// Stops an active montage cleanly.
+    MontageStop {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned montage identifier/name symbol.
+        montage_sym: SymbolId,
+        /// Optional blend-out duration override.
+        blend_out: Option<f32>,
+    },
+    /// Registers or updates a world-space `MotionWarping` target on `entity`.
+    AnimSetWarpTarget {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned warp target symbol.
+        target_sym: SymbolId,
+        /// World-space translation target `[x, y, z]`.
+        position: [f32; 3],
+        /// Optional world-space quaternion target `[x, y, z, w]`.
+        rotation: Option<[f32; 4]>,
+    },
+    /// Clears a named `MotionWarping` target on `entity`.
+    AnimClearWarpTarget {
+        /// Target animator entity.
+        entity: Entity,
+        /// Interned warp target symbol.
+        target_sym: SymbolId,
+    },
 }
 
 /// Optional per-wave cache for [`ae_plugin_api::PlayerTag`] entity resolution so parallel
@@ -236,6 +336,8 @@ pub struct ScriptReadView<'a> {
     pub properties: &'a (dyn ScriptPropertyLookup + Sync),
     /// Optional shared immutable snapshot of host-interned symbols for parallel worker reads.
     pub global_symbols: Option<&'a SymbolInterner>,
+    /// Optional lock-free animator state/curve/parameter cache for parallel queries.
+    pub animator_lookup: Option<&'a (dyn AnimatorReadLookup + Sync)>,
     /// Optional precomputed per-wave `PlayerTag` resolution cache.
     pub player_cache: PlayerLookupCache,
     /// Current step duration (`dt` or `fixed_dt`) in seconds.

@@ -8,7 +8,7 @@
 
 use super::instance::WasmiStoreState;
 use super::trap_trace::HostQueryYield;
-use super::{linker_gameplay, linker_transforms};
+use super::{linker_animator, linker_gameplay, linker_transforms};
 use crate::abi_contract::{AEON_IMPORT_MODULE, EXPORT_MEMORY};
 use crate::host_dispatch::{HostWorldQuery, Vec3CommandKind};
 use wasmi::{Caller, Engine, Error, Extern, Linker, Memory};
@@ -56,6 +56,7 @@ pub fn build_wasmi_linker(engine: &Engine) -> Result<Linker<WasmiStoreState>, St
     let mut linker = Linker::new(engine);
     linker_transforms::bind(&mut linker)?;
     linker_gameplay::bind(&mut linker)?;
+    linker_animator::bind(&mut linker)?;
     Ok(linker)
 }
 

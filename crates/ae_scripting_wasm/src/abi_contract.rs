@@ -49,6 +49,14 @@ pub const EXPORT_ON_SIGNAL: &str = "ae_on_signal";
 pub const EXPORT_ON_TIMER: &str = "ae_on_timer";
 /// Cross-script export: custom function dispatch (`(entity: u64, fn_ptr: i32, fn_len: i32, payload_ptr: i32, payload_len: i32) -> i32`).
 pub const EXPORT_ON_CUSTOM_CALL: &str = "ae_on_custom_call";
+/// Animation export: point event (`(entity: u64, event_id: u32, name_ptr: i32, name_len: i32, float_val: f32, int_val: i32)`).
+pub const EXPORT_ON_ANIMATION_EVENT: &str = "ae_on_animation_event";
+/// Animation export: windowed event phase (`(entity: u64, event_id: u32, phase: u32, name_ptr: i32, name_len: i32, float_val: f32, int_val: i32)`).
+pub const EXPORT_ON_ANIMATION_EVENT_WINDOW: &str = "ae_on_animation_event_window";
+/// Animation export: state machine enter (`(entity: u64, layer_id: u32, state_id: u32, name_ptr: i32, name_len: i32)`).
+pub const EXPORT_ON_STATE_ENTER: &str = "ae_on_state_enter";
+/// Animation export: state machine exit (`(entity: u64, layer_id: u32, state_id: u32, name_ptr: i32, name_len: i32)`).
+pub const EXPORT_ON_STATE_EXIT: &str = "ae_on_state_exit";
 
 /// Reflection export: writes encoded property descriptors (`(out_ptr: i32, out_cap: i32) -> i32`).
 pub const EXPORT_DESCRIBE_PROPERTIES: &str = "ae_describe_properties";

@@ -169,6 +169,43 @@ unsafe extern "C" {
         file_len: i32,
         line: u32,
     );
+
+    pub(crate) safe fn ae_anim_set_bool(entity: u64, param_sym: u32, val: i32);
+    pub(crate) safe fn ae_anim_set_int(entity: u64, param_sym: u32, val: i32);
+    pub(crate) safe fn ae_anim_set_float(entity: u64, param_sym: u32, val: f32);
+    pub(crate) safe fn ae_anim_set_trigger(entity: u64, param_sym: u32);
+    pub(crate) safe fn ae_anim_reset_trigger(entity: u64, param_sym: u32);
+    pub(crate) safe fn ae_montage_play(
+        entity: u64,
+        montage_sym: u32,
+        section_sym: u32,
+        play_rate: f32,
+    );
+    pub(crate) safe fn ae_montage_jump_to_section(entity: u64, montage_sym: u32, section_sym: u32);
+    pub(crate) safe fn ae_montage_set_next_section(
+        entity: u64,
+        montage_sym: u32,
+        from_sym: u32,
+        next_sym: u32,
+    );
+    pub(crate) safe fn ae_montage_stop(entity: u64, montage_sym: u32, blend_out: f32);
+    pub(crate) safe fn ae_anim_set_warp_target(
+        entity: u64,
+        target_sym: u32,
+        px: f32,
+        py: f32,
+        pz: f32,
+        qx: f32,
+        qy: f32,
+        qz: f32,
+        qw: f32,
+    );
+    pub(crate) safe fn ae_anim_clear_warp_target(entity: u64, target_sym: u32);
+    pub(crate) safe fn ae_anim_get_bool(entity: u64, name_sym: u32) -> i32;
+    pub(crate) safe fn ae_anim_get_int(entity: u64, name_sym: u32) -> i32;
+    pub(crate) safe fn ae_anim_get_float(entity: u64, name_sym: u32) -> f32;
+    pub(crate) safe fn ae_anim_get_curve(entity: u64, name_sym: u32) -> f32;
+    pub(crate) safe fn ae_anim_is_in_state(entity: u64, layer_id: u32, state_sym: u32) -> i32;
 }
 
 pub(crate) fn intern_bytes(bytes: &[u8]) -> u32 {

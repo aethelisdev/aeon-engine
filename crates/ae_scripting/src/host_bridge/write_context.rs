@@ -105,7 +105,7 @@ impl<'a> ScriptHostContext<'a> {
         }
     }
 
-    fn push_command(&mut self, command: ScriptCommand) {
+    pub(super) fn push_command(&mut self, command: ScriptCommand) {
         match &mut self.output {
             ScriptHostOutput::Direct { commands, .. } => commands.push(command),
             ScriptHostOutput::Sharded(shard) => shard.push_command(command),

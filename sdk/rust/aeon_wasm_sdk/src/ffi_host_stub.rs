@@ -217,3 +217,48 @@ pub(crate) fn ae_debug_draw_sphere(
 }
 pub(crate) fn log_at_raw(_level: i32, _msg: &[u8], _file: &[u8], _line: u32) {}
 pub(crate) fn ae_set_tick_hooks(_mask: i32) {}
+
+pub(crate) fn ae_anim_set_bool(_entity: u64, _param_sym: u32, _val: i32) {}
+pub(crate) fn ae_anim_set_int(_entity: u64, _param_sym: u32, _val: i32) {}
+pub(crate) fn ae_anim_set_float(_entity: u64, _param_sym: u32, _val: f32) {}
+pub(crate) fn ae_anim_set_trigger(_entity: u64, _param_sym: u32) {}
+pub(crate) fn ae_anim_reset_trigger(_entity: u64, _param_sym: u32) {}
+pub(crate) fn ae_montage_play(_entity: u64, _montage_sym: u32, _section_sym: u32, _play_rate: f32) {
+}
+pub(crate) fn ae_montage_jump_to_section(_entity: u64, _montage_sym: u32, _section_sym: u32) {}
+pub(crate) fn ae_montage_set_next_section(
+    _entity: u64,
+    _montage_sym: u32,
+    _from_sym: u32,
+    _next_sym: u32,
+) {
+}
+pub(crate) fn ae_montage_stop(_entity: u64, _montage_sym: u32, _blend_out: f32) {}
+pub(crate) fn ae_anim_set_warp_target(
+    _entity: u64,
+    _target_sym: u32,
+    _px: f32,
+    _py: f32,
+    _pz: f32,
+    _qx: f32,
+    _qy: f32,
+    _qz: f32,
+    _qw: f32,
+) {
+}
+pub(crate) fn ae_anim_clear_warp_target(_entity: u64, _target_sym: u32) {}
+pub(crate) fn ae_anim_get_bool(_entity: u64, _name_sym: u32) -> i32 {
+    0
+}
+pub(crate) fn ae_anim_get_int(_entity: u64, _name_sym: u32) -> i32 {
+    0
+}
+pub(crate) fn ae_anim_get_float(_entity: u64, _name_sym: u32) -> f32 {
+    0.0
+}
+pub(crate) fn ae_anim_get_curve(_entity: u64, _name_sym: u32) -> f32 {
+    0.0
+}
+pub(crate) fn ae_anim_is_in_state(_entity: u64, _layer_id: u32, _state_sym: u32) -> i32 {
+    0
+}

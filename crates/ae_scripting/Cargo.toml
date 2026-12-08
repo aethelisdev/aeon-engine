@@ -9,6 +9,7 @@ description = "Core multi-language scripting host, scheduler, symbol interner, c
 workspace = true
 
 [dependencies]
+ae_animator = { workspace = true }
 ae_core = { path = "../ae_core" }
 ae_ecs = { workspace = true }
 ae_gizmos = { workspace = true }

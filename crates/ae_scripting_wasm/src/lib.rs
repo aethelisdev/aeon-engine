@@ -21,6 +21,8 @@ pub mod wasmtime_backend;
 pub mod workspace_gen;
 
 #[cfg(test)]
+mod animator_tests;
+#[cfg(test)]
 mod tests;
 
 pub use abi_contract::{

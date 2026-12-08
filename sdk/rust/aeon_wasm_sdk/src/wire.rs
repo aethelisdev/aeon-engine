@@ -247,7 +247,10 @@ pub fn decode_property_assignment(bytes: &[u8]) -> Option<(&str, PropertyValue)>
 
 /// Decodes a host-provided property assignment slice (`in_ptr..in_ptr + in_len`) for `ae_apply_property`.
 #[must_use]
-pub fn decode_property_assignment_ptr<'a>(in_ptr: i32, in_len: i32) -> Option<(&'a str, PropertyValue)> {
+pub fn decode_property_assignment_ptr<'a>(
+    in_ptr: i32,
+    in_len: i32,
+) -> Option<(&'a str, PropertyValue)> {
     let slice = read_guest_slice(in_ptr, in_len)?;
     decode_property_assignment(slice)
 }

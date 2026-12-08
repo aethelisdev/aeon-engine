@@ -4,8 +4,13 @@
 //! Standard prelude re-exporting all common SDK types, functions, and buffer export macro.
 
 pub use crate::aeon_sequence;
+pub use crate::animator::{
+    AnimationWindowPhase, anim_clear_warp_target, anim_get_bool, anim_get_curve, anim_get_float,
+    anim_get_int, anim_is_in_state, anim_reset_trigger, anim_set_bool, anim_set_float,
+    anim_set_int, anim_set_trigger, anim_set_warp_target, montage_jump_to_section, montage_play,
+    montage_set_next_section, montage_stop,
+};
 pub use crate::export_runtime_buffers;
-pub use crate::runtime::{WasmHeapAllocator, on_wasm_panic};
 pub use crate::ffi::{
     BatchTransformEntry, BatchVelocityEntry, FrameContext, LightParams, RaycastHit,
 };
@@ -17,6 +22,7 @@ pub use crate::gameplay::{
     physics_raycast, play_audio, set_angular_velocity, set_camera_fov, set_cursor_locked,
     set_light_params, set_pbr_params, set_ui_progress, set_ui_text, set_velocity, set_visible,
 };
+pub use crate::runtime::{WasmHeapAllocator, on_wasm_panic};
 pub use crate::timer::{self, SequenceState};
 pub use crate::wire::{
     PropertyDescriptor, PropertyKind, PropertySchemaEncoder, PropertyValue, StateSnapshotReader,

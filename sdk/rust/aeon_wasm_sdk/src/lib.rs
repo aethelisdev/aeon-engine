@@ -12,6 +12,7 @@
 extern crate alloc;
 extern crate self as aeon_wasm_sdk;
 
+pub mod animator;
 pub mod ffi;
 pub mod gameplay;
 pub mod prelude;
@@ -21,7 +22,12 @@ pub mod wire;
 pub mod world;
 
 pub use aeon_wasm_sdk_macros::aeon_sequence;
-pub use runtime::{WasmHeapAllocator, on_wasm_panic};
+pub use animator::{
+    AnimationWindowPhase, anim_clear_warp_target, anim_get_bool, anim_get_curve, anim_get_float,
+    anim_get_int, anim_is_in_state, anim_reset_trigger, anim_set_bool, anim_set_float,
+    anim_set_int, anim_set_trigger, anim_set_warp_target, montage_jump_to_section, montage_play,
+    montage_set_next_section, montage_stop,
+};
 pub use ffi::{BatchTransformEntry, BatchVelocityEntry, FrameContext, LightParams, RaycastHit};
 pub use gameplay::{
     KeyCode, MouseButton, add_force, apply_impulse, debug, emit_named_event, get_axis,
@@ -31,6 +37,7 @@ pub use gameplay::{
     physics_raycast, play_audio, set_angular_velocity, set_camera_fov, set_cursor_locked,
     set_light_params, set_pbr_params, set_ui_progress, set_ui_text, set_velocity, set_visible,
 };
+pub use runtime::{WasmHeapAllocator, on_wasm_panic};
 pub use wire::{
     PropertyDescriptor, PropertyKind, PropertySchemaEncoder, PropertyValue, StateSnapshotReader,
     StateSnapshotWriter,

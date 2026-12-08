@@ -17,7 +17,9 @@ gameplay = [
     "scene",
     "script-wasmi",
     "script-rhai",
+    "dep:ae_animator",
     "dep:ae_camera_controller",
+    "dep:rayon",
 ]
 physics = ["dep:ae_physics", "dep:ae_transform", "dep:ae_camera"]
 audio = ["dep:ae_audio", "dep:ae_camera"]
@@ -54,6 +56,7 @@ log = { workspace = true }
 
 ae_2d = { workspace = true, optional = true }
 ae_animation = { path = "../ae_animation", optional = true }
+ae_animator = { workspace = true, optional = true }
 ae_audio = { path = "../ae_audio", optional = true }
 ae_camera = { workspace = true, optional = true }
 ae_camera_controller = { workspace = true, optional = true }
@@ -69,4 +72,8 @@ ae_state = { workspace = true, optional = true }
 ae_transform = { workspace = true, optional = true }
 ae_ui = { workspace = true, optional = true }
 cgmath = { version = "0.18", optional = true }
+rayon = { workspace = true, optional = true }
 wgpu = { version = "30.0.2", optional = true }
+
+[dev-dependencies]
+wat = "1.262.0"

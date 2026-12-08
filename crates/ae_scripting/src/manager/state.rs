@@ -6,7 +6,8 @@
 
 use crate::backend::ScriptInstance;
 use crate::host_bridge::{
-    PlayerLookupCache, ScriptCommand, ScriptHostContext, ScriptPropertyLookup, ScriptReadView,
+    AnimatorReadCache, AnimatorScriptCommand, PlayerLookupCache, ScriptCommand, ScriptHostContext,
+    ScriptPropertyLookup, ScriptReadView,
 };
 use crate::scheduler::HostScheduler;
 use crate::symbols::SymbolInterner;
@@ -55,6 +56,8 @@ pub struct ScriptHostRuntime {
     pub logs: Vec<ScriptLogEntry>,
     /// Deferred cross-script function calls drained safely between execution phases.
     pub pending_calls: Vec<ScriptCustomCall>,
+    /// Deferred animator mutations drained by the animation pipeline after script phases.
+    pub pending_animator_commands: Vec<AnimatorScriptCommand>,
     /// Accumulated Play session elapsed time in seconds.
     pub total_time: f32,
     /// Latest observed fixed-timestep interval in seconds.
@@ -72,6 +75,7 @@ impl Default for ScriptHostRuntime {
             debug_shapes: Vec::new(),
             logs: Vec::new(),
             pending_calls: Vec::new(),
+            pending_animator_commands: Vec::new(),
             total_time: 0.0,
             last_fixed_dt: 1.0 / 60.0,
             frame_count: 0,
@@ -157,6 +161,7 @@ pub(super) struct DesiredAttachmentSpec {
 pub(super) fn build_host_context<'a>(
     inputs: &'a ScriptTickInputs<'_>,
     property_cache: &'a LivePropertyStore,
+    animator_cache: &'a AnimatorReadCache,
     host: &'a mut ScriptHostRuntime,
     dt: f32,
     self_entity_bits: u64,
@@ -169,6 +174,7 @@ pub(super) fn build_host_context<'a>(
             input: inputs.input,
             properties: property_cache,
             global_symbols: None,
+            animator_lookup: Some(animator_cache),
             player_cache: PlayerLookupCache::Uncached,
             delta_time: dt,
             fixed_delta_time: host.last_fixed_dt,

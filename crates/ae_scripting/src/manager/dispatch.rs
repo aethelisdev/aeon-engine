@@ -158,7 +158,7 @@ impl ScriptManager {
         self.schedule_scratch.sort_unstable_by_key(|(k, _)| *k);
     }
 
-    fn invoke_on_instance<F>(
+    pub(super) fn invoke_on_instance<F>(
         &mut self,
         inputs: &mut ScriptTickInputs<'_>,
         key: (u64, u64),
@@ -188,6 +188,7 @@ impl ScriptManager {
             let mut ctx = build_host_context(
                 inputs,
                 &self.property_cache,
+                &self.animator_cache,
                 &mut self.host,
                 dt,
                 key.0,
@@ -250,7 +251,7 @@ impl ScriptManager {
         }
     }
 
-    fn dispatch_pending_signals(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
+    pub(super) fn dispatch_pending_signals(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
         let signals = self.host.scheduler.drain_signals();
         if signals.is_empty() {
             return;
@@ -275,7 +276,11 @@ impl ScriptManager {
         }
     }
 
-    fn dispatch_pending_custom_calls(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
+    pub(super) fn dispatch_pending_custom_calls(
+        &mut self,
+        inputs: &mut ScriptTickInputs<'_>,
+        dt: f32,
+    ) {
         const MAX_CUSTOM_CALL_HOPS: usize = 16;
 
         for _ in 0..MAX_CUSTOM_CALL_HOPS {
@@ -403,7 +408,7 @@ impl ScriptManager {
         }
     }
 
-    fn flush_commands_to_world(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
+    pub(super) fn flush_commands_to_world(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
         if self.host.commands.is_empty() {
             return;
         }
@@ -418,6 +423,7 @@ impl ScriptManager {
                     Some(ref mut executor) => Some(&mut **executor),
                     None => None,
                 },
+                animator_commands: Some(&mut self.host.pending_animator_commands),
                 delta_time: dt,
             },
         );
@@ -512,6 +518,7 @@ impl ScriptManager {
             let mut ctx = build_host_context(
                 inputs,
                 &self.property_cache,
+                &self.animator_cache,
                 &mut self.host,
                 0.0,
                 key.0,

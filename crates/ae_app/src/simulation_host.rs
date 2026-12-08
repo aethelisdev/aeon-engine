@@ -6,6 +6,7 @@
 //!
 //! Eliminates duplicated Play-mode update loops between standalone runtime players and the editor.
 
+use crate::animator_pipeline::AnimatorPipeline;
 use crate::behavior_runner::{BehaviorRunnerParams, update_gameplay_behaviors_with_config};
 use crate::core_world::CoreWorld;
 use crate::render_host::RenderHost;
@@ -103,6 +104,8 @@ pub struct SimulationHost {
     pub script_manager: ScriptManager,
     /// Runtime spatial chunk streamer (populated when a partitioned world is mounted).
     pub streaming: Option<RuntimeStreamingManager>,
+    /// Strict 6-step animation simulation pipeline (eval, `rayon` merge, root motion, IK, hooks).
+    pub animator_pipeline: AnimatorPipeline,
     /// Active VFS backend used to load script bytes and prefabs requested by scripts.
     pub(crate) active_vfs: Option<Arc<dyn VfsProvider>>,
     /// Zero-copy shared `.aedata` cache preloaded on demand across scripting runtimes.
@@ -133,6 +136,7 @@ impl SimulationHost {
             in_game_hud: InGameHudState::new(),
             script_manager: ScriptManager::new(),
             streaming,
+            animator_pipeline: AnimatorPipeline::new(),
             active_vfs,
             script_data_cache: ae_world::ScriptDataCache::new(),
             editor_paused: false,
@@ -279,6 +283,12 @@ impl SimulationHost {
         let is_2d = render.is_2d();
 
         let physics_t0 = std::time::Instant::now();
+        self.animator_pipeline.record_pre_fixed_step(&core.world);
+        self.animator_pipeline.consume_fixed_root_motion(
+            &mut core.world,
+            &mut self.physics_world,
+            core.time.fixed_time_step,
+        );
         integrate_unconstrained_velocities_with_scratch(
             &mut core.world,
             core.time.fixed_time_step,
@@ -309,6 +319,7 @@ impl SimulationHost {
             core.time.fixed_time_step,
             &mut core.event_bus,
         );
+        self.animator_pipeline.record_post_fixed_step(&core.world);
         let physics_ms = physics_t0.elapsed().as_secs_f32() * 1000.0;
 
         let script_t0 = std::time::Instant::now();
@@ -332,6 +343,9 @@ impl SimulationHost {
             },
             core.time.fixed_time_step,
         );
+        let fixed_anim_cmds = self.script_manager.drain_animator_commands();
+        self.animator_pipeline
+            .apply_script_commands(&mut core.world, &fixed_anim_cmds);
         let fixed_script_ms = script_t0.elapsed().as_secs_f32() * 1000.0;
 
         FixedStepTimings {
@@ -460,12 +474,29 @@ impl SimulationHost {
         self.in_game_hud
             .update_from_events(&mut core.world, &mut core.event_bus);
         self.update_audio(&core.world, &core.event_bus, &render.camera);
+        let alpha = if core.time.fixed_time_step.is_finite() && core.time.fixed_time_step > 0.0 {
+            (core.time.accumulator / core.time.fixed_time_step).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.animator_pipeline
+            .run_step5_ik_pass(&core.world, &self.physics_world, alpha);
         update_skeletal_animations(
             &mut core.world,
             &render.render_state,
             &mut render.asset_manager,
             core.time.delta_time,
         );
+        let step6_events = self.animator_pipeline.take_step6_events();
+        if params.tick_scripts && !step6_events.is_empty() {
+            let step_dt = core.time.delta_time;
+            self.with_script_runtime(core, render, |mgr, inputs, _| {
+                mgr.dispatch_animator_events(inputs, &step6_events, step_dt);
+            });
+            let reactive_cmds = self.script_manager.drain_animator_commands();
+            self.animator_pipeline
+                .apply_script_commands(&mut core.world, &reactive_cmds);
+        }
     }
 
     fn step_active_play_systems(
@@ -562,6 +593,23 @@ impl SimulationHost {
             );
             self.last_script_debug_lines = self.script_manager.take_debug_line_vertices();
         }
+        if !self.animator_pipeline.assets.montages().is_empty()
+            || core
+                .world
+                .query::<&ae_plugin_api::Animator>()
+                .iter()
+                .next()
+                .is_some()
+        {
+            let anim_cmds = self.script_manager.drain_animator_commands();
+            self.animator_pipeline
+                .apply_script_commands(&mut core.world, &anim_cmds);
+            self.animator_pipeline.evaluate_and_merge(
+                &mut core.world,
+                self.script_manager.animator_cache_mut(),
+                core.time.delta_time,
+            );
+        }
     }
 
     /// Updates spatial 3D audio listener and source positions for the current frame.
@@ -577,6 +625,7 @@ impl SimulationHost {
     /// Resets transient HUD, state machine, and Rapier poses when switching Edit ↔ Play modes.
     pub fn reset_for_mode_transition(&mut self, world: &mut World, asset_manager: &AssetManager) {
         self.script_manager.reset_for_mode_transition();
+        self.animator_pipeline.reset_for_mode_transition();
         self.editor_paused = false;
         self.last_script_debug_lines.clear();
         self.pending_cursor_lock = None;

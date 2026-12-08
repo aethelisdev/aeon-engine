@@ -95,6 +95,15 @@ pub(super) fn expect_bool(res: RhaiHostQueryResult) -> Result<bool, Box<EvalAltR
     }
 }
 
+pub(super) fn expect_i64(res: RhaiHostQueryResult) -> Result<i64, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::Int(v) => Ok(v),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected Int)",
+        )),
+    }
+}
+
 pub(super) fn expect_f32(res: RhaiHostQueryResult) -> Result<f32, Box<EvalAltResult>> {
     match res {
         RhaiHostQueryResult::Float(v) => Ok(v),

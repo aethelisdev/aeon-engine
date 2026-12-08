@@ -15,6 +15,8 @@ pub mod symbols;
 pub mod types;
 
 #[cfg(test)]
+mod animator_tests;
+#[cfg(test)]
 mod tests;
 
 pub use backend::{ScriptBackend, ScriptInstance};
@@ -22,10 +24,13 @@ pub use command_flush::{
     PlatformSpawnOutcome, ScriptFlushReport, ScriptPlatformExecutor, flush_script_commands,
 };
 pub use host_bridge::{
-    PlayerLookupCache, ScriptCommand, ScriptHostContext, ScriptHostOutput, ScriptReadView,
+    AnimatorReadCache, AnimatorReadLookup, AnimatorScriptAction, AnimatorScriptCommand,
+    EntityAnimatorSnapshot, PlayerLookupCache, ScriptCommand, ScriptHostContext, ScriptHostOutput,
+    ScriptReadView,
 };
 pub use manager::{
-    EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,
+    AnimatorScriptEvent, EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager,
+    ScriptTickInputs,
 };
 pub use scheduler::{HostScheduler, HostSignal, HostTimer, ScriptScheduleKey};
 pub use shard::{

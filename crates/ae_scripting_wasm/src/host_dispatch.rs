@@ -4,6 +4,7 @@
 //! VM-agnostic host state buffers, validated command queues, and synchronous read-query dispatch
 //! shared cleanly across WebAssembly runtimes (`wasmi` and optional `wasmtime`).
 
+pub mod animator;
 pub mod buffers;
 pub mod queries;
 

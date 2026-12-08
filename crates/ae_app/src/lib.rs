@@ -4,6 +4,8 @@
 //! Modular application lifecycle, phase schedules, plugin registry/groups, and feature-gated
 //! render and simulation hosts for Aeon Engine applications.
 
+#[cfg(feature = "gameplay")]
+pub mod animator_pipeline;
 pub mod app;
 #[cfg(feature = "gameplay")]
 pub mod behavior_runner;
@@ -25,6 +27,12 @@ pub mod simulation_host;
 pub use ae_scripting::{
     EntityScriptAttachmentSnapshot, ScriptBudgetSnapshot, ScriptLogEntry, ScriptLogLevel,
     ScriptPerFileTelemetry, ScriptPropertyDescriptor, ScriptPropertyKind, ScriptRuntimeStatus,
+};
+#[cfg(feature = "gameplay")]
+pub use animator_pipeline::{
+    AnimatorAssetStore, AnimatorPipeline, AnimatorStepMetrics, CachedGroundHit, EntityIkState,
+    EntityWarpTargets, IkPassConfig, IkPassMetrics, PendingRootMotion, RegisteredController,
+    RootMotionAccumulator, RootMotionClipMotion, TransformSnapshot, WarpTargetPose,
 };
 pub use app::AeApp;
 #[cfg(feature = "gameplay")]

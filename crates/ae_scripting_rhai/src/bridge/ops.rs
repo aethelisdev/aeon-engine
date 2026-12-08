@@ -129,6 +129,63 @@ pub enum RhaiDeferredOp {
     },
     /// Bulk transform updates (`batch_set_transforms`).
     BatchSetTransforms(Vec<BatchTransform>),
+    /// Sets boolean animator parameter.
+    AnimSetBool {
+        entity_bits: u64,
+        param: String,
+        value: bool,
+    },
+    /// Sets integer animator parameter.
+    AnimSetInt {
+        entity_bits: u64,
+        param: String,
+        value: i32,
+    },
+    /// Sets damped float animator parameter.
+    AnimSetFloat {
+        entity_bits: u64,
+        param: String,
+        value: f32,
+    },
+    /// Arms trigger animator parameter.
+    AnimSetTrigger { entity_bits: u64, param: String },
+    /// Disarms trigger animator parameter.
+    AnimResetTrigger { entity_bits: u64, param: String },
+    /// Plays or queues montage playback.
+    MontagePlay {
+        entity_bits: u64,
+        montage: String,
+        section: Option<String>,
+        play_rate: f32,
+    },
+    /// Jumps an active montage directly to `section`.
+    MontageJumpToSection {
+        entity_bits: u64,
+        montage: String,
+        section: String,
+    },
+    /// Redirects next section following `from_section`.
+    MontageSetNextSection {
+        entity_bits: u64,
+        montage: String,
+        from_section: String,
+        next_section: Option<String>,
+    },
+    /// Stops an active montage cleanly.
+    MontageStop {
+        entity_bits: u64,
+        montage: String,
+        blend_out: Option<f32>,
+    },
+    /// Updates a world-space `MotionWarping` target.
+    AnimSetWarpTarget {
+        entity_bits: u64,
+        target: String,
+        position: [f32; 3],
+        rotation: Option<[f32; 4]>,
+    },
+    /// Clears a named `MotionWarping` target.
+    AnimClearWarpTarget { entity_bits: u64, target: String },
 }
 
 /// Synchronous read query, reserved entity spawn, or cross-script call issued to host context.
@@ -196,6 +253,27 @@ pub enum RhaiHostQuery {
         fn_name: String,
         payload: Vec<u8>,
     },
+    AnimGetBool {
+        entity_bits: u64,
+        param: String,
+    },
+    AnimGetInt {
+        entity_bits: u64,
+        param: String,
+    },
+    AnimGetFloat {
+        entity_bits: u64,
+        param: String,
+    },
+    AnimGetCurve {
+        entity_bits: u64,
+        curve: String,
+    },
+    AnimIsInState {
+        entity_bits: u64,
+        layer_id: u32,
+        state_name: String,
+    },
 }
 
 /// Typed host response returned synchronously over the scoped query channel.
@@ -203,6 +281,7 @@ pub enum RhaiHostQuery {
 pub enum RhaiHostQueryResult {
     Unit,
     Bool(bool),
+    Int(i64),
     Float(f32),
     OptFloat(Option<f32>),
     Vec2([f32; 2]),
@@ -389,6 +468,96 @@ fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
                     ctx.set_scale(item.entity.bits, item.scale.to_array());
                 }
             }
+        }
+        RhaiDeferredOp::AnimSetBool {
+            entity_bits,
+            param,
+            value,
+        } => {
+            let sym = ctx.intern(&param);
+            ctx.anim_set_bool(entity_bits, sym, value);
+        }
+        RhaiDeferredOp::AnimSetInt {
+            entity_bits,
+            param,
+            value,
+        } => {
+            let sym = ctx.intern(&param);
+            ctx.anim_set_int(entity_bits, sym, value);
+        }
+        RhaiDeferredOp::AnimSetFloat {
+            entity_bits,
+            param,
+            value,
+        } => {
+            let sym = ctx.intern(&param);
+            ctx.anim_set_float(entity_bits, sym, value);
+        }
+        RhaiDeferredOp::AnimSetTrigger { entity_bits, param } => {
+            let sym = ctx.intern(&param);
+            ctx.anim_set_trigger(entity_bits, sym);
+        }
+        RhaiDeferredOp::AnimResetTrigger { entity_bits, param } => {
+            let sym = ctx.intern(&param);
+            ctx.anim_reset_trigger(entity_bits, sym);
+        }
+        RhaiDeferredOp::MontagePlay {
+            entity_bits,
+            montage,
+            section,
+            play_rate,
+        } => {
+            let m_sym = ctx.intern(&montage);
+            let s_sym = section
+                .as_deref()
+                .map_or(ae_scripting::SymbolId::INVALID, |s| ctx.intern(s));
+            ctx.montage_play(entity_bits, m_sym, s_sym, play_rate);
+        }
+        RhaiDeferredOp::MontageJumpToSection {
+            entity_bits,
+            montage,
+            section,
+        } => {
+            let m_sym = ctx.intern(&montage);
+            let s_sym = ctx.intern(&section);
+            ctx.montage_jump_to_section(entity_bits, m_sym, s_sym);
+        }
+        RhaiDeferredOp::MontageSetNextSection {
+            entity_bits,
+            montage,
+            from_section,
+            next_section,
+        } => {
+            let m_sym = ctx.intern(&montage);
+            let f_sym = ctx.intern(&from_section);
+            let n_sym = next_section
+                .as_deref()
+                .map_or(ae_scripting::SymbolId::INVALID, |s| ctx.intern(s));
+            ctx.montage_set_next_section(entity_bits, m_sym, f_sym, n_sym);
+        }
+        RhaiDeferredOp::MontageStop {
+            entity_bits,
+            montage,
+            blend_out,
+        } => {
+            let m_sym = ctx.intern(&montage);
+            ctx.montage_stop(entity_bits, m_sym, blend_out);
+        }
+        RhaiDeferredOp::AnimSetWarpTarget {
+            entity_bits,
+            target,
+            position,
+            rotation,
+        } => {
+            let t_sym = ctx.intern(&target);
+            ctx.anim_set_warp_target(entity_bits, t_sym, position, rotation);
+        }
+        RhaiDeferredOp::AnimClearWarpTarget {
+            entity_bits,
+            target,
+        } => {
+            let t_sym = ctx.intern(&target);
+            ctx.anim_clear_warp_target(entity_bits, t_sym);
         }
     }
 }

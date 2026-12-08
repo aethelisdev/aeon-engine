@@ -9,13 +9,14 @@ use super::trap_trace::format_wasmtime_trap;
 use crate::abi_contract::{
     DEFAULT_SCRATCH_OFFSET, EXPORT_APPLY_PROPERTY, EXPORT_DESCRIBE_PROPERTIES,
     EXPORT_DESERIALIZE_FIELDS, EXPORT_FRAME_CONTEXT_PTR, EXPORT_HOST_SCRATCH_PTR, EXPORT_MEMORY,
-    EXPORT_ON_COLLISION_ENTER, EXPORT_ON_COLLISION_EXIT, EXPORT_ON_CUSTOM_CALL, EXPORT_ON_DESTROY,
-    EXPORT_ON_FIXED_UPDATE, EXPORT_ON_LATE_UPDATE, EXPORT_ON_SIGNAL, EXPORT_ON_START,
-    EXPORT_ON_TIMER, EXPORT_ON_TRIGGER_ENTER, EXPORT_ON_TRIGGER_EXIT, EXPORT_ON_UPDATE,
-    EXPORT_ON_VALIDATE, EXPORT_READ_PROPERTY, EXPORT_SERIALIZE_FIELDS, HOST_SCRATCH_CAPACITY,
-    decode_property_descriptors, decode_property_value, decode_state_snapshot,
-    encode_property_assignment, encode_state_snapshot, lifecycle_export_name, read_guest_bytes,
-    write_guest_bytes,
+    EXPORT_ON_ANIMATION_EVENT, EXPORT_ON_ANIMATION_EVENT_WINDOW, EXPORT_ON_COLLISION_ENTER,
+    EXPORT_ON_COLLISION_EXIT, EXPORT_ON_CUSTOM_CALL, EXPORT_ON_DESTROY, EXPORT_ON_FIXED_UPDATE,
+    EXPORT_ON_LATE_UPDATE, EXPORT_ON_SIGNAL, EXPORT_ON_START, EXPORT_ON_STATE_ENTER,
+    EXPORT_ON_STATE_EXIT, EXPORT_ON_TIMER, EXPORT_ON_TRIGGER_ENTER, EXPORT_ON_TRIGGER_EXIT,
+    EXPORT_ON_UPDATE, EXPORT_ON_VALIDATE, EXPORT_READ_PROPERTY, EXPORT_SERIALIZE_FIELDS,
+    HOST_SCRATCH_CAPACITY, decode_property_descriptors, decode_property_value,
+    decode_state_snapshot, encode_property_assignment, encode_state_snapshot,
+    lifecycle_export_name, read_guest_bytes, write_guest_bytes,
 };
 use crate::host_dispatch::buffers::frame_slab_bytes;
 use crate::host_dispatch::{
@@ -58,8 +59,11 @@ pub struct WasmtimeStoreState {
 type CollisionEnterFunc = TypedFunc<(u64, u64, f32, f32, f32, f32), ()>;
 type SignalFunc = TypedFunc<(u64, u64, u32, f32, f32, f32, f32), ()>;
 type CustomCallFunc = TypedFunc<(u64, i32, i32, i32, i32), i32>;
+type AnimEventFunc = TypedFunc<(u64, u32, i32, i32, f32, i32), ()>;
+type AnimEventWindowFunc = TypedFunc<(u64, u32, u32, i32, i32, f32, i32), ()>;
+type StateChangeFunc = TypedFunc<(u64, u32, u32, i32, i32), ()>;
 
-struct CachedWasmtimeExports {
+pub(super) struct CachedWasmtimeExports {
     on_validate: Option<TypedFunc<u64, ()>>,
     on_start: Option<TypedFunc<u64, ()>>,
     on_fixed_update: Option<TypedFunc<(u64, f32), ()>>,
@@ -73,6 +77,10 @@ struct CachedWasmtimeExports {
     on_signal: Option<SignalFunc>,
     on_timer: Option<TypedFunc<(u64, u32), ()>>,
     on_custom_call: Option<CustomCallFunc>,
+    pub(super) on_animation_event: Option<AnimEventFunc>,
+    pub(super) on_animation_event_window: Option<AnimEventWindowFunc>,
+    pub(super) on_state_enter: Option<StateChangeFunc>,
+    pub(super) on_state_exit: Option<StateChangeFunc>,
     describe_properties: Option<TypedFunc<(i32, i32), i32>>,
     serialize_fields: Option<TypedFunc<(i32, i32), i32>>,
     deserialize_fields: Option<TypedFunc<(i32, i32), ()>>,
@@ -112,6 +120,18 @@ impl CachedWasmtimeExports {
             on_custom_call: instance
                 .get_typed_func(&mut *store, EXPORT_ON_CUSTOM_CALL)
                 .ok(),
+            on_animation_event: instance
+                .get_typed_func(&mut *store, EXPORT_ON_ANIMATION_EVENT)
+                .ok(),
+            on_animation_event_window: instance
+                .get_typed_func(&mut *store, EXPORT_ON_ANIMATION_EVENT_WINDOW)
+                .ok(),
+            on_state_enter: instance
+                .get_typed_func(&mut *store, EXPORT_ON_STATE_ENTER)
+                .ok(),
+            on_state_exit: instance
+                .get_typed_func(&mut *store, EXPORT_ON_STATE_EXIT)
+                .ok(),
             describe_properties: instance
                 .get_typed_func(&mut *store, EXPORT_DESCRIBE_PROPERTIES)
                 .ok(),
@@ -131,9 +151,9 @@ impl CachedWasmtimeExports {
     }
 }
 
-struct WasmtimeRunner {
+pub(super) struct WasmtimeRunner {
     script_path: String,
-    entity_bits: u64,
+    pub(super) entity_bits: u64,
     debug_names: Arc<WasmDebugNames>,
     store: Store<WasmtimeStoreState>,
     instance: Instance,
@@ -148,8 +168,8 @@ struct WasmtimeRunner {
 /// Owns an isolated `Store<WasmtimeStoreState>`, linear memory bounds limiter, cached export handles,
 /// optional guest `FrameContextSlab` pointer, and reusable fiber query staging buffer.
 pub struct WasmtimeInstance {
-    runner: WasmtimeRunner,
-    exports: CachedWasmtimeExports,
+    pub(super) runner: WasmtimeRunner,
+    pub(super) exports: CachedWasmtimeExports,
 }
 
 impl WasmtimeInstance {
@@ -608,7 +628,7 @@ impl WasmtimeRunner {
         )
     }
 
-    fn run_resumable<Params, Results>(
+    pub(super) fn run_resumable<Params, Results>(
         &mut self,
         func: &TypedFunc<Params, Results>,
         params: Params,
@@ -667,7 +687,7 @@ impl WasmtimeRunner {
         ))
     }
 
-    fn write_to_scratch(&mut self, data: &[u8]) -> Option<i32> {
+    pub(super) fn write_to_scratch(&mut self, data: &[u8]) -> Option<i32> {
         let (ptr, cap) = self.resolve_scratch_region()?;
         if data.len() > cap as usize {
             return None;

@@ -11,6 +11,7 @@ use crate::properties::{
 use crate::timers::{RhaiTimerRegistry, RhaiTimerTarget, trampoline_for_fn_ptr};
 use crate::types::{EntityHandle, RhaiVec3};
 use crate::watch_repl::{WatchEvalTarget, eval_watch_expression};
+use ae_animator::EventPhase;
 use ae_plugin_api::ScriptPropertyValue;
 use ae_scripting::{
     HostSignal, ScriptHostContext, ScriptInstance, ScriptLifecyclePhase, ScriptStateSnapshot,
@@ -28,6 +29,7 @@ struct CallbackArity {
     has_two: bool,
     has_three: bool,
     has_four: bool,
+    has_five: bool,
 }
 
 impl CallbackArity {
@@ -38,6 +40,7 @@ impl CallbackArity {
             2 => self.has_two = true,
             3 => self.has_three = true,
             4 => self.has_four = true,
+            5 => self.has_five = true,
             _ => {}
         }
     }
@@ -69,6 +72,7 @@ impl NamedHook {
             2 => a.has_two,
             3 => a.has_three,
             4 => a.has_four,
+            5 => a.has_five,
             _ => false,
         };
         if has(&self.ae_prefixed) {
@@ -96,6 +100,10 @@ struct RhaiHookTable {
     signal: NamedHook,
     timer: NamedHook,
     custom_call: NamedHook,
+    animation_event: NamedHook,
+    animation_event_window: NamedHook,
+    state_enter: NamedHook,
+    state_exit: NamedHook,
 }
 
 impl RhaiHookTable {
@@ -130,6 +138,16 @@ impl RhaiHookTable {
                 "on_timer" => table.timer.plain.record(arity),
                 "ae_on_custom_call" => table.custom_call.ae_prefixed.record(arity),
                 "on_custom_call" => table.custom_call.plain.record(arity),
+                "ae_on_animation_event" => table.animation_event.ae_prefixed.record(arity),
+                "on_animation_event" => table.animation_event.plain.record(arity),
+                "ae_on_animation_event_window" => {
+                    table.animation_event_window.ae_prefixed.record(arity);
+                }
+                "on_animation_event_window" => table.animation_event_window.plain.record(arity),
+                "ae_on_state_enter" => table.state_enter.ae_prefixed.record(arity),
+                "on_state_enter" => table.state_enter.plain.record(arity),
+                "ae_on_state_exit" => table.state_exit.ae_prefixed.record(arity),
+                "on_state_exit" => table.state_exit.plain.record(arity),
                 _ => {}
             }
         }
@@ -554,6 +572,132 @@ impl ScriptInstance for RhaiInstance {
             .into_string()
             .map(String::into_bytes)
             .unwrap_or_default())
+    }
+
+    fn invoke_animation_event(
+        &mut self,
+        event_name: &str,
+        _event_id: u32,
+        float_val: f32,
+        int_val: i32,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        let hook = self.hooks.animation_event.clone();
+        let ev_str = event_name.to_owned();
+        if let Some(name) = hook.pick("ae_on_animation_event", "on_animation_event", 4) {
+            let _ = self.call_hook(
+                name,
+                "AnimationEvent",
+                (
+                    self.entity,
+                    ev_str,
+                    f64::from(float_val),
+                    i64::from(int_val),
+                ),
+                ctx,
+            )?;
+        } else if let Some(name) = hook.pick("ae_on_animation_event", "on_animation_event", 3) {
+            let _ = self.call_hook(
+                name,
+                "AnimationEvent",
+                (ev_str, f64::from(float_val), i64::from(int_val)),
+                ctx,
+            )?;
+        } else if let Some(name) = hook.pick("ae_on_animation_event", "on_animation_event", 1) {
+            let _ = self.call_hook(name, "AnimationEvent", (ev_str,), ctx)?;
+        }
+        Ok(())
+    }
+
+    fn invoke_animation_event_window(
+        &mut self,
+        event_name: &str,
+        _event_id: u32,
+        phase: EventPhase,
+        float_val: f32,
+        int_val: i32,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        let hook = self.hooks.animation_event_window.clone();
+        let ev_str = event_name.to_owned();
+        let phase_str = match phase {
+            EventPhase::Point => "point",
+            EventPhase::WindowStart => "start",
+            EventPhase::WindowTick => "tick",
+            EventPhase::WindowEnd => "end",
+        }
+        .to_owned();
+        if let Some(name) = hook.pick(
+            "ae_on_animation_event_window",
+            "on_animation_event_window",
+            5,
+        ) {
+            let _ = self.call_hook(
+                name,
+                "AnimationEventWindow",
+                (
+                    self.entity,
+                    ev_str,
+                    phase_str,
+                    f64::from(float_val),
+                    i64::from(int_val),
+                ),
+                ctx,
+            )?;
+        } else if let Some(name) = hook.pick(
+            "ae_on_animation_event_window",
+            "on_animation_event_window",
+            4,
+        ) {
+            let _ = self.call_hook(
+                name,
+                "AnimationEventWindow",
+                (ev_str, phase_str, f64::from(float_val), i64::from(int_val)),
+                ctx,
+            )?;
+        } else if let Some(name) = hook.pick(
+            "ae_on_animation_event_window",
+            "on_animation_event_window",
+            2,
+        ) {
+            let _ = self.call_hook(name, "AnimationEventWindow", (ev_str, phase_str), ctx)?;
+        }
+        Ok(())
+    }
+
+    fn invoke_animator_state_change(
+        &mut self,
+        layer_id: u32,
+        state_name: &str,
+        _state_id: u32,
+        entering: bool,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        let (hook, ae_name, plain_name, label) = if entering {
+            (
+                self.hooks.state_enter.clone(),
+                "ae_on_state_enter",
+                "on_state_enter",
+                "StateEnter",
+            )
+        } else {
+            (
+                self.hooks.state_exit.clone(),
+                "ae_on_state_exit",
+                "on_state_exit",
+                "StateExit",
+            )
+        };
+        let state_str = state_name.to_owned();
+        let layer_i64 = i64::from(layer_id);
+        if let Some(name) = hook.pick(ae_name, plain_name, 3) {
+            let _ = self.call_hook(name, label, (self.entity, layer_i64, state_str), ctx)?;
+        } else if let Some(name) = hook.pick(ae_name, plain_name, 2) {
+            let _ = self.call_hook(name, label, (layer_i64, state_str), ctx)?;
+        } else if let Some(name) = hook.pick(ae_name, plain_name, 1) {
+            let _ = self.call_hook(name, label, (state_str,), ctx)?;
+        }
+        Ok(())
     }
 }
 

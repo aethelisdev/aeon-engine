@@ -11,6 +11,7 @@ use crate::scheduler::HostSignal;
 use crate::shard::WorkerOutputShard;
 use crate::symbols::{SymbolId, SymbolInterner};
 use crate::types::{ScriptLifecyclePhase, ScriptPropertyDescriptor, ScriptStateSnapshot};
+use ae_animator::EventPhase;
 use ae_plugin_api::{ScriptLanguageKind, ScriptPropertyValue};
 use std::collections::BTreeMap;
 
@@ -136,6 +137,48 @@ pub trait ScriptInstance: Send {
     ) -> Result<Vec<u8>, String> {
         let _ = (fn_name, payload, ctx);
         Ok(Vec::new())
+    }
+
+    /// Dispatches a point animation event (`on_animation_event`) emitted by `Animator`.
+    fn invoke_animation_event(
+        &mut self,
+        event_name: &str,
+        event_id: u32,
+        float_val: f32,
+        int_val: i32,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        let _ = (event_name, event_id, float_val, int_val, ctx);
+        Ok(())
+    }
+
+    /// Dispatches a windowed animation event phase (`on_animation_event_window`) emitted by
+    /// `Animator` (`WindowStart`, `WindowTick`, or guaranteed `WindowEnd`).
+    fn invoke_animation_event_window(
+        &mut self,
+        event_name: &str,
+        event_id: u32,
+        phase: EventPhase,
+        float_val: f32,
+        int_val: i32,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        let _ = (event_name, event_id, phase, float_val, int_val, ctx);
+        Ok(())
+    }
+
+    /// Dispatches state machine enter/exit hooks (`on_state_enter` / `on_state_exit`) emitted by
+    /// `Animator`.
+    fn invoke_animator_state_change(
+        &mut self,
+        layer_id: u32,
+        state_name: &str,
+        state_id: u32,
+        entering: bool,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        let _ = (layer_id, state_name, state_id, entering, ctx);
+        Ok(())
     }
 
     /// Evaluates a live debug/watch REPL expression against this instance's isolated state without

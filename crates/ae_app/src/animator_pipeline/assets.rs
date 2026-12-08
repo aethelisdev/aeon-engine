@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Runtime registry mapping compiled `.aeanimctrl`, `.aeanimoverride`, `.aemontage`, 2D sprite
+//! libraries, and authoring side-table names cleanly without polluting hot `ae_animator` loops.
+
+#[cfg(feature = "2d")]
+use ae_2d::animation::SpriteClipLibrary;
+use ae_animator::{
+    AnimatorControllerAsset, AnimatorOverrideAsset, CompileDiagnostic, CompiledAnimatorController,
+    CompiledClipOverrideTable, CompiledMontage, CurveId, EventId, LayerId, MontageAsset, MontageId,
+    ParamId, StableNodeId, StateId, WarpTargetId, compile_controller, compile_override,
+    stable_guid_from_bytes,
+};
+use ae_plugin_api::AssetGuid;
+use std::collections::HashMap;
+
+/// Authored clip root-motion velocity & yaw rate bound by persistent clip asset GUID (`u64`).
+///
+/// Supplies velocity/yaw rates to Step 3 root-motion integration for both 2D sprite clips and
+/// pre-baked 3D motions prior to full 3D root track sampling.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RootMotionClipMotion {
+    /// Local-space linear velocity in meters/second `[right, up, forward]`.
+    pub linear_velocity_mps: [f32; 3],
+    /// Local yaw angular velocity in radians/second around `+Y`.
+    pub yaw_rate_rps: f32,
+}
+
+/// Authoring string side-table decoupled from zero-string [`CompiledAnimatorController`] eval.
+#[derive(Debug, Clone, Default)]
+pub struct ControllerNameTable {
+    /// Parameter name indexed by dense `ParamId`.
+    pub param_names: Vec<String>,
+    /// State names keyed by persistent `StableNodeId`.
+    pub state_names_by_guid: HashMap<StableNodeId, String>,
+    /// Fallback root-machine state names keyed by `(LayerId, StateId)` for exit dispatches.
+    pub root_state_names: HashMap<(LayerId, StateId), String>,
+    /// Point and windowed event names keyed by compiled `EventId`.
+    pub event_names: HashMap<EventId, String>,
+    /// Scalar curve channel names keyed by compiled `CurveId`.
+    pub curve_names: HashMap<CurveId, String>,
+    /// Motion warping target names keyed by compiled `WarpTargetId`.
+    pub warp_names: HashMap<WarpTargetId, String>,
+}
+
+/// Compiled controller paired with its authoring string lookup tables.
+#[derive(Debug, Clone)]
+pub struct RegisteredController {
+    /// Zero-string runtime state machine asset.
+    pub compiled: CompiledAnimatorController,
+    /// Prebuilt default clip slot mapping used when no `.aeanimoverride` is bound.
+    pub default_table: CompiledClipOverrideTable,
+    /// Side-table used for Step-3 script read caches and Step-6 script callbacks.
+    pub names: ControllerNameTable,
+}
+
+/// Centralized asset cache for runtime animator controllers, variant clip tables, montages,
+/// root-motion velocity specs, and optional 2D sprite clip libraries.
+#[derive(Debug, Clone, Default)]
+pub struct AnimatorAssetStore {
+    controllers: HashMap<AssetGuid, RegisteredController>,
+    overrides: HashMap<AssetGuid, CompiledClipOverrideTable>,
+    montages: Vec<CompiledMontage>,
+    montage_by_name: HashMap<String, MontageId>,
+    clip_root_motion: HashMap<u64, RootMotionClipMotion>,
+    #[cfg(feature = "2d")]
+    sprite_libraries: HashMap<AssetGuid, SpriteClipLibrary>,
+    #[cfg(feature = "2d")]
+    texture_handles: HashMap<u128, ae_plugin_api::AssetHandle>,
+}
+
+impl AnimatorAssetStore {
+    /// Creates an empty runtime animator asset registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Compiles and registers an [`AnimatorControllerAsset`] under `guid`, returning any compiler
+    /// diagnostics while retaining clean authoring names outside evaluation buffers.
+    pub fn compile_and_register_controller(
+        &mut self,
+        guid: AssetGuid,
+        asset: &AnimatorControllerAsset,
+    ) -> Vec<CompileDiagnostic> {
+        let (compiled, diags) = compile_controller(asset);
+        let default_table = compiled.default_clip_table();
+        let names = build_name_table(asset, &compiled);
+        self.controllers.insert(
+            guid,
+            RegisteredController {
+                compiled,
+                default_table,
+                names,
+            },
+        );
+        diags
+    }
+
+    /// Registers an already-compiled [`CompiledAnimatorController`] with empty side-table names.
+    pub fn register_compiled_controller(
+        &mut self,
+        guid: AssetGuid,
+        compiled: CompiledAnimatorController,
+        names: ControllerNameTable,
+    ) {
+        let default_table = compiled.default_clip_table();
+        self.controllers.insert(
+            guid,
+            RegisteredController {
+                compiled,
+                default_table,
+                names,
+            },
+        );
+    }
+
+    /// Compiles and registers a variant `.aeanimoverride` clip table against its base controller.
+    pub fn compile_and_register_override(
+        &mut self,
+        override_guid: AssetGuid,
+        base_controller_guid: AssetGuid,
+        asset: &AnimatorOverrideAsset,
+    ) -> Vec<CompileDiagnostic> {
+        let Some(base) = self.controllers.get(&base_controller_guid) else {
+            return Vec::new();
+        };
+        let (table, diags) = compile_override(asset, &base.compiled);
+        self.overrides.insert(override_guid, table);
+        diags
+    }
+
+    /// Registers a pre-compiled override table directly under `override_guid`.
+    pub fn register_compiled_override(
+        &mut self,
+        override_guid: AssetGuid,
+        table: CompiledClipOverrideTable,
+    ) {
+        self.overrides.insert(override_guid, table);
+    }
+
+    /// Compiles and registers a named [`MontageAsset`] against `base_controller_guid`.
+    ///
+    /// Replacing a montage with the same name updates its compiled entry in place, preserving its
+    /// [`MontageId`] across hot-reloads.
+    pub fn compile_and_register_montage(
+        &mut self,
+        name: impl Into<String>,
+        base_controller_guid: AssetGuid,
+        asset: &MontageAsset,
+    ) -> (Option<MontageId>, Vec<CompileDiagnostic>) {
+        let name = name.into();
+        let Some(base) = self.controllers.get_mut(&base_controller_guid) else {
+            return (None, Vec::new());
+        };
+        let (compiled, mut diags) = CompiledMontage::compile(asset, &base.compiled);
+        record_montage_names(asset, &base.compiled, &mut base.names);
+        let controller_empty = base.compiled.layers.is_empty();
+        if let Some(&existing_id) = self.montage_by_name.get(&name)
+            && let Some(slot) = existing_id
+                .index()
+                .and_then(|idx| self.montages.get_mut(idx))
+        {
+            *slot = compiled;
+            return (Some(existing_id), diags);
+        }
+        let id = MontageId(self.montages.len() as u32);
+        self.montages.push(compiled);
+        self.montage_by_name.insert(name, id);
+        if controller_empty {
+            diags.clear();
+        }
+        (Some(id), diags)
+    }
+
+    /// Registers an already-compiled [`CompiledMontage`] by lookup name.
+    pub fn register_compiled_montage(
+        &mut self,
+        name: impl Into<String>,
+        compiled: CompiledMontage,
+    ) -> MontageId {
+        let name = name.into();
+        if let Some(&existing_id) = self.montage_by_name.get(&name)
+            && let Some(slot) = existing_id
+                .index()
+                .and_then(|idx| self.montages.get_mut(idx))
+        {
+            *slot = compiled;
+            return existing_id;
+        }
+        let id = MontageId(self.montages.len() as u32);
+        self.montages.push(compiled);
+        self.montage_by_name.insert(name, id);
+        id
+    }
+
+    /// Registers linear/angular root-motion parameters for a clip asset GUID (`clip.guid.raw()`).
+    pub fn register_clip_root_motion(
+        &mut self,
+        clip_asset_guid: u64,
+        motion: RootMotionClipMotion,
+    ) {
+        self.clip_root_motion.insert(clip_asset_guid, motion);
+    }
+
+    /// Resolves registered root-motion parameters for `clip_asset_guid`.
+    #[must_use]
+    pub fn root_motion_for_clip(&self, clip_asset_guid: u64) -> Option<RootMotionClipMotion> {
+        self.clip_root_motion.get(&clip_asset_guid).copied()
+    }
+
+    /// Associates a compiled [`SpriteClipLibrary`] with `controller_guid` for Step-3 2D evaluation.
+    #[cfg(feature = "2d")]
+    pub fn register_sprite_library(&mut self, controller_guid: AssetGuid, lib: SpriteClipLibrary) {
+        self.sprite_libraries.insert(controller_guid, lib);
+    }
+
+    /// Associates a texture `u128` asset GUID with an engine [`ae_plugin_api::AssetHandle`] for
+    /// standalone `.png` frame swaps on [`ae_plugin_api::SpriteRenderer`].
+    #[cfg(feature = "2d")]
+    pub fn register_texture_handle(
+        &mut self,
+        texture_guid: u128,
+        handle: ae_plugin_api::AssetHandle,
+    ) {
+        self.texture_handles.insert(texture_guid, handle);
+    }
+
+    /// Resolves a registered controller bundle.
+    #[must_use]
+    pub fn controller(&self, guid: AssetGuid) -> Option<&RegisteredController> {
+        self.controllers.get(&guid)
+    }
+
+    /// Resolves an override table if present, otherwise returns `None`.
+    #[must_use]
+    pub fn override_table(&self, guid: Option<AssetGuid>) -> Option<&CompiledClipOverrideTable> {
+        guid.and_then(|g| self.overrides.get(&g))
+    }
+
+    /// Resolves a [`MontageId`] by script-supplied name.
+    #[must_use]
+    pub fn find_montage_id(&self, name: &str) -> Option<MontageId> {
+        self.montage_by_name.get(name).copied()
+    }
+
+    /// Returns all registered compiled montages indexed by [`MontageId`].
+    #[must_use]
+    pub fn montages(&self) -> &[CompiledMontage] {
+        &self.montages
+    }
+
+    /// Resolves a 2D sprite clip library bound to `controller_guid`.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub fn sprite_library(&self, controller_guid: AssetGuid) -> Option<&SpriteClipLibrary> {
+        self.sprite_libraries.get(&controller_guid)
+    }
+
+    /// Resolves a GPU texture handle mapped from `texture_guid`.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub fn texture_handle(&self, texture_guid: u128) -> Option<ae_plugin_api::AssetHandle> {
+        self.texture_handles.get(&texture_guid).copied()
+    }
+
+    /// Clears transient registered assets while keeping container allocations when resetting worlds.
+    pub fn clear(&mut self) {
+        self.controllers.clear();
+        self.overrides.clear();
+        self.montages.clear();
+        self.montage_by_name.clear();
+        self.clip_root_motion.clear();
+        #[cfg(feature = "2d")]
+        {
+            self.sprite_libraries.clear();
+            self.texture_handles.clear();
+        }
+    }
+}
+
+impl ControllerNameTable {
+    /// Looks up a dense [`ParamId`]'s name if indexed.
+    #[must_use]
+    pub fn param_name(&self, id: ParamId) -> Option<&str> {
+        id.index()
+            .and_then(|i| self.param_names.get(i))
+            .map(String::as_str)
+    }
+
+    /// Resolves an event name by compiled [`EventId`] (`""` when unregistered).
+    #[must_use]
+    pub fn event_name(&self, id: EventId) -> &str {
+        self.event_names.get(&id).map_or("", String::as_str)
+    }
+
+    /// Resolves a curve name by compiled [`CurveId`].
+    #[must_use]
+    pub fn curve_name(&self, id: CurveId) -> Option<&str> {
+        self.curve_names.get(&id).map(String::as_str)
+    }
+}
+
+fn build_name_table(
+    asset: &AnimatorControllerAsset,
+    compiled: &CompiledAnimatorController,
+) -> ControllerNameTable {
+    let mut table = ControllerNameTable {
+        param_names: vec![String::new(); compiled.parameters.len()],
+        ..Default::default()
+    };
+
+    for param in &asset.parameters {
+        if let Some(id) = compiled.find_param_by_guid(param.guid)
+            && let Some(slot) = id.index().and_then(|i| table.param_names.get_mut(i))
+        {
+            *slot = param.name.clone();
+        }
+    }
+
+    for (guid, name) in &asset.curve_names {
+        if let Some(id) = compiled
+            .curve_guid_map
+            .binary_search_by_key(guid, |(g, _)| *g)
+            .ok()
+            .map(|i| compiled.curve_guid_map[i].1)
+        {
+            table.curve_names.insert(id, name.clone());
+        }
+    }
+
+    for machine in &asset.state_machines {
+        for state in &machine.states {
+            table
+                .state_names_by_guid
+                .insert(state.guid, state.name.clone());
+            for ev in &state.events {
+                if let Some(id) = compiled.find_event_by_name(&ev.name) {
+                    table.event_names.insert(id, ev.name.clone());
+                }
+            }
+            for win in &state.event_windows {
+                if let Some(id) = compiled.find_event_by_name(&win.name) {
+                    table.event_names.insert(id, win.name.clone());
+                }
+            }
+            for curve in &state.curves {
+                if let Some(id) = compiled.find_curve_by_name(&curve.name) {
+                    table.curve_names.insert(id, curve.name.clone());
+                }
+            }
+            if let Some(ref target) = state.warp_target
+                && let Some(id) = compiled.find_warp_target_by_name(target)
+            {
+                table.warp_names.insert(id, target.clone());
+            }
+            for warp in &state.warp_windows {
+                if let Some(id) = compiled.find_warp_target_by_name(&warp.target_name) {
+                    table.warp_names.insert(id, warp.target_name.clone());
+                }
+            }
+        }
+    }
+
+    for (layer_idx, layer) in compiled.layers.iter().enumerate() {
+        let Some(machine) = layer
+            .root_machine
+            .index()
+            .and_then(|i| compiled.state_machines.get(i))
+        else {
+            continue;
+        };
+        for (state_idx, state) in machine.states.iter().enumerate() {
+            if let Some(name) = table.state_names_by_guid.get(&state.guid).cloned() {
+                table
+                    .root_state_names
+                    .insert((LayerId(layer_idx as u32), StateId(state_idx as u32)), name);
+            }
+        }
+    }
+
+    table
+}
+
+fn record_montage_names(
+    asset: &MontageAsset,
+    compiled: &CompiledAnimatorController,
+    names: &mut ControllerNameTable,
+) {
+    for ev in &asset.events {
+        let id = compiled.find_event_by_name(&ev.name).unwrap_or_else(|| {
+            let raw = if ev.guid.is_valid() {
+                ev.guid.0
+            } else {
+                stable_guid_from_bytes(ev.name.as_bytes())
+            };
+            EventId((raw & 0xFFFF_FFFF) as u32)
+        });
+        names.event_names.insert(id, ev.name.clone());
+    }
+    for win in &asset.event_windows {
+        let id = compiled.find_event_by_name(&win.name).unwrap_or_else(|| {
+            let raw = if win.guid.is_valid() {
+                win.guid.0
+            } else {
+                stable_guid_from_bytes(win.name.as_bytes())
+            };
+            EventId((raw & 0xFFFF_FFFF) as u32)
+        });
+        names.event_names.insert(id, win.name.clone());
+    }
+    for curve in &asset.curves {
+        let id = compiled.find_curve_by_name(&curve.name).unwrap_or_else(|| {
+            CurveId((stable_guid_from_bytes(curve.name.as_bytes()) & 0xFFFF_FFFF) as u32)
+        });
+        names.curve_names.insert(id, curve.name.clone());
+    }
+    for warp in &asset.warp_windows {
+        let id = compiled
+            .find_warp_target_by_name(&warp.target_name)
+            .unwrap_or_else(|| {
+                WarpTargetId(
+                    (stable_guid_from_bytes(warp.target_name.as_bytes()) & 0xFFFF_FFFF) as u32,
+                )
+            });
+        names.warp_names.insert(id, warp.target_name.clone());
+    }
+}

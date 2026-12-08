@@ -50,6 +50,11 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "spawn_prefab_with_rotation",
     "batch_get_transforms",
     "call_script",
+    "anim_get_bool",
+    "anim_get_int",
+    "anim_get_float",
+    "anim_get_curve",
+    "anim_is_in_state",
 ];
 
 /// Returns `true` when Rhai source `script_src` references any synchronous host query, spawn, or
@@ -407,5 +412,22 @@ fn execute_host_query(
             let ok = ctx.call_script_fn(target_bits, script_sym, fn_sym, &payload);
             RhaiHostQueryResult::Bool(ok)
         }
+        RhaiHostQuery::AnimGetBool { entity_bits, param } => {
+            RhaiHostQueryResult::Bool(ctx.anim_get_bool(entity_bits, &param).unwrap_or(false))
+        }
+        RhaiHostQuery::AnimGetInt { entity_bits, param } => RhaiHostQueryResult::Int(i64::from(
+            ctx.anim_get_int(entity_bits, &param).unwrap_or(0),
+        )),
+        RhaiHostQuery::AnimGetFloat { entity_bits, param } => {
+            RhaiHostQueryResult::Float(ctx.anim_get_float(entity_bits, &param).unwrap_or(0.0))
+        }
+        RhaiHostQuery::AnimGetCurve { entity_bits, curve } => {
+            RhaiHostQueryResult::Float(ctx.anim_get_curve(entity_bits, &curve).unwrap_or(0.0))
+        }
+        RhaiHostQuery::AnimIsInState {
+            entity_bits,
+            layer_id,
+            state_name,
+        } => RhaiHostQueryResult::Bool(ctx.anim_is_in_state(entity_bits, layer_id, &state_name)),
     }
 }

@@ -160,8 +160,67 @@ fn remap_command_symbols(
         | ScriptCommand::EmitNamedEvent {
             event_sym: path_sym,
             ..
+        }
+        | ScriptCommand::AnimSetBool {
+            param_sym: path_sym,
+            ..
+        }
+        | ScriptCommand::AnimSetInt {
+            param_sym: path_sym,
+            ..
+        }
+        | ScriptCommand::AnimSetFloat {
+            param_sym: path_sym,
+            ..
+        }
+        | ScriptCommand::AnimSetTrigger {
+            param_sym: path_sym,
+            ..
+        }
+        | ScriptCommand::AnimResetTrigger {
+            param_sym: path_sym,
+            ..
+        }
+        | ScriptCommand::MontageStop {
+            montage_sym: path_sym,
+            ..
+        }
+        | ScriptCommand::AnimSetWarpTarget {
+            target_sym: path_sym,
+            ..
+        }
+        | ScriptCommand::AnimClearWarpTarget {
+            target_sym: path_sym,
+            ..
         } => {
             *path_sym = resolve_symbol(*path_sym, local_syms, global);
+        }
+        ScriptCommand::MontagePlay {
+            montage_sym,
+            section_sym,
+            ..
+        }
+        | ScriptCommand::MontageJumpToSection {
+            montage_sym,
+            section_sym,
+            ..
+        } => {
+            *montage_sym = resolve_symbol(*montage_sym, local_syms, global);
+            if !section_sym.is_invalid() {
+                *section_sym = resolve_symbol(*section_sym, local_syms, global);
+            }
+        }
+        ScriptCommand::MontageSetNextSection {
+            montage_sym,
+            from_sym,
+            next_sym,
+            ..
+        } => {
+            *montage_sym = resolve_symbol(*montage_sym, local_syms, global);
+            *from_sym = resolve_symbol(*from_sym, local_syms, global);
+            if !next_sym.is_invalid() {
+                *next_sym = resolve_symbol(*next_sym, local_syms, global);
+            }
         }
         _ => {}
     }
