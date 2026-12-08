@@ -139,6 +139,10 @@ define_u64_guid!(
     StableLayerId,
     "Persistent 64-bit asset GUID identifying an evaluation layer."
 );
+define_u64_guid!(
+    StableMontageId,
+    "Persistent 64-bit asset GUID identifying a montage asset."
+);
 
 define_u32_slot!(
     ParamId,
@@ -191,4 +195,16 @@ define_u32_slot!(
 define_u32_slot!(
     WarpTargetId,
     "Dense runtime index identifying a motion warping target."
+);
+define_u32_slot!(
+    SlotGroupId,
+    "Dense runtime index identifying a montage conflict/overlap group."
+);
+define_u32_slot!(
+    MontageId,
+    "Dense runtime index identifying a compiled montage asset."
+);
+define_u32_slot!(
+    SectionId,
+    "Dense runtime index identifying a section inside a compiled montage."
 );

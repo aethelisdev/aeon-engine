@@ -4,8 +4,9 @@
 //! State machine, blend space, transition, and override table compilation passes.
 
 use super::tables::{
-    SymbolTables, compile_clip_slots, compile_curves, compile_layers, compile_parameters,
-    resolve_bool_param, resolve_float_param, sanitize_finite,
+    SymbolTables, build_name_hash_table, compile_clip_slots, compile_curves, compile_curves_list,
+    compile_event_windows_list, compile_events_list, compile_layers, compile_parameters,
+    compile_warp_windows_list, resolve_bool_param, resolve_float_param, sanitize_finite,
 };
 use crate::asset::{
     AnimatorControllerAsset, AnimatorOverrideAsset, BlendPoint2DAsset, ConditionMode, StateAsset,
@@ -13,10 +14,9 @@ use crate::asset::{
 };
 use crate::blend_space::{CompiledBlendPoint2D, CompiledBlendSpace2D, triangulate_blend_space_2d};
 use crate::compiled::{
-    CompiledAnimEvent, CompiledAnimEventWindow, CompiledAnimatorController, CompiledBlendPoint1D,
-    CompiledClipOverrideTable, CompiledCondition, CompiledDirectBlendEntry, CompiledParamDefault,
-    CompiledState, CompiledStateMachine, CompiledStateMotion, CompiledTransition,
-    CompiledTransitionTarget,
+    CompiledAnimatorController, CompiledBlendPoint1D, CompiledClipOverrideTable, CompiledCondition,
+    CompiledDirectBlendEntry, CompiledParamDefault, CompiledState, CompiledStateMachine,
+    CompiledStateMotion, CompiledTransition, CompiledTransitionTarget,
 };
 use crate::diagnostics::{CompileDiagnostic, DiagnosticCode, DiagnosticLocation};
 use crate::ids::{
@@ -48,7 +48,7 @@ pub fn compile_controller(
 
     let mut tables = SymbolTables::new();
     let param_tables = compile_parameters(asset, &mut tables, &mut diags);
-    let (default_clip_assets, clip_guid_map) = compile_clip_slots(asset, &mut tables, &mut diags);
+    let clip_tables = compile_clip_slots(asset, &mut tables, &mut diags);
     let curve_guid_map = compile_curves(asset, &mut tables);
 
     // Pre-index all state machines by GUID so SubStateMachine nodes can resolve forward references.
@@ -84,20 +84,28 @@ pub fn compile_controller(
     let mut event_guid_map: Vec<(StableEventId, EventId)> =
         tables.events.iter().map(|(&g, &id)| (g, id)).collect();
     event_guid_map.sort_by_key(|(g, _)| *g);
+    tables.event_name_hashes.sort_by_key(|(h, _)| *h);
+    tables.curve_name_hashes.sort_by_key(|(h, _)| *h);
 
     let compiled = CompiledAnimatorController {
         format_version: asset.format_version,
         codec_id: asset.codec_id,
         guid: asset.guid,
         parameters: param_tables.parameters,
-        default_clip_assets,
+        default_clip_assets: clip_tables.assets,
+        default_clip_durations: clip_tables.durations,
         state_machines,
         layers,
         param_guid_map: param_tables.guid_map,
-        clip_guid_map,
+        clip_guid_map: clip_tables.guid_map,
         event_guid_map,
         curve_guid_map,
         param_name_hashes: param_tables.name_hashes,
+        slot_name_hashes: build_name_hash_table(&tables.slots),
+        event_name_hashes: tables.event_name_hashes,
+        curve_name_hashes: tables.curve_name_hashes,
+        warp_name_hashes: build_name_hash_table(&tables.warps),
+        sync_group_name_hashes: build_name_hash_table(&tables.sync_groups),
     };
     (compiled, diags)
 }
@@ -151,6 +159,7 @@ fn empty_compiled_controller(asset: &AnimatorControllerAsset) -> CompiledAnimato
         guid: asset.guid,
         parameters: Vec::new(),
         default_clip_assets: Vec::new(),
+        default_clip_durations: Vec::new(),
         state_machines: Vec::new(),
         layers: Vec::new(),
         param_guid_map: Vec::new(),
@@ -158,6 +167,11 @@ fn empty_compiled_controller(asset: &AnimatorControllerAsset) -> CompiledAnimato
         event_guid_map: Vec::new(),
         curve_guid_map: Vec::new(),
         param_name_hashes: Vec::new(),
+        slot_name_hashes: Vec::new(),
+        event_name_hashes: Vec::new(),
+        curve_name_hashes: Vec::new(),
+        warp_name_hashes: Vec::new(),
+        sync_group_name_hashes: Vec::new(),
     }
 }
 
@@ -322,37 +336,10 @@ fn compile_state(
     let cycle_offset_param = resolve_float_param(loc, st.cycle_offset_param_guid, tables, diags);
     let mirror_param = resolve_bool_param(loc, st.mirror_param_guid, tables, diags);
 
-    let mut events: Vec<CompiledAnimEvent> = st
-        .events
-        .iter()
-        .map(|ev| CompiledAnimEvent {
-            event_id: tables.intern_event(ev.guid, &ev.name),
-            normalized_time: sanitize_finite(ev.normalized_time, 0.0, loc, "event time", diags)
-                .clamp(0.0, 1.0),
-            float_val: sanitize_finite(ev.float_val, 0.0, loc, "event float_val", diags),
-            int_val: ev.int_val,
-        })
-        .collect();
-    events.sort_by(|a, b| a.normalized_time.total_cmp(&b.normalized_time));
-
-    let mut event_windows: Vec<CompiledAnimEventWindow> = st
-        .event_windows
-        .iter()
-        .map(|w| {
-            let start =
-                sanitize_finite(w.start_norm, 0.0, loc, "window start_norm", diags).clamp(0.0, 1.0);
-            let end =
-                sanitize_finite(w.end_norm, start, loc, "window end_norm", diags).clamp(start, 1.0);
-            CompiledAnimEventWindow {
-                event_id: tables.intern_event(w.guid, &w.name),
-                start_norm: start,
-                end_norm: end,
-                float_val: sanitize_finite(w.float_val, 0.0, loc, "window float_val", diags),
-                int_val: w.int_val,
-            }
-        })
-        .collect();
-    event_windows.sort_by(|a, b| a.start_norm.total_cmp(&b.start_norm));
+    let events = compile_events_list(&st.events, loc, tables, diags);
+    let event_windows = compile_event_windows_list(&st.event_windows, loc, tables, diags);
+    let curves = compile_curves_list(&st.curves, loc, tables, diags);
+    let warp_windows = compile_warp_windows_list(&st.warp_windows, loc, tables, diags);
 
     CompiledState {
         guid: st.guid,
@@ -370,6 +357,8 @@ fn compile_state(
         warp_target: tables.intern_warp(st.warp_target.as_deref()),
         events,
         event_windows,
+        curves,
+        warp_windows,
     }
 }
 

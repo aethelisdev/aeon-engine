@@ -3,11 +3,16 @@
 
 //! Serializable `.aeanimctrl` and `.aeanimoverride` asset schemas consumed by the compiler.
 
+use crate::curves::{FloatCurveAsset, WarpWindowAsset};
 use crate::ids::{
     ANIMATOR_FORMAT_VERSION, AnimationCodecId, StableClipId, StableCurveId, StableEventId,
     StableLayerId, StableMachineId, StableNodeId, StableParamId,
 };
 use serde::{Deserialize, Serialize};
+
+const fn default_clip_duration_secs() -> f32 {
+    1.0
+}
 
 /// Controls which root motion axes are extracted as world deltas vs. baked into the pose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -92,7 +97,7 @@ pub struct ParameterAsset {
 }
 
 /// Logical clip slot declaration inside a controller asset.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClipSlotAsset {
     /// Persistent GUID identifying this clip slot across controller variants.
     pub guid: StableClipId,
@@ -100,6 +105,9 @@ pub struct ClipSlotAsset {
     pub name: String,
     /// Default asset GUID or path identifier bound when no override table replaces it.
     pub default_clip_asset_guid: u64,
+    /// Nominal clip duration in seconds used for normalized-time stepping (`>= 0.01`).
+    #[serde(default = "default_clip_duration_secs")]
+    pub duration_secs: f32,
 }
 
 /// Single clip binding override mapping a controller's logical clip slot to a variant asset.
@@ -344,6 +352,12 @@ pub struct StateAsset {
     pub events: Vec<AnimEventDef>,
     /// Windowed events attached to this state.
     pub event_windows: Vec<AnimEventWindowDef>,
+    /// Custom float curves evaluated along normalized state time.
+    #[serde(default)]
+    pub curves: Vec<FloatCurveAsset>,
+    /// Motion warping windows active over sub-intervals of state playback.
+    #[serde(default)]
+    pub warp_windows: Vec<WarpWindowAsset>,
     /// Node canvas coordinates `[x, y]` for the visual graph editor.
     pub editor_pos: [f32; 2],
 }

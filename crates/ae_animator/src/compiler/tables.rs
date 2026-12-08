@@ -3,8 +3,14 @@
 
 //! Symbol interning tables, parameter/clip/curve/layer compilation, and numeric sanitization.
 
-use crate::asset::{AnimatorControllerAsset, LayerAsset, ParameterDefault};
-use crate::compiled::{CompiledLayer, CompiledParamDefault, CompiledParameter};
+use crate::asset::{
+    AnimEventDef, AnimEventWindowDef, AnimatorControllerAsset, LayerAsset, ParameterDefault,
+};
+use crate::compiled::{
+    CompiledAnimEvent, CompiledAnimEventWindow, CompiledLayer, CompiledParamDefault,
+    CompiledParameter,
+};
+use crate::curves::{CompiledFloatCurve, CompiledWarpWindow, FloatCurveAsset, WarpWindowAsset};
 use crate::diagnostics::{CompileDiagnostic, DiagnosticCode, DiagnosticLocation};
 use crate::ids::{
     BlendProfileId, ClipSlotId, CurveId, EventId, LayerId, MaskId, ParamId, SlotId, StableClipId,
@@ -13,27 +19,31 @@ use crate::ids::{
 };
 use std::collections::BTreeMap;
 
-pub(super) struct SymbolTables {
-    pub(super) params: BTreeMap<StableParamId, (ParamId, CompiledParamDefault)>,
-    pub(super) clips: BTreeMap<StableClipId, ClipSlotId>,
-    pub(super) machines: BTreeMap<StableMachineId, StateMachineId>,
-    pub(super) events: BTreeMap<StableEventId, EventId>,
-    pub(super) curves: BTreeMap<StableCurveId, CurveId>,
-    sync_groups: BTreeMap<String, SyncGroupId>,
+pub(crate) struct SymbolTables {
+    pub(crate) params: BTreeMap<StableParamId, (ParamId, CompiledParamDefault)>,
+    pub(crate) clips: BTreeMap<StableClipId, ClipSlotId>,
+    pub(crate) machines: BTreeMap<StableMachineId, StateMachineId>,
+    pub(crate) events: BTreeMap<StableEventId, EventId>,
+    pub(crate) curves: BTreeMap<StableCurveId, CurveId>,
+    pub(crate) event_name_hashes: Vec<(u64, EventId)>,
+    pub(crate) curve_name_hashes: Vec<(u64, CurveId)>,
+    pub(crate) sync_groups: BTreeMap<String, SyncGroupId>,
     masks: BTreeMap<String, MaskId>,
-    slots: BTreeMap<String, SlotId>,
+    pub(crate) slots: BTreeMap<String, SlotId>,
     profiles: BTreeMap<String, BlendProfileId>,
-    warps: BTreeMap<String, WarpTargetId>,
+    pub(crate) warps: BTreeMap<String, WarpTargetId>,
 }
 
 impl SymbolTables {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             params: BTreeMap::new(),
             clips: BTreeMap::new(),
             machines: BTreeMap::new(),
             events: BTreeMap::new(),
             curves: BTreeMap::new(),
+            event_name_hashes: Vec::new(),
+            curve_name_hashes: Vec::new(),
             sync_groups: BTreeMap::new(),
             masks: BTreeMap::new(),
             slots: BTreeMap::new(),
@@ -82,7 +92,7 @@ impl SymbolTables {
         Some(id)
     }
 
-    pub(super) fn intern_warp(&mut self, name: Option<&str>) -> Option<WarpTargetId> {
+    pub(crate) fn intern_warp(&mut self, name: Option<&str>) -> Option<WarpTargetId> {
         let trimmed = name.map(str::trim).filter(|s| !s.is_empty())?;
         if let Some(&id) = self.warps.get(trimmed) {
             return Some(id);
@@ -92,17 +102,41 @@ impl SymbolTables {
         Some(id)
     }
 
-    pub(super) fn intern_event(&mut self, guid: StableEventId, name: &str) -> EventId {
+    pub(crate) fn intern_event(&mut self, guid: StableEventId, name: &str) -> EventId {
         let effective = if guid.is_valid() {
             guid
         } else {
             StableEventId(stable_guid_from_bytes(name.as_bytes()))
         };
+        let hash = stable_guid_from_bytes(name.as_bytes());
         if let Some(&id) = self.events.get(&effective) {
+            if !self.event_name_hashes.iter().any(|(h, _)| *h == hash) {
+                self.event_name_hashes.push((hash, id));
+            }
             return id;
         }
         let id = EventId(self.events.len() as u32);
         self.events.insert(effective, id);
+        self.event_name_hashes.push((hash, id));
+        id
+    }
+
+    pub(crate) fn intern_curve(&mut self, guid: StableCurveId, name: &str) -> CurveId {
+        let effective = if guid.is_valid() {
+            guid
+        } else {
+            StableCurveId(stable_guid_from_bytes(name.as_bytes()))
+        };
+        let hash = stable_guid_from_bytes(name.as_bytes());
+        if let Some(&id) = self.curves.get(&effective) {
+            if !self.curve_name_hashes.iter().any(|(h, _)| *h == hash) {
+                self.curve_name_hashes.push((hash, id));
+            }
+            return id;
+        }
+        let id = CurveId(self.curves.len() as u32);
+        self.curves.insert(effective, id);
+        self.curve_name_hashes.push((hash, id));
         id
     }
 }
@@ -169,12 +203,19 @@ pub(super) fn compile_parameters(
     }
 }
 
+pub(super) struct CompiledClipTables {
+    pub(super) assets: Vec<u64>,
+    pub(super) durations: Vec<f32>,
+    pub(super) guid_map: Vec<(StableClipId, ClipSlotId)>,
+}
+
 pub(super) fn compile_clip_slots(
     asset: &AnimatorControllerAsset,
     tables: &mut SymbolTables,
     diags: &mut Vec<CompileDiagnostic>,
-) -> (Vec<u64>, Vec<(StableClipId, ClipSlotId)>) {
-    let mut defaults = Vec::with_capacity(asset.clip_slots.len());
+) -> CompiledClipTables {
+    let mut assets = Vec::with_capacity(asset.clip_slots.len());
+    let mut durations = Vec::with_capacity(asset.clip_slots.len());
     for slot in &asset.clip_slots {
         if !slot.guid.is_valid() || tables.clips.contains_key(&slot.guid) {
             diags.push(CompileDiagnostic::warning(
@@ -184,14 +225,27 @@ pub(super) fn compile_clip_slots(
             ));
             continue;
         }
-        let id = ClipSlotId(defaults.len() as u32);
+        let id = ClipSlotId(assets.len() as u32);
         tables.clips.insert(slot.guid, id);
-        defaults.push(slot.default_clip_asset_guid);
+        assets.push(slot.default_clip_asset_guid);
+        let dur = sanitize_finite(
+            slot.duration_secs,
+            1.0,
+            DiagnosticLocation::default(),
+            "clip duration_secs",
+            diags,
+        )
+        .max(0.01);
+        durations.push(dur);
     }
     let mut guid_map: Vec<(StableClipId, ClipSlotId)> =
         tables.clips.iter().map(|(&g, &id)| (g, id)).collect();
     guid_map.sort_by_key(|(g, _)| *g);
-    (defaults, guid_map)
+    CompiledClipTables {
+        assets,
+        durations,
+        guid_map,
+    }
 }
 
 pub(super) fn compile_curves(
@@ -199,20 +253,126 @@ pub(super) fn compile_curves(
     tables: &mut SymbolTables,
 ) -> Vec<(StableCurveId, CurveId)> {
     for (guid, name) in &asset.curve_names {
-        let effective = if guid.is_valid() {
-            *guid
-        } else {
-            StableCurveId(stable_guid_from_bytes(name.as_bytes()))
-        };
-        if !tables.curves.contains_key(&effective) {
-            let id = CurveId(tables.curves.len() as u32);
-            tables.curves.insert(effective, id);
-        }
+        let _ = tables.intern_curve(*guid, name);
     }
     let mut map: Vec<(StableCurveId, CurveId)> =
         tables.curves.iter().map(|(&g, &id)| (g, id)).collect();
     map.sort_by_key(|(g, _)| *g);
     map
+}
+
+pub(crate) fn compile_events_list(
+    events: &[AnimEventDef],
+    loc: DiagnosticLocation,
+    tables: &mut SymbolTables,
+    diags: &mut Vec<CompileDiagnostic>,
+) -> Vec<CompiledAnimEvent> {
+    let mut out: Vec<CompiledAnimEvent> = events
+        .iter()
+        .map(|ev| CompiledAnimEvent {
+            event_id: tables.intern_event(ev.guid, &ev.name),
+            normalized_time: sanitize_finite(ev.normalized_time, 0.0, loc, "event time", diags)
+                .clamp(0.0, 1.0),
+            float_val: sanitize_finite(ev.float_val, 0.0, loc, "event float_val", diags),
+            int_val: ev.int_val,
+        })
+        .collect();
+    out.sort_by(|a, b| a.normalized_time.total_cmp(&b.normalized_time));
+    out
+}
+
+pub(crate) fn compile_event_windows_list(
+    windows: &[AnimEventWindowDef],
+    loc: DiagnosticLocation,
+    tables: &mut SymbolTables,
+    diags: &mut Vec<CompileDiagnostic>,
+) -> Vec<CompiledAnimEventWindow> {
+    let mut out: Vec<CompiledAnimEventWindow> = windows
+        .iter()
+        .map(|w| {
+            let start =
+                sanitize_finite(w.start_norm, 0.0, loc, "window start_norm", diags).clamp(0.0, 1.0);
+            let end =
+                sanitize_finite(w.end_norm, start, loc, "window end_norm", diags).clamp(start, 1.0);
+            CompiledAnimEventWindow {
+                event_id: tables.intern_event(w.guid, &w.name),
+                start_norm: start,
+                end_norm: end,
+                float_val: sanitize_finite(w.float_val, 0.0, loc, "window float_val", diags),
+                int_val: w.int_val,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.start_norm.total_cmp(&b.start_norm));
+    out
+}
+
+pub(crate) fn compile_curves_list(
+    curves: &[FloatCurveAsset],
+    loc: DiagnosticLocation,
+    tables: &mut SymbolTables,
+    diags: &mut Vec<CompileDiagnostic>,
+) -> Vec<CompiledFloatCurve> {
+    curves
+        .iter()
+        .map(|c| {
+            let curve_id = tables.intern_curve(c.guid, &c.name);
+            let mut keys: Vec<crate::curves::FloatCurveKey> = c
+                .keys
+                .iter()
+                .map(|k| crate::curves::FloatCurveKey {
+                    time_norm: sanitize_finite(k.time_norm, 0.0, loc, "curve key time", diags)
+                        .clamp(0.0, 1.0),
+                    value: sanitize_finite(k.value, 0.0, loc, "curve key value", diags),
+                    in_tangent: sanitize_finite(k.in_tangent, 0.0, loc, "curve in_tangent", diags),
+                    out_tangent: sanitize_finite(
+                        k.out_tangent,
+                        0.0,
+                        loc,
+                        "curve out_tangent",
+                        diags,
+                    ),
+                    tangent_mode: k.tangent_mode,
+                })
+                .collect();
+            keys.sort_by(|a, b| a.time_norm.total_cmp(&b.time_norm));
+            CompiledFloatCurve { curve_id, keys }
+        })
+        .collect()
+}
+
+pub(crate) fn compile_warp_windows_list(
+    warps: &[WarpWindowAsset],
+    loc: DiagnosticLocation,
+    tables: &mut SymbolTables,
+    diags: &mut Vec<CompileDiagnostic>,
+) -> Vec<CompiledWarpWindow> {
+    warps
+        .iter()
+        .filter_map(|w| {
+            let target_id = tables.intern_warp(Some(&w.target_name))?;
+            let start =
+                sanitize_finite(w.start_norm, 0.0, loc, "warp start_norm", diags).clamp(0.0, 1.0);
+            let end =
+                sanitize_finite(w.end_norm, start, loc, "warp end_norm", diags).clamp(start, 1.0);
+            Some(CompiledWarpWindow {
+                target_id,
+                start_norm: start,
+                end_norm: end,
+                warp_translation: w.warp_translation,
+                warp_rotation: w.warp_rotation,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn build_name_hash_table<T: Copy>(map: &BTreeMap<String, T>) -> Vec<(u64, T)> {
+    let mut out: Vec<(u64, T)> = map
+        .iter()
+        .map(|(name, &id)| (stable_guid_from_bytes(name.as_bytes()), id))
+        .collect();
+    out.sort_by_key(|(h, _)| *h);
+    out
 }
 
 pub(super) fn compile_layers(

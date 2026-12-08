@@ -8,6 +8,7 @@ use crate::asset::{
     TransitionBlendMode,
 };
 use crate::blend_space::CompiledBlendSpace2D;
+use crate::curves::{CompiledFloatCurve, CompiledWarpWindow};
 use crate::ids::{
     AnimationCodecId, BlendProfileId, ClipSlotId, CurveId, EventId, LayerId, MaskId, ParamId,
     PoseGraphId, SlotId, StableClipId, StableCurveId, StableEventId, StableLayerId,
@@ -153,6 +154,10 @@ pub struct CompiledState {
     pub events: Vec<CompiledAnimEvent>,
     /// Event windows sorted ascending by `start_norm`.
     pub event_windows: Vec<CompiledAnimEventWindow>,
+    /// Custom float curves evaluated along normalized state time.
+    pub curves: Vec<CompiledFloatCurve>,
+    /// Motion warping windows evaluated during state playback.
+    pub warp_windows: Vec<CompiledWarpWindow>,
 }
 
 /// Compiled transition condition predicate.
@@ -247,12 +252,14 @@ pub struct CompiledLayer {
 }
 
 /// Variant clip-binding table decoupled from controller topology (`ClipOverrideTable`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CompiledClipOverrideTable {
     /// Base controller GUID this override table was compiled against.
     pub base_controller_guid: u64,
     /// Dense array indexed by [`ClipSlotId`] yielding target clip asset GUIDs.
     pub slot_to_asset_guid: Vec<u64>,
+    /// Clip durations in seconds indexed by [`ClipSlotId`] (`>= 0.01`).
+    pub slot_durations: Vec<f32>,
 }
 
 /// Compiled runtime animator controller free of strings in all evaluation paths.
@@ -268,6 +275,8 @@ pub struct CompiledAnimatorController {
     pub parameters: Vec<CompiledParameter>,
     /// Default clip asset GUIDs indexed by [`ClipSlotId`].
     pub default_clip_assets: Vec<u64>,
+    /// Default clip durations in seconds indexed by [`ClipSlotId`].
+    pub default_clip_durations: Vec<f32>,
     /// Flat state machine pool (root machines + sub-state machines).
     pub state_machines: Vec<CompiledStateMachine>,
     /// Ordered layer stack.
@@ -282,6 +291,16 @@ pub struct CompiledAnimatorController {
     pub curve_guid_map: Vec<(StableCurveId, CurveId)>,
     /// Sorted name-hash-to-parameter-ID lookup table (`stable_guid_from_bytes`).
     pub param_name_hashes: Vec<(u64, ParamId)>,
+    /// Sorted name-hash-to-slot-ID lookup table.
+    pub slot_name_hashes: Vec<(u64, SlotId)>,
+    /// Sorted name-hash-to-event-ID lookup table.
+    pub event_name_hashes: Vec<(u64, EventId)>,
+    /// Sorted name-hash-to-curve-ID lookup table.
+    pub curve_name_hashes: Vec<(u64, CurveId)>,
+    /// Sorted name-hash-to-warp-target-ID lookup table.
+    pub warp_name_hashes: Vec<(u64, WarpTargetId)>,
+    /// Sorted name-hash-to-sync-group-ID lookup table.
+    pub sync_group_name_hashes: Vec<(u64, SyncGroupId)>,
 }
 
 impl CompiledAnimatorController {
@@ -298,12 +317,37 @@ impl CompiledAnimatorController {
     /// Resolves a parameter's dense [`ParamId`] by name hash without heap allocation.
     #[must_use]
     pub fn find_param_by_name(&self, name: &str) -> Option<ParamId> {
-        let hash = crate::ids::stable_guid_from_bytes(name.as_bytes());
-        let idx = self
-            .param_name_hashes
-            .binary_search_by_key(&hash, |(h, _)| *h)
-            .ok()?;
-        Some(self.param_name_hashes[idx].1)
+        lookup_by_name_hash(&self.param_name_hashes, name)
+    }
+
+    /// Resolves a montage [`SlotId`] by slot name hash without heap allocation.
+    #[must_use]
+    pub fn find_slot_by_name(&self, name: &str) -> Option<SlotId> {
+        lookup_by_name_hash(&self.slot_name_hashes, name)
+    }
+
+    /// Resolves an [`EventId`] by name hash without heap allocation.
+    #[must_use]
+    pub fn find_event_by_name(&self, name: &str) -> Option<EventId> {
+        lookup_by_name_hash(&self.event_name_hashes, name)
+    }
+
+    /// Resolves a [`CurveId`] by name hash without heap allocation.
+    #[must_use]
+    pub fn find_curve_by_name(&self, name: &str) -> Option<CurveId> {
+        lookup_by_name_hash(&self.curve_name_hashes, name)
+    }
+
+    /// Resolves a [`WarpTargetId`] by name hash without heap allocation.
+    #[must_use]
+    pub fn find_warp_target_by_name(&self, name: &str) -> Option<WarpTargetId> {
+        lookup_by_name_hash(&self.warp_name_hashes, name)
+    }
+
+    /// Resolves a [`SyncGroupId`] by name hash without heap allocation.
+    #[must_use]
+    pub fn find_sync_group_by_name(&self, name: &str) -> Option<SyncGroupId> {
+        lookup_by_name_hash(&self.sync_group_name_hashes, name)
     }
 
     /// Builds a default [`CompiledClipOverrideTable`] pointing to the controller's default clips.
@@ -312,6 +356,13 @@ impl CompiledAnimatorController {
         CompiledClipOverrideTable {
             base_controller_guid: self.guid,
             slot_to_asset_guid: self.default_clip_assets.clone(),
+            slot_durations: self.default_clip_durations.clone(),
         }
     }
+}
+
+fn lookup_by_name_hash<T: Copy>(table: &[(u64, T)], name: &str) -> Option<T> {
+    let hash = crate::ids::stable_guid_from_bytes(name.as_bytes());
+    let idx = table.binary_search_by_key(&hash, |(h, _)| *h).ok()?;
+    Some(table[idx].1)
 }

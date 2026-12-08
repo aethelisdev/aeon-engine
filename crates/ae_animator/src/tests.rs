@@ -15,6 +15,10 @@ use crate::{
     compile_controller, compile_override, stable_guid_from_bytes, triangulate_blend_space_2d,
 };
 
+pub(super) fn build_golden_controller_for_fuzz() -> AnimatorControllerAsset {
+    build_golden_controller()
+}
+
 fn build_golden_controller() -> AnimatorControllerAsset {
     let p_speed = StableParamId(stable_guid_from_bytes(b"Speed"));
     let p_dir_x = StableParamId(stable_guid_from_bytes(b"DirX"));
@@ -48,31 +52,37 @@ fn build_golden_controller() -> AnimatorControllerAsset {
                 guid: c_idle,
                 name: "Idle".to_string(),
                 default_clip_asset_guid: 5000,
+                duration_secs: 1.0,
             },
             ClipSlotAsset {
                 guid: c_walk,
                 name: "Walk".to_string(),
                 default_clip_asset_guid: 5001,
+                duration_secs: 1.0,
             },
             ClipSlotAsset {
                 guid: c_run,
                 name: "Run".to_string(),
                 default_clip_asset_guid: 5002,
+                duration_secs: 1.0,
             },
             ClipSlotAsset {
                 guid: c_strafe_l,
                 name: "StrafeL".to_string(),
                 default_clip_asset_guid: 5003,
+                duration_secs: 1.0,
             },
             ClipSlotAsset {
                 guid: c_strafe_r,
                 name: "StrafeR".to_string(),
                 default_clip_asset_guid: 5004,
+                duration_secs: 1.0,
             },
             ClipSlotAsset {
                 guid: c_smile,
                 name: "Smile".to_string(),
                 default_clip_asset_guid: 5005,
+                duration_secs: 1.0,
             },
         ],
         parameters: vec![
@@ -143,6 +153,8 @@ fn build_golden_controller() -> AnimatorControllerAsset {
                         warp_target: None,
                         events: Vec::new(),
                         event_windows: Vec::new(),
+                        curves: Vec::new(),
+                        warp_windows: Vec::new(),
                         editor_pos: [0.0, 0.0],
                     },
                     StateAsset {
@@ -180,6 +192,8 @@ fn build_golden_controller() -> AnimatorControllerAsset {
                             float_val: 15.0,
                             int_val: 1,
                         }],
+                        curves: Vec::new(),
+                        warp_windows: Vec::new(),
                         editor_pos: [240.0, 0.0],
                     },
                     StateAsset {
@@ -199,6 +213,8 @@ fn build_golden_controller() -> AnimatorControllerAsset {
                         warp_target: None,
                         events: Vec::new(),
                         event_windows: Vec::new(),
+                        curves: Vec::new(),
+                        warp_windows: Vec::new(),
                         editor_pos: [480.0, 0.0],
                     },
                 ],
@@ -268,6 +284,8 @@ fn build_golden_controller() -> AnimatorControllerAsset {
                         warp_target: None,
                         events: Vec::new(),
                         event_windows: Vec::new(),
+                        curves: Vec::new(),
+                        warp_windows: Vec::new(),
                         editor_pos: [0.0, 0.0],
                     },
                     StateAsset {
@@ -318,6 +336,8 @@ fn build_golden_controller() -> AnimatorControllerAsset {
                         warp_target: None,
                         events: Vec::new(),
                         event_windows: Vec::new(),
+                        curves: Vec::new(),
+                        warp_windows: Vec::new(),
                         editor_pos: [200.0, 0.0],
                     },
                 ],
@@ -600,6 +620,7 @@ fn test_corrupt_and_randomized_assets_never_panic_on_compile() {
                 guid: StableClipId(case_idx % 3), // intentionally includes invalid 0 and duplicates
                 name: String::new(),
                 default_clip_asset_guid: next_u64(),
+                duration_secs: evil_f32,
             }],
             parameters: vec![ParameterAsset {
                 guid: StableParamId(case_idx % 2),
@@ -653,6 +674,8 @@ fn test_corrupt_and_randomized_assets_never_panic_on_compile() {
                         float_val: evil_f32,
                         int_val: 0,
                     }],
+                    curves: Vec::new(),
+                    warp_windows: Vec::new(),
                     editor_pos: [evil_f32, 0.0],
                 }],
                 transitions: vec![TransitionAsset {
