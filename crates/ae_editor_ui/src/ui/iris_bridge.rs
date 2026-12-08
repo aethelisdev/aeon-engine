@@ -6,6 +6,7 @@
 //! Manages the retained-mode `UiTree`, `IrisRenderer`, typography, interactive hover/click
 //! event routing, and `MenuBarBuilder`/`DropdownMenuBuilder` rendering directly on top of the editor frame.
 
+pub mod animator;
 pub mod assets;
 pub mod console;
 pub mod export_modal;
@@ -28,6 +29,7 @@ mod tests_update;
 
 pub use viewport_texture::VIEWPORT_TEXTURE_ID;
 
+pub use animator::{AnimatorPanelState, AnimatorUiAction, build_animator_panel};
 pub use assets::{AssetClickTracker, AssetsPanelAction, build_assets_panel};
 pub use console::{ConsoleFilterLevel, ConsolePanelState, build_console_panel};
 pub use hierarchy::{AddSubmenuId, HierarchyRow, build_hierarchy_panel};

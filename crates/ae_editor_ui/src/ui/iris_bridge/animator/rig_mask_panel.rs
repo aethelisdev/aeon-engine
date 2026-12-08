@@ -1,0 +1,443 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! # Clip Override Table, Skeleton JointMask & RigAvatar Humanoid Editor
+//!
+//! Provides two focused sub-views cleanly without `let` statements:
+//! 1. **Overrides (`ClipOverrideTable`)**: Maps logical controller `ClipSlotAsset`s to variant
+//!    clip asset GUIDs (`AnimatorOverrideAsset`) without duplicating state-machine topology.
+//! 2. **Rig & Masks**: Hierarchical `Skeleton` tree inspector, per-bone `[0..1]` `JointMask`
+//!    sliders alongside `JointMask::from_subtree`, and data-driven `HumanoidBoneRole` -> joint
+//!    mapping updating `RigAvatar::from_mappings` and live `root_scale` preview.
+
+use super::types::{AnimatorPanelState, AnimatorUiAction, HUMANOID_MAPPING_ROLES, indexed_tag};
+use crate::ui::panel_layout::PanelId;
+use crate::ui::types::EngineUiAction;
+use ae_animation::{HumanoidBoneRole, JointMask, RigBoneMapping, Skeleton};
+use ae_animator::{ClipOverrideEntry, StableClipId};
+use irisui::dock::DeferredNotifier;
+use irisui::prelude::*;
+use irisui::workbench::ActionBus;
+
+/// Renders the `ClipOverrideTable` (`AnimatorOverrideAsset`) editor tab cleanly without `let`.
+pub fn build_overrides_view(
+    scope: &mut UiScope<'_>,
+    state: &mut AnimatorPanelState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.container_tagged(
+        "AnimatorOverridesView",
+        Style::new()
+            .flex_grow(1.0)
+            .flex_col()
+            .gap(8.0)
+            .padding(12.0)
+            .background(Color::rgba(0.068, 0.075, 0.095, 0.98)),
+        WidgetRole::Default,
+        indexed_tag("animator.overrides.root", 1),
+        |panel| {
+            panel.row(|r| {
+                r.heading("Clip Override Table");
+                r.empty_box(Style::new().flex_grow(1.0));
+                r.add(
+                    Button::new("Apply Overrides Live")
+                        .fill(Color::rgba(0.20, 0.78, 0.50, 0.28))
+                        .text_color(Color::rgba(0.35, 0.95, 0.65, 1.0))
+                        .tag(indexed_tag("animator.overrides.apply", 1)),
+                )
+                .on_click(|| {
+                    state.override_asset.base_controller_guid = state.controller.guid;
+                    action_bus.emit(EngineUiAction::Animator(
+                        AnimatorUiAction::SyncOverrideAsset {
+                            override_guid: ae_plugin_api::AssetGuid::from_raw(u128::from(
+                                state.controller.guid ^ 0x00FF_0001,
+                            )),
+                            base_controller_guid: ae_plugin_api::AssetGuid::from_raw(u128::from(
+                                state.controller.guid,
+                            )),
+                            asset: Box::new(state.override_asset.clone()),
+                        },
+                    ));
+                    notifier.tag_redraw(PanelId::Animator);
+                });
+            });
+
+            panel.card_description(
+                "Assign variant animation clip GUIDs per logical ClipSlot without duplicating the controller graph.",
+            );
+            panel.divider_themed();
+
+            panel.when(state.controller.clip_slots.is_empty(), |s| {
+                s.empty_notice("OverridesNoSlots", "Controller declares no logical clip slots.");
+            });
+
+            ScrollAreaView::new("AnimatorOverridesScroll")
+                .scroll_key(indexed_tag("animator.overrides.scroll", 1))
+                .show_scrolled(panel, |list| {
+                    (0..state.controller.clip_slots.len()).for_each(|slot_idx| {
+                        list.with_id(slot_idx as u64 + 1000, |row_s| {
+                            render_override_slot_row(row_s, state, slot_idx, notifier);
+                        });
+                    });
+                });
+        },
+    );
+}
+
+fn render_override_slot_row(
+    scope: &mut UiScope<'_>,
+    state: &mut AnimatorPanelState,
+    slot_idx: usize,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.row(|r| {
+        r.label_fixed(
+            state.controller.clip_slots[slot_idx].name.as_str(),
+            11.0,
+            Color::WHITE,
+            150.0,
+            TextAlign::Left,
+        );
+        r.label_fixed(
+            format!(
+                "Default: #{}",
+                state.controller.clip_slots[slot_idx].default_clip_asset_guid
+            ),
+            11.0,
+            Color::rgba(0.65, 0.72, 0.82, 0.95),
+            120.0,
+            TextAlign::Left,
+        );
+        r.edit_snapshot(
+            &find_override_guid(state, state.controller.clip_slots[slot_idx].guid),
+            |s, draft| {
+                s.prop_i64("Override GUID", draft, 0..=i64::MAX);
+            },
+            |_old, next| {
+                set_override_guid(
+                    state,
+                    state.controller.clip_slots[slot_idx].guid,
+                    next.max(0) as u64,
+                );
+                notifier.tag_redraw(PanelId::Animator);
+            },
+        );
+    });
+}
+
+fn find_override_guid(state: &AnimatorPanelState, slot_guid: StableClipId) -> i64 {
+    state
+        .override_asset
+        .overrides
+        .iter()
+        .find(|o| o.clip_slot_guid == slot_guid)
+        .map_or(0, |o| {
+            o.override_clip_asset_guid.min(i64::MAX as u64) as i64
+        })
+}
+
+fn set_override_guid(state: &mut AnimatorPanelState, slot_guid: StableClipId, next_guid: u64) {
+    if next_guid == 0 {
+        state
+            .override_asset
+            .overrides
+            .retain(|o| o.clip_slot_guid != slot_guid);
+        return;
+    }
+    match state
+        .override_asset
+        .overrides
+        .iter_mut()
+        .find(|o| o.clip_slot_guid == slot_guid)
+    {
+        Some(existing) => existing.override_clip_asset_guid = next_guid,
+        None => state.override_asset.overrides.push(ClipOverrideEntry {
+            clip_slot_guid: slot_guid,
+            override_clip_asset_guid: next_guid,
+        }),
+    }
+}
+
+/// Renders the `Skeleton Tree`, `JointMask` weights, and `RigAvatar` humanoid role editor.
+pub fn build_rig_mask_view(
+    scope: &mut UiScope<'_>,
+    state: &mut AnimatorPanelState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.container_named(
+        "AnimatorRigMaskBody",
+        Style::new()
+            .flex_row()
+            .flex_grow(1.0)
+            .min_height(0.0)
+            .min_width(0.0),
+        |columns| {
+            render_joint_mask_column(columns, state, notifier);
+            render_rig_avatar_column(columns, state, notifier);
+        },
+    );
+}
+
+fn render_joint_mask_column(
+    scope: &mut UiScope<'_>,
+    state: &mut AnimatorPanelState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.container_tagged(
+        "AnimatorJointMaskCol",
+        Style::new()
+            .flex_grow(1.0)
+            .flex_col()
+            .gap(6.0)
+            .padding(10.0)
+            .background(Color::rgba(0.068, 0.075, 0.095, 0.98))
+            .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.80)),
+        WidgetRole::Default,
+        indexed_tag("animator.mask.col", 1),
+        |panel| {
+            panel.row(|r| {
+                r.heading("Skeleton Tree & JointMask");
+                r.empty_box(Style::new().flex_grow(1.0));
+                r.add(ToolbarButton::new("+ Mask").tag(indexed_tag("animator.mask.add", 1)))
+                    .on_click(|| {
+                        state.joint_masks.push((
+                            format!("Mask_{}", state.joint_masks.len()),
+                            JointMask::uniform(state.active_skeleton.len(), 1.0),
+                        ));
+                        state.selected_mask_idx = state.joint_masks.len() - 1;
+                        notifier.tag_redraw(PanelId::Animator);
+                    });
+            });
+
+            panel.row(|r| {
+                (0..state.joint_masks.len()).for_each(|m_idx| {
+                    r.add(
+                        ToolbarButton::new(state.joint_masks[m_idx].0.as_str())
+                            .active(state.selected_mask_idx == m_idx)
+                            .tag(indexed_tag("animator.mask.select", m_idx as u64)),
+                    )
+                    .on_click(|| {
+                        state.selected_mask_idx = m_idx;
+                        notifier.tag_redraw(PanelId::Animator);
+                    });
+                });
+            });
+
+            panel.divider_themed();
+
+            panel.when(state.active_skeleton.is_empty(), |s| {
+                s.empty_notice("EmptySkeleton", "No skeleton joints present.");
+            });
+
+            ScrollAreaView::new("AnimatorSkeletonScroll")
+                .scroll_key(indexed_tag("animator.skeleton.scroll", 1))
+                .show_scrolled(panel, |list| {
+                    (0..state.active_skeleton.len()).for_each(|j_idx| {
+                        list.with_id(j_idx as u64 + 1200, |row_s| {
+                            render_skeleton_joint_row(row_s, state, j_idx, notifier);
+                        });
+                    });
+                });
+        },
+    );
+}
+
+fn joint_depth(skeleton: &Skeleton, mut idx: usize) -> usize {
+    [0usize; 1]
+        .into_iter()
+        .map(|_| {
+            std::iter::from_fn(|| {
+                skeleton
+                    .joints
+                    .get(idx)
+                    .and_then(|j| j.parent_index)
+                    .inspect(|&p| {
+                        idx = p;
+                    })
+            })
+            .take(16)
+            .count()
+        })
+        .next()
+        .unwrap_or(0)
+}
+
+fn render_skeleton_joint_row(
+    scope: &mut UiScope<'_>,
+    state: &mut AnimatorPanelState,
+    j_idx: usize,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.row(|r| {
+        r.empty_box(Style::new().width((joint_depth(&state.active_skeleton, j_idx) as f32) * 14.0));
+        r.add(
+            ToolbarButton::new(state.active_skeleton.joints[j_idx].name.as_str())
+                .active(state.selected_joint_idx == Some(j_idx))
+                .tag(indexed_tag("animator.joint.select", j_idx as u64)),
+        )
+        .on_click(|| {
+            state.selected_joint_idx = Some(j_idx);
+            notifier.tag_redraw(PanelId::Animator);
+        });
+        r.empty_box(Style::new().flex_grow(1.0));
+        r.when(state.selected_mask_idx < state.joint_masks.len(), |ms| {
+            ms.prop_f32_val(
+                "",
+                state.joint_masks[state.selected_mask_idx].1.weight(j_idx),
+                0.0..=1.0,
+                0.02,
+                |w| {
+                    ensure_mask_len(
+                        &mut state.joint_masks[state.selected_mask_idx].1,
+                        state.active_skeleton.len(),
+                    );
+                    state.joint_masks[state.selected_mask_idx].1.weights[j_idx] = w.clamp(0.0, 1.0);
+                    notifier.tag_redraw(PanelId::Animator);
+                },
+            );
+            ms.add(
+                ToolbarButton::new("Subtree")
+                    .tag(indexed_tag("animator.joint.subtree", j_idx as u64))
+                    .tooltip("Set recursive child subtree weights to 1.0"),
+            )
+            .on_click(|| {
+                state.joint_masks[state.selected_mask_idx].1 =
+                    JointMask::from_subtree(&state.active_skeleton, j_idx, 1.0);
+                notifier.tag_redraw(PanelId::Animator);
+            });
+        });
+    });
+}
+
+fn ensure_mask_len(mask: &mut JointMask, len: usize) {
+    if mask.weights.len() < len {
+        mask.weights.resize(len, 0.0);
+    }
+}
+
+fn render_rig_avatar_column(
+    scope: &mut UiScope<'_>,
+    state: &mut AnimatorPanelState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.container_tagged(
+        "AnimatorRigAvatarCol",
+        Style::new()
+            .flex_grow(1.0)
+            .flex_col()
+            .gap(6.0)
+            .padding(10.0)
+            .background(Color::rgba(0.068, 0.075, 0.095, 0.98))
+            .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.80)),
+        WidgetRole::Default,
+        indexed_tag("animator.rig.col", 1),
+        |panel| {
+            panel.row(|r| {
+                r.heading("RigAvatar Humanoid Mapper");
+                r.empty_box(Style::new().flex_grow(1.0));
+                r.when_some(state.rig_avatar.as_ref(), |rs, avatar| {
+                    rs.status_badge(
+                        format!(
+                            "HipsY {:.2}m ({} roles)",
+                            avatar.hips_rest_height,
+                            avatar.mappings.len()
+                        ),
+                        Color::rgba(0.24, 0.85, 0.56, 1.0),
+                    );
+                });
+            });
+
+            panel.card_description(
+                "Bind explicit HumanoidBoneRole slots to skeleton joint indices (zero name heuristics).",
+            );
+            panel.divider_themed();
+
+            ScrollAreaView::new("AnimatorRigAvatarScroll")
+                .scroll_key(indexed_tag("animator.rig.scroll", 1))
+                .show_scrolled(panel, |list| {
+                    HUMANOID_MAPPING_ROLES.iter().enumerate().for_each(|(r_idx, &(role, label))| {
+                        list.with_id(r_idx as u64 + 1500, |rs| {
+                            render_humanoid_role_row(rs, state, r_idx, role, label, notifier);
+                        });
+                    });
+                });
+        },
+    );
+}
+
+fn render_humanoid_role_row(
+    scope: &mut UiScope<'_>,
+    state: &mut AnimatorPanelState,
+    r_idx: usize,
+    role: HumanoidBoneRole,
+    label: &str,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.row(|r| {
+        r.label_fixed(label, 11.0, Color::WHITE, 140.0, TextAlign::Left);
+        r.add(
+            ToolbarButton::new(find_mapped_joint_name(state, role).unwrap_or("Unmapped"))
+                .active(find_mapped_joint_name(state, role).is_some())
+                .tag(indexed_tag("animator.rig.cycle_joint", r_idx as u64)),
+        )
+        .on_click(|| {
+            cycle_role_joint_binding(state, role);
+            notifier.tag_redraw(PanelId::Animator);
+        });
+        r.empty_box(Style::new().flex_grow(1.0));
+        r.when_some(state.selected_joint_idx, |bs, j_idx| {
+            bs.add(
+                ToolbarButton::new("Bind Sel")
+                    .tag(indexed_tag("animator.rig.bind_sel", r_idx as u64))
+                    .tooltip("Bind selected Skeleton Tree joint to this role"),
+            )
+            .on_click(|| {
+                set_role_joint_binding(state, role, Some(j_idx));
+                notifier.tag_redraw(PanelId::Animator);
+            });
+        });
+    });
+}
+
+fn find_mapped_joint_name(state: &AnimatorPanelState, role: HumanoidBoneRole) -> Option<&str> {
+    state
+        .rig_mappings
+        .iter()
+        .find(|m| m.role == role)
+        .and_then(|m| state.active_skeleton.joints.get(m.joint_index))
+        .map(|j| j.name.as_str())
+}
+
+fn cycle_role_joint_binding(state: &mut AnimatorPanelState, role: HumanoidBoneRole) {
+    if state.active_skeleton.is_empty() {
+        return;
+    }
+    set_role_joint_binding(
+        state,
+        role,
+        match state
+            .rig_mappings
+            .iter()
+            .find(|m| m.role == role)
+            .map(|m| m.joint_index)
+        {
+            None => Some(0),
+            Some(idx) if idx + 1 < state.active_skeleton.len() => Some(idx + 1),
+            Some(_) => None,
+        },
+    );
+}
+
+fn set_role_joint_binding(
+    state: &mut AnimatorPanelState,
+    role: HumanoidBoneRole,
+    joint_idx: Option<usize>,
+) {
+    state.rig_mappings.retain(|m| m.role != role);
+    joint_idx
+        .filter(|&j| j < state.active_skeleton.len())
+        .into_iter()
+        .for_each(|j| state.rig_mappings.push(RigBoneMapping::new(role, j)));
+    state.rebuild_rig_avatar();
+}

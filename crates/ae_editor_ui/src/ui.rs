@@ -23,5 +23,6 @@ pub use scripting_types::{
     ScriptInspectorAction,
 };
 pub use types::{
-    ConsoleEntry, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction, UiElementType,
+    AnimatorUiAction, ConsoleEntry, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction,
+    UiElementType,
 };

@@ -6,6 +6,7 @@
 //! Consumes [`ae_editor_ui::ui::EngineUiAction`] commands emitted by UI panels and wires
 //! [`ae_scene`], [`ae_editor`], [`ae_assets`], and OS dialogs onto [`crate::session::EditorSession`].
 
+pub mod animator;
 pub mod asset_import;
 pub mod dialogs;
 pub mod dispatcher;

@@ -3,10 +3,10 @@
 /// Modular panel identification, tree docking state (`irisui_dock`),
 /// and layout persistence for the Aeon Engine editor interface.
 use super::iris_bridge::{
-    assets::ASSETS_TAG_PANEL_ROOT, console::CONSOLE_TAG_PANEL_ROOT,
-    hierarchy::HIERARCHY_TAG_PANEL_ROOT, inspector::TAG_INSPECTOR_PANEL_ROOT,
-    stats::STATS_TAG_PANEL_ROOT, timeline::TIMELINE_TAG_PANEL_ROOT,
-    ui_designer::UI_DESIGNER_TAG_PANEL_ROOT,
+    animator::ANIMATOR_TAG_PANEL_ROOT, assets::ASSETS_TAG_PANEL_ROOT,
+    console::CONSOLE_TAG_PANEL_ROOT, hierarchy::HIERARCHY_TAG_PANEL_ROOT,
+    inspector::TAG_INSPECTOR_PANEL_ROOT, stats::STATS_TAG_PANEL_ROOT,
+    timeline::TIMELINE_TAG_PANEL_ROOT, ui_designer::UI_DESIGNER_TAG_PANEL_ROOT,
 };
 use irisui::core::Color;
 use irisui::dock::{DockLayoutNode, DockState};
@@ -34,6 +34,8 @@ pub enum PanelId {
     Console,
     /// Skeletal Animation Player & Timeline Scrubbing panel.
     AnimationTimeline,
+    /// State Machine Graph, Blend Space, Clip Override & Rig/Mask Editor panel.
+    Animator,
     /// 2D Canvas & In-Game UI Designer panel.
     UiDesigner,
     /// Engine & Editor Global Configuration and Preferences panel.
@@ -52,6 +54,7 @@ impl PanelId {
             Self::Assets => "Assets",
             Self::Console => "Console",
             Self::AnimationTimeline => "Timeline",
+            Self::Animator => "Animator",
             Self::UiDesigner => "UI Designer",
             Self::Preferences => "Preferences",
         }
@@ -71,6 +74,7 @@ impl PanelId {
             }
             Self::Console => irisui::prelude::UiIcon::Glyph("📜"),
             Self::AnimationTimeline => irisui::prelude::UiIcon::Glyph("🎬"),
+            Self::Animator => irisui::prelude::UiIcon::Glyph("🧬"),
             Self::UiDesigner => irisui::prelude::UiIcon::Glyph("📐"),
             Self::Preferences => irisui::prelude::UiIcon::Glyph("⚙️"),
         }
@@ -89,6 +93,7 @@ impl PanelId {
             Self::Assets => "assets",
             Self::Console => "console",
             Self::AnimationTimeline => "animation_timeline",
+            Self::Animator => "animator",
             Self::UiDesigner => "ui_designer",
             Self::Preferences => "preferences",
         }
@@ -119,11 +124,13 @@ impl PanelId {
                     zone: irisui::dock::DropZone::Bottom,
                 }
             }
-            Self::Viewport | Self::UiDesigner => irisui::dock::TabPlacement::Docked {
-                partner: Some(ideal_partner_for(self)),
-                anchor: Some(Self::Viewport),
-                zone: irisui::dock::DropZone::Center,
-            },
+            Self::Viewport | Self::UiDesigner | Self::Animator => {
+                irisui::dock::TabPlacement::Docked {
+                    partner: Some(ideal_partner_for(self)),
+                    anchor: Some(Self::Viewport),
+                    zone: irisui::dock::DropZone::Center,
+                }
+            }
         }
     }
 
@@ -140,6 +147,7 @@ impl PanelId {
             "assets" => Some(Self::Assets),
             "console" => Some(Self::Console),
             "animation_timeline" => Some(Self::AnimationTimeline),
+            "animator" => Some(Self::Animator),
             "ui_designer" => Some(Self::UiDesigner),
             "preferences" => Some(Self::Preferences),
             _ => None,
@@ -156,6 +164,7 @@ impl PanelId {
             Self::Assets,
             Self::Console,
             Self::AnimationTimeline,
+            Self::Animator,
             Self::UiDesigner,
             Self::Preferences,
         ]
@@ -172,6 +181,7 @@ impl PanelId {
             Self::Assets,
             Self::Console,
             Self::AnimationTimeline,
+            Self::Animator,
             Self::UiDesigner,
         ]
     }
@@ -187,6 +197,7 @@ impl PanelId {
             Self::Assets,
             Self::Console,
             Self::AnimationTimeline,
+            Self::Animator,
             Self::UiDesigner,
             Self::Preferences,
         ]
@@ -226,6 +237,14 @@ impl PanelId {
                     .with_tag(TIMELINE_TAG_PANEL_ROOT)
                     .with_border(PanelBorder::ThemeWidth(1.0)),
             ),
+            Self::Animator => Some(
+                PanelSurfaceStyle::new("AnimatorPanelRoot")
+                    .with_tag(ANIMATOR_TAG_PANEL_ROOT)
+                    .with_background(PanelBackground::Color(Color::rgba(
+                        0.065, 0.070, 0.082, 1.0,
+                    )))
+                    .with_border(PanelBorder::ThemeWidth(1.0)),
+            ),
             Self::UiDesigner => Some(
                 PanelSurfaceStyle::new("UiDesignerPanelRoot")
                     .with_tag(UI_DESIGNER_TAG_PANEL_ROOT)
@@ -252,7 +271,11 @@ impl PanelId {
             .with_optional_icon(Some(self.ui_icon()))
             .with_domain_bound(matches!(
                 self,
-                Self::Hierarchy | Self::Inspector | Self::MaterialEditor | Self::AnimationTimeline
+                Self::Hierarchy
+                    | Self::Inspector
+                    | Self::MaterialEditor
+                    | Self::AnimationTimeline
+                    | Self::Animator
             ))
             .with_closeable(!matches!(self, Self::Viewport))
             .with_clear_background(matches!(self, Self::Viewport))
@@ -278,7 +301,11 @@ pub fn create_default_dock_state() -> DockState<PanelId> {
             0.82,
             DockLayoutNode::split_vertical(
                 0.80,
-                DockLayoutNode::tabs(vec![PanelId::Viewport, PanelId::UiDesigner]),
+                DockLayoutNode::tabs(vec![
+                    PanelId::Viewport,
+                    PanelId::UiDesigner,
+                    PanelId::Animator,
+                ]),
                 DockLayoutNode::tabs(vec![
                     PanelId::Assets,
                     PanelId::Console,
@@ -303,7 +330,7 @@ pub const fn ideal_partner_for(panel: PanelId) -> PanelId {
         PanelId::Assets => PanelId::Console,
         PanelId::Console | PanelId::AnimationTimeline => PanelId::Assets,
         PanelId::Viewport => PanelId::UiDesigner,
-        PanelId::UiDesigner => PanelId::Viewport,
+        PanelId::UiDesigner | PanelId::Animator => PanelId::Viewport,
         PanelId::Preferences => PanelId::Inspector,
     }
 }

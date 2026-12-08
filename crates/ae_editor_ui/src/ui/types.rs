@@ -205,8 +205,11 @@ pub enum EngineUiAction {
     SpawnPhase1TestSandbox,
     /// Launches standalone project export using the configured request parameters.
     StartProjectExport(ae_export::ExportRequest),
+    /// Dispatches an Animator Studio controller/override authoring, live param, or scrub action.
+    Animator(crate::ui::iris_bridge::animator::AnimatorUiAction),
 }
 
+pub use crate::ui::iris_bridge::animator::AnimatorUiAction;
 pub use crate::ui::iris_bridge::export_modal::ExportDialogState;
 pub use crate::ui::scripting_types::{
     CreateScriptLanguage, EditorScriptingContext, EditorScriptingStatus, ScriptDataInspectorEntry,

@@ -8,6 +8,7 @@
 //! configured [`WorkbenchHost<EditorPanelApp>`] with declarative shell chrome.
 
 use crate::ui::icons::register_editor_icon_atlas;
+use crate::ui::iris_bridge::animator::AnimatorPanelState;
 use crate::ui::iris_bridge::assets::AssetsPanelState;
 use crate::ui::iris_bridge::console::ConsolePanelState;
 use crate::ui::iris_bridge::editor_dock_style_with_tokens;
@@ -110,6 +111,11 @@ pub fn create_editor_panel_registry() -> ScopedPanelRegistry<PanelId, EditorPane
             PanelId::AnimationTimeline.metadata(LiveRefreshInterval::EveryFrame),
             TimelinePanelState::draw_panel,
             TimelinePanelState::refresh_panel,
+        )
+        .with_live_stateful_panel(
+            PanelId::Animator.metadata(LiveRefreshInterval::EveryFrame),
+            AnimatorPanelState::draw_panel,
+            AnimatorPanelState::refresh_panel,
         )
         .with_stateful_panel(
             PanelId::UiDesigner.metadata(LiveRefreshInterval::OnChange),

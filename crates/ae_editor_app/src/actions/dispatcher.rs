@@ -4,7 +4,7 @@
 //! UI-action dispatcher wiring [`EngineUiAction`] onto [`ae_scene`], [`ae_editor`],
 //! [`ae_camera`], [`ae_assets`], and OS dialog handlers.
 
-use super::{asset_import, dialogs, scene_io, scripting, spawning};
+use super::{animator, asset_import, dialogs, scene_io, scripting, spawning};
 use crate::session::EditorSession;
 use ae_core::modules::EngineMode;
 use ae_editor_ui::ui::{EngineUiAction, PanelId};
@@ -668,6 +668,9 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         }
         EngineUiAction::ScriptInspector(script_action) => {
             scripting::handle_script_inspector_action(engine, script_action)
+        }
+        EngineUiAction::Animator(animator_action) => {
+            animator::handle_animator_action(engine, animator_action)
         }
     }
 }

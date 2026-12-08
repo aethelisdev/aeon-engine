@@ -31,25 +31,27 @@ pub const ABOUT_MODAL_TAG: UiTag = UiTag::from_str("modal.about");
 pub const DROPDOWN_WIDTH: f32 = 260.0;
 
 /// Ordered panel identifiers matching bit indices in `view_panel_mask`.
-pub const VIEW_PANEL_IDS: [PanelId; 8] = [
+pub const VIEW_PANEL_IDS: [PanelId; 9] = [
     PanelId::Hierarchy,
     PanelId::Inspector,
     PanelId::Assets,
     PanelId::Console,
     PanelId::MaterialEditor,
     PanelId::AnimationTimeline,
+    PanelId::Animator,
     PanelId::Stats,
     PanelId::UiDesigner,
 ];
 
 /// Semantic panel entries paired with their menu labels (no ad-hoc numeric tag tables).
-const VIEW_PANELS: [(PanelId, &str); 8] = [
+const VIEW_PANELS: [(PanelId, &str); 9] = [
     (PanelId::Hierarchy, "Hierarchy"),
     (PanelId::Inspector, "Inspector"),
     (PanelId::Assets, "Asset Browser"),
     (PanelId::Console, "Console"),
     (PanelId::MaterialEditor, "Material Editor"),
     (PanelId::AnimationTimeline, "Timeline"),
+    (PanelId::Animator, "Animator"),
     (PanelId::Stats, "Statistics"),
     (PanelId::UiDesigner, "UI Designer"),
 ];
