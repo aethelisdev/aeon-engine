@@ -5,6 +5,7 @@
 
 mod basic;
 mod composite;
+mod debug;
 mod events;
 mod hooks_effectors;
 mod joints;

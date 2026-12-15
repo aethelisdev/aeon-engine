@@ -4,9 +4,14 @@
 //! Rapier2D `ImpulseJointSet` constraint builders (`builders`) and live ECS lifecycle,
 //! sentinel anchor, reaction force/torque telemetry, and break event handling (`system`).
 
+pub mod anchor_config;
 pub mod builders;
 pub mod system;
 
+pub use anchor_config::{
+    auto_configure_joint_connected_anchor_ecs, joint_world_anchors,
+    update_joint_anchor_a_from_world, update_joint_anchor_b_from_world,
+};
 pub use builders::{build_rapier_joint, compute_connected_anchor_b, spring_coefficients};
 pub use system::{
     JointSystem2D, LiveJointRecord2D, sync_materialized_joints,

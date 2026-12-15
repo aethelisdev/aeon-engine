@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
+use std::collections::VecDeque;
 use std::sync::mpsc::channel;
 
 use ae_ecs::World;
@@ -8,6 +9,7 @@ use ae_plugin_api::{Collider2D, DynamicEventBus, Physics2DSettings, RigidBody2D,
 use glam::Vec2;
 use rapier2d::prelude::*;
 
+use crate::debug::{MAX_DEBUG_RAYS_2D, Physics2DDebugRay};
 use crate::effectors::apply_volume_effectors;
 use crate::events::{
     Physics2DEventBatch, collect_step_events, drain_event_batch, forward_events_to_bus,
@@ -49,6 +51,10 @@ pub struct Physics2DWorld {
     pub hooks: PhysicsHooks2D,
     /// Retained ECS mapping tables, pose interpolation history, pending joints, and FIFO commands.
     pub ecs_sync: EcsSyncState2D,
+    /// Bounded recent spatial query ray records shown in the live 2D debugger overlay.
+    pub debug_rays: VecDeque<Physics2DDebugRay>,
+    /// Most recent host step duration in milliseconds (telemetry-only; excluded from snapshots).
+    pub last_step_ms: f32,
 }
 
 impl Default for Physics2DWorld {
@@ -74,6 +80,8 @@ impl Clone for Physics2DWorld {
             ccd_solver: self.ccd_solver.clone(),
             hooks: self.hooks.clone(),
             ecs_sync: self.ecs_sync.clone(),
+            debug_rays: self.debug_rays.clone(),
+            last_step_ms: self.last_step_ms,
         }
     }
 }
@@ -96,7 +104,36 @@ impl Physics2DWorld {
             ccd_solver: CCDSolver::new(),
             hooks: PhysicsHooks2D::default(),
             ecs_sync: EcsSyncState2D::default(),
+            debug_rays: VecDeque::new(),
+            last_step_ms: 0.0,
         }
+    }
+
+    /// Appends a transient ray/cast diagnostic entry into the bounded [`Self::debug_rays`] ring buffer.
+    pub fn record_debug_ray(&mut self, ray: Physics2DDebugRay) {
+        if !ray.origin[0].is_finite()
+            || !ray.origin[1].is_finite()
+            || !ray.end[0].is_finite()
+            || !ray.end[1].is_finite()
+        {
+            return;
+        }
+        while self.debug_rays.len() >= MAX_DEBUG_RAYS_2D {
+            self.debug_rays.pop_front();
+        }
+        self.debug_rays.push_back(ray);
+    }
+
+    /// Decrements frame TTL counters on retained query rays and evicts expired entries cleanly.
+    pub fn tick_debug_rays(&mut self) {
+        self.debug_rays.retain_mut(|ray| {
+            if ray.ttl_frames <= 1 {
+                false
+            } else {
+                ray.ttl_frames -= 1;
+                true
+            }
+        });
     }
 
     /// Steps the physics simulation forward by `dt` seconds.

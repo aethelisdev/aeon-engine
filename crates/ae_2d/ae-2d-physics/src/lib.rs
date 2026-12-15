@@ -6,6 +6,7 @@
 //! Provides Rapier2D-powered rigid body dynamics, collision detection, and spatial queries.
 //! Pure ECS physics components live in [`ae_plugin_api`] (single source of truth).
 
+pub mod debug;
 pub mod determinism;
 pub mod effectors;
 pub mod events;
@@ -31,6 +32,11 @@ pub use ae_plugin_api::{
     Joint2D, JointBroken2D, JointKind2D, Physics2DSettings, PhysicsMaterial2DAsset,
     PointForceMode2D, RigidBody2D, RigidBodyType2D, TileShape2D, Velocity2D,
 };
+pub use debug::{
+    MAX_DEBUG_RAYS_2D, Physics2DBodySleepState, Physics2DDebugBodyMetrics, Physics2DDebugCollider,
+    Physics2DDebugContact, Physics2DDebugJoint, Physics2DDebugOptions, Physics2DDebugRay,
+    Physics2DDebugShape, Physics2DDebugSnapshot, Physics2DDebugStats, extract_debug_snapshot_2d,
+};
 pub use determinism::{DeterminismProfile2D, build_determinism_profile};
 pub use effectors::apply_volume_effectors;
 pub use events::{Physics2DEventBatch, PhysicsEventState2D};
@@ -42,8 +48,9 @@ pub use hooks::{
     ConveyorSurfaceConfig2D, OneWaySurfaceConfig2D, PhysicsHooks2D, normalize_collider_pair,
 };
 pub use joints::{
-    JointSystem2D, LiveJointRecord2D, build_rapier_joint, compute_connected_anchor_b,
-    spring_coefficients,
+    JointSystem2D, LiveJointRecord2D, auto_configure_joint_connected_anchor_ecs,
+    build_rapier_joint, compute_connected_anchor_b, joint_world_anchors, spring_coefficients,
+    update_joint_anchor_a_from_world, update_joint_anchor_b_from_world,
 };
 pub use kcc::{CharacterMoveOutcome2D, KccPlatformState2D};
 pub use queries::{
