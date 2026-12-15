@@ -14,6 +14,7 @@ pub mod ingestion;
 pub mod pipeline;
 pub mod scanner;
 pub mod scene_assets;
+pub mod sprite_outline;
 pub mod thumbnails;
 pub mod types;
 
@@ -30,6 +31,10 @@ pub use pipeline::{
 pub use scene_assets::{
     ParsedTextureEntry, ParsedTextureItem, PendingSceneData, SceneAssetParseRequest,
     collect_scene_asset_paths, spawn_scene_asset_parse,
+};
+pub use sprite_outline::{
+    SpriteOutlineConfig, build_sprite_outline_shape, extract_sprite_alpha_outlines,
+    extract_sprite_alpha_outlines_from_file, simplify_closed_ring_dp,
 };
 pub use types::{
     AssetBrowserState, AssetCategory, AssetDragPayload, AssetItem, AssetSource, AssetViewMode,
