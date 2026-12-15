@@ -14,9 +14,10 @@ pub struct CursorMoveParams<'a> {
     pub scale_factor: f32,
     pub is_edit_mode: bool,
     pub input: &'a InputManager,
+    pub physics_2d_handles: Option<&'a mut ae_gizmos::Physics2DGizmoTool>,
 }
 
-/// Handles cursor movement events — delegates to mouse-look and gizmo drag.
+/// Handles cursor movement events — delegates to mouse-look and gizmo/2D-handle drag.
 pub fn handle_cursor_moved(
     editor: &mut EditorState,
     camera: &mut ae_camera::Camera,
@@ -30,6 +31,7 @@ pub fn handle_cursor_moved(
         scale_factor,
         is_edit_mode,
         input,
+        physics_2d_handles,
     } = params;
 
     let (x, y) = input.cursor_pos();
@@ -51,6 +53,18 @@ pub fn handle_cursor_moved(
     {
         let (local_x, local_y, local_size) =
             map_window_to_viewport(x, y, window_size, last_viewport_rect, scale_factor);
+        if editor.is_2d
+            && let Some(tool) = physics_2d_handles
+            && tool.is_dragging()
+        {
+            if let Some(world_xy) = super::physics_2d_handles::screen_to_world_2d_z0(
+                camera, local_size, local_x, local_y,
+            ) {
+                let _ =
+                    super::physics_2d_handles::apply_2d_handle_drag(world, editor, tool, world_xy);
+            }
+            return;
+        }
         handle_gizmo_drag(super::gizmo_drag::GizmoDragParams {
             editor,
             camera,
@@ -70,6 +84,19 @@ pub fn handle_cursor_moved(
         if is_inside_viewport {
             let (local_x, local_y, local_size) =
                 map_window_to_viewport(x, y, window_size, last_viewport_rect, scale_factor);
+            if editor.is_2d
+                && let Some(tool) = physics_2d_handles
+                && let Some(world_xy) = super::physics_2d_handles::screen_to_world_2d_z0(
+                    camera, local_size, local_x, local_y,
+                )
+            {
+                let pick_r =
+                    super::physics_2d_handles::ortho_handle_half_size(camera, local_size.1 as f32)
+                        * 1.6;
+                tool.update_hover(world_xy, pick_r);
+                gizmo_system.hovered_axis = ae_gizmos::ActiveAxis::None;
+                return;
+            }
             if let Some(&selected_ent) = editor.selected_entities.first()
                 && let Some(ray) =
                     super::selection::create_ray(camera, local_size, local_x, local_y)
@@ -103,6 +130,9 @@ pub fn handle_cursor_moved(
                 gizmo_system.hovered_axis = ae_gizmos::ActiveAxis::None;
             }
         } else {
+            if let Some(tool) = physics_2d_handles {
+                tool.hovered_handle = None;
+            }
             gizmo_system.hovered_axis = ae_gizmos::ActiveAxis::None;
         }
     }
@@ -119,6 +149,7 @@ pub struct MouseClickParams<'a> {
     pub input: &'a InputManager,
     pub button: ae_input::MouseButton,
     pub state: ae_input::ElementState,
+    pub physics_2d_handles: Option<&'a mut ae_gizmos::Physics2DGizmoTool>,
 }
 
 /// Routes mouse button press/release events to the appropriate handler.
@@ -139,6 +170,7 @@ pub fn handle_mouse_click(
         input,
         button,
         state,
+        physics_2d_handles,
     } = params;
 
     let is_pressed = state == ae_input::ElementState::Pressed;
@@ -168,6 +200,7 @@ pub fn handle_mouse_click(
                     is_point_over_ui,
                     is_edit_mode,
                     input,
+                    physics_2d_handles,
                 },
             );
         } else {
@@ -182,6 +215,7 @@ pub fn handle_mouse_click(
                     scale_factor,
                     is_edit_mode,
                     input,
+                    physics_2d_handles,
                 },
             );
         }
@@ -213,6 +247,7 @@ pub fn should_pass_to_3d(
 pub fn handle_focus_lost(
     editor: &mut EditorState,
     gizmo_system: &mut ae_gizmos::TransformGizmo,
+    physics_2d_handles: Option<&mut ae_gizmos::Physics2DGizmoTool>,
     world: &mut ae_ecs::World,
 ) {
     if editor.gizmo_dragging {
@@ -220,6 +255,9 @@ pub fn handle_focus_lost(
             crate::history::commit_undo_history(editor, world, sel);
         }
         gizmo_system.end_drag();
+        if let Some(tool) = physics_2d_handles {
+            tool.end_drag();
+        }
         editor.gizmo_dragging = false;
     }
     editor.viewport_camera_look_active = false;

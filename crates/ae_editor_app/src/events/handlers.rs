@@ -29,6 +29,8 @@ impl EditorSession {
         );
         let scale_factor = self.ui.scale_factor();
         let last_viewport_rect = self.render.render_state.last_viewport_rect;
+        let is_2d_handle_drag =
+            self.gizmos.physics_2d_handles.is_dragging() && self.editor.gizmo_dragging;
         ae_editor::interactions::handle_cursor_moved(
             &mut self.editor,
             &mut self.render.camera,
@@ -40,8 +42,12 @@ impl EditorSession {
                 last_viewport_rect,
                 scale_factor,
                 is_edit_mode: self.window.mode == EngineMode::Edit,
+                physics_2d_handles: Some(&mut self.gizmos.physics_2d_handles),
             },
         );
+        if is_2d_handle_drag && self.window.mode == EngineMode::Edit {
+            self.sim.physics_sync_dirty = true;
+        }
     }
 
     /// Routes mouse button events into Play cursor grab or Edit gizmo/picking handlers.
@@ -73,7 +79,8 @@ impl EditorSession {
             let ui_ref = &self.ui;
             let is_point_over_ui = move |pos| ui_ref.wants_pointer_at(pos);
 
-            let was_dragging = self.gizmos.transform.is_dragging;
+            let was_dragging =
+                self.gizmos.transform.is_dragging || self.gizmos.physics_2d_handles.is_dragging();
             ae_editor::interactions::handle_mouse_click(
                 &mut self.editor,
                 &self.render.camera,
@@ -89,6 +96,7 @@ impl EditorSession {
                     input: &self.core.input,
                     button,
                     state,
+                    physics_2d_handles: Some(&mut self.gizmos.physics_2d_handles),
                 },
             );
             if was_dragging && state == winit::event::ElementState::Released {
@@ -152,6 +160,7 @@ impl EditorSession {
             ae_editor::interactions::handle_focus_lost(
                 &mut self.editor,
                 &mut self.gizmos.transform,
+                Some(&mut self.gizmos.physics_2d_handles),
                 &mut self.core.world,
             );
             self.core.input.clear_pressed_keys();

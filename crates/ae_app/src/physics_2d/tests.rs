@@ -10,9 +10,10 @@ use super::Physics2DRuntimeState;
 use crate::core_world::CoreWorld;
 use ae_ecs::{EntityCommandBuffer, World};
 use ae_plugin_api::{
-    Collider2D, ColliderShape2D, CollisionEnter2D, InterpolationMode2D, Joint2D, JointKind2D,
-    Physics2DSettings, PhysicsSimulationMode2D, Position, RigidBody2D, RigidBodyType2D, Rotation,
-    Scale, ScriptAttachment, ScriptLanguageKind, ScriptStack, TransformDirty, Velocity2D,
+    Collider2D, ColliderShape2D, CollisionEnter2D, EntityGuid, InterpolationMode2D, Joint2D,
+    JointKind2D, Physics2DSettings, PhysicsSimulationMode2D, Position, RigidBody2D,
+    RigidBodyType2D, Rotation, Scale, ScriptAttachment, ScriptLanguageKind, ScriptStack,
+    TransformDirty, Velocity2D,
 };
 use ae_scripting::{Physics2DReadCache, Physics2DScriptCommand, ScriptManager, ScriptTickInputs};
 use ae_scripting_rhai::RhaiBackend;
@@ -347,4 +348,144 @@ fn on_collision_enter(e, other, _normal, _impulse) {
             .is_none()
     );
     let _ = &mut mover;
+}
+
+#[test]
+fn test_debug_ray_recording_and_play_edit_reset_restores_clean_curr_isometry() {
+    let mut core = CoreWorld::new();
+    let settings = Physics2DSettings::default();
+    core.resources.insert(settings.clone());
+
+    let anchor_guid = EntityGuid(501);
+    let anchor = core.world.spawn((
+        anchor_guid,
+        Position {
+            x: 0.0,
+            y: 4.0,
+            z: 0.0,
+        },
+        RigidBody2D {
+            body_type: RigidBodyType2D::Fixed,
+            ..Default::default()
+        },
+        Collider2D::default(),
+    ));
+    let mover = core.world.spawn((
+        Position {
+            x: 0.0,
+            y: 1.0,
+            z: 0.0,
+        },
+        RigidBody2D::default(),
+        Velocity2D::default(),
+        Collider2D::default(),
+        Joint2D {
+            connected_entity: Some(anchor_guid),
+            break_force: Some(1.0),
+            kind: JointKind2D::Distance {
+                local_anchor_a: [0.0, 0.0],
+                local_anchor_b: [0.0, 0.0],
+                min_distance: 3.0,
+                max_distance: 3.0,
+                is_rope: false,
+                auto_configure_distance: false,
+            },
+            ..Default::default()
+        },
+    ));
+
+    let mut p2d = Physics2DRuntimeState::new();
+    let mut mgr = ScriptManager::new();
+    p2d.set_record_debug_rays(true);
+    p2d.worlds.main_mut().sync_ecs(&mut core.world, &settings);
+
+    // Execute script query inside scope -> ray must be recorded onto debug snapshot.
+    p2d.begin_script_scope(&core.world, &settings, &mut mgr);
+    {
+        let cache = mgr
+            .extensions()
+            .get::<Physics2DReadCache>()
+            .expect("read cache");
+        let backend = cache.query_backend().expect("query backend");
+        let hit = backend.raycast_2d(
+            [0.0, 6.0],
+            [0.0, -1.0],
+            10.0,
+            ae_scripting::Physics2DQueryFilter::default(),
+        );
+        assert!(hit.is_some());
+    }
+    p2d.end_script_scope(
+        &mut core.world,
+        &settings,
+        &mut core.event_bus,
+        1.0 / 60.0,
+        &mut mgr,
+    );
+
+    let mut dbg_snap = ae_2d::physics::Physics2DDebugSnapshot::default();
+    let dbg_opts = ae_2d::physics::Physics2DDebugOptions {
+        show_query_rays: true,
+        show_all_colliders: true,
+        ..Default::default()
+    };
+    p2d.extract_debug_snapshot(&dbg_opts, &mut dbg_snap);
+    assert_eq!(dbg_snap.rays.len(), 1);
+    assert!(dbg_snap.rays[0].hit_point.is_some());
+
+    // Step Play mode so mover displaces and joint breaks under load.
+    let mut state_mgr = ae_state::StateManager::new();
+    let mut cmd_buf = ae_ecs::EntityCommandBuffer::new();
+    for _ in 0..8 {
+        p2d.step_single_fixed_2d(&mut core, &settings, &mut mgr, &mut state_mgr, &mut cmd_buf);
+    }
+    let broken_in_play = core
+        .world
+        .inspect::<Joint2D, _>(mover, |j| j.broken)
+        .unwrap_or(false);
+    assert!(
+        broken_in_play,
+        "high gravity drop must break low break_force joint"
+    );
+
+    // Simulate Edit restoration of component values followed by reset_for_mode_transition.
+    let _ = core.world.insert_one(
+        mover,
+        Position {
+            x: 0.0,
+            y: 1.0,
+            z: 0.0,
+        },
+    );
+    let _ = core.world.mutate::<Joint2D, _>(mover, |j| {
+        j.broken = false;
+    });
+    p2d.reset_for_mode_transition(&mut core.world, mgr.extensions_mut());
+
+    p2d.extract_debug_snapshot(&dbg_opts, &mut dbg_snap);
+    assert!(
+        dbg_snap.rays.is_empty(),
+        "reset must clear transient debug rays"
+    );
+    assert_eq!(
+        dbg_snap.joints.len(),
+        1,
+        "unbroken joint must re-materialize after reset"
+    );
+    let rb_h = p2d
+        .worlds
+        .main()
+        .ecs_sync
+        .body_handle(mover.to_bits().get())
+        .expect("body");
+    let y = p2d
+        .worlds
+        .main()
+        .rigid_body_set
+        .get(rb_h)
+        .expect("rb")
+        .translation()
+        .y;
+    assert!((y - 1.0).abs() < 1e-4);
+    let _ = anchor;
 }

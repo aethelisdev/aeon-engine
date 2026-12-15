@@ -25,10 +25,20 @@ pub struct EditorGizmos {
     pub renderer: ae_gizmos_render::GizmoRenderer,
     /// Editor sprite/light/camera icon billboard system targeting Pass 3 `editor_overlays`.
     pub billboards: ae_gizmos_render::BillboardSystem,
-    /// Wireframe debug collider line renderer targeting Pass 1 depth-tested `overlays`.
+    /// Wireframe debug collider line renderer targeting Pass 1 depth-tested `overlays` (or 2D pass).
     pub debug: ae_gizmos_render::DebugRenderer,
     /// Render target format currently bound by `debug`'s pipeline (3D HDR vs 2D surface).
     debug_format: wgpu::TextureFormat,
+    /// Depth attachment format bound by `debug`'s pipeline (`None` for 2D overlay passes).
+    debug_depth: Option<wgpu::TextureFormat>,
+    /// MSAA sample count currently bound by `debug`'s pipeline (`1` for 2D, `scene_msaa` for 3D).
+    debug_msaa: u32,
+    /// Authoritative `curr_isometry` 2D Physics Debugger toggles and selection filters.
+    pub physics_2d_debug: ae_2d::physics::Physics2DDebugOptions,
+    /// Reusable CPU snapshot extracted from `Physics2DWorld` (`curr_isometry`) for 2D debugging.
+    pub physics_2d_snapshot: ae_2d::physics::Physics2DDebugSnapshot,
+    /// Interactive 2D vertex & joint-anchor gizmo handles for Edit-mode viewport manipulation.
+    pub physics_2d_handles: ae_gizmos::Physics2DGizmoTool,
     /// Enables Edit-mode 3D root-motion trajectory wireframe visualization.
     pub root_motion_preview: bool,
     /// Authored clip snapshot providing `RootMotionTrack` + `WarpWindowAsset` preview data.
@@ -55,7 +65,10 @@ impl EditorGizmos {
         overlay_msaa: u32,
         debug_format: wgpu::TextureFormat,
         scene_msaa: u32,
+        is_2d: bool,
     ) -> Self {
+        let debug_depth = (!is_2d).then_some(wgpu::TextureFormat::Depth32Float);
+        let debug_msaa = if is_2d { 1 } else { scene_msaa.max(1) };
         Self {
             transform: ae_gizmos::TransformGizmo::new(),
             renderer: ae_gizmos_render::GizmoRenderer::new(device, surface_format, overlay_msaa),
@@ -65,8 +78,18 @@ impl EditorGizmos {
                 surface_format,
                 overlay_msaa,
             ),
-            debug: ae_gizmos_render::DebugRenderer::new(device, debug_format, scene_msaa),
+            debug: ae_gizmos_render::DebugRenderer::new_with_depth(
+                device,
+                debug_format,
+                debug_depth,
+                debug_msaa,
+            ),
             debug_format,
+            debug_depth,
+            debug_msaa,
+            physics_2d_debug: ae_2d::physics::Physics2DDebugOptions::default(),
+            physics_2d_snapshot: ae_2d::physics::Physics2DDebugSnapshot::default(),
+            physics_2d_handles: ae_gizmos::Physics2DGizmoTool::new(),
             root_motion_preview: true,
             root_motion_clip: None,
             root_motion_scrub_norm: 0.0,
@@ -76,17 +99,28 @@ impl EditorGizmos {
         }
     }
 
-    /// Rebuilds the debug wireframe pipeline only if the target color format changed (2D vs 3D).
+    /// Rebuilds the debug wireframe pipeline when color format, depth format, or MSAA samples change.
     pub fn ensure_debug_format(
         &mut self,
         device: &wgpu::Device,
         target_format: wgpu::TextureFormat,
+        depth_format: Option<wgpu::TextureFormat>,
         msaa_samples: u32,
     ) {
-        if self.debug_format != target_format {
-            self.debug
-                .rebuild_pipeline(device, target_format, msaa_samples);
+        let target_msaa = msaa_samples.max(1);
+        if self.debug_format != target_format
+            || self.debug_depth != depth_format
+            || self.debug_msaa != target_msaa
+        {
+            self.debug.rebuild_pipeline_with_depth(
+                device,
+                target_format,
+                depth_format,
+                target_msaa,
+            );
             self.debug_format = target_format;
+            self.debug_depth = depth_format;
+            self.debug_msaa = target_msaa;
         }
     }
 
@@ -97,15 +131,19 @@ impl EditorGizmos {
         surface_format: wgpu::TextureFormat,
         overlay_msaa: u32,
         debug_format: wgpu::TextureFormat,
-        scene_msaa: u32,
+        depth_format: Option<wgpu::TextureFormat>,
+        debug_msaa: u32,
     ) {
+        let target_msaa = debug_msaa.max(1);
         self.renderer
             .rebuild_pipeline(device, surface_format, overlay_msaa);
         self.billboards
             .rebuild_pipeline(device, surface_format, overlay_msaa);
         self.debug
-            .rebuild_pipeline(device, debug_format, scene_msaa);
+            .rebuild_pipeline_with_depth(device, debug_format, depth_format, target_msaa);
         self.debug_format = debug_format;
+        self.debug_depth = depth_format;
+        self.debug_msaa = target_msaa;
     }
 }
 
@@ -229,11 +267,14 @@ impl EditorSession {
             render_state.editor_overlay_msaa_samples(),
             debug_format,
             render_state.post_process.msaa_samples,
+            cli_args.mode.is_2d(),
         );
 
         let mut core = CoreWorld::new();
         if cli_args.mode == ae_2d::mode::ActiveDimensionMode::Mode2D {
             ae_scene::spawn_default_2d_scene(&mut core.world);
+            core.resources
+                .insert(ae_plugin_api::Physics2DSettings::default());
         } else {
             ae_scene::spawn_default_3d_scene(&mut core.world);
         }

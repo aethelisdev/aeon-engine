@@ -4,13 +4,16 @@
 //! Zero-clone `Sync` bridge adapting [`ae_2d::physics::Physics2DWorld`] spatial queries onto
 //! [`ae_scripting::Physics2DQueryBackend`] while script callbacks execute in `Mode2D`.
 
-use ae_2d::physics::{ContactFilter2D, Hit2D, Physics2DWorld, ShapeSweep2D};
+use ae_2d::physics::{ContactFilter2D, Hit2D, Physics2DDebugRay, Physics2DWorld, ShapeSweep2D};
 use ae_ecs::Entity;
 use ae_physics::glam::Vec2;
 use ae_plugin_api::Physics2DSettings;
 use ae_scripting::{
     Physics2DOverlapHit, Physics2DQueryBackend, Physics2DQueryFilter, Physics2DRayHit,
 };
+use std::sync::Mutex;
+
+const DEFAULT_DEBUG_RAY_TTL_FRAMES: u8 = 8;
 
 /// Owned `(Physics2DWorld, Physics2DSettings)` pair temporarily swapped with
 /// [`ae_2d::physics::PhysicsWorld2DSet::main_mut`] during script execution (`0` clones).
@@ -18,6 +21,27 @@ use ae_scripting::{
 pub(super) struct Physics2DQueryContainer {
     pub world: Physics2DWorld,
     pub settings: Physics2DSettings,
+    pub record_debug_rays: bool,
+    pub recorded_rays: Mutex<Vec<Physics2DDebugRay>>,
+}
+
+impl Physics2DQueryContainer {
+    fn push_debug_ray(&self, origin: [f32; 2], fallback_end: [f32; 2], hit: Option<&Hit2D>) {
+        if !self.record_debug_rays {
+            return;
+        }
+        let end = hit.map_or(fallback_end, |h| [h.point.x, h.point.y]);
+        let entry = Physics2DDebugRay {
+            origin,
+            end,
+            hit_point: hit.map(|h| [h.point.x, h.point.y]),
+            hit_normal: hit.map(|h| [h.normal.x, h.normal.y]),
+            ttl_frames: DEFAULT_DEBUG_RAY_TTL_FRAMES,
+        };
+        if let Ok(mut buf) = self.recorded_rays.lock() {
+            buf.push(entry);
+        }
+    }
 }
 
 fn to_contact_filter(f: Physics2DQueryFilter) -> ContactFilter2D {
@@ -55,15 +79,27 @@ impl Physics2DQueryBackend for Physics2DQueryContainer {
         max_distance: f32,
         filter: Physics2DQueryFilter,
     ) -> Option<Physics2DRayHit> {
-        self.world
-            .raycast_2d(
-                Vec2::new(origin[0], origin[1]),
-                Vec2::new(direction[0], direction[1]),
-                max_distance,
-                &to_contact_filter(filter),
-                &self.settings,
-            )
-            .map(to_ray_hit)
+        let hit = self.world.raycast_2d(
+            Vec2::new(origin[0], origin[1]),
+            Vec2::new(direction[0], direction[1]),
+            max_distance,
+            &to_contact_filter(filter),
+            &self.settings,
+        );
+        if self.record_debug_rays {
+            let dir = Vec2::new(direction[0], direction[1]).normalize_or_zero();
+            let dist = if max_distance.is_finite() {
+                max_distance.max(0.0)
+            } else {
+                0.0
+            };
+            self.push_debug_ray(
+                origin,
+                [origin[0] + dir.x * dist, origin[1] + dir.y * dist],
+                hit.as_ref(),
+            );
+        }
+        hit.map(to_ray_hit)
     }
 
     fn linecast_2d(
@@ -72,14 +108,14 @@ impl Physics2DQueryBackend for Physics2DQueryContainer {
         end: [f32; 2],
         filter: Physics2DQueryFilter,
     ) -> Option<Physics2DRayHit> {
-        self.world
-            .linecast_2d(
-                Vec2::new(start[0], start[1]),
-                Vec2::new(end[0], end[1]),
-                &to_contact_filter(filter),
-                &self.settings,
-            )
-            .map(to_ray_hit)
+        let hit = self.world.linecast_2d(
+            Vec2::new(start[0], start[1]),
+            Vec2::new(end[0], end[1]),
+            &to_contact_filter(filter),
+            &self.settings,
+        );
+        self.push_debug_ray(start, end, hit.as_ref());
+        hit.map(to_ray_hit)
     }
 
     fn circle_cast_2d(
@@ -90,16 +126,28 @@ impl Physics2DQueryBackend for Physics2DQueryContainer {
         max_distance: f32,
         filter: Physics2DQueryFilter,
     ) -> Option<Physics2DRayHit> {
-        self.world
-            .circle_cast_2d(
-                Vec2::new(origin[0], origin[1]),
-                radius,
-                Vec2::new(direction[0], direction[1]),
-                max_distance,
-                &to_contact_filter(filter),
-                &self.settings,
-            )
-            .map(to_ray_hit)
+        let hit = self.world.circle_cast_2d(
+            Vec2::new(origin[0], origin[1]),
+            radius,
+            Vec2::new(direction[0], direction[1]),
+            max_distance,
+            &to_contact_filter(filter),
+            &self.settings,
+        );
+        if self.record_debug_rays {
+            let dir = Vec2::new(direction[0], direction[1]).normalize_or_zero();
+            let dist = if max_distance.is_finite() {
+                max_distance.max(0.0)
+            } else {
+                0.0
+            };
+            self.push_debug_ray(
+                origin,
+                [origin[0] + dir.x * dist, origin[1] + dir.y * dist],
+                hit.as_ref(),
+            );
+        }
+        hit.map(to_ray_hit)
     }
 
     fn box_cast_2d(
@@ -111,19 +159,31 @@ impl Physics2DQueryBackend for Physics2DQueryContainer {
         max_distance: f32,
         filter: Physics2DQueryFilter,
     ) -> Option<Physics2DRayHit> {
-        self.world
-            .box_cast_2d(
-                Vec2::new(half_extents[0], half_extents[1]),
-                ShapeSweep2D::new(
-                    Vec2::new(origin[0], origin[1]),
-                    Vec2::new(direction[0], direction[1]),
-                    max_distance,
-                )
-                .with_angle(angle_rad),
-                &to_contact_filter(filter),
-                &self.settings,
+        let hit = self.world.box_cast_2d(
+            Vec2::new(half_extents[0], half_extents[1]),
+            ShapeSweep2D::new(
+                Vec2::new(origin[0], origin[1]),
+                Vec2::new(direction[0], direction[1]),
+                max_distance,
             )
-            .map(to_ray_hit)
+            .with_angle(angle_rad),
+            &to_contact_filter(filter),
+            &self.settings,
+        );
+        if self.record_debug_rays {
+            let dir = Vec2::new(direction[0], direction[1]).normalize_or_zero();
+            let dist = if max_distance.is_finite() {
+                max_distance.max(0.0)
+            } else {
+                0.0
+            };
+            self.push_debug_ray(
+                origin,
+                [origin[0] + dir.x * dist, origin[1] + dir.y * dist],
+                hit.as_ref(),
+            );
+        }
+        hit.map(to_ray_hit)
     }
 
     fn overlap_point_2d(

@@ -32,9 +32,10 @@ pub struct LeftClickPressParams<'a> {
     pub is_point_over_ui: &'a dyn Fn([f32; 2]) -> bool,
     pub is_edit_mode: bool,
     pub input: &'a InputManager,
+    pub physics_2d_handles: Option<&'a mut ae_gizmos::Physics2DGizmoTool>,
 }
 
-/// Handles left-click press in Edit Mode — initiates gizmo drag or entity selection.
+/// Handles left-click press in Edit Mode — initiates gizmo/2D-handle drag or entity selection.
 pub fn on_left_click_pressed(
     editor: &mut EditorState,
     camera: &ae_camera::Camera,
@@ -50,6 +51,7 @@ pub fn on_left_click_pressed(
         is_point_over_ui,
         is_edit_mode,
         input,
+        physics_2d_handles,
     } = params;
 
     if !is_edit_mode {
@@ -68,7 +70,39 @@ pub fn on_left_click_pressed(
     };
 
     let mut gizmo_drag_started = false;
-    if let Some(&selected_ent) = editor.selected_entities.first() {
+    if editor.is_2d
+        && let Some(tool) = physics_2d_handles
+        && let Some(world_xy) =
+            super::physics_2d_handles::screen_to_world_2d_z0(camera, local_size, local_mx, local_my)
+    {
+        let pick_r =
+            super::physics_2d_handles::ortho_handle_half_size(camera, local_size.1 as f32) * 1.6;
+        if let Some(hit) = tool.begin_drag(world_xy, pick_r) {
+            gizmo_drag_started = true;
+            editor.gizmo_dragging = true;
+            editor.current_edit_snapshots.clear();
+            let target_bits = match hit.kind {
+                ae_gizmos::Physics2DHandleKind::ColliderVertex { entity_bits, .. }
+                | ae_gizmos::Physics2DHandleKind::JointAnchorA { entity_bits }
+                | ae_gizmos::Physics2DHandleKind::JointAnchorB { entity_bits } => entity_bits,
+            };
+            if let Some(ent) = ae_ecs::Entity::from_bits(target_bits) {
+                editor.current_edit_snapshots.insert(
+                    ent,
+                    crate::undo_redo::EntitySnapshot::capture_with_registry(
+                        world,
+                        ent,
+                        editor.component_registry,
+                    ),
+                );
+            }
+        }
+    }
+
+    if !gizmo_drag_started
+        && !editor.is_2d
+        && let Some(&selected_ent) = editor.selected_entities.first()
+    {
         let gizmo_world_pos = ae_transform::world_translation_for_entity(world, selected_ent);
 
         if let Some(pos) = gizmo_world_pos {
@@ -208,10 +242,11 @@ pub fn try_select_entity(
             Option<&Scale>,
             Option<&ae_plugin_api::Shape>,
             Option<&ae_plugin_api::Collider>,
+            Option<&ae_plugin_api::Collider2D>,
             Option<&ae_plugin_api::BoundingBox>,
         )>();
 
-        for (ent, gt, pos, rot, scale, shape_opt, col_opt, bbox) in query.iter() {
+        for (ent, gt, pos, rot, scale, shape_opt, col_opt, col2d_opt, bbox) in query.iter() {
             let model = ae_transform::resolve_world_matrix(gt, pos, rot, scale);
             let (min, max) = if let Some(b) = bbox {
                 (b.min, b.max)
@@ -240,6 +275,8 @@ pub fn try_select_entity(
                     ),
                     _ => ([-0.5; 3], [0.5; 3]),
                 }
+            } else if let Some(col2d) = col2d_opt {
+                collider_2d_local_bounds(col2d)
             } else {
                 ([-0.5; 3], [0.5; 3])
             };
@@ -298,9 +335,10 @@ pub struct LeftClickReleaseParams<'a> {
     pub last_viewport_rect: ae_camera::ViewportRect,
     pub scale_factor: f32,
     pub is_edit_mode: bool,
+    pub physics_2d_handles: Option<&'a mut ae_gizmos::Physics2DGizmoTool>,
 }
 
-/// Handles left-click release — finalizes gizmo drag and commits undo history.
+/// Handles left-click release — finalizes gizmo/2D-handle drag and commits undo history.
 pub fn on_left_click_released(
     editor: &mut EditorState,
     camera: &ae_camera::Camera,
@@ -314,9 +352,27 @@ pub fn on_left_click_released(
         last_viewport_rect,
         scale_factor,
         is_edit_mode,
+        physics_2d_handles,
     } = params;
 
     if editor.gizmo_dragging && is_edit_mode {
+        if let Some(tool) = physics_2d_handles
+            && tool.is_dragging()
+        {
+            if let Some(kind) = tool.active_target() {
+                let target_bits = match kind {
+                    ae_gizmos::Physics2DHandleKind::ColliderVertex { entity_bits, .. }
+                    | ae_gizmos::Physics2DHandleKind::JointAnchorA { entity_bits }
+                    | ae_gizmos::Physics2DHandleKind::JointAnchorB { entity_bits } => entity_bits,
+                };
+                if let Some(ent) = ae_ecs::Entity::from_bits(target_bits) {
+                    crate::history::commit_undo_history(editor, world, ent);
+                }
+            }
+            tool.end_drag();
+            editor.gizmo_dragging = false;
+            return;
+        }
         let (mx, my) = input.cursor_pos();
         let (local_mx, local_my, local_size) =
             map_window_to_viewport(mx, my, window_size, last_viewport_rect, scale_factor);
@@ -349,6 +405,98 @@ pub fn on_left_click_released(
             crate::history::commit_undo_history(editor, world, sel);
         }
         editor.gizmo_dragging = false;
+    }
+}
+
+fn collider_2d_local_bounds(col: &ae_plugin_api::Collider2D) -> ([f32; 3], [f32; 3]) {
+    let (mut min_xy, mut max_xy) = shape_2d_bounds(&col.shape);
+    min_xy[0] += col.offset[0];
+    max_xy[0] += col.offset[0];
+    min_xy[1] += col.offset[1];
+    max_xy[1] += col.offset[1];
+    ([min_xy[0], min_xy[1], -0.25], [max_xy[0], max_xy[1], 0.25])
+}
+
+fn shape_2d_bounds(shape: &ae_plugin_api::ColliderShape2D) -> ([f32; 2], [f32; 2]) {
+    match shape {
+        ae_plugin_api::ColliderShape2D::Cuboid {
+            half_extents,
+            edge_radius,
+        } => {
+            let hx = half_extents[0].abs() + edge_radius.max(0.0);
+            let hy = half_extents[1].abs() + edge_radius.max(0.0);
+            ([-hx, -hy], [hx, hy])
+        }
+        ae_plugin_api::ColliderShape2D::Circle {
+            radius,
+            edge_radius,
+        } => {
+            let r = radius.abs() + edge_radius.max(0.0);
+            ([-r, -r], [r, r])
+        }
+        ae_plugin_api::ColliderShape2D::Capsule {
+            half_height,
+            radius,
+            horizontal,
+            edge_radius,
+        } => {
+            let r = radius.abs() + edge_radius.max(0.0);
+            let hh = half_height.abs();
+            if *horizontal {
+                ([-(hh + r), -r], [hh + r, r])
+            } else {
+                ([-r, -(hh + r)], [r, hh + r])
+            }
+        }
+        ae_plugin_api::ColliderShape2D::Segment { a, b, edge_radius } => {
+            let r = edge_radius.max(0.0);
+            (
+                [a[0].min(b[0]) - r, a[1].min(b[1]) - r],
+                [a[0].max(b[0]) + r, a[1].max(b[1]) + r],
+            )
+        }
+        ae_plugin_api::ColliderShape2D::Triangle {
+            a,
+            b,
+            c,
+            edge_radius,
+        } => {
+            let r = edge_radius.max(0.0);
+            (
+                [a[0].min(b[0]).min(c[0]) - r, a[1].min(b[1]).min(c[1]) - r],
+                [a[0].max(b[0]).max(c[0]) + r, a[1].max(b[1]).max(c[1]) + r],
+            )
+        }
+        ae_plugin_api::ColliderShape2D::ConvexPolygon {
+            points,
+            edge_radius,
+        }
+        | ae_plugin_api::ColliderShape2D::Polygon {
+            points,
+            edge_radius,
+        }
+        | ae_plugin_api::ColliderShape2D::Polyline {
+            vertices: points,
+            edge_radius,
+            ..
+        } => {
+            let Some(first) = points.first() else {
+                return ([-0.5, -0.5], [0.5, 0.5]);
+            };
+            let mut min_x = first[0];
+            let mut max_x = first[0];
+            let mut min_y = first[1];
+            let mut max_y = first[1];
+            for p in points {
+                min_x = min_x.min(p[0]);
+                max_x = max_x.max(p[0]);
+                min_y = min_y.min(p[1]);
+                max_y = max_y.max(p[1]);
+            }
+            let r = edge_radius.max(0.0);
+            ([min_x - r, min_y - r], [max_x + r, max_y + r])
+        }
+        _ => ([-0.5, -0.5], [0.5, 0.5]),
     }
 }
 

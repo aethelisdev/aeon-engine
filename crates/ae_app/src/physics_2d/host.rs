@@ -32,6 +32,7 @@ pub struct Physics2DRuntimeState {
     pub worlds: PhysicsWorld2DSet,
     query_container: Arc<Physics2DQueryContainer>,
     last_settings: Physics2DSettings,
+    record_debug_rays: bool,
 }
 
 impl Default for Physics2DRuntimeState {
@@ -48,7 +49,22 @@ impl Physics2DRuntimeState {
             worlds: PhysicsWorld2DSet::default(),
             query_container: Arc::new(Physics2DQueryContainer::default()),
             last_settings: Physics2DSettings::default(),
+            record_debug_rays: false,
         }
+    }
+
+    /// Enables or disables recording of script spatial ray/cast traces into `Physics2DWorld::debug_rays`.
+    pub const fn set_record_debug_rays(&mut self, enabled: bool) {
+        self.record_debug_rays = enabled;
+    }
+
+    /// Extracts an authoritative `curr_isometry` debug snapshot from the main 2D physics world.
+    pub fn extract_debug_snapshot(
+        &self,
+        options: &ae_2d::physics::Physics2DDebugOptions,
+        out: &mut ae_2d::physics::Physics2DDebugSnapshot,
+    ) {
+        ae_2d::physics::extract_debug_snapshot_2d(self.worlds.main(), options, out);
     }
 
     /// Reads active [`Physics2DSettings`] from ECS resources, falling back to last known/default.
@@ -141,6 +157,10 @@ impl Physics2DRuntimeState {
         if let Some(container) = Arc::get_mut(&mut self.query_container) {
             core::mem::swap(&mut container.world, self.worlds.main_mut());
             container.settings = settings.clone();
+            container.record_debug_rays = self.record_debug_rays;
+            if let Ok(mut buf) = container.recorded_rays.lock() {
+                buf.clear();
+            }
             cache.set_query_backend(Some(Arc::clone(&self.query_container) as Arc<_>));
         }
     }
@@ -163,6 +183,12 @@ impl Physics2DRuntimeState {
         }
         if let Some(container) = Arc::get_mut(&mut self.query_container) {
             core::mem::swap(&mut container.world, self.worlds.main_mut());
+            if let Ok(mut buf) = container.recorded_rays.lock() {
+                let main = self.worlds.main_mut();
+                for ray in buf.drain(..) {
+                    main.record_debug_ray(ray);
+                }
+            }
         }
 
         let cmds = script_manager.drain_extension_commands::<Physics2DScriptCommand>();
@@ -366,11 +392,13 @@ impl Physics2DRuntimeState {
         let p_t0 = std::time::Instant::now();
         {
             let main = self.worlds.main_mut();
+            main.tick_debug_rays();
             main.sync_ecs(&mut core.world, settings);
             main.step_ecs(&mut core.world, settings, core.time.fixed_time_step);
             main.drain_physics_events_to_bus(&mut core.event_bus);
         }
         let physics_ms = p_t0.elapsed().as_secs_f32() * 1000.0;
+        self.worlds.main_mut().last_step_ms = physics_ms;
 
         let s_t0 = std::time::Instant::now();
         state_manager.fixed_update(

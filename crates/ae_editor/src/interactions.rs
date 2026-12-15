@@ -4,9 +4,11 @@
 //! 3D Viewport Interaction System — Modular input, raycast selection, gizmo dragging, and camera operations.
 
 pub mod gizmo_drag;
+pub mod physics_2d_handles;
 pub mod selection;
 pub mod viewport;
 
 pub use gizmo_drag::*;
+pub use physics_2d_handles::*;
 pub use selection::*;
 pub use viewport::*;

@@ -152,6 +152,48 @@ pub fn undo_batch(editor: &mut EditorState, world: &mut ae_ecs::World, batch: Ve
     crate::history::undo(editor, world);
 }
 
+/// Automatically aligns `Joint2D` `local_anchor_b` (and auto-distance / relative offsets) in
+/// world space for `entity`, pushing an atomic `Command::Modify` onto editor undo history.
+pub fn auto_configure_selected_joint_2d(
+    world: &mut ae_ecs::World,
+    editor: &mut EditorState,
+    entity: ae_ecs::Entity,
+) -> bool {
+    let Some(tf_a) = ae_2d_physics::resolve_entity_planar_transform(world, entity) else {
+        return false;
+    };
+    let Ok(before) = world.inspect::<ae_plugin_api::Joint2D, _>(entity, Clone::clone) else {
+        return false;
+    };
+    let tf_b = before
+        .connected_entity
+        .and_then(|guid| crate::interactions::find_entity_by_guid(world, guid))
+        .and_then(|target_ent| ae_2d_physics::resolve_entity_planar_transform(world, target_ent));
+
+    let mut updated = before.clone();
+    if !ae_2d_physics::auto_configure_joint_connected_anchor_ecs(&mut updated, tf_a, tf_b) {
+        return false;
+    }
+    let old_bytes = postcard::to_stdvec(&before).unwrap_or_default();
+    let new_bytes = postcard::to_stdvec(&updated).unwrap_or_default();
+    let _ = world.insert_one(entity, updated);
+    if old_bytes != new_bytes {
+        crate::history::push_undo(
+            editor,
+            Command::Modify(
+                entity,
+                crate::undo_redo::Property::Component {
+                    type_name: "Joint2D".to_string(),
+                    old_data: old_bytes,
+                    new_data: new_bytes,
+                },
+            ),
+        );
+        editor.redo_stack.clear();
+    }
+    true
+}
+
 /// Captures world and camera snapshots prior to entering Play mode.
 pub fn begin_play_session(
     editor: &mut EditorState,
@@ -171,5 +213,97 @@ pub fn end_play_session(
     editor.restore_scene(world);
     if let Some(cam_backup) = editor.camera_backup.take() {
         *camera = cam_backup;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_plugin_api::{EntityGuid, Joint2D, JointKind2D, RigidBody2D, Velocity2D};
+
+    #[test]
+    fn test_play_edit_session_restores_2d_physics_components_and_auto_anchor_undo() {
+        let mut world = ae_ecs::World::new();
+        let mut editor = EditorState::default();
+
+        let anchor_guid = EntityGuid(90);
+        let _partner = world.spawn((
+            anchor_guid,
+            Position {
+                x: 6.0,
+                y: 2.0,
+                z: 0.0,
+            },
+        ));
+        let mover = world.spawn((
+            Position {
+                x: 1.0,
+                y: 2.0,
+                z: 0.0,
+            },
+            RigidBody2D::default(),
+            Velocity2D {
+                linear: [0.0, 0.0],
+                angular: 0.0,
+            },
+            Joint2D {
+                connected_entity: Some(anchor_guid),
+                auto_configure_connected_anchor: true,
+                kind: JointKind2D::Spring {
+                    local_anchor_a: [1.0, 0.0],
+                    local_anchor_b: [99.0, 99.0],
+                    rest_length: 1.0,
+                    frequency_hz: 4.0,
+                    damping_ratio: 0.5,
+                    auto_configure_distance: true,
+                },
+                ..Default::default()
+            },
+        ));
+
+        assert!(auto_configure_selected_joint_2d(
+            &mut world,
+            &mut editor,
+            mover
+        ));
+        let j_aligned = world.get_cloned::<Joint2D>(mover).unwrap();
+        let JointKind2D::Spring {
+            local_anchor_b,
+            rest_length,
+            ..
+        } = j_aligned.kind
+        else {
+            panic!("spring expected");
+        };
+        assert!((local_anchor_b[0] - (-4.0)).abs() < 1e-4 && local_anchor_b[1].abs() < 1e-4);
+        assert!(rest_length.abs() < 1e-4);
+        assert_eq!(editor.undo_stack.len(), 1);
+
+        let mut cam = ae_camera::Camera {
+            position: cgmath::Point3::new(0.0, 0.0, 10.0),
+            yaw: cgmath::Rad(0.0),
+            pitch: cgmath::Rad(0.0),
+            aspect: 16.0 / 9.0,
+            fovy: 45.0,
+            znear: 0.1,
+            zfar: 1000.0,
+            mode: ae_camera::ProjectionMode::Orthographic,
+            ortho_scale: 10.0,
+            target: cgmath::Point3::new(0.0, 0.0, 0.0),
+        };
+        begin_play_session(&mut editor, &world, &cam);
+
+        let _ = world.mutate::<Position, _>(mover, |p| p.y = -50.0);
+        let _ = world.mutate::<Velocity2D, _>(mover, |v| v.linear = [12.0, -30.0]);
+        let _ = world.mutate::<Joint2D, _>(mover, |j| j.broken = true);
+
+        end_play_session(&mut editor, &mut world, &mut cam);
+
+        assert!((world.get_copied::<Position>(mover).unwrap().y - 2.0).abs() < 1e-5);
+        assert_eq!(
+            world.get_copied::<Velocity2D>(mover).unwrap().linear,
+            [0.0, 0.0]
+        );
+        assert!(!world.get_cloned::<Joint2D>(mover).unwrap().broken);
     }
 }

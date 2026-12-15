@@ -122,6 +122,31 @@ pub fn commit_undo_history(
         {
             batch.push(Command::Modify(entity, Property::Scale(os, ns)));
         }
+
+        for type_name in ["Collider2D", "Joint2D"] {
+            let old_bytes = old_snap
+                .components
+                .iter()
+                .find(|c| c.type_name == type_name)
+                .map(|c| &c.data);
+            let new_bytes = new_snap
+                .components
+                .iter()
+                .find(|c| c.type_name == type_name)
+                .map(|c| &c.data);
+            if let (Some(ob), Some(nb)) = (old_bytes, new_bytes)
+                && ob != nb
+            {
+                batch.push(Command::Modify(
+                    entity,
+                    Property::Component {
+                        type_name: type_name.to_string(),
+                        old_data: ob.clone(),
+                        new_data: nb.clone(),
+                    },
+                ));
+            }
+        }
     }
 
     if !batch.is_empty() {

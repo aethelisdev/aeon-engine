@@ -41,10 +41,15 @@ impl EditorSession {
 
         self.sync_gizmo_orientation();
         if let Some(new_msaa) = self.render.render_state.apply_settings_changes() {
-            let debug_format = if self.render.is_2d() {
-                self.render.render_state.config.format
+            let is_2d = self.render.is_2d();
+            let (debug_format, debug_depth, debug_msaa) = if is_2d {
+                (self.render.render_state.config.format, None, 1)
             } else {
-                self.render.render_state.post_process.scene_format
+                (
+                    self.render.render_state.post_process.scene_format,
+                    Some(wgpu::TextureFormat::Depth32Float),
+                    new_msaa,
+                )
             };
             let overlay_msaa = self.render.render_state.editor_overlay_msaa_samples();
             self.gizmos.rebuild_for_msaa(
@@ -52,7 +57,8 @@ impl EditorSession {
                 self.render.render_state.config.format,
                 overlay_msaa,
                 debug_format,
-                new_msaa,
+                debug_depth,
+                debug_msaa,
             );
             self.render.rebuild_sprite_2d();
             self.window.profiler.skip_next_pacing_sample();
@@ -96,15 +102,20 @@ impl EditorSession {
         }
         let is_2d = prepared.is_2d;
         let render_enabled = prepared.render_enabled;
-        let debug_format = if is_2d {
-            self.render.render_state.config.format
+        let (debug_format, debug_depth, debug_msaa) = if is_2d {
+            (self.render.render_state.config.format, None, 1)
         } else {
-            self.render.render_state.post_process.scene_format
+            (
+                self.render.render_state.post_process.scene_format,
+                Some(wgpu::TextureFormat::Depth32Float),
+                self.render.render_state.post_process.msaa_samples,
+            )
         };
         self.gizmos.ensure_debug_format(
             &self.render.render_state.device,
             debug_format,
-            self.render.render_state.post_process.msaa_samples,
+            debug_depth,
+            debug_msaa,
         );
 
         let has_gizmo_overlay = self.prepare_edit_gizmo_overlay(render_enabled, is_2d);
@@ -144,6 +155,9 @@ impl EditorSession {
                 &mut self.gizmos.root_motion_warp_scratch,
                 &mut self.gizmos.debug_lines_scratch,
             );
+            if is_2d {
+                self.populate_2d_physics_debug_and_handles(include_colliders);
+            }
             self.gizmos.debug.collect_lines_with_scripts(
                 ae_gizmos_render::DebugCollectParams {
                     device: &self.render.render_state.device,
@@ -154,7 +168,7 @@ impl EditorSession {
                     selected_entities: &self.editor.selected_entities[..],
                     show_all_colliders: self.editor.show_all_colliders,
                 },
-                include_colliders,
+                include_colliders && !is_2d,
                 &self.gizmos.debug_lines_scratch,
             );
             if include_colliders && !is_2d {
@@ -328,6 +342,53 @@ impl EditorSession {
         self.sync_play_cursor_grab();
         self.window.profiler.end_render();
         Ok(())
+    }
+
+    fn populate_2d_physics_debug_and_handles(&mut self, is_edit_mode: bool) {
+        let vp_rect = self.render.render_state.last_viewport_rect;
+        let vp_h = ((vp_rect.max_y - vp_rect.min_y) * self.ui.scale_factor()).max(64.0);
+        self.gizmos.physics_2d_debug.show_all_colliders = self.editor.show_all_colliders;
+        self.gizmos.physics_2d_debug.selected_entities.clear();
+        for &ent in &self.editor.selected_entities {
+            self.gizmos
+                .physics_2d_debug
+                .selected_entities
+                .insert(ent.to_bits().get());
+        }
+        self.sim
+            .physics_2d
+            .set_record_debug_rays(self.gizmos.physics_2d_debug.show_query_rays);
+        self.sim.physics_2d.extract_debug_snapshot(
+            &self.gizmos.physics_2d_debug,
+            &mut self.gizmos.physics_2d_snapshot,
+        );
+        ae_gizmos_render::emit_physics_2d_debug_lines(
+            &self.gizmos.physics_2d_snapshot,
+            &self.gizmos.physics_2d_debug,
+            0.0,
+            &mut self.gizmos.debug_lines_scratch,
+        );
+
+        if is_edit_mode {
+            if let Some(sel) = self.editor.primary_selected() {
+                ae_editor::interactions::populate_entity_2d_handles(
+                    &self.core.world,
+                    sel,
+                    &mut self.gizmos.physics_2d_handles,
+                );
+                let half_size =
+                    ae_editor::interactions::ortho_handle_half_size(&self.render.camera, vp_h);
+                self.gizmos.physics_2d_handles.emit_overlay_lines(
+                    &mut self.gizmos.debug_lines_scratch,
+                    half_size,
+                    0.02,
+                );
+            } else {
+                self.gizmos.physics_2d_handles.clear_handles();
+            }
+        } else {
+            self.gizmos.physics_2d_handles.clear_handles();
+        }
     }
 
     fn sync_gizmo_orientation(&mut self) {
