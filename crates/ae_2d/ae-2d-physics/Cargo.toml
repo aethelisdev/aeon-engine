@@ -29,5 +29,10 @@ thiserror = { workspace = true }
 default = []
 parallel-solver = ["rapier2d/parallel"]
 
+[[bench]]
+name = "physics_2d_bench"
+path = "benches/physics_2d_bench/main.rs"
+harness = false
+
 [lints]
 workspace = true
