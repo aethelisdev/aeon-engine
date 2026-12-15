@@ -462,22 +462,17 @@ impl MotionMatcherState {
         } else {
             0.0
         };
-        for ((joint_idx, prev_pos), observed) in feature_joints
-            .iter()
-            .zip(self.prev_bone_pos.iter_mut())
-            .zip(self.observed_bones.iter_mut())
-            .take(FEATURE_BONE_COUNT)
-        {
-            let pos = (*joint_idx)
+        for slot in 0..FEATURE_BONE_COUNT {
+            let pos = feature_joints[slot]
                 .filter(|&ji| ji < self.globals_scratch.len())
                 .map_or(Vec3::ZERO, |ji| self.globals_scratch[ji].w_axis.truncate());
             let vel = if self.has_prev_bones && inv_dt > 0.0 {
-                (pos - *prev_pos) * inv_dt
+                (pos - self.prev_bone_pos[slot]) * inv_dt
             } else {
                 Vec3::ZERO
             };
-            *prev_pos = pos;
-            *observed = MotionBoneFeature {
+            self.prev_bone_pos[slot] = pos;
+            self.observed_bones[slot] = MotionBoneFeature {
                 pos: if pos.is_finite() { pos } else { Vec3::ZERO },
                 vel: if vel.is_finite() { vel } else { Vec3::ZERO },
             };

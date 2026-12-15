@@ -4,7 +4,6 @@
 //! GPU-aligned skeletal bind vertices (`GpuSkinVertex`), morph target displacement buffers
 //! (`MorphTargetSet` / `GpuMorphDelta`), and CPU fallback parity evaluators.
 
-use crate::skinning::accumulate_skin_matrix;
 use crate::tangent::orthonormalize_tangent;
 use crate::vertex::{SkinVertex, Vertex};
 
@@ -198,7 +197,15 @@ pub fn apply_morphs_and_skinning_cpu(
                 let w = src.joint_weights;
                 let total_w = w[0] + w[1] + w[2] + w[3];
                 if total_w.is_finite() && total_w >= 0.001 {
-                    let skin_mat = accumulate_skin_matrix(src.joint_indices, w, pal);
+                    let mut skin_mat = glam::Mat4::ZERO;
+                    for slot in 0..4 {
+                        let j_idx = src.joint_indices[slot] as usize;
+                        let mat = pal
+                            .matrices
+                            .get(j_idx)
+                            .map_or(glam::Mat4::IDENTITY, |m| m.to_mat4());
+                        skin_mat += mat * w[slot];
+                    }
                     (
                         skin_mat.transform_point3(pos),
                         skin_mat.transform_vector3(norm).normalize_or_zero(),

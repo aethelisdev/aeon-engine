@@ -1,0 +1,53 @@
+# Crate-local Clippy configuration for ae-2d-physics
+# Preserves root safety guardrails and enforces libm deterministic transcendental math.
+
+disallowed-methods = [
+    # Root guardrails: RefCell runtime mutation bypasses & heap leaks
+    { path = "core::cell::RefCell::borrow_mut", reason = "Runtime borrow mutation via RefCell::borrow_mut is strictly prohibited. Pass explicit &mut references or decouple via event context." },
+    { path = "std::cell::RefCell::borrow_mut", reason = "Runtime borrow mutation via RefCell::borrow_mut is strictly prohibited. Pass explicit &mut references or decouple via event context." },
+    { path = "core::cell::RefCell::try_borrow_mut", reason = "Runtime borrow mutation via RefCell::try_borrow_mut is prohibited. Do not use runtime borrow workarounds." },
+    { path = "std::cell::RefCell::try_borrow_mut", reason = "Runtime borrow mutation via RefCell::try_borrow_mut is prohibited. Do not use runtime borrow workarounds." },
+    { path = "alloc::boxed::Box::leak", reason = "Fabricating 'static references via Box::leak is strictly prohibited. Manage lifetimes explicitly within resource scopes or arena allocators." },
+    { path = "std::boxed::Box::leak", reason = "Fabricating 'static references via Box::leak is strictly prohibited. Manage lifetimes explicitly within resource scopes or arena allocators." },
+
+    # Cross-architecture determinism: prohibit platform std libm trig/exponential calls
+    { path = "f32::sin", reason = "Use libm::sinf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::cos", reason = "Use libm::cosf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::tan", reason = "Use libm::tanf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::asin", reason = "Use libm::asinf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::acos", reason = "Use libm::acosf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::atan", reason = "Use libm::atanf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::atan2", reason = "Use libm::atan2f for deterministic cross-architecture 2D physics math." },
+    { path = "f32::sin_cos", reason = "Use libm::sincosf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::powf", reason = "Use libm::powf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::exp", reason = "Use libm::expf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::exp2", reason = "Use libm::exp2f for deterministic cross-architecture 2D physics math." },
+    { path = "f32::ln", reason = "Use libm::logf for deterministic cross-architecture 2D physics math." },
+    { path = "f32::log2", reason = "Use libm::log2f for deterministic cross-architecture 2D physics math." },
+    { path = "f32::log10", reason = "Use libm::log10f for deterministic cross-architecture 2D physics math." },
+    { path = "f32::hypot", reason = "Use libm::hypotf for deterministic cross-architecture 2D physics math." },
+    { path = "f64::sin", reason = "Use libm::sin for deterministic cross-architecture 2D physics math." },
+    { path = "f64::cos", reason = "Use libm::cos for deterministic cross-architecture 2D physics math." },
+    { path = "f64::tan", reason = "Use libm::tan for deterministic cross-architecture 2D physics math." },
+    { path = "f64::asin", reason = "Use libm::asin for deterministic cross-architecture 2D physics math." },
+    { path = "f64::acos", reason = "Use libm::acos for deterministic cross-architecture 2D physics math." },
+    { path = "f64::atan", reason = "Use libm::atan for deterministic cross-architecture 2D physics math." },
+    { path = "f64::atan2", reason = "Use libm::atan2 for deterministic cross-architecture 2D physics math." },
+    { path = "f64::sin_cos", reason = "Use libm::sincos for deterministic cross-architecture 2D physics math." },
+    { path = "f64::powf", reason = "Use libm::pow for deterministic cross-architecture 2D physics math." },
+    { path = "f64::exp", reason = "Use libm::exp for deterministic cross-architecture 2D physics math." },
+    { path = "f64::ln", reason = "Use libm::log for deterministic cross-architecture 2D physics math." },
+    { path = "f64::hypot", reason = "Use libm::hypot for deterministic cross-architecture 2D physics math." },
+]
+
+disallowed-types = [
+    # Interior mutability
+    { path = "core::cell::RefCell", reason = "RefCell introduces runtime panic risks and breaks deterministic ownership. Use arena handles, explicit ownership, or context passing." },
+    { path = "std::cell::RefCell", reason = "RefCell introduces runtime panic risks and breaks deterministic ownership. Use arena handles, explicit ownership, or context passing." },
+    { path = "core::cell::Cell", reason = "Hidden interior mutability via Cell is prohibited. Mutations must be explicit via &mut references." },
+    { path = "std::cell::Cell", reason = "Hidden interior mutability via Cell is prohibited. Mutations must be explicit via &mut references." },
+
+    # Single-threaded reference counting
+    { path = "alloc::rc::Rc", reason = "Rc is prohibited to prevent cyclic leaks and distributed ownership. Retain explicit hierarchical ownership." },
+    { path = "std::rc::Rc", reason = "Rc is prohibited to prevent cyclic leaks and distributed ownership. Retain explicit hierarchical ownership." },
+]

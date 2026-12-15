@@ -7,9 +7,24 @@ description = "High-performance Rapier2D physics simulation and collision system
 license = "MPL-2.0"
 
 [dependencies]
-rapier2d = "0.36.1"
+rapier2d = { version = "0.36.1", default-features = false, features = [
+    "dim2",
+    "f32",
+    "std",
+    "block-solver",
+    "enhanced-determinism",
+    "serde-serialize",
+] }
 glam = { workspace = true }
+libm = "0.2.16"
 log = "0.4.33"
+postcard = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+default = []
+parallel-solver = ["rapier2d/parallel"]
 
 [lints]
 workspace = true

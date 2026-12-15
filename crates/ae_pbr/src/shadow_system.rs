@@ -467,18 +467,12 @@ impl ShadowSystem {
             "Shadow Pass 3",
         ];
 
-        for (cascade_idx, ((&label, view), bind_group)) in pass_labels
-            .iter()
-            .zip(self.shadow_cascade_views.iter())
-            .zip(self.shadow_pass_bind_groups.iter())
-            .take(cascades)
-            .enumerate()
-        {
+        for cascade_idx in 0..cascades {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(label),
+                label: Some(pass_labels[cascade_idx]),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view,
+                    view: &self.shadow_cascade_views[cascade_idx],
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -490,7 +484,7 @@ impl ShadowSystem {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.shadow_pipeline);
-            pass.set_bind_group(0, bind_group, &[]);
+            pass.set_bind_group(0, &self.shadow_pass_bind_groups[cascade_idx], &[]);
             let mut cascade_pass = ShadowCascadePass {
                 pass,
                 cascade_index: cascade_idx,

@@ -10,11 +10,19 @@
 
 pub mod body;
 pub mod collider;
+pub mod determinism;
+pub mod snapshot;
 pub mod world;
 
+#[cfg(test)]
+mod spikes;
 #[cfg(test)]
 mod tests;
 
 pub use body::{BodyType2D, RigidBody2D};
 pub use collider::{Collider2D, ColliderShape2D};
+pub use determinism::{DeterminismProfile2D, build_determinism_profile};
+pub use snapshot::{
+    RapierWorldSnapshot2D, Snapshot2DError, capture_rapier_snapshot, restore_rapier_snapshot,
+};
 pub use world::Physics2DWorld;
