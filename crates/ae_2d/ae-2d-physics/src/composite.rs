@@ -12,9 +12,11 @@ use glam::Vec2;
 use rapier2d::parry::shape::{Compound, CompoundFlags};
 use rapier2d::prelude::*;
 
+use crate::broadphase::collision_groups_for_collider;
 use crate::composite_contour::{
     TILE_SUBUNITS, collect_chunk_ccw_polygons, extract_clean_outlines_fixed,
 };
+use crate::materials::configure_collider_material;
 use crate::shapes::build_polygon_shape;
 use crate::world::Physics2DWorld;
 
@@ -28,6 +30,7 @@ struct ChunkEntry2D {
 #[derive(Default, Clone)]
 pub struct CompositeGridCache2D {
     chunks: BTreeMap<[i32; 2], ChunkEntry2D>,
+    parent_body: Option<RigidBodyHandle>,
     /// Cumulative number of individual chunk rebuilds performed (tracked for dirty diagnostics/tests).
     pub rebuild_count: u64,
 }
@@ -39,6 +42,28 @@ impl CompositeGridCache2D {
         self.chunks.len()
     }
 
+    /// Iterates active Rapier collider handles managed by this composite cache.
+    pub fn chunk_handles(&self) -> impl Iterator<Item = ColliderHandle> + '_ {
+        self.chunks.values().map(|entry| entry.collider_handle)
+    }
+
+    /// Removes all active chunk colliders managed by this cache from `world`.
+    pub fn clear_world(&mut self, world: &mut Physics2DWorld) {
+        let handles: Vec<ColliderHandle> =
+            self.chunks.values().map(|e| e.collider_handle).collect();
+        for handle in handles {
+            world.collider_set.remove(
+                handle,
+                &mut world.island_manager,
+                &mut world.rigid_body_set,
+                &mut world.soft_body_set,
+                true,
+            );
+        }
+        self.chunks.clear();
+        self.parent_body = None;
+    }
+
     /// Synchronizes all grid chunks cleanly, rebuilding ONLY chunks whose tile signature changed.
     pub fn sync_grid(
         &mut self,
@@ -47,6 +72,34 @@ impl CompositeGridCache2D {
         collider_cfg: &Collider2D,
         settings: &Physics2DSettings,
         abs_scale: Vec2,
+    ) {
+        let base_pose = Pose::from_parts(
+            Vec2::new(
+                collider_cfg.offset[0] * abs_scale.x,
+                collider_cfg.offset[1] * abs_scale.y,
+            ),
+            Rot2::from_angle(collider_cfg.rotation_offset_rad),
+        );
+        self.sync_grid_with_pose(
+            world,
+            parent_body,
+            collider_cfg,
+            settings,
+            abs_scale,
+            base_pose,
+        );
+    }
+
+    /// Synchronizes all grid chunks cleanly with an explicit local/world `base_pose`, rebuilding ONLY
+    /// chunks whose tile geometry digest changed while refreshing materials, broadphase groups, and poses.
+    pub fn sync_grid_with_pose(
+        &mut self,
+        world: &mut Physics2DWorld,
+        parent_body: Option<RigidBodyHandle>,
+        collider_cfg: &Collider2D,
+        settings: &Physics2DSettings,
+        abs_scale: Vec2,
+        base_pose: Pose,
     ) {
         let ColliderShape2D::CompositeGrid {
             cell_size,
@@ -59,6 +112,11 @@ impl CompositeGridCache2D {
         else {
             return;
         };
+
+        if self.parent_body != parent_body && !self.chunks.is_empty() {
+            self.clear_world(world);
+        }
+        self.parent_body = parent_body;
 
         let scaled_cell = Vec2::new(
             (cell_size[0] * abs_scale.x).abs().max(1e-4),
@@ -80,6 +138,9 @@ impl CompositeGridCache2D {
             radius,
             palette_digest,
         );
+        let groups = collision_groups_for_collider(collider_cfg, settings);
+        let mat =
+            settings.resolve_material(collider_cfg.material_asset, collider_cfg.material_override);
 
         // Remove chunks no longer present in `occupied_chunks`.
         let stale_keys: Vec<[i32; 2]> = self
@@ -105,7 +166,17 @@ impl CompositeGridCache2D {
             let chunk_digest = fnv1a_chunk_digest(cfg_digest, chunk_coord, tiles);
             if let Some(existing) = self.chunks.get(&chunk_coord)
                 && existing.digest == chunk_digest
+                && let Some(col) = world.collider_set.get_mut(existing.collider_handle)
             {
+                col.set_collision_groups(groups);
+                col.set_sensor(collider_cfg.is_sensor);
+                col.set_enabled(collider_cfg.enabled);
+                configure_collider_material(col, mat);
+                if parent_body.is_some() {
+                    col.set_position_wrt_parent(base_pose);
+                } else {
+                    col.set_position(base_pose);
+                }
                 continue;
             }
 
@@ -135,20 +206,13 @@ impl CompositeGridCache2D {
                 continue;
             };
 
-            let mat = settings
-                .resolve_material(collider_cfg.material_asset, collider_cfg.material_override);
-            let rapier_col = ColliderBuilder::new(shape)
-                .friction(mat.friction)
-                .restitution(mat.restitution)
-                .density(mat.density)
+            let mut rapier_col = ColliderBuilder::new(shape)
+                .collision_groups(groups)
                 .sensor(collider_cfg.is_sensor)
                 .enabled(collider_cfg.enabled)
-                .translation(Vec2::new(
-                    collider_cfg.offset[0] * abs_scale.x,
-                    collider_cfg.offset[1] * abs_scale.y,
-                ))
-                .rotation(collider_cfg.rotation_offset_rad)
+                .position(base_pose)
                 .build();
+            configure_collider_material(&mut rapier_col, mat);
 
             let handle = match parent_body {
                 Some(rb) => {

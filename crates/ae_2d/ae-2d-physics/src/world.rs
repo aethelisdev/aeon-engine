@@ -6,6 +6,7 @@ use glam::Vec2;
 use rapier2d::prelude::*;
 
 use crate::shapes::build_rapier_shape;
+use crate::sync_state::EcsSyncState2D;
 
 /// Complete 2D rigid-body simulation world powered by Rapier2D.
 ///
@@ -35,6 +36,8 @@ pub struct Physics2DWorld {
     pub soft_body_set: SoftBodySet,
     /// Continuous collision detection (CCD) solver.
     pub ccd_solver: CCDSolver,
+    /// Retained ECS mapping tables, pose interpolation history, pending joints, and FIFO commands.
+    pub ecs_sync: EcsSyncState2D,
 }
 
 impl Default for Physics2DWorld {
@@ -59,15 +62,17 @@ impl Physics2DWorld {
             multibody_joint_set: MultibodyJointSet::new(),
             soft_body_set: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
+            ecs_sync: EcsSyncState2D::default(),
         }
     }
 
     /// Steps the physics simulation forward by `dt` seconds.
     pub fn step(&mut self, dt: f32) {
-        if dt <= 0.0 {
+        if !dt.is_finite() || dt <= 0.0 {
             return;
         }
 
+        self.snapshot_prev_interp_poses();
         self.integration_parameters.dt = dt.min(0.1); // Clamp to prevent numerical explosion
         let physics_hooks = ();
         let event_handler = ();
@@ -87,6 +92,41 @@ impl Physics2DWorld {
             &physics_hooks,
             &event_handler,
         );
+        self.snapshot_curr_interp_poses();
+    }
+
+    /// Steps the physics simulation across `settings.substeps` deterministic pipeline subdivisions.
+    pub fn step_with_substeps(&mut self, dt: f32, substeps: u32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let count = substeps.max(1);
+        let clamped_dt = dt.min(0.1);
+        let sub_dt = clamped_dt / (count as f32);
+
+        self.snapshot_prev_interp_poses();
+        self.integration_parameters.dt = sub_dt;
+        let physics_hooks = ();
+        let event_handler = ();
+
+        for _ in 0..count {
+            self.physics_pipeline.step(
+                self.gravity,
+                &self.integration_parameters,
+                &mut self.island_manager,
+                &mut self.broad_phase,
+                &mut self.narrow_phase,
+                &mut self.rigid_body_set,
+                &mut self.collider_set,
+                &mut self.impulse_joint_set,
+                &mut self.multibody_joint_set,
+                &mut self.soft_body_set,
+                &mut self.ccd_solver,
+                &physics_hooks,
+                &event_handler,
+            );
+        }
+        self.snapshot_curr_interp_poses();
     }
 
     /// Registers a pure ECS rigid body into the simulation world, returning its assigned `RigidBodyHandle`.

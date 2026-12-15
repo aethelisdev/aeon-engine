@@ -58,7 +58,9 @@ dependencies = [
 name = "ae-2d-physics"
 version = "0.1.0"
 dependencies = [
+ "ae_ecs",
  "ae_plugin_api",
+ "ae_transform",
  "glam 0.33.12",
  "libm",
  "log",
