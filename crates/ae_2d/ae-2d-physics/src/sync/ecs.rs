@@ -14,13 +14,13 @@ use rapier2d::prelude::{
     RigidBodyType, Rot2,
 };
 
-use crate::commands::execute_physics_command;
 use crate::determinism::sincos_f32;
-use crate::pose_tracker::InterpBodyPose2D;
-use crate::scale_shear::{
+use crate::sync::commands::execute_physics_command;
+use crate::sync::pose_tracker::InterpBodyPose2D;
+use crate::sync::scale_shear::{
     PlanarTransform2D, record_and_warn_shear_once, resolve_entity_planar_transform,
 };
-use crate::sync_state::{PendingJointEntry2D, ResolvedJointLink2D};
+use crate::sync::state::{PendingJointEntry2D, ResolvedJointLink2D};
 use crate::world::Physics2DWorld;
 
 impl Physics2DWorld {

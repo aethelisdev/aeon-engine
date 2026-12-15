@@ -10,12 +10,12 @@ use ae_plugin_api::{EntityGuid, PHYSICS_2D_LAYER_COUNT};
 use rapier2d::prelude::{ColliderHandle, RigidBodyHandle};
 use serde::{Deserialize, Serialize};
 
-use crate::commands::PhysicsCommand2D;
-use crate::composite::CompositeGridCache2D;
+use crate::geometry::composite::CompositeGridCache2D;
+use crate::geometry::shapes::ShapeScaleCache2D;
 use crate::joints::JointSystem2D;
-use crate::materials::MaterialBinding2D;
-use crate::pose_tracker::{Pose2Bits, VisualPoseTracker2D};
-use crate::shapes::ShapeScaleCache2D;
+use crate::sync::commands::PhysicsCommand2D;
+use crate::sync::materials::MaterialBinding2D;
+use crate::sync::pose_tracker::{Pose2Bits, VisualPoseTracker2D};
 
 /// Per-collider metadata retained across frames for dirty checking and cleanup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

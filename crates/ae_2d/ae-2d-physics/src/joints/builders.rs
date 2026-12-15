@@ -13,7 +13,7 @@ use rapier2d::prelude::{
 };
 
 use crate::determinism::sqrt_f32;
-use crate::pose_tracker::shortest_angle_delta;
+use crate::sync::pose_tracker::shortest_angle_delta;
 
 const TAU_F32: f32 = core::f32::consts::TAU;
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;

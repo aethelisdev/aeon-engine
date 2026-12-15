@@ -5,7 +5,7 @@ use ae_plugin_api::{ColliderShape2D, CompoundPart2D};
 use glam::Vec2;
 use rapier2d::prelude::*;
 
-use crate::shapes::{ShapeBuildError2D, ShapeScaleCache2D, build_rapier_shape};
+use crate::geometry::shapes::{ShapeBuildError2D, ShapeScaleCache2D, build_rapier_shape};
 use crate::world::Physics2DWorld;
 
 #[test]

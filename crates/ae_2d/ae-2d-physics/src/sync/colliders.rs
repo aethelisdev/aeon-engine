@@ -15,20 +15,20 @@ use rapier2d::prelude::{
     ActiveHooks, ColliderBuilder, ColliderHandle, Pose, RigidBodyHandle, Rot2,
 };
 
-use crate::broadphase::collision_groups_for_collider;
 use crate::determinism::sincos_f32;
+use crate::geometry::shapes::build_rapier_shape;
 use crate::hooks::{
     ConveyorSurfaceConfig2D, OneWaySurfaceConfig2D, PhysicsHooks2D, enable_collider_hook_flags,
 };
-use crate::materials::{
+use crate::sync::broadphase::collision_groups_for_collider;
+use crate::sync::materials::{
     MaterialBinding2D, apply_material_to_collider, configure_collider_material,
 };
-use crate::pose_tracker::{Pose2Bits, normalize_angle_rad};
-use crate::scale_shear::{
+use crate::sync::pose_tracker::{Pose2Bits, normalize_angle_rad};
+use crate::sync::scale_shear::{
     PlanarTransform2D, record_and_warn_shear_once, resolve_entity_planar_transform,
 };
-use crate::shapes::build_rapier_shape;
-use crate::sync_state::ColliderMeta2D;
+use crate::sync::state::ColliderMeta2D;
 use crate::world::Physics2DWorld;
 
 const MAX_ANCESTOR_WALK: usize = 1024;

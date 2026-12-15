@@ -13,7 +13,7 @@ use rapier2d::parry::shape::{Ball, TypedShape};
 use rapier2d::prelude::{Pose, RigidBody, RigidBodyHandle, Rot2};
 
 use crate::determinism::{acos_f32, pow_f32, sin_f32, sincos_f32, sqrt_f32};
-use crate::scale_shear::resolve_entity_planar_transform;
+use crate::sync::scale_shear::resolve_entity_planar_transform;
 use crate::world::Physics2DWorld;
 
 const DEG_TO_RAD: f32 = core::f32::consts::PI / 180.0;

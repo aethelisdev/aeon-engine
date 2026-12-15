@@ -9,8 +9,8 @@ use ae_transform::{cgmath, compose_local_matrix, matrix4_to_glam_trs};
 use glam::Vec2;
 
 use crate::determinism::sincos_f32;
-use crate::pose_tracker::normalize_angle_rad;
-use crate::scale_shear::decompose_planar_matrix;
+use crate::sync::pose_tracker::normalize_angle_rad;
+use crate::sync::scale_shear::decompose_planar_matrix;
 use crate::world::Physics2DWorld;
 
 impl Physics2DWorld {
@@ -78,7 +78,7 @@ impl Physics2DWorld {
             let linvel = rb.linvel();
             let angvel = rb.angvel();
             let fallback_pose =
-                crate::pose_tracker::InterpBodyPose2D::from_rapier_pose(rb.position());
+                crate::sync::pose_tracker::InterpBodyPose2D::from_rapier_pose(rb.position());
             let interp = self
                 .ecs_sync
                 .pose_tracker

@@ -7,10 +7,10 @@ use glam::Vec2;
 use rapier2d::prelude::*;
 
 use crate::effectors::apply_volume_effectors;
+use crate::geometry::shapes::build_rapier_shape;
 use crate::hooks::PhysicsHooks2D;
 use crate::joints::update_joint_reactions_and_breakages;
-use crate::shapes::build_rapier_shape;
-use crate::sync_state::EcsSyncState2D;
+use crate::sync::state::EcsSyncState2D;
 
 /// Complete 2D rigid-body simulation world powered by Rapier2D.
 ///

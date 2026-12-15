@@ -10,8 +10,8 @@ use ae_plugin_api::{
 use glam::Vec2;
 use rapier2d::prelude::*;
 
-use crate::composite::{CompositeGridCache2D, build_composite_chunk_shape};
-use crate::composite_contour::{
+use crate::geometry::composite::{CompositeGridCache2D, build_composite_chunk_shape};
+use crate::geometry::composite_contour::{
     TILE_HALF, TILE_SUBUNITS, collect_chunk_ccw_polygons, extract_clean_outlines_fixed,
 };
 use crate::world::Physics2DWorld;

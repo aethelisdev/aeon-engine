@@ -6,7 +6,7 @@
 use glam::Vec2;
 use rapier2d::prelude::{ColliderHandle, Pose, RigidBodyHandle, Rot2};
 
-use crate::pose_tracker::InterpBodyPose2D;
+use crate::sync::pose_tracker::InterpBodyPose2D;
 use crate::world::Physics2DWorld;
 
 /// Deterministic command queued against a 2D physics entity before stepping the world.

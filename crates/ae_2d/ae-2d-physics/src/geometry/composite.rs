@@ -12,12 +12,12 @@ use glam::Vec2;
 use rapier2d::parry::shape::{Compound, CompoundFlags};
 use rapier2d::prelude::*;
 
-use crate::broadphase::collision_groups_for_collider;
-use crate::composite_contour::{
+use crate::geometry::composite_contour::{
     TILE_SUBUNITS, collect_chunk_ccw_polygons, extract_clean_outlines_fixed,
 };
-use crate::materials::configure_collider_material;
-use crate::shapes::build_polygon_shape;
+use crate::geometry::shapes::build_polygon_shape;
+use crate::sync::broadphase::collision_groups_for_collider;
+use crate::sync::materials::configure_collider_material;
 use crate::world::Physics2DWorld;
 
 #[derive(Clone, Debug)]
