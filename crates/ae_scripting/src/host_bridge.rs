@@ -12,9 +12,11 @@ pub mod sprite;
 pub mod write_context;
 
 pub use animator::{
-    AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
-    AnimatorScriptEvent, AnimatorStatePhase, AnimatorSymbolAction, EntityAnimatorSnapshot,
-    QueuedAnimatorCommand,
+    AnimationWindowPhase, AnimatorBlend1DSample, AnimatorDirectChannelSample, AnimatorReadCache,
+    AnimatorScriptAction, AnimatorScriptCommand, AnimatorScriptEvent, AnimatorStateDurationSource,
+    AnimatorStatePhase, AnimatorStateTimingSnapshot, AnimatorSymbolAction, AnimatorWriteShadow,
+    EntityAnimatorSnapshot, LayerAnimatorStateSnapshot, QueuedAnimatorCommand, animator_name_hash,
+    resolve_anim_clip_duration, resolve_anim_effective_duration, resolve_anim_float,
 };
 pub use commands::{PlayerLookupCache, ScriptCommand, ScriptPropertyLookup, ScriptReadView};
 pub use physics_2d::{
