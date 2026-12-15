@@ -16,6 +16,7 @@ pub mod physics;
 pub mod physics_2d;
 pub mod rendering;
 pub mod scripting;
+pub mod sprite_renderer;
 pub mod ui_canvas;
 
 pub use animation::draw_animation_player_card;
@@ -39,6 +40,7 @@ pub use rendering::{
     draw_shape_card,
 };
 pub use scripting::{ScriptStackUiContext, draw_script_stack_card, draw_script_tag_card};
+pub use sprite_renderer::draw_sprite_renderer_card;
 pub use ui_canvas::{
     draw_player_health_bar_tag_card, draw_reticle_tag_card, draw_score_display_tag_card,
     draw_ui_button_card, draw_ui_checkbox_card, draw_ui_element_card, draw_ui_image_card,
