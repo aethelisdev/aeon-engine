@@ -224,24 +224,40 @@ impl ScriptInstance for WasmtimeInstance {
         Self::invoke_lifecycle(self, phase, ctx)
     }
 
+    fn clear_frame_shadows(&mut self) {
+        Self::clear_frame_shadows(self);
+    }
+
+    fn wants_collision_phase(&self, phase: ae_scripting::ContactPhase) -> bool {
+        Self::wants_collision_phase(self, phase)
+    }
+
+    fn wants_trigger_phase(&self, phase: ae_scripting::ContactPhase) -> bool {
+        Self::wants_trigger_phase(self, phase)
+    }
+
+    fn wants_joint_broken_2d(&self) -> bool {
+        Self::wants_joint_broken_2d(self)
+    }
+
     fn invoke_collision(
         &mut self,
         other_bits: u64,
         normal: [f32; 3],
         impulse: f32,
-        is_enter: bool,
+        phase: ae_scripting::ContactPhase,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        Self::invoke_collision(self, other_bits, normal, impulse, is_enter, ctx)
+        Self::invoke_collision(self, other_bits, normal, impulse, phase, ctx)
     }
 
     fn invoke_trigger(
         &mut self,
         other_bits: u64,
-        is_enter: bool,
+        phase: ae_scripting::ContactPhase,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        Self::invoke_trigger(self, other_bits, is_enter, ctx)
+        Self::invoke_trigger(self, other_bits, phase, ctx)
     }
 
     fn invoke_signal(

@@ -5,13 +5,18 @@
 //! and zero-clone guest query resolution across Wasmi and Wasmtime VMs.
 
 use super::buffers::HostStateBuffer;
+use super::physics_2d_joint_abi::{
+    OverlapOutputTarget, resolve_attach_dynamic_joint, resolve_overlap_box,
+    resolve_overlap_capsule, resolve_overlap_circle, resolve_overlap_point,
+};
 use super::queries::HostQueryResult;
 use crate::abi_contract::write_guest_pod;
 use crate::types::WasmRaycastHit2D;
 use ae_ecs::Entity;
 use ae_scripting::{
-    Physics2DQueryFilter, Physics2DRayHit, Physics2DReadCache, Physics2DScriptCommand,
-    Physics2DWriteShadow, ScriptReadView, resolve_body_snapshot,
+    Physics2DQueryFilter, Physics2DRayHit, Physics2DReadCache, Physics2DScriptCommand, QUERY_ALL,
+    QUERY_SOLIDS_ONLY, ScriptReadView, resolve_body_snapshot, resolve_collider_enabled,
+    resolve_joint_alive,
 };
 
 #[inline]
@@ -82,23 +87,58 @@ pub enum HostPhysics2DQuery {
         exclude_sensors: bool,
         out_hit_ptr: i32,
     },
-    /// Writes overlapping collider entity `u64` bits at `out_ptr`, returning hit count (`-> i32`).
+    /// Writes overlapping collider entity `u64` bits at `out_ptr`, returning total match count (`-> i32`).
     OverlapPoint {
         point: [f32; 2],
         layer_mask: u32,
-        exclude_sensors: bool,
+        sensor_mode: i32,
+        exclude_entity: u64,
         out_ptr: i32,
         out_cap: i32,
     },
-    /// Writes circle-overlapping collider entity `u64` bits at `out_ptr`, returning hit count (`-> i32`).
+    /// Writes circle-overlapping collider entity `u64` bits at `out_ptr`, returning total match count (`-> i32`).
     OverlapCircle {
         center: [f32; 2],
         radius: f32,
         layer_mask: u32,
-        exclude_sensors: bool,
+        sensor_mode: i32,
+        exclude_entity: u64,
         out_ptr: i32,
         out_cap: i32,
     },
+    /// Writes oriented-box-overlapping collider entity `u64` bits at `out_ptr`, returning total match count (`-> i32`).
+    OverlapBox {
+        center: [f32; 2],
+        half_extents: [f32; 2],
+        angle_rad: f32,
+        layer_mask: u32,
+        sensor_mode: i32,
+        exclude_entity: u64,
+        out_ptr: i32,
+        out_cap: i32,
+    },
+    /// Writes capsule-overlapping collider entity `u64` bits at `out_ptr`, returning total match count (`-> i32`).
+    OverlapCapsule {
+        p0: [f32; 2],
+        p1: [f32; 2],
+        radius: f32,
+        layer_mask: u32,
+        sensor_mode: i32,
+        exclude_entity: u64,
+        out_ptr: i32,
+        out_cap: i32,
+    },
+    /// Reads `Collider2D.enabled` honoring intra-tick write-through shadow (`1`, `0`, or `-1`).
+    GetColliderEnabled { entity_bits: u64 },
+    /// Validates `WasmJointAttachDescV1`, allocates deterministic 60-bit `slot_token`, and queues attach (`-> i64`).
+    AttachDynamicJoint {
+        owner_bits: u64,
+        target_bits: u64,
+        desc_ptr: i32,
+        desc_len: i32,
+    },
+    /// Returns `1` when `(owner_bits, slot_token)` is alive honoring intra-tick shadow (`0` otherwise).
+    IsJointAlive { owner_bits: u64, slot_token: u64 },
     /// Projects `point` onto `entity_bits`'s collider writing `[f32; 2]` to `out_ptr` (`-> i32` bool).
     ClosestPoint {
         entity_bits: u64,
@@ -233,12 +273,67 @@ impl HostStateBuffer {
         }
     }
 
-    /// Buffers `SetTargetJoint2D` updating anchor shadow and waking target.
+    /// Buffers `SetTargetJoint2D` updating anchor shadow (`slot_token = 0`) and waking target.
     pub fn queue_p2d_set_target_joint(&mut self, entity_bits: u64, target: [f32; 2]) {
+        self.queue_p2d_set_target_joint_slot(entity_bits, 0, target);
+    }
+
+    /// Buffers `SetTargetJoint2D` targeting an authored (`0`) or dynamic (`> 0`) joint slot.
+    pub fn queue_p2d_set_target_joint_slot(
+        &mut self,
+        entity_bits: u64,
+        slot_token: u64,
+        target: [f32; 2],
+    ) {
         if Entity::from_bits(entity_bits).is_some() && is_finite2(target) {
             self.push_p2d(Physics2DScriptCommand::SetTargetJoint2D {
                 entity_bits,
+                slot_token,
                 target,
+            });
+        }
+    }
+
+    /// Buffers `SetColliderEnabled2D` with immediate write-through shadow update.
+    pub fn queue_p2d_set_collider_enabled(&mut self, entity_bits: u64, enabled: bool) {
+        if Entity::from_bits(entity_bits).is_some() {
+            self.push_p2d(Physics2DScriptCommand::SetColliderEnabled2D {
+                entity_bits,
+                enabled,
+            });
+        }
+    }
+
+    /// Buffers `DetachDynamicJoint2D` with immediate shadow removal and dual-body wakeup.
+    pub fn queue_p2d_detach_joint(&mut self, owner_bits: u64, slot_token: u64) {
+        if Entity::from_bits(owner_bits).is_some() && slot_token != 0 {
+            self.push_p2d(Physics2DScriptCommand::DetachDynamicJoint2D {
+                owner_bits,
+                slot_token,
+            });
+        }
+    }
+
+    /// Buffers `SetJointMotor2D` updating motor velocity and torque/force cap.
+    pub fn queue_p2d_set_joint_motor(
+        &mut self,
+        owner_bits: u64,
+        slot_token: u64,
+        enabled: bool,
+        speed: f32,
+        max_force_or_torque: f32,
+    ) {
+        if Entity::from_bits(owner_bits).is_some()
+            && speed.is_finite()
+            && max_force_or_torque.is_finite()
+            && max_force_or_torque >= 0.0
+        {
+            self.push_p2d(Physics2DScriptCommand::SetJointMotor2D {
+                owner_bits,
+                slot_token,
+                enabled,
+                speed,
+                max_force_or_torque,
             });
         }
     }
@@ -317,6 +412,11 @@ fn filter_for(layer_mask: u32, exclude_entity: u64, exclude_sensors: bool) -> Ph
     Physics2DQueryFilter {
         layer_mask,
         use_triggers: if exclude_sensors { Some(false) } else { None },
+        sensor_mode: Some(if exclude_sensors {
+            QUERY_SOLIDS_ONLY
+        } else {
+            QUERY_ALL
+        }),
         exclude_entity_bits: (exclude_entity != 0).then_some(exclude_entity),
         ..Physics2DQueryFilter::default()
     }
@@ -349,31 +449,16 @@ fn write_ray_hit_2d(mem: &mut [u8], out_ptr: i32, hit: Option<Physics2DRayHit>) 
     HostQueryResult::I32(i32::from(write_guest_pod(mem, out_ptr, &packed).is_ok()))
 }
 
-fn write_overlap_u64(mem: &mut [u8], out_ptr: i32, out_cap: i32, ids: &[u64]) -> HostQueryResult {
-    let Ok(cap) = usize::try_from(out_cap) else {
-        return HostQueryResult::I32(-1);
-    };
-    let count = ids.len().min(cap);
-    let mut cursor = out_ptr;
-    for &id in &ids[..count] {
-        if write_guest_pod(mem, cursor, &id).is_err() {
-            return HostQueryResult::I32(-1);
-        }
-        cursor = cursor.saturating_add(8);
-    }
-    HostQueryResult::I32(i32::try_from(count).unwrap_or(i32::MAX))
-}
-
 /// Evaluates [`HostPhysics2DQuery`] cleanly using read-only [`Physics2DReadCache`] layered with
-/// `shadow` without cloning world state.
+/// `host_buf.physics_2d_shadow` without cloning world state.
 pub(super) fn resolve_wasm_p2d_query(
     query: HostPhysics2DQuery,
     mem: &mut [u8],
     read: &ScriptReadView<'_>,
-    shadow: &Physics2DWriteShadow,
+    host_buf: &mut HostStateBuffer,
 ) -> HostQueryResult {
     let cache = read.extensions.and_then(|e| e.get::<Physics2DReadCache>());
-    let sh = (!shadow.is_empty()).then_some(shadow);
+    let sh = (!host_buf.physics_2d_shadow.is_empty()).then_some(&host_buf.physics_2d_shadow);
 
     match query {
         HostPhysics2DQuery::GetPosition {
@@ -531,37 +616,116 @@ pub(super) fn resolve_wasm_p2d_query(
         HostPhysics2DQuery::OverlapPoint {
             point,
             layer_mask,
-            exclude_sensors,
+            sensor_mode,
+            exclude_entity,
             out_ptr,
             out_cap,
-        } => {
-            let ids: Vec<u64> = cache
-                .and_then(|c| c.query_backend())
-                .map(|b| b.overlap_point_2d(point, filter_for(layer_mask, 0, exclude_sensors)))
-                .unwrap_or_default()
-                .into_iter()
-                .map(|h| h.collider_entity_bits)
-                .collect();
-            write_overlap_u64(mem, out_ptr, out_cap, &ids)
-        }
+        } => resolve_overlap_point(
+            cache,
+            mem,
+            point,
+            OverlapOutputTarget {
+                layer_mask,
+                sensor_mode,
+                exclude_entity,
+                out_ptr,
+                out_cap,
+            },
+        ),
         HostPhysics2DQuery::OverlapCircle {
             center,
             radius,
             layer_mask,
-            exclude_sensors,
+            sensor_mode,
+            exclude_entity,
             out_ptr,
             out_cap,
+        } => resolve_overlap_circle(
+            cache,
+            mem,
+            center,
+            radius,
+            OverlapOutputTarget {
+                layer_mask,
+                sensor_mode,
+                exclude_entity,
+                out_ptr,
+                out_cap,
+            },
+        ),
+        HostPhysics2DQuery::OverlapBox {
+            center,
+            half_extents,
+            angle_rad,
+            layer_mask,
+            sensor_mode,
+            exclude_entity,
+            out_ptr,
+            out_cap,
+        } => resolve_overlap_box(
+            cache,
+            mem,
+            center,
+            half_extents,
+            angle_rad,
+            OverlapOutputTarget {
+                layer_mask,
+                sensor_mode,
+                exclude_entity,
+                out_ptr,
+                out_cap,
+            },
+        ),
+        HostPhysics2DQuery::OverlapCapsule {
+            p0,
+            p1,
+            radius,
+            layer_mask,
+            sensor_mode,
+            exclude_entity,
+            out_ptr,
+            out_cap,
+        } => resolve_overlap_capsule(
+            cache,
+            mem,
+            p0,
+            p1,
+            radius,
+            OverlapOutputTarget {
+                layer_mask,
+                sensor_mode,
+                exclude_entity,
+                out_ptr,
+                out_cap,
+            },
+        ),
+        HostPhysics2DQuery::GetColliderEnabled { entity_bits } => {
+            let code = Entity::from_bits(entity_bits)
+                .and_then(|_| resolve_collider_enabled(entity_bits, cache, sh))
+                .map_or(-1, i32::from);
+            HostQueryResult::I32(code)
+        }
+        HostPhysics2DQuery::AttachDynamicJoint {
+            owner_bits,
+            target_bits,
+            desc_ptr,
+            desc_len,
+        } => resolve_attach_dynamic_joint(
+            owner_bits,
+            target_bits,
+            desc_ptr,
+            desc_len,
+            mem,
+            read,
+            host_buf,
+        ),
+        HostPhysics2DQuery::IsJointAlive {
+            owner_bits,
+            slot_token,
         } => {
-            let ids: Vec<u64> = cache
-                .and_then(|c| c.query_backend())
-                .map(|b| {
-                    b.overlap_circle_2d(center, radius, filter_for(layer_mask, 0, exclude_sensors))
-                })
-                .unwrap_or_default()
-                .into_iter()
-                .map(|h| h.collider_entity_bits)
-                .collect();
-            write_overlap_u64(mem, out_ptr, out_cap, &ids)
+            let alive = Entity::from_bits(owner_bits).is_some()
+                && resolve_joint_alive(owner_bits, slot_token, cache, sh);
+            HostQueryResult::I32(i32::from(alive))
         }
         HostPhysics2DQuery::ClosestPoint {
             entity_bits,

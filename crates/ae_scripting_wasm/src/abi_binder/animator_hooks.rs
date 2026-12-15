@@ -29,6 +29,7 @@ macro_rules! impl_wasm_animator_hooks {
         get_window: |$gw_self:ident| $get_window:expr,
         get_enter: |$gn_self:ident| $get_enter:expr,
         get_exit: |$gx_self:ident| $get_exit:expr,
+        get_joint_broken_2d: |$gj_self:ident| $get_jb2d:expr,
         run_resumable: |$r_self:ident, $r_func:ident, $r_params:ident, $r_ctx:ident, $r_export:ident| $run_fn:expr
     ) => {
         impl $inst_ty {
@@ -50,6 +51,9 @@ macro_rules! impl_wasm_animator_hooks {
                 hook: &dyn std::any::Any,
                 ctx: &mut ae_scripting::ScriptHostContext<'_>,
             ) -> Result<(), String> {
+                if let Some(jb) = hook.downcast_ref::<ae_scripting::JointBrokenScriptEvent2D>() {
+                    return self.dispatch_joint_broken_2d(jb, ctx);
+                }
                 let Some(ev) = hook.downcast_ref::<ae_scripting::AnimatorScriptEvent>() else {
                     return Ok(());
                 };
@@ -151,6 +155,28 @@ macro_rules! impl_wasm_animator_hooks {
                 let (ptr, len) = self.write_name_to_scratch_or_empty(state_name);
                 let $e_self = &*self;
                 let $r_params = ($e_bits, layer_id, state_id, ptr, len);
+                let $r_self = self;
+                $run_fn
+            }
+
+            pub(super) fn dispatch_joint_broken_2d(
+                &mut self,
+                ev: &ae_scripting::JointBrokenScriptEvent2D,
+                $r_ctx: &mut ae_scripting::ScriptHostContext<'_>,
+            ) -> Result<(), String> {
+                let $gj_self = &*self;
+                let Some($r_func) = $get_jb2d else {
+                    return Ok(());
+                };
+                let $e_self = &*self;
+                let $r_params = (
+                    $e_bits,
+                    ev.connected_entity_bits,
+                    ev.dynamic_joint_id,
+                    ev.peak_force,
+                    ev.peak_torque,
+                );
+                let $r_export = $crate::abi_contract::EXPORT_ON_JOINT_BROKEN_2D;
                 let $r_self = self;
                 $run_fn
             }

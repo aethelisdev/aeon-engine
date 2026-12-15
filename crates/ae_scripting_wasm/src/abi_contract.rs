@@ -36,12 +36,18 @@ pub const EXPORT_ON_DESTROY: &str = "ae_on_destroy";
 
 /// Physics export: collision enter (`(entity: u64, other: u64, nx: f32, ny: f32, nz: f32, impulse: f32)`).
 pub const EXPORT_ON_COLLISION_ENTER: &str = "ae_on_collision_enter";
+/// Physics export: collision stay (`(entity: u64, other: u64, nx: f32, ny: f32, nz: f32, impulse: f32)`).
+pub const EXPORT_ON_COLLISION_STAY: &str = "ae_on_collision_stay";
 /// Physics export: collision exit (`(entity: u64, other: u64)`).
 pub const EXPORT_ON_COLLISION_EXIT: &str = "ae_on_collision_exit";
 /// Physics export: sensor trigger enter (`(entity: u64, other: u64)`).
 pub const EXPORT_ON_TRIGGER_ENTER: &str = "ae_on_trigger_enter";
+/// Physics export: sensor trigger stay (`(entity: u64, other: u64)`).
+pub const EXPORT_ON_TRIGGER_STAY: &str = "ae_on_trigger_stay";
 /// Physics export: sensor trigger exit (`(entity: u64, other: u64)`).
 pub const EXPORT_ON_TRIGGER_EXIT: &str = "ae_on_trigger_exit";
+/// Physics export: 2D joint break notification (`(entity: u64, connected: u64, dynamic_joint_id: u64, peak_force: f32, peak_torque: f32)`).
+pub const EXPORT_ON_JOINT_BROKEN_2D: &str = "ae_on_joint_broken_2d";
 
 /// Messaging export: signal delivery (`(entity: u64, sender: u64, sig_sym: u32, p0..p3: f32)`).
 pub const EXPORT_ON_SIGNAL: &str = "ae_on_signal";

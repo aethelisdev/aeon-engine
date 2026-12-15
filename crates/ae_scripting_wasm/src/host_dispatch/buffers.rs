@@ -107,7 +107,6 @@ impl HostStateBuffer {
         }
         self.self_entity_bits = ctx.read.self_entity_bits;
         self.self_attachment_id = ctx.read.self_attachment_id;
-        self.physics_2d_shadow.clear();
     }
 
     /// Restores host-owned runtime collections back into `ctx` after guest completion or trap.
@@ -129,7 +128,28 @@ impl HostStateBuffer {
         self.sharded = false;
         self.self_entity_bits = ctx.read.self_entity_bits;
         self.self_attachment_id = ctx.read.self_attachment_id;
+    }
+
+    /// Clears per-frame 2D physics write-through shadows after end-of-tick flush & cache sync.
+    pub fn clear_frame_shadows(&mut self) {
         self.physics_2d_shadow.clear();
+    }
+
+    /// Records a single host-originated log entry cleanly across Direct/Sharded modes.
+    pub fn push_log_message(&mut self, level: ScriptLogLevel, message: &str) {
+        let entry = ScriptLogEntry {
+            level,
+            entity_bits: self.self_entity_bits,
+            attachment_id: self.self_attachment_id,
+            message: message.to_owned(),
+            source_file: None,
+            source_line: None,
+        };
+        if self.sharded {
+            self.shard.push_log(entry);
+        } else {
+            self.logs.push(entry);
+        }
     }
 
     pub(super) fn push_cmd(&mut self, cmd: ScriptCommand) {

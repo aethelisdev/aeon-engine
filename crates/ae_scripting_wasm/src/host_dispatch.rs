@@ -7,8 +7,14 @@
 pub mod animator;
 pub mod buffers;
 pub mod physics_2d;
+pub mod physics_2d_joint_abi;
 pub mod queries;
 
 pub use buffers::{HostStateBuffer, Vec3CommandKind, populate_frame_slab};
 pub use physics_2d::HostPhysics2DQuery;
+pub use physics_2d_joint_abi::{
+    WASM_JOINT_DESC_V1_BYTES, WASM_JOINT_FLAG_BREAK_FORCE, WASM_JOINT_FLAG_BREAK_TORQUE,
+    WASM_JOINT_FLAG_DISTANCE_BOUNDS, WASM_JOINT_FLAG_LIMITS, WASM_JOINT_FLAG_LOCAL_ANCHOR_B,
+    WASM_JOINT_FLAG_MOTOR, WASM_JOINT_FLAG_SPRING, WASM_JOINT_FLAG_TARGET_POINT,
+};
 pub use queries::{HostQueryResult, HostWorldQuery, resolve_world_query};

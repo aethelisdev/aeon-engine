@@ -295,9 +295,10 @@ pub fn resolve_world_query(
         frame_count: read.frame_count,
         self_entity_bits: host_buf.self_entity_bits,
         self_attachment_id: host_buf.self_attachment_id,
+        self_lane_idx: read.self_lane_idx,
     };
     if let HostWorldQuery::Physics2D(p2d) = query {
-        return resolve_wasm_p2d_query(p2d, guest_mem, &frame_read, &host_buf.physics_2d_shadow);
+        return resolve_wasm_p2d_query(p2d, guest_mem, &frame_read, host_buf);
     }
     let mut ctx = host_buf.as_host_context(frame_read);
     dispatch_query_inner(query, guest_mem, &mut ctx, limits)

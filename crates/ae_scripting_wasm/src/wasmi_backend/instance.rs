@@ -9,13 +9,14 @@ use crate::abi_contract::{
     DEFAULT_SCRATCH_OFFSET, EXPORT_APPLY_PROPERTY, EXPORT_DESCRIBE_PROPERTIES,
     EXPORT_DESERIALIZE_FIELDS, EXPORT_FRAME_CONTEXT_PTR, EXPORT_HOST_SCRATCH_PTR, EXPORT_MEMORY,
     EXPORT_ON_ANIMATION_EVENT, EXPORT_ON_ANIMATION_EVENT_WINDOW, EXPORT_ON_COLLISION_ENTER,
-    EXPORT_ON_COLLISION_EXIT, EXPORT_ON_CUSTOM_CALL, EXPORT_ON_DESTROY, EXPORT_ON_FIXED_UPDATE,
-    EXPORT_ON_LATE_UPDATE, EXPORT_ON_SIGNAL, EXPORT_ON_START, EXPORT_ON_STATE_ENTER,
-    EXPORT_ON_STATE_EXIT, EXPORT_ON_TIMER, EXPORT_ON_TRIGGER_ENTER, EXPORT_ON_TRIGGER_EXIT,
-    EXPORT_ON_UPDATE, EXPORT_ON_VALIDATE, EXPORT_READ_PROPERTY, EXPORT_SERIALIZE_FIELDS,
-    HOST_SCRATCH_CAPACITY, decode_property_descriptors, decode_property_value,
-    decode_state_snapshot, encode_property_assignment, encode_state_snapshot,
-    lifecycle_export_name, read_guest_bytes, write_guest_bytes,
+    EXPORT_ON_COLLISION_EXIT, EXPORT_ON_COLLISION_STAY, EXPORT_ON_CUSTOM_CALL, EXPORT_ON_DESTROY,
+    EXPORT_ON_FIXED_UPDATE, EXPORT_ON_JOINT_BROKEN_2D, EXPORT_ON_LATE_UPDATE, EXPORT_ON_SIGNAL,
+    EXPORT_ON_START, EXPORT_ON_STATE_ENTER, EXPORT_ON_STATE_EXIT, EXPORT_ON_TIMER,
+    EXPORT_ON_TRIGGER_ENTER, EXPORT_ON_TRIGGER_EXIT, EXPORT_ON_TRIGGER_STAY, EXPORT_ON_UPDATE,
+    EXPORT_ON_VALIDATE, EXPORT_READ_PROPERTY, EXPORT_SERIALIZE_FIELDS, HOST_SCRATCH_CAPACITY,
+    decode_property_descriptors, decode_property_value, decode_state_snapshot,
+    encode_property_assignment, encode_state_snapshot, lifecycle_export_name, read_guest_bytes,
+    write_guest_bytes,
 };
 use crate::host_dispatch::buffers::frame_slab_bytes;
 use crate::host_dispatch::{
@@ -54,6 +55,7 @@ pub struct WasmiStoreState {
 }
 
 type CollisionEnterFunc = TypedFunc<(u64, u64, f32, f32, f32, f32), ()>;
+type JointBroken2DFunc = TypedFunc<(u64, u64, u64, f32, f32), ()>;
 type SignalFunc = TypedFunc<(u64, u64, u32, f32, f32, f32, f32), ()>;
 type CustomCallFunc = TypedFunc<(u64, i32, i32, i32, i32), i32>;
 type AnimEventFunc = TypedFunc<(u64, u32, i32, i32, f32, i32), ()>;
@@ -69,9 +71,12 @@ pub(super) struct CachedExports {
     on_late_update: Option<TypedFunc<(u64, f32), ()>>,
     on_destroy: Option<TypedFunc<u64, ()>>,
     on_collision_enter: Option<CollisionEnterFunc>,
+    on_collision_stay: Option<CollisionEnterFunc>,
     on_collision_exit: Option<TypedFunc<(u64, u64), ()>>,
     on_trigger_enter: Option<TypedFunc<(u64, u64), ()>>,
+    on_trigger_stay: Option<TypedFunc<(u64, u64), ()>>,
     on_trigger_exit: Option<TypedFunc<(u64, u64), ()>>,
+    pub(super) on_joint_broken_2d: Option<JointBroken2DFunc>,
     on_signal: Option<SignalFunc>,
     on_timer: Option<TypedFunc<(u64, u32), ()>>,
     on_custom_call: Option<CustomCallFunc>,
@@ -98,11 +103,18 @@ impl CachedExports {
             on_collision_enter: instance
                 .get_typed_func(store, EXPORT_ON_COLLISION_ENTER)
                 .ok(),
+            on_collision_stay: instance
+                .get_typed_func(store, EXPORT_ON_COLLISION_STAY)
+                .ok(),
             on_collision_exit: instance
                 .get_typed_func(store, EXPORT_ON_COLLISION_EXIT)
                 .ok(),
             on_trigger_enter: instance.get_typed_func(store, EXPORT_ON_TRIGGER_ENTER).ok(),
+            on_trigger_stay: instance.get_typed_func(store, EXPORT_ON_TRIGGER_STAY).ok(),
             on_trigger_exit: instance.get_typed_func(store, EXPORT_ON_TRIGGER_EXIT).ok(),
+            on_joint_broken_2d: instance
+                .get_typed_func(store, EXPORT_ON_JOINT_BROKEN_2D)
+                .ok(),
             on_signal: instance.get_typed_func(store, EXPORT_ON_SIGNAL).ok(),
             on_timer: instance.get_typed_func(store, EXPORT_ON_TIMER).ok(),
             on_custom_call: instance.get_typed_func(store, EXPORT_ON_CUSTOM_CALL).ok(),
@@ -435,68 +447,7 @@ impl WasmiInstance {
         Ok(())
     }
 
-    /// Invokes physical collision enter/exit callback when exported by this WASM module.
-    pub fn invoke_collision(
-        &mut self,
-        other_bits: u64,
-        normal: [f32; 3],
-        impulse: f32,
-        is_enter: bool,
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        if is_enter {
-            if let Some(f) = self.exports.on_collision_enter {
-                self.run_resumable(
-                    f,
-                    (
-                        self.entity_bits,
-                        other_bits,
-                        normal[0],
-                        normal[1],
-                        normal[2],
-                        impulse,
-                    ),
-                    ctx,
-                    EXPORT_ON_COLLISION_ENTER,
-                )?;
-            }
-        } else if let Some(f) = self.exports.on_collision_exit {
-            self.run_resumable(
-                f,
-                (self.entity_bits, other_bits),
-                ctx,
-                EXPORT_ON_COLLISION_EXIT,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Invokes trigger enter/exit callback when exported by this WASM module.
-    pub fn invoke_trigger(
-        &mut self,
-        other_bits: u64,
-        is_enter: bool,
-        ctx: &mut ScriptHostContext<'_>,
-    ) -> Result<(), String> {
-        if is_enter {
-            if let Some(f) = self.exports.on_trigger_enter {
-                self.run_resumable(
-                    f,
-                    (self.entity_bits, other_bits),
-                    ctx,
-                    EXPORT_ON_TRIGGER_ENTER,
-                )?;
-            }
-        } else if let Some(f) = self.exports.on_trigger_exit {
-            self.run_resumable(
-                f,
-                (self.entity_bits, other_bits),
-                ctx,
-                EXPORT_ON_TRIGGER_EXIT,
-            )?;
-        }
-        Ok(())
-    }
+    crate::impl_wasm_physics_2d_hooks!(deref);
 
     /// Invokes `ae_on_signal` when exported by this WASM module.
     pub fn invoke_signal(
@@ -776,5 +727,6 @@ crate::impl_wasm_animator_hooks!(
     get_window: |this| this.exports.on_animation_event_window,
     get_enter: |this| this.exports.on_state_enter,
     get_exit: |this| this.exports.on_state_exit,
+    get_joint_broken_2d: |this| this.exports.on_joint_broken_2d,
     run_resumable: |this, func, params, ctx, export| this.run_resumable(func, params, ctx, export)
 );

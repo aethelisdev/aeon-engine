@@ -191,14 +191,18 @@ macro_rules! aeon_query_catalog {
                         out_hit_ptr,
                     })
                 ),
+                (i32, "ae_p2d_get_collider_enabled", (entity_bits: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetColliderEnabled { entity_bits })),
+                (i64, "ae_p2d_attach_joint", (owner_bits: u64, target_bits: u64, desc_ptr: i32, desc_len: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::AttachDynamicJoint { owner_bits, target_bits, desc_ptr, desc_len })),
+                (i32, "ae_p2d_is_joint_alive", (owner_bits: u64, slot_token: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::IsJointAlive { owner_bits, slot_token })),
                 (
                     i32,
                     "ae_p2d_overlap_point",
-                    (px: f32, py: f32, layer_mask: u32, exclude_sensors: i32, out_ptr: i32, out_cap: i32),
+                    (px: f32, py: f32, layer_mask: u32, sensor_mode: i32, exclude_entity: u64, out_ptr: i32, out_cap: i32),
                     HostWorldQuery::Physics2D(HostPhysics2DQuery::OverlapPoint {
                         point: [px, py],
                         layer_mask,
-                        exclude_sensors: exclude_sensors != 0,
+                        sensor_mode,
+                        exclude_entity,
                         out_ptr,
                         out_cap,
                     })
@@ -206,12 +210,43 @@ macro_rules! aeon_query_catalog {
                 (
                     i32,
                     "ae_p2d_overlap_circle",
-                    (cx: f32, cy: f32, radius: f32, layer_mask: u32, exclude_sensors: i32, out_ptr: i32, out_cap: i32),
+                    (cx: f32, cy: f32, radius: f32, layer_mask: u32, sensor_mode: i32, exclude_entity: u64, out_ptr: i32, out_cap: i32),
                     HostWorldQuery::Physics2D(HostPhysics2DQuery::OverlapCircle {
                         center: [cx, cy],
                         radius,
                         layer_mask,
-                        exclude_sensors: exclude_sensors != 0,
+                        sensor_mode,
+                        exclude_entity,
+                        out_ptr,
+                        out_cap,
+                    })
+                ),
+                (
+                    i32,
+                    "ae_p2d_overlap_box",
+                    (cx: f32, cy: f32, hx: f32, hy: f32, angle_rad: f32, layer_mask: u32, sensor_mode: i32, exclude_entity: u64, out_ptr: i32, out_cap: i32),
+                    HostWorldQuery::Physics2D(HostPhysics2DQuery::OverlapBox {
+                        center: [cx, cy],
+                        half_extents: [hx, hy],
+                        angle_rad,
+                        layer_mask,
+                        sensor_mode,
+                        exclude_entity,
+                        out_ptr,
+                        out_cap,
+                    })
+                ),
+                (
+                    i32,
+                    "ae_p2d_overlap_capsule",
+                    (x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, layer_mask: u32, sensor_mode: i32, exclude_entity: u64, out_ptr: i32, out_cap: i32),
+                    HostWorldQuery::Physics2D(HostPhysics2DQuery::OverlapCapsule {
+                        p0: [x0, y0],
+                        p1: [x1, y1],
+                        radius,
+                        layer_mask,
+                        sensor_mode,
+                        exclude_entity,
                         out_ptr,
                         out_cap,
                     })

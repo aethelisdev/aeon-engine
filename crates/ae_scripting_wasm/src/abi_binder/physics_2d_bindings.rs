@@ -163,6 +163,67 @@ macro_rules! bind_aeon_sync_physics_2d {
 
         l.func_wrap(
             $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_p2d_set_target_joint_slot",
+            |mut caller: $caller_ty<'_, $state_ty>,
+             entity_bits: u64,
+             slot_token: u64,
+             x: f32,
+             y: f32| {
+                caller.data_mut().host.queue_p2d_set_target_joint_slot(
+                    entity_bits,
+                    slot_token,
+                    [x, y],
+                );
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_p2d_set_collider_enabled",
+            |mut caller: $caller_ty<'_, $state_ty>, entity_bits: u64, enabled: i32| {
+                caller
+                    .data_mut()
+                    .host
+                    .queue_p2d_set_collider_enabled(entity_bits, enabled != 0);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_p2d_detach_joint",
+            |mut caller: $caller_ty<'_, $state_ty>, owner_bits: u64, slot_token: u64| {
+                caller
+                    .data_mut()
+                    .host
+                    .queue_p2d_detach_joint(owner_bits, slot_token);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_p2d_set_joint_motor",
+            |mut caller: $caller_ty<'_, $state_ty>,
+             owner_bits: u64,
+             slot_token: u64,
+             enabled: i32,
+             speed: f32,
+             max_force_or_torque: f32| {
+                caller.data_mut().host.queue_p2d_set_joint_motor(
+                    owner_bits,
+                    slot_token,
+                    enabled != 0,
+                    speed,
+                    max_force_or_torque,
+                );
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
             "ae_p2d_ignore_collision",
             |mut caller: $caller_ty<'_, $state_ty>, entity_a: u64, entity_b: u64, ignore: i32| {
                 caller
@@ -246,4 +307,120 @@ macro_rules! bind_aeon_sync_physics_2d {
         .map(|_| ())
         .map_err(|e| e.to_string())
     }};
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! impl_wasm_physics_2d_hooks {
+    (@arg deref $f:expr) => { *$f };
+    (@arg borrow $f:expr) => { $f };
+    ($mode:tt $(, $sub:ident)?) => {
+        /// Clears per-frame 2D physics write-through shadows once tick flush & cache refresh complete.
+        pub fn clear_frame_shadows(&mut self) {
+            self$(.$sub)?.store.data_mut().host.clear_frame_shadows();
+        }
+
+        /// Returns `true` when this module exports a collision callback matching `phase`.
+        #[must_use]
+        pub const fn wants_collision_phase(&self, phase: ae_scripting::ContactPhase) -> bool {
+            match phase {
+                ae_scripting::ContactPhase::Enter => self.exports.on_collision_enter.is_some(),
+                ae_scripting::ContactPhase::Stay => self.exports.on_collision_stay.is_some(),
+                ae_scripting::ContactPhase::Exit => self.exports.on_collision_exit.is_some(),
+            }
+        }
+
+        /// Returns `true` when this module exports a trigger callback matching `phase`.
+        #[must_use]
+        pub const fn wants_trigger_phase(&self, phase: ae_scripting::ContactPhase) -> bool {
+            match phase {
+                ae_scripting::ContactPhase::Enter => self.exports.on_trigger_enter.is_some(),
+                ae_scripting::ContactPhase::Stay => self.exports.on_trigger_stay.is_some(),
+                ae_scripting::ContactPhase::Exit => self.exports.on_trigger_exit.is_some(),
+            }
+        }
+
+        /// Returns `true` when this module exports `ae_on_joint_broken_2d`.
+        #[must_use]
+        pub const fn wants_joint_broken_2d(&self) -> bool {
+            self.exports.on_joint_broken_2d.is_some()
+        }
+
+        /// Invokes collision enter/stay/exit callback when exported by this WASM module.
+        pub fn invoke_collision(
+            &mut self,
+            other_bits: u64,
+            normal: [f32; 3],
+            impulse: f32,
+            phase: ae_scripting::ContactPhase,
+            ctx: &mut ae_scripting::ScriptHostContext<'_>,
+        ) -> Result<(), String> {
+            let entity_bits = self$(.$sub)?.entity_bits;
+            match phase {
+                ae_scripting::ContactPhase::Enter => {
+                    if let Some(f) = self.exports.on_collision_enter.as_ref() {
+                        let f_arg = $crate::impl_wasm_physics_2d_hooks!(@arg $mode f);
+                        self$(.$sub)?.run_resumable(
+                            f_arg,
+                            (entity_bits, other_bits, normal[0], normal[1], normal[2], impulse),
+                            ctx,
+                            $crate::abi_contract::EXPORT_ON_COLLISION_ENTER,
+                        )?;
+                    }
+                }
+                ae_scripting::ContactPhase::Stay => {
+                    if let Some(f) = self.exports.on_collision_stay.as_ref() {
+                        let f_arg = $crate::impl_wasm_physics_2d_hooks!(@arg $mode f);
+                        self$(.$sub)?.run_resumable(
+                            f_arg,
+                            (entity_bits, other_bits, normal[0], normal[1], normal[2], impulse),
+                            ctx,
+                            $crate::abi_contract::EXPORT_ON_COLLISION_STAY,
+                        )?;
+                    }
+                }
+                ae_scripting::ContactPhase::Exit => {
+                    if let Some(f) = self.exports.on_collision_exit.as_ref() {
+                        let f_arg = $crate::impl_wasm_physics_2d_hooks!(@arg $mode f);
+                        self$(.$sub)?.run_resumable(
+                            f_arg,
+                            (entity_bits, other_bits),
+                            ctx,
+                            $crate::abi_contract::EXPORT_ON_COLLISION_EXIT,
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        /// Invokes trigger enter/stay/exit callback when exported by this WASM module.
+        pub fn invoke_trigger(
+            &mut self,
+            other_bits: u64,
+            phase: ae_scripting::ContactPhase,
+            ctx: &mut ae_scripting::ScriptHostContext<'_>,
+        ) -> Result<(), String> {
+            let entity_bits = self$(.$sub)?.entity_bits;
+            let (func_opt, export_name) = match phase {
+                ae_scripting::ContactPhase::Enter => (
+                    self.exports.on_trigger_enter.as_ref(),
+                    $crate::abi_contract::EXPORT_ON_TRIGGER_ENTER,
+                ),
+                ae_scripting::ContactPhase::Stay => (
+                    self.exports.on_trigger_stay.as_ref(),
+                    $crate::abi_contract::EXPORT_ON_TRIGGER_STAY,
+                ),
+                ae_scripting::ContactPhase::Exit => (
+                    self.exports.on_trigger_exit.as_ref(),
+                    $crate::abi_contract::EXPORT_ON_TRIGGER_EXIT,
+                ),
+            };
+            if let Some(f) = func_opt {
+                let f_arg = $crate::impl_wasm_physics_2d_hooks!(@arg $mode f);
+                self$(.$sub)?.run_resumable(f_arg, (entity_bits, other_bits), ctx, export_name)?;
+            }
+            Ok(())
+        }
+    };
 }
