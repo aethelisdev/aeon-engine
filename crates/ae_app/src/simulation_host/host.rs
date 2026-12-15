@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Cohesive [`SimulationHost`] container, fixed-step physics dispatcher, audio listener updates,
+//! VFS script/prefab loading helpers, and Edit ↔ Play transition resets.
+
+use super::platform::sync_world_transforms_and_physics;
+use super::types::FixedStepTimings;
+use crate::animator_pipeline::AnimatorPipeline;
+use crate::core_world::CoreWorld;
+use crate::render_host::RenderHost;
+use crate::simulation::{PlayerMovementParams, step_player_movement};
+use ae_audio::AudioManager;
+use ae_camera::Camera;
+use ae_core::events::DynamicEventBus;
+use ae_core::modules::EngineModule;
+use ae_ecs::{Entity, EntityCommandBuffer, World};
+use ae_physics::PhysicsWorld;
+use ae_plugin_api::{CameraRig, GameplayConfig};
+use ae_renderer::asset::AssetManager;
+use ae_scene::RuntimeStreamingManager;
+use ae_scripting::{AnimatorScriptCommand, ScriptManager, ScriptTickInputs};
+use ae_state::StateManager;
+#[cfg(feature = "2d")]
+use ae_transform::update_hierarchy_transforms;
+use ae_transform::{
+    HierarchyTransformScratch, clear_transform_dirty,
+    integrate_unconstrained_velocities_with_scratch,
+};
+use ae_ui::InGameHudState;
+use ae_world::VfsProvider;
+use std::sync::Arc;
+
+/// Cohesive runtime simulation container uniting physics, audio, gameplay FSM, HUD, modular
+/// scripting, and runtime chunk streaming.
+pub struct SimulationHost {
+    /// Rapier3D physics world and collider caches.
+    pub physics_world: PhysicsWorld,
+    /// Isolated Rapier2D multi-world physics runtime state (`Mode2D` only).
+    #[cfg(feature = "2d")]
+    pub physics_2d: crate::physics_2d::Physics2DRuntimeState,
+    /// Spatial 3D audio playback manager.
+    pub audio_manager: AudioManager,
+    /// Stack-based pushdown gameplay/pause state machine.
+    pub state_manager: StateManager,
+    /// Gameplay event HUD state mapper.
+    pub in_game_hud: InGameHudState,
+    /// Modular multi-language scripting host coordinator.
+    pub script_manager: ScriptManager,
+    /// Runtime spatial chunk streamer (populated when a partitioned world is mounted).
+    pub streaming: Option<RuntimeStreamingManager>,
+    /// Strict 6-step animation simulation pipeline (eval, `rayon` merge, root motion, IK, hooks).
+    pub animator_pipeline: AnimatorPipeline,
+    /// Active VFS backend used to load script bytes and prefabs requested by scripts.
+    pub(crate) active_vfs: Option<Arc<dyn VfsProvider>>,
+    /// Zero-copy shared `.aedata` cache preloaded on demand across scripting runtimes.
+    pub script_data_cache: ae_world::ScriptDataCache,
+    /// Editor Play-mode freeze lock allowing Pause + single-frame stepping without triggering
+    /// the in-game pause menu stack (`StateManager`).
+    pub(super) editor_paused: bool,
+    /// Single-frame script debug wireframe vertices retained across paused inspection frames.
+    pub(super) last_script_debug_lines: Vec<ae_gizmos::DebugLineVertex>,
+    /// Pending window cursor lock transition requested from gameplay scripts.
+    pub(super) pending_cursor_lock: Option<bool>,
+    /// Dirty flag triggering lazy ECS->Rapier resync after structural world edits.
+    pub physics_sync_dirty: bool,
+    kcc_scratch: Vec<Entity>,
+    transform_scratch: HierarchyTransformScratch,
+}
+
+impl SimulationHost {
+    /// Creates a new [`SimulationHost`] with default subsystems and derives `active_vfs`
+    /// automatically when `streaming` is present.
+    #[must_use]
+    pub fn new(audio_manager: AudioManager, streaming: Option<RuntimeStreamingManager>) -> Self {
+        let active_vfs = streaming.as_ref().map(|s| Arc::clone(s.vfs()));
+        Self {
+            physics_world: PhysicsWorld::new(),
+            #[cfg(feature = "2d")]
+            physics_2d: crate::physics_2d::Physics2DRuntimeState::new(),
+            audio_manager,
+            state_manager: StateManager::new(),
+            in_game_hud: InGameHudState::new(),
+            script_manager: ScriptManager::new(),
+            streaming,
+            animator_pipeline: AnimatorPipeline::new(),
+            active_vfs,
+            script_data_cache: ae_world::ScriptDataCache::new(),
+            editor_paused: false,
+            last_script_debug_lines: Vec::new(),
+            pending_cursor_lock: None,
+            physics_sync_dirty: false,
+            kcc_scratch: Vec::new(),
+            transform_scratch: HierarchyTransformScratch::default(),
+        }
+    }
+
+    /// Assigns the active [`VfsProvider`] used to resolve script assets and runtime `.aeprefab`
+    /// spawns (e.g. workspace disk VFS inside the editor or mounted `.aepak` at runtime).
+    pub fn set_vfs_provider(&mut self, vfs: Option<Arc<dyn VfsProvider>>) {
+        self.active_vfs = vfs;
+        self.script_data_cache.clear();
+    }
+
+    /// Loads (or returns zero-copy cached `Arc`) a `.aedata` asset using `active_vfs`
+    /// (falling back to workspace disk VFS when `active_vfs` is unset).
+    ///
+    /// # Errors
+    /// Returns [`ae_world::WorldIoError`] on invalid virtual paths, missing files, or decode errors.
+    pub fn load_script_data(
+        &mut self,
+        virtual_path: &str,
+    ) -> ae_world::WorldResult<Arc<ae_world::ScriptDataAsset>> {
+        if let Some(vfs) = self.active_vfs.as_deref() {
+            return self.script_data_cache.load_from_vfs(vfs, virtual_path);
+        }
+        let disk = ae_world::DiskVfsProvider::new(".");
+        self.script_data_cache.load_from_vfs(&disk, virtual_path)
+    }
+
+    /// Consumes the latest script-triggered cursor lock/unlock transition, if any.
+    pub fn take_script_cursor_lock_request(&mut self) -> Option<bool> {
+        self.pending_cursor_lock.take()
+    }
+
+    /// Engages or releases the editor Play-mode pause lock cleanly without altering the game's
+    /// internal [`StateManager`] pause menu stack.
+    pub const fn set_editor_paused(&mut self, paused: bool) {
+        self.editor_paused = paused;
+    }
+
+    /// Returns `true` when the editor Play-mode freeze lock is engaged.
+    #[must_use]
+    pub const fn is_editor_paused(&self) -> bool {
+        self.editor_paused
+    }
+
+    /// Returns `true` when simulation is halted either by the editor freeze lock or in-game FSM pause.
+    #[must_use]
+    pub fn is_simulation_paused(&self) -> bool {
+        self.editor_paused || self.state_manager.is_paused()
+    }
+
+    /// Returns the script debug wireframe vertices captured on the most recently executed simulation
+    /// step (retained while paused so `Step Frame` inspection keeps lines visible).
+    #[must_use]
+    pub fn script_debug_lines(&self) -> &[ae_gizmos::DebugLineVertex] {
+        &self.last_script_debug_lines
+    }
+
+    /// Drains queued script log entries once and forwards each entry to the host `log` backend,
+    /// ensuring standalone runtimes never accumulate unbounded script logs or emit duplicates.
+    pub fn flush_script_logs_to_log(&mut self) {
+        #[cfg(feature = "scripting")]
+        for entry in self.script_manager.drain_logs() {
+            match (entry.source_file.as_deref(), entry.source_line, entry.level) {
+                (Some(file), Some(line), ae_scripting::ScriptLogLevel::Error) => {
+                    log::error!("[Script {file}:{line}] {}", entry.message);
+                }
+                (Some(file), Some(line), ae_scripting::ScriptLogLevel::Warn) => {
+                    log::warn!("[Script {file}:{line}] {}", entry.message);
+                }
+                (Some(file), Some(line), ae_scripting::ScriptLogLevel::Info) => {
+                    log::info!("[Script {file}:{line}] {}", entry.message);
+                }
+                (_, _, ae_scripting::ScriptLogLevel::Error) => {
+                    log::error!("[Script] {}", entry.message);
+                }
+                (_, _, ae_scripting::ScriptLogLevel::Warn) => {
+                    log::warn!("[Script] {}", entry.message);
+                }
+                (_, _, ae_scripting::ScriptLogLevel::Info) => {
+                    log::info!("[Script] {}", entry.message);
+                }
+            }
+        }
+    }
+
+    /// Returns `true` when the active Play-mode [`CameraRig`] (or default 3D mode fallback)
+    /// expects OS cursor locking for mouselook.
+    #[must_use]
+    pub fn camera_wants_cursor_lock(&self, world: &World, is_2d: bool) -> bool {
+        for (_, rig) in world.query::<(Entity, &CameraRig)>().iter() {
+            if rig.is_active {
+                return rig.lock_cursor;
+            }
+        }
+        !is_2d
+    }
+
+    /// Runs accumulated fixed-timestep physics and player/FSM stepping when `run_play_simulation`
+    /// is active (draining accumulated steps otherwise to avoid spiral catch-up).
+    pub fn step_fixed_physics(
+        &mut self,
+        core: &mut CoreWorld,
+        render: &RenderHost,
+        run_play_simulation: bool,
+    ) -> FixedStepTimings {
+        #[cfg(feature = "2d")]
+        if render.is_2d() {
+            let mut cmd_scratch = EntityCommandBuffer::new();
+            let paused = self.is_simulation_paused();
+            let (physics_ms, fixed_script_ms, _outcome) = self.physics_2d.step_fixed_frame(
+                core,
+                &mut self.script_manager,
+                &mut self.state_manager,
+                run_play_simulation,
+                paused,
+                &mut cmd_scratch,
+            );
+            return FixedStepTimings {
+                physics_ms,
+                fixed_script_ms,
+            };
+        }
+
+        let mut timings = FixedStepTimings::default();
+        let physics_enabled = core.event_bus.is_module_enabled(EngineModule::Physics);
+        if !physics_enabled {
+            while core.time.consume_fixed_step() {}
+            return timings;
+        }
+
+        const MAX_FIXED_STEPS_PER_FRAME: u32 = 3;
+        let mut executed_steps = 0u32;
+        while core.time.consume_fixed_step() {
+            if !run_play_simulation || self.is_simulation_paused() {
+                continue;
+            }
+            let step = self.run_single_fixed_physics_step(core, render);
+            timings.physics_ms += step.physics_ms;
+            timings.fixed_script_ms += step.fixed_script_ms;
+            executed_steps += 1;
+            if executed_steps >= MAX_FIXED_STEPS_PER_FRAME {
+                while core.time.consume_fixed_step() {}
+                break;
+            }
+        }
+        timings
+    }
+
+    pub(super) fn run_single_fixed_physics_step(
+        &mut self,
+        core: &mut CoreWorld,
+        render: &RenderHost,
+    ) -> FixedStepTimings {
+        let default_gameplay = GameplayConfig::default();
+        let is_2d = render.is_2d();
+
+        #[cfg(feature = "2d")]
+        if is_2d {
+            let settings = self.physics_2d.settings_from_core(core);
+            let mut cmd_scratch = EntityCommandBuffer::new();
+            let (physics_ms, fixed_script_ms) = self.physics_2d.step_single_fixed_2d(
+                core,
+                &settings,
+                &mut self.script_manager,
+                &mut self.state_manager,
+                &mut cmd_scratch,
+            );
+            self.physics_2d
+                .worlds
+                .main_mut()
+                .sync_physics_to_ecs(&mut core.world, 1.0, 0.0);
+            return FixedStepTimings {
+                physics_ms,
+                fixed_script_ms,
+            };
+        }
+
+        let physics_t0 = std::time::Instant::now();
+        self.animator_pipeline.record_pre_fixed_step(&core.world);
+        self.animator_pipeline.consume_fixed_root_motion(
+            &mut core.world,
+            &mut self.physics_world,
+            core.time.fixed_time_step,
+        );
+        integrate_unconstrained_velocities_with_scratch(
+            &mut core.world,
+            core.time.fixed_time_step,
+            &mut self.transform_scratch,
+        );
+        let gameplay_cfg = core
+            .resources
+            .get::<GameplayConfig>()
+            .unwrap_or(&default_gameplay);
+        step_player_movement(PlayerMovementParams {
+            input: &core.input,
+            world: &mut core.world,
+            physics_world: &mut self.physics_world,
+            camera: &render.camera,
+            is_2d,
+            dt: core.time.fixed_time_step,
+            config: gameplay_cfg,
+            kcc_scratch: &mut self.kcc_scratch,
+        });
+        self.physics_world.step(
+            &mut core.world,
+            |handle| {
+                render
+                    .asset_manager
+                    .get_physics_mesh_data(handle)
+                    .map(|(v, i)| (v.as_slice(), i.as_slice()))
+            },
+            core.time.fixed_time_step,
+            &mut core.event_bus,
+        );
+        self.animator_pipeline.record_post_fixed_step(&core.world);
+        let physics_ms = physics_t0.elapsed().as_secs_f32() * 1000.0;
+
+        let script_t0 = std::time::Instant::now();
+        let mut state_cmd = EntityCommandBuffer::new();
+        self.state_manager.fixed_update(
+            &mut core.world,
+            &mut core.event_bus,
+            &mut state_cmd,
+            core.time.fixed_time_step,
+        );
+        state_cmd.apply(&mut core.world);
+        self.script_manager
+            .queue_physics_events_from_bus(&core.event_bus);
+        self.script_manager.step_fixed_update(
+            &mut ScriptTickInputs {
+                world: &mut core.world,
+                physics: Some(&mut self.physics_world),
+                input: Some(&core.input),
+                event_bus: &mut core.event_bus,
+                platform: None,
+            },
+            core.time.fixed_time_step,
+        );
+        let fixed_anim_cmds = self
+            .script_manager
+            .drain_extension_commands::<AnimatorScriptCommand>();
+        self.animator_pipeline
+            .apply_script_commands(&mut core.world, &fixed_anim_cmds);
+        let fixed_script_ms = script_t0.elapsed().as_secs_f32() * 1000.0;
+
+        FixedStepTimings {
+            physics_ms,
+            fixed_script_ms,
+        }
+    }
+
+    /// Performs lazy ECS-to-Rapier synchronization when [`Self::physics_sync_dirty`] is set,
+    /// updating hierarchy transforms and spatial partitioning before clearing `TransformDirty`.
+    pub fn sync_dirty_physics(&mut self, world: &mut World, render: &mut RenderHost) {
+        if !self.physics_sync_dirty {
+            return;
+        }
+        self.physics_sync_dirty = false;
+        let is_2d = render.is_2d();
+        #[cfg(feature = "2d")]
+        if is_2d {
+            update_hierarchy_transforms(world);
+            self.physics_2d.sync_dirty_edit(world);
+            clear_transform_dirty(world);
+            return;
+        }
+        sync_world_transforms_and_physics(
+            world,
+            &mut render.spatial_grid,
+            &render.asset_manager,
+            is_2d,
+            &mut self.physics_world,
+        );
+    }
+
+    /// Updates spatial 3D audio listener and source positions for the current frame.
+    pub fn update_audio(&mut self, world: &World, event_bus: &DynamicEventBus, camera: &Camera) {
+        let is_audio_enabled = event_bus.is_module_enabled(EngineModule::Audio);
+        let cam_pos = ae_audio::Vec3::new(camera.position.x, camera.position.y, camera.position.z);
+        let right = camera.get_right();
+        let cam_right = ae_audio::Vec3::new(right.x, right.y, right.z);
+        self.audio_manager
+            .update(world, cam_pos, cam_right, is_audio_enabled);
+    }
+
+    /// Resets transient HUD, state machine, and Rapier poses when switching Edit ↔ Play modes.
+    pub fn reset_for_mode_transition(&mut self, world: &mut World, asset_manager: &AssetManager) {
+        self.script_manager.reset_for_mode_transition();
+        self.animator_pipeline.reset_for_mode_transition();
+        self.editor_paused = false;
+        self.last_script_debug_lines.clear();
+        self.pending_cursor_lock = None;
+        self.in_game_hud.reset(world);
+        self.state_manager = StateManager::new();
+        self.physics_world.sync_ecs_to_physics(world, |handle| {
+            asset_manager
+                .get_physics_mesh_data(handle)
+                .map(|(v, i)| (v.as_slice(), i.as_slice()))
+        });
+        self.physics_world.reset_simulation_poses(world);
+        #[cfg(feature = "2d")]
+        self.physics_2d
+            .reset_for_mode_transition(world, self.script_manager.extensions_mut());
+        clear_transform_dirty(world);
+        self.physics_sync_dirty = false;
+    }
+
+    /// Reads raw bytes for `path` from the active VFS provider or disk workspace fallback.
+    pub(crate) fn read_vfs_or_disk_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.active_vfs
+            .as_deref()
+            .and_then(|v| v.read_bytes(path).ok())
+            .or_else(|| std::fs::read(path).ok())
+    }
+}

@@ -10,6 +10,8 @@ pub mod app;
 #[cfg(feature = "gameplay")]
 pub mod behavior_runner;
 pub mod core_world;
+#[cfg(all(feature = "gameplay", feature = "2d"))]
+pub mod physics_2d;
 pub mod plugin;
 pub mod plugin_group;
 pub mod plugins;
@@ -40,6 +42,8 @@ pub use behavior_runner::{
     BehaviorRunnerParams, update_gameplay_behaviors, update_gameplay_behaviors_with_config,
 };
 pub use core_world::{CoreWorld, NonSendResources};
+#[cfg(all(feature = "gameplay", feature = "2d"))]
+pub use physics_2d::Physics2DRuntimeState;
 pub use plugin::{AppPlugin, PluginRegistry};
 pub use plugin_group::{PluginGroup, PluginGroupBuilder};
 pub use plugins::DefaultCorePlugins;
