@@ -616,6 +616,7 @@ dependencies = [
  "glam 0.33.12",
  "log",
  "serde",
+ "slotmap",
 ]
 
 [[package]]
