@@ -9,46 +9,9 @@
 
 use super::commands::Physics2DScriptCommand;
 use super::types::{DynamicJointKind2D, Physics2DBodySnapshot};
-
-pub(super) fn sorted_get<K: Ord, V: Copy>(entries: &[(K, V)], key: &K) -> Option<V> {
-    entries
-        .binary_search_by(|(k, _)| k.cmp(key))
-        .ok()
-        .map(|idx| entries[idx].1)
-}
-
-pub(super) fn sorted_get_ref<'a, K: Ord, V>(entries: &'a [(K, V)], key: &K) -> Option<&'a V> {
-    entries
-        .binary_search_by(|(k, _)| k.cmp(key))
-        .ok()
-        .map(|idx| &entries[idx].1)
-}
-
-pub(super) fn sorted_upsert<K: Ord, V>(entries: &mut Vec<(K, V)>, key: K, value: V) {
-    match entries.binary_search_by(|(k, _)| k.cmp(&key)) {
-        Ok(idx) => entries[idx].1 = value,
-        Err(idx) => entries.insert(idx, (key, value)),
-    }
-}
-
-pub(super) fn sorted_entry_or_default<K: Ord, V: Default>(
-    entries: &mut Vec<(K, V)>,
-    key: K,
-) -> &mut V {
-    match entries.binary_search_by(|(k, _)| k.cmp(&key)) {
-        Ok(idx) => &mut entries[idx].1,
-        Err(idx) => {
-            entries.insert(idx, (key, V::default()));
-            &mut entries[idx].1
-        }
-    }
-}
-
-pub(super) fn sorted_remove<K: Ord, V>(entries: &mut Vec<(K, V)>, key: &K) {
-    if let Ok(idx) = entries.binary_search_by(|(k, _)| k.cmp(key)) {
-        entries.remove(idx);
-    }
-}
+use crate::host_bridge::sorted_table::{
+    sorted_entry_or_default, sorted_get, sorted_get_ref, sorted_remove, sorted_upsert,
+};
 
 /// Partial intra-tick write-through shadow overrides for one entity within a single script lane.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

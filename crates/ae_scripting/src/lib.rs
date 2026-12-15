@@ -32,10 +32,14 @@ pub use host_bridge::{
     MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ, Physics2DBodyShadow, Physics2DBodySnapshot,
     Physics2DOverlapHit, Physics2DQueryBackend, Physics2DQueryFilter, Physics2DRayHit,
     Physics2DReadCache, Physics2DScriptCommand, Physics2DWriteShadow, PlayerLookupCache, QUERY_ALL,
-    QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY, QueuedAnimatorCommand, ScriptCommand,
-    ScriptDirectOutput, ScriptHostContext, ScriptHostOutput, ScriptReadView,
-    allocate_dynamic_joint_token, is_valid_sensor_mode, pack_dynamic_joint_token,
-    resolve_body_snapshot, resolve_collider_enabled, resolve_joint_alive,
+    QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY, QueuedAnimatorCommand, ResolvedSpriteTexture,
+    SPRITE_MAX_HDR_RGB, SPRITE_UV_DEGENERATE_EPSILON, ScriptCommand, ScriptDirectOutput,
+    ScriptHostContext, ScriptHostOutput, ScriptReadView, SpriteEntityShadow, SpriteReadCache,
+    SpriteScriptCommand, SpriteSnapshot, SpriteTextureResolver, SpriteWriteShadow,
+    allocate_dynamic_joint_token, decode_asset_handle_u64, encode_asset_handle_u64,
+    is_valid_sensor_mode, pack_dynamic_joint_token, resolve_body_snapshot,
+    resolve_collider_enabled, resolve_joint_alive, resolve_sprite_snapshot, sanitize_sprite_tint,
+    validate_sprite_draw_mode, validate_sprite_size, validate_sprite_uv_rect,
 };
 pub use manager::{
     EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,

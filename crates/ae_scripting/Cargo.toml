@@ -22,3 +22,4 @@ cgmath = "0.18"
 glam = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
+slotmap = { workspace = true }

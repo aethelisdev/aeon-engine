@@ -86,8 +86,9 @@ pub trait ScriptInstance: Send {
         true
     }
 
-    /// Clears per-frame write-through shadow caches (`Physics2DWriteShadow`, sequence cursors)
-    /// once host command flushing and read-cache refreshes complete at tick end.
+    /// Clears per-frame write-through shadow caches (`Physics2DWriteShadow`,
+    /// `SpriteWriteShadow`, sequence cursors) once host command flushing and read-cache refreshes
+    /// complete at tick end.
     fn clear_frame_shadows(&mut self) {}
 
     /// Returns `true` when this script exports or declares a handler for collision `phase`.

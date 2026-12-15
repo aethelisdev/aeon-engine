@@ -7,6 +7,8 @@ pub mod animator;
 pub mod commands;
 pub mod physics_2d;
 pub mod read_queries;
+pub(crate) mod sorted_table;
+pub mod sprite;
 pub mod write_context;
 
 pub use animator::{
@@ -22,5 +24,11 @@ pub use physics_2d::{
     Physics2DScriptCommand, Physics2DWriteShadow, QUERY_ALL, QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY,
     allocate_dynamic_joint_token, is_valid_sensor_mode, pack_dynamic_joint_token,
     resolve_body_snapshot, resolve_collider_enabled, resolve_joint_alive,
+};
+pub use sprite::{
+    ResolvedSpriteTexture, SPRITE_MAX_HDR_RGB, SPRITE_UV_DEGENERATE_EPSILON, SpriteEntityShadow,
+    SpriteReadCache, SpriteScriptCommand, SpriteSnapshot, SpriteTextureResolver, SpriteWriteShadow,
+    decode_asset_handle_u64, encode_asset_handle_u64, resolve_sprite_snapshot,
+    sanitize_sprite_tint, validate_sprite_draw_mode, validate_sprite_size, validate_sprite_uv_rect,
 };
 pub use write_context::{ScriptDirectOutput, ScriptHostContext, ScriptHostOutput};

@@ -4,11 +4,12 @@
 //! Capacity-retaining sorted-`Vec` 2D physics read cache, deterministic slot token allocator,
 //! and write-through shadow composition helpers (`0` steady-state heap allocations).
 
-use super::shadow::{Physics2DWriteShadow, sorted_get, sorted_upsert};
+use super::shadow::Physics2DWriteShadow;
 use super::types::{
     MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ, Physics2DBodySnapshot, Physics2DQueryBackend,
     pack_dynamic_joint_token,
 };
+use crate::host_bridge::sorted_table::{sorted_get, sorted_upsert};
 use std::fmt;
 use std::sync::Arc;
 
