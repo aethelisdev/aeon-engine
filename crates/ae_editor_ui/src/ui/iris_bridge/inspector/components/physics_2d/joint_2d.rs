@@ -117,6 +117,45 @@ fn default_joint_kind_for_index(idx: usize) -> JointKind2D {
     }
 }
 
+fn write_connected_body_label(
+    b: &mut StackString<48>,
+    world: &ae_ecs::World,
+    connected_entity: Option<EntityGuid>,
+) {
+    match connected_entity {
+        None => _ = std::fmt::Write::write_str(b, "World Anchor"),
+        Some(guid) => match world
+            .query::<(&EntityGuid, Option<&Name>)>()
+            .iter()
+            .find(|(g, _)| **g == guid)
+        {
+            Some((_, Some(name))) => _ = std::fmt::Write::write_str(b, &name.0),
+            Some((_, None)) | None => {
+                _ = std::fmt::Write::write_fmt(b, format_args!("GUID {:08X}", guid.0 as u32))
+            }
+        },
+    }
+}
+
+fn draw_connected_body_candidates(
+    pills: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    self_entity: ae_ecs::Entity,
+    connected_entity: &mut Option<EntityGuid>,
+) {
+    for (cand_ent, guid, name_opt, _) in world
+        .query::<(ae_ecs::Entity, &EntityGuid, Option<&Name>, &RigidBody2D)>()
+        .iter()
+        .filter(|(e, _, _, _)| *e != self_entity)
+        .take(6)
+    {
+        pills.with_id(cand_ent.to_bits().get(), |ps| {
+            ps.button(name_opt.map_or("Body2D", |n| n.0.as_str()))
+                .on_click(|| *connected_entity = Some(*guid));
+        });
+    }
+}
+
 fn draw_connected_body_row(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -132,48 +171,94 @@ fn draw_connected_body_row(
             TextAlign::Left,
             Style::new().width(105.0).height(22.0),
         );
-        r.text_colored_fmt(
-            r.theme().text_primary,
-            |b: &mut StackString<48>| match *connected_entity {
-                Some(guid) => match world
-                    .query::<(&EntityGuid, Option<&Name>)>()
-                    .iter()
-                    .find(|(g, _)| **g == guid)
-                {
-                    Some((_, Some(name))) => {
-                        _ = std::fmt::Write::write_str(b, &name.0);
-                    }
-                    Some((_, None)) | None => {
-                        _ = std::fmt::Write::write_fmt(
-                            b,
-                            format_args!("GUID {:08X}", guid.0 as u32),
-                        );
-                    }
-                },
-                None => {
-                    _ = std::fmt::Write::write_str(b, "World Anchor");
-                }
-            },
-        );
-        r.when(connected_entity.is_some(), |cs| {
-            cs.button("World##j2d_clear")
-                .on_click(|| *connected_entity = None);
+        r.text_colored_fmt(r.theme().text_primary, |b| {
+            write_connected_body_label(b, world, *connected_entity)
         });
+        if connected_entity.is_some() {
+            r.button("World##j2d_clear")
+                .on_click(|| *connected_entity = None);
+        }
     });
+    scope
+        .row_with()
+        .gap(4.0)
+        .show(|pills| draw_connected_body_candidates(pills, world, self_entity, connected_entity));
+}
 
-    scope.row_with().gap(4.0).show(|pills| {
-        world
-            .query::<(ae_ecs::Entity, &EntityGuid, Option<&Name>, &RigidBody2D)>()
-            .iter()
-            .filter(|(e, _, _, _)| *e != self_entity)
-            .take(6)
-            .for_each(|(cand_ent, guid, name_opt, _)| {
-                pills.with_id(cand_ent.to_bits().get(), |ps| {
-                    ps.button(name_opt.map_or("Body2D", |n| n.0.as_str()))
-                        .on_click(|| *connected_entity = Some(*guid));
-                });
-            });
-    });
+fn draw_prismatic_limits(
+    scope: &mut UiScope<'_>,
+    enable_limits: &mut bool,
+    lower_translation: &mut f32,
+    upper_translation: &mut f32,
+) {
+    scope.prop_bool("Slider Limits:", enable_limits);
+    if !*enable_limits {
+        return;
+    }
+    scope.prop_f32(
+        "Lower Limit:",
+        lower_translation,
+        -10_000.0..=10_000.0,
+        0.05,
+    );
+    scope.prop_f32(
+        "Upper Limit:",
+        upper_translation,
+        -10_000.0..=10_000.0,
+        0.05,
+    );
+}
+
+fn draw_prismatic_motor(
+    scope: &mut UiScope<'_>,
+    enable_motor: &mut bool,
+    motor_speed: &mut f32,
+    max_motor_force: &mut f32,
+) {
+    scope.prop_bool("Linear Motor:", enable_motor);
+    if !*enable_motor {
+        return;
+    }
+    scope.prop_f32("Motor Speed:", motor_speed, -1_000.0..=1_000.0, 0.1);
+    scope.prop_f32("Max Force:", max_motor_force, 0.0..=1_000_000.0, 1.0);
+}
+
+fn draw_revolute_limits(
+    scope: &mut UiScope<'_>,
+    enable_limits: &mut bool,
+    lower_angle_rad: &mut f32,
+    upper_angle_rad: &mut f32,
+) {
+    scope.prop_bool("Angle Limits:", enable_limits);
+    if !*enable_limits {
+        return;
+    }
+    scope.prop_f32(
+        "Lower (rad):",
+        lower_angle_rad,
+        -std::f32::consts::TAU..=std::f32::consts::TAU,
+        0.02,
+    );
+    scope.prop_f32(
+        "Upper (rad):",
+        upper_angle_rad,
+        -std::f32::consts::TAU..=std::f32::consts::TAU,
+        0.02,
+    );
+}
+
+fn draw_revolute_motor(
+    scope: &mut UiScope<'_>,
+    enable_motor: &mut bool,
+    motor_speed_rad_s: &mut f32,
+    max_motor_torque: &mut f32,
+) {
+    scope.prop_bool("Motor:", enable_motor);
+    if !*enable_motor {
+        return;
+    }
+    scope.prop_f32("Speed (rad/s):", motor_speed_rad_s, -500.0..=500.0, 0.1);
+    scope.prop_f32("Max Torque:", max_motor_torque, 0.0..=1_000_000.0, 1.0);
 }
 
 fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
@@ -197,26 +282,8 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
                 -std::f32::consts::TAU..=std::f32::consts::TAU,
                 0.02,
             );
-            scope.prop_bool("Angle Limits:", enable_limits);
-            scope.when(*enable_limits, |ls| {
-                ls.prop_f32(
-                    "Lower (rad):",
-                    lower_angle_rad,
-                    -std::f32::consts::TAU..=std::f32::consts::TAU,
-                    0.02,
-                );
-                ls.prop_f32(
-                    "Upper (rad):",
-                    upper_angle_rad,
-                    -std::f32::consts::TAU..=std::f32::consts::TAU,
-                    0.02,
-                );
-            });
-            scope.prop_bool("Motor:", enable_motor);
-            scope.when(*enable_motor, |ms| {
-                ms.prop_f32("Speed (rad/s):", motor_speed_rad_s, -500.0..=500.0, 0.1);
-                ms.prop_f32("Max Torque:", max_motor_torque, 0.0..=1_000_000.0, 1.0);
-            });
+            draw_revolute_limits(scope, enable_limits, lower_angle_rad, upper_angle_rad);
+            draw_revolute_motor(scope, enable_motor, motor_speed_rad_s, max_motor_torque);
         }
         JointKind2D::Distance {
             local_anchor_a,
@@ -262,26 +329,8 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             scope.prop_vec2_xy("Anchor A:", local_anchor_a, 0.02);
             scope.prop_vec2_xy("Anchor B:", local_anchor_b, 0.02);
             scope.prop_vec2_xy("Local Axis:", local_axis, 0.02);
-            scope.prop_bool("Slider Limits:", enable_limits);
-            scope.when(*enable_limits, |ls| {
-                ls.prop_f32(
-                    "Lower Limit:",
-                    lower_translation,
-                    -10_000.0..=10_000.0,
-                    0.05,
-                );
-                ls.prop_f32(
-                    "Upper Limit:",
-                    upper_translation,
-                    -10_000.0..=10_000.0,
-                    0.05,
-                );
-            });
-            scope.prop_bool("Linear Motor:", enable_motor);
-            scope.when(*enable_motor, |ms| {
-                ms.prop_f32("Motor Speed:", motor_speed, -1_000.0..=1_000.0, 0.1);
-                ms.prop_f32("Max Force:", max_motor_force, 0.0..=1_000_000.0, 1.0);
-            });
+            draw_prismatic_limits(scope, enable_limits, lower_translation, upper_translation);
+            draw_prismatic_motor(scope, enable_motor, motor_speed, max_motor_force);
         }
         JointKind2D::Fixed {
             local_anchor_a,
@@ -317,10 +366,10 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             scope.prop_f32("Min Travel:", min_travel, -100.0..=100.0, 0.02);
             scope.prop_f32("Max Travel:", max_travel, -100.0..=100.0, 0.02);
             scope.prop_bool("Wheel Motor:", enable_motor);
-            scope.when(*enable_motor, |ms| {
-                ms.prop_f32("Speed (rad/s):", motor_speed_rad_s, -500.0..=500.0, 0.1);
-                ms.prop_f32("Max Torque:", max_motor_torque, 0.0..=1_000_000.0, 1.0);
-            });
+            if *enable_motor {
+                scope.prop_f32("Speed (rad/s):", motor_speed_rad_s, -500.0..=500.0, 0.1);
+                scope.prop_f32("Max Torque:", max_motor_torque, 0.0..=1_000_000.0, 1.0);
+            }
         }
         JointKind2D::Target {
             local_anchor,
@@ -369,6 +418,96 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
     }
 }
 
+fn write_joint_reaction_summary(b: &mut StackString<64>, joint: &Joint2D) {
+    _ = std::fmt::Write::write_fmt(
+        b,
+        format_args!(
+            "Force: ({:.1}, {:.1}) N · Torque: {:.2} N·m",
+            joint.reaction_force[0], joint.reaction_force[1], joint.reaction_torque
+        ),
+    );
+}
+
+fn write_joint_kinematic_summary(b: &mut StackString<64>, joint: &Joint2D) {
+    _ = std::fmt::Write::write_fmt(
+        b,
+        format_args!(
+            "Angle: {:.1}° · Speed: {:.2} · Travel: {:.3}",
+            joint.current_angle_rad.to_degrees(),
+            joint.joint_speed,
+            joint.current_translation
+        ),
+    );
+}
+
+fn draw_joint_break_and_telemetry(sec: &mut UiScope<'_>, joint: &mut Joint2D) {
+    draw_opt_f32_row(
+        sec,
+        "Limit Force:",
+        "Break Force (N):",
+        &mut joint.break_force,
+        500.0,
+        0.01..=1_000_000.0,
+        5.0,
+    );
+    draw_opt_f32_row(
+        sec,
+        "Limit Torque:",
+        "Break Torque:",
+        &mut joint.break_torque,
+        250.0,
+        0.01..=1_000_000.0,
+        5.0,
+    );
+    if joint.broken {
+        sec.status_badge("BROKEN", Color::rgba(0.95, 0.30, 0.30, 1.0));
+    }
+    sec.text_colored_fmt(sec.theme().text_muted, |b| {
+        write_joint_reaction_summary(b, joint)
+    });
+    sec.text_colored_fmt(sec.theme().text_muted, |b| {
+        write_joint_kinematic_summary(b, joint)
+    });
+}
+
+fn draw_joint_2d_body(
+    card: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    bus: &mut ActionBus<EngineUiAction>,
+    joint: &mut Joint2D,
+) {
+    card.card_header_desc(
+        CardHeaderDescriptor::new("Joint2D")
+            .icon("⛓")
+            .atlas_icon(ICON_LOCAL)
+            .color(Color::rgba(0.68, 0.52, 0.96, 1.0))
+            .action("×", UiScope::action_tag("Joint2D")),
+    );
+    card.prop_combobox_select(
+        "Joint Kind:",
+        joint_kind_to_index(&joint.kind),
+        &JOINT_KIND_LABELS,
+        |idx| {
+            joint.kind = default_joint_kind_for_index(idx);
+        },
+    );
+    draw_connected_body_row(card, world, entity, &mut joint.connected_entity);
+    card.row_with().gap(6.0).show(|r| {
+        r.prop_bool("Auto Anchor:", &mut joint.auto_configure_connected_anchor);
+        r.button("Auto Configure Anchors##j2d_auto").on_click(|| {
+            bus.emit(EngineUiAction::Physics2D(
+                Physics2DUiAction::AutoConfigureJointAnchor2D(entity),
+            ));
+        });
+    });
+    card.prop_bool("Collide Connected:", &mut joint.collide_connected);
+    draw_joint_kind_fields(card, &mut joint.kind);
+    card.collapsing_section("j2d_break", "Break Limits & Live Reaction", false, |s| {
+        draw_joint_break_and_telemetry(s, joint);
+    });
+}
+
 /// Renders the declarative [`Joint2D`] inspector card if present on `entity`.
 pub fn draw_joint_2d_card(
     scope: &mut UiScope<'_>,
@@ -384,81 +523,7 @@ pub fn draw_joint_2d_card(
         action_bus,
         |s, bus, joint| {
             s.card_panel("Joint2DCard", |card| {
-                card.card_header_desc(
-                    CardHeaderDescriptor::new("Joint2D")
-                        .icon("⛓")
-                        .atlas_icon(ICON_LOCAL)
-                        .color(Color::rgba(0.68, 0.52, 0.96, 1.0))
-                        .action("×", UiScope::action_tag("Joint2D")),
-                );
-                card.prop_combobox_select(
-                    "Joint Kind:",
-                    joint_kind_to_index(&joint.kind),
-                    &JOINT_KIND_LABELS,
-                    |next_idx| joint.kind = default_joint_kind_for_index(next_idx),
-                );
-                draw_connected_body_row(card, world, entity, &mut joint.connected_entity);
-                card.row_with().gap(6.0).show(|r| {
-                    r.prop_bool("Auto Anchor:", &mut joint.auto_configure_connected_anchor);
-                    r.button("Auto Configure Anchors##j2d_auto").on_click(|| {
-                        bus.emit(EngineUiAction::Physics2D(
-                            Physics2DUiAction::AutoConfigureJointAnchor2D(entity),
-                        ));
-                    });
-                });
-                card.prop_bool("Collide Connected:", &mut joint.collide_connected);
-                draw_joint_kind_fields(card, &mut joint.kind);
-
-                card.collapsing_section(
-                    "j2d_break",
-                    "Break Limits & Live Reaction",
-                    false,
-                    |sec| {
-                        draw_opt_f32_row(
-                            sec,
-                            "Limit Force:",
-                            "Break Force (N):",
-                            &mut joint.break_force,
-                            500.0,
-                            0.01..=1_000_000.0,
-                            5.0,
-                        );
-                        draw_opt_f32_row(
-                            sec,
-                            "Limit Torque:",
-                            "Break Torque:",
-                            &mut joint.break_torque,
-                            250.0,
-                            0.01..=1_000_000.0,
-                            5.0,
-                        );
-                        sec.when(joint.broken, |bs| {
-                            bs.status_badge("BROKEN", Color::rgba(0.95, 0.30, 0.30, 1.0));
-                        });
-                        sec.text_colored_fmt(sec.theme().text_muted, |b: &mut StackString<64>| {
-                            _ = std::fmt::Write::write_fmt(
-                                b,
-                                format_args!(
-                                    "Force: ({:.1}, {:.1}) N · Torque: {:.2} N·m",
-                                    joint.reaction_force[0],
-                                    joint.reaction_force[1],
-                                    joint.reaction_torque
-                                ),
-                            );
-                        });
-                        sec.text_colored_fmt(sec.theme().text_muted, |b: &mut StackString<64>| {
-                            _ = std::fmt::Write::write_fmt(
-                                b,
-                                format_args!(
-                                    "Angle: {:.1}° · Speed: {:.2} · Travel: {:.3}",
-                                    joint.current_angle_rad.to_degrees(),
-                                    joint.joint_speed,
-                                    joint.current_translation
-                                ),
-                            );
-                        });
-                    },
-                );
+                draw_joint_2d_body(card, world, entity, bus, joint)
             });
         },
     );

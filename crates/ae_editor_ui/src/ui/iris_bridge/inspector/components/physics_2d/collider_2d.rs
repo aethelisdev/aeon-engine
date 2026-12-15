@@ -9,8 +9,8 @@
 //! event opt-in thresholds, and Marching Squares sprite auto-outline generation.
 
 use ae_plugin_api::{
-    Collider2D, ColliderMaterial2D, ColliderShape2D, CompositeGeometryMode2D, Physics2DSettings,
-    SpriteRenderer,
+    AssetGuid, Collider2D, ColliderMaterial2D, ColliderShape2D, CompositeGeometryMode2D,
+    Physics2DSettings, SpriteRenderer,
 };
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -131,15 +131,55 @@ fn draw_vertex_list_editor(scope: &mut UiScope<'_>, title: &str, pts: &mut Vec<[
         |idx, _| idx as u64,
         |s, pt, row| {
             s.row_with().gap(4.0).show(|r| {
-                r.with_bracket_label(row.index(), |ls, lbl| {
-                    ls.prop_vec2_xy(lbl, pt, 0.05);
-                });
+                r.with_bracket_label(row.index(), |ls, lbl| ls.prop_vec2_xy(lbl, pt, 0.05));
                 row.reorder_and_remove_buttons(r);
             });
         },
     );
-    scope.button("+ Add Vertex##col2d_vtx").on_click(|| {
-        pts.push([0.0, 0.0]);
+    scope
+        .button("+ Add Vertex##col2d_vtx")
+        .on_click(|| pts.push([0.0, 0.0]));
+}
+
+fn write_composite_summary(
+    b: &mut StackString<64>,
+    chunk_size: [u16; 2],
+    chunk_count: usize,
+    custom_count: usize,
+) {
+    _ = std::fmt::Write::write_fmt(
+        b,
+        format_args!(
+            "Chunk {}x{} · {chunk_count} chunks · {custom_count} custom shapes",
+            chunk_size[0], chunk_size[1]
+        ),
+    );
+}
+
+fn write_compound_summary(b: &mut StackString<48>, part_count: usize) {
+    _ = std::fmt::Write::write_fmt(b, format_args!("{part_count} compound child shapes"));
+}
+
+fn draw_composite_fields(
+    scope: &mut UiScope<'_>,
+    cell_size: &mut [f32; 2],
+    mode: &mut CompositeGeometryMode2D,
+    edge_radius: &mut f32,
+    chunk_size: [u16; 2],
+    chunk_count: usize,
+    custom_count: usize,
+) {
+    scope.prop_vec2("Cell Size:", cell_size, ["W", "H"], 0.05);
+    scope.prop_combobox_mapped(
+        "Geometry Mode:",
+        composite_mode_to_index(*mode),
+        &COMPOSITE_MODE_LABELS,
+        mode,
+        index_to_composite_mode,
+    );
+    scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
+    scope.text_colored_fmt(scope.theme().text_muted, |b| {
+        write_composite_summary(b, chunk_size, chunk_count, custom_count);
     });
 }
 
@@ -214,44 +254,53 @@ fn draw_shape_fields(scope: &mut UiScope<'_>, shape: &mut ColliderShape2D) {
             edge_radius,
             custom_palette,
         } => {
-            scope.prop_vec2("Cell Size:", cell_size, ["W", "H"], 0.05);
-            scope.prop_combobox_mapped(
-                "Geometry Mode:",
-                composite_mode_to_index(*mode),
-                &COMPOSITE_MODE_LABELS,
+            draw_composite_fields(
+                scope,
+                cell_size,
                 mode,
-                index_to_composite_mode,
+                edge_radius,
+                *chunk_size,
+                occupied_chunks.len(),
+                custom_palette.len(),
             );
-            scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
-            scope.text_colored_fmt(scope.theme().text_muted, |b: &mut StackString<64>| {
-                _ = std::fmt::Write::write_fmt(
-                    b,
-                    format_args!(
-                        "Chunk {}x{} · {} chunks · {} custom shapes",
-                        chunk_size[0],
-                        chunk_size[1],
-                        occupied_chunks.len(),
-                        custom_palette.len(),
-                    ),
-                );
-            });
         }
         ColliderShape2D::Compound { parts } => {
-            scope.text_colored_fmt(scope.theme().text_muted, |b: &mut StackString<48>| {
-                _ = std::fmt::Write::write_fmt(
-                    b,
-                    format_args!("{} compound child shapes", parts.len()),
-                );
+            scope.text_colored_fmt(scope.theme().text_muted, |b| {
+                write_compound_summary(b, parts.len());
             });
         }
     }
 }
 
-fn draw_shared_material_picker(
-    scope: &mut UiScope<'_>,
-    col: &mut Collider2D,
-    settings: Option<&Physics2DSettings>,
-) {
+fn mat_pill_style(selected: bool, theme: Theme) -> Style {
+    Style::new()
+        .padding_insets(Insets::new(2.0, 6.0, 2.0, 6.0))
+        .border_radius(4.0)
+        .border(
+            1.0,
+            if selected {
+                theme.accent
+            } else {
+                theme.card_border
+            },
+        )
+        .background(if selected {
+            theme.accent
+        } else {
+            theme.card_bg
+        })
+}
+
+fn write_mat_guid_label(b: &mut StackString<32>, mat_asset: Option<AssetGuid>) {
+    _ = match mat_asset {
+        Some(guid) => {
+            std::fmt::Write::write_fmt(b, format_args!("GUID {:08X}", guid.as_u128() as u32))
+        }
+        None => std::fmt::Write::write_str(b, "Project Default"),
+    };
+}
+
+fn draw_material_asset_header(scope: &mut UiScope<'_>, col: &mut Collider2D) {
     scope.row_with().gap(4.0).show(|r| {
         r.label_styled_passive(
             "MatAssetLbl",
@@ -261,66 +310,174 @@ fn draw_shared_material_picker(
             TextAlign::Left,
             Style::new().width(105.0).height(22.0),
         );
-        r.text_colored_fmt(r.theme().text_primary, |b: &mut StackString<32>| {
-            _ = match col.material_asset {
-                Some(guid) => std::fmt::Write::write_fmt(
-                    b,
-                    format_args!("GUID {:08X}", guid.as_u128() as u32),
-                ),
-                None => std::fmt::Write::write_str(b, "Project Default"),
-            };
+        r.text_colored_fmt(r.theme().text_primary, |b| {
+            write_mat_guid_label(b, col.material_asset)
         });
-        r.when(col.material_asset.is_some(), |s| {
-            s.button("Clear##mat2d")
+        if col.material_asset.is_some() {
+            r.button("Clear##mat2d")
                 .on_click(|| col.material_asset = None);
+        }
+    });
+}
+
+fn draw_single_material_pill(
+    ps: &mut UiScope<'_>,
+    idx: usize,
+    guid: AssetGuid,
+    friction: f32,
+    col: &mut Collider2D,
+) {
+    ps.container_tagged_resp(
+        "Mat2DPill",
+        mat_pill_style(col.material_asset == Some(guid), ps.theme()),
+        WidgetRole::Button,
+        ps.tag_for("Mat2DPill"),
+        |inner| {
+            inner.text_colored_fmt(Color::WHITE, |b: &mut StackString<24>| {
+                _ = std::fmt::Write::write_fmt(b, format_args!("#{idx} μ{friction:.2}"));
+            });
+        },
+    )
+    .on_click(|| col.material_asset = Some(guid));
+}
+
+fn draw_material_pills_row(pills: &mut UiScope<'_>, cfg: &Physics2DSettings, col: &mut Collider2D) {
+    for (idx, (&guid, asset)) in cfg.materials.iter().enumerate() {
+        pills.with_id(idx, |ps| {
+            draw_single_material_pill(ps, idx, guid, asset.friction, col)
+        });
+    }
+}
+
+fn draw_shared_material_picker(
+    scope: &mut UiScope<'_>,
+    col: &mut Collider2D,
+    settings: Option<&Physics2DSettings>,
+) {
+    draw_material_asset_header(scope, col);
+    match settings {
+        Some(cfg) if !cfg.materials.is_empty() => {
+            scope
+                .row_with()
+                .gap(4.0)
+                .show(|pills| draw_material_pills_row(pills, cfg, col));
+        }
+        _ => {}
+    }
+}
+
+fn write_layer_name(b: &mut StackString<48>, cfg: &Physics2DSettings, layer: u8) {
+    _ = std::fmt::Write::write_fmt(
+        b,
+        format_args!(
+            "Layer Name: {}",
+            cfg.layer_names[usize::from(layer.min(31))]
+        ),
+    );
+}
+
+fn draw_layer_and_events_section(
+    sec: &mut UiScope<'_>,
+    col: &mut Collider2D,
+    settings: Option<&Physics2DSettings>,
+) {
+    sec.edit_snapshot(
+        &i32::from(col.layer),
+        |ls, layer_idx| {
+            ls.prop_i32("Layer (0-31):", layer_idx, 0..=31);
+        },
+        |_, next| col.layer = next.clamp(0, 31) as u8,
+    );
+    sec.when_some(settings, |s, cfg| {
+        s.text_colored_fmt(s.theme().text_muted, |b| {
+            write_layer_name(b, cfg, col.layer)
         });
     });
+    sec.prop_toggle("Filter Override:", col.filter_override.is_some(), || {
+        col.filter_override = if col.filter_override.is_some() {
+            None
+        } else {
+            Some(u32::MAX)
+        };
+    });
+    sec.when_some(col.filter_override.as_mut(), |fs, mask| {
+        draw_layer_mask_row(fs, "Filter Mask:", mask)
+    });
+    sec.prop_bool("Report Collisions:", &mut col.report_collision_events);
+    if col.report_collision_events {
+        sec.prop_f32(
+            "Force Threshold:",
+            &mut col.contact_force_threshold,
+            0.0..=1_000_000.0,
+            0.5,
+        );
+    }
+}
 
-    scope.when_some(settings, |s, cfg| {
-        s.when(!cfg.materials.is_empty(), |ms| {
-            ms.row_with().gap(4.0).show(|pills| {
-                cfg.materials
-                    .iter()
-                    .enumerate()
-                    .for_each(|(idx, (&guid, asset))| {
-                        pills.with_id(idx, |ps| {
-                            ps.container_tagged_resp(
-                                "Mat2DPill",
-                                Style::new()
-                                    .padding_insets(Insets::new(2.0, 6.0, 2.0, 6.0))
-                                    .border_radius(4.0)
-                                    .border(
-                                        1.0,
-                                        if col.material_asset == Some(guid) {
-                                            ps.theme().accent
-                                        } else {
-                                            ps.theme().card_border
-                                        },
-                                    )
-                                    .background(if col.material_asset == Some(guid) {
-                                        ps.theme().accent
-                                    } else {
-                                        ps.theme().card_bg
-                                    }),
-                                WidgetRole::Button,
-                                ps.tag_for("Mat2DPill"),
-                                |inner| {
-                                    inner.text_colored_fmt(
-                                        Color::WHITE,
-                                        |b: &mut StackString<24>| {
-                                            _ = std::fmt::Write::write_fmt(
-                                                b,
-                                                format_args!("#{idx} μ{:.2}", asset.friction),
-                                            );
-                                        },
-                                    );
-                                },
-                            )
-                            .on_click(|| col.material_asset = Some(guid));
-                        });
-                    });
-            });
-        });
+fn draw_surface_material_section(
+    sec: &mut UiScope<'_>,
+    col: &mut Collider2D,
+    settings: Option<&Physics2DSettings>,
+) {
+    draw_shared_material_picker(sec, col, settings);
+    sec.prop_toggle("Local Override:", col.material_override.is_some(), || {
+        col.material_override = if col.material_override.is_some() {
+            None
+        } else {
+            Some(ColliderMaterial2D::default())
+        };
+    });
+    sec.when_some(col.material_override.as_mut(), draw_material_2d_fields);
+}
+
+fn emit_generate_sprite_outline(bus: &mut ActionBus<EngineUiAction>, entity: ae_ecs::Entity) {
+    bus.emit(EngineUiAction::Physics2D(
+        Physics2DUiAction::GenerateSpriteOutline2D(entity),
+    ));
+}
+
+fn draw_collider_2d_body(
+    card: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    settings: Option<&Physics2DSettings>,
+    bus: &mut ActionBus<EngineUiAction>,
+    col: &mut Collider2D,
+) {
+    card.card_header_desc(
+        CardHeaderDescriptor::new("Collider2D")
+            .icon("◈")
+            .atlas_icon(ICON_SPHERE)
+            .color(Color::rgba(0.28, 0.88, 0.52, 1.0))
+            .action("×", UiScope::action_tag("Collider2D")),
+    );
+    card.prop_bool("Enabled:", &mut col.enabled);
+    card.prop_bool("Is Sensor:", &mut col.is_sensor);
+    card.prop_combobox_select(
+        "Shape:",
+        shape_to_index(&col.shape),
+        &SHAPE_LABELS,
+        |next_idx| {
+            col.shape = default_shape_for_index(next_idx, col.shape.edge_radius());
+        },
+    );
+    draw_shape_fields(card, &mut col.shape);
+    if world.has::<SpriteRenderer>(entity) {
+        card.button("Auto Outline from Sprite##col2d_outline")
+            .on_click(|| emit_generate_sprite_outline(bus, entity));
+    }
+    card.prop_vec2_xy("Offset:", &mut col.offset, 0.02);
+    card.prop_f32(
+        "Rot Offset (rad):",
+        &mut col.rotation_offset_rad,
+        -std::f32::consts::TAU..=std::f32::consts::TAU,
+        0.02,
+    );
+    card.collapsing_section("col2d_layer", "Layers & Collision Events", false, |s| {
+        draw_layer_and_events_section(s, col, settings);
+    });
+    card.collapsing_section("col2d_mat", "Surface Material", false, |s| {
+        draw_surface_material_section(s, col, settings);
     });
 }
 
@@ -340,92 +497,7 @@ pub fn draw_collider_2d_card_with_settings(
         action_bus,
         |s, bus, col| {
             s.card_panel("Collider2DCard", |card| {
-                card.card_header_desc(
-                    CardHeaderDescriptor::new("Collider2D")
-                        .icon("◈")
-                        .atlas_icon(ICON_SPHERE)
-                        .color(Color::rgba(0.28, 0.88, 0.52, 1.0))
-                        .action("×", UiScope::action_tag("Collider2D")),
-                );
-                card.prop_bool("Enabled:", &mut col.enabled);
-                card.prop_bool("Is Sensor:", &mut col.is_sensor);
-                card.prop_combobox_select(
-                    "Shape:",
-                    shape_to_index(&col.shape),
-                    &SHAPE_LABELS,
-                    |next_idx| {
-                        col.shape = default_shape_for_index(next_idx, col.shape.edge_radius())
-                    },
-                );
-                draw_shape_fields(card, &mut col.shape);
-                card.when(world.has::<SpriteRenderer>(entity), |spr| {
-                    spr.button("Auto Outline from Sprite##col2d_outline")
-                        .on_click(|| {
-                            bus.emit(EngineUiAction::Physics2D(
-                                Physics2DUiAction::GenerateSpriteOutline2D(entity),
-                            ));
-                        });
-                });
-
-                card.prop_vec2_xy("Offset:", &mut col.offset, 0.02);
-                card.prop_f32(
-                    "Rot Offset (rad):",
-                    &mut col.rotation_offset_rad,
-                    -std::f32::consts::TAU..=std::f32::consts::TAU,
-                    0.02,
-                );
-
-                card.collapsing_section("col2d_layer", "Layers & Collision Events", false, |sec| {
-                    sec.edit_snapshot(
-                        &i32::from(col.layer),
-                        |ls, layer_idx| {
-                            ls.prop_i32("Layer (0-31):", layer_idx, 0..=31);
-                        },
-                        |_, next| col.layer = next.clamp(0, 31) as u8,
-                    );
-                    sec.when_some(settings, |ls, cfg| {
-                        ls.text_colored_fmt(ls.theme().text_muted, |b: &mut StackString<48>| {
-                            _ = std::fmt::Write::write_fmt(
-                                b,
-                                format_args!(
-                                    "Layer Name: {}",
-                                    cfg.layer_names[usize::from(col.layer.min(31))]
-                                ),
-                            );
-                        });
-                    });
-                    sec.prop_toggle("Filter Override:", col.filter_override.is_some(), || {
-                        col.filter_override = if col.filter_override.is_some() {
-                            None
-                        } else {
-                            Some(u32::MAX)
-                        };
-                    });
-                    sec.when_some(col.filter_override.as_mut(), |fs, mask| {
-                        draw_layer_mask_row(fs, "Filter Mask:", mask);
-                    });
-                    sec.prop_bool("Report Collisions:", &mut col.report_collision_events);
-                    sec.when(col.report_collision_events, |cs| {
-                        cs.prop_f32(
-                            "Force Threshold:",
-                            &mut col.contact_force_threshold,
-                            0.0..=1_000_000.0,
-                            0.5,
-                        );
-                    });
-                });
-
-                card.collapsing_section("col2d_mat", "Surface Material", false, |sec| {
-                    draw_shared_material_picker(sec, col, settings);
-                    sec.prop_toggle("Local Override:", col.material_override.is_some(), || {
-                        col.material_override = if col.material_override.is_some() {
-                            None
-                        } else {
-                            Some(ColliderMaterial2D::default())
-                        };
-                    });
-                    sec.when_some(col.material_override.as_mut(), draw_material_2d_fields);
-                });
+                draw_collider_2d_body(card, world, entity, settings, bus, col)
             });
         },
     );

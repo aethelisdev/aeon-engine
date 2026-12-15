@@ -192,6 +192,31 @@ fn draw_effector_kind_fields(scope: &mut UiScope<'_>, kind: &mut EffectorKind2D)
     }
 }
 
+fn draw_effector_2d_body(card: &mut UiScope<'_>, eff: &mut Effector2D) {
+    card.card_header_desc(
+        CardHeaderDescriptor::new("Effector2D")
+            .icon("≋")
+            .atlas_icon(ICON_WORLD)
+            .color(Color::rgba(0.24, 0.85, 0.82, 1.0))
+            .action("×", UiScope::action_tag("Effector2D")),
+    );
+    card.prop_bool("Enabled:", &mut eff.enabled);
+    card.prop_f32("Force Scale:", &mut eff.force_scale, 0.0..=100.0, 0.05);
+    card.prop_bool("Use Collider Mask:", &mut eff.use_collider_mask);
+    if eff.use_collider_mask {
+        draw_layer_mask_row(card, "Collider Mask:", &mut eff.collider_mask);
+    }
+    card.prop_combobox_select(
+        "Effector Mode:",
+        effector_kind_to_index(&eff.kind),
+        &EFFECTOR_KIND_LABELS,
+        |idx| {
+            eff.kind = default_effector_kind_for_index(idx);
+        },
+    );
+    draw_effector_kind_fields(card, &mut eff.kind);
+}
+
 /// Renders the declarative [`Effector2D`] inspector card if present on `entity`.
 pub fn draw_effector_2d_card(
     scope: &mut UiScope<'_>,
@@ -200,27 +225,6 @@ pub fn draw_effector_2d_card(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     edit_component_with::<Effector2D>(scope, world, entity, "Effector2D", action_bus, |s, eff| {
-        s.card_panel("Effector2DCard", |card| {
-            card.card_header_desc(
-                CardHeaderDescriptor::new("Effector2D")
-                    .icon("≋")
-                    .atlas_icon(ICON_WORLD)
-                    .color(Color::rgba(0.24, 0.85, 0.82, 1.0))
-                    .action("×", UiScope::action_tag("Effector2D")),
-            );
-            card.prop_bool("Enabled:", &mut eff.enabled);
-            card.prop_f32("Force Scale:", &mut eff.force_scale, 0.0..=100.0, 0.05);
-            card.prop_bool("Use Collider Mask:", &mut eff.use_collider_mask);
-            card.when(eff.use_collider_mask, |ms| {
-                draw_layer_mask_row(ms, "Collider Mask:", &mut eff.collider_mask);
-            });
-            card.prop_combobox_select(
-                "Effector Mode:",
-                effector_kind_to_index(&eff.kind),
-                &EFFECTOR_KIND_LABELS,
-                |next_idx| eff.kind = default_effector_kind_for_index(next_idx),
-            );
-            draw_effector_kind_fields(card, &mut eff.kind);
-        });
+        s.card_panel("Effector2DCard", |card| draw_effector_2d_body(card, eff));
     });
 }

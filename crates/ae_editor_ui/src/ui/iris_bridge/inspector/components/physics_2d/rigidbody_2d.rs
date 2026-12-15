@@ -61,6 +61,109 @@ const fn index_to_interp(idx: usize) -> InterpolationMode2D {
     }
 }
 
+fn draw_sleep_thresholds(sec: &mut UiScope<'_>, rb: &mut RigidBody2D) {
+    if !rb.sleep_enabled {
+        return;
+    }
+    sec.prop_f32(
+        "Sleep Linear Thr:",
+        &mut rb.sleep_linear_threshold,
+        0.0..=100.0,
+        0.01,
+    );
+    sec.prop_f32(
+        "Sleep Angular Thr:",
+        &mut rb.sleep_angular_threshold,
+        0.0..=100.0,
+        0.01,
+    );
+    sec.prop_f32(
+        "Sleep Delay (s):",
+        &mut rb.sleep_time_until_sleep,
+        0.0..=60.0,
+        0.05,
+    );
+}
+
+fn draw_constraints_and_sleep(sec: &mut UiScope<'_>, rb: &mut RigidBody2D) {
+    sec.prop_bool("Freeze X:", &mut rb.constraints.freeze_x);
+    sec.prop_bool("Freeze Y:", &mut rb.constraints.freeze_y);
+    sec.prop_bool("Freeze Rotation:", &mut rb.constraints.freeze_rotation);
+    sec.divider_themed();
+    sec.prop_bool("Start Asleep:", &mut rb.start_asleep);
+    sec.prop_bool("Sleep Enabled:", &mut rb.sleep_enabled);
+    draw_sleep_thresholds(sec, rb);
+}
+
+fn draw_mass_overrides(sec: &mut UiScope<'_>, rb: &mut RigidBody2D) {
+    draw_opt_f32_row(
+        sec,
+        "Override Mass:",
+        "Mass (kg):",
+        &mut rb.mass_override,
+        1.0,
+        0.001..=1_000_000.0,
+        0.1,
+    );
+    draw_opt_vec2_row(
+        sec,
+        "Override CoM:",
+        "Center of Mass:",
+        &mut rb.center_of_mass_override,
+        [0.0, 0.0],
+        0.05,
+    );
+    draw_opt_f32_row(
+        sec,
+        "Override Inertia:",
+        "Inertia:",
+        &mut rb.inertia_override,
+        1.0,
+        0.0001..=1_000_000.0,
+        0.1,
+    );
+}
+
+fn draw_rigidbody_2d_body(card: &mut UiScope<'_>, rb: &mut RigidBody2D) {
+    card.card_header_desc(
+        CardHeaderDescriptor::new("RigidBody2D")
+            .icon("⚙")
+            .atlas_icon(ICON_GEAR)
+            .color(Color::rgba(0.22, 0.78, 0.96, 1.0))
+            .action("×", UiScope::action_tag("RigidBody2D")),
+    );
+    card.prop_combobox_mapped(
+        "Body Type:",
+        body_type_to_index(rb.body_type),
+        &BODY_TYPE_LABELS,
+        &mut rb.body_type,
+        index_to_body_type,
+    );
+    card.prop_bool("Simulated:", &mut rb.simulated);
+    card.prop_combobox_mapped(
+        "Interpolation:",
+        interp_to_index(rb.interpolation),
+        &INTERPOLATION_LABELS,
+        &mut rb.interpolation,
+        index_to_interp,
+    );
+    card.prop_f32(
+        "Gravity Scale:",
+        &mut rb.gravity_scale,
+        -100.0..=100.0,
+        0.05,
+    );
+    card.prop_f32("Linear Drag:", &mut rb.linear_damping, 0.0..=1000.0, 0.02);
+    card.prop_f32("Angular Drag:", &mut rb.angular_damping, 0.0..=1000.0, 0.02);
+    card.prop_bool("Continuous (CCD):", &mut rb.ccd_enabled);
+    card.collapsing_section("rb2d_constraints", "Constraints & Sleep", false, |s| {
+        draw_constraints_and_sleep(s, rb)
+    });
+    card.collapsing_section("rb2d_mass", "Mass Overrides", false, |s| {
+        draw_mass_overrides(s, rb)
+    });
+}
+
 /// Renders the declarative [`RigidBody2D`] inspector card if present on `entity`.
 pub fn draw_rigidbody_2d_card(
     scope: &mut UiScope<'_>,
@@ -69,96 +172,6 @@ pub fn draw_rigidbody_2d_card(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     edit_component_with::<RigidBody2D>(scope, world, entity, "RigidBody2D", action_bus, |s, rb| {
-        s.card_panel("RigidBody2DCard", |card| {
-            card.card_header_desc(
-                CardHeaderDescriptor::new("RigidBody2D")
-                    .icon("⚙")
-                    .atlas_icon(ICON_GEAR)
-                    .color(Color::rgba(0.22, 0.78, 0.96, 1.0))
-                    .action("×", UiScope::action_tag("RigidBody2D")),
-            );
-            card.prop_combobox_mapped(
-                "Body Type:",
-                body_type_to_index(rb.body_type),
-                &BODY_TYPE_LABELS,
-                &mut rb.body_type,
-                index_to_body_type,
-            );
-            card.prop_bool("Simulated:", &mut rb.simulated);
-            card.prop_combobox_mapped(
-                "Interpolation:",
-                interp_to_index(rb.interpolation),
-                &INTERPOLATION_LABELS,
-                &mut rb.interpolation,
-                index_to_interp,
-            );
-            card.prop_f32(
-                "Gravity Scale:",
-                &mut rb.gravity_scale,
-                -100.0..=100.0,
-                0.05,
-            );
-            card.prop_f32("Linear Drag:", &mut rb.linear_damping, 0.0..=1000.0, 0.02);
-            card.prop_f32("Angular Drag:", &mut rb.angular_damping, 0.0..=1000.0, 0.02);
-            card.prop_bool("Continuous (CCD):", &mut rb.ccd_enabled);
-
-            card.collapsing_section("rb2d_constraints", "Constraints & Sleep", false, |sec| {
-                sec.prop_bool("Freeze X:", &mut rb.constraints.freeze_x);
-                sec.prop_bool("Freeze Y:", &mut rb.constraints.freeze_y);
-                sec.prop_bool("Freeze Rotation:", &mut rb.constraints.freeze_rotation);
-                sec.divider_themed();
-                sec.prop_bool("Start Asleep:", &mut rb.start_asleep);
-                sec.prop_bool("Sleep Enabled:", &mut rb.sleep_enabled);
-                sec.when(rb.sleep_enabled, |sl| {
-                    sl.prop_f32(
-                        "Sleep Linear Thr:",
-                        &mut rb.sleep_linear_threshold,
-                        0.0..=100.0,
-                        0.01,
-                    );
-                    sl.prop_f32(
-                        "Sleep Angular Thr:",
-                        &mut rb.sleep_angular_threshold,
-                        0.0..=100.0,
-                        0.01,
-                    );
-                    sl.prop_f32(
-                        "Sleep Delay (s):",
-                        &mut rb.sleep_time_until_sleep,
-                        0.0..=60.0,
-                        0.05,
-                    );
-                });
-            });
-
-            card.collapsing_section("rb2d_mass", "Mass Overrides", false, |sec| {
-                draw_opt_f32_row(
-                    sec,
-                    "Override Mass:",
-                    "Mass (kg):",
-                    &mut rb.mass_override,
-                    1.0,
-                    0.001..=1_000_000.0,
-                    0.1,
-                );
-                draw_opt_vec2_row(
-                    sec,
-                    "Override CoM:",
-                    "Center of Mass:",
-                    &mut rb.center_of_mass_override,
-                    [0.0, 0.0],
-                    0.05,
-                );
-                draw_opt_f32_row(
-                    sec,
-                    "Override Inertia:",
-                    "Inertia:",
-                    &mut rb.inertia_override,
-                    1.0,
-                    0.0001..=1_000_000.0,
-                    0.1,
-                );
-            });
-        });
+        s.card_panel("RigidBody2DCard", |card| draw_rigidbody_2d_body(card, rb));
     });
 }
