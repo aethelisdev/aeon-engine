@@ -7,6 +7,7 @@ license = "MPL-2.0"
 description = "Dimension-agnostic compiled state machine, blend space, and animation event controller for Aeon Engine"
 
 [dependencies]
+log = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]

@@ -240,6 +240,7 @@ fn compile_single_machine(
 ) -> CompiledStateMachine {
     let mut state_map: BTreeMap<StableNodeId, StateId> = BTreeMap::new();
     let mut states = Vec::with_capacity(machine.states.len());
+    let mut state_name_hashes = Vec::with_capacity(machine.states.len());
 
     for st in &machine.states {
         if !st.guid.is_valid() || state_map.contains_key(&st.guid) {
@@ -255,15 +256,13 @@ fn compile_single_machine(
             continue;
         }
         let sid = StateId(states.len() as u32);
+        let compiled_state = compile_state(machine.guid, st, tables, cyclic_machines, diags);
         state_map.insert(st.guid, sid);
-        states.push(compile_state(
-            machine.guid,
-            st,
-            tables,
-            cyclic_machines,
-            diags,
-        ));
+        state_name_hashes.push((compiled_state.name_hash, sid));
+        states.push(compiled_state);
     }
+    state_name_hashes.sort_by_key(|&(h, id)| (h, id.0));
+    state_name_hashes.dedup_by_key(|(h, _)| *h);
 
     let entry_state = machine.entry_state_guid.and_then(|g| {
         let resolved = state_map.get(&g).copied();
@@ -310,6 +309,7 @@ fn compile_single_machine(
         guid: machine.guid,
         entry_state,
         states,
+        state_name_hashes,
         per_state_transitions,
         any_state_transitions,
     }
@@ -345,6 +345,7 @@ fn compile_state(
 
     CompiledState {
         guid: st.guid,
+        name_hash: crate::ids::stable_guid_from_bytes(st.name.as_bytes()),
         motion,
         speed,
         speed_param,

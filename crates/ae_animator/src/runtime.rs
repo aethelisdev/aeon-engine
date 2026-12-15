@@ -13,5 +13,8 @@ mod transitions;
 pub use instance::AnimatorInstance;
 pub use params::{ParameterBank, RuntimeParamValue};
 pub use snapshot::{AnimatorSnapshot, capture_snapshot, reconcile_hot_reload, restore_snapshot};
-pub use state_machine::{ActiveMachineFrame, ActiveTransition, LayerRuntime};
+pub use state_machine::{
+    ActiveMachineFrame, ActiveTransition, LayerRuntime, compute_state_clip_duration,
+    compute_state_effective_speed,
+};
 pub use sync::{SyncGroupState, SyncGroupTracker};

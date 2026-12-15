@@ -40,6 +40,8 @@ pub struct AnimatorSnapshot {
     pub update_interval: u8,
     /// Distance LOD hint indicating whether downstream 3D IK should be skipped.
     pub skip_ik_pass: bool,
+    /// Global playback speed multiplier captured in this snapshot.
+    pub speed: f32,
     /// Current LOD step modulus counter.
     pub frame_counter: u8,
     /// Accumulated `dt` pending next LOD evaluation frame.
@@ -60,6 +62,7 @@ pub fn capture_snapshot(inst: &AnimatorInstance) -> AnimatorSnapshot {
         sync: inst.sync.clone(),
         update_interval: inst.update_interval,
         skip_ik_pass: inst.skip_ik_pass,
+        speed: inst.speed,
         frame_counter: inst.frame_counter,
         accumulated_dt: inst.accumulated_dt,
         last_cached_output: inst.last_cached_output.clone(),
@@ -78,6 +81,11 @@ pub fn restore_snapshot(inst: &mut AnimatorInstance, snapshot: &AnimatorSnapshot
     inst.sync = snapshot.sync.clone();
     inst.update_interval = snapshot.update_interval.max(1);
     inst.skip_ik_pass = snapshot.skip_ik_pass;
+    inst.speed = if snapshot.speed.is_finite() {
+        snapshot.speed
+    } else {
+        1.0
+    };
     inst.frame_counter = snapshot.frame_counter;
     inst.accumulated_dt = if snapshot.accumulated_dt.is_finite() {
         snapshot.accumulated_dt.max(0.0)
@@ -293,6 +301,9 @@ fn reconcile_layers(
                 machine_id: new_mid,
                 state_id: new_sid,
                 normalized_time: old_frame.normalized_time,
+                loop_count: old_frame.loop_count,
+                is_finished: old_frame.is_finished,
+                is_paused: old_frame.is_paused,
                 blend_2d_hint: 0,
                 open_windows: new_open,
                 is_first_tick: old_frame.is_first_tick,

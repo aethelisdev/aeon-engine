@@ -45,10 +45,11 @@ pub fn close_open_windows(
     }
 }
 
-/// Sweeps point events and windowed events chronologically across `[prev_norm, prev_norm + delta_norm]`.
+/// Sweeps point events and windowed events chronologically across `[prev_norm, prev_norm + delta_norm]`
+/// for forward or backward (`delta_norm < 0.0`) playback.
 ///
 /// Guarantees that even under LOD frame skipping (`update_interval > 1`) or multi-loop deltas,
-/// events and `WindowStart` / `WindowTick` / `WindowEnd` transitions fire in chronological order
+/// events and `WindowStart` / `WindowTick` / `WindowEnd` transitions fire in playback order
 /// without unbounded iteration on pathological `dt`.
 pub fn sweep_events_and_windows(
     spec: &EventSweepSpec<'_>,
@@ -65,11 +66,16 @@ pub fn sweep_events_and_windows(
     } else {
         0.0
     };
-    let delta = if spec.delta_norm.is_finite() {
-        spec.delta_norm.max(0.0)
+    let signed_delta = if spec.delta_norm.is_finite() {
+        spec.delta_norm
     } else {
         0.0
     };
+    if signed_delta < 0.0 {
+        sweep_events_and_windows_reverse(spec, start, -signed_delta, open_flags, out_events);
+        return;
+    }
+    let delta = signed_delta;
     if delta == 0.0 && !spec.is_first_tick {
         emit_active_window_ticks(windows, open_flags, out_events);
         return;
@@ -235,6 +241,146 @@ fn step_single_window(
         });
     } else {
         *is_open = true;
+    }
+}
+
+fn sweep_events_and_windows_reverse(
+    spec: &EventSweepSpec<'_>,
+    start: f32,
+    neg_delta: f32,
+    open_flags: &mut [bool],
+    out_events: &mut Vec<EventDispatch>,
+) {
+    let raw_end = start - neg_delta;
+    if !spec.looping || raw_end > 0.0 {
+        let clamped_end = raw_end.max(0.0);
+        sweep_single_interval_reverse(
+            spec.events,
+            spec.windows,
+            start,
+            clamped_end,
+            spec.is_first_tick,
+            open_flags,
+            out_events,
+        );
+        return;
+    }
+
+    sweep_single_interval_reverse(
+        spec.events,
+        spec.windows,
+        start,
+        0.0,
+        spec.is_first_tick,
+        open_flags,
+        out_events,
+    );
+    close_open_windows(spec.windows, open_flags, out_events);
+
+    let overshoot = -raw_end;
+    let whole_wraps = (overshoot.floor() as usize).min(MAX_SWEEP_LOOPS_PER_TICK);
+    for _ in 0..whole_wraps {
+        sweep_single_interval_reverse(
+            spec.events,
+            spec.windows,
+            1.0,
+            0.0,
+            true,
+            open_flags,
+            out_events,
+        );
+        close_open_windows(spec.windows, open_flags, out_events);
+    }
+
+    let final_norm = (1.0 - overshoot.fract()).clamp(0.0, 1.0);
+    sweep_single_interval_reverse(
+        spec.events,
+        spec.windows,
+        1.0,
+        final_norm,
+        true,
+        open_flags,
+        out_events,
+    );
+}
+
+fn sweep_single_interval_reverse(
+    events: &[CompiledAnimEvent],
+    windows: &[CompiledAnimEventWindow],
+    from: f32,
+    to: f32,
+    inclusive_start: bool,
+    open_flags: &mut [bool],
+    out_events: &mut Vec<EventDispatch>,
+) {
+    // Emit point events in descending chronological playback order [from -> to].
+    for ev in events.iter().rev() {
+        let crossed = if inclusive_start {
+            ev.normalized_time <= from && ev.normalized_time >= to
+        } else {
+            ev.normalized_time < from && ev.normalized_time >= to
+        };
+        if crossed {
+            out_events.push(EventDispatch {
+                event_id: ev.event_id,
+                phase: EventPhase::Point,
+                float_val: ev.float_val,
+                int_val: ev.int_val,
+            });
+        }
+    }
+
+    for (win, open) in windows.iter().zip(open_flags.iter_mut()) {
+        if *open {
+            if to <= win.start_norm {
+                out_events.push(EventDispatch {
+                    event_id: win.event_id,
+                    phase: EventPhase::WindowEnd,
+                    float_val: win.float_val,
+                    int_val: win.int_val,
+                });
+                *open = false;
+            } else {
+                out_events.push(EventDispatch {
+                    event_id: win.event_id,
+                    phase: EventPhase::WindowTick,
+                    float_val: win.float_val,
+                    int_val: win.int_val,
+                });
+            }
+            continue;
+        }
+
+        let entered_rev = if inclusive_start {
+            win.end_norm >= to && from > win.start_norm && from >= to
+        } else {
+            win.end_norm < from && win.end_norm >= to
+        };
+        if !entered_rev {
+            continue;
+        }
+        out_events.push(EventDispatch {
+            event_id: win.event_id,
+            phase: EventPhase::WindowStart,
+            float_val: win.float_val,
+            int_val: win.int_val,
+        });
+        out_events.push(EventDispatch {
+            event_id: win.event_id,
+            phase: EventPhase::WindowTick,
+            float_val: win.float_val,
+            int_val: win.int_val,
+        });
+        if to <= win.start_norm {
+            out_events.push(EventDispatch {
+                event_id: win.event_id,
+                phase: EventPhase::WindowEnd,
+                float_val: win.float_val,
+                int_val: win.int_val,
+            });
+        } else {
+            *open = true;
+        }
     }
 }
 

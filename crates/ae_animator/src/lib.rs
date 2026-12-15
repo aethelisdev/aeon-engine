@@ -18,6 +18,8 @@ pub mod runtime;
 #[cfg(test)]
 mod runtime_tests;
 #[cfg(test)]
+mod stepper_tests;
+#[cfg(test)]
 mod tests;
 
 pub use asset::{
@@ -62,5 +64,6 @@ pub use output::{
 pub use runtime::{
     ActiveMachineFrame, ActiveTransition, AnimatorInstance, AnimatorSnapshot, LayerRuntime,
     ParameterBank, RuntimeParamValue, SyncGroupState, SyncGroupTracker, capture_snapshot,
-    reconcile_hot_reload, restore_snapshot,
+    compute_state_clip_duration, compute_state_effective_speed, reconcile_hot_reload,
+    restore_snapshot,
 };

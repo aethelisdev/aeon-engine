@@ -7,11 +7,14 @@ use super::params::ParameterBank;
 use super::state_machine::{
     ActiveMachineFrame, ActiveTransition, LayerRuntime, LayerStepCtx, LayerStepOut,
     close_stack_windows, close_stack_with_transitions, enter_machine_recursive, lookup_state,
+    wrap_loop_norm,
 };
-use crate::asset::{InterruptionSource, TransitionBlendMode};
-use crate::compiled::{CompiledTransition, CompiledTransitionTarget};
-use crate::ids::StateId;
-use crate::output::{InertializationRequest, StatePhase, StateTransitionDispatch};
+use crate::asset::{BlendCurve, InterruptionSource, TransitionBlendMode};
+use crate::compiled::{
+    CompiledAnimatorController, CompiledStateMotion, CompiledTransition, CompiledTransitionTarget,
+};
+use crate::ids::{StateId, StateMachineId};
+use crate::output::{EventDispatch, InertializationRequest, StatePhase, StateTransitionDispatch};
 
 /// Evaluates outgoing or interrupting transitions for the active layer stack.
 pub(super) fn try_evaluate_transitions(
@@ -321,6 +324,9 @@ fn enter_target_state(
             machine_id: src_machine,
             state_id: dst_state,
             normalized_time: phase_match,
+            loop_count: 0,
+            is_finished: false,
+            is_paused: false,
             blend_2d_hint: 0,
             open_windows: vec![false; st.event_windows.len()],
             is_first_tick: true,
@@ -341,4 +347,255 @@ fn enter_target_state(
             );
         }
     }
+}
+
+fn resolve_state_chain_in_layer(
+    compiled: &CompiledAnimatorController,
+    root_machine: StateMachineId,
+    state_name_hash: u64,
+) -> Option<Vec<(StateMachineId, StateId)>> {
+    if let Some(m) = root_machine
+        .index()
+        .and_then(|i| compiled.state_machines.get(i))
+        && let Some(sid) = m.find_state_by_hash(state_name_hash)
+    {
+        return Some(vec![(root_machine, sid)]);
+    }
+
+    // Fall back to breadth-first sub-state machine lookup when state lives in a nested sub-machine.
+    let mut visited = vec![false; compiled.state_machines.len()];
+    let mut queue: std::collections::VecDeque<(StateMachineId, Vec<(StateMachineId, StateId)>)> =
+        std::collections::VecDeque::new();
+    queue.push_back((root_machine, Vec::new()));
+
+    while let Some((mid, prefix)) = queue.pop_front() {
+        let Some(m_idx) = mid.index() else {
+            continue;
+        };
+        if visited.get(m_idx).copied().unwrap_or(true) {
+            continue;
+        }
+        visited[m_idx] = true;
+        let Some(m) = compiled.state_machines.get(m_idx) else {
+            continue;
+        };
+        if let Some(sid) = m.find_state_by_hash(state_name_hash) {
+            let mut chain = prefix;
+            chain.push((mid, sid));
+            return Some(chain);
+        }
+        if prefix.len() >= 16 {
+            continue;
+        }
+        for (s_idx, st) in m.states.iter().enumerate() {
+            if let CompiledStateMotion::SubStateMachine(child_mid) = st.motion {
+                let mut next_prefix = prefix.clone();
+                next_prefix.push((mid, StateId(s_idx as u32)));
+                queue.push_back((child_mid, next_prefix));
+            }
+        }
+    }
+    None
+}
+
+fn push_resolved_state_chain(
+    compiled: &CompiledAnimatorController,
+    layer: &mut LayerRuntime,
+    layer_id: crate::ids::LayerId,
+    chain: &[(StateMachineId, StateId)],
+    requested_norm: Option<f32>,
+    out_transitions: &mut Vec<StateTransitionDispatch>,
+) {
+    for (idx, &(mid, sid)) in chain.iter().enumerate() {
+        let Some(st) = lookup_state(compiled, mid, sid) else {
+            break;
+        };
+        let is_chain_leaf = idx + 1 == chain.len();
+        let norm = match (is_chain_leaf, requested_norm) {
+            (true, Some(t)) if t.is_finite() => {
+                if st.looping {
+                    wrap_loop_norm(t)
+                } else {
+                    t.clamp(0.0, 1.0)
+                }
+            }
+            (true, Some(_)) => 0.0,
+            _ => {
+                if st.looping {
+                    wrap_loop_norm(st.cycle_offset)
+                } else {
+                    st.cycle_offset.clamp(0.0, 1.0)
+                }
+            }
+        };
+        layer.stack.push(ActiveMachineFrame {
+            machine_id: mid,
+            state_id: sid,
+            normalized_time: norm,
+            loop_count: 0,
+            is_finished: false,
+            is_paused: false,
+            blend_2d_hint: 0,
+            open_windows: vec![false; st.event_windows.len()],
+            is_first_tick: true,
+        });
+        out_transitions.push(StateTransitionDispatch {
+            layer_id,
+            state_id: sid,
+            phase: StatePhase::Enter,
+        });
+        if is_chain_leaf && let CompiledStateMotion::SubStateMachine(child_m) = st.motion {
+            enter_machine_recursive(
+                compiled,
+                layer_id,
+                child_m,
+                norm,
+                &mut layer.stack,
+                out_transitions,
+            );
+        }
+    }
+}
+
+/// Immediately jumps `layer` to `state_name_hash` at `normalized_time`, resetting loop/finish state.
+pub(super) fn play_state_on_layer(
+    compiled: &CompiledAnimatorController,
+    layer_idx: usize,
+    layer: &mut LayerRuntime,
+    state_name_hash: u64,
+    normalized_time: f32,
+    out_events: &mut Vec<EventDispatch>,
+    out_transitions: &mut Vec<StateTransitionDispatch>,
+) -> bool {
+    let Some(layer_def) = compiled.layers.get(layer_idx) else {
+        log::warn!(
+            "Animator play_state skipped: layer index {} missing on controller {}",
+            layer_idx,
+            compiled.guid
+        );
+        return false;
+    };
+    let Some(chain) =
+        resolve_state_chain_in_layer(compiled, layer_def.root_machine, state_name_hash)
+    else {
+        log::warn!(
+            "Animator play_state skipped: state hash {:#018x} not found in layer {}",
+            state_name_hash,
+            layer_def.layer_id.0
+        );
+        return false;
+    };
+
+    if let Some(mut old_tr) = layer.transition.take() {
+        close_stack_windows(compiled, &mut old_tr.from_stack, out_events);
+    }
+    layer.pending_inertial = None;
+
+    close_stack_with_transitions(
+        compiled,
+        layer_def.layer_id,
+        &mut layer.stack,
+        0,
+        out_events,
+        out_transitions,
+    );
+    push_resolved_state_chain(
+        compiled,
+        layer,
+        layer_def.layer_id,
+        &chain,
+        Some(normalized_time),
+        out_transitions,
+    );
+    true
+}
+
+/// Starts a linear crossfade transition into `state_name_hash` over `duration_secs`, absorbing any
+/// active in-flight transition cleanly and leaving state untouched on unknown state hashes.
+pub(super) fn crossfade_state_on_layer(
+    compiled: &CompiledAnimatorController,
+    layer_idx: usize,
+    layer: &mut LayerRuntime,
+    state_name_hash: u64,
+    duration_secs: f32,
+    out_events: &mut Vec<EventDispatch>,
+    out_transitions: &mut Vec<StateTransitionDispatch>,
+) -> bool {
+    let Some(layer_def) = compiled.layers.get(layer_idx) else {
+        log::warn!(
+            "Animator crossfade skipped: layer index {} missing on controller {}",
+            layer_idx,
+            compiled.guid
+        );
+        return false;
+    };
+    let Some(chain) =
+        resolve_state_chain_in_layer(compiled, layer_def.root_machine, state_name_hash)
+    else {
+        log::warn!(
+            "Animator crossfade skipped: state hash {:#018x} not found in layer {}",
+            state_name_hash,
+            layer_def.layer_id.0
+        );
+        return false;
+    };
+
+    let dur = if duration_secs.is_finite() {
+        duration_secs.max(0.0)
+    } else {
+        0.0
+    };
+    if dur <= 1.0e-5 {
+        return play_state_on_layer(
+            compiled,
+            layer_idx,
+            layer,
+            state_name_hash,
+            0.0,
+            out_events,
+            out_transitions,
+        );
+    }
+
+    // Absorb any in-flight transition cleanly: close stale source windows and promote live stack.
+    let prev_stack = layer.stack.clone();
+    if let Some(mut old_tr) = layer.transition.take() {
+        close_stack_windows(compiled, &mut old_tr.from_stack, out_events);
+    }
+    layer.pending_inertial = None;
+
+    close_stack_with_transitions(
+        compiled,
+        layer_def.layer_id,
+        &mut layer.stack,
+        0,
+        out_events,
+        out_transitions,
+    );
+    push_resolved_state_chain(
+        compiled,
+        layer,
+        layer_def.layer_id,
+        &chain,
+        None,
+        out_transitions,
+    );
+
+    let target_state = layer.stack.last().map_or(StateId(0), |f| f.state_id);
+    if !prev_stack.is_empty() {
+        layer.transition = Some(ActiveTransition {
+            from_stack: prev_stack,
+            target_state,
+            elapsed: 0.0,
+            duration: dur,
+            blend_mode: TransitionBlendMode::Crossfade,
+            blend_curve: BlendCurve::Linear,
+            blend_profile_id: None,
+            interruption_source: InterruptionSource::None,
+            ordered_interruption: false,
+            priority: 0,
+            pending_inertial_request: false,
+        });
+    }
+    true
 }

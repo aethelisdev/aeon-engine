@@ -7,9 +7,10 @@ use super::params::ParameterBank;
 use super::snapshot::{AnimatorSnapshot, capture_snapshot, reconcile_hot_reload, restore_snapshot};
 use super::state_machine::{EvalScratch, LayerRuntime, LayerStepCtx, LayerStepOut};
 use super::sync::SyncGroupTracker;
+use super::transitions::{crossfade_state_on_layer, play_state_on_layer};
 use crate::compiled::{CompiledAnimatorController, CompiledClipOverrideTable};
 use crate::diagnostics::CompileDiagnostic;
-use crate::ids::{MontageId, ParamId, SectionId};
+use crate::ids::{MontageId, ParamId, SectionId, stable_guid_from_bytes};
 use crate::montage::{CompiledMontage, MontagePlayRequest, MontagePlayer};
 use crate::output::{AnimatorEvalOutput, EventDispatch, StateTransitionDispatch};
 
@@ -31,6 +32,8 @@ pub struct AnimatorInstance {
     pub update_interval: u8,
     /// Crowd LOD hint requesting downstream 3D IK passes to skip this entity.
     pub skip_ik_pass: bool,
+    /// Global playback speed multiplier applied across all layers (`0.0` pauses, `< 0.0` reverses).
+    pub speed: f32,
     pub(crate) frame_counter: u8,
     pub(crate) accumulated_dt: f32,
     pub(crate) pending_events: Vec<EventDispatch>,
@@ -60,12 +63,138 @@ impl AnimatorInstance {
             sync: SyncGroupTracker::default(),
             update_interval: 1,
             skip_ik_pass: false,
+            speed: 1.0,
             frame_counter: 0,
             accumulated_dt: 0.0,
             pending_events: Vec::new(),
             pending_transitions: init_transitions,
             last_cached_output: AnimatorEvalOutput::default(),
             scratch: EvalScratch::default(),
+        }
+    }
+
+    /// Sets the global playback speed multiplier (`0.0` pauses, negative values play in reverse).
+    /// Ignores non-finite values.
+    pub fn set_speed(&mut self, speed: f32) {
+        if speed.is_finite() {
+            self.speed = speed;
+        }
+    }
+
+    /// Immediately jumps layer `layer_id` to `state_name_hash` at `normalized_time`, resetting
+    /// loop count and completion flags. Logs a warning and leaves state untouched if missing.
+    pub fn play_state(
+        &mut self,
+        compiled: &CompiledAnimatorController,
+        layer_id: u32,
+        state_name_hash: u64,
+        normalized_time: f32,
+    ) -> bool {
+        self.ensure_layer_runtimes(compiled);
+        let Some(layer_idx) = compiled.find_layer_index_by_id(layer_id) else {
+            log::warn!(
+                "Animator play_state skipped: layer {} not found on controller {}",
+                layer_id,
+                compiled.guid
+            );
+            return false;
+        };
+        let Some(layer_rt) = self.layers.get_mut(layer_idx) else {
+            return false;
+        };
+        let applied = play_state_on_layer(
+            compiled,
+            layer_idx,
+            layer_rt,
+            state_name_hash,
+            normalized_time,
+            &mut self.pending_events,
+            &mut self.pending_transitions,
+        );
+        if applied {
+            self.frame_counter = 0;
+        }
+        applied
+    }
+
+    /// Immediately jumps layer `layer_id` to authored `state_name` at `normalized_time`.
+    pub fn play_state_by_name(
+        &mut self,
+        compiled: &CompiledAnimatorController,
+        layer_id: u32,
+        state_name: &str,
+        normalized_time: f32,
+    ) -> bool {
+        self.play_state(
+            compiled,
+            layer_id,
+            stable_guid_from_bytes(state_name.as_bytes()),
+            normalized_time,
+        )
+    }
+
+    /// Smoothly crossfades layer `layer_id` into `state_name_hash` over `duration_secs`.
+    /// Cleanly absorbs any in-flight transition; logs a warning and no-ops if missing.
+    pub fn crossfade_state(
+        &mut self,
+        compiled: &CompiledAnimatorController,
+        layer_id: u32,
+        state_name_hash: u64,
+        duration_secs: f32,
+    ) -> bool {
+        self.ensure_layer_runtimes(compiled);
+        let Some(layer_idx) = compiled.find_layer_index_by_id(layer_id) else {
+            log::warn!(
+                "Animator crossfade skipped: layer {} not found on controller {}",
+                layer_id,
+                compiled.guid
+            );
+            return false;
+        };
+        let Some(layer_rt) = self.layers.get_mut(layer_idx) else {
+            return false;
+        };
+        let applied = crossfade_state_on_layer(
+            compiled,
+            layer_idx,
+            layer_rt,
+            state_name_hash,
+            duration_secs,
+            &mut self.pending_events,
+            &mut self.pending_transitions,
+        );
+        if applied {
+            self.frame_counter = 0;
+        }
+        applied
+    }
+
+    /// Smoothly crossfades layer `layer_id` into authored `state_name` over `duration_secs`.
+    pub fn crossfade_state_by_name(
+        &mut self,
+        compiled: &CompiledAnimatorController,
+        layer_id: u32,
+        state_name: &str,
+        duration_secs: f32,
+    ) -> bool {
+        self.crossfade_state(
+            compiled,
+            layer_id,
+            stable_guid_from_bytes(state_name.as_bytes()),
+            duration_secs,
+        )
+    }
+
+    fn ensure_layer_runtimes(&mut self, compiled: &CompiledAnimatorController) {
+        if self.layers.len() != compiled.layers.len() {
+            self.layers.clear();
+            for idx in 0..compiled.layers.len() {
+                self.layers.push(LayerRuntime::from_layer(
+                    compiled,
+                    idx,
+                    &mut self.pending_transitions,
+                ));
+            }
         }
     }
 
@@ -253,6 +382,7 @@ impl AnimatorInstance {
                     overrides,
                     layer_idx,
                     dt: effective_dt,
+                    instance_speed: self.speed,
                     params: &mut self.params,
                     sync: &mut self.sync,
                     scratch: &mut self.scratch,

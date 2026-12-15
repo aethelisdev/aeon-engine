@@ -126,6 +126,8 @@ pub struct CompiledAnimEventWindow {
 pub struct CompiledState {
     /// Persistent GUID for hot-reload reconciliation.
     pub guid: StableNodeId,
+    /// Stable 64-bit FNV-1a hash of the authored state name for zero-alloc lookup.
+    pub name_hash: u64,
     /// Motion source evaluated when active.
     pub motion: CompiledStateMotion,
     /// Base speed multiplier.
@@ -224,10 +226,26 @@ pub struct CompiledStateMachine {
     pub entry_state: Option<StateId>,
     /// Compiled states owned by this machine.
     pub states: Vec<CompiledState>,
+    /// Sorted name-hash-to-state-ID lookup table (`stable_guid_from_bytes`).
+    pub state_name_hashes: Vec<(u64, StateId)>,
     /// Outgoing transitions indexed per `StateId` (`per_state_transitions[state_id]`).
     pub per_state_transitions: Vec<Vec<CompiledTransition>>,
     /// Transitions evaluated from `AnyState`.
     pub any_state_transitions: Vec<CompiledTransition>,
+}
+
+impl CompiledStateMachine {
+    /// Resolves a state [`StateId`] by its precomputed 64-bit name hash in $O(\log N)$.
+    #[must_use]
+    pub fn find_state_by_hash(&self, name_hash: u64) -> Option<StateId> {
+        lookup_by_raw_hash(&self.state_name_hashes, name_hash)
+    }
+
+    /// Resolves a state [`StateId`] by authored state name without heap allocations.
+    #[must_use]
+    pub fn find_state_by_name(&self, name: &str) -> Option<StateId> {
+        lookup_by_name_hash(&self.state_name_hashes, name)
+    }
 }
 
 /// Compiled evaluation layer.
@@ -352,6 +370,12 @@ impl CompiledAnimatorController {
         lookup_by_name_hash(&self.sync_group_name_hashes, name)
     }
 
+    /// Resolves a layer vector index matching `layer_id` in layer stack order.
+    #[must_use]
+    pub fn find_layer_index_by_id(&self, layer_id: u32) -> Option<usize> {
+        self.layers.iter().position(|l| l.layer_id.0 == layer_id)
+    }
+
     /// Resolves the persistent 64-bit pose graph asset GUID bound to [`PoseGraphId`].
     #[must_use]
     pub fn find_pose_graph_guid(&self, id: PoseGraphId) -> Option<u64> {
@@ -370,8 +394,11 @@ impl CompiledAnimatorController {
     }
 }
 
-fn lookup_by_name_hash<T: Copy>(table: &[(u64, T)], name: &str) -> Option<T> {
-    let hash = crate::ids::stable_guid_from_bytes(name.as_bytes());
+fn lookup_by_raw_hash<T: Copy>(table: &[(u64, T)], hash: u64) -> Option<T> {
     let idx = table.binary_search_by_key(&hash, |(h, _)| *h).ok()?;
     Some(table[idx].1)
+}
+
+fn lookup_by_name_hash<T: Copy>(table: &[(u64, T)], name: &str) -> Option<T> {
+    lookup_by_raw_hash(table, crate::ids::stable_guid_from_bytes(name.as_bytes()))
 }

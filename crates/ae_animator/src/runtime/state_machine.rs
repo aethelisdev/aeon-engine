@@ -32,8 +32,14 @@ pub struct ActiveMachineFrame {
     pub machine_id: StateMachineId,
     /// Currently active state within `machine_id`.
     pub state_id: StateId,
-    /// Normalized playback timestamp `[0.0, 1.0]`.
+    /// Normalized playback timestamp (`[0.0, 1.0)` while looping, `[0.0, 1.0]` one-shot).
     pub normalized_time: f32,
+    /// Completed full loop cycles since entering or restarting this state (`0` initially).
+    pub loop_count: u32,
+    /// Stepper-latched completion flag (`true` only when a non-looping step hits `0.0` or `duration`).
+    pub is_finished: bool,
+    /// Whether effective playback speed on the last evaluated step was near zero (`<= 1e-6`).
+    pub is_paused: bool,
     /// Last computed 2D blend space triangle hint (cached per frame, outside snapshot equality).
     pub blend_2d_hint: u32,
     /// Tracks open event windows matching `CompiledState::event_windows`.
@@ -94,6 +100,7 @@ pub(super) struct LayerStepCtx<'a> {
     pub(super) overrides: &'a CompiledClipOverrideTable,
     pub(super) layer_idx: usize,
     pub(super) dt: f32,
+    pub(super) instance_speed: f32,
     pub(super) params: &'a mut ParameterBank,
     pub(super) sync: &'a mut SyncGroupTracker,
     pub(super) scratch: &'a mut EvalScratch,
@@ -310,7 +317,7 @@ pub(super) fn enter_machine_recursive(
         };
 
         let start_norm = if initial_norm.is_finite() {
-            initial_norm.rem_euclid(1.0)
+            wrap_loop_norm(initial_norm)
         } else {
             st.cycle_offset
         };
@@ -318,6 +325,9 @@ pub(super) fn enter_machine_recursive(
             machine_id: current_machine,
             state_id: entry_id,
             normalized_time: start_norm,
+            loop_count: 0,
+            is_finished: false,
+            is_paused: false,
             blend_2d_hint: 0,
             open_windows: vec![false; st.event_windows.len()],
             is_first_tick: true,
@@ -405,14 +415,33 @@ fn advance_stack_tail(
             out_events,
         );
         leaf.is_first_tick = false;
+        leaf.is_paused = false;
         leaf.normalized_time = next;
         return;
     }
 
-    let speed_mult = st.speed_param.map_or(1.0, |p| ctx.params.get_float(p));
-    let eff_speed = (st.speed * speed_mult).max(0.0);
-    let dur = resolve_state_duration(st, ctx.overrides);
-    let delta_norm = (ctx.dt * eff_speed) / dur.max(0.01);
+    let inst_speed = if ctx.instance_speed.is_finite() {
+        ctx.instance_speed
+    } else {
+        1.0
+    };
+    let raw_eff_speed =
+        compute_state_effective_speed(st, inst_speed, &|id| ctx.params.get_float(id));
+    let paused = !raw_eff_speed.is_finite() || raw_eff_speed.abs() <= 1.0e-6;
+    leaf.is_paused = paused;
+
+    let dur = compute_state_clip_duration(
+        st,
+        ctx.overrides,
+        &|id| ctx.params.get_float(id),
+        &mut leaf.blend_2d_hint,
+        &mut ctx.scratch.blend_weights,
+    );
+    let delta_norm = if paused || ctx.dt <= 0.0 || !ctx.dt.is_finite() {
+        0.0
+    } else {
+        (ctx.dt * raw_eff_speed) / dur.max(0.01)
+    };
 
     let prev = leaf.normalized_time;
     sweep_events_and_windows(
@@ -429,12 +458,37 @@ fn advance_stack_tail(
     );
     leaf.is_first_tick = false;
 
-    let raw_next = prev + delta_norm;
-    leaf.normalized_time = if st.looping {
-        raw_next.rem_euclid(1.0)
-    } else {
-        raw_next.min(1.0)
-    };
+    if !paused && delta_norm != 0.0 {
+        let raw_next = prev + delta_norm;
+        if st.looping {
+            if delta_norm > 0.0 && raw_next >= 1.0 {
+                let wraps = (raw_next.floor().max(0.0)) as u32;
+                leaf.loop_count = leaf.loop_count.saturating_add(wraps);
+            } else if delta_norm < 0.0 && raw_next <= 0.0 && (prev > 0.0 || raw_next <= -1.0) {
+                let wraps = if prev == 0.0 {
+                    ((-raw_next).floor().max(0.0)) as u32
+                } else {
+                    (-raw_next.div_euclid(1.0)) as u32
+                };
+                leaf.loop_count = leaf.loop_count.saturating_add(wraps);
+            }
+            leaf.normalized_time = wrap_loop_norm(raw_next);
+            leaf.is_finished = false;
+        } else if delta_norm > 0.0 {
+            if raw_next >= 1.0 {
+                leaf.normalized_time = 1.0;
+                leaf.is_finished = true;
+            } else {
+                leaf.normalized_time = raw_next;
+            }
+        } else if prev > 0.0 && raw_next <= 0.0 {
+            // Only mark reverse finish after real backward progression hits or crosses 0.0.
+            leaf.normalized_time = 0.0;
+            leaf.is_finished = true;
+        } else {
+            leaf.normalized_time = raw_next.max(0.0);
+        }
+    }
 
     let layer_sync = ctx
         .compiled
@@ -606,23 +660,104 @@ fn sample_blend_1d(
     }
 }
 
-fn resolve_state_duration(st: &CompiledState, overrides: &CompiledClipOverrideTable) -> f32 {
+#[inline]
+pub(super) fn wrap_loop_norm(raw: f32) -> f32 {
+    let wrapped = raw.rem_euclid(1.0);
+    if !wrapped.is_finite() || wrapped >= 1.0 {
+        0.0
+    } else {
+        wrapped.max(0.0)
+    }
+}
+
+fn slot_duration(slot: ClipSlotId, overrides: &CompiledClipOverrideTable) -> f32 {
+    slot.index()
+        .and_then(|i| overrides.slot_durations.get(i).copied())
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .unwrap_or(1.0)
+}
+
+fn weighted_duration(
+    weights: &[(ClipSlotId, f32, f32)],
+    overrides: &CompiledClipOverrideTable,
+) -> Option<f32> {
+    let mut sum_w = 0.0f32;
+    let mut sum_d = 0.0f32;
+    for &(slot, w, _) in weights {
+        if w > 1e-4 {
+            sum_w += w;
+            sum_d += w * slot_duration(slot, overrides);
+        }
+    }
+    (sum_w > 1e-4).then(|| sum_d / sum_w)
+}
+
+/// Computes effective playback speed (`instance_speed * st.speed * speed_param`), returning `0.0`
+/// when non-finite.
+#[inline]
+#[must_use]
+pub fn compute_state_effective_speed(
+    st: &CompiledState,
+    instance_speed: f32,
+    get_float: &dyn Fn(crate::ids::ParamId) -> f32,
+) -> f32 {
+    let inst = if instance_speed.is_finite() {
+        instance_speed
+    } else {
+        1.0
+    };
+    let mult = st.speed_param.map_or(1.0, get_float);
+    let raw = inst * st.speed * mult;
+    if raw.is_finite() { raw } else { 0.0 }
+}
+
+/// Computes effective clip duration in seconds for `st`, using live blend weights for `BlendTree*`.
+#[must_use]
+pub fn compute_state_clip_duration(
+    st: &CompiledState,
+    overrides: &CompiledClipOverrideTable,
+    get_float: &dyn Fn(crate::ids::ParamId) -> f32,
+    blend_2d_hint: &mut u32,
+    blend_weights: &mut Vec<(ClipSlotId, f32, f32)>,
+) -> f32 {
     match &st.motion {
-        CompiledStateMotion::Clip(slot) => slot
-            .index()
-            .and_then(|i| overrides.slot_durations.get(i).copied())
-            .unwrap_or(1.0),
-        CompiledStateMotion::BlendTree1D { points, .. } => points
-            .first()
-            .and_then(|p| p.clip_slot.index())
-            .and_then(|i| overrides.slot_durations.get(i).copied())
-            .unwrap_or(1.0),
-        CompiledStateMotion::BlendTree2D(bs) => bs
-            .points
-            .first()
-            .and_then(|p| p.clip_slot.index())
-            .and_then(|i| overrides.slot_durations.get(i).copied())
-            .unwrap_or(1.0),
+        CompiledStateMotion::Clip(slot) => slot_duration(*slot, overrides),
+        CompiledStateMotion::BlendTree1D { param, points, .. } => {
+            sample_blend_1d(get_float(*param), points, blend_weights);
+            weighted_duration(blend_weights, overrides).unwrap_or_else(|| {
+                points
+                    .first()
+                    .map_or(1.0, |p| slot_duration(p.clip_slot, overrides))
+            })
+        }
+        CompiledStateMotion::BlendTree2D(bs) => {
+            let px = get_float(bs.param_x);
+            let py = get_float(bs.param_y);
+            bs.sample_weights([px, py], blend_2d_hint, blend_weights);
+            weighted_duration(blend_weights, overrides).unwrap_or_else(|| {
+                bs.points
+                    .first()
+                    .map_or(1.0, |p| slot_duration(p.clip_slot, overrides))
+            })
+        }
+        CompiledStateMotion::BlendTreeDirect { entries } => {
+            let mut sum_w = 0.0f32;
+            let mut sum_d = 0.0f32;
+            for entry in entries {
+                let w = get_float(entry.weight_param).clamp(0.0, 1.0);
+                if w > 1e-4 {
+                    sum_w += w;
+                    sum_d += w * slot_duration(entry.clip_slot, overrides);
+                }
+            }
+            if sum_w > 1e-4 {
+                sum_d / sum_w
+            } else {
+                entries
+                    .first()
+                    .map_or(1.0, |e| slot_duration(e.clip_slot, overrides))
+            }
+        }
         _ => 1.0,
     }
 }
