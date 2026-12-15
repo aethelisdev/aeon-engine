@@ -241,6 +241,7 @@ pub enum ColliderShape2D {
         /// Shared custom tile polygons in fixed-point `[0..=256]` sub-cell integer units.
         custom_palette: Vec<Vec<[i32; 2]>>,
         /// Per-chunk dense tile buffers keyed deterministically by `[chunk_x, chunk_y]`.
+        #[serde(with = "chunk_map_serde")]
         occupied_chunks: BTreeMap<[i32; 2], Vec<TileShape2D>>,
         /// Selects hollow contour outlines vs solid convex decomposition.
         mode: CompositeGeometryMode2D,
@@ -644,5 +645,134 @@ mod tests {
             }],
         };
         assert!(!nan_compound.has_valid_edge_radius());
+    }
+
+    #[test]
+    fn test_composite_grid_json_and_binary_roundtrip_plus_invalid_key_rejection() {
+        let mut chunks = BTreeMap::new();
+        chunks.insert(
+            [-1, 0],
+            vec![TileShape2D::Full, TileShape2D::Slope45UpRight],
+        );
+        chunks.insert(
+            [2, -3],
+            vec![TileShape2D::HalfBottom, TileShape2D::Custom(0)],
+        );
+
+        let original = ColliderShape2D::CompositeGrid {
+            cell_size: [1.0, 1.0],
+            chunk_size: [2, 1],
+            custom_palette: vec![vec![[0, 0], [256, 0], [256, 128]]],
+            occupied_chunks: chunks,
+            mode: CompositeGeometryMode2D::Outlines,
+            edge_radius: 0.02,
+        };
+
+        let bin = postcard::to_allocvec(&original).expect("postcard encode");
+        let bin_back: ColliderShape2D = postcard::from_bytes(&bin).expect("postcard decode");
+        assert_eq!(original, bin_back);
+
+        let json = serde_json::to_string(&original).expect("json encode");
+        let json_back: ColliderShape2D = serde_json::from_str(&json).expect("json decode");
+        assert_eq!(original, json_back);
+
+        let bracket_json = json.replace("\"-1,0\"", "\"[-1, 0]\"");
+        let bracket_back: ColliderShape2D =
+            serde_json::from_str(&bracket_json).expect("bracket key decode");
+        assert_eq!(original, bracket_back);
+
+        let invalid = json.replace("\"2,-3\"", "\"bad_key\"");
+        assert!(
+            serde_json::from_str::<ColliderShape2D>(&invalid).is_err(),
+            "malformed composite chunk coordinate key must be rejected"
+        );
+    }
+}
+
+mod chunk_map_serde {
+    use std::collections::BTreeMap;
+    use std::fmt;
+
+    use serde::de::{Error as DeError, MapAccess, SeqAccess, Visitor};
+    use serde::ser::SerializeMap;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::TileShape2D;
+
+    fn parse_chunk_key(raw: &str) -> Option<[i32; 2]> {
+        let trimmed = raw
+            .trim()
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(raw.trim());
+        let (x_str, y_str) = trimmed.split_once(',')?;
+        let x = x_str.trim().parse::<i32>().ok()?;
+        let y = y_str.trim().parse::<i32>().ok()?;
+        Some([x, y])
+    }
+
+    pub fn serialize<S>(
+        chunks: &BTreeMap<[i32; 2], Vec<TileShape2D>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        if !serializer.is_human_readable() {
+            return chunks.serialize(serializer);
+        }
+        let mut map = serializer.serialize_map(Some(chunks.len()))?;
+        for (&[cx, cy], tiles) in chunks {
+            map.serialize_entry(&format!("{cx},{cy}"), tiles)?;
+        }
+        map.end()
+    }
+
+    pub fn deserialize<'de, D>(
+        deserializer: D,
+    ) -> Result<BTreeMap<[i32; 2], Vec<TileShape2D>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        if !deserializer.is_human_readable() {
+            return BTreeMap::<[i32; 2], Vec<TileShape2D>>::deserialize(deserializer);
+        }
+
+        struct HumanReadableChunksVisitor;
+
+        impl<'de> Visitor<'de> for HumanReadableChunksVisitor {
+            type Value = BTreeMap<[i32; 2], Vec<TileShape2D>>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a map of 'x,y' keys or sequence of ([x,y], tiles) pairs")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut out = BTreeMap::new();
+                while let Some((k, v)) = map.next_entry::<String, Vec<TileShape2D>>()? {
+                    let coords = parse_chunk_key(&k).ok_or_else(|| {
+                        DeError::custom(format!("invalid composite chunk coordinate '{k}'"))
+                    })?;
+                    out.insert(coords, v);
+                }
+                Ok(out)
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut out = BTreeMap::new();
+                while let Some((coords, v)) = seq.next_element::<([i32; 2], Vec<TileShape2D>)>()? {
+                    out.insert(coords, v);
+                }
+                Ok(out)
+            }
+        }
+
+        deserializer.deserialize_any(HumanReadableChunksVisitor)
     }
 }
