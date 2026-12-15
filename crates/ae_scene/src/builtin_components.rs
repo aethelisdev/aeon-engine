@@ -207,6 +207,43 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         Physics,
         ae_plugin_api::PhysicsMaterial
     ),
+    builtin_entry!(
+        "RigidBody2D",
+        "2D RigidBody",
+        Physics,
+        ae_plugin_api::RigidBody2D
+    ),
+    builtin_entry!(
+        "Collider2D",
+        "2D Collider",
+        Physics,
+        ae_plugin_api::Collider2D
+    ),
+    builtin_entry!(
+        "Velocity2D",
+        "2D Velocity",
+        Physics,
+        ae_plugin_api::Velocity2D
+    ),
+    builtin_entry!(
+        "ConstantForce2D",
+        "2D Constant Force",
+        Physics,
+        ae_plugin_api::ConstantForce2D
+    ),
+    builtin_entry!("Joint2D", "2D Joint", Physics, ae_plugin_api::Joint2D),
+    builtin_entry!(
+        "Effector2D",
+        "2D Effector",
+        Physics,
+        ae_plugin_api::Effector2D
+    ),
+    builtin_entry!(
+        "CharacterController2D",
+        "2D Character Controller",
+        Physics,
+        ae_plugin_api::CharacterController2D
+    ),
     // 2. Character & Gameplay Components
     BuiltinComponentSpec {
         component_name: "CharacterController",
@@ -404,8 +441,8 @@ mod tests {
     fn test_all_builtin_components_spawn_detect_and_remove() {
         assert_eq!(
             BUILTIN_COMPONENTS.len(),
-            37,
-            "Built-in catalog must contain exactly 37 attachable ECS components"
+            44,
+            "Built-in catalog must contain exactly 44 attachable ECS components"
         );
 
         for entry in BUILTIN_COMPONENTS {

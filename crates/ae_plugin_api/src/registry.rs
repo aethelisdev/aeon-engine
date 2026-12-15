@@ -31,6 +31,16 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<ModelId>("ModelId", ModelId::default);
     registry.register_with_default::<RigidBody>("RigidBody", RigidBody::default);
     registry.register_with_default::<Collider>("Collider", Collider::default);
+    registry.register_with_default::<RigidBody2D>("RigidBody2D", RigidBody2D::default);
+    registry.register_with_default::<Collider2D>("Collider2D", Collider2D::default);
+    registry.register_with_default::<Velocity2D>("Velocity2D", Velocity2D::default);
+    registry.register_with_default::<ConstantForce2D>("ConstantForce2D", ConstantForce2D::default);
+    registry.register_with_default::<Joint2D>("Joint2D", Joint2D::default);
+    registry.register_with_default::<Effector2D>("Effector2D", Effector2D::default);
+    registry.register_with_default::<CharacterController2D>(
+        "CharacterController2D",
+        CharacterController2D::default,
+    );
     registry.register_with_default::<Rotator>("Rotator", Rotator::default);
     registry.register_with_default::<MovingPlatform>("MovingPlatform", MovingPlatform::default);
     registry.register_with_default::<TriggerZone>("TriggerZone", TriggerZone::default);
@@ -403,5 +413,37 @@ mod tests {
         assert!((restored.effective_dt(0.1) - 0.1).abs() < 1e-6);
         assert_eq!(restored.effective_dt(f32::NAN), 0.0);
         assert!(!bin_bytes.is_empty());
+    }
+
+    #[test]
+    fn test_physics_2d_components_registered_and_roundtrip() {
+        let registry = engine_component_registry();
+        for name in [
+            "RigidBody2D",
+            "Collider2D",
+            "Velocity2D",
+            "ConstantForce2D",
+            "Joint2D",
+            "Effector2D",
+            "CharacterController2D",
+        ] {
+            let handler = registry
+                .get_by_name(name)
+                .expect("2D physics component must be registered");
+            let mut world = World::new();
+            let ent = world.spawn(());
+            handler.add_default(&mut world, ent).expect("add default");
+            assert!(handler.has_component(&world, ent));
+
+            let bytes = handler.capture(&world, ent).expect("capture binary");
+            let mut dst = World::new();
+            let dst_ent = dst.spawn(());
+            handler
+                .apply(&mut dst, dst_ent, &bytes)
+                .expect("apply binary");
+            assert!(handler.has_component(&dst, dst_ent));
+            assert!(handler.remove_component(&mut dst, dst_ent));
+            assert!(!handler.has_component(&dst, dst_ent));
+        }
     }
 }

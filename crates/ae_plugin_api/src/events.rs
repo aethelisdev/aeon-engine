@@ -191,6 +191,153 @@ pub struct TriggerExit {
 }
 impl Event for TriggerExit {}
 
+/// Single contact point sample within a 2D collision manifold.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ContactPoint2D {
+    /// World-space contact point position.
+    pub point: [f32; 2],
+    /// Contact normal vector pointing from collider A toward collider B.
+    pub normal: [f32; 2],
+    /// Relative velocity `(vel_b - vel_a)` at the contact point.
+    pub relative_velocity: [f32; 2],
+    /// Normal impulse magnitude resolved along `normal`.
+    pub normal_impulse: f32,
+    /// Tangential friction impulse magnitude perpendicular to `normal`.
+    pub tangent_impulse: f32,
+    /// Signed geometric separation (`<= 0.0` indicates penetration).
+    pub separation: f32,
+}
+
+/// Inline dual-contact manifold payload carried by 2D solid collision events (zero heap allocation).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollisionManifoldEvent2D {
+    /// Collider entity on side A.
+    pub collider_a: ae_ecs::Entity,
+    /// Owning rigid-body entity on side A (`None` if collider A is a body-less static collider).
+    pub body_a: Option<ae_ecs::Entity>,
+    /// Collider entity on side B.
+    pub collider_b: ae_ecs::Entity,
+    /// Owning rigid-body entity on side B (`None` if collider B is a body-less static collider).
+    pub body_b: Option<ae_ecs::Entity>,
+    /// Up to two inline manifold contacts ordered deterministically.
+    pub contacts: [ContactPoint2D; 2],
+    /// Valid contact count inside `contacts` (`0..=2`).
+    pub contact_count: u8,
+}
+
+impl CollisionManifoldEvent2D {
+    /// Creates an empty collision manifold event between `(collider_a, collider_b)`.
+    #[must_use]
+    pub const fn new(
+        collider_a: ae_ecs::Entity,
+        body_a: Option<ae_ecs::Entity>,
+        collider_b: ae_ecs::Entity,
+        body_b: Option<ae_ecs::Entity>,
+    ) -> Self {
+        let zero = ContactPoint2D {
+            point: [0.0, 0.0],
+            normal: [0.0, 0.0],
+            relative_velocity: [0.0, 0.0],
+            normal_impulse: 0.0,
+            tangent_impulse: 0.0,
+            separation: 0.0,
+        };
+        Self {
+            collider_a,
+            body_a,
+            collider_b,
+            body_b,
+            contacts: [zero, zero],
+            contact_count: 0,
+        }
+    }
+
+    /// Appends up to 2 contacts inline without allocating; ignores extras past capacity `2`.
+    pub fn push_contact(&mut self, contact: ContactPoint2D) {
+        let idx = usize::from(self.contact_count);
+        if idx < self.contacts.len() {
+            self.contacts[idx] = contact;
+            self.contact_count = (idx + 1) as u8;
+        }
+    }
+
+    /// Returns a safely clamped slice of valid contact points (`len <= 2`).
+    #[must_use]
+    pub fn contacts(&self) -> &[ContactPoint2D] {
+        let count = usize::from(self.contact_count).min(self.contacts.len());
+        &self.contacts[..count]
+    }
+}
+
+/// Fired when two 2D solid colliders begin solved contact (requires opt-in `report_collision_events`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollisionEnter2D(pub CollisionManifoldEvent2D);
+impl Event for CollisionEnter2D {}
+
+/// Fired every step while two 2D solid colliders remain in solved contact (opt-in).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollisionStay2D(pub CollisionManifoldEvent2D);
+impl Event for CollisionStay2D {}
+
+/// Fired when a solved 2D contact force exceeds the collider's `contact_force_threshold` (opt-in).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactForce2D {
+    /// Underlying dual-sided entity and inline manifold contact data.
+    pub manifold: CollisionManifoldEvent2D,
+    /// Total contact force magnitude across the manifold (`Newtons`).
+    pub total_force_magnitude: f32,
+}
+impl Event for ContactForce2D {}
+
+/// Two-sided entity pair descriptor for 2D contact exit and sensor trigger events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairEvent2D {
+    /// Collider entity on side A.
+    pub collider_a: ae_ecs::Entity,
+    /// Owning rigid-body entity on side A (`None` if static collider without body).
+    pub body_a: Option<ae_ecs::Entity>,
+    /// Collider entity on side B.
+    pub collider_b: ae_ecs::Entity,
+    /// Owning rigid-body entity on side B (`None` if static collider without body).
+    pub body_b: Option<ae_ecs::Entity>,
+}
+
+/// Fired when two opted-in 2D solid colliders separate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollisionExit2D(pub PairEvent2D);
+impl Event for CollisionExit2D {}
+
+/// Fired when a collider enters a 2D sensor trigger volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TriggerEnter2D(pub PairEvent2D);
+impl Event for TriggerEnter2D {}
+
+/// Fired each step while a collider overlaps a 2D sensor trigger volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TriggerStay2D(pub PairEvent2D);
+impl Event for TriggerStay2D {}
+
+/// Fired when a collider exits a 2D sensor trigger volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TriggerExit2D(pub PairEvent2D);
+impl Event for TriggerExit2D {}
+
+/// Fired when a 2D joint exceeds `break_force` or `break_torque` or is manually broken.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JointBroken2D {
+    /// Entity owning the broken [`crate::Joint2D`] component.
+    pub joint_entity: ae_ecs::Entity,
+    /// Primary connected body entity.
+    pub body_a: ae_ecs::Entity,
+    /// Secondary connected body entity (`None` when anchored to world sentinel body).
+    pub body_b: Option<ae_ecs::Entity>,
+    /// Measured force magnitude at rupture (`Newtons`).
+    pub peak_force: f32,
+    /// Measured torque magnitude at rupture (`N·m`).
+    pub peak_torque: f32,
+}
+impl Event for JointBroken2D {}
+
 /// Event fired when an entity is spawned into the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntitySpawned(pub ae_ecs::Entity);
@@ -360,5 +507,34 @@ mod tests {
         let loads = bus.receive::<LoadGameRequest>().expect("load queue");
         assert_eq!(loads.len(), 1);
         assert_eq!(loads[0].slot_index, 2);
+    }
+
+    #[test]
+    fn test_physics_2d_manifold_event_inline_clamping() {
+        let mut world = ae_ecs::World::new();
+        let col_a = world.spawn(());
+        let body_a = world.spawn(());
+        let col_b = world.spawn(());
+
+        let mut manifold = CollisionManifoldEvent2D::new(col_a, Some(body_a), col_b, None);
+        assert_eq!(manifold.contacts().len(), 0);
+
+        for i in 0..5 {
+            manifold.push_contact(ContactPoint2D {
+                point: [i as f32, 0.0],
+                normal: [0.0, 1.0],
+                relative_velocity: [0.0, -2.0],
+                normal_impulse: i as f32 + 1.0,
+                tangent_impulse: 0.1,
+                separation: -0.01,
+            });
+        }
+        assert_eq!(manifold.contact_count, 2);
+        assert_eq!(manifold.contacts().len(), 2);
+        assert_eq!(manifold.contacts()[1].point[0], 1.0);
+
+        // Corrupt contact_count > 2 must never panic when sliced via `contacts()`.
+        manifold.contact_count = 255;
+        assert_eq!(manifold.contacts().len(), 2);
     }
 }
