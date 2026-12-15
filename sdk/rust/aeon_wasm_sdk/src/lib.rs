@@ -18,6 +18,7 @@ pub mod gameplay;
 pub mod physics_2d;
 pub mod prelude;
 pub mod runtime;
+pub mod sprite;
 pub mod timer;
 pub mod wire;
 pub mod world;
@@ -51,6 +52,15 @@ pub use physics_2d::{
     time_since_grounded_2d, wake_up_2d,
 };
 pub use runtime::{WasmHeapAllocator, on_wasm_panic};
+pub use sprite::{
+    SpriteDrawMode, sprite_get_draw_mode, sprite_get_enabled, sprite_get_flip_x, sprite_get_flip_y,
+    sprite_get_order_in_layer, sprite_get_size, sprite_get_sliced_borders,
+    sprite_get_sorting_layer, sprite_get_texture_id, sprite_get_tint, sprite_get_uv_rect,
+    sprite_set_draw_mode, sprite_set_enabled, sprite_set_flip, sprite_set_flip_x,
+    sprite_set_flip_y, sprite_set_order_in_layer, sprite_set_size, sprite_set_sorting,
+    sprite_set_sorting_layer, sprite_set_texture, sprite_set_texture_raw, sprite_set_tint,
+    sprite_set_uv_rect,
+};
 pub use wire::{
     PropertyDescriptor, PropertyKind, PropertySchemaEncoder, PropertyValue, StateSnapshotReader,
     StateSnapshotWriter,

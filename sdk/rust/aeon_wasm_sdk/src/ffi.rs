@@ -184,6 +184,13 @@ mod wasm_imports;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm_imports::*;
 
+#[cfg(target_arch = "wasm32")]
+#[path = "ffi_sprite_wasm32.rs"]
+mod wasm_sprite_imports;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm_sprite_imports::*;
+
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "ffi_host_stub.rs"]
 mod host_stub;
@@ -192,3 +199,10 @@ mod host_stub;
 pub use host_stub::host_test_last_scheduled_timer;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use host_stub::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "ffi_sprite_host_stub.rs"]
+mod host_sprite_stub;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use host_sprite_stub::*;
