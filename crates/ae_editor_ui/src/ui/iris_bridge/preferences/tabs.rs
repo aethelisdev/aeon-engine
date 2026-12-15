@@ -14,6 +14,7 @@ pub mod input;
 pub mod keymap;
 pub mod modules_tab;
 pub mod navigation;
+pub mod physics_2d;
 pub mod scripting;
 pub mod system;
 
@@ -26,6 +27,7 @@ pub use input::build_input_tab;
 pub use keymap::build_keymap_tab;
 pub use modules_tab::build_modules_tab;
 pub use navigation::build_navigation_tab;
+pub use physics_2d::build_physics_2d_tab;
 pub use scripting::build_scripting_tab;
 pub use system::build_system_tab;
 

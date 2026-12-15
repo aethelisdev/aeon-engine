@@ -9,6 +9,7 @@
 
 use super::camera_hud;
 use super::compass;
+use super::physics_2d_debug_hud;
 use super::play_hud;
 use super::toolbar;
 use super::types::ViewportHudState;
@@ -185,6 +186,10 @@ pub fn build_viewport_hud_scope(
             action_bus,
         );
     }
+
+    scope.when(frame.is_2d_mode, |s| {
+        physics_2d_debug_hud::build_physics_2d_debug_hud(s, frame.physics_2d, action_bus);
+    });
 }
 
 #[cfg(test)]

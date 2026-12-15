@@ -9,6 +9,7 @@
 pub mod camera_hud;
 pub mod compass;
 pub mod panel;
+pub mod physics_2d_debug_hud;
 pub mod play_hud;
 pub mod popup;
 pub mod toolbar;
@@ -16,6 +17,7 @@ pub mod types;
 
 pub use panel::build_viewport_hud_scope;
 pub(crate) use panel::sync_viewport_play_hud;
+pub use physics_2d_debug_hud::TAG_PHYSICS_2D_DEBUG_TRIGGER;
 pub use types::{
     TAG_CAMERA_HUD, TAG_COMPASS_CANVAS, TAG_GIZMO_ROTATE, TAG_GIZMO_SCALE, TAG_GIZMO_SELECT,
     TAG_GIZMO_SPACE_TOGGLE, TAG_GIZMO_TRANSLATE, TAG_PLAY_EXIT, TAG_PLAY_GUIDE_BADGE,

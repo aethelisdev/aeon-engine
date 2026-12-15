@@ -21,7 +21,7 @@ use irisui::workbench::ActionBus;
 pub const SIDEBAR_WIDTH: f32 = 160.0;
 
 /// Sidebar tabs descriptor list: `(label, tab_index)`.
-pub const SIDEBAR_TABS: [(&str, u8); 11] = [
+pub const SIDEBAR_TABS: [(&str, u8); 12] = [
     ("General", 0),
     ("Graphics", 1),
     ("Editor", 2),
@@ -32,6 +32,7 @@ pub const SIDEBAR_TABS: [(&str, u8); 11] = [
     ("Add-ons", 6),
     ("Modules", 9),
     ("Scripting", 10),
+    ("Physics 2D", 11),
     ("Experimental", 8),
 ];
 
@@ -129,6 +130,7 @@ fn render_active_preferences_tab(
             frame.enabled_modules,
             action_bus,
         ),
+        11 => super::tabs::build_physics_2d_tab(scroll_col, frame.physics_2d.settings, action_bus),
         _ => {}
     }
 }
