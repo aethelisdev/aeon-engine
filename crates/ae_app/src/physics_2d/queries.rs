@@ -4,7 +4,9 @@
 //! Zero-clone `Sync` bridge adapting [`ae_2d::physics::Physics2DWorld`] spatial queries onto
 //! [`ae_scripting::Physics2DQueryBackend`] while script callbacks execute in `Mode2D`.
 
-use ae_2d::physics::{ContactFilter2D, Hit2D, Physics2DDebugRay, Physics2DWorld, ShapeSweep2D};
+use ae_2d::physics::{
+    ContactFilter2D, Hit2D, Physics2DDebugRay, Physics2DWorld, QuerySensorMode2D, ShapeSweep2D,
+};
 use ae_ecs::Entity;
 use ae_physics::glam::Vec2;
 use ae_plugin_api::Physics2DSettings;
@@ -45,10 +47,16 @@ impl Physics2DQueryContainer {
 }
 
 fn to_contact_filter(f: Physics2DQueryFilter) -> ContactFilter2D {
+    let sensor_mode = f.sensor_mode.and_then(|m| match m {
+        0 => Some(QuerySensorMode2D::SolidsOnly),
+        1 => Some(QuerySensorMode2D::All),
+        2 => Some(QuerySensorMode2D::SensorsOnly),
+        _ => None,
+    });
     ContactFilter2D {
         layer_mask: f.layer_mask,
         use_triggers: f.use_triggers,
-        sensor_mode: None,
+        sensor_mode,
         start_in_colliders: f.start_in_colliders,
         min_normal_angle_deg: None,
         max_normal_angle_deg: None,
@@ -243,6 +251,31 @@ impl Physics2DQueryBackend for Physics2DQueryContainer {
             Vec2::new(center[0], center[1]),
             Vec2::new(half_extents[0], half_extents[1]),
             angle_rad,
+            &to_contact_filter(filter),
+            &self.settings,
+            &mut raw,
+        );
+        raw.into_iter()
+            .map(|h| Physics2DOverlapHit {
+                collider_entity_bits: h.collider_entity.to_bits().get(),
+                body_entity_bits: h.body_entity.map(|e| e.to_bits().get()),
+                is_sensor: h.is_sensor,
+            })
+            .collect()
+    }
+
+    fn overlap_capsule_2d(
+        &self,
+        p0: [f32; 2],
+        p1: [f32; 2],
+        radius: f32,
+        filter: Physics2DQueryFilter,
+    ) -> Vec<Physics2DOverlapHit> {
+        let mut raw = Vec::new();
+        self.world.overlap_capsule_2d_into(
+            Vec2::new(p0[0], p0[1]),
+            Vec2::new(p1[0], p1[1]),
+            radius,
             &to_contact_filter(filter),
             &self.settings,
             &mut raw,

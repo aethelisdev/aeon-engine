@@ -9,5 +9,7 @@ pub mod queries;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_scripting_parity;
 
 pub use host::Physics2DRuntimeState;

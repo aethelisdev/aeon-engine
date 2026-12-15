@@ -183,7 +183,7 @@ fn test_mode2d_rhai_and_wasm_live_queries_fifo_target_joint_and_collisions() {
     let rhai_src = br#"
 fn on_update(e, dt) {
     let hit = raycast_2d(0.0, 0.0, 1.0, 0.0, 10.0, -1, e, false);
-    let ov = overlap_point_2d(4.0, 0.0, -1, false);
+    let ov = overlap_point_2d(4.0, 0.0, -1, QUERY_ALL);
     set_target_joint_2d(e, 3.0, 0.0);
     set_velocity_2d(e, 10.0, 0.0, 0.0);
     let v = get_velocity_2d(e);

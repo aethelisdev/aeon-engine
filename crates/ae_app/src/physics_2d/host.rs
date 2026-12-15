@@ -15,12 +15,12 @@ use ae_core::modules::EngineModule;
 use ae_ecs::Entity;
 use ae_physics::glam::Vec2;
 use ae_plugin_api::{
-    CharacterController2D, Joint2D, JointKind2D, Physics2DSettings, PhysicsSimulationMode2D,
-    RigidBody2D,
+    CharacterController2D, Collider2D, Joint2D, JointKind2D, Physics2DSettings,
+    PhysicsSimulationMode2D, RigidBody2D,
 };
 use ae_scripting::{
-    ExtensionReadRegistry, Physics2DBodySnapshot, Physics2DReadCache, Physics2DScriptCommand,
-    ScriptManager,
+    DynamicJointKind2D, DynamicJointScriptSpec2D, ExtensionReadRegistry, Physics2DBodySnapshot,
+    Physics2DReadCache, Physics2DScriptCommand, ScriptManager,
 };
 use std::sync::Arc;
 
@@ -33,6 +33,8 @@ pub struct Physics2DRuntimeState {
     query_container: Arc<Physics2DQueryContainer>,
     last_settings: Physics2DSettings,
     record_debug_rays: bool,
+    stay_col_scratch: Vec<u64>,
+    stay_trig_scratch: Vec<u64>,
 }
 
 impl Default for Physics2DRuntimeState {
@@ -50,6 +52,8 @@ impl Physics2DRuntimeState {
             query_container: Arc::new(Physics2DQueryContainer::default()),
             last_settings: Physics2DSettings::default(),
             record_debug_rays: false,
+            stay_col_scratch: Vec::new(),
+            stay_trig_scratch: Vec::new(),
         }
     }
 
@@ -117,6 +121,7 @@ impl Physics2DRuntimeState {
                 continue;
             };
             let mut snap = Physics2DBodySnapshot {
+                has_rigid_body: true,
                 position: [rb.translation().x, rb.translation().y],
                 angle_rad: rb.rotation().angle(),
                 linear_velocity: [rb.linvel().x, rb.linvel().y],
@@ -128,24 +133,38 @@ impl Physics2DRuntimeState {
             if let Some(ent) = Entity::from_bits(entity_bits) {
                 enrich_snapshot_from_ecs(world, ent, &mut snap);
             }
-            cache.insert_snapshot(entity_bits, snap);
+            cache.push_snapshot_unsorted(entity_bits, snap);
         }
 
         // Also mirror pure-ECS KCC or Joint entities without a registered rigid-body handle.
         for (ent, kcc) in world.query::<(Entity, &CharacterController2D)>().iter() {
             let bits = ent.to_bits().get();
-            if cache.snapshot(bits).is_some() {
+            if main.ecs_sync.entity_to_body.contains_key(&bits) {
                 continue;
             }
             let mut snap = Physics2DBodySnapshot {
+                has_rigid_body: false,
                 is_grounded: kcc.is_grounded,
                 ceiling_blocked: kcc.ceiling_blocked,
                 time_since_grounded: kcc.time_since_grounded,
                 ..Physics2DBodySnapshot::default()
             };
             enrich_snapshot_from_ecs(world, ent, &mut snap);
-            cache.insert_snapshot(bits, snap);
+            cache.push_snapshot_unsorted(bits, snap);
         }
+
+        for (ent, col) in world.query::<(Entity, &Collider2D)>().iter() {
+            cache.push_collider_enabled_unsorted(ent.to_bits().get(), col.enabled);
+        }
+
+        cache.set_dynamic_joint_epoch(
+            main.ecs_sync.joints.dynamic_joint_epoch,
+            main.ecs_sync.joints.epoch_wrapped,
+        );
+        for &((owner_bits, slot_token), _) in &main.ecs_sync.joints.dynamic_joints {
+            cache.push_dynamic_joint_unsorted(owner_bits, slot_token);
+        }
+        cache.finish_populate();
     }
 
     /// Mounts the temporary `O(1)` spatial query bridge in `extensions` prior to script execution.
@@ -204,6 +223,7 @@ impl Physics2DRuntimeState {
                 .get_or_default_mut::<Physics2DReadCache>();
             self.populate_read_cache(world, cache);
         }
+        script_manager.clear_frame_shadows();
     }
 
     /// Applies drained script FIFO [`Physics2DScriptCommand`] packets onto the active 2D world,
@@ -395,8 +415,12 @@ impl Physics2DRuntimeState {
         kcc_scratch: &mut ae_ecs::EntityCommandBuffer,
     ) -> (f32, f32) {
         let p_t0 = std::time::Instant::now();
+        script_manager
+            .collect_stay_subscriptions_2d(&mut self.stay_col_scratch, &mut self.stay_trig_scratch);
         {
             let main = self.worlds.main_mut();
+            main.ecs_sync
+                .set_script_stay_subscriptions(&self.stay_col_scratch, &self.stay_trig_scratch);
             main.tick_debug_rays();
             main.sync_ecs(&mut core.world, settings);
             main.step_ecs(&mut core.world, settings, core.time.fixed_time_step);
@@ -466,6 +490,7 @@ fn sync_ecs_side_effects(world: &mut ae_ecs::World, cmd: &Physics2DScriptCommand
     match *cmd {
         Physics2DScriptCommand::SetTargetJoint2D {
             entity_bits,
+            slot_token: 0,
             target,
         } => {
             if let Some(ent) = Entity::from_bits(entity_bits)
@@ -475,6 +500,16 @@ fn sync_ecs_side_effects(world: &mut ae_ecs::World, cmd: &Physics2DScriptCommand
                 } = joint.kind
             {
                 *t = target;
+            }
+        }
+        Physics2DScriptCommand::SetColliderEnabled2D {
+            entity_bits,
+            enabled,
+        } => {
+            if let Some(ent) = Entity::from_bits(entity_bits)
+                && let Ok(col) = world.get_mut::<Collider2D>(ent)
+            {
+                col.enabled = enabled;
             }
         }
         Physics2DScriptCommand::SetSimulated2D {
@@ -495,6 +530,56 @@ fn sync_ecs_side_effects(world: &mut ae_ecs::World, cmd: &Physics2DScriptCommand
             }
         }
         _ => {}
+    }
+}
+
+fn map_dynamic_joint_kind(spec: DynamicJointScriptSpec2D) -> JointKind2D {
+    match spec.kind {
+        DynamicJointKind2D::Fixed => JointKind2D::Fixed {
+            local_anchor_a: spec.local_anchor_a,
+            local_anchor_b: spec.local_anchor_b,
+            reference_angle_rad: 0.0,
+        },
+        DynamicJointKind2D::Revolute => JointKind2D::Revolute {
+            local_anchor_a: spec.local_anchor_a,
+            local_anchor_b: spec.local_anchor_b,
+            reference_angle_rad: 0.0,
+            enable_limits: spec.enable_limits,
+            lower_angle_rad: spec.lower_rad,
+            upper_angle_rad: spec.upper_rad,
+            enable_motor: spec.enable_motor,
+            motor_speed_rad_s: spec.motor_speed,
+            max_motor_torque: spec.max_motor_torque,
+        },
+        DynamicJointKind2D::Distance => {
+            let auto_configure_distance =
+                spec.auto_anchor && spec.min_distance.is_none() && spec.max_distance.is_none();
+            let min_distance = spec.min_distance.unwrap_or(0.0);
+            let max_distance = spec.max_distance.unwrap_or(min_distance.max(1.0));
+            JointKind2D::Distance {
+                local_anchor_a: spec.local_anchor_a,
+                local_anchor_b: spec.local_anchor_b,
+                min_distance,
+                max_distance,
+                is_rope: spec.max_distance.is_some() && spec.min_distance.is_none(),
+                auto_configure_distance,
+            }
+        }
+        DynamicJointKind2D::Spring => JointKind2D::Spring {
+            local_anchor_a: spec.local_anchor_a,
+            local_anchor_b: spec.local_anchor_b,
+            rest_length: spec.rest_length,
+            frequency_hz: spec.frequency,
+            damping_ratio: spec.damping_ratio,
+            auto_configure_distance: false,
+        },
+        DynamicJointKind2D::Target => JointKind2D::Target {
+            local_anchor: spec.local_anchor_a,
+            target: spec.target_point,
+            max_force: spec.max_force,
+            frequency_hz: spec.frequency,
+            damping_ratio: spec.damping_ratio,
+        },
     }
 }
 
@@ -579,11 +664,54 @@ fn map_script_cmd_to_physics_2d(cmd: &Physics2DScriptCommand) -> Option<PhysicsC
         }),
         Physics2DScriptCommand::SetTargetJoint2D {
             entity_bits,
+            slot_token,
             target,
         } => Some(PhysicsCommand2D::SetTargetJoint {
             entity_bits,
-            slot_token: 0,
+            slot_token,
             target: Vec2::new(target[0], target[1]),
+        }),
+        Physics2DScriptCommand::SetColliderEnabled2D {
+            entity_bits,
+            enabled,
+        } => Some(PhysicsCommand2D::SetColliderEnabled {
+            entity_bits,
+            enabled,
+        }),
+        Physics2DScriptCommand::AttachDynamicJoint2D {
+            owner_bits,
+            target_bits,
+            slot_token,
+            spec,
+        } => Some(PhysicsCommand2D::AttachDynamicJoint {
+            owner_bits,
+            slot_token,
+            target_bits,
+            auto_configure_connected_anchor: spec.auto_anchor,
+            collide_connected: spec.collide_connected,
+            break_force: spec.break_force,
+            break_torque: spec.break_torque,
+            kind: map_dynamic_joint_kind(spec),
+        }),
+        Physics2DScriptCommand::DetachDynamicJoint2D {
+            owner_bits,
+            slot_token,
+        } => Some(PhysicsCommand2D::DetachDynamicJoint {
+            owner_bits,
+            slot_token,
+        }),
+        Physics2DScriptCommand::SetJointMotor2D {
+            owner_bits,
+            slot_token,
+            enabled,
+            speed,
+            max_force_or_torque,
+        } => Some(PhysicsCommand2D::SetJointMotor {
+            entity_bits: owner_bits,
+            slot_token,
+            enable_motor: enabled,
+            motor_speed: speed,
+            max_force_or_torque,
         }),
         Physics2DScriptCommand::IgnoreCollision2D {
             entity_a_bits,
