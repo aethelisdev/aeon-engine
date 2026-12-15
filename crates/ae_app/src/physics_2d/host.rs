@@ -582,6 +582,7 @@ fn map_script_cmd_to_physics_2d(cmd: &Physics2DScriptCommand) -> Option<PhysicsC
             target,
         } => Some(PhysicsCommand2D::SetTargetJoint {
             entity_bits,
+            slot_token: 0,
             target: Vec2::new(target[0], target[1]),
         }),
         Physics2DScriptCommand::IgnoreCollision2D {

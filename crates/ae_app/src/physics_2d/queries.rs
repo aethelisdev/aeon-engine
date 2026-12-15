@@ -48,6 +48,7 @@ fn to_contact_filter(f: Physics2DQueryFilter) -> ContactFilter2D {
     ContactFilter2D {
         layer_mask: f.layer_mask,
         use_triggers: f.use_triggers,
+        sensor_mode: None,
         start_in_colliders: f.start_in_colliders,
         min_normal_angle_deg: None,
         max_normal_angle_deg: None,
