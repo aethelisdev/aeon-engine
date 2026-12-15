@@ -429,6 +429,59 @@ mod tests {
     }
 
     #[test]
+    fn test_world_roundtrips_sprite_renderer_v2_fields_losslessly() {
+        let mut world = World::new();
+        let mut ids = GuidGenerator::new();
+        let guid = ids.next_entity_guid();
+        let sr = ae_plugin_api::SpriteRenderer {
+            enabled: false,
+            size: [4.5, 2.25],
+            draw_mode: ae_plugin_api::SpriteDrawMode::sliced(0.2, 0.3, 0.4, 0.5),
+            tint: [0.5, 0.6, 0.7, 0.8],
+            sorting_layer: 3,
+            order_in_layer: -2,
+            ..Default::default()
+        };
+        world.spawn((guid, ae_plugin_api::Position::new(1.0, 2.0, 0.0), sr));
+
+        let mut world_guid = ids.next_entity_guid();
+        let assets = AssetManager::new();
+        let doc = capture_world_document(&mut world, &assets, &mut world_guid, true)
+            .expect("capture 2d sprite world");
+        let allowed = crate::scene_component_registry().known_type_hashes();
+        let decoded =
+            WorldDocument::decode_full(&doc.encode_full().expect("encode"), Some(&allowed))
+                .expect("decode");
+        let rec = decoded
+            .into_all_entities()
+            .into_iter()
+            .find(|r| r.guid == guid)
+            .expect("sprite entity record");
+
+        let mut restored = World::new();
+        let dst = restored.spawn(());
+        let registry = crate::scene_component_registry();
+        for comp in &rec.components {
+            if let Some(handler) = registry.get_by_type_hash(comp.type_hash) {
+                handler
+                    .apply_versioned(&mut restored, dst, comp.schema_ver, &comp.payload)
+                    .expect("apply versioned component");
+            }
+        }
+        let out = restored
+            .get_cloned::<ae_plugin_api::SpriteRenderer>(dst)
+            .expect("restored SpriteRenderer");
+        assert!(!out.enabled);
+        assert_eq!(out.size, [4.5, 2.25]);
+        assert_eq!(
+            out.draw_mode,
+            ae_plugin_api::SpriteDrawMode::sliced(0.2, 0.3, 0.4, 0.5)
+        );
+        assert_eq!(out.sorting_layer, 3);
+        assert_eq!(out.order_in_layer, -2);
+    }
+
+    #[test]
     fn test_scene_asset_binding_binary_roundtrip() {
         let binding = SceneAssetBinding {
             model_path: Some("assets/models/hero.glb".to_string()),
