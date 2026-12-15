@@ -545,14 +545,25 @@ fn count_entities_with_guid(world: &World) -> usize {
 
 pub(crate) fn sync_physics_and_ui(engine: &mut EditorSession) {
     let is_2d = engine.render.is_2d();
-    ae_app::sync_world_transforms_and_physics(
-        &mut engine.core.world,
-        &mut engine.render.spatial_grid,
-        &engine.render.asset_manager,
-        is_2d,
-        &mut engine.sim.physics_world,
-    );
-    engine.sim.physics_sync_dirty = false;
+    if is_2d {
+        engine
+            .sim
+            .physics_2d
+            .refresh_settings(&engine.core.resources);
+        engine.sim.physics_sync_dirty = true;
+        engine
+            .sim
+            .sync_dirty_physics(&mut engine.core.world, &mut engine.render);
+    } else {
+        ae_app::sync_world_transforms_and_physics(
+            &mut engine.core.world,
+            &mut engine.render.spatial_grid,
+            &engine.render.asset_manager,
+            false,
+            &mut engine.sim.physics_world,
+        );
+        engine.sim.physics_sync_dirty = false;
+    }
     engine.ui.refresh_selection_panels();
     engine.ui.invalidate_all();
     engine.window.window.request_redraw();

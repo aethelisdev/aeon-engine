@@ -67,14 +67,19 @@ impl Physics2DRuntimeState {
         ae_2d::physics::extract_debug_snapshot_2d(self.worlds.main(), options, out);
     }
 
-    /// Reads active [`Physics2DSettings`] from ECS resources, falling back to last known/default.
-    #[must_use]
-    pub fn settings_from_core(&mut self, core: &CoreWorld) -> Physics2DSettings {
-        if let Some(s) = core.resources.get::<Physics2DSettings>()
+    /// Updates cached `Physics2DSettings` directly from ECS [`ae_core::Resources`].
+    pub fn refresh_settings(&mut self, resources: &ae_core::Resources) {
+        if let Some(s) = resources.get::<Physics2DSettings>()
             && *s != self.last_settings
         {
             self.last_settings = s.clone();
         }
+    }
+
+    /// Reads active [`Physics2DSettings`] from ECS resources, falling back to last known/default.
+    #[must_use]
+    pub fn settings_from_core(&mut self, core: &CoreWorld) -> Physics2DSettings {
+        self.refresh_settings(&core.resources);
         self.last_settings.clone()
     }
 

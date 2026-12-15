@@ -12,6 +12,16 @@ use irisui::prelude::Color;
 
 use crate::session::EditorSession;
 
+fn refresh_physics_settings_and_ui(engine: &mut EditorSession) -> (bool, bool) {
+    engine
+        .sim
+        .physics_2d
+        .refresh_settings(&engine.core.resources);
+    engine.ui.tag_panel_redraw(PanelId::Inspector);
+    engine.ui.tag_panel_redraw(PanelId::Preferences);
+    (true, false)
+}
+
 /// Applies a discrete [`Physics2DUiAction`] onto [`EditorSession`] and returns
 /// `(mark_dirty, trigger_panel_refresh)`.
 pub(crate) fn handle_physics_2d_action(
@@ -21,9 +31,7 @@ pub(crate) fn handle_physics_2d_action(
     match action {
         Physics2DUiAction::UpdateSettings(settings) => {
             engine.core.resources.insert(*settings);
-            engine.ui.tag_panel_redraw(PanelId::Inspector);
-            engine.ui.tag_panel_redraw(PanelId::Preferences);
-            (true, false)
+            refresh_physics_settings_and_ui(engine)
         }
         Physics2DUiAction::UpsertMaterial { guid, mut asset } => {
             asset.bump_revision();
@@ -35,17 +43,13 @@ pub(crate) fn handle_physics_2d_action(
                 .unwrap_or_default();
             settings.materials.insert(guid, asset);
             engine.core.resources.insert(settings);
-            engine.ui.tag_panel_redraw(PanelId::Inspector);
-            engine.ui.tag_panel_redraw(PanelId::Preferences);
-            (true, false)
+            refresh_physics_settings_and_ui(engine)
         }
         Physics2DUiAction::RemoveMaterial(guid) => {
             if let Some(settings) = engine.core.resources.get_mut::<Physics2DSettings>() {
                 settings.materials.remove(&guid);
             }
-            engine.ui.tag_panel_redraw(PanelId::Inspector);
-            engine.ui.tag_panel_redraw(PanelId::Preferences);
-            (true, false)
+            refresh_physics_settings_and_ui(engine)
         }
         Physics2DUiAction::UpdateDebugOptions(opts) => {
             engine.editor.show_all_colliders = opts.show_all_colliders;
