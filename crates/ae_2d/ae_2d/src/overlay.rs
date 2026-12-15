@@ -160,10 +160,10 @@ where
     F: FnMut(SpriteSortKey, SpriteInstance),
 {
     let mut pushed = 0usize;
-    for (pos, scale, sprite, skin_opt, hidden_opt) in world
+    for (pos, scale_opt, sprite, skin_opt, hidden_opt) in world
         .query::<(
             &Position,
-            &Scale,
+            Option<&Scale>,
             &SpriteRenderer,
             Option<&MeshSkin2D>,
             Option<&Hidden>,
@@ -174,7 +174,12 @@ where
         {
             continue;
         }
-        pushed += sprite_quads::emit_sprite_draw_items(*pos, *scale, sprite, &mut emit);
+        pushed += sprite_quads::emit_sprite_draw_items(
+            *pos,
+            scale_opt.copied().unwrap_or_else(Scale::one),
+            sprite,
+            &mut emit,
+        );
     }
     pushed
 }
@@ -199,11 +204,11 @@ where
     F: FnMut(SpriteSortKey, &[Mesh2DVertex], &[u16]),
 {
     let mut submitted = 0usize;
-    for (pos, rot_opt, scale, sprite, skin, hidden_opt) in world
+    for (pos, rot_opt, scale_opt, sprite, skin, hidden_opt) in world
         .query::<(
             &Position,
             Option<&Rotation>,
-            &Scale,
+            Option<&Scale>,
             &SpriteRenderer,
             &MeshSkin2D,
             Option<&Hidden>,
@@ -213,8 +218,14 @@ where
         if !sprite.enabled || hidden_opt.is_some() || !has_renderable_mesh_skin(skin) {
             continue;
         }
-        let key =
-            build_skinned_mesh_draw_item(*pos, rot_opt.copied(), *scale, sprite, skin, scratch);
+        let key = build_skinned_mesh_draw_item(
+            *pos,
+            rot_opt.copied(),
+            scale_opt.copied().unwrap_or_else(Scale::one),
+            sprite,
+            skin,
+            scratch,
+        );
         emit(key, scratch, &skin.mesh_indices);
         submitted += 1;
     }
@@ -393,5 +404,48 @@ mod tests {
         // Negative fault check: mismatched UV length rejects skinned path back to quad fallback.
         skin.mesh_uvs.pop();
         assert!(!has_renderable_mesh_skin(&skin));
+    }
+
+    #[test]
+    fn test_sprites_and_skinned_meshes_render_without_explicit_scale_component() {
+        let mut world = World::new();
+        world.spawn((
+            Position::new(-2.0, 3.0, 0.0),
+            SpriteRenderer {
+                size: [2.5, 1.5],
+                ..Default::default()
+            },
+        ));
+        let skin = MeshSkin2D {
+            deformed_positions: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            mesh_uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            mesh_indices: vec![0, 1, 2],
+            ..Default::default()
+        };
+        world.spawn((
+            Position::new(4.0, -1.0, 0.0),
+            SpriteRenderer::default(),
+            skin,
+        ));
+
+        let mut quads = Vec::new();
+        assert_eq!(
+            collect_world_sprites_into(&world, |k, inst| quads.push((k, inst))),
+            1
+        );
+        assert!((quads[0].1.model_matrix[3][0] + 2.0).abs() < 1e-6);
+        assert!((quads[0].1.model_matrix[0][0] - 2.5).abs() < 1e-6);
+
+        let mut scratch = Vec::new();
+        let mut meshes = 0usize;
+        assert_eq!(
+            collect_world_skinned_meshes_into(&world, &mut scratch, |_, verts, _| {
+                assert!((verts[0].position[0] - 4.0).abs() < 1e-6);
+                assert!((verts[0].position[1] + 1.0).abs() < 1e-6);
+                meshes += 1;
+            }),
+            1
+        );
+        assert_eq!(meshes, 1);
     }
 }
