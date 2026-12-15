@@ -437,8 +437,9 @@ fn run_revolute_break_scenario(lang: ScriptLanguageKind, script_bytes: Vec<u8>) 
     h.sync_initial_2d();
 
     let mut all_logs = Vec::new();
-    for _ in 0..14 {
-        h.step_frame(0.017);
+    for frame in 0..14 {
+        let step_dt = if frame == 6 { 0.045 } else { 0.017 };
+        h.step_frame(step_dt);
         all_logs.extend(h.drain_log_messages());
     }
 
@@ -452,6 +453,14 @@ fn run_revolute_break_scenario(lang: ScriptLanguageKind, script_bytes: Vec<u8>) 
             "missing log '{expected}' ({lang:?}): {all_logs:?}"
         );
     }
+    assert_eq!(
+        all_logs
+            .iter()
+            .filter(|l| l.as_str() == "REVOLUTE_BROKEN")
+            .count(),
+        1,
+        "joint broken hook must fire strictly once ({lang:?}): {all_logs:?}"
+    );
     assert!(
         h.dynamic_joint_tokens().is_empty(),
         "broken revolute joint must be removed from dynamic_joints ({lang:?})"

@@ -15,8 +15,9 @@ use ae_core::modules::EngineModule;
 use ae_ecs::Entity;
 use ae_physics::glam::Vec2;
 use ae_plugin_api::{
-    CharacterController2D, Collider2D, Joint2D, JointKind2D, Physics2DSettings,
-    PhysicsSimulationMode2D, RigidBody2D,
+    CharacterController2D, Collider2D, CollisionEnter2D, CollisionExit2D, CollisionStay2D,
+    ContactForce2D, Joint2D, JointBroken2D, JointKind2D, Physics2DSettings,
+    PhysicsSimulationMode2D, RigidBody2D, TriggerEnter2D, TriggerExit2D, TriggerStay2D,
 };
 use ae_scripting::{
     DynamicJointKind2D, DynamicJointScriptSpec2D, ExtensionReadRegistry, Physics2DBodySnapshot,
@@ -458,9 +459,21 @@ impl Physics2DRuntimeState {
             fixed_dt,
             script_manager,
         );
+        clear_2d_physics_bus_channels(&mut core.event_bus);
         let fixed_script_ms = s_t0.elapsed().as_secs_f32() * 1000.0;
         (physics_ms, fixed_script_ms)
     }
+}
+
+fn clear_2d_physics_bus_channels(bus: &mut DynamicEventBus) {
+    bus.clear_channel::<CollisionEnter2D>();
+    bus.clear_channel::<CollisionStay2D>();
+    bus.clear_channel::<CollisionExit2D>();
+    bus.clear_channel::<TriggerEnter2D>();
+    bus.clear_channel::<TriggerStay2D>();
+    bus.clear_channel::<TriggerExit2D>();
+    bus.clear_channel::<ContactForce2D>();
+    bus.clear_channel::<JointBroken2D>();
 }
 
 fn enrich_snapshot_from_ecs(

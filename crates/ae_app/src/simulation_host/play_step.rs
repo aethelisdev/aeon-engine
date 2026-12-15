@@ -159,7 +159,9 @@ impl SimulationHost {
                 .drain_extension_commands::<AnimatorScriptCommand>();
             self.animator_pipeline
                 .apply_script_commands(&mut core.world, &reactive_cmds);
+            self.script_manager.clear_frame_shadows();
         }
+        core.event_bus.clear();
     }
 
     fn step_active_play_systems(
@@ -459,7 +461,9 @@ impl SimulationHost {
     ) -> Result<String, String> {
         let result = self.with_script_runtime(core, render, |mgr, inputs, _| {
             mgr.eval_watch(inputs, entity, attachment_id, expr)
-        })?;
+        });
+        self.script_manager.clear_frame_shadows();
+        let result = result?;
         update_hierarchy_transforms(&mut core.world);
         self.physics_sync_dirty = true;
         Ok(result)

@@ -368,7 +368,9 @@ impl SimulationHost {
             fixed_script_ms,
         }
     }
+}
 
+impl SimulationHost {
     /// Performs lazy ECS-to-Rapier synchronization when [`Self::physics_sync_dirty`] is set,
     /// updating hierarchy transforms and spatial partitioning before clearing `TransformDirty`.
     pub fn sync_dirty_physics(&mut self, world: &mut World, render: &mut RenderHost) {

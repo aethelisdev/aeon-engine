@@ -70,6 +70,7 @@ impl EditorSession {
                 self.core.time.delta_time,
             );
             self.poll_edit_autosave();
+            self.core.event_bus.clear();
         }
 
         self.poll_async_export();
