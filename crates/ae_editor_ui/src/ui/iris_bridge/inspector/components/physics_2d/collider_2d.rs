@@ -404,6 +404,7 @@ fn draw_layer_and_events_section(
         draw_layer_mask_row(fs, "Filter Mask:", mask)
     });
     sec.prop_bool("Report Collisions:", &mut col.report_collision_events);
+    sec.prop_bool("Report Stay Events:", &mut col.report_stay_events);
     if col.report_collision_events {
         sec.prop_f32(
             "Force Threshold:",
