@@ -4,6 +4,7 @@
 //! Unit and integration test suites for `ae-2d-physics`.
 
 mod basic;
+mod benchmark_invariants;
 mod composite;
 mod debug;
 mod events;
