@@ -363,15 +363,13 @@ fn contains_rust_let_keyword(line: &str) -> bool {
     false
 }
 
-#[test]
-fn test_editor_ui_zero_non_test_let_statements() {
+fn visit_non_test_ui_lines(mut on_line: impl FnMut(&Path, usize, &str)) {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let ui_dir = Path::new(manifest_dir).join("src/ui");
     if !ui_dir.exists() {
         return;
     }
 
-    let mut violations = Vec::new();
     for file in collect_rs_files(&ui_dir) {
         let name = file
             .file_name()
@@ -413,15 +411,23 @@ fn test_editor_ui_zero_non_test_let_statements() {
                 }
                 continue;
             }
-            if contains_rust_let_keyword(line) {
-                violations.push((
-                    file.display().to_string(),
-                    line_idx + 1,
-                    trimmed.to_string(),
-                ));
-            }
+            on_line(&file, line_idx + 1, line);
         }
     }
+}
+
+#[test]
+fn test_editor_ui_zero_non_test_let_statements() {
+    let mut violations = Vec::new();
+    visit_non_test_ui_lines(|file, line_num, line| {
+        if contains_rust_let_keyword(line) {
+            violations.push((
+                file.display().to_string(),
+                line_num,
+                line.trim().to_string(),
+            ));
+        }
+    });
 
     assert!(
         violations.is_empty(),
@@ -543,5 +549,45 @@ fn test_irisui_scope_api_ratchet_guard() {
         (files: {}/{MAX_SCOPE_FILES}, lines: {total_lines}/{MAX_SCOPE_LINES}, pub fns: {total_pub_fns}/{MAX_SCOPE_PUB_FNS}). \
         Compose existing UiScope primitives + Style/Theme inside consumer crates instead of adding wrapper APIs to irisui.",
         files.len(),
+    );
+}
+
+#[test]
+fn test_editor_ui_max_nesting_depth_guard() {
+    // Enforces flat helper decomposition across `ae_editor_ui/src/ui/**`.
+    // Modular 2D Physics UI is strictly capped at 4 indentation levels (16 spaces under rustfmt);
+    // legacy UI modules are ratcheted at their historical ceiling (12 levels / 48 spaces) to block regression.
+    const MAX_MODERN_SPACES: usize = 16;
+    const MAX_LEGACY_SPACES: usize = 48;
+
+    let mut violations = Vec::new();
+    visit_non_test_ui_lines(|file, line_num, line| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            return;
+        }
+        let spaces = line.bytes().take_while(|&b| b == b' ').count();
+        let path_str = file.to_string_lossy();
+        let cap = if path_str.contains("physics_2d") {
+            MAX_MODERN_SPACES
+        } else {
+            MAX_LEGACY_SPACES
+        };
+        if spaces > cap {
+            violations.push((
+                file.display().to_string(),
+                line_num,
+                spaces,
+                trimmed.to_string(),
+            ));
+        }
+    });
+
+    assert!(
+        violations.is_empty(),
+        "Rule 5.3 Nesting Guard Violation: UI code exceeded maximum indentation ceiling \
+        (physics_2d <= {MAX_MODERN_SPACES} spaces / 4 levels; legacy <= {MAX_LEGACY_SPACES} spaces / 12 levels). \
+        Extract small module-level helper fns and pure Style builders instead of nesting closures:\n{:#?}",
+        violations
     );
 }
