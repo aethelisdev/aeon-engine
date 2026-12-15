@@ -496,3 +496,52 @@ fn test_editor_ui_zero_production_world_mutate() {
         violations
     );
 }
+
+#[test]
+fn test_irisui_scope_api_ratchet_guard() {
+    // Hard ceiling locking `crates/irisui/irisui-widgets/src/declarative/scope/**` against
+    // consumer-driven composite wrapper bloat. Consumers must compose existing primitives + Style/Theme;
+    // these ceilings should only ever be adjusted downward as legacy wrappers are cleaned up.
+    const MAX_SCOPE_LINES: usize = 37_854;
+    const MAX_SCOPE_PUB_FNS: usize = 789;
+    const MAX_SCOPE_FILES: usize = 99;
+
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let scope_dir = Path::new(manifest_dir)
+        .join("..")
+        .join("irisui")
+        .join("irisui-widgets")
+        .join("src")
+        .join("declarative")
+        .join("scope");
+    if !scope_dir.exists() {
+        return;
+    }
+
+    let files = collect_rs_files(&scope_dir);
+    let mut total_lines = 0usize;
+    let mut total_pub_fns = 0usize;
+
+    for file in &files {
+        let Ok(content) = fs::read_to_string(file) else {
+            continue;
+        };
+        for line in content.lines() {
+            total_lines += 1;
+            let trimmed = line.trim();
+            if !trimmed.starts_with("//") && line.contains("pub fn ") {
+                total_pub_fns += 1;
+            }
+        }
+    }
+
+    assert!(
+        files.len() <= MAX_SCOPE_FILES
+            && total_lines <= MAX_SCOPE_LINES
+            && total_pub_fns <= MAX_SCOPE_PUB_FNS,
+        "Rule 5.2 Architecture Guard Violation: irisui-widgets/declarative/scope exceeded its freeze ceiling \
+        (files: {}/{MAX_SCOPE_FILES}, lines: {total_lines}/{MAX_SCOPE_LINES}, pub fns: {total_pub_fns}/{MAX_SCOPE_PUB_FNS}). \
+        Compose existing UiScope primitives + Style/Theme inside consumer crates instead of adding wrapper APIs to irisui.",
+        files.len(),
+    );
+}
