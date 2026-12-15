@@ -327,7 +327,7 @@ impl SimulationHost {
                 &mut core.world,
                 self.active_vfs.as_ref(),
                 &mut self.script_manager,
-                true,
+                false,
             );
             self.last_script_debug_lines = self.script_manager.take_debug_line_vertices();
         }
@@ -351,6 +351,9 @@ impl SimulationHost {
                     .get_or_default_mut::<AnimatorReadCache>(),
                 core.time.delta_time,
             );
+        }
+        if params.tick_scripts {
+            self.script_manager.clear_frame_shadows();
         }
     }
 

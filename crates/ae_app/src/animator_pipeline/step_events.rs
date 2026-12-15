@@ -4,9 +4,12 @@
 //! Step-3 script read-cache serialization and Step-6 deterministic event/state dispatch helpers.
 
 use super::assets::RegisteredController;
+use super::step_timings::{populate_layer_snapshots, populate_state_timings};
 #[cfg(feature = "2d")]
 use ae_2d::animation::EvaluatedSprite2DPose;
-use ae_animator::{AnimatorEvalOutput, LayerId, StableNodeId, StatePhase};
+use ae_animator::{
+    AnimatorEvalOutput, ClipSlotId, CompiledClipOverrideTable, LayerId, StableNodeId, StatePhase,
+};
 use ae_scripting::{
     AnimationWindowPhase, AnimatorScriptEvent, AnimatorStatePhase, EntityAnimatorSnapshot,
 };
@@ -42,7 +45,9 @@ fn set_state_slot(slots: &mut Vec<(u32, String)>, idx: &mut usize, layer_id: u32
 pub(super) fn populate_read_snapshot(
     inst: &ae_animator::AnimatorInstance,
     reg: &RegisteredController,
+    overrides: &CompiledClipOverrideTable,
     eval_output: &AnimatorEvalOutput,
+    blend_weights_scratch: &mut Vec<(ClipSlotId, f32, f32)>,
     snap: &mut EntityAnimatorSnapshot,
 ) {
     let mut b_len = 0usize;
@@ -128,6 +133,8 @@ pub(super) fn populate_read_snapshot(
         }
     }
     snap.active_states.truncate(s_len);
+    populate_layer_snapshots(inst, reg, snap);
+    populate_state_timings(inst, reg, overrides, blend_weights_scratch, snap);
 }
 
 #[cfg(feature = "2d")]

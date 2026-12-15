@@ -16,7 +16,9 @@ pub mod root_motion;
 #[cfg(feature = "2d")]
 mod skeleton_2d;
 pub mod step;
+mod step_commands;
 mod step_events;
+mod step_timings;
 
 #[cfg(test)]
 mod pose3d_tests;
@@ -24,6 +26,8 @@ mod pose3d_tests;
 mod rig_ik_pipeline_tests;
 #[cfg(all(test, feature = "2d"))]
 mod skeleton_2d_tests;
+#[cfg(test)]
+mod stepper_bridge_tests;
 #[cfg(test)]
 mod tests;
 

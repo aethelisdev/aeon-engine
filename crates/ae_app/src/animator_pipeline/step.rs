@@ -33,7 +33,7 @@ use ae_2d::animation::{
 use ae_2d::skeleton::{IkScratch2D, SkeletalEvaluator2D};
 use ae_animation::{MotionQuery, PoseEvaluator, PoseRuntimeSnapshot, Skeleton, SkinningPalette};
 use ae_animator::{
-    AnimatorEvalOutput, CompiledClipOverrideTable, LayerId, MontagePlayRequest, StableNodeId,
+    AnimatorEvalOutput, ClipSlotId, CompiledClipOverrideTable, LayerId, StableNodeId,
 };
 use ae_ecs::{Entity, World};
 use ae_physics::PhysicsWorld;
@@ -42,9 +42,7 @@ use ae_plugin_api::{
 };
 #[cfg(feature = "2d")]
 use ae_plugin_api::{Scale, SpriteRenderer};
-use ae_scripting::{
-    AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand, AnimatorScriptEvent,
-};
+use ae_scripting::{AnimatorReadCache, AnimatorScriptEvent};
 use ae_transform::glam::{Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -109,6 +107,7 @@ pub struct AnimatorPipeline {
     pending_script_events: Vec<AnimatorScriptEvent>,
     ordered_entities_scratch: Vec<(u64, Entity)>,
     active_read_bits_scratch: Vec<u64>,
+    blend_weights_scratch: Vec<(ClipSlotId, f32, f32)>,
     job_scratch: Vec<EvalJob>,
     job_pool: Vec<EvalJob>,
     last_metrics: AnimatorStepMetrics,
@@ -119,13 +118,6 @@ impl AnimatorPipeline {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Applies Step-1 script animator commands cleanly in exact FIFO emission order.
-    pub fn apply_script_commands(&mut self, world: &mut World, commands: &[AnimatorScriptCommand]) {
-        for cmd in commands {
-            self.apply_single_command(world, cmd);
-        }
     }
 
     /// Executes Step 2 (`Animator::evaluate`) and Step 3 (`rayon` per-entity pose evaluation
@@ -234,6 +226,7 @@ impl AnimatorPipeline {
         self.pending_script_events.clear();
         self.ordered_entities_scratch.clear();
         self.active_read_bits_scratch.clear();
+        self.blend_weights_scratch.clear();
         self.job_scratch.clear();
         self.job_pool.clear();
         self.last_metrics = AnimatorStepMetrics::default();
@@ -289,125 +282,6 @@ impl AnimatorPipeline {
             .entry(entity.to_bits().get())
             .or_default();
         restore_combined_snapshot(anim, Some(pe), snapshot, &self.assets)
-    }
-
-    fn apply_single_command(&mut self, world: &mut World, cmd: &AnimatorScriptCommand) {
-        if !world.contains(cmd.entity) {
-            return;
-        }
-        match &cmd.action {
-            AnimatorScriptAction::SetWarpTarget {
-                target,
-                position,
-                rotation,
-            } => {
-                self.root_motion
-                    .set_warp_target(cmd.entity, target.clone(), *position, *rotation);
-                return;
-            }
-            AnimatorScriptAction::ClearWarpTarget { target } => {
-                self.root_motion.clear_warp_target(cmd.entity, target);
-                return;
-            }
-            _ => {}
-        }
-
-        let Ok(anim) = world.get_mut::<Animator>(cmd.entity) else {
-            return;
-        };
-        let Some(reg) = self.assets.controller(anim.controller_guid) else {
-            return;
-        };
-        let compiled = &reg.compiled;
-        let montages = self.assets.montages();
-        let inst = anim.ensure_runtime(compiled);
-
-        match &cmd.action {
-            AnimatorScriptAction::SetBool { param, value } => {
-                if let Some(id) = compiled.find_param_by_name(param) {
-                    inst.set_bool(id, *value);
-                }
-            }
-            AnimatorScriptAction::SetInt { param, value } => {
-                if let Some(id) = compiled.find_param_by_name(param) {
-                    inst.set_int(id, *value);
-                }
-            }
-            AnimatorScriptAction::SetFloat { param, value } => {
-                if let Some(id) = compiled.find_param_by_name(param) {
-                    inst.set_float(id, *value);
-                }
-            }
-            AnimatorScriptAction::SetTrigger { param } => {
-                if let Some(id) = compiled.find_param_by_name(param) {
-                    inst.set_trigger(id);
-                }
-            }
-            AnimatorScriptAction::ResetTrigger { param } => {
-                if let Some(id) = compiled.find_param_by_name(param) {
-                    inst.reset_trigger(id);
-                }
-            }
-            AnimatorScriptAction::MontagePlay {
-                montage,
-                section,
-                play_rate,
-            } => {
-                if let Some(montage_id) = self.assets.find_montage_id(montage) {
-                    let start_section = section.as_deref().and_then(|s| {
-                        montage_id
-                            .index()
-                            .and_then(|i| montages.get(i))
-                            .and_then(|m| m.find_section(s))
-                    });
-                    let safe_rate = if play_rate.is_finite() {
-                        *play_rate
-                    } else {
-                        1.0
-                    };
-                    inst.play_montage(
-                        MontagePlayRequest {
-                            montage_id,
-                            start_section,
-                            play_rate: safe_rate,
-                        },
-                        montages,
-                    );
-                }
-            }
-            AnimatorScriptAction::MontageJumpToSection { montage, section } => {
-                if let Some(montage_id) = self.assets.find_montage_id(montage)
-                    && let Some(sec_id) = montage_id
-                        .index()
-                        .and_then(|i| montages.get(i))
-                        .and_then(|m| m.find_section(section))
-                {
-                    let _ = inst.jump_to_montage_section(montage_id, sec_id, montages);
-                }
-            }
-            AnimatorScriptAction::MontageSetNextSection {
-                montage,
-                from_section,
-                next_section,
-            } => {
-                if let Some(montage_id) = self.assets.find_montage_id(montage)
-                    && let Some(compiled_montage) = montage_id.index().and_then(|i| montages.get(i))
-                    && let Some(from_id) = compiled_montage.find_section(from_section)
-                {
-                    let next_id = next_section
-                        .as_deref()
-                        .and_then(|n| compiled_montage.find_section(n));
-                    let _ = inst.set_next_montage_section(montage_id, from_id, next_id);
-                }
-            }
-            AnimatorScriptAction::MontageStop { montage, blend_out } => {
-                if let Some(montage_id) = self.assets.find_montage_id(montage) {
-                    inst.stop_montage(montage_id, *blend_out, montages);
-                }
-            }
-            AnimatorScriptAction::SetWarpTarget { .. }
-            | AnimatorScriptAction::ClearWarpTarget { .. } => {}
-        }
     }
 
     fn collect_and_step_controllers(&mut self, world: &mut World, dt: f32) {
@@ -592,12 +466,24 @@ impl AnimatorPipeline {
             let Some(reg) = self.assets.controller(job.controller_guid) else {
                 continue;
             };
+            let overrides: &CompiledClipOverrideTable = self
+                .assets
+                .override_table(job.override_guid)
+                .filter(|t| t.base_controller_guid == reg.compiled.guid)
+                .unwrap_or(&reg.default_table);
             if let Ok(anim) = world.get_mut::<Animator>(job.entity)
                 && let Some(ref inst) = anim.runtime
             {
                 self.active_read_bits_scratch.push(job.entity_bits);
                 let snap = read_cache.entry_reused_mut(job.entity_bits);
-                populate_read_snapshot(inst, reg, &job.eval_output, snap);
+                populate_read_snapshot(
+                    inst,
+                    reg,
+                    overrides,
+                    &job.eval_output,
+                    &mut self.blend_weights_scratch,
+                    snap,
+                );
                 #[cfg(feature = "2d")]
                 merge_2d_curves_into_snapshot(&job.pose_2d, reg, snap);
 

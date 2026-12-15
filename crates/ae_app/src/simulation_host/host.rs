@@ -353,13 +353,14 @@ impl SimulationHost {
             &mut core.world,
             self.active_vfs.as_ref(),
             &mut self.script_manager,
-            true,
+            false,
         );
         let fixed_anim_cmds = self
             .script_manager
             .drain_extension_commands::<AnimatorScriptCommand>();
         self.animator_pipeline
             .apply_script_commands(&mut core.world, &fixed_anim_cmds);
+        self.script_manager.clear_frame_shadows();
         let fixed_script_ms = script_t0.elapsed().as_secs_f32() * 1000.0;
 
         FixedStepTimings {
