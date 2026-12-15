@@ -6,7 +6,7 @@
 
 use super::instance::WasmtimeStoreState;
 use crate::abi_contract::{EXPORT_MEMORY, read_guest_bytes, write_guest_bytes};
-use crate::host_dispatch::{HostQueryResult, HostStateBuffer, HostWorldQuery};
+use crate::host_dispatch::{HostQueryResult, HostSpriteQuery, HostStateBuffer, HostWorldQuery};
 use crate::types::{BatchTransformEntry, WasmRaycastHit, WasmSandboxLimits};
 use core::future::Future;
 use core::pin::Pin;
@@ -327,8 +327,129 @@ fn prepare_query_stage(
                 immediate_error: None,
             }
         }
+        HostWorldQuery::Sprite(sprite) => prepare_sprite_query(sprite, guest_mem, staged_bytes),
         other => PreparedQuery {
             relocated: other,
+            write_back: StagedWriteBack::None,
+            immediate_error: None,
+        },
+    }
+}
+
+fn prepare_sprite_out_pod(
+    guest_mem: &[u8],
+    staged_bytes: &mut Vec<u8>,
+    out_ptr: i32,
+    byte_len: usize,
+    build_relocated: impl FnOnce(i32) -> HostSpriteQuery,
+) -> PreparedQuery {
+    let valid_bounds = usize::try_from(out_ptr)
+        .ok()
+        .and_then(|start| start.checked_add(byte_len))
+        .is_some_and(|end| end <= guest_mem.len());
+    if !valid_bounds {
+        return PreparedQuery {
+            relocated: HostWorldQuery::Sprite(build_relocated(out_ptr)),
+            write_back: StagedWriteBack::None,
+            immediate_error: Some(HostQueryResult::I32(-2)),
+        };
+    }
+    staged_bytes.resize(byte_len, 0);
+    PreparedQuery {
+        relocated: HostWorldQuery::Sprite(build_relocated(0)),
+        write_back: StagedWriteBack::OnSuccessOne {
+            dest_ptr: out_ptr,
+            byte_len,
+        },
+        immediate_error: None,
+    }
+}
+
+fn prepare_sprite_query(
+    query: HostSpriteQuery,
+    guest_mem: &[u8],
+    staged_bytes: &mut Vec<u8>,
+) -> PreparedQuery {
+    match query {
+        HostSpriteQuery::GetSize {
+            entity_bits,
+            out_ptr,
+        } => prepare_sprite_out_pod(guest_mem, staged_bytes, out_ptr, 8, |p| {
+            HostSpriteQuery::GetSize {
+                entity_bits,
+                out_ptr: p,
+            }
+        }),
+        HostSpriteQuery::GetSlicedBorders {
+            entity_bits,
+            out_ptr,
+        } => prepare_sprite_out_pod(guest_mem, staged_bytes, out_ptr, 16, |p| {
+            HostSpriteQuery::GetSlicedBorders {
+                entity_bits,
+                out_ptr: p,
+            }
+        }),
+        HostSpriteQuery::GetTint {
+            entity_bits,
+            out_ptr,
+        } => prepare_sprite_out_pod(guest_mem, staged_bytes, out_ptr, 16, |p| {
+            HostSpriteQuery::GetTint {
+                entity_bits,
+                out_ptr: p,
+            }
+        }),
+        HostSpriteQuery::GetSortingLayer {
+            entity_bits,
+            out_ptr,
+        } => prepare_sprite_out_pod(guest_mem, staged_bytes, out_ptr, 4, |p| {
+            HostSpriteQuery::GetSortingLayer {
+                entity_bits,
+                out_ptr: p,
+            }
+        }),
+        HostSpriteQuery::GetOrderInLayer {
+            entity_bits,
+            out_ptr,
+        } => prepare_sprite_out_pod(guest_mem, staged_bytes, out_ptr, 4, |p| {
+            HostSpriteQuery::GetOrderInLayer {
+                entity_bits,
+                out_ptr: p,
+            }
+        }),
+        HostSpriteQuery::GetUvRect {
+            entity_bits,
+            out_ptr,
+        } => prepare_sprite_out_pod(guest_mem, staged_bytes, out_ptr, 16, |p| {
+            HostSpriteQuery::GetUvRect {
+                entity_bits,
+                out_ptr: p,
+            }
+        }),
+        HostSpriteQuery::SetTexture {
+            entity_bits,
+            ptr,
+            len,
+        } => {
+            let Ok(bytes) = read_guest_bytes(guest_mem, ptr, len, 512) else {
+                return PreparedQuery {
+                    relocated: HostWorldQuery::Sprite(query),
+                    write_back: StagedWriteBack::None,
+                    immediate_error: Some(HostQueryResult::I32(-2)),
+                };
+            };
+            staged_bytes.extend_from_slice(bytes);
+            PreparedQuery {
+                relocated: HostWorldQuery::Sprite(HostSpriteQuery::SetTexture {
+                    entity_bits,
+                    ptr: 0,
+                    len,
+                }),
+                write_back: StagedWriteBack::None,
+                immediate_error: None,
+            }
+        }
+        other => PreparedQuery {
+            relocated: HostWorldQuery::Sprite(other),
             write_back: StagedWriteBack::None,
             immediate_error: None,
         },

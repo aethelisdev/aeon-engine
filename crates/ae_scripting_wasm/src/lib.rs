@@ -27,6 +27,8 @@ mod animator_tests;
 #[cfg(test)]
 mod physics_2d_tests;
 #[cfg(test)]
+mod sprite_tests;
+#[cfg(test)]
 mod tests;
 
 pub use abi_contract::{
