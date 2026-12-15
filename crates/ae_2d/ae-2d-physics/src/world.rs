@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-use ae_plugin_api::{Collider2D, ColliderShape2D, RigidBody2D, RigidBodyType2D};
+use ae_plugin_api::{Collider2D, RigidBody2D, RigidBodyType2D};
 use glam::Vec2;
 use rapier2d::prelude::*;
+
+use crate::shapes::build_rapier_shape;
 
 /// Complete 2D rigid-body simulation world powered by Rapier2D.
 ///
@@ -128,46 +130,22 @@ impl Physics2DWorld {
     }
 
     /// Attaches a pure ECS collision geometry to an existing rigid body.
+    ///
+    /// Returns `None` if shape validation rejects degenerate or `NaN` geometry, logging a warning.
     pub fn attach_collider(
         &mut self,
         body_handle: RigidBodyHandle,
         collider: &Collider2D,
-    ) -> ColliderHandle {
-        let mat = collider.material_override.unwrap_or_default().sanitized();
-        let builder = match &collider.shape {
-            ColliderShape2D::Cuboid {
-                half_extents,
-                edge_radius,
-            } if *edge_radius > 0.0 => ColliderBuilder::round_cuboid(
-                half_extents[0].max(1e-4),
-                half_extents[1].max(1e-4),
-                *edge_radius,
-            ),
-            ColliderShape2D::Cuboid { half_extents, .. } => {
-                ColliderBuilder::cuboid(half_extents[0].max(1e-4), half_extents[1].max(1e-4))
+    ) -> Option<ColliderHandle> {
+        let shape = match build_rapier_shape(&collider.shape, Vec2::ONE) {
+            Ok(s) => s,
+            Err(err) => {
+                log::warn!("Skipping degenerate 2D collider shape: {err}");
+                return None;
             }
-            ColliderShape2D::Circle {
-                radius,
-                edge_radius,
-            } => ColliderBuilder::ball((radius + edge_radius).max(1e-4)),
-            ColliderShape2D::Capsule {
-                half_height,
-                radius,
-                horizontal,
-                edge_radius,
-            } => {
-                let eff_r = (radius + edge_radius).max(1e-4);
-                let hh = half_height.max(1e-4);
-                if *horizontal {
-                    ColliderBuilder::capsule_x(hh, eff_r)
-                } else {
-                    ColliderBuilder::capsule_y(hh, eff_r)
-                }
-            }
-            _ => ColliderBuilder::cuboid(0.5, 0.5),
         };
-
-        let rapier_collider = builder
+        let mat = collider.material_override.unwrap_or_default().sanitized();
+        let rapier_collider = ColliderBuilder::new(shape)
             .friction(mat.friction)
             .restitution(mat.restitution)
             .density(mat.density)
@@ -177,8 +155,11 @@ impl Physics2DWorld {
             .rotation(collider.rotation_offset_rad)
             .build();
 
-        self.collider_set
-            .insert_with_parent(rapier_collider, body_handle, &mut self.rigid_body_set)
+        Some(self.collider_set.insert_with_parent(
+            rapier_collider,
+            body_handle,
+            &mut self.rigid_body_set,
+        ))
     }
 
     /// Performs a raycast in 2D space, returning the entity handle, hit point, normal, and time of impact.
