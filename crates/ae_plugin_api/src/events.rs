@@ -335,6 +335,8 @@ pub struct JointBroken2D {
     pub peak_force: f32,
     /// Measured torque magnitude at rupture (`N·m`).
     pub peak_torque: f32,
+    /// Runtime dynamic joint slot token when broken from a dynamically attached joint (`None` for ECS `Joint2D`).
+    pub dynamic_joint_id: Option<u64>,
 }
 impl Event for JointBroken2D {}
 

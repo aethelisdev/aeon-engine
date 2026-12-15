@@ -317,8 +317,10 @@ pub struct Collider2D {
     pub material_asset: Option<AssetGuid>,
     /// Optional per-collider surface material override taking precedence over `material_asset`.
     pub material_override: Option<ColliderMaterial2D>,
-    /// Opt-in flag enabling `CollisionEnter2D` / `CollisionStay2D` / `CollisionExit2D` emission.
+    /// Opt-in flag enabling `CollisionEnter2D` / `CollisionExit2D` (and `ContactForce2D`) emission.
     pub report_collision_events: bool,
+    /// Opt-in flag enabling steady-frame `CollisionStay2D` / `TriggerStay2D` emission for this collider.
+    pub report_stay_events: bool,
     /// Impulse/force threshold above which `ContactForce2D` events trigger when collision events are opted in.
     pub contact_force_threshold: f32,
     /// Enables or suspends this collider without detaching it from the entity.
@@ -337,6 +339,7 @@ impl Default for Collider2D {
             material_asset: None,
             material_override: None,
             report_collision_events: false,
+            report_stay_events: false,
             contact_force_threshold: 0.0,
             enabled: true,
         }
