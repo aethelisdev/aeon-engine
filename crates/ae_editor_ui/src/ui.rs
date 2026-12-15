@@ -11,6 +11,7 @@ pub mod icons;
 pub mod iris_bridge;
 pub mod panel_layout;
 pub mod panel_registry;
+pub mod physics_2d_types;
 pub mod scripting_types;
 pub mod types;
 
@@ -18,6 +19,7 @@ pub mod types;
 pub use editor_ui::EngineUi;
 pub use iris_bridge::hierarchy::HierarchyRow;
 pub use panel_layout::PanelId;
+pub use physics_2d_types::{EditorPhysics2DContext, Physics2DUiAction};
 pub use scripting_types::{
     CreateScriptLanguage, EditorScriptingContext, EditorScriptingStatus, ScriptDataInspectorEntry,
     ScriptInspectorAction,

@@ -261,6 +261,14 @@ impl EditorSession {
             budget: script_budget,
             inspected_script_data: self.scripting.inspected_script_data.as_ref(),
         };
+        let physics_2d = ae_editor_ui::ui::EditorPhysics2DContext {
+            settings: self
+                .core
+                .resources
+                .get::<ae_plugin_api::Physics2DSettings>(),
+            debug_options: Some(&self.gizmos.physics_2d_debug),
+            debug_stats: Some(self.gizmos.physics_2d_snapshot.stats),
+        };
         #[cfg(feature = "mcp")]
         let mcp = &mut self.window.mcp;
 
@@ -296,6 +304,7 @@ impl EditorSession {
                     enabled_modules: &event_bus.enabled_modules,
                     is_2d_mode: is_2d,
                     scripting,
+                    physics_2d,
                     ui_actions: &mut ui_actions,
                 });
                 if (ui.scale_factor() - prev_scale).abs() > f32::EPSILON {

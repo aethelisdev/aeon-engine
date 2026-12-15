@@ -194,6 +194,46 @@ pub fn auto_configure_selected_joint_2d(
     true
 }
 
+/// Applies `new_shape` onto `entity`'s [`ae_plugin_api::Collider2D`], recording an atomic
+/// `Command::Modify` entry onto `editor.undo_stack` when the shape actually changed.
+pub fn apply_collider_2d_shape_with_undo(
+    world: &mut ae_ecs::World,
+    editor: &mut EditorState,
+    entity: ae_ecs::Entity,
+    new_shape: ae_plugin_api::ColliderShape2D,
+) -> bool {
+    let Ok(before) = world.inspect::<ae_plugin_api::Collider2D, _>(entity, Clone::clone) else {
+        return false;
+    };
+    if before.shape == new_shape {
+        return false;
+    }
+    let mut updated = before.clone();
+    updated.shape = new_shape;
+    let Ok(old_bytes) = postcard::to_stdvec(&before) else {
+        return false;
+    };
+    let Ok(new_bytes) = postcard::to_stdvec(&updated) else {
+        return false;
+    };
+    let _ = world.insert_one(entity, updated);
+    if old_bytes != new_bytes {
+        crate::history::push_undo(
+            editor,
+            Command::Modify(
+                entity,
+                crate::undo_redo::Property::Component {
+                    type_name: "Collider2D".to_string(),
+                    old_data: old_bytes,
+                    new_data: new_bytes,
+                },
+            ),
+        );
+        editor.redo_stack.clear();
+    }
+    true
+}
+
 /// Captures world and camera snapshots prior to entering Play mode.
 pub fn begin_play_session(
     editor: &mut EditorState,

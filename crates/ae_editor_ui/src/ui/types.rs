@@ -207,6 +207,8 @@ pub enum EngineUiAction {
     StartProjectExport(ae_export::ExportRequest),
     /// Dispatches an Animator Studio controller/override authoring, live param, or scrub action.
     Animator(crate::ui::iris_bridge::animator::AnimatorUiAction),
+    /// Dispatches a 2D physics settings, material library, debug overlay, or authoring tool action.
+    Physics2D(crate::ui::physics_2d_types::Physics2DUiAction),
 }
 
 pub use crate::ui::iris_bridge::animator::AnimatorUiAction;
@@ -316,6 +318,8 @@ pub struct EditorUiRenderParams<'a> {
     pub is_2d_mode: bool,
     /// Borrowed live scripting, schema, budget, `.aedata`, and VM preference context.
     pub scripting: EditorScriptingContext<'a>,
+    /// Borrowed 2D physics settings, debugger flags, and live telemetry snapshot.
+    pub physics_2d: crate::ui::physics_2d_types::EditorPhysics2DContext<'a>,
     /// Output queue collecting UI-triggered engine actions for this frame.
     pub ui_actions: &'a mut Vec<EngineUiAction>,
 }
@@ -328,6 +332,8 @@ pub struct EditorFrameData<'frame> {
     pub is_2d_mode: bool,
     /// Borrowed live scripting, schema, budget, `.aedata`, and VM preference context.
     pub scripting: EditorScriptingContext<'frame>,
+    /// Borrowed 2D physics settings, debugger flags, and live telemetry snapshot.
+    pub physics_2d: crate::ui::physics_2d_types::EditorPhysics2DContext<'frame>,
     /// Bitmask tracking open panels for `View` / `Window` menu checkmarks.
     pub view_panel_mask: u64,
     /// Whether undo is currently available.

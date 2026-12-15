@@ -70,6 +70,7 @@ fn render_pref_panel(
         is_editing: true,
         is_2d_mode: false,
         scripting: crate::ui::EditorScriptingContext::default(),
+        physics_2d: crate::ui::EditorPhysics2DContext::default(),
         view_panel_mask: 0,
         can_undo: false,
         can_redo: false,

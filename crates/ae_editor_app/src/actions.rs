@@ -10,6 +10,7 @@ pub mod animator;
 pub mod asset_import;
 pub mod dialogs;
 pub mod dispatcher;
+pub mod physics_2d;
 pub mod scene_io;
 pub mod scripting;
 pub mod spawning;
