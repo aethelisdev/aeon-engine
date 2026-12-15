@@ -714,11 +714,7 @@ pub(crate) fn p2d_overlap_box_raw(
     center: [f32; 2],
     half_extents: [f32; 2],
     angle_rad: f32,
-    layer_mask: u32,
-    sensor_mode: i32,
-    exclude_entity: u64,
-    out_ptr: *mut u64,
-    cap: i32,
+    target: super::P2dOverlapTarget,
 ) -> i32 {
     unsafe {
         ae_p2d_overlap_box(
@@ -727,11 +723,11 @@ pub(crate) fn p2d_overlap_box_raw(
             half_extents[0],
             half_extents[1],
             angle_rad,
-            layer_mask,
-            sensor_mode,
-            exclude_entity,
-            out_ptr as usize as i32,
-            cap,
+            target.layer_mask,
+            target.sensor_mode,
+            target.exclude_entity,
+            target.out_ptr as usize as i32,
+            target.cap,
         )
     }
 }
@@ -740,11 +736,7 @@ pub(crate) fn p2d_overlap_capsule_raw(
     p0: [f32; 2],
     p1: [f32; 2],
     radius: f32,
-    layer_mask: u32,
-    sensor_mode: i32,
-    exclude_entity: u64,
-    out_ptr: *mut u64,
-    cap: i32,
+    target: super::P2dOverlapTarget,
 ) -> i32 {
     unsafe {
         ae_p2d_overlap_capsule(
@@ -753,11 +745,11 @@ pub(crate) fn p2d_overlap_capsule_raw(
             p1[0],
             p1[1],
             radius,
-            layer_mask,
-            sensor_mode,
-            exclude_entity,
-            out_ptr as usize as i32,
-            cap,
+            target.layer_mask,
+            target.sensor_mode,
+            target.exclude_entity,
+            target.out_ptr as usize as i32,
+            target.cap,
         )
     }
 }

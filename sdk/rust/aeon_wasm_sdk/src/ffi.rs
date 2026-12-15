@@ -177,6 +177,15 @@ impl AtomicScratchBuffer {
 
 pub(crate) static HOST_SCRATCH: AtomicScratchBuffer = AtomicScratchBuffer::new();
 
+#[derive(Clone, Copy)]
+pub(crate) struct P2dOverlapTarget {
+    pub(crate) layer_mask: u32,
+    pub(crate) sensor_mode: i32,
+    pub(crate) exclude_entity: u64,
+    pub(crate) out_ptr: *mut u64,
+    pub(crate) cap: i32,
+}
+
 #[cfg(target_arch = "wasm32")]
 #[path = "ffi_wasm32.rs"]
 mod wasm_imports;

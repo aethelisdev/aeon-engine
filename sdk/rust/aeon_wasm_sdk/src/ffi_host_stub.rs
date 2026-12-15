@@ -392,24 +392,34 @@ pub(crate) fn p2d_overlap_box_raw(
     _center: [f32; 2],
     _half_extents: [f32; 2],
     _angle_rad: f32,
-    _layer_mask: u32,
-    _sensor_mode: i32,
-    _exclude_entity: u64,
-    _out_ptr: *mut u64,
-    _cap: i32,
+    target: super::P2dOverlapTarget,
 ) -> i32 {
+    if target.cap < 0 {
+        return -1;
+    }
+    let _ = (
+        target.layer_mask,
+        target.sensor_mode,
+        target.exclude_entity,
+        target.out_ptr,
+    );
     0
 }
 pub(crate) fn p2d_overlap_capsule_raw(
     _p0: [f32; 2],
     _p1: [f32; 2],
     _radius: f32,
-    _layer_mask: u32,
-    _sensor_mode: i32,
-    _exclude_entity: u64,
-    _out_ptr: *mut u64,
-    _cap: i32,
+    target: super::P2dOverlapTarget,
 ) -> i32 {
+    if target.cap < 0 {
+        return -1;
+    }
+    let _ = (
+        target.layer_mask,
+        target.sensor_mode,
+        target.exclude_entity,
+        target.out_ptr,
+    );
     0
 }
 pub(crate) fn p2d_closest_point_raw(_entity: u64, _point: [f32; 2], _out: &mut [f32; 2]) -> bool {

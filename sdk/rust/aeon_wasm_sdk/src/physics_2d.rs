@@ -593,11 +593,13 @@ pub fn overlap_box_2d(
             center,
             half_extents,
             angle_rad,
-            filter.layer_mask,
-            mode,
-            ex,
-            ptr,
-            cap,
+            ffi::P2dOverlapTarget {
+                layer_mask: filter.layer_mask,
+                sensor_mode: mode,
+                exclude_entity: ex,
+                out_ptr: ptr,
+                cap,
+            },
         )
     })
 }
@@ -613,7 +615,18 @@ pub fn overlap_capsule_2d(
     let ex = filter.exclude.map_or(0, Entity::to_bits);
     let mode = i32::from(filter.sensor_mode);
     collect_overlap_unbounded(|ptr, cap| {
-        ffi::p2d_overlap_capsule_raw(p0, p1, radius, filter.layer_mask, mode, ex, ptr, cap)
+        ffi::p2d_overlap_capsule_raw(
+            p0,
+            p1,
+            radius,
+            ffi::P2dOverlapTarget {
+                layer_mask: filter.layer_mask,
+                sensor_mode: mode,
+                exclude_entity: ex,
+                out_ptr: ptr,
+                cap,
+            },
+        )
     })
 }
 
