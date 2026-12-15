@@ -32,7 +32,11 @@ pub use ae_2d_animation::{
     SpriteEvaluator2D, SpriteFrame2D,
 };
 pub use ae_2d_core::{ActiveDimensionMode, Camera2D, SortMode, SpriteRenderer, SpriteSortKey};
-pub use ae_2d_physics::{BodyType2D, Collider2D, ColliderShape2D, Physics2DWorld, RigidBody2D};
+pub use ae_2d_physics::{
+    BodyConstraints2D, CharacterController2D, Collider2D, ColliderMaterial2D, ColliderShape2D,
+    ConstantForce2D, Effector2D, InterpolationMode2D, Joint2D, JointKind2D, Physics2DSettings,
+    Physics2DWorld, PhysicsMaterial2DAsset, RigidBody2D, RigidBodyType2D, Velocity2D,
+};
 pub use ae_2d_render::{
     Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatch,
     SpriteBatcher, SpriteInstance, SpriteVertex,
@@ -54,7 +58,11 @@ pub mod prelude {
         SpriteClipLibrary, SpriteEvaluator2D, SpriteFrame2D,
     };
     pub use ae_2d_core::{ActiveDimensionMode, Camera2D, SortMode, SpriteRenderer, SpriteSortKey};
-    pub use ae_2d_physics::{BodyType2D, Collider2D, ColliderShape2D, Physics2DWorld, RigidBody2D};
+    pub use ae_2d_physics::{
+        BodyConstraints2D, CharacterController2D, Collider2D, ColliderMaterial2D, ColliderShape2D,
+        ConstantForce2D, Effector2D, InterpolationMode2D, Joint2D, JointKind2D, Physics2DSettings,
+        Physics2DWorld, PhysicsMaterial2DAsset, RigidBody2D, RigidBodyType2D, Velocity2D,
+    };
     pub use ae_2d_render::{
         Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatch,
         SpriteBatcher, SpriteInstance, SpriteVertex,

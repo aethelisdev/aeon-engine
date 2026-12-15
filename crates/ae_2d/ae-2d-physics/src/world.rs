@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
+use ae_plugin_api::{Collider2D, ColliderShape2D, RigidBody2D, RigidBodyType2D};
 use glam::Vec2;
 use rapier2d::prelude::*;
-
-use crate::body::{BodyType2D, RigidBody2D};
-use crate::collider::{Collider2D, ColliderShape2D};
 
 /// Complete 2D rigid-body simulation world powered by Rapier2D.
 ///
@@ -89,67 +87,98 @@ impl Physics2DWorld {
         );
     }
 
-    /// Registers a rigid body into the simulation world, returning its assigned `RigidBodyHandle`.
+    /// Registers a pure ECS rigid body into the simulation world, returning its assigned `RigidBodyHandle`.
     pub fn spawn_rigid_body(
         &mut self,
         position: Vec2,
         rotation_radians: f32,
-        body: &mut RigidBody2D,
+        body: &RigidBody2D,
     ) -> RigidBodyHandle {
         let rapier_type = match body.body_type {
-            BodyType2D::Dynamic => RigidBodyType::Dynamic,
-            BodyType2D::Fixed => RigidBodyType::Fixed,
-            BodyType2D::KinematicVelocityBased => RigidBodyType::KinematicVelocityBased,
-            BodyType2D::KinematicPositionBased => RigidBodyType::KinematicPositionBased,
+            RigidBodyType2D::Dynamic => RigidBodyType::Dynamic,
+            RigidBodyType2D::Fixed => RigidBodyType::Fixed,
+            RigidBodyType2D::KinematicVelocity => RigidBodyType::KinematicVelocityBased,
+            RigidBodyType2D::KinematicPosition => RigidBodyType::KinematicPositionBased,
         };
 
-        let mut builder = RigidBodyBuilder::new(rapier_type)
-            .translation(position)
-            .rotation(rotation_radians)
-            .linvel(body.linear_velocity)
-            .angvel(body.angular_velocity)
-            .linear_damping(body.linear_damping)
-            .angular_damping(body.angular_damping)
-            .gravity_scale(body.gravity_scale);
-
-        if body.lock_rotations {
-            builder = builder.lock_rotations();
+        let mut locked = LockedAxes::empty();
+        if body.constraints.freeze_x {
+            locked |= LockedAxes::TRANSLATION_LOCKED_X;
+        }
+        if body.constraints.freeze_y {
+            locked |= LockedAxes::TRANSLATION_LOCKED_Y;
+        }
+        if body.constraints.freeze_rotation {
+            locked |= LockedAxes::ROTATION_LOCKED;
         }
 
+        let builder = RigidBodyBuilder::new(rapier_type)
+            .translation(position)
+            .rotation(rotation_radians)
+            .linear_damping(body.linear_damping)
+            .angular_damping(body.angular_damping)
+            .gravity_scale(body.gravity_scale)
+            .ccd_enabled(body.ccd_enabled)
+            .sleeping(body.start_asleep)
+            .enabled(body.simulated)
+            .locked_axes(locked);
+
         let rb = builder.build();
-        let handle = self.rigid_body_set.insert(rb);
-        body.handle = Some(handle);
-        handle
+        self.rigid_body_set.insert(rb)
     }
 
-    /// Attaches a collision geometry to an existing rigid body.
+    /// Attaches a pure ECS collision geometry to an existing rigid body.
     pub fn attach_collider(
         &mut self,
         body_handle: RigidBodyHandle,
-        collider: &mut Collider2D,
+        collider: &Collider2D,
     ) -> ColliderHandle {
-        let rapier_collider = match &collider.shape {
-            ColliderShape2D::Cuboid { half_extents } => {
-                ColliderBuilder::cuboid(half_extents.x, half_extents.y)
+        let mat = collider.material_override.unwrap_or_default().sanitized();
+        let builder = match &collider.shape {
+            ColliderShape2D::Cuboid {
+                half_extents,
+                edge_radius,
+            } if *edge_radius > 0.0 => ColliderBuilder::round_cuboid(
+                half_extents[0].max(1e-4),
+                half_extents[1].max(1e-4),
+                *edge_radius,
+            ),
+            ColliderShape2D::Cuboid { half_extents, .. } => {
+                ColliderBuilder::cuboid(half_extents[0].max(1e-4), half_extents[1].max(1e-4))
             }
-            ColliderShape2D::Ball { radius } => ColliderBuilder::ball(*radius),
+            ColliderShape2D::Circle {
+                radius,
+                edge_radius,
+            } => ColliderBuilder::ball((radius + edge_radius).max(1e-4)),
             ColliderShape2D::Capsule {
                 half_height,
                 radius,
-            } => ColliderBuilder::capsule_y(*half_height, *radius),
-        }
-        .friction(collider.friction)
-        .restitution(collider.restitution)
-        .sensor(collider.is_sensor)
-        .build();
+                horizontal,
+                edge_radius,
+            } => {
+                let eff_r = (radius + edge_radius).max(1e-4);
+                let hh = half_height.max(1e-4);
+                if *horizontal {
+                    ColliderBuilder::capsule_x(hh, eff_r)
+                } else {
+                    ColliderBuilder::capsule_y(hh, eff_r)
+                }
+            }
+            _ => ColliderBuilder::cuboid(0.5, 0.5),
+        };
 
-        let handle = self.collider_set.insert_with_parent(
-            rapier_collider,
-            body_handle,
-            &mut self.rigid_body_set,
-        );
-        collider.handle = Some(handle);
-        handle
+        let rapier_collider = builder
+            .friction(mat.friction)
+            .restitution(mat.restitution)
+            .density(mat.density)
+            .sensor(collider.is_sensor)
+            .enabled(collider.enabled)
+            .translation(Vec2::new(collider.offset[0], collider.offset[1]))
+            .rotation(collider.rotation_offset_rad)
+            .build();
+
+        self.collider_set
+            .insert_with_parent(rapier_collider, body_handle, &mut self.rigid_body_set)
     }
 
     /// Performs a raycast in 2D space, returning the entity handle, hit point, normal, and time of impact.

@@ -7,6 +7,7 @@ description = "High-performance Rapier2D physics simulation and collision system
 license = "MPL-2.0"
 
 [dependencies]
+ae_plugin_api = { path = "../../ae_plugin_api" }
 rapier2d = { version = "0.36.1", default-features = false, features = [
     "dim2",
     "f32",

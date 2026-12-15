@@ -3,16 +3,7 @@
 
 //! Build-time determinism profile reporting and `libm`-backed scalar math helpers.
 
-use serde::{Deserialize, Serialize};
-
-/// Compile-time determinism guarantee reflected by `ae-2d-physics` Cargo features.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum DeterminismProfile2D {
-    /// Built with `enhanced-determinism` and without `parallel` or `simd8`.
-    Strict,
-    /// Built with `parallel-solver` (`rapier2d/parallel`); trades cross-platform bit-determinism for throughput.
-    Fast,
-}
+pub use ae_plugin_api::DeterminismProfile2D;
 
 /// Returns the active compile-time determinism profile for this build of `ae-2d-physics`.
 #[must_use]

@@ -3,18 +3,23 @@
 
 use glam::Vec2;
 
-use crate::{BodyType2D, Collider2D, Physics2DWorld, RigidBody2D};
+use crate::{Collider2D, ColliderShape2D, Physics2DWorld, RigidBody2D, RigidBodyType2D};
 
 #[test]
 fn test_physics_world_gravity_fall() {
     let mut world = Physics2DWorld::new(Vec2::new(0.0, -9.81));
-    let mut body = RigidBody2D::new(BodyType2D::Dynamic);
+    let body = RigidBody2D::default();
 
-    let handle = world.spawn_rigid_body(Vec2::new(0.0, 10.0), 0.0, &mut body);
-    let mut collider = Collider2D::ball(0.5);
-    world.attach_collider(handle, &mut collider);
+    let handle = world.spawn_rigid_body(Vec2::new(0.0, 10.0), 0.0, &body);
+    let collider = Collider2D {
+        shape: ColliderShape2D::Circle {
+            radius: 0.5,
+            edge_radius: 0.0,
+        },
+        ..Default::default()
+    };
+    world.attach_collider(handle, &collider);
 
-    // Step world 10 frames
     for _ in 0..10 {
         world.step(0.016);
     }
@@ -32,21 +37,28 @@ fn test_physics_world_gravity_fall() {
 #[test]
 fn test_physics_world_raycast() {
     let mut world = Physics2DWorld::new(Vec2::ZERO);
-    let mut body = RigidBody2D::new(BodyType2D::Fixed);
-    let body_handle = world.spawn_rigid_body(Vec2::new(5.0, 0.0), 0.0, &mut body);
+    let body = RigidBody2D {
+        body_type: RigidBodyType2D::Fixed,
+        ..Default::default()
+    };
+    let body_handle = world.spawn_rigid_body(Vec2::new(5.0, 0.0), 0.0, &body);
 
-    let mut collider = Collider2D::cuboid(1.0, 1.0);
-    world.attach_collider(body_handle, &mut collider);
+    let collider = Collider2D {
+        shape: ColliderShape2D::Cuboid {
+            half_extents: [1.0, 1.0],
+            edge_radius: 0.0,
+        },
+        ..Default::default()
+    };
+    world.attach_collider(body_handle, &collider);
 
-    // Step once to ensure broad-phase BVH is synchronized
     world.step(0.016);
 
-    // Cast ray from origin towards the box
     let hit = world.cast_ray(Vec2::ZERO, Vec2::new(1.0, 0.0), 10.0, true);
     assert!(hit.is_some(), "Ray should intersect the box collider");
 
-    let (_, hit_point, hit_normal, toi) = hit.unwrap();
-    assert_eq!(hit_point.x, 4.0); // Box starts at 5.0 - 1.0 = 4.0
+    let (_, hit_point, hit_normal, toi) = hit.expect("ray hit");
+    assert_eq!(hit_point.x, 4.0);
     assert_eq!(hit_normal, Vec2::new(-1.0, 0.0));
     assert_eq!(toi, 4.0);
 }
