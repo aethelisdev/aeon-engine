@@ -8,6 +8,7 @@ mod animator_stage;
 pub mod engine;
 pub mod instance;
 pub mod linker;
+mod physics_2d_stage;
 pub mod trap_trace;
 
 #[cfg(test)]

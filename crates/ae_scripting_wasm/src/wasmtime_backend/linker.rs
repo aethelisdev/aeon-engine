@@ -6,6 +6,7 @@
 
 use super::animator_stage::prepare_animator_query;
 use super::instance::WasmtimeStoreState;
+use super::physics_2d_stage::prepare_physics_2d_query;
 use crate::abi_contract::{EXPORT_MEMORY, read_guest_bytes, write_guest_bytes};
 use crate::host_dispatch::{HostQueryResult, HostSpriteQuery, HostStateBuffer, HostWorldQuery};
 use crate::types::{BatchTransformEntry, WasmRaycastHit, WasmSandboxLimits};
@@ -83,6 +84,11 @@ pub(super) enum StagedWriteBack {
     OnNonNegativeTruncated {
         dest_ptr: i32,
         byte_cap: usize,
+    },
+    OnNonNegativeTruncatedElems {
+        dest_ptr: i32,
+        elem_size: usize,
+        elem_cap: usize,
     },
 }
 
@@ -334,6 +340,9 @@ fn prepare_query_stage(
         }
         HostWorldQuery::Sprite(sprite) => prepare_sprite_query(sprite, guest_mem, staged_bytes),
         HostWorldQuery::Animator(anim) => prepare_animator_query(anim, guest_mem, staged_bytes),
+        HostWorldQuery::Physics2D(p2d) => {
+            prepare_physics_2d_query(p2d, guest_mem, staged_bytes, limits.max_string_bytes)
+        }
         other => PreparedQuery {
             relocated: other,
             write_back: StagedWriteBack::None,
@@ -645,6 +654,26 @@ fn apply_write_back(
                 && total > 0
             {
                 let write_len = (total as usize).min(byte_cap).min(staged.len());
+                if write_len > 0
+                    && write_guest_bytes(guest_mem, dest_ptr, &staged[..write_len]).is_err()
+                {
+                    return HostQueryResult::I32(-2);
+                }
+            }
+            res
+        }
+        StagedWriteBack::OnNonNegativeTruncatedElems {
+            dest_ptr,
+            elem_size,
+            elem_cap,
+        } => {
+            if let HostQueryResult::I32(total) = res
+                && total > 0
+            {
+                let write_len = (total as usize)
+                    .min(elem_cap)
+                    .saturating_mul(elem_size)
+                    .min(staged.len());
                 if write_len > 0
                     && write_guest_bytes(guest_mem, dest_ptr, &staged[..write_len]).is_err()
                 {
