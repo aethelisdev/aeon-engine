@@ -7,9 +7,8 @@
 //! an interactive text box with focus border highlight, and an optional trailing button (e.g., browse picker).
 //! Adheres strictly to the centralized [`irisui_core::Theme`] token system with zero hardcoded colors.
 
-use super::core::UiScope;
-use crate::declarative::types::WidgetResponse;
-use irisui_core::{AlignItems, Color, Insets, JustifyContent, Style, TextAlign, WidgetRole};
+use irisui::core::{AlignItems, Color, Insets, JustifyContent, Style, TextAlign, WidgetRole};
+use irisui::prelude::{UiScope, WidgetResponse};
 
 /// Descriptor configuring an optional trailing action button attached to a [`LabeledInputConfig`].
 #[derive(Debug, Clone, Copy)]
@@ -119,9 +118,39 @@ impl<'a> LabeledInputConfig<'a> {
     }
 }
 
-impl UiScope<'_> {
+/// Launcher extension trait providing labeled text input field builders on [`UiScope`].
+pub trait LabeledInputExt {
     /// Emits a standardized labeled form input block in a single declarative expression.
-    pub fn labeled_input(
+    fn labeled_input(
+        &mut self,
+        node_name: impl Into<String>,
+        config: LabeledInputConfig<'_>,
+    ) -> WidgetResponse;
+
+    /// Emits a standardized labeled editable text input block.
+    fn labeled_text_input(
+        &mut self,
+        node_name: impl Into<String>,
+        label: &str,
+        text: &mut String,
+        tag: u64,
+        width: f32,
+    ) -> WidgetResponse;
+
+    /// Emits a standardized labeled editable text input block with an optional trailing action button.
+    fn labeled_text_input_with_button(
+        &mut self,
+        node_name: impl Into<String>,
+        label: &str,
+        text: &mut String,
+        tag: u64,
+        width: f32,
+        trailing_button: Option<LabeledInputButton>,
+    ) -> WidgetResponse;
+}
+
+impl LabeledInputExt for UiScope<'_> {
+    fn labeled_input(
         &mut self,
         node_name: impl Into<String>,
         config: LabeledInputConfig<'_>,
@@ -221,7 +250,7 @@ impl UiScope<'_> {
     ///
     /// Manages caret positioning, selection highlighting, and full keyboard interaction
     /// (Ctrl+Z, Ctrl+X, Ctrl+Y, Ctrl+A, clipboard, caret movement) via [`UiScope::text_input_with_width_tagged`].
-    pub fn labeled_text_input(
+    fn labeled_text_input(
         &mut self,
         node_name: impl Into<String>,
         label: &str,
@@ -233,7 +262,7 @@ impl UiScope<'_> {
     }
 
     /// Emits a standardized labeled text input field with an optional trailing action button.
-    pub fn labeled_text_input_with_button(
+    fn labeled_text_input_with_button(
         &mut self,
         node_name: impl Into<String>,
         label: &str,
@@ -304,7 +333,7 @@ impl UiScope<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use irisui_core::UiTree;
+    use irisui::core::UiTree;
 
     #[test]
     fn test_labeled_input_creation() {

@@ -502,9 +502,9 @@ fn test_irisui_scope_api_ratchet_guard() {
     // Hard ceiling locking `crates/irisui/irisui-widgets/src/declarative/scope/**` against
     // consumer-driven composite wrapper bloat. Consumers must compose existing primitives + Style/Theme;
     // these ceilings should only ever be adjusted downward as legacy wrappers are cleaned up.
-    const MAX_SCOPE_LINES: usize = 37_854;
-    const MAX_SCOPE_PUB_FNS: usize = 789;
-    const MAX_SCOPE_FILES: usize = 99;
+    const MAX_SCOPE_LINES: usize = 36_308;
+    const MAX_SCOPE_PUB_FNS: usize = 779;
+    const MAX_SCOPE_FILES: usize = 93;
 
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let scope_dir = Path::new(manifest_dir)

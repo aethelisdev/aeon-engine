@@ -8,9 +8,8 @@
 //! hover background transitions, and semantic tag click routing into a single declarative expression.
 //! Adheres strictly to the centralized [`irisui_core::Theme`] token system with zero hardcoded color literals.
 
-use super::core::UiScope;
-use crate::declarative::types::WidgetResponse;
-use irisui_core::{AlignItems, Color, Insets, Style, TextAlign, WidgetRole};
+use irisui::core::{AlignItems, Color, Insets, Style, TextAlign, WidgetRole};
+use irisui::prelude::{UiScope, WidgetResponse};
 
 /// Configuration options for emitting a declarative navigation rail item.
 ///
@@ -132,12 +131,18 @@ impl<'a> NavItemConfig<'a> {
     }
 }
 
-impl UiScope<'_> {
+/// Launcher extension trait providing [`UiScope::nav_item`].
+pub trait NavItemExt {
     /// Emits a standardized navigation rail item in a single pure declarative expression.
-    ///
-    /// Dynamically pulls active contrast colors, hover background transitions, corner radii,
-    /// and label typography from the centralized theme without hardcoded literal color values.
-    pub fn nav_item(
+    fn nav_item(
+        &mut self,
+        node_name: impl Into<String>,
+        config: NavItemConfig<'_>,
+    ) -> WidgetResponse;
+}
+
+impl NavItemExt for UiScope<'_> {
+    fn nav_item(
         &mut self,
         node_name: impl Into<String>,
         config: NavItemConfig<'_>,
@@ -205,7 +210,7 @@ impl UiScope<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use irisui_core::UiTree;
+    use irisui::core::UiTree;
 
     #[test]
     fn test_nav_item_renders_declaratively_with_atlas_icon() {

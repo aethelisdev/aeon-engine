@@ -12,6 +12,7 @@ use irisui::prelude::*;
 
 use crate::icons::{ICON_CUBE, ICON_FOLDER, ICON_SELECT};
 use crate::project::{ProjectConfig, ProjectRegistry};
+use crate::ui::components::{ActionCardConfig, ActionCardExt};
 use crate::ui::types::LauncherAction;
 
 /// Semantic tag base offset for project card click triggers.

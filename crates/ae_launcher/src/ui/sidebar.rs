@@ -10,6 +10,7 @@ use irisui::prelude::*;
 
 use crate::icons::{ICON_FOLDER, ICON_PLUS, ICON_WIREFRAME, ICON_WORLD};
 use crate::ui::builder::LAUNCHER_SIDEBAR_WIDTH;
+use crate::ui::components::{NavItemConfig, NavItemExt};
 use crate::ui::types::{LauncherAction, LauncherTab, LauncherUiState};
 
 /// Semantic tag assigned to the "Recent Projects" navigation button.

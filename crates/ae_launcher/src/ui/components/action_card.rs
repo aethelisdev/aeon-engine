@@ -8,9 +8,8 @@
 //! and persistent semantic tag routing in a single declarative expression.
 //! Adheres strictly to the centralized [`irisui_core::Theme`] token system with zero hardcoded colors.
 
-use super::core::UiScope;
-use crate::declarative::types::WidgetResponse;
-use irisui_core::{AlignItems, Color, Insets, JustifyContent, Style, TextAlign, WidgetRole};
+use irisui::core::{AlignItems, Color, Insets, JustifyContent, Style, TextAlign, WidgetRole};
+use irisui::prelude::{UiScope, WidgetResponse};
 
 /// Descriptor configuring the trailing action button on an [`ActionCardConfig`].
 #[derive(Debug, Clone, Copy)]
@@ -125,11 +124,20 @@ impl<'a> ActionCardConfig<'a> {
     }
 }
 
-impl UiScope<'_> {
+/// Launcher extension trait providing [`UiScope::action_card`].
+pub trait ActionCardExt {
     /// Emits a standardized action card list item in a single pure declarative expression.
     ///
     /// Assembles lead icon, title/subtitle column, and trailing action button without intermediate variables.
-    pub fn action_card(
+    fn action_card(
+        &mut self,
+        node_name: impl Into<String>,
+        config: ActionCardConfig<'_>,
+    ) -> WidgetResponse;
+}
+
+impl ActionCardExt for UiScope<'_> {
+    fn action_card(
         &mut self,
         node_name: impl Into<String>,
         config: ActionCardConfig<'_>,
@@ -237,7 +245,7 @@ impl UiScope<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use irisui_core::UiTree;
+    use irisui::core::UiTree;
 
     #[test]
     fn test_action_card_renders_declaratively() {

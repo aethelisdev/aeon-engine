@@ -4,6 +4,7 @@
 //! Modular UI subsystems and view builders for Aeon Launcher.
 
 pub mod builder;
+pub mod components;
 pub mod new_project;
 pub mod recent_projects;
 pub mod sidebar;

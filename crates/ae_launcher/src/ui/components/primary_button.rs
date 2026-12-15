@@ -7,9 +7,8 @@
 //! prominent accent borders, hover transitions, and an optional bottom status feedback banner.
 //! Adheres strictly to the centralized [`irisui_core::Theme`] token system with zero hardcoded colors.
 
-use super::core::UiScope;
-use crate::declarative::types::WidgetResponse;
-use irisui_core::{AlignItems, Color, JustifyContent, Style, TextAlign, WidgetRole};
+use irisui::core::{AlignItems, Color, JustifyContent, Style, TextAlign, WidgetRole};
+use irisui::prelude::{UiScope, WidgetResponse};
 
 /// Configuration options for emitting a primary hero action button.
 #[derive(Debug, Clone)]
@@ -95,9 +94,18 @@ impl<'a> PrimaryButtonConfig<'a> {
     }
 }
 
-impl UiScope<'_> {
+/// Launcher extension trait providing [`UiScope::primary_button`].
+pub trait PrimaryButtonExt {
     /// Emits a prominent primary action button block in a single declarative expression.
-    pub fn primary_button(
+    fn primary_button(
+        &mut self,
+        node_name: impl Into<String>,
+        config: PrimaryButtonConfig<'_>,
+    ) -> WidgetResponse;
+}
+
+impl PrimaryButtonExt for UiScope<'_> {
+    fn primary_button(
         &mut self,
         node_name: impl Into<String>,
         config: PrimaryButtonConfig<'_>,
@@ -154,7 +162,7 @@ impl UiScope<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use irisui_core::UiTree;
+    use irisui::core::UiTree;
 
     #[test]
     fn test_primary_button_creation() {

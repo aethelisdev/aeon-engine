@@ -8,9 +8,8 @@
 //! lead icons, title, multi-line descriptions, and optional status badges without imperative plumbing.
 //! Adheres strictly to the centralized [`irisui_core::Theme`] token system with zero hardcoded colors.
 
-use super::core::UiScope;
-use crate::declarative::types::WidgetResponse;
-use irisui_core::{AlignItems, Color, Insets, JustifyContent, Style, TextAlign, WidgetRole};
+use irisui::core::{AlignItems, Color, Insets, JustifyContent, Style, TextAlign, WidgetRole};
+use irisui::prelude::{UiScope, WidgetResponse};
 
 /// Configuration options for emitting an interactive selectable tile card.
 #[derive(Debug, Clone)]
@@ -121,9 +120,18 @@ impl<'a> SelectionCardConfig<'a> {
     }
 }
 
-impl UiScope<'_> {
+/// Launcher extension trait providing [`UiScope::selection_card`].
+pub trait SelectionCardExt {
     /// Emits a standardized selection card tile in a single pure declarative expression.
-    pub fn selection_card(
+    fn selection_card(
+        &mut self,
+        node_name: impl Into<String>,
+        config: SelectionCardConfig<'_>,
+    ) -> WidgetResponse;
+}
+
+impl SelectionCardExt for UiScope<'_> {
+    fn selection_card(
         &mut self,
         node_name: impl Into<String>,
         config: SelectionCardConfig<'_>,
@@ -217,7 +225,7 @@ impl UiScope<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use irisui_core::UiTree;
+    use irisui::core::UiTree;
 
     #[test]
     fn test_selection_card_creation_and_attributes() {
