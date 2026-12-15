@@ -136,6 +136,8 @@ impl Physics2DWorld {
             if let Some(mut cache) = self.ecs_sync.composite_caches.remove(&bits) {
                 let handles: Vec<ColliderHandle> = cache.chunk_handles().collect();
                 for h in handles {
+                    self.hooks.remove_collider(h);
+                    self.ecs_sync.events.remove_collider(h);
                     self.ecs_sync.collider_to_entity.remove(&h.into_raw_parts());
                 }
                 cache.clear_world(self);

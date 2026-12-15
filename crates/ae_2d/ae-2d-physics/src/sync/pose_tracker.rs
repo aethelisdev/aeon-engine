@@ -148,6 +148,13 @@ impl VisualPoseTracker2D {
             .insert(entity_bits, Pose2Bits::from_pose(pos, angle));
     }
 
+    /// Resets both visual history and `prev == curr` interpolation poses on teleport.
+    pub fn reset_on_teleport(&mut self, entity_bits: u64, pos: Vec2, angle: f32) {
+        self.record_visual_pose(entity_bits, pos, angle);
+        self.interp_poses
+            .insert(entity_bits, InterpBodyPose2D::stationary(pos, angle));
+    }
+
     /// Returns `true` when an existing entity's world pose differs bitwise from physics' last write.
     #[must_use]
     pub fn is_external_teleport(&self, entity_bits: u64, pos: Vec2, angle: f32) -> bool {

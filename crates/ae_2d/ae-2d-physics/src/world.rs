@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
+use std::sync::mpsc::channel;
+
 use ae_ecs::World;
-use ae_plugin_api::{Collider2D, Physics2DSettings, RigidBody2D, RigidBodyType2D};
+use ae_plugin_api::{Collider2D, DynamicEventBus, Physics2DSettings, RigidBody2D, RigidBodyType2D};
 use glam::Vec2;
 use rapier2d::prelude::*;
 
 use crate::effectors::apply_volume_effectors;
+use crate::events::{
+    Physics2DEventBatch, collect_step_events, drain_event_batch, forward_events_to_bus,
+};
 use crate::geometry::shapes::build_rapier_shape;
 use crate::hooks::PhysicsHooks2D;
 use crate::joints::update_joint_reactions_and_breakages;
@@ -81,25 +86,21 @@ impl Physics2DWorld {
 
         self.snapshot_prev_interp_poses();
         let step_dt = dt.min(0.1);
-        self.integration_parameters.dt = step_dt;
-        let event_handler = ();
+        let (col_tx, col_rx) = channel();
+        let (force_tx, force_rx) = channel();
+        let (tear_tx, _tear_rx) = channel();
+        let collector = ChannelEventCollector::new(col_tx, force_tx, tear_tx);
 
-        self.physics_pipeline.step(
-            self.gravity,
-            &self.integration_parameters,
-            &mut self.island_manager,
-            &mut self.broad_phase,
-            &mut self.narrow_phase,
-            &mut self.rigid_body_set,
-            &mut self.collider_set,
-            &mut self.impulse_joint_set,
-            &mut self.multibody_joint_set,
-            &mut self.soft_body_set,
-            &mut self.ccd_solver,
-            &self.hooks,
-            &event_handler,
-        );
+        self.run_pipeline_step(&collector, step_dt);
         self.hooks.tick_drop_through(step_dt);
+        collect_step_events(
+            &self.rigid_body_set,
+            &self.collider_set,
+            &self.narrow_phase,
+            &mut self.ecs_sync,
+            &col_rx,
+            &force_rx,
+        );
         self.snapshot_curr_interp_poses();
     }
 
@@ -113,28 +114,60 @@ impl Physics2DWorld {
         let sub_dt = clamped_dt / (count as f32);
 
         self.snapshot_prev_interp_poses();
-        self.integration_parameters.dt = sub_dt;
-        let event_handler = ();
+        let (col_tx, col_rx) = channel();
+        let (force_tx, force_rx) = channel();
+        let (tear_tx, _tear_rx) = channel();
+        let collector = ChannelEventCollector::new(col_tx, force_tx, tear_tx);
 
         for _ in 0..count {
-            self.physics_pipeline.step(
-                self.gravity,
-                &self.integration_parameters,
-                &mut self.island_manager,
-                &mut self.broad_phase,
-                &mut self.narrow_phase,
-                &mut self.rigid_body_set,
-                &mut self.collider_set,
-                &mut self.impulse_joint_set,
-                &mut self.multibody_joint_set,
-                &mut self.soft_body_set,
-                &mut self.ccd_solver,
-                &self.hooks,
-                &event_handler,
-            );
+            self.run_pipeline_step(&collector, sub_dt);
             self.hooks.tick_drop_through(sub_dt);
         }
+        collect_step_events(
+            &self.rigid_body_set,
+            &self.collider_set,
+            &self.narrow_phase,
+            &mut self.ecs_sync,
+            &col_rx,
+            &force_rx,
+        );
         self.snapshot_curr_interp_poses();
+    }
+
+    fn run_pipeline_step(&mut self, event_handler: &dyn EventHandler, dt: f32) {
+        self.integration_parameters.dt = dt;
+        self.physics_pipeline.step(
+            self.gravity,
+            &self.integration_parameters,
+            &mut self.island_manager,
+            &mut self.broad_phase,
+            &mut self.narrow_phase,
+            &mut self.rigid_body_set,
+            &mut self.collider_set,
+            &mut self.impulse_joint_set,
+            &mut self.multibody_joint_set,
+            &mut self.soft_body_set,
+            &mut self.ccd_solver,
+            &self.hooks,
+            event_handler,
+        );
+    }
+
+    /// Drains all buffered 2D collision, trigger, contact-force, and joint-break events cleanly.
+    #[must_use]
+    pub fn drain_physics_events(&mut self) -> Physics2DEventBatch {
+        drain_event_batch(&mut self.ecs_sync)
+    }
+
+    /// Forwards all buffered 2D physics and joint-break events deterministically into `bus`.
+    pub fn drain_physics_events_to_bus(&mut self, bus: &mut DynamicEventBus) {
+        forward_events_to_bus(&mut self.ecs_sync, bus);
+    }
+
+    /// Discards any unconsumed transient 2D event queues without resetting active pair tracking.
+    pub fn clear_physics_events(&mut self) {
+        self.ecs_sync.events.clear_buffered_events();
+        self.ecs_sync.joints.joint_broken_events.clear();
     }
 
     /// Steps full ECS-linked 2D physics (volume effectors, hooks, substeps, joint reactions & breaks).

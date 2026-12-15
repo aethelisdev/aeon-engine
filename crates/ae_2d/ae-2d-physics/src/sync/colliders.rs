@@ -12,7 +12,8 @@ use ae_plugin_api::{
 };
 use glam::Vec2;
 use rapier2d::prelude::{
-    ActiveHooks, ColliderBuilder, ColliderHandle, Pose, RigidBodyHandle, Rot2,
+    ActiveCollisionTypes, ActiveEvents, ActiveHooks, ColliderBuilder, ColliderHandle, Pose,
+    RigidBodyHandle, Rot2,
 };
 
 use crate::determinism::sincos_f32;
@@ -55,6 +56,7 @@ impl Physics2DWorld {
     pub(crate) fn remove_single_collider(&mut self, entity_bits: u64) {
         if let Some(meta) = self.ecs_sync.entity_to_collider.remove(&entity_bits) {
             self.hooks.remove_collider(meta.handle);
+            self.ecs_sync.events.remove_collider(meta.handle);
             self.ecs_sync
                 .collider_to_entity
                 .remove(&meta.handle.into_raw_parts());
@@ -181,6 +183,8 @@ impl Physics2DWorld {
             .unwrap_or_default();
         let old_handles: Vec<ColliderHandle> = cache.chunk_handles().collect();
         for h in old_handles {
+            self.hooks.remove_collider(h);
+            self.ecs_sync.events.remove_collider(h);
             self.ecs_sync.collider_to_entity.remove(&h.into_raw_parts());
         }
 
@@ -196,10 +200,16 @@ impl Physics2DWorld {
             desc.world_scale.abs(),
             desc.target_pose,
         );
+        let (active_events, force_threshold, active_col_types) = collider_event_flags(&col_cfg);
         for h in cache.chunk_handles() {
             self.ecs_sync
                 .collider_to_entity
                 .insert(h.into_raw_parts(), entity_bits);
+            if let Some(col) = self.collider_set.get_mut(h) {
+                col.set_active_events(active_events);
+                col.set_contact_force_event_threshold(force_threshold);
+                col.set_active_collision_types(active_col_types);
+            }
             sync_collider_hooks(
                 &mut self.hooks,
                 &mut self.collider_set,
@@ -237,10 +247,15 @@ impl Physics2DWorld {
         let mat_binding = MaterialBinding2D::resolve(&effective_col, desc.settings);
         let groups = collision_groups_for_collider(&effective_col, desc.settings);
 
+        let (active_events, force_threshold, active_col_types) =
+            collider_event_flags(&effective_col);
         let mut rapier_col = ColliderBuilder::new(shape)
             .collision_groups(groups)
             .sensor(effective_col.is_sensor)
             .enabled(effective_col.enabled)
+            .active_events(active_events)
+            .contact_force_event_threshold(force_threshold)
+            .active_collision_types(active_col_types)
             .position(desc.target_pose)
             .build();
         configure_collider_material(&mut rapier_col, mat_binding.resolved);
@@ -321,6 +336,8 @@ impl Physics2DWorld {
             || existing.filter_override != effective_col.filter_override;
         let pose_changed = existing.last_local_pose != desc.local_bits;
 
+        let (active_events, force_threshold, active_col_types) =
+            collider_event_flags(&effective_col);
         if let Some(col) = self.collider_set.get_mut(handle) {
             if groups_changed {
                 col.set_collision_groups(collision_groups_for_collider(
@@ -333,6 +350,15 @@ impl Physics2DWorld {
             }
             if col.is_enabled() != effective_col.enabled {
                 col.set_enabled(effective_col.enabled);
+            }
+            if col.active_events() != active_events {
+                col.set_active_events(active_events);
+            }
+            if (col.contact_force_event_threshold() - force_threshold).abs() > f32::EPSILON {
+                col.set_contact_force_event_threshold(force_threshold);
+            }
+            if col.active_collision_types() != active_col_types {
+                col.set_active_collision_types(active_col_types);
             }
             if pose_changed {
                 if desc.parent_handle.is_some() {
@@ -362,6 +388,32 @@ impl Physics2DWorld {
             desc.effector,
         );
     }
+}
+
+fn collider_event_flags(col: &Collider2D) -> (ActiveEvents, f32, ActiveCollisionTypes) {
+    let all_dynamic_or_kinematic = ActiveCollisionTypes::default()
+        | ActiveCollisionTypes::KINEMATIC_FIXED
+        | ActiveCollisionTypes::KINEMATIC_KINEMATIC;
+    if col.is_sensor {
+        return (
+            ActiveEvents::COLLISION_EVENTS,
+            0.0,
+            all_dynamic_or_kinematic,
+        );
+    }
+    if col.report_collision_events {
+        let threshold = if col.contact_force_threshold.is_finite() {
+            col.contact_force_threshold.max(0.0)
+        } else {
+            0.0
+        };
+        return (
+            ActiveEvents::COLLISION_EVENTS | ActiveEvents::CONTACT_FORCE_EVENTS,
+            threshold,
+            all_dynamic_or_kinematic,
+        );
+    }
+    (ActiveEvents::empty(), 0.0, ActiveCollisionTypes::default())
 }
 
 fn sync_collider_hooks(

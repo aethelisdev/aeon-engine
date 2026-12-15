@@ -10,9 +10,11 @@ use ae_plugin_api::{EntityGuid, PHYSICS_2D_LAYER_COUNT};
 use rapier2d::prelude::{ColliderHandle, RigidBodyHandle};
 use serde::{Deserialize, Serialize};
 
+use crate::events::PhysicsEventState2D;
 use crate::geometry::composite::CompositeGridCache2D;
 use crate::geometry::shapes::ShapeScaleCache2D;
 use crate::joints::JointSystem2D;
+use crate::kcc::KccPlatformState2D;
 use crate::sync::commands::PhysicsCommand2D;
 use crate::sync::materials::MaterialBinding2D;
 use crate::sync::pose_tracker::{Pose2Bits, VisualPoseTracker2D};
@@ -87,6 +89,10 @@ pub struct EcsSyncState2D {
     pub command_queue: VecDeque<PhysicsCommand2D>,
     /// Cumulative external teleports detected via bitwise mismatch (diagnostic & test metric).
     pub teleport_count: u64,
+    /// Retained grounded platform pose states per active KCC entity (`entity_bits`).
+    pub kcc_platform_states: BTreeMap<u64, KccPlatformState2D>,
+    /// Retained contact/trigger pairs and drained 2D collision/trigger event buffers.
+    pub events: PhysicsEventState2D,
     /// Reusable scratch buffer for despawned entity cleanup.
     pub(crate) scratch_to_remove: Vec<u64>,
     /// Reusable scratch buffer for colliders needing same-frame BVH AABB sync.
@@ -133,6 +139,8 @@ impl EcsSyncState2D {
         self.last_layer_matrix = None;
         self.command_queue.clear();
         self.teleport_count = 0;
+        self.kcc_platform_states.clear();
+        self.events.clear();
         self.scratch_to_remove.clear();
         self.scratch_moved_colliders.clear();
         self.scratch_guid_map.clear();

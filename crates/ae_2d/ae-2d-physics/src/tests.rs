@@ -5,7 +5,10 @@
 
 mod basic;
 mod composite;
+mod events;
 mod hooks_effectors;
 mod joints;
+mod kcc;
+mod queries;
 mod shapes;
 mod sync;

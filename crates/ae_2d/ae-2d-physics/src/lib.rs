@@ -8,9 +8,12 @@
 
 pub mod determinism;
 pub mod effectors;
+pub mod events;
 pub mod geometry;
 pub mod hooks;
 pub mod joints;
+pub mod kcc;
+pub mod queries;
 pub mod snapshot;
 pub mod sync;
 pub mod world;
@@ -28,6 +31,7 @@ pub use ae_plugin_api::{
 };
 pub use determinism::{DeterminismProfile2D, build_determinism_profile};
 pub use effectors::apply_volume_effectors;
+pub use events::{Physics2DEventBatch, PhysicsEventState2D};
 pub use geometry::{
     CompositeGridCache2D, ShapeBuildError2D, ShapeScaleCache2D, build_composite_chunk_shape,
     build_rapier_shape,
@@ -38,6 +42,10 @@ pub use hooks::{
 pub use joints::{
     JointSystem2D, LiveJointRecord2D, build_rapier_joint, compute_connected_anchor_b,
     spring_coefficients,
+};
+pub use kcc::{CharacterMoveOutcome2D, KccPlatformState2D};
+pub use queries::{
+    ContactFilter2D, ContactInfo2D, DistanceResult2D, Hit2D, OverlapHit2D, ShapeSweep2D,
 };
 pub use snapshot::{
     RapierWorldSnapshot2D, Snapshot2DError, capture_rapier_snapshot, restore_rapier_snapshot,
