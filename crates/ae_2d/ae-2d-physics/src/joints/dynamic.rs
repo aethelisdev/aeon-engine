@@ -361,7 +361,11 @@ pub fn set_joint_motor_params(
 }
 
 /// Updates reactions and evaluates `break_force` / `break_torque` ruptures across all dynamic joints.
-pub fn update_dynamic_joint_reactions_and_breakages(world: &mut Physics2DWorld, substep_dt: f32) {
+pub fn update_dynamic_joint_reactions_and_breakages(
+    world: &mut Physics2DWorld,
+    substep_dt: f32,
+    full_step_dt: f32,
+) {
     let mut broken_indices: Vec<usize> = Vec::new();
     let count = world.ecs_sync.joints.dynamic_joints.len();
     for idx in 0..count {
@@ -380,8 +384,17 @@ pub fn update_dynamic_joint_reactions_and_breakages(world: &mut Physics2DWorld, 
             DynamicJointKind2D::Revolute | DynamicJointKind2D::Wheel
         );
         let m = measure_joint_reaction_2d(joint, rb1, rb2, is_rev, substep_dt);
-        let force_mag = sqrt_f32(m.reaction_force.length_squared());
-        let torque_mag = m.reaction_torque.abs();
+        let (shock_force, shock_torque) =
+            crate::joints::shock_reaction::measure_joint_shock_reaction_2d(
+                world,
+                rec.body1,
+                rec.body2,
+                rec.kind,
+                full_step_dt,
+            );
+        let force_mag =
+            sqrt_f32(m.reaction_force.length_squared()).max(sqrt_f32(shock_force.length_squared()));
+        let torque_mag = m.reaction_torque.abs().max(shock_torque);
         let over_force = rec
             .break_force
             .is_some_and(|limit| limit.is_finite() && limit > 0.0 && force_mag > limit);

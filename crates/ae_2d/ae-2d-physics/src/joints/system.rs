@@ -62,6 +62,9 @@ pub struct JointSystem2D {
     /// Pending break notifications drained or forwarded to `DynamicEventBus`.
     #[serde(skip)]
     pub joint_broken_events: Vec<JointBroken2D>,
+    /// Transient capacity-preserving pre-step kinematics for single-joint impulse shock detection.
+    #[serde(skip)]
+    pub pre_step_body_kinematics: Vec<(u64, crate::joints::PreStepBodyKinematics2D)>,
 }
 
 impl Default for JointSystem2D {
@@ -75,6 +78,7 @@ impl Default for JointSystem2D {
             dynamic_attach_seen_this_tick: false,
             manually_broken: BTreeSet::new(),
             joint_broken_events: Vec::new(),
+            pre_step_body_kinematics: Vec::new(),
         }
     }
 }
@@ -175,6 +179,7 @@ impl JointSystem2D {
         self.dynamic_attach_seen_this_tick = false;
         self.manually_broken.clear();
         self.joint_broken_events.clear();
+        self.pre_step_body_kinematics.clear();
     }
 }
 
@@ -358,12 +363,14 @@ pub(crate) fn measure_joint_reaction_2d(
     }
 }
 
-/// Evaluates Spike-1 reaction force & torque (`frame1 -> world` divided by `substep_dt`), writes
-/// readback telemetry onto ECS `Joint2D`, and breaks joints exceeding `break_force`/`break_torque`.
+/// Evaluates Spike-1 reaction force & torque (`frame1 -> world` divided by `substep_dt`) merged
+/// with pre-step/post-step impulse shock detection across `full_step_dt`, writes readback telemetry
+/// onto ECS `Joint2D`, and breaks joints exceeding `break_force`/`break_torque`.
 pub fn update_joint_reactions_and_breakages(
     world: &mut Physics2DWorld,
     ecs: &mut World,
     pipeline_dt: f32,
+    full_step_dt: f32,
 ) {
     if !pipeline_dt.is_finite() || pipeline_dt <= 0.0 {
         return;
@@ -401,14 +408,33 @@ pub fn update_joint_reactions_and_breakages(
             DynamicJointKind2D::Revolute | DynamicJointKind2D::Wheel
         );
         let m = measure_joint_reaction_2d(joint, rb1, rb2, is_rev, substep_dt);
+        let (shock_force, shock_torque) =
+            crate::joints::shock_reaction::measure_joint_shock_reaction_2d(
+                world,
+                rec.body1,
+                rec.body2,
+                rec.kind,
+                full_step_dt,
+            );
 
-        let force_mag = sqrt_f32(m.reaction_force.length_squared());
-        let torque_mag = m.reaction_torque.abs();
+        let steady_force_mag = sqrt_f32(m.reaction_force.length_squared());
+        let shock_force_mag = sqrt_f32(shock_force.length_squared());
+        let force_mag = steady_force_mag.max(shock_force_mag);
+        let torque_mag = m.reaction_torque.abs().max(shock_torque);
+        let effective_reaction = if shock_force_mag > steady_force_mag {
+            shock_force
+        } else {
+            m.reaction_force
+        };
 
         let mut broke = false;
         let _ = ecs.mutate::<Joint2D, _>(entity, |j| {
-            j.reaction_force = [m.reaction_force.x, m.reaction_force.y];
-            j.reaction_torque = m.reaction_torque;
+            j.reaction_force = [effective_reaction.x, effective_reaction.y];
+            j.reaction_torque = if shock_torque > m.reaction_torque.abs() {
+                shock_torque
+            } else {
+                m.reaction_torque
+            };
             j.current_angle_rad = m.current_angle;
             j.current_translation = m.current_translation;
             j.joint_speed = m.joint_speed;
@@ -447,5 +473,5 @@ pub fn update_joint_reactions_and_breakages(
         }
     }
 
-    update_dynamic_joint_reactions_and_breakages(world, substep_dt);
+    update_dynamic_joint_reactions_and_breakages(world, substep_dt, full_step_dt);
 }

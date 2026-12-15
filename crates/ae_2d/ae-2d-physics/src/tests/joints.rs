@@ -401,3 +401,141 @@ fn test_wheel_mass_independence_target_wake_up_and_joint_suite() {
         frict_rb.angvel()
     );
 }
+
+#[test]
+fn test_dynamic_revolute_auto_anchor_center_of_mass_impulse_breaks() {
+    use crate::joints::{DynamicJointAttachSpec2D, attach_dynamic_joint};
+    use crate::sync::commands::PhysicsCommand2D;
+
+    let mut ecs = World::new();
+    let mut phys = Physics2DWorld::default();
+    let settings = Physics2DSettings::default();
+
+    let ent = ecs.spawn((
+        Position::new(-4.5, -0.2, 0.0),
+        RigidBody2D {
+            body_type: RigidBodyType2D::Dynamic,
+            ..Default::default()
+        },
+        Collider2D {
+            shape: ColliderShape2D::Cuboid {
+                half_extents: [0.4, 0.4],
+                edge_radius: 0.0,
+            },
+            ..Default::default()
+        },
+    ));
+    phys.sync_ecs(&mut ecs, &settings);
+
+    let ok = attach_dynamic_joint(
+        &mut phys,
+        DynamicJointAttachSpec2D {
+            owner_bits: ent.to_bits().get(),
+            slot_token: 1 << 36,
+            target_bits: 0,
+            auto_configure_connected_anchor: true,
+            collide_connected: false,
+            break_force: Some(25.0),
+            break_torque: None,
+            kind: JointKind2D::Revolute {
+                local_anchor_a: [0.0, 0.0],
+                local_anchor_b: [0.0, 0.0],
+                reference_angle_rad: 0.0,
+                enable_limits: false,
+                lower_angle_rad: 0.0,
+                upper_angle_rad: 0.0,
+                enable_motor: true,
+                motor_speed_rad_s: 6.0,
+                max_motor_torque: 120.0,
+            },
+        },
+    );
+    assert!(ok);
+    for _ in 0..4 {
+        phys.sync_ecs(&mut ecs, &settings);
+        phys.step_ecs(&mut ecs, &settings, 1.0 / 60.0);
+    }
+    phys.ecs_sync
+        .command_queue
+        .push_back(PhysicsCommand2D::ApplyImpulse {
+            entity_bits: ent.to_bits().get(),
+            impulse: glam::Vec2::new(320.0, 0.0),
+        });
+    phys.flush_commands(settings.auto_sync_transforms);
+
+    phys.sync_ecs(&mut ecs, &settings);
+    phys.step_ecs(&mut ecs, &settings, 1.0 / 60.0);
+    assert!(
+        phys.ecs_sync.joints.dynamic_joints.is_empty(),
+        "auto_anchor COM revolute with break_force=25 must rupture under 320 impulse, events={:?}",
+        phys.ecs_sync.joints.joint_broken_events
+    );
+    assert_eq!(phys.ecs_sync.joints.joint_broken_events.len(), 1);
+    assert!(phys.ecs_sync.joints.joint_broken_events[0].peak_force > 25.0);
+
+    // Negative check: a body colliding solidly with a floor on a slack Distance joint must NOT
+    // misattribute the ground impact to the joint and snap prematurely.
+    let floor = ecs.spawn((
+        Position::new(10.0, -1.0, 0.0),
+        RigidBody2D {
+            body_type: RigidBodyType2D::Fixed,
+            ..Default::default()
+        },
+        Collider2D {
+            shape: ColliderShape2D::Cuboid {
+                half_extents: [5.0, 0.5],
+                edge_radius: 0.0,
+            },
+            ..Default::default()
+        },
+    ));
+    let walker = ecs.spawn((
+        Position::new(10.0, -0.11, 0.0),
+        RigidBody2D {
+            body_type: RigidBodyType2D::Dynamic,
+            ..Default::default()
+        },
+        ae_plugin_api::Velocity2D {
+            linear: [0.0, -50.0],
+            angular: 0.0,
+        },
+        Collider2D {
+            shape: ColliderShape2D::Cuboid {
+                half_extents: [0.4, 0.4],
+                edge_radius: 0.0,
+            },
+            ..Default::default()
+        },
+    ));
+    let _ = floor;
+    phys.sync_ecs(&mut ecs, &settings);
+    let slack_ok = attach_dynamic_joint(
+        &mut phys,
+        DynamicJointAttachSpec2D {
+            owner_bits: walker.to_bits().get(),
+            slot_token: 2 << 36,
+            target_bits: 0,
+            auto_configure_connected_anchor: false,
+            collide_connected: false,
+            break_force: Some(15.0),
+            break_torque: None,
+            kind: JointKind2D::Distance {
+                local_anchor_a: [0.0, 0.0],
+                local_anchor_b: [10.0, 5.0],
+                min_distance: 0.0,
+                max_distance: 20.0,
+                is_rope: true,
+                auto_configure_distance: false,
+            },
+        },
+    );
+    assert!(slack_ok);
+    phys.ecs_sync.joints.joint_broken_events.clear();
+    phys.sync_ecs(&mut ecs, &settings);
+    phys.step_ecs(&mut ecs, &settings, 1.0 / 60.0);
+    assert_eq!(
+        phys.ecs_sync.joints.dynamic_joints.len(),
+        1,
+        "floor collision on a slack Distance rope must not trigger false-positive joint break"
+    );
+}

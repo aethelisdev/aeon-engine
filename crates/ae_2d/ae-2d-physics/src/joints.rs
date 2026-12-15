@@ -7,6 +7,7 @@
 pub mod anchor_config;
 pub mod builders;
 pub mod dynamic;
+pub mod shock_reaction;
 pub mod system;
 
 pub use anchor_config::{
@@ -20,6 +21,7 @@ pub use dynamic::{
     next_dynamic_joint_epoch, pack_dynamic_joint_token, set_joint_motor_params,
     set_target_joint_anchor,
 };
+pub use shock_reaction::{PreStepBodyKinematics2D, snapshot_pre_step_joint_kinematics};
 pub use system::{
     JointSystem2D, LiveJointRecord2D, sync_materialized_joints,
     update_joint_reactions_and_breakages,
