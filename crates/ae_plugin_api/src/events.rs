@@ -98,6 +98,11 @@ impl DynamicEventBus {
         self.queues.clear();
     }
 
+    /// Removes queued events for a single event type `E` without affecting other channels.
+    pub fn clear_channel<E: Event>(&mut self) {
+        self.queues.remove(&TypeId::of::<E>());
+    }
+
     /// Checks whether a specific engine subsystem module is enabled.
     pub fn is_module_enabled(&self, module: EngineModule) -> bool {
         self.enabled_modules.contains(&module)
