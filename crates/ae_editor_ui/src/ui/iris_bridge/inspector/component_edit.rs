@@ -58,13 +58,37 @@ pub fn edit_component_with<T>(
 ) where
     T: ae_ecs::Component + Clone + PartialEq + serde::Serialize,
 {
+    edit_component_with_bus(
+        scope,
+        world,
+        entity,
+        type_name,
+        action_bus,
+        |s, _, draft| {
+            draw(s, draft);
+        },
+    );
+}
+
+/// Variant of [`edit_component_with`] forwarding `&mut ActionBus<EngineUiAction>` into `draw`
+/// so inline buttons can emit custom engine actions cleanly without borrow conflicts.
+pub fn edit_component_with_bus<T>(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    type_name: &'static str,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    draw: impl FnOnce(&mut UiScope<'_>, &mut ActionBus<EngineUiAction>, &mut T),
+) where
+    T: ae_ecs::Component + Clone + PartialEq + serde::Serialize,
+{
     world
         .inspect::<T, _>(entity, |current| {
             scope.edit_snapshot_committed_with(
                 action_bus,
                 scope.tag_for(type_name) ^ entity.to_bits().get(),
                 current,
-                |card_scope, _, draft| draw(card_scope, draft),
+                draw,
                 |bus, _, updated| {
                     emit_component_modify(entity, type_name, &updated, bus);
                 },

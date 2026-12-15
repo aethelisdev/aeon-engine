@@ -13,6 +13,7 @@ pub mod hierarchy;
 pub mod lod;
 pub mod pbr;
 pub mod physics;
+pub mod physics_2d;
 pub mod rendering;
 pub mod scripting;
 pub mod ui_canvas;
@@ -28,6 +29,11 @@ pub use hierarchy::{draw_parent_card, draw_parent_card_if_present};
 pub use lod::draw_lod_group_card;
 pub use pbr::{draw_pbr_material_card, draw_reflection_probe_card};
 pub use physics::{draw_collider_card, draw_physics_material_card, draw_rigidbody_card};
+pub use physics_2d::{
+    draw_character_controller_2d_card, draw_collider_2d_card, draw_collider_2d_card_with_settings,
+    draw_constant_force_2d_card, draw_effector_2d_card, draw_joint_2d_card, draw_rigidbody_2d_card,
+    draw_velocity_2d_card,
+};
 pub use rendering::{
     draw_camera_rig_card, draw_emissive_card, draw_light_card, draw_model_mesh_card,
     draw_shape_card,

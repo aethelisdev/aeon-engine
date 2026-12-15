@@ -42,7 +42,7 @@ impl InspectorPanelState {
                 );
             }
             None => {
-                build_inspector_panel_with_scripts(
+                build_inspector_panel_with_context(
                     scope,
                     ctx.data.world,
                     ctx.data.editor_state.primary_selected(),
@@ -52,6 +52,7 @@ impl InspectorPanelState {
                         is_play_paused: ctx.data.scripting.status.is_play_paused,
                         snapshots: ctx.data.scripting.entity_scripts,
                     }),
+                    ctx.data.physics_2d.settings,
                     ctx.action_bus,
                 );
             }
@@ -80,28 +81,36 @@ pub fn build_inspector_panel(
     inspected_name: &mut String,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    build_inspector_panel_with_scripts(
+    build_inspector_panel_with_context(
         scope,
         world,
         selected_entity,
         inspected_name,
         None,
+        None,
         action_bus,
     );
 }
 
-fn build_inspector_panel_with_scripts(
+fn build_inspector_panel_with_context(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     selected_entity: Option<ae_ecs::Entity>,
     inspected_name: &mut String,
     script_ctx: Option<&InspectorScriptCtx<'_>>,
+    physics_2d_settings: Option<&ae_plugin_api::Physics2DSettings>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     match selected_entity.filter(|e| world.contains(*e)) {
-        Some(entity) => {
-            render_inspected_entity(scope, world, entity, inspected_name, script_ctx, action_bus)
-        }
+        Some(entity) => render_inspected_entity(
+            scope,
+            world,
+            entity,
+            inspected_name,
+            script_ctx,
+            physics_2d_settings,
+            action_bus,
+        ),
         None => render_empty_selection_view(scope),
     }
 }
@@ -118,6 +127,7 @@ fn render_inspected_entity(
     entity: ae_ecs::Entity,
     inspected_name: &mut String,
     script_ctx: Option<&InspectorScriptCtx<'_>>,
+    physics_2d_settings: Option<&ae_plugin_api::Physics2DSettings>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     emit_opt(
@@ -134,7 +144,16 @@ fn render_inspected_entity(
         "InspectorCardsContainer",
         TAG_INSPECTOR_CARDS_CONTAINER,
         None,
-        |cards_scope| render_inspector_cards(cards_scope, entity, world, script_ctx, action_bus),
+        |cards_scope| {
+            render_inspector_cards(
+                cards_scope,
+                entity,
+                world,
+                script_ctx,
+                physics_2d_settings,
+                action_bus,
+            )
+        },
     );
     emit_opt(
         action_bus,
@@ -153,10 +172,24 @@ fn render_inspector_cards(
     entity: ae_ecs::Entity,
     world: &ae_ecs::World,
     script_ctx: Option<&InspectorScriptCtx<'_>>,
+    physics_2d_settings: Option<&ae_plugin_api::Physics2DSettings>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     render_primary_cards(scope, world, entity, action_bus);
     render_script_stack_slot(scope, world, entity, script_ctx, action_bus);
+    scope.with_id("Collider2D", |card_scope| {
+        super::components::draw_collider_2d_card_with_settings(
+            card_scope,
+            world,
+            entity,
+            physics_2d_settings,
+            action_bus,
+        );
+    });
+    emit_opt(
+        action_bus,
+        header::component_delete_action(scope, entity, "Collider2D"),
+    );
     render_registry_cards(scope, world, entity, action_bus);
     emit_opt(
         action_bus,
@@ -223,11 +256,35 @@ struct BuiltinComponentCard {
 /// Ordered pipeline of all built-in attachable ECS component inspector cards.
 ///
 /// Preserves deterministic inspection hierarchy layout order matching registration.
-const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 36] = [
-    // 1. Physics Components
+const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 42] = [
+    // 1. Physics Components (3D & 2D)
     BuiltinComponentCard {
         name: "RigidBody",
         draw: super::components::draw_rigidbody_card,
+    },
+    BuiltinComponentCard {
+        name: "RigidBody2D",
+        draw: super::components::draw_rigidbody_2d_card,
+    },
+    BuiltinComponentCard {
+        name: "Velocity2D",
+        draw: super::components::draw_velocity_2d_card,
+    },
+    BuiltinComponentCard {
+        name: "ConstantForce2D",
+        draw: super::components::draw_constant_force_2d_card,
+    },
+    BuiltinComponentCard {
+        name: "Joint2D",
+        draw: super::components::draw_joint_2d_card,
+    },
+    BuiltinComponentCard {
+        name: "Effector2D",
+        draw: super::components::draw_effector_2d_card,
+    },
+    BuiltinComponentCard {
+        name: "CharacterController2D",
+        draw: super::components::draw_character_controller_2d_card,
     },
     BuiltinComponentCard {
         name: "Collider",
