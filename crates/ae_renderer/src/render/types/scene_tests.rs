@@ -28,6 +28,14 @@ fn test_render_scene_extract_supports_sprite_renderer_and_skips_hidden_or_empty(
             ..Default::default()
         },
     ));
+    let _disabled_ent = world.spawn((
+        ae_plugin_api::Position::new(1.5, 1.0, 0.0),
+        ae_plugin_api::SpriteRenderer {
+            enabled: false,
+            texture: Some(tex_handle),
+            ..Default::default()
+        },
+    ));
     let _untextured_ent = world.spawn((
         ae_plugin_api::Position::new(2.0, 1.0, 0.0),
         ae_plugin_api::SpriteRenderer::default(),

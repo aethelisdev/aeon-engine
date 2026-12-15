@@ -392,6 +392,7 @@ impl WorkerExtractBucket {
         } else if let Some(tex_handle) = sprite_id
             .map(|s_id| s_id.0)
             .or_else(|| sprite_renderer.and_then(|sr| sr.texture))
+            .filter(|_| !sprite_renderer.is_some_and(|sr| !sr.enabled))
         {
             use cgmath::InnerSpace;
             let dist = (p_world - ctx.camera_pos).magnitude();
