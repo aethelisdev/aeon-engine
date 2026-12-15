@@ -6,7 +6,9 @@
 
 pub mod animator;
 pub mod buffers;
+pub mod physics_2d;
 pub mod queries;
 
 pub use buffers::{HostStateBuffer, Vec3CommandKind, populate_frame_slab};
+pub use physics_2d::HostPhysics2DQuery;
 pub use queries::{HostQueryResult, HostWorldQuery, resolve_world_query};

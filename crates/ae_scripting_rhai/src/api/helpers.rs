@@ -5,7 +5,7 @@
 //! response unwrappers preventing duplicate conversion boilerplate across API modules.
 
 use crate::bridge::{RhaiCallTag, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult};
-use crate::types::{EntityHandle, RhaiVec3};
+use crate::types::{EntityHandle, RhaiRaycastHit2D, RhaiVec2, RhaiVec3};
 use rhai::{Array, Dynamic, EvalAltResult, NativeCallContext, Position};
 
 pub(super) fn runtime_err(msg: impl Into<String>) -> Box<EvalAltResult> {
@@ -62,6 +62,10 @@ pub(super) fn dyn_to_f32(value: Dynamic) -> Result<f32, Box<EvalAltResult>> {
         ));
     }
     Ok(val)
+}
+
+pub(super) fn dyn_to_vec2(x: Dynamic, y: Dynamic) -> Result<[f32; 2], Box<EvalAltResult>> {
+    Ok([dyn_to_f32(x)?, dyn_to_f32(y)?])
 }
 
 pub(super) fn dyn_to_vec3(
@@ -155,6 +159,27 @@ pub(super) fn expect_entity(res: RhaiHostQueryResult) -> Result<EntityHandle, Bo
         RhaiHostQueryResult::EntityBits(bits) => Ok(EntityHandle::new(bits)),
         _ => Err(runtime_err(
             "Unexpected host query response type (expected EntityBits)",
+        )),
+    }
+}
+
+pub(super) fn expect_opt_vec2(res: RhaiHostQueryResult) -> Result<Dynamic, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::OptVec2(Some(v)) => Ok(Dynamic::from(RhaiVec2::from_array(v))),
+        RhaiHostQueryResult::OptVec2(None) => Ok(Dynamic::UNIT),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected OptVec2)",
+        )),
+    }
+}
+
+pub(super) fn expect_raycast_2d(
+    res: RhaiHostQueryResult,
+) -> Result<RhaiRaycastHit2D, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::Raycast2D(hit) => Ok(hit),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected Raycast2D)",
         )),
     }
 }

@@ -5,6 +5,7 @@
 //! across `WasmiBackend` and `WasmtimeBackend` without duplicating host bindings.
 
 pub mod animator_hooks;
+pub mod physics_2d_bindings;
 pub mod query_bindings;
 pub mod sync_bindings;
 

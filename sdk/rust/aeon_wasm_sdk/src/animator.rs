@@ -109,17 +109,7 @@ pub fn anim_set_warp_target(
     rotation_xyzw: [f32; 4],
 ) {
     let sym = intern(target);
-    ffi::ae_anim_set_warp_target(
-        entity.into().to_bits(),
-        sym,
-        position[0],
-        position[1],
-        position[2],
-        rotation_xyzw[0],
-        rotation_xyzw[1],
-        rotation_xyzw[2],
-        rotation_xyzw[3],
-    );
+    ffi::anim_set_warp_target_raw(entity.into().to_bits(), sym, position, rotation_xyzw);
 }
 
 /// Removes a named motion-warping target from `entity`.

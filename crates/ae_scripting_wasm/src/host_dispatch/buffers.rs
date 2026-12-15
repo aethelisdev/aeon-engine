@@ -11,10 +11,10 @@ use crate::types::{
 use ae_ecs::Entity;
 use ae_input::InputManager;
 use ae_scripting::{
-    ExtensionCommand, ExtensionCommandQueue, HostScheduler, HostSignal, ScriptCommand,
-    ScriptCustomCall, ScriptDebugShape, ScriptDirectOutput, ScriptHostContext, ScriptHostOutput,
-    ScriptLogEntry, ScriptLogLevel, ScriptReadView, ShardSignalOp, ShardTimerOp, SymbolId,
-    SymbolInterner, WorkerOutputShard,
+    ExtensionCommand, ExtensionCommandQueue, HostScheduler, HostSignal, Physics2DWriteShadow,
+    ScriptCommand, ScriptCustomCall, ScriptDebugShape, ScriptDirectOutput, ScriptHostContext,
+    ScriptHostOutput, ScriptLogEntry, ScriptLogLevel, ScriptReadView, ShardSignalOp, ShardTimerOp,
+    SymbolId, SymbolInterner, WorkerOutputShard,
 };
 use bytemuck::bytes_of;
 
@@ -68,6 +68,8 @@ pub struct HostStateBuffer {
     pub commands: Vec<ScriptCommand>,
     /// Type-bucketed deferred extension commands emitted during execution.
     pub ext_commands: ExtensionCommandQueue,
+    /// Intra-callback write-through shadow overlay for synchronous same-frame 2D physics reads.
+    pub physics_2d_shadow: Physics2DWriteShadow,
     /// Single-frame debug wireframe primitives emitted during execution.
     pub debug_shapes: Vec<ScriptDebugShape>,
     /// Structured logs emitted during execution.
@@ -105,6 +107,7 @@ impl HostStateBuffer {
         }
         self.self_entity_bits = ctx.read.self_entity_bits;
         self.self_attachment_id = ctx.read.self_attachment_id;
+        self.physics_2d_shadow.clear();
     }
 
     /// Restores host-owned runtime collections back into `ctx` after guest completion or trap.
@@ -126,6 +129,7 @@ impl HostStateBuffer {
         self.sharded = false;
         self.self_entity_bits = ctx.read.self_entity_bits;
         self.self_attachment_id = ctx.read.self_attachment_id;
+        self.physics_2d_shadow.clear();
     }
 
     pub(super) fn push_cmd(&mut self, cmd: ScriptCommand) {

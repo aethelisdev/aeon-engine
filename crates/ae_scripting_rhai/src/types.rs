@@ -234,6 +234,62 @@ pub struct RhaiRaycastHit {
     pub distance: f32,
 }
 
+/// Ergonomic 2D vector exposed to Rhai (`vec2(x, y)` with `.x`, `.y`, and arithmetic).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RhaiVec2 {
+    /// X Cartesian component.
+    pub x: f32,
+    /// Y Cartesian component.
+    pub y: f32,
+}
+
+impl RhaiVec2 {
+    /// Zero 2D vector `(0, 0)`.
+    pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
+
+    /// Unit 2D vector `(1, 1)`.
+    pub const ONE: Self = Self { x: 1.0, y: 1.0 };
+
+    /// Constructs a `RhaiVec2` from finite array `[x, y]`.
+    #[must_use]
+    pub const fn from_array(v: [f32; 2]) -> Self {
+        Self { x: v[0], y: v[1] }
+    }
+
+    /// Converts to raw `[f32; 2]` array.
+    #[must_use]
+    pub const fn to_array(self) -> [f32; 2] {
+        [self.x, self.y]
+    }
+
+    /// Euclidean vector magnitude.
+    #[must_use]
+    pub fn length(self) -> f32 {
+        (self.x * self.x + self.y * self.y).sqrt()
+    }
+}
+
+/// Closest or swept 2D physics query hit returned to Rhai (`raycast_2d`, `circle_cast_2d`, etc.).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RhaiRaycastHit2D {
+    /// `true` when a 2D collider was hit.
+    pub hit: bool,
+    /// Hit collider entity handle (`EntityHandle::INVALID` when `hit == false`).
+    pub entity: EntityHandle,
+    /// Owning rigid-body entity handle (`EntityHandle::INVALID` if body-less static collider).
+    pub body: EntityHandle,
+    /// World-space contact coordinate.
+    pub point: RhaiVec2,
+    /// World-space outward contact normal.
+    pub normal: RhaiVec2,
+    /// Swept shape centroid at impact time.
+    pub centroid: RhaiVec2,
+    /// Distance from origin to contact.
+    pub distance: f32,
+    /// Normalized sweep fraction `[0.0, 1.0]`.
+    pub fraction: f32,
+}
+
 /// Immutable per-frame timing scalars captured on call entry with zero heap or channel cost.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct RhaiTimeSnapshot {

@@ -5,9 +5,11 @@
 //! [`ae_scripting::ScriptHostContext`] without `unsafe`, `RefCell`, or global state.
 
 mod ops;
+mod physics_2d;
 mod query_exec;
 
 pub use ops::{
     ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
 };
+pub use physics_2d::RhaiPhysics2DQuery;
 pub use query_exec::{RhaiCallTag, RhaiQueryClient, ast_may_use_queries, run_with_host_bridge};

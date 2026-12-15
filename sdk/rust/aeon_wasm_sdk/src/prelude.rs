@@ -12,7 +12,7 @@ pub use crate::animator::{
 };
 pub use crate::export_runtime_buffers;
 pub use crate::ffi::{
-    BatchTransformEntry, BatchVelocityEntry, FrameContext, LightParams, RaycastHit,
+    BatchTransformEntry, BatchVelocityEntry, FrameContext, LightParams, RaycastHit, RaycastHit2D,
 };
 pub use crate::gameplay::{
     KeyCode, MouseButton, add_force, apply_impulse, debug, emit_named_event, get_axis,
@@ -21,6 +21,16 @@ pub use crate::gameplay::{
     is_mouse_button_pressed, log_error, log_info, log_warn, move_character, physics_overlap_sphere,
     physics_raycast, play_audio, set_angular_velocity, set_camera_fov, set_cursor_locked,
     set_light_params, set_pbr_params, set_ui_progress, set_ui_text, set_velocity, set_visible,
+};
+pub use crate::physics_2d::{
+    Physics2DFilter, add_force_2d, add_force_at_point_2d, add_torque_2d, apply_angular_impulse_2d,
+    apply_impulse_2d, apply_impulse_at_point_2d, box_cast_2d, break_joint_2d, circle_cast_2d,
+    closest_point_2d, distance_2d, get_angular_velocity_2d, get_joint_reaction_2d, get_position_2d,
+    get_rotation_2d, get_target_joint_2d, get_velocity_2d, ignore_collision_2d, is_grounded_2d,
+    is_sleeping_2d, is_touching_2d, linecast_2d, move_character_2d, move_pose_2d, move_position_2d,
+    move_rotation_2d, overlap_circle_2d, overlap_point_2d, physics_2d_step, raycast_2d,
+    set_drop_through_2d, set_simulated_2d, set_target_joint_2d, set_velocity_2d, sleep_2d,
+    time_since_grounded_2d, wake_up_2d,
 };
 pub use crate::runtime::{WasmHeapAllocator, on_wasm_panic};
 pub use crate::timer::{self, SequenceState};

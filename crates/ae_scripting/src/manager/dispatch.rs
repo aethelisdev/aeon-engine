@@ -408,7 +408,20 @@ impl ScriptManager {
         }
     }
 
+    pub(super) fn mirror_physics_2d_shadow(&mut self) {
+        if let Some(cmds) = self
+            .host
+            .ext_commands
+            .slice::<crate::Physics2DScriptCommand>()
+            && !cmds.is_empty()
+            && let Some(cache) = self.extensions.get_mut::<crate::Physics2DReadCache>()
+        {
+            cache.mirror_pending_commands(cmds);
+        }
+    }
+
     pub(super) fn flush_commands_to_world(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
+        self.mirror_physics_2d_shadow();
         if self.host.commands.is_empty() {
             return;
         }

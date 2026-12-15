@@ -28,8 +28,10 @@ pub use extensions::{ExtensionCommand, ExtensionCommandQueue, ExtensionReadRegis
 pub use host_bridge::{
     AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
     AnimatorScriptEvent, AnimatorStatePhase, AnimatorSymbolAction, EntityAnimatorSnapshot,
-    PlayerLookupCache, QueuedAnimatorCommand, ScriptCommand, ScriptDirectOutput, ScriptHostContext,
-    ScriptHostOutput, ScriptReadView,
+    Physics2DBodyShadow, Physics2DBodySnapshot, Physics2DOverlapHit, Physics2DQueryBackend,
+    Physics2DQueryFilter, Physics2DRayHit, Physics2DReadCache, Physics2DScriptCommand,
+    Physics2DWriteShadow, PlayerLookupCache, QueuedAnimatorCommand, ScriptCommand,
+    ScriptDirectOutput, ScriptHostContext, ScriptHostOutput, ScriptReadView, resolve_body_snapshot,
 };
 pub use manager::{
     EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,

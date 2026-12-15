@@ -124,6 +124,101 @@ macro_rules! aeon_query_catalog {
                 (f32, "ae_anim_get_float", (entity_bits: u64, name_sym: u32), HostWorldQuery::AnimGetFloat { entity_bits, name_sym }),
                 (f32, "ae_anim_get_curve", (entity_bits: u64, name_sym: u32), HostWorldQuery::AnimGetCurve { entity_bits, name_sym }),
                 (i32, "ae_anim_is_in_state", (entity_bits: u64, layer_id: u32, state_sym: u32), HostWorldQuery::AnimIsInState { entity_bits, layer_id, state_sym }),
+                (i32, "ae_p2d_get_position", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetPosition { entity_bits, out_ptr })),
+                (i32, "ae_p2d_get_rotation", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetRotation { entity_bits, out_ptr })),
+                (i32, "ae_p2d_get_velocity", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetVelocity { entity_bits, out_ptr })),
+                (i32, "ae_p2d_get_angular_velocity", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetAngularVelocity { entity_bits, out_ptr })),
+                (i32, "ae_p2d_is_sleeping", (entity_bits: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::IsSleeping { entity_bits })),
+                (i32, "ae_p2d_is_grounded", (entity_bits: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::IsGrounded { entity_bits })),
+                (f32, "ae_p2d_time_since_grounded", (entity_bits: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::TimeSinceGrounded { entity_bits })),
+                (i32, "ae_p2d_get_target_joint", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetTargetJoint { entity_bits, out_ptr })),
+                (i32, "ae_p2d_get_joint_reaction", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetJointReaction { entity_bits, out_ptr })),
+                (
+                    i32,
+                    "ae_p2d_raycast",
+                    (ox: f32, oy: f32, dx: f32, dy: f32, max_dist: f32, layer_mask: u32, exclude_entity: u64, exclude_sensors: i32, out_hit_ptr: i32),
+                    HostWorldQuery::Physics2D(HostPhysics2DQuery::Raycast {
+                        origin: [ox, oy],
+                        direction: [dx, dy],
+                        max_dist,
+                        layer_mask,
+                        exclude_entity,
+                        exclude_sensors: exclude_sensors != 0,
+                        out_hit_ptr,
+                    })
+                ),
+                (
+                    i32,
+                    "ae_p2d_linecast",
+                    (sx: f32, sy: f32, ex: f32, ey: f32, layer_mask: u32, exclude_entity: u64, exclude_sensors: i32, out_hit_ptr: i32),
+                    HostWorldQuery::Physics2D(HostPhysics2DQuery::Linecast {
+                        start: [sx, sy],
+                        end: [ex, ey],
+                        layer_mask,
+                        exclude_entity,
+                        exclude_sensors: exclude_sensors != 0,
+                        out_hit_ptr,
+                    })
+                ),
+                (
+                    i32,
+                    "ae_p2d_circle_cast",
+                    (ox: f32, oy: f32, radius: f32, dx: f32, dy: f32, max_dist: f32, layer_mask: u32, exclude_entity: u64, exclude_sensors: i32, out_hit_ptr: i32),
+                    HostWorldQuery::Physics2D(HostPhysics2DQuery::CircleCast {
+                        origin: [ox, oy],
+                        radius,
+                        direction: [dx, dy],
+                        max_dist,
+                        layer_mask,
+                        exclude_entity,
+                        exclude_sensors: exclude_sensors != 0,
+                        out_hit_ptr,
+                    })
+                ),
+                (
+                    i32,
+                    "ae_p2d_box_cast",
+                    (ox: f32, oy: f32, hx: f32, hy: f32, angle_rad: f32, dx: f32, dy: f32, max_dist: f32, layer_mask: u32, exclude_entity: u64, exclude_sensors: i32, out_hit_ptr: i32),
+                    HostWorldQuery::Physics2D(HostPhysics2DQuery::BoxCast {
+                        origin: [ox, oy],
+                        half_extents: [hx, hy],
+                        angle_rad,
+                        direction: [dx, dy],
+                        max_dist,
+                        layer_mask,
+                        exclude_entity,
+                        exclude_sensors: exclude_sensors != 0,
+                        out_hit_ptr,
+                    })
+                ),
+                (
+                    i32,
+                    "ae_p2d_overlap_point",
+                    (px: f32, py: f32, layer_mask: u32, exclude_sensors: i32, out_ptr: i32, out_cap: i32),
+                    HostWorldQuery::Physics2D(HostPhysics2DQuery::OverlapPoint {
+                        point: [px, py],
+                        layer_mask,
+                        exclude_sensors: exclude_sensors != 0,
+                        out_ptr,
+                        out_cap,
+                    })
+                ),
+                (
+                    i32,
+                    "ae_p2d_overlap_circle",
+                    (cx: f32, cy: f32, radius: f32, layer_mask: u32, exclude_sensors: i32, out_ptr: i32, out_cap: i32),
+                    HostWorldQuery::Physics2D(HostPhysics2DQuery::OverlapCircle {
+                        center: [cx, cy],
+                        radius,
+                        layer_mask,
+                        exclude_sensors: exclude_sensors != 0,
+                        out_ptr,
+                        out_cap,
+                    })
+                ),
+                (i32, "ae_p2d_closest_point", (entity_bits: u64, px: f32, py: f32, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::ClosestPoint { entity_bits, point: [px, py], out_ptr })),
+                (i32, "ae_p2d_distance", (entity_a: u64, entity_b: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::Distance { entity_a, entity_b, out_ptr })),
+                (i32, "ae_p2d_is_touching", (entity_a: u64, entity_b: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::IsTouching { entity_a, entity_b })),
             }
         )
     };
@@ -136,7 +231,7 @@ macro_rules! aeon_query_catalog_impl {
         @wasmi $linker:expr, $caller_ty:ident, $err_ty:ty, $state_ty:ty, $yield_fn:path ;
         queries { $( ($kind:ident, $name:literal, ($($arg:ident : $aty:ty),*), $query:expr) ),* $(,)? }
     ) => {{
-        use $crate::host_dispatch::HostWorldQuery;
+        use $crate::host_dispatch::{HostPhysics2DQuery, HostWorldQuery};
         let l = $linker;
         $(
             l.func_wrap(
@@ -154,7 +249,7 @@ macro_rules! aeon_query_catalog_impl {
         @wasmtime $linker:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path ;
         queries { $( ($kind:ident, $name:literal, ($($arg:ident : $aty:ty),*), $query:expr) ),* $(,)? }
     ) => {{
-        use $crate::host_dispatch::HostWorldQuery;
+        use $crate::host_dispatch::{HostPhysics2DQuery, HostWorldQuery};
         let l = $linker;
         $(
             $crate::aeon_bind_wasmtime_one!(

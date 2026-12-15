@@ -4,11 +4,14 @@
 //! Typed deferred command operations, synchronous host query envelopes, and causal FIFO
 //! sink flushing directly onto [`ae_scripting::ScriptHostContext`].
 
+use super::physics_2d::RhaiPhysics2DQuery;
 use crate::timers::{RhaiTimerAction, RhaiTimerRegistry};
-use crate::types::{BatchTransform, RhaiRaycastHit};
+use crate::types::{BatchTransform, RhaiRaycastHit, RhaiRaycastHit2D};
 use ae_input::{KeyCode, MouseButton};
 use ae_plugin_api::ScriptPropertyValue;
-use ae_scripting::{ScriptHostContext, ScriptLogLevel};
+use ae_scripting::{
+    Physics2DScriptCommand, Physics2DWriteShadow, ScriptHostContext, ScriptLogLevel,
+};
 
 /// Selector for [`RhaiHostQuery::ActionState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +189,8 @@ pub enum RhaiDeferredOp {
     },
     /// Clears a named `MotionWarping` target.
     AnimClearWarpTarget { entity_bits: u64, target: String },
+    /// Deferred 2D physics command routed into [`ae_scripting::ExtensionCommandQueue`].
+    Physics2D(Physics2DScriptCommand),
 }
 
 /// Synchronous read query, reserved entity spawn, or cross-script call issued to host context.
@@ -274,6 +279,7 @@ pub enum RhaiHostQuery {
         layer_id: u32,
         state_name: String,
     },
+    Physics2D(RhaiPhysics2DQuery),
 }
 
 /// Typed host response returned synchronously over the scoped query channel.
@@ -285,12 +291,14 @@ pub enum RhaiHostQueryResult {
     Float(f32),
     OptFloat(Option<f32>),
     Vec2([f32; 2]),
+    OptVec2(Option<[f32; 2]>),
     OptVec3(Option<[f32; 3]>),
     OptVec4(Option<[f32; 4]>),
     OptLight(Option<([f32; 3], f32)>),
     EntityBits(u64),
     EntityList(Vec<u64>),
     Raycast(RhaiRaycastHit),
+    Raycast2D(RhaiRaycastHit2D),
     Property(Option<ScriptPropertyValue>),
     BatchTransforms(Vec<BatchTransform>),
 }
@@ -300,12 +308,27 @@ pub enum RhaiHostQueryResult {
 pub struct RhaiCommandSink {
     ops: Vec<RhaiDeferredOp>,
     timer_actions: Vec<RhaiTimerAction>,
+    physics_2d_shadow: Physics2DWriteShadow,
 }
 
 impl RhaiCommandSink {
     /// Buffers one deferred operation for causal flushing onto [`ScriptHostContext`].
     pub fn push(&mut self, op: RhaiDeferredOp) {
+        if let RhaiDeferredOp::Physics2D(ref cmd) = op {
+            self.physics_2d_shadow.record_command(cmd);
+        }
         self.ops.push(op);
+    }
+
+    /// Returns a clone of accumulated intra-callback 2D physics write-through overrides.
+    #[must_use]
+    pub fn clone_physics_2d_shadow(&self) -> Physics2DWriteShadow {
+        self.physics_2d_shadow.clone()
+    }
+
+    /// Clears the per-callback 2D physics write-through shadow once the callback finishes.
+    pub fn clear_physics_2d_shadow(&mut self) {
+        self.physics_2d_shadow.clear();
     }
 
     /// Buffers a closure/named-function timer registration or cancellation for [`RhaiTimerRegistry`].
@@ -559,5 +582,6 @@ fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
             let t_sym = ctx.intern(&target);
             ctx.anim_clear_warp_target(entity_bits, t_sym);
         }
+        RhaiDeferredOp::Physics2D(cmd) => ctx.push_extension_command(cmd),
     }
 }

@@ -78,6 +78,41 @@ pub struct RaycastHit {
     pub _pad0: f32,
 }
 
+/// Packed 48-byte `#[repr(C)]` 2D physics spatial query hit result.
+///
+/// Mirrors `ae_scripting_wasm::WasmRaycastHit2D` byte-for-byte.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RaycastHit2D {
+    /// Hit collider entity packed bits (`0` if no hit).
+    pub collider_entity_bits: u64,
+    /// Owning rigid-body entity bits (`0` when attached to body-less static collider).
+    pub body_entity_bits: u64,
+    /// World-space surface contact point `[x, y]`.
+    pub point: [f32; 2],
+    /// World-space outward contact normal `[x, y]`.
+    pub normal: [f32; 2],
+    /// Query shape centroid `[x, y]` at contact time.
+    pub centroid: [f32; 2],
+    /// Distance from ray/sweep origin to contact point.
+    pub distance: f32,
+    /// Normalized sweep fraction `[0.0, 1.0]`.
+    pub fraction: f32,
+}
+
+/// Internal parameter bundle passed to `p2d_circle_cast_raw` and `p2d_box_cast_raw` keeping FFI adapters concise.
+pub(crate) struct SweepCast2DRawParams {
+    pub origin: [f32; 2],
+    pub half_extents: [f32; 2],
+    pub radius: f32,
+    pub angle_rad: f32,
+    pub direction: [f32; 2],
+    pub max_dist: f32,
+    pub layer_mask: u32,
+    pub exclude_entity: u64,
+    pub exclude_sensors: i32,
+}
+
 /// Light color (`rgb`) and scalar intensity queried via `get_light_params`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

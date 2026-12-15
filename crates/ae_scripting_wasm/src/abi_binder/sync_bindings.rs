@@ -20,6 +20,7 @@ macro_rules! bind_aeon_sync_imports {
         $crate::bind_aeon_sync_transforms!(&mut *l, $caller_ty, $err_ty, $state_ty, $caller_mem)?;
         $crate::bind_aeon_sync_gameplay!(&mut *l, $caller_ty, $err_ty, $state_ty, $caller_mem)?;
         $crate::bind_aeon_sync_animator!(&mut *l, $caller_ty, $state_ty)?;
+        $crate::bind_aeon_sync_physics_2d!(&mut *l, $caller_ty, $state_ty)?;
         Ok::<(), String>(())
     }};
 }

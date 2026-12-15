@@ -5,6 +5,7 @@
 //! engine world or physics structures.
 
 use super::buffers::HostStateBuffer;
+use super::physics_2d::{HostPhysics2DQuery, resolve_wasm_p2d_query};
 use crate::abi_contract::{
     encode_property_assignment, keycode_from_abi, mouse_button_from_abi, read_guest_bytes,
     read_guest_pod_vec, write_guest_bytes, write_guest_pod,
@@ -252,6 +253,8 @@ pub enum HostWorldQuery {
         /// Interned state name symbol.
         state_sym: u32,
     },
+    /// Routes synchronous 2D physics read or spatial query onto `HostPhysics2DQuery`.
+    Physics2D(HostPhysics2DQuery),
 }
 
 /// Scalar return value fed back into a suspended WASM frame upon resuming [`HostWorldQuery`].
@@ -293,6 +296,9 @@ pub fn resolve_world_query(
         self_entity_bits: host_buf.self_entity_bits,
         self_attachment_id: host_buf.self_attachment_id,
     };
+    if let HostWorldQuery::Physics2D(p2d) = query {
+        return resolve_wasm_p2d_query(p2d, guest_mem, &frame_read, &host_buf.physics_2d_shadow);
+    }
     let mut ctx = host_buf.as_host_context(frame_read);
     dispatch_query_inner(query, guest_mem, &mut ctx, limits)
 }
@@ -522,6 +528,7 @@ fn dispatch_query_inner(
                 .is_some_and(|n| ctx.anim_is_in_state(entity_bits, layer_id, n));
             HostQueryResult::I32(i32::from(active))
         }
+        HostWorldQuery::Physics2D(_) => HostQueryResult::I32(0),
     }
 }
 

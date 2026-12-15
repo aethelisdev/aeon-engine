@@ -4,7 +4,7 @@
 //! Safe deterministic non-wasm32 ABI stub (pointer-truncation free on 64-bit hosts) so
 //! `cargo test` executes SDK logic, wire codecs, timers, and `#[aeon_sequence]` natively.
 
-use super::{BatchTransformEntry, LightParams, RaycastHit};
+use super::{BatchTransformEntry, LightParams, RaycastHit, RaycastHit2D, SweepCast2DRawParams};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 static LAST_SCHEDULED_TIMER: AtomicU64 = AtomicU64::new(0);
@@ -234,16 +234,11 @@ pub(crate) fn ae_montage_set_next_section(
 ) {
 }
 pub(crate) fn ae_montage_stop(_entity: u64, _montage_sym: u32, _blend_out: f32) {}
-pub(crate) fn ae_anim_set_warp_target(
+pub(crate) fn anim_set_warp_target_raw(
     _entity: u64,
     _target_sym: u32,
-    _px: f32,
-    _py: f32,
-    _pz: f32,
-    _qx: f32,
-    _qy: f32,
-    _qz: f32,
-    _qw: f32,
+    _position: [f32; 3],
+    _rotation: [f32; 4],
 ) {
 }
 pub(crate) fn ae_anim_clear_warp_target(_entity: u64, _target_sym: u32) {}
@@ -260,5 +255,123 @@ pub(crate) fn ae_anim_get_curve(_entity: u64, _name_sym: u32) -> f32 {
     0.0
 }
 pub(crate) fn ae_anim_is_in_state(_entity: u64, _layer_id: u32, _state_sym: u32) -> i32 {
+    0
+}
+
+pub(crate) fn ae_p2d_set_velocity(_entity: u64, _vx: f32, _vy: f32, _angular: f32) {}
+pub(crate) fn ae_p2d_move_position(_entity: u64, _x: f32, _y: f32) {}
+pub(crate) fn ae_p2d_move_rotation(_entity: u64, _angle_rad: f32) {}
+pub(crate) fn ae_p2d_move_pose(_entity: u64, _x: f32, _y: f32, _angle_rad: f32) {}
+pub(crate) fn ae_p2d_add_force(_entity: u64, _fx: f32, _fy: f32) {}
+pub(crate) fn ae_p2d_add_force_at_point(_entity: u64, _fx: f32, _fy: f32, _px: f32, _py: f32) {}
+pub(crate) fn ae_p2d_apply_impulse(_entity: u64, _ix: f32, _iy: f32) {}
+pub(crate) fn ae_p2d_apply_impulse_at_point(_entity: u64, _ix: f32, _iy: f32, _px: f32, _py: f32) {}
+pub(crate) fn ae_p2d_add_torque(_entity: u64, _torque: f32) {}
+pub(crate) fn ae_p2d_apply_angular_impulse(_entity: u64, _impulse: f32) {}
+pub(crate) fn ae_p2d_set_target_joint(_entity: u64, _x: f32, _y: f32) {}
+pub(crate) fn ae_p2d_ignore_collision(_entity_a: u64, _entity_b: u64, _ignore: i32) {}
+pub(crate) fn ae_p2d_set_drop_through(_entity: u64, _duration_secs: f32) {}
+pub(crate) fn ae_p2d_break_joint(_entity: u64) {}
+pub(crate) fn ae_p2d_sleep(_entity: u64) {}
+pub(crate) fn ae_p2d_wake_up(_entity: u64) {}
+pub(crate) fn ae_p2d_set_simulated(_entity: u64, _simulated: i32) {}
+pub(crate) fn ae_p2d_move_character(_entity: u64, _dx: f32, _dy: f32) {}
+pub(crate) fn ae_p2d_step_manual(_dt: f32) {}
+
+pub(crate) fn p2d_get_position_raw(_entity: u64, _out: &mut [f32; 2]) -> bool {
+    false
+}
+pub(crate) fn p2d_get_rotation_raw(_entity: u64, _out: &mut f32) -> bool {
+    false
+}
+pub(crate) fn p2d_get_velocity_raw(_entity: u64, _out: &mut [f32; 2]) -> bool {
+    false
+}
+pub(crate) fn p2d_get_angular_velocity_raw(_entity: u64, _out: &mut f32) -> bool {
+    false
+}
+pub(crate) fn ae_p2d_is_sleeping(_entity: u64) -> i32 {
+    -1
+}
+pub(crate) fn ae_p2d_is_grounded(_entity: u64) -> i32 {
+    0
+}
+pub(crate) fn ae_p2d_time_since_grounded(_entity: u64) -> f32 {
+    0.0
+}
+pub(crate) fn p2d_get_target_joint_raw(_entity: u64, _out: &mut [f32; 2]) -> bool {
+    false
+}
+pub(crate) fn p2d_get_joint_reaction_raw(_entity: u64, _out: &mut [f32; 3]) -> bool {
+    false
+}
+pub(crate) fn p2d_raycast_raw(
+    _origin: [f32; 2],
+    _direction: [f32; 2],
+    _max_dist: f32,
+    _layer_mask: u32,
+    _exclude_entity: u64,
+    _exclude_sensors: i32,
+    _out_hit: &mut RaycastHit2D,
+) -> bool {
+    false
+}
+pub(crate) fn p2d_linecast_raw(
+    _start: [f32; 2],
+    _end: [f32; 2],
+    _layer_mask: u32,
+    _exclude_entity: u64,
+    _exclude_sensors: i32,
+    _out_hit: &mut RaycastHit2D,
+) -> bool {
+    false
+}
+pub(crate) fn p2d_circle_cast_raw(
+    params: &SweepCast2DRawParams,
+    _out_hit: &mut RaycastHit2D,
+) -> bool {
+    params.radius > 0.0 && params.max_dist > 0.0 && false
+}
+pub(crate) fn p2d_box_cast_raw(params: &SweepCast2DRawParams, _out_hit: &mut RaycastHit2D) -> bool {
+    let _valid_inputs = params.origin[0].is_finite()
+        && params.origin[1].is_finite()
+        && params.half_extents[0].is_finite()
+        && params.half_extents[1].is_finite()
+        && params.radius.is_finite()
+        && params.angle_rad.is_finite()
+        && params.direction[0].is_finite()
+        && params.direction[1].is_finite()
+        && params.max_dist > 0.0
+        && params.layer_mask != 0
+        && params.exclude_entity == 0
+        && params.exclude_sensors == 0;
+    false
+}
+pub(crate) fn p2d_overlap_point_raw(
+    _point: [f32; 2],
+    _layer_mask: u32,
+    _exclude_sensors: i32,
+    _out_ptr: *mut u64,
+    _cap: i32,
+) -> i32 {
+    0
+}
+pub(crate) fn p2d_overlap_circle_raw(
+    _center: [f32; 2],
+    _radius: f32,
+    _layer_mask: u32,
+    _exclude_sensors: i32,
+    _out_ptr: *mut u64,
+    _cap: i32,
+) -> i32 {
+    0
+}
+pub(crate) fn p2d_closest_point_raw(_entity: u64, _point: [f32; 2], _out: &mut [f32; 2]) -> bool {
+    false
+}
+pub(crate) fn p2d_distance_raw(_entity_a: u64, _entity_b: u64, _out: &mut f32) -> bool {
+    false
+}
+pub(crate) fn ae_p2d_is_touching(_entity_a: u64, _entity_b: u64) -> i32 {
     0
 }

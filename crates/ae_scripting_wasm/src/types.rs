@@ -163,6 +163,28 @@ pub struct WasmRaycastHit {
     pub _pad0: f32,
 }
 
+/// Packed `#[repr(C)]` 2D physics spatial query hit written to guest memory by `ae_p2d_*` casts.
+///
+/// Binary layout (48 bytes total, 8-byte aligned, zero implicit padding).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
+pub struct WasmRaycastHit2D {
+    /// Hit collider entity packed bits (`0` when no collider matched).
+    pub collider_entity_bits: u64,
+    /// Owning rigid-body entity bits (`0` when body-less static collider).
+    pub body_entity_bits: u64,
+    /// World-space contact point `[x, y]`.
+    pub point: [f32; 2],
+    /// World-space outward surface normal `[x, y]`.
+    pub normal: [f32; 2],
+    /// Swept shape centroid `[x, y]` at contact time.
+    pub centroid: [f32; 2],
+    /// Distance from origin to contact.
+    pub distance: f32,
+    /// Normalized sweep fraction `[0.0, 1.0]`.
+    pub fraction: f32,
+}
+
 /// Structured WASM trap report emitted when guest execution fails (`OutOfFuel`, memory OOB,
 /// division by zero, unreachable, or explicit abort).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -6,7 +6,8 @@
 //! plumbing, and `#[aeon_sequence]` multi-stage coroutine execution.
 
 use aeon_wasm_sdk::ffi::{
-    BatchTransformEntry, FrameContext, LightParams, RaycastHit, host_test_last_scheduled_timer,
+    BatchTransformEntry, FrameContext, LightParams, RaycastHit, RaycastHit2D,
+    host_test_last_scheduled_timer,
 };
 use aeon_wasm_sdk::prelude::*;
 use aeon_wasm_sdk::wire::decode_property_assignment;
@@ -45,10 +46,30 @@ fn test_c_abi_pod_layouts_match_engine_exactly() {
 
     assert_eq!(core::mem::size_of::<RaycastHit>(), 40);
     assert_eq!(core::mem::align_of::<RaycastHit>(), 8);
+    assert_eq!(core::mem::size_of::<RaycastHit2D>(), 48);
+    assert_eq!(core::mem::align_of::<RaycastHit2D>(), 8);
+    assert_eq!(core::mem::offset_of!(RaycastHit2D, point), 16);
+    assert_eq!(core::mem::offset_of!(RaycastHit2D, normal), 24);
+    assert_eq!(core::mem::offset_of!(RaycastHit2D, centroid), 32);
+    assert_eq!(core::mem::offset_of!(RaycastHit2D, distance), 40);
+    assert_eq!(core::mem::offset_of!(RaycastHit2D, fraction), 44);
     assert_eq!(core::mem::size_of::<LightParams>(), 16);
 
     assert_ne!(ae_frame_context_ptr(), 0);
     assert_ne!(ae_host_scratch_ptr(), 0);
+
+    // Host stub 2D negative/default invariants (must return clean None/empty/false on stub host).
+    let ent = Entity::from_bits(1);
+    set_velocity_2d(ent, 3.0, -4.0, 0.2);
+    move_position_2d(ent, 1.0, 2.0);
+    set_target_joint_2d(ent, 5.0, 6.0);
+    sleep_2d(ent);
+    wake_up_2d(ent);
+    assert!(get_velocity_2d(ent).is_none());
+    assert!(get_position_2d(ent).is_none());
+    assert!(is_sleeping_2d(ent).is_none());
+    assert!(raycast_2d([0.0, 0.0], [1.0, 0.0], 10.0, Physics2DFilter::default()).is_none());
+    assert!(overlap_point_2d([0.0, 0.0], Physics2DFilter::default()).is_empty());
 }
 
 #[test]

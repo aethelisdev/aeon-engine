@@ -131,6 +131,15 @@ impl ExtensionCommandQueue {
         }
     }
 
+    /// Borrows queued commands of type `T` without draining them from the bucket.
+    #[must_use]
+    pub fn slice<T: Any + Send>(&self) -> Option<&[T]> {
+        self.queues
+            .get(&TypeId::of::<T>())
+            .and_then(|slot| slot.downcast_ref::<Vec<T>>())
+            .map(Vec::as_slice)
+    }
+
     /// Drains all queued commands of type `T` in exact FIFO emission order while preserving the
     /// type bucket entry for subsequent frames.
     pub fn drain<T: Any + Send>(&mut self) -> Vec<T> {

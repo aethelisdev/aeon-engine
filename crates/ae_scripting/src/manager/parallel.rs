@@ -272,6 +272,7 @@ impl ScriptManager {
 
         self.merge_output_shards(&mut shards[..actual_workers]);
         self.worker_shards_scratch = shards;
+        self.mirror_physics_2d_shadow();
     }
 }
 

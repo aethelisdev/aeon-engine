@@ -18,6 +18,14 @@ const EMBEDDED_RUST_SDK_FILES: &[(&str, &str)] = &[
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/lib.rs"),
     ),
     (
+        "aeon_wasm_sdk/src/animator.rs",
+        include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/animator.rs"),
+    ),
+    (
+        "aeon_wasm_sdk/src/physics_2d.rs",
+        include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/physics_2d.rs"),
+    ),
+    (
         "aeon_wasm_sdk/src/prelude.rs",
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/prelude.rs"),
     ),

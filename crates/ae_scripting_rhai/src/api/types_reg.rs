@@ -4,10 +4,10 @@
 //! Rhai `CustomType` registrations for `EntityHandle`, `Vec3`, `ColorRgba`, `EntityGuid`,
 //! `AssetPath`, `EnumValue`, `BatchTransform`, and `RaycastHit`.
 
-use super::helpers::{dyn_to_f32, dyn_to_vec3, dyn_to_vec4, runtime_err};
+use super::helpers::{dyn_to_f32, dyn_to_vec2, dyn_to_vec3, dyn_to_vec4, runtime_err};
 use crate::types::{
     BatchTransform, EntityHandle, RhaiAssetPath, RhaiColorRgba, RhaiEntityGuid, RhaiEnumValue,
-    RhaiRaycastHit, RhaiVec3,
+    RhaiRaycastHit, RhaiRaycastHit2D, RhaiVec2, RhaiVec3,
 };
 use rhai::{Array, CustomType, Dynamic, Engine, EvalAltResult, TypeBuilder};
 
@@ -240,18 +240,89 @@ impl CustomType for RhaiRaycastHit {
     }
 }
 
+impl CustomType for RhaiVec2 {
+    fn build(mut builder: TypeBuilder<Self>) {
+        builder
+            .with_name("Vec2")
+            .on_print(|v| format!("Vec2({}, {})", v.x, v.y))
+            .with_get_set(
+                "x",
+                |v: &mut Self| f64::from(v.x),
+                |v: &mut Self, val: f64| {
+                    if val.is_finite() {
+                        v.x = val as f32;
+                    }
+                },
+            )
+            .with_get_set(
+                "y",
+                |v: &mut Self| f64::from(v.y),
+                |v: &mut Self, val: f64| {
+                    if val.is_finite() {
+                        v.y = val as f32;
+                    }
+                },
+            )
+            .with_fn("length", |v: &mut Self| f64::from(v.length()))
+            .with_fn("+", |a: Self, b: Self| Self {
+                x: a.x + b.x,
+                y: a.y + b.y,
+            })
+            .with_fn("-", |a: Self, b: Self| Self {
+                x: a.x - b.x,
+                y: a.y - b.y,
+            })
+            .with_fn(
+                "*",
+                |v: Self, s: Dynamic| -> Result<Self, Box<EvalAltResult>> {
+                    let k = dyn_to_f32(s)?;
+                    Ok(Self {
+                        x: v.x * k,
+                        y: v.y * k,
+                    })
+                },
+            );
+    }
+}
+
+impl CustomType for RhaiRaycastHit2D {
+    fn build(mut builder: TypeBuilder<Self>) {
+        builder
+            .with_name("RaycastHit2D")
+            .on_print(|h| format!("RaycastHit2D(hit={}, dist={})", h.hit, h.distance))
+            .with_get("hit", |h: &mut Self| h.hit)
+            .with_get("entity", |h: &mut Self| h.entity)
+            .with_get("body", |h: &mut Self| h.body)
+            .with_get("point", |h: &mut Self| h.point)
+            .with_get("normal", |h: &mut Self| h.normal)
+            .with_get("centroid", |h: &mut Self| h.centroid)
+            .with_get("distance", |h: &mut Self| f64::from(h.distance))
+            .with_get("fraction", |h: &mut Self| f64::from(h.fraction));
+    }
+}
+
 pub(super) fn register_types(engine: &mut Engine) {
     engine
         .build_type::<EntityHandle>()
+        .build_type::<RhaiVec2>()
         .build_type::<RhaiVec3>()
         .build_type::<RhaiColorRgba>()
         .build_type::<RhaiEntityGuid>()
         .build_type::<RhaiAssetPath>()
         .build_type::<RhaiEnumValue>()
         .build_type::<BatchTransform>()
-        .build_type::<RhaiRaycastHit>();
+        .build_type::<RhaiRaycastHit>()
+        .build_type::<RhaiRaycastHit2D>();
 
     engine.register_fn("entity_invalid", || EntityHandle::INVALID);
+    engine.register_fn(
+        "vec2",
+        |x: Dynamic, y: Dynamic| -> Result<RhaiVec2, Box<EvalAltResult>> {
+            Ok(RhaiVec2::from_array(dyn_to_vec2(x, y)?))
+        },
+    );
+    engine.register_fn("vec2_zero", || RhaiVec2::ZERO);
+    engine.register_fn("vec2_one", || RhaiVec2::ONE);
     engine.register_fn(
         "vec3",
         |x: Dynamic, y: Dynamic, z: Dynamic| -> Result<RhaiVec3, Box<EvalAltResult>> {

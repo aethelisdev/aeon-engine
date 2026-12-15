@@ -21,7 +21,10 @@ use crate::types::{
 use ae_core::events::{CollisionEnter, CollisionExit, DynamicEventBus, TriggerEnter, TriggerExit};
 use ae_ecs::{Entity, World};
 use ae_gizmos::{DebugLineVertex, DebugShapes};
-use ae_plugin_api::{EngineModule, ScriptLanguageKind, ScriptStack};
+use ae_plugin_api::{
+    CollisionEnter2D, CollisionExit2D, EngineModule, ScriptLanguageKind, ScriptStack,
+    TriggerEnter2D, TriggerExit2D,
+};
 use std::collections::{HashMap, HashSet};
 
 /// Primary scripting engine coordinator owned by `ae_app::SimulationHost`.
@@ -237,6 +240,57 @@ impl ScriptManager {
                 self.pending_triggers.push(ScriptTriggerEvent {
                     entity_a_bits: trig.entity_a.to_bits().get(),
                     entity_b_bits: trig.entity_b.to_bits().get(),
+                    is_enter: false,
+                });
+            }
+        }
+        if let Some(cols2d) = event_bus.inspect_events::<CollisionEnter2D>() {
+            for col in cols2d {
+                let primary = col.0.contacts().first();
+                let normal = primary.map_or([0.0, 1.0, 0.0], |c| [c.normal[0], c.normal[1], 0.0]);
+                let impulse = primary.map_or(0.0, |c| c.normal_impulse);
+                let ent_a = col.0.body_a.unwrap_or(col.0.collider_a);
+                let ent_b = col.0.body_b.unwrap_or(col.0.collider_b);
+                self.pending_collisions.push(ScriptCollisionEvent {
+                    entity_a_bits: ent_a.to_bits().get(),
+                    entity_b_bits: ent_b.to_bits().get(),
+                    normal,
+                    impulse,
+                    is_enter: true,
+                });
+            }
+        }
+        if let Some(cols2d) = event_bus.inspect_events::<CollisionExit2D>() {
+            for col in cols2d {
+                let ent_a = col.0.body_a.unwrap_or(col.0.collider_a);
+                let ent_b = col.0.body_b.unwrap_or(col.0.collider_b);
+                self.pending_collisions.push(ScriptCollisionEvent {
+                    entity_a_bits: ent_a.to_bits().get(),
+                    entity_b_bits: ent_b.to_bits().get(),
+                    normal: [0.0, 1.0, 0.0],
+                    impulse: 0.0,
+                    is_enter: false,
+                });
+            }
+        }
+        if let Some(trigs2d) = event_bus.inspect_events::<TriggerEnter2D>() {
+            for trig in trigs2d {
+                let ent_a = trig.0.body_a.unwrap_or(trig.0.collider_a);
+                let ent_b = trig.0.body_b.unwrap_or(trig.0.collider_b);
+                self.pending_triggers.push(ScriptTriggerEvent {
+                    entity_a_bits: ent_a.to_bits().get(),
+                    entity_b_bits: ent_b.to_bits().get(),
+                    is_enter: true,
+                });
+            }
+        }
+        if let Some(trigs2d) = event_bus.inspect_events::<TriggerExit2D>() {
+            for trig in trigs2d {
+                let ent_a = trig.0.body_a.unwrap_or(trig.0.collider_a);
+                let ent_b = trig.0.body_b.unwrap_or(trig.0.collider_b);
+                self.pending_triggers.push(ScriptTriggerEvent {
+                    entity_a_bits: ent_a.to_bits().get(),
+                    entity_b_bits: ent_b.to_bits().get(),
                     is_enter: false,
                 });
             }

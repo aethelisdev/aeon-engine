@@ -7,10 +7,11 @@
 use super::ops::{
     ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
 };
+use super::physics_2d::resolve_p2d_query;
 use crate::timers::{RhaiTimerAction, RhaiTimerTarget};
 use crate::types::{BatchTransform, EntityHandle, RhaiRaycastHit, RhaiTimeSnapshot, RhaiVec3};
 use ae_plugin_api::EntityGuid;
-use ae_scripting::{ScriptHostContext, SymbolId};
+use ae_scripting::{Physics2DWriteShadow, ScriptHostContext, SymbolId};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -55,6 +56,24 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "anim_get_float",
     "anim_get_curve",
     "anim_is_in_state",
+    "get_position_2d",
+    "get_rotation_2d",
+    "get_velocity_2d",
+    "get_angular_velocity_2d",
+    "is_sleeping_2d",
+    "is_grounded_2d",
+    "time_since_grounded_2d",
+    "get_target_joint_2d",
+    "get_joint_reaction_2d",
+    "raycast_2d",
+    "linecast_2d",
+    "circle_cast_2d",
+    "box_cast_2d",
+    "overlap_point_2d",
+    "overlap_circle_2d",
+    "closest_point_2d",
+    "distance_2d",
+    "is_touching_2d",
 ];
 
 /// Returns `true` when Rhai source `script_src` references any synchronous host query, spawn, or
@@ -211,7 +230,7 @@ where
             query_client: None,
         };
         let result = eval_fn(tag);
-        flush_sink_guard(sink, ctx);
+        finalize_sink_guard(sink, ctx);
         return result;
     }
 
@@ -235,8 +254,8 @@ where
         });
 
         while let Ok(query) = req_rx.recv() {
-            flush_sink_guard(sink, ctx);
-            let answer = execute_host_query(query, ctx);
+            let shadow = flush_sink_and_shadow(sink, ctx);
+            let answer = execute_host_query(query, ctx, &shadow);
             if resp_tx.send(answer).is_err() {
                 break;
             }
@@ -247,19 +266,33 @@ where
             .unwrap_or_else(|_| Err("Rhai script worker panicked unexpectedly".to_owned()))
     });
 
-    flush_sink_guard(sink, ctx);
+    finalize_sink_guard(sink, ctx);
     outcome
 }
 
-fn flush_sink_guard(sink: &Arc<Mutex<RhaiCommandSink>>, ctx: &mut ScriptHostContext<'_>) {
+fn flush_sink_and_shadow(
+    sink: &Arc<Mutex<RhaiCommandSink>>,
+    ctx: &mut ScriptHostContext<'_>,
+) -> Physics2DWriteShadow {
     if let Ok(mut guard) = sink.lock() {
         guard.flush_into(ctx);
+        guard.clone_physics_2d_shadow()
+    } else {
+        Physics2DWriteShadow::default()
+    }
+}
+
+fn finalize_sink_guard(sink: &Arc<Mutex<RhaiCommandSink>>, ctx: &mut ScriptHostContext<'_>) {
+    if let Ok(mut guard) = sink.lock() {
+        guard.flush_into(ctx);
+        guard.clear_physics_2d_shadow();
     }
 }
 
 fn execute_host_query(
     query: RhaiHostQuery,
     ctx: &mut ScriptHostContext<'_>,
+    shadow: &Physics2DWriteShadow,
 ) -> RhaiHostQueryResult {
     match query {
         RhaiHostQuery::IsAlive(bits) => RhaiHostQueryResult::Bool(ctx.is_alive(bits)),
@@ -429,5 +462,6 @@ fn execute_host_query(
             layer_id,
             state_name,
         } => RhaiHostQueryResult::Bool(ctx.anim_is_in_state(entity_bits, layer_id, &state_name)),
+        RhaiHostQuery::Physics2D(p2d) => resolve_p2d_query(p2d, ctx, shadow),
     }
 }
