@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Phase 5 spatial query tests: `auto_sync_transforms` teleport rays, `queries_start_in_colliders`,
+//! Spatial query tests: `auto_sync_transforms` teleport rays, `queries_start_in_colliders`,
 //! `*_into` zero-allocation reuse, `cast_body_colliders_2d`, `distance_2d`, `get_contacts_2d`, and guards.
 
 use ae_ecs::World;

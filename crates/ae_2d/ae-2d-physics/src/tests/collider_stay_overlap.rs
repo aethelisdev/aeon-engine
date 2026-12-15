@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Comprehensive Phase 1 verification tests for collider runtime gating, mass preservation,
-//! passive-sleep/teleport Stay contracts, unbounded capsule overlap, and 60-bit dynamic joints.
+//! Runtime collider enable/disable mass preservation, passive-sleep/teleport Stay contracts,
+//! despawn exit emission, and unbounded deterministic capsule overlap tests.
 
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{

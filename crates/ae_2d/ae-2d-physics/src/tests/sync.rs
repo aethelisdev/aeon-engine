@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Faz 3 unit & boundary tests covering hierarchy, bitwise teleport detection, shear, materials,
+//! ECS synchronization unit & boundary tests covering hierarchy, bitwise teleport detection, shear, materials,
 //! broadphase groups, FIFO commands, and out-of-order pending joint resolution.
 
 use ae_ecs::World;

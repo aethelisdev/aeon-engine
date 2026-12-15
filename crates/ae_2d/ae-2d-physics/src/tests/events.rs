@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Phase 5 event pipeline tests: opt-in collision gating, dual-sided parent/child manifold
-//! emission (`Enter`/`Stay`/`Exit`, `ContactForce2D`), Spike-2 one-way event suppression,
+//! Event pipeline tests: opt-in collision gating, dual-sided parent/child manifold
+//! emission (`Enter`/`Stay`/`Exit`, `ContactForce2D`), one-way event suppression,
 //! sensor trigger lifecycle, `is_touching`/`get_contacts_2d`, and deterministic sorting.
 
 use ae_ecs::World;

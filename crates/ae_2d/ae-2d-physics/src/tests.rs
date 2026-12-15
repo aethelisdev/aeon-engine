@@ -5,14 +5,14 @@
 
 mod basic;
 mod benchmark_invariants;
+mod collider_stay_overlap;
 mod composite;
 mod debug;
+mod dynamic_joints;
 mod events;
 mod hooks_effectors;
 mod joints;
 mod kcc;
-mod p0_dynamic_joints;
-mod p0_parity;
 mod queries;
 mod shapes;
 mod snapshot_multiworld;

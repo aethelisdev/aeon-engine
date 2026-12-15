@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Comprehensive Phase 1 dynamic multi-joint tests: 60-bit slot tokens, dual-body waking,
+//! Runtime dynamic multi-joint tests: 60-bit slot tokens, dual-body waking,
 //! motor/target updates, same-tick flush ordering, ruptures, despawn cleanup, and snapshots.
 
 use ae_ecs::World;

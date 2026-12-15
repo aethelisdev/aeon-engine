@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Deterministic structural and stability invariants for all Faz 10 stress/benchmark scenarios.
+//! Deterministic structural and stability invariants for all physics stress and benchmark scenarios.
 
 use std::collections::BTreeMap;
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Analytical Buoyancy arbiter test (`Circle` slice + restoring torque) and Phase 4 integration
+//! Analytical Buoyancy arbiter test (`Circle` slice + restoring torque) and integration
 //! tests for `hooks.rs` (`PlatformOneWay`, `SurfaceConveyor`, drop-through/ignore) and `effectors.rs`.
 
 use ae_ecs::World;

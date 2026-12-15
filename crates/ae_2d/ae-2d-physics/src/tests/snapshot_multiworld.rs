@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Phase 6 tests: bit-exact `postcard` full-world snapshot/restore arbiter test (`KCC` coyote,
+//! Full-world snapshot tests: bit-exact `postcard` full-world snapshot/restore arbiter test (`KCC` coyote,
 //! `drop_through`, sleeping body, `pending_joints`, active joint across `60+60` steps), determinism
 //! profile mismatch rejection, `200 m/s` CCD anti-tunneling, `PhysicsWorld2DSet`, and trajectory prediction.
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Phase 5 KCC tests: rotating platform `Δθ` rigid carry (`libm`), dynamic body push,
+//! Kinematic character controller tests: rotating platform `Δθ` rigid carry (`libm`), dynamic body push,
 //! ceiling corner correction vs `ceiling_blocked`, coyote `time_since_grounded`, and drop-through.
 
 use ae_ecs::World;
