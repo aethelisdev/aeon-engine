@@ -16,6 +16,7 @@ labels: ['enhancement']
 - [ ] UI / Iris
 - [ ] Scene / Hierarchy
 - [ ] Core / ECS
+- [ ] Animation / Scripting
 - [ ] Asset / Tooling
 - [ ] Other
 

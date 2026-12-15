@@ -498,7 +498,7 @@ mod tests {
         assert!(model.sync(&src, &state, 1, items.len(), ""));
         assert_eq!(model.visible_count(), 2);
 
-        // Swapping to an alternate TreeDataSource updates 
+        // Swapping to an alternate TreeDataSource updates
         let alt = AlternateSource;
         assert!(model.sync(&alt, &state, 1, 1, ""));
         assert_eq!(model.visible_count(), 1);

@@ -30,11 +30,12 @@ assignees: ''
 <!-- What actually happened (crash, visual artifact, memory leak, panic) -->
 
 ## Relevant Crate / Subsystem
-<!-- Select/specify affected area (e.g., aeon_render, iris_ui, ecs, scene_graph) -->
+<!-- Select/specify affected area (e.g., ae_renderer, irisui, ae_ecs, ae_scene, ae_animator) -->
 - [ ] Render / WGPU Pipeline
 - [ ] UI / Iris
 - [ ] Scene Graph / Hierarchy
 - [ ] ECS / Core
+- [ ] Animation / Scripting
 - [ ] Asset Pipeline
 - [ ] Other: 
 

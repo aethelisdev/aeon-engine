@@ -20,12 +20,10 @@ jobs:
       uses: actions/checkout@v4
 
     - name: Install Rust Toolchain (stable)
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@master
       with:
-        components: clippy
-
-    - name: Ensure Clippy Component
-      run: rustup component add clippy
+        toolchain: stable
+        components: clippy, rustfmt
 
     - name: Cache Cargo Dependencies
       uses: Swatinem/rust-cache@v2
@@ -38,8 +36,11 @@ jobs:
         Start-Service -Name Audiosrv -ErrorAction SilentlyContinue
       shell: powershell
 
+    - name: Workspace Format Check
+      run: cargo fmt --check
+
     - name: Workspace Cargo Clippy
-      run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::disallowed_methods
+      run: cargo clippy --workspace --all-targets -- -D warnings
 
     - name: Workspace Tests
       run: cargo test --workspace --verbose

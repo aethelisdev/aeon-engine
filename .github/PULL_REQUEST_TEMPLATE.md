@@ -18,14 +18,15 @@ Fixes / Relates to: #<!-- Issue number if applicable -->
 
 ## Affected Subsystems & Crates
 <!-- Select all affected crates -->
-- [ ] `irisui` (Autonomous Crates.io UI Framework: `iris-core`, `iris-widgets`, `iris-dock`, `iris-workbench`, `iris-wgpu`, etc.)
-- [ ] `ae_core` (ECS, State Management, Event Bus)
-- [ ] `ae_renderer` (AeonGPU, Shaders, PBR, Shadows, Render passes)
-- [ ] `ae_2d` (2D Engine Subsystem: `ae-2d-core`, `ae-2d-render`, `ae-2d-physics`, `ae-2d-animation`, `ae_2d`)
+- [ ] `irisui` (Autonomous Crates.io UI Framework: `irisui-core`, `irisui-widgets`, `irisui-dock`, `irisui-workbench`, `irisui-wgpu`, etc.)
+- [ ] `ae_core` / `ae_ecs` / `ae_plugin_api` (ECS, State Management, Event Bus, Diagnostics)
+- [ ] `ae_renderer` / `ae_pbr` / `ae_post_process` (AeonGPU, Shaders, PBR, Shadows, GPU Culling, Render passes)
+- [ ] `ae_2d` (2D Engine Subsystem: `ae-2d-core`, `ae-2d-render`, `ae-2d-physics`, `ae-2d-animation`, `ae-2d-skeleton`, `ae_2d`)
 - [ ] `ae_physics` (3D Rapier3D integration, Kinematic Character Controller, Colliders)
-- [ ] `ae_animation` / `ae_audio` (3D Skeletal animation, Audio playback)
+- [ ] `ae_animator` / `ae_animation` / `ae_audio` (Unified State Machine/Blend Trees, 3D Pose/IK/Motion Matching, Audio playback)
+- [ ] `ae_scripting` / `ae_scripting_wasm` / `ae_scripting_rhai` (Sandboxed WASM/Rhai Scripting & Host Bindings)
 - [ ] `ae_editor` / `ae_editor_ui` (3D/2D Gizmos, Editor Views, Declarative Tooling)
-- [ ] `ae_app` / `ae_editor_app` / `ae_runtime` / `ae_launcher` (Application host layer, Editor Studio, Exported Runtime, Aeon Hub)
+- [ ] `ae_app` / `ae_editor_app` / `ae_runtime` / `ae_runtime_android` / `ae_launcher` (Application host layer, Editor Studio, Exported Runtimes, Aeon Hub)
 - [ ] Build & Tooling (Cargo configs, CI/CD, Scripts)
 
 ---
@@ -36,7 +37,7 @@ Fixes / Relates to: #<!-- Issue number if applicable -->
   Check each box once verified locally.
 -->
 
-- [ ] **100% Safe Rust Mandate**: Zero `unsafe` blocks or keywords are introduced anywhere in the codebase.
+- [ ] **Memory Safety & Minimal ABI Boundaries (`unsafe_code = "forbid"`)**: Zero `unsafe` code introduced in workspace engine, editor, or UI crates (isolated strictly to `sdk/rust/aeon_wasm_sdk` guest WASM ABI/allocator and `#[unsafe(no_mangle)]` platform/guest entrypoints).
 - [ ] **Zero Clippy Warnings**: Verified via `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings, 0 errors).
 - [ ] **Formatting Compliance**: Verified via `cargo fmt --check` (100% compliant with rustfmt).
 - [ ] **Test Suite Passing**: Verified via `cargo test --workspace` (all unit and integration tests passed).
