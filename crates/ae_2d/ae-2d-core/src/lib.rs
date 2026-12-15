@@ -20,5 +20,5 @@ pub mod mode;
 mod tests;
 
 pub use camera::Camera2D;
-pub use components::{SortMode, SpriteRenderer, SpriteSortKey};
+pub use components::{SortMode, SpriteDrawMode, SpriteRenderer, SpriteSortKey};
 pub use mode::ActiveDimensionMode;

@@ -5,4 +5,4 @@ pub mod sort;
 pub mod sprite;
 
 pub use sort::{SortMode, SpriteSortKey};
-pub use sprite::SpriteRenderer;
+pub use sprite::{SpriteDrawMode, SpriteRenderer};

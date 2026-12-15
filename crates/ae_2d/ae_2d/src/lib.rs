@@ -31,7 +31,9 @@ pub use ae_2d_animation::{
     CompiledSpriteClip2D, EvaluatedSprite2DPose, SpriteAnimation, SpriteClip2D, SpriteClipLibrary,
     SpriteEvaluator2D, SpriteFrame2D,
 };
-pub use ae_2d_core::{ActiveDimensionMode, Camera2D, SortMode, SpriteRenderer, SpriteSortKey};
+pub use ae_2d_core::{
+    ActiveDimensionMode, Camera2D, SortMode, SpriteDrawMode, SpriteRenderer, SpriteSortKey,
+};
 pub use ae_2d_physics::{
     BodyConstraints2D, CharacterController2D, Collider2D, ColliderMaterial2D, ColliderShape2D,
     ConstantForce2D, Effector2D, InterpolationMode2D, Joint2D, JointKind2D, Physics2DSettings,
@@ -57,7 +59,9 @@ pub mod prelude {
         CompiledSpriteClip2D, EvaluatedSprite2DPose, SpriteAnimation, SpriteClip2D,
         SpriteClipLibrary, SpriteEvaluator2D, SpriteFrame2D,
     };
-    pub use ae_2d_core::{ActiveDimensionMode, Camera2D, SortMode, SpriteRenderer, SpriteSortKey};
+    pub use ae_2d_core::{
+        ActiveDimensionMode, Camera2D, SortMode, SpriteDrawMode, SpriteRenderer, SpriteSortKey,
+    };
     pub use ae_2d_physics::{
         BodyConstraints2D, CharacterController2D, Collider2D, ColliderMaterial2D, ColliderShape2D,
         ConstantForce2D, Effector2D, InterpolationMode2D, Joint2D, JointKind2D, Physics2DSettings,
