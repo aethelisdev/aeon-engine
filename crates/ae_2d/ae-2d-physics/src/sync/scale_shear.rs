@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{GlobalTransform, Parent, Position, Rotation, Scale};
+use ae_plugin_api::{GlobalTransform, Parent, Position, Rotation, Scale, TransformDirty};
 use ae_transform::{cgmath, compose_local_matrix};
 use glam::Vec2;
 
@@ -47,7 +47,24 @@ pub fn resolve_entity_planar_transform(world: &World, entity: Entity) -> Option<
     decompose_planar_matrix(&mat)
 }
 
-/// Resolves world 4x4 matrix from cached `GlobalTransform` or local ancestor chain fallback.
+fn has_dirty_transform_chain(world: &World, entity: Entity) -> bool {
+    let mut cursor = Some(entity);
+    let mut steps = 0usize;
+    while let Some(cur) = cursor {
+        if world.has::<TransformDirty>(cur) {
+            return true;
+        }
+        steps += 1;
+        if steps >= MAX_PARENT_DEPTH {
+            break;
+        }
+        cursor = world.get_copied::<Parent>(cur).ok().map(|p| p.0);
+    }
+    false
+}
+
+/// Resolves world 4x4 matrix from valid `GlobalTransform` (when no ancestor has [`TransformDirty`])
+/// or composes up the local transform / ancestor chain cleanly without stale-cache reads.
 #[must_use]
 fn resolve_world_matrix_no_cache_alloc(
     world: &World,
@@ -56,7 +73,9 @@ fn resolve_world_matrix_no_cache_alloc(
     if !world.contains(entity) {
         return None;
     }
-    if let Ok(gt) = world.get_copied::<GlobalTransform>(entity) {
+    if !has_dirty_transform_chain(world, entity)
+        && let Ok(gt) = world.get_copied::<GlobalTransform>(entity)
+    {
         return Some(gt.0);
     }
 
@@ -73,7 +92,9 @@ fn resolve_world_matrix_no_cache_alloc(
             break;
         }
         steps += 1;
-        if let Ok(gt) = world.get_copied::<GlobalTransform>(ancestor) {
+        if !has_dirty_transform_chain(world, ancestor)
+            && let Ok(gt) = world.get_copied::<GlobalTransform>(ancestor)
+        {
             mat = gt.0 * mat;
             break;
         }
@@ -166,5 +187,62 @@ pub fn record_and_warn_shear_once(
         }
     } else {
         warned_entities.remove(&entity_bits);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_ecs::Entity;
+    use ae_transform::cgmath::SquareMatrix;
+
+    #[test]
+    fn dirty_transform_bypasses_stale_global_transform_including_parent_chain() {
+        let mut world = World::new();
+        let parent = world.spawn((
+            Position::new(25.0, 0.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            GlobalTransform(cgmath::Matrix4::from_translation(cgmath::Vector3::new(
+                5.0, 0.0, 0.0,
+            ))),
+            TransformDirty,
+        ));
+        let child = world.spawn((
+            Parent(parent),
+            Position::new(3.0, 1.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            GlobalTransform(cgmath::Matrix4::from_translation(cgmath::Vector3::new(
+                8.0, 1.0, 0.0,
+            ))),
+        ));
+
+        let tf = resolve_entity_planar_transform(&world, child).expect("child planar transform");
+        assert!(
+            (tf.position.x - 28.0).abs() < 1e-5 && (tf.position.y - 1.0).abs() < 1e-5,
+            "stale parent GlobalTransform was mistakenly reused: {:?}",
+            tf.position
+        );
+
+        let _ = world.remove_one::<TransformDirty>(parent);
+        let clean_gt = resolve_entity_planar_transform(&world, child).expect("clean cache read");
+        assert!(
+            (clean_gt.position.x - 8.0).abs() < 1e-5,
+            "clean GlobalTransform should be used when neither child nor parent is dirty"
+        );
+    }
+
+    #[test]
+    fn reject_non_finite_matrix_and_missing_entity() {
+        let nan_mat = cgmath::Matrix4::from_translation(cgmath::Vector3::new(f32::NAN, 0.0, 0.0));
+        assert_eq!(decompose_planar_matrix(&nan_mat), None);
+        assert_eq!(
+            resolve_entity_planar_transform(&World::new(), Entity::DANGLING),
+            None
+        );
+        let mut identity = cgmath::Matrix4::identity();
+        identity.y.y = 1.0;
+        assert!(decompose_planar_matrix(&identity).is_some());
     }
 }
