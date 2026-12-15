@@ -6,6 +6,7 @@
 
 use super::buffers::HostStateBuffer;
 use super::physics_2d::{HostPhysics2DQuery, resolve_wasm_p2d_query};
+use super::sprite::{HostSpriteQuery, resolve_wasm_sprite_query};
 use crate::abi_contract::{
     encode_property_assignment, keycode_from_abi, mouse_button_from_abi, read_guest_bytes,
     read_guest_pod_vec, write_guest_bytes, write_guest_pod,
@@ -255,6 +256,8 @@ pub enum HostWorldQuery {
     },
     /// Routes synchronous 2D physics read or spatial query onto `HostPhysics2DQuery`.
     Physics2D(HostPhysics2DQuery),
+    /// Routes synchronous `SpriteRenderer` read or non-blocking texture lookup onto `HostSpriteQuery`.
+    Sprite(HostSpriteQuery),
 }
 
 /// Scalar return value fed back into a suspended WASM frame upon resuming [`HostWorldQuery`].
@@ -299,6 +302,9 @@ pub fn resolve_world_query(
     };
     if let HostWorldQuery::Physics2D(p2d) = query {
         return resolve_wasm_p2d_query(p2d, guest_mem, &frame_read, host_buf);
+    }
+    if let HostWorldQuery::Sprite(sq) = query {
+        return resolve_wasm_sprite_query(sq, guest_mem, &frame_read, host_buf);
     }
     let mut ctx = host_buf.as_host_context(frame_read);
     dispatch_query_inner(query, guest_mem, &mut ctx, limits)
@@ -529,7 +535,7 @@ fn dispatch_query_inner(
                 .is_some_and(|n| ctx.anim_is_in_state(entity_bits, layer_id, n));
             HostQueryResult::I32(i32::from(active))
         }
-        HostWorldQuery::Physics2D(_) => HostQueryResult::I32(0),
+        HostWorldQuery::Physics2D(_) | HostWorldQuery::Sprite(_) => HostQueryResult::I32(0),
     }
 }
 

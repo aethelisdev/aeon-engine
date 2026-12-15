@@ -254,6 +254,18 @@ macro_rules! aeon_query_catalog {
                 (i32, "ae_p2d_closest_point", (entity_bits: u64, px: f32, py: f32, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::ClosestPoint { entity_bits, point: [px, py], out_ptr })),
                 (i32, "ae_p2d_distance", (entity_a: u64, entity_b: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::Distance { entity_a, entity_b, out_ptr })),
                 (i32, "ae_p2d_is_touching", (entity_a: u64, entity_b: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::IsTouching { entity_a, entity_b })),
+                (i32, "ae_sprite_get_enabled", (entity_bits: u64), HostWorldQuery::Sprite(HostSpriteQuery::GetEnabled { entity_bits })),
+                (i64, "ae_sprite_get_texture_id", (entity_bits: u64), HostWorldQuery::Sprite(HostSpriteQuery::GetTextureId { entity_bits })),
+                (i32, "ae_sprite_get_size", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Sprite(HostSpriteQuery::GetSize { entity_bits, out_ptr })),
+                (i32, "ae_sprite_get_draw_mode", (entity_bits: u64), HostWorldQuery::Sprite(HostSpriteQuery::GetDrawMode { entity_bits })),
+                (i32, "ae_sprite_get_sliced_borders", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Sprite(HostSpriteQuery::GetSlicedBorders { entity_bits, out_ptr })),
+                (i32, "ae_sprite_get_tint", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Sprite(HostSpriteQuery::GetTint { entity_bits, out_ptr })),
+                (i32, "ae_sprite_get_flip_x", (entity_bits: u64), HostWorldQuery::Sprite(HostSpriteQuery::GetFlipX { entity_bits })),
+                (i32, "ae_sprite_get_flip_y", (entity_bits: u64), HostWorldQuery::Sprite(HostSpriteQuery::GetFlipY { entity_bits })),
+                (i32, "ae_sprite_get_sorting_layer", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Sprite(HostSpriteQuery::GetSortingLayer { entity_bits, out_ptr })),
+                (i32, "ae_sprite_get_order_in_layer", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Sprite(HostSpriteQuery::GetOrderInLayer { entity_bits, out_ptr })),
+                (i32, "ae_sprite_get_uv_rect", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Sprite(HostSpriteQuery::GetUvRect { entity_bits, out_ptr })),
+                (i32, "ae_sprite_set_texture", (entity_bits: u64, ptr: i32, len: i32), HostWorldQuery::Sprite(HostSpriteQuery::SetTexture { entity_bits, ptr, len })),
             }
         )
     };
@@ -266,7 +278,7 @@ macro_rules! aeon_query_catalog_impl {
         @wasmi $linker:expr, $caller_ty:ident, $err_ty:ty, $state_ty:ty, $yield_fn:path ;
         queries { $( ($kind:ident, $name:literal, ($($arg:ident : $aty:ty),*), $query:expr) ),* $(,)? }
     ) => {{
-        use $crate::host_dispatch::{HostPhysics2DQuery, HostWorldQuery};
+        use $crate::host_dispatch::{HostPhysics2DQuery, HostSpriteQuery, HostWorldQuery};
         let l = $linker;
         $(
             l.func_wrap(
@@ -284,7 +296,7 @@ macro_rules! aeon_query_catalog_impl {
         @wasmtime $linker:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path ;
         queries { $( ($kind:ident, $name:literal, ($($arg:ident : $aty:ty),*), $query:expr) ),* $(,)? }
     ) => {{
-        use $crate::host_dispatch::{HostPhysics2DQuery, HostWorldQuery};
+        use $crate::host_dispatch::{HostPhysics2DQuery, HostSpriteQuery, HostWorldQuery};
         let l = $linker;
         $(
             $crate::aeon_bind_wasmtime_one!(

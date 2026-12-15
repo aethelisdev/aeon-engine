@@ -26,6 +26,10 @@ const EMBEDDED_RUST_SDK_FILES: &[(&str, &str)] = &[
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/physics_2d.rs"),
     ),
     (
+        "aeon_wasm_sdk/src/sprite.rs",
+        include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/sprite.rs"),
+    ),
+    (
         "aeon_wasm_sdk/src/prelude.rs",
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/prelude.rs"),
     ),
@@ -42,8 +46,16 @@ const EMBEDDED_RUST_SDK_FILES: &[(&str, &str)] = &[
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ffi_host_stub.rs"),
     ),
     (
+        "aeon_wasm_sdk/src/ffi_sprite_host_stub.rs",
+        include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ffi_sprite_host_stub.rs"),
+    ),
+    (
         "aeon_wasm_sdk/src/ffi_wasm32.rs",
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ffi_wasm32.rs"),
+    ),
+    (
+        "aeon_wasm_sdk/src/ffi_sprite_wasm32.rs",
+        include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ffi_sprite_wasm32.rs"),
     ),
     (
         "aeon_wasm_sdk/src/gameplay.rs",

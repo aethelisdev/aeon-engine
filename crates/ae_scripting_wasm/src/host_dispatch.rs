@@ -9,6 +9,7 @@ pub mod buffers;
 pub mod physics_2d;
 pub mod physics_2d_joint_abi;
 pub mod queries;
+pub mod sprite;
 
 pub use buffers::{HostStateBuffer, Vec3CommandKind, populate_frame_slab};
 pub use physics_2d::HostPhysics2DQuery;
@@ -18,3 +19,4 @@ pub use physics_2d_joint_abi::{
     WASM_JOINT_FLAG_MOTOR, WASM_JOINT_FLAG_SPRING, WASM_JOINT_FLAG_TARGET_POINT,
 };
 pub use queries::{HostQueryResult, HostWorldQuery, resolve_world_query};
+pub use sprite::HostSpriteQuery;

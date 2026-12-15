@@ -14,7 +14,7 @@ use ae_scripting::{
     ExtensionCommand, ExtensionCommandQueue, HostScheduler, HostSignal, Physics2DWriteShadow,
     ScriptCommand, ScriptCustomCall, ScriptDebugShape, ScriptDirectOutput, ScriptHostContext,
     ScriptHostOutput, ScriptLogEntry, ScriptLogLevel, ScriptReadView, ShardSignalOp, ShardTimerOp,
-    SymbolId, SymbolInterner, WorkerOutputShard,
+    SpriteWriteShadow, SymbolId, SymbolInterner, WorkerOutputShard,
 };
 use bytemuck::bytes_of;
 
@@ -70,6 +70,8 @@ pub struct HostStateBuffer {
     pub ext_commands: ExtensionCommandQueue,
     /// Intra-callback write-through shadow overlay for synchronous same-frame 2D physics reads.
     pub physics_2d_shadow: Physics2DWriteShadow,
+    /// Intra-callback write-through shadow overlay for synchronous same-frame `SpriteRenderer` reads.
+    pub sprite_shadow: SpriteWriteShadow,
     /// Single-frame debug wireframe primitives emitted during execution.
     pub debug_shapes: Vec<ScriptDebugShape>,
     /// Structured logs emitted during execution.
@@ -130,9 +132,10 @@ impl HostStateBuffer {
         self.self_attachment_id = ctx.read.self_attachment_id;
     }
 
-    /// Clears per-frame 2D physics write-through shadows after end-of-tick flush & cache sync.
+    /// Clears per-frame 2D physics and sprite write-through shadows after end-of-tick flush & cache sync.
     pub fn clear_frame_shadows(&mut self) {
         self.physics_2d_shadow.clear();
+        self.sprite_shadow.clear();
     }
 
     /// Records a single host-originated log entry cleanly across Direct/Sharded modes.

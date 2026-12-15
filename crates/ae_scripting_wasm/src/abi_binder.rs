@@ -7,6 +7,7 @@
 pub mod animator_hooks;
 pub mod physics_2d_bindings;
 pub mod query_bindings;
+pub mod sprite_bindings;
 pub mod sync_bindings;
 
 pub use animator_hooks::encode_window_phase;
