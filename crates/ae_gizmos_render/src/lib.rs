@@ -9,7 +9,9 @@
 pub mod billboard_renderer;
 pub mod debug_renderer;
 pub mod gizmo_renderer;
+pub mod physics_2d_debug;
 
 pub use billboard_renderer::{BillboardPipeline, BillboardPrepareParams, BillboardSystem};
 pub use debug_renderer::{DebugCollectParams, DebugRenderer};
 pub use gizmo_renderer::{GizmoOverlayPrepareParams, GizmoRenderer};
+pub use physics_2d_debug::emit_physics_2d_debug_lines;

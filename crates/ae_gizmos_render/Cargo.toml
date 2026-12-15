@@ -5,6 +5,7 @@ edition = "2024"
 description = "Aeon Engine - WGPU renderers for transform gizmos, collider debug wireframes, and 3D entity billboards"
 
 [dependencies]
+ae-2d-physics = { workspace = true }
 ae_gizmos = { workspace = true }
 ae_ecs = { workspace = true }
 ae_light = { workspace = true }

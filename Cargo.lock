@@ -243,6 +243,7 @@ dependencies = [
 name = "ae_editor"
 version = "0.9.0"
 dependencies = [
+ "ae-2d-physics",
  "ae_camera",
  "ae_camera_controller",
  "ae_core",
@@ -377,6 +378,7 @@ dependencies = [
 name = "ae_gizmos_render"
 version = "0.1.0"
 dependencies = [
+ "ae-2d-physics",
  "ae_audio",
  "ae_ecs",
  "ae_gizmos",

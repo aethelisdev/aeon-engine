@@ -68,10 +68,25 @@ pub struct DebugRenderer {
 }
 
 impl DebugRenderer {
-    /// Creates a new DebugRenderer with its own pipeline and GPU resources.
+    /// Creates a new [`DebugRenderer`] bound to `Depth32Float` for 3D forward passes.
     pub fn new(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
+        msaa_samples: u32,
+    ) -> Self {
+        Self::new_with_depth(
+            device,
+            surface_format,
+            Some(wgpu::TextureFormat::Depth32Float),
+            msaa_samples,
+        )
+    }
+
+    /// Creates a new [`DebugRenderer`] with configurable `depth_format` (`None` for 2D passes).
+    pub fn new_with_depth(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        depth_format: Option<wgpu::TextureFormat>,
         msaa_samples: u32,
     ) -> Self {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -104,56 +119,8 @@ impl DebugRenderer {
             }],
         });
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Debug Line Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/debug_line.wgsl").into()),
-        });
-
-        let pll = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Debug Pipeline Layout"),
-            bind_group_layouts: &[Some(&bgl)],
-            immediate_size: 0,
-        });
-
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Debug Line Pipeline"),
-            layout: Some(&pll),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(debug_line_vertex_layout())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: msaa_samples.max(1),
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline =
+            build_debug_line_pipeline(device, &bgl, surface_format, depth_format, msaa_samples);
 
         let initial_capacity = 4096;
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -181,18 +148,29 @@ impl DebugRenderer {
         }
     }
 
-    /// Rebuilds the debug line render pipeline when MSAA sample count or surface format changes.
+    /// Rebuilds the debug line render pipeline assuming a 3D `Depth32Float` attachment.
     pub fn rebuild_pipeline(
         &mut self,
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
         msaa_samples: u32,
     ) {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Debug Line Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/debug_line.wgsl").into()),
-        });
+        self.rebuild_pipeline_with_depth(
+            device,
+            surface_format,
+            Some(wgpu::TextureFormat::Depth32Float),
+            msaa_samples,
+        );
+    }
 
+    /// Rebuilds the debug line render pipeline for explicit color, depth (`None` in 2D), and MSAA state.
+    pub fn rebuild_pipeline_with_depth(
+        &mut self,
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        depth_format: Option<wgpu::TextureFormat>,
+        msaa_samples: u32,
+    ) {
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Debug BGL Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -207,51 +185,8 @@ impl DebugRenderer {
             }],
         });
 
-        let pll = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Debug Pipeline Layout"),
-            bind_group_layouts: &[Some(&bgl)],
-            immediate_size: 0,
-        });
-
-        self.pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Debug Line Pipeline"),
-            layout: Some(&pll),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(debug_line_vertex_layout())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: msaa_samples.max(1),
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            multiview_mask: None,
-            cache: None,
-        });
+        self.pipeline =
+            build_debug_line_pipeline(device, &bgl, surface_format, depth_format, msaa_samples);
     }
 
     /// Returns `true` when at least one wireframe line vertex is queued for rendering.
@@ -338,6 +273,65 @@ impl DebugRenderer {
             self.cached_view_proj = Some(vp);
         }
     }
+}
+
+pub(super) fn build_debug_line_pipeline(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+    surface_format: wgpu::TextureFormat,
+    depth_format: Option<wgpu::TextureFormat>,
+    msaa_samples: u32,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Debug Line Shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/debug_line.wgsl").into()),
+    });
+
+    let pll = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("Debug Pipeline Layout"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Debug Line Pipeline"),
+        layout: Some(&pll),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(debug_line_vertex_layout())],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: surface_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::LineList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: depth_format.map(|format| wgpu::DepthStencilState {
+            format,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: msaa_samples.max(1),
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 pub(super) fn merge_debug_vertex_slices(
