@@ -11,6 +11,10 @@
     feature = "script-rhai"
 ))]
 
+#[path = "gameplay_parity/determinism_parity_gate.rs"]
+mod determinism_parity_gate;
+#[path = "gameplay_parity/dynamic_joints.rs"]
+mod dynamic_joints;
 #[path = "gameplay_parity/harness.rs"]
 mod harness;
 #[path = "gameplay_parity/physics_overlap_despawn.rs"]

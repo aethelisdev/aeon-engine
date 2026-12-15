@@ -49,7 +49,7 @@ fn make_state(
     }
 }
 
-fn build_combat_controller() -> AnimatorControllerAsset {
+pub(crate) fn build_combat_controller() -> AnimatorControllerAsset {
     let p_mul = StableParamId(1);
     let p_atk = StableParamId(2);
     let c_idle = StableClipId(10);

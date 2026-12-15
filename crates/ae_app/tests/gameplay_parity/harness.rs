@@ -5,6 +5,7 @@
 //! variable script callbacks, Sprite write-through flushing, Animator pipeline evaluation,
 //! and Step-6 extension hook dispatching without requiring a GPU adapter.
 
+use ae_2d::physics::{DynamicJointKind2D, Physics2DWorld, PhysicsWorld2DId};
 use ae_animator::AnimatorControllerAsset;
 use ae_app::{
     CoreWorld, SimulationHost, WasmVmPreference, configure_script_backends,
@@ -22,6 +23,7 @@ use ae_scripting::{
     AnimatorReadCache, AnimatorScriptCommand, AnimatorScriptEvent, ScriptTickInputs,
     decode_asset_handle_u64, encode_asset_handle_u64,
 };
+use ae_scripting_wasm::WASM_JOINT_DESC_V1_BYTES;
 use ae_transform::SpatialGrid;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -44,6 +46,16 @@ impl ParityHarness {
     /// Constructs a new headless 2D harness with both `WasmiBackend` and `RhaiBackend` registered.
     #[must_use]
     pub(crate) fn new(gravity: [f32; 2], fixed_hz: f32) -> Self {
+        Self::with_wasm_preference(gravity, fixed_hz, WasmVmPreference::Wasmi)
+    }
+
+    /// Constructs a new headless 2D harness with a specific WASM VM backend preference.
+    #[must_use]
+    pub(crate) fn with_wasm_preference(
+        gravity: [f32; 2],
+        fixed_hz: f32,
+        pref: WasmVmPreference,
+    ) -> Self {
         let mut core = CoreWorld::new();
         core.time.set_fixed_hz(fixed_hz);
         core.resources.insert(Physics2DSettings {
@@ -51,7 +63,7 @@ impl ParityHarness {
             ..Physics2DSettings::default()
         });
         let mut sim = SimulationHost::new(AudioManager::new(), None);
-        configure_script_backends(&mut sim, WasmVmPreference::Wasmi);
+        configure_script_backends(&mut sim, pref);
         Self {
             core,
             sim,
@@ -146,9 +158,76 @@ impl ParityHarness {
         path: &str,
         lang: ScriptLanguageKind,
     ) {
+        self.attach_script_with(entity, id, path, lang, 0, false);
+    }
+
+    /// Attaches a script component with explicit deterministic ordering and parallel eligibility.
+    pub(crate) fn attach_script_with(
+        &mut self,
+        entity: Entity,
+        id: u64,
+        path: &str,
+        lang: ScriptLanguageKind,
+        execution_order: i32,
+        parallel: bool,
+    ) {
         let mut stack = ScriptStack::new();
-        stack.push(ScriptAttachment::new(id, path, lang));
+        let mut att = ScriptAttachment::new(id, path, lang).with_parallel(parallel);
+        att.execution_order = execution_order;
+        stack.push(att);
         let _ = self.core.world.insert_one(entity, stack);
+    }
+
+    /// Captures a deterministic snapshot of the main 2D physics world.
+    #[must_use]
+    pub(crate) fn capture_physics_2d_snapshot(&self) -> Vec<u8> {
+        self.sim
+            .physics_2d
+            .worlds
+            .main()
+            .capture_snapshot()
+            .expect("2D physics snapshot capture should succeed")
+    }
+
+    /// Restores a previously captured 2D physics world snapshot and clears stale shadows.
+    pub(crate) fn restore_physics_2d_snapshot(&mut self, bytes: &[u8]) {
+        let restored = Physics2DWorld::restore_snapshot(bytes)
+            .expect("2D physics snapshot restore should succeed");
+        self.sim
+            .physics_2d
+            .worlds
+            .replace_world(PhysicsWorld2DId::MAIN, restored);
+        self.sim.script_manager.clear_frame_shadows();
+    }
+
+    /// Returns all active `(owner_bits, slot_token)` dynamic joints in deterministic sorted order.
+    #[must_use]
+    pub(crate) fn dynamic_joint_tokens(&self) -> Vec<(u64, u64)> {
+        self.sim
+            .physics_2d
+            .worlds
+            .main()
+            .ecs_sync
+            .joints
+            .dynamic_joints
+            .iter()
+            .map(|(key, _)| *key)
+            .collect()
+    }
+
+    /// Reads Rapier2D body translation and linear velocity for `entity`.
+    #[must_use]
+    pub(crate) fn body_pos_vel_2d(&self, entity: Entity) -> Option<([f32; 2], [f32; 2])> {
+        let main = self.sim.physics_2d.worlds.main();
+        let handle = main
+            .ecs_sync
+            .entity_to_body
+            .get(&entity.to_bits().get())
+            .copied()?;
+        let rb = main.rigid_body_set.get(handle)?;
+        let pos = rb.translation();
+        let vel = rb.linvel();
+        Some(([pos.x, pos.y], [vel.x, vel.y]))
     }
 
     /// Reads Rapier2D body mass for `entity`, returning `None` if no rigid body is bound.
@@ -305,4 +384,95 @@ impl ParityHarness {
             .map(|entry| entry.message)
             .collect()
     }
+}
+
+/// Structured builder parameters for generating 100-byte `WasmJointAttachDescV1` WAT segments.
+#[derive(Clone, Copy)]
+pub(crate) struct WasmJointDescInput {
+    /// Target joint topology variant (`Fixed`, `Spring`, `Target`, `Revolute`, etc.).
+    pub(crate) kind: DynamicJointKind2D,
+    /// Explicit bitflags from `WASM_JOINT_FLAG_*`.
+    pub(crate) flags: u32,
+    /// Enables automatic world-space anchor resolution when attaching.
+    pub(crate) auto_anchor: bool,
+    /// Enables motor actuation for revolute/prismatic joints.
+    pub(crate) enable_motor: bool,
+    /// Local anchor on owner rigid body.
+    pub(crate) local_anchor_a: [f32; 2],
+    /// Local anchor on target rigid body.
+    pub(crate) local_anchor_b: [f32; 2],
+    /// World-space target anchor (`Target` joint).
+    pub(crate) target_point: [f32; 2],
+    /// Force breaking threshold in Newtons.
+    pub(crate) break_force: f32,
+    /// Target motor angular velocity in radians/sec.
+    pub(crate) motor_speed: f32,
+    /// Maximum motor torque in Newton-meters.
+    pub(crate) max_motor_torque: f32,
+    /// Natural frequency in Hertz (`Spring` / `Target`).
+    pub(crate) frequency: f32,
+    /// Damping ratio (`Spring` / `Target`).
+    pub(crate) damping_ratio: f32,
+    /// Rest distance for `Spring` joints.
+    pub(crate) rest_length: f32,
+    /// Maximum driving force for `Target` joints.
+    pub(crate) max_force: f32,
+}
+
+impl Default for WasmJointDescInput {
+    fn default() -> Self {
+        Self {
+            kind: DynamicJointKind2D::Fixed,
+            flags: 0,
+            auto_anchor: true,
+            enable_motor: false,
+            local_anchor_a: [0.0, 0.0],
+            local_anchor_b: [0.0, 0.0],
+            target_point: [0.0, 0.0],
+            break_force: 0.0,
+            motor_speed: 0.0,
+            max_motor_torque: 0.0,
+            frequency: 0.0,
+            damping_ratio: 0.0,
+            rest_length: 0.0,
+            max_force: 0.0,
+        }
+    }
+}
+
+/// Encodes a [`WasmJointDescInput`] into an escaped WAT `(data ...)` byte literal string.
+#[must_use]
+pub(crate) fn encode_wasm_joint_desc_v1_wat(desc: WasmJointDescInput) -> String {
+    let mut buf = [0_u8; WASM_JOINT_DESC_V1_BYTES];
+    let write_u32 = |dst: &mut [u8], off: usize, v: u32| {
+        dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    };
+    let write_f32 = |dst: &mut [u8], off: usize, v: f32| {
+        dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    };
+    write_u32(&mut buf, 0, 1);
+    write_u32(&mut buf, 4, desc.kind as u32);
+    write_u32(&mut buf, 8, desc.flags);
+    write_u32(&mut buf, 12, u32::from(desc.auto_anchor));
+    write_u32(&mut buf, 24, u32::from(desc.enable_motor));
+    write_f32(&mut buf, 28, desc.local_anchor_a[0]);
+    write_f32(&mut buf, 32, desc.local_anchor_a[1]);
+    write_f32(&mut buf, 36, desc.local_anchor_b[0]);
+    write_f32(&mut buf, 40, desc.local_anchor_b[1]);
+    write_f32(&mut buf, 44, desc.target_point[0]);
+    write_f32(&mut buf, 48, desc.target_point[1]);
+    write_f32(&mut buf, 52, desc.break_force);
+    write_f32(&mut buf, 68, desc.motor_speed);
+    write_f32(&mut buf, 72, desc.max_motor_torque);
+    write_f32(&mut buf, 84, desc.frequency);
+    write_f32(&mut buf, 88, desc.damping_ratio);
+    write_f32(&mut buf, 92, desc.rest_length);
+    write_f32(&mut buf, 96, desc.max_force);
+
+    let mut escaped = String::with_capacity(WASM_JOINT_DESC_V1_BYTES * 3);
+    for b in buf {
+        use std::fmt::Write;
+        let _ = write!(&mut escaped, "\\{b:02x}");
+    }
+    escaped
 }
