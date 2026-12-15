@@ -50,6 +50,9 @@ pub struct SpriteInstance {
 
     /// Multiplicative linear RGBA tint color.
     pub tint: [f32; 4],
+
+    /// Horizontal and vertical UV tile repeat factor (`[1.0, 1.0]` for single-quad modes).
+    pub tile_repeat: [f32; 2],
 }
 
 impl SpriteInstance {
@@ -89,6 +92,12 @@ impl SpriteInstance {
                         as wgpu::BufferAddress,
                     shader_location: 7,
                     format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: (mem::size_of::<[[f32; 4]; 4]>() + 2 * mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
+                    shader_location: 8,
+                    format: wgpu::VertexFormat::Float32x2,
                 },
             ],
         }

@@ -26,12 +26,15 @@ struct InstanceInput {
     @location(5) model_matrix_3: vec4<f32>,
     @location(6) uv_rect: vec4<f32>,
     @location(7) tint: vec4<f32>,
+    @location(8) tile_repeat: vec2<f32>,
 };
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
+    @location(0) tile_uv: vec2<f32>,
     @location(1) tint: vec4<f32>,
+    @location(2) @interpolate(flat) uv_rect: vec4<f32>,
+    @location(3) @interpolate(flat) tile_repeat: vec2<f32>,
 };
 
 @vertex
@@ -48,21 +51,30 @@ fn vs_main(
 
     let world_pos = model_matrix * vec4<f32>(vertex.position, 0.0, 1.0);
 
-    // Map vertex quad UV [0..1] to the instance sub-rectangle [u_min, v_min, u_max, v_max]
-    let uv_min = instance.uv_rect.xy;
-    let uv_max = instance.uv_rect.zw;
-    let interpolated_uv = uv_min + vertex.uv * (uv_max - uv_min);
-
     var out: VertexOutput;
     out.clip_position = camera.view_proj * world_pos;
-    out.uv = interpolated_uv;
+    out.tile_uv = vertex.uv * instance.tile_repeat;
     out.tint = instance.tint;
+    out.uv_rect = instance.uv_rect;
+    out.tile_repeat = instance.tile_repeat;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
+    let uv_min = in.uv_rect.xy;
+    let uv_max = in.uv_rect.zw;
+    let uv_size = uv_max - uv_min;
+
+    // Sample continuous screen-space derivatives before `fract` wrapping so mipmap
+    // selection remains artifact-free along repeating atlas tile seams.
+    let uv_ddx = dpdx(in.tile_uv) * uv_size;
+    let uv_ddy = dpdy(in.tile_uv) * uv_size;
+    let wrap_mask = vec2<bool>(in.tile_repeat.x != 1.0, in.tile_repeat.y != 1.0);
+    let local_uv = select(in.tile_uv, fract(in.tile_uv), wrap_mask);
+    let final_uv = uv_min + local_uv * uv_size;
+
+    let tex_color = textureSampleGrad(t_diffuse, s_diffuse, final_uv, uv_ddx, uv_ddy);
     let final_color = tex_color * in.tint;
 
     // Discard completely transparent fragments for optimal rasterizer efficiency
