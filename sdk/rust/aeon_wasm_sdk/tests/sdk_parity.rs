@@ -70,6 +70,37 @@ fn test_c_abi_pod_layouts_match_engine_exactly() {
     assert!(is_sleeping_2d(ent).is_none());
     assert!(raycast_2d([0.0, 0.0], [1.0, 0.0], 10.0, Physics2DFilter::default()).is_none());
     assert!(overlap_point_2d([0.0, 0.0], Physics2DFilter::default()).is_empty());
+    assert!(overlap_box_2d([0.0, 0.0], [1.0, 1.0], 0.0, Physics2DFilter::default()).is_empty());
+    assert!(overlap_capsule_2d([0.0, 0.0], [1.0, 0.0], 0.5, Physics2DFilter::default()).is_empty());
+    assert!(get_collider_2d_enabled(ent).is_none());
+    set_collider_2d_enabled(ent, false);
+
+    let mut desc = JointAttachDescV1::revolute();
+    desc.flags |= WASM_JOINT_FLAG_BREAK_FORCE | WASM_JOINT_FLAG_MOTOR;
+    desc.break_force = 250.0;
+    desc.enable_motor = true;
+    desc.motor_speed = 3.5;
+    desc.max_motor_torque = 40.0;
+    let raw = desc.encode_le_bytes();
+    assert_eq!(raw.len(), WASM_JOINT_DESC_V1_BYTES);
+    assert_eq!(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]), 1);
+    assert_eq!(
+        u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]),
+        WASM_JOINT_KIND_REVOLUTE
+    );
+    assert_eq!(
+        f32::from_le_bytes([raw[52], raw[53], raw[54], raw[55]]),
+        250.0
+    );
+    assert_eq!(
+        f32::from_le_bytes([raw[68], raw[69], raw[70], raw[71]]),
+        3.5
+    );
+    assert_eq!(attach_joint_2d(ent, None, &desc), 0);
+    assert!(!is_joint_2d_alive(ent, 1));
+    detach_joint_2d(ent, 1);
+    set_joint_motor_2d(ent, 1, true, 2.0, 15.0);
+    set_target_joint_slot_2d(ent, 1, 2.0, 3.0);
 }
 
 #[test]

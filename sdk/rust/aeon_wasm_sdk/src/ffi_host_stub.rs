@@ -269,6 +269,26 @@ pub(crate) fn ae_p2d_apply_impulse_at_point(_entity: u64, _ix: f32, _iy: f32, _p
 pub(crate) fn ae_p2d_add_torque(_entity: u64, _torque: f32) {}
 pub(crate) fn ae_p2d_apply_angular_impulse(_entity: u64, _impulse: f32) {}
 pub(crate) fn ae_p2d_set_target_joint(_entity: u64, _x: f32, _y: f32) {}
+pub(crate) fn ae_p2d_set_target_joint_slot(_entity: u64, _slot_token: u64, _x: f32, _y: f32) {}
+pub(crate) fn ae_p2d_set_collider_enabled(_entity: u64, _enabled: i32) {}
+pub(crate) fn ae_p2d_get_collider_enabled(_entity: u64) -> i32 {
+    -1
+}
+pub(crate) fn p2d_attach_joint_raw(_owner: u64, _target: u64, _desc_bytes: &[u8]) -> u64 {
+    0
+}
+pub(crate) fn ae_p2d_detach_joint(_owner: u64, _slot_token: u64) {}
+pub(crate) fn ae_p2d_is_joint_alive(_owner: u64, _slot_token: u64) -> i32 {
+    0
+}
+pub(crate) fn ae_p2d_set_joint_motor(
+    _owner: u64,
+    _slot_token: u64,
+    _enabled: i32,
+    _speed: f32,
+    _max_force_or_torque: f32,
+) {
+}
 pub(crate) fn ae_p2d_ignore_collision(_entity_a: u64, _entity_b: u64, _ignore: i32) {}
 pub(crate) fn ae_p2d_set_drop_through(_entity: u64, _duration_secs: f32) {}
 pub(crate) fn ae_p2d_break_joint(_entity: u64) {}
@@ -350,7 +370,8 @@ pub(crate) fn p2d_box_cast_raw(params: &SweepCast2DRawParams, _out_hit: &mut Ray
 pub(crate) fn p2d_overlap_point_raw(
     _point: [f32; 2],
     _layer_mask: u32,
-    _exclude_sensors: i32,
+    _sensor_mode: i32,
+    _exclude_entity: u64,
     _out_ptr: *mut u64,
     _cap: i32,
 ) -> i32 {
@@ -360,7 +381,32 @@ pub(crate) fn p2d_overlap_circle_raw(
     _center: [f32; 2],
     _radius: f32,
     _layer_mask: u32,
-    _exclude_sensors: i32,
+    _sensor_mode: i32,
+    _exclude_entity: u64,
+    _out_ptr: *mut u64,
+    _cap: i32,
+) -> i32 {
+    0
+}
+pub(crate) fn p2d_overlap_box_raw(
+    _center: [f32; 2],
+    _half_extents: [f32; 2],
+    _angle_rad: f32,
+    _layer_mask: u32,
+    _sensor_mode: i32,
+    _exclude_entity: u64,
+    _out_ptr: *mut u64,
+    _cap: i32,
+) -> i32 {
+    0
+}
+pub(crate) fn p2d_overlap_capsule_raw(
+    _p0: [f32; 2],
+    _p1: [f32; 2],
+    _radius: f32,
+    _layer_mask: u32,
+    _sensor_mode: i32,
+    _exclude_entity: u64,
     _out_ptr: *mut u64,
     _cap: i32,
 ) -> i32 {
