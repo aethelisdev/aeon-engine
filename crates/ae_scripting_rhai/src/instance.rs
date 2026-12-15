@@ -247,6 +247,7 @@ impl ScriptInstance for RhaiInstance {
     fn clear_frame_shadows(&mut self) {
         if let Ok(mut guard) = self.sink.lock() {
             guard.clear_physics_2d_shadow();
+            guard.clear_sprite_shadow();
         }
     }
 

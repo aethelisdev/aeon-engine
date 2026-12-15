@@ -9,6 +9,7 @@ mod helpers;
 mod input_names;
 mod physics_2d;
 mod physics_2d_ext;
+mod sprite;
 mod transforms;
 mod types_reg;
 
@@ -16,7 +17,7 @@ use rhai::Engine;
 
 /// Registers all Aeon custom value types (`Vec2`, `Vec3`, `EntityHandle`, `BatchTransform`, `ColorRgba`,
 /// `EntityGuid`, `AssetPath`, `EnumValue`, `RaycastHit`, `RaycastHit2D`), transform/hierarchy functions, physics,
-/// 2D physics, input, audio, UI, timers, signals, animator controls, cross-script calls, and logging on `engine`.
+/// 2D physics, 2D sprite controls, input, audio, UI, timers, signals, animator controls, cross-script calls, and logging on `engine`.
 pub fn register_aeon_api(engine: &mut Engine) {
     types_reg::register_types(engine);
     transforms::register_transforms(engine);
@@ -24,4 +25,5 @@ pub fn register_aeon_api(engine: &mut Engine) {
     animator::register_animator(engine);
     physics_2d::register_physics_2d(engine);
     physics_2d_ext::register_physics_2d_ext(engine);
+    sprite::register_sprite(engine);
 }

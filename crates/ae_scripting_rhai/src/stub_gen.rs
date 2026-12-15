@@ -183,6 +183,31 @@ fn montage_stop(entity, montage_name, blend_out) {}
 fn anim_set_warp_target(entity, target_name, pos_vec3, qx, qy, qz, qw) {}
 fn anim_clear_warp_target(entity, target_name) {}
 
+// --- 2D Sprite Renderer Controls ---
+fn sprite_set_enabled(entity, enabled) {}
+fn sprite_get_enabled(entity) {}
+fn sprite_set_texture(entity, asset_path) {}
+fn sprite_get_texture_id(entity) {}
+fn sprite_set_size(entity, w, h) {}
+fn sprite_get_size(entity) {}
+fn sprite_set_draw_mode(entity, mode_or_sliced_borders) {}
+fn sprite_get_draw_mode(entity) {}
+fn sprite_get_sliced_borders(entity) {}
+fn sprite_set_tint(entity, r, g, b, a) {}
+fn sprite_get_tint(entity) {}
+fn sprite_set_flip_x(entity, flip) {}
+fn sprite_get_flip_x(entity) {}
+fn sprite_set_flip_y(entity, flip) {}
+fn sprite_get_flip_y(entity) {}
+fn sprite_set_flip(entity, flip_x, flip_y) {}
+fn sprite_set_sorting_layer(entity, layer) {}
+fn sprite_get_sorting_layer(entity) {}
+fn sprite_set_order_in_layer(entity, order) {}
+fn sprite_get_order_in_layer(entity) {}
+fn sprite_set_sorting(entity, layer, order) {}
+fn sprite_set_uv_rect(entity, u0, v0, u1, v1) {}
+fn sprite_get_uv_rect(entity) {}
+
 // --- Signals & Deterministic Timers ---
 fn send_signal(target_entity, signal_name, p0, p1, p2, p3) {}
 fn broadcast_signal(signal_name, p0, p1, p2, p3) {}

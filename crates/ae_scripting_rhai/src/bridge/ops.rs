@@ -5,12 +5,14 @@
 //! sink flushing directly onto [`ae_scripting::ScriptHostContext`].
 
 use super::physics_2d::RhaiPhysics2DQuery;
+use super::sprite::RhaiSpriteQuery;
 use crate::timers::{RhaiTimerAction, RhaiTimerRegistry};
 use crate::types::{BatchTransform, RhaiRaycastHit, RhaiRaycastHit2D};
 use ae_input::{KeyCode, MouseButton};
-use ae_plugin_api::ScriptPropertyValue;
+use ae_plugin_api::{ScriptPropertyValue, SpriteDrawMode};
 use ae_scripting::{
     Physics2DScriptCommand, Physics2DWriteShadow, ScriptHostContext, ScriptLogLevel,
+    SpriteScriptCommand, SpriteWriteShadow,
 };
 
 /// Selector for [`RhaiHostQuery::ActionState`].
@@ -191,6 +193,8 @@ pub enum RhaiDeferredOp {
     AnimClearWarpTarget { entity_bits: u64, target: String },
     /// Deferred 2D physics command routed into [`ae_scripting::ExtensionCommandQueue`].
     Physics2D(Physics2DScriptCommand),
+    /// Deferred `SpriteRenderer` command routed into [`ae_scripting::ExtensionCommandQueue`].
+    Sprite(SpriteScriptCommand),
 }
 
 /// Synchronous read query, reserved entity spawn, or cross-script call issued to host context.
@@ -280,6 +284,7 @@ pub enum RhaiHostQuery {
         state_name: String,
     },
     Physics2D(RhaiPhysics2DQuery),
+    Sprite(RhaiSpriteQuery),
 }
 
 /// Typed host response returned synchronously over the scoped query channel.
@@ -303,6 +308,8 @@ pub enum RhaiHostQueryResult {
         truncated: bool,
     },
     OptBool(Option<bool>),
+    OptInt(Option<i32>),
+    OptSpriteDrawMode(Option<SpriteDrawMode>),
     Raycast(RhaiRaycastHit),
     Raycast2D(RhaiRaycastHit2D),
     Property(Option<ScriptPropertyValue>),
@@ -315,6 +322,7 @@ pub struct RhaiCommandSink {
     ops: Vec<RhaiDeferredOp>,
     timer_actions: Vec<RhaiTimerAction>,
     physics_2d_shadow: Physics2DWriteShadow,
+    sprite_shadow: SpriteWriteShadow,
     overlap_last_total_count: u32,
     overlap_last_truncated: bool,
 }
@@ -322,8 +330,10 @@ pub struct RhaiCommandSink {
 impl RhaiCommandSink {
     /// Buffers one deferred operation for causal flushing onto [`ScriptHostContext`].
     pub fn push(&mut self, op: RhaiDeferredOp) {
-        if let RhaiDeferredOp::Physics2D(ref cmd) = op {
-            self.physics_2d_shadow.record_command(cmd);
+        match op {
+            RhaiDeferredOp::Physics2D(ref cmd) => self.physics_2d_shadow.record_command(cmd),
+            RhaiDeferredOp::Sprite(ref cmd) => self.sprite_shadow.record_command(cmd),
+            _ => {}
         }
         self.ops.push(op);
     }
@@ -360,6 +370,16 @@ impl RhaiCommandSink {
     /// Clears the per-tick 2D physics write-through shadow after tick flush or mode reset.
     pub fn clear_physics_2d_shadow(&mut self) {
         self.physics_2d_shadow.clear();
+    }
+
+    /// Returns mutable access to the per-lane sprite write-through shadow.
+    pub fn sprite_shadow_mut(&mut self) -> &mut SpriteWriteShadow {
+        &mut self.sprite_shadow
+    }
+
+    /// Clears the per-tick sprite write-through shadow after tick flush or mode reset.
+    pub fn clear_sprite_shadow(&mut self) {
+        self.sprite_shadow.clear();
     }
 
     /// Buffers a closure/named-function timer registration or cancellation for [`RhaiTimerRegistry`].
@@ -614,5 +634,6 @@ fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
             ctx.anim_clear_warp_target(entity_bits, t_sym);
         }
         RhaiDeferredOp::Physics2D(cmd) => ctx.push_extension_command(cmd),
+        RhaiDeferredOp::Sprite(cmd) => ctx.push_extension_command(cmd),
     }
 }

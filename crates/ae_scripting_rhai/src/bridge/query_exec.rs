@@ -8,10 +8,11 @@ use super::ops::{
     ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
 };
 use super::physics_2d::resolve_p2d_query;
+use super::sprite::resolve_sprite_query;
 use crate::timers::{RhaiTimerAction, RhaiTimerTarget};
 use crate::types::{BatchTransform, EntityHandle, RhaiRaycastHit, RhaiTimeSnapshot, RhaiVec3};
 use ae_plugin_api::EntityGuid;
-use ae_scripting::{Physics2DWriteShadow, ScriptHostContext, SymbolId};
+use ae_scripting::{Physics2DWriteShadow, ScriptHostContext, SpriteWriteShadow, SymbolId};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -79,6 +80,18 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "closest_point_2d",
     "distance_2d",
     "is_touching_2d",
+    "sprite_set_texture",
+    "sprite_get_enabled",
+    "sprite_get_texture_id",
+    "sprite_get_size",
+    "sprite_get_draw_mode",
+    "sprite_get_sliced_borders",
+    "sprite_get_tint",
+    "sprite_get_flip_x",
+    "sprite_get_flip_y",
+    "sprite_get_sorting_layer",
+    "sprite_get_order_in_layer",
+    "sprite_get_uv_rect",
 ];
 
 /// Returns `true` when Rhai source `script_src` references any synchronous host query, spawn, or
@@ -483,6 +496,13 @@ fn execute_host_query(
         } => RhaiHostQueryResult::Bool(ctx.anim_is_in_state(entity_bits, layer_id, &state_name)),
         RhaiHostQuery::Physics2D(p2d) => {
             resolve_p2d_query(p2d, ctx, &mut Physics2DWriteShadow::default())
+        }
+        RhaiHostQuery::Sprite(sq) => {
+            if let Ok(mut guard) = sink.lock() {
+                resolve_sprite_query(sq, ctx, guard.sprite_shadow_mut())
+            } else {
+                resolve_sprite_query(sq, ctx, &mut SpriteWriteShadow::default())
+            }
         }
     }
 }
