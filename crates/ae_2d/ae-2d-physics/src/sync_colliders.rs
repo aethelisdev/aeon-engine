@@ -7,13 +7,19 @@ use std::collections::BTreeMap;
 
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    Collider2D, ColliderMaterial2D, ColliderShape2D, Parent, Physics2DSettings, RigidBody2D,
+    Collider2D, ColliderMaterial2D, ColliderShape2D, Effector2D, EffectorKind2D, Parent,
+    Physics2DSettings, RigidBody2D,
 };
 use glam::Vec2;
-use rapier2d::prelude::{ColliderBuilder, ColliderHandle, Pose, RigidBodyHandle, Rot2};
+use rapier2d::prelude::{
+    ActiveHooks, ColliderBuilder, ColliderHandle, Pose, RigidBodyHandle, Rot2,
+};
 
 use crate::broadphase::collision_groups_for_collider;
 use crate::determinism::sincos_f32;
+use crate::hooks::{
+    ConveyorSurfaceConfig2D, OneWaySurfaceConfig2D, PhysicsHooks2D, enable_collider_hook_flags,
+};
 use crate::materials::{
     MaterialBinding2D, apply_material_to_collider, configure_collider_material,
 };
@@ -42,11 +48,13 @@ struct ColliderSyncDesc<'a> {
     target_pose: Pose,
     local_bits: Pose2Bits,
     effective_material_override: Option<ColliderMaterial2D>,
+    effector: Option<Effector2D>,
 }
 
 impl Physics2DWorld {
     pub(crate) fn remove_single_collider(&mut self, entity_bits: u64) {
         if let Some(meta) = self.ecs_sync.entity_to_collider.remove(&entity_bits) {
+            self.hooks.remove_collider(meta.handle);
             self.ecs_sync
                 .collider_to_entity
                 .remove(&meta.handle.into_raw_parts());
@@ -109,6 +117,7 @@ impl Physics2DWorld {
                 .check_and_update(entity_bits, tf.scale);
             let local_bits =
                 Pose2Bits::from_pose(target_pose.translation, target_pose.rotation.angle());
+            let effector = ecs.get_copied::<Effector2D>(entity).ok();
 
             let mut desc = ColliderSyncDesc {
                 entity_bits,
@@ -123,6 +132,7 @@ impl Physics2DWorld {
                 target_pose,
                 local_bits,
                 effective_material_override,
+                effector,
             };
 
             if matches!(col_comp.shape, ColliderShape2D::CompositeGrid { .. }) {
@@ -190,6 +200,14 @@ impl Physics2DWorld {
             self.ecs_sync
                 .collider_to_entity
                 .insert(h.into_raw_parts(), entity_bits);
+            sync_collider_hooks(
+                &mut self.hooks,
+                &mut self.collider_set,
+                h,
+                col_cfg.layer,
+                col_cfg.is_sensor,
+                desc.effector,
+            );
             if desc.parent_handle.is_none() {
                 self.ecs_sync.scratch_moved_colliders.push(h);
             }
@@ -238,6 +256,14 @@ impl Physics2DWorld {
         self.ecs_sync
             .collider_to_entity
             .insert(handle.into_raw_parts(), desc.entity_bits);
+        sync_collider_hooks(
+            &mut self.hooks,
+            &mut self.collider_set,
+            handle,
+            effective_col.layer,
+            effective_col.is_sensor,
+            desc.effector,
+        );
         self.ecs_sync.entity_to_collider.insert(
             desc.entity_bits,
             ColliderMeta2D {
@@ -327,6 +353,58 @@ impl Physics2DWorld {
             meta.filter_override = effective_col.filter_override;
             meta.last_local_pose = desc.local_bits;
         }
+        sync_collider_hooks(
+            &mut self.hooks,
+            &mut self.collider_set,
+            handle,
+            effective_col.layer,
+            effective_col.is_sensor,
+            desc.effector,
+        );
+    }
+}
+
+fn sync_collider_hooks(
+    hooks: &mut PhysicsHooks2D,
+    collider_set: &mut rapier2d::prelude::ColliderSet,
+    handle: ColliderHandle,
+    layer: u8,
+    is_sensor: bool,
+    effector: Option<Effector2D>,
+) {
+    let raw = handle.into_raw_parts();
+    hooks.collider_layers.insert(raw, layer);
+    hooks.oneway_surfaces.remove(&raw);
+    hooks.conveyor_surfaces.remove(&raw);
+
+    let Some(eff) = effector else {
+        return;
+    };
+    if !eff.enabled || is_sensor {
+        return;
+    }
+    match eff.kind {
+        EffectorKind2D::PlatformOneWay { .. } => {
+            if let Some(cfg) = OneWaySurfaceConfig2D::from_effector(&eff) {
+                hooks.oneway_surfaces.insert(raw, cfg);
+                enable_collider_hook_flags(
+                    collider_set,
+                    handle,
+                    ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::MODIFY_SOLVER_CONTACTS,
+                );
+            }
+        }
+        EffectorKind2D::SurfaceConveyor { .. } => {
+            if let Some(cfg) = ConveyorSurfaceConfig2D::from_effector(&eff) {
+                hooks.conveyor_surfaces.insert(raw, cfg);
+                enable_collider_hook_flags(
+                    collider_set,
+                    handle,
+                    ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::MODIFY_SOLVER_CONTACTS,
+                );
+            }
+        }
+        _ => {}
     }
 }
 

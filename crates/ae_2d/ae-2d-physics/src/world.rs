@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-use ae_plugin_api::{Collider2D, RigidBody2D, RigidBodyType2D};
+use ae_ecs::World;
+use ae_plugin_api::{Collider2D, Physics2DSettings, RigidBody2D, RigidBodyType2D};
 use glam::Vec2;
 use rapier2d::prelude::*;
 
+use crate::effectors::apply_volume_effectors;
+use crate::hooks::PhysicsHooks2D;
+use crate::joints::update_joint_reactions_and_breakages;
 use crate::shapes::build_rapier_shape;
 use crate::sync_state::EcsSyncState2D;
 
@@ -36,6 +40,8 @@ pub struct Physics2DWorld {
     pub soft_body_set: SoftBodySet,
     /// Continuous collision detection (CCD) solver.
     pub ccd_solver: CCDSolver,
+    /// Active contact/one-way/conveyor/ignore `PhysicsHooks` handler keyed by generational handles.
+    pub hooks: PhysicsHooks2D,
     /// Retained ECS mapping tables, pose interpolation history, pending joints, and FIFO commands.
     pub ecs_sync: EcsSyncState2D,
 }
@@ -62,6 +68,7 @@ impl Physics2DWorld {
             multibody_joint_set: MultibodyJointSet::new(),
             soft_body_set: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
+            hooks: PhysicsHooks2D::default(),
             ecs_sync: EcsSyncState2D::default(),
         }
     }
@@ -73,8 +80,8 @@ impl Physics2DWorld {
         }
 
         self.snapshot_prev_interp_poses();
-        self.integration_parameters.dt = dt.min(0.1); // Clamp to prevent numerical explosion
-        let physics_hooks = ();
+        let step_dt = dt.min(0.1);
+        self.integration_parameters.dt = step_dt;
         let event_handler = ();
 
         self.physics_pipeline.step(
@@ -89,13 +96,14 @@ impl Physics2DWorld {
             &mut self.multibody_joint_set,
             &mut self.soft_body_set,
             &mut self.ccd_solver,
-            &physics_hooks,
+            &self.hooks,
             &event_handler,
         );
+        self.hooks.tick_drop_through(step_dt);
         self.snapshot_curr_interp_poses();
     }
 
-    /// Steps the physics simulation across `settings.substeps` deterministic pipeline subdivisions.
+    /// Steps the physics simulation across `substeps` deterministic pipeline subdivisions.
     pub fn step_with_substeps(&mut self, dt: f32, substeps: u32) {
         if !dt.is_finite() || dt <= 0.0 {
             return;
@@ -106,7 +114,6 @@ impl Physics2DWorld {
 
         self.snapshot_prev_interp_poses();
         self.integration_parameters.dt = sub_dt;
-        let physics_hooks = ();
         let event_handler = ();
 
         for _ in 0..count {
@@ -122,11 +129,27 @@ impl Physics2DWorld {
                 &mut self.multibody_joint_set,
                 &mut self.soft_body_set,
                 &mut self.ccd_solver,
-                &physics_hooks,
+                &self.hooks,
                 &event_handler,
             );
+            self.hooks.tick_drop_through(sub_dt);
         }
         self.snapshot_curr_interp_poses();
+    }
+
+    /// Steps full ECS-linked 2D physics (volume effectors, hooks, substeps, joint reactions & breaks).
+    pub fn step_ecs(&mut self, ecs: &mut World, settings: &Physics2DSettings, dt: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        self.apply_settings(settings);
+        let count = settings.substeps.max(1);
+        let clamped_dt = dt.min(0.1);
+        let sub_dt = clamped_dt / (count as f32);
+
+        apply_volume_effectors(self, ecs, clamped_dt);
+        self.step_with_substeps(clamped_dt, count);
+        update_joint_reactions_and_breakages(self, ecs, sub_dt);
     }
 
     /// Registers a pure ECS rigid body into the simulation world, returning its assigned `RigidBodyHandle`.

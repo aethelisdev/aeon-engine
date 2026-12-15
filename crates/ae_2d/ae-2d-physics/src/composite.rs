@@ -52,6 +52,7 @@ impl CompositeGridCache2D {
         let handles: Vec<ColliderHandle> =
             self.chunks.values().map(|e| e.collider_handle).collect();
         for handle in handles {
+            world.hooks.remove_collider(handle);
             world.collider_set.remove(
                 handle,
                 &mut world.island_manager,
@@ -151,6 +152,7 @@ impl CompositeGridCache2D {
             .collect();
         for key in stale_keys {
             if let Some(entry) = self.chunks.remove(&key) {
+                world.hooks.remove_collider(entry.collider_handle);
                 world.collider_set.remove(
                     entry.collider_handle,
                     &mut world.island_manager,
@@ -181,6 +183,7 @@ impl CompositeGridCache2D {
             }
 
             if let Some(prev) = self.chunks.remove(&chunk_coord) {
+                world.hooks.remove_collider(prev.collider_handle);
                 world.collider_set.remove(
                     prev.collider_handle,
                     &mut world.island_manager,

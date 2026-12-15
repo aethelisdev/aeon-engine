@@ -107,6 +107,34 @@ pub enum PhysicsCommand2D {
         /// Angular impulse in N·m·s.
         impulse: f32,
     },
+    /// Updates a `JointKind2D::Target` world target anchor in place and wakes the attached body.
+    SetTargetJoint {
+        /// Joint owner entity packed 64-bit ID.
+        entity_bits: u64,
+        /// New world-space target coordinate.
+        target: Vec2,
+    },
+    /// Enables or disables a persistent collision-ignore relationship between two collider entities.
+    IgnoreCollision {
+        /// First entity packed 64-bit ID.
+        entity_a_bits: u64,
+        /// Second entity packed 64-bit ID.
+        entity_b_bits: u64,
+        /// When true, contacts between A and B are suppressed in `PhysicsHooks::filter_contact_pair`.
+        ignore: bool,
+    },
+    /// Temporarily passes an entity's colliders through `PlatformOneWay` surfaces for `duration_secs`.
+    SetDropThrough {
+        /// Dropping entity packed 64-bit ID.
+        entity_bits: u64,
+        /// Drop-through window in seconds (`<= 0.0` clears active drop-through).
+        duration_secs: f32,
+    },
+    /// Explicitly removes/breaks an active joint by owner entity.
+    BreakJoint {
+        /// Joint owner entity packed 64-bit ID.
+        entity_bits: u64,
+    },
 }
 
 /// Applies a single queued [`PhysicsCommand2D`] onto `world`, collecting any teleported collider handles
@@ -281,6 +309,83 @@ pub fn execute_physics_command(
                 rb.apply_torque_impulse(impulse, impulse != 0.0);
             }
         }
+        PhysicsCommand2D::SetTargetJoint {
+            entity_bits,
+            target,
+        } => {
+            world.ecs_sync.joints.set_target_anchor_in_place(
+                &mut world.impulse_joint_set,
+                &mut world.rigid_body_set,
+                entity_bits,
+                target,
+            );
+        }
+        PhysicsCommand2D::IgnoreCollision {
+            entity_a_bits,
+            entity_b_bits,
+            ignore,
+        } => {
+            apply_ignore_collision(world, entity_a_bits, entity_b_bits, ignore);
+        }
+        PhysicsCommand2D::SetDropThrough {
+            entity_bits,
+            duration_secs,
+        } => {
+            apply_drop_through(world, entity_bits, duration_secs);
+        }
+        PhysicsCommand2D::BreakJoint { entity_bits } => {
+            world.ecs_sync.joints.manually_broken.insert(entity_bits);
+            world
+                .ecs_sync
+                .joints
+                .remove_joint(&mut world.impulse_joint_set, entity_bits);
+        }
+    }
+}
+
+fn collect_entity_colliders(world: &Physics2DWorld, entity_bits: u64) -> Vec<ColliderHandle> {
+    let mut handles = Vec::new();
+    if let Some(col) = world.ecs_sync.collider_handle(entity_bits) {
+        handles.push(col);
+    }
+    if let Some(cache) = world.ecs_sync.composite_caches.get(&entity_bits) {
+        handles.extend(cache.chunk_handles());
+    }
+    if let Some(rb_handle) = world.ecs_sync.body_handle(entity_bits)
+        && let Some(rb) = world.rigid_body_set.get(rb_handle)
+    {
+        for &ch in rb.colliders() {
+            if !handles.contains(&ch) {
+                handles.push(ch);
+            }
+        }
+    }
+    handles
+}
+
+fn apply_ignore_collision(
+    world: &mut Physics2DWorld,
+    entity_a_bits: u64,
+    entity_b_bits: u64,
+    ignore: bool,
+) {
+    let cols_a = collect_entity_colliders(world, entity_a_bits);
+    let cols_b = collect_entity_colliders(world, entity_b_bits);
+    for col_a in cols_a {
+        for &col_b in &cols_b {
+            world
+                .hooks
+                .set_pair_ignored(&mut world.collider_set, col_a, col_b, ignore);
+        }
+    }
+}
+
+fn apply_drop_through(world: &mut Physics2DWorld, entity_bits: u64, duration_secs: f32) {
+    let cols = collect_entity_colliders(world, entity_bits);
+    for col in cols {
+        world
+            .hooks
+            .set_drop_through(&mut world.collider_set, col, duration_secs);
     }
 }
 

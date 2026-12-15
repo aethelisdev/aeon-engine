@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::PhysicsCommand2D;
 use crate::composite::CompositeGridCache2D;
+use crate::joints::JointSystem2D;
 use crate::materials::MaterialBinding2D;
 use crate::pose_tracker::{Pose2Bits, VisualPoseTracker2D};
 use crate::shapes::ShapeScaleCache2D;
@@ -78,6 +79,8 @@ pub struct EcsSyncState2D {
     pub pending_joints: BTreeMap<u64, PendingJointEntry2D>,
     /// Joints whose rigid body endpoints have been resolved cleanly.
     pub resolved_joints: BTreeMap<u64, ResolvedJointLink2D>,
+    /// Materialized Rapier2D impulse joints, sentinel anchor, and break events.
+    pub joints: JointSystem2D,
     /// Snapshot of the last applied global 32x32 broad-phase layer collision matrix.
     pub last_layer_matrix: Option<[u32; PHYSICS_2D_LAYER_COUNT]>,
     /// FIFO command queue consumed deterministically before physics steps.
@@ -126,6 +129,7 @@ impl EcsSyncState2D {
         self.shear_warned_entities.clear();
         self.pending_joints.clear();
         self.resolved_joints.clear();
+        self.joints.clear();
         self.last_layer_matrix = None;
         self.command_queue.clear();
         self.teleport_count = 0;

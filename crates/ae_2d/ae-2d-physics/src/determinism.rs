@@ -49,3 +49,17 @@ pub fn atan2_f32(y: f32, x: f32) -> f32 {
 pub fn sqrt_f32(x: f32) -> f32 {
     libm::sqrtf(x)
 }
+
+/// Computes `acos(x)` using software `libm` for cross-architecture bit consistency.
+#[must_use]
+#[inline]
+pub fn acos_f32(x: f32) -> f32 {
+    libm::acosf(x)
+}
+
+/// Computes `base^exp` using software `libm` for cross-architecture bit consistency.
+#[must_use]
+#[inline]
+pub fn pow_f32(base: f32, exp: f32) -> f32 {
+    libm::powf(base, exp)
+}

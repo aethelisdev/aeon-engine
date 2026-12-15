@@ -58,6 +58,7 @@ impl Physics2DWorld {
         self.sync_colliders_ecs(ecs, settings, matrix_changed);
         self.reapply_body_mass_overrides(ecs);
         self.sync_joints_ecs(ecs);
+        crate::joints::sync_materialized_joints(self, ecs);
         self.flush_queued_commands_internal();
 
         if settings.auto_sync_transforms {
@@ -151,6 +152,9 @@ impl Physics2DWorld {
             }
         }
         for &bits in &to_remove {
+            self.ecs_sync
+                .joints
+                .remove_joint(&mut self.impulse_joint_set, bits);
             if let Some(rb_handle) = self.ecs_sync.entity_to_body.remove(&bits) {
                 self.ecs_sync
                     .body_to_entity
