@@ -316,11 +316,13 @@ fn test_wheel_mass_independence_target_wake_up_and_joint_suite() {
     phys.ecs_sync
         .enqueue_command(PhysicsCommand2D::SetTargetJoint {
             entity_bits: sleeper.to_bits().get(),
+            slot_token: 0,
             target: Vec2::new(6.0, 12.0),
         });
     phys.ecs_sync
         .enqueue_command(PhysicsCommand2D::SetTargetJoint {
             entity_bits: sleeper.to_bits().get(),
+            slot_token: 0,
             target: Vec2::new(f32::NAN, 0.0),
         });
     phys.flush_commands(true);

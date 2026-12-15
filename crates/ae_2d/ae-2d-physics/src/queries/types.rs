@@ -15,6 +15,32 @@ use crate::sync::state::EcsSyncState2D;
 
 const RAD_TO_DEG: f32 = 180.0 / core::f32::consts::PI;
 
+/// Tri-state sensor eligibility policy for 2D spatial casts and overlaps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum QuerySensorMode2D {
+    /// Match only non-sensor solid colliders (`!col.is_sensor()`).
+    #[default]
+    SolidsOnly = 0,
+    /// Match both solid colliders and sensor triggers.
+    All = 1,
+    /// Match only sensor trigger colliders (`col.is_sensor()`).
+    SensorsOnly = 2,
+}
+
+impl QuerySensorMode2D {
+    /// Decodes a raw ABI integer into [`QuerySensorMode2D`] (`0=SolidsOnly`, `1=All`, `2=SensorsOnly`).
+    #[must_use]
+    pub const fn from_raw(raw: u32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::SolidsOnly),
+            1 => Some(Self::All),
+            2 => Some(Self::SensorsOnly),
+            _ => None,
+        }
+    }
+}
+
 /// Filter controlling layer masks, trigger inclusion, start-in-collider behavior, and normal arcs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactFilter2D {
@@ -22,6 +48,8 @@ pub struct ContactFilter2D {
     pub layer_mask: u32,
     /// Overrides `Physics2DSettings::queries_hit_triggers` when `Some(...)`.
     pub use_triggers: Option<bool>,
+    /// Explicit tri-state sensor policy (`SolidsOnly | All | SensorsOnly`), superseding `use_triggers` when set.
+    pub sensor_mode: Option<QuerySensorMode2D>,
     /// Overrides `Physics2DSettings::queries_start_in_colliders` when `Some(...)`.
     pub start_in_colliders: Option<bool>,
     /// Optional minimum outward world contact normal angle in degrees (`[0, 360)`).
@@ -45,6 +73,7 @@ impl Default for ContactFilter2D {
         Self {
             layer_mask: u32::MAX,
             use_triggers: None,
+            sensor_mode: None,
             start_in_colliders: None,
             min_normal_angle_deg: None,
             max_normal_angle_deg: None,
@@ -71,7 +100,25 @@ impl ContactFilter2D {
     #[must_use]
     #[inline]
     pub fn effective_use_triggers(&self, settings: &Physics2DSettings) -> bool {
-        self.use_triggers.unwrap_or(settings.queries_hit_triggers)
+        match self.sensor_mode {
+            Some(QuerySensorMode2D::SolidsOnly) => false,
+            Some(QuerySensorMode2D::All | QuerySensorMode2D::SensorsOnly) => true,
+            None => self.use_triggers.unwrap_or(settings.queries_hit_triggers),
+        }
+    }
+
+    /// Resolves effective tri-state sensor filtering mode against `settings`.
+    #[must_use]
+    #[inline]
+    pub fn effective_sensor_mode(&self, settings: &Physics2DSettings) -> QuerySensorMode2D {
+        if let Some(mode) = self.sensor_mode {
+            return mode;
+        }
+        if self.effective_use_triggers(settings) {
+            QuerySensorMode2D::All
+        } else {
+            QuerySensorMode2D::SolidsOnly
+        }
     }
 
     /// Resolves whether queries starting inside colliders may return hits against `settings`.
@@ -126,8 +173,12 @@ impl ContactFilter2D {
         if !col.is_enabled() {
             return false;
         }
-        if col.is_sensor() && !self.effective_use_triggers(settings) {
-            return false;
+        match self.effective_sensor_mode(settings) {
+            QuerySensorMode2D::SolidsOnly if col.is_sensor() => return false,
+            QuerySensorMode2D::SensorsOnly if !col.is_sensor() => return false,
+            QuerySensorMode2D::SolidsOnly
+            | QuerySensorMode2D::All
+            | QuerySensorMode2D::SensorsOnly => {}
         }
         let layer = hooks
             .collider_layers

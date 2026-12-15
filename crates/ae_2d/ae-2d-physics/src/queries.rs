@@ -10,5 +10,6 @@ pub mod spatial;
 pub mod types;
 
 pub use types::{
-    ContactFilter2D, ContactInfo2D, DistanceResult2D, Hit2D, OverlapHit2D, ShapeSweep2D,
+    ContactFilter2D, ContactInfo2D, DistanceResult2D, Hit2D, OverlapHit2D, QuerySensorMode2D,
+    ShapeSweep2D,
 };

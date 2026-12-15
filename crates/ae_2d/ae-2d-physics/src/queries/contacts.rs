@@ -10,6 +10,7 @@ use rapier2d::parry::query::{ClosestPoints, closest_points};
 use rapier2d::prelude::ColliderHandle;
 
 use crate::events::{build_collision_manifold_event, resolve_body_entity};
+use crate::hooks::normalize_collider_pair;
 use crate::queries::spatial::resolve_collider_entity;
 use crate::queries::types::{ContactFilter2D, ContactInfo2D, DistanceResult2D};
 use crate::world::Physics2DWorld;
@@ -79,6 +80,15 @@ impl Physics2DWorld {
         let Some(h_b) = self.ecs_sync.collider_handle(entity_b.to_bits().get()) else {
             return false;
         };
+        let Some(col_a) = self.collider_set.get(h_a) else {
+            return false;
+        };
+        let Some(col_b) = self.collider_set.get(h_b) else {
+            return false;
+        };
+        if !col_a.is_enabled() || !col_b.is_enabled() {
+            return false;
+        }
         if self
             .narrow_phase
             .contact_pair(h_a, h_b)
@@ -86,7 +96,12 @@ impl Physics2DWorld {
         {
             return true;
         }
-        self.narrow_phase.intersection_pair(h_a, h_b) == Some(true)
+        if self.narrow_phase.intersection_pair(h_a, h_b) == Some(true) {
+            return true;
+        }
+        let key = normalize_collider_pair(h_a, h_b);
+        self.ecs_sync.events.active_solid_contacts.contains(&key)
+            || self.ecs_sync.events.active_sensor_overlaps.contains(&key)
     }
 
     /// Returns `true` when `entity` is touching any collider accepted by `filter`.
@@ -114,6 +129,13 @@ impl Physics2DWorld {
         let Some(h_self) = self.ecs_sync.collider_handle(entity.to_bits().get()) else {
             return;
         };
+        if !self
+            .collider_set
+            .get(h_self)
+            .is_some_and(|c| c.is_enabled())
+        {
+            return;
+        }
 
         for pair in self.narrow_phase.contact_pairs_with(h_self) {
             if !pair.has_any_active_contact() {

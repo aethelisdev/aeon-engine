@@ -10,7 +10,7 @@ use rapier2d::parry::query::{ShapeCastOptions, intersection_test};
 use rapier2d::parry::shape::SharedShape;
 use rapier2d::prelude::{BoundingVolume, ColliderHandle, Pose, Ray, Rot2};
 
-use crate::determinism::sincos_f32;
+use crate::determinism::{atan2_f32, sincos_f32, sqrt_f32};
 use crate::events::resolve_body_entity;
 use crate::geometry::shapes::build_rapier_shape;
 use crate::queries::types::{ContactFilter2D, Hit2D, OverlapHit2D, ShapeSweep2D};
@@ -473,17 +473,18 @@ impl Physics2DWorld {
         out.into_iter().next()
     }
 
-    /// Appends all colliders overlapping `point` into `out`, sorted by `collider_entity`.
+    /// Appends all colliders overlapping `point` into `out`, sorted by `collider_entity`,
+    /// returning the total number of matched colliders without truncation.
     pub fn overlap_point_all_2d_into(
         &self,
         point: Vec2,
         filter: &ContactFilter2D,
         settings: &Physics2DSettings,
         out: &mut Vec<OverlapHit2D>,
-    ) {
+    ) -> usize {
         out.clear();
         if !point.x.is_finite() || !point.y.is_finite() {
-            return;
+            return 0;
         }
         let rapier_filter = filter.base_rapier_filter(settings);
         let pipeline = self.broad_phase.as_query_pipeline(
@@ -513,9 +514,11 @@ impl Physics2DWorld {
             }
         }
         out.sort_by_key(|h| h.collider_entity.to_bits().get());
+        out.len()
     }
 
-    /// Appends all colliders overlapping `shape` at `(position, angle_rad)` into `out`.
+    /// Appends all colliders overlapping `shape` at `(position, angle_rad)` into `out`,
+    /// sorted deterministically by ascending `collider_entity` without truncation.
     pub fn overlap_shape_2d_into(
         &self,
         shape: &ColliderShape2D,
@@ -524,13 +527,13 @@ impl Physics2DWorld {
         filter: &ContactFilter2D,
         settings: &Physics2DSettings,
         out: &mut Vec<OverlapHit2D>,
-    ) {
+    ) -> usize {
         out.clear();
         if !position.x.is_finite() || !position.y.is_finite() || !angle_rad.is_finite() {
-            return;
+            return 0;
         }
         let Ok(rapier_shape) = build_rapier_shape(shape, Vec2::ONE) else {
-            return;
+            return 0;
         };
         let (s, c) = sincos_f32(angle_rad);
         let pose = Pose::from_parts(position, Rot2::from_cos_sin_unchecked(c, s));
@@ -562,6 +565,7 @@ impl Physics2DWorld {
             }
         }
         out.sort_by_key(|h| h.collider_entity.to_bits().get());
+        out.len()
     }
 
     /// Zero-allocation helper checking all colliders overlapping a circle.
@@ -572,7 +576,7 @@ impl Physics2DWorld {
         filter: &ContactFilter2D,
         settings: &Physics2DSettings,
         out: &mut Vec<OverlapHit2D>,
-    ) {
+    ) -> usize {
         self.overlap_shape_2d_into(
             &ColliderShape2D::Circle {
                 radius,
@@ -583,7 +587,7 @@ impl Physics2DWorld {
             filter,
             settings,
             out,
-        );
+        )
     }
 
     /// Zero-allocation helper checking all colliders overlapping an oriented box.
@@ -595,7 +599,7 @@ impl Physics2DWorld {
         filter: &ContactFilter2D,
         settings: &Physics2DSettings,
         out: &mut Vec<OverlapHit2D>,
-    ) {
+    ) -> usize {
         self.overlap_shape_2d_into(
             &ColliderShape2D::Cuboid {
                 half_extents: [half_extents.x, half_extents.y],
@@ -606,7 +610,50 @@ impl Physics2DWorld {
             filter,
             settings,
             out,
-        );
+        )
+    }
+
+    /// Zero-allocation helper checking all colliders overlapping a world capsule segment `[p0, p1]`.
+    pub fn overlap_capsule_2d_into(
+        &self,
+        p0: Vec2,
+        p1: Vec2,
+        radius: f32,
+        filter: &ContactFilter2D,
+        settings: &Physics2DSettings,
+        out: &mut Vec<OverlapHit2D>,
+    ) -> usize {
+        out.clear();
+        if !p0.x.is_finite()
+            || !p0.y.is_finite()
+            || !p1.x.is_finite()
+            || !p1.y.is_finite()
+            || !radius.is_finite()
+            || radius <= 0.0
+        {
+            return 0;
+        }
+        let delta = p1 - p0;
+        let len_sq = delta.length_squared();
+        let center = (p0 + p1) * 0.5;
+        if len_sq <= 1e-12 {
+            return self.overlap_circle_2d_into(center, radius, filter, settings, out);
+        }
+        let half_height = 0.5 * sqrt_f32(len_sq);
+        let angle_rad = atan2_f32(delta.y, delta.x);
+        self.overlap_shape_2d_into(
+            &ColliderShape2D::Capsule {
+                half_height,
+                radius,
+                horizontal: true,
+                edge_radius: 0.0,
+            },
+            center,
+            angle_rad,
+            filter,
+            settings,
+            out,
+        )
     }
 }
 

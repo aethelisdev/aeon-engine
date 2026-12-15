@@ -15,12 +15,12 @@ use ae_plugin_api::{
 use glam::Vec2;
 use rapier2d::prelude::{
     ActiveEvents, Collider, ColliderHandle, ColliderSet, CollisionEvent, ContactForceEvent,
-    ContactPair, NarrowPhase, RigidBodyHandle, RigidBodySet,
+    ContactPair, NarrowPhase, RigidBody, RigidBodyHandle, RigidBodySet,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::hooks::normalize_collider_pair;
-use crate::sync::state::EcsSyncState2D;
+use crate::sync::state::{EcsSyncState2D, sorted_vec_contains};
 
 /// Generational contact/trigger pair identifier sorted canonically by `(index, generation)`.
 pub type RawColliderPairKey2D = ((u32, u32), (u32, u32));
@@ -69,6 +69,54 @@ pub struct Physics2DEventBatch {
 }
 
 impl PhysicsEventState2D {
+    /// Emits `CollisionExit2D` and `TriggerExit2D` for all active pairs referencing `handle`
+    /// before removing `handle` from persistent pair tracking (despawn cleanup).
+    pub fn emit_despawn_exits_and_remove(
+        &mut self,
+        collider_set: &ColliderSet,
+        collider_to_entity: &std::collections::BTreeMap<(u32, u32), u64>,
+        body_to_entity: &std::collections::BTreeMap<(u32, u32), u64>,
+        handle: ColliderHandle,
+    ) {
+        let raw = handle.into_raw_parts();
+        let solid_matches: Vec<RawColliderPairKey2D> = self
+            .active_solid_contacts
+            .iter()
+            .copied()
+            .filter(|&(a, b)| a == raw || b == raw)
+            .collect();
+        for key in solid_matches {
+            self.active_solid_contacts.remove(&key);
+            if let Some(pair_ev) = build_pair_event_from_raw_maps(
+                collider_set,
+                collider_to_entity,
+                body_to_entity,
+                key.0,
+                key.1,
+            ) {
+                self.collision_exit.push(CollisionExit2D(pair_ev));
+            }
+        }
+        let sensor_matches: Vec<RawColliderPairKey2D> = self
+            .active_sensor_overlaps
+            .iter()
+            .copied()
+            .filter(|&(a, b)| a == raw || b == raw)
+            .collect();
+        for key in sensor_matches {
+            self.active_sensor_overlaps.remove(&key);
+            if let Some(pair_ev) = build_pair_event_from_raw_maps(
+                collider_set,
+                collider_to_entity,
+                body_to_entity,
+                key.0,
+                key.1,
+            ) {
+                self.trigger_exit.push(TriggerExit2D(pair_ev));
+            }
+        }
+    }
+
     /// Purges all active contact and sensor overlap pairs referencing `handle`.
     pub fn remove_collider(&mut self, handle: ColliderHandle) {
         let raw = handle.into_raw_parts();
@@ -187,10 +235,17 @@ pub(crate) fn collect_step_events(
         force_rx,
         &mut staged,
     );
-    collect_trigger_events(collider_set, narrow_phase, sync, &mut staged);
+    collect_trigger_events(
+        rigid_body_set,
+        collider_set,
+        narrow_phase,
+        sync,
+        &mut staged,
+    );
 
     sync.events.active_solid_contacts = staged.active_solid_contacts;
     sync.events.active_sensor_overlaps = staged.active_sensor_overlaps;
+    sync.invalidated_passive_entities.clear();
     append_sorted(
         &mut staged.collision_enter,
         &mut sync.events.collision_enter,
@@ -242,7 +297,7 @@ fn collect_solid_events(
         ) else {
             continue;
         };
-        if col1.is_sensor() || col2.is_sensor() {
+        if !col1.is_enabled() || !col2.is_enabled() || col1.is_sensor() || col2.is_sensor() {
             continue;
         }
         let opted_in = col1
@@ -263,17 +318,36 @@ fn collect_solid_events(
         let key = normalize_collider_pair(pair.collider1, pair.collider2);
         staged.active_solid_contacts.insert(key);
         if sync.events.active_solid_contacts.contains(&key) {
-            staged.collision_stay.push(CollisionStay2D(manifold));
+            let rb_a = col1.parent().and_then(|h| rigid_body_set.get(h));
+            let rb_b = col2.parent().and_then(|h| rigid_body_set.get(h));
+            let passive_pair = is_passive_or_sleeping(rb_a) && is_passive_or_sleeping(rb_b);
+            let subscribed = !passive_pair
+                && sync.is_stay_pair_subscribed(
+                    manifold.collider_a.to_bits().get(),
+                    manifold.body_a.map(|b| b.to_bits().get()),
+                    manifold.collider_b.to_bits().get(),
+                    manifold.body_b.map(|b| b.to_bits().get()),
+                    false,
+                );
+            if subscribed {
+                staged.collision_stay.push(CollisionStay2D(manifold));
+            }
         } else {
             staged.collision_enter.push(CollisionEnter2D(manifold));
         }
     }
 
-    for key in sync
+    let prev_solid: Vec<RawColliderPairKey2D> = sync
         .events
         .active_solid_contacts
         .difference(&staged.active_solid_contacts)
-    {
+        .copied()
+        .collect();
+    for key in prev_solid {
+        if can_retain_passive_pair(rigid_body_set, collider_set, sync, key, false).is_some() {
+            staged.active_solid_contacts.insert(key);
+            continue;
+        }
         if let Some(pair_ev) = build_pair_event_from_raw(collider_set, sync, key.0, key.1) {
             staged.collision_exit.push(CollisionExit2D(pair_ev));
         }
@@ -325,6 +399,7 @@ fn collect_force_events(
 }
 
 fn collect_trigger_events(
+    rigid_body_set: &RigidBodySet,
     collider_set: &ColliderSet,
     narrow_phase: &NarrowPhase,
     sync: &EcsSyncState2D,
@@ -346,21 +421,91 @@ fn collect_trigger_events(
         };
         staged.active_sensor_overlaps.insert(key);
         if sync.events.active_sensor_overlaps.contains(&key) {
-            staged.trigger_stay.push(TriggerStay2D(pair_ev));
+            let subscribed = sync.is_stay_pair_subscribed(
+                pair_ev.collider_a.to_bits().get(),
+                pair_ev.body_a.map(|b| b.to_bits().get()),
+                pair_ev.collider_b.to_bits().get(),
+                pair_ev.body_b.map(|b| b.to_bits().get()),
+                true,
+            );
+            if subscribed {
+                staged.trigger_stay.push(TriggerStay2D(pair_ev));
+            }
         } else {
             staged.trigger_enter.push(TriggerEnter2D(pair_ev));
         }
     }
 
-    for key in sync
+    let prev_sensors: Vec<RawColliderPairKey2D> = sync
         .events
         .active_sensor_overlaps
         .difference(&staged.active_sensor_overlaps)
-    {
+        .copied()
+        .collect();
+    for key in prev_sensors {
+        if let Some(pair_ev) =
+            can_retain_passive_pair(rigid_body_set, collider_set, sync, key, true)
+        {
+            staged.active_sensor_overlaps.insert(key);
+            let subscribed = sync.is_stay_pair_subscribed(
+                pair_ev.collider_a.to_bits().get(),
+                pair_ev.body_a.map(|b| b.to_bits().get()),
+                pair_ev.collider_b.to_bits().get(),
+                pair_ev.body_b.map(|b| b.to_bits().get()),
+                true,
+            );
+            if subscribed {
+                staged.trigger_stay.push(TriggerStay2D(pair_ev));
+            }
+            continue;
+        }
         if let Some(pair_ev) = build_pair_event_from_raw(collider_set, sync, key.0, key.1) {
             staged.trigger_exit.push(TriggerExit2D(pair_ev));
         }
     }
+}
+
+#[inline]
+fn is_passive_or_sleeping(rb_opt: Option<&RigidBody>) -> bool {
+    rb_opt.is_none_or(|rb| rb.is_fixed() || rb.is_sleeping())
+}
+
+fn can_retain_passive_pair(
+    rigid_body_set: &RigidBodySet,
+    collider_set: &ColliderSet,
+    sync: &EcsSyncState2D,
+    key: RawColliderPairKey2D,
+    expect_sensor: bool,
+) -> Option<PairEvent2D> {
+    let h_a = ColliderHandle::from_raw_parts(key.0.0, key.0.1);
+    let h_b = ColliderHandle::from_raw_parts(key.1.0, key.1.1);
+    let col_a = collider_set.get(h_a)?;
+    let col_b = collider_set.get(h_b)?;
+    if !col_a.is_enabled() || !col_b.is_enabled() {
+        return None;
+    }
+    let has_sensor = col_a.is_sensor() || col_b.is_sensor();
+    if has_sensor != expect_sensor {
+        return None;
+    }
+    let rb_a = col_a.parent().and_then(|h| rigid_body_set.get(h));
+    let rb_b = col_b.parent().and_then(|h| rigid_body_set.get(h));
+    if !is_passive_or_sleeping(rb_a) || !is_passive_or_sleeping(rb_b) {
+        return None;
+    }
+    let pair_ev = build_pair_event_from_raw(collider_set, sync, key.0, key.1)?;
+    let is_invalidated = |col_ent: Entity, body_ent: Option<Entity>| {
+        sorted_vec_contains(&sync.invalidated_passive_entities, col_ent.to_bits().get())
+            || body_ent.is_some_and(|b| {
+                sorted_vec_contains(&sync.invalidated_passive_entities, b.to_bits().get())
+            })
+    };
+    if is_invalidated(pair_ev.collider_a, pair_ev.body_a)
+        || is_invalidated(pair_ev.collider_b, pair_ev.body_b)
+    {
+        return None;
+    }
+    Some(pair_ev)
 }
 
 /// Resolves canonical A/B entity endpoints and extracts up to 2 [`ContactPoint2D`] entries
@@ -459,18 +604,37 @@ fn build_pair_event_from_raw(
     raw_a: (u32, u32),
     raw_b: (u32, u32),
 ) -> Option<PairEvent2D> {
-    let ent_a_bits = sync.collider_to_entity.get(&raw_a).copied()?;
-    let ent_b_bits = sync.collider_to_entity.get(&raw_b).copied()?;
+    build_pair_event_from_raw_maps(
+        collider_set,
+        &sync.collider_to_entity,
+        &sync.body_to_entity,
+        raw_a,
+        raw_b,
+    )
+}
+
+fn build_pair_event_from_raw_maps(
+    collider_set: &ColliderSet,
+    collider_to_entity: &std::collections::BTreeMap<(u32, u32), u64>,
+    body_to_entity: &std::collections::BTreeMap<(u32, u32), u64>,
+    raw_a: (u32, u32),
+    raw_b: (u32, u32),
+) -> Option<PairEvent2D> {
+    let ent_a_bits = collider_to_entity.get(&raw_a).copied()?;
+    let ent_b_bits = collider_to_entity.get(&raw_b).copied()?;
     let col_a_ent = Entity::from_bits(ent_a_bits)?;
     let col_b_ent = Entity::from_bits(ent_b_bits)?;
     let h_a = ColliderHandle::from_raw_parts(raw_a.0, raw_a.1);
     let h_b = ColliderHandle::from_raw_parts(raw_b.0, raw_b.1);
-    let body_a = collider_set
-        .get(h_a)
-        .and_then(|c| resolve_body_entity(c, sync));
-    let body_b = collider_set
-        .get(h_b)
-        .and_then(|c| resolve_body_entity(c, sync));
+    let resolve_body = |col: &Collider| {
+        let rb_handle = col.parent()?;
+        body_to_entity
+            .get(&rb_handle.into_raw_parts())
+            .copied()
+            .and_then(Entity::from_bits)
+    };
+    let body_a = collider_set.get(h_a).and_then(resolve_body);
+    let body_b = collider_set.get(h_b).and_then(resolve_body);
 
     if ent_a_bits <= ent_b_bits {
         Some(PairEvent2D {

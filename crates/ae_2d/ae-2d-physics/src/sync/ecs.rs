@@ -15,12 +15,17 @@ use rapier2d::prelude::{
 };
 
 use crate::determinism::sincos_f32;
-use crate::sync::commands::execute_physics_command;
+use crate::joints::dynamic::remove_dynamic_joints_for_entity;
+use crate::sync::collider_control::mark_passive_contacts_invalidated;
+use crate::sync::commands::{command_phase_rank, execute_physics_command};
 use crate::sync::pose_tracker::InterpBodyPose2D;
 use crate::sync::scale_shear::{
     PlanarTransform2D, record_and_warn_shear_once, resolve_entity_planar_transform,
 };
-use crate::sync::state::{PendingJointEntry2D, ResolvedJointLink2D};
+use crate::sync::state::{
+    PendingJointEntry2D, ResolvedJointLink2D, SavedMassGuard2D, sorted_map_get, sorted_map_remove,
+    sorted_map_upsert, sorted_vec_remove_key,
+};
 use crate::world::Physics2DWorld;
 
 impl Physics2DWorld {
@@ -81,8 +86,12 @@ impl Physics2DWorld {
     fn flush_queued_commands_internal(&mut self) {
         let mut cmds = std::mem::take(&mut self.ecs_sync.command_queue);
         let mut moved = std::mem::take(&mut self.ecs_sync.scratch_moved_colliders);
-        while let Some(cmd) = cmds.pop_front() {
-            execute_physics_command(self, cmd, &mut moved);
+        if !cmds.is_empty() {
+            cmds.make_contiguous().sort_by_key(command_phase_rank);
+            while let Some(cmd) = cmds.pop_front() {
+                execute_physics_command(self, cmd, &mut moved);
+            }
+            self.ecs_sync.joints.finish_command_flush();
         }
         self.ecs_sync.command_queue = cmds;
         self.ecs_sync.scratch_moved_colliders = moved;
@@ -136,8 +145,13 @@ impl Physics2DWorld {
             if let Some(mut cache) = self.ecs_sync.composite_caches.remove(&bits) {
                 let handles: Vec<ColliderHandle> = cache.chunk_handles().collect();
                 for h in handles {
+                    self.ecs_sync.events.emit_despawn_exits_and_remove(
+                        &self.collider_set,
+                        &self.ecs_sync.collider_to_entity,
+                        &self.ecs_sync.body_to_entity,
+                        h,
+                    );
                     self.hooks.remove_collider(h);
-                    self.ecs_sync.events.remove_collider(h);
                     self.ecs_sync.collider_to_entity.remove(&h.into_raw_parts());
                 }
                 cache.clear_world(self);
@@ -157,6 +171,16 @@ impl Physics2DWorld {
             self.ecs_sync
                 .joints
                 .remove_joint(&mut self.impulse_joint_set, bits);
+            remove_dynamic_joints_for_entity(
+                &mut self.ecs_sync.joints,
+                &mut self.impulse_joint_set,
+                &mut self.rigid_body_set,
+                bits,
+            );
+            sorted_map_remove(&mut self.ecs_sync.disabled_mass_guards, bits);
+            sorted_map_remove(&mut self.ecs_sync.authored_additional_mprops, bits);
+            sorted_vec_remove_key(&mut self.ecs_sync.bodies_with_mass_override, bits);
+            sorted_vec_remove_key(&mut self.ecs_sync.invalidated_passive_entities, bits);
             if let Some(rb_handle) = self.ecs_sync.entity_to_body.remove(&bits) {
                 self.ecs_sync
                     .body_to_entity
@@ -181,6 +205,7 @@ impl Physics2DWorld {
     fn sync_rigid_bodies_ecs(&mut self, ecs: &World) {
         let mut active_entities = std::mem::take(&mut self.ecs_sync.scratch_children_queue);
         active_entities.clear();
+        self.ecs_sync.bodies_with_mass_override.clear();
         for (entity, _) in ecs.query::<(Entity, &RigidBody2D)>().iter() {
             active_entities.push(entity);
         }
@@ -193,6 +218,12 @@ impl Physics2DWorld {
             let vel_opt = ecs.get_copied::<Velocity2D>(entity).ok();
             let cf_opt = ecs.get_copied::<ConstantForce2D>(entity).ok();
             let entity_bits = entity.to_bits().get();
+            if rb_comp
+                .mass_override
+                .is_some_and(|m| m.is_finite() && m > 0.0)
+            {
+                self.ecs_sync.bodies_with_mass_override.push(entity_bits);
+            }
             let Some(tf) = resolve_entity_planar_transform(ecs, entity) else {
                 continue;
             };
@@ -346,6 +377,9 @@ impl Physics2DWorld {
             let body_angle = body.rotation().angle();
             apply_constant_force(body, cf, body_angle);
         }
+        if is_teleport {
+            mark_passive_contacts_invalidated(self, entity_bits);
+        }
     }
 
     fn reapply_body_mass_overrides(&mut self, ecs: &World) {
@@ -360,11 +394,9 @@ impl Physics2DWorld {
                 || rb_comp.center_of_mass_override.is_some()
                 || rb_comp.inertia_override.is_some();
             if !has_override {
+                sorted_map_remove(&mut self.ecs_sync.authored_additional_mprops, entity_bits);
                 continue;
             }
-            let Some(body) = self.rigid_body_set.get_mut(handle) else {
-                continue;
-            };
             let mass = rb_comp
                 .mass_override
                 .filter(|m| m.is_finite() && *m > 0.0)
@@ -377,7 +409,19 @@ impl Physics2DWorld {
                 .inertia_override
                 .filter(|i| i.is_finite() && *i >= 0.0)
                 .unwrap_or(0.0);
-            body.set_additional_mass_properties(MassProperties::new(com, mass, inertia), false);
+            let mprops = MassProperties::new(com, mass, inertia);
+            sorted_map_upsert(
+                &mut self.ecs_sync.authored_additional_mprops,
+                entity_bits,
+                SavedMassGuard2D::from_rapier(&mprops),
+            );
+            if sorted_map_get(&self.ecs_sync.disabled_mass_guards, entity_bits).is_some() {
+                continue;
+            }
+            let Some(body) = self.rigid_body_set.get_mut(handle) else {
+                continue;
+            };
+            body.set_additional_mass_properties(mprops, false);
         }
     }
 

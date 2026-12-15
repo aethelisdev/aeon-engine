@@ -6,6 +6,7 @@
 //! FIFO command execution, collider/body synchronization, and state caching.
 
 pub mod broadphase;
+pub mod collider_control;
 pub mod colliders;
 pub mod commands;
 pub mod ecs;

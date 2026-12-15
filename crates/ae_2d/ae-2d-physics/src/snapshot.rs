@@ -26,7 +26,7 @@ use crate::kcc::KccPlatformState2D;
 use crate::sync::commands::PhysicsCommand2D;
 use crate::sync::pose_tracker::VisualPoseTracker2D;
 use crate::sync::state::{
-    ColliderMeta2D, EcsSyncState2D, PendingJointEntry2D, ResolvedJointLink2D,
+    ColliderMeta2D, EcsSyncState2D, PendingJointEntry2D, ResolvedJointLink2D, SavedMassGuard2D,
 };
 use crate::world::Physics2DWorld;
 
@@ -97,6 +97,14 @@ pub struct EngineSyncSnapshot2D {
     pub kcc_platform_states: BTreeMap<u64, KccPlatformState2D>,
     pub events: PhysicsEventState2D,
     pub hooks: PhysicsHooks2D,
+    pub disabled_mass_guards: Vec<(u64, SavedMassGuard2D)>,
+    pub authored_additional_mprops: Vec<(u64, SavedMassGuard2D)>,
+    pub bodies_with_mass_override: Vec<u64>,
+    pub invalidated_passive_entities: Vec<u64>,
+    pub ecs_stay_collision_entities: Vec<u64>,
+    pub ecs_stay_trigger_entities: Vec<u64>,
+    pub script_stay_collision_entities: Vec<u64>,
+    pub script_stay_trigger_entities: Vec<u64>,
 }
 
 /// Complete serializable 2D physics world snapshot uniting Rapier solver state and engine tables.
@@ -187,6 +195,14 @@ pub fn capture_world_snapshot(world: &Physics2DWorld) -> Result<Vec<u8>, Snapsho
             kcc_platform_states: world.ecs_sync.kcc_platform_states.clone(),
             events: world.ecs_sync.events.clone(),
             hooks: world.hooks.clone(),
+            disabled_mass_guards: world.ecs_sync.disabled_mass_guards.clone(),
+            authored_additional_mprops: world.ecs_sync.authored_additional_mprops.clone(),
+            bodies_with_mass_override: world.ecs_sync.bodies_with_mass_override.clone(),
+            invalidated_passive_entities: world.ecs_sync.invalidated_passive_entities.clone(),
+            ecs_stay_collision_entities: world.ecs_sync.ecs_stay_collision_entities.clone(),
+            ecs_stay_trigger_entities: world.ecs_sync.ecs_stay_trigger_entities.clone(),
+            script_stay_collision_entities: world.ecs_sync.script_stay_collision_entities.clone(),
+            script_stay_trigger_entities: world.ecs_sync.script_stay_trigger_entities.clone(),
         },
     };
     Ok(postcard::to_allocvec(&payload)?)
@@ -215,6 +231,14 @@ pub fn restore_world_snapshot(bytes: &[u8]) -> Result<Physics2DWorld, Snapshot2D
         teleport_count: payload.engine.teleport_count,
         kcc_platform_states: payload.engine.kcc_platform_states,
         events: payload.engine.events,
+        disabled_mass_guards: payload.engine.disabled_mass_guards,
+        authored_additional_mprops: payload.engine.authored_additional_mprops,
+        bodies_with_mass_override: payload.engine.bodies_with_mass_override,
+        invalidated_passive_entities: payload.engine.invalidated_passive_entities,
+        ecs_stay_collision_entities: payload.engine.ecs_stay_collision_entities,
+        ecs_stay_trigger_entities: payload.engine.ecs_stay_trigger_entities,
+        script_stay_collision_entities: payload.engine.script_stay_collision_entities,
+        script_stay_trigger_entities: payload.engine.script_stay_trigger_entities,
         scratch_to_remove: Vec::new(),
         scratch_moved_colliders: Vec::new(),
         scratch_guid_map: BTreeMap::new(),

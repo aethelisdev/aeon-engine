@@ -111,6 +111,13 @@ pub fn auto_configure_joint_connected_anchor_ecs(
 ) -> bool {
     let pose_a = planar_pose(body_a_tf);
     let pose_b = body_b_tf.map_or(Pose::IDENTITY, planar_pose);
+    auto_configure_joint_from_poses(joint, pose_a, pose_b)
+}
+
+/// Recomputes `local_anchor_b` and automatic distance/relative fields directly from Rapier poses.
+///
+/// Shared by both ECS [`Joint2D`] synchronization and runtime dynamic joint attachment.
+pub fn auto_configure_joint_from_poses(joint: &mut Joint2D, pose_a: Pose, pose_b: Pose) -> bool {
     let before = joint.clone();
 
     match &mut joint.kind {

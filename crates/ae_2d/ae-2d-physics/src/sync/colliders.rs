@@ -22,6 +22,9 @@ use crate::hooks::{
     ConveyorSurfaceConfig2D, OneWaySurfaceConfig2D, PhysicsHooks2D, enable_collider_hook_flags,
 };
 use crate::sync::broadphase::collision_groups_for_collider;
+use crate::sync::collider_control::{
+    mark_passive_contacts_invalidated, set_single_collider_enabled,
+};
 use crate::sync::materials::{
     MaterialBinding2D, apply_material_to_collider, configure_collider_material,
 };
@@ -29,7 +32,7 @@ use crate::sync::pose_tracker::{Pose2Bits, normalize_angle_rad};
 use crate::sync::scale_shear::{
     PlanarTransform2D, record_and_warn_shear_once, resolve_entity_planar_transform,
 };
-use crate::sync::state::ColliderMeta2D;
+use crate::sync::state::{ColliderMeta2D, sorted_map_get, sorted_map_remove};
 use crate::world::Physics2DWorld;
 
 const MAX_ANCESTOR_WALK: usize = 1024;
@@ -55,8 +58,13 @@ struct ColliderSyncDesc<'a> {
 impl Physics2DWorld {
     pub(crate) fn remove_single_collider(&mut self, entity_bits: u64) {
         if let Some(meta) = self.ecs_sync.entity_to_collider.remove(&entity_bits) {
+            self.ecs_sync.events.emit_despawn_exits_and_remove(
+                &self.collider_set,
+                &self.ecs_sync.collider_to_entity,
+                &self.ecs_sync.body_to_entity,
+                meta.handle,
+            );
             self.hooks.remove_collider(meta.handle);
-            self.ecs_sync.events.remove_collider(meta.handle);
             self.ecs_sync
                 .collider_to_entity
                 .remove(&meta.handle.into_raw_parts());
@@ -83,6 +91,8 @@ impl Physics2DWorld {
     ) {
         let mut collider_entities = std::mem::take(&mut self.ecs_sync.scratch_children_queue);
         collider_entities.clear();
+        self.ecs_sync.ecs_stay_collision_entities.clear();
+        self.ecs_sync.ecs_stay_trigger_entities.clear();
         for (entity, _) in ecs.query::<(Entity, &Collider2D)>().iter() {
             collider_entities.push(entity);
         }
@@ -93,6 +103,13 @@ impl Physics2DWorld {
                 continue;
             };
             let entity_bits = entity.to_bits().get();
+            if col_comp.report_stay_events {
+                if col_comp.is_sensor {
+                    self.ecs_sync.ecs_stay_trigger_entities.push(entity_bits);
+                } else {
+                    self.ecs_sync.ecs_stay_collision_entities.push(entity_bits);
+                }
+            }
             let Some(tf) = resolve_entity_planar_transform(ecs, entity) else {
                 continue;
             };
@@ -206,6 +223,7 @@ impl Physics2DWorld {
                 .collider_to_entity
                 .insert(h.into_raw_parts(), entity_bits);
             if let Some(col) = self.collider_set.get_mut(h) {
+                col.set_enabled(col_cfg.enabled);
                 col.set_active_events(active_events);
                 col.set_contact_force_event_threshold(force_threshold);
                 col.set_active_collision_types(active_col_types);
@@ -262,6 +280,17 @@ impl Physics2DWorld {
 
         let handle = match desc.parent_handle {
             Some(rb) => {
+                if effective_col.enabled
+                    && let Some(p_bits) = desc.parent_bits
+                    && sorted_map_remove(&mut self.ecs_sync.disabled_mass_guards, p_bits).is_some()
+                    && let Some(body) = self.rigid_body_set.get_mut(rb)
+                {
+                    let reset = sorted_map_get(&self.ecs_sync.authored_additional_mprops, p_bits)
+                        .map_or_else(rapier2d::prelude::MassProperties::default, |g| {
+                            g.to_rapier()
+                        });
+                    body.set_additional_mass_properties(reset, false);
+                }
                 self.collider_set
                     .insert_with_parent(rapier_col, rb, &mut self.rigid_body_set)
             }
@@ -338,6 +367,7 @@ impl Physics2DWorld {
 
         let (active_events, force_threshold, active_col_types) =
             collider_event_flags(&effective_col);
+        set_single_collider_enabled(self, handle, effective_col.enabled);
         if let Some(col) = self.collider_set.get_mut(handle) {
             if groups_changed {
                 col.set_collision_groups(collision_groups_for_collider(
@@ -347,9 +377,6 @@ impl Physics2DWorld {
             }
             if col.is_sensor() != effective_col.is_sensor {
                 col.set_sensor(effective_col.is_sensor);
-            }
-            if col.is_enabled() != effective_col.enabled {
-                col.set_enabled(effective_col.enabled);
             }
             if col.active_events() != active_events {
                 col.set_active_events(active_events);
@@ -368,6 +395,9 @@ impl Physics2DWorld {
                 }
                 self.ecs_sync.scratch_moved_colliders.push(handle);
             }
+        }
+        if pose_changed && desc.parent_handle.is_none() {
+            mark_passive_contacts_invalidated(self, desc.entity_bits);
         }
 
         if let Some(meta) = self.ecs_sync.entity_to_collider.get_mut(&desc.entity_bits) {

@@ -10,13 +10,17 @@ use ae_ecs::{Entity, World};
 use ae_plugin_api::{Joint2D, JointBroken2D, JointKind2D};
 use glam::Vec2;
 use rapier2d::prelude::{
-    ImpulseJointHandle, ImpulseJointSet, JointAxesMask, RigidBodyBuilder, RigidBodyHandle,
-    RigidBodySet,
+    ImpulseJoint, ImpulseJointHandle, ImpulseJointSet, JointAxesMask, RigidBody, RigidBodyBuilder,
+    RigidBodyHandle, RigidBodySet,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::determinism::sqrt_f32;
 use crate::joints::builders::{build_rapier_joint, compute_joint_digest};
+use crate::joints::dynamic::{
+    DynamicJointKind2D, DynamicJointRecord2D, next_dynamic_joint_epoch,
+    update_dynamic_joint_reactions_and_breakages, wake_joint_bodies,
+};
 use crate::sync::pose_tracker::{normalize_angle_rad, shortest_angle_delta};
 use crate::world::Physics2DWorld;
 
@@ -31,22 +35,48 @@ pub struct LiveJointRecord2D {
     pub body2: RigidBodyHandle,
     /// Secondary entity handle when connected to a live target entity (`None` for sentinel world).
     pub target_entity_bits: Option<u64>,
+    /// Joint constraint family tag used for live motor dispatch.
+    pub kind: DynamicJointKind2D,
     /// Structural digest used to detect live ECS parameter edits and in-place target updates.
     pub digest: u64,
 }
 
-/// Manages active 2D Rapier joints, the sentinel fixed world anchor body, and break telemetry.
-#[derive(Default, Clone, Serialize, Deserialize)]
+/// Manages active 2D Rapier joints, runtime dynamic joint slots, sentinel fixed anchor, and break telemetry.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct JointSystem2D {
     /// Lazy collisionless fixed rigid body anchoring single-body joints (`Target`, world `Friction`).
     pub sentinel_anchor_body: Option<RigidBodyHandle>,
     /// Active materialized Rapier joints keyed deterministically by owner `entity_bits`.
     pub active_joints: BTreeMap<u64, LiveJointRecord2D>,
+    /// Capacity-preserving sorted runtime dynamic joints keyed by `(owner_bits, slot_token)`.
+    pub dynamic_joints: Vec<((u64, u64), DynamicJointRecord2D)>,
+    /// Monotonic 24-bit epoch counter (`1..=MAX_DYNAMIC_JOINT_EPOCH`) advanced once per tick with attaches.
+    pub dynamic_joint_epoch: u32,
+    /// Becomes `true` once `dynamic_joint_epoch` has wrapped around 24-bit bounds.
+    pub epoch_wrapped: bool,
+    /// Transient flag set when at least one `AttachDynamicJoint` ran during the active flush.
+    #[serde(skip)]
+    pub dynamic_attach_seen_this_tick: bool,
     /// Owner `entity_bits` explicitly broken via `PhysicsCommand2D::BreakJoint`.
     pub manually_broken: BTreeSet<u64>,
     /// Pending break notifications drained or forwarded to `DynamicEventBus`.
     #[serde(skip)]
     pub joint_broken_events: Vec<JointBroken2D>,
+}
+
+impl Default for JointSystem2D {
+    fn default() -> Self {
+        Self {
+            sentinel_anchor_body: None,
+            active_joints: BTreeMap::new(),
+            dynamic_joints: Vec::new(),
+            dynamic_joint_epoch: 1,
+            epoch_wrapped: false,
+            dynamic_attach_seen_this_tick: false,
+            manually_broken: BTreeSet::new(),
+            joint_broken_events: Vec::new(),
+        }
+    }
 }
 
 impl JointSystem2D {
@@ -91,13 +121,58 @@ impl JointSystem2D {
         if let Some(rb1) = rigid_body_set.get_mut(rec.body1) {
             rb1.wake_up(true);
         }
+        if let Some(rb2) = rigid_body_set.get_mut(rec.body2) {
+            rb2.wake_up(true);
+        }
         true
+    }
+
+    /// Looks up a dynamic joint record by `(owner_bits, slot_token)` via binary search.
+    #[must_use]
+    pub fn find_dynamic_joint(&self, key: (u64, u64)) -> Option<&DynamicJointRecord2D> {
+        self.dynamic_joints
+            .binary_search_by_key(&key, |&(k, _)| k)
+            .ok()
+            .map(|idx| &self.dynamic_joints[idx].1)
+    }
+
+    /// Inserts or replaces a dynamic joint record preserving deterministic `(owner, slot)` sort order.
+    pub fn insert_dynamic_joint(&mut self, key: (u64, u64), record: DynamicJointRecord2D) {
+        match self.dynamic_joints.binary_search_by_key(&key, |&(k, _)| k) {
+            Ok(idx) => self.dynamic_joints[idx] = (key, record),
+            Err(idx) => self.dynamic_joints.insert(idx, (key, record)),
+        }
+    }
+
+    /// Removes a dynamic joint record by `(owner_bits, slot_token)` if present.
+    pub fn remove_dynamic_joint(&mut self, key: (u64, u64)) -> Option<DynamicJointRecord2D> {
+        self.dynamic_joints
+            .binary_search_by_key(&key, |&(k, _)| k)
+            .ok()
+            .map(|idx| self.dynamic_joints.remove(idx).1)
+    }
+
+    /// Advances `dynamic_joint_epoch` once at the end of a tick flush if dynamic attaches ran.
+    pub fn finish_command_flush(&mut self) {
+        if !self.dynamic_attach_seen_this_tick {
+            return;
+        }
+        self.dynamic_attach_seen_this_tick = false;
+        let (next, wrapped) = next_dynamic_joint_epoch(self.dynamic_joint_epoch);
+        self.dynamic_joint_epoch = next;
+        if wrapped {
+            self.epoch_wrapped = true;
+        }
     }
 
     /// Clears all tracked joints and break buffers.
     pub fn clear(&mut self) {
         self.sentinel_anchor_body = None;
         self.active_joints.clear();
+        self.dynamic_joints.clear();
+        self.dynamic_joint_epoch = 1;
+        self.epoch_wrapped = false;
+        self.dynamic_attach_seen_this_tick = false;
         self.manually_broken.clear();
         self.joint_broken_events.clear();
     }
@@ -205,6 +280,7 @@ pub fn sync_materialized_joints(world: &mut Physics2DWorld, ecs: &World) {
             }
         }
 
+        let kind_tag = DynamicJointKind2D::from_kind(&joint_comp.kind);
         let generic = build_rapier_joint(&joint_comp, body1, body2, &world.rigid_body_set);
         let handle = world.impulse_joint_set.insert(body1, body2, generic, true);
         world.ecs_sync.joints.active_joints.insert(
@@ -214,9 +290,71 @@ pub fn sync_materialized_joints(world: &mut Physics2DWorld, ecs: &World) {
                 body1,
                 body2,
                 target_entity_bits,
+                kind: kind_tag,
                 digest,
             },
         );
+    }
+}
+
+/// Measured reaction forces, relative pose telemetry, and speed across one active joint.
+pub(crate) struct MeasuredJointReaction2D {
+    /// Reaction force vector in world space (`Newtons`).
+    pub reaction_force: Vec2,
+    /// Reaction torque around planar Z (`N·m`).
+    pub reaction_torque: f32,
+    /// Relative joint angle in radians.
+    pub current_angle: f32,
+    /// Relative linear translation along axis 1.
+    pub current_translation: f32,
+    /// Relative angular or linear joint speed.
+    pub joint_speed: f32,
+}
+
+/// Measures world reaction force/torque, relative angle/translation, and joint speed.
+pub(crate) fn measure_joint_reaction_2d(
+    joint: &ImpulseJoint,
+    rb1: &RigidBody,
+    rb2: &RigidBody,
+    is_revolute_or_wheel: bool,
+    substep_dt: f32,
+) -> MeasuredJointReaction2D {
+    let net_frame1_rot = *rb1.rotation() * joint.data.local_frame1.rotation;
+    let local_lin_impulse = Vec2::new(
+        joint.impulses[0] + joint.data.limits[0].impulse + joint.data.motors[0].impulse,
+        joint.impulses[1] + joint.data.limits[1].impulse + joint.data.motors[1].impulse,
+    );
+    let world_impulse = Vec2::new(
+        net_frame1_rot.cos() * local_lin_impulse.x - net_frame1_rot.sin() * local_lin_impulse.y,
+        net_frame1_rot.sin() * local_lin_impulse.x + net_frame1_rot.cos() * local_lin_impulse.y,
+    );
+    let ang_impulse =
+        joint.impulses[2] + joint.data.limits[2].impulse + joint.data.motors[2].impulse;
+
+    let reaction_force = world_impulse / substep_dt;
+    let reaction_torque = ang_impulse / substep_dt;
+
+    let frame1_world = *rb1.position() * joint.data.local_frame1;
+    let frame2_world = *rb2.position() * joint.data.local_frame2;
+    let current_angle = normalize_angle_rad(shortest_angle_delta(
+        frame1_world.rotation.angle(),
+        frame2_world.rotation.angle(),
+    ));
+    let delta_anchor_world = frame2_world.translation - frame1_world.translation;
+    let axis_world = *rb1.rotation() * joint.data.local_axis1();
+    let current_translation = delta_anchor_world.dot(axis_world);
+    let rel_linvel = rb2.linvel() - rb1.linvel();
+    let joint_speed = if is_revolute_or_wheel {
+        rb2.angvel() - rb1.angvel()
+    } else {
+        rel_linvel.dot(axis_world)
+    };
+    MeasuredJointReaction2D {
+        reaction_force,
+        reaction_torque,
+        current_angle,
+        current_translation,
+        joint_speed,
     }
 }
 
@@ -258,49 +396,22 @@ pub fn update_joint_reactions_and_breakages(
             continue;
         };
 
-        let net_frame1_rot = *rb1.rotation() * joint.data.local_frame1.rotation;
-        let local_lin_impulse = Vec2::new(
-            joint.impulses[0] + joint.data.limits[0].impulse + joint.data.motors[0].impulse,
-            joint.impulses[1] + joint.data.limits[1].impulse + joint.data.motors[1].impulse,
+        let is_rev = matches!(
+            rec.kind,
+            DynamicJointKind2D::Revolute | DynamicJointKind2D::Wheel
         );
-        let world_impulse = Vec2::new(
-            net_frame1_rot.cos() * local_lin_impulse.x - net_frame1_rot.sin() * local_lin_impulse.y,
-            net_frame1_rot.sin() * local_lin_impulse.x + net_frame1_rot.cos() * local_lin_impulse.y,
-        );
-        let ang_impulse =
-            joint.impulses[2] + joint.data.limits[2].impulse + joint.data.motors[2].impulse;
+        let m = measure_joint_reaction_2d(joint, rb1, rb2, is_rev, substep_dt);
 
-        let reaction_force = world_impulse / substep_dt;
-        let reaction_torque = ang_impulse / substep_dt;
-
-        let frame1_world = *rb1.position() * joint.data.local_frame1;
-        let frame2_world = *rb2.position() * joint.data.local_frame2;
-        let current_angle = normalize_angle_rad(shortest_angle_delta(
-            frame1_world.rotation.angle(),
-            frame2_world.rotation.angle(),
-        ));
-        let delta_anchor_world = frame2_world.translation - frame1_world.translation;
-        let axis_world = *rb1.rotation() * joint.data.local_axis1();
-        let current_translation = delta_anchor_world.dot(axis_world);
-        let rel_linvel = rb2.linvel() - rb1.linvel();
-        let joint_speed = match ecs
-            .inspect::<Joint2D, _>(entity, |j| matches!(j.kind, JointKind2D::Revolute { .. }))
-            .unwrap_or(false)
-        {
-            true => rb2.angvel() - rb1.angvel(),
-            false => rel_linvel.dot(axis_world),
-        };
-
-        let force_mag = sqrt_f32(reaction_force.length_squared());
-        let torque_mag = reaction_torque.abs();
+        let force_mag = sqrt_f32(m.reaction_force.length_squared());
+        let torque_mag = m.reaction_torque.abs();
 
         let mut broke = false;
         let _ = ecs.mutate::<Joint2D, _>(entity, |j| {
-            j.reaction_force = [reaction_force.x, reaction_force.y];
-            j.reaction_torque = reaction_torque;
-            j.current_angle_rad = current_angle;
-            j.current_translation = current_translation;
-            j.joint_speed = joint_speed;
+            j.reaction_force = [m.reaction_force.x, m.reaction_force.y];
+            j.reaction_torque = m.reaction_torque;
+            j.current_angle_rad = m.current_angle;
+            j.current_translation = m.current_translation;
+            j.joint_speed = m.joint_speed;
 
             let over_force = j
                 .break_force
@@ -319,6 +430,7 @@ pub fn update_joint_reactions_and_breakages(
                 .ecs_sync
                 .joints
                 .remove_joint(&mut world.impulse_joint_set, entity_bits);
+            wake_joint_bodies(&mut world.rigid_body_set, rec.body1, rec.body2);
             let body_b_ent = rec.target_entity_bits.and_then(Entity::from_bits);
             world
                 .ecs_sync
@@ -330,7 +442,10 @@ pub fn update_joint_reactions_and_breakages(
                     body_b: body_b_ent,
                     peak_force: force_mag,
                     peak_torque: torque_mag,
+                    dynamic_joint_id: None,
                 });
         }
     }
+
+    update_dynamic_joint_reactions_and_breakages(world, substep_dt);
 }

@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ae_ecs::Entity;
 use ae_plugin_api::{EntityGuid, PHYSICS_2D_LAYER_COUNT};
-use rapier2d::prelude::{ColliderHandle, RigidBodyHandle};
+use glam::Vec2;
+use rapier2d::prelude::{ColliderHandle, MassProperties, RigidBodyHandle};
 use serde::{Deserialize, Serialize};
 
 use crate::events::PhysicsEventState2D;
@@ -18,6 +19,78 @@ use crate::kcc::KccPlatformState2D;
 use crate::sync::commands::PhysicsCommand2D;
 use crate::sync::materials::MaterialBinding2D;
 use crate::sync::pose_tracker::{Pose2Bits, VisualPoseTracker2D};
+
+/// Saved pre-disable mass properties preventing mid-air body freezing when all colliders turn off.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SavedMassGuard2D {
+    /// Local-space center of mass preserved while active colliders are disabled.
+    pub com: [f32; 2],
+    /// Linear mass scalar in kilograms (`>= 0.0`).
+    pub mass: f32,
+    /// Planar Z principal angular inertia (`>= 0.0`).
+    pub inertia: f32,
+}
+
+impl SavedMassGuard2D {
+    /// Captures a serializable mass-guard record from Rapier [`MassProperties`].
+    #[must_use]
+    pub fn from_rapier(props: &MassProperties) -> Self {
+        Self {
+            com: [props.local_com.x, props.local_com.y],
+            mass: props.mass(),
+            inertia: props.principal_inertia(),
+        }
+    }
+
+    /// Converts this record back into Rapier [`MassProperties`].
+    #[must_use]
+    pub fn to_rapier(self) -> MassProperties {
+        MassProperties::new(Vec2::new(self.com[0], self.com[1]), self.mass, self.inertia)
+    }
+}
+
+/// Inserts `key` into a capacity-preserving sorted `u64` list without duplicates.
+pub fn sorted_vec_insert_key(vec: &mut Vec<u64>, key: u64) {
+    if let Err(idx) = vec.binary_search(&key) {
+        vec.insert(idx, key);
+    }
+}
+
+/// Returns `true` when `key` exists in a sorted `u64` slice.
+#[must_use]
+pub fn sorted_vec_contains(vec: &[u64], key: u64) -> bool {
+    vec.binary_search(&key).is_ok()
+}
+
+/// Removes `key` from a sorted `u64` list if present.
+pub fn sorted_vec_remove_key(vec: &mut Vec<u64>, key: u64) {
+    if let Ok(idx) = vec.binary_search(&key) {
+        vec.remove(idx);
+    }
+}
+
+/// Upserts `(key, val)` inside a capacity-preserving sorted vector keyed by `u64`.
+pub fn sorted_map_upsert<T>(vec: &mut Vec<(u64, T)>, key: u64, val: T) {
+    match vec.binary_search_by_key(&key, |&(k, _)| k) {
+        Ok(idx) => vec[idx].1 = val,
+        Err(idx) => vec.insert(idx, (key, val)),
+    }
+}
+
+/// Reads a `Copy` value by `key` from a sorted vector.
+#[must_use]
+pub fn sorted_map_get<T: Copy>(vec: &[(u64, T)], key: u64) -> Option<T> {
+    vec.binary_search_by_key(&key, |&(k, _)| k)
+        .ok()
+        .map(|idx| vec[idx].1)
+}
+
+/// Removes `key` from a sorted key-value vector, returning its previous value if present.
+pub fn sorted_map_remove<T>(vec: &mut Vec<(u64, T)>, key: u64) -> Option<T> {
+    vec.binary_search_by_key(&key, |&(k, _)| k)
+        .ok()
+        .map(|idx| vec.remove(idx).1)
+}
 
 /// Per-collider metadata retained across frames for dirty checking and cleanup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +166,22 @@ pub struct EcsSyncState2D {
     pub kcc_platform_states: BTreeMap<u64, KccPlatformState2D>,
     /// Retained contact/trigger pairs and drained 2D collision/trigger event buffers.
     pub events: PhysicsEventState2D,
+    /// Temporary mass guards preserving dynamic body mass when all attached colliders are disabled.
+    pub disabled_mass_guards: Vec<(u64, SavedMassGuard2D)>,
+    /// Last authored `RigidBody2D` additional mass properties per rigid body (`entity_bits`).
+    pub authored_additional_mprops: Vec<(u64, SavedMassGuard2D)>,
+    /// Sorted entity list of bodies carrying an explicit `RigidBody2D::mass_override`.
+    pub bodies_with_mass_override: Vec<u64>,
+    /// Sorted entity list whose active pairs must be invalidated instead of passive-sleep retained.
+    pub invalidated_passive_entities: Vec<u64>,
+    /// Sorted ECS solid collider entity IDs opted into `CollisionStay2D`.
+    pub ecs_stay_collision_entities: Vec<u64>,
+    /// Sorted ECS sensor collider entity IDs opted into `TriggerStay2D`.
+    pub ecs_stay_trigger_entities: Vec<u64>,
+    /// Sorted script-subscribed solid entity IDs requiring `CollisionStay2D`.
+    pub script_stay_collision_entities: Vec<u64>,
+    /// Sorted script-subscribed trigger entity IDs requiring `TriggerStay2D`.
+    pub script_stay_trigger_entities: Vec<u64>,
     /// Reusable scratch buffer for despawned entity cleanup.
     pub(crate) scratch_to_remove: Vec<u64>,
     /// Reusable scratch buffer for colliders needing same-frame BVH AABB sync.
@@ -123,6 +212,51 @@ impl EcsSyncState2D {
         self.command_queue.push_back(command);
     }
 
+    /// Returns `true` when either collider/body endpoint opted into `Stay` emission for `is_sensor`.
+    #[must_use]
+    pub fn is_stay_pair_subscribed(
+        &self,
+        ent_a_bits: u64,
+        body_a_bits: Option<u64>,
+        ent_b_bits: u64,
+        body_b_bits: Option<u64>,
+        is_sensor: bool,
+    ) -> bool {
+        let (ecs_list, script_list) = if is_sensor {
+            (
+                &self.ecs_stay_trigger_entities,
+                &self.script_stay_trigger_entities,
+            )
+        } else {
+            (
+                &self.ecs_stay_collision_entities,
+                &self.script_stay_collision_entities,
+            )
+        };
+        let check = |bits: u64| {
+            sorted_vec_contains(ecs_list, bits) || sorted_vec_contains(script_list, bits)
+        };
+        check(ent_a_bits)
+            || check(ent_b_bits)
+            || body_a_bits.is_some_and(check)
+            || body_b_bits.is_some_and(check)
+    }
+
+    /// Replaces script-side `Stay` entity subscriptions (sorted in place, retaining capacity).
+    pub fn set_script_stay_subscriptions(&mut self, collision_bits: &[u64], trigger_bits: &[u64]) {
+        self.script_stay_collision_entities.clear();
+        self.script_stay_collision_entities
+            .extend_from_slice(collision_bits);
+        self.script_stay_collision_entities.sort_unstable();
+        self.script_stay_collision_entities.dedup();
+
+        self.script_stay_trigger_entities.clear();
+        self.script_stay_trigger_entities
+            .extend_from_slice(trigger_bits);
+        self.script_stay_trigger_entities.sort_unstable();
+        self.script_stay_trigger_entities.dedup();
+    }
+
     /// Clears all retained ECS-physics mappings, caches, pending joints, and command queues.
     pub fn clear(&mut self) {
         self.entity_to_body.clear();
@@ -141,6 +275,14 @@ impl EcsSyncState2D {
         self.teleport_count = 0;
         self.kcc_platform_states.clear();
         self.events.clear();
+        self.disabled_mass_guards.clear();
+        self.authored_additional_mprops.clear();
+        self.bodies_with_mass_override.clear();
+        self.invalidated_passive_entities.clear();
+        self.ecs_stay_collision_entities.clear();
+        self.ecs_stay_trigger_entities.clear();
+        self.script_stay_collision_entities.clear();
+        self.script_stay_trigger_entities.clear();
         self.scratch_to_remove.clear();
         self.scratch_moved_colliders.clear();
         self.scratch_guid_map.clear();

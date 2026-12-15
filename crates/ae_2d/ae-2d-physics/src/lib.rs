@@ -48,13 +48,16 @@ pub use hooks::{
     ConveyorSurfaceConfig2D, OneWaySurfaceConfig2D, PhysicsHooks2D, normalize_collider_pair,
 };
 pub use joints::{
-    JointSystem2D, LiveJointRecord2D, auto_configure_joint_connected_anchor_ecs,
-    build_rapier_joint, compute_connected_anchor_b, joint_world_anchors, spring_coefficients,
+    DynamicJointAttachSpec2D, DynamicJointKind2D, DynamicJointRecord2D, JointSystem2D,
+    LiveJointRecord2D, MAX_DYNAMIC_JOINT_EPOCH, MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ,
+    auto_configure_joint_connected_anchor_ecs, build_rapier_joint, compute_connected_anchor_b,
+    joint_world_anchors, next_dynamic_joint_epoch, pack_dynamic_joint_token, spring_coefficients,
     update_joint_anchor_a_from_world, update_joint_anchor_b_from_world,
 };
 pub use kcc::{CharacterMoveOutcome2D, KccPlatformState2D};
 pub use queries::{
-    ContactFilter2D, ContactInfo2D, DistanceResult2D, Hit2D, OverlapHit2D, ShapeSweep2D,
+    ContactFilter2D, ContactInfo2D, DistanceResult2D, Hit2D, OverlapHit2D, QuerySensorMode2D,
+    ShapeSweep2D,
 };
 pub use snapshot::{
     EngineSyncSnapshot2D, PhysicsWorldSnapshot2D, RapierWorldSnapshot2D, Snapshot2DError,

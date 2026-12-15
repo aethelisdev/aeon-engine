@@ -6,6 +6,7 @@
 
 pub mod anchor_config;
 pub mod builders;
+pub mod dynamic;
 pub mod system;
 
 pub use anchor_config::{
@@ -13,6 +14,12 @@ pub use anchor_config::{
     update_joint_anchor_a_from_world, update_joint_anchor_b_from_world,
 };
 pub use builders::{build_rapier_joint, compute_connected_anchor_b, spring_coefficients};
+pub use dynamic::{
+    DynamicJointAttachSpec2D, DynamicJointKind2D, DynamicJointRecord2D, MAX_DYNAMIC_JOINT_EPOCH,
+    MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ, attach_dynamic_joint, detach_dynamic_joint,
+    next_dynamic_joint_epoch, pack_dynamic_joint_token, set_joint_motor_params,
+    set_target_joint_anchor,
+};
 pub use system::{
     JointSystem2D, LiveJointRecord2D, sync_materialized_joints,
     update_joint_reactions_and_breakages,

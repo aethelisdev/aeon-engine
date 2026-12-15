@@ -78,6 +78,7 @@ fn test_opt_in_collision_events_dual_sided_child_manifold_and_exit() {
     // Enable report_collision_events + force threshold on child_col and drop a fresh box above.
     let _ = ecs.mutate::<Collider2D, _>(child_col, |c| {
         c.report_collision_events = true;
+        c.report_stay_events = true;
         c.contact_force_threshold = 0.5;
     });
     let _ = ecs.mutate::<Position, _>(parent_body, |p| p.y = 0.8);
@@ -209,6 +210,7 @@ fn test_spike2_one_way_pass_through_suppresses_events_and_triggers_lifecycle() {
                 edge_radius: 0.0,
             },
             is_sensor: true,
+            report_stay_events: true,
             ..Default::default()
         },
     ));
