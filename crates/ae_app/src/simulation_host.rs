@@ -9,10 +9,12 @@
 pub mod host;
 pub mod platform;
 pub mod play_step;
+pub mod sprite;
 #[cfg(test)]
 mod tests;
 pub mod types;
 
 pub use host::SimulationHost;
 pub use platform::sync_world_transforms_and_physics;
+pub use sprite::SpriteScriptBridge;
 pub use types::{FixedStepTimings, PauseTransition, PlayFrameParams};

@@ -5,6 +5,7 @@
 //! VFS script/prefab loading helpers, and Edit ↔ Play transition resets.
 
 use super::platform::sync_world_transforms_and_physics;
+use super::sprite::SpriteScriptBridge;
 use super::types::FixedStepTimings;
 use crate::animator_pipeline::AnimatorPipeline;
 use crate::core_world::CoreWorld;
@@ -47,6 +48,8 @@ pub struct SimulationHost {
     pub in_game_hud: InGameHudState,
     /// Modular multi-language scripting host coordinator.
     pub script_manager: ScriptManager,
+    /// Host bridge populating `SpriteReadCache`, non-blocking textures, and FIFO sprite commands.
+    pub sprite_bridge: SpriteScriptBridge,
     /// Runtime spatial chunk streamer (populated when a partitioned world is mounted).
     pub streaming: Option<RuntimeStreamingManager>,
     /// Strict 6-step animation simulation pipeline (eval, `rayon` merge, root motion, IK, hooks).
@@ -82,6 +85,7 @@ impl SimulationHost {
             state_manager: StateManager::new(),
             in_game_hud: InGameHudState::new(),
             script_manager: ScriptManager::new(),
+            sprite_bridge: SpriteScriptBridge::new(),
             streaming,
             animator_pipeline: AnimatorPipeline::new(),
             active_vfs,
@@ -250,6 +254,11 @@ impl SimulationHost {
         #[cfg(feature = "2d")]
         if is_2d {
             let settings = self.physics_2d.settings_from_core(core);
+            self.sprite_bridge.begin_script_scope(
+                &core.world,
+                &render.asset_manager,
+                self.script_manager.extensions_mut(),
+            );
             let mut cmd_scratch = EntityCommandBuffer::new();
             let (physics_ms, fixed_script_ms) = self.physics_2d.step_single_fixed_2d(
                 core,
@@ -257,6 +266,12 @@ impl SimulationHost {
                 &mut self.script_manager,
                 &mut self.state_manager,
                 &mut cmd_scratch,
+            );
+            self.sprite_bridge.end_script_scope(
+                &mut core.world,
+                self.active_vfs.as_ref(),
+                &mut self.script_manager,
+                true,
             );
             self.physics_2d
                 .worlds
@@ -319,6 +334,11 @@ impl SimulationHost {
         state_cmd.apply(&mut core.world);
         self.script_manager
             .queue_physics_events_from_bus(&core.event_bus);
+        self.sprite_bridge.begin_script_scope(
+            &core.world,
+            &render.asset_manager,
+            self.script_manager.extensions_mut(),
+        );
         self.script_manager.step_fixed_update(
             &mut ScriptTickInputs {
                 world: &mut core.world,
@@ -328,6 +348,12 @@ impl SimulationHost {
                 platform: None,
             },
             core.time.fixed_time_step,
+        );
+        self.sprite_bridge.end_script_scope(
+            &mut core.world,
+            self.active_vfs.as_ref(),
+            &mut self.script_manager,
+            true,
         );
         let fixed_anim_cmds = self
             .script_manager
@@ -378,6 +404,8 @@ impl SimulationHost {
 
     /// Resets transient HUD, state machine, and Rapier poses when switching Edit ↔ Play modes.
     pub fn reset_for_mode_transition(&mut self, world: &mut World, asset_manager: &AssetManager) {
+        self.sprite_bridge
+            .reset(self.script_manager.extensions_mut());
         self.script_manager.reset_for_mode_transition();
         self.animator_pipeline.reset_for_mode_transition();
         self.editor_paused = false;

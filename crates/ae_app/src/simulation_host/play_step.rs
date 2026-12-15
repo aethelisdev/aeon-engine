@@ -230,6 +230,12 @@ impl SimulationHost {
         );
 
         if params.tick_scripts {
+            self.sprite_bridge.pump_completed_textures(render);
+            self.sprite_bridge.begin_script_scope(
+                &core.world,
+                &render.asset_manager,
+                self.script_manager.extensions_mut(),
+            );
             let vfs_ref = self.active_vfs.as_deref();
             let mut loader = |path: &str, _lang: ScriptLanguageKind| -> Option<Vec<u8>> {
                 vfs_ref
@@ -317,6 +323,12 @@ impl SimulationHost {
                     core.time.delta_time,
                 );
             }
+            self.sprite_bridge.end_script_scope(
+                &mut core.world,
+                self.active_vfs.as_ref(),
+                &mut self.script_manager,
+                true,
+            );
             self.last_script_debug_lines = self.script_manager.take_debug_line_vertices();
         }
         if !self.animator_pipeline.assets.montages().is_empty()
@@ -350,6 +362,12 @@ impl SimulationHost {
         render: &mut RenderHost,
         f: impl FnOnce(&mut ScriptManager, &mut ScriptTickInputs<'_>, Option<&dyn VfsProvider>) -> R,
     ) -> R {
+        self.sprite_bridge.pump_completed_textures(render);
+        self.sprite_bridge.begin_script_scope(
+            &core.world,
+            &render.asset_manager,
+            self.script_manager.extensions_mut(),
+        );
         let vfs_ref = self.active_vfs.as_deref();
         let is_2d = render.is_2d();
         let asset_manager = &mut render.asset_manager;
@@ -386,25 +404,40 @@ impl SimulationHost {
                 dt,
                 &mut self.script_manager,
             );
+            self.sprite_bridge.end_script_scope(
+                &mut core.world,
+                self.active_vfs.as_ref(),
+                &mut self.script_manager,
+                true,
+            );
             return outcome;
         }
 
         let _ = is_2d;
-        let mut platform = AppScriptPlatformExecutor {
-            audio_manager: &mut self.audio_manager,
-            vfs: vfs_ref,
-            asset_manager,
-            render_state,
-            cursor_lock_out,
+        let outcome = {
+            let mut platform = AppScriptPlatformExecutor {
+                audio_manager: &mut self.audio_manager,
+                vfs: vfs_ref,
+                asset_manager,
+                render_state,
+                cursor_lock_out,
+            };
+            let mut inputs = ScriptTickInputs {
+                world: &mut core.world,
+                physics: Some(&mut self.physics_world),
+                input: Some(&core.input),
+                event_bus: &mut core.event_bus,
+                platform: Some(&mut platform),
+            };
+            f(&mut self.script_manager, &mut inputs, vfs_ref)
         };
-        let mut inputs = ScriptTickInputs {
-            world: &mut core.world,
-            physics: Some(&mut self.physics_world),
-            input: Some(&core.input),
-            event_bus: &mut core.event_bus,
-            platform: Some(&mut platform),
-        };
-        f(&mut self.script_manager, &mut inputs, vfs_ref)
+        self.sprite_bridge.end_script_scope(
+            &mut core.world,
+            self.active_vfs.as_ref(),
+            &mut self.script_manager,
+            true,
+        );
+        outcome
     }
 
     /// Evaluates an interactive Console Watch / REPL expression against `(entity, attachment_id)`
