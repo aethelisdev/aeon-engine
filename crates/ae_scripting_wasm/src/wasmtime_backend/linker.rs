@@ -4,6 +4,7 @@
 //! Shared Wasmtime `"aeon"` C-ABI linker, async fiber query bridge, and uniform guest-memory
 //! staging helpers delegating 100% of query/mutation semantics to `host_dispatch`.
 
+use super::animator_stage::prepare_animator_query;
 use super::instance::WasmtimeStoreState;
 use crate::abi_contract::{EXPORT_MEMORY, read_guest_bytes, write_guest_bytes};
 use crate::host_dispatch::{HostQueryResult, HostSpriteQuery, HostStateBuffer, HostWorldQuery};
@@ -64,7 +65,7 @@ pub(super) fn caller_memory<T>(caller: &mut Caller<'_, T>) -> Result<Memory, Err
         .ok_or_else(|| Error::msg("WASM module must export linear memory 'memory'"))
 }
 
-enum StagedWriteBack {
+pub(super) enum StagedWriteBack {
     None,
     OnSuccessOne {
         dest_ptr: i32,
@@ -79,12 +80,16 @@ enum StagedWriteBack {
         src_start: usize,
         byte_len: usize,
     },
+    OnNonNegativeTruncated {
+        dest_ptr: i32,
+        byte_cap: usize,
+    },
 }
 
-struct PreparedQuery {
-    relocated: HostWorldQuery,
-    write_back: StagedWriteBack,
-    immediate_error: Option<HostQueryResult>,
+pub(super) struct PreparedQuery {
+    pub(super) relocated: HostWorldQuery,
+    pub(super) write_back: StagedWriteBack,
+    pub(super) immediate_error: Option<HostQueryResult>,
 }
 
 fn prepare_query_stage(
@@ -328,6 +333,7 @@ fn prepare_query_stage(
             }
         }
         HostWorldQuery::Sprite(sprite) => prepare_sprite_query(sprite, guest_mem, staged_bytes),
+        HostWorldQuery::Animator(anim) => prepare_animator_query(anim, guest_mem, staged_bytes),
         other => PreparedQuery {
             relocated: other,
             write_back: StagedWriteBack::None,
@@ -634,6 +640,19 @@ fn apply_write_back(
             }
             res
         }
+        StagedWriteBack::OnNonNegativeTruncated { dest_ptr, byte_cap } => {
+            if let HostQueryResult::I32(total) = res
+                && total > 0
+            {
+                let write_len = (total as usize).min(byte_cap).min(staged.len());
+                if write_len > 0
+                    && write_guest_bytes(guest_mem, dest_ptr, &staged[..write_len]).is_err()
+                {
+                    return HostQueryResult::I32(-2);
+                }
+            }
+            res
+        }
     }
 }
 
@@ -651,6 +670,16 @@ pub(super) async fn await_i32(
     }
 }
 
+pub(super) async fn await_u32(
+    caller: Caller<'_, WasmtimeStoreState>,
+    query: HostWorldQuery,
+) -> u32 {
+    match await_world_query(caller, query).await {
+        HostQueryResult::U32(v) => v,
+        _ => 0,
+    }
+}
+
 pub(super) async fn await_i64(
     caller: Caller<'_, WasmtimeStoreState>,
     query: HostWorldQuery,
@@ -661,12 +690,32 @@ pub(super) async fn await_i64(
     }
 }
 
+pub(super) async fn await_u64(
+    caller: Caller<'_, WasmtimeStoreState>,
+    query: HostWorldQuery,
+) -> u64 {
+    match await_world_query(caller, query).await {
+        HostQueryResult::U64(v) => v,
+        _ => 0,
+    }
+}
+
 pub(super) async fn await_f32(
     caller: Caller<'_, WasmtimeStoreState>,
     query: HostWorldQuery,
 ) -> f32 {
     match await_world_query(caller, query).await {
         HostQueryResult::F32(v) => v,
+        _ => 0.0,
+    }
+}
+
+pub(super) async fn await_f64(
+    caller: Caller<'_, WasmtimeStoreState>,
+    query: HostWorldQuery,
+) -> f64 {
+    match await_world_query(caller, query).await {
+        HostQueryResult::F64(v) => v,
         _ => 0.0,
     }
 }
@@ -686,8 +735,11 @@ pub fn build_wasmtime_linker(engine: &Engine) -> Result<Linker<WasmtimeStoreStat
         linker: &mut linker,
         await_unit: await_unit,
         await_i32: await_i32,
+        await_u32: await_u32,
         await_i64: await_i64,
-        await_f32: await_f32
+        await_u64: await_u64,
+        await_f32: await_f32,
+        await_f64: await_f64
     )?;
     Ok(linker)
 }

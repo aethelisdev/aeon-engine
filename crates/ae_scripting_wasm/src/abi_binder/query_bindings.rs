@@ -23,11 +23,14 @@ macro_rules! bind_aeon_query_imports {
         linker: $linker:expr,
         await_unit: $await_unit:path,
         await_i32: $await_i32:path,
+        await_u32: $await_u32:path,
         await_i64: $await_i64:path,
-        await_f32: $await_f32:path
+        await_u64: $await_u64:path,
+        await_f32: $await_f32:path,
+        await_f64: $await_f64:path
     ) => {{
         $crate::aeon_query_catalog!(
-            @wasmtime $linker, $await_unit, $await_i32, $await_i64, $await_f32
+            @wasmtime $linker, $await_unit, $await_i32, $await_u32, $await_i64, $await_u64, $await_f32, $await_f64
         )
     }};
 }
@@ -124,6 +127,23 @@ macro_rules! aeon_query_catalog {
                 (f32, "ae_anim_get_float", (entity_bits: u64, name_sym: u32), HostWorldQuery::AnimGetFloat { entity_bits, name_sym }),
                 (f32, "ae_anim_get_curve", (entity_bits: u64, name_sym: u32), HostWorldQuery::AnimGetCurve { entity_bits, name_sym }),
                 (i32, "ae_anim_is_in_state", (entity_bits: u64, layer_id: u32, state_sym: u32), HostWorldQuery::AnimIsInState { entity_bits, layer_id, state_sym }),
+                (f32, "ae_anim_clip_duration_by_hash", (entity_bits: u64, layer_id: u32, state_hash: u64), HostWorldQuery::Animator(HostAnimatorQuery::ClipDurationByHash { entity_bits, layer_id, state_hash })),
+                (f32, "ae_anim_state_effective_duration_by_hash", (entity_bits: u64, layer_id: u32, state_hash: u64), HostWorldQuery::Animator(HostAnimatorQuery::StateEffectiveDurationByHash { entity_bits, layer_id, state_hash })),
+                (f32, "ae_anim_clip_duration", (entity_bits: u64, layer_id: u32, name_ptr: i32, name_len: i32), HostWorldQuery::Animator(HostAnimatorQuery::ClipDuration { entity_bits, layer_id, name_ptr, name_len })),
+                (f32, "ae_anim_state_effective_duration", (entity_bits: u64, layer_id: u32, name_ptr: i32, name_len: i32), HostWorldQuery::Animator(HostAnimatorQuery::StateEffectiveDuration { entity_bits, layer_id, name_ptr, name_len })),
+                (u64, "ae_anim_state_hash", (entity_bits: u64, layer_id: u32), HostWorldQuery::Animator(HostAnimatorQuery::StateHash { entity_bits, layer_id })),
+                (u64, "ae_anim_next_state_hash", (entity_bits: u64, layer_id: u32), HostWorldQuery::Animator(HostAnimatorQuery::NextStateHash { entity_bits, layer_id })),
+                (u32, "ae_anim_loop_count", (entity_bits: u64, layer_id: u32), HostWorldQuery::Animator(HostAnimatorQuery::LoopCount { entity_bits, layer_id })),
+                (f64, "ae_anim_total_normalized_time", (entity_bits: u64, layer_id: u32), HostWorldQuery::Animator(HostAnimatorQuery::TotalNormalizedTime { entity_bits, layer_id })),
+                (f32, "ae_anim_normalized_time", (entity_bits: u64, layer_id: u32), HostWorldQuery::Animator(HostAnimatorQuery::NormalizedTime { entity_bits, layer_id })),
+                (f32, "ae_anim_transition_progress", (entity_bits: u64, layer_id: u32), HostWorldQuery::Animator(HostAnimatorQuery::TransitionProgress { entity_bits, layer_id })),
+                (i32, "ae_anim_is_transitioning", (entity_bits: u64, layer_id: u32), HostWorldQuery::Animator(HostAnimatorQuery::IsTransitioning { entity_bits, layer_id })),
+                (i32, "ae_anim_is_paused", (entity_bits: u64, layer_id: u32), HostWorldQuery::Animator(HostAnimatorQuery::IsPaused { entity_bits, layer_id })),
+                (i32, "ae_anim_is_finished", (entity_bits: u64, layer_id: u32), HostWorldQuery::Animator(HostAnimatorQuery::IsFinished { entity_bits, layer_id })),
+                (i32, "ae_anim_state_name", (entity_bits: u64, layer_id: u32, out_ptr: i32, out_cap: i32), HostWorldQuery::Animator(HostAnimatorQuery::StateName { entity_bits, layer_id, out_ptr, out_cap })),
+                (i32, "ae_anim_next_state_name", (entity_bits: u64, layer_id: u32, out_ptr: i32, out_cap: i32), HostWorldQuery::Animator(HostAnimatorQuery::NextStateName { entity_bits, layer_id, out_ptr, out_cap })),
+                (i32, "ae_anim_play", (entity_bits: u64, layer_id: u32, name_ptr: i32, name_len: i32, normalized_time: f32), HostWorldQuery::Animator(HostAnimatorQuery::PlayState { entity_bits, layer_id, name_ptr, name_len, normalized_time })),
+                (i32, "ae_anim_crossfade", (entity_bits: u64, layer_id: u32, name_ptr: i32, name_len: i32, duration_secs: f32), HostWorldQuery::Animator(HostAnimatorQuery::CrossfadeState { entity_bits, layer_id, name_ptr, name_len, duration_secs })),
                 (i32, "ae_p2d_get_position", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetPosition { entity_bits, out_ptr })),
                 (i32, "ae_p2d_get_rotation", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetRotation { entity_bits, out_ptr })),
                 (i32, "ae_p2d_get_velocity", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetVelocity { entity_bits, out_ptr })),
@@ -278,7 +298,9 @@ macro_rules! aeon_query_catalog_impl {
         @wasmi $linker:expr, $caller_ty:ident, $err_ty:ty, $state_ty:ty, $yield_fn:path ;
         queries { $( ($kind:ident, $name:literal, ($($arg:ident : $aty:ty),*), $query:expr) ),* $(,)? }
     ) => {{
-        use $crate::host_dispatch::{HostPhysics2DQuery, HostSpriteQuery, HostWorldQuery};
+        use $crate::host_dispatch::{
+            HostAnimatorQuery, HostPhysics2DQuery, HostSpriteQuery, HostWorldQuery,
+        };
         let l = $linker;
         $(
             l.func_wrap(
@@ -293,15 +315,17 @@ macro_rules! aeon_query_catalog_impl {
         Ok::<(), String>(())
     }};
     (
-        @wasmtime $linker:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path ;
+        @wasmtime $linker:expr, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path ;
         queries { $( ($kind:ident, $name:literal, ($($arg:ident : $aty:ty),*), $query:expr) ),* $(,)? }
     ) => {{
-        use $crate::host_dispatch::{HostPhysics2DQuery, HostSpriteQuery, HostWorldQuery};
+        use $crate::host_dispatch::{
+            HostAnimatorQuery, HostPhysics2DQuery, HostSpriteQuery, HostWorldQuery,
+        };
         let l = $linker;
         $(
             $crate::aeon_bind_wasmtime_one!(
                 l, $kind, $name, ($($arg : $aty),*), $query,
-                $await_unit, $await_i32, $await_i64, $await_f32
+                $await_unit, $await_i32, $await_u32, $await_i64, $await_u64, $await_f32, $await_f64
             )?;
         )*
         Ok::<(), String>(())
@@ -317,71 +341,66 @@ macro_rules! aeon_ret_ty {
     (i32) => {
         i32
     };
+    (u32) => {
+        u32
+    };
     (i64) => {
         i64
     };
+    (u64) => {
+        u64
+    };
     (f32) => {
         f32
+    };
+    (f64) => {
+        f64
     };
 }
 
 #[doc(hidden)]
 #[macro_export]
 macro_rules! aeon_bind_wasmtime_one {
-    ($l:expr, unit, $name:literal, (), $query:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path) => {
+    ($l:expr, $kind:ident, $name:literal, (), $query:expr, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path) => {
         $l.func_wrap_async($crate::abi_contract::AEON_IMPORT_MODULE, $name, |caller, (): ()| {
-            Box::new($await_unit(caller, $query))
+            Box::new($crate::aeon_await_fn!($kind, $await_unit, $await_i32, $await_u32, $await_i64, $await_u64, $await_f32, $await_f64)(caller, $query))
         })
         .map_err(|e| e.to_string())
     };
-    ($l:expr, i32, $name:literal, (), $query:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path) => {
-        $l.func_wrap_async($crate::abi_contract::AEON_IMPORT_MODULE, $name, |caller, (): ()| {
-            Box::new($await_i32(caller, $query))
-        })
-        .map_err(|e| e.to_string())
-    };
-    ($l:expr, i64, $name:literal, (), $query:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path) => {
-        $l.func_wrap_async($crate::abi_contract::AEON_IMPORT_MODULE, $name, |caller, (): ()| {
-            Box::new($await_i64(caller, $query))
-        })
-        .map_err(|e| e.to_string())
-    };
-    ($l:expr, f32, $name:literal, (), $query:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path) => {
-        $l.func_wrap_async($crate::abi_contract::AEON_IMPORT_MODULE, $name, |caller, (): ()| {
-            Box::new($await_f32(caller, $query))
-        })
-        .map_err(|e| e.to_string())
-    };
-    ($l:expr, unit, $name:literal, ($($arg:ident : $aty:ty),+), $query:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path) => {
+    ($l:expr, $kind:ident, $name:literal, ($($arg:ident : $aty:ty),+), $query:expr, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path) => {
         $l.func_wrap_async(
             $crate::abi_contract::AEON_IMPORT_MODULE,
             $name,
-            |caller, ($($arg,)+): ($($aty,)+)| Box::new($await_unit(caller, $query)),
+            |caller, ($($arg,)+): ($($aty,)+)| {
+                Box::new($crate::aeon_await_fn!($kind, $await_unit, $await_i32, $await_u32, $await_i64, $await_u64, $await_f32, $await_f64)(caller, $query))
+            },
         )
         .map_err(|e| e.to_string())
     };
-    ($l:expr, i32, $name:literal, ($($arg:ident : $aty:ty),+), $query:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path) => {
-        $l.func_wrap_async(
-            $crate::abi_contract::AEON_IMPORT_MODULE,
-            $name,
-            |caller, ($($arg,)+): ($($aty,)+)| Box::new($await_i32(caller, $query)),
-        )
-        .map_err(|e| e.to_string())
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! aeon_await_fn {
+    (unit, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path) => {
+        $await_unit
     };
-    ($l:expr, i64, $name:literal, ($($arg:ident : $aty:ty),+), $query:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path) => {
-        $l.func_wrap_async(
-            $crate::abi_contract::AEON_IMPORT_MODULE,
-            $name,
-            |caller, ($($arg,)+): ($($aty,)+)| Box::new($await_i64(caller, $query)),
-        )
-        .map_err(|e| e.to_string())
+    (i32, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path) => {
+        $await_i32
     };
-    ($l:expr, f32, $name:literal, ($($arg:ident : $aty:ty),+), $query:expr, $await_unit:path, $await_i32:path, $await_i64:path, $await_f32:path) => {
-        $l.func_wrap_async(
-            $crate::abi_contract::AEON_IMPORT_MODULE,
-            $name,
-            |caller, ($($arg,)+): ($($aty,)+)| Box::new($await_f32(caller, $query)),
-        )
-        .map_err(|e| e.to_string())
+    (u32, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path) => {
+        $await_u32
+    };
+    (i64, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path) => {
+        $await_i64
+    };
+    (u64, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path) => {
+        $await_u64
+    };
+    (f32, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path) => {
+        $await_f32
+    };
+    (f64, $await_unit:path, $await_i32:path, $await_u32:path, $await_i64:path, $await_u64:path, $await_f32:path, $await_f64:path) => {
+        $await_f64
     };
 }

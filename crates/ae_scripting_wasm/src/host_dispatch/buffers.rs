@@ -11,10 +11,10 @@ use crate::types::{
 use ae_ecs::Entity;
 use ae_input::InputManager;
 use ae_scripting::{
-    ExtensionCommand, ExtensionCommandQueue, HostScheduler, HostSignal, Physics2DWriteShadow,
-    ScriptCommand, ScriptCustomCall, ScriptDebugShape, ScriptDirectOutput, ScriptHostContext,
-    ScriptHostOutput, ScriptLogEntry, ScriptLogLevel, ScriptReadView, ShardSignalOp, ShardTimerOp,
-    SpriteWriteShadow, SymbolId, SymbolInterner, WorkerOutputShard,
+    AnimatorWriteShadow, ExtensionCommand, ExtensionCommandQueue, HostScheduler, HostSignal,
+    Physics2DWriteShadow, ScriptCommand, ScriptCustomCall, ScriptDebugShape, ScriptDirectOutput,
+    ScriptHostContext, ScriptHostOutput, ScriptLogEntry, ScriptLogLevel, ScriptReadView,
+    ShardSignalOp, ShardTimerOp, SpriteWriteShadow, SymbolId, SymbolInterner, WorkerOutputShard,
 };
 use bytemuck::bytes_of;
 
@@ -72,6 +72,8 @@ pub struct HostStateBuffer {
     pub physics_2d_shadow: Physics2DWriteShadow,
     /// Intra-callback write-through shadow overlay for synchronous same-frame `SpriteRenderer` reads.
     pub sprite_shadow: SpriteWriteShadow,
+    /// Intra-callback write-through shadow overlay for synchronous same-frame animator speed/float reads.
+    pub animator_shadow: AnimatorWriteShadow,
     /// Single-frame debug wireframe primitives emitted during execution.
     pub debug_shapes: Vec<ScriptDebugShape>,
     /// Structured logs emitted during execution.
@@ -132,10 +134,43 @@ impl HostStateBuffer {
         self.self_attachment_id = ctx.read.self_attachment_id;
     }
 
-    /// Clears per-frame 2D physics and sprite write-through shadows after end-of-tick flush & cache sync.
+    /// Clears per-frame 2D physics, sprite, and animator write-through shadows after end-of-tick flush & cache sync.
     pub fn clear_frame_shadows(&mut self) {
         self.physics_2d_shadow.clear();
         self.sprite_shadow.clear();
+        self.animator_shadow.clear();
+    }
+
+    pub(super) fn resolve_sym<'a>(
+        &'a self,
+        global_symbols: Option<&'a SymbolInterner>,
+        sym: SymbolId,
+    ) -> Option<&'a str> {
+        if self.sharded {
+            self.shard
+                .resolve_local(sym)
+                .or_else(|| global_symbols.and_then(|g| g.resolve(sym)))
+        } else {
+            self.symbols
+                .resolve(sym)
+                .or_else(|| global_symbols.and_then(|g| g.resolve(sym)))
+        }
+    }
+
+    pub(super) fn resolve_buffered_sym(&self, sym: SymbolId) -> Option<&str> {
+        if self.sharded {
+            self.shard.resolve_local(sym)
+        } else {
+            self.symbols.resolve(sym)
+        }
+    }
+
+    pub(super) fn intern_str(&mut self, text: &str) -> SymbolId {
+        if self.sharded {
+            self.shard.intern_local_only(text)
+        } else {
+            self.symbols.intern(text)
+        }
     }
 
     /// Records a single host-originated log entry cleanly across Direct/Sharded modes.

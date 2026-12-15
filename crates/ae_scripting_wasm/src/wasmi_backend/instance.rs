@@ -713,8 +713,11 @@ fn host_query_result_to_vals(res: HostQueryResult) -> ResumeVals {
     match res {
         HostQueryResult::None => ResumeVals::Zero,
         HostQueryResult::I32(v) => ResumeVals::One([Val::I32(v)]),
+        HostQueryResult::U32(v) => ResumeVals::One([Val::I32(v as i32)]),
         HostQueryResult::I64(v) => ResumeVals::One([Val::I64(v)]),
+        HostQueryResult::U64(v) => ResumeVals::One([Val::I64(v as i64)]),
         HostQueryResult::F32(v) => ResumeVals::One([Val::F32(v.into())]),
+        HostQueryResult::F64(v) => ResumeVals::One([Val::F64(v.into())]),
     }
 }
 

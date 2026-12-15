@@ -11,6 +11,7 @@ pub mod physics_2d_joint_abi;
 pub mod queries;
 pub mod sprite;
 
+pub use animator::HostAnimatorQuery;
 pub use buffers::{HostStateBuffer, Vec3CommandKind, populate_frame_slab};
 pub use physics_2d::HostPhysics2DQuery;
 pub use physics_2d_joint_abi::{

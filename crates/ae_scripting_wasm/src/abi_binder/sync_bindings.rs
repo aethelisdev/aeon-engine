@@ -531,6 +531,18 @@ macro_rules! bind_aeon_sync_animator {
 
         l.func_wrap(
             $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_anim_set_speed",
+            |mut caller: $caller_ty<'_, $state_ty>, entity_bits: u64, speed: f32| {
+                caller
+                    .data_mut()
+                    .host
+                    .queue_anim_set_speed(entity_bits, speed);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
             "ae_montage_play",
             |mut caller: $caller_ty<'_, $state_ty>,
              entity_bits: u64,

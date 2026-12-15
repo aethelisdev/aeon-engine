@@ -4,6 +4,7 @@
 //! Synchronous host read-query resolution shared uniformly across WASM VMs without copying
 //! engine world or physics structures.
 
+use super::animator::{HostAnimatorQuery, resolve_wasm_animator_query};
 use super::buffers::HostStateBuffer;
 use super::physics_2d::{HostPhysics2DQuery, resolve_wasm_p2d_query};
 use super::sprite::{HostSpriteQuery, resolve_wasm_sprite_query};
@@ -13,7 +14,7 @@ use crate::abi_contract::{
 };
 use crate::types::{BatchTransformEntry, BatchVelocityEntry, WasmRaycastHit, WasmSandboxLimits};
 use ae_plugin_api::EntityGuid;
-use ae_scripting::{ScriptHostContext, ScriptReadView, SymbolId};
+use ae_scripting::{ScriptHostContext, ScriptReadView, SymbolId, resolve_anim_float};
 
 /// Typed host query request yielded to the Rust stack whenever a synchronous WASM call requires
 /// read access to `&World`, `&PhysicsWorld`, `&InputManager`, or cross-script properties.
@@ -258,6 +259,8 @@ pub enum HostWorldQuery {
     Physics2D(HostPhysics2DQuery),
     /// Routes synchronous `SpriteRenderer` read or non-blocking texture lookup onto `HostSpriteQuery`.
     Sprite(HostSpriteQuery),
+    /// Routes synchronous animator duration, state telemetry, and named playback onto `HostAnimatorQuery`.
+    Animator(HostAnimatorQuery),
 }
 
 /// Scalar return value fed back into a suspended WASM frame upon resuming [`HostWorldQuery`].
@@ -267,10 +270,16 @@ pub enum HostQueryResult {
     None,
     /// 32-bit signed integer or boolean result.
     I32(i32),
+    /// 32-bit unsigned integer result.
+    U32(u32),
     /// 64-bit signed integer or entity bit handle result.
     I64(i64),
+    /// 64-bit unsigned integer or hash result.
+    U64(u64),
     /// 32-bit floating-point scalar result.
     F32(f32),
+    /// 64-bit floating-point scalar result.
+    F64(f64),
 }
 
 /// Resolves a yielded [`HostWorldQuery`] against live engine read views and `host_buf`.
@@ -305,6 +314,25 @@ pub fn resolve_world_query(
     }
     if let HostWorldQuery::Sprite(sq) = query {
         return resolve_wasm_sprite_query(sq, guest_mem, &frame_read, host_buf);
+    }
+    if let HostWorldQuery::Animator(aq) = query {
+        return resolve_wasm_animator_query(aq, guest_mem, &frame_read, host_buf);
+    }
+    if let HostWorldQuery::AnimGetFloat {
+        entity_bits,
+        name_sym,
+    } = query
+    {
+        let cache = frame_read
+            .extensions
+            .and_then(|e| e.get::<ae_scripting::AnimatorReadCache>());
+        let val = host_buf
+            .resolve_sym(frame_read.global_symbols, SymbolId(name_sym))
+            .and_then(|n| {
+                resolve_anim_float(entity_bits, n, cache, Some(&host_buf.animator_shadow))
+            })
+            .unwrap_or(0.0);
+        return HostQueryResult::F32(val);
     }
     let mut ctx = host_buf.as_host_context(frame_read);
     dispatch_query_inner(query, guest_mem, &mut ctx, limits)
@@ -535,7 +563,9 @@ fn dispatch_query_inner(
                 .is_some_and(|n| ctx.anim_is_in_state(entity_bits, layer_id, n));
             HostQueryResult::I32(i32::from(active))
         }
-        HostWorldQuery::Physics2D(_) | HostWorldQuery::Sprite(_) => HostQueryResult::I32(0),
+        HostWorldQuery::Physics2D(_) | HostWorldQuery::Sprite(_) | HostWorldQuery::Animator(_) => {
+            HostQueryResult::I32(0)
+        }
     }
 }
 

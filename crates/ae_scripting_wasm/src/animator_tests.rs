@@ -9,7 +9,9 @@ use ae_ecs::World;
 use ae_plugin_api::{Position, ScriptAttachment, ScriptLanguageKind, ScriptStack};
 use ae_scripting::{
     AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
-    AnimatorScriptEvent, AnimatorStatePhase, ScriptBackend, ScriptManager, ScriptTickInputs,
+    AnimatorScriptEvent, AnimatorStateDurationSource, AnimatorStatePhase,
+    AnimatorStateTimingSnapshot, LayerAnimatorStateSnapshot, ScriptBackend, ScriptManager,
+    ScriptTickInputs, animator_name_hash,
 };
 
 fn build_animator_wat() -> Vec<u8> {
@@ -323,4 +325,210 @@ fn test_wasmi_animator_api_and_callbacks() {
 #[test]
 fn test_wasmtime_animator_api_and_callbacks() {
     run_backend_animator_suite(Box::new(crate::WasmtimeBackend::new()));
+}
+
+fn run_backend_animator_snprintf_oob_and_hash_parity(backend: Box<dyn ScriptBackend>) {
+    let atk_hash = animator_name_hash("Attack");
+    let run_hash = animator_name_hash("Run");
+    let mul_hash = animator_name_hash("SpeedMul");
+    let wat = format!(
+        r#"
+    (module
+        (import "aeon" "ae_intern" (func $intern (param i32 i32) (result i32)))
+        (import "aeon" "ae_set_position" (func $set_pos (param i64 f32 f32 f32)))
+        (import "aeon" "ae_anim_set_float" (func $set_float (param i64 i32 f32)))
+        (import "aeon" "ae_anim_set_speed" (func $set_speed (param i64 f32)))
+        (import "aeon" "ae_anim_clip_duration" (func $clip_dur (param i64 i32 i32 i32) (result f32)))
+        (import "aeon" "ae_anim_clip_duration_by_hash" (func $clip_dur_hash (param i64 i32 i64) (result f32)))
+        (import "aeon" "ae_anim_state_effective_duration" (func $eff_dur (param i64 i32 i32 i32) (result f32)))
+        (import "aeon" "ae_anim_state_effective_duration_by_hash" (func $eff_dur_hash (param i64 i32 i64) (result f32)))
+        (import "aeon" "ae_anim_state_hash" (func $state_hash (param i64 i32) (result i64)))
+        (import "aeon" "ae_anim_next_state_hash" (func $next_hash (param i64 i32) (result i64)))
+        (import "aeon" "ae_anim_loop_count" (func $loop_count (param i64 i32) (result i32)))
+        (import "aeon" "ae_anim_total_normalized_time" (func $total_norm (param i64 i32) (result f64)))
+        (import "aeon" "ae_anim_normalized_time" (func $norm_time (param i64 i32) (result f32)))
+        (import "aeon" "ae_anim_transition_progress" (func $trans_prog (param i64 i32) (result f32)))
+        (import "aeon" "ae_anim_is_transitioning" (func $is_trans (param i64 i32) (result i32)))
+        (import "aeon" "ae_anim_is_paused" (func $is_paused (param i64 i32) (result i32)))
+        (import "aeon" "ae_anim_is_finished" (func $is_finished (param i64 i32) (result i32)))
+        (import "aeon" "ae_anim_state_name" (func $state_name (param i64 i32 i32 i32) (result i32)))
+        (import "aeon" "ae_anim_next_state_name" (func $next_name (param i64 i32 i32 i32) (result i32)))
+        (import "aeon" "ae_anim_play" (func $play (param i64 i32 i32 i32 f32) (result i32)))
+        (import "aeon" "ae_anim_crossfade" (func $crossfade (param i64 i32 i32 i32 f32) (result i32)))
+
+        (memory (export "memory") 1)
+        (data (i32.const 0) "Attack")
+        (data (i32.const 16) "SpeedMul")
+        (data (i32.const 32) "Run")
+
+        (func (export "ae_on_update") (param $self i64) (param $dt f32)
+            (local $mul_sym i32)
+            ;; Test OOB rejection (-2.0 / -2)
+            (if (f32.ne (call $clip_dur (local.get $self) (i32.const 0) (i32.const 90000) (i32.const 4)) (f32.const -2.0))
+                (then (unreachable)))
+            (if (f32.ne (call $eff_dur (local.get $self) (i32.const 0) (i32.const -1) (i32.const 4)) (f32.const -2.0))
+                (then (unreachable)))
+            (if (i32.ne (call $state_name (local.get $self) (i32.const 0) (i32.const 90000) (i32.const 4)) (i32.const -2))
+                (then (unreachable)))
+            (if (i32.ne (call $next_name (local.get $self) (i32.const 0) (i32.const 200) (i32.const -1)) (i32.const -2))
+                (then (unreachable)))
+            (if (i32.ne (call $play (local.get $self) (i32.const 0) (i32.const 90000) (i32.const 4) (f32.const 0.0)) (i32.const -2))
+                (then (unreachable)))
+            (if (i32.ne (call $crossfade (local.get $self) (i32.const 0) (i32.const 90000) (i32.const 4) (f32.const 0.2)) (i32.const -2))
+                (then (unreachable)))
+
+            ;; Test _by_hash <-> named parity before shadow mutations
+            (if (f32.ne
+                    (call $clip_dur (local.get $self) (i32.const 0) (i32.const 0) (i32.const 6))
+                    (call $clip_dur_hash (local.get $self) (i32.const 0) (i64.const {atk_hash})))
+                (then (unreachable)))
+
+            ;; Write-through SpeedMul=2.0 -> eff=1.0, then speed=0.0 -> eff=0.0
+            (local.set $mul_sym (call $intern (i32.const 16) (i32.const 8)))
+            (call $set_float (local.get $self) (local.get $mul_sym) (f32.const 2.0))
+            (if (f32.ne (call $eff_dur (local.get $self) (i32.const 0) (i32.const 0) (i32.const 6)) (f32.const 1.0))
+                (then (unreachable)))
+            (if (f32.ne (call $eff_dur_hash (local.get $self) (i32.const 0) (i64.const {atk_hash})) (f32.const 1.0))
+                (then (unreachable)))
+            (call $set_speed (local.get $self) (f32.const 0.0))
+            (if (f32.ne (call $eff_dur_hash (local.get $self) (i32.const 0) (i64.const {atk_hash})) (f32.const 0.0))
+                (then (unreachable)))
+
+            ;; Test snprintf truncation ("Attack" length=6 written into cap=3 at ptr=256 with sentinel 'Z')
+            (i32.store8 (i32.const 259) (i32.const 90))
+            (if (i32.ne (call $state_name (local.get $self) (i32.const 0) (i32.const 256) (i32.const 3)) (i32.const 6))
+                (then (unreachable)))
+            (if (i32.ne (i32.load8_u (i32.const 259)) (i32.const 90))
+                (then (unreachable)))
+            ;; next_state_name when idle -> -1
+            (if (i32.ne (call $next_name (local.get $self) (i32.const 0) (i32.const 256) (i32.const 16)) (i32.const -1))
+                (then (unreachable)))
+            (if (i64.ne (call $next_hash (local.get $self) (i32.const 0)) (i64.const 0))
+                (then (unreachable)))
+
+            ;; Scalar layer telemetry -> Position for verification
+            (call $set_pos
+                (local.get $self)
+                (f32.convert_i32_u (call $loop_count (local.get $self) (i32.const 0)))
+                (f32.demote_f64 (call $total_norm (local.get $self) (i32.const 0)))
+                (f32.add
+                    (call $norm_time (local.get $self) (i32.const 0))
+                    (call $trans_prog (local.get $self) (i32.const 0))))
+
+            ;; Check hashes & bool flags & queue commands
+            (if (i64.ne (call $state_hash (local.get $self) (i32.const 0)) (i64.const {atk_hash}))
+                (then (unreachable)))
+            (if (i32.ne (call $is_trans (local.get $self) (i32.const 0)) (i32.const 0))
+                (then (unreachable)))
+            (if (i32.ne (call $is_paused (local.get $self) (i32.const 0)) (i32.const 1))
+                (then (unreachable)))
+            (if (i32.ne (call $is_finished (local.get $self) (i32.const 0)) (i32.const 1))
+                (then (unreachable)))
+            (drop (call $play (local.get $self) (i32.const 0) (i32.const 32) (i32.const 3) (f32.const 0.5)))
+            (drop (call $crossfade (local.get $self) (i32.const 0) (i32.const 0) (i32.const 6) (f32.const 0.2)))
+        )
+    )"#
+    );
+    let wasm = wat::parse_str(wat).expect("valid wat");
+    let mut manager = ScriptManager::new();
+    manager.register_backend(backend);
+
+    let mut world = World::new();
+    let mut stack = ScriptStack::new();
+    stack.push(ScriptAttachment::new(
+        1,
+        "Scripts/anim_4b.wasm",
+        ScriptLanguageKind::Wasm,
+    ));
+    let actor = world.spawn((stack, Position::zero()));
+
+    let mut cache = AnimatorReadCache::default();
+    {
+        let entry = cache.entry_mut(actor.to_bits().get());
+        entry.instance_speed = 1.0;
+        entry.float_params = vec![("SpeedMul".to_string(), 1.0)];
+        entry.state_timings = vec![AnimatorStateTimingSnapshot {
+            layer_id: 0,
+            state_hash: atk_hash,
+            base_speed: 1.0,
+            speed_param: "SpeedMul".to_string(),
+            speed_param_hash: mul_hash,
+            duration_source: AnimatorStateDurationSource::Fixed(2.0),
+        }];
+        entry.layers = vec![LayerAnimatorStateSnapshot {
+            layer_id: 0,
+            state_name: "Attack".to_string(),
+            state_hash: atk_hash,
+            next_state_name: String::new(),
+            next_state_hash: 0,
+            transition_progress: 0.25,
+            normalized_time: 0.75,
+            loop_count: 3,
+            total_normalized_time: 3.75,
+            is_transitioning: false,
+            is_paused: true,
+            is_finished: true,
+        }];
+    }
+    manager.extensions_mut().insert(cache);
+
+    let mut bus = DynamicEventBus::new();
+    let mut loader = |path: &str, _: ScriptLanguageKind| -> Option<Vec<u8>> {
+        (path == "Scripts/anim_4b.wasm").then(|| wasm.clone())
+    };
+    manager.step_variable_frame(
+        &mut ScriptTickInputs {
+            world: &mut world,
+            physics: None,
+            input: None,
+            event_bus: &mut bus,
+            platform: None,
+        },
+        &mut loader,
+        1.0 / 60.0,
+    );
+
+    let logs = manager.drain_logs();
+    assert!(logs.is_empty(), "logs={logs:?}");
+    let pos = world.get_copied::<Position>(actor).expect("pos");
+    assert!((pos.x - 3.0).abs() < 1e-5, "loop_count={}", pos.x);
+    assert!((pos.y - 3.75).abs() < 1e-5, "total_norm={}", pos.y);
+    assert!((pos.z - 1.0).abs() < 1e-5, "norm+trans={}", pos.z);
+
+    let cmds = manager.drain_extension_commands::<AnimatorScriptCommand>();
+    assert_eq!(cmds.len(), 4);
+    assert_eq!(
+        cmds[1].action,
+        AnimatorScriptAction::SetSpeed { speed: 0.0 }
+    );
+    assert_eq!(
+        cmds[2].action,
+        AnimatorScriptAction::PlayState {
+            layer_id: 0,
+            state_hash: run_hash,
+            state_name: Some("Run".to_string()),
+            normalized_time: 0.5,
+        }
+    );
+    assert_eq!(
+        cmds[3].action,
+        AnimatorScriptAction::CrossfadeState {
+            layer_id: 0,
+            state_hash: atk_hash,
+            state_name: Some("Attack".to_string()),
+            duration_secs: 0.2,
+        }
+    );
+}
+
+#[cfg(feature = "backend-wasmi")]
+#[test]
+fn test_wasmi_animator_snprintf_oob_and_hash_parity() {
+    run_backend_animator_snprintf_oob_and_hash_parity(Box::new(crate::WasmiBackend::new()));
+}
+
+#[cfg(feature = "backend-wasmtime")]
+#[test]
+fn test_wasmtime_animator_snprintf_oob_and_hash_parity() {
+    run_backend_animator_snprintf_oob_and_hash_parity(Box::new(crate::WasmtimeBackend::new()));
 }
