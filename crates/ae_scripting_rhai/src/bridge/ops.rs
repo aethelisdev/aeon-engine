@@ -4,6 +4,7 @@
 //! Typed deferred command operations, synchronous host query envelopes, and causal FIFO
 //! sink flushing directly onto [`ae_scripting::ScriptHostContext`].
 
+use super::animator::RhaiAnimatorQuery;
 use super::physics_2d::RhaiPhysics2DQuery;
 use super::sprite::RhaiSpriteQuery;
 use crate::timers::{RhaiTimerAction, RhaiTimerRegistry};
@@ -11,8 +12,8 @@ use crate::types::{BatchTransform, RhaiRaycastHit, RhaiRaycastHit2D};
 use ae_input::{KeyCode, MouseButton};
 use ae_plugin_api::{ScriptPropertyValue, SpriteDrawMode};
 use ae_scripting::{
-    Physics2DScriptCommand, Physics2DWriteShadow, ScriptHostContext, ScriptLogLevel,
-    SpriteScriptCommand, SpriteWriteShadow,
+    AnimatorWriteShadow, Physics2DScriptCommand, Physics2DWriteShadow, ScriptHostContext,
+    ScriptLogLevel, SpriteScriptCommand, SpriteWriteShadow, SymbolId, animator_name_hash,
 };
 
 /// Selector for [`RhaiHostQuery::ActionState`].
@@ -156,6 +157,22 @@ pub enum RhaiDeferredOp {
     AnimSetTrigger { entity_bits: u64, param: String },
     /// Disarms trigger animator parameter.
     AnimResetTrigger { entity_bits: u64, param: String },
+    /// Sets animator global playback speed multiplier.
+    AnimSetSpeed { entity_bits: u64, speed: f32 },
+    /// Immediately plays a named state on `layer_id` from `normalized_time`.
+    AnimPlay {
+        entity_bits: u64,
+        layer_id: u32,
+        state_name: String,
+        normalized_time: f32,
+    },
+    /// Crossfades `layer_id` smoothly toward `state_name` over `duration_secs`.
+    AnimCrossfade {
+        entity_bits: u64,
+        layer_id: u32,
+        state_name: String,
+        duration_secs: f32,
+    },
     /// Plays or queues montage playback.
     MontagePlay {
         entity_bits: u64,
@@ -283,6 +300,7 @@ pub enum RhaiHostQuery {
         layer_id: u32,
         state_name: String,
     },
+    Animator(RhaiAnimatorQuery),
     Physics2D(RhaiPhysics2DQuery),
     Sprite(RhaiSpriteQuery),
 }
@@ -294,6 +312,8 @@ pub enum RhaiHostQueryResult {
     Bool(bool),
     Int(i64),
     Float(f32),
+    Float64(f64),
+    Text(String),
     OptFloat(Option<f32>),
     Vec2([f32; 2]),
     OptVec2(Option<[f32; 2]>),
@@ -323,6 +343,7 @@ pub struct RhaiCommandSink {
     timer_actions: Vec<RhaiTimerAction>,
     physics_2d_shadow: Physics2DWriteShadow,
     sprite_shadow: SpriteWriteShadow,
+    animator_shadow: AnimatorWriteShadow,
     overlap_last_total_count: u32,
     overlap_last_truncated: bool,
 }
@@ -333,6 +354,16 @@ impl RhaiCommandSink {
         match op {
             RhaiDeferredOp::Physics2D(ref cmd) => self.physics_2d_shadow.record_command(cmd),
             RhaiDeferredOp::Sprite(ref cmd) => self.sprite_shadow.record_command(cmd),
+            RhaiDeferredOp::AnimSetFloat {
+                entity_bits,
+                ref param,
+                value,
+            } => self
+                .animator_shadow
+                .record_float(entity_bits, animator_name_hash(param), value),
+            RhaiDeferredOp::AnimSetSpeed { entity_bits, speed } => {
+                self.animator_shadow.record_speed(entity_bits, speed);
+            }
             _ => {}
         }
         self.ops.push(op);
@@ -380,6 +411,17 @@ impl RhaiCommandSink {
     /// Clears the per-tick sprite write-through shadow after tick flush or mode reset.
     pub fn clear_sprite_shadow(&mut self) {
         self.sprite_shadow.clear();
+    }
+
+    /// Returns read access to the per-lane animator write-through shadow.
+    #[must_use]
+    pub const fn animator_shadow(&self) -> &AnimatorWriteShadow {
+        &self.animator_shadow
+    }
+
+    /// Clears the per-tick animator write-through shadow after tick flush or mode reset.
+    pub fn clear_animator_shadow(&mut self) {
+        self.animator_shadow.clear();
     }
 
     /// Buffers a closure/named-function timer registration or cancellation for [`RhaiTimerRegistry`].
@@ -574,6 +616,37 @@ fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
         RhaiDeferredOp::AnimResetTrigger { entity_bits, param } => {
             let sym = ctx.intern(&param);
             ctx.anim_reset_trigger(entity_bits, sym);
+        }
+        RhaiDeferredOp::AnimSetSpeed { entity_bits, speed } => {
+            ctx.anim_set_speed(entity_bits, speed, None);
+        }
+        RhaiDeferredOp::AnimPlay {
+            entity_bits,
+            layer_id,
+            state_name,
+            normalized_time,
+        } => {
+            if !state_name.is_empty() {
+                let sym = ctx.intern(&state_name);
+                let hash = animator_name_hash(&state_name);
+                ctx.anim_play(entity_bits, layer_id, sym, hash, normalized_time);
+            } else {
+                ctx.anim_play(entity_bits, layer_id, SymbolId::INVALID, 0, normalized_time);
+            }
+        }
+        RhaiDeferredOp::AnimCrossfade {
+            entity_bits,
+            layer_id,
+            state_name,
+            duration_secs,
+        } => {
+            if !state_name.is_empty() {
+                let sym = ctx.intern(&state_name);
+                let hash = animator_name_hash(&state_name);
+                ctx.anim_crossfade(entity_bits, layer_id, sym, hash, duration_secs);
+            } else {
+                ctx.anim_crossfade(entity_bits, layer_id, SymbolId::INVALID, 0, duration_secs);
+            }
         }
         RhaiDeferredOp::MontagePlay {
             entity_bits,

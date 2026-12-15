@@ -127,6 +127,24 @@ pub(super) fn expect_f32(res: RhaiHostQueryResult) -> Result<f32, Box<EvalAltRes
     }
 }
 
+pub(super) fn expect_f64(res: RhaiHostQueryResult) -> Result<f64, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::Float64(v) => Ok(v),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected Float64)",
+        )),
+    }
+}
+
+pub(super) fn expect_string(res: RhaiHostQueryResult) -> Result<String, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::Text(s) => Ok(s),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected Text)",
+        )),
+    }
+}
+
 pub(super) fn expect_opt_f64(res: RhaiHostQueryResult) -> Result<Dynamic, Box<EvalAltResult>> {
     match res {
         RhaiHostQueryResult::OptFloat(Some(v)) => Ok(Dynamic::from(f64::from(v))),

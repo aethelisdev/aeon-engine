@@ -4,11 +4,13 @@
 //! Safe thread-compatible host bridge connecting `'static` Rhai script callbacks to borrowed
 //! [`ae_scripting::ScriptHostContext`] without `unsafe`, `RefCell`, or global state.
 
+mod animator;
 mod ops;
 mod physics_2d;
 mod query_exec;
 mod sprite;
 
+pub use animator::RhaiAnimatorQuery;
 pub use ops::{
     ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
 };

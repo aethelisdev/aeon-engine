@@ -176,6 +176,25 @@ fn anim_get_int(entity, param_name) {}
 fn anim_get_float(entity, param_name) {}
 fn anim_get_curve(entity, curve_name) {}
 fn anim_is_in_state(entity, layer_id, state_name) {}
+fn anim_name_hash(name) {}
+fn anim_set_speed(entity, speed) {}
+fn anim_play(entity, layer_id, state_name, normalized_time) {}
+fn anim_crossfade(entity, layer_id, state_name, duration_secs) {}
+fn anim_clip_duration(entity, layer_id, state_or_clip_name) {}
+fn anim_clip_duration_by_hash(entity, layer_id, state_hash) {}
+fn anim_state_effective_duration(entity, layer_id, state_name) {}
+fn anim_state_effective_duration_by_hash(entity, layer_id, state_hash) {}
+fn anim_state_name(entity, layer_id) {}
+fn anim_state_hash(entity, layer_id) {}
+fn anim_next_state_name(entity, layer_id) {}
+fn anim_next_state_hash(entity, layer_id) {}
+fn anim_normalized_time(entity, layer_id) {}
+fn anim_transition_progress(entity, layer_id) {}
+fn anim_is_transitioning(entity, layer_id) {}
+fn anim_loop_count(entity, layer_id) {}
+fn anim_total_normalized_time(entity, layer_id) {}
+fn anim_is_paused(entity, layer_id) {}
+fn anim_is_finished(entity, layer_id) {}
 fn montage_play(entity, montage_name, section_name, play_rate) {}
 fn montage_jump_to_section(entity, montage_name, section_name) {}
 fn montage_set_next_section(entity, montage_name, from_section, next_section) {}

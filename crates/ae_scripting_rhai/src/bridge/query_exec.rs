@@ -4,6 +4,7 @@
 //! Safe `std::thread::scope` live query dispatch channel, `CallFnOptions` tag container, and
 //! compile-time query scan optimization eliminating extra threads on write-only callbacks.
 
+use super::animator::resolve_animator_query;
 use super::ops::{
     ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
 };
@@ -57,6 +58,21 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "anim_get_float",
     "anim_get_curve",
     "anim_is_in_state",
+    "anim_clip_duration",
+    "anim_clip_duration_by_hash",
+    "anim_state_effective_duration",
+    "anim_state_effective_duration_by_hash",
+    "anim_state_name",
+    "anim_state_hash",
+    "anim_next_state_name",
+    "anim_next_state_hash",
+    "anim_normalized_time",
+    "anim_transition_progress",
+    "anim_is_transitioning",
+    "anim_loop_count",
+    "anim_total_normalized_time",
+    "anim_is_paused",
+    "anim_is_finished",
     "get_position_2d",
     "get_rotation_2d",
     "get_velocity_2d",
@@ -484,7 +500,12 @@ fn execute_host_query(
             ctx.anim_get_int(entity_bits, &param).unwrap_or(0),
         )),
         RhaiHostQuery::AnimGetFloat { entity_bits, param } => {
-            RhaiHostQueryResult::Float(ctx.anim_get_float(entity_bits, &param).unwrap_or(0.0))
+            let val = if let Ok(guard) = sink.lock() {
+                ctx.anim_get_float_shadowed(entity_bits, &param, Some(guard.animator_shadow()))
+            } else {
+                ctx.anim_get_float(entity_bits, &param)
+            };
+            RhaiHostQueryResult::Float(val.unwrap_or(0.0))
         }
         RhaiHostQuery::AnimGetCurve { entity_bits, curve } => {
             RhaiHostQueryResult::Float(ctx.anim_get_curve(entity_bits, &curve).unwrap_or(0.0))
@@ -494,6 +515,13 @@ fn execute_host_query(
             layer_id,
             state_name,
         } => RhaiHostQueryResult::Bool(ctx.anim_is_in_state(entity_bits, layer_id, &state_name)),
+        RhaiHostQuery::Animator(aq) => {
+            if let Ok(guard) = sink.lock() {
+                resolve_animator_query(aq, ctx, Some(guard.animator_shadow()))
+            } else {
+                resolve_animator_query(aq, ctx, None)
+            }
+        }
         RhaiHostQuery::Physics2D(p2d) => {
             resolve_p2d_query(p2d, ctx, &mut Physics2DWriteShadow::default())
         }
