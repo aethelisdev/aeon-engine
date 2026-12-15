@@ -5,9 +5,14 @@
 
 pub use crate::aeon_sequence;
 pub use crate::animator::{
-    AnimationWindowPhase, anim_clear_warp_target, anim_get_bool, anim_get_curve, anim_get_float,
-    anim_get_int, anim_is_in_state, anim_reset_trigger, anim_set_bool, anim_set_float,
-    anim_set_int, anim_set_trigger, anim_set_warp_target, montage_jump_to_section, montage_play,
+    AnimationWindowPhase, anim_clear_warp_target, anim_clip_duration, anim_clip_duration_by_hash,
+    anim_crossfade, anim_get_bool, anim_get_curve, anim_get_float, anim_get_int, anim_is_finished,
+    anim_is_in_state, anim_is_paused, anim_is_transitioning, anim_loop_count, anim_name_hash,
+    anim_next_state_hash, anim_next_state_name_into, anim_normalized_time, anim_play,
+    anim_reset_trigger, anim_set_bool, anim_set_float, anim_set_int, anim_set_speed,
+    anim_set_trigger, anim_set_warp_target, anim_state_effective_duration,
+    anim_state_effective_duration_by_hash, anim_state_hash, anim_state_name_into,
+    anim_total_normalized_time, anim_transition_progress, montage_jump_to_section, montage_play,
     montage_set_next_section, montage_stop,
 };
 pub use crate::export_runtime_buffers;

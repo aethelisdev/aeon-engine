@@ -191,6 +191,13 @@ mod wasm_sprite_imports;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm_sprite_imports::*;
 
+#[cfg(target_arch = "wasm32")]
+#[path = "ffi_animator_wasm32.rs"]
+mod wasm_animator_imports;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm_animator_imports::*;
+
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "ffi_host_stub.rs"]
 mod host_stub;
@@ -206,3 +213,10 @@ mod host_sprite_stub;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use host_sprite_stub::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "ffi_animator_host_stub.rs"]
+mod host_animator_stub;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use host_animator_stub::*;

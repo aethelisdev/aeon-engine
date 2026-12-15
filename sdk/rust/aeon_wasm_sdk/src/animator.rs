@@ -153,9 +153,192 @@ pub fn anim_is_in_state(entity: impl Into<Entity>, layer_id: u32, state_name: &s
     ffi::ae_anim_is_in_state(entity.into().to_bits(), layer_id, sym) != 0
 }
 
+/// Computes the deterministic 64-bit FNV-1a state/clip/parameter hash matching the host runtime.
+#[must_use]
+pub const fn anim_name_hash(name: &str) -> u64 {
+    let bytes = name.as_bytes();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    if hash == 0 { 1 } else { hash }
+}
+
+/// Queues a global animator speed multiplier write and updates the intra-tick write shadow.
+pub fn anim_set_speed(entity: impl Into<Entity>, speed: f32) {
+    ffi::ae_anim_set_speed(entity.into().to_bits(), speed);
+}
+
+/// Jumps `layer_id` on `entity` immediately to `state_name` starting at `normalized_time`.
+pub fn anim_play(
+    entity: impl Into<Entity>,
+    layer_id: u32,
+    state_name: &str,
+    normalized_time: f32,
+) -> bool {
+    ffi::anim_play_raw(
+        entity.into().to_bits(),
+        layer_id,
+        state_name,
+        normalized_time,
+    ) == 1
+}
+
+/// Smoothly blends `layer_id` on `entity` to `state_name` over `duration_secs` seconds.
+pub fn anim_crossfade(
+    entity: impl Into<Entity>,
+    layer_id: u32,
+    state_name: &str,
+    duration_secs: f32,
+) -> bool {
+    ffi::anim_crossfade_raw(entity.into().to_bits(), layer_id, state_name, duration_secs) == 1
+}
+
+/// Reads the unscaled clip duration for `state_or_clip_name` (`None` if absent or OOB).
+#[must_use]
+pub fn anim_clip_duration(
+    entity: impl Into<Entity>,
+    layer_id: u32,
+    state_or_clip_name: &str,
+) -> Option<f32> {
+    let secs = ffi::anim_clip_duration_raw(entity.into().to_bits(), layer_id, state_or_clip_name);
+    (secs >= 0.0).then_some(secs)
+}
+
+/// Zero-allocation clip duration lookup by precomputed [`anim_name_hash`] (`None` if absent).
+#[must_use]
+pub fn anim_clip_duration_by_hash(
+    entity: impl Into<Entity>,
+    layer_id: u32,
+    state_hash: u64,
+) -> Option<f32> {
+    let secs = ffi::ae_anim_clip_duration_by_hash(entity.into().to_bits(), layer_id, state_hash);
+    (secs >= 0.0).then_some(secs)
+}
+
+/// Reads speed-scaled effective duration honoring `AnimatorWriteShadow` (`Some(0.0)` when paused, `None` when absent).
+#[must_use]
+pub fn anim_state_effective_duration(
+    entity: impl Into<Entity>,
+    layer_id: u32,
+    state_name: &str,
+) -> Option<f32> {
+    let secs =
+        ffi::anim_state_effective_duration_raw(entity.into().to_bits(), layer_id, state_name);
+    (secs >= 0.0).then_some(secs)
+}
+
+/// Zero-allocation effective duration lookup by precomputed [`anim_name_hash`] honoring `AnimatorWriteShadow`.
+#[must_use]
+pub fn anim_state_effective_duration_by_hash(
+    entity: impl Into<Entity>,
+    layer_id: u32,
+    state_hash: u64,
+) -> Option<f32> {
+    let secs = ffi::ae_anim_state_effective_duration_by_hash(
+        entity.into().to_bits(),
+        layer_id,
+        state_hash,
+    );
+    (secs >= 0.0).then_some(secs)
+}
+
+/// Reads the active state hash on `layer_id` (`0` when absent).
+#[must_use]
+pub fn anim_state_hash(entity: impl Into<Entity>, layer_id: u32) -> u64 {
+    ffi::ae_anim_state_hash(entity.into().to_bits(), layer_id)
+}
+
+/// Reads the incoming crossfade state hash on `layer_id` (`0` when idle or absent).
+#[must_use]
+pub fn anim_next_state_hash(entity: impl Into<Entity>, layer_id: u32) -> u64 {
+    ffi::ae_anim_next_state_hash(entity.into().to_bits(), layer_id)
+}
+
+/// Reads completed loop wrap cycles of the active state on `layer_id` (`0` when absent).
+#[must_use]
+pub fn anim_loop_count(entity: impl Into<Entity>, layer_id: u32) -> u32 {
+    ffi::ae_anim_loop_count(entity.into().to_bits(), layer_id)
+}
+
+/// Reads monotonic `loop_count + normalized_time` progression on `layer_id` (`0.0` when absent).
+#[must_use]
+pub fn anim_total_normalized_time(entity: impl Into<Entity>, layer_id: u32) -> f64 {
+    ffi::ae_anim_total_normalized_time(entity.into().to_bits(), layer_id)
+}
+
+/// Reads wrapped normalized playback time in `[0.0, 1.0)` on `layer_id` (`0.0` when absent).
+#[must_use]
+pub fn anim_normalized_time(entity: impl Into<Entity>, layer_id: u32) -> f32 {
+    ffi::ae_anim_normalized_time(entity.into().to_bits(), layer_id)
+}
+
+/// Reads active crossfade blend progress in `[0.0, 1.0]` on `layer_id` (`0.0` when idle).
+#[must_use]
+pub fn anim_transition_progress(entity: impl Into<Entity>, layer_id: u32) -> f32 {
+    ffi::ae_anim_transition_progress(entity.into().to_bits(), layer_id)
+}
+
+/// Returns whether `layer_id` is actively transitioning (`None` when entity/layer is absent).
+#[must_use]
+pub fn anim_is_transitioning(entity: impl Into<Entity>, layer_id: u32) -> Option<bool> {
+    decode_tri_bool(ffi::ae_anim_is_transitioning(
+        entity.into().to_bits(),
+        layer_id,
+    ))
+}
+
+/// Returns whether `layer_id` is currently paused (`None` when entity/layer is absent).
+#[must_use]
+pub fn anim_is_paused(entity: impl Into<Entity>, layer_id: u32) -> Option<bool> {
+    decode_tri_bool(ffi::ae_anim_is_paused(entity.into().to_bits(), layer_id))
+}
+
+/// Returns whether the active non-looping clip on `layer_id` reached completion (`None` when absent).
+#[must_use]
+pub fn anim_is_finished(entity: impl Into<Entity>, layer_id: u32) -> Option<bool> {
+    decode_tri_bool(ffi::ae_anim_is_finished(entity.into().to_bits(), layer_id))
+}
+
+/// Copies the active state name on `layer_id` into caller-owned `out` without allocation, returning
+/// the full untruncated byte length (`None` when absent).
+#[must_use]
+pub fn anim_state_name_into(
+    entity: impl Into<Entity>,
+    layer_id: u32,
+    out: &mut [u8],
+) -> Option<usize> {
+    let raw = ffi::anim_state_name_raw(entity.into().to_bits(), layer_id, out);
+    usize::try_from(raw).ok()
+}
+
+/// Copies the incoming crossfade state name on `layer_id` into caller-owned `out` without allocation,
+/// returning the full untruncated byte length (`None` when idle or absent).
+#[must_use]
+pub fn anim_next_state_name_into(
+    entity: impl Into<Entity>,
+    layer_id: u32,
+    out: &mut [u8],
+) -> Option<usize> {
+    let raw = ffi::anim_next_state_name_raw(entity.into().to_bits(), layer_id, out);
+    usize::try_from(raw).ok()
+}
+
+#[inline]
+const fn decode_tri_bool(raw: i32) -> Option<bool> {
+    match raw {
+        1 => Some(true),
+        0 => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::AnimationWindowPhase;
+    use super::*;
 
     #[test]
     fn animation_window_phase_decodes_abi_tags_and_rejects_out_of_range() {
@@ -173,5 +356,32 @@ mod tests {
         );
         assert_eq!(AnimationWindowPhase::from_abi(3), None);
         assert_eq!(AnimationWindowPhase::from_abi(u32::MAX), None);
+    }
+
+    #[test]
+    fn host_stub_animator_queries_fail_closed_and_hash_is_deterministic() {
+        assert_ne!(anim_name_hash("Attack"), 0);
+        assert_eq!(anim_name_hash("Attack"), anim_name_hash("Attack"));
+        assert_ne!(anim_name_hash("Attack"), anim_name_hash("Idle"));
+
+        let missing = Entity::from_bits(0);
+        let mut buf = [0u8; 32];
+        assert!(!anim_play(missing, 0, "Attack", 0.0));
+        assert!(!anim_crossfade(missing, 0, "Attack", 0.15));
+        assert_eq!(anim_clip_duration(missing, 0, "Attack"), None);
+        assert_eq!(anim_clip_duration_by_hash(missing, 0, 42), None);
+        assert_eq!(anim_state_effective_duration(missing, 0, "Attack"), None);
+        assert_eq!(anim_state_effective_duration_by_hash(missing, 0, 42), None);
+        assert_eq!(anim_state_hash(missing, 0), 0);
+        assert_eq!(anim_next_state_hash(missing, 0), 0);
+        assert_eq!(anim_loop_count(missing, 0), 0);
+        assert_eq!(anim_total_normalized_time(missing, 0), 0.0);
+        assert_eq!(anim_normalized_time(missing, 0), 0.0);
+        assert_eq!(anim_transition_progress(missing, 0), 0.0);
+        assert_eq!(anim_is_transitioning(missing, 0), None);
+        assert_eq!(anim_is_paused(missing, 0), None);
+        assert_eq!(anim_is_finished(missing, 0), None);
+        assert_eq!(anim_state_name_into(missing, 0, &mut buf), None);
+        assert_eq!(anim_next_state_name_into(missing, 0, &mut buf), None);
     }
 }
