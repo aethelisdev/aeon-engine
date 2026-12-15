@@ -31,6 +31,7 @@ pub(super) enum LifecycleFilter {
 pub(crate) struct ParallelExecItem {
     pub key: ScriptScheduleKey,
     pub attachment_id: u64,
+    pub lane_idx: u32,
     pub track_live_props: bool,
     pub script_path: String,
     pub instance: Box<dyn ScriptInstance>,
@@ -52,7 +53,12 @@ struct WorkerReadSnapshot<'a> {
 }
 
 impl<'a> WorkerReadSnapshot<'a> {
-    fn for_instance(&self, self_entity_bits: u64, self_attachment_id: u64) -> ScriptReadView<'a> {
+    fn for_instance(
+        &self,
+        self_entity_bits: u64,
+        self_attachment_id: u64,
+        self_lane_idx: u32,
+    ) -> ScriptReadView<'a> {
         ScriptReadView {
             world: self.world,
             physics: self.physics,
@@ -67,6 +73,7 @@ impl<'a> WorkerReadSnapshot<'a> {
             frame_count: self.frame_count,
             self_entity_bits,
             self_attachment_id,
+            self_lane_idx,
         }
     }
 }
@@ -173,6 +180,7 @@ impl ScriptManager {
                 parallel_items.push(ParallelExecItem {
                     key: sort_key,
                     attachment_id: inst.attachment_id,
+                    lane_idx: inst.lane_idx,
                     track_live_props: inst.track_live_props,
                     script_path: std::mem::take(&mut inst.script_path),
                     instance: owned,
@@ -272,7 +280,6 @@ impl ScriptManager {
 
         self.merge_output_shards(&mut shards[..actual_workers]);
         self.worker_shards_scratch = shards;
-        self.mirror_physics_2d_shadow();
     }
 }
 
@@ -316,7 +323,8 @@ fn run_worker_chunk(
         let cursor = shard.begin_instance(item.key, item.attachment_id);
         let start_t = Instant::now();
         let res = {
-            let local_read = snapshot.for_instance(item.key.entity_bits, item.attachment_id);
+            let local_read =
+                snapshot.for_instance(item.key.entity_bits, item.attachment_id, item.lane_idx);
             let mut ctx = ScriptHostContext::sharded(local_read, shard);
             item.instance.invoke_lifecycle(phase, &mut ctx)
         };

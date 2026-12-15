@@ -16,8 +16,11 @@ pub use animator::{
 };
 pub use commands::{PlayerLookupCache, ScriptCommand, ScriptPropertyLookup, ScriptReadView};
 pub use physics_2d::{
-    Physics2DBodyShadow, Physics2DBodySnapshot, Physics2DOverlapHit, Physics2DQueryBackend,
-    Physics2DQueryFilter, Physics2DRayHit, Physics2DReadCache, Physics2DScriptCommand,
-    Physics2DWriteShadow, resolve_body_snapshot,
+    DynamicJointKind2D, DynamicJointScriptSpec2D, MAX_DYNAMIC_JOINT_EPOCH, MAX_DYNAMIC_JOINT_LANE,
+    MAX_DYNAMIC_JOINT_SEQ, Physics2DBodyShadow, Physics2DBodySnapshot, Physics2DOverlapHit,
+    Physics2DQueryBackend, Physics2DQueryFilter, Physics2DRayHit, Physics2DReadCache,
+    Physics2DScriptCommand, Physics2DWriteShadow, QUERY_ALL, QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY,
+    allocate_dynamic_joint_token, is_valid_sensor_mode, pack_dynamic_joint_token,
+    resolve_body_snapshot, resolve_collider_enabled, resolve_joint_alive,
 };
 pub use write_context::{ScriptDirectOutput, ScriptHostContext, ScriptHostOutput};

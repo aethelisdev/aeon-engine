@@ -253,4 +253,6 @@ pub struct ScriptReadView<'a> {
     pub self_entity_bits: u64,
     /// Owning attachment identifier for the currently executing script callback.
     pub self_attachment_id: u64,
+    /// Deterministic per-tick execution lane index (`(execution_order, entity_bits, stack_index)`).
+    pub self_lane_idx: u32,
 }

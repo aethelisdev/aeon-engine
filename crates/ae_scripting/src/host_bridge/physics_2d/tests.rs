@@ -3,10 +3,10 @@
 
 //! Unit tests verifying FIFO queueing, write-through shadow overlays, and negative bounds on `physics_2d`.
 
-use super::types::{
-    Physics2DBodySnapshot, Physics2DReadCache, Physics2DScriptCommand, Physics2DWriteShadow,
-    resolve_body_snapshot,
-};
+use super::cache::{Physics2DReadCache, resolve_body_snapshot};
+use super::commands::Physics2DScriptCommand;
+use super::shadow::Physics2DWriteShadow;
+use super::types::Physics2DBodySnapshot;
 use crate::extensions::{ExtensionCommand, ExtensionCommandQueue, ExtensionReadRegistry};
 use crate::host_bridge::{
     PlayerLookupCache, ScriptDirectOutput, ScriptPropertyLookup, ScriptReadView,
@@ -38,6 +38,7 @@ fn test_write_through_shadow_same_frame_consistency() {
     cache.insert_snapshot(
         bits,
         Physics2DBodySnapshot {
+            has_rigid_body: true,
             position: [1.0, 2.0],
             angle_rad: 0.25,
             linear_velocity: [0.0, 0.0],
@@ -78,6 +79,7 @@ fn test_write_through_shadow_same_frame_consistency() {
     shadow.record_command(&Physics2DScriptCommand::SetTargetJoint2D {
         entity_bits: bits,
         target: [9.0, 10.0],
+        slot_token: 0,
     });
     let after_move = resolve_body_snapshot(bits, Some(&cache), Some(&shadow)).expect("snapshot");
     assert_eq!(after_move.position, [12.0, -4.0]);
@@ -127,6 +129,7 @@ fn test_host_context_rejects_nan_and_preserves_fifo_order() {
             frame_count: 1,
             self_entity_bits: bits,
             self_attachment_id: 1,
+            self_lane_idx: 0,
         },
         ScriptDirectOutput {
             symbols: &mut symbols,
@@ -178,5 +181,109 @@ fn test_host_context_rejects_nan_and_preserves_fifo_order() {
     assert_eq!(
         ext_commands.drain::<Physics2DScriptCommand>(),
         vec![Physics2DScriptCommand::WakeUp2D { entity_bits: bits }]
+    );
+}
+
+#[test]
+fn test_dynamic_joint_token_allocation_wraparound_and_validation() {
+    use super::cache::{
+        allocate_dynamic_joint_token, resolve_collider_enabled, resolve_joint_alive,
+    };
+    use super::types::{
+        DynamicJointScriptSpec2D, MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ,
+        pack_dynamic_joint_token,
+    };
+
+    let mut world = World::new();
+    let owner = world.spawn(()).to_bits().get();
+    let target = world.spawn(()).to_bits().get();
+    let static_col = world.spawn(()).to_bits().get();
+
+    let mut cache = Physics2DReadCache::new();
+    cache.push_snapshot_unsorted(owner, Physics2DBodySnapshot::default());
+    cache.push_snapshot_unsorted(target, Physics2DBodySnapshot::default());
+    cache.push_snapshot_unsorted(
+        static_col,
+        Physics2DBodySnapshot {
+            has_rigid_body: false,
+            ..Physics2DBodySnapshot::default()
+        },
+    );
+    cache.push_collider_enabled_unsorted(owner, true);
+    let existing = pack_dynamic_joint_token(1, 3, 0).expect("valid token");
+    cache.push_dynamic_joint_unsorted(owner, existing);
+    cache.set_dynamic_joint_epoch(1, true);
+    cache.finish_populate();
+
+    let mut shadow = Physics2DWriteShadow::default();
+    assert_eq!(
+        allocate_dynamic_joint_token(owner, owner, 3, Some(&cache), &mut shadow),
+        0,
+        "owner == target must reject"
+    );
+    assert_eq!(
+        allocate_dynamic_joint_token(owner, static_col, 3, Some(&cache), &mut shadow),
+        0,
+        "body-less target collider must reject"
+    );
+    assert_eq!(
+        allocate_dynamic_joint_token(
+            owner,
+            target,
+            MAX_DYNAMIC_JOINT_LANE + 1,
+            Some(&cache),
+            &mut shadow
+        ),
+        0,
+        "20-bit lane overflow must return 0 without masking"
+    );
+
+    // After epoch wraparound, seq=0 collides with `existing` so allocator must skip to seq=1.
+    let tok = allocate_dynamic_joint_token(owner, target, 3, Some(&cache), &mut shadow);
+    assert_eq!(tok, pack_dynamic_joint_token(1, 3, 1).expect("seq=1"));
+
+    shadow.record_command(&Physics2DScriptCommand::AttachDynamicJoint2D {
+        owner_bits: owner,
+        target_bits: target,
+        slot_token: tok,
+        spec: DynamicJointScriptSpec2D::default(),
+    });
+    assert!(resolve_joint_alive(owner, tok, Some(&cache), Some(&shadow)));
+    assert!(resolve_joint_alive(
+        owner,
+        existing,
+        Some(&cache),
+        Some(&shadow)
+    ));
+
+    shadow.record_command(&Physics2DScriptCommand::DetachDynamicJoint2D {
+        owner_bits: owner,
+        slot_token: tok,
+    });
+    assert!(!resolve_joint_alive(
+        owner,
+        tok,
+        Some(&cache),
+        Some(&shadow)
+    ));
+
+    assert_eq!(
+        resolve_collider_enabled(owner, Some(&cache), Some(&shadow)),
+        Some(true)
+    );
+    shadow.record_command(&Physics2DScriptCommand::SetColliderEnabled2D {
+        entity_bits: owner,
+        enabled: false,
+    });
+    assert_eq!(
+        resolve_collider_enabled(owner, Some(&cache), Some(&shadow)),
+        Some(false)
+    );
+
+    // Sequence exhaustion check.
+    shadow.advance_dynamic_joint_seq(MAX_DYNAMIC_JOINT_SEQ + 1);
+    assert_eq!(
+        allocate_dynamic_joint_token(owner, 0, 3, Some(&cache), &mut shadow),
+        0
     );
 }

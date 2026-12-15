@@ -10,7 +10,9 @@ use crate::host_bridge::ScriptHostContext;
 use crate::scheduler::HostSignal;
 use crate::shard::WorkerOutputShard;
 use crate::symbols::{SymbolId, SymbolInterner};
-use crate::types::{ScriptLifecyclePhase, ScriptPropertyDescriptor, ScriptStateSnapshot};
+use crate::types::{
+    ContactPhase, ScriptLifecyclePhase, ScriptPropertyDescriptor, ScriptStateSnapshot,
+};
 use ae_plugin_api::{ScriptLanguageKind, ScriptPropertyValue};
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -84,16 +86,35 @@ pub trait ScriptInstance: Send {
         true
     }
 
+    /// Clears per-frame write-through shadow caches (`Physics2DWriteShadow`, sequence cursors)
+    /// once host command flushing and read-cache refreshes complete at tick end.
+    fn clear_frame_shadows(&mut self) {}
+
+    /// Returns `true` when this script exports or declares a handler for collision `phase`.
+    fn wants_collision_phase(&self, phase: ContactPhase) -> bool {
+        phase != ContactPhase::Stay
+    }
+
+    /// Returns `true` when this script exports or declares a handler for trigger `phase`.
+    fn wants_trigger_phase(&self, phase: ContactPhase) -> bool {
+        phase != ContactPhase::Stay
+    }
+
+    /// Returns `true` when this script handles 2D joint break notifications (`on_joint_broken_2d`).
+    fn wants_joint_broken_2d(&self) -> bool {
+        false
+    }
+
     /// Dispatches a physical collision contact event onto `self`.
     fn invoke_collision(
         &mut self,
         other_bits: u64,
         normal: [f32; 3],
         impulse: f32,
-        is_enter: bool,
+        phase: ContactPhase,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let _ = (other_bits, normal, impulse, is_enter, ctx);
+        let _ = (other_bits, normal, impulse, phase, ctx);
         Ok(())
     }
 
@@ -101,10 +122,10 @@ pub trait ScriptInstance: Send {
     fn invoke_trigger(
         &mut self,
         other_bits: u64,
-        is_enter: bool,
+        phase: ContactPhase,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let _ = (other_bits, is_enter, ctx);
+        let _ = (other_bits, phase, ctx);
         Ok(())
     }
 

@@ -6,8 +6,8 @@
 
 use super::coordinator::ScriptManager;
 use super::state::{
-    ScriptTickInputs, build_host_context, find_attachment_overrides, language_slot,
-    refresh_live_properties_for_instance,
+    ScriptCallerIdentity, ScriptTickInputs, build_host_context, find_attachment_overrides,
+    language_slot, refresh_live_properties_for_instance,
 };
 use crate::backend::ScriptInstance;
 use crate::command_flush::{ScriptFlushContext, flush_script_commands};
@@ -29,9 +29,11 @@ impl ScriptManager {
         if !inputs.event_bus.is_module_enabled(EngineModule::Scripting) {
             self.pending_collisions.clear();
             self.pending_triggers.clear();
+            self.pending_joint_broken_2d.clear();
             return;
         }
         self.host.last_fixed_dt = fixed_dt.max(0.0);
+        self.refresh_deterministic_lane_indices();
         self.dispatch_pending_physics_callbacks(inputs, fixed_dt);
         self.execute_phase(inputs, ScriptLifecyclePhase::FixedUpdate, fixed_dt);
         self.dispatch_pending_custom_calls(inputs, fixed_dt);
@@ -54,6 +56,7 @@ impl ScriptManager {
         self.host.total_time += dt.max(0.0);
 
         self.sync_instances(inputs.world, loader);
+        self.refresh_deterministic_lane_indices();
         self.execute_pending_starts(inputs, dt);
         self.dispatch_pending_custom_calls(inputs, dt);
         self.flush_commands_to_world(inputs, dt);
@@ -139,6 +142,60 @@ impl ScriptManager {
         );
     }
 
+    /// Recomputes deterministic per-instance execution lane ordinals sorted by
+    /// `(execution_order, entity_bits, stack_index)` so 1-thread and N-thread dynamic joint
+    /// allocations produce bit-identical `slot_token`s.
+    pub(super) fn refresh_deterministic_lane_indices(&mut self) {
+        self.fill_schedule_scratch(false);
+        for idx in 0..self.schedule_scratch.len() {
+            let key = self.schedule_scratch[idx].1;
+            if let Some(inst) = self.instances.get_mut(&key) {
+                inst.lane_idx = u32::try_from(idx).unwrap_or(u32::MAX);
+            }
+        }
+    }
+
+    /// Collects sorted, deduplicated entity IDs whose live scripts declare `on_collision_stay` or
+    /// `on_trigger_stay` handlers so `ae-2d-physics` skips Stay event emission for unsubscribed pairs.
+    pub fn collect_stay_subscriptions_2d(
+        &self,
+        out_collision: &mut Vec<u64>,
+        out_trigger: &mut Vec<u64>,
+    ) {
+        out_collision.clear();
+        out_trigger.clear();
+        for inst in self.instances.values() {
+            if matches!(inst.status, ScriptRuntimeStatus::Faulted { .. }) {
+                continue;
+            }
+            let Some(owned) = inst.instance.as_ref() else {
+                continue;
+            };
+            if owned.wants_collision_phase(crate::types::ContactPhase::Stay) {
+                out_collision.push(inst.entity_bits);
+            }
+            if owned.wants_trigger_phase(crate::types::ContactPhase::Stay) {
+                out_trigger.push(inst.entity_bits);
+            }
+        }
+        out_collision.sort_unstable();
+        out_collision.dedup();
+        out_trigger.sort_unstable();
+        out_trigger.dedup();
+    }
+
+    /// Clears intra-tick per-lane write-through shadows on all active script instances.
+    ///
+    /// Called only after tick command flushing + `ReadCache` refresh (and during mode transitions /
+    /// snapshot restores) rather than at callback boundaries.
+    pub fn clear_frame_shadows(&mut self) {
+        for inst in self.instances.values_mut() {
+            if let Some(owned) = inst.instance.as_deref_mut() {
+                owned.clear_frame_shadows();
+            }
+        }
+    }
+
     pub(super) fn fill_schedule_scratch(&mut self, require_started: bool) {
         self.schedule_scratch.clear();
         for (&key, inst) in &self.instances {
@@ -169,7 +226,7 @@ impl ScriptManager {
     where
         F: FnOnce(&mut dyn ScriptInstance, &mut ScriptHostContext<'_>) -> Result<(), String>,
     {
-        let (mut instance, track_live_props) = {
+        let (mut instance, track_live_props, lane_idx) = {
             let Some(inst) = self
                 .instances
                 .get_mut(&key)
@@ -180,7 +237,7 @@ impl ScriptManager {
             let Some(owned) = inst.instance.take() else {
                 return false;
             };
-            (owned, inst.track_live_props)
+            (owned, inst.track_live_props, inst.lane_idx)
         };
 
         let start_t = Instant::now();
@@ -191,8 +248,11 @@ impl ScriptManager {
                 &self.extensions,
                 &mut self.host,
                 dt,
-                key.0,
-                key.1,
+                ScriptCallerIdentity {
+                    entity_bits: key.0,
+                    attachment_id: key.1,
+                    lane_idx,
+                },
             );
             invoke(&mut *instance, &mut ctx)
         };
@@ -344,7 +404,8 @@ impl ScriptManager {
     fn dispatch_pending_physics_callbacks(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
         let collisions = std::mem::take(&mut self.pending_collisions);
         let triggers = std::mem::take(&mut self.pending_triggers);
-        if collisions.is_empty() && triggers.is_empty() {
+        let broken_joints = std::mem::take(&mut self.pending_joint_broken_2d);
+        if collisions.is_empty() && triggers.is_empty() && broken_joints.is_empty() {
             return;
         }
 
@@ -359,12 +420,20 @@ impl ScriptManager {
                     if key.0 != self_bits {
                         continue;
                     }
+                    let wants = self
+                        .instances
+                        .get(&key)
+                        .and_then(|inst| inst.instance.as_ref())
+                        .is_some_and(|owned| owned.wants_collision_phase(col.phase));
+                    if !wants {
+                        continue;
+                    }
                     let _ = self.invoke_on_instance(inputs, key, dt, false, |instance, ctx| {
                         instance.invoke_collision(
                             other_bits,
                             col.normal,
                             col.impulse,
-                            col.is_enter,
+                            col.phase,
                             ctx,
                         )
                     });
@@ -382,10 +451,38 @@ impl ScriptManager {
                     if key.0 != self_bits {
                         continue;
                     }
+                    let wants = self
+                        .instances
+                        .get(&key)
+                        .and_then(|inst| inst.instance.as_ref())
+                        .is_some_and(|owned| owned.wants_trigger_phase(trig.phase));
+                    if !wants {
+                        continue;
+                    }
                     let _ = self.invoke_on_instance(inputs, key, dt, false, |instance, ctx| {
-                        instance.invoke_trigger(other_bits, trig.is_enter, ctx)
+                        instance.invoke_trigger(other_bits, trig.phase, ctx)
                     });
                 }
+            }
+        }
+
+        for jb in broken_joints {
+            for idx in 0..self.schedule_scratch.len() {
+                let key = self.schedule_scratch[idx].1;
+                if key.0 != jb.owner_entity_bits {
+                    continue;
+                }
+                let wants = self
+                    .instances
+                    .get(&key)
+                    .and_then(|inst| inst.instance.as_ref())
+                    .is_some_and(|owned| owned.wants_joint_broken_2d());
+                if !wants {
+                    continue;
+                }
+                let _ = self.invoke_on_instance(inputs, key, dt, false, |instance, ctx| {
+                    instance.invoke_extension_hook(&jb, ctx)
+                });
             }
         }
     }
@@ -408,20 +505,7 @@ impl ScriptManager {
         }
     }
 
-    pub(super) fn mirror_physics_2d_shadow(&mut self) {
-        if let Some(cmds) = self
-            .host
-            .ext_commands
-            .slice::<crate::Physics2DScriptCommand>()
-            && !cmds.is_empty()
-            && let Some(cache) = self.extensions.get_mut::<crate::Physics2DReadCache>()
-        {
-            cache.mirror_pending_commands(cmds);
-        }
-    }
-
     pub(super) fn flush_commands_to_world(&mut self, inputs: &mut ScriptTickInputs<'_>, dt: f32) {
-        self.mirror_physics_2d_shadow();
         if self.host.commands.is_empty() {
             return;
         }
@@ -512,7 +596,7 @@ impl ScriptManager {
         expr: &str,
     ) -> Result<String, String> {
         let key = (entity.to_bits().get(), attachment_id);
-        let (mut instance, track_live_props) = {
+        let (mut instance, track_live_props, lane_idx) = {
             let Some(inst) = self.instances.get_mut(&key) else {
                 return Err(
                     "Selected entity has no active script instance for watch evaluation".to_owned(),
@@ -523,7 +607,7 @@ impl ScriptManager {
                     "Selected script instance is unavailable (check Faulted status)".to_owned(),
                 );
             };
-            (owned, inst.track_live_props)
+            (owned, inst.track_live_props, inst.lane_idx)
         };
 
         let eval_res = {
@@ -533,8 +617,11 @@ impl ScriptManager {
                 &self.extensions,
                 &mut self.host,
                 0.0,
-                key.0,
-                key.1,
+                ScriptCallerIdentity {
+                    entity_bits: key.0,
+                    attachment_id: key.1,
+                    lane_idx,
+                },
             );
             instance.eval_watch(expr, &mut ctx)
         };

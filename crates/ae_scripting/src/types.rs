@@ -198,6 +198,18 @@ pub enum ScriptDebugShape {
     },
 }
 
+/// Lifecycle phase of a solid collision contact or sensor trigger pair event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ContactPhase {
+    /// Initial contact/overlap established during this physics step (`on_*_enter`).
+    Enter = 0,
+    /// Persistent contact/overlap maintained across subsequent steps (`on_*_stay`).
+    Stay = 1,
+    /// Separation, collider disable, or entity despawn ending the pair (`on_*_exit`).
+    Exit = 2,
+}
+
 /// Forwarded physical collision contact summary delivered to attached script callbacks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScriptCollisionEvent {
@@ -205,12 +217,12 @@ pub struct ScriptCollisionEvent {
     pub entity_a_bits: u64,
     /// Packed bits of entity B.
     pub entity_b_bits: u64,
-    /// Normal vector from contact pair when entering collision.
+    /// Normal vector from contact pair when entering or staying in collision.
     pub normal: [f32; 3],
     /// Impulse magnitude exchanged at contact.
     pub impulse: f32,
-    /// `true` on initial contact (`on_collision_enter`), `false` on separation (`on_collision_exit`).
-    pub is_enter: bool,
+    /// Pair lifecycle phase (`Enter`, `Stay`, or `Exit`).
+    pub phase: ContactPhase,
 }
 
 /// Forwarded sensor trigger overlap transition delivered to attached script callbacks.
@@ -220,8 +232,26 @@ pub struct ScriptTriggerEvent {
     pub entity_a_bits: u64,
     /// Packed bits of second entity in trigger pair.
     pub entity_b_bits: u64,
-    /// `true` on enter, `false` on exit.
-    pub is_enter: bool,
+    /// Pair lifecycle phase (`Enter`, `Stay`, or `Exit`).
+    pub phase: ContactPhase,
+}
+
+/// Extension hook event forwarded when a 2D physics joint ruptures due to break force/torque.
+///
+/// Dispatched via [`crate::ScriptInstance::invoke_extension_hook`] onto the owning entity's
+/// script attachments without enlarging the core [`crate::ScriptInstance`] trait surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JointBrokenScriptEvent2D {
+    /// Entity that owned the ruptured joint.
+    pub owner_entity_bits: u64,
+    /// Connected entity bits (`0` when anchored to the world).
+    pub connected_entity_bits: u64,
+    /// Runtime dynamic joint slot token (`0` for authored ECS `Joint2D`).
+    pub dynamic_joint_id: u64,
+    /// Peak linear reaction force magnitude (Newtons) at rupture.
+    pub peak_force: f32,
+    /// Peak reaction torque magnitude (N·m) at rupture.
+    pub peak_torque: f32,
 }
 
 /// Aggregated per-script-file CPU budget telemetry for one frame (`Stats` panel breakdown).

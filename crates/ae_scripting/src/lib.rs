@@ -27,11 +27,15 @@ pub use command_flush::{
 pub use extensions::{ExtensionCommand, ExtensionCommandQueue, ExtensionReadRegistry};
 pub use host_bridge::{
     AnimationWindowPhase, AnimatorReadCache, AnimatorScriptAction, AnimatorScriptCommand,
-    AnimatorScriptEvent, AnimatorStatePhase, AnimatorSymbolAction, EntityAnimatorSnapshot,
-    Physics2DBodyShadow, Physics2DBodySnapshot, Physics2DOverlapHit, Physics2DQueryBackend,
-    Physics2DQueryFilter, Physics2DRayHit, Physics2DReadCache, Physics2DScriptCommand,
-    Physics2DWriteShadow, PlayerLookupCache, QueuedAnimatorCommand, ScriptCommand,
-    ScriptDirectOutput, ScriptHostContext, ScriptHostOutput, ScriptReadView, resolve_body_snapshot,
+    AnimatorScriptEvent, AnimatorStatePhase, AnimatorSymbolAction, DynamicJointKind2D,
+    DynamicJointScriptSpec2D, EntityAnimatorSnapshot, MAX_DYNAMIC_JOINT_EPOCH,
+    MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ, Physics2DBodyShadow, Physics2DBodySnapshot,
+    Physics2DOverlapHit, Physics2DQueryBackend, Physics2DQueryFilter, Physics2DRayHit,
+    Physics2DReadCache, Physics2DScriptCommand, Physics2DWriteShadow, PlayerLookupCache, QUERY_ALL,
+    QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY, QueuedAnimatorCommand, ScriptCommand,
+    ScriptDirectOutput, ScriptHostContext, ScriptHostOutput, ScriptReadView,
+    allocate_dynamic_joint_token, is_valid_sensor_mode, pack_dynamic_joint_token,
+    resolve_body_snapshot, resolve_collider_enabled, resolve_joint_alive,
 };
 pub use manager::{
     EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,
@@ -43,8 +47,8 @@ pub use shard::{
 };
 pub use symbols::{SHARD_LOCAL_SYMBOL_BIT, SymbolId, SymbolInterner};
 pub use types::{
-    MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptCustomCall,
-    ScriptDebugShape, ScriptLifecyclePhase, ScriptLogEntry, ScriptLogLevel, ScriptPerFileTelemetry,
-    ScriptPropertyDescriptor, ScriptPropertyKind, ScriptRuntimeStatus, ScriptStateSnapshot,
-    ScriptTriggerEvent, WasmVmPreference,
+    ContactPhase, JointBrokenScriptEvent2D, MAX_CUSTOM_CALL_PAYLOAD_BYTES, ScriptBudgetSnapshot,
+    ScriptCollisionEvent, ScriptCustomCall, ScriptDebugShape, ScriptLifecyclePhase, ScriptLogEntry,
+    ScriptLogLevel, ScriptPerFileTelemetry, ScriptPropertyDescriptor, ScriptPropertyKind,
+    ScriptRuntimeStatus, ScriptStateSnapshot, ScriptTriggerEvent, WasmVmPreference,
 };

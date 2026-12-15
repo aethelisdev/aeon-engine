@@ -1,14 +1,45 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Pure-Rust POD read snapshots, write-through shadow state, spatial query traits, and FIFO
-//! [`ExtensionCommand`] packets connecting scripting runtimes to `ae-2d-physics` via `ExtensionReadRegistry`.
+//! Pure-Rust POD read snapshots, spatial query contracts, sensor-mode constants, dynamic
+//! joint descriptor structs, and 60-bit deterministic token packing for `ae-2d-physics`.
 
-use crate::extensions::{ExtensionCommand, ExtensionCommandQueue};
-use crate::symbols::{SymbolId, SymbolInterner};
-use std::collections::BTreeMap;
-use std::fmt;
-use std::sync::Arc;
+/// Spatial query sensor filter matching only solid colliders (`0`).
+pub const QUERY_SOLIDS_ONLY: u8 = 0;
+/// Spatial query sensor filter matching both solid and trigger/sensor colliders (`1`).
+pub const QUERY_ALL: u8 = 1;
+/// Spatial query sensor filter matching only trigger/sensor colliders (`2`).
+pub const QUERY_SENSORS_ONLY: u8 = 2;
+
+/// Maximum 24-bit deterministic epoch (`1..=16_777_215`) encoded in dynamic joint tokens.
+pub const MAX_DYNAMIC_JOINT_EPOCH: u32 = 0x00FF_FFFF;
+/// Maximum 20-bit deterministic script lane ordinal (`0..=1_048_575`) encoded in dynamic joint tokens.
+pub const MAX_DYNAMIC_JOINT_LANE: u32 = 0x000F_FFFF;
+/// Maximum 16-bit per-lane sequence ordinal (`0..=65_535`) encoded in dynamic joint tokens.
+pub const MAX_DYNAMIC_JOINT_SEQ: u32 = 0x0000_FFFF;
+
+/// Packs a validated `(epoch, lane_idx, local_seq)` triple into a strictly non-zero 60-bit token.
+///
+/// Matches `ae-2d-physics::pack_dynamic_joint_token` bit-for-bit without masking out-of-range
+/// `lane_idx` or `local_seq` silently. Returns `None` when `epoch == 0` or any component overflows
+/// its bit budget.
+#[must_use]
+pub const fn pack_dynamic_joint_token(epoch: u32, lane_idx: u32, local_seq: u32) -> Option<u64> {
+    if epoch == 0
+        || epoch > MAX_DYNAMIC_JOINT_EPOCH
+        || lane_idx > MAX_DYNAMIC_JOINT_LANE
+        || local_seq > MAX_DYNAMIC_JOINT_SEQ
+    {
+        return None;
+    }
+    Some(((epoch as u64) << 36) | ((lane_idx as u64) << 16) | (local_seq as u64))
+}
+
+/// Decodes a raw numeric `sensor_mode` (`0=SolidsOnly, 1=All, 2=SensorsOnly`), rejecting others.
+#[must_use]
+pub const fn is_valid_sensor_mode(mode: u8) -> bool {
+    mode <= QUERY_SENSORS_ONLY
+}
 
 /// Closest or swept spatial query hit returned synchronously to scripting runtimes in `Mode2D`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -45,8 +76,10 @@ pub struct Physics2DOverlapHit {
 pub struct Physics2DQueryFilter {
     /// 32-bit layer bitmask matched against collider layers (`1 << layer`).
     pub layer_mask: u32,
-    /// Optional override for trigger/sensor inclusion (`None` defers to project `Physics2DSettings`).
+    /// Optional legacy trigger override (`None` defers to `sensor_mode` or `Physics2DSettings`).
     pub use_triggers: Option<bool>,
+    /// Explicit sensor mode (`QUERY_SOLIDS_ONLY=0`, `QUERY_ALL=1`, `QUERY_SENSORS_ONLY=2`).
+    pub sensor_mode: Option<u8>,
     /// Optional override for start-in-collider hits (`None` defers to `Physics2DSettings`).
     pub start_in_colliders: Option<bool>,
     /// Optional collider entity excluded from query hits.
@@ -66,6 +99,7 @@ impl Default for Physics2DQueryFilter {
         Self {
             layer_mask: u32::MAX,
             use_triggers: None,
+            sensor_mode: None,
             start_in_colliders: None,
             exclude_entity_bits: None,
             exclude_body_bits: None,
@@ -76,7 +110,110 @@ impl Default for Physics2DQueryFilter {
     }
 }
 
-/// Thread-safe (`Sync`) spatial query adapter registered inside [`Physics2DReadCache`] while scripts run.
+/// Runtime dynamic joint family discriminants exposed uniformly to Rhai and WASM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum DynamicJointKind2D {
+    /// Rigid 2D weld locking translation and rotation (`0`).
+    Fixed = 0,
+    /// Planar hinge supporting angular limits and angular velocity motor (`1`).
+    Revolute = 1,
+    /// Min/max distance constraint or rigid rod (`2`).
+    Distance = 2,
+    /// Acceleration-based damped spring (`3`).
+    Spring = 3,
+    /// World-anchored compliant servo (`4`).
+    Target = 4,
+}
+
+impl DynamicJointKind2D {
+    /// Converts a raw C-ABI discriminant (`0..=4`) into [`DynamicJointKind2D`].
+    #[must_use]
+    pub const fn from_u32(raw: u32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Fixed),
+            1 => Some(Self::Revolute),
+            2 => Some(Self::Distance),
+            3 => Some(Self::Spring),
+            4 => Some(Self::Target),
+            _ => None,
+        }
+    }
+}
+
+/// Engine-agnostic specification describing a runtime dynamic joint attachment command (`Copy`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DynamicJointScriptSpec2D {
+    /// Constraint family discriminant (`Fixed`, `Revolute`, `Distance`, `Spring`, or `Target`).
+    pub kind: DynamicJointKind2D,
+    /// Anchor relative to owner body origin.
+    pub local_anchor_a: [f32; 2],
+    /// Anchor relative to connected body (or world coordinate when `target_bits == 0`).
+    pub local_anchor_b: [f32; 2],
+    /// World target anchor used exclusively by `Target` joints.
+    pub target_point: [f32; 2],
+    /// Automatically derives connected anchor coordinates from live body poses when `true`.
+    pub auto_anchor: bool,
+    /// Allows contacts between the two connected bodies while attached.
+    pub collide_connected: bool,
+    /// Optional positive rupture force limit (`Newtons > 0.0`).
+    pub break_force: Option<f32>,
+    /// Optional positive rupture torque limit (`N·m > 0.0`).
+    pub break_torque: Option<f32>,
+    /// Enables angular rotation limits (`Revolute`).
+    pub enable_limits: bool,
+    /// Lower angular limit in radians (`<= upper_rad`).
+    pub lower_rad: f32,
+    /// Upper angular limit in radians (`>= lower_rad`).
+    pub upper_rad: f32,
+    /// Enables motor drive (`Revolute`).
+    pub enable_motor: bool,
+    /// Motor target angular speed in radians/sec (`Revolute`).
+    pub motor_speed: f32,
+    /// Maximum motor torque/force (`>= 0.0`).
+    pub max_motor_torque: f32,
+    /// Optional minimum separation distance (`Distance`).
+    pub min_distance: Option<f32>,
+    /// Optional maximum separation distance (`Distance`).
+    pub max_distance: Option<f32>,
+    /// Spring rest length (`Spring`, `>= 0.0`).
+    pub rest_length: f32,
+    /// Undamped natural frequency in Hz (`Spring` / `Target`, `> 0.0`).
+    pub frequency: f32,
+    /// Damping ratio `ζ` (`Spring` / `Target`, `>= 0.0`).
+    pub damping_ratio: f32,
+    /// Maximum servo force in Newtons (`Target`, `> 0.0`).
+    pub max_force: f32,
+}
+
+impl Default for DynamicJointScriptSpec2D {
+    fn default() -> Self {
+        Self {
+            kind: DynamicJointKind2D::Fixed,
+            local_anchor_a: [0.0, 0.0],
+            local_anchor_b: [0.0, 0.0],
+            target_point: [0.0, 0.0],
+            auto_anchor: true,
+            collide_connected: false,
+            break_force: None,
+            break_torque: None,
+            enable_limits: false,
+            lower_rad: 0.0,
+            upper_rad: 0.0,
+            enable_motor: false,
+            motor_speed: 0.0,
+            max_motor_torque: 0.0,
+            min_distance: None,
+            max_distance: None,
+            rest_length: 1.0,
+            frequency: 6.0,
+            damping_ratio: 0.7,
+            max_force: 1000.0,
+        }
+    }
+}
+
+/// Thread-safe (`Sync`) spatial query adapter registered inside [`crate::Physics2DReadCache`].
 ///
 /// Keeps `ae_scripting` strictly decoupled from `rapier2d` and `ae-2d-physics` feature flags.
 pub trait Physics2DQueryBackend: Send + Sync {
@@ -142,6 +279,15 @@ pub trait Physics2DQueryBackend: Send + Sync {
         filter: Physics2DQueryFilter,
     ) -> Vec<Physics2DOverlapHit>;
 
+    /// Returns all colliders intersecting capsule `(p0, p1, radius)` sorted deterministically.
+    fn overlap_capsule_2d(
+        &self,
+        p0: [f32; 2],
+        p1: [f32; 2],
+        radius: f32,
+        filter: Physics2DQueryFilter,
+    ) -> Vec<Physics2DOverlapHit>;
+
     /// Projects `point` onto `entity_bits`'s collider surface/interior.
     fn closest_point_2d(&self, entity_bits: u64, point: [f32; 2]) -> Option<[f32; 2]>;
 
@@ -152,9 +298,11 @@ pub trait Physics2DQueryBackend: Send + Sync {
     fn is_touching_2d(&self, entity_a_bits: u64, entity_b_bits: u64) -> bool;
 }
 
-/// Authoritative per-entity 2D physics snapshot published into [`Physics2DReadCache`] before ticks.
+/// Authoritative per-entity 2D physics snapshot published into [`crate::Physics2DReadCache`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Physics2DBodySnapshot {
+    /// `true` when the entity owns an active `RigidBody2D` handle (`false` for bodyless KCC/static).
+    pub has_rigid_body: bool,
     /// Authoritative simulation XY pose (`curr_isometry` in physics world).
     pub position: [f32; 2],
     /// Authoritative simulation planar angle in radians.
@@ -184,6 +332,7 @@ pub struct Physics2DBodySnapshot {
 impl Default for Physics2DBodySnapshot {
     fn default() -> Self {
         Self {
+            has_rigid_body: true,
             position: [0.0, 0.0],
             angle_rad: 0.0,
             linear_velocity: [0.0, 0.0],
@@ -197,495 +346,5 @@ impl Default for Physics2DBodySnapshot {
             reaction_force: [0.0, 0.0],
             reaction_torque: 0.0,
         }
-    }
-}
-
-/// Partial same-callback / same-frame write-through shadow overrides for one entity.
-///
-/// Guarantees scripts reading `get_velocity_2d`, `get_position_2d`, `get_rotation_2d`,
-/// `is_sleeping_2d`, or `get_target_joint_2d` immediately observe prior queued writes within the
-/// same script frame before Rapier stepping runs.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Physics2DBodyShadow {
-    /// Overridden planar world position `[x, y]`.
-    pub position: Option<[f32; 2]>,
-    /// Overridden planar angle in radians.
-    pub angle_rad: Option<f32>,
-    /// Overridden linear velocity `[vx, vy]`.
-    pub linear_velocity: Option<[f32; 2]>,
-    /// Overridden angular velocity in radians/sec.
-    pub angular_velocity: Option<f32>,
-    /// Overridden sleep flag (`Sleep2D -> true`, writes/wakes `-> false`).
-    pub is_sleeping: Option<bool>,
-    /// Overridden `simulated` toggle.
-    pub simulated: Option<bool>,
-    /// Overridden `Joint2D::Target` anchor coordinate.
-    pub target_joint_anchor: Option<[f32; 2]>,
-}
-
-impl Physics2DBodyShadow {
-    /// Merges shadowed fields onto a base [`Physics2DBodySnapshot`].
-    #[must_use]
-    pub fn merge_into(&self, mut snap: Physics2DBodySnapshot) -> Physics2DBodySnapshot {
-        if let Some(pos) = self.position {
-            snap.position = pos;
-        }
-        if let Some(angle) = self.angle_rad {
-            snap.angle_rad = angle;
-        }
-        if let Some(vel) = self.linear_velocity {
-            snap.linear_velocity = vel;
-        }
-        if let Some(ang) = self.angular_velocity {
-            snap.angular_velocity = ang;
-        }
-        if let Some(sleeping) = self.is_sleeping {
-            snap.is_sleeping = sleeping;
-        }
-        if let Some(sim) = self.simulated {
-            snap.simulated = sim;
-        }
-        if let Some(anchor) = self.target_joint_anchor {
-            snap.target_joint_anchor = Some(anchor);
-        }
-        snap
-    }
-}
-
-/// Sparse per-entity map accumulating intra-callback 2D physics write-through overrides.
-///
-/// Cleared cleanly once queued commands flush back into the owning simulation host.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Physics2DWriteShadow {
-    by_entity: BTreeMap<u64, Physics2DBodyShadow>,
-}
-
-impl Physics2DWriteShadow {
-    /// Clears all recorded overrides while retaining nothing stale across callbacks.
-    pub fn clear(&mut self) {
-        self.by_entity.clear();
-    }
-
-    /// Returns `true` when zero shadow mutations were recorded.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.by_entity.is_empty()
-    }
-
-    /// Updates write-through shadow fields corresponding to `cmd`.
-    pub fn record_command(&mut self, cmd: &Physics2DScriptCommand) {
-        match *cmd {
-            Physics2DScriptCommand::SetVelocity2D {
-                entity_bits,
-                linear,
-                angular,
-            } => {
-                let entry = self.by_entity.entry(entity_bits).or_default();
-                entry.linear_velocity = Some(linear);
-                entry.angular_velocity = Some(angular);
-                if linear[0] != 0.0 || linear[1] != 0.0 || angular != 0.0 {
-                    entry.is_sleeping = Some(false);
-                }
-            }
-            Physics2DScriptCommand::MovePosition2D {
-                entity_bits,
-                position,
-            } => {
-                let entry = self.by_entity.entry(entity_bits).or_default();
-                entry.position = Some(position);
-                entry.is_sleeping = Some(false);
-            }
-            Physics2DScriptCommand::MoveRotation2D {
-                entity_bits,
-                angle_rad,
-            } => {
-                let entry = self.by_entity.entry(entity_bits).or_default();
-                entry.angle_rad = Some(angle_rad);
-                entry.is_sleeping = Some(false);
-            }
-            Physics2DScriptCommand::MovePose2D {
-                entity_bits,
-                position,
-                angle_rad,
-            } => {
-                let entry = self.by_entity.entry(entity_bits).or_default();
-                entry.position = Some(position);
-                entry.angle_rad = Some(angle_rad);
-                entry.is_sleeping = Some(false);
-            }
-            Physics2DScriptCommand::SetTargetJoint2D {
-                entity_bits,
-                target,
-            } => {
-                let entry = self.by_entity.entry(entity_bits).or_default();
-                entry.target_joint_anchor = Some(target);
-                entry.is_sleeping = Some(false);
-            }
-            Physics2DScriptCommand::Sleep2D { entity_bits } => {
-                let entry = self.by_entity.entry(entity_bits).or_default();
-                entry.is_sleeping = Some(true);
-                entry.linear_velocity = Some([0.0, 0.0]);
-                entry.angular_velocity = Some(0.0);
-            }
-            Physics2DScriptCommand::WakeUp2D { entity_bits }
-            | Physics2DScriptCommand::AddForce2D { entity_bits, .. }
-            | Physics2DScriptCommand::AddForceAtPoint2D { entity_bits, .. }
-            | Physics2DScriptCommand::ApplyImpulse2D { entity_bits, .. }
-            | Physics2DScriptCommand::ApplyImpulseAtPoint2D { entity_bits, .. }
-            | Physics2DScriptCommand::AddTorque2D { entity_bits, .. }
-            | Physics2DScriptCommand::ApplyAngularImpulse2D { entity_bits, .. } => {
-                self.by_entity.entry(entity_bits).or_default().is_sleeping = Some(false);
-            }
-            Physics2DScriptCommand::SetSimulated2D {
-                entity_bits,
-                simulated,
-            } => {
-                self.by_entity.entry(entity_bits).or_default().simulated = Some(simulated);
-            }
-            Physics2DScriptCommand::BreakJoint2D { entity_bits } => {
-                self.by_entity
-                    .entry(entity_bits)
-                    .or_default()
-                    .target_joint_anchor = None;
-            }
-            Physics2DScriptCommand::IgnoreCollision2D { .. }
-            | Physics2DScriptCommand::SetDropThrough2D { .. }
-            | Physics2DScriptCommand::MoveCharacter2D { .. }
-            | Physics2DScriptCommand::StepManual2D { .. } => {}
-        }
-    }
-
-    /// Returns shadow record for `entity_bits`, if any writes occurred in the active scope.
-    #[must_use]
-    pub fn get(&self, entity_bits: u64) -> Option<&Physics2DBodyShadow> {
-        self.by_entity.get(&entity_bits)
-    }
-}
-
-/// Resolves an entity's effective 2D physics snapshot by layering intra-callback `shadow`
-/// over the shared frame [`Physics2DReadCache`].
-#[must_use]
-pub fn resolve_body_snapshot(
-    entity_bits: u64,
-    cache: Option<&Physics2DReadCache>,
-    shadow: Option<&Physics2DWriteShadow>,
-) -> Option<Physics2DBodySnapshot> {
-    let base = cache.and_then(|c| c.snapshot(entity_bits));
-    let overlay = shadow.and_then(|s| s.get(entity_bits));
-    match (base, overlay) {
-        (Some(b), Some(ov)) => Some(ov.merge_into(b)),
-        (Some(b), None) => Some(b),
-        (None, Some(ov)) => Some(ov.merge_into(Physics2DBodySnapshot::default())),
-        (None, None) => None,
-    }
-}
-
-/// Lock-free `Sync` 2D physics read cache stored in [`crate::ExtensionReadRegistry`].
-///
-/// Combines authoritative per-entity body/KCC/joint snapshots, optional live spatial query access,
-/// and cross-script same-frame write-through mirroring within sequential/wave phases.
-#[derive(Default)]
-pub struct Physics2DReadCache {
-    bodies: BTreeMap<u64, Physics2DBodySnapshot>,
-    query_backend: Option<Arc<dyn Physics2DQueryBackend>>,
-    applied_shadow_len: usize,
-}
-
-impl fmt::Debug for Physics2DReadCache {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Physics2DReadCache")
-            .field("body_count", &self.bodies.len())
-            .field("has_query_backend", &self.query_backend.is_some())
-            .finish()
-    }
-}
-
-impl Physics2DReadCache {
-    /// Creates an empty [`Physics2DReadCache`].
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Clears all body snapshots and resets the cross-script shadow cursor before refreshing from physics.
-    pub fn clear_bodies(&mut self) {
-        self.bodies.clear();
-        self.applied_shadow_len = 0;
-    }
-
-    /// Inserts or replaces an authoritative snapshot for `entity_bits`.
-    pub fn insert_snapshot(&mut self, entity_bits: u64, snapshot: Physics2DBodySnapshot) {
-        self.bodies.insert(entity_bits, snapshot);
-    }
-
-    /// Returns cached body snapshot for `entity_bits`, if tracked in `Mode2D`.
-    #[must_use]
-    pub fn snapshot(&self, entity_bits: u64) -> Option<Physics2DBodySnapshot> {
-        self.bodies.get(&entity_bits).copied()
-    }
-
-    /// Mounts or clears the temporary live spatial query backend (`Arc` refcount only; zero clones).
-    pub fn set_query_backend(&mut self, backend: Option<Arc<dyn Physics2DQueryBackend>>) {
-        self.query_backend = backend;
-    }
-
-    /// Returns active spatial query backend when running inside `Mode2D` simulation.
-    #[must_use]
-    pub fn query_backend(&self) -> Option<&dyn Physics2DQueryBackend> {
-        self.query_backend.as_deref()
-    }
-
-    /// Mirrors newly queued FIFO commands onto cached snapshots so later scripts in the same
-    /// frame immediately read updated velocity/pose/target/sleep state without waiting for next step.
-    pub fn mirror_pending_commands(&mut self, cmds: &[Physics2DScriptCommand]) {
-        if cmds.len() < self.applied_shadow_len {
-            self.applied_shadow_len = 0;
-        }
-        for cmd in &cmds[self.applied_shadow_len..] {
-            self.apply_shadow_command(cmd);
-        }
-        self.applied_shadow_len = cmds.len();
-    }
-
-    /// Applies one command's write-through shadow effect directly onto the cached snapshot map.
-    pub fn apply_shadow_command(&mut self, cmd: &Physics2DScriptCommand) {
-        let mut single = Physics2DBodyShadow::default();
-        let target_bits = match *cmd {
-            Physics2DScriptCommand::SetVelocity2D {
-                entity_bits,
-                linear,
-                angular,
-            } => {
-                single.linear_velocity = Some(linear);
-                single.angular_velocity = Some(angular);
-                if linear[0] != 0.0 || linear[1] != 0.0 || angular != 0.0 {
-                    single.is_sleeping = Some(false);
-                }
-                entity_bits
-            }
-            Physics2DScriptCommand::MovePosition2D {
-                entity_bits,
-                position,
-            } => {
-                single.position = Some(position);
-                single.is_sleeping = Some(false);
-                entity_bits
-            }
-            Physics2DScriptCommand::MoveRotation2D {
-                entity_bits,
-                angle_rad,
-            } => {
-                single.angle_rad = Some(angle_rad);
-                single.is_sleeping = Some(false);
-                entity_bits
-            }
-            Physics2DScriptCommand::MovePose2D {
-                entity_bits,
-                position,
-                angle_rad,
-            } => {
-                single.position = Some(position);
-                single.angle_rad = Some(angle_rad);
-                single.is_sleeping = Some(false);
-                entity_bits
-            }
-            Physics2DScriptCommand::SetTargetJoint2D {
-                entity_bits,
-                target,
-            } => {
-                single.target_joint_anchor = Some(target);
-                single.is_sleeping = Some(false);
-                entity_bits
-            }
-            Physics2DScriptCommand::Sleep2D { entity_bits } => {
-                single.is_sleeping = Some(true);
-                single.linear_velocity = Some([0.0, 0.0]);
-                single.angular_velocity = Some(0.0);
-                entity_bits
-            }
-            Physics2DScriptCommand::WakeUp2D { entity_bits }
-            | Physics2DScriptCommand::AddForce2D { entity_bits, .. }
-            | Physics2DScriptCommand::AddForceAtPoint2D { entity_bits, .. }
-            | Physics2DScriptCommand::ApplyImpulse2D { entity_bits, .. }
-            | Physics2DScriptCommand::ApplyImpulseAtPoint2D { entity_bits, .. }
-            | Physics2DScriptCommand::AddTorque2D { entity_bits, .. }
-            | Physics2DScriptCommand::ApplyAngularImpulse2D { entity_bits, .. } => {
-                single.is_sleeping = Some(false);
-                entity_bits
-            }
-            Physics2DScriptCommand::SetSimulated2D {
-                entity_bits,
-                simulated,
-            } => {
-                single.simulated = Some(simulated);
-                entity_bits
-            }
-            Physics2DScriptCommand::BreakJoint2D { entity_bits } => {
-                if let Some(entry) = self.bodies.get_mut(&entity_bits) {
-                    entry.target_joint_anchor = None;
-                }
-                return;
-            }
-            Physics2DScriptCommand::IgnoreCollision2D { .. }
-            | Physics2DScriptCommand::SetDropThrough2D { .. }
-            | Physics2DScriptCommand::MoveCharacter2D { .. }
-            | Physics2DScriptCommand::StepManual2D { .. } => return,
-        };
-        let slot = self.bodies.entry(target_bits).or_default();
-        *slot = single.merge_into(*slot);
-    }
-}
-
-/// Deferred 2D physics command pushed into [`ExtensionCommandQueue`] in exact FIFO order.
-///
-/// Mirrors `ae-2d-physics` [`crate::PhysicsCommand2D`] without coupling `ae_scripting` to Rapier2D.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Physics2DScriptCommand {
-    /// Sets linear and angular velocities immediately on target entity and wakes if non-zero.
-    SetVelocity2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Linear velocity `[vx, vy]` in world units/sec.
-        linear: [f32; 2],
-        /// Angular velocity around Z in radians/sec.
-        angular: f32,
-    },
-    /// Moves a kinematic body via sweep or teleports a dynamic/fixed body (`prev = curr` on teleport).
-    MovePosition2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Destination world XY coordinate.
-        position: [f32; 2],
-    },
-    /// Rotates a kinematic body cleanly or teleports a dynamic/fixed body rotation.
-    MoveRotation2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Destination planar Z rotation angle in radians.
-        angle_rad: f32,
-    },
-    /// Moves and rotates a kinematic or dynamic body atomically.
-    MovePose2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Destination world XY coordinate.
-        position: [f32; 2],
-        /// Destination planar Z rotation angle in radians.
-        angle_rad: f32,
-    },
-    /// Accumulates continuous world-space force `[fx, fy]` at center of mass.
-    AddForce2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Force vector in Newtons.
-        force: [f32; 2],
-    },
-    /// Accumulates continuous world-space force at world point `[px, py]`.
-    AddForceAtPoint2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Force vector in Newtons.
-        force: [f32; 2],
-        /// World-space application coordinate `[px, py]`.
-        point: [f32; 2],
-    },
-    /// Applies instantaneous linear impulse `[ix, iy]` at center of mass.
-    ApplyImpulse2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Linear impulse vector in N·s.
-        impulse: [f32; 2],
-    },
-    /// Applies instantaneous linear impulse `[ix, iy]` at world coordinate `[px, py]`.
-    ApplyImpulseAtPoint2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Linear impulse vector in N·s.
-        impulse: [f32; 2],
-        /// World-space application coordinate `[px, py]`.
-        point: [f32; 2],
-    },
-    /// Accumulates planar torque around Z.
-    AddTorque2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Torque in N·m.
-        torque: f32,
-    },
-    /// Applies instantaneous angular impulse around Z.
-    ApplyAngularImpulse2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Angular impulse in N·m·s.
-        impulse: f32,
-    },
-    /// Updates a `Joint2D::Target` world target anchor in place and wakes its body.
-    SetTargetJoint2D {
-        /// Joint owner entity packed bits.
-        entity_bits: u64,
-        /// Target world XY anchor coordinate.
-        target: [f32; 2],
-    },
-    /// Enables or disables persistent contact filtering between two collider entities.
-    IgnoreCollision2D {
-        /// First collider entity packed bits.
-        entity_a_bits: u64,
-        /// Second collider entity packed bits.
-        entity_b_bits: u64,
-        /// `true` ignores collisions; `false` re-enables them.
-        ignore: bool,
-    },
-    /// Activates or clears a timed pass-through window against `PlatformOneWay` colliders.
-    SetDropThrough2D {
-        /// Target character/collider entity packed bits.
-        entity_bits: u64,
-        /// Duration in seconds (`<= 0.0` clears drop-through immediately).
-        duration_secs: f32,
-    },
-    /// Explicitly removes/breaks an active joint owned by `entity_bits`.
-    BreakJoint2D {
-        /// Joint owner entity packed bits.
-        entity_bits: u64,
-    },
-    /// Forces target rigid body asleep immediately (`vel = 0`).
-    Sleep2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-    },
-    /// Strongly wakes target rigid body immediately.
-    WakeUp2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-    },
-    /// Enables or disables simulation participation on target rigid body.
-    SetSimulated2D {
-        /// Target rigid body entity packed bits.
-        entity_bits: u64,
-        /// Target enabled flag.
-        simulated: bool,
-    },
-    /// Executes a kinematic 2D character controller sweep by `[dx, dy]`.
-    MoveCharacter2D {
-        /// Target entity with `CharacterController2D`.
-        entity_bits: u64,
-        /// Desired planar translation `[dx, dy]` for this step.
-        desired: [f32; 2],
-    },
-    /// Triggers an explicit manual simulation advance (`PhysicsSimulationMode2D::ScriptManual`).
-    StepManual2D {
-        /// Delta time step in seconds (`0.0 < dt <= 0.1`).
-        dt: f32,
-    },
-}
-
-impl ExtensionCommand for Physics2DScriptCommand {
-    fn remap_symbols(&mut self, _resolve: &mut dyn FnMut(SymbolId) -> SymbolId) {}
-
-    fn push_resolved(
-        self: Box<Self>,
-        _symbols: &SymbolInterner,
-        queue: &mut ExtensionCommandQueue,
-    ) {
-        queue.push(*self);
     }
 }

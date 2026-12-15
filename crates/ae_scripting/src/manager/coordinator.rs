@@ -15,15 +15,15 @@ use crate::scheduler::{HostScheduler, ScriptScheduleKey};
 use crate::shard::{ShardMergeTarget, WorkerOutputShard, merge_worker_shards};
 use crate::symbols::SymbolInterner;
 use crate::types::{
-    ScriptBudgetSnapshot, ScriptCollisionEvent, ScriptDebugShape, ScriptLogEntry, ScriptLogLevel,
-    ScriptRuntimeStatus, ScriptTriggerEvent,
+    ContactPhase, JointBrokenScriptEvent2D, ScriptBudgetSnapshot, ScriptCollisionEvent,
+    ScriptDebugShape, ScriptLogEntry, ScriptLogLevel, ScriptRuntimeStatus, ScriptTriggerEvent,
 };
 use ae_core::events::{CollisionEnter, CollisionExit, DynamicEventBus, TriggerEnter, TriggerExit};
 use ae_ecs::{Entity, World};
 use ae_gizmos::{DebugLineVertex, DebugShapes};
 use ae_plugin_api::{
-    CollisionEnter2D, CollisionExit2D, EngineModule, ScriptLanguageKind, ScriptStack,
-    TriggerEnter2D, TriggerExit2D,
+    CollisionEnter2D, CollisionExit2D, CollisionStay2D, EngineModule, JointBroken2D,
+    ScriptLanguageKind, ScriptStack, TriggerEnter2D, TriggerExit2D, TriggerStay2D,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -40,6 +40,7 @@ pub struct ScriptManager {
     pub(super) extensions: crate::extensions::ExtensionReadRegistry,
     pub(super) pending_collisions: Vec<ScriptCollisionEvent>,
     pub(super) pending_triggers: Vec<ScriptTriggerEvent>,
+    pub(super) pending_joint_broken_2d: Vec<JointBrokenScriptEvent2D>,
     pub(super) budget: ScriptBudgetSnapshot,
     pub(super) schedule_scratch: Vec<(ScriptScheduleKey, (u64, u64))>,
     pub(super) last_synced_revision: Option<u64>,
@@ -71,6 +72,7 @@ impl ScriptManager {
             extensions: crate::extensions::ExtensionReadRegistry::new(),
             pending_collisions: Vec::new(),
             pending_triggers: Vec::new(),
+            pending_joint_broken_2d: Vec::new(),
             budget: ScriptBudgetSnapshot::default(),
             schedule_scratch: Vec::new(),
             last_synced_revision: None,
@@ -211,7 +213,7 @@ impl ScriptManager {
                     entity_b_bits: col.entity_b.to_bits().get(),
                     normal: col.normal.unwrap_or([0.0, 1.0, 0.0]),
                     impulse: col.impulse,
-                    is_enter: true,
+                    phase: ContactPhase::Enter,
                 });
             }
         }
@@ -222,7 +224,7 @@ impl ScriptManager {
                     entity_b_bits: col.entity_b.to_bits().get(),
                     normal: [0.0, 1.0, 0.0],
                     impulse: 0.0,
-                    is_enter: false,
+                    phase: ContactPhase::Exit,
                 });
             }
         }
@@ -231,7 +233,7 @@ impl ScriptManager {
                 self.pending_triggers.push(ScriptTriggerEvent {
                     entity_a_bits: trig.entity_a.to_bits().get(),
                     entity_b_bits: trig.entity_b.to_bits().get(),
-                    is_enter: true,
+                    phase: ContactPhase::Enter,
                 });
             }
         }
@@ -240,7 +242,7 @@ impl ScriptManager {
                 self.pending_triggers.push(ScriptTriggerEvent {
                     entity_a_bits: trig.entity_a.to_bits().get(),
                     entity_b_bits: trig.entity_b.to_bits().get(),
-                    is_enter: false,
+                    phase: ContactPhase::Exit,
                 });
             }
         }
@@ -256,7 +258,23 @@ impl ScriptManager {
                     entity_b_bits: ent_b.to_bits().get(),
                     normal,
                     impulse,
-                    is_enter: true,
+                    phase: ContactPhase::Enter,
+                });
+            }
+        }
+        if let Some(cols2d) = event_bus.inspect_events::<CollisionStay2D>() {
+            for col in cols2d {
+                let primary = col.0.contacts().first();
+                let normal = primary.map_or([0.0, 1.0, 0.0], |c| [c.normal[0], c.normal[1], 0.0]);
+                let impulse = primary.map_or(0.0, |c| c.normal_impulse);
+                let ent_a = col.0.body_a.unwrap_or(col.0.collider_a);
+                let ent_b = col.0.body_b.unwrap_or(col.0.collider_b);
+                self.pending_collisions.push(ScriptCollisionEvent {
+                    entity_a_bits: ent_a.to_bits().get(),
+                    entity_b_bits: ent_b.to_bits().get(),
+                    normal,
+                    impulse,
+                    phase: ContactPhase::Stay,
                 });
             }
         }
@@ -269,7 +287,7 @@ impl ScriptManager {
                     entity_b_bits: ent_b.to_bits().get(),
                     normal: [0.0, 1.0, 0.0],
                     impulse: 0.0,
-                    is_enter: false,
+                    phase: ContactPhase::Exit,
                 });
             }
         }
@@ -280,7 +298,18 @@ impl ScriptManager {
                 self.pending_triggers.push(ScriptTriggerEvent {
                     entity_a_bits: ent_a.to_bits().get(),
                     entity_b_bits: ent_b.to_bits().get(),
-                    is_enter: true,
+                    phase: ContactPhase::Enter,
+                });
+            }
+        }
+        if let Some(trigs2d) = event_bus.inspect_events::<TriggerStay2D>() {
+            for trig in trigs2d {
+                let ent_a = trig.0.body_a.unwrap_or(trig.0.collider_a);
+                let ent_b = trig.0.body_b.unwrap_or(trig.0.collider_b);
+                self.pending_triggers.push(ScriptTriggerEvent {
+                    entity_a_bits: ent_a.to_bits().get(),
+                    entity_b_bits: ent_b.to_bits().get(),
+                    phase: ContactPhase::Stay,
                 });
             }
         }
@@ -291,7 +320,23 @@ impl ScriptManager {
                 self.pending_triggers.push(ScriptTriggerEvent {
                     entity_a_bits: ent_a.to_bits().get(),
                     entity_b_bits: ent_b.to_bits().get(),
-                    is_enter: false,
+                    phase: ContactPhase::Exit,
+                });
+            }
+        }
+        if let Some(breaks) = event_bus.inspect_events::<JointBroken2D>() {
+            for jb in breaks {
+                let connected = if jb.body_b == Some(jb.joint_entity) {
+                    Some(jb.body_a)
+                } else {
+                    jb.body_b
+                };
+                self.pending_joint_broken_2d.push(JointBrokenScriptEvent2D {
+                    owner_entity_bits: jb.joint_entity.to_bits().get(),
+                    connected_entity_bits: connected.map_or(0, |e| e.to_bits().get()),
+                    dynamic_joint_id: jb.dynamic_joint_id.unwrap_or(0),
+                    peak_force: jb.peak_force,
+                    peak_torque: jb.peak_torque,
                 });
             }
         }
@@ -434,6 +479,7 @@ impl ScriptManager {
         }
 
         self.desired_scratch = desired;
+        self.refresh_deterministic_lane_indices();
         self.last_synced_revision = Some(rev);
     }
 
@@ -515,6 +561,7 @@ impl ScriptManager {
                 language: spec.language,
                 execution_order: spec.execution_order,
                 stack_index: spec.stack_index,
+                lane_idx: 0,
                 parallel: spec.parallel,
                 instance: Some(instance),
                 started: false,
@@ -544,6 +591,7 @@ impl ScriptManager {
                 language: spec.language,
                 execution_order: spec.execution_order,
                 stack_index: spec.stack_index,
+                lane_idx: 0,
                 parallel: spec.parallel,
                 instance: None,
                 started: false,
@@ -611,6 +659,7 @@ impl ScriptManager {
         self.host.total_time = 0.0;
         self.pending_collisions.clear();
         self.pending_triggers.clear();
+        self.pending_joint_broken_2d.clear();
         self.property_cache.by_entity.clear();
         self.extensions.clear();
         self.budget = ScriptBudgetSnapshot::default();

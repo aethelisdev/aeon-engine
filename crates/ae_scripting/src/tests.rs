@@ -32,7 +32,7 @@ struct MockInstance {
     timers_fired: Arc<Mutex<Vec<String>>>,
     signals_received: Arc<Mutex<Vec<String>>>,
     validated_entities: Arc<Mutex<Vec<u64>>>,
-    collisions_received: Arc<Mutex<Vec<(u64, u64, bool)>>>,
+    collisions_received: Arc<Mutex<Vec<(u64, u64, crate::ContactPhase)>>>,
     custom_calls_received: CustomCallLog,
 }
 
@@ -44,7 +44,7 @@ struct MockBackend {
     timers_fired: Arc<Mutex<Vec<String>>>,
     signals_received: Arc<Mutex<Vec<String>>>,
     validated_entities: Arc<Mutex<Vec<u64>>>,
-    collisions_received: Arc<Mutex<Vec<(u64, u64, bool)>>>,
+    collisions_received: Arc<Mutex<Vec<(u64, u64, crate::ContactPhase)>>>,
     custom_calls_received: CustomCallLog,
 }
 
@@ -250,11 +250,11 @@ impl ScriptInstance for MockInstance {
         other_bits: u64,
         _normal: [f32; 3],
         _impulse: f32,
-        is_enter: bool,
+        phase: crate::ContactPhase,
         _ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
         if let Ok(mut cols) = self.collisions_received.lock() {
-            cols.push((self.entity_bits, other_bits, is_enter));
+            cols.push((self.entity_bits, other_bits, phase));
         }
         Ok(())
     }

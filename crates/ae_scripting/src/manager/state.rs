@@ -139,6 +139,7 @@ pub(crate) struct ActiveScriptInstance {
     pub language: ScriptLanguageKind,
     pub execution_order: i32,
     pub stack_index: usize,
+    pub lane_idx: u32,
     pub parallel: bool,
     pub instance: Option<Box<dyn ScriptInstance>>,
     pub started: bool,
@@ -159,14 +160,20 @@ pub(super) struct DesiredAttachmentSpec {
     pub overrides: BTreeMap<String, ScriptPropertyValue>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ScriptCallerIdentity {
+    pub entity_bits: u64,
+    pub attachment_id: u64,
+    pub lane_idx: u32,
+}
+
 pub(super) fn build_host_context<'a>(
     inputs: &'a ScriptTickInputs<'_>,
     property_cache: &'a LivePropertyStore,
     extensions: &'a ExtensionReadRegistry,
     host: &'a mut ScriptHostRuntime,
     dt: f32,
-    self_entity_bits: u64,
-    self_attachment_id: u64,
+    caller: ScriptCallerIdentity,
 ) -> ScriptHostContext<'a> {
     ScriptHostContext::direct(
         ScriptReadView {
@@ -181,8 +188,9 @@ pub(super) fn build_host_context<'a>(
             fixed_delta_time: host.last_fixed_dt,
             total_time: host.total_time,
             frame_count: host.frame_count,
-            self_entity_bits,
-            self_attachment_id,
+            self_entity_bits: caller.entity_bits,
+            self_attachment_id: caller.attachment_id,
+            self_lane_idx: caller.lane_idx,
         },
         ScriptDirectOutput {
             symbols: &mut host.symbols,

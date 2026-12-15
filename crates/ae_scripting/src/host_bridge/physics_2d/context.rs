@@ -4,9 +4,15 @@
 //! [`ScriptHostContext`] extension helpers for validated 2D physics write queuing and
 //! write-through shadow + spatial query reads.
 
+use super::cache::{
+    Physics2DReadCache, allocate_dynamic_joint_token, resolve_body_snapshot,
+    resolve_collider_enabled, resolve_joint_alive,
+};
+use super::commands::Physics2DScriptCommand;
+use super::shadow::Physics2DWriteShadow;
 use super::types::{
-    Physics2DBodySnapshot, Physics2DOverlapHit, Physics2DQueryFilter, Physics2DRayHit,
-    Physics2DReadCache, Physics2DScriptCommand, Physics2DWriteShadow, resolve_body_snapshot,
+    DynamicJointScriptSpec2D, Physics2DBodySnapshot, Physics2DOverlapHit, Physics2DQueryFilter,
+    Physics2DRayHit,
 };
 use crate::host_bridge::write_context::{ScriptHostContext, entity_from_bits};
 
@@ -123,12 +129,137 @@ impl<'a> ScriptHostContext<'a> {
         }
     }
 
-    /// Queues a `Joint2D::Target` world target anchor update and wakes the body.
+    /// Queues a `Joint2D::Target` world target anchor update and wakes the body (`slot_token = 0`).
     pub fn p2d_set_target_joint(&mut self, entity_bits: u64, target: [f32; 2]) {
+        self.p2d_set_target_joint_slot(entity_bits, 0, target);
+    }
+
+    /// Queues a `Joint2D::Target` update on an authored (`slot_token = 0`) or dynamic slot (`> 0`).
+    pub fn p2d_set_target_joint_slot(
+        &mut self,
+        entity_bits: u64,
+        slot_token: u64,
+        target: [f32; 2],
+    ) {
         if entity_from_bits(entity_bits).is_some() && is_finite2(target) {
             self.push_extension_command(Physics2DScriptCommand::SetTargetJoint2D {
                 entity_bits,
+                slot_token,
                 target,
+            });
+        }
+    }
+
+    /// Queues `Collider2D.enabled` runtime toggle while preserving dynamic body mass.
+    pub fn p2d_set_collider_enabled(&mut self, entity_bits: u64, enabled: bool) {
+        if entity_from_bits(entity_bits).is_some() {
+            self.push_extension_command(Physics2DScriptCommand::SetColliderEnabled2D {
+                entity_bits,
+                enabled,
+            });
+        }
+    }
+
+    /// Reads effective `Collider2D.enabled` honoring intra-tick write-through `shadow`.
+    #[must_use]
+    pub fn p2d_get_collider_enabled(
+        &self,
+        entity_bits: u64,
+        shadow: Option<&Physics2DWriteShadow>,
+    ) -> Option<bool> {
+        entity_from_bits(entity_bits)?;
+        resolve_collider_enabled(entity_bits, self.extension::<Physics2DReadCache>(), shadow)
+    }
+
+    /// Allocates a collision-free deterministic 60-bit `slot_token` and queues `AttachDynamicJoint2D`.
+    ///
+    /// Returns `0` when validation fails (`owner == target`, RB missing, or slot exhaustion).
+    pub fn p2d_attach_dynamic_joint(
+        &mut self,
+        owner_bits: u64,
+        target_bits: u64,
+        spec: DynamicJointScriptSpec2D,
+        shadow: &mut Physics2DWriteShadow,
+    ) -> u64 {
+        let token = allocate_dynamic_joint_token(
+            owner_bits,
+            target_bits,
+            self.read.self_lane_idx,
+            self.extension::<Physics2DReadCache>(),
+            shadow,
+        );
+        if token == 0 {
+            return 0;
+        }
+        let cmd = Physics2DScriptCommand::AttachDynamicJoint2D {
+            owner_bits,
+            target_bits,
+            slot_token: token,
+            spec,
+        };
+        shadow.record_command(&cmd);
+        self.push_extension_command(cmd);
+        token
+    }
+
+    /// Queues `DetachDynamicJoint2D` and updates `shadow` so same-tick `is_joint_alive` returns `false`.
+    pub fn p2d_detach_dynamic_joint(
+        &mut self,
+        owner_bits: u64,
+        slot_token: u64,
+        shadow: Option<&mut Physics2DWriteShadow>,
+    ) {
+        if entity_from_bits(owner_bits).is_some() && slot_token != 0 {
+            let cmd = Physics2DScriptCommand::DetachDynamicJoint2D {
+                owner_bits,
+                slot_token,
+            };
+            if let Some(sh) = shadow {
+                sh.record_command(&cmd);
+            }
+            self.push_extension_command(cmd);
+        }
+    }
+
+    /// Returns `true` when dynamic joint `(owner_bits, slot_token)` is alive honoring `shadow`.
+    #[must_use]
+    pub fn p2d_is_joint_alive(
+        &self,
+        owner_bits: u64,
+        slot_token: u64,
+        shadow: Option<&Physics2DWriteShadow>,
+    ) -> bool {
+        if entity_from_bits(owner_bits).is_none() || slot_token == 0 {
+            return false;
+        }
+        resolve_joint_alive(
+            owner_bits,
+            slot_token,
+            self.extension::<Physics2DReadCache>(),
+            shadow,
+        )
+    }
+
+    /// Queues motor drive updates for authored (`slot_token = 0`) or dynamic (`slot_token > 0`) joints.
+    pub fn p2d_set_joint_motor(
+        &mut self,
+        owner_bits: u64,
+        slot_token: u64,
+        enabled: bool,
+        speed: f32,
+        max_force_or_torque: f32,
+    ) {
+        if entity_from_bits(owner_bits).is_some()
+            && speed.is_finite()
+            && max_force_or_torque.is_finite()
+            && max_force_or_torque >= 0.0
+        {
+            self.push_extension_command(Physics2DScriptCommand::SetJointMotor2D {
+                owner_bits,
+                slot_token,
+                enabled,
+                speed,
+                max_force_or_torque,
             });
         }
     }
@@ -401,6 +532,21 @@ impl<'a> ScriptHostContext<'a> {
         self.extension::<Physics2DReadCache>()
             .and_then(|c| c.query_backend())
             .map(|b| b.overlap_box_2d(center, half_extents, angle_rad, filter))
+            .unwrap_or_default()
+    }
+
+    /// Queries all 2D colliders overlapping capsule `(p0, p1, radius)`.
+    #[must_use]
+    pub fn p2d_overlap_capsule(
+        &self,
+        p0: [f32; 2],
+        p1: [f32; 2],
+        radius: f32,
+        filter: Physics2DQueryFilter,
+    ) -> Vec<Physics2DOverlapHit> {
+        self.extension::<Physics2DReadCache>()
+            .and_then(|c| c.query_backend())
+            .map(|b| b.overlap_capsule_2d(p0, p1, radius, filter))
             .unwrap_or_default()
     }
 
