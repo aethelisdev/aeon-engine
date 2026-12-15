@@ -8,6 +8,8 @@ pub mod apply;
 pub mod bridge;
 pub mod texture_lookup;
 
+#[cfg(all(test, feature = "script-wasmi", feature = "script-rhai"))]
+mod parity_tests;
 #[cfg(test)]
 mod tests;
 
