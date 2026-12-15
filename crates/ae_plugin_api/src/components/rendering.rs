@@ -142,16 +142,100 @@ impl Default for BoundingBox {
     }
 }
 
+/// Planar drawing strategy controlling quad scaling and texture repetition on [`SpriteRenderer`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub enum SpriteDrawMode {
+    /// Renders a single scaled quad (`size * Scale.xy`) sampling the normalized `uv_rect`.
+    #[default]
+    Simple,
+    /// Renders a 9-slice mesh preserving edge margins (`[left, bottom, right, top]`) in local
+    /// sprite units, scaling borders proportionally whenever target `size` is smaller than combined
+    /// margins so inner quads never invert.
+    Sliced {
+        /// Border margins `[left, bottom, right, top]` in local sprite units (`>= 0.0`).
+        borders: [f32; 4],
+    },
+    /// Repeats texture sampling across `size` inside the fragment shader using continuous derivatives.
+    Tiled,
+}
+
+impl SpriteDrawMode {
+    /// Constructs a [`Self::Sliced`] mode from explicit `[left, bottom, right, top]` margins.
+    #[must_use]
+    pub const fn sliced(left: f32, bottom: f32, right: f32, top: f32) -> Self {
+        Self::Sliced {
+            borders: [left, bottom, right, top],
+        }
+    }
+
+    /// Computes proportional clamped 9-slice border thickness `[left, bottom, right, top]`
+    /// for target box dimensions `size`, preventing inverted/negative center regions when
+    /// `size.x < left + right` or `size.y < bottom + top`. Non-finite or negative inputs clamp to `0.0`.
+    #[must_use]
+    pub fn resolve_sliced_borders(size: [f32; 2], borders: [f32; 4]) -> [f32; 4] {
+        let sx = sanitize_non_neg(size[0]);
+        let sy = sanitize_non_neg(size[1]);
+        let l = sanitize_non_neg(borders[0]);
+        let b = sanitize_non_neg(borders[1]);
+        let r = sanitize_non_neg(borders[2]);
+        let t = sanitize_non_neg(borders[3]);
+
+        let sum_x = l + r;
+        let scale_x = if sum_x > sx && sum_x > 0.0 {
+            (sx / sum_x).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let sum_y = b + t;
+        let scale_y = if sum_y > sy && sum_y > 0.0 {
+            (sy / sum_y).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        [l * scale_x, b * scale_y, r * scale_x, t * scale_y]
+    }
+}
+
+const fn default_sprite_enabled() -> bool {
+    true
+}
+
+const fn default_sprite_size() -> [f32; 2] {
+    [1.0, 1.0]
+}
+
+const fn sanitize_non_neg(v: f32) -> f32 {
+    if v.is_finite() && v > 0.0 { v } else { 0.0 }
+}
+
 /// 2D Sprite component for rendering textured or tinted planar quads.
 ///
 /// Attaches to an entity possessing `Position`, `Rotation`, and `Scale` in the ECS world.
-/// Supports texture atlasing via UV sub-rectangles, custom color tinting, horizontal/vertical
-/// flipping, custom pivot offsets, and explicit two-tier sorting order (`sorting_layer` and `order_in_layer`).
+/// Supports visibility toggling (`enabled`), logical quad dimensions (`size`), rendering modes
+/// ([`SpriteDrawMode`]: `Simple`, `Sliced`, `Tiled`), texture atlasing via UV sub-rectangles,
+/// linear color tinting, axis flipping, pivot offsets, and two-tier sorting order.
+///
+/// Design note: in `SpriteDrawMode::Simple`, `quad = size * Scale.xy` is applied consistently
+/// (`[1.0, 1.0]` preserves existing `Scale`-driven sprites), while `Sliced` and `Tiled` treat
+/// `size * Scale.xy` as the logical target box in world units.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpriteRenderer {
+    /// Toggles sprite draw submission without detaching the component (`#[serde(default)]` = `true`).
+    #[serde(default = "default_sprite_enabled")]
+    pub enabled: bool,
+
     /// Optional asset handle referencing a texture in asset storage.
     /// When `None`, the sprite renders as an untextured flat-colored quad using `tint`.
     pub texture: Option<AssetHandle>,
+
+    /// Logical quad extent `[width, height]` in local units (default `[1.0, 1.0]`).
+    /// Multiplies `Scale.xy` across `Simple`, `Sliced`, and `Tiled` modes.
+    #[serde(default = "default_sprite_size")]
+    pub size: [f32; 2],
+
+    /// Planar draw mode (`Simple`, 9-slice `Sliced`, or fragment-shader `Tiled`).
+    #[serde(default)]
+    pub draw_mode: SpriteDrawMode,
 
     /// UV coordinates rectangle defined as `[u_min, v_min, u_max, v_max]`.
     /// Default is `[0.0, 0.0, 1.0, 1.0]` (full texture bounds).
@@ -183,7 +267,10 @@ pub struct SpriteRenderer {
 impl Default for SpriteRenderer {
     fn default() -> Self {
         Self {
+            enabled: true,
             texture: None,
+            size: [1.0, 1.0],
+            draw_mode: SpriteDrawMode::Simple,
             uv_rect: [0.0, 0.0, 1.0, 1.0],
             tint: [1.0, 1.0, 1.0, 1.0],
             flip_x: false,
@@ -211,6 +298,36 @@ impl SpriteRenderer {
             tint,
             ..Default::default()
         }
+    }
+
+    /// Enables or disables sprite draw submission cleanly via fluent builder pattern.
+    #[must_use]
+    pub const fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Sets logical sprite box `[width, height]` in local units.
+    #[must_use]
+    pub const fn with_size(mut self, width: f32, height: f32) -> Self {
+        self.size = [width, height];
+        self
+    }
+
+    /// Configures planar drawing mode (`Simple`, `Sliced`, or `Tiled`).
+    #[must_use]
+    pub const fn with_draw_mode(mut self, draw_mode: SpriteDrawMode) -> Self {
+        self.draw_mode = draw_mode;
+        self
+    }
+
+    /// Returns sanitized non-negative finite `[width, height]` extents (`0.0` for negative/`NaN`).
+    #[must_use]
+    pub const fn sanitized_size(&self) -> [f32; 2] {
+        [
+            sanitize_non_neg(self.size[0]),
+            sanitize_non_neg(self.size[1]),
+        ]
     }
 
     /// Sets the texture UV sub-rectangle for sprite sheet / texture atlas extraction.
@@ -326,7 +443,53 @@ pub struct VisualDirty;
 
 #[cfg(test)]
 mod tests {
-    use super::Emissive;
+    use super::{Emissive, SpriteDrawMode, SpriteRenderer};
+
+    #[test]
+    fn test_sprite_renderer_json_backfill_preserves_visibility_and_unit_size() {
+        let legacy_json = r#"{
+            "texture": null,
+            "uv_rect": [0.0, 0.0, 0.5, 0.5],
+            "tint": [0.25, 0.5, 0.75, 1.0],
+            "flip_x": true,
+            "flip_y": false,
+            "sorting_layer": 4,
+            "order_in_layer": 2,
+            "pivot": [0.5, 0.0]
+        }"#;
+        let parsed: SpriteRenderer =
+            serde_json::from_str(legacy_json).expect("legacy SpriteRenderer JSON must parse");
+        assert!(
+            parsed.enabled,
+            "missing enabled field must default to true so legacy sprites remain visible"
+        );
+        assert_eq!(parsed.size, [1.0, 1.0]);
+        assert_eq!(parsed.draw_mode, SpriteDrawMode::Simple);
+        assert!(parsed.flip_x);
+        assert_eq!(parsed.sorting_layer, 4);
+    }
+
+    #[test]
+    fn test_sliced_border_scaling_protects_undersized_and_invalid_containers() {
+        // Box [2.0, 1.0] with [left=3, bottom=1, right=1, top=1]:
+        // X scale = 2.0 / (3.0 + 1.0) = 0.5 -> [1.5, 0.5]
+        // Y scale = 1.0 / (1.0 + 1.0) = 0.5 -> [0.5, 0.5]
+        let shrunk = SpriteDrawMode::resolve_sliced_borders([2.0, 1.0], [3.0, 1.0, 1.0, 1.0]);
+        assert!((shrunk[0] - 1.5).abs() < 1e-6);
+        assert!((shrunk[1] - 0.5).abs() < 1e-6);
+        assert!((shrunk[2] - 0.5).abs() < 1e-6);
+        assert!((shrunk[3] - 0.5).abs() < 1e-6);
+        assert!(shrunk[0] + shrunk[2] <= 2.0 + 1e-6);
+        assert!(shrunk[1] + shrunk[3] <= 1.0 + 1e-6);
+
+        // Negative, NaN, and 0x0 degenerate containers must clamp to zero without NaN propagation.
+        assert_eq!(
+            SpriteDrawMode::resolve_sliced_borders([0.0, -5.0], [1.0, f32::NAN, -2.0, 3.0]),
+            [0.0, 0.0, 0.0, 0.0]
+        );
+        let bad_sprite = SpriteRenderer::default().with_size(-3.0, f32::INFINITY);
+        assert_eq!(bad_sprite.sanitized_size(), [0.0, 0.0]);
+    }
 
     #[test]
     fn test_emissive_hdr_color_scales_and_clamps_invalid_lanes() {

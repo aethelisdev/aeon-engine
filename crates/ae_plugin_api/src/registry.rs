@@ -7,8 +7,21 @@
 //! into a single process-wide [`ae_ecs::ComponentRegistry`] instance without duplicating ECS
 //! serialization or reflection machinery outside `ae_ecs`.
 
-use ae_ecs::ComponentRegistry;
+use ae_ecs::{ComponentRegistry, TypedComponentHandler};
+use serde::Deserialize;
 use std::sync::OnceLock;
+
+#[derive(Deserialize)]
+struct SpriteRendererV1 {
+    texture: Option<crate::AssetHandle>,
+    uv_rect: [f32; 4],
+    tint: [f32; 4],
+    flip_x: bool,
+    flip_y: bool,
+    sorting_layer: i32,
+    order_in_layer: i32,
+    pivot: [f32; 2],
+}
 
 /// Registers all core built-in engine components into `registry`.
 pub fn register_engine_components(registry: &mut ComponentRegistry) {
@@ -85,7 +98,24 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
         .register_with_default::<PlayerHealthBarTag>("PlayerHealthBarTag", || PlayerHealthBarTag);
     registry.register_with_default::<ScoreDisplayTag>("ScoreDisplayTag", || ScoreDisplayTag);
     registry.register_with_default::<ReticleTag>("ReticleTag", || ReticleTag);
-    registry.register_with_default::<SpriteRenderer>("SpriteRenderer", SpriteRenderer::default);
+    registry.register_handler(
+        TypedComponentHandler::<SpriteRenderer>::with_default(
+            "SpriteRenderer",
+            SpriteRenderer::default,
+        )
+        .with_schema_version(2)
+        .with_migration::<SpriteRendererV1>(1, |v1| SpriteRenderer {
+            texture: v1.texture,
+            uv_rect: v1.uv_rect,
+            tint: v1.tint,
+            flip_x: v1.flip_x,
+            flip_y: v1.flip_y,
+            sorting_layer: v1.sorting_layer,
+            order_in_layer: v1.order_in_layer,
+            pivot: v1.pivot,
+            ..Default::default()
+        }),
+    );
     registry.register_with_default::<Animator>("Animator", Animator::default);
     registry.register_with_default::<ScriptStack>("ScriptStack", ScriptStack::default);
     registry.register_with_default::<ScriptTag>("ScriptTag", ScriptTag::default);
@@ -155,6 +185,9 @@ mod tests {
             .expect("SpriteRenderer must be registered in engine registry");
 
         let sprite = crate::SpriteRenderer {
+            enabled: false,
+            size: [3.5, 2.0],
+            draw_mode: crate::SpriteDrawMode::sliced(0.25, 0.25, 0.25, 0.25),
             tint: [0.2, 0.4, 0.8, 1.0],
             sorting_layer: 10,
             order_in_layer: 5,
@@ -174,14 +207,80 @@ mod tests {
         let mut target_world = World::new();
         let target_entity = target_world.spawn(());
         handler
-            .apply(&mut target_world, target_entity, &data)
-            .expect("apply must succeed for SpriteRenderer");
+            .apply_versioned(
+                &mut target_world,
+                target_entity,
+                handler.schema_version(),
+                &data,
+            )
+            .expect("apply_versioned must succeed for SpriteRenderer");
 
         let restored = target_world
             .get_cloned::<crate::SpriteRenderer>(target_entity)
             .expect("restored SpriteRenderer must exist");
 
         assert_eq!(restored, sprite);
+    }
+
+    #[test]
+    fn test_sprite_renderer_v1_binary_upcasts_to_v2_without_hiding_sprites() {
+        #[derive(serde::Serialize)]
+        struct LegacyV1Payload {
+            texture: Option<crate::AssetHandle>,
+            uv_rect: [f32; 4],
+            tint: [f32; 4],
+            flip_x: bool,
+            flip_y: bool,
+            sorting_layer: i32,
+            order_in_layer: i32,
+            pivot: [f32; 2],
+        }
+
+        let registry = engine_component_registry();
+        let handler = registry
+            .get_by_name("SpriteRenderer")
+            .expect("SpriteRenderer handler");
+        assert_eq!(handler.schema_version(), 2);
+
+        let v1_bytes = postcard::to_stdvec(&LegacyV1Payload {
+            texture: None,
+            uv_rect: [0.1, 0.2, 0.9, 0.8],
+            tint: [0.3, 0.6, 0.9, 1.0],
+            flip_x: true,
+            flip_y: false,
+            sorting_layer: 7,
+            order_in_layer: -3,
+            pivot: [0.25, 0.75],
+        })
+        .expect("encode legacy v1 payload");
+
+        let mut world = World::new();
+        let ent = world.spawn(());
+        handler
+            .apply_versioned(&mut world, ent, 1, &v1_bytes)
+            .expect("v1 payload must upcast cleanly to v2");
+
+        let restored = world
+            .get_cloned::<crate::SpriteRenderer>(ent)
+            .expect("upcasted SpriteRenderer");
+        assert!(restored.enabled);
+        assert_eq!(restored.size, [1.0, 1.0]);
+        assert_eq!(restored.draw_mode, crate::SpriteDrawMode::Simple);
+        assert_eq!(restored.uv_rect, [0.1, 0.2, 0.9, 0.8]);
+        assert_eq!(restored.tint, [0.3, 0.6, 0.9, 1.0]);
+        assert!(restored.flip_x);
+        assert_eq!(restored.sorting_layer, 7);
+        assert_eq!(restored.order_in_layer, -3);
+        assert_eq!(restored.pivot, [0.25, 0.75]);
+
+        // Negative boundary: malformed truncated v1 payload must fail cleanly without inserting.
+        let bad_ent = world.spawn(());
+        assert!(
+            handler
+                .apply_versioned(&mut world, bad_ent, 1, &[0xFF, 0x00])
+                .is_err()
+        );
+        assert!(!world.has::<crate::SpriteRenderer>(bad_ent));
     }
 
     #[test]
