@@ -11,6 +11,7 @@ use ae_plugin_api::{
 use glam::Vec2;
 use rapier2d::parry::shape::{Compound, CompoundFlags};
 use rapier2d::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::geometry::composite_contour::{
     TILE_SUBUNITS, collect_chunk_ccw_polygons, extract_clean_outlines_fixed,
@@ -20,14 +21,14 @@ use crate::sync::broadphase::collision_groups_for_collider;
 use crate::sync::materials::configure_collider_material;
 use crate::world::Physics2DWorld;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct ChunkEntry2D {
     digest: u64,
     collider_handle: ColliderHandle,
 }
 
 /// Incremental per-chunk Rapier collider manager for a [`ColliderShape2D::CompositeGrid`].
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub struct CompositeGridCache2D {
     chunks: BTreeMap<[i32; 2], ChunkEntry2D>,
     parent_body: Option<RigidBodyHandle>,

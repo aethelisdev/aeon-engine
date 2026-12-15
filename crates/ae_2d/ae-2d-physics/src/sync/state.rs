@@ -59,7 +59,7 @@ pub struct ResolvedJointLink2D {
 }
 
 /// Cohesive retained synchronization state owned by [`crate::Physics2DWorld`].
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct EcsSyncState2D {
     /// ECS entity (`Entity::to_bits().get()`) -> Rapier rigid body handle.
     pub entity_to_body: BTreeMap<u64, RigidBodyHandle>,

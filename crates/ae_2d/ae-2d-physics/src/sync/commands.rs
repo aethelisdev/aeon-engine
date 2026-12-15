@@ -5,12 +5,13 @@
 
 use glam::Vec2;
 use rapier2d::prelude::{ColliderHandle, Pose, RigidBodyHandle, Rot2};
+use serde::{Deserialize, Serialize};
 
 use crate::sync::pose_tracker::InterpBodyPose2D;
 use crate::world::Physics2DWorld;
 
 /// Deterministic command queued against a 2D physics entity before stepping the world.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PhysicsCommand2D {
     /// Moves a kinematic body cleanly via `set_next_kinematic_translation`, or teleports dynamic/fixed bodies.
     MovePosition {

@@ -115,9 +115,12 @@ impl Physics2DWorld {
             } else {
                 let _ = ecs.insert_one(entity, GlobalTransform(world_mat));
             }
+            let recorded = decompose_planar_matrix(&world_mat)
+                .map(|tf| (tf.position, tf.angle_rad))
+                .unwrap_or((vis_pos, vis_angle));
             self.ecs_sync
                 .pose_tracker
-                .record_visual_pose(entity_bits, vis_pos, vis_angle);
+                .record_visual_pose(entity_bits, recorded.0, recorded.1);
 
             if let Ok(vel) = ecs.get_mut::<Velocity2D>(entity) {
                 vel.linear = [linvel.x, linvel.y];

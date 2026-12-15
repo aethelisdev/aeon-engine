@@ -11,6 +11,7 @@ use glam::Vec2;
 use rapier2d::parry::shape::{Compound, CompoundFlags};
 use rapier2d::parry::transformation::vhacd::{VHACD, VHACDParameters};
 use rapier2d::prelude::*;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 const MIN_EXTENT: f32 = 1e-4;
@@ -43,7 +44,7 @@ pub enum ShapeBuildError2D {
 }
 
 /// Deterministic per-entity scale cache preventing redundant Rapier shape rebuilds on idle frames.
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct ShapeScaleCache2D {
     cached_scales: BTreeMap<u64, [u32; 2]>,
 }

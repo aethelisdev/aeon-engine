@@ -11,4 +11,5 @@ mod joints;
 mod kcc;
 mod queries;
 mod shapes;
+mod snapshot_multiworld;
 mod sync;

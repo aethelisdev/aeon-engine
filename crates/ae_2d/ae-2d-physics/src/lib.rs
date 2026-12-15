@@ -16,7 +16,9 @@ pub mod kcc;
 pub mod queries;
 pub mod snapshot;
 pub mod sync;
+pub mod trajectory;
 pub mod world;
+pub mod world_set;
 
 #[cfg(test)]
 mod spikes;
@@ -48,11 +50,17 @@ pub use queries::{
     ContactFilter2D, ContactInfo2D, DistanceResult2D, Hit2D, OverlapHit2D, ShapeSweep2D,
 };
 pub use snapshot::{
-    RapierWorldSnapshot2D, Snapshot2DError, capture_rapier_snapshot, restore_rapier_snapshot,
+    EngineSyncSnapshot2D, PhysicsWorldSnapshot2D, RapierWorldSnapshot2D, Snapshot2DError,
+    capture_rapier_snapshot, capture_world_snapshot, restore_rapier_snapshot,
+    restore_world_snapshot,
 };
 pub use sync::{
     ColliderMeta2D, EcsSyncState2D, InterpBodyPose2D, MaterialBinding2D, PendingJointEntry2D,
     PhysicsCommand2D, PlanarTransform2D, Pose2Bits, ResolvedJointLink2D, VisualPoseTracker2D,
     collision_groups_for_collider, decompose_planar_matrix, resolve_entity_planar_transform,
 };
+pub use trajectory::{TrajectoryPoint2D, TrajectoryPredictConfig2D, TrajectoryResult2D};
 pub use world::Physics2DWorld;
+pub use world_set::{
+    PhysicsWorld2DId, PhysicsWorld2DSet, PhysicsWorld2DSlot, StepAccumulationOutcome2D,
+};

@@ -57,6 +57,27 @@ impl Default for Physics2DWorld {
     }
 }
 
+impl Clone for Physics2DWorld {
+    fn clone(&self) -> Self {
+        Self {
+            gravity: self.gravity,
+            rigid_body_set: self.rigid_body_set.clone(),
+            collider_set: self.collider_set.clone(),
+            integration_parameters: self.integration_parameters,
+            physics_pipeline: PhysicsPipeline::new(),
+            island_manager: self.island_manager.clone(),
+            broad_phase: self.broad_phase.clone(),
+            narrow_phase: self.narrow_phase.clone(),
+            impulse_joint_set: self.impulse_joint_set.clone(),
+            multibody_joint_set: self.multibody_joint_set.clone(),
+            soft_body_set: self.soft_body_set.clone(),
+            ccd_solver: self.ccd_solver.clone(),
+            hooks: self.hooks.clone(),
+            ecs_sync: self.ecs_sync.clone(),
+        }
+    }
+}
+
 impl Physics2DWorld {
     /// Creates an initialized 2D physics simulation world with specified gravity acceleration.
     pub fn new(gravity: Vec2) -> Self {
