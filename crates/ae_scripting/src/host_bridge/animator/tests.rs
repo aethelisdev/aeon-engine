@@ -14,6 +14,7 @@ use super::commands::{
 };
 use super::shadow::{
     AnimatorWriteShadow, resolve_anim_clip_duration, resolve_anim_effective_duration,
+    resolve_anim_is_paused,
 };
 use crate::extensions::{ExtensionCommand, ExtensionCommandQueue};
 use crate::symbols::{SymbolId, SymbolInterner};
@@ -92,7 +93,11 @@ fn test_write_shadow_effective_duration_layers_pause_and_clear() {
     }
 
     let mut shadow = AnimatorWriteShadow::new();
-    // Baseline effective durations without shadow.
+    // Baseline effective durations and pause state without shadow.
+    assert_eq!(
+        resolve_anim_is_paused(bits, 0, Some(&cache), Some(&shadow)),
+        Some(false)
+    );
     assert_eq!(
         resolve_anim_effective_duration(bits, 0, atk_hash, Some(&cache), Some(&shadow)),
         Some(2.0)
@@ -135,6 +140,20 @@ fn test_write_shadow_effective_duration_layers_pause_and_clear() {
     assert_eq!(
         resolve_anim_effective_duration(bits, 0, atk_hash, Some(&cache), Some(&shadow)),
         Some(0.0)
+    );
+    assert_eq!(
+        resolve_anim_is_paused(bits, 0, Some(&cache), Some(&shadow)),
+        Some(true)
+    );
+    shadow.record_speed(bits, 1.0);
+    shadow.record_float(bits, mul_hash, 0.0);
+    assert_eq!(
+        resolve_anim_is_paused(bits, 0, Some(&cache), Some(&shadow)),
+        Some(true)
+    );
+    assert_eq!(
+        resolve_anim_is_paused(bits + 1, 0, Some(&cache), Some(&shadow)),
+        None
     );
 
     // Non-finite shadow writes are ignored safely; clearing resets to ReadCache baseline.

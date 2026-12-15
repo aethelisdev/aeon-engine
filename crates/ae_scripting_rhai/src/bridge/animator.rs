@@ -203,8 +203,8 @@ pub fn resolve_animator_query(
             entity_bits,
             layer_id,
         } => RhaiHostQueryResult::Bool(
-            ctx.anim_layer_state(entity_bits, layer_id)
-                .is_some_and(|s| s.is_paused),
+            ctx.anim_is_paused(entity_bits, layer_id, shadow)
+                .unwrap_or(false),
         ),
         RhaiAnimatorQuery::IsFinished {
             entity_bits,

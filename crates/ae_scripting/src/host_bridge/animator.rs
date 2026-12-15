@@ -23,5 +23,5 @@ pub use commands::{
 };
 pub use shadow::{
     AnimatorWriteShadow, resolve_anim_clip_duration, resolve_anim_effective_duration,
-    resolve_anim_float,
+    resolve_anim_float, resolve_anim_is_paused,
 };

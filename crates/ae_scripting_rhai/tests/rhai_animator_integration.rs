@@ -240,6 +240,7 @@ fn on_update(e, dt) {
     let base_dur = anim_clip_duration(e, 0, "Attack");
     let h = anim_name_hash("Attack");
     let hash_dur = anim_clip_duration_by_hash(e, 0, h);
+    let pz_before = anim_is_paused(e, 0);
     let eff_before = anim_state_effective_duration(e, 0, "Attack");
     anim_set_float(e, "SpeedMul", 2.0);
     let eff_after_param = anim_state_effective_duration(e, 0, "Attack");
@@ -248,7 +249,7 @@ fn on_update(e, dt) {
     anim_set_speed(e, 0.0);
     let eff_paused = anim_state_effective_duration(e, 0, "Attack");
     let eff_missing = anim_state_effective_duration(e, 0, "Missing");
-    log_info("DUR:" + base_dur + ":" + hash_dur + ":" + eff_before + ":" + eff_after_param + ":" + eff_after_global + ":" + eff_paused + ":" + eff_missing);
+    log_info("DUR:" + base_dur + ":" + hash_dur + ":" + eff_before + ":" + eff_after_param + ":" + eff_after_global + ":" + eff_paused + ":" + eff_missing + ":" + pz_before);
 
     let s = anim_state_name(e, 0);
     let sh = anim_state_hash(e, 0);
@@ -315,13 +316,14 @@ fn on_update(e, dt) {
         .map(|l| l.message)
         .collect();
     assert!(
-        logs.iter().any(|m| m == "DUR:2.0:2.0:2.0:1.0:2.0:0.0:-1.0"),
+        logs.iter()
+            .any(|m| m == "DUR:2.0:2.0:2.0:1.0:2.0:0.0:-1.0:false"),
         "logs={logs:?}"
     );
     assert!(
         logs.iter()
             .any(|m| m.starts_with("TEL:Run:true:Attack:true:0.25:0.4")
-                && m.ends_with(":true:2:2.25:false:false")),
+                && m.ends_with(":true:2:2.25:true:false")),
         "logs={logs:?}"
     );
 }

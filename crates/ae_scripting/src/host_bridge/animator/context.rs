@@ -11,7 +11,7 @@ use super::cache::{AnimatorReadCache, LayerAnimatorStateSnapshot};
 use super::commands::{AnimatorSymbolAction, QueuedAnimatorCommand, animator_name_hash};
 use super::shadow::{
     AnimatorWriteShadow, resolve_anim_clip_duration, resolve_anim_effective_duration,
-    resolve_anim_float,
+    resolve_anim_float, resolve_anim_is_paused,
 };
 use crate::symbols::SymbolId;
 
@@ -382,6 +382,23 @@ impl<'a> ScriptHostContext<'a> {
             entity_bits,
             layer_id,
             state_hash,
+            self.extension::<AnimatorReadCache>(),
+            shadow,
+        )
+    }
+
+    /// Returns whether `layer_id` on `entity_bits` has effectively zero playback speed,
+    /// honoring intra-tick `shadow` writes (`anim_set_speed`, `anim_set_float`).
+    #[must_use]
+    pub fn anim_is_paused(
+        &self,
+        entity_bits: u64,
+        layer_id: u32,
+        shadow: Option<&AnimatorWriteShadow>,
+    ) -> Option<bool> {
+        resolve_anim_is_paused(
+            entity_bits,
+            layer_id,
             self.extension::<AnimatorReadCache>(),
             shadow,
         )

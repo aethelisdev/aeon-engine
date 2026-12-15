@@ -40,9 +40,9 @@ pub use host_bridge::{
     SpriteSnapshot, SpriteTextureResolver, SpriteWriteShadow, allocate_dynamic_joint_token,
     animator_name_hash, decode_asset_handle_u64, encode_asset_handle_u64, is_valid_sensor_mode,
     pack_dynamic_joint_token, resolve_anim_clip_duration, resolve_anim_effective_duration,
-    resolve_anim_float, resolve_body_snapshot, resolve_collider_enabled, resolve_joint_alive,
-    resolve_sprite_snapshot, sanitize_sprite_tint, validate_sprite_draw_mode, validate_sprite_size,
-    validate_sprite_uv_rect,
+    resolve_anim_float, resolve_anim_is_paused, resolve_body_snapshot, resolve_collider_enabled,
+    resolve_joint_alive, resolve_sprite_snapshot, sanitize_sprite_tint, validate_sprite_draw_mode,
+    validate_sprite_size, validate_sprite_uv_rect,
 };
 pub use manager::{
     EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,

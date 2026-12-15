@@ -10,7 +10,7 @@ use ae_ecs::Entity;
 use ae_scripting::{
     AnimatorReadCache, AnimatorSymbolAction, LayerAnimatorStateSnapshot, QueuedAnimatorCommand,
     ScriptReadView, SymbolId, animator_name_hash, resolve_anim_clip_duration,
-    resolve_anim_effective_duration,
+    resolve_anim_effective_duration, resolve_anim_is_paused,
 };
 
 const MAX_ANIM_NAME_BYTES: usize = 512;
@@ -532,9 +532,9 @@ pub(super) fn resolve_wasm_animator_query(
         HostAnimatorQuery::IsPaused {
             entity_bits,
             layer_id,
-        } => {
-            HostQueryResult::I32(snap(entity_bits, layer_id).map_or(-1, |s| i32::from(s.is_paused)))
-        }
+        } => HostQueryResult::I32(
+            resolve_anim_is_paused(entity_bits, layer_id, cache, sh).map_or(-1, i32::from),
+        ),
         HostAnimatorQuery::IsFinished {
             entity_bits,
             layer_id,

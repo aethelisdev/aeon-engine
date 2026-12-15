@@ -17,6 +17,7 @@ pub use animator::{
     AnimatorStatePhase, AnimatorStateTimingSnapshot, AnimatorSymbolAction, AnimatorWriteShadow,
     EntityAnimatorSnapshot, LayerAnimatorStateSnapshot, QueuedAnimatorCommand, animator_name_hash,
     resolve_anim_clip_duration, resolve_anim_effective_duration, resolve_anim_float,
+    resolve_anim_is_paused,
 };
 pub use commands::{PlayerLookupCache, ScriptCommand, ScriptPropertyLookup, ScriptReadView};
 pub use physics_2d::{

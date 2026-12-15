@@ -183,6 +183,31 @@ pub fn resolve_anim_clip_duration(
     ))
 }
 
+fn resolve_state_effective_speed(
+    snap: &EntityAnimatorSnapshot,
+    entity_bits: u64,
+    layer_id: u32,
+    state_hash: u64,
+    shadow: Option<&AnimatorWriteShadow>,
+) -> Option<f32> {
+    let timing = snap.state_timing(layer_id, state_hash)?;
+    let inst_speed = shadow
+        .and_then(|s| s.get_speed(entity_bits))
+        .unwrap_or(snap.instance_speed);
+    let param_mul = if timing.speed_param_hash != 0 {
+        resolve_float_with_hash(
+            snap,
+            entity_bits,
+            &timing.speed_param,
+            timing.speed_param_hash,
+            shadow,
+        )
+    } else {
+        1.0
+    };
+    Some((timing.base_speed * param_mul * inst_speed).abs())
+}
+
 /// Returns scaled playback duration (`clip_duration / |base_speed * speed_param * instance_speed|`)
 /// honoring same-tick `AnimatorWriteShadow` overrides (`anim_set_float`, `anim_set_speed`).
 ///
@@ -199,23 +224,35 @@ pub fn resolve_anim_effective_duration(
     let snap = cache?.snapshot(entity_bits)?;
     let timing = snap.state_timing(layer_id, state_hash)?;
     let clip_dur = evaluate_clip_duration(snap, entity_bits, &timing.duration_source, shadow);
-    let inst_speed = shadow
-        .and_then(|s| s.get_speed(entity_bits))
-        .unwrap_or(snap.instance_speed);
-    let param_mul = if timing.speed_param_hash != 0 {
-        resolve_float_with_hash(
-            snap,
-            entity_bits,
-            &timing.speed_param,
-            timing.speed_param_hash,
-            shadow,
-        )
-    } else {
-        1.0
-    };
-    let eff_speed = (timing.base_speed * param_mul * inst_speed).abs();
+    let eff_speed = resolve_state_effective_speed(snap, entity_bits, layer_id, state_hash, shadow)?;
     if !eff_speed.is_finite() || eff_speed <= 1.0e-6 {
         return Some(0.0);
     }
     Some(clip_dur / eff_speed)
+}
+
+/// Returns whether `layer_id` on `entity_bits` has effectively paused playback (`|eff_speed| <= 1e-6`),
+/// honoring intra-tick `AnimatorWriteShadow` overrides (`anim_set_speed`, `anim_set_float`).
+///
+/// Returns `None` when `cache`, the entity snapshot, or `layer_id` is absent. When state timing
+/// metadata for the layer's active `state_hash` is present, recomputes effective speed with any
+/// active shadow overrides; otherwise falls back to shadowed `instance_speed` or cached `is_paused`.
+#[must_use]
+pub fn resolve_anim_is_paused(
+    entity_bits: u64,
+    layer_id: u32,
+    cache: Option<&AnimatorReadCache>,
+    shadow: Option<&AnimatorWriteShadow>,
+) -> Option<bool> {
+    let snap = cache?.snapshot(entity_bits)?;
+    let layer = snap.layer(layer_id)?;
+    if let Some(eff_speed) =
+        resolve_state_effective_speed(snap, entity_bits, layer_id, layer.state_hash, shadow)
+    {
+        return Some(!eff_speed.is_finite() || eff_speed <= 1.0e-6);
+    }
+    if let Some(inst_speed) = shadow.and_then(|s| s.get_speed(entity_bits)) {
+        return Some(!inst_speed.is_finite() || inst_speed.abs() <= 1.0e-6);
+    }
+    Some(layer.is_paused)
 }

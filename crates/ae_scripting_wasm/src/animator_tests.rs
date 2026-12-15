@@ -390,6 +390,9 @@ fn run_backend_animator_snprintf_oob_and_hash_parity(backend: Box<dyn ScriptBack
                 (then (unreachable)))
             (if (f32.ne (call $eff_dur_hash (local.get $self) (i32.const 0) (i64.const {atk_hash})) (f32.const 1.0))
                 (then (unreachable)))
+            ;; Before speed=0.0, layer is NOT paused (0)
+            (if (i32.ne (call $is_paused (local.get $self) (i32.const 0)) (i32.const 0))
+                (then (unreachable)))
             (call $set_speed (local.get $self) (f32.const 0.0))
             (if (f32.ne (call $eff_dur_hash (local.get $self) (i32.const 0) (i64.const {atk_hash})) (f32.const 0.0))
                 (then (unreachable)))
@@ -466,7 +469,7 @@ fn run_backend_animator_snprintf_oob_and_hash_parity(backend: Box<dyn ScriptBack
             loop_count: 3,
             total_normalized_time: 3.75,
             is_transitioning: false,
-            is_paused: true,
+            is_paused: false,
             is_finished: true,
         }];
     }
