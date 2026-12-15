@@ -35,10 +35,13 @@ fn write_row_layer_name(b: &mut StackString<24>, idx: usize, name: &str) {
 }
 
 fn draw_layer_names_accordion(sec: &mut UiScope<'_>, cfg: &mut Physics2DSettings) {
-    for idx in 0..PHYSICS_2D_LAYER_COUNT {
-        sec.with_id(idx, |ls| {
-            ls.prop_text(LAYER_INDEX_LABELS[idx], &mut cfg.layer_names[idx])
-        });
+    for (idx, (&label, layer_name)) in LAYER_INDEX_LABELS
+        .iter()
+        .zip(cfg.layer_names.iter_mut())
+        .take(PHYSICS_2D_LAYER_COUNT)
+        .enumerate()
+    {
+        sec.with_id(idx, |ls| ls.prop_text(label, layer_name));
     }
 }
 
