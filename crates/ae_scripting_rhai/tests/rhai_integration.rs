@@ -230,6 +230,7 @@ fn on_custom_call(self_ent, fn_name, payload) {
             frame_count: 0,
             self_entity_bits: ent_a.to_bits().get(),
             self_attachment_id: 1,
+            self_lane_idx: 0,
         },
         ScriptDirectOutput {
             symbols: &mut syms,
@@ -700,6 +701,7 @@ fn on_update(self_ent, _dt) {
             frame_count: 0,
             self_entity_bits: 1,
             self_attachment_id: 1,
+            self_lane_idx: 0,
         },
         ScriptDirectOutput {
             symbols: &mut syms,

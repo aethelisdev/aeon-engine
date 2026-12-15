@@ -8,6 +8,7 @@ mod gameplay;
 mod helpers;
 mod input_names;
 mod physics_2d;
+mod physics_2d_ext;
 mod transforms;
 mod types_reg;
 
@@ -22,4 +23,5 @@ pub fn register_aeon_api(engine: &mut Engine) {
     gameplay::register_gameplay(engine);
     animator::register_animator(engine);
     physics_2d::register_physics_2d(engine);
+    physics_2d_ext::register_physics_2d_ext(engine);
 }

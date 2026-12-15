@@ -5,10 +5,11 @@
 //! write-through state getters, and 2D spatial queries.
 
 use super::helpers::{
-    dyn_to_f32, dyn_to_vec2, expect_bool, expect_entity_array, expect_f32, expect_opt_f64,
-    expect_opt_vec2, expect_opt_vec3, expect_raycast_2d, push_deferred, query_host,
+    dyn_to_f32, dyn_to_vec2, expect_bool, expect_f32, expect_opt_f64, expect_opt_vec2,
+    expect_opt_vec3, expect_overlap_array, expect_raycast_2d, push_deferred, query_host,
+    reset_overlap_telemetry,
 };
-use crate::bridge::{RhaiDeferredOp, RhaiHostQuery, RhaiPhysics2DQuery};
+use crate::bridge::{RHAI_OVERLAP_CAP, RhaiDeferredOp, RhaiHostQuery, RhaiPhysics2DQuery};
 use crate::types::{EntityHandle, RhaiVec2};
 use ae_scripting::Physics2DScriptCommand;
 use rhai::{Dynamic, Engine, NativeCallContext};
@@ -19,21 +20,21 @@ pub(super) fn register_physics_2d(engine: &mut Engine) {
     register_2d_queries(engine);
 }
 
-fn push_p2d(
+pub(super) fn push_p2d(
     ctx: &NativeCallContext<'_>,
     cmd: Physics2DScriptCommand,
 ) -> Result<(), Box<rhai::EvalAltResult>> {
     push_deferred(ctx, RhaiDeferredOp::Physics2D(cmd))
 }
 
-fn p2d_query(
+pub(super) fn p2d_query(
     ctx: &NativeCallContext<'_>,
     q: RhaiPhysics2DQuery,
 ) -> Result<crate::bridge::RhaiHostQueryResult, Box<rhai::EvalAltResult>> {
     query_host(ctx, RhaiHostQuery::Physics2D(q))
 }
 
-fn clamp_u32(mask: i64) -> u32 {
+pub(super) fn clamp_u32(mask: i64) -> u32 {
     if mask < 0 {
         u32::MAX
     } else {
@@ -223,6 +224,7 @@ fn register_2d_writes(engine: &mut Engine) {
                 &ctx,
                 Physics2DScriptCommand::SetTargetJoint2D {
                     entity_bits: e.bits,
+                    slot_token: 0,
                     target,
                 },
             )
@@ -482,19 +484,51 @@ fn register_2d_queries(engine: &mut Engine) {
     );
     engine.register_fn(
         "overlap_point_2d",
+        |ctx: NativeCallContext, px: Dynamic, py: Dynamic, layer_mask: i64, sensor_mode: i64| {
+            reset_overlap_telemetry(&ctx)?;
+            let Some(mode) = u8::try_from(sensor_mode).ok().filter(|&m| m <= 2) else {
+                return Ok(rhai::Array::new());
+            };
+            expect_overlap_array(
+                &ctx,
+                p2d_query(
+                    &ctx,
+                    RhaiPhysics2DQuery::OverlapPoint {
+                        point: dyn_to_vec2(px, py)?,
+                        layer_mask: clamp_u32(layer_mask),
+                        sensor_mode: mode,
+                        exclude_bits: 0,
+                        max_hits: RHAI_OVERLAP_CAP,
+                    },
+                )?,
+            )
+        },
+    );
+    engine.register_fn(
+        "overlap_point_2d",
         |ctx: NativeCallContext,
          px: Dynamic,
          py: Dynamic,
          layer_mask: i64,
-         exclude_sensors: bool| {
-            expect_entity_array(p2d_query(
+         sensor_mode: i64,
+         exclude: EntityHandle| {
+            reset_overlap_telemetry(&ctx)?;
+            let Some(mode) = u8::try_from(sensor_mode).ok().filter(|&m| m <= 2) else {
+                return Ok(rhai::Array::new());
+            };
+            expect_overlap_array(
                 &ctx,
-                RhaiPhysics2DQuery::OverlapPoint {
-                    point: dyn_to_vec2(px, py)?,
-                    layer_mask: clamp_u32(layer_mask),
-                    exclude_sensors,
-                },
-            )?)
+                p2d_query(
+                    &ctx,
+                    RhaiPhysics2DQuery::OverlapPoint {
+                        point: dyn_to_vec2(px, py)?,
+                        layer_mask: clamp_u32(layer_mask),
+                        sensor_mode: mode,
+                        exclude_bits: exclude.bits,
+                        max_hits: RHAI_OVERLAP_CAP,
+                    },
+                )?,
+            )
         },
     );
     engine.register_fn(
@@ -504,16 +538,54 @@ fn register_2d_queries(engine: &mut Engine) {
          cy: Dynamic,
          radius: Dynamic,
          layer_mask: i64,
-         exclude_sensors: bool| {
-            expect_entity_array(p2d_query(
+         sensor_mode: i64| {
+            reset_overlap_telemetry(&ctx)?;
+            let Some(mode) = u8::try_from(sensor_mode).ok().filter(|&m| m <= 2) else {
+                return Ok(rhai::Array::new());
+            };
+            expect_overlap_array(
                 &ctx,
-                RhaiPhysics2DQuery::OverlapCircle {
-                    center: dyn_to_vec2(cx, cy)?,
-                    radius: dyn_to_f32(radius)?,
-                    layer_mask: clamp_u32(layer_mask),
-                    exclude_sensors,
-                },
-            )?)
+                p2d_query(
+                    &ctx,
+                    RhaiPhysics2DQuery::OverlapCircle {
+                        center: dyn_to_vec2(cx, cy)?,
+                        radius: dyn_to_f32(radius)?,
+                        layer_mask: clamp_u32(layer_mask),
+                        sensor_mode: mode,
+                        exclude_bits: 0,
+                        max_hits: RHAI_OVERLAP_CAP,
+                    },
+                )?,
+            )
+        },
+    );
+    engine.register_fn(
+        "overlap_circle_2d",
+        |ctx: NativeCallContext,
+         cx: Dynamic,
+         cy: Dynamic,
+         radius: Dynamic,
+         layer_mask: i64,
+         sensor_mode: i64,
+         exclude: EntityHandle| {
+            reset_overlap_telemetry(&ctx)?;
+            let Some(mode) = u8::try_from(sensor_mode).ok().filter(|&m| m <= 2) else {
+                return Ok(rhai::Array::new());
+            };
+            expect_overlap_array(
+                &ctx,
+                p2d_query(
+                    &ctx,
+                    RhaiPhysics2DQuery::OverlapCircle {
+                        center: dyn_to_vec2(cx, cy)?,
+                        radius: dyn_to_f32(radius)?,
+                        layer_mask: clamp_u32(layer_mask),
+                        sensor_mode: mode,
+                        exclude_bits: exclude.bits,
+                        max_hits: RHAI_OVERLAP_CAP,
+                    },
+                )?,
+            )
         },
     );
     engine.register_fn(

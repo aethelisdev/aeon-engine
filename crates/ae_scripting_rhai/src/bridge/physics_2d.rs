@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Rhai 2D physics query envelope and host execution routing with write-through shadow merging.
+//! Rhai 2D physics query envelope and host execution routing with write-through shadow merging
+//! and capped deterministic overlap results.
 
 use super::ops::RhaiHostQueryResult;
 use crate::types::{EntityHandle, RhaiRaycastHit2D, RhaiVec2};
 use ae_scripting::{
-    Physics2DQueryFilter, Physics2DRayHit, Physics2DWriteShadow, ScriptHostContext,
+    DynamicJointScriptSpec2D, Physics2DOverlapHit, Physics2DQueryFilter, Physics2DRayHit,
+    Physics2DWriteShadow, QUERY_ALL, QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY, ScriptHostContext,
+    is_valid_sensor_mode,
 };
+
+/// Default Rhai array capacity cap preventing VM allocation spikes on dense overlap queries.
+pub const RHAI_OVERLAP_CAP: usize = 64;
 
 /// Synchronous 2D physics read and spatial query operations issued by Rhai scripts.
 #[derive(Debug, Clone)]
 pub enum RhaiPhysics2DQuery {
-    /// Reads effective XY position honoring intra-callback write-through shadow.
+    /// Reads effective XY position honoring intra-tick write-through shadow.
     GetPosition(u64),
     /// Reads effective planar Z rotation angle in radians.
     GetRotation(u64),
@@ -30,6 +36,24 @@ pub enum RhaiPhysics2DQuery {
     GetTargetJoint(u64),
     /// Reads `[fx, fy, torque]` solved joint reaction forces as Vec3.
     GetJointReaction(u64),
+    /// Reads effective `Collider2D.enabled` honoring write-through shadow (`None` if missing).
+    GetColliderEnabled(u64),
+    /// Returns `true` when dynamic joint `(owner_bits, slot_token)` is alive honoring shadow.
+    IsJointAlive {
+        /// Owner entity packed bits.
+        owner_bits: u64,
+        /// Assigned 60-bit dynamic joint slot token.
+        slot_token: u64,
+    },
+    /// Pre-validates, allocates deterministic 60-bit `slot_token`, and queues dynamic joint attachment.
+    AttachDynamicJoint {
+        /// Owner entity packed bits.
+        owner_bits: u64,
+        /// Target entity packed bits (`0` = world sentinel anchor).
+        target_bits: u64,
+        /// Validated constraint specification.
+        spec: DynamicJointScriptSpec2D,
+    },
     /// Casts a 2D ray with layer mask and optional entity/sensor exclusion.
     Raycast {
         origin: [f32; 2],
@@ -72,14 +96,38 @@ pub enum RhaiPhysics2DQuery {
     OverlapPoint {
         point: [f32; 2],
         layer_mask: u32,
-        exclude_sensors: bool,
+        sensor_mode: u8,
+        exclude_bits: u64,
+        max_hits: usize,
     },
     /// Queries collider entities overlapping circle `(center, radius)`.
     OverlapCircle {
         center: [f32; 2],
         radius: f32,
         layer_mask: u32,
-        exclude_sensors: bool,
+        sensor_mode: u8,
+        exclude_bits: u64,
+        max_hits: usize,
+    },
+    /// Queries collider entities overlapping oriented box `(center, half_extents, angle_rad)`.
+    OverlapBox {
+        center: [f32; 2],
+        half_extents: [f32; 2],
+        angle_rad: f32,
+        layer_mask: u32,
+        sensor_mode: u8,
+        exclude_bits: u64,
+        max_hits: usize,
+    },
+    /// Queries collider entities overlapping capsule `(p0, p1, radius)`.
+    OverlapCapsule {
+        p0: [f32; 2],
+        p1: [f32; 2],
+        radius: f32,
+        layer_mask: u32,
+        sensor_mode: u8,
+        exclude_bits: u64,
+        max_hits: usize,
     },
     /// Projects `point` onto `entity_bits`'s 2D collider.
     ClosestPoint { entity_bits: u64, point: [f32; 2] },
@@ -103,9 +151,66 @@ fn filter_from_params(
     Physics2DQueryFilter {
         layer_mask,
         use_triggers: if exclude_sensors { Some(false) } else { None },
+        sensor_mode: Some(if exclude_sensors {
+            QUERY_SOLIDS_ONLY
+        } else {
+            QUERY_ALL
+        }),
         exclude_entity_bits: (exclude_bits != 0).then_some(exclude_bits),
         ..Physics2DQueryFilter::default()
     }
+}
+
+fn filter_from_sensor_mode(
+    layer_mask: u32,
+    exclude_bits: u64,
+    sensor_mode: u8,
+) -> Option<Physics2DQueryFilter> {
+    if !is_valid_sensor_mode(sensor_mode) {
+        return None;
+    }
+    let use_triggers = match sensor_mode {
+        QUERY_SOLIDS_ONLY => Some(false),
+        QUERY_ALL | QUERY_SENSORS_ONLY => Some(true),
+        _ => None,
+    };
+    Some(Physics2DQueryFilter {
+        layer_mask,
+        use_triggers,
+        sensor_mode: Some(sensor_mode),
+        exclude_entity_bits: (exclude_bits != 0).then_some(exclude_bits),
+        ..Physics2DQueryFilter::default()
+    })
+}
+
+fn cap_overlap_hits(mut raw: Vec<Physics2DOverlapHit>, max_hits: usize) -> RhaiHostQueryResult {
+    raw.sort_unstable_by_key(|h| h.collider_entity_bits);
+    raw.dedup_by_key(|h| h.collider_entity_bits);
+    let total_count = u32::try_from(raw.len()).unwrap_or(u32::MAX);
+    let cap = max_hits.min(raw.len());
+    let truncated = raw.len() > max_hits;
+    let hits = raw
+        .into_iter()
+        .take(cap)
+        .map(|h| h.collider_entity_bits)
+        .collect();
+    RhaiHostQueryResult::OverlapResult {
+        hits,
+        total_count,
+        truncated,
+    }
+}
+
+const fn empty_overlap_result() -> RhaiHostQueryResult {
+    RhaiHostQueryResult::OverlapResult {
+        hits: Vec::new(),
+        total_count: 0,
+        truncated: false,
+    }
+}
+
+const fn is_finite2(v: [f32; 2]) -> bool {
+    v[0].is_finite() && v[1].is_finite()
 }
 
 fn map_ray_hit(hit: Option<Physics2DRayHit>) -> RhaiHostQueryResult {
@@ -122,13 +227,13 @@ fn map_ray_hit(hit: Option<Physics2DRayHit>) -> RhaiHostQueryResult {
     RhaiHostQueryResult::Raycast2D(converted)
 }
 
-/// Evaluates `query` on `ctx` while layering intra-callback `shadow` over cached snapshots.
+/// Evaluates `query` on `ctx` while layering intra-tick `shadow` over cached snapshots.
 pub(super) fn resolve_p2d_query(
     query: RhaiPhysics2DQuery,
-    ctx: &ScriptHostContext<'_>,
-    shadow: &Physics2DWriteShadow,
+    ctx: &mut ScriptHostContext<'_>,
+    shadow: &mut Physics2DWriteShadow,
 ) -> RhaiHostQueryResult {
-    let sh = (!shadow.is_empty()).then_some(shadow);
+    let sh = (!shadow.is_empty()).then_some(&*shadow);
     match query {
         RhaiPhysics2DQuery::GetPosition(bits) => {
             RhaiHostQueryResult::OptVec2(ctx.p2d_get_position(bits, sh))
@@ -159,6 +264,21 @@ pub(super) fn resolve_p2d_query(
                 .p2d_get_joint_reaction(bits)
                 .map(|([fx, fy], t)| [fx, fy, t]);
             RhaiHostQueryResult::OptVec3(v)
+        }
+        RhaiPhysics2DQuery::GetColliderEnabled(bits) => {
+            RhaiHostQueryResult::OptBool(ctx.p2d_get_collider_enabled(bits, sh))
+        }
+        RhaiPhysics2DQuery::IsJointAlive {
+            owner_bits,
+            slot_token,
+        } => RhaiHostQueryResult::Bool(ctx.p2d_is_joint_alive(owner_bits, slot_token, sh)),
+        RhaiPhysics2DQuery::AttachDynamicJoint {
+            owner_bits,
+            target_bits,
+            spec,
+        } => {
+            let tok = ctx.p2d_attach_dynamic_joint(owner_bits, target_bits, spec, shadow);
+            RhaiHostQueryResult::Int(i64::try_from(tok).unwrap_or(0))
         }
         RhaiPhysics2DQuery::Raycast {
             origin,
@@ -216,29 +336,79 @@ pub(super) fn resolve_p2d_query(
         RhaiPhysics2DQuery::OverlapPoint {
             point,
             layer_mask,
-            exclude_sensors,
+            sensor_mode,
+            exclude_bits,
+            max_hits,
         } => {
-            let filter = filter_from_params(layer_mask, 0, exclude_sensors);
-            let list = ctx
-                .p2d_overlap_point(point, filter)
-                .into_iter()
-                .map(|h| h.collider_entity_bits)
-                .collect();
-            RhaiHostQueryResult::EntityList(list)
+            if !is_finite2(point) {
+                return empty_overlap_result();
+            }
+            match filter_from_sensor_mode(layer_mask, exclude_bits, sensor_mode) {
+                Some(filter) => cap_overlap_hits(ctx.p2d_overlap_point(point, filter), max_hits),
+                None => empty_overlap_result(),
+            }
         }
         RhaiPhysics2DQuery::OverlapCircle {
             center,
             radius,
             layer_mask,
-            exclude_sensors,
+            sensor_mode,
+            exclude_bits,
+            max_hits,
         } => {
-            let filter = filter_from_params(layer_mask, 0, exclude_sensors);
-            let list = ctx
-                .p2d_overlap_circle(center, radius, filter)
-                .into_iter()
-                .map(|h| h.collider_entity_bits)
-                .collect();
-            RhaiHostQueryResult::EntityList(list)
+            if !is_finite2(center) || !radius.is_finite() || radius < 0.0 {
+                return empty_overlap_result();
+            }
+            match filter_from_sensor_mode(layer_mask, exclude_bits, sensor_mode) {
+                Some(filter) => {
+                    cap_overlap_hits(ctx.p2d_overlap_circle(center, radius, filter), max_hits)
+                }
+                None => empty_overlap_result(),
+            }
+        }
+        RhaiPhysics2DQuery::OverlapBox {
+            center,
+            half_extents,
+            angle_rad,
+            layer_mask,
+            sensor_mode,
+            exclude_bits,
+            max_hits,
+        } => {
+            if !is_finite2(center)
+                || !is_finite2(half_extents)
+                || half_extents[0] < 0.0
+                || half_extents[1] < 0.0
+                || !angle_rad.is_finite()
+            {
+                return empty_overlap_result();
+            }
+            match filter_from_sensor_mode(layer_mask, exclude_bits, sensor_mode) {
+                Some(filter) => cap_overlap_hits(
+                    ctx.p2d_overlap_box(center, half_extents, angle_rad, filter),
+                    max_hits,
+                ),
+                None => empty_overlap_result(),
+            }
+        }
+        RhaiPhysics2DQuery::OverlapCapsule {
+            p0,
+            p1,
+            radius,
+            layer_mask,
+            sensor_mode,
+            exclude_bits,
+            max_hits,
+        } => {
+            if !is_finite2(p0) || !is_finite2(p1) || !radius.is_finite() || radius < 0.0 {
+                return empty_overlap_result();
+            }
+            match filter_from_sensor_mode(layer_mask, exclude_bits, sensor_mode) {
+                Some(filter) => {
+                    cap_overlap_hits(ctx.p2d_overlap_capsule(p0, p1, radius, filter), max_hits)
+                }
+                None => empty_overlap_result(),
+            }
         }
         RhaiPhysics2DQuery::ClosestPoint { entity_bits, point } => {
             RhaiHostQueryResult::OptVec2(ctx.p2d_closest_point(entity_bits, point))

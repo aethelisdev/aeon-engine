@@ -65,12 +65,17 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "time_since_grounded_2d",
     "get_target_joint_2d",
     "get_joint_reaction_2d",
+    "get_collider_2d_enabled",
+    "is_joint_2d_alive",
+    "attach_joint_2d",
     "raycast_2d",
     "linecast_2d",
     "circle_cast_2d",
     "box_cast_2d",
     "overlap_point_2d",
     "overlap_circle_2d",
+    "overlap_box_2d",
+    "overlap_capsule_2d",
     "closest_point_2d",
     "distance_2d",
     "is_touching_2d",
@@ -133,6 +138,28 @@ pub struct RhaiCallTag {
 }
 
 impl RhaiCallTag {
+    /// Resets per-lane overlap truncation telemetry prior to validating arguments.
+    pub fn reset_overlap_telemetry(&self) {
+        if let Ok(mut guard) = self.sink.lock() {
+            guard.reset_overlap_telemetry();
+        }
+    }
+
+    /// Records total hit count and truncation status from the latest overlap call on this lane.
+    pub fn set_overlap_telemetry(&self, total_count: u32, truncated: bool) {
+        if let Ok(mut guard) = self.sink.lock() {
+            guard.set_overlap_telemetry(total_count, truncated);
+        }
+    }
+
+    /// Reads `(total_count, truncated)` recorded by the latest overlap query on this lane.
+    #[must_use]
+    pub fn overlap_telemetry(&self) -> (u32, bool) {
+        self.sink
+            .lock()
+            .map_or((0, false), |guard| guard.overlap_telemetry())
+    }
+
     /// Queues one deferred write/log/messaging operation into the shared command sink.
     pub fn push_op(&self, op: RhaiDeferredOp) {
         if let Ok(mut guard) = self.sink.lock() {
@@ -254,8 +281,7 @@ where
         });
 
         while let Ok(query) = req_rx.recv() {
-            let shadow = flush_sink_and_shadow(sink, ctx);
-            let answer = execute_host_query(query, ctx, &shadow);
+            let answer = execute_host_query(query, ctx, sink);
             if resp_tx.send(answer).is_err() {
                 break;
             }
@@ -270,30 +296,23 @@ where
     outcome
 }
 
-fn flush_sink_and_shadow(
-    sink: &Arc<Mutex<RhaiCommandSink>>,
-    ctx: &mut ScriptHostContext<'_>,
-) -> Physics2DWriteShadow {
-    if let Ok(mut guard) = sink.lock() {
-        guard.flush_into(ctx);
-        guard.clone_physics_2d_shadow()
-    } else {
-        Physics2DWriteShadow::default()
-    }
-}
-
 fn finalize_sink_guard(sink: &Arc<Mutex<RhaiCommandSink>>, ctx: &mut ScriptHostContext<'_>) {
     if let Ok(mut guard) = sink.lock() {
         guard.flush_into(ctx);
-        guard.clear_physics_2d_shadow();
     }
 }
 
 fn execute_host_query(
     query: RhaiHostQuery,
     ctx: &mut ScriptHostContext<'_>,
-    shadow: &Physics2DWriteShadow,
+    sink: &Arc<Mutex<RhaiCommandSink>>,
 ) -> RhaiHostQueryResult {
+    if let Ok(mut guard) = sink.lock() {
+        guard.flush_into(ctx);
+        if let RhaiHostQuery::Physics2D(p2d) = query {
+            return resolve_p2d_query(p2d, ctx, guard.physics_2d_shadow_mut());
+        }
+    }
     match query {
         RhaiHostQuery::IsAlive(bits) => RhaiHostQueryResult::Bool(ctx.is_alive(bits)),
         RhaiHostQuery::GetPosition(bits) => RhaiHostQueryResult::OptVec3(ctx.get_position(bits)),
@@ -462,6 +481,8 @@ fn execute_host_query(
             layer_id,
             state_name,
         } => RhaiHostQueryResult::Bool(ctx.anim_is_in_state(entity_bits, layer_id, &state_name)),
-        RhaiHostQuery::Physics2D(p2d) => resolve_p2d_query(p2d, ctx, shadow),
+        RhaiHostQuery::Physics2D(p2d) => {
+            resolve_p2d_query(p2d, ctx, &mut Physics2DWriteShadow::default())
+        }
     }
 }

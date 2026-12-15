@@ -5,6 +5,7 @@
 //! arity resolution, persistent per-entity state, and fault-safe execution wrapper.
 
 use crate::bridge::{RhaiCommandSink, run_with_host_bridge};
+use crate::hooks::{NamedHook, RhaiHookTable};
 use crate::properties::{
     apply_scope_overrides, export_scope_fields, import_scope_fields, read_scope_property,
 };
@@ -13,147 +14,15 @@ use crate::types::{EntityHandle, RhaiVec3};
 use crate::watch_repl::{WatchEvalTarget, eval_watch_expression};
 use ae_plugin_api::ScriptPropertyValue;
 use ae_scripting::{
-    AnimationWindowPhase, AnimatorScriptEvent, AnimatorStatePhase, HostSignal, ScriptHostContext,
-    ScriptInstance, ScriptLifecyclePhase, ScriptStateSnapshot, SymbolId, SymbolInterner,
+    AnimationWindowPhase, AnimatorScriptEvent, AnimatorStatePhase, ContactPhase, HostSignal,
+    JointBrokenScriptEvent2D, ScriptHostContext, ScriptInstance, ScriptLifecyclePhase,
+    ScriptStateSnapshot, SymbolId, SymbolInterner,
 };
 use rhai::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, FuncArgs, Scope};
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
-
-#[derive(Debug, Clone, Copy, Default)]
-struct CallbackArity {
-    has_zero: bool,
-    has_one: bool,
-    has_two: bool,
-    has_three: bool,
-    has_four: bool,
-    has_five: bool,
-}
-
-impl CallbackArity {
-    fn record(&mut self, arity: usize) {
-        match arity {
-            0 => self.has_zero = true,
-            1 => self.has_one = true,
-            2 => self.has_two = true,
-            3 => self.has_three = true,
-            4 => self.has_four = true,
-            5 => self.has_five = true,
-            _ => {}
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-struct NamedHook {
-    ae_prefixed: CallbackArity,
-    plain: CallbackArity,
-}
-
-impl NamedHook {
-    fn has_up_to(&self, max_arity: usize) -> bool {
-        let check = |a: &CallbackArity| {
-            a.has_zero || (max_arity >= 1 && a.has_one) || (max_arity >= 2 && a.has_two)
-        };
-        check(&self.ae_prefixed) || check(&self.plain)
-    }
-
-    fn pick(
-        &self,
-        ae_name: &'static str,
-        plain_name: &'static str,
-        arity: usize,
-    ) -> Option<&'static str> {
-        let has = |a: &CallbackArity| match arity {
-            0 => a.has_zero,
-            1 => a.has_one,
-            2 => a.has_two,
-            3 => a.has_three,
-            4 => a.has_four,
-            5 => a.has_five,
-            _ => false,
-        };
-        if has(&self.ae_prefixed) {
-            Some(ae_name)
-        } else if has(&self.plain) {
-            Some(plain_name)
-        } else {
-            None
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-struct RhaiHookTable {
-    validate: NamedHook,
-    start: NamedHook,
-    fixed_update: NamedHook,
-    update: NamedHook,
-    late_update: NamedHook,
-    destroy: NamedHook,
-    collision_enter: NamedHook,
-    collision_exit: NamedHook,
-    trigger_enter: NamedHook,
-    trigger_exit: NamedHook,
-    signal: NamedHook,
-    timer: NamedHook,
-    custom_call: NamedHook,
-    animation_event: NamedHook,
-    animation_event_window: NamedHook,
-    state_enter: NamedHook,
-    state_exit: NamedHook,
-}
-
-impl RhaiHookTable {
-    fn scan(ast: &AST) -> Self {
-        let mut table = Self::default();
-        for meta in ast.iter_functions() {
-            let arity = meta.params.len();
-            match meta.name {
-                "ae_on_validate" => table.validate.ae_prefixed.record(arity),
-                "on_validate" => table.validate.plain.record(arity),
-                "ae_on_start" => table.start.ae_prefixed.record(arity),
-                "on_start" => table.start.plain.record(arity),
-                "ae_on_fixed_update" => table.fixed_update.ae_prefixed.record(arity),
-                "on_fixed_update" => table.fixed_update.plain.record(arity),
-                "ae_on_update" => table.update.ae_prefixed.record(arity),
-                "on_update" => table.update.plain.record(arity),
-                "ae_on_late_update" => table.late_update.ae_prefixed.record(arity),
-                "on_late_update" => table.late_update.plain.record(arity),
-                "ae_on_destroy" => table.destroy.ae_prefixed.record(arity),
-                "on_destroy" => table.destroy.plain.record(arity),
-                "ae_on_collision_enter" => table.collision_enter.ae_prefixed.record(arity),
-                "on_collision_enter" => table.collision_enter.plain.record(arity),
-                "ae_on_collision_exit" => table.collision_exit.ae_prefixed.record(arity),
-                "on_collision_exit" => table.collision_exit.plain.record(arity),
-                "ae_on_trigger_enter" => table.trigger_enter.ae_prefixed.record(arity),
-                "on_trigger_enter" => table.trigger_enter.plain.record(arity),
-                "ae_on_trigger_exit" => table.trigger_exit.ae_prefixed.record(arity),
-                "on_trigger_exit" => table.trigger_exit.plain.record(arity),
-                "ae_on_signal" => table.signal.ae_prefixed.record(arity),
-                "on_signal" => table.signal.plain.record(arity),
-                "ae_on_timer" => table.timer.ae_prefixed.record(arity),
-                "on_timer" => table.timer.plain.record(arity),
-                "ae_on_custom_call" => table.custom_call.ae_prefixed.record(arity),
-                "on_custom_call" => table.custom_call.plain.record(arity),
-                "ae_on_animation_event" => table.animation_event.ae_prefixed.record(arity),
-                "on_animation_event" => table.animation_event.plain.record(arity),
-                "ae_on_animation_event_window" => {
-                    table.animation_event_window.ae_prefixed.record(arity);
-                }
-                "on_animation_event_window" => table.animation_event_window.plain.record(arity),
-                "ae_on_state_enter" => table.state_enter.ae_prefixed.record(arity),
-                "on_state_enter" => table.state_enter.plain.record(arity),
-                "ae_on_state_exit" => table.state_exit.ae_prefixed.record(arity),
-                "on_state_exit" => table.state_exit.plain.record(arity),
-                _ => {}
-            }
-        }
-        table
-    }
-}
 
 /// Isolated per-entity Rhai script VM state implementing [`ae_scripting::ScriptInstance`] (`Send`).
 ///
@@ -185,6 +54,15 @@ impl RhaiInstance {
     ) -> Result<Self, String> {
         let mut scope = Scope::new();
         scope.push_constant("SELF_ENTITY", EntityHandle::new(entity_bits));
+        scope.push_constant(
+            "QUERY_SOLIDS_ONLY",
+            i64::from(ae_scripting::QUERY_SOLIDS_ONLY),
+        );
+        scope.push_constant("QUERY_ALL", i64::from(ae_scripting::QUERY_ALL));
+        scope.push_constant(
+            "QUERY_SENSORS_ONLY",
+            i64::from(ae_scripting::QUERY_SENSORS_ONLY),
+        );
 
         let _ = engine
             .eval_ast_with_scope::<Dynamic>(&mut scope, &ast)
@@ -366,28 +244,51 @@ impl ScriptInstance for RhaiInstance {
         }
     }
 
+    fn clear_frame_shadows(&mut self) {
+        if let Ok(mut guard) = self.sink.lock() {
+            guard.clear_physics_2d_shadow();
+        }
+    }
+
+    fn wants_collision_phase(&self, phase: ContactPhase) -> bool {
+        self.hooks.wants_collision_phase(phase)
+    }
+
+    fn wants_trigger_phase(&self, phase: ContactPhase) -> bool {
+        self.hooks.wants_trigger_phase(phase)
+    }
+
+    fn wants_joint_broken_2d(&self) -> bool {
+        self.hooks.wants_joint_broken_2d()
+    }
+
     fn invoke_collision(
         &mut self,
         other_bits: u64,
         normal: [f32; 3],
         impulse: f32,
-        is_enter: bool,
+        phase: ContactPhase,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let (hook, ae_name, plain_name, label) = if is_enter {
-            (
+        let (hook, ae_name, plain_name, label) = match phase {
+            ContactPhase::Enter => (
                 self.hooks.collision_enter.clone(),
                 "ae_on_collision_enter",
                 "on_collision_enter",
                 "CollisionEnter",
-            )
-        } else {
-            (
+            ),
+            ContactPhase::Stay => (
+                self.hooks.collision_stay.clone(),
+                "ae_on_collision_stay",
+                "on_collision_stay",
+                "CollisionStay",
+            ),
+            ContactPhase::Exit => (
                 self.hooks.collision_exit.clone(),
                 "ae_on_collision_exit",
                 "on_collision_exit",
                 "CollisionExit",
-            )
+            ),
         };
         let other = EntityHandle::new(other_bits);
         let normal_v3 = RhaiVec3::from_array(normal);
@@ -411,23 +312,28 @@ impl ScriptInstance for RhaiInstance {
     fn invoke_trigger(
         &mut self,
         other_bits: u64,
-        is_enter: bool,
+        phase: ContactPhase,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let (hook, ae_name, plain_name, label) = if is_enter {
-            (
+        let (hook, ae_name, plain_name, label) = match phase {
+            ContactPhase::Enter => (
                 self.hooks.trigger_enter.clone(),
                 "ae_on_trigger_enter",
                 "on_trigger_enter",
                 "TriggerEnter",
-            )
-        } else {
-            (
+            ),
+            ContactPhase::Stay => (
+                self.hooks.trigger_stay.clone(),
+                "ae_on_trigger_stay",
+                "on_trigger_stay",
+                "TriggerStay",
+            ),
+            ContactPhase::Exit => (
                 self.hooks.trigger_exit.clone(),
                 "ae_on_trigger_exit",
                 "on_trigger_exit",
                 "TriggerExit",
-            )
+            ),
         };
         let other = EntityHandle::new(other_bits);
         if let Some(name) = hook.pick(ae_name, plain_name, 2) {
@@ -579,6 +485,9 @@ impl ScriptInstance for RhaiInstance {
         hook: &dyn Any,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
+        if let Some(jb) = hook.downcast_ref::<JointBrokenScriptEvent2D>() {
+            return self.dispatch_joint_broken_2d(jb, ctx);
+        }
         let Some(event) = hook.downcast_ref::<AnimatorScriptEvent>() else {
             return Ok(());
         };
@@ -614,6 +523,34 @@ impl ScriptInstance for RhaiInstance {
 }
 
 impl RhaiInstance {
+    fn dispatch_joint_broken_2d(
+        &mut self,
+        ev: &JointBrokenScriptEvent2D,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        let hook = self.hooks.joint_broken_2d.clone();
+        let connected = EntityHandle::new(ev.connected_entity_bits);
+        let jid = i64::try_from(ev.dynamic_joint_id).unwrap_or(0);
+        let force = f64::from(ev.peak_force);
+        let torque = f64::from(ev.peak_torque);
+
+        if let Some(name) = hook.pick("ae_on_joint_broken_2d", "on_joint_broken_2d", 5) {
+            let _ = self.call_hook(
+                name,
+                "JointBroken2D",
+                (self.entity, connected, jid, force, torque),
+                ctx,
+            )?;
+        } else if let Some(name) = hook.pick("ae_on_joint_broken_2d", "on_joint_broken_2d", 4) {
+            let _ = self.call_hook(name, "JointBroken2D", (connected, jid, force, torque), ctx)?;
+        } else if let Some(name) = hook.pick("ae_on_joint_broken_2d", "on_joint_broken_2d", 2) {
+            let _ = self.call_hook(name, "JointBroken2D", (self.entity, jid), ctx)?;
+        } else if let Some(name) = hook.pick("ae_on_joint_broken_2d", "on_joint_broken_2d", 1) {
+            let _ = self.call_hook(name, "JointBroken2D", (jid,), ctx)?;
+        }
+        Ok(())
+    }
+
     fn dispatch_animation_event(
         &mut self,
         event_name: &str,

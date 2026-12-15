@@ -108,6 +108,16 @@ pub(super) fn expect_i64(res: RhaiHostQueryResult) -> Result<i64, Box<EvalAltRes
     }
 }
 
+pub(super) fn expect_opt_bool(res: RhaiHostQueryResult) -> Result<Dynamic, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::OptBool(Some(v)) => Ok(Dynamic::from(v)),
+        RhaiHostQueryResult::OptBool(None) => Ok(Dynamic::UNIT),
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected OptBool)",
+        )),
+    }
+}
+
 pub(super) fn expect_f32(res: RhaiHostQueryResult) -> Result<f32, Box<EvalAltResult>> {
     match res {
         RhaiHostQueryResult::Float(v) => Ok(v),
@@ -192,6 +202,40 @@ pub(super) fn expect_entity_array(res: RhaiHostQueryResult) -> Result<Array, Box
             .collect()),
         _ => Err(runtime_err(
             "Unexpected host query response type (expected EntityList)",
+        )),
+    }
+}
+
+pub(super) fn reset_overlap_telemetry(
+    ctx: &NativeCallContext<'_>,
+) -> Result<(), Box<EvalAltResult>> {
+    with_tag_ctx(ctx, |tag| {
+        tag.reset_overlap_telemetry();
+        Ok(())
+    })
+}
+
+pub(super) fn expect_overlap_array(
+    ctx: &NativeCallContext<'_>,
+    res: RhaiHostQueryResult,
+) -> Result<Array, Box<EvalAltResult>> {
+    match res {
+        RhaiHostQueryResult::OverlapResult {
+            hits,
+            total_count,
+            truncated,
+        } => {
+            with_tag_ctx(ctx, |tag| {
+                tag.set_overlap_telemetry(total_count, truncated);
+                Ok(())
+            })?;
+            Ok(hits
+                .into_iter()
+                .map(|bits| Dynamic::from(EntityHandle::new(bits)))
+                .collect())
+        }
+        _ => Err(runtime_err(
+            "Unexpected host query response type (expected OverlapResult)",
         )),
     }
 }

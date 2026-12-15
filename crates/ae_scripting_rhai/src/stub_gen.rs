@@ -72,6 +72,12 @@ fn render_aeon_api_stub() -> &'static str {
 
 /// Current entity handle injected into every per-entity script scope.
 const SELF_ENTITY = entity_invalid();
+/// Spatial query filter matching only solid colliders (`0`).
+const QUERY_SOLIDS_ONLY = 0;
+/// Spatial query filter matching both solid and trigger/sensor colliders (`1`).
+const QUERY_ALL = 1;
+/// Spatial query filter matching only trigger/sensor colliders (`2`).
+const QUERY_SENSORS_ONLY = 2;
 
 // --- Value Constructors ---
 /// Returns an invalid null `EntityHandle` sentinel (`bits() == 0`).
@@ -209,9 +215,12 @@ fn self_entity() {}
 // fn on_late_update(self_ent, dt) {}
 // fn on_destroy(self_ent) {}
 // fn on_collision_enter(self_ent, other, normal, impulse) {}
+// fn on_collision_stay(self_ent, other, normal, impulse) {}
 // fn on_collision_exit(self_ent, other, normal, impulse) {}
 // fn on_trigger_enter(self_ent, other) {}
+// fn on_trigger_stay(self_ent, other) {}
 // fn on_trigger_exit(self_ent, other) {}
+// fn on_joint_broken_2d(self_ent, connected, dynamic_joint_id, peak_force, peak_torque) {}
 // fn on_signal(self_ent, sender, signal_name, payload) {}
 // fn on_timer(self_ent, timer_name) {}
 // fn on_custom_call(self_ent, fn_name, payload) {}

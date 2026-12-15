@@ -10,6 +10,7 @@
 pub mod api;
 pub mod backend;
 pub mod bridge;
+mod hooks;
 pub mod instance;
 pub mod properties;
 pub mod stub_gen;

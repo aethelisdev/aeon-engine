@@ -11,5 +11,5 @@ mod query_exec;
 pub use ops::{
     ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
 };
-pub use physics_2d::RhaiPhysics2DQuery;
+pub use physics_2d::{RHAI_OVERLAP_CAP, RhaiPhysics2DQuery};
 pub use query_exec::{RhaiCallTag, RhaiQueryClient, ast_may_use_queries, run_with_host_bridge};

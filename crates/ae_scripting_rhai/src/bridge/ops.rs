@@ -297,6 +297,12 @@ pub enum RhaiHostQueryResult {
     OptLight(Option<([f32; 3], f32)>),
     EntityBits(u64),
     EntityList(Vec<u64>),
+    OverlapResult {
+        hits: Vec<u64>,
+        total_count: u32,
+        truncated: bool,
+    },
+    OptBool(Option<bool>),
     Raycast(RhaiRaycastHit),
     Raycast2D(RhaiRaycastHit2D),
     Property(Option<ScriptPropertyValue>),
@@ -309,6 +315,8 @@ pub struct RhaiCommandSink {
     ops: Vec<RhaiDeferredOp>,
     timer_actions: Vec<RhaiTimerAction>,
     physics_2d_shadow: Physics2DWriteShadow,
+    overlap_last_total_count: u32,
+    overlap_last_truncated: bool,
 }
 
 impl RhaiCommandSink {
@@ -320,13 +328,36 @@ impl RhaiCommandSink {
         self.ops.push(op);
     }
 
-    /// Returns a clone of accumulated intra-callback 2D physics write-through overrides.
+    /// Resets per-lane overlap truncation telemetry before validating inputs on each `overlap_*_2d`.
+    pub fn reset_overlap_telemetry(&mut self) {
+        self.overlap_last_total_count = 0;
+        self.overlap_last_truncated = false;
+    }
+
+    /// Records total matches and truncation flag produced by the latest overlap query in this lane.
+    pub fn set_overlap_telemetry(&mut self, total_count: u32, truncated: bool) {
+        self.overlap_last_total_count = total_count;
+        self.overlap_last_truncated = truncated;
+    }
+
+    /// Returns `(last_total_count, last_truncated)` recorded in this instance lane.
+    #[must_use]
+    pub const fn overlap_telemetry(&self) -> (u32, bool) {
+        (self.overlap_last_total_count, self.overlap_last_truncated)
+    }
+
+    /// Returns mutable access to the per-lane 2D physics write-through shadow.
+    pub fn physics_2d_shadow_mut(&mut self) -> &mut Physics2DWriteShadow {
+        &mut self.physics_2d_shadow
+    }
+
+    /// Returns a clone of accumulated intra-tick 2D physics write-through overrides.
     #[must_use]
     pub fn clone_physics_2d_shadow(&self) -> Physics2DWriteShadow {
         self.physics_2d_shadow.clone()
     }
 
-    /// Clears the per-callback 2D physics write-through shadow once the callback finishes.
+    /// Clears the per-tick 2D physics write-through shadow after tick flush or mode reset.
     pub fn clear_physics_2d_shadow(&mut self) {
         self.physics_2d_shadow.clear();
     }
