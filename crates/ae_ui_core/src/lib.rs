@@ -2,10 +2,10 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Headless, deterministic runtime UI core (`alpha_mask`, `animation`, `binding`, `dirty`,
-//! `draw_stream`, `events`, `geometry`, `golden`, `layers`, `layout_solver`, `localization`,
-//! `reflection`, `rich_text`, `screen_flow`, `stats`, `style`, `template`, `test_driver`,
-//! `trace`, `traits`, `virtual_list`, `widget`, `world_anchor`) with zero GPU, windowing, or OS
-//! clipboard dependencies.
+//! `draw_stream`, `events`, `geometry`, `gestures`, `golden`, `input_routing`, `layers`,
+//! `layout_solver`, `localization`, `navigation`, `reflection`, `rich_text`, `screen_flow`,
+//! `stats`, `style`, `template`, `test_driver`, `trace`, `traits`, `virtual_list`, `widget`,
+//! `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
 
 pub mod alpha_mask;
 pub mod animation;
@@ -14,10 +14,13 @@ pub mod dirty;
 pub mod draw_stream;
 pub mod events;
 pub mod geometry;
+pub mod gestures;
 pub mod golden;
+pub mod input_routing;
 pub mod layers;
 pub mod layout_solver;
 pub mod localization;
+pub mod navigation;
 pub mod reflection;
 pub mod rich_text;
 pub mod screen_flow;
@@ -64,12 +67,20 @@ pub use geometry::{
     generate_nine_slice_quads, generate_preserve_aspect_quad, generate_radial_360_triangles,
     generate_tiled_quads,
 };
+pub use gestures::{
+    ActiveTouchSlot, MultiTouchGestureRecognizer, UiGestureConfig, UiGestureEvent, UiTouchPhase,
+    UiTouchPointerSample,
+};
 pub use golden::{
     CURRENT_GOLDEN_SNAPSHOT_VERSION, CURRENT_INPUT_RECORDING_VERSION, InputReplay,
     LayoutTreeNodeSnapshot, LayoutTreeSnapshot, UiGoldenDiff, UiGoldenError, UiGoldenMismatch,
     UiGoldenMismatchKind, UiGoldenSnapshot, UiInputRecorder, UiInputRecording,
     UiRecordedInputEvent, UiRecordedInputKind, UiReplayError, UiReplayStepReport,
     compare_golden_snapshots, compute_golden_digest_fnv1a,
+};
+pub use input_routing::{
+    HoldToConfirmConfig, HoldToConfirmPhase, HoldToConfirmTracker, UiActionRouter,
+    UiActionRoutingOutcome, UiInputContextEntry, UiInputContextTier, UiLogicalAction,
 };
 pub use layers::{
     LocalPlayerId, UiFocusChangeReason, UiFocusManager, UiLayerEntry, UiLayerKind, UiLayerStack,
@@ -82,6 +93,11 @@ pub use layout_solver::{
 pub use localization::{
     UiLocaleApplyReport, UiLocaleAsset, UiLocaleError, UiLocalizationManager, UiLocalizedText,
     format_localized_template,
+};
+pub use navigation::{
+    UiNavDirection, UiNavLinks, UiNavMode, UiNavStepOutcome, UiShoulderDirection, UiVirtualCursor,
+    UiVirtualListNavHost, UiVirtualListNavOutcome, step_directional_navigation,
+    step_shoulder_tab_cycle, step_tab_group_cycle, step_virtual_list_navigation,
 };
 pub use reflection::{
     UiPropWriteOutcome, UiPropertyAccessor, UiPropertyDescriptor, UiPropertyKind,
