@@ -2,19 +2,21 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Headless, deterministic runtime UI core (`alpha_mask`, `dirty`, `geometry`, `layout_solver`,
-//! `rich_text`, `stats`, `test_driver`, `trace`, `traits`, `virtual_list`, `world_anchor`) with
-//! zero GPU, windowing, or OS clipboard dependencies.
+//! `reflection`, `rich_text`, `stats`, `test_driver`, `trace`, `traits`, `virtual_list`,
+//! `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
 
 pub mod alpha_mask;
 pub mod dirty;
 pub mod geometry;
 pub mod layout_solver;
+pub mod reflection;
 pub mod rich_text;
 pub mod stats;
 pub mod test_driver;
 pub mod trace;
 pub mod traits;
 pub mod virtual_list;
+pub mod widget;
 pub mod world_anchor;
 
 pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
@@ -27,6 +29,11 @@ pub use geometry::{
 pub use layout_solver::{
     SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutAlign, UiLayoutFlow,
     UiLayoutFlowKind, UiLayoutJustify, UiLayoutSolveContext, UiLayoutSolver,
+};
+pub use reflection::{
+    UiPropWriteOutcome, UiPropertyAccessor, UiPropertyDescriptor, UiPropertyKind,
+    UiPropertyMetadata, UiPropertyValue, UiReflectionError, UiWidgetRegistration, UiWidgetRegistry,
+    UiWidgetStateEnvelope, get_prop_from_table, set_prop_in_table,
 };
 pub use rich_text::{
     FittedRichTextResult, ParsedRichText, RichTextLinkSpan, RichTextSegment, RichTextStyleState,
@@ -46,6 +53,10 @@ pub use traits::{
 pub use virtual_list::{
     FenwickExtentTree, UiVirtualListController, VirtualListItemSizeMode, VirtualListOrientation,
     VirtualSlotAssignment,
+};
+pub use widget::{
+    UiResolvedWidgetStyle, UiSemanticChecked, UiSemanticRole, UiSemantics, UiWidget,
+    UiWidgetContext,
 };
 pub use world_anchor::{
     UiWorldAnchorOutput, UiWorldAnchorProjectionInput, project_world_anchor,

@@ -719,6 +719,7 @@ dependencies = [
  "ae_plugin_api",
  "glam 0.33.12",
  "serde",
+ "serde_json",
  "taffy",
 ]
 
