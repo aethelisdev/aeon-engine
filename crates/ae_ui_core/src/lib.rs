@@ -2,21 +2,25 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Headless, deterministic runtime UI core (`alpha_mask`, `animation`, `binding`, `dirty`,
-//! `draw_stream`, `geometry`, `golden`, `layout_solver`, `localization`, `reflection`,
-//! `rich_text`, `stats`, `style`, `template`, `test_driver`, `trace`, `traits`, `virtual_list`,
-//! `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
+//! `draw_stream`, `events`, `geometry`, `golden`, `layers`, `layout_solver`, `localization`,
+//! `reflection`, `rich_text`, `screen_flow`, `stats`, `style`, `template`, `test_driver`,
+//! `trace`, `traits`, `virtual_list`, `widget`, `world_anchor`) with zero GPU, windowing, or OS
+//! clipboard dependencies.
 
 pub mod alpha_mask;
 pub mod animation;
 pub mod binding;
 pub mod dirty;
 pub mod draw_stream;
+pub mod events;
 pub mod geometry;
 pub mod golden;
+pub mod layers;
 pub mod layout_solver;
 pub mod localization;
 pub mod reflection;
 pub mod rich_text;
+pub mod screen_flow;
 pub mod stats;
 pub mod style;
 pub mod template;
@@ -48,6 +52,13 @@ pub use draw_stream::{
     ResolvedUiTextRun, ResolvedUiTriangle, UiDrawStreamContext, build_resolved_draw_stream,
     canonicalize_f32,
 };
+pub use events::{
+    AffineMatrix2D, ResolvedHitTransform, UiAdvancedHitContext, UiAdvancedHitOutcome,
+    UiAdvancedHitProbe, UiEventControl, UiEventKind, UiEventPhase, UiEventTrace, UiEventTraceEntry,
+    UiRoutedEvent, WorldSpaceCanvasPlane, WorldSpaceRay, WorldSpaceRayHit,
+    compute_hierarchy_transforms_2d, dispatch_dom_event, hit_test_advanced,
+    project_world_ray_to_canvas_px,
+};
 pub use geometry::{
     UiQuadGeometry, UiRadialFillDirection, UiRadialOrigin, UiTriangleGeometry,
     generate_nine_slice_quads, generate_preserve_aspect_quad, generate_radial_360_triangles,
@@ -59,6 +70,10 @@ pub use golden::{
     UiGoldenMismatchKind, UiGoldenSnapshot, UiInputRecorder, UiInputRecording,
     UiRecordedInputEvent, UiRecordedInputKind, UiReplayError, UiReplayStepReport,
     compare_golden_snapshots, compute_golden_digest_fnv1a,
+};
+pub use layers::{
+    LocalPlayerId, UiFocusChangeReason, UiFocusManager, UiLayerEntry, UiLayerKind, UiLayerStack,
+    UiPlayerFocusState, is_descendant_or_self, is_node_focusable,
 };
 pub use layout_solver::{
     SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutAlign, UiLayoutFlow,
@@ -77,6 +92,11 @@ pub use rich_text::{
     FittedRichTextResult, ParsedRichText, RichTextLinkSpan, RichTextSegment, RichTextStyleState,
     UiTextOptions, UiTextOverflowMode, apply_pseudo_localization, measure_and_fit_rich_text,
     parse_rich_text,
+};
+pub use screen_flow::{
+    MAX_QUEUED_FLOW_TRANSITIONS, TransitionInputPolicy, UiActivatablePhase, UiFlowAsset,
+    UiFlowError, UiFlowNavMode, UiFlowOpOutcome, UiFlowRoute, UiFlowTransitionSpec,
+    UiScreenDescriptor, UiScreenFlowController, UiScreenLifecycleEvent, UiScreenStackEntry,
 };
 pub use stats::UiFrameStats;
 pub use style::{
