@@ -180,3 +180,45 @@ fn test_color_picker_hsv_rgb_hex_roundtrip_and_invalid_hex_rejection() {
     ));
     assert!(!picker.set_rgba_clamped([f32::NAN, 0.0, 0.0, 1.0]));
 }
+
+#[test]
+fn test_composite_menu_and_container_schemas_math_and_guards() {
+    let mut radial = UiRadialMenu::default();
+    assert_eq!(radial.select_from_delta([5.0, 5.0]), None); // Inside 24px deadzone
+    assert_eq!(radial.select_from_delta([0.0, -50.0]), Some(0)); // North (12-o'clock)
+    assert_eq!(radial.select_from_delta([50.0, 0.0]), Some(1)); // East (3-o'clock)
+    assert_eq!(radial.select_from_delta([f32::NAN, 10.0]), None);
+
+    let mut tip = UiTooltip::new("Save file");
+    tip.delay_sec = 0.5;
+    assert!(!tip.step_hover(true, 0.25));
+    assert!(!tip.is_visible);
+    assert!(tip.step_hover(true, 0.25));
+    assert!(tip.is_visible);
+    assert!(tip.step_hover(false, 0.016));
+    assert!(!tip.is_visible);
+
+    let mut scroll = UiScrollView::new([200.0, 100.0], [200.0, 500.0]);
+    assert_eq!(scroll.max_scroll_offset(), [0.0, 400.0]);
+    assert!(scroll.scroll_by([50.0, 120.0]));
+    assert_eq!(scroll.scroll_offset, [0.0, 120.0]); // X clamped to max 0
+    scroll.velocity = [0.0, 100.0];
+    assert!(scroll.step_inertia(0.1));
+    assert!(scroll.scroll_offset[1] > 120.0);
+
+    let mut splitter = UiSplitter::new(UiSplitterOrientation::Horizontal, 0.5);
+    splitter.handle_thickness_px = 10.0;
+    splitter.min_first_px = 80.0;
+    splitter.min_second_px = 80.0;
+    assert_eq!(splitter.resolve_pane_extents(210.0), (100.0, 100.0));
+    assert!(splitter.apply_pointer_delta_px(999.0, 210.0));
+    let (first, second) = splitter.resolve_pane_extents(210.0);
+    assert!((first - 120.0).abs() < 1e-3);
+    assert!((second - 80.0).abs() < 1e-3);
+
+    let mut toast = UiToast::new("Saved", "World saved.", UiToastSeverity::Success);
+    toast.duration_sec = 2.0;
+    assert!(!toast.tick(1.0));
+    assert!(toast.tick(1.0));
+    assert!(!toast.is_visible);
+}

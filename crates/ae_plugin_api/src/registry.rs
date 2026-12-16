@@ -164,6 +164,15 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<UiRadioOption>("UiRadioOption", UiRadioOption::default);
     registry.register_with_default::<UiSpinBox>("UiSpinBox", UiSpinBox::default);
     registry.register_with_default::<UiColorPicker>("UiColorPicker", UiColorPicker::default);
+    registry.register_with_default::<UiDropdown>("UiDropdown", UiDropdown::default);
+    registry.register_with_default::<UiTabs>("UiTabs", UiTabs::default);
+    registry.register_with_default::<UiTooltip>("UiTooltip", UiTooltip::default);
+    registry.register_with_default::<UiContextMenu>("UiContextMenu", UiContextMenu::default);
+    registry.register_with_default::<UiRadialMenu>("UiRadialMenu", UiRadialMenu::default);
+    registry.register_with_default::<UiScrollBar>("UiScrollBar", UiScrollBar::default);
+    registry.register_with_default::<UiScrollView>("UiScrollView", UiScrollView::default);
+    registry.register_with_default::<UiSplitter>("UiSplitter", UiSplitter::default);
+    registry.register_with_default::<UiToast>("UiToast", UiToast::default);
     registry.register_handler(
         TypedComponentHandler::<SpriteRenderer>::with_default(
             "SpriteRenderer",

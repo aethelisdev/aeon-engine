@@ -5,7 +5,9 @@
 
 pub mod atomic_controls;
 pub mod canvas;
+pub mod composite_containers;
 pub mod composite_controls;
+pub mod composite_menus;
 pub mod element;
 pub mod prefab_link;
 pub mod schema;
@@ -14,8 +16,15 @@ mod tests;
 pub mod widgets;
 
 pub use atomic_controls::{UiRadioOption, UiSpinBox, UiToggleGroup};
+pub use composite_containers::{
+    UiScrollBar, UiScrollOrientation, UiScrollView, UiScrollVisibility, UiSplitter,
+    UiSplitterOrientation, UiToast, UiToastSeverity,
+};
 pub use composite_controls::{
     UiColorParseError, UiColorPicker, UiColorPickerMode, hsva_to_rgba, rgba_to_hsva,
+};
+pub use composite_menus::{
+    UiContextMenu, UiContextMenuItem, UiDropdown, UiRadialMenu, UiRadialMenuItem, UiTabs, UiTooltip,
 };
 
 pub use canvas::{
