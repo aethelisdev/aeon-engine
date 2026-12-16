@@ -3,7 +3,7 @@
 
 //! Exact CPU quad generators for `PreserveAspect`, proportional `NineSlice`, and cropped `Tiled` images.
 
-use super::types::UiQuadGeometry;
+use super::types::{UiQuadGeometry, rect_bounds_and_uv_valid};
 use ae_plugin_api::UiRect;
 
 /// Hard cap guarding against degenerate microscopic tile sizes causing excessive quad emission.
@@ -24,11 +24,14 @@ pub fn generate_preserve_aspect_quad(
     uv_rect: UiRect,
     color: [f32; 4],
 ) -> Option<UiQuadGeometry> {
+    if !rect_bounds_and_uv_valid(bounds, uv_rect) {
+        return None;
+    }
     let bw = bounds.width();
     let bh = bounds.height();
     let tw = clean_pos(texture_size[0]);
     let th = clean_pos(texture_size[1]);
-    if bw <= 0.0 || bh <= 0.0 || tw <= 0.0 || th <= 0.0 {
+    if tw <= 0.0 || th <= 0.0 {
         return None;
     }
     let scale = (bw / tw).min(bh / th);
@@ -55,11 +58,14 @@ pub fn generate_nine_slice_quads(
     out: &mut Vec<UiQuadGeometry>,
 ) {
     out.clear();
+    if !rect_bounds_and_uv_valid(bounds, uv_rect) {
+        return;
+    }
     let bw = bounds.width();
     let bh = bounds.height();
     let tw = clean_pos(texture_size[0]);
     let th = clean_pos(texture_size[1]);
-    if bw <= 0.0 || bh <= 0.0 || tw <= 0.0 || th <= 0.0 {
+    if tw <= 0.0 || th <= 0.0 {
         return;
     }
 
@@ -141,11 +147,12 @@ pub fn generate_tiled_quads(
     out: &mut Vec<UiQuadGeometry>,
 ) {
     out.clear();
-    let bw = bounds.width();
-    let bh = bounds.height();
+    if !rect_bounds_and_uv_valid(bounds, uv_rect) {
+        return;
+    }
     let tw = clean_pos(tile_size[0]);
     let th = clean_pos(tile_size[1]);
-    if bw <= 0.0 || bh <= 0.0 || tw <= 0.0 || th <= 0.0 {
+    if tw <= 0.0 || th <= 0.0 {
         return;
     }
 

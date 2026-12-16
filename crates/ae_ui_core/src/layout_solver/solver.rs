@@ -109,13 +109,16 @@ impl UiLayoutSolver {
     ) -> SolvedCanvasLayout {
         let mut out = SolvedCanvasLayout::default();
         if !world.contains(canvas_entity)
-            || !ctx.viewport_rect.width().is_finite()
-            || !ctx.viewport_rect.height().is_finite()
+            || !ctx.viewport_rect.min_x.is_finite()
+            || !ctx.viewport_rect.min_y.is_finite()
+            || !ctx.viewport_rect.max_x.is_finite()
+            || !ctx.viewport_rect.max_y.is_finite()
             || ctx.viewport_rect.width() <= 0.0
             || ctx.viewport_rect.height() <= 0.0
         {
             return out;
         }
+        self.taffy.clear();
 
         let canvas = world
             .get_copied::<UiCanvas>(canvas_entity)
@@ -149,9 +152,7 @@ impl UiLayoutSolver {
         }
 
         let root_hit = Self::compute_hit_rect(root_rect, root_elem.as_ref(), root_dir);
-        let root_rt = world
-            .get_copied::<UiRenderTransform>(canvas_entity)
-            .unwrap_or_default();
+        let root_rt = Self::read_sanitized_render_transform(world, canvas_entity);
         out.insert(SolvedNodeLayout {
             entity: canvas_entity,
             parent: None,
@@ -328,9 +329,7 @@ impl UiLayoutSolver {
         }
 
         let hit_test_rect = Self::compute_hit_rect(rect, elem.as_ref(), node_dir);
-        let rt = world
-            .get_copied::<UiRenderTransform>(entity)
-            .unwrap_or_default();
+        let rt = Self::read_sanitized_render_transform(world, entity);
         out.insert(SolvedNodeLayout {
             entity,
             parent: Some(parent_entity),
@@ -384,7 +383,6 @@ impl UiLayoutSolver {
             ctx,
             record_root_in_out,
         } = *params;
-        self.taffy.clear();
         let Ok(built_root) = self.build_taffy_node(
             world,
             BuildNodeParams {
@@ -600,9 +598,7 @@ impl UiLayoutSolver {
             }
             let hit_test_rect =
                 Self::compute_hit_rect(rect, elem.as_ref(), node.inherited.direction);
-            let rt = world
-                .get_copied::<UiRenderTransform>(node.entity)
-                .unwrap_or_default();
+            let rt = Self::read_sanitized_render_transform(world, node.entity);
             out.insert(SolvedNodeLayout {
                 entity: node.entity,
                 parent: node.parent,
@@ -635,6 +631,31 @@ impl UiLayoutSolver {
                 },
                 out,
             );
+        }
+    }
+
+    fn read_sanitized_render_transform(world: &World, entity: Entity) -> UiRenderTransform {
+        let rt = world
+            .get_copied::<UiRenderTransform>(entity)
+            .unwrap_or_default();
+        UiRenderTransform {
+            translation: [
+                clean_finite(rt.translation[0], 0.0),
+                clean_finite(rt.translation[1], 0.0),
+            ],
+            scale: [
+                clean_finite(rt.scale[0], 1.0),
+                clean_finite(rt.scale[1], 1.0),
+            ],
+            rotation_deg: clean_finite(rt.rotation_deg, 0.0),
+            shear: [
+                clean_finite(rt.shear[0], 0.0),
+                clean_finite(rt.shear[1], 0.0),
+            ],
+            pivot: [
+                clean_finite(rt.pivot[0], 0.5),
+                clean_finite(rt.pivot[1], 0.5),
+            ],
         }
     }
 }

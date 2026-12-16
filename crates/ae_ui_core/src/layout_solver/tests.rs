@@ -328,6 +328,56 @@ fn test_taffy_rich_text_stripping_and_pseudo_localization_drives_intrinsic_heigh
     assert!(s_pseudo.rect.height() >= 24.0);
 }
 
+#[test]
+fn test_nested_ignore_layout_flow_container_beside_flow_siblings_does_not_clear_parent_taffy() {
+    let mut world = World::new();
+    let canvas = world.spawn((UiCanvas::default(),));
+    let outer = world.spawn((
+        Parent(canvas),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [400.0, 200.0]).with_pivot_zero(),
+        UiLayoutGroup {
+            layout_type: UiLayoutType::Vertical,
+            spacing: 4.0,
+            padding: [0.0; 4],
+        },
+    ));
+    let first_flow = world.spawn((
+        Parent(outer),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [300.0, 50.0]).with_pivot_zero(),
+    ));
+    // Nested flow container opted out of outer flow sits on `first_flow` while `second_flow` follows.
+    let nested_free_flow = world.spawn((
+        Parent(first_flow),
+        UiElement {
+            ignore_layout: true,
+            ..UiElement::from_anchor(UiAnchor::TopLeft, [10.0, 10.0], [100.0, 40.0])
+                .with_pivot_zero()
+        },
+        UiLayoutGroup {
+            layout_type: UiLayoutType::Horizontal,
+            spacing: 4.0,
+            padding: [0.0; 4],
+        },
+    ));
+    let nested_leaf = world.spawn((
+        Parent(nested_free_flow),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [32.0, 20.0]).with_pivot_zero(),
+    ));
+    let second_flow = world.spawn((
+        Parent(outer),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [300.0, 40.0]).with_pivot_zero(),
+    ));
+
+    let measurer = MonospaceMockTextMeasurer::default();
+    let mut solver = UiLayoutSolver::new();
+    let solved = solver.solve_canvas(&world, canvas, &default_ctx(&measurer));
+
+    assert!(solved.get(nested_leaf).is_some());
+    let second_rect = solved.get(second_flow).expect("second sibling solved").rect;
+    assert_eq!(second_rect.min_y, 54.0);
+    assert_eq!(second_rect.height(), 40.0);
+}
+
 trait ElementTestExt {
     fn with_pivot_zero(self) -> Self;
 }

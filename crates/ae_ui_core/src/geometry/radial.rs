@@ -4,7 +4,7 @@
 //! Exact analytical `Radial360` quad-fan geometry generator for circular meters, cooldown
 //! overlays, and radial gauges.
 
-use super::types::UiTriangleGeometry;
+use super::types::{UiTriangleGeometry, rect_bounds_and_uv_valid};
 use ae_plugin_api::UiRect;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -47,9 +47,10 @@ pub fn generate_radial_360_triangles(
     out: &mut Vec<UiTriangleGeometry>,
 ) {
     out.clear();
-    let bw = bounds.width();
-    let bh = bounds.height();
-    if bw <= 0.0 || bh <= 0.0 || !fill_fraction.is_finite() || fill_fraction <= 0.0 {
+    if !rect_bounds_and_uv_valid(bounds, uv_rect)
+        || !fill_fraction.is_finite()
+        || fill_fraction <= 0.0
+    {
         return;
     }
     let frac = fill_fraction.clamp(0.0, 1.0);

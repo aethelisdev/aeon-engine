@@ -26,3 +26,18 @@ pub struct UiTriangleGeometry {
     /// Linear RGBA color tint.
     pub color: [f32; 4],
 }
+
+/// Validates that `bounds` has strictly finite, positive extents and `uv` has finite coordinates.
+#[inline]
+pub(crate) const fn rect_bounds_and_uv_valid(bounds: UiRect, uv: UiRect) -> bool {
+    bounds.min_x.is_finite()
+        && bounds.min_y.is_finite()
+        && bounds.max_x.is_finite()
+        && bounds.max_y.is_finite()
+        && bounds.max_x > bounds.min_x
+        && bounds.max_y > bounds.min_y
+        && uv.min_x.is_finite()
+        && uv.min_y.is_finite()
+        && uv.max_x.is_finite()
+        && uv.max_y.is_finite()
+}
