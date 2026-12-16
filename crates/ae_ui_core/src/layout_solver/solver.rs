@@ -13,7 +13,7 @@ use super::style_map::{
 use super::types::{
     SolvedCanvasLayout, SolvedNodeLayout, UiLayoutFlow, UiLayoutFlowKind, UiLayoutSolveContext,
 };
-use crate::traits::UiTextMeasureRequest;
+use crate::rich_text::{UiTextOptions, measure_and_fit_rich_text};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
     Parent, UiAspectRatio, UiCanvas, UiCanvasGroup, UiElement, UiLayoutDirection, UiLayoutGroup,
@@ -433,19 +433,25 @@ impl UiLayoutSolver {
                             tf::AvailableSpace::Definite(w) => Some(w),
                             tf::AvailableSpace::MaxContent | tf::AvailableSpace::MinContent => None,
                         });
-                        let measured = world
-                            .inspect::<UiText, _>(entity, |txt| {
-                                let req = UiTextMeasureRequest {
-                                    text: &txt.text,
-                                    font_size: txt.font_size,
-                                    max_width,
-                                    line_height_scale: 1.2,
-                                    direction,
-                                    font_id: 0,
-                                };
-                                text_measurer.measure_text(&req)
-                            })
+                        let max_height = known_dims.height.or(match avail_space.height {
+                            tf::AvailableSpace::Definite(h) => Some(h),
+                            tf::AvailableSpace::MaxContent | tf::AvailableSpace::MinContent => None,
+                        });
+                        let text_opts = world
+                            .get_copied::<UiTextOptions>(entity)
                             .unwrap_or_default();
+                        let fitted = world.inspect::<UiText, _>(entity, |txt| {
+                            measure_and_fit_rich_text(
+                                &txt.text,
+                                txt.font_size,
+                                direction,
+                                max_width,
+                                max_height,
+                                &text_opts,
+                                text_measurer,
+                            )
+                        });
+                        let measured = fitted.map(|f| f.measured).unwrap_or_default();
                         tf::Size {
                             width: known_dims.width.unwrap_or(measured.width),
                             height: known_dims.height.unwrap_or(measured.height),

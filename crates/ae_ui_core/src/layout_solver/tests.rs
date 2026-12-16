@@ -281,6 +281,53 @@ fn test_safe_area_pixel_perfect_snapping_vs_subpixel_render_transform() {
     assert!(overlay_solved.len() >= 4);
 }
 
+#[test]
+fn test_taffy_rich_text_stripping_and_pseudo_localization_drives_intrinsic_height() {
+    let mut world = World::new();
+    let canvas = world.spawn((UiCanvas::default(),));
+    let mut col_elem = UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [180.0, 300.0]);
+    col_elem.pivot = [0.0, 0.0];
+    let col = world.spawn((
+        Parent(canvas),
+        col_elem,
+        UiLayoutGroup {
+            layout_type: UiLayoutType::Vertical,
+            spacing: 0.0,
+            padding: [0.0; 4],
+        },
+    ));
+
+    // Markup tags ([color], [b]) must NOT inflate wrapped line height; visible text is only 10 chars!
+    let rich_short = world.spawn((
+        Parent(col),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [120.0, 0.0]),
+        UiText::new("[color=#ff00ff][b]Short Text[/b][/color]", 10.0),
+    ));
+
+    // Same 10-char visible text with PseudoLocalization 1.5x fits >1.5x or expands width!
+    let pseudo_node = world.spawn((
+        Parent(col),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [60.0, 0.0]),
+        UiText::new("[b]12345678[/b]", 10.0),
+        crate::rich_text::UiTextOptions {
+            pseudo_localization: true,
+            ..Default::default()
+        },
+    ));
+
+    let measurer = MonospaceMockTextMeasurer::default();
+    let mut solver = UiLayoutSolver::new();
+    let solved = solver.solve_canvas(&world, canvas, &default_ctx(&measurer));
+
+    let s_short = solved.get(rich_short).expect("rich short solved");
+    let s_pseudo = solved.get(pseudo_node).expect("pseudo solved");
+    // Without stripping `[color=...]`, 49 chars at 6px = 294px would wrap into 3 lines (36px).
+    // With Rich Text parser connected to taffy's measure callback, "Short Text" is 1 line = 12px!
+    assert_eq!(s_short.rect.height(), 12.0);
+    // With 1.5x pseudo-localization (~14 chars inside 60px width = 10 cols/line), wraps into 2 lines = 24px!
+    assert!(s_pseudo.rect.height() >= 24.0);
+}
+
 trait ElementTestExt {
     fn with_pivot_zero(self) -> Self;
 }
