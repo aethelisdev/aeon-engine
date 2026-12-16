@@ -95,10 +95,20 @@ fn test_ui_panel_card_declarative_structure() {
         draw_ui_panel_card(&mut scope, &world, entity, &mut bus);
     }
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("UiPanel"));
-    assert!(has_delete, "UiPanel delete button must be tagged");
+    let menu_tag = ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiPanel");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_ui_panel_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("UiPanel")),
+            "UiPanel Remove Component menu item must be tagged"
+        );
+    }
 
     // Direct in-place mutation verification
     {
@@ -132,10 +142,20 @@ fn test_ui_text_card_declarative_structure() {
         draw_ui_text_card(&mut scope, &world, entity, &mut bus);
     }
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("UiText"));
-    assert!(has_delete, "UiText delete button must be tagged");
+    let menu_tag = ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiText");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_ui_text_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("UiText")),
+            "UiText Remove Component menu item must be tagged"
+        );
+    }
 
     let has_text_input = tree.iter().any(|(_, n)| n.role == WidgetRole::TextInput);
     assert!(has_text_input, "UiText text input must be present");
@@ -164,10 +184,21 @@ fn test_ui_progress_bar_card_declarative_structure() {
         draw_ui_progress_bar_card(&mut scope, &world, entity, &mut bus);
     }
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("UiProgressBar"));
-    assert!(has_delete, "UiProgressBar delete button must be tagged");
+    let menu_tag =
+        ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiProgressBar");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_ui_progress_bar_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("UiProgressBar")),
+            "UiProgressBar Remove Component menu item must be tagged"
+        );
+    }
 
     // In-place mutation verification
     {
@@ -199,10 +230,20 @@ fn test_ui_button_card_declarative_structure() {
         draw_ui_button_card(&mut scope, &world, entity, &mut bus);
     }
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("UiButton"));
-    assert!(has_delete, "UiButton delete button must be tagged");
+    let menu_tag = ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiButton");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_ui_button_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("UiButton")),
+            "UiButton Remove Component menu item must be tagged"
+        );
+    }
 
     let has_interactable = tree.iter().any(|(_, n)| n.role == WidgetRole::Checkbox);
     assert!(
@@ -227,10 +268,20 @@ fn test_ui_image_card_declarative_structure() {
         draw_ui_image_card(&mut scope, &world, entity, &mut bus);
     }
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("UiImage"));
-    assert!(has_delete, "UiImage delete button must be tagged");
+    let menu_tag = ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiImage");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_ui_image_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("UiImage")),
+            "UiImage Remove Component menu item must be tagged"
+        );
+    }
 }
 
 #[test]
@@ -265,20 +316,47 @@ fn test_ui_controls_declarative_structure() {
         draw_ui_text_input_card(&mut scope, &world, entity, &mut bus);
     }
 
-    let has_slider_del = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("UiSlider"));
-    assert!(has_slider_del, "UiSlider delete button must be tagged");
-
-    let has_cb_del = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("UiCheckbox"));
-    assert!(has_cb_del, "UiCheckbox delete button must be tagged");
-
-    let has_input_del = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("UiTextInput"));
-    assert!(has_input_del, "UiTextInput delete button must be tagged");
+    for comp in ["UiSlider", "UiCheckbox", "UiTextInput"] {
+        let menu_tag = ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag(comp);
+        assert!(
+            tree.iter().any(|(_, n)| n.tag == menu_tag),
+            "{comp} menu button must be tagged"
+        );
+    }
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(
+            ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiSlider"),
+            true,
+        );
+        menu_tree.set_popup_tag_active(
+            ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiCheckbox"),
+            true,
+        );
+        menu_tree.set_popup_tag_active(
+            ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiTextInput"),
+            true,
+        );
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_ui_slider_card(&mut menu_scope, &world, entity, &mut bus);
+        draw_ui_checkbox_card(&mut menu_scope, &world, entity, &mut bus);
+        draw_ui_text_input_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("UiSlider"))
+        );
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("UiCheckbox"))
+        );
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("UiTextInput"))
+        );
+    }
 
     let has_placeholder_label = tree
         .iter()
@@ -315,26 +393,41 @@ fn test_ui_hud_tags_declarative_structure() {
         draw_reticle_tag_card(&mut scope, &world, entity, &mut bus);
     }
 
-    let has_health_del = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("PlayerHealthBarTag"));
-    assert!(
-        has_health_del,
-        "PlayerHealthBarTag delete button must be tagged"
-    );
-
-    let has_score_del = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("ScoreDisplayTag"));
-    assert!(
-        has_score_del,
-        "ScoreDisplayTag delete button must be tagged"
-    );
-
-    let has_reticle_del = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("ReticleTag"));
-    assert!(has_reticle_del, "ReticleTag delete button must be tagged");
+    for comp in ["PlayerHealthBarTag", "ScoreDisplayTag", "ReticleTag"] {
+        let menu_tag = ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag(comp);
+        assert!(
+            tree.iter().any(|(_, n)| n.tag == menu_tag),
+            "{comp} menu button must be tagged"
+        );
+    }
+    {
+        let mut menu_tree = UiTree::new();
+        for comp in ["PlayerHealthBarTag", "ScoreDisplayTag", "ReticleTag"] {
+            menu_tree.set_popup_tag_active(
+                ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag(comp),
+                true,
+            );
+        }
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_player_health_bar_tag_card(&mut menu_scope, &world, entity, &mut bus);
+        draw_score_display_tag_card(&mut menu_scope, &world, entity, &mut bus);
+        draw_reticle_tag_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("PlayerHealthBarTag"))
+        );
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("ScoreDisplayTag"))
+        );
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("ReticleTag"))
+        );
+    }
 }
 
 #[test]
@@ -368,10 +461,21 @@ fn test_ui_element_and_layout_group_cards_declarative_structure() {
         draw_ui_layout_group_card(&mut scope, &world, entity, &mut bus);
     }
 
-    let has_layout_del = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("UiLayoutGroup"));
-    assert!(has_layout_del, "UiLayoutGroup delete button must be tagged");
+    let menu_tag =
+        ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiLayoutGroup");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_ui_layout_group_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("UiLayoutGroup")),
+            "UiLayoutGroup Remove Component menu item must be tagged"
+        );
+    }
 
     assert!(
         tree.iter()

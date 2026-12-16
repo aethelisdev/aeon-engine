@@ -11,7 +11,9 @@
 //! - `UiButton`: Interactive button with enable/disable checkbox
 //! - `UiImage`: Sprite image display with slice mode label
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
 use crate::ui::types::EngineUiAction;
 use ae_ui::UiTextAlignment;
 use irisui::prelude::*;
@@ -72,6 +74,8 @@ pub fn draw_ui_element_card(
     // Handled as the primary 2D Screen Transform card at the top of the Inspector
 }
 
+fn noop_ui_image_reset() {}
+
 /// Renders the declarative UI Background Panel component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Emits [`EngineUiAction::ModifyComponent`] when border width or corner radius change.
@@ -81,23 +85,27 @@ pub fn draw_ui_panel_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::UiPanel>(
+    edit_component_section::<ae_plugin_api::UiPanel>(
         scope,
         world,
         entity,
-        "UiPanel",
+        SectionDesc::new(
+            "UiPanelCard",
+            "UiPanel",
+            "UI Background Panel",
+            "🔲",
+            Color::rgba(0.20, 0.85, 1.0, 1.0),
+        ),
         action_bus,
-        |s, p| {
-            s.card_panel("UiPanelCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "UiPanel",
-                    "UI Background Panel",
-                    "🔲",
-                    Color::rgba(0.20, 0.85, 1.0, 1.0),
-                ));
-                card.prop_f32("Border Width:", &mut p.border_width, 0.0..=50.0, 0.5);
-                card.prop_f32("Corner Radius:", &mut p.corner_radius, 0.0..=100.0, 0.5);
-            });
+        |card, p| {
+            fields::prop_f32(card, "Border Width", &mut p.border_width, 0.0..=50.0, 0.5);
+            fields::prop_f32(
+                card,
+                "Corner Radius",
+                &mut p.corner_radius,
+                0.0..=100.0,
+                0.5,
+            );
         },
     );
 }
@@ -111,31 +119,29 @@ pub fn draw_ui_text_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::UiText>(
+    edit_component_section::<ae_plugin_api::UiText>(
         scope,
         world,
         entity,
-        "UiText",
+        SectionDesc::new(
+            "UiTextCard",
+            "UiText",
+            "UI Text Label",
+            "🔤",
+            Color::rgba(0.20, 0.85, 1.0, 1.0),
+        ),
         action_bus,
-        |s, t| {
-            s.card_panel("UiTextCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "UiText",
-                    "UI Text Label",
-                    "🔤",
-                    Color::rgba(0.20, 0.85, 1.0, 1.0),
-                ));
-                card.prop_text("Text", &mut t.text);
-                card.prop_f32("Font Size:", &mut t.font_size, 6.0..=128.0, 0.5);
-                card.prop_combobox_mapped_styled(
-                    "Align:",
-                    alignment_to_index(t.alignment),
-                    &["Left", "Center", "Right"],
-                    ComboRowLayout::new(52.0, 80.0),
-                    &mut t.alignment,
-                    index_to_alignment,
-                );
-            });
+        |card, t| {
+            fields::prop_text(card, "Text", &mut t.text, "Enter text...");
+            fields::prop_f32(card, "Font Size", &mut t.font_size, 6.0..=128.0, 0.5);
+            fields::prop_combobox(
+                card,
+                "Align",
+                alignment_to_index(t.alignment),
+                &["Left", "Center", "Right"],
+                &mut t.alignment,
+                index_to_alignment,
+            );
         },
     );
 }
@@ -149,32 +155,36 @@ pub fn draw_ui_progress_bar_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::UiProgressBar>(
+    edit_component_section::<ae_plugin_api::UiProgressBar>(
         scope,
         world,
         entity,
-        "UiProgressBar",
+        SectionDesc::new(
+            "UiProgressBarCard",
+            "UiProgressBar",
+            "UI Progress Bar",
+            "📊",
+            Color::rgba(0.20, 0.85, 1.0, 1.0),
+        ),
         action_bus,
-        |s, pb| {
-            s.card_panel("UiProgressBarCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "UiProgressBar",
-                    "UI Progress Bar",
-                    "📊",
-                    Color::rgba(0.20, 0.85, 1.0, 1.0),
-                ));
-                card.prop_f32("Min:", &mut pb.min, -100_000.0..=100_000.0, 1.0);
-                card.prop_f32("Max:", &mut pb.max, -100_000.0..=100_000.0, 1.0);
-                card.prop_f32("Value:", &mut pb.value, pb.min..=pb.max.max(pb.min), 1.0);
-                card.progress_bar_named(
-                    "MiniBarTrack",
-                    "MiniBarFill",
-                    240.0,
-                    10.0,
-                    progress_bar_fraction(pb.min, pb.max, pb.value),
-                    card.theme().accent,
-                );
-            });
+        |card, pb| {
+            fields::prop_f32(card, "Min", &mut pb.min, -100_000.0..=100_000.0, 1.0);
+            fields::prop_f32(card, "Max", &mut pb.max, -100_000.0..=100_000.0, 1.0);
+            fields::prop_f32(
+                card,
+                "Value",
+                &mut pb.value,
+                pb.min..=pb.max.max(pb.min),
+                1.0,
+            );
+            card.progress_bar_named(
+                "MiniBarTrack",
+                "MiniBarFill",
+                240.0,
+                10.0,
+                progress_bar_fraction(pb.min, pb.max, pb.value),
+                card.theme().accent,
+            );
         },
     );
 }
@@ -188,23 +198,19 @@ pub fn draw_ui_button_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::UiButton>(
+    edit_component_section::<ae_plugin_api::UiButton>(
         scope,
         world,
         entity,
-        "UiButton",
+        SectionDesc::new(
+            "UiButtonCard",
+            "UiButton",
+            "Interactive Button",
+            "🔘",
+            Color::rgba(0.40, 0.75, 1.0, 1.0),
+        ),
         action_bus,
-        |s, b| {
-            s.card_panel("UiButtonCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "UiButton",
-                    "Interactive Button",
-                    "🔘",
-                    Color::rgba(0.40, 0.75, 1.0, 1.0),
-                ));
-                card.prop_checkbox("Enabled", &mut b.is_enabled);
-            });
-        },
+        |card, b| fields::prop_bool(card, "Enabled", &mut b.is_enabled),
     );
 }
 
@@ -217,23 +223,29 @@ pub fn draw_ui_image_card(
     entity: ae_ecs::Entity,
     _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    scope.card_panel_desc_when_ok(
-        "UiImageCard",
-        UiScope::comp_card_desc(
-            "UiImage",
-            "UI Sprite Image",
-            "🖼️",
-            Color::rgba(0.20, 0.85, 1.0, 1.0),
-        ),
-        world.inspect::<ae_plugin_api::UiImage, _>(entity, |img| img.slice_mode),
-        |card, slice_mode| {
-            card.label_desc_colored(
-                "UiImageMode",
-                slice_mode_text(slice_mode),
-                card.theme().text_primary,
+    world
+        .inspect::<ae_plugin_api::UiImage, _>(entity, |img| {
+            draw_component_section(
+                scope,
+                SectionDesc::new(
+                    "UiImageCard",
+                    "UiImage",
+                    "UI Sprite Image",
+                    "🖼️",
+                    Color::rgba(0.20, 0.85, 1.0, 1.0),
+                )
+                .resettable(false),
+                |card| {
+                    card.label_desc_colored(
+                        "UiImageMode",
+                        slice_mode_text(img.slice_mode),
+                        card.theme().text_primary,
+                    );
+                },
+                noop_ui_image_reset,
             );
-        },
-    );
+        })
+        .ok();
 }
 
 #[cfg(test)]

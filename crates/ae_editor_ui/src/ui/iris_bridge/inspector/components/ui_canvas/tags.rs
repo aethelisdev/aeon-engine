@@ -8,9 +8,35 @@
 //! - `ScoreDisplayTag`: Binds a UI text element to the current game score readout
 //! - `ReticleTag`: Marks a UI element as the primary HUD crosshair reticle
 
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
+
+fn noop_tag_reset() {}
+
+fn draw_hud_marker_tag_card(
+    scope: &mut UiScope<'_>,
+    desc: SectionDesc<'_>,
+    desc_name: &str,
+    desc_text: &str,
+) {
+    draw_component_section(
+        scope,
+        desc.resettable(false),
+        |card| {
+            card.label_styled_passive(
+                desc_name,
+                desc_text,
+                10.5,
+                card.theme().text_muted,
+                TextAlign::Left,
+                Style::new().height(20.0),
+            );
+        },
+        noop_tag_reset,
+    );
+}
 
 /// Renders the declarative PlayerHealthBarTag HUD marker component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 pub fn draw_player_health_bar_tag_card(
@@ -21,22 +47,18 @@ pub fn draw_player_health_bar_tag_card(
 ) {
     world
         .inspect::<ae_plugin_api::PlayerHealthBarTag, _>(entity, |_tag| {
-            scope.card_panel("PlayerHealthBarTagCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
+            draw_hud_marker_tag_card(
+                scope,
+                SectionDesc::new(
+                    "PlayerHealthBarTagCard",
                     "PlayerHealthBarTag",
                     "Health Bar Tag",
                     "❤️",
                     Color::rgba(0.95, 0.25, 0.35, 1.0),
-                ));
-                card.label_styled_passive(
-                    "HealthBarTagDesc",
-                    "Links this UI progress bar to active player health events.",
-                    10.5,
-                    card.theme().text_muted,
-                    TextAlign::Left,
-                    Style::new().height(20.0),
-                );
-            });
+                ),
+                "HealthBarTagDesc",
+                "Links this UI progress bar to active player health events.",
+            );
         })
         .ok();
 }
@@ -50,22 +72,18 @@ pub fn draw_score_display_tag_card(
 ) {
     world
         .inspect::<ae_plugin_api::ScoreDisplayTag, _>(entity, |_tag| {
-            scope.card_panel("ScoreDisplayTagCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
+            draw_hud_marker_tag_card(
+                scope,
+                SectionDesc::new(
+                    "ScoreDisplayTagCard",
                     "ScoreDisplayTag",
                     "Score Display Tag",
                     "🏆",
                     Color::rgba(0.98, 0.80, 0.15, 1.0),
-                ));
-                card.label_styled_passive(
-                    "ScoreDisplayTagDesc",
-                    "Links this UI text to active player score events.",
-                    10.5,
-                    card.theme().text_muted,
-                    TextAlign::Left,
-                    Style::new().height(20.0),
-                );
-            });
+                ),
+                "ScoreDisplayTagDesc",
+                "Links this UI text to active player score events.",
+            );
         })
         .ok();
 }
@@ -79,22 +97,18 @@ pub fn draw_reticle_tag_card(
 ) {
     world
         .inspect::<ae_plugin_api::ReticleTag, _>(entity, |_tag| {
-            scope.card_panel("ReticleTagCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
+            draw_hud_marker_tag_card(
+                scope,
+                SectionDesc::new(
+                    "ReticleTagCard",
                     "ReticleTag",
                     "Reticle Tag",
                     "🎯",
                     Color::rgba(0.20, 0.85, 1.0, 1.0),
-                ));
-                card.label_styled_passive(
-                    "ReticleTagDesc",
-                    "Marks this UI element as the primary crosshair reticle.",
-                    10.5,
-                    card.theme().text_muted,
-                    TextAlign::Left,
-                    Style::new().height(20.0),
-                );
-            });
+                ),
+                "ReticleTagDesc",
+                "Marks this UI element as the primary crosshair reticle.",
+            );
         })
         .ok();
 }

@@ -10,6 +10,8 @@
 use super::paused_fields::draw_paused_snapshot_section;
 use super::schema_fields::{SchemaEditContext, draw_attachment_property_schema};
 use crate::ui::iris_bridge::inspector::component_edit::emit_component_modify;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section_with};
 use crate::ui::scripting_types::ScriptInspectorAction;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{ScriptAttachment, ScriptLanguageKind, ScriptStack};
@@ -65,6 +67,27 @@ fn status_badge_info(status: &ScriptRuntimeStatus, reloads: u32) -> (&'static st
     }
 }
 
+fn draw_script_stack_body(
+    card: &mut UiScope<'_>,
+    stack: &mut ScriptStack,
+    ui_ctx: &mut ScriptStackUiContext<'_>,
+) {
+    render_stack_toolbar(card, stack.entries.len(), ui_ctx);
+    card.when(stack.entries.is_empty(), |empty| {
+        empty.label_desc(
+            "EmptyScriptStackDesc",
+            "No scripts attached. Click '+ Attach Script' to bind a .wasm or .rhai file.",
+        );
+    });
+    card.editable_list(
+        &mut stack.entries,
+        |_, entry| entry.attachment_id,
+        |entry_scope, entry, row| {
+            render_single_attachment(entry_scope, entry, row, ui_ctx);
+        },
+    );
+}
+
 /// Renders the declarative [`ScriptStack`] component card for `ctx.entity` if attached.
 pub fn draw_script_stack_card(scope: &mut UiScope<'_>, ctx: &mut ScriptStackUiContext<'_>) {
     ctx.world
@@ -73,28 +96,19 @@ pub fn draw_script_stack_card(scope: &mut UiScope<'_>, ctx: &mut ScriptStackUiCo
                 ctx,
                 current,
                 |s, ui_ctx, stack| {
-                    s.card_panel("ScriptStackCard", |card| {
-                        card.card_header_desc(UiScope::comp_card_desc(
+                    draw_component_section_with(
+                        s,
+                        &mut (ui_ctx, stack),
+                        SectionDesc::new(
+                            "ScriptStackCard",
                             "ScriptStack",
                             "Script Stack",
                             "📜",
                             Color::rgba(0.0, 0.78, 0.96, 1.0),
-                        ));
-                        render_stack_toolbar(card, stack.entries.len(), ui_ctx);
-                        card.when(stack.entries.is_empty(), |empty| {
-                            empty.label_desc(
-                                "EmptyScriptStackDesc",
-                                "No scripts attached. Click '+ Attach Script' to bind a .wasm or .rhai file.",
-                            );
-                        });
-                        card.editable_list(
-                            &mut stack.entries,
-                            |_, entry| entry.attachment_id,
-                            |entry_scope, entry, row| {
-                                render_single_attachment(entry_scope, entry, row, ui_ctx);
-                            },
-                        );
-                    });
+                        ),
+                        |card, (c, st)| draw_script_stack_body(card, st, c),
+                        |(_, st)| **st = ScriptStack::default(),
+                    );
                 },
                 |ui_ctx, _, updated| {
                     ui_ctx
@@ -263,8 +277,8 @@ fn render_attachment_execution_fields(
     entry: &mut ScriptAttachment,
     ctx: &mut ScriptStackUiContext<'_>,
 ) {
-    sec.prop_text_styled("Path:", &mut entry.script_path, Some(52.0), "Scripts/...");
-    sec.prop_i32("Order:", &mut entry.execution_order, -10_000..=10_000);
+    fields::prop_text(sec, "Path", &mut entry.script_path, "Scripts/...");
+    fields::prop_i32(sec, "Order", &mut entry.execution_order, -10_000..=10_000);
     sec.row(|exec_row| {
         exec_row.prop_checkbox("Parallel Worker", &mut entry.parallel);
         exec_row.spacer();

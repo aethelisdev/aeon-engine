@@ -202,6 +202,17 @@ pub fn prop_color_rgba(scope: &mut UiScope<'_>, label: &str, rgba: &mut [f32; 4]
     );
 }
 
+/// Emits a text input property row aligned to [`DEFAULT_INSPECTOR_LABEL_WIDTH`].
+#[inline]
+pub fn prop_text(scope: &mut UiScope<'_>, label: &str, value: &mut String, placeholder: &str) {
+    scope.prop_text_styled(
+        label,
+        value,
+        Some(DEFAULT_INSPECTOR_LABEL_WIDTH),
+        placeholder,
+    );
+}
+
 /// Emits a right-column-aligned secondary action button (e.g. `"Auto Outline from Sprite##col2d_outline"`).
 pub fn prop_action_button(scope: &mut UiScope<'_>, label: &str, on_click: impl FnOnce()) {
     scope.property_row_styled("", Some(DEFAULT_INSPECTOR_LABEL_WIDTH), |slot| {

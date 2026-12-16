@@ -37,30 +37,31 @@ fn click_delete_and_rebuild(
     let _ = LayoutEngine::new().compute_layout(&mut tree, Size::new(320.0, 900.0));
 
     let menu_tag = super::section::section_menu_tag(component_name);
-    if let Some(menu_rect) = tree.node_rect_tagged(menu_tag, Point::ZERO) {
-        let menu_pt = Point::new(
-            menu_rect.x + menu_rect.width * 0.5,
-            menu_rect.y + menu_rect.height * 0.5,
-        );
-        let _ = tree.dispatch_event(&UiEvent::MouseDown {
-            point: menu_pt,
-            button: MouseButton::Left,
-        });
-        let _ = tree.dispatch_event(&UiEvent::MouseUp {
-            point: menu_pt,
-            button: MouseButton::Left,
-        });
-        tree.clear();
-        let root_menu = tree.create_root().expect("root_menu");
-        build_inspector_panel(
-            &mut UiScope::new(&mut tree, root_menu),
-            world,
-            Some(entity),
-            &mut name,
-            &mut bus,
-        );
-        let _ = LayoutEngine::new().compute_layout(&mut tree, Size::new(320.0, 900.0));
-    }
+    let menu_rect = tree
+        .node_rect_tagged(menu_tag, Point::ZERO)
+        .expect("Component section must expose options menu button");
+    let menu_pt = Point::new(
+        menu_rect.x + menu_rect.width * 0.5,
+        menu_rect.y + menu_rect.height * 0.5,
+    );
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        point: menu_pt,
+        button: MouseButton::Left,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        point: menu_pt,
+        button: MouseButton::Left,
+    });
+    tree.clear();
+    let root_menu = tree.create_root().expect("root_menu");
+    build_inspector_panel(
+        &mut UiScope::new(&mut tree, root_menu),
+        world,
+        Some(entity),
+        &mut name,
+        &mut bus,
+    );
+    let _ = LayoutEngine::new().compute_layout(&mut tree, Size::new(320.0, 900.0));
 
     let delete_tag = UiScope::action_tag(component_name);
     let rect = tree
