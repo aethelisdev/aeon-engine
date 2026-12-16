@@ -3,8 +3,7 @@
 
 struct Grid2DUniform {
     inv_view_proj: mat4x4<f32>,
-    grid_scale: f32,
-    _pad: vec3<f32>,
+    grid_params: vec4<f32>,
 }
 
 @group(0) @binding(0)
@@ -30,7 +29,7 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let scale = max(grid.grid_scale, 0.05);
+    let scale = max(grid.grid_params.x, 0.05);
     let coord = in.world_xy / scale;
     let deriv1 = max(fwidth(coord), vec2<f32>(0.00001, 0.00001));
 
