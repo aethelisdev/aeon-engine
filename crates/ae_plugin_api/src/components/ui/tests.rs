@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Unit tests for universal UI component schemas, RectTransform geometry, hit-test padding,
+//! and versioned UI asset header validation.
+
+use super::*;
+
+#[test]
+fn test_ui_element_v1_migrates_preserving_screen_rect_exactly() {
+    let v1 = UiElementV1 {
+        anchor: UiAnchor::CenterRight,
+        offset: [-32.0, 18.0],
+        size: [140.0, 44.0],
+        pivot: [0.5, 0.5],
+        z_index: 7,
+        alpha: 0.75,
+        visible: false,
+    };
+
+    let migrated = UiElement::from(v1);
+    assert_eq!(migrated.anchor_preset_exact(), Some(UiAnchor::CenterRight));
+    assert_eq!(migrated.anchored_position, [-32.0, 18.0]);
+    assert_eq!(migrated.size_delta, [140.0, 44.0]);
+    assert_eq!(migrated.z_index, 7);
+    assert_eq!(migrated.alpha, 0.75);
+    assert!(!migrated.visible);
+    assert!(migrated.raycast_target);
+    assert_eq!(migrated.hit_test_padding, [0.0; 4]);
+    assert!(!migrated.ignore_layout);
+
+    // Rect geometry in a 1920x1080 container matches golden coordinates:
+    // center_x = 1920 - 32 = 1888; center_y = 540 + 18 = 558; half = (70, 22)
+    let rect = migrated.compute_rect(1920.0, 1080.0);
+    assert_eq!(rect, UiRect::new(1818.0, 536.0, 1958.0, 580.0));
+}
+
+#[test]
+fn test_ui_element_stretched_and_hit_test_padding_negative_safety() {
+    let elem = UiElement::stretched([0.0, 0.0], [1.0, 1.0], [10.0, 20.0], [30.0, 40.0]);
+    let parent = UiRect::new(0.0, 0.0, 1000.0, 500.0);
+    let rect = elem.compute_rect_in_parent(parent);
+    assert_eq!(rect, UiRect::new(10.0, 20.0, 970.0, 460.0));
+
+    let mut padded = elem;
+    padded.hit_test_padding = [12.0, 8.0, 12.0, 8.0];
+    assert_eq!(
+        padded.hit_test_rect(parent),
+        UiRect::new(-2.0, 12.0, 982.0, 468.0)
+    );
+
+    // Negative boundary: extreme negative padding or NaN inputs must never collapse max < min or NaN.
+    let mut bad = UiElement::from_anchor(UiAnchor::TopLeft, [f32::NAN, 0.0], [20.0, 20.0]);
+    bad.hit_test_padding = [-500.0, -500.0, f32::NAN, -500.0];
+    let hit = bad.hit_test_rect(UiRect::new(0.0, 0.0, f32::NAN, 100.0));
+    assert!(hit.min_x.is_finite() && hit.max_x >= hit.min_x);
+    assert!(hit.min_y.is_finite() && hit.max_y >= hit.min_y);
+}
+
+#[test]
+fn test_ui_asset_header_validation_and_negative_versions() {
+    let valid = UiAssetHeader::new(UiAssetKind::Template);
+    assert_eq!(valid.format_version, CURRENT_UI_ASSET_FORMAT_VERSION);
+    assert!(valid.validate(Some(UiAssetKind::Template)).is_ok());
+    assert_eq!(
+        valid.validate(Some(UiAssetKind::Tree)),
+        Err(UiAssetHeaderError::KindMismatch {
+            expected: UiAssetKind::Tree,
+            found: UiAssetKind::Template,
+        })
+    );
+
+    let zero = UiAssetHeader::with_version(0, UiAssetKind::Tree);
+    assert_eq!(
+        zero.validate(None),
+        Err(UiAssetHeaderError::InvalidVersionZero)
+    );
+
+    let future = UiAssetHeader::with_version(999, UiAssetKind::Style);
+    assert_eq!(
+        future.validate(None),
+        Err(UiAssetHeaderError::UnsupportedFutureVersion {
+            found: 999,
+            max_supported: CURRENT_UI_ASSET_FORMAT_VERSION,
+        })
+    );
+}

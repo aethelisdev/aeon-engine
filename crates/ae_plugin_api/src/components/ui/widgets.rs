@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Modular UI widget data components (`UiPanel`, `UiText`, `UiProgressBar`, `UiButton`,
+//! `UiImage`, `UiSlider`, `UiCheckbox`, `UiTextInput`, `UiLayoutGroup`) and enum options.
+
+use serde::{Deserialize, Serialize};
+
+/// Texture image slicing and scaling modes for 2D UI elements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiSliceMode {
+    /// Stretches image to fill the element bounds.
+    #[default]
+    Stretch,
+    /// Preserves texture aspect ratio fitted inside element bounds.
+    Fit,
+    /// Scales corners unstretched while stretching edges and center.
+    NineSlice,
+    /// Repeats texture tiles across the element bounds.
+    Tile,
+}
+
+/// Horizontal text alignment options for typography labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiTextAlignment {
+    /// Aligns glyphs flush with the left edge.
+    #[default]
+    Left,
+    /// Centers glyphs horizontally within bounds.
+    Center,
+    /// Aligns glyphs flush with the right edge.
+    Right,
+}
+
+/// Layout flow direction for auto-arranging child UI elements inside [`UiLayoutGroup`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiLayoutType {
+    /// Single-row horizontal flow.
+    #[default]
+    Horizontal,
+    /// Single-column vertical flow.
+    Vertical,
+    /// Multi-cell uniform grid flow.
+    Grid,
+}
+
+/// Panel container component providing styled background box and border framing.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UiPanel {
+    /// Linear RGBA panel fill color.
+    pub background_color: [f32; 4],
+    /// Linear RGBA border stroke color.
+    pub border_color: [f32; 4],
+    /// Border thickness in logical pixels.
+    pub border_width: f32,
+    /// Corner radius in logical pixels.
+    pub corner_radius: f32,
+}
+
+impl Default for UiPanel {
+    fn default() -> Self {
+        Self {
+            background_color: [0.08, 0.10, 0.14, 0.85],
+            border_color: [0.25, 0.35, 0.45, 0.80],
+            border_width: 1.0,
+            corner_radius: 4.0,
+        }
+    }
+}
+
+/// Text label component rendered on a UI element.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiText {
+    /// Rendered UTF-8 label string.
+    pub text: String,
+    /// Font size in logical pixels.
+    pub font_size: f32,
+    /// Linear RGBA text color.
+    pub color: [f32; 4],
+    /// Horizontal alignment mode.
+    pub alignment: UiTextAlignment,
+    /// Optional drop-shadow RGBA color.
+    pub shadow_color: Option<[f32; 4]>,
+}
+
+impl Default for UiText {
+    fn default() -> Self {
+        Self {
+            text: "Text Label".to_string(),
+            font_size: 14.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            alignment: UiTextAlignment::Left,
+            shadow_color: Some([0.0, 0.0, 0.0, 0.6]),
+        }
+    }
+}
+
+impl UiText {
+    /// Creates a new text label with specified string and font size.
+    pub fn new(text: impl Into<String>, font_size: f32) -> Self {
+        Self {
+            text: text.into(),
+            font_size,
+            color: [1.0, 1.0, 1.0, 1.0],
+            alignment: UiTextAlignment::Left,
+            shadow_color: Some([0.0, 0.0, 0.0, 0.6]),
+        }
+    }
+
+    /// Builder method to specify text RGBA color.
+    #[must_use]
+    pub fn with_color(mut self, color: [f32; 4]) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Builder method to specify text alignment.
+    #[must_use]
+    pub fn with_alignment(mut self, alignment: UiTextAlignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+}
+
+/// Progress bar component for meters and numeric gauge indicators.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UiProgressBar {
+    /// Minimum lower value bound.
+    pub min: f32,
+    /// Maximum upper value bound.
+    pub max: f32,
+    /// Current meter value within `[min, max]`.
+    pub value: f32,
+    /// Linear RGBA filled bar color.
+    pub fill_color: [f32; 4],
+    /// Linear RGBA background track color.
+    pub background_color: [f32; 4],
+    /// Linear RGBA border color.
+    pub border_color: [f32; 4],
+    /// Corner radius in logical pixels.
+    pub corner_radius: f32,
+}
+
+impl Default for UiProgressBar {
+    fn default() -> Self {
+        Self {
+            min: 0.0,
+            max: 100.0,
+            value: 65.0,
+            fill_color: [0.15, 0.55, 0.95, 1.0],
+            background_color: [0.08, 0.10, 0.14, 0.85],
+            border_color: [0.25, 0.35, 0.45, 0.8],
+            corner_radius: 4.0,
+        }
+    }
+}
+
+impl UiProgressBar {
+    /// Computes the normalized fill percentage in range `[0.0, 1.0]`.
+    #[inline]
+    #[must_use]
+    pub fn fraction(self) -> f32 {
+        let range = self.max - self.min;
+        if range.abs() < 1e-4 {
+            0.0
+        } else {
+            ((self.value - self.min) / range).clamp(0.0, 1.0)
+        }
+    }
+}
+
+/// Interactive button component with multi-state visual feedback.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiButton {
+    /// Display caption text.
+    pub text: String,
+    /// Resting RGBA background color.
+    pub normal_color: [f32; 4],
+    /// Hovered RGBA background color.
+    pub hover_color: [f32; 4],
+    /// Pressed RGBA background color.
+    pub pressed_color: [f32; 4],
+    /// Disabled RGBA background color.
+    pub disabled_color: [f32; 4],
+    /// Whether the button accepts interactions.
+    pub is_enabled: bool,
+}
+
+impl Default for UiButton {
+    fn default() -> Self {
+        Self {
+            text: "Button".to_string(),
+            normal_color: [0.18, 0.22, 0.28, 1.0],
+            hover_color: [0.26, 0.34, 0.44, 1.0],
+            pressed_color: [0.12, 0.15, 0.20, 1.0],
+            disabled_color: [0.10, 0.10, 0.12, 0.50],
+            is_enabled: true,
+        }
+    }
+}
+
+impl UiButton {
+    /// Creates a new button with specified label and default styling.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+}
+
+/// Image / icon display component supporting custom sprites and 9-slice frames.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UiImage {
+    /// Optional runtime texture asset handle ID.
+    pub sprite_id: Option<u64>,
+    /// Linear RGBA tint color multiplier.
+    pub tint: [f32; 4],
+    /// Normalized `[u0, v0, u1, v1]` sampling coordinates.
+    pub uv_rect: [f32; 4],
+    /// Scaling / slicing behavior when rendered inside target bounds.
+    pub slice_mode: UiSliceMode,
+}
+
+impl Default for UiImage {
+    fn default() -> Self {
+        Self {
+            sprite_id: None,
+            tint: [1.0, 1.0, 1.0, 1.0],
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            slice_mode: UiSliceMode::Stretch,
+        }
+    }
+}
+
+/// Numerical slider component for scalar range controls.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UiSlider {
+    /// Minimum slider value.
+    pub min: f32,
+    /// Maximum slider value.
+    pub max: f32,
+    /// Current slider value.
+    pub value: f32,
+    /// Linear RGBA track color.
+    pub track_color: [f32; 4],
+    /// Linear RGBA handle/thumb color.
+    pub thumb_color: [f32; 4],
+    /// Optional discrete step increment.
+    pub step: Option<f32>,
+}
+
+impl Default for UiSlider {
+    fn default() -> Self {
+        Self {
+            min: 0.0,
+            max: 1.0,
+            value: 0.5,
+            track_color: [0.15, 0.18, 0.24, 1.0],
+            thumb_color: [0.35, 0.65, 0.95, 1.0],
+            step: None,
+        }
+    }
+}
+
+/// Boolean toggle checkbox component for settings and options.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiCheckbox {
+    /// Checked state.
+    pub is_checked: bool,
+    /// Accompanying caption label.
+    pub label: String,
+    /// Unchecked box background RGBA color.
+    pub box_color: [f32; 4],
+    /// Checked indicator RGBA color.
+    pub check_color: [f32; 4],
+}
+
+impl Default for UiCheckbox {
+    fn default() -> Self {
+        Self {
+            is_checked: false,
+            label: "Option".to_string(),
+            box_color: [0.15, 0.18, 0.24, 1.0],
+            check_color: [0.25, 0.85, 0.45, 1.0],
+        }
+    }
+}
+
+/// Interactive single-line text input field.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiTextInput {
+    /// Current editable string buffer.
+    pub text: String,
+    /// Placeholder text displayed while empty.
+    pub placeholder: String,
+    /// Optional character count upper cap.
+    pub max_length: Option<usize>,
+    /// Active text caret focus state.
+    pub is_focused: bool,
+}
+
+impl Default for UiTextInput {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            placeholder: "Enter text...".to_string(),
+            max_length: Some(64),
+            is_focused: false,
+        }
+    }
+}
+
+/// Auto-layout group component for arranging child UI widgets in flow rows, columns, or grids.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UiLayoutGroup {
+    /// Flow axis / grid mode.
+    pub layout_type: UiLayoutType,
+    /// Gap in logical pixels between consecutive flow children.
+    pub spacing: f32,
+    /// Container inner padding `[left, top, right, bottom]` in logical pixels.
+    pub padding: [f32; 4],
+}
+
+impl Default for UiLayoutGroup {
+    fn default() -> Self {
+        Self {
+            layout_type: UiLayoutType::Vertical,
+            spacing: 8.0,
+            padding: [8.0, 8.0, 8.0, 8.0],
+        }
+    }
+}

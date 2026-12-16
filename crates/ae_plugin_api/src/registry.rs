@@ -124,7 +124,35 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     );
     registry.register_with_default::<PhysicsMaterial>("PhysicsMaterial", PhysicsMaterial::default);
     registry.register_with_default::<TransformDirty>("TransformDirty", TransformDirty::default);
-    registry.register_with_default::<UiElement>("UiElement", UiElement::default);
+    registry.register_handler(
+        TypedComponentHandler::<UiElement>::with_default("UiElement", UiElement::default)
+            .with_schema_version(2)
+            .with_migration::<UiElementV1>(1, UiElement::from),
+    );
+    registry.register_with_default::<UiCanvas>("UiCanvas", UiCanvas::default);
+    registry.register_with_default::<UiPadding>("UiPadding", UiPadding::default);
+    registry.register_with_default::<UiSizeConstraint>(
+        "UiSizeConstraint",
+        UiSizeConstraint::default,
+    );
+    registry.register_with_default::<UiAspectRatio>("UiAspectRatio", UiAspectRatio::default);
+    registry.register_with_default::<UiRelayoutBoundary>(
+        "UiRelayoutBoundary",
+        UiRelayoutBoundary::default,
+    );
+    registry.register_with_default::<UiRenderTransform>(
+        "UiRenderTransform",
+        UiRenderTransform::default,
+    );
+    registry.register_with_default::<UiCanvasGroup>("UiCanvasGroup", UiCanvasGroup::default);
+    registry.register_with_default::<UiSafeArea>("UiSafeArea", UiSafeArea::default);
+    registry.register_with_default::<UiWorldAnchor>("UiWorldAnchor", UiWorldAnchor::default);
+    registry.register_with_default::<UiDirtyFlags>("UiDirtyFlags", UiDirtyFlags::default);
+    registry.register_with_default::<UiPrefabInstanceLink>(
+        "UiPrefabInstanceLink",
+        UiPrefabInstanceLink::default,
+    );
+    registry.register_with_default::<UiSlot>("UiSlot", UiSlot::default);
     registry.register_with_default::<UiPanel>("UiPanel", UiPanel::default);
     registry.register_with_default::<UiText>("UiText", UiText::default);
     registry.register_with_default::<UiProgressBar>("UiProgressBar", UiProgressBar::default);
@@ -635,6 +663,46 @@ mod tests {
         assert_eq!(rig.ortho_scale, 14.0);
         assert!(!rig.bounds_enabled);
         assert_eq!(rig.deadzone_half_extents, [0.0, 0.0]);
+        assert!(
+            handler
+                .apply_versioned(&mut world, ent, 1, &[0xFF])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_ui_element_v1_migrates_to_v2_cleanly() {
+        let legacy = crate::UiElementV1 {
+            anchor: crate::UiAnchor::BottomCenter,
+            offset: [12.0, -48.0],
+            size: [320.0, 64.0],
+            pivot: [0.5, 1.0],
+            z_index: 9,
+            alpha: 0.8,
+            visible: true,
+        };
+        let bytes = postcard::to_allocvec(&legacy).expect("serialize legacy v1 UiElement");
+        let handler = engine_component_registry()
+            .get_by_name("UiElement")
+            .expect("UiElement registered");
+        let mut world = World::new();
+        let ent = world.spawn(());
+        handler
+            .apply_versioned(&mut world, ent, 1, &bytes)
+            .expect("migrate v1 -> v2");
+        let elem = world
+            .get_copied::<crate::UiElement>(ent)
+            .expect("UiElement present");
+        assert_eq!(elem.anchor_preset_exact(), Some(crate::UiAnchor::BottomCenter));
+        assert_eq!(elem.anchored_position, [12.0, -48.0]);
+        assert_eq!(elem.size_delta, [320.0, 64.0]);
+        assert_eq!(elem.pivot, [0.5, 1.0]);
+        assert_eq!(elem.z_index, 9);
+        assert_eq!(elem.alpha, 0.8);
+        assert!(elem.visible);
+        assert!(elem.raycast_target);
+        assert_eq!(elem.hit_test_padding, [0.0; 4]);
+        assert!(!elem.ignore_layout);
         assert!(
             handler
                 .apply_versioned(&mut world, ent, 1, &[0xFF])
