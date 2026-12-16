@@ -62,7 +62,7 @@ pub fn handle_gizmo_drag(params: GizmoDragParams<'_>) {
         {
             let mut dirtied_entities = Vec::new();
             match gizmo_mode {
-                ae_gizmos::GizmoMode::Select => {}
+                ae_gizmos::GizmoMode::Pan | ae_gizmos::GizmoMode::Select => {}
                 ae_gizmos::GizmoMode::Translate => {
                     for &ent in &editor.selected_entities {
                         let Some(start) = editor.multi_start_positions.get(&ent).copied() else {

@@ -51,12 +51,16 @@ impl EditorSession {
         );
         let scale_factor = self.ui.scale_factor();
         let last_viewport_rect = self.render.render_state.last_viewport_rect;
-        let is_2d_handle_drag =
-            self.gizmos.physics_2d_handles.is_dragging() && self.editor.gizmo_dragging;
+        let is_2d_handle_drag = self
+            .gizmos
+            .as_2d()
+            .is_some_and(|g| g.physics_2d_handles.is_dragging())
+            && self.editor.gizmo_dragging;
+        let (gizmo_3d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
         ae_editor::interactions::handle_cursor_moved(
             &mut self.editor,
             &mut self.render.camera,
-            &mut self.gizmos.transform,
+            gizmo_3d,
             &mut self.core.world,
             ae_editor::interactions::CursorMoveParams {
                 input: &self.core.input,
@@ -64,7 +68,7 @@ impl EditorSession {
                 last_viewport_rect,
                 scale_factor,
                 is_edit_mode: self.window.mode == EngineMode::Edit,
-                physics_2d_handles: Some(&mut self.gizmos.physics_2d_handles),
+                physics_2d_handles,
             },
         );
         if is_2d_handle_drag && self.window.mode == EngineMode::Edit {
@@ -101,12 +105,12 @@ impl EditorSession {
             let ui_ref = &self.ui;
             let is_point_over_ui = move |pos| ui_ref.wants_pointer_at(pos);
 
-            let was_dragging =
-                self.gizmos.transform.is_dragging || self.gizmos.physics_2d_handles.is_dragging();
+            let was_dragging = self.gizmos.is_any_dragging();
+            let (gizmo_3d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
             ae_editor::interactions::handle_mouse_click(
                 &mut self.editor,
                 &self.render.camera,
-                &mut self.gizmos.transform,
+                gizmo_3d,
                 &mut self.core.world,
                 ae_editor::interactions::MouseClickParams {
                     spatial_grid: &self.render.spatial_grid,
@@ -118,7 +122,7 @@ impl EditorSession {
                     input: &self.core.input,
                     button,
                     state,
-                    physics_2d_handles: Some(&mut self.gizmos.physics_2d_handles),
+                    physics_2d_handles,
                 },
             );
             if was_dragging && state == winit::event::ElementState::Released {
@@ -179,10 +183,11 @@ impl EditorSession {
     pub fn handle_focus_change(&mut self, focused: bool) {
         if !focused {
             self.set_cursor_grab(false);
+            let (gizmo_3d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
             ae_editor::interactions::handle_focus_lost(
                 &mut self.editor,
-                &mut self.gizmos.transform,
-                Some(&mut self.gizmos.physics_2d_handles),
+                gizmo_3d,
+                physics_2d_handles,
                 &mut self.core.world,
             );
             self.core.input.clear_pressed_keys();

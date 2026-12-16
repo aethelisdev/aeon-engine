@@ -39,7 +39,7 @@ pub struct LeftClickPressParams<'a> {
 pub fn on_left_click_pressed(
     editor: &mut EditorState,
     camera: &ae_camera::Camera,
-    gizmo_system: &mut ae_gizmos::TransformGizmo,
+    gizmo_3d: Option<&mut ae_gizmos::TransformGizmo>,
     world: &mut ae_ecs::World,
     params: LeftClickPressParams<'_>,
 ) {
@@ -101,6 +101,7 @@ pub fn on_left_click_pressed(
 
     if !gizmo_drag_started
         && !editor.is_2d
+        && let Some(gizmo_system) = gizmo_3d
         && let Some(&selected_ent) = editor.selected_entities.first()
     {
         let gizmo_world_pos = ae_transform::world_translation_for_entity(world, selected_ent);
@@ -342,7 +343,7 @@ pub struct LeftClickReleaseParams<'a> {
 pub fn on_left_click_released(
     editor: &mut EditorState,
     camera: &ae_camera::Camera,
-    gizmo_system: &mut ae_gizmos::TransformGizmo,
+    gizmo_3d: Option<&mut ae_gizmos::TransformGizmo>,
     world: &mut ae_ecs::World,
     params: LeftClickReleaseParams<'_>,
 ) {
@@ -376,7 +377,8 @@ pub fn on_left_click_released(
         let (mx, my) = input.cursor_pos();
         let (local_mx, local_my, local_size) =
             map_window_to_viewport(mx, my, window_size, last_viewport_rect, scale_factor);
-        if let (Some(&sel), Some(ray)) = (
+        if let (Some(gizmo_system), Some(&sel), Some(ray)) = (
+            gizmo_3d,
             editor.selected_entities.first(),
             create_ray(camera, local_size, local_mx, local_my),
         ) {

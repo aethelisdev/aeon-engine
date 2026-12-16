@@ -296,7 +296,7 @@ impl GizmoRenderer {
         self.pie_draw_len = 0;
         self.interaction_lines_len = 0;
 
-        if gizmo.mode == GizmoMode::Select {
+        if matches!(gizmo.mode, GizmoMode::Pan | GizmoMode::Select) {
             return;
         }
 
@@ -482,7 +482,7 @@ impl ae_renderer::render::OverlayRenderer for GizmoRenderer {
         pass.set_bind_group(0, &self.bind_group, &[]);
 
         match self.prepared_mode {
-            GizmoMode::Select => {}
+            GizmoMode::Pan | GizmoMode::Select => {}
             GizmoMode::Translate => {
                 pass.set_pipeline(&self.mesh_pipeline);
                 pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));

@@ -378,6 +378,12 @@ impl InputArbiter {
         if button == MouseButton::Right {
             session.editor.viewport_camera_look_active = false;
         }
+        if button == MouseButton::Middle
+            || (button == MouseButton::Left
+                && session.editor.gizmo_mode == ae_gizmos::GizmoMode::Pan)
+        {
+            session.editor.viewport_camera_pan_active = false;
+        }
     }
 }
 

@@ -18,7 +18,7 @@ impl TransformGizmo {
         cam_forward: Vector3<f32>,
         screen: &GizmoScreenParams,
     ) -> ActiveAxis {
-        if self.mode == GizmoMode::Select {
+        if matches!(self.mode, GizmoMode::Pan | GizmoMode::Select) {
             return ActiveAxis::None;
         }
 

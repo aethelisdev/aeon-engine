@@ -94,11 +94,22 @@ pub fn process_shortcuts(
         crate::actions::delete_selected(world, editor);
     }
 
-    // --- EDIT MODE TRANSFORM SHORTCUTS (Q, W, E, R, F) ---
-    // Suppress gizmo mode shortcuts while Right Mouse Button is held for Fly Camera navigation
-    if engine_mode == EngineMode::Edit && !input.is_mouse_button_pressed(MouseButton::Right) {
+    // --- EDIT MODE TRANSFORM SHORTCUTS (H, Q, W, E, R, F) ---
+    // Suppress gizmo mode shortcuts while dragging camera look/pan or active gizmos.
+    if engine_mode == EngineMode::Edit
+        && !input.is_mouse_button_pressed(MouseButton::Right)
+        && !input.is_mouse_button_pressed(MouseButton::Middle)
+        && !editor.gizmo_dragging
+    {
+        if input.is_key_just_pressed(KeyCode::KeyH) {
+            result.new_gizmo_mode = Some(ae_gizmos::GizmoMode::Pan);
+        }
         if input.is_key_just_pressed(KeyCode::KeyQ) {
-            result.new_gizmo_mode = Some(ae_gizmos::GizmoMode::Select);
+            result.new_gizmo_mode = Some(if editor.is_2d {
+                ae_gizmos::GizmoMode::Pan
+            } else {
+                ae_gizmos::GizmoMode::Select
+            });
         }
         if input.is_key_just_pressed(KeyCode::KeyW) {
             result.new_gizmo_mode = Some(ae_gizmos::GizmoMode::Translate);
@@ -121,4 +132,44 @@ pub fn process_shortcuts(
     };
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_shortcuts_map_hand_pan_in_2d_and_suppress_during_middle_drag() {
+        let mut world = ae_ecs::World::new();
+        let mut editor = EditorState {
+            is_2d: true,
+            ..EditorState::default()
+        };
+        let mut input = InputManager::new();
+        input.process_key_event(KeyCode::KeyQ, ae_input::ElementState::Pressed);
+        let res_2d = process_shortcuts(&input, &mut world, &mut editor, EngineMode::Edit);
+        assert_eq!(res_2d.new_gizmo_mode, Some(ae_gizmos::GizmoMode::Pan));
+
+        editor.is_2d = false;
+        let mut input_3d = InputManager::new();
+        input_3d.process_key_event(KeyCode::KeyQ, ae_input::ElementState::Pressed);
+        assert_eq!(
+            process_shortcuts(&input_3d, &mut world, &mut editor, EngineMode::Edit).new_gizmo_mode,
+            Some(ae_gizmos::GizmoMode::Select)
+        );
+
+        let mut input_h = InputManager::new();
+        input_h.process_key_event(KeyCode::KeyH, ae_input::ElementState::Pressed);
+        assert_eq!(
+            process_shortcuts(&input_h, &mut world, &mut editor, EngineMode::Edit).new_gizmo_mode,
+            Some(ae_gizmos::GizmoMode::Pan)
+        );
+
+        // Middle mouse drag suppresses gizmo tool switches.
+        input_h.process_mouse_button_event(MouseButton::Middle, ae_input::ElementState::Pressed);
+        assert_eq!(
+            process_shortcuts(&input_h, &mut world, &mut editor, EngineMode::Edit).new_gizmo_mode,
+            None
+        );
+    }
 }

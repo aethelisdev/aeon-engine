@@ -53,7 +53,9 @@ pub(crate) fn handle_physics_2d_action(
         }
         Physics2DUiAction::UpdateDebugOptions(opts) => {
             engine.editor.show_all_colliders = opts.show_all_colliders;
-            engine.gizmos.physics_2d_debug = opts;
+            if let Some(g2d) = engine.gizmos.as_2d_mut() {
+                g2d.physics_2d_debug = opts;
+            }
             engine.ui.tag_panel_redraw(PanelId::Viewport);
             (false, false)
         }

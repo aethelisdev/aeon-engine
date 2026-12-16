@@ -223,13 +223,14 @@ pub fn configure_session_viewport(
 ) -> Result<Value, String> {
     if let Some(ref mode_raw) = spec.mode {
         engine.editor.gizmo_mode = match mode_raw.to_ascii_lowercase().as_str() {
+            "pan" | "hand" => GizmoMode::Pan,
             "select" => GizmoMode::Select,
             "translate" => GizmoMode::Translate,
             "rotate" => GizmoMode::Rotate,
             "scale" => GizmoMode::Scale,
             _ => {
                 return Err(format!(
-                    "Unknown gizmo mode '{mode_raw}' (expected Select, Translate, Rotate, or Scale)"
+                    "Unknown gizmo mode '{mode_raw}' (expected Pan, Select, Translate, Rotate, or Scale)"
                 ));
             }
         };

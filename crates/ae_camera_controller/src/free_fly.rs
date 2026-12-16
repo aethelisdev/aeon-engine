@@ -131,6 +131,20 @@ pub fn pan_orthographic_camera(
     camera.target.y = camera.position.y;
 }
 
+/// Pans a perspective camera parallel to the screen plane proportional to cursor delta.
+///
+/// Ignores non-finite deltas or sensitivity cleanly without mutating camera pose.
+pub fn pan_perspective_camera(camera: &mut Camera, dx_px: f64, dy_px: f64, pan_speed: f32) {
+    if !dx_px.is_finite() || !dy_px.is_finite() || !pan_speed.is_finite() || pan_speed <= 0.0 {
+        return;
+    }
+    let scale = (camera.position - camera.target).magnitude().max(1.0) * pan_speed;
+    let delta =
+        camera.get_right() * (-dx_px as f32 * scale) + camera.get_up() * (dy_px as f32 * scale);
+    camera.position += delta;
+    camera.target += delta;
+}
+
 /// Applies pointer motion deltas to camera yaw/pitch with vertical gimbal clamping.
 pub fn apply_mouse_look(camera: &mut Camera, dx: f64, dy: f64, mouse_sensitivity: f32) {
     if !dx.is_finite() || !dy.is_finite() || !mouse_sensitivity.is_finite() {
@@ -325,5 +339,16 @@ mod tests {
         let before_yaw = camera.yaw;
         apply_mouse_look(&mut camera, f64::NAN, 10.0, 0.01);
         assert_eq!(camera.yaw, before_yaw);
+    }
+
+    #[test]
+    fn test_pan_perspective_camera_moves_camera_and_rejects_nan() {
+        let mut camera = make_camera(ProjectionMode::Perspective);
+        let initial_pos = camera.position;
+        pan_perspective_camera(&mut camera, f64::NAN, 10.0, 0.002);
+        assert_eq!(camera.position, initial_pos);
+
+        pan_perspective_camera(&mut camera, 20.0, -10.0, 0.002);
+        assert_ne!(camera.position, initial_pos);
     }
 }

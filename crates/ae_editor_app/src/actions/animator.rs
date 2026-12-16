@@ -135,13 +135,15 @@ pub(crate) fn handle_animator_action(
                     .or_else(|| {
                         engine
                             .gizmos
-                            .root_motion_clip
-                            .as_ref()
+                            .as_3d()
+                            .and_then(|g3d| g3d.root_motion_clip.as_ref())
                             .map(|c| c.duration_secs)
                     })
                     .unwrap_or(1.0)
                     .max(0.05);
-                engine.gizmos.root_motion_scrub_norm = (safe_t / dur).clamp(0.0, 1.0);
+                if let Some(g3d) = engine.gizmos.as_3d_mut() {
+                    g3d.root_motion_scrub_norm = (safe_t / dur).clamp(0.0, 1.0);
+                }
                 engine.ui.tag_panel_redraw(PanelId::Viewport);
                 engine.ui.tag_panel_redraw(PanelId::AnimationTimeline);
                 return (true, false);
@@ -149,7 +151,9 @@ pub(crate) fn handle_animator_action(
             (false, false)
         }
         AnimatorUiAction::SyncClip3DAsset { asset } => {
-            engine.gizmos.root_motion_clip = Some((*asset).clone());
+            if let Some(g3d) = engine.gizmos.as_3d_mut() {
+                g3d.root_motion_clip = Some((*asset).clone());
+            }
             engine.sim.animator_pipeline.assets.register_clip_3d(*asset);
             engine.ui.tag_panel_redraw(PanelId::Viewport);
             engine.ui.tag_panel_redraw(PanelId::AnimationTimeline);
@@ -179,12 +183,14 @@ pub(crate) fn handle_animator_action(
             enabled,
             scrub_norm,
         } => {
-            engine.gizmos.root_motion_preview = enabled;
-            engine.gizmos.root_motion_scrub_norm = if scrub_norm.is_finite() {
-                scrub_norm.clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
+            if let Some(g3d) = engine.gizmos.as_3d_mut() {
+                g3d.root_motion_preview = enabled;
+                g3d.root_motion_scrub_norm = if scrub_norm.is_finite() {
+                    scrub_norm.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+            }
             engine.ui.tag_panel_redraw(PanelId::Viewport);
             (false, false)
         }

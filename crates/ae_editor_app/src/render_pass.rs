@@ -138,23 +138,30 @@ impl EditorSession {
                     Some((pos, rot))
                 })
                 .unwrap_or(([0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]));
-            let clip_preview = if include_colliders && !is_2d && self.gizmos.root_motion_preview {
-                self.gizmos.root_motion_clip.as_ref()
+            if let (Some(g3d), debug_lines) = self.gizmos.split_3d_and_lines_mut() {
+                let clip_preview = if include_colliders && g3d.root_motion_preview {
+                    g3d.root_motion_clip.as_ref()
+                } else {
+                    None
+                };
+                crate::render_pass_root_motion::populate_dynamic_debug_and_root_motion_lines(
+                    self.sim.script_debug_lines(),
+                    crate::render_pass_root_motion::RootMotionPreviewParams {
+                        clip: clip_preview,
+                        origin_pos,
+                        origin_rot_xyzw: origin_rot,
+                        scrub_norm: g3d.root_motion_scrub_norm,
+                    },
+                    &mut g3d.root_motion_trail_scratch,
+                    &mut g3d.root_motion_warp_scratch,
+                    debug_lines,
+                );
             } else {
-                None
-            };
-            crate::render_pass_root_motion::populate_dynamic_debug_and_root_motion_lines(
-                self.sim.script_debug_lines(),
-                crate::render_pass_root_motion::RootMotionPreviewParams {
-                    clip: clip_preview,
-                    origin_pos,
-                    origin_rot_xyzw: origin_rot,
-                    scrub_norm: self.gizmos.root_motion_scrub_norm,
-                },
-                &mut self.gizmos.root_motion_trail_scratch,
-                &mut self.gizmos.root_motion_warp_scratch,
-                &mut self.gizmos.debug_lines_scratch,
-            );
+                self.gizmos.debug_lines_scratch.clear();
+                self.gizmos
+                    .debug_lines_scratch
+                    .extend_from_slice(self.sim.script_debug_lines());
+            }
             if is_2d {
                 self.populate_2d_physics_debug_and_handles(include_colliders);
             }
@@ -171,12 +178,11 @@ impl EditorSession {
                 include_colliders && !is_2d,
                 &self.gizmos.debug_lines_scratch,
             );
-            if include_colliders && !is_2d {
+            if include_colliders && let Some(g3d) = self.gizmos.as_3d_mut() {
                 let vp_rect = self.render.render_state.last_viewport_rect;
                 let vp_w = (vp_rect.max_x - vp_rect.min_x).max(1.0);
                 let vp_h = (vp_rect.max_y - vp_rect.min_y).max(1.0);
-                self.gizmos
-                    .billboards
+                g3d.billboards
                     .prepare_overlay(ae_gizmos_render::BillboardPrepareParams {
                         queue: &self.render.render_state.queue,
                         device: &self.render.render_state.device,
@@ -216,12 +222,13 @@ impl EditorSession {
         if render_enabled && self.gizmos.debug.has_vertices() {
             overlays.push(&self.gizmos.debug);
         }
-        if render_enabled && self.window.mode == EngineMode::Edit {
-            if !is_2d {
-                editor_overlays.push(&self.gizmos.billboards);
-            }
+        if render_enabled
+            && self.window.mode == EngineMode::Edit
+            && let Some(g3d) = self.gizmos.as_3d()
+        {
+            editor_overlays.push(&g3d.billboards);
             if has_gizmo_overlay {
-                editor_overlays.push(&self.gizmos.renderer);
+                editor_overlays.push(&g3d.renderer);
             }
         }
 
@@ -268,13 +275,14 @@ impl EditorSession {
             budget: script_budget,
             inspected_script_data: self.scripting.inspected_script_data.as_ref(),
         };
+        let gizmos_2d = self.gizmos.as_2d();
         let physics_2d = ae_editor_ui::ui::EditorPhysics2DContext {
             settings: self
                 .core
                 .resources
                 .get::<ae_plugin_api::Physics2DSettings>(),
-            debug_options: Some(&self.gizmos.physics_2d_debug),
-            debug_stats: Some(self.gizmos.physics_2d_snapshot.stats),
+            debug_options: gizmos_2d.map(|g| &g.physics_2d_debug),
+            debug_stats: gizmos_2d.map(|g| g.physics_2d_snapshot.stats),
         };
         #[cfg(feature = "mcp")]
         let mcp = &mut self.window.mcp;
@@ -363,26 +371,27 @@ impl EditorSession {
     fn populate_2d_physics_debug_and_handles(&mut self, is_edit_mode: bool) {
         let vp_rect = self.render.render_state.last_viewport_rect;
         let vp_h = ((vp_rect.max_y - vp_rect.min_y) * self.ui.scale_factor()).max(64.0);
-        self.gizmos.physics_2d_debug.show_all_colliders = self.editor.show_all_colliders;
-        self.gizmos.physics_2d_debug.selected_entities.clear();
+        let (Some(g2d), debug_lines) = self.gizmos.split_2d_and_lines_mut() else {
+            return;
+        };
+        g2d.physics_2d_debug.show_all_colliders = self.editor.show_all_colliders;
+        g2d.physics_2d_debug.selected_entities.clear();
         for &ent in &self.editor.selected_entities {
-            self.gizmos
-                .physics_2d_debug
+            g2d.physics_2d_debug
                 .selected_entities
                 .insert(ent.to_bits().get());
         }
         self.sim
             .physics_2d
-            .set_record_debug_rays(self.gizmos.physics_2d_debug.show_query_rays);
-        self.sim.physics_2d.extract_debug_snapshot(
-            &self.gizmos.physics_2d_debug,
-            &mut self.gizmos.physics_2d_snapshot,
-        );
+            .set_record_debug_rays(g2d.physics_2d_debug.show_query_rays);
+        self.sim
+            .physics_2d
+            .extract_debug_snapshot(&g2d.physics_2d_debug, &mut g2d.physics_2d_snapshot);
         ae_gizmos_render::emit_physics_2d_debug_lines(
-            &self.gizmos.physics_2d_snapshot,
-            &self.gizmos.physics_2d_debug,
+            &g2d.physics_2d_snapshot,
+            &g2d.physics_2d_debug,
             0.0,
-            &mut self.gizmos.debug_lines_scratch,
+            debug_lines,
         );
 
         if is_edit_mode {
@@ -390,29 +399,25 @@ impl EditorSession {
                 ae_editor::interactions::populate_entity_2d_handles(
                     &self.core.world,
                     sel,
-                    &mut self.gizmos.physics_2d_handles,
+                    &mut g2d.physics_2d_handles,
                 );
                 let half_size =
                     ae_editor::interactions::ortho_handle_half_size(&self.render.camera, vp_h);
-                self.gizmos.physics_2d_handles.emit_overlay_lines(
-                    &mut self.gizmos.debug_lines_scratch,
-                    half_size,
-                    0.02,
-                );
+                g2d.physics_2d_handles
+                    .emit_overlay_lines(debug_lines, half_size, 0.02);
             } else {
-                self.gizmos.physics_2d_handles.clear_handles();
+                g2d.physics_2d_handles.clear_handles();
             }
         } else {
-            self.gizmos.physics_2d_handles.clear_handles();
+            g2d.physics_2d_handles.clear_handles();
         }
     }
 
     fn sync_gizmo_orientation(&mut self) {
-        self.gizmos.transform.mode = self.editor.gizmo_mode;
-        self.gizmos.transform.space = self.editor.gizmo_space;
-        self.gizmos.transform.entity_rotation = self
-            .editor
-            .primary_selected()
+        let gizmo_mode = self.editor.gizmo_mode;
+        let gizmo_space = self.editor.gizmo_space;
+        let primary_selected = self.editor.primary_selected();
+        let entity_rot = primary_selected
             .and_then(|ent| {
                 self.core
                     .world
@@ -422,6 +427,21 @@ impl EditorSession {
                     .ok()
             })
             .unwrap_or_else(|| cgmath::Quaternion::new(1.0, 0.0, 0.0, 0.0));
+        match &mut self.gizmos.mode {
+            crate::gizmos_host::EditorGizmosMode::Mode3D(g3d) => {
+                g3d.transform.mode = gizmo_mode;
+                g3d.transform.space = gizmo_space;
+                g3d.transform.entity_rotation = entity_rot;
+            }
+            crate::gizmos_host::EditorGizmosMode::Mode2D(g2d) => {
+                let angle_rad = if entity_rot.v.z.is_finite() && entity_rot.s.is_finite() {
+                    2.0 * entity_rot.v.z.atan2(entity_rot.s)
+                } else {
+                    0.0
+                };
+                g2d.gizmo_2d.sync_config(gizmo_mode, gizmo_space, angle_rad);
+            }
+        }
     }
 
     fn prepare_edit_gizmo_overlay(&mut self, render_enabled: bool, is_2d: bool) -> bool {
@@ -441,14 +461,18 @@ impl EditorSession {
         let up_dir = self.render.camera.get_up();
         let dist = (pos - cam_pos).dot(cam_f).abs().max(1e-6);
         let screen = self.gizmo_screen_params();
+        let view_proj = self.render.camera.build_view_projection_matrix();
 
-        self.gizmos.renderer.prepare_overlay(
-            &mut self.gizmos.transform,
+        let Some(g3d) = self.gizmos.as_3d_mut() else {
+            return false;
+        };
+        g3d.renderer.prepare_overlay(
+            &mut g3d.transform,
             ae_gizmos_render::GizmoOverlayPrepareParams {
                 queue: &self.render.render_state.queue,
                 gizmo_pos: pos,
                 camera_distance: dist,
-                view_proj: self.render.camera.build_view_projection_matrix(),
+                view_proj,
                 screen: &screen,
                 cam_right: right_dir,
                 cam_up: up_dir,

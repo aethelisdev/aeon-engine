@@ -21,7 +21,7 @@ pub struct CursorMoveParams<'a> {
 pub fn handle_cursor_moved(
     editor: &mut EditorState,
     camera: &mut ae_camera::Camera,
-    gizmo_system: &mut ae_gizmos::TransformGizmo,
+    mut gizmo_3d: Option<&mut ae_gizmos::TransformGizmo>,
     world: &mut ae_ecs::World,
     params: CursorMoveParams<'_>,
 ) {
@@ -37,11 +37,21 @@ pub fn handle_cursor_moved(
     let (x, y) = input.cursor_pos();
     let (dx, dy) = input.cursor_delta();
 
-    if editor.viewport_camera_look_active && is_edit_mode {
-        if camera.mode == ae_camera::ProjectionMode::Orthographic {
-            let vp_h =
-                ((last_viewport_rect.max_y - last_viewport_rect.min_y) * scale_factor).max(1.0);
-            ae_camera_controller::pan_orthographic_camera(camera, dx, dy, vp_h);
+    if is_edit_mode && (editor.viewport_camera_pan_active || editor.viewport_camera_look_active) {
+        let is_ortho = camera.mode == ae_camera::ProjectionMode::Orthographic;
+        if editor.viewport_camera_pan_active || is_ortho {
+            if is_ortho {
+                let vp_h =
+                    ((last_viewport_rect.max_y - last_viewport_rect.min_y) * scale_factor).max(1.0);
+                ae_camera_controller::pan_orthographic_camera(camera, dx, dy, vp_h);
+            } else {
+                ae_camera_controller::pan_perspective_camera(
+                    camera,
+                    dx,
+                    dy,
+                    editor.config.mouse_sensitivity * 0.4,
+                );
+            }
         } else {
             ae_camera_controller::apply_mouse_look(camera, dx, dy, editor.config.mouse_sensitivity);
         }
@@ -65,15 +75,20 @@ pub fn handle_cursor_moved(
             }
             return;
         }
-        handle_gizmo_drag(super::gizmo_drag::GizmoDragParams {
-            editor,
-            camera,
-            gizmo_system,
-            world,
-            window_size: local_size,
-            cursor_pos: (local_x as f64, local_y as f64),
-        });
-    } else if is_edit_mode && !editor.viewport_camera_look_active {
+        if let Some(gizmo_system) = gizmo_3d {
+            handle_gizmo_drag(super::gizmo_drag::GizmoDragParams {
+                editor,
+                camera,
+                gizmo_system,
+                world,
+                window_size: local_size,
+                cursor_pos: (local_x as f64, local_y as f64),
+            });
+        }
+    } else if is_edit_mode
+        && !editor.viewport_camera_look_active
+        && !editor.viewport_camera_pan_active
+    {
         let logical_x = x as f32 / scale_factor;
         let logical_y = y as f32 / scale_factor;
         let is_inside_viewport = logical_x >= last_viewport_rect.min_x
@@ -94,10 +109,14 @@ pub fn handle_cursor_moved(
                     super::physics_2d_handles::ortho_handle_half_size(camera, local_size.1 as f32)
                         * 1.6;
                 tool.update_hover(world_xy, pick_r);
-                gizmo_system.hovered_axis = ae_gizmos::ActiveAxis::None;
+                if let Some(g3d) = gizmo_3d.as_deref_mut() {
+                    g3d.hovered_axis = ae_gizmos::ActiveAxis::None;
+                }
                 return;
             }
-            if let Some(&selected_ent) = editor.selected_entities.first()
+            if !editor.is_2d
+                && let Some(gizmo_system) = gizmo_3d.as_deref_mut()
+                && let Some(&selected_ent) = editor.selected_entities.first()
                 && let Some(ray) =
                     super::selection::create_ray(camera, local_size, local_x, local_y)
             {
@@ -126,14 +145,16 @@ pub fn handle_cursor_moved(
                 } else {
                     gizmo_system.hovered_axis = ae_gizmos::ActiveAxis::None;
                 }
-            } else {
-                gizmo_system.hovered_axis = ae_gizmos::ActiveAxis::None;
+            } else if let Some(g3d) = gizmo_3d.as_deref_mut() {
+                g3d.hovered_axis = ae_gizmos::ActiveAxis::None;
             }
         } else {
             if let Some(tool) = physics_2d_handles {
                 tool.hovered_handle = None;
             }
-            gizmo_system.hovered_axis = ae_gizmos::ActiveAxis::None;
+            if let Some(g3d) = gizmo_3d {
+                g3d.hovered_axis = ae_gizmos::ActiveAxis::None;
+            }
         }
     }
 }
@@ -156,7 +177,7 @@ pub struct MouseClickParams<'a> {
 pub fn handle_mouse_click(
     editor: &mut EditorState,
     camera: &ae_camera::Camera,
-    gizmo_system: &mut ae_gizmos::TransformGizmo,
+    gizmo_3d: Option<&mut ae_gizmos::TransformGizmo>,
     world: &mut ae_ecs::World,
     params: MouseClickParams<'_>,
 ) {
@@ -177,6 +198,7 @@ pub fn handle_mouse_click(
 
     if is_pressed && !should_pass_to_3d(input, last_viewport_rect, scale_factor, is_point_over_ui) {
         editor.viewport_camera_look_active = false;
+        editor.viewport_camera_pan_active = false;
         return;
     }
 
@@ -185,12 +207,23 @@ pub fn handle_mouse_click(
         return;
     }
 
+    if button == ae_input::MouseButton::Middle {
+        editor.viewport_camera_pan_active = is_pressed;
+        return;
+    }
+
     if button == ae_input::MouseButton::Left {
+        if editor.gizmo_mode == ae_gizmos::GizmoMode::Pan
+            || (!is_pressed && editor.viewport_camera_pan_active)
+        {
+            editor.viewport_camera_pan_active = is_pressed;
+            return;
+        }
         if is_pressed {
             on_left_click_pressed(
                 editor,
                 camera,
-                gizmo_system,
+                gizmo_3d,
                 world,
                 super::selection::LeftClickPressParams {
                     spatial_grid,
@@ -207,7 +240,7 @@ pub fn handle_mouse_click(
             on_left_click_released(
                 editor,
                 camera,
-                gizmo_system,
+                gizmo_3d,
                 world,
                 super::selection::LeftClickReleaseParams {
                     window_size,
@@ -246,7 +279,7 @@ pub fn should_pass_to_3d(
 /// Handles window focus loss by finalizing any active gizmo drags and committing history.
 pub fn handle_focus_lost(
     editor: &mut EditorState,
-    gizmo_system: &mut ae_gizmos::TransformGizmo,
+    gizmo_3d: Option<&mut ae_gizmos::TransformGizmo>,
     physics_2d_handles: Option<&mut ae_gizmos::Physics2DGizmoTool>,
     world: &mut ae_ecs::World,
 ) {
@@ -254,13 +287,16 @@ pub fn handle_focus_lost(
         if let Some(&sel) = editor.selected_entities.first() {
             crate::history::commit_undo_history(editor, world, sel);
         }
-        gizmo_system.end_drag();
+        if let Some(g3d) = gizmo_3d {
+            g3d.end_drag();
+        }
         if let Some(tool) = physics_2d_handles {
             tool.end_drag();
         }
         editor.gizmo_dragging = false;
     }
     editor.viewport_camera_look_active = false;
+    editor.viewport_camera_pan_active = false;
 }
 
 /// Translates screen-space window coordinates to localized physical viewport coordinates.

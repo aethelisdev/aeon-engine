@@ -16,7 +16,7 @@ pub use follow::{
 };
 pub use free_fly::{
     EditorCameraConfig, FreeCameraInput, apply_mouse_look, apply_scroll_zoom,
-    focus_camera_on_entity, focus_camera_on_point, step_free_camera,
+    focus_camera_on_entity, focus_camera_on_point, pan_perspective_camera, step_free_camera,
 };
 pub use ortho::{
     MAX_ORTHO_SCALE, MIN_ORTHO_SCALE, OrthoCursorAnchor, apply_ortho_scroll_zoom,

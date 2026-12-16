@@ -9,6 +9,7 @@
 pub mod actions;
 pub mod cli;
 pub mod events;
+pub mod gizmos_host;
 pub mod icon;
 #[cfg(feature = "mcp")]
 pub mod mcp_host;

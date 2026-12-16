@@ -68,8 +68,10 @@ impl EditorConfig {
 /// selection, dragging state, interaction flags, multi-selection snapshots,
 /// scene backup for Play→Edit restore, and configurable preferences.
 pub struct EditorState {
-    /// Whether the 3D viewport owns an active right-mouse camera look or pan gesture.
+    /// Whether the viewport owns an active right-mouse camera look or orthographic pan gesture.
     pub viewport_camera_look_active: bool,
+    /// Whether the viewport owns an active Hand-tool left-drag or middle-mouse camera pan gesture.
+    pub viewport_camera_pan_active: bool,
     /// Whether the user is currently interacting with a transform gizmo.
     pub gizmo_dragging: bool,
     /// Snapshots of entity properties captured before a manipulation begins for multi-select.
@@ -140,6 +142,7 @@ impl Default for EditorState {
     fn default() -> Self {
         Self {
             viewport_camera_look_active: false,
+            viewport_camera_pan_active: false,
             gizmo_dragging: false,
             current_edit_snapshots: HashMap::new(),
             selected_entities_set: HashSet::new(),

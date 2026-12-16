@@ -6,20 +6,22 @@
 use super::space::GizmoSpace;
 use cgmath::{Quaternion, Vector3};
 
-/// The functional interaction mode of the 3D viewport gizmo system.
+/// The functional interaction mode of the viewport gizmo and hand-navigation system.
 ///
-/// Supports selection-only mode (`Select`) where gizmo handles are suppressed for an
-/// uncluttered viewport, as well as classic transform modes (`Translate`, `Rotate`, `Scale`).
+/// Supports viewport panning (`Pan`), selection-only mode (`Select`), and canonical transform
+/// manipulation modes (`Translate`, `Rotate`, `Scale`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum GizmoMode {
-    /// Pure selection tool (Q): selects entities without drawing transform axis handles.
+    /// Viewport Hand / Pan tool (`H` globally, `Q` in 2D): left-drag pans camera without altering selection.
+    Pan,
+    /// Pure selection tool (`Q` in 3D): selects entities without drawing transform axis handles.
     #[default]
     Select,
-    /// Translation tool (W): draws 3-axis arrows and planar quads for spatial movement.
+    /// Translation tool (`W`): axis arrows and planar movement handles.
     Translate,
-    /// Rotation tool (E): draws 3-axis rotation rings for angular orientation.
+    /// Rotation tool (`E`): angular orientation rings.
     Rotate,
-    /// Scaling tool (R): draws 3-axis cuboids and a central uniform scaling cube.
+    /// Scaling tool (`R`): axial and uniform scaling handles.
     Scale,
 }
 
@@ -198,7 +200,7 @@ impl TransformGizmo {
     #[must_use]
     pub fn is_handle_allowed(&self, axis: ActiveAxis) -> bool {
         match self.mode {
-            GizmoMode::Select => false,
+            GizmoMode::Pan | GizmoMode::Select => false,
             GizmoMode::Translate => matches!(
                 axis,
                 ActiveAxis::X

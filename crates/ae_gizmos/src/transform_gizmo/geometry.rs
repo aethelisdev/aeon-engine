@@ -412,7 +412,7 @@ impl TransformGizmo {
         };
 
         match self.mode {
-            GizmoMode::Select => {}
+            GizmoMode::Pan | GizmoMode::Select => {}
             GizmoMode::Translate => {
                 let col = match self.active_axis {
                     ActiveAxis::X => [0.96, 0.12, 0.12, 1.0],
