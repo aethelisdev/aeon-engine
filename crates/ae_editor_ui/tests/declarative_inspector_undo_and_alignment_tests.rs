@@ -62,18 +62,18 @@ fn test_property_label_width_alignment_across_cards() {
         }
     });
 
-    // Check that RigidBody (Mass:, Gravity:) and Collider (Shape:, Half Extent X:) share 105px
+    // Check that RigidBody (Mass, Gravity Scale) and Collider (Shape, Half Extent X) share 105px
     assert!(
         !label_widths.is_empty(),
         "Inspector must contain property labels"
     );
     for (text, width) in &label_widths {
-        if text.starts_with("Mass:")
-            || text.starts_with("Gravity:")
-            || text.starts_with("Shape:")
+        if text == "Mass"
+            || text == "Gravity Scale"
+            || text == "Shape"
             || text.starts_with("Half Extent")
-            || text.starts_with("Friction:")
-            || text.starts_with("Restitution:")
+            || text == "Friction"
+            || text == "Restitution"
         {
             assert_eq!(
                 *width, 105.0,
@@ -122,7 +122,7 @@ fn test_velocity_and_rigidbody_declarative_binding_and_undo() {
     );
     let has_mass = tree
         .iter()
-        .any(|(_, n)| n.name.as_deref() == Some("NumLbl") && n.text.as_deref() == Some("Mass:"));
+        .any(|(_, n)| n.name.as_deref() == Some("NumLbl") && n.text.as_deref() == Some("Mass"));
     assert!(has_mass, "UiTree must contain RigidBody Mass label");
 }
 

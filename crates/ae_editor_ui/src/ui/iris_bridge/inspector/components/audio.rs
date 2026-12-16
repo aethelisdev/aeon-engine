@@ -5,7 +5,9 @@
 //!
 //! Provides inspection cards for AudioSource and AudioListener components.
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -25,6 +27,36 @@ pub fn apply_picked_audio_path(audio: &mut ae_audio::AudioSource, path: String) 
     audio.is_playing = true;
 }
 
+fn unit_audio_listener_reset() {}
+
+fn draw_audio_source_body(
+    card: &mut UiScope<'_>,
+    audio: &mut ae_audio::AudioSource,
+    is_2d_mode: bool,
+) {
+    card.asset_slot_row(
+        AssetSlotConfig::untagged("Sound", &audio.sound_path, "Select sound...")
+            .with_play_state(audio.is_playing)
+            .with_icon(crate::ui::iris_bridge::icons::ICON_FOLDER),
+    )
+    .on_pick(|| {
+        pick_audio_file_path()
+            .into_iter()
+            .for_each(|path| apply_picked_audio_path(audio, path));
+    })
+    .on_play_toggle(|| {
+        audio.is_playing = !audio.is_playing;
+    });
+
+    fields::prop_f32(card, "Volume", &mut audio.volume, 0.0..=1.0, 0.02);
+    fields::prop_f32(card, "Pitch", &mut audio.pitch, 0.1..=10.0, 0.05);
+    if !is_2d_mode {
+        fields::prop_bool(card, "Spatial 3D Audio", &mut audio.is_spatial);
+    }
+    fields::prop_bool(card, "Looping", &mut audio.looping);
+    fields::prop_bool(card, "Play on Start", &mut audio.play_on_start);
+}
+
 /// Renders the declarative Audio Source component card into [`UiScope`],
 /// hiding the 3D spatial option when `is_2d_mode` is `true`.
 pub fn draw_audio_source_card_for_mode(
@@ -34,43 +66,19 @@ pub fn draw_audio_source_card_for_mode(
     is_2d_mode: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_audio::AudioSource>(
+    edit_component_section::<ae_audio::AudioSource>(
         scope,
         world,
         entity,
-        "AudioSource",
+        SectionDesc::new(
+            "AudioSourceCard",
+            "AudioSource",
+            "Audio Source",
+            "🔊",
+            Color::rgba(0.22, 0.74, 0.97, 1.0),
+        ),
         action_bus,
-        |s, audio| {
-            s.card_panel("AudioSourceCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "AudioSource",
-                    "Audio Source",
-                    "🔊",
-                    Color::rgba(0.22, 0.74, 0.97, 1.0),
-                ));
-                card.asset_slot_row(
-                    AssetSlotConfig::untagged("Sound:", &audio.sound_path, "Select sound...")
-                        .with_play_state(audio.is_playing)
-                        .with_icon(crate::ui::iris_bridge::icons::ICON_FOLDER),
-                )
-                .on_pick(|| {
-                    pick_audio_file_path()
-                        .into_iter()
-                        .for_each(|path| apply_picked_audio_path(audio, path));
-                })
-                .on_play_toggle(|| {
-                    audio.is_playing = !audio.is_playing;
-                });
-
-                card.prop_f32("Volume:", &mut audio.volume, 0.0..=1.0, 0.02);
-                card.prop_f32("Pitch:", &mut audio.pitch, 0.1..=10.0, 0.05);
-                if !is_2d_mode {
-                    card.prop_checkbox("Spatial 3D Audio", &mut audio.is_spatial);
-                }
-                card.prop_checkbox("Looping", &mut audio.looping);
-                card.prop_checkbox("Play on Start", &mut audio.play_on_start);
-            });
-        },
+        |card, audio| draw_audio_source_body(card, audio, is_2d_mode),
     );
 }
 
@@ -97,18 +105,24 @@ pub fn draw_audio_listener_card(
 ) {
     world
         .inspect::<ae_audio::AudioListener, _>(entity, |_listener| {
-            scope.card_panel("AudioListenerCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
+            draw_component_section(
+                scope,
+                SectionDesc::new(
+                    "AudioListenerCard",
                     "AudioListener",
                     "Audio Listener",
                     "👂",
                     Color::rgba(0.65, 0.55, 0.98, 1.0),
-                ));
-                card.label_desc(
-                    "AudioListenerDesc",
-                    "Active 3D spatial microphone & ear for scene audio.",
-                );
-            });
+                )
+                .resettable(false),
+                |card| {
+                    card.label_desc(
+                        "AudioListenerDesc",
+                        "Active 3D spatial microphone & ear for scene audio.",
+                    );
+                },
+                unit_audio_listener_reset,
+            );
         })
         .ok();
 }
@@ -116,6 +130,7 @@ pub fn draw_audio_listener_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_audio_source_render_and_in_place_mutation() {
@@ -144,11 +159,25 @@ mod tests {
             "Initial AudioSource render must not emit actions"
         );
 
-        let del_tag = UiScope::action_tag("AudioSource");
         assert!(
-            tree.iter().any(|(_, n)| n.tag == del_tag),
-            "AudioSource card must tag delete button with semantic delete tag"
+            tree.iter()
+                .any(|(_, n)| n.tag == section_menu_tag("AudioSource")),
+            "AudioSource card must tag section options menu"
         );
+        {
+            let mut menu_tree = UiTree::new();
+            let menu_root = menu_tree.create_root().expect("Menu root");
+            menu_tree.set_popup_tag_active(section_menu_tag("AudioSource"), true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, menu_root);
+            draw_audio_source_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("AudioSource")),
+                "AudioSource card must tag Remove Component inside options menu"
+            );
+            let _ = bus.drain().count();
+        }
 
         let has_pick = tree.iter().any(|(_, n)| {
             n.name.as_deref() == Some("AudioPickBtn") && n.role == WidgetRole::Button
@@ -237,10 +266,19 @@ mod tests {
         let mut bus = ActionBus::new();
         draw_audio_listener_card(&mut scope, &world, entity, &mut bus);
 
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.tag == section_menu_tag("AudioListener")),
+            "AudioListener card must tag section options menu"
+        );
+        tree.set_popup_tag_active(section_menu_tag("AudioListener"), true);
+        let mut menu_scope = UiScope::new(&mut tree, root);
+        draw_audio_listener_card(&mut menu_scope, &world, entity, &mut bus);
+
         let del_tag = UiScope::action_tag("AudioListener");
         assert!(
             tree.iter().any(|(_, n)| n.tag == del_tag),
-            "AudioListener card must tag delete button with semantic delete tag"
+            "AudioListener card must tag Remove Component inside options menu"
         );
     }
 

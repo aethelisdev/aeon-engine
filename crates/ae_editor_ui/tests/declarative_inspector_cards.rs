@@ -20,6 +20,7 @@ use ae_editor_ui::ui::iris_bridge::inspector::components::physics::{
 };
 use ae_editor_ui::ui::iris_bridge::inspector::components::rendering::draw_shape_card;
 use ae_editor_ui::ui::iris_bridge::inspector::components::ui_canvas::draw_ui_layout_group_card;
+use ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag;
 use irisui::prelude::*;
 
 #[test]
@@ -33,10 +34,21 @@ fn test_player_tag_card_declarative_structure() {
     let mut bus = ActionBus::new();
     draw_player_tag_card(&mut scope, &world, entity, &mut bus);
 
+    let menu_tag = section_menu_tag("PlayerTag");
+    assert!(
+        tree.iter().any(|(_, n)| n.tag == menu_tag),
+        "PlayerTag options menu must be tagged"
+    );
+    tree.set_popup_tag_active(menu_tag, true);
+    let mut menu_scope = UiScope::new(&mut tree, root);
+    draw_player_tag_card(&mut menu_scope, &world, entity, &mut bus);
     let has_delete = tree
         .iter()
         .any(|(_, n)| n.tag == UiScope::action_tag("PlayerTag"));
-    assert!(has_delete, "PlayerTag delete button must be tagged");
+    assert!(
+        has_delete,
+        "PlayerTag Remove Component item must be tagged inside menu"
+    );
 
     let has_desc = tree.iter().any(|(_, n)| {
         n.name.as_deref() == Some("PlayerTagDesc")
@@ -150,13 +162,23 @@ fn test_character_controller_card_declarative_structure() {
     let mut bus = ActionBus::new();
     draw_character_controller_card(&mut scope, &world, entity, &mut bus);
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("CharacterController"));
+    let menu_tag = section_menu_tag("CharacterController");
     assert!(
-        has_delete,
-        "CharacterController delete button must be tagged"
+        tree.iter().any(|(_, n)| n.tag == menu_tag),
+        "CharacterController options menu must be tagged"
     );
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_character_controller_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("CharacterController")),
+            "CharacterController Remove Component item must be tagged inside menu"
+        );
+    }
 
     let numeric_pills = tree
         .iter()
@@ -344,10 +366,23 @@ fn test_physics_material_card_declarative_structure() {
     let mut bus = ActionBus::new();
     draw_physics_material_card(&mut scope, &world, entity, &mut bus);
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("PhysicsMaterial"));
-    assert!(has_delete, "PhysicsMaterial delete button must be tagged");
+    let menu_tag = section_menu_tag("PhysicsMaterial");
+    assert!(
+        tree.iter().any(|(_, n)| n.tag == menu_tag),
+        "PhysicsMaterial options menu must be tagged"
+    );
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_physics_material_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("PhysicsMaterial")),
+            "PhysicsMaterial Remove Component item must be tagged inside menu"
+        );
+    }
 
     let has_combo = tree
         .iter()
@@ -394,10 +429,23 @@ fn test_audio_cards_declarative_structure() {
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
         draw_audio_source_card(&mut scope, &world, entity, &mut bus);
 
-        let has_delete = tree
-            .iter()
-            .any(|(_, n)| n.tag == UiScope::action_tag("AudioSource"));
-        assert!(has_delete, "AudioSource delete button must be tagged");
+        let menu_tag = section_menu_tag("AudioSource");
+        assert!(
+            tree.iter().any(|(_, n)| n.tag == menu_tag),
+            "AudioSource options menu must be tagged"
+        );
+        {
+            let mut menu_tree = UiTree::new();
+            menu_tree.set_popup_tag_active(menu_tag, true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+            draw_audio_source_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("AudioSource")),
+                "AudioSource Remove Component item must be tagged inside menu"
+            );
+        }
 
         let has_pick = tree.iter().any(|(_, n)| {
             n.name.as_deref() == Some("AudioPickBtn") && n.role == WidgetRole::Button
@@ -435,10 +483,22 @@ fn test_audio_cards_declarative_structure() {
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
         draw_audio_listener_card(&mut scope, &world, entity, &mut bus);
 
+        let menu_tag = section_menu_tag("AudioListener");
+        assert!(
+            tree.iter().any(|(_, n)| n.tag == menu_tag),
+            "AudioListener options menu must be tagged"
+        );
+        tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut tree, WidgetId::default());
+        draw_audio_listener_card(&mut menu_scope, &world, entity, &mut bus);
+
         let has_delete = tree
             .iter()
             .any(|(_, n)| n.tag == UiScope::action_tag("AudioListener"));
-        assert!(has_delete, "AudioListener delete button must be tagged");
+        assert!(
+            has_delete,
+            "AudioListener Remove Component item must be tagged inside menu"
+        );
 
         let has_desc = tree.iter().any(|(_, n)| {
             n.name.as_deref() == Some("AudioListenerDesc")
@@ -465,10 +525,23 @@ fn test_rigidbody_card_declarative_structure() {
     let mut bus = ActionBus::new();
     draw_rigidbody_card(&mut scope, &world, entity, &mut bus);
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("RigidBody"));
-    assert!(has_delete, "RigidBody delete button must be tagged");
+    let menu_tag = section_menu_tag("RigidBody");
+    assert!(
+        tree.iter().any(|(_, n)| n.tag == menu_tag),
+        "RigidBody options menu must be tagged"
+    );
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_rigidbody_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("RigidBody")),
+            "RigidBody Remove Component item must be tagged inside menu"
+        );
+    }
 
     let has_combo = tree
         .iter()
@@ -503,10 +576,23 @@ fn test_collider_card_declarative_structure() {
     let mut bus = ActionBus::new();
     draw_collider_card(&mut scope, &world, entity, &mut bus);
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("Collider"));
-    assert!(has_delete, "Collider delete button must be tagged");
+    let menu_tag = section_menu_tag("Collider");
+    assert!(
+        tree.iter().any(|(_, n)| n.tag == menu_tag),
+        "Collider options menu must be tagged"
+    );
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_collider_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("Collider")),
+            "Collider Remove Component item must be tagged inside menu"
+        );
+    }
 
     let has_shape_combo = tree
         .iter()

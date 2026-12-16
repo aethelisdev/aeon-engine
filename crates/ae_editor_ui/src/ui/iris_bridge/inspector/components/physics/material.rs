@@ -6,7 +6,9 @@
 //! Provides the declarative `PhysicsMaterial` inspector card implementing declarative UI rendering, surface type
 //! combobox with preset action button, and friction / restitution numeric controls with two-way data-binding.
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -43,53 +45,54 @@ pub const fn index_to_surface_type(idx: usize) -> ae_plugin_api::SurfaceType {
     }
 }
 
+fn draw_physics_material_body(card: &mut UiScope<'_>, m: &mut ae_plugin_api::PhysicsMaterial) {
+    card.prop_combobox_mapped_with_action(
+        "Surface Type",
+        surface_type_to_index(m.surface_type),
+        &[
+            "Default", "Metal", "Wood", "Stone", "Flesh", "Dirt", "Glass", "Rubber",
+        ],
+        "↺ Preset",
+        &mut m.surface_type,
+        index_to_surface_type,
+    )
+    .on_action(|| {
+        *m = ae_plugin_api::PhysicsMaterial::from_preset(m.surface_type);
+    });
+    fields::prop_f32(card, "Friction", &mut m.friction, 0.0..=100.0, 0.05);
+    fields::prop_f32(card, "Restitution", &mut m.restitution, 0.0..=1.0, 0.05);
+}
+
 /// Renders the declarative Physics Material component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Encapsulates the entire component card hierarchy, header descriptor, two-way bound surface type
-/// dropdown, in-place preset reset action, and friction/restitution numeric scrubbers.
+/// Encapsulates the collapsible section, options menu, two-way bound surface type dropdown,
+/// in-place preset reset action, and aligned friction/restitution numeric scrubbers.
 pub fn draw_physics_material_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::PhysicsMaterial>(
+    edit_component_section::<ae_plugin_api::PhysicsMaterial>(
         scope,
         world,
         entity,
-        "PhysicsMaterial",
+        SectionDesc::new(
+            "PhysicsMaterialCard",
+            "PhysicsMaterial",
+            "Physics Material",
+            "🧱",
+            Color::rgba(0.96, 0.62, 0.15, 1.0),
+        ),
         action_bus,
-        |s, m| {
-            s.card_panel("PhysicsMaterialCard", |card| {
-                card.card_header_desc(
-                    CardHeaderDescriptor::new("Physics Material")
-                        .icon("🧱")
-                        .color(Color::rgba(0.96, 0.62, 0.15, 1.0))
-                        .action("×", UiScope::action_tag("PhysicsMaterial")),
-                );
-                card.prop_combobox_mapped_with_action(
-                    "Surface Type:",
-                    surface_type_to_index(m.surface_type),
-                    &[
-                        "Default", "Metal", "Wood", "Stone", "Flesh", "Dirt", "Glass", "Rubber",
-                    ],
-                    "↺ Preset",
-                    &mut m.surface_type,
-                    index_to_surface_type,
-                )
-                .on_action(|| {
-                    *m = ae_plugin_api::PhysicsMaterial::from_preset(m.surface_type);
-                });
-                card.prop_f32("Friction:", &mut m.friction, 0.0..=100.0, 0.05);
-                card.prop_f32("Restitution:", &mut m.restitution, 0.0..=1.0, 0.05);
-            });
-        },
+        draw_physics_material_body,
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_physics_material_declarative_scope_renders_structure() {
@@ -106,10 +109,23 @@ mod tests {
         let mut bus = ActionBus::new();
         draw_physics_material_card(&mut scope, &world, entity, &mut bus);
 
-        let has_del = tree
+        let has_menu = tree
             .iter()
-            .any(|(_, n)| n.tag == UiScope::action_tag("PhysicsMaterial"));
-        assert!(has_del, "Delete button must be tagged");
+            .any(|(_, n)| n.tag == section_menu_tag("PhysicsMaterial"));
+        assert!(has_menu, "Options menu button must be tagged");
+        {
+            let mut menu_tree = UiTree::new();
+            let menu_root = WidgetId::default();
+            menu_tree.set_popup_tag_active(section_menu_tag("PhysicsMaterial"), true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, menu_root);
+            draw_physics_material_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("PhysicsMaterial")),
+                "Delete menu item must be tagged inside options popup"
+            );
+        }
 
         let has_preset = tree
             .iter()

@@ -706,7 +706,13 @@ mod tests {
             "LightCard must be rendered by pure pipeline"
         );
 
-        // Click delete button for RigidBody
+        // Open RigidBody section options menu and click Remove Component
+        let rb_menu = crate::ui::iris_bridge::inspector::section::section_menu_tag("RigidBody");
+        assert!(
+            tree.iter().any(|(_, n)| n.tag == rb_menu),
+            "RigidBodyCard must register options menu button"
+        );
+        tree.set_popup_tag_active(rb_menu, true);
         let delete_tag = UiScope::action_tag("RigidBody");
         tree.event_state.frame_clicked_tag = Some(delete_tag);
 

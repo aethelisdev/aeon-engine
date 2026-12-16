@@ -5,7 +5,9 @@
 //!
 //! Provides handlers for `🚶 Kinematic Character Controller` and `🎮 PlayerTag`.
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -48,66 +50,78 @@ const fn index_to_movement_mode(index: usize) -> ae_plugin_api::CharacterMovemen
     }
 }
 
+fn unit_player_tag_reset() {}
+
+fn draw_kcc_locomotion(scope: &mut UiScope<'_>, c: &mut ae_plugin_api::CharacterController) {
+    fields::prop_f32(
+        scope,
+        "Max Slope Angle",
+        &mut c.max_slope_climb_angle,
+        0.0..=89.9,
+        0.5,
+    );
+    fields::prop_f32(scope, "Step Height", &mut c.step_height, 0.0..=100.0, 0.02);
+    fields::prop_f32(scope, "Walk Speed", &mut c.walk_speed, 0.0..=500.0, 0.1);
+    fields::prop_f32(scope, "Sprint Speed", &mut c.sprint_speed, 0.0..=500.0, 0.1);
+    fields::prop_f32(scope, "Jump Speed", &mut c.jump_speed, 0.0..=500.0, 0.1);
+    fields::prop_f32(scope, "Gravity", &mut c.gravity, 0.0..=500.0, 0.25);
+    fields::prop_bool(scope, "Rotate To Move", &mut c.rotate_to_movement);
+}
+
+fn draw_character_controller_body(
+    card: &mut UiScope<'_>,
+    c: &mut ae_plugin_api::CharacterController,
+) {
+    fields::prop_combobox(
+        card,
+        "Mode",
+        movement_mode_to_index(c.movement_mode),
+        &[
+            "3D Camera Relative",
+            "2D Planar",
+            "2D Side Scroller",
+            "Manual (Script)",
+        ],
+        &mut c.movement_mode,
+        index_to_movement_mode,
+    );
+    fields::prop_f32(card, "Height", &mut c.height, 0.05..=1_000.0, 0.05);
+    fields::prop_f32(card, "Radius", &mut c.radius, 0.01..=500.0, 0.02);
+    fields::prop_f32(card, "Center Y", &mut c.center_y, -1_000.0..=1_000.0, 0.05);
+    fields::sub_foldout(card, "kcc3d_loco", "Locomotion & Slopes", true, |loco| {
+        draw_kcc_locomotion(loco, c);
+    });
+    card.status_pill(
+        "GroundedStatusPill",
+        "GroundedStatusText",
+        grounded_label(c.is_grounded),
+        grounded_color(card.theme(), c.is_grounded),
+    );
+}
+
 /// Renders the declarative Kinematic Character Controller component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Encapsulates capsule dimensions, movement mode, locomotion speeds/gravity,
-/// and grounded status indicator with zero intermediate variable plumbing.
+/// Encapsulates capsule dimensions, movement mode, collapsible locomotion/slope settings,
+/// and grounded status indicator with aligned field columns.
 pub fn draw_character_controller_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::CharacterController>(
+    edit_component_section::<ae_plugin_api::CharacterController>(
         scope,
         world,
         entity,
-        "CharacterController",
+        SectionDesc::new(
+            "CharacterControllerCard",
+            "CharacterController",
+            "Kinematic Character Controller",
+            "🚶",
+            Color::rgba(0.96, 0.30, 0.65, 1.0),
+        ),
         action_bus,
-        |s, c| {
-            s.card_panel("CharacterControllerCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "CharacterController",
-                    "Kinematic Character Controller",
-                    "🚶",
-                    Color::rgba(0.96, 0.30, 0.65, 1.0),
-                ));
-                card.prop_combobox_mapped_styled(
-                    "Mode:",
-                    movement_mode_to_index(c.movement_mode),
-                    &[
-                        "3D Camera Relative",
-                        "2D Planar",
-                        "2D Side Scroller",
-                        "Manual (Script)",
-                    ],
-                    ComboRowLayout::new(65.0, 128.0),
-                    &mut c.movement_mode,
-                    index_to_movement_mode,
-                );
-                card.prop_f32("Height:", &mut c.height, 0.05..=1_000.0, 0.05);
-                card.prop_f32("Radius:", &mut c.radius, 0.01..=500.0, 0.02);
-                card.prop_f32("Center Y:", &mut c.center_y, -1_000.0..=1_000.0, 0.05);
-                card.prop_f32(
-                    "Max Slope Angle:",
-                    &mut c.max_slope_climb_angle,
-                    0.0..=89.9,
-                    0.5,
-                );
-                card.prop_f32("Step Height:", &mut c.step_height, 0.0..=100.0, 0.02);
-                card.prop_f32("Walk Speed:", &mut c.walk_speed, 0.0..=500.0, 0.1);
-                card.prop_f32("Sprint Speed:", &mut c.sprint_speed, 0.0..=500.0, 0.1);
-                card.prop_f32("Jump Speed:", &mut c.jump_speed, 0.0..=500.0, 0.1);
-                card.prop_f32("Gravity:", &mut c.gravity, 0.0..=500.0, 0.25);
-                card.prop_checkbox("Rotate To Move", &mut c.rotate_to_movement);
-                card.status_pill(
-                    "GroundedStatusPill",
-                    "GroundedStatusText",
-                    grounded_label(c.is_grounded),
-                    grounded_color(card.theme(), c.is_grounded),
-                );
-            });
-        },
+        draw_character_controller_body,
     );
 }
 
@@ -122,21 +136,24 @@ pub fn draw_player_tag_card(
 ) {
     world
         .inspect::<ae_plugin_api::PlayerTag, _>(entity, |_tag| {
-            scope.card_panel("PlayerTagCard", |card| {
-                card.card_header_desc(UiScope::component_card_desc(
+            draw_component_section(
+                scope,
+                SectionDesc::new(
+                    "PlayerTagCard",
+                    "PlayerTag",
                     "PlayerTag",
                     "🎮",
                     Color::rgba(0.96, 0.62, 0.15, 1.0),
-                ));
-                card.label_desc(
-                    "PlayerTagDesc",
-                    "Designates this entity as the active Player target",
-                );
-                card.label_desc(
-                    "PlayerTagDescSub",
-                    "for gameplay logic and camera tracking.",
-                );
-            });
+                )
+                .resettable(false),
+                |card| {
+                    card.label_desc(
+                        "PlayerTagDesc",
+                        "Designates this entity as the active Player target.",
+                    );
+                },
+                unit_player_tag_reset,
+            );
         })
         .ok();
 }
@@ -144,6 +161,7 @@ pub fn draw_player_tag_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_player_tag_declarative_render() {
@@ -156,10 +174,19 @@ mod tests {
         let mut bus = ActionBus::new();
         draw_player_tag_card(&mut scope, &world, entity, &mut bus);
 
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.tag == section_menu_tag("PlayerTag")),
+            "PlayerTag card must tag its section options menu"
+        );
+        tree.set_popup_tag_active(section_menu_tag("PlayerTag"), true);
+        let mut menu_scope = UiScope::new(&mut tree, root);
+        draw_player_tag_card(&mut menu_scope, &world, entity, &mut bus);
+
         let del_tag = UiScope::action_tag("PlayerTag");
         assert!(
             tree.iter().any(|(_, n)| n.tag == del_tag),
-            "PlayerTag card must tag its delete button with semantic delete tag"
+            "PlayerTag card must tag Remove Component inside options menu"
         );
     }
 
@@ -181,10 +208,6 @@ mod tests {
         assert!(
             tree.has_node_named("PlayerTagDesc"),
             "PlayerTagDesc label must be present"
-        );
-        assert!(
-            tree.has_node_named("PlayerTagDescSub"),
-            "PlayerTagDescSub label must be present"
         );
     }
 
@@ -224,10 +247,19 @@ mod tests {
         let mut bus = ActionBus::new();
         draw_character_controller_card(&mut scope, &world, entity, &mut bus);
 
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.tag == section_menu_tag("CharacterController")),
+            "CharacterController card must tag its section options menu"
+        );
+        tree.set_popup_tag_active(section_menu_tag("CharacterController"), true);
+        let mut menu_scope = UiScope::new(&mut tree, root);
+        draw_character_controller_card(&mut menu_scope, &world, entity, &mut bus);
+
         let del_tag = UiScope::action_tag("CharacterController");
         assert!(
             tree.iter().any(|(_, n)| n.tag == del_tag),
-            "CharacterController card must tag its delete button with semantic delete tag"
+            "CharacterController card must tag Remove Component inside options menu"
         );
 
         let has_grounded_text = tree

@@ -88,10 +88,21 @@ fn test_lod_group_card_declarative_structure() {
     let mut bus = ActionBus::new();
     draw_lod_group_card(&mut scope, &world, entity, &mut bus);
 
+    let menu_tag = ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("LodGroup");
+    assert!(
+        tree.iter().any(|(_, n)| n.tag == menu_tag),
+        "LodGroup options menu must be tagged"
+    );
+    tree.set_popup_tag_active(menu_tag, true);
+    let mut menu_scope = UiScope::new(&mut tree, root);
+    draw_lod_group_card(&mut menu_scope, &world, entity, &mut bus);
     let has_delete = tree
         .iter()
         .any(|(_, n)| n.tag == UiScope::action_tag("LodGroup"));
-    assert!(has_delete, "LodGroup delete button must be tagged");
+    assert!(
+        has_delete,
+        "LodGroup Remove Component item must be tagged inside menu"
+    );
 
     let has_slots = tree.iter().any(|(_, n)| {
         n.name.as_deref() == Some("LodSlotsInfo")

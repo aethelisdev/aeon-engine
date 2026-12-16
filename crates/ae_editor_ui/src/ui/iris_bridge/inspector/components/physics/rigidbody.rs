@@ -8,7 +8,9 @@
 //! and paired component attachment with `Collider`.
 
 use crate::ui::iris_bridge::icons::ICON_GEAR;
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -35,48 +37,56 @@ pub const fn index_to_body_type(idx: usize) -> ae_plugin_api::RigidBodyType {
     }
 }
 
+fn draw_rigidbody_body(card: &mut UiScope<'_>, rb: &mut ae_plugin_api::RigidBody) {
+    fields::prop_combobox(
+        card,
+        "Body Type",
+        body_type_to_index(rb.body_type),
+        &["Dynamic", "Kinematic", "Static"],
+        &mut rb.body_type,
+        index_to_body_type,
+    );
+    fields::prop_f32(card, "Mass", &mut rb.mass, 0.001..=100_000.0, 0.1);
+    fields::prop_f32(
+        card,
+        "Gravity Scale",
+        &mut rb.gravity_scale,
+        -100.0..=100.0,
+        0.1,
+    );
+}
+
 /// Renders the declarative RigidBody component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Encapsulates the entire component card hierarchy, header descriptor, two-way bound body type dropdown,
-/// and mass/gravity numeric scrubbers with zero intermediate variable plumbing.
+/// Encapsulates the collapsible component section, options menu (`Reset` / `Remove Component`),
+/// two-way bound body type dropdown, and aligned mass/gravity numeric scrubbers.
 pub fn draw_rigidbody_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::RigidBody>(
+    edit_component_section::<ae_plugin_api::RigidBody>(
         scope,
         world,
         entity,
-        "RigidBody",
+        SectionDesc::new(
+            "RigidBodyCard",
+            "RigidBody",
+            "RigidBody",
+            "⚙",
+            Color::rgba(0.22, 0.74, 0.98, 1.0),
+        )
+        .atlas_icon(ICON_GEAR),
         action_bus,
-        |s, rb| {
-            s.card_panel("RigidBodyCard", |card| {
-                card.card_header_desc(
-                    CardHeaderDescriptor::new("RigidBody")
-                        .icon("⚙")
-                        .atlas_icon(ICON_GEAR)
-                        .color(Color::rgba(0.22, 0.74, 0.98, 1.0))
-                        .action("×", UiScope::action_tag("RigidBody")),
-                );
-                card.prop_combobox_mapped(
-                    "Type:",
-                    body_type_to_index(rb.body_type),
-                    &["Dynamic", "Kinematic", "Static"],
-                    &mut rb.body_type,
-                    index_to_body_type,
-                );
-                card.prop_f32("Mass:", &mut rb.mass, 0.001..=100_000.0, 0.1);
-                card.prop_f32("Gravity:", &mut rb.gravity_scale, -100.0..=100.0, 0.1);
-            });
-        },
+        draw_rigidbody_body,
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_rigidbody_declarative_scope_renders_gear_icon_and_chevron() {
@@ -106,9 +116,19 @@ mod tests {
             "Combobox must render chevron down when closed"
         );
 
+        let has_menu = tree
+            .iter()
+            .any(|(_, n)| n.tag == section_menu_tag("RigidBody"));
+        assert!(has_menu, "RigidBody section options menu must be tagged");
+        tree.set_popup_tag_active(section_menu_tag("RigidBody"), true);
+        let mut menu_scope = UiScope::new(&mut tree, WidgetId::default());
+        draw_rigidbody_card(&mut menu_scope, &world, entity, &mut bus);
         let del_tag = UiScope::action_tag("RigidBody");
         let has_del = tree.iter().any(|(_, n)| n.tag == del_tag);
-        assert!(has_del, "RigidBody delete button must be tagged");
+        assert!(
+            has_del,
+            "RigidBody Remove Component item must be tagged inside menu"
+        );
     }
 
     #[test]
@@ -205,15 +225,15 @@ mod tests {
         let mut bus = ActionBus::new();
         draw_rigidbody_card(&mut scope, &world, entity, &mut bus);
 
-        let has_mass_label = tree.iter().any(|(_, n)| {
-            n.name.as_deref() == Some("NumLbl") && n.text.as_deref() == Some("Mass:")
-        });
-        assert!(has_mass_label, "Must render Mass: label");
+        let has_mass_label = tree
+            .iter()
+            .any(|(_, n)| n.name.as_deref() == Some("NumLbl") && n.text.as_deref() == Some("Mass"));
+        assert!(has_mass_label, "Must render Mass label");
 
         let has_gravity_label = tree.iter().any(|(_, n)| {
-            n.name.as_deref() == Some("NumLbl") && n.text.as_deref() == Some("Gravity:")
+            n.name.as_deref() == Some("NumLbl") && n.text.as_deref() == Some("Gravity Scale")
         });
-        assert!(has_gravity_label, "Must render Gravity: label");
+        assert!(has_gravity_label, "Must render Gravity Scale label");
 
         let has_combo_pill = tree
             .iter()
@@ -228,8 +248,8 @@ mod tests {
         for (_, pill) in numeric_pills {
             assert_eq!(
                 pill.style.width,
-                Some(48.0),
-                "NumericDrag pill must default to 48.0 width"
+                Some(crate::ui::iris_bridge::inspector::fields::INSPECTOR_CONTROL_WIDTH),
+                "NumericDrag pill must align to INSPECTOR_CONTROL_WIDTH"
             );
         }
     }

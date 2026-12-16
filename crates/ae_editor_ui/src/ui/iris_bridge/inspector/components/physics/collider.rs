@@ -7,7 +7,10 @@
 //! selection (`Capsule`, `Box`, `Sphere`, `Trimesh`, `Convex Hull`), dynamic dimension
 //! scalar drag bindings, sensor toggle, and default component attachment.
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::icons::ICON_WIREFRAME;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -47,20 +50,23 @@ pub const fn index_to_shape(idx: usize) -> ae_plugin_api::ColliderShape {
 /// Renders numeric property scrubbers for a box collider's 3D half-extents.
 #[inline]
 fn draw_box_collider_fields(card: &mut UiScope<'_>, half_extents: &mut [f32; 3]) {
-    card.prop_f32(
-        "Half Extent X:",
+    fields::prop_f32(
+        card,
+        "Half Extent X",
         &mut half_extents[0],
         0.001..=10_000.0,
         0.05,
     );
-    card.prop_f32(
-        "Half Extent Y:",
+    fields::prop_f32(
+        card,
+        "Half Extent Y",
         &mut half_extents[1],
         0.001..=10_000.0,
         0.05,
     );
-    card.prop_f32(
-        "Half Extent Z:",
+    fields::prop_f32(
+        card,
+        "Half Extent Z",
         &mut half_extents[2],
         0.001..=10_000.0,
         0.05,
@@ -70,7 +76,7 @@ fn draw_box_collider_fields(card: &mut UiScope<'_>, half_extents: &mut [f32; 3])
 /// Renders numeric property scrubber for a sphere collider's radius.
 #[inline]
 fn draw_sphere_collider_fields(card: &mut UiScope<'_>, radius: &mut f32) {
-    card.prop_f32("Radius:", radius, 0.001..=10_000.0, 0.05);
+    fields::prop_f32(card, "Radius", radius, 0.001..=10_000.0, 0.05);
 }
 
 /// Renders numeric property scrubbers for a capsule collider's height, radius, and vertical offset.
@@ -81,9 +87,9 @@ fn draw_capsule_collider_fields(
     radius: &mut f32,
     center_y: &mut f32,
 ) {
-    card.prop_f32("Half Height:", half_height, 0.001..=10_000.0, 0.05);
-    card.prop_f32("Radius:", radius, 0.001..=10_000.0, 0.05);
-    card.prop_f32("Center Y:", center_y, -10_000.0..=10_000.0, 0.05);
+    fields::prop_f32(card, "Half Height", half_height, 0.001..=10_000.0, 0.05);
+    fields::prop_f32(card, "Radius", radius, 0.001..=10_000.0, 0.05);
+    fields::prop_f32(card, "Center Y", center_y, -10_000.0..=10_000.0, 0.05);
 }
 
 #[must_use]
@@ -114,6 +120,48 @@ fn shape_from_index_for_entity(
     }
 }
 
+fn draw_collider_shape_fields(card: &mut UiScope<'_>, shape: &mut ae_plugin_api::ColliderShape) {
+    match shape {
+        ae_plugin_api::ColliderShape::Box { half_extents } => {
+            draw_box_collider_fields(card, half_extents);
+        }
+        ae_plugin_api::ColliderShape::Sphere { radius } => {
+            draw_sphere_collider_fields(card, radius);
+        }
+        ae_plugin_api::ColliderShape::Capsule {
+            half_height,
+            radius,
+            center_y,
+        } => draw_capsule_collider_fields(card, half_height, radius, center_y),
+        ae_plugin_api::ColliderShape::Trimesh => {
+            card.label_desc("TrimeshHint", "Trimesh (Auto from Mesh)");
+        }
+        ae_plugin_api::ColliderShape::ConvexHull => {
+            card.label_desc("ConvexHullHint", "Convex Hull (Auto from Mesh)");
+        }
+    }
+}
+
+fn draw_collider_body(
+    card: &mut UiScope<'_>,
+    c: &mut ae_plugin_api::Collider,
+    bounds: Option<ae_plugin_api::BoundingBox>,
+    kcc: Option<ae_plugin_api::CharacterController>,
+) {
+    fields::prop_combobox(
+        card,
+        "Shape",
+        shape_to_index(c.shape),
+        &["Capsule", "Box", "Sphere", "Trimesh", "Convex Hull"],
+        &mut c.shape,
+        |idx| shape_from_index_for_entity(idx, bounds, kcc),
+    );
+    draw_collider_shape_fields(card, &mut c.shape);
+    fields::prop_f32(card, "Friction", &mut c.friction, 0.0..=2.0, 0.02);
+    fields::prop_f32(card, "Restitution", &mut c.restitution, 0.0..=1.0, 0.02);
+    fields::prop_bool(card, "Is Sensor", &mut c.is_sensor);
+}
+
 fn draw_collider_card_with_context(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -122,56 +170,20 @@ fn draw_collider_card_with_context(
     kcc: Option<ae_plugin_api::CharacterController>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::Collider>(
+    edit_component_section::<ae_plugin_api::Collider>(
         scope,
         world,
         entity,
-        "Collider",
+        SectionDesc::new(
+            "ColliderCard",
+            "Collider",
+            "Collider",
+            "🛡",
+            Color::rgba(0.20, 0.88, 0.45, 1.0),
+        )
+        .atlas_icon(ICON_WIREFRAME),
         action_bus,
-        |s, c| {
-            s.card_panel("ColliderCard", |card| {
-                card.card_header_desc(
-                    CardHeaderDescriptor::new("Collider")
-                        .icon("🛡")
-                        .atlas_icon(crate::ui::iris_bridge::icons::ICON_WIREFRAME)
-                        .color(Color::rgba(0.20, 0.88, 0.45, 1.0))
-                        .action("×", UiScope::action_tag("Collider")),
-                );
-                card.prop_combobox_mapped(
-                    "Shape:",
-                    shape_to_index(c.shape),
-                    &["Capsule", "Box", "Sphere", "Trimesh", "Convex Hull"],
-                    &mut c.shape,
-                    |idx| shape_from_index_for_entity(idx, bounds, kcc),
-                );
-
-                match &mut c.shape {
-                    ae_plugin_api::ColliderShape::Box { half_extents } => {
-                        draw_box_collider_fields(card, half_extents);
-                    }
-                    ae_plugin_api::ColliderShape::Sphere { radius } => {
-                        draw_sphere_collider_fields(card, radius);
-                    }
-                    ae_plugin_api::ColliderShape::Capsule {
-                        half_height,
-                        radius,
-                        center_y,
-                    } => {
-                        draw_capsule_collider_fields(card, half_height, radius, center_y);
-                    }
-                    ae_plugin_api::ColliderShape::Trimesh => {
-                        card.label("Trimesh (Auto from Mesh)");
-                    }
-                    ae_plugin_api::ColliderShape::ConvexHull => {
-                        card.label("Convex Hull (Auto from Mesh)");
-                    }
-                }
-
-                card.prop_f32("Friction:", &mut c.friction, 0.0..=2.0, 0.02);
-                card.prop_f32("Restitution:", &mut c.restitution, 0.0..=1.0, 0.02);
-                card.prop_checkbox("Is Sensor (Trigger)", &mut c.is_sensor);
-            });
-        },
+        |card, c| draw_collider_body(card, c, bounds, kcc),
     );
 }
 
@@ -201,6 +213,7 @@ pub fn draw_collider_card(
 mod tests {
     use super::*;
     use crate::ui::iris_bridge::icons::ICON_WIREFRAME;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_collider_declarative_scope_renders_wireframe_and_chevron() {
@@ -236,10 +249,19 @@ mod tests {
             "Collider Shape combobox must render chevron down when closed"
         );
 
+        let has_menu = tree
+            .iter()
+            .any(|(_, n)| n.tag == section_menu_tag("Collider"));
+        assert!(has_menu, "Collider options menu must be tagged");
+        tree.set_popup_tag_active(section_menu_tag("Collider"), true);
+        {
+            let mut menu_scope = UiScope::new(&mut tree, root);
+            draw_collider_card(&mut menu_scope, &world, entity, &mut bus);
+        }
         let del_tag = UiScope::action_tag("Collider");
         assert!(
             tree.iter().any(|(_, n)| n.tag == del_tag),
-            "Collider delete button must be tagged"
+            "Collider Remove Component item must be tagged inside menu"
         );
     }
 
@@ -397,7 +419,7 @@ mod tests {
         let tag = {
             let mut scope = UiScope::new(&mut tree, root);
             draw_collider_card(&mut scope, &world, entity, &mut bus);
-            scope.tag_for("Is Sensor (Trigger)")
+            scope.tag_for("Is Sensor")
         };
         assert!(bus.is_empty());
         assert!(

@@ -5,7 +5,9 @@
 //!
 //! Provides inspection and distance threshold visualization for `📊 LodGroup` components.
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -22,69 +24,70 @@ pub const fn lod_slots_text(has_lod1: bool, has_lod2: bool) -> &'static str {
     }
 }
 
+fn draw_lod_group_body(card: &mut UiScope<'_>, lod: &mut ae_plugin_api::LodGroup) {
+    card.label_styled_passive(
+        "LodSlotsInfo",
+        lod_slots_text(lod.lod_1.is_some(), lod.lod_2.is_some()),
+        10.5,
+        card.theme().text_primary,
+        TextAlign::Left,
+        Style::new().height(20.0),
+    );
+    card.label_number_desc(
+        "LodThresh1Lbl",
+        NumberLabelDescriptor::new("LOD 0 ➔ 1 Distance: ", lod.threshold_1 as f64, " m")
+            .color(card.theme().text_muted),
+    );
+    fields::prop_f32(
+        card,
+        "LOD 0 ➔ 1 (m)",
+        &mut lod.threshold_1,
+        1.0..=100.0,
+        0.5,
+    );
+    card.label_number_desc(
+        "LodThresh2Lbl",
+        NumberLabelDescriptor::new("LOD 1 ➔ 2 Distance: ", lod.threshold_2 as f64, " m")
+            .color(card.theme().text_muted),
+    );
+    fields::prop_f32(
+        card,
+        "LOD 1 ➔ 2 (m)",
+        &mut lod.threshold_2,
+        5.0..=200.0,
+        1.0,
+    );
+}
+
 /// Renders the declarative Level of Detail (LOD) Group component card with slots and distance thresholds.
 ///
-/// Modifies `threshold_1` and `threshold_2` in-place via [`UiScope::prop_f32`] with zero heap allocations.
+/// Modifies `threshold_1` and `threshold_2` in-place via aligned [`fields::prop_f32`] with zero heap allocations.
 pub fn draw_lod_group_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::LodGroup>(
+    edit_component_section::<ae_plugin_api::LodGroup>(
         scope,
         world,
         entity,
-        "LodGroup",
+        SectionDesc::new(
+            "LodGroupCard",
+            "LodGroup",
+            "LOD Group",
+            "📊",
+            Color::rgba(0.20, 0.85, 0.65, 1.0),
+        ),
         action_bus,
-        |s, lod| {
-            s.card_panel("LodGroupCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "LodGroup",
-                    "LOD Group",
-                    "📊",
-                    Color::rgba(0.20, 0.85, 0.65, 1.0),
-                ));
-                card.label_styled_passive(
-                    "LodSlotsInfo",
-                    lod_slots_text(lod.lod_1.is_some(), lod.lod_2.is_some()),
-                    10.5,
-                    card.theme().text_primary,
-                    TextAlign::Left,
-                    Style::new().height(20.0),
-                );
-
-                card.label_number_desc(
-                    "LodThresh1Lbl",
-                    NumberLabelDescriptor::new(
-                        "LOD 0 ➔ 1 Distance: ",
-                        lod.threshold_1 as f64,
-                        " m",
-                    )
-                    .color(card.theme().text_muted),
-                );
-
-                card.prop_f32("LOD 0 ➔ 1 (m):", &mut lod.threshold_1, 1.0..=100.0, 0.5);
-
-                card.label_number_desc(
-                    "LodThresh2Lbl",
-                    NumberLabelDescriptor::new(
-                        "LOD 1 ➔ 2 Distance: ",
-                        lod.threshold_2 as f64,
-                        " m",
-                    )
-                    .color(card.theme().text_muted),
-                );
-
-                card.prop_f32("LOD 1 ➔ 2 (m):", &mut lod.threshold_2, 5.0..=200.0, 1.0);
-            });
-        },
+        draw_lod_group_body,
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_lod_group_card_render_tag() {
@@ -98,10 +101,19 @@ mod tests {
         draw_lod_group_card(&mut scope, &world, entity, &mut bus);
         assert!(bus.is_empty());
 
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.tag == section_menu_tag("LodGroup")),
+            "LodGroup card must tag its options menu"
+        );
+        tree.set_popup_tag_active(section_menu_tag("LodGroup"), true);
+        let mut menu_scope = UiScope::new(&mut tree, root);
+        draw_lod_group_card(&mut menu_scope, &world, entity, &mut bus);
+
         let del_tag = UiScope::action_tag("LodGroup");
         assert!(
             tree.iter().any(|(_, n)| n.tag == del_tag),
-            "LodGroup card must tag its delete button"
+            "LodGroup card must tag Remove Component inside options menu"
         );
     }
 
