@@ -223,20 +223,7 @@ impl SimulationHost {
     ) -> FixedStepTimings {
         #[cfg(feature = "2d")]
         if render.is_2d() {
-            let mut cmd_scratch = EntityCommandBuffer::new();
-            let paused = self.is_simulation_paused();
-            let (physics_ms, fixed_script_ms, _outcome) = self.physics_2d.step_fixed_frame(
-                core,
-                &mut self.script_manager,
-                &mut self.state_manager,
-                run_play_simulation,
-                paused,
-                &mut cmd_scratch,
-            );
-            return FixedStepTimings {
-                physics_ms,
-                fixed_script_ms,
-            };
+            return self.step_fixed_physics_2d(core, &render.asset_manager, run_play_simulation);
         }
 
         let mut timings = FixedStepTimings::default();
@@ -262,6 +249,61 @@ impl SimulationHost {
             }
         }
         timings
+    }
+
+    /// Runs accumulated fixed-timestep 2D physics and `FixedUpdate` script scopes cleanly.
+    #[cfg(feature = "2d")]
+    pub fn step_fixed_physics_2d(
+        &mut self,
+        core: &mut CoreWorld,
+        asset_manager: &ae_renderer::asset::AssetManager,
+        run_play_simulation: bool,
+    ) -> FixedStepTimings {
+        let mut cmd_scratch = EntityCommandBuffer::new();
+        let paused = self.is_simulation_paused();
+        self.sprite_bridge.begin_script_scope(
+            &core.world,
+            asset_manager,
+            self.script_manager.extensions_mut(),
+        );
+        self.audio_bridge
+            .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
+        #[cfg(all(feature = "scripting", feature = "ui"))]
+        self.ui_bridge.begin_script_scope(
+            &core.world,
+            &self.ui_runtime,
+            self.script_manager.extensions_mut(),
+        );
+        let (physics_ms, fixed_script_ms, _outcome) = self.physics_2d.step_fixed_frame(
+            core,
+            &mut self.script_manager,
+            &mut self.state_manager,
+            run_play_simulation,
+            paused,
+            &mut cmd_scratch,
+        );
+        self.audio_bridge.end_script_scope(
+            &mut self.audio_manager,
+            &mut self.script_manager,
+            false,
+        );
+        #[cfg(all(feature = "scripting", feature = "ui"))]
+        self.ui_bridge.end_script_scope(
+            &mut core.world,
+            &mut self.ui_runtime,
+            &mut self.script_manager,
+            false,
+        );
+        self.sprite_bridge.end_script_scope(
+            &mut core.world,
+            self.active_vfs.as_ref(),
+            &mut self.script_manager,
+            true,
+        );
+        FixedStepTimings {
+            physics_ms,
+            fixed_script_ms,
+        }
     }
 
     pub(super) fn run_single_fixed_physics_step(

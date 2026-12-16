@@ -6,12 +6,18 @@
 //! to Rhai and WebAssembly scripts via [`ae_scripting::UiReadCache`] and
 //! [`ae_scripting::UiScriptCommand`].
 
+/// Headless `UiReadCache` population and FIFO `UiScriptCommand` execution bridge.
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub mod apply;
+/// Stateful per-frame UI scripting coordinator bridging ECS runtime state and `ScriptManager`.
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub mod bridge;
+/// Authoritative Play-session runtime UI subsystem state (`UiRuntimeState`).
 #[cfg(feature = "ui")]
 pub mod runtime;
+/// Headless read-cache extraction syncing runtime UI state into [`ae_scripting::UiReadCache`].
+#[cfg(all(feature = "scripting", feature = "ui"))]
+pub mod snapshot;
 
 #[cfg(all(
     test,
@@ -23,8 +29,10 @@ pub mod runtime;
 mod parity_tests;
 
 #[cfg(all(feature = "scripting", feature = "ui"))]
-pub use apply::{apply_ui_commands, populate_ui_read_cache};
+pub use apply::apply_ui_commands;
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use bridge::UiScriptBridge;
 #[cfg(feature = "ui")]
 pub use runtime::UiRuntimeState;
+#[cfg(all(feature = "scripting", feature = "ui"))]
+pub use snapshot::populate_ui_read_cache;

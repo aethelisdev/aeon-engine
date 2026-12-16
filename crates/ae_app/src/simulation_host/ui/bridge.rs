@@ -5,8 +5,9 @@
 //! FIFO [`UiScriptCommand`] flushing onto [`UiRuntimeState`], and queued [`UiScriptEvent`]
 //! callback dispatch.
 
-use super::apply::{apply_ui_commands, populate_ui_read_cache};
+use super::apply::apply_ui_commands;
 use super::runtime::UiRuntimeState;
+use super::snapshot::populate_ui_read_cache;
 use ae_ecs::World;
 use ae_scripting::{
     ExtensionReadRegistry, ScriptManager, ScriptTickInputs, UiReadCache, UiScriptCommand,
@@ -83,7 +84,7 @@ impl UiScriptBridge {
             UiScriptEvent::target_entity_bits,
             dt,
         );
-        self.end_script_scope(inputs.world, runtime, script_manager, false);
+        self.end_script_scope(inputs.world, runtime, script_manager, true);
     }
 
     /// Resets transient runtime UI state and clears cached script read state on Edit/Play switches.

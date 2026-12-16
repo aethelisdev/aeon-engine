@@ -39,13 +39,13 @@ impl SimulationHost {
         let pause_action = core
             .resources
             .get::<GameplayConfig>()
-            .map_or_else(|| "Pause".to_string(), |c| c.pause_action.clone());
+            .map_or("Pause", |c| c.pause_action.as_str());
         let (was_paused, is_paused) = step_play_state_and_pause(
             &mut self.state_manager,
             &mut core.world,
             &mut core.event_bus,
             &core.input,
-            &pause_action,
+            pause_action,
             core.time.delta_time,
         );
 
@@ -345,42 +345,18 @@ impl SimulationHost {
                 false,
             );
             #[cfg(all(feature = "scripting", feature = "ui"))]
-            {
-                self.ui_bridge.end_script_scope(
-                    &mut core.world,
-                    &mut self.ui_runtime,
-                    &mut self.script_manager,
-                    false,
-                );
-                let step_dt = core.time.delta_time;
-                if !self.ui_runtime.pending_script_events.is_empty() {
-                    let ui_events = std::mem::take(&mut self.ui_runtime.pending_script_events);
-                    let world_ptr = &mut core.world;
-                    self.script_manager.dispatch_extension_hooks(
-                        &mut ScriptTickInputs {
-                            world: world_ptr,
-                            physics: None,
-                            input: Some(&core.input),
-                            event_bus: &mut core.event_bus,
-                            platform: None,
-                        },
-                        &ui_events,
-                        ae_scripting::UiScriptEvent::target_entity_bits,
-                        step_dt,
-                    );
-                    self.ui_bridge.end_script_scope(
-                        &mut core.world,
-                        &mut self.ui_runtime,
-                        &mut self.script_manager,
-                        false,
-                    );
-                }
-            }
+            self.step_ui_after_variable_scripts(core, render);
+            #[cfg(all(not(feature = "scripting"), feature = "ui"))]
+            self.ui_runtime
+                .step_frame(&mut core.world, core.time.delta_time);
+            #[cfg(all(feature = "scripting", feature = "ui"))]
+            self.drain_ui_feedback_to_audio();
             self.last_script_debug_lines = self.script_manager.take_debug_line_vertices();
+        } else {
+            #[cfg(feature = "ui")]
+            self.ui_runtime
+                .step_frame(&mut core.world, core.time.delta_time);
         }
-        #[cfg(feature = "ui")]
-        self.ui_runtime
-            .step_animations(&mut core.world, core.time.delta_time);
         if !self.animator_pipeline.assets.montages().is_empty()
             || core
                 .world
@@ -547,5 +523,88 @@ impl SimulationHost {
         update_hierarchy_transforms(&mut core.world);
         self.physics_sync_dirty = true;
         Ok(result)
+    }
+
+    #[cfg(all(feature = "scripting", feature = "ui"))]
+    fn step_ui_after_variable_scripts(&mut self, core: &mut CoreWorld, render: &mut RenderHost) {
+        const MAX_UI_HOOK_WAVES: usize = 4;
+        self.ui_bridge.end_script_scope(
+            &mut core.world,
+            &mut self.ui_runtime,
+            &mut self.script_manager,
+            true,
+        );
+        let step_dt = core.time.delta_time;
+        self.ui_runtime.step_frame(&mut core.world, step_dt);
+
+        let vfs_ref = self.active_vfs.as_deref();
+        let asset_manager = &mut render.asset_manager;
+        let render_state = &render.render_state;
+        for _ in 0..MAX_UI_HOOK_WAVES {
+            if self.ui_runtime.pending_script_events.is_empty() {
+                break;
+            }
+            let ui_events = std::mem::take(&mut self.ui_runtime.pending_script_events);
+            self.sprite_bridge.begin_script_scope(
+                &core.world,
+                asset_manager,
+                self.script_manager.extensions_mut(),
+            );
+            self.audio_bridge
+                .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
+            self.ui_bridge.begin_script_scope(
+                &core.world,
+                &self.ui_runtime,
+                self.script_manager.extensions_mut(),
+            );
+            {
+                let mut platform = AppScriptPlatformExecutor {
+                    audio_manager: &mut self.audio_manager,
+                    vfs: vfs_ref,
+                    asset_manager,
+                    render_state,
+                    cursor_lock_out: &mut self.pending_cursor_lock,
+                };
+                self.script_manager.dispatch_extension_hooks(
+                    &mut ScriptTickInputs {
+                        world: &mut core.world,
+                        physics: self.physics_world.as_mut(),
+                        input: Some(&core.input),
+                        event_bus: &mut core.event_bus,
+                        platform: Some(&mut platform),
+                    },
+                    &ui_events,
+                    ae_scripting::UiScriptEvent::target_entity_bits,
+                    step_dt,
+                );
+            }
+            self.audio_bridge.end_script_scope(
+                &mut self.audio_manager,
+                &mut self.script_manager,
+                false,
+            );
+            self.sprite_bridge.end_script_scope(
+                &mut core.world,
+                self.active_vfs.as_ref(),
+                &mut self.script_manager,
+                false,
+            );
+            self.ui_bridge.end_script_scope(
+                &mut core.world,
+                &mut self.ui_runtime,
+                &mut self.script_manager,
+                true,
+            );
+        }
+        self.ui_runtime.pending_script_events.clear();
+    }
+
+    #[cfg(feature = "ui")]
+    fn drain_ui_feedback_to_audio(&mut self) {
+        for ev in self.ui_runtime.feedback_queue.drain() {
+            if let ae_ui::core::traits::UiFeedbackEvent::PlaySound { cue, volume, .. } = ev {
+                let _ = self.audio_manager.play_one_shot(&cue, volume, 1.0);
+            }
+        }
     }
 }

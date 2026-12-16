@@ -10,12 +10,18 @@ use ae_ecs::World;
 use ae_plugin_api::{UiCanvas, UiLayoutDirection, UiRect};
 #[cfg(feature = "scripting")]
 use ae_scripting::UiScriptEvent;
-use ae_ui::core::layout_solver::{SolvedCanvasLayout, UiLayoutSolveContext};
-use ae_ui::prelude::{
-    MonospaceMockTextMeasurer, SafeAreaInsets, UiActionGraphExecutor, UiAnimClipAsset,
-    UiAnimPlayer, UiBindingEngine, UiDirtyTracker, UiFeedbackQueue, UiFocusManager, UiLayerStack,
-    UiLayoutSolver, UiLocalizationManager, UiScreenFlowController, UiStyleEngine, UiThemeAsset,
-    UiWidgetRegistry, register_atomic_widgets,
+use ae_ui::core::dirty::UiDirtyTracker;
+use ae_ui::core::layout_solver::{SolvedCanvasLayout, UiLayoutSolveContext, UiLayoutSolver};
+use ae_ui::core::reflection::UiWidgetRegistry;
+use ae_ui::core::traits::{MonospaceMockTextMeasurer, UiFeedbackQueue};
+use ae_ui::flow::{
+    UiActionGraphExecutor, UiFocusManager, UiLayerStack, UiScreenFlowController,
+    UiScreenLifecycleEvent,
+};
+use ae_ui::prelude::{SafeAreaInsets, register_atomic_widgets};
+use ae_ui::reactive::{
+    UiAnimClipAsset, UiAnimPlayer, UiBindingEngine, UiLocalizationManager, UiStyleEngine,
+    UiThemeAsset,
 };
 use std::collections::BTreeMap;
 
@@ -42,10 +48,14 @@ pub struct UiRuntimeState {
     pub dirty_tracker: UiDirtyTracker,
     /// Most recent solved UI canvas geometry snapshot used for focus and hit validation.
     pub layout: SolvedCanvasLayout,
+    /// Indicates [`Self::layout`] needs re-solving before focus or geometry queries.
+    pub layout_dirty: bool,
     /// Taffy-backed UI layout solver.
     pub layout_solver: UiLayoutSolver,
     /// Default CPU text measurer used when solving headless layouts.
     pub text_measurer: MonospaceMockTextMeasurer,
+    /// Accessibility / preference flag snapping UI timelines and ScreenFlow transitions.
+    pub reduce_motion: bool,
     /// Queued audio/haptic cues produced by action rules.
     pub feedback_queue: UiFeedbackQueue,
     /// Default logical viewport bounds used by headless layout solves when unconfigured.
@@ -54,6 +64,8 @@ pub struct UiRuntimeState {
     pub anim_clips: BTreeMap<String, UiAnimClipAsset>,
     /// Playing animation timeline cursors keyed by `(entity_bits, clip_name)`.
     pub active_anims: BTreeMap<(u64, String), UiAnimPlayer>,
+    /// Fired timeline event markers `(entity_bits, event_name, payload)` collected this frame.
+    pub recorded_anim_events: Vec<(u64, String, String)>,
     /// Loaded no-code `.aeuiaction` graph executor.
     pub action_executor: UiActionGraphExecutor,
     /// Custom action triggers `(entity_bits, action_name)` recorded this session.
@@ -96,12 +108,15 @@ impl UiRuntimeState {
             widget_registry,
             dirty_tracker: UiDirtyTracker::new(),
             layout: SolvedCanvasLayout::default(),
+            layout_dirty: true,
             layout_solver: UiLayoutSolver::new(),
             text_measurer: MonospaceMockTextMeasurer::default(),
+            reduce_motion: false,
             feedback_queue: UiFeedbackQueue::default(),
             default_viewport_rect: UiRect::new(0.0, 0.0, 1280.0, 720.0),
             anim_clips: BTreeMap::new(),
             active_anims: BTreeMap::new(),
+            recorded_anim_events: Vec::new(),
             action_executor: UiActionGraphExecutor::new(),
             recorded_action_triggers: Vec::new(),
             #[cfg(feature = "scripting")]
@@ -123,6 +138,7 @@ impl UiRuntimeState {
             .collect();
         canvases.sort_by_key(|e| e.to_bits().get());
         let Some(canvas_ent) = canvases.into_iter().next() else {
+            self.layout_dirty = false;
             return;
         };
         let ctx = UiLayoutSolveContext {
@@ -133,18 +149,83 @@ impl UiRuntimeState {
             text_measurer: &self.text_measurer,
         };
         self.layout = self.layout_solver.solve_canvas(world, canvas_ent, &ctx);
+        self.layout_dirty = false;
+    }
+
+    /// Ensures [`Self::layout`] reflects current `world` geometry if empty or invalidated.
+    pub fn ensure_layout_solved(&mut self, world: &World) {
+        if self.layout.is_empty() || self.layout_dirty {
+            self.solve_primary_canvas(world);
+        }
+    }
+
+    /// Advances ScreenFlow transitions, active timelines, and lifecycle events for one frame.
+    pub fn step_frame(&mut self, world: &mut World, dt_sec: f32) {
+        let flow_events = self
+            .screen_flow
+            .as_mut()
+            .map(|flow| flow.step(dt_sec, self.reduce_motion))
+            .unwrap_or_default();
+        self.push_screen_lifecycle_events(world, flow_events);
+        self.step_animations(world, dt_sec);
+    }
+
+    /// Translates ScreenFlow lifecycle transitions into queued script events when scripting is active.
+    pub fn push_screen_lifecycle_events(
+        &mut self,
+        world: &World,
+        events: Vec<UiScreenLifecycleEvent>,
+    ) {
+        #[cfg(not(feature = "scripting"))]
+        let _ = (world, events);
+
+        #[cfg(feature = "scripting")]
+        {
+            if events.is_empty() {
+                return;
+            }
+            let mut listeners: Vec<u64> = world
+                .query::<(ae_ecs::Entity, &ae_plugin_api::ScriptStack)>()
+                .iter()
+                .map(|(e, _)| e.to_bits().get())
+                .collect();
+            listeners.sort_unstable();
+            for ev in events {
+                let (route, entered) = match ev {
+                    UiScreenLifecycleEvent::Activated { screen_id } => (screen_id, true),
+                    UiScreenLifecycleEvent::Deactivated { screen_id } => (screen_id, false),
+                    UiScreenLifecycleEvent::PreloadRequested { .. }
+                    | UiScreenLifecycleEvent::UnloadRequested { .. } => continue,
+                };
+                for &listener_entity_bits in &listeners {
+                    self.pending_script_events
+                        .push(UiScriptEvent::ScreenTransition {
+                            listener_entity_bits,
+                            route: route.clone(),
+                            entered,
+                        });
+                }
+            }
+        }
     }
 
     /// Advances all active UI timeline players by `dt_sec` and prunes completed non-looping clips.
     pub fn step_animations(&mut self, world: &mut World, dt_sec: f32) {
-        self.active_anims.retain(|_, player| {
+        let reduce_motion = self.reduce_motion;
+        let widget_registry = &self.widget_registry;
+        let dirty_tracker = &mut self.dirty_tracker;
+        let recorded_events = &mut self.recorded_anim_events;
+        self.active_anims.retain(|&(entity_bits, _), player| {
             let report = player.step(
                 dt_sec,
-                false,
+                reduce_motion,
                 world,
-                &self.widget_registry,
-                Some(&mut self.dirty_tracker),
+                widget_registry,
+                Some(dirty_tracker),
             );
+            for ev in report.fired_events {
+                recorded_events.push((entity_bits, ev.event_name, ev.payload));
+            }
             !report.finished
         });
     }
@@ -159,8 +240,11 @@ impl UiRuntimeState {
         self.layers = UiLayerStack::new();
         self.dirty_tracker = UiDirtyTracker::new();
         self.layout = SolvedCanvasLayout::default();
+        self.layout_dirty = true;
+        self.reduce_motion = false;
         self.feedback_queue = UiFeedbackQueue::default();
         self.active_anims.clear();
+        self.recorded_anim_events.clear();
         self.recorded_action_triggers.clear();
         #[cfg(feature = "scripting")]
         self.pending_script_events.clear();

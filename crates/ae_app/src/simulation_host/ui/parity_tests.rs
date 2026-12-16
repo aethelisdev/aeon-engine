@@ -11,18 +11,24 @@ use super::runtime::UiRuntimeState;
 use ae_core::events::DynamicEventBus;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    Parent, ScriptAttachment, ScriptLanguageKind, ScriptStack, UiCanvas, UiElement, UiSlider,
-    UiText, UiVirtualList,
+    EntityGuid, Parent, ScriptAttachment, ScriptLanguageKind, ScriptStack, UiCanvas, UiElement,
+    UiSlider, UiText, UiVirtualList,
 };
 use ae_scripting::{
-    ScriptBackend, ScriptLogLevel, ScriptManager, ScriptTickInputs, UiScriptEvent, UiScriptValue,
+    ScriptBackend, ScriptLogLevel, ScriptManager, ScriptTickInputs, UiScriptEvent,
+    UiScriptLayerKind, UiScriptValue,
 };
 use ae_scripting_rhai::RhaiBackend;
 use ae_scripting_wasm::WasmiBackend;
 #[cfg(feature = "script-wasmtime")]
 use ae_scripting_wasm::WasmtimeBackend;
-use ae_ui::flow::{UiFlowAsset, UiLayerKind, UiScreenDescriptor, UiScreenFlowController};
-use ae_ui::reactive::{UiLocaleAsset, UiLocalizedText};
+use ae_ui::core::reflection::UiPropertyValue;
+use ae_ui::core::traits::UiFeedbackEvent;
+use ae_ui::flow::{
+    LocalPlayerId, UiActionGraphAsset, UiActionRule, UiActionTrigger, UiActionValueSource,
+    UiFlowAsset, UiLayerKind, UiNoCodeAction, UiScreenDescriptor, UiScreenFlowController,
+};
+use ae_ui::reactive::{UiAnimClipAsset, UiLocaleAsset, UiLocalizedText, UiPropertyPath};
 
 const UI_PARITY_RHAI: &str = r#"
 fn on_start(self_ent) {
@@ -338,8 +344,8 @@ fn ui_nan_float_rejected_without_corrupting_viewmodel() {
 
     let src = r#"
 fn on_start(self_ent) {
-    ui_vm_set_float("hud", "ratio", 0.5);
-    ui_vm_set_float("hud", "ratio", 0.0 / 0.0);
+    if !ui_vm_set_float("hud", "ratio", 0.5) { log_error("finite ratio rejected"); }
+    if ui_vm_set_float("hud", "ratio", 0.0 / 0.0) { log_error("nan ratio accepted"); }
 }
 "#;
     let mut rt = seed_ui_runtime();
@@ -359,14 +365,361 @@ fn on_start(self_ent) {
 
     let logs = manager.drain_logs();
     assert!(
-        logs.iter()
-            .any(|l| l.level == ScriptLogLevel::Error && l.message.contains("Non-finite"))
+        !logs.iter().any(|l| l.level == ScriptLogLevel::Error),
+        "Non-fatal NaN rejection should not emit error logs: {logs:?}"
     );
     let vm = rt.bindings.view_model("hud").expect("hud viewmodel");
-    assert_eq!(
-        vm.get("ratio"),
-        Some(&ae_ui::core::reflection::UiPropertyValue::Float(0.5))
+    assert_eq!(vm.get("ratio"), Some(&UiPropertyValue::Float(0.5)));
+}
+
+#[test]
+fn ui_screen_flow_default_transitions_advance_and_fire_hooks_with_parity() {
+    fn run_flow_case(
+        backend: Box<dyn ScriptBackend>,
+        lang: ScriptLanguageKind,
+        path: &'static str,
+        bytes: Vec<u8>,
+    ) -> (Vec<String>, Vec<String>, bool, i64, i64, String) {
+        let mut world = World::new();
+        let mut stack = ScriptStack::new();
+        stack.push(ScriptAttachment::new(1, path, lang));
+        world.spawn((stack,));
+
+        let mut rt = UiRuntimeState::new();
+        let flow = UiFlowAsset::new(
+            "MainMenu",
+            vec![
+                UiScreenDescriptor::new("MainMenu", UiLayerKind::Menu),
+                UiScreenDescriptor::new("Settings", UiLayerKind::Modal),
+                UiScreenDescriptor::new("Shop", UiLayerKind::Menu),
+            ],
+            Vec::new(),
+        );
+        rt.screen_flow = Some(UiScreenFlowController::from_asset(flow).expect("valid flow"));
+        let bridge = UiScriptBridge::new();
+        let mut mgr = ScriptManager::new();
+        mgr.register_backend(backend);
+        let mut bus = DynamicEventBus::new();
+        let mut loader = |p: &str, _: ScriptLanguageKind| (p == path).then(|| bytes.clone());
+
+        // Frame 1: on_start pushes Settings (default 0.25s transition).
+        bridge.begin_script_scope(&world, &rt, mgr.extensions_mut());
+        mgr.step_variable_frame(&mut make_inputs(&mut world, &mut bus), &mut loader, 0.15);
+        bridge.end_script_scope(&mut world, &mut rt, &mut mgr, true);
+        rt.step_frame(&mut world, 0.15);
+        let mid_transition = rt
+            .screen_flow
+            .as_ref()
+            .is_some_and(UiScreenFlowController::is_transitioning);
+
+        // Frame 2: advance another 0.15s (0.30s >= 0.25s) completing push + firing ScreenTransition hooks.
+        rt.step_frame(&mut world, 0.15);
+        bridge.dispatch_pending_hooks(
+            &mut rt,
+            &mut mgr,
+            &mut make_inputs(&mut world, &mut bus),
+            0.15,
+        );
+
+        let after_push: Vec<String> = rt
+            .screen_flow
+            .as_ref()
+            .expect("flow")
+            .stack()
+            .iter()
+            .map(|e| e.screen_id.clone())
+            .collect();
+
+        // Now queue PopScreen -> complete 0.25s transition -> ReplaceTopScreen("Shop") -> complete 0.25s.
+        super::apply::apply_ui_commands(
+            &mut world,
+            &mut rt,
+            vec![ae_scripting::UiScriptCommand::PopScreen],
+        );
+        rt.step_frame(&mut world, 0.30);
+        bridge.dispatch_pending_hooks(
+            &mut rt,
+            &mut mgr,
+            &mut make_inputs(&mut world, &mut bus),
+            0.30,
+        );
+
+        super::apply::apply_ui_commands(
+            &mut world,
+            &mut rt,
+            vec![ae_scripting::UiScriptCommand::ReplaceTopScreen {
+                route: "Shop".to_string(),
+            }],
+        );
+        rt.step_frame(&mut world, 0.30);
+        bridge.dispatch_pending_hooks(
+            &mut rt,
+            &mut mgr,
+            &mut make_inputs(&mut world, &mut bus),
+            0.30,
+        );
+
+        let final_stack: Vec<String> = rt
+            .screen_flow
+            .as_ref()
+            .expect("flow")
+            .stack()
+            .iter()
+            .map(|e| e.screen_id.clone())
+            .collect();
+        let logs = mgr.drain_logs();
+        assert!(logs.is_empty(), "Unexpected flow errors: {logs:?}");
+        let vm = rt.bindings.view_model("flow").expect("flow viewmodel");
+        let entered_n = match vm.get("entered") {
+            Some(UiPropertyValue::Int(v)) => *v,
+            _ => 0,
+        };
+        let exited_n = match vm.get("exited") {
+            Some(UiPropertyValue::Int(v)) => *v,
+            _ => 0,
+        };
+        let last_route = match vm.get("last") {
+            Some(UiPropertyValue::Text(s)) => s.clone(),
+            _ => String::new(),
+        };
+        (
+            after_push,
+            final_stack,
+            mid_transition,
+            entered_n,
+            exited_n,
+            last_route,
+        )
+    }
+
+    let rhai_src = r#"
+fn on_start(self_ent) {
+    ui_vm_set_int("flow", "entered", 0);
+    ui_vm_set_int("flow", "exited", 0);
+    ui_flow_push("Settings");
+}
+fn on_ui_screen_transition(self_ent, route, entered) {
+    ui_vm_set_string("flow", "last", route);
+    if entered {
+        ui_vm_set_int("flow", "entered", ui_vm_get_int("flow", "entered") + 1);
+    } else {
+        ui_vm_set_int("flow", "exited", ui_vm_get_int("flow", "exited") + 1);
+    }
+}
+"#;
+    let wasm_bytes = wat::parse_str(
+        r#"
+        (module
+            (import "aeon" "ae_ui_vm_set_int" (func $vm_set_int (param i32 i32 i32 i32 i64)))
+            (import "aeon" "ae_ui_vm_get_int" (func $vm_get_int (param i32 i32 i32 i32 i32) (result i32)))
+            (import "aeon" "ae_ui_vm_set_string" (func $vm_set_str (param i32 i32 i32 i32 i32 i32)))
+            (import "aeon" "ae_ui_flow_push" (func $flow_push (param i32 i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 64) "flow")
+            (data (i32.const 72) "entered")
+            (data (i32.const 80) "exited")
+            (data (i32.const 88) "Settings")
+            (data (i32.const 104) "last")
+            (func (export "ae_host_scratch_ptr") (result i32) (i32.const 1024))
+            (func (export "ae_on_start") (param $e i64)
+                (call $vm_set_int (i32.const 64) (i32.const 4) (i32.const 72) (i32.const 7) (i64.const 0))
+                (call $vm_set_int (i32.const 64) (i32.const 4) (i32.const 80) (i32.const 6) (i64.const 0))
+                (call $flow_push (i32.const 88) (i32.const 8))
+            )
+            (func (export "ae_on_ui_screen_transition") (param $e i64) (param $r_ptr i32) (param $r_len i32) (param $entered i32)
+                (local $cur i64)
+                (call $vm_set_str (i32.const 64) (i32.const 4) (i32.const 104) (i32.const 4) (local.get $r_ptr) (local.get $r_len))
+                (if (i32.ne (local.get $entered) (i32.const 0))
+                    (then
+                        (drop (call $vm_get_int (i32.const 64) (i32.const 4) (i32.const 72) (i32.const 7) (i32.const 256)))
+                        (local.set $cur (i64.load (i32.const 256)))
+                        (call $vm_set_int (i32.const 64) (i32.const 4) (i32.const 72) (i32.const 7) (i64.add (local.get $cur) (i64.const 1)))
+                    )
+                    (else
+                        (drop (call $vm_get_int (i32.const 64) (i32.const 4) (i32.const 80) (i32.const 6) (i32.const 264)))
+                        (local.set $cur (i64.load (i32.const 264)))
+                        (call $vm_set_int (i32.const 64) (i32.const 4) (i32.const 80) (i32.const 6) (i64.add (local.get $cur) (i64.const 1)))
+                    )
+                )
+            )
+        )
+        "#,
+    )
+    .expect("valid flow parity wat");
+
+    let rhai_res = run_flow_case(
+        Box::new(RhaiBackend::new()),
+        ScriptLanguageKind::Rhai,
+        "Scripts/flow.rhai",
+        rhai_src.as_bytes().to_vec(),
     );
+    let wasmi_res = run_flow_case(
+        Box::new(WasmiBackend::new()),
+        ScriptLanguageKind::Wasm,
+        "Scripts/flow.wasm",
+        wasm_bytes,
+    );
+    assert_eq!(rhai_res, wasmi_res);
+    assert_eq!(rhai_res.0, vec!["MainMenu", "Settings"]);
+    assert_eq!(rhai_res.1, vec!["Shop"]);
+    assert!(
+        rhai_res.2,
+        "0.25s transition should still be running at 0.15s"
+    );
+    assert_eq!(rhai_res.3, 4); // MainMenu(init) + Settings(push) + MainMenu(pop) + Shop(replace)
+    assert_eq!(rhai_res.4, 3); // MainMenu(push) + Settings(pop) + MainMenu(replace)
+    assert_eq!(rhai_res.5, "Shop");
+}
+
+#[test]
+fn ui_action_custom_trigger_without_screen_flow_layers_and_2d_fixed_step() {
+    let mut world = World::new();
+    let canvas = world.spawn((UiCanvas::default(), UiElement::default()));
+    let btn = world.spawn((
+        Parent(canvas),
+        EntityGuid(555),
+        UiElement::default(),
+        UiSlider::default(),
+    ));
+
+    let mut rt = UiRuntimeState::new();
+    // Explicitly test screen_flow == None!
+    assert!(rt.screen_flow.is_none());
+    let _ = rt.bindings.get_or_create_view_model_mut("wallet");
+    rt.anim_clips
+        .insert("pulse".to_string(), UiAnimClipAsset::new("pulse", 0.5));
+    let mut graph = UiActionGraphAsset::new("hud_actions");
+    graph.rules.push(UiActionRule {
+        id: "r_gold".to_string(),
+        enabled: true,
+        source_guid: Some(EntityGuid(555)),
+        trigger: UiActionTrigger::Custom {
+            name: "grant_gold".to_string(),
+        },
+        actions: vec![
+            UiNoCodeAction::SetViewModelProp {
+                view_model: "wallet".to_string(),
+                property_path: UiPropertyPath::parse("gold").expect("valid path"),
+                value: UiActionValueSource::Literal(UiPropertyValue::Int(250)),
+            },
+            UiNoCodeAction::PlayUiAnim {
+                clip_name: "pulse".to_string(),
+                clip_guid: None,
+                speed: 1.5,
+                restart_if_playing: true,
+            },
+            UiNoCodeAction::PlayAudio {
+                asset_guid: None,
+                cue: "ui.gold".to_string(),
+                volume: 0.7,
+            },
+        ],
+    });
+    rt.action_executor.add_graph(graph).expect("valid graph");
+
+    let ebits = btn.to_bits().get();
+    super::apply::apply_ui_commands(
+        &mut world,
+        &mut rt,
+        vec![
+            ae_scripting::UiScriptCommand::PushLayer {
+                entity_bits: ebits,
+                layer: UiScriptLayerKind::Overlay,
+                dismiss_outside: false,
+            },
+            ae_scripting::UiScriptCommand::PushLayer {
+                entity_bits: ebits,
+                layer: UiScriptLayerKind::Modal,
+                dismiss_outside: true,
+            },
+            ae_scripting::UiScriptCommand::TriggerAction {
+                entity_bits: ebits,
+                action_name: "grant_gold".to_string(),
+            },
+        ],
+    );
+
+    let wallet = rt.bindings.view_model("wallet").expect("wallet vm");
+    assert_eq!(wallet.get("gold"), Some(&UiPropertyValue::Int(250)));
+    assert!(rt.active_anims.contains_key(&(ebits, "pulse".to_string())));
+    assert!(
+        rt.layers
+            .layers()
+            .iter()
+            .any(|l| l.kind == UiLayerKind::Overlay)
+    );
+    assert!(
+        rt.focus
+            .focused_entity(LocalPlayerId(0))
+            .is_some_and(|e| e == btn)
+    );
+    assert!(rt.pending_script_events.iter().any(|ev| matches!(
+        ev,
+        UiScriptEvent::FocusChanged {
+            entity_bits,
+            focused: true,
+            ..
+        } if *entity_bits == ebits
+    )));
+    let cues: Vec<_> = rt.feedback_queue.drain().collect();
+    assert!(matches!(
+        cues.as_slice(),
+        [UiFeedbackEvent::PlaySound { cue, .. }] if cue == "ui.gold"
+    ));
+
+    // Verify Mode2D fixed_step_physics_2d executes UI bridge cleanly.
+    #[cfg(feature = "2d")]
+    {
+        use crate::SimulationHost;
+        use crate::core_world::CoreWorld;
+        use ae_audio::AudioManager;
+        use ae_renderer::asset::AssetManager;
+
+        let mut core = CoreWorld::new();
+        core.time.fixed_time_step = 1.0 / 60.0;
+        core.time.accumulator = 1.0 / 60.0;
+
+        let dir = std::env::temp_dir().join("aeon_ui_2d_fixed_step_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Scripts")).expect("mkdir");
+        let script_path = dir.join("Scripts/fixed_ui.rhai");
+        std::fs::write(
+            &script_path,
+            r#"fn on_fixed_update(self_ent, _dt) { ui_vm_set_int("hud", "ticks", 7); }"#,
+        )
+        .expect("write script");
+
+        let mut stack = ScriptStack::new();
+        stack.push(ScriptAttachment::new(
+            1,
+            script_path.to_str().expect("utf8 path"),
+            ScriptLanguageKind::Rhai,
+        ));
+        core.world.spawn((stack,));
+
+        let mut sim = SimulationHost::new(AudioManager::new(), None, false);
+        sim.script_manager
+            .register_backend(Box::new(RhaiBackend::new()));
+        // Step variable frame once so ScriptManager loads & starts the attachment before FixedUpdate.
+        let mut loader = |p: &str, _: ScriptLanguageKind| std::fs::read(p).ok();
+        sim.script_manager.step_variable_frame(
+            &mut ScriptTickInputs {
+                world: &mut core.world,
+                physics: None,
+                input: Some(&core.input),
+                event_bus: &mut core.event_bus,
+                platform: None,
+            },
+            &mut loader,
+            1.0 / 60.0,
+        );
+        let assets = AssetManager::new();
+        let _ = sim.step_fixed_physics_2d(&mut core, &assets, true);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let vm = sim.ui_runtime.bindings.view_model("hud").expect("hud vm");
+        assert_eq!(vm.get("ticks"), Some(&UiPropertyValue::Int(7)));
+    }
 }
 
 #[test]
