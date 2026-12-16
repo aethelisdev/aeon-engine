@@ -8,8 +8,6 @@ pub mod subsystems;
 #[cfg(feature = "audio")]
 pub use subsystems::AudioPlugin;
 pub use subsystems::DefaultCorePlugins;
-#[cfg(feature = "ui")]
-pub use subsystems::HudPlugin;
 #[cfg(feature = "physics")]
 pub use subsystems::PhysicsPlugin;
 #[cfg(feature = "scripting")]

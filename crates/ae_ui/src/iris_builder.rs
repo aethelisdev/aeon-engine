@@ -4,8 +4,8 @@
 //! Declarative Iris UI builders translating gameplay ECS UI commands and pause overlays into
 //! `UiScope` trees shared between the editor Play viewport and standalone runtime player.
 
-use crate::in_game_hud::hud_text_tag;
 use crate::layout::{UiDrawCommand, UiLayoutResolver};
+use crate::play_digest::hud_text_tag;
 use ae_ecs::Entity;
 use ae_plugin_api::{UiElement, UiText, UiTextAlignment};
 use irisui_core::{
@@ -362,9 +362,9 @@ mod tests {
     #[test]
     fn test_ingame_ecs_ui_live_text_refreshes_in_place_without_quad_reupload() {
         let mut world = ae_ecs::World::new();
-        let score_entity = world.spawn((
+        let label_entity = world.spawn((
             UiElement::new(UiAnchor::TopLeft, [16.0, 16.0], [200.0, 32.0]),
-            UiText::new("SCORE: 00000", 16.0),
+            UiText::new("Status: Idle", 16.0),
         ));
 
         let mut tree = UiTree::new();
@@ -378,8 +378,8 @@ mod tests {
         let _ = tree.take_static_text_sync_needed();
         tree.clear_dirty_boundaries();
 
-        if let Ok(t) = world.get_mut::<UiText>(score_entity) {
-            t.text = "SCORE: 04200".to_string();
+        if let Ok(t) = world.get_mut::<UiText>(label_entity) {
+            t.text = "Status: Running".to_string();
         }
         {
             let mut scope = UiScope::new(&mut tree, root);
@@ -388,11 +388,11 @@ mod tests {
         assert_eq!(tree.take_live_refresh_flags(), (true, false));
         assert!(!tree.has_dirty_boundaries());
         let updated_node = tree
-            .find_node_by_tag(hud_text_tag(score_entity))
+            .find_node_by_tag(hud_text_tag(label_entity))
             .expect("tagged live text node");
         assert_eq!(
             tree.get(updated_node).and_then(|n| n.text.as_deref()),
-            Some("SCORE: 04200")
+            Some("Status: Running")
         );
     }
 }

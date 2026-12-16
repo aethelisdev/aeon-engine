@@ -127,8 +127,6 @@ impl SimulationHost {
             self.physics_sync_dirty = true;
         }
 
-        self.in_game_hud
-            .update_from_events(&mut core.world, &mut core.event_bus);
         self.update_audio(&core.world, &core.event_bus, &render.camera);
         let alpha = if core.time.fixed_time_step.is_finite() && core.time.fixed_time_step > 0.0 {
             (core.time.accumulator / core.time.fixed_time_step).clamp(0.0, 1.0)

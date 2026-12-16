@@ -8,16 +8,14 @@
     feature = "physics",
     feature = "audio",
     feature = "state",
-    feature = "scripting",
-    feature = "ui"
+    feature = "scripting"
 ))]
 use crate::app::AeApp;
 #[cfg(any(
     feature = "physics",
     feature = "audio",
     feature = "state",
-    feature = "scripting",
-    feature = "ui"
+    feature = "scripting"
 ))]
 use crate::plugin::AppPlugin;
 use crate::plugin_group::{PluginGroup, PluginGroupBuilder};
@@ -109,26 +107,6 @@ impl AppPlugin for ScriptingPlugin {
     }
 }
 
-/// Attaches gameplay HUD event state synchronization into [`CoreWorld::resources`](crate::CoreWorld::resources).
-#[cfg(feature = "ui")]
-pub struct HudPlugin;
-
-#[cfg(feature = "ui")]
-impl AppPlugin for HudPlugin {
-    fn name(&self) -> &'static str {
-        "ae_ui"
-    }
-
-    fn build(&self, app: &mut AeApp) {
-        if app.core.resources.get::<ae_ui::InGameHudState>().is_none() {
-            app.core.resources.insert(ae_ui::InGameHudState::new());
-        }
-    }
-}
-
-/// Standard pluggable bundle attaching every compiled simulation/runtime subsystem plugin.
-///
-/// Individual plugins can be disabled cleanly via `.build().disable::<P>()`.
 pub struct DefaultCorePlugins;
 
 impl PluginGroup for DefaultCorePlugins {
@@ -146,8 +124,6 @@ impl PluginGroup for DefaultCorePlugins {
         let builder = builder.with_plugin(AudioPlugin);
         #[cfg(feature = "scripting")]
         let builder = builder.with_plugin(ScriptingPlugin);
-        #[cfg(feature = "ui")]
-        let builder = builder.with_plugin(HudPlugin);
         builder
     }
 }

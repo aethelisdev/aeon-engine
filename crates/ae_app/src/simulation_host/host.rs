@@ -29,7 +29,6 @@ use ae_transform::{
     HierarchyTransformScratch, clear_transform_dirty,
     integrate_unconstrained_velocities_with_scratch,
 };
-use ae_ui::InGameHudState;
 use ae_world::VfsProvider;
 use std::sync::Arc;
 
@@ -45,8 +44,6 @@ pub struct SimulationHost {
     pub audio_manager: AudioManager,
     /// Stack-based pushdown gameplay/pause state machine.
     pub state_manager: StateManager,
-    /// Gameplay event HUD state mapper.
-    pub in_game_hud: InGameHudState,
     /// Modular multi-language scripting host coordinator.
     pub script_manager: ScriptManager,
     /// Host bridge populating `SpriteReadCache`, non-blocking textures, and FIFO sprite commands.
@@ -93,7 +90,6 @@ impl SimulationHost {
             physics_2d: crate::physics_2d::Physics2DRuntimeState::new(),
             audio_manager,
             state_manager: StateManager::new(),
-            in_game_hud: InGameHudState::new(),
             script_manager: ScriptManager::new(),
             sprite_bridge: SpriteScriptBridge::new(),
             audio_bridge: AudioScriptBridge::new(),
@@ -454,7 +450,6 @@ impl SimulationHost {
         self.editor_paused = false;
         self.last_script_debug_lines.clear();
         self.pending_cursor_lock = None;
-        self.in_game_hud.reset(world);
         self.state_manager = StateManager::new();
         if let Some(ref mut pw) = self.physics_world {
             pw.sync_ecs_to_physics(world, |handle| {

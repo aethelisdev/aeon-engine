@@ -116,7 +116,7 @@ fn test_custom_gameplay_events_and_score_events() {
 }
 
 #[test]
-fn test_destructible_hit_emits_score_event_and_updates_score_display_tag() {
+fn test_destructible_hit_emits_score_event() {
     let mut world = World::new();
     let mut event_bus = DynamicEventBus::new();
 
@@ -125,12 +125,8 @@ fn test_destructible_hit_emits_score_event_and_updates_score_display_tag() {
         ae_plugin_api::DestructibleTarget::new(50.0),
         ae_plugin_api::Color::red(),
     ));
-    let score_hud = world.spawn((
-        ae_plugin_api::ScoreDisplayTag,
-        ae_plugin_api::UiText::new("SCORE: 0000", 20.0),
-    ));
 
-    // Non-lethal 35-damage hit (50 -> 15, matching Turret_GroundDrone playtest)
+    // Non-lethal 35-damage hit awards positive hit score
     event_bus.send(RaycastHitEvent {
         shooter: None,
         target: target_ent,
@@ -140,21 +136,17 @@ fn test_destructible_hit_emits_score_event_and_updates_score_display_tag() {
     });
     destructible::process_destructible_hits(&mut world, &mut event_bus);
 
-    let mut hud = ae_ui::InGameHudState::new();
-    hud.update_from_events(&mut world, &mut event_bus);
-
-    let text_after_hit = world
-        .inspect::<ae_plugin_api::UiText, _>(score_hud, |t| t.text.clone())
-        .expect("ScoreDisplayTag UiText");
+    let non_lethal_delta: i32 = event_bus
+        .receive::<ae_core::events::ScoreEvent>()
+        .map(|evs| evs.iter().map(|e| e.delta).sum())
+        .unwrap_or(0);
     assert!(
-        hud.current_score > 0,
-        "Non-lethal DestructibleTarget hit must award score, got {}",
-        hud.current_score
+        non_lethal_delta > 0,
+        "Non-lethal DestructibleTarget hit must award score event, got {non_lethal_delta}"
     );
-    assert_ne!(text_after_hit, "SCORE: 0000");
+    event_bus.clear();
 
-    // Lethal 15-damage finishing hit must award remaining hit score + destruction bonus
-    let score_before_kill = hud.current_score;
+    // Lethal 15-damage finishing hit awards destruction bonus score event
     event_bus.send(RaycastHitEvent {
         shooter: None,
         target: target_ent,
@@ -163,6 +155,12 @@ fn test_destructible_hit_emits_score_event_and_updates_score_display_tag() {
         damage: 15.0,
     });
     destructible::process_destructible_hits(&mut world, &mut event_bus);
-    hud.update_from_events(&mut world, &mut event_bus);
-    assert!(hud.current_score >= score_before_kill + 100);
+    let lethal_delta: i32 = event_bus
+        .receive::<ae_core::events::ScoreEvent>()
+        .map(|evs| evs.iter().map(|e| e.delta).sum())
+        .unwrap_or(0);
+    assert!(
+        lethal_delta >= 100,
+        "Lethal finishing hit must emit bonus ScoreEvent (>= 100), got {lethal_delta}"
+    );
 }
