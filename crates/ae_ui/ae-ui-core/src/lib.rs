@@ -12,6 +12,7 @@ pub mod dirty;
 pub mod geometry;
 pub mod input_glyphs;
 pub mod layout_solver;
+pub mod quality;
 pub mod reflection;
 pub mod rich_text;
 pub mod stats;
@@ -40,6 +41,7 @@ pub use layout_solver::{
     SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutAlign, UiLayoutFlow,
     UiLayoutFlowKind, UiLayoutJustify, UiLayoutSolveContext, UiLayoutSolver,
 };
+pub use quality::{UiQualityFallbackTable, UiQualityProfile, UiQualityTier};
 pub use reflection::{
     UiPropWriteOutcome, UiPropertyAccessor, UiPropertyDescriptor, UiPropertyKind,
     UiPropertyMetadata, UiPropertyValue, UiReflectionError, UiWidgetRegistration, UiWidgetRegistry,
