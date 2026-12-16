@@ -147,14 +147,23 @@ fn render_inspected_entity(
         TAG_INSPECTOR_CARDS_CONTAINER,
         None,
         |cards_scope| {
-            render_inspector_cards(
-                cards_scope,
-                entity,
-                world,
-                script_ctx,
-                physics_2d_settings,
-                action_bus,
-            )
+            cards_scope.container_named(
+                "InspectorSectionsRoot",
+                Style::new()
+                    .flex_col()
+                    .align_items(AlignItems::Stretch)
+                    .gap(0.0),
+                |list| {
+                    render_inspector_cards(
+                        list,
+                        entity,
+                        world,
+                        script_ctx,
+                        physics_2d_settings,
+                        action_bus,
+                    );
+                },
+            );
         },
     );
     emit_opt(

@@ -99,3 +99,65 @@ pub fn edit_component_with_bus<T>(
         })
         .ok();
 }
+
+/// Renders a collapsible -style Inspector section for `T` with live/commit editing
+/// and Undo-safe `Reset` + `Remove Component` actions inside the `⋮` options menu.
+pub fn edit_component_section<T>(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    desc: super::section::SectionDesc<'_>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    draw: impl FnOnce(&mut UiScope<'_>, &mut T),
+) where
+    T: ae_ecs::Component + Clone + Default + PartialEq + serde::Serialize,
+{
+    edit_component_section_with_bus(scope, world, entity, desc, action_bus, |s, _, comp| {
+        draw(s, comp);
+    });
+}
+
+/// Variant of [`edit_component_section`] forwarding `&mut ActionBus<EngineUiAction>` into `draw`.
+pub fn edit_component_section_with_bus<T>(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    desc: super::section::SectionDesc<'_>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    draw: impl FnOnce(&mut UiScope<'_>, &mut ActionBus<EngineUiAction>, &mut T),
+) where
+    T: ae_ecs::Component + Clone + Default + PartialEq + serde::Serialize,
+{
+    world
+        .inspect::<T, _>(entity, |current| {
+            super::section::draw_component_section_with(
+                scope,
+                action_bus,
+                desc,
+                |body, bus| {
+                    body.edit_snapshot_committed_with(
+                        bus,
+                        body.tag_for(desc.component_name) ^ entity.to_bits().get(),
+                        current,
+                        draw,
+                        |b, _, updated| {
+                            emit_component_modify(entity, desc.component_name, &updated, b);
+                        },
+                        |b, origin, updated| {
+                            emit_component_commit(
+                                entity,
+                                desc.component_name,
+                                &origin,
+                                &updated,
+                                b,
+                            );
+                        },
+                    );
+                },
+                |bus| {
+                    emit_component_commit(entity, desc.component_name, current, &T::default(), bus);
+                },
+            );
+        })
+        .ok();
+}

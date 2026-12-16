@@ -27,16 +27,28 @@ pub fn build_entity_header_synced(
     scratch: &mut String,
     external_value: &str,
 ) -> WidgetResponse {
-    scope.prop_text_synced_with_options(
-        "🏷 Name:",
-        TAG_INSPECTOR_ENTITY_NAME,
-        scratch,
-        external_value,
-        PropertyTextOptions::new()
-            .with_placeholder("Entity name...")
-            .with_label_width(55.0)
-            .with_margin_insets(Insets::new(6.0, 6.0, 4.0, 6.0)),
-    )
+    scope
+        .container_named(
+            "InspectorEntityBanner",
+            Style::new()
+                .flex_col()
+                .align_items(AlignItems::Stretch)
+                .background(scope.theme().panel_bg),
+            |banner| {
+                banner.divider_themed();
+                banner.prop_text_synced_with_options(
+                    "🏷 Name",
+                    TAG_INSPECTOR_ENTITY_NAME,
+                    scratch,
+                    external_value,
+                    PropertyTextOptions::new()
+                        .with_placeholder("Entity name...")
+                        .with_label_width(64.0)
+                        .with_margin_insets(Insets::new(6.0, 6.0, 6.0, 6.0)),
+                )
+            },
+        )
+        .inner
 }
 
 /// Builds the top Entity Name header declaratively into the parent [`UiScope`].

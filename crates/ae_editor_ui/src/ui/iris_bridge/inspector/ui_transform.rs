@@ -12,11 +12,12 @@
 //! - Alpha (opacity scalar scrubber)
 //! - Visibility toggle checkbox
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{UiAnchor, UiElement};
 use irisui::prelude::*;
-use irisui::widgets::declarative::scope::ComboRowLayout;
 use irisui::workbench::ActionBus;
 
 /// Converts a [`UiAnchor`] enum variant into its zero-based combobox dropdown index.
@@ -62,54 +63,55 @@ pub fn index_to_anchor(idx: usize) -> UiAnchor {
 /// so the encoded tag and the removed component name can never diverge.
 pub const UI_ELEMENT_COMPONENT_NAME: &str = "UiElement";
 
+const ANCHOR_LABELS: [&str; 9] = [
+    "Top-Left",
+    "Top-Center",
+    "Top-Right",
+    "Center-Left",
+    "Center",
+    "Center-Right",
+    "Bottom-Left",
+    "Bottom-Center",
+    "Bottom-Right",
+];
+
+fn draw_ui_transform_fields(scope: &mut UiScope<'_>, u: &mut UiElement) {
+    fields::prop_combobox(
+        scope,
+        "Anchor",
+        anchor_to_index(u.anchor),
+        &ANCHOR_LABELS,
+        &mut u.anchor,
+        index_to_anchor,
+    );
+    fields::prop_vec2(scope, "Offset", &mut u.offset, ["X", "Y"], 1.0);
+    fields::prop_vec2(scope, "Size", &mut u.size, ["W", "H"], 1.0);
+    fields::prop_vec2(scope, "Pivot", &mut u.pivot, ["X", "Y"], 0.05);
+    fields::prop_i32(scope, "Layer (Z)", &mut u.z_index, -1000..=1000);
+    fields::prop_f32(scope, "Alpha (α)", &mut u.alpha, 0.0..=1.0, 0.05);
+    fields::prop_bool(scope, "Visible", &mut u.visible);
+}
+
 /// Renders the declarative `📐 2D Screen Transform` card by mutating `UiElement` in-place
 /// without intermediate `let` variables or heap allocations.
 pub fn draw_ui_transform_card(scope: &mut UiScope<'_>, u: &mut UiElement) {
-    scope.card_panel("UiTransformCard", |card| {
-        card.card_header_desc(
-            CardHeaderDescriptor::new("2D Screen Transform")
-                .icon("📐")
-                .color(card.theme().accent)
-                .action("×", UiScope::action_tag(UI_ELEMENT_COMPONENT_NAME)),
-        );
-
-        // Row 1: Anchor Preset Selector Dropdown
-        card.prop_combobox_mapped_styled(
-            "Anchor:",
-            anchor_to_index(u.anchor),
-            &[
-                "Top-Left",
-                "Top-Center",
-                "Top-Right",
-                "Center-Left",
-                "Center",
-                "Center-Right",
-                "Bottom-Left",
-                "Bottom-Center",
-                "Bottom-Right",
-            ],
-            ComboRowLayout::new(52.0, 90.0),
-            &mut u.anchor,
-            index_to_anchor,
-        );
-
-        // Row 2: Offset X & Y (px)
-        card.prop_vec2("Offset", &mut u.offset, ["X", "Y"], 1.0);
-
-        // Row 3: Size W & H (px)
-        card.prop_vec2("Size", &mut u.size, ["W", "H"], 1.0);
-
-        // Row 4: Pivot X & Y (0.0 .. 1.0)
-        card.prop_vec2("Pivot", &mut u.pivot, ["X", "Y"], 0.05);
-
-        // Row 5: Z-Index (Layer) and Alpha
-        card.prop_i32("Layer (Z):", &mut u.z_index, -1000..=1000);
-        card.prop_f32("Alpha (α):", &mut u.alpha, 0.0..=1.0, 0.05);
-
-        // Row 6: Visibility Checkbox
-        card.prop_checkbox("Visible", &mut u.visible);
-    });
+    draw_component_section(
+        scope,
+        SectionDesc::new(
+            "UiTransformCard",
+            UI_ELEMENT_COMPONENT_NAME,
+            "2D Screen Transform",
+            "📐",
+            scope.theme().accent,
+        )
+        .resettable(false),
+        |body| draw_ui_transform_fields(body, u),
+        noop_reset,
+    );
 }
+
+#[inline]
+const fn noop_reset() {}
 
 /// Builds the `📐 2D Screen Transform` card inside [`UiScope`] and dispatches any edit onto `action_bus`.
 pub fn build_ui_transform_card(
@@ -118,13 +120,19 @@ pub fn build_ui_transform_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<UiElement>(
+    edit_component_section::<UiElement>(
         scope,
         world,
         entity,
-        UI_ELEMENT_COMPONENT_NAME,
+        SectionDesc::new(
+            "UiTransformCard",
+            UI_ELEMENT_COMPONENT_NAME,
+            "2D Screen Transform",
+            "📐",
+            scope.theme().accent,
+        ),
         action_bus,
-        draw_ui_transform_card,
+        draw_ui_transform_fields,
     );
 }
 

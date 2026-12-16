@@ -83,17 +83,42 @@ impl Transform2DDraft {
     }
 }
 
-fn draw_transform_2d_draft_card(scope: &mut UiScope<'_>, draft: &mut Transform2DDraft) {
-    scope.card_named("TransformCard", "📐 Transform", |card| {
-        card.prop_vec2_xy("Position", &mut draft.pos, 0.1);
-        card.prop_f32(
-            "Rotation (deg):",
-            &mut draft.angle_deg,
-            -3600.0..=3600.0,
-            0.5,
-        );
-        card.prop_vec2_xy("Scale", &mut draft.scale, 0.01);
-    });
+fn draw_transform_2d_fields(scope: &mut UiScope<'_>, draft: &mut Transform2DDraft) {
+    super::fields::prop_vec2_xy(scope, "Position", &mut draft.pos, 0.1);
+    super::fields::prop_f32(
+        scope,
+        "Rotation (deg)",
+        &mut draft.angle_deg,
+        -3600.0..=3600.0,
+        0.5,
+    );
+    super::fields::prop_vec2_xy(scope, "Scale", &mut draft.scale, 0.01);
+}
+
+fn draw_transform_3d_fields(
+    scope: &mut UiScope<'_>,
+    pos: &mut ae_plugin_api::Position,
+    rot: &mut ae_plugin_api::Rotation,
+    scale: &mut ae_plugin_api::Scale,
+) {
+    scope.prop_vec3_xyz(
+        "Position",
+        (&mut pos.x, &mut pos.y, &mut pos.z),
+        0.1,
+        Some([0.0, 0.0, 0.0]),
+    );
+    scope.prop_vec3_euler_quat(
+        "Rotation",
+        (&mut rot.x, &mut rot.y, &mut rot.z, &mut rot.w),
+        0.5,
+        Some([0.0, 0.0, 0.0]),
+    );
+    scope.prop_vec3_xyz(
+        "Scale",
+        (&mut scale.x, &mut scale.y, &mut scale.z),
+        0.01,
+        Some([1.0, 1.0, 1.0]),
+    );
 }
 
 /// Renders the `📐 Transform` card declaratively by mutating `Position`, `Rotation`, and `Scale` in-place
@@ -104,29 +129,24 @@ pub fn draw_transform_card(
     rot: &mut ae_plugin_api::Rotation,
     scale: &mut ae_plugin_api::Scale,
 ) {
-    scope.card_named("TransformCard", "📐 Transform", |card| {
-        card.prop_vec3_xyz(
-            "Position",
-            (&mut pos.x, &mut pos.y, &mut pos.z),
-            0.1,
-            Some([0.0, 0.0, 0.0]),
-        );
-
-        card.prop_vec3_euler_quat(
-            "Rotation",
-            (&mut rot.x, &mut rot.y, &mut rot.z, &mut rot.w),
-            0.5,
-            Some([0.0, 0.0, 0.0]),
-        );
-
-        card.prop_vec3_xyz(
-            "Scale",
-            (&mut scale.x, &mut scale.y, &mut scale.z),
-            0.01,
-            Some([1.0, 1.0, 1.0]),
-        );
-    });
+    super::section::draw_component_section(
+        scope,
+        super::section::SectionDesc::new(
+            "TransformCard",
+            "Transform",
+            "Transform",
+            "📐",
+            Color::rgba(0.32, 0.85, 0.78, 1.0),
+        )
+        .removable(false)
+        .resettable(false),
+        |body| draw_transform_3d_fields(body, pos, rot, scale),
+        noop_reset,
+    );
 }
+
+#[inline]
+const fn noop_reset() {}
 
 /// Renders the `📐 Transform` card declaratively from read-only ECS inspection, emitting
 /// [`EngineUiAction::ModifyComponent`] during continuous drags and
@@ -160,68 +180,21 @@ fn build_transform_2d_card(
                 .inspect::<ae_plugin_api::Rotation, _>(entity, |r| {
                     world
                         .inspect::<ae_plugin_api::Scale, _>(entity, |s| {
-                            scope.edit_snapshot_committed_with(
+                            super::section::draw_component_section_with(
+                                scope,
                                 action_bus,
-                                scope.tag_for("TransformCard") ^ entity.to_bits().get(),
-                                &(*p, *r, *s, Transform2DDraft::from_ecs(p, r, s)),
-                                |card_scope, _, (_, _, _, draft)| {
-                                    draw_transform_2d_draft_card(card_scope, draft);
+                                super::section::SectionDesc::new(
+                                    "TransformCard",
+                                    "Transform",
+                                    "Transform",
+                                    "📐",
+                                    Color::rgba(0.32, 0.85, 0.78, 1.0),
+                                )
+                                .removable(false),
+                                |body, bus| {
+                                    edit_transform_2d_snapshot(body, entity, p, r, s, bus);
                                 },
-                                |bus, (op, _or, _os, orig_d), (_, _, os_ref, new_d)| {
-                                    if new_d.pos != orig_d.pos {
-                                        super::component_edit::emit_component_modify(
-                                            entity,
-                                            "Position",
-                                            &new_d.to_position(op.z),
-                                            bus,
-                                        );
-                                    }
-                                    if (new_d.angle_deg - orig_d.angle_deg).abs() > 1e-4 {
-                                        super::component_edit::emit_component_modify(
-                                            entity,
-                                            "Rotation",
-                                            &new_d.to_rotation(),
-                                            bus,
-                                        );
-                                    }
-                                    if new_d.scale != orig_d.scale {
-                                        super::component_edit::emit_component_modify(
-                                            entity,
-                                            "Scale",
-                                            &new_d.to_scale(os_ref.z),
-                                            bus,
-                                        );
-                                    }
-                                },
-                                |bus, (op, or, os, orig_d), (_, _, _, new_d)| {
-                                    if new_d.pos != orig_d.pos {
-                                        super::component_edit::emit_component_commit(
-                                            entity,
-                                            "Position",
-                                            &op,
-                                            &new_d.to_position(op.z),
-                                            bus,
-                                        );
-                                    }
-                                    if (new_d.angle_deg - orig_d.angle_deg).abs() > 1e-4 {
-                                        super::component_edit::emit_component_commit(
-                                            entity,
-                                            "Rotation",
-                                            &or,
-                                            &new_d.to_rotation(),
-                                            bus,
-                                        );
-                                    }
-                                    if new_d.scale != orig_d.scale {
-                                        super::component_edit::emit_component_commit(
-                                            entity,
-                                            "Scale",
-                                            &os,
-                                            &new_d.to_scale(os.z),
-                                            bus,
-                                        );
-                                    }
-                                },
+                                |bus| emit_transform_reset(entity, p, r, s, true, bus),
                             );
                         })
                         .ok();
@@ -229,6 +202,110 @@ fn build_transform_2d_card(
                 .ok();
         })
         .ok();
+}
+
+fn edit_transform_2d_snapshot(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    p: &ae_plugin_api::Position,
+    r: &ae_plugin_api::Rotation,
+    s: &ae_plugin_api::Scale,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    scope.edit_snapshot_committed_with(
+        action_bus,
+        scope.tag_for("TransformCard") ^ entity.to_bits().get(),
+        &(*p, *r, *s, Transform2DDraft::from_ecs(p, r, s)),
+        |card_scope, _, (_, _, _, draft)| {
+            draw_transform_2d_fields(card_scope, draft);
+        },
+        |bus, (op, _or, _os, orig_d), (_, _, os_ref, new_d)| {
+            if new_d.pos != orig_d.pos {
+                super::component_edit::emit_component_modify(
+                    entity,
+                    "Position",
+                    &new_d.to_position(op.z),
+                    bus,
+                );
+            }
+            if (new_d.angle_deg - orig_d.angle_deg).abs() > 1e-4 {
+                super::component_edit::emit_component_modify(
+                    entity,
+                    "Rotation",
+                    &new_d.to_rotation(),
+                    bus,
+                );
+            }
+            if new_d.scale != orig_d.scale {
+                super::component_edit::emit_component_modify(
+                    entity,
+                    "Scale",
+                    &new_d.to_scale(os_ref.z),
+                    bus,
+                );
+            }
+        },
+        |bus, (op, or, os, orig_d), (_, _, _, new_d)| {
+            if new_d.pos != orig_d.pos {
+                super::component_edit::emit_component_commit(
+                    entity,
+                    "Position",
+                    &op,
+                    &new_d.to_position(op.z),
+                    bus,
+                );
+            }
+            if (new_d.angle_deg - orig_d.angle_deg).abs() > 1e-4 {
+                super::component_edit::emit_component_commit(
+                    entity,
+                    "Rotation",
+                    &or,
+                    &new_d.to_rotation(),
+                    bus,
+                );
+            }
+            if new_d.scale != orig_d.scale {
+                super::component_edit::emit_component_commit(
+                    entity,
+                    "Scale",
+                    &os,
+                    &new_d.to_scale(os.z),
+                    bus,
+                );
+            }
+        },
+    );
+}
+
+fn emit_transform_reset(
+    entity: ae_ecs::Entity,
+    p: &ae_plugin_api::Position,
+    r: &ae_plugin_api::Rotation,
+    s: &ae_plugin_api::Scale,
+    preserve_z: bool,
+    bus: &mut ActionBus<EngineUiAction>,
+) {
+    super::component_edit::emit_component_commit(
+        entity,
+        "Position",
+        p,
+        &ae_plugin_api::Position::new(0.0, 0.0, if preserve_z { p.z } else { 0.0 }),
+        bus,
+    );
+    super::component_edit::emit_component_commit(
+        entity,
+        "Rotation",
+        r,
+        &ae_plugin_api::Rotation::identity(),
+        bus,
+    );
+    super::component_edit::emit_component_commit(
+        entity,
+        "Scale",
+        s,
+        &ae_plugin_api::Scale::new(1.0, 1.0, if preserve_z { s.z } else { 1.0 }),
+        bus,
+    );
 }
 
 /// Renders the `📐 Transform` card declaratively from read-only ECS inspection, emitting
@@ -246,47 +323,19 @@ pub fn build_transform_card(
                 .inspect::<ae_plugin_api::Rotation, _>(entity, |r| {
                     world
                         .inspect::<ae_plugin_api::Scale, _>(entity, |s| {
-                            scope.edit_snapshot_committed_with(
+                            super::section::draw_component_section_with(
+                                scope,
                                 action_bus,
-                                scope.tag_for("TransformCard") ^ entity.to_bits().get(),
-                                &(*p, *r, *s),
-                                |card_scope, _, (dp, dr, ds)| {
-                                    draw_transform_card(card_scope, dp, dr, ds);
-                                },
-                                |bus, (op, or, os), (np, nr, ns)| {
-                                    if np != *op {
-                                        super::component_edit::emit_component_modify(
-                                            entity, "Position", &np, bus,
-                                        );
-                                    }
-                                    if nr != *or {
-                                        super::component_edit::emit_component_modify(
-                                            entity, "Rotation", &nr, bus,
-                                        );
-                                    }
-                                    if ns != *os {
-                                        super::component_edit::emit_component_modify(
-                                            entity, "Scale", &ns, bus,
-                                        );
-                                    }
-                                },
-                                |bus, (op, or, os), (np, nr, ns)| {
-                                    if np != op {
-                                        super::component_edit::emit_component_commit(
-                                            entity, "Position", &op, &np, bus,
-                                        );
-                                    }
-                                    if nr != or {
-                                        super::component_edit::emit_component_commit(
-                                            entity, "Rotation", &or, &nr, bus,
-                                        );
-                                    }
-                                    if ns != os {
-                                        super::component_edit::emit_component_commit(
-                                            entity, "Scale", &os, &ns, bus,
-                                        );
-                                    }
-                                },
+                                super::section::SectionDesc::new(
+                                    "TransformCard",
+                                    "Transform",
+                                    "Transform",
+                                    "📐",
+                                    Color::rgba(0.32, 0.85, 0.78, 1.0),
+                                )
+                                .removable(false),
+                                |body, bus| edit_transform_3d_snapshot(body, entity, p, r, s, bus),
+                                |bus| emit_transform_reset(entity, p, r, s, false, bus),
                             );
                         })
                         .ok();
@@ -294,6 +343,46 @@ pub fn build_transform_card(
                 .ok();
         })
         .ok();
+}
+
+fn edit_transform_3d_snapshot(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    p: &ae_plugin_api::Position,
+    r: &ae_plugin_api::Rotation,
+    s: &ae_plugin_api::Scale,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    scope.edit_snapshot_committed_with(
+        action_bus,
+        scope.tag_for("TransformCard") ^ entity.to_bits().get(),
+        &(*p, *r, *s),
+        |card_scope, _, (dp, dr, ds)| {
+            draw_transform_3d_fields(card_scope, dp, dr, ds);
+        },
+        |bus, (op, or, os), (np, nr, ns)| {
+            if np != *op {
+                super::component_edit::emit_component_modify(entity, "Position", &np, bus);
+            }
+            if nr != *or {
+                super::component_edit::emit_component_modify(entity, "Rotation", &nr, bus);
+            }
+            if ns != *os {
+                super::component_edit::emit_component_modify(entity, "Scale", &ns, bus);
+            }
+        },
+        |bus, (op, or, os), (np, nr, ns)| {
+            if np != op {
+                super::component_edit::emit_component_commit(entity, "Position", &op, &np, bus);
+            }
+            if nr != or {
+                super::component_edit::emit_component_commit(entity, "Rotation", &or, &nr, bus);
+            }
+            if ns != os {
+                super::component_edit::emit_component_commit(entity, "Scale", &os, &ns, bus);
+            }
+        },
+    );
 }
 
 #[cfg(test)]

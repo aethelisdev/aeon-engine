@@ -37,11 +37,28 @@ fn test_ui_transform_card_declarative_structure() {
         build_ui_transform_card(&mut scope, &world, entity, &mut bus);
     }
 
-    // Delete button tag
+    // Options menu trigger and Remove Component item inside popup
+    let menu_tag = ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag("UiElement");
+    assert!(
+        tree.iter().any(|(_, n)| n.tag == menu_tag),
+        "UiElement options menu trigger must be tagged"
+    );
+    tree.set_popup_tag_active(menu_tag, true);
+    tree.clear();
+    let root_menu = WidgetId::default();
+    build_ui_transform_card(
+        &mut UiScope::new(&mut tree, root_menu),
+        &world,
+        entity,
+        &mut bus,
+    );
     let has_delete = tree
         .iter()
         .any(|(_, n)| n.tag == UiScope::action_tag("UiElement"));
-    assert!(has_delete, "UiElement delete button must be tagged");
+    assert!(
+        has_delete,
+        "UiElement Remove Component menu item must be tagged"
+    );
 
     // 2D Screen Transform inputs via DragVec2
     tree.assert_node_exists("NumBox_Offset_X");
