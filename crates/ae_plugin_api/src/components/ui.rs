@@ -5,6 +5,7 @@
 
 pub mod atomic_controls;
 pub mod canvas;
+pub mod composite_controls;
 pub mod element;
 pub mod prefab_link;
 pub mod schema;
@@ -13,6 +14,9 @@ mod tests;
 pub mod widgets;
 
 pub use atomic_controls::{UiRadioOption, UiSpinBox, UiToggleGroup};
+pub use composite_controls::{
+    UiColorParseError, UiColorPicker, UiColorPickerMode, hsva_to_rgba, rgba_to_hsva,
+};
 
 pub use canvas::{
     UiCanvas, UiCanvasGroup, UiCanvasRenderMode, UiCanvasScaleMode, UiLayoutDirection, UiSafeArea,

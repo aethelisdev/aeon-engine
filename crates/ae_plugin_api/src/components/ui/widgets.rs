@@ -287,7 +287,7 @@ impl Default for UiCheckbox {
     }
 }
 
-/// Interactive single-line text input field.
+/// Interactive text input field supporting password masking, multiline word wrap, and read-only mode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiTextInput {
     /// Current editable string buffer.
@@ -298,6 +298,36 @@ pub struct UiTextInput {
     pub max_length: Option<usize>,
     /// Active text caret focus state.
     pub is_focused: bool,
+    /// Masks rendered text with [`Self::password_mask_char`] and blocks clipboard Copy/Cut.
+    #[serde(default)]
+    pub is_password: bool,
+    /// Mask character rendered when [`Self::is_password`] is `true` (default `'•'`).
+    #[serde(default = "default_password_mask")]
+    pub password_mask_char: char,
+    /// Enables multi-line editing (`\n`) instead of single-line submission.
+    #[serde(default)]
+    pub multiline: bool,
+    /// Wraps rendered/measured lines to container width during layout calculation.
+    #[serde(default)]
+    pub word_wrap: bool,
+    /// Allows caret movement and copying (unless `is_password`) while blocking mutations.
+    #[serde(default)]
+    pub read_only: bool,
+    /// Whether the text field accepts focus and keyboard/IME input.
+    #[serde(default = "default_true")]
+    pub is_enabled: bool,
+    /// Font size in logical pixels for layout measurement and rendering.
+    #[serde(default = "default_font_size")]
+    pub font_size: f32,
+    /// Linear RGBA input text color.
+    #[serde(default = "default_white_rgba")]
+    pub text_color: [f32; 4],
+    /// Linear RGBA background fill color.
+    #[serde(default = "default_input_bg_rgba")]
+    pub background_color: [f32; 4],
+    /// Linear RGBA border stroke color.
+    #[serde(default = "default_input_border_rgba")]
+    pub border_color: [f32; 4],
 }
 
 impl Default for UiTextInput {
@@ -307,8 +337,42 @@ impl Default for UiTextInput {
             placeholder: "Enter text...".to_string(),
             max_length: Some(64),
             is_focused: false,
+            is_password: false,
+            password_mask_char: default_password_mask(),
+            multiline: false,
+            word_wrap: false,
+            read_only: false,
+            is_enabled: true,
+            font_size: default_font_size(),
+            text_color: default_white_rgba(),
+            background_color: default_input_bg_rgba(),
+            border_color: default_input_border_rgba(),
         }
     }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_password_mask() -> char {
+    '•'
+}
+
+const fn default_font_size() -> f32 {
+    14.0
+}
+
+const fn default_white_rgba() -> [f32; 4] {
+    [1.0, 1.0, 1.0, 1.0]
+}
+
+const fn default_input_bg_rgba() -> [f32; 4] {
+    [0.10, 0.12, 0.17, 1.0]
+}
+
+const fn default_input_border_rgba() -> [f32; 4] {
+    [0.25, 0.35, 0.45, 0.90]
 }
 
 /// Auto-layout group component for arranging child UI widgets in flow rows, columns, or grids.

@@ -151,3 +151,32 @@ fn test_atomic_spinbox_and_radio_toggle_schemas_enforce_bounds_and_serde() {
     let decoded: UiRadioOption = serde_json::from_str(&encoded).expect("deserialize option");
     assert_eq!(decoded, opt);
 }
+
+#[test]
+fn test_color_picker_hsv_rgb_hex_roundtrip_and_invalid_hex_rejection() {
+    let mut picker = UiColorPicker::new("Tint", [1.0, 0.5, 0.0, 0.8]);
+    let hsva = picker.to_hsva();
+    assert!((hsva[0] - 30.0).abs() < 1e-2);
+    assert!((hsva[1] - 1.0).abs() < 1e-4);
+    assert!((hsva[2] - 1.0).abs() < 1e-4);
+    assert!((hsva[3] - 0.8).abs() < 1e-4);
+
+    assert_eq!(picker.to_hex(), "#FF8000CC");
+    picker.show_alpha = false;
+    assert_eq!(picker.to_hex(), "#FF8000");
+
+    assert!(picker.set_from_hex("#3366CCFF").expect("valid hex"));
+    assert!((picker.rgba[0] - (51.0 / 255.0)).abs() < 1e-4);
+    assert!(picker.set_hsva([240.0, 1.0, 0.5, 1.0]));
+    assert!((picker.rgba[2] - 0.5).abs() < 1e-4);
+
+    assert!(matches!(
+        picker.set_from_hex("#ZZZZZZ"),
+        Err(UiColorParseError::InvalidHexDigit)
+    ));
+    assert!(matches!(
+        picker.set_from_hex("#12345"),
+        Err(UiColorParseError::InvalidLength(5))
+    ));
+    assert!(!picker.set_rgba_clamped([f32::NAN, 0.0, 0.0, 1.0]));
+}

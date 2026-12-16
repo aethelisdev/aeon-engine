@@ -163,6 +163,7 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<UiToggleGroup>("UiToggleGroup", UiToggleGroup::default);
     registry.register_with_default::<UiRadioOption>("UiRadioOption", UiRadioOption::default);
     registry.register_with_default::<UiSpinBox>("UiSpinBox", UiSpinBox::default);
+    registry.register_with_default::<UiColorPicker>("UiColorPicker", UiColorPicker::default);
     registry.register_handler(
         TypedComponentHandler::<SpriteRenderer>::with_default(
             "SpriteRenderer",
