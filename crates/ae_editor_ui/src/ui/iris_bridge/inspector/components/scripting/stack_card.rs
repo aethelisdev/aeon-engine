@@ -9,9 +9,11 @@
 
 use super::paused_fields::draw_paused_snapshot_section;
 use super::schema_fields::{SchemaEditContext, draw_attachment_property_schema};
-use crate::ui::iris_bridge::inspector::component_edit::emit_component_modify;
+use crate::ui::iris_bridge::inspector::component_edit::emit_component_modify_opt;
 use crate::ui::iris_bridge::inspector::fields;
-use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section_with};
+use crate::ui::iris_bridge::inspector::section::{
+    SectionDesc, draw_component_section, inspect_component,
+};
 use crate::ui::scripting_types::ScriptInspectorAction;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{ScriptAttachment, ScriptLanguageKind, ScriptStack};
@@ -88,40 +90,39 @@ fn draw_script_stack_body(
     );
 }
 
+fn script_stack_section_desc() -> SectionDesc<'static> {
+    SectionDesc::new(
+        "ScriptStackCard",
+        "ScriptStack",
+        "Script Stack",
+        "📜",
+        Color::rgba(0.0, 0.78, 0.96, 1.0),
+    )
+}
+
 /// Renders the declarative [`ScriptStack`] component card for `ctx.entity` if attached.
 pub fn draw_script_stack_card(scope: &mut UiScope<'_>, ctx: &mut ScriptStackUiContext<'_>) {
-    ctx.world
-        .inspect::<ScriptStack, _>(ctx.entity, |current| {
-            scope.edit_snapshot_with(
-                ctx,
-                current,
-                |s, ui_ctx, stack| {
-                    draw_component_section_with(
-                        s,
-                        &mut (ui_ctx, stack),
-                        SectionDesc::new(
-                            "ScriptStackCard",
-                            "ScriptStack",
-                            "Script Stack",
-                            "📜",
-                            Color::rgba(0.0, 0.78, 0.96, 1.0),
-                        ),
-                        |card, (c, st)| draw_script_stack_body(card, st, c),
-                        |(_, st)| **st = ScriptStack::default(),
-                    );
-                },
-                |ui_ctx, _, updated| {
-                    ui_ctx
-                        .action_bus
-                        .as_deref_mut()
-                        .into_iter()
-                        .for_each(|bus| {
-                            emit_component_modify(ui_ctx.entity, "ScriptStack", &updated, bus);
-                        });
-                },
-            );
-        })
-        .ok();
+    inspect_component::<ScriptStack>(ctx.world, ctx.entity, |current| {
+        scope.edit_snapshot_with(
+            ctx,
+            current,
+            |s, ui_ctx, stack| {
+                if draw_component_section(s, script_stack_section_desc(), |card| {
+                    draw_script_stack_body(card, stack, ui_ctx);
+                }) {
+                    *stack = ScriptStack::default();
+                }
+            },
+            |ui_ctx, _, updated| {
+                emit_component_modify_opt(
+                    ui_ctx.entity,
+                    "ScriptStack",
+                    &updated,
+                    &mut ui_ctx.action_bus,
+                );
+            },
+        );
+    });
 }
 
 fn render_stack_toolbar(card: &mut UiScope<'_>, count: usize, ctx: &mut ScriptStackUiContext<'_>) {

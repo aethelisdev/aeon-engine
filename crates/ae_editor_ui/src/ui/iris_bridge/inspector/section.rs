@@ -256,56 +256,70 @@ fn draw_section_header(scope: &mut UiScope<'_>, desc: SectionDesc<'_>, is_open: 
     });
 }
 
-fn draw_section_popup_menu<Shared>(
-    scope: &mut UiScope<'_>,
-    shared: &mut Shared,
-    desc: SectionDesc<'_>,
-    on_reset: impl FnOnce(&mut Shared),
-) {
-    if !desc.removable && !desc.resettable {
-        return;
-    }
-    scope.scoped_popup_anchored_auto(
-        "SectionMenuPopup",
-        section_menu_tag(desc.component_name),
-        165.0,
-        PopupPlacement::Below,
-        |menu| {
-            menu.when(desc.resettable, |m| {
-                m.dropdown_item_autoclose(
-                    section_reset_tag(desc.component_name),
-                    "↺",
-                    "Reset",
-                    None,
-                    true,
-                )
-                .on_click(|| on_reset(shared));
-            });
-            menu.when(desc.removable, |m| {
-                m.dropdown_item_autoclose(
-                    UiScope::action_tag(desc.component_name),
-                    "🗑",
-                    "Remove Component",
-                    None,
-                    true,
-                );
-            });
-        },
-    );
+fn render_section_menu_items(menu: &mut UiScope<'_>, desc: SectionDesc<'_>) -> bool {
+    menu.when(desc.resettable, |m| {
+        m.dropdown_item_autoclose(
+            section_reset_tag(desc.component_name),
+            "↺",
+            "Reset",
+            None,
+            true,
+        );
+    });
+    menu.when(desc.removable, |m| {
+        m.dropdown_item_autoclose(
+            UiScope::action_tag(desc.component_name),
+            "🗑",
+            "Remove Component",
+            None,
+            true,
+        );
+    });
+    desc.resettable && menu.is_tag_clicked(section_reset_tag(desc.component_name))
 }
 
-/// Renders a full-width collapsible Inspector section with -style header, `⋮` options popup,
+fn draw_section_popup_menu(scope: &mut UiScope<'_>, desc: SectionDesc<'_>) -> bool {
+    if !desc.removable && !desc.resettable {
+        return false;
+    }
+    scope
+        .scoped_popup_anchored_auto(
+            "SectionMenuPopup",
+            section_menu_tag(desc.component_name),
+            165.0,
+            PopupPlacement::Below,
+            |menu| render_section_menu_items(menu, desc),
+        )
+        .is_some_and(|r| r.inner)
+}
+
+fn finish_with_divider<R>(out: R, scope: &mut UiScope<'_>) -> R {
+    scope.divider_themed();
+    out
+}
+
+/// Renders a full-width collapsible Inspector section with header, `⋮` options popup,
 /// and `1px` bottom divider using only existing [`UiScope`] primitives.
-pub fn draw_component_section<F, R>(
-    scope: &mut UiScope<'_>,
-    desc: SectionDesc<'_>,
-    body: F,
-    on_reset: R,
-) where
+///
+/// Returns `true` on the frame the user clicked `Reset` in the section options popup so
+/// callers can dispatch reset actions sequentially without dual-closure borrow plumbing.
+pub fn draw_component_section<F>(scope: &mut UiScope<'_>, desc: SectionDesc<'_>, body: F) -> bool
+where
     F: FnOnce(&mut UiScope<'_>),
-    R: FnOnce(),
 {
-    draw_component_section_with(scope, &mut (), desc, |s, _| body(s), |_| on_reset());
+    scope.container_named(desc.card_name, section_root_style(scope), |sec| {
+        draw_section_header(
+            sec,
+            desc,
+            sec.is_collapsing_open(section_collapse_tag(desc.component_name), desc.default_open),
+        );
+        sec.when(
+            sec.is_collapsing_open(section_collapse_tag(desc.component_name), desc.default_open),
+            |content| content.container_named("SectionBody", section_body_style(), body),
+        );
+        sec.divider_themed();
+    });
+    draw_section_popup_menu(scope, desc)
 }
 
 /// Renders a read-only/custom-action collapsible section without editable snapshot state and returns
@@ -321,7 +335,7 @@ pub fn draw_static_section<Out>(
             desc,
             sec.is_collapsing_open(section_collapse_tag(desc.component_name), desc.default_open),
         );
-        (
+        finish_with_divider(
             sec.when(
                 sec.is_collapsing_open(
                     section_collapse_tag(desc.component_name),
@@ -329,39 +343,32 @@ pub fn draw_static_section<Out>(
                 ),
                 |content| content.container_named("SectionBody", section_body_style(), body),
             ),
-            sec.divider_themed(),
+            sec,
         )
-            .0
     })
 }
 
-/// Variant of [`draw_component_section`] threading mutable `shared` state sequentially through
-/// the section body and the `Reset` callback without borrow conflicts or intermediate `let`s.
-pub fn draw_component_section_with<Shared, F, R>(
+/// Inspects component `T` on `entity` without leaking an unused `Result` tail into UI code.
+pub fn inspect_component<T: ae_ecs::Component>(
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    draw: impl FnOnce(&T),
+) {
+    drop(world.inspect::<T, _>(entity, draw));
+}
+
+/// Renders a non-resettable collapsible Inspector section whenever component `T` exists on
+/// `entity`, eliminating boilerplate `world.inspect(...).ok()` tails and no-op reset handlers.
+pub fn draw_readonly_component_section<T: ae_ecs::Component>(
     scope: &mut UiScope<'_>,
-    shared: &mut Shared,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
     desc: SectionDesc<'_>,
-    body: F,
-    on_reset: R,
-) where
-    F: FnOnce(&mut UiScope<'_>, &mut Shared),
-    R: FnOnce(&mut Shared),
-{
-    scope.container_named(desc.card_name, section_root_style(scope), |sec| {
-        draw_section_header(
-            sec,
-            desc,
-            sec.is_collapsing_open(section_collapse_tag(desc.component_name), desc.default_open),
-        );
-        sec.when(
-            sec.is_collapsing_open(section_collapse_tag(desc.component_name), desc.default_open),
-            |content| {
-                content.container_named("SectionBody", section_body_style(), |b| body(b, shared));
-            },
-        );
-        sec.divider_themed();
+    body: impl FnOnce(&mut UiScope<'_>, &T),
+) {
+    inspect_component::<T>(world, entity, |component| {
+        draw_component_section(scope, desc.resettable(false), |card| body(card, component));
     });
-    draw_section_popup_menu(scope, shared, desc, on_reset);
 }
 
 #[cfg(test)]
@@ -370,7 +377,6 @@ mod tests {
 
     #[test]
     fn test_component_section_collapses_opens_menu_and_triggers_reset_and_remove() {
-        fn noop_reset() {}
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("root");
         let desc = SectionDesc::new(
@@ -380,22 +386,16 @@ mod tests {
             "⚙",
             Color::WHITE,
         );
-        let mut reset_called = false;
 
-        {
+        let initial_reset = {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_component_section(
-                &mut scope,
-                desc,
-                |body| {
-                    body.label_desc("InnerBodyLabel", "Visible when expanded");
-                },
-                || reset_called = true,
-            );
-        }
+            draw_component_section(&mut scope, desc, |body| {
+                body.label_desc("InnerBodyLabel", "Visible when expanded");
+            })
+        };
         assert!(tree.find_node_by_name("InnerBodyLabel").is_some());
         assert!(tree.find_node_by_name("SectionMenuBtn").is_some());
-        assert!(!reset_called);
+        assert!(!initial_reset);
 
         // Collapse via CollapseBtn click.
         tree.clear();
@@ -403,28 +403,18 @@ mod tests {
         tree.event_state.frame_clicked_tag = Some(section_collapse_tag("TestComp"));
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_component_section(
-                &mut scope,
-                desc,
-                |body| {
-                    body.label_desc("InnerBodyLabel", "Visible when expanded");
-                },
-                noop_reset,
-            );
+            draw_component_section(&mut scope, desc, |body| {
+                body.label_desc("InnerBodyLabel", "Visible when expanded");
+            });
         }
         tree.event_state.frame_clicked_tag = None;
         tree.clear();
         let root = tree.create_root().expect("root");
         {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_component_section(
-                &mut scope,
-                desc,
-                |body| {
-                    body.label_desc("InnerBodyLabel", "Visible when expanded");
-                },
-                noop_reset,
-            );
+            draw_component_section(&mut scope, desc, |body| {
+                body.label_desc("InnerBodyLabel", "Visible when expanded");
+            });
         }
         assert!(
             tree.find_node_by_name("InnerBodyLabel").is_none(),
@@ -436,31 +426,25 @@ mod tests {
         tree.event_state.frame_clicked_tag = Some(section_reset_tag("TestComp"));
         tree.clear();
         let root = tree.create_root().expect("root");
-        {
+        let reset_called = {
             let mut scope = UiScope::new(&mut tree, root);
-            draw_component_section(
-                &mut scope,
-                desc,
-                |body| {
-                    body.label_desc("InnerBodyLabel", "Reset target");
-                },
-                || reset_called = true,
-            );
-        }
-        assert!(reset_called, "Reset menu item click must trigger callback");
+            draw_component_section(&mut scope, desc, |body| {
+                body.label_desc("InnerBodyLabel", "Reset target");
+            })
+        };
+        assert!(reset_called, "Reset menu item click must return true");
     }
 
     #[test]
     fn test_non_removable_non_resettable_section_omits_menu_trigger_safely() {
         fn noop_body(_: &mut UiScope<'_>) {}
-        fn noop_reset() {}
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("root");
         let desc = SectionDesc::new("ReadonlyCard", "Readonly", "Readonly", "", Color::WHITE)
             .removable(false)
             .resettable(false);
         let mut scope = UiScope::new(&mut tree, root);
-        draw_component_section(&mut scope, desc, noop_body, noop_reset);
+        assert!(!draw_component_section(&mut scope, desc, noop_body));
         assert!(tree.find_node_by_name("SectionMenuBtn").is_none());
     }
 }

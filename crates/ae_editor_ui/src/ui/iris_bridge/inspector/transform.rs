@@ -141,12 +141,39 @@ pub fn draw_transform_card(
         .removable(false)
         .resettable(false),
         |body| draw_transform_3d_fields(body, pos, rot, scale),
-        noop_reset,
     );
 }
 
-#[inline]
-const fn noop_reset() {}
+fn transform_section_desc() -> super::section::SectionDesc<'static> {
+    super::section::SectionDesc::new(
+        "TransformCard",
+        "Transform",
+        "Transform",
+        "📐",
+        Color::rgba(0.32, 0.85, 0.78, 1.0),
+    )
+    .removable(false)
+}
+
+fn draw_transform_section_for_mode(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    p: &ae_plugin_api::Position,
+    r: &ae_plugin_api::Rotation,
+    s: &ae_plugin_api::Scale,
+    is_2d_mode: bool,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    if super::section::draw_component_section(scope, transform_section_desc(), |body| {
+        if is_2d_mode {
+            edit_transform_2d_snapshot(body, entity, p, r, s, action_bus);
+        } else {
+            edit_transform_3d_snapshot(body, entity, p, r, s, action_bus);
+        }
+    }) {
+        emit_transform_reset(entity, p, r, s, is_2d_mode, action_bus);
+    }
+}
 
 /// Renders the `📐 Transform` card declaratively from read-only ECS inspection, emitting
 /// [`EngineUiAction::ModifyComponent`] during continuous drags and
@@ -161,47 +188,21 @@ pub fn build_transform_card_for_mode(
     is_2d_mode: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    if is_2d_mode {
-        build_transform_2d_card(scope, world, entity, action_bus);
-    } else {
-        build_transform_card(scope, world, entity, action_bus);
-    }
-}
-
-fn build_transform_2d_card(
-    scope: &mut UiScope<'_>,
-    world: &ae_ecs::World,
-    entity: ae_ecs::Entity,
-    action_bus: &mut ActionBus<EngineUiAction>,
-) {
-    world
-        .inspect::<ae_plugin_api::Position, _>(entity, |p| {
-            world
-                .inspect::<ae_plugin_api::Rotation, _>(entity, |r| {
-                    world
-                        .inspect::<ae_plugin_api::Scale, _>(entity, |s| {
-                            super::section::draw_component_section_with(
-                                scope,
-                                action_bus,
-                                super::section::SectionDesc::new(
-                                    "TransformCard",
-                                    "Transform",
-                                    "Transform",
-                                    "📐",
-                                    Color::rgba(0.32, 0.85, 0.78, 1.0),
-                                )
-                                .removable(false),
-                                |body, bus| {
-                                    edit_transform_2d_snapshot(body, entity, p, r, s, bus);
-                                },
-                                |bus| emit_transform_reset(entity, p, r, s, true, bus),
+    drop(
+        world
+            .get_copied::<ae_plugin_api::Position>(entity)
+            .and_then(|p| {
+                world
+                    .get_copied::<ae_plugin_api::Rotation>(entity)
+                    .and_then(|r| {
+                        world.get_copied::<ae_plugin_api::Scale>(entity).map(|s| {
+                            draw_transform_section_for_mode(
+                                scope, entity, &p, &r, &s, is_2d_mode, action_bus,
                             );
                         })
-                        .ok();
-                })
-                .ok();
-        })
-        .ok();
+                    })
+            }),
+    );
 }
 
 fn edit_transform_2d_snapshot(
@@ -317,32 +318,7 @@ pub fn build_transform_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .inspect::<ae_plugin_api::Position, _>(entity, |p| {
-            world
-                .inspect::<ae_plugin_api::Rotation, _>(entity, |r| {
-                    world
-                        .inspect::<ae_plugin_api::Scale, _>(entity, |s| {
-                            super::section::draw_component_section_with(
-                                scope,
-                                action_bus,
-                                super::section::SectionDesc::new(
-                                    "TransformCard",
-                                    "Transform",
-                                    "Transform",
-                                    "📐",
-                                    Color::rgba(0.32, 0.85, 0.78, 1.0),
-                                )
-                                .removable(false),
-                                |body, bus| edit_transform_3d_snapshot(body, entity, p, r, s, bus),
-                                |bus| emit_transform_reset(entity, p, r, s, false, bus),
-                            );
-                        })
-                        .ok();
-                })
-                .ok();
-        })
-        .ok();
+    build_transform_card_for_mode(scope, world, entity, false, action_bus);
 }
 
 fn edit_transform_3d_snapshot(

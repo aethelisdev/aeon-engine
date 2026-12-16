@@ -106,12 +106,8 @@ pub fn draw_ui_transform_card(scope: &mut UiScope<'_>, u: &mut UiElement) {
         )
         .resettable(false),
         |body| draw_ui_transform_fields(body, u),
-        noop_reset,
     );
 }
-
-#[inline]
-const fn noop_reset() {}
 
 /// Builds the `📐 2D Screen Transform` card inside [`UiScope`] and dispatches any edit onto `action_bus`.
 pub fn build_ui_transform_card(

@@ -7,7 +7,7 @@
 
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
-use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_readonly_component_section};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -49,8 +49,6 @@ const fn index_to_movement_mode(index: usize) -> ae_plugin_api::CharacterMovemen
         _ => ae_plugin_api::CharacterMovementMode::CameraRelative3D,
     }
 }
-
-fn unit_player_tag_reset() {}
 
 fn draw_kcc_locomotion(scope: &mut UiScope<'_>, c: &mut ae_plugin_api::CharacterController) {
     fields::prop_f32(
@@ -134,28 +132,24 @@ pub fn draw_player_tag_card(
     entity: ae_ecs::Entity,
     _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .inspect::<ae_plugin_api::PlayerTag, _>(entity, |_tag| {
-            draw_component_section(
-                scope,
-                SectionDesc::new(
-                    "PlayerTagCard",
-                    "PlayerTag",
-                    "PlayerTag",
-                    "🎮",
-                    Color::rgba(0.96, 0.62, 0.15, 1.0),
-                )
-                .resettable(false),
-                |card| {
-                    card.label_desc(
-                        "PlayerTagDesc",
-                        "Designates this entity as the active Player target.",
-                    );
-                },
-                unit_player_tag_reset,
+    draw_readonly_component_section::<ae_plugin_api::PlayerTag>(
+        scope,
+        world,
+        entity,
+        SectionDesc::new(
+            "PlayerTagCard",
+            "PlayerTag",
+            "PlayerTag",
+            "🎮",
+            Color::rgba(0.96, 0.62, 0.15, 1.0),
+        ),
+        |card, _tag| {
+            card.label_desc(
+                "PlayerTagDesc",
+                "Designates this entity as the active Player target.",
             );
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]

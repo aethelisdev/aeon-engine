@@ -13,7 +13,7 @@
 
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
-use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_readonly_component_section};
 use crate::ui::types::EngineUiAction;
 use ae_ui::UiTextAlignment;
 use irisui::prelude::*;
@@ -73,8 +73,6 @@ pub fn draw_ui_element_card(
 ) {
     // Handled as the primary 2D Screen Transform card at the top of the Inspector
 }
-
-fn noop_ui_image_reset() {}
 
 /// Renders the declarative UI Background Panel component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
@@ -223,29 +221,25 @@ pub fn draw_ui_image_card(
     entity: ae_ecs::Entity,
     _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .inspect::<ae_plugin_api::UiImage, _>(entity, |img| {
-            draw_component_section(
-                scope,
-                SectionDesc::new(
-                    "UiImageCard",
-                    "UiImage",
-                    "UI Sprite Image",
-                    "🖼️",
-                    Color::rgba(0.20, 0.85, 1.0, 1.0),
-                )
-                .resettable(false),
-                |card| {
-                    card.label_desc_colored(
-                        "UiImageMode",
-                        slice_mode_text(img.slice_mode),
-                        card.theme().text_primary,
-                    );
-                },
-                noop_ui_image_reset,
+    draw_readonly_component_section::<ae_plugin_api::UiImage>(
+        scope,
+        world,
+        entity,
+        SectionDesc::new(
+            "UiImageCard",
+            "UiImage",
+            "UI Sprite Image",
+            "🖼️",
+            Color::rgba(0.20, 0.85, 1.0, 1.0),
+        ),
+        |card, img| {
+            card.label_desc_colored(
+                "UiImageMode",
+                slice_mode_text(img.slice_mode),
+                card.theme().text_primary,
             );
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]

@@ -7,7 +7,9 @@
 
 use crate::ui::iris_bridge::inspector::component_edit::emit_component_modify;
 use crate::ui::iris_bridge::inspector::fields;
-use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section_with};
+use crate::ui::iris_bridge::inspector::section::{
+    SectionDesc, draw_component_section, inspect_component,
+};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -88,30 +90,26 @@ pub fn draw_animation_player_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .inspect::<ae_animation::AnimationPlayer, _>(entity, |player| {
-            draw_component_section_with(
-                scope,
+    inspect_component::<ae_animation::AnimationPlayer>(world, entity, |player| {
+        if draw_component_section(
+            scope,
+            SectionDesc::new(
+                "AnimationPlayerCard",
+                "AnimationPlayer",
+                "Animation Player",
+                "🎬",
+                Color::rgba(0.95, 0.45, 0.70, 1.0),
+            ),
+            |card| draw_animation_player_body(card, world, entity, player, action_bus),
+        ) {
+            emit_component_modify(
+                entity,
+                "AnimationPlayer",
+                &ae_animation::AnimationPlayer::default(),
                 action_bus,
-                SectionDesc::new(
-                    "AnimationPlayerCard",
-                    "AnimationPlayer",
-                    "Animation Player",
-                    "🎬",
-                    Color::rgba(0.95, 0.45, 0.70, 1.0),
-                ),
-                |card, bus| draw_animation_player_body(card, world, entity, player, bus),
-                |bus| {
-                    emit_component_modify(
-                        entity,
-                        "AnimationPlayer",
-                        &ae_animation::AnimationPlayer::default(),
-                        bus,
-                    );
-                },
             );
-        })
-        .ok();
+        }
+    });
 }
 
 #[cfg(test)]

@@ -18,9 +18,25 @@ pub fn emit_component_modify<T: serde::Serialize>(
     updated: &T,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    postcard::to_stdvec(updated).into_iter().for_each(|bytes| {
+    drop(postcard::to_stdvec(updated).map(|bytes| {
         action_bus.emit(EngineUiAction::ModifyComponent(entity, type_name, bytes));
-    });
+    }));
+}
+
+/// Serializes `updated` via `postcard` and emits [`EngineUiAction::ModifyComponent`] onto an
+/// optional `action_bus`.
+pub fn emit_component_modify_opt<T: serde::Serialize>(
+    entity: ae_ecs::Entity,
+    type_name: &'static str,
+    updated: &T,
+    action_bus: &mut Option<&mut ActionBus<EngineUiAction>>,
+) {
+    drop(postcard::to_stdvec(updated).map(|bytes| {
+        ActionBus::emit_opt(
+            action_bus,
+            EngineUiAction::ModifyComponent(entity, type_name, bytes),
+        );
+    }));
 }
 
 /// Serializes `origin` and `updated` via `postcard` and emits
@@ -32,15 +48,37 @@ pub fn emit_component_commit<T: serde::Serialize>(
     updated: &T,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    postcard::to_stdvec(origin)
-        .ok()
-        .zip(postcard::to_stdvec(updated).ok())
-        .into_iter()
-        .for_each(|(old_bytes, new_bytes)| {
-            action_bus.emit(EngineUiAction::CommitComponentModify(
-                entity, type_name, old_bytes, new_bytes,
-            ));
-        });
+    drop(
+        postcard::to_stdvec(origin)
+            .and_then(|old_bytes| {
+                postcard::to_stdvec(updated).map(|new_bytes| (old_bytes, new_bytes))
+            })
+            .map(|(old_bytes, new_bytes)| {
+                action_bus.emit(EngineUiAction::CommitComponentModify(
+                    entity, type_name, old_bytes, new_bytes,
+                ));
+            }),
+    );
+}
+
+fn run_snapshot_edit<T>(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    type_name: &'static str,
+    current: &T,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    draw: impl FnOnce(&mut UiScope<'_>, &mut ActionBus<EngineUiAction>, &mut T),
+) where
+    T: ae_ecs::Component + Clone + PartialEq + serde::Serialize,
+{
+    scope.edit_snapshot_committed_with(
+        action_bus,
+        scope.tag_for(type_name) ^ entity.to_bits().get(),
+        current,
+        draw,
+        |bus, _, updated| emit_component_modify(entity, type_name, &updated, bus),
+        |bus, origin, updated| emit_component_commit(entity, type_name, &origin, &updated, bus),
+    );
 }
 
 /// Inspects component `T` on `entity`, evaluates declarative widgets against a local draft
@@ -82,25 +120,12 @@ pub fn edit_component_with_bus<T>(
 ) where
     T: ae_ecs::Component + Clone + PartialEq + serde::Serialize,
 {
-    world
-        .inspect::<T, _>(entity, |current| {
-            scope.edit_snapshot_committed_with(
-                action_bus,
-                scope.tag_for(type_name) ^ entity.to_bits().get(),
-                current,
-                draw,
-                |bus, _, updated| {
-                    emit_component_modify(entity, type_name, &updated, bus);
-                },
-                |bus, origin, updated| {
-                    emit_component_commit(entity, type_name, &origin, &updated, bus);
-                },
-            );
-        })
-        .ok();
+    super::section::inspect_component::<T>(world, entity, |current| {
+        run_snapshot_edit(scope, entity, type_name, current, action_bus, draw);
+    });
 }
 
-/// Renders a collapsible -style Inspector section for `T` with live/commit editing
+/// Renders a collapsible Inspector section for `T` with live/commit editing
 /// and Undo-safe `Reset` + `Remove Component` actions inside the `⋮` options menu.
 pub fn edit_component_section<T>(
     scope: &mut UiScope<'_>,
@@ -128,36 +153,17 @@ pub fn edit_component_section_with_bus<T>(
 ) where
     T: ae_ecs::Component + Clone + Default + PartialEq + serde::Serialize,
 {
-    world
-        .inspect::<T, _>(entity, |current| {
-            super::section::draw_component_section_with(
-                scope,
+    super::section::inspect_component::<T>(world, entity, |current| {
+        if super::section::draw_component_section(scope, desc, |body| {
+            run_snapshot_edit(body, entity, desc.component_name, current, action_bus, draw);
+        }) {
+            emit_component_commit(
+                entity,
+                desc.component_name,
+                current,
+                &T::default(),
                 action_bus,
-                desc,
-                |body, bus| {
-                    body.edit_snapshot_committed_with(
-                        bus,
-                        body.tag_for(desc.component_name) ^ entity.to_bits().get(),
-                        current,
-                        draw,
-                        |b, _, updated| {
-                            emit_component_modify(entity, desc.component_name, &updated, b);
-                        },
-                        |b, origin, updated| {
-                            emit_component_commit(
-                                entity,
-                                desc.component_name,
-                                &origin,
-                                &updated,
-                                b,
-                            );
-                        },
-                    );
-                },
-                |bus| {
-                    emit_component_commit(entity, desc.component_name, current, &T::default(), bus);
-                },
             );
-        })
-        .ok();
+        }
+    });
 }

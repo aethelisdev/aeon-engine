@@ -8,7 +8,7 @@
 use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_LIGHT};
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
-use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_readonly_component_section};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -291,8 +291,6 @@ pub fn draw_emissive_card(
     );
 }
 
-fn noop_model_reset() {}
-
 /// Renders the declarative 3D Model / Mesh component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Displays the active mesh asset handle with zero intermediate variable plumbing.
@@ -302,26 +300,22 @@ pub fn draw_model_mesh_card(
     entity: ae_ecs::Entity,
     _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .inspect::<ae_plugin_api::ModelId, _>(entity, |model| {
-            draw_component_section(
-                scope,
-                SectionDesc::new(
-                    "ModelMeshCard",
-                    "ModelId",
-                    "3D Model / Mesh",
-                    "📦",
-                    Color::rgba(0.38, 0.65, 0.98, 1.0),
-                )
-                .atlas_icon(ICON_CUBE)
-                .resettable(false),
-                |card| {
-                    card.label_desc("ModelAssetInfo", format!("Asset Handle: {:?}", model.0));
-                },
-                noop_model_reset,
-            );
-        })
-        .ok();
+    draw_readonly_component_section::<ae_plugin_api::ModelId>(
+        scope,
+        world,
+        entity,
+        SectionDesc::new(
+            "ModelMeshCard",
+            "ModelId",
+            "3D Model / Mesh",
+            "📦",
+            Color::rgba(0.38, 0.65, 0.98, 1.0),
+        )
+        .atlas_icon(ICON_CUBE),
+        |card, model| {
+            card.label_desc("ModelAssetInfo", format!("Asset Handle: {:?}", model.0));
+        },
+    );
 }
 
 /// Converts a [`ae_plugin_api::Shape`] enum variant to its combobox option index.

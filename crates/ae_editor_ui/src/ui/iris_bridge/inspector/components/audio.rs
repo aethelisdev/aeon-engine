@@ -7,7 +7,7 @@
 
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
-use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_readonly_component_section};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -27,7 +27,11 @@ pub fn apply_picked_audio_path(audio: &mut ae_audio::AudioSource, path: String) 
     audio.is_playing = true;
 }
 
-fn unit_audio_listener_reset() {}
+fn pick_and_apply_audio(audio: &mut ae_audio::AudioSource) {
+    pick_audio_file_path()
+        .into_iter()
+        .for_each(|path| apply_picked_audio_path(audio, path));
+}
 
 fn draw_audio_source_body(
     card: &mut UiScope<'_>,
@@ -39,11 +43,7 @@ fn draw_audio_source_body(
             .with_play_state(audio.is_playing)
             .with_icon(crate::ui::iris_bridge::icons::ICON_FOLDER),
     )
-    .on_pick(|| {
-        pick_audio_file_path()
-            .into_iter()
-            .for_each(|path| apply_picked_audio_path(audio, path));
-    })
+    .on_pick(|| pick_and_apply_audio(audio))
     .on_play_toggle(|| {
         audio.is_playing = !audio.is_playing;
     });
@@ -103,28 +103,24 @@ pub fn draw_audio_listener_card(
     entity: ae_ecs::Entity,
     _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .inspect::<ae_audio::AudioListener, _>(entity, |_listener| {
-            draw_component_section(
-                scope,
-                SectionDesc::new(
-                    "AudioListenerCard",
-                    "AudioListener",
-                    "Audio Listener",
-                    "👂",
-                    Color::rgba(0.65, 0.55, 0.98, 1.0),
-                )
-                .resettable(false),
-                |card| {
-                    card.label_desc(
-                        "AudioListenerDesc",
-                        "Active 3D spatial microphone & ear for scene audio.",
-                    );
-                },
-                unit_audio_listener_reset,
+    draw_readonly_component_section::<ae_audio::AudioListener>(
+        scope,
+        world,
+        entity,
+        SectionDesc::new(
+            "AudioListenerCard",
+            "AudioListener",
+            "Audio Listener",
+            "👂",
+            Color::rgba(0.65, 0.55, 0.98, 1.0),
+        ),
+        |card, _listener| {
+            card.label_desc(
+                "AudioListenerDesc",
+                "Active 3D spatial microphone & ear for scene audio.",
             );
-        })
-        .ok();
+        },
+    );
 }
 
 #[cfg(test)]
