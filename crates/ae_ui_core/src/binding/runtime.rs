@@ -192,6 +192,12 @@ impl UiBindingEngine {
         self.diagnostics.clear();
     }
 
+    /// Appends an external or cross-system diagnostic (such as action-graph cycle breaking) to the
+    /// single authoritative diagnostic log.
+    pub fn push_diagnostic(&mut self, diagnostic: BindingDiagnostic) {
+        self.diagnostics.push(diagnostic);
+    }
+
     /// Evaluates active bindings against `world` and `registry`, converging `TwoWay` cycles under
     /// equality guards and cutting any non-converging loop at [`MAX_PROPAGATION_PASSES`].
     pub fn evaluate(

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Headless, deterministic runtime UI core (`alpha_mask`, `animation`, `binding`, `dirty`,
-//! `drag_drop`, `draw_stream`, `events`, `geometry`, `gestures`, `golden`, `input_routing`,
-//! `layers`, `layout_solver`, `localization`, `navigation`, `reflection`, `rich_text`,
-//! `screen_flow`, `stats`, `style`, `template`, `test_driver`, `text_edit`, `trace`, `traits`,
-//! `virtual_list`, `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
+//! Headless, deterministic runtime UI core (`action_graph`, `alpha_mask`, `animation`, `binding`,
+//! `dirty`, `drag_drop`, `draw_stream`, `events`, `geometry`, `gestures`, `golden`,
+//! `input_glyphs`, `input_routing`, `layers`, `layout_solver`, `localization`, `navigation`,
+//! `reflection`, `rich_text`, `screen_flow`, `stats`, `style`, `template`, `test_driver`,
+//! `text_edit`, `trace`, `traits`, `virtual_list`, `widget`, `world_anchor`) with zero GPU,
+//! windowing, or OS clipboard dependencies.
 
+pub mod action_graph;
 pub mod alpha_mask;
 pub mod animation;
 pub mod binding;
@@ -17,6 +19,7 @@ pub mod events;
 pub mod geometry;
 pub mod gestures;
 pub mod golden;
+pub mod input_glyphs;
 pub mod input_routing;
 pub mod layers;
 pub mod layout_solver;
@@ -36,6 +39,11 @@ pub mod virtual_list;
 pub mod widget;
 pub mod world_anchor;
 
+pub use action_graph::{
+    UiActionEvent, UiActionExecutionContext, UiActionExecutionReport, UiActionGraphAsset,
+    UiActionGraphError, UiActionGraphExecutor, UiActionRule, UiActionTrigger, UiActionValueSource,
+    UiAnimPlayCommand, UiNoCodeAction, UiVisibilityActionMode,
+};
 pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
 pub use animation::{
     UiAnimClipAsset, UiAnimError, UiAnimEventMarker, UiAnimFiredEvent, UiAnimPlayer,
@@ -83,6 +91,10 @@ pub use golden::{
     UiGoldenMismatchKind, UiGoldenSnapshot, UiInputRecorder, UiInputRecording,
     UiRecordedInputEvent, UiRecordedInputKind, UiReplayError, UiReplayStepReport,
     compare_golden_snapshots, compute_golden_digest_fnv1a,
+};
+pub use input_glyphs::{
+    UiDeviceCursorPolicy, UiInputDeviceFamily, UiInputGlyphEntry, UiInputGlyphSet,
+    UiResolvedActionSlot, render_rich_text_with_action_prompts, resolve_rich_text_action_glyphs,
 };
 pub use input_routing::{
     HoldToConfirmConfig, HoldToConfirmPhase, HoldToConfirmTracker, UiActionRouter,
