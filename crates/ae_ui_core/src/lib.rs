@@ -2,15 +2,16 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Headless, deterministic runtime UI core (`alpha_mask`, `animation`, `binding`, `dirty`,
-//! `draw_stream`, `events`, `geometry`, `gestures`, `golden`, `input_routing`, `layers`,
-//! `layout_solver`, `localization`, `navigation`, `reflection`, `rich_text`, `screen_flow`,
-//! `stats`, `style`, `template`, `test_driver`, `trace`, `traits`, `virtual_list`, `widget`,
-//! `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
+//! `drag_drop`, `draw_stream`, `events`, `geometry`, `gestures`, `golden`, `input_routing`,
+//! `layers`, `layout_solver`, `localization`, `navigation`, `reflection`, `rich_text`,
+//! `screen_flow`, `stats`, `style`, `template`, `test_driver`, `text_edit`, `trace`, `traits`,
+//! `virtual_list`, `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
 
 pub mod alpha_mask;
 pub mod animation;
 pub mod binding;
 pub mod dirty;
+pub mod drag_drop;
 pub mod draw_stream;
 pub mod events;
 pub mod geometry;
@@ -28,6 +29,7 @@ pub mod stats;
 pub mod style;
 pub mod template;
 pub mod test_driver;
+pub mod text_edit;
 pub mod trace;
 pub mod traits;
 pub mod virtual_list;
@@ -50,6 +52,10 @@ pub use binding::{
     UiViewModelWriteOutcome,
 };
 pub use dirty::{DirtyReason, EntityDirtyRecord, UiDirtyTracker};
+pub use drag_drop::{
+    UiDragCancelReason, UiDragDropController, UiDragEvent, UiDragPayload, UiDragPayloadKind,
+    UiDragSession, UiDropAcceptance,
+};
 pub use draw_stream::{
     ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad,
     ResolvedUiTextRun, ResolvedUiTriangle, UiDrawStreamContext, build_resolved_draw_stream,
@@ -130,6 +136,11 @@ pub use template::{
 pub use test_driver::{
     DeterministicPrng, UiFuzzConfig, UiFuzzReport, UiLayoutInvariantViolation, UiTestDriver,
     run_layout_fuzz_suite, run_primitives_fuzz_suite, run_rich_text_fuzz_suite,
+};
+pub use text_edit::{
+    UiCaretMotion, UiImeEvent, UiTextEditConfig, UiTextEditOutcome, UiTextEditState,
+    UiTextInputCommand, UiTextSelection, clamp_to_char_boundary,
+    compute_soft_keyboard_viewport_shift,
 };
 pub use trace::{UiHitTestProbe, UiHitTestRejectReason, UiInspectorTrace};
 pub use traits::{
