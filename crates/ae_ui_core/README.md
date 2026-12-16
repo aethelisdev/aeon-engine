@@ -1,7 +1,7 @@
-# Aeon UI Core (`ae_ui_core`)
+# Aeon UI Core
 
-Headless, deterministic runtime UI evaluation engine independent of GPU rendering, windowing, and OS clipboard libraries.
+Headless, deterministic runtime UI evaluation core for layout, rich text, CPU geometry, virtual lists, world anchoring, and diagnostics.
 
 ## Scope
-- **In scope**: Granular `DirtyReason` + `UiRelayoutBoundary` invalidation (`dirty`), pure traits (`UiTextMeasurer`, `UiClipboard`, `UiFeedbackEvent`), `taffy 0.16` + `RectTransform` layout solver (`layout_solver`), markup Rich Text / `AutoFit` / `Ellipsis` / `PseudoLocalization` (`rich_text`), NineSlice/Tiled/PreserveAspect/Radial360 generators (`geometry`), CPU 1-bit alpha hit masks (`alpha_mask`), `UiFrameStats` (`stats`), $O(\log N)$ Fenwick virtualized list offsets (`virtual_list`), and 3D world-to-screen anchor projection (`world_anchor`).
-- **Out of scope**: GPU shader/surface rendering (`wgpu`), desktop editor framework (`irisui`), OS windowing (`winit`), OS clipboard concrete backends (`arboard`), and audio drivers.
+- **In scope**: `taffy` + `RectTransform` layout (`layout_solver`), dirty invalidation (`dirty`), Rich Text parsing/fitting (`rich_text`), CPU NineSlice/Tiled/Radial geometry (`geometry`), 1-bit alpha hit masks (`alpha_mask`), Fenwick virtual lists (`virtual_list`), 3D world anchors (`world_anchor`), frame stats (`stats`), diagnostic traces (`trace`), deterministic test driver/fuzz harness (`test_driver`), and platform traits (`traits`).
+- **Out of scope**: GPU rendering and glyph atlases (`ae_ui` / `wgpu`), desktop editor panels (`ae_editor_ui` / `irisui`), OS windowing (`winit`), and concrete OS clipboard/audio drivers (`ae_runtime` / `ae_editor_app`).
