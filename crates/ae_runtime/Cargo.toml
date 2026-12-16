@@ -25,6 +25,7 @@ ae_scene = { workspace = true }
 ae_time = { workspace = true }
 ae_transform = { workspace = true }
 ae_ui = { workspace = true }
+ae_ui_core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 spin_sleep = "1.3.3"
@@ -36,6 +37,9 @@ ae_physics = { path = "../ae_physics" }
 ae_audio = { path = "../ae_audio" }
 ae_renderer = { path = "../ae_renderer" }
 ae_world = { workspace = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ae_app = { workspace = true, features = ["ui-clipboard-os"] }
 
 [target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
 jemallocator = "0.5"

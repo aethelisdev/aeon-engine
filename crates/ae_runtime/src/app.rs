@@ -33,6 +33,7 @@ pub struct RuntimeSession {
     sim: SimulationHost,
     window: Arc<Window>,
     hud_overlay: RuntimeHudOverlay,
+    ui_platform: ae_app::UiPlatformServices,
     world_info: LoadedRuntimeWorld,
     mouse_sensitivity: f32,
     start_instant: std::time::Instant,
@@ -127,6 +128,7 @@ impl RuntimeSession {
             sim,
             window,
             hud_overlay,
+            ui_platform: ae_app::UiPlatformServices::new(),
             world_info,
             mouse_sensitivity: 0.005,
             start_instant: std::time::Instant::now(),
@@ -198,8 +200,14 @@ impl RuntimeSession {
         }
 
         self.render_frame();
+        let _ = self.ui_platform.flush(&mut self.sim.audio_manager);
         self.sim.flush_script_logs_to_log();
         self.core.input.end_frame();
+    }
+
+    /// Borrows the injected desktop/Android clipboard driver for runtime UI text inputs.
+    pub fn ui_clipboard_mut(&mut self) -> &mut dyn ae_ui_core::UiClipboard {
+        &mut self.ui_platform.clipboard
     }
 
     fn render_frame(&mut self) {
