@@ -48,5 +48,5 @@ pub use prefab_link::{
 pub use schema::{CURRENT_UI_ASSET_FORMAT_VERSION, UiAssetHeader, UiAssetHeaderError, UiAssetKind};
 pub use widgets::{
     UiButton, UiCheckbox, UiImage, UiLayoutGroup, UiLayoutType, UiPanel, UiProgressBar,
-    UiSliceMode, UiSlider, UiText, UiTextAlignment, UiTextInput,
+    UiSliceMode, UiSlider, UiText, UiTextAlignment, UiTextEffects, UiTextInput,
 };

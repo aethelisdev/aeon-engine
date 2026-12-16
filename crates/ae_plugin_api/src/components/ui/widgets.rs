@@ -68,6 +68,74 @@ impl Default for UiPanel {
     }
 }
 
+/// Typographic outline, drop-shadow geometry, and MSDF underlay glow parameters for [`UiText`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UiTextEffects {
+    /// Linear RGBA outline stroke color (`outline_color[3] > 0.0` and `outline_width > 0.0`).
+    #[serde(default)]
+    pub outline_color: [f32; 4],
+    /// Outline stroke width in logical pixels (`0.0` disables outline).
+    #[serde(default)]
+    pub outline_width: f32,
+    /// Horizontal and vertical offset `[dx, dy]` in logical pixels for [`UiText::shadow_color`].
+    #[serde(default = "default_shadow_offset")]
+    pub shadow_offset: [f32; 2],
+    /// Edge softness factor in logical screen pixels for MSDF drop-shadow rendering.
+    #[serde(default = "default_shadow_softness")]
+    pub shadow_softness: f32,
+    /// Optional RGBA color for soft dilated SDF underlay / glow behind glyphs.
+    #[serde(default)]
+    pub underlay_color: [f32; 4],
+    /// Horizontal and vertical offset `[dx, dy]` in logical pixels for underlay rendering.
+    #[serde(default)]
+    pub underlay_offset: [f32; 2],
+    /// Normalized signed-distance dilation (`0.0..=0.45`) expanding the underlay silhouette.
+    #[serde(default)]
+    pub underlay_dilate: f32,
+    /// Softness radius in screen pixels feathering the underlay silhouette edges.
+    #[serde(default)]
+    pub underlay_softness: f32,
+}
+
+const fn default_shadow_offset() -> [f32; 2] {
+    [1.5, 1.5]
+}
+
+const fn default_shadow_softness() -> f32 {
+    0.5
+}
+
+impl Default for UiTextEffects {
+    fn default() -> Self {
+        Self {
+            outline_color: [0.0, 0.0, 0.0, 0.0],
+            outline_width: 0.0,
+            shadow_offset: default_shadow_offset(),
+            shadow_softness: default_shadow_softness(),
+            underlay_color: [0.0, 0.0, 0.0, 0.0],
+            underlay_offset: [0.0, 0.0],
+            underlay_dilate: 0.0,
+            underlay_softness: 0.0,
+        }
+    }
+}
+
+impl UiTextEffects {
+    /// Returns `true` when all effect fields equal their [`Default`] configuration.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Returns `true` when any effect requires MSDF distance-field rendering (`outline` or `underlay`).
+    #[must_use]
+    pub fn requires_msdf(&self) -> bool {
+        (self.outline_width > 0.0 && self.outline_color[3] > 0.0005)
+            || (self.underlay_color[3] > 0.0005
+                && (self.underlay_dilate > 0.0 || self.underlay_softness > 0.0))
+    }
+}
+
 /// Text label component rendered on a UI element.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiText {
@@ -81,6 +149,9 @@ pub struct UiText {
     pub alignment: UiTextAlignment,
     /// Optional drop-shadow RGBA color.
     pub shadow_color: Option<[f32; 4]>,
+    /// Extended outline, shadow offset/softness, and MSDF underlay effects.
+    #[serde(default)]
+    pub effects: UiTextEffects,
 }
 
 impl Default for UiText {
@@ -91,6 +162,7 @@ impl Default for UiText {
             color: [1.0, 1.0, 1.0, 1.0],
             alignment: UiTextAlignment::Left,
             shadow_color: Some([0.0, 0.0, 0.0, 0.6]),
+            effects: UiTextEffects::default(),
         }
     }
 }
@@ -104,6 +176,7 @@ impl UiText {
             color: [1.0, 1.0, 1.0, 1.0],
             alignment: UiTextAlignment::Left,
             shadow_color: Some([0.0, 0.0, 0.0, 0.6]),
+            effects: UiTextEffects::default(),
         }
     }
 
@@ -118,6 +191,13 @@ impl UiText {
     #[must_use]
     pub fn with_alignment(mut self, alignment: UiTextAlignment) -> Self {
         self.alignment = alignment;
+        self
+    }
+
+    /// Builder method to specify typographic outline, shadow, and underlay effects.
+    #[must_use]
+    pub const fn with_effects(mut self, effects: UiTextEffects) -> Self {
+        self.effects = effects;
         self
     }
 }
