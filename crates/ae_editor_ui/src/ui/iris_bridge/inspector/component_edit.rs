@@ -11,6 +11,12 @@ use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
+/// Emits an optional [`EngineUiAction`] onto `action_bus` when `Some`.
+#[inline]
+pub fn emit_action_opt(action_bus: &mut ActionBus<EngineUiAction>, action: Option<EngineUiAction>) {
+    action.into_iter().for_each(|act| action_bus.emit(act));
+}
+
 /// Serializes `updated` via `postcard` and emits [`EngineUiAction::ModifyComponent`] onto `action_bus`.
 pub fn emit_component_modify<T: serde::Serialize>(
     entity: ae_ecs::Entity,

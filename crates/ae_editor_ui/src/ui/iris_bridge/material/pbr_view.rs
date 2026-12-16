@@ -10,6 +10,7 @@
 use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_FOLDER, ICON_PLUS, ICON_WORLD};
 use crate::ui::iris_bridge::inspector::component_edit::emit_component_modify;
 use crate::ui::iris_bridge::inspector::components::pbr::draw_pbr_material_properties;
+use crate::ui::iris_bridge::inspector::section::inspect_component;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{PbrMaterial, PbrTextureSlot};
 use ae_renderer::asset::{AssetHandle, AssetStorage};
@@ -43,37 +44,35 @@ pub fn build_pbr_override_section(
     textures: &AssetStorage<TextureAsset>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    world
-        .inspect::<PbrMaterial, _>(entity, |current| {
-            scope.edit_snapshot_with(
-                action_bus,
-                current,
-                |card_scope, bus, mat| {
-                    card_scope.card("PBR Surface Material", None, None, |card| {
-                        draw_pbr_material_properties(card, mat);
-                        card.divider(Color::rgba(0.16, 0.17, 0.20, 0.85));
-                        card.colored_label(
-                            Color::rgba(0.65, 0.72, 0.84, 1.0),
-                            "Surface Texture Maps (7 Slots)",
-                        );
-                        for slot in PbrTextureSlot::ALL {
-                            card.with_id(slot.label(), |slot_scope| {
-                                render_pbr_slot_row(
-                                    slot_scope,
-                                    entity,
-                                    slot,
-                                    mat.texture_slot(slot),
-                                    textures,
-                                    bus,
-                                );
-                            });
-                        }
-                    });
-                },
-                |bus, _, updated| emit_component_modify(entity, "PbrMaterial", &updated, bus),
-            );
-        })
-        .ok();
+    inspect_component::<PbrMaterial>(world, entity, |current| {
+        scope.edit_snapshot_with(
+            action_bus,
+            current,
+            |card_scope, bus, mat| {
+                card_scope.card("PBR Surface Material", None, None, |card| {
+                    draw_pbr_material_properties(card, mat);
+                    card.divider(Color::rgba(0.16, 0.17, 0.20, 0.85));
+                    card.colored_label(
+                        Color::rgba(0.65, 0.72, 0.84, 1.0),
+                        "Surface Texture Maps (7 Slots)",
+                    );
+                    for slot in PbrTextureSlot::ALL {
+                        card.with_id(slot.label(), |slot_scope| {
+                            render_pbr_slot_row(
+                                slot_scope,
+                                entity,
+                                slot,
+                                mat.texture_slot(slot),
+                                textures,
+                                bus,
+                            );
+                        });
+                    }
+                });
+            },
+            |bus, _, updated| emit_component_modify(entity, "PbrMaterial", &updated, bus),
+        );
+    });
 }
 
 fn render_pbr_slot_row(

@@ -27,51 +27,29 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-impl TimelinePanelState {
-    /// Draws the Animation Timeline Studio panel directly using typed timeline state and workbench context.
-    pub(crate) fn draw_panel(&mut self, scope: &mut UiScope<'_>, ctx: &mut EditorPanelContext<'_>) {
-        build_timeline_studio_panel(
-            scope,
-            self,
-            ctx.data.world,
-            ctx.data.editor_state.primary_selected(),
-            ctx.action_bus,
-            ctx.notifier,
-        );
-    }
-
-    /// Streams 60 FPS playhead, scrubber, and time readout updates in place during `InPlaceRefresh`
-    /// via [`EditorPanelContext::sync_live_revision`], triggering granular rebuilds on structural edits.
-    pub(crate) fn refresh_panel(
-        &mut self,
-        scope: &mut UiScope<'_>,
-        ctx: &mut EditorPanelContext<'_>,
-    ) {
-        ctx.data
-            .editor_state
-            .primary_selected()
-            .and_then(|ent| {
-                ctx.data
-                    .world
-                    .inspect::<ae_animation::AnimationPlayer, _>(ent, |player| {
-                        refresh_timeline_with_player(scope, ctx, Some(ent), Some(player));
-                    })
-                    .ok()
-            })
-            .unwrap_or_else(|| {
-                refresh_timeline_with_player(
-                    scope,
-                    ctx,
-                    ctx.data.editor_state.primary_selected(),
-                    None,
-                );
-            });
-    }
+fn refresh_timeline_selected(scope: &mut UiScope<'_>, ctx: &mut EditorPanelContext<'_>) {
+    ctx.data
+        .editor_state
+        .primary_selected()
+        .and_then(|ent| {
+            ctx.data
+                .world
+                .inspect::<ae_animation::AnimationPlayer, _>(ent, |player| {
+                    refresh_timeline_with_player(scope, ctx, Some(ent), Some(player));
+                })
+                .ok()
+        })
+        .unwrap_or_else(|| {
+            refresh_timeline_with_player(
+                scope,
+                ctx,
+                ctx.data.editor_state.primary_selected(),
+                None,
+            );
+        });
 }
 
-/// Builds the complete Faz 9 Timeline Studio docked panel across `DopeSheet`, `FCurve`, and
-/// `Sprite2D` sub-views cleanly without production `let` statements.
-pub fn build_timeline_studio_panel(
+fn draw_studio_for_entity(
     scope: &mut UiScope<'_>,
     state: &mut TimelinePanelState,
     world: &ae_ecs::World,
@@ -79,8 +57,7 @@ pub fn build_timeline_studio_panel(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) -> f32 {
-    state.selected_entity = selected_entity;
-    state.clip_duration = selected_entity
+    selected_entity
         .and_then(|ent| {
             world
                 .inspect::<ae_animation::AnimationPlayer, _>(ent, |player| {
@@ -106,7 +83,46 @@ pub fn build_timeline_studio_panel(
                 action_bus,
                 notifier,
             )
-        });
+        })
+}
+
+impl TimelinePanelState {
+    /// Draws the Animation Timeline Studio panel directly using typed timeline state and workbench context.
+    pub(crate) fn draw_panel(&mut self, scope: &mut UiScope<'_>, ctx: &mut EditorPanelContext<'_>) {
+        build_timeline_studio_panel(
+            scope,
+            self,
+            ctx.data.world,
+            ctx.data.editor_state.primary_selected(),
+            ctx.action_bus,
+            ctx.notifier,
+        );
+    }
+
+    /// Streams 60 FPS playhead, scrubber, and time readout updates in place during `InPlaceRefresh`
+    /// via [`EditorPanelContext::sync_live_revision`], triggering granular rebuilds on structural edits.
+    pub(crate) fn refresh_panel(
+        &mut self,
+        scope: &mut UiScope<'_>,
+        ctx: &mut EditorPanelContext<'_>,
+    ) {
+        refresh_timeline_selected(scope, ctx);
+    }
+}
+
+/// Builds the complete Faz 9 Timeline Studio docked panel across `DopeSheet`, `FCurve`, and
+/// `Sprite2D` sub-views cleanly without production `let` statements.
+pub fn build_timeline_studio_panel(
+    scope: &mut UiScope<'_>,
+    state: &mut TimelinePanelState,
+    world: &ae_ecs::World,
+    selected_entity: Option<ae_ecs::Entity>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) -> f32 {
+    state.selected_entity = selected_entity;
+    state.clip_duration =
+        draw_studio_for_entity(scope, state, world, selected_entity, action_bus, notifier);
     state.clip_duration
 }
 
@@ -222,8 +238,8 @@ fn build_studio_authoring_fallback(
     notifier: &mut DeferredNotifier<PanelId>,
 ) -> f32 {
     build_studio_sub_toolbar(scope, state, duration, action_bus, notifier);
-    entity.into_iter().for_each(|ent| {
-        scope.row(|r| {
+    scope.when_some(entity, |attach_scope, ent| {
+        attach_scope.row(|r| {
             r.button("➕ Attach AnimationPlayer").on_click(|| {
                 action_bus.emit(EngineUiAction::AddComponent(ent, "AnimationPlayer"));
             });
@@ -267,8 +283,8 @@ fn render_studio_split_body(
                     .min_width(0.0),
                 |main| match state.view_mode {
                     TimelineViewMode::DopeSheet => {
-                        player.into_iter().for_each(|p| {
-                            build_dope_sheet_lanes(main, p, duration);
+                        main.when_some(player, |lane_scope, p| {
+                            build_dope_sheet_lanes(lane_scope, p, duration);
                         });
                         build_shared_authoring_lanes(
                             main,
@@ -310,9 +326,9 @@ fn refresh_timeline_with_player(
         timeline_structural_hash(entity, player),
         timeline_live_hash(player),
         |live_scope| {
-            player.into_iter().for_each(|p| {
+            live_scope.when_some(player, |refresh_scope, p| {
                 refresh_player_widgets(
-                    live_scope,
+                    refresh_scope,
                     p.current_time,
                     p.current_clip.as_ref().map_or(1.0, |c| c.duration.max(0.1)),
                 );

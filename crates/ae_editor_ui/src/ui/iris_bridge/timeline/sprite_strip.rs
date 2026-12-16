@@ -11,6 +11,7 @@
 use super::types::{
     TIMELINE_TAG_TOGGLE_RM_GIZMO, TimelinePanelState, TimelineSelection, timeline_tag,
 };
+use crate::ui::iris_bridge::inspector::component_edit::emit_action_opt;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_animator::TangentMode;
@@ -675,14 +676,17 @@ fn render_root_motion_preview_section(
             state.edit_scrub_time = next_t;
             state.emit_clip_sync(action_bus);
             state.emit_rm_gizmo_sync(action_bus, duration);
-            state.selected_entity.into_iter().for_each(|ent| {
-                action_bus.emit(EngineUiAction::Animator(
-                    crate::ui::iris_bridge::animator::AnimatorUiAction::ScrubEditPreview {
-                        entity: ent,
-                        time_secs: next_t,
-                    },
-                ));
-            });
+            emit_action_opt(
+                action_bus,
+                state.selected_entity.map(|ent| {
+                    EngineUiAction::Animator(
+                        crate::ui::iris_bridge::animator::AnimatorUiAction::ScrubEditPreview {
+                            entity: ent,
+                            time_secs: next_t,
+                        },
+                    )
+                }),
+            );
             notifier.tag_redraw(PanelId::AnimationTimeline);
         },
     );

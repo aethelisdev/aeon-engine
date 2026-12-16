@@ -12,6 +12,7 @@ use super::types::{
     ANIMATOR_TAG_BLEND2D_CANVAS, ANIMATOR_TAG_BLEND2D_MESH, ANIMATOR_TAG_BLEND2D_VP,
     AnimatorPanelState, AnimatorUiAction, indexed_tag,
 };
+use crate::ui::iris_bridge::inspector::component_edit::emit_action_opt;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_animator::{
@@ -199,14 +200,15 @@ fn render_blend2d_controls(
                 0.01,
                 |next_t| {
                     state.edit_scrub_time = next_t;
-                    ctx.live_entity.into_iter().for_each(|ent| {
-                        ctx.action_bus.emit(EngineUiAction::Animator(
-                            AnimatorUiAction::ScrubEditPreview {
+                    emit_action_opt(
+                        ctx.action_bus,
+                        ctx.live_entity.map(|ent| {
+                            EngineUiAction::Animator(AnimatorUiAction::ScrubEditPreview {
                                 entity: ent,
                                 time_secs: next_t.max(0.0),
-                            },
-                        ));
-                    });
+                            })
+                        }),
+                    );
                     ctx.notifier.tag_redraw(PanelId::Animator);
                 },
             );

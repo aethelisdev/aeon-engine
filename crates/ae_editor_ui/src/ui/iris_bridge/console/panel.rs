@@ -308,17 +308,25 @@ fn build_console_watch_bar(
             watch_input,
         )
         .on_change(|| notify_console_redraw(notifier))
-        .on_submit(|expr| {
-            watch_target.zip(action_bus).into_iter().for_each(
-                |((entity, attachment_id, _), bus)| {
-                    bus.emit(EngineUiAction::EvalScriptWatch {
-                        entity,
-                        attachment_id,
-                        expression: expr.to_owned(),
-                    });
-                    notify_console_redraw(notifier);
-                },
-            );
+        .on_submit(|expr| submit_watch_expression(watch_target, action_bus, notifier, expr));
+}
+
+fn submit_watch_expression(
+    watch_target: Option<(ae_ecs::Entity, u64, &str)>,
+    action_bus: Option<&mut ActionBus<EngineUiAction>>,
+    notifier: &mut Option<&mut DeferredNotifier<PanelId>>,
+    expr: &str,
+) {
+    watch_target
+        .zip(action_bus)
+        .into_iter()
+        .for_each(|((entity, attachment_id, _), bus)| {
+            bus.emit(EngineUiAction::EvalScriptWatch {
+                entity,
+                attachment_id,
+                expression: expr.to_owned(),
+            });
+            notify_console_redraw(notifier);
         });
 }
 

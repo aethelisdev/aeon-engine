@@ -7,6 +7,7 @@
 //! flexbox containers via [`UiScope`] without hardcoded width subtraction.
 
 use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_PLUS, ICON_WORLD};
+use crate::ui::iris_bridge::inspector::component_edit::emit_action_opt;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -95,9 +96,10 @@ pub fn build_no_renderable_geometry(
                         r.tag_for("Add Texture / Sprite"),
                     )
                     .on_click(|| {
-                        entity.into_iter().for_each(|ent| {
-                            action_bus.emit(EngineUiAction::PickAndAssignEntityTexture(ent));
-                        });
+                        emit_action_opt(
+                            action_bus,
+                            entity.map(EngineUiAction::PickAndAssignEntityTexture),
+                        );
                     });
                 },
             );

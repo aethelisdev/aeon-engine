@@ -175,6 +175,21 @@ fn draw_transform_section_for_mode(
     }
 }
 
+fn inspect_transform_components(
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+) -> Option<(
+    ae_plugin_api::Position,
+    ae_plugin_api::Rotation,
+    ae_plugin_api::Scale,
+)> {
+    Some((
+        world.get_copied::<ae_plugin_api::Position>(entity).ok()?,
+        world.get_copied::<ae_plugin_api::Rotation>(entity).ok()?,
+        world.get_copied::<ae_plugin_api::Scale>(entity).ok()?,
+    ))
+}
+
 /// Renders the `📐 Transform` card declaratively from read-only ECS inspection, emitting
 /// [`EngineUiAction::ModifyComponent`] during continuous drags and
 /// [`EngineUiAction::CommitComponentModify`] upon commit via [`super::component_edit`].
@@ -188,21 +203,11 @@ pub fn build_transform_card_for_mode(
     is_2d_mode: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    drop(
-        world
-            .get_copied::<ae_plugin_api::Position>(entity)
-            .and_then(|p| {
-                world
-                    .get_copied::<ae_plugin_api::Rotation>(entity)
-                    .and_then(|r| {
-                        world.get_copied::<ae_plugin_api::Scale>(entity).map(|s| {
-                            draw_transform_section_for_mode(
-                                scope, entity, &p, &r, &s, is_2d_mode, action_bus,
-                            );
-                        })
-                    })
-            }),
-    );
+    inspect_transform_components(world, entity)
+        .into_iter()
+        .for_each(|(p, r, s)| {
+            draw_transform_section_for_mode(scope, entity, &p, &r, &s, is_2d_mode, action_bus);
+        });
 }
 
 fn edit_transform_2d_snapshot(

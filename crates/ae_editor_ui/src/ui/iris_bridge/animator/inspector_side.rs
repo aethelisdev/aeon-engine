@@ -14,6 +14,7 @@ use super::types::{
     ANIMATOR_TAG_OVERLAP_CANVAS, AnimatorPanelState, AnimatorSelection, AnimatorUiAction,
     MachineHubKind, indexed_tag,
 };
+use crate::ui::iris_bridge::inspector::component_edit::emit_action_opt;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_animator::{
@@ -727,14 +728,15 @@ fn render_edit_scrub_card(
     scope
         .property_slider("Preview Time", &mut state.edit_scrub_time, 0.0, 2.5, 0.01)
         .on_change(|| {
-            live_entity.into_iter().for_each(|ent| {
-                action_bus.emit(EngineUiAction::Animator(
-                    AnimatorUiAction::ScrubEditPreview {
+            emit_action_opt(
+                action_bus,
+                live_entity.map(|ent| {
+                    EngineUiAction::Animator(AnimatorUiAction::ScrubEditPreview {
                         entity: ent,
                         time_secs: state.edit_scrub_time.max(0.0),
-                    },
-                ));
-            });
+                    })
+                }),
+            );
             notifier.tag_redraw(PanelId::Animator);
         });
 }

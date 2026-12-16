@@ -20,6 +20,7 @@ use super::types::{
 use crate::ui::iris_bridge::icons::{
     ICON_LOCAL, ICON_ROTATE, ICON_SCALE, ICON_SELECT, ICON_SNAP_GRID, ICON_TRANSLATE, ICON_WORLD,
 };
+use crate::ui::iris_bridge::inspector::component_edit::emit_action_opt;
 use crate::ui::types::EngineUiAction;
 use ae_camera::Camera;
 use ae_editor::editor_state::EditorState;
@@ -27,11 +28,6 @@ use ae_editor::snapping::{SnapMode, SnapSettings};
 use ae_gizmos::{GizmoMode, GizmoSpace};
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
-
-#[inline]
-fn emit_opt_action(action_bus: &mut ActionBus<EngineUiAction>, action: Option<EngineUiAction>) {
-    action.into_iter().for_each(|act| action_bus.emit(act));
-}
 
 #[inline]
 fn toggled_snap_settings(snapping: &SnapSettings) -> SnapSettings {
@@ -95,7 +91,7 @@ fn build_view_modes_group(
                     options: CAMERA_MODE_OPTIONS,
                     selected_index: camera_mode_selected_index(camera, false),
                 },
-                |idx| emit_opt_action(action_bus, resolve_camera_mode_action(idx, camera)),
+                |idx| emit_action_opt(action_bus, resolve_camera_mode_action(idx, camera)),
             );
 
             group.divider();
@@ -118,7 +114,7 @@ fn build_view_modes_group(
                     options: SHADING_MODE_OPTIONS,
                     selected_index: shading_mode_selected_index(wireframe_enabled, debug_view),
                 },
-                |idx| emit_opt_action(action_bus, resolve_shading_mode_action(idx)),
+                |idx| emit_action_opt(action_bus, resolve_shading_mode_action(idx)),
             );
         },
     );
@@ -179,7 +175,7 @@ fn build_snapping_group(
                     options: GRID_SNAP_OPTIONS,
                     selected_index: grid_snap_selected_index(snapping),
                 },
-                |idx| emit_opt_action(action_bus, resolve_grid_snap_action(idx, snapping)),
+                |idx| emit_action_opt(action_bus, resolve_grid_snap_action(idx, snapping)),
             );
         },
     );

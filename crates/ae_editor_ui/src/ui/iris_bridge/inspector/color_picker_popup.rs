@@ -80,6 +80,27 @@ pub fn draw_entity_color_picker_popup(
     )
 }
 
+fn build_color_commit_action(
+    entity: ae_ecs::Entity,
+    old_c: Color,
+    new_c: Color,
+) -> Option<EngineUiAction> {
+    postcard::to_stdvec(&to_ecs_color(old_c))
+        .ok()
+        .zip(postcard::to_stdvec(&to_ecs_color(new_c)).ok())
+        .map(|(old_bytes, new_bytes)| {
+            EngineUiAction::CommitComponentModify(entity, "Color", old_bytes, new_bytes)
+        })
+}
+
+fn emit_picker_commit_and_rect(
+    action_bus: &mut ActionBus<EngineUiAction>,
+    (rect, action): (Rect, Option<EngineUiAction>),
+) -> Rect {
+    super::component_edit::emit_action_opt(action_bus, action);
+    rect
+}
+
 /// Renders the floating 2D HSV Color Picker popup when no [`ae_plugin_api::Color`] component
 /// is currently attached and the swatch popup tag is active, emitting any commit onto `action_bus`.
 pub fn draw_detached_color_picker_popup(
@@ -94,22 +115,10 @@ pub fn draw_detached_color_picker_popup(
         )
         .map(|resp| {
             resp.into_rect_and_opt_commit(|old_c, new_c| {
-                selected_entity.and_then(|entity| {
-                    postcard::to_stdvec(&to_ecs_color(old_c))
-                        .ok()
-                        .zip(postcard::to_stdvec(&to_ecs_color(new_c)).ok())
-                        .map(|(old_bytes, new_bytes)| {
-                            EngineUiAction::CommitComponentModify(
-                                entity, "Color", old_bytes, new_bytes,
-                            )
-                        })
-                })
+                selected_entity.and_then(|ent| build_color_commit_action(ent, old_c, new_c))
             })
         })
-        .map(|(rect, act)| {
-            act.into_iter().for_each(|a| action_bus.emit(a));
-            rect
-        })
+        .map(|pair| emit_picker_commit_and_rect(action_bus, pair))
 }
 
 /// Builds the floating 2D HSV Color Picker popup for the currently active Inspector entity when active,

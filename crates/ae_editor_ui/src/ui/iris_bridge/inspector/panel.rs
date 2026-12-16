@@ -117,9 +117,13 @@ fn build_inspector_panel_with_context(
     }
 }
 
-#[inline]
-fn emit_opt(bus: &mut ActionBus<EngineUiAction>, action: Option<EngineUiAction>) {
-    action.into_iter().for_each(|act| bus.emit(act));
+use super::component_edit::emit_action_opt;
+
+fn emit_add_menu_result(
+    bus: &mut ActionBus<EngineUiAction>,
+    (_, action): (Option<Rect>, Option<EngineUiAction>),
+) {
+    emit_action_opt(bus, action);
 }
 
 /// Renders the full inspected entity view combining header, scrollable cards, and footer controls.
@@ -132,7 +136,7 @@ fn render_inspected_entity(
     physics_2d_settings: Option<&ae_plugin_api::Physics2DSettings>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    emit_opt(
+    emit_action_opt(
         action_bus,
         header::build_entity_header_modify_action(
             scope,
@@ -166,19 +170,18 @@ fn render_inspected_entity(
             );
         },
     );
-    emit_opt(
+    emit_action_opt(
         action_bus,
         footer::build_inspector_footer(scope, world, Some(entity)),
     );
-    emit_opt(
+    emit_add_menu_result(
         action_bus,
         add_menu::draw_add_component_menu_for_mode(
             scope,
             world,
             Some(entity),
             script_ctx.is_some_and(|c| c.is_2d_mode),
-        )
-        .1,
+        ),
     );
     color_picker_popup::build_color_picker_popup(scope, world, Some(entity), action_bus);
 }
@@ -209,7 +212,7 @@ fn render_inspector_cards(
             action_bus,
         );
     });
-    emit_opt(
+    emit_action_opt(
         action_bus,
         header::component_delete_action(scope, entity, "Collider2D"),
     );
@@ -220,7 +223,7 @@ fn render_inspector_cards(
         script_ctx.is_some_and(|c| c.is_2d_mode),
         action_bus,
     );
-    emit_opt(
+    emit_action_opt(
         action_bus,
         super::components::hierarchy::draw_parent_card_if_present(scope, world, entity),
     );
@@ -246,7 +249,7 @@ fn render_script_stack_slot(
             },
         );
     });
-    emit_opt(
+    emit_action_opt(
         action_bus,
         header::component_delete_action(scope, entity, "ScriptStack"),
     );
@@ -263,7 +266,7 @@ pub fn render_primary_cards_for_mode(
 ) {
     if world.has::<ae_plugin_api::UiElement>(entity) {
         ui_transform::build_ui_transform_card(scope, world, entity, action_bus);
-        emit_opt(
+        emit_action_opt(
             action_bus,
             header::component_delete_action(scope, entity, ui_transform::UI_ELEMENT_COMPONENT_NAME),
         );
@@ -272,7 +275,7 @@ pub fn render_primary_cards_for_mode(
         if is_2d_mode {
             render_primary_sprite_card(scope, world, entity, action_bus);
         } else {
-            emit_opt(
+            emit_action_opt(
                 action_bus,
                 appearance::build_appearance_card(scope, world, entity),
             );
@@ -289,7 +292,7 @@ fn render_primary_sprite_card(
     scope.with_id("SpriteRenderer", |card_scope| {
         super::components::draw_sprite_renderer_card(card_scope, world, entity, action_bus);
     });
-    emit_opt(
+    emit_action_opt(
         action_bus,
         header::component_delete_action(scope, entity, "SpriteRenderer"),
     );
@@ -544,7 +547,7 @@ pub fn render_registry_cards_for_mode(
                     card, card_scope, world, entity, is_2d_mode, action_bus,
                 );
             });
-            emit_opt(
+            emit_action_opt(
                 action_bus,
                 header::component_delete_action(scope, entity, card.name),
             );
@@ -562,6 +565,64 @@ pub fn render_registry_cards(
     render_registry_cards_for_mode(scope, world, entity, false, action_bus);
 }
 
+fn render_empty_selection_icon_row(card: &mut UiScope<'_>) {
+    card.container_named(
+        "EmptyIconRow",
+        Style::new()
+            .flex_row()
+            .justify_content(JustifyContent::Center)
+            .height(30.0),
+        |r| {
+            r.icon_named(
+                "EmptyWorldIcon",
+                crate::ui::iris_bridge::icons::ICON_WORLD,
+                Color::rgba(0.0, 0.85, 1.0, 0.65),
+                28.0,
+            );
+        },
+    );
+}
+
+fn render_empty_selection_card(center: &mut UiScope<'_>) {
+    center.container_named(
+        "EmptySelectionCard",
+        Style::new()
+            .flex_col()
+            .background(center.theme().card_bg)
+            .border(1.0, center.theme().card_border)
+            .border_radius(8.0)
+            .padding_insets(Insets::new(14.0, 14.0, 14.0, 14.0))
+            .gap(4.0),
+        |card| {
+            render_empty_selection_icon_row(card);
+            card.label_styled_passive(
+                "EmptySelectionTitle",
+                "No Entity Selected",
+                12.0,
+                Color::rgba(0.90, 0.92, 0.95, 1.0),
+                TextAlign::Left,
+                Style::new().height(18.0),
+            );
+            card.label_styled_passive(
+                "EmptySelectionDesc1",
+                "Select an entity in the hierarchy or viewport",
+                10.5,
+                Color::rgba(0.55, 0.58, 0.64, 1.0),
+                TextAlign::Left,
+                Style::new().height(16.0),
+            );
+            card.label_styled_passive(
+                "EmptySelectionDesc2",
+                "to inspect and edit components.",
+                10.5,
+                Color::rgba(0.55, 0.58, 0.64, 1.0),
+                TextAlign::Left,
+                Style::new().height(16.0),
+            );
+        },
+    );
+}
+
 /// Renders the empty state placeholder when no entity is selected in the editor,
 /// styled identically to the Material & Surface Studio empty card via declarative [`UiScope`].
 fn render_empty_selection_view(scope: &mut UiScope<'_>) {
@@ -573,62 +634,7 @@ fn render_empty_selection_view(scope: &mut UiScope<'_>) {
             .align_items(AlignItems::Stretch)
             .justify_content(JustifyContent::Center)
             .padding_insets(Insets::new(12.0, 12.0, 12.0, 12.0)),
-        |center| {
-            center.container_named(
-                "EmptySelectionCard",
-                Style::new()
-                    .flex_col()
-                    .background(center.theme().card_bg)
-                    .border(1.0, center.theme().card_border)
-                    .border_radius(8.0)
-                    .padding_insets(Insets::new(14.0, 14.0, 14.0, 14.0))
-                    .gap(4.0),
-                |card| {
-                    card.container_named(
-                        "EmptyIconRow",
-                        Style::new()
-                            .flex_row()
-                            .justify_content(JustifyContent::Center)
-                            .height(30.0),
-                        |r| {
-                            r.icon_named(
-                                "EmptyWorldIcon",
-                                crate::ui::iris_bridge::icons::ICON_WORLD,
-                                Color::rgba(0.0, 0.85, 1.0, 0.65),
-                                28.0,
-                            );
-                        },
-                    );
-
-                    card.label_styled_passive(
-                        "EmptySelectionTitle",
-                        "No Entity Selected",
-                        12.0,
-                        Color::rgba(0.90, 0.92, 0.95, 1.0),
-                        TextAlign::Left,
-                        Style::new().height(18.0),
-                    );
-
-                    card.label_styled_passive(
-                        "EmptySelectionDesc1",
-                        "Select an entity in the hierarchy or viewport",
-                        10.5,
-                        Color::rgba(0.55, 0.58, 0.64, 1.0),
-                        TextAlign::Left,
-                        Style::new().height(16.0),
-                    );
-
-                    card.label_styled_passive(
-                        "EmptySelectionDesc2",
-                        "to inspect and edit components.",
-                        10.5,
-                        Color::rgba(0.55, 0.58, 0.64, 1.0),
-                        TextAlign::Left,
-                        Style::new().height(16.0),
-                    );
-                },
-            );
-        },
+        render_empty_selection_card,
     );
 }
 
