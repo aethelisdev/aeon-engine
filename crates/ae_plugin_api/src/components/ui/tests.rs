@@ -85,3 +85,37 @@ fn test_ui_asset_header_validation_and_negative_versions() {
         })
     );
 }
+
+#[test]
+fn test_ui_prefab_instance_link_override_and_slot_crud() {
+    use crate::identity::{AssetGuid, EntityGuid};
+    let template_id = AssetGuid(10);
+    let node_id = EntityGuid(20);
+    let slot_child = EntityGuid(30);
+
+    let mut link = UiPrefabInstanceLink::new(template_id);
+    link.set_variant_axis("Size", "Large");
+    link.set_exposed_override(UiExposedPropOverride {
+        prop_name: "title".to_string(),
+        kind: UiExposedPropKind::Text,
+        json_value: "\"Play\"".to_string(),
+    });
+    assert!(link.has_exposed_override("title"));
+    assert!(link.clear_exposed_override("title"));
+    assert!(!link.has_exposed_override("title"));
+
+    link.set_property_override(UiPropertyOverride {
+        target_node_guid: node_id,
+        component_name: "UiButton".to_string(),
+        field_path: "text".to_string(),
+        json_value: "\"Start\"".to_string(),
+    });
+    assert!(link.has_property_override(node_id, "UiButton", "text"));
+    assert!(link.clear_property_override(node_id, "UiButton", "text"));
+    assert!(!link.has_property_override(node_id, "UiButton", "text"));
+
+    link.bind_slot("icon", slot_child);
+    assert_eq!(link.slot_bindings, vec![("icon".to_string(), slot_child)]);
+    assert!(link.unbind_slot("icon"));
+    assert!(link.slot_bindings.is_empty());
+}

@@ -19,7 +19,9 @@ pub use element::{
     UiAnchor, UiAspectMode, UiAspectRatio, UiDirtyFlags, UiElement, UiElementV1, UiPadding, UiRect,
     UiRelayoutBoundary, UiRenderTransform, UiSizeConstraint,
 };
-pub use prefab_link::{UiPrefabInstanceLink, UiPropertyOverride, UiSlot};
+pub use prefab_link::{
+    UiExposedPropKind, UiExposedPropOverride, UiPrefabInstanceLink, UiPropertyOverride, UiSlot,
+};
 pub use schema::{CURRENT_UI_ASSET_FORMAT_VERSION, UiAssetHeader, UiAssetHeaderError, UiAssetKind};
 pub use widgets::{
     UiButton, UiCheckbox, UiImage, UiLayoutGroup, UiLayoutType, UiPanel, UiProgressBar,
