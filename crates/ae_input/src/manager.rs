@@ -30,6 +30,17 @@ struct ActiveTouch {
 /// Logical virtual thumbstick travel radius in device-independent pixels.
 const TOUCH_STICK_LOGICAL_RADIUS: f64 = 56.0;
 
+/// Read-only multi-touch pointer contact snapshot exported for UI gesture recognition.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TouchContactSnapshot {
+    /// OS-assigned multi-touch finger/pointer identifier.
+    pub pointer_id: u64,
+    /// Contact start coordinates `[x, y]` in physical screen pixels.
+    pub start_pos: [f64; 2],
+    /// Latest contact coordinates `[x, y]` in physical screen pixels.
+    pub pos: [f64; 2],
+}
+
 /// Unified input state manager acting as the Single Source of Truth for physical
 /// keyboard keys, mouse buttons, cursor coordinates, raw relative mouse motion,
 /// scroll wheel deltas, touch contacts, and virtual action/axis bindings.
@@ -395,6 +406,17 @@ impl InputManager {
     #[must_use]
     pub fn active_touch_count(&self) -> usize {
         self.active_touches.len()
+    }
+
+    /// Invokes `visitor` for each active multi-touch pointer contact without allocating heap memory.
+    pub fn for_each_touch_contact(&self, mut visitor: impl FnMut(TouchContactSnapshot)) {
+        for t in &self.active_touches {
+            visitor(TouchContactSnapshot {
+                pointer_id: t.id,
+                start_pos: [t.start_pos.0, t.start_pos.1],
+                pos: [t.pos.0, t.pos.1],
+            });
+        }
     }
 
     /// Returns `true` if any key bound to logical `action_name` is currently held down.

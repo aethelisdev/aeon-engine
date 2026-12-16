@@ -196,3 +196,35 @@ fn test_touch_split_screen_movement_aim_dpi_and_non_finite_guards() {
     assert_eq!(input.get_axis("MoveRight"), 0.0);
     assert_eq!(input.active_touch_count(), 1);
 }
+
+#[test]
+fn test_input_context_router_isolation_and_multi_touch_contact_iteration() {
+    use crate::{InputContextLayer, InputContextPriority, InputContextRouter};
+    use winit::event::TouchPhase;
+
+    let mut input = InputManager::new();
+    input.action_map.insert_ui_navigation_defaults();
+    let mut router = InputContextRouter::new();
+
+    input.process_key_event(KeyCode::Space, ElementState::Pressed);
+    assert!(router.is_action_pressed(&input, InputContextPriority::Gameplay, "Jump"));
+
+    // Pushing a Menu context blocks Gameplay actions like Jump while allowing UiConfirm.
+    router.push_layer(InputContextLayer::ui_blocking(
+        "pause_menu",
+        InputContextPriority::Menu,
+    ));
+    assert!(!router.is_action_pressed(&input, InputContextPriority::Gameplay, "Jump"));
+    assert!(router.is_action_just_pressed(&input, InputContextPriority::Menu, "UiConfirm"));
+
+    // Popping pause_menu restores gameplay action routing cleanly.
+    assert!(router.pop_layer("pause_menu"));
+    assert!(router.is_action_pressed(&input, InputContextPriority::Gameplay, "Jump"));
+
+    // Zero-alloc touch contact snapshot exports active pointer IDs accurately.
+    input.process_touch_sample(TouchPhase::Started, 11, 100.0, 200.0);
+    input.process_touch_sample(TouchPhase::Started, 22, 400.0, 300.0);
+    let mut ids = Vec::new();
+    input.for_each_touch_contact(|c| ids.push(c.pointer_id));
+    assert_eq!(ids, vec![11, 22]);
+}

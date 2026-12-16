@@ -118,6 +118,42 @@ impl ActionMap {
         map
     }
 
+    /// Populates standard UI keyboard/mouse navigation actions (`UiNavUp`, `UiNavDown`,
+    /// `UiNavLeft`, `UiNavRight`, `UiConfirm`, `UiCancel`, `UiTabPrev`, `UiTabNext`, `UiPageUp`,
+    /// `UiPageDown`) without erasing existing gameplay bindings.
+    pub fn insert_ui_navigation_defaults(&mut self) {
+        self.actions
+            .entry("UiNavUp".to_string())
+            .or_insert_with(|| vec![KeyCode::ArrowUp]);
+        self.actions
+            .entry("UiNavDown".to_string())
+            .or_insert_with(|| vec![KeyCode::ArrowDown]);
+        self.actions
+            .entry("UiNavLeft".to_string())
+            .or_insert_with(|| vec![KeyCode::ArrowLeft]);
+        self.actions
+            .entry("UiNavRight".to_string())
+            .or_insert_with(|| vec![KeyCode::ArrowRight]);
+        self.actions
+            .entry("UiConfirm".to_string())
+            .or_insert_with(|| vec![KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space]);
+        self.actions
+            .entry("UiCancel".to_string())
+            .or_insert_with(|| vec![KeyCode::Escape]);
+        self.actions
+            .entry("UiTabNext".to_string())
+            .or_insert_with(|| vec![KeyCode::Tab]);
+        self.actions
+            .entry("UiTabPrev".to_string())
+            .or_insert_with(|| vec![KeyCode::BracketLeft]);
+        self.actions
+            .entry("UiPageUp".to_string())
+            .or_insert_with(|| vec![KeyCode::PageUp]);
+        self.actions
+            .entry("UiPageDown".to_string())
+            .or_insert_with(|| vec![KeyCode::PageDown]);
+    }
+
     /// Appends a digital key binding to `action_name`, creating the entry if absent.
     pub fn bind_action(&mut self, action_name: &str, key: KeyCode) {
         self.actions
