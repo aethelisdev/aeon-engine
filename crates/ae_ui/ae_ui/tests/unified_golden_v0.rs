@@ -382,6 +382,7 @@ fn golden_v0_unified_z_order_text_inline_icon_clip_and_overlap() {
                 tint: [1.0; 4],
                 size_px: 24.0,
             }],
+            effects: Default::default(),
         },
     });
     // Z=2 green quad overlapping the right half of the text region.

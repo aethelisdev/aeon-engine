@@ -14,9 +14,9 @@ use ae_ui_reactive::{
 use glam::{Affine2, Mat2, Vec2};
 
 use super::frame_snapshot::UiFrameSnapshot;
-use super::glyph_cache::{UiGlyphAtlasCache, UiGlyphQuad, UiInlineIconPlacement};
+use super::glyph_cache::{TextRunShapeSpec, UiGlyphAtlasCache, UiGlyphQuad, UiInlineIconPlacement};
 use super::pass_plan::{UiDrawBatch, UiPassPlan, UiPassSlice, UiVertex};
-use super::texture_registry::{GLYPH_ATLAS_TEXTURE_INDEX, UiTextureFrameSnapshot};
+use super::texture_registry::UiTextureFrameSnapshot;
 
 /// Scratch vectors reused across pass-plan builds to avoid per-frame allocations.
 #[derive(Debug, Default)]
@@ -60,7 +60,7 @@ pub fn build_pass_plan(
     out_plan.clear();
     out_plan.target_size = [config.target_size[0].max(1), config.target_size[1].max(1)];
     out_plan.scale_factor = sanitize_scale(config.scale_factor);
-    out_plan.texture_slot_count = textures.total_slots().max(2);
+    out_plan.texture_slot_count = textures.total_slots().max(3);
 
     let mut glyph_cache = glyph_cache;
     for (canvas_index, canvas) in snapshot.canvases().iter().enumerate() {
@@ -304,9 +304,10 @@ fn emit_quad_item(quad: &ResolvedUiQuad, ctx: &mut StreamBuildContext<'_, '_>) {
                 quad.border_color[2],
                 border_alpha,
             ],
-            corner_radius: quad.corner_radius.max(0.0),
-            border_width: quad.border_width.max(0.0),
-            enable_sdf: true,
+            mode: RectSdfMode::Panel {
+                corner_radius: quad.corner_radius.max(0.0),
+                border_width: quad.border_width.max(0.0),
+            },
         },
         xform,
         ctx.canvas_index,
@@ -371,8 +372,12 @@ fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, 
     ctx.scratch.icons.clear();
     cache.shape_text_run(
         run,
-        layer_alpha,
-        ctx.out_plan.scale_factor,
+        TextRunShapeSpec {
+            alpha: layer_alpha,
+            raster_scale: ctx.out_plan.scale_factor,
+            is_rotated_or_skewed: matrix_has_rotation_or_skew(xform.matrix2),
+            is_world_space: ctx.depth_test || !ctx.use_scissor,
+        },
         &mut ctx.scratch.glyphs,
         &mut ctx.scratch.icons,
     );
@@ -387,14 +392,15 @@ fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, 
                 ),
                 uv: glyph.uv_rect,
                 color: glyph.color,
-                border_color: [0.0; 4],
-                corner_radius: 0.0,
-                border_width: 0.0,
-                enable_sdf: false,
+                border_color: glyph.outline_color,
+                mode: RectSdfMode::Glyph {
+                    mode_flag: glyph.mode_flag,
+                    sdf_params: glyph.sdf_params,
+                },
             },
             xform,
             ctx.canvas_index,
-            GLYPH_ATLAS_TEXTURE_INDEX,
+            glyph.texture_slot,
             scissor,
             ctx.out_plan,
             ctx.active_slice_start,
@@ -414,9 +420,7 @@ fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, 
                 uv: [0.0, 0.0, 1.0, 1.0],
                 color: icon.tint,
                 border_color: [0.0; 4],
-                corner_radius: 0.0,
-                border_width: 0.0,
-                enable_sdf: false,
+                mode: RectSdfMode::Flat,
             },
             xform,
             ctx.canvas_index,
@@ -429,14 +433,24 @@ fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, 
     }
 }
 
+enum RectSdfMode {
+    Panel {
+        corner_radius: f32,
+        border_width: f32,
+    },
+    Glyph {
+        mode_flag: [f32; 2],
+        sdf_params: [f32; 4],
+    },
+    Flat,
+}
+
 struct RectEmitSpec {
     rect: UiRect,
     uv: [f32; 4],
     color: [f32; 4],
     border_color: [f32; 4],
-    corner_radius: f32,
-    border_width: f32,
-    enable_sdf: bool,
+    mode: RectSdfMode,
 }
 
 fn push_textured_rect_verts(
@@ -454,12 +468,17 @@ fn push_textured_rect_verts(
     let bottom = spec.rect.max_y;
     let hw = (right - left) * 0.5;
     let hh = (bottom - top) * 0.5;
-    let half_ext = if spec.enable_sdf {
-        [hw, hh]
-    } else {
-        [0.0, 0.0]
+    let (half_ext, sdf_params) = match spec.mode {
+        RectSdfMode::Panel {
+            corner_radius,
+            border_width,
+        } => ([hw, hh], [corner_radius, border_width, 0.0, 0.0]),
+        RectSdfMode::Glyph {
+            mode_flag,
+            sdf_params,
+        } => (mode_flag, sdf_params),
+        RectSdfMode::Flat => ([0.0, 0.0], [0.0; 4]),
     };
-    let sdf_params = [spec.corner_radius, spec.border_width, 0.0, 0.0];
     let corners = [[left, top], [right, top], [right, bottom], [left, bottom]];
     let uvs = [
         [spec.uv[0], spec.uv[1]],
@@ -527,6 +546,13 @@ fn append_or_merge_batch(
         index_start,
         index_count,
     });
+}
+
+fn matrix_has_rotation_or_skew(mat: Mat2) -> bool {
+    mat.x_axis.y.abs() > 1e-4
+        || mat.y_axis.x.abs() > 1e-4
+        || mat.x_axis.x < 0.0
+        || mat.y_axis.y < 0.0
 }
 
 fn affine_from_render_transform(transform: &UiRenderTransform, bounds: UiRect) -> Affine2 {

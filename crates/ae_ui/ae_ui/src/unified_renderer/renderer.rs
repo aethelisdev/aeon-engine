@@ -12,7 +12,7 @@ use std::num::NonZeroU64;
 use bytemuck::cast_slice;
 
 use super::frame_snapshot::UiFrameSnapshot;
-use super::glyph_cache::{DEFAULT_GLYPH_ATLAS_SIZE, UiGlyphAtlasCache};
+use super::glyph_cache::{UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats};
 use super::pass_plan::{
     PassSplitError, PassSplitValidator, UiPassPlan, UiPassSlice, UiRenderReport, UiVertex,
 };
@@ -59,17 +59,32 @@ pub struct UnifiedUiRenderer {
 }
 
 impl UnifiedUiRenderer {
-    /// Allocates shader pipelines, deterministic glyph atlas cache, texture slots, and buffers.
+    /// Allocates shader pipelines, deterministic dual glyph atlases, texture slots, and buffers.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self::with_glyph_config(device, queue, UiGlyphCacheConfig::default())
+    }
+
+    /// Allocates unified renderer state with explicit glyph atlas and layout cache bounds.
+    #[must_use]
+    pub fn with_glyph_config(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        glyph_config: UiGlyphCacheConfig,
+    ) -> Self {
         let pipelines = UiShaderPipelines::new(device);
-        let glyph_cache = UiGlyphAtlasCache::new(device, queue, DEFAULT_GLYPH_ATLAS_SIZE);
+        let glyph_cache = UiGlyphAtlasCache::with_config(device, queue, glyph_config);
         let mut textures =
             UiTextureRegistry::new(device, queue, pipelines.texture_bind_group_layout().clone());
         textures.set_glyph_atlas_view(
             device,
             glyph_cache.texture_view(),
             glyph_cache.atlas_extent(),
+        );
+        textures.set_msdf_atlas_view(
+            device,
+            glyph_cache.msdf_texture_view(),
+            glyph_cache.msdf_atlas_extent(),
         );
 
         let align = device.limits().min_uniform_buffer_offset_alignment.max(64);
@@ -163,6 +178,12 @@ impl UnifiedUiRenderer {
         &self.plan
     }
 
+    /// Returns telemetry for bitmap/MSDF dynamic atlases and the shaped text layout cache.
+    #[must_use]
+    pub fn glyph_cache_stats(&self) -> UiGlyphCacheStats {
+        self.glyph_cache.stats()
+    }
+
     /// Compiles `snapshot`, validates pass splits and scissors, uploads GPU data, and records passes.
     pub fn prepare_and_render(
         &mut self,
@@ -172,6 +193,7 @@ impl UnifiedUiRenderer {
         snapshot: &UiFrameSnapshot,
         target: UiRenderTargetSpec<'_>,
     ) -> Result<UiRenderReport, PassSplitError> {
+        self.glyph_cache.begin_frame();
         self.pipelines
             .ensure_pipeline(device, target.color_format, false);
         if target.depth_view.is_some() {

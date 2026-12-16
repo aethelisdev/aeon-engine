@@ -10,8 +10,11 @@ use std::collections::BTreeMap;
 /// Dense texture slot reserved for solid/SDF untextured UI quads (`1x1` white RGBA8).
 pub const WHITE_TEXTURE_INDEX: u32 = 0;
 
-/// Dense texture slot reserved for the unified UI glyph atlas (`UiGlyphAtlasCache`).
+/// Dense texture slot reserved for hinted bitmap glyphs (and legacy default glyph alias).
 pub const GLYPH_ATLAS_TEXTURE_INDEX: u32 = 1;
+
+/// Dense texture slot reserved for vector MTSDF glyphs (outline, shadow, underlay, large/rotated text).
+pub const GLYPH_MSDF_ATLAS_INDEX: u32 = 2;
 
 /// Metadata describing a registered GPU texture inside [`UiTextureRegistry`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +101,9 @@ impl UiTextureRegistry {
         let atlas_stub_view = white_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let atlas_stub_bg =
             make_texture_bind_group(device, &bind_group_layout, &atlas_stub_view, &sampler);
+        let msdf_stub_view = white_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let msdf_stub_bg =
+            make_texture_bind_group(device, &bind_group_layout, &msdf_stub_view, &sampler);
 
         let slots = vec![
             GpuTextureBinding {
@@ -110,6 +116,11 @@ impl UiTextureRegistry {
                 bind_group: atlas_stub_bg,
                 extent: [1, 1],
             },
+            GpuTextureBinding {
+                _texture: None,
+                bind_group: msdf_stub_bg,
+                extent: [1, 1],
+            },
         ];
 
         Self {
@@ -120,7 +131,7 @@ impl UiTextureRegistry {
         }
     }
 
-    /// Rebinds slot [`GLYPH_ATLAS_TEXTURE_INDEX`] (`1`) to the live glyph atlas texture view.
+    /// Rebinds slot [`GLYPH_ATLAS_TEXTURE_INDEX`] (`1`) to the live hinted bitmap glyph atlas view.
     pub fn set_glyph_atlas_view(
         &mut self,
         device: &wgpu::Device,
@@ -129,6 +140,21 @@ impl UiTextureRegistry {
     ) {
         let bg = make_texture_bind_group(device, &self.bind_group_layout, view, &self.sampler);
         self.slots[GLYPH_ATLAS_TEXTURE_INDEX as usize] = GpuTextureBinding {
+            _texture: None,
+            bind_group: bg,
+            extent: [extent[0].max(1), extent[1].max(1)],
+        };
+    }
+
+    /// Rebinds slot [`GLYPH_MSDF_ATLAS_INDEX`] (`2`) to the live vector MTSDF glyph atlas view.
+    pub fn set_msdf_atlas_view(
+        &mut self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+        extent: [u32; 2],
+    ) {
+        let bg = make_texture_bind_group(device, &self.bind_group_layout, view, &self.sampler);
+        self.slots[GLYPH_MSDF_ATLAS_INDEX as usize] = GpuTextureBinding {
             _texture: None,
             bind_group: bg,
             extent: [extent[0].max(1), extent[1].max(1)],

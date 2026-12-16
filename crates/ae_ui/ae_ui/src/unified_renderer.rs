@@ -5,18 +5,26 @@
 //! inline Rich Text icons, and rasterized text glyphs in a single Z-ordered scissor &
 //! pass-splitting (`LoadOp::Load`) pipeline for both screen-space and `WorldSpace` canvases.
 
+pub mod atlas_allocator;
 pub mod frame_snapshot;
+mod glyph_atlas_host;
 pub mod glyph_cache;
+pub mod msdf_generator;
 pub mod pass_plan;
 pub mod pass_splitter;
 pub mod pipeline;
 pub mod renderer;
+pub mod text_layout_cache;
 pub mod texture_registry;
 
+pub use atlas_allocator::{AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator};
 pub use frame_snapshot::{UiCanvasProjection, UiFrameCanvasPacket, UiFrameSnapshot};
 pub use glyph_cache::{
-    DEFAULT_GLYPH_ATLAS_SIZE, UiGlyphAtlasCache, UiGlyphQuad, UiInlineIconPlacement,
+    DEFAULT_GLYPH_ATLAS_SIZE, MSDF_FONT_SIZE_THRESHOLD_PX, TextRunShapeSpec, UiGlyphAtlasCache,
+    UiGlyphCacheConfig, UiGlyphCacheStats, UiGlyphQuad, UiGlyphRenderMode, UiInlineIconPlacement,
+    select_glyph_render_mode,
 };
+pub use msdf_generator::{MSDF_PX_RANGE, MSDF_REFERENCE_FONT_SIZE, generate_msdf_glyph};
 pub use pass_plan::{
     PassSplitError, PassSplitValidator, UiDrawBatch, UiPassPlan, UiPassSlice, UiRenderReport,
     UiVertex,
@@ -24,7 +32,10 @@ pub use pass_plan::{
 pub use pass_splitter::{PassPlanConfig, UiPlanScratch, build_pass_plan};
 pub use pipeline::{UiPassUniforms, UiShaderPipelines};
 pub use renderer::{UiRenderTargetSpec, UnifiedUiRenderer};
+pub use text_layout_cache::{
+    DEFAULT_SHAPED_TEXT_CACHE_CAPACITY, ShapedTextCache, ShapedTextCacheStats,
+};
 pub use texture_registry::{
-    GLYPH_ATLAS_TEXTURE_INDEX, UiTextureEntry, UiTextureFrameSnapshot, UiTextureRegistry,
-    WHITE_TEXTURE_INDEX,
+    GLYPH_ATLAS_TEXTURE_INDEX, GLYPH_MSDF_ATLAS_INDEX, UiTextureEntry, UiTextureFrameSnapshot,
+    UiTextureRegistry, WHITE_TEXTURE_INDEX,
 };

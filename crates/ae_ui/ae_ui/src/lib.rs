@@ -27,7 +27,8 @@ pub use ae_ui_widgets as widgets;
 
 pub use ae_plugin_api::{
     UiAnchor, UiButton, UiCheckbox, UiElement, UiImage, UiLayoutGroup, UiLayoutType, UiPanel,
-    UiProgressBar, UiRect, UiSliceMode, UiSlider, UiText, UiTextAlignment, UiTextInput,
+    UiProgressBar, UiRect, UiSliceMode, UiSlider, UiText, UiTextAlignment, UiTextEffects,
+    UiTextInput,
 };
 pub use iris_builder::{
     TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu, build_ingame_ecs_ui,
@@ -39,10 +40,12 @@ pub use pause_menu::InGamePauseState;
 pub use play_digest::{compute_play_hud_digest, hud_text_tag};
 pub use runtime_overlay::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
 pub use unified_renderer::{
-    PassPlanConfig, PassSplitError, PassSplitValidator, UiCanvasProjection, UiDrawBatch,
-    UiFrameCanvasPacket, UiFrameSnapshot, UiGlyphAtlasCache, UiPassPlan, UiPassSlice,
+    AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator, PassPlanConfig, PassSplitError,
+    PassSplitValidator, ShapedTextCache, ShapedTextCacheStats, TextRunShapeSpec,
+    UiCanvasProjection, UiDrawBatch, UiFrameCanvasPacket, UiFrameSnapshot, UiGlyphAtlasCache,
+    UiGlyphCacheConfig, UiGlyphCacheStats, UiGlyphRenderMode, UiPassPlan, UiPassSlice,
     UiRenderReport, UiRenderTargetSpec, UiTextureEntry, UiTextureFrameSnapshot, UiTextureRegistry,
-    UiVertex, UnifiedUiRenderer, build_pass_plan,
+    UiVertex, UnifiedUiRenderer, build_pass_plan, select_glyph_render_mode,
 };
 
 /// Convenient common imports for headless and GPU runtime UI development with Aeon Engine.
