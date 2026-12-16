@@ -221,8 +221,22 @@ impl GpuPassProfiler {
             });
     }
 
+    /// Field-level helper recording an opening timestamp directly on `profiler` so split-borrowing
+    /// avoids aliasing `r3d` inside `RenderState`.
+    #[inline]
+    pub(crate) fn begin_span_opt(
+        profiler: &Option<Self>,
+        encoder: &mut wgpu::CommandEncoder,
+        slot: Option<usize>,
+        span_idx: usize,
+    ) {
+        if let (Some(p), Some(s)) = (profiler.as_ref(), slot) {
+            p.write_span_start(encoder, s, span_idx);
+        }
+    }
+
     /// Field-level helper recording a closing timestamp directly on `profiler` so split-borrowing
-    /// avoids aliasing `frame_scratch` inside `RenderState`.
+    /// avoids aliasing `r3d` inside `RenderState`.
     #[inline]
     pub(crate) fn end_span_opt(
         profiler: &mut Option<Self>,
@@ -232,57 +246,6 @@ impl GpuPassProfiler {
     ) {
         if let (Some(p), Some(s)) = (profiler.as_mut(), slot) {
             p.write_span_end(encoder, s, span_idx);
-        }
-    }
-}
-
-impl crate::render::RenderState {
-    #[inline]
-    pub(crate) fn gpu_poll_and_reserve(&mut self) -> Option<usize> {
-        self.gpu_profiler
-            .as_mut()
-            .and_then(|p| p.poll_and_reserve(&self.device, &mut self.last_gpu_timings))
-    }
-
-    #[inline]
-    pub(crate) fn gpu_span_begin(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        slot: Option<usize>,
-        span_idx: usize,
-    ) {
-        if let (Some(p), Some(s)) = (self.gpu_profiler.as_ref(), slot) {
-            p.write_span_start(encoder, s, span_idx);
-        }
-    }
-
-    #[inline]
-    pub(crate) fn gpu_span_end(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        slot: Option<usize>,
-        span_idx: usize,
-    ) {
-        if let (Some(p), Some(s)) = (self.gpu_profiler.as_mut(), slot) {
-            p.write_span_end(encoder, s, span_idx);
-        }
-    }
-
-    #[inline]
-    pub(crate) fn gpu_resolve_and_copy(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        slot: Option<usize>,
-    ) {
-        if let (Some(p), Some(s)) = (self.gpu_profiler.as_ref(), slot) {
-            p.resolve_and_copy(encoder, s);
-        }
-    }
-
-    #[inline]
-    pub(crate) fn gpu_begin_readback(&mut self, slot: Option<usize>) {
-        if let (Some(p), Some(s)) = (self.gpu_profiler.as_mut(), slot) {
-            p.begin_async_readback(s);
         }
     }
 }

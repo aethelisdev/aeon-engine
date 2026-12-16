@@ -3,13 +3,14 @@
 
 //! Adapter bridging selected ECS primitives and 3D models into [`ae_post_process::SelectionOutlinePass`].
 
-use crate::render::engine::state::RenderState;
+use crate::render::engine::Render3DState;
 use ae_pbr::Instance;
 
-impl RenderState {
+impl Render3DState {
     /// Records selected primitives and 3D models into the selection outline mask and composite passes.
-    pub fn execute_selection_outline_pass(
+    pub(crate) fn execute_selection_outline_pass(
         &self,
+        device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         selected_prims: &[(ae_plugin_api::Shape, Instance)],
@@ -18,7 +19,7 @@ impl RenderState {
     ) {
         let has_selection = !selected_prims.is_empty() || !selected_models.is_empty();
         self.outline.execute_pass(
-            &self.device,
+            device,
             encoder,
             target_view,
             &self.uniforms.camera_bind_group,

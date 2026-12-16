@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 use super::RenderState;
+use super::engine::state_3d::{Render3DCreateParams, Render3DState};
 use crate::graphics_settings::{FpsLimit, GraphicsSettings};
 use ae_camera::{Camera, ProjectionMode, ViewportRect};
 use cgmath::InnerSpace;
@@ -50,12 +51,16 @@ pub(crate) fn choose_frame_latency(_limit: FpsLimit) -> u32 {
 }
 
 impl RenderState {
-    /// Initializes the full WGPU backend: adapter, device, surface, pipelines,
-    /// shadow system, post-processing, and camera from any `wgpu::SurfaceTarget<'static>`.
+    /// Initializes the WGPU backend: adapter, device, surface, shared texture layout,
+    /// editor overlay pass, initial camera, and optionally the heavy 3D PBR/shadow/HDR subsystem.
+    ///
+    /// Passing `enable_3d = false` starts in lightweight 2D mode with `r3d = None`, compiling
+    /// zero 3D shaders and allocating zero 3D LUT / shadow atlas / MSAA HDR / Hi-Z VRAM.
     pub async fn new(
         target: impl Into<wgpu::SurfaceTarget<'static>>,
         width: u32,
         height: u32,
+        enable_3d: bool,
     ) -> Result<(Self, Camera), String> {
         let size = super::engine::RenderSurfaceSize::new(width, height);
 
@@ -180,79 +185,8 @@ impl RenderState {
             target: cgmath::Point3::new(0.0, 0.0, 0.0),
         };
 
-        let mut uniforms = ae_pbr::SceneUniforms::new(&device, &queue, &camera);
-        uniforms.update_pbr_config(&queue, graphics_settings.to_pbr_global_uniform());
-        uniforms.update_environment(
-            &queue,
-            &graphics_settings.to_environment_light_config(),
-            &ae_light::LightUniform::default(),
-        );
-        let sky_atmosphere = ae_pbr::SkyAtmosphereSystem::new(
-            &device,
-            &queue,
-            &uniforms.sky_buffer,
-            &uniforms.sky_uniform,
-        );
-        uniforms.set_sky_luts(
-            &device,
-            &sky_atmosphere.transmittance_view,
-            &sky_atmosphere.sky_view,
-        );
-        let ibl_system = ae_pbr::IblEnvironmentSystem::new(
-            &device,
-            &queue,
-            &uniforms.sky_bind_group_layout,
-            &uniforms.sky_bind_group,
-            &uniforms.sky_uniform,
-            graphics_settings.pbr.ibl_resolution,
-        );
-        uniforms.set_global_ibl(
-            &device,
-            ibl_system.irradiance_view(),
-            ibl_system.prefiltered_view(),
-            &ibl_system.brdf_lut_view,
-        );
-        let geometry = crate::render::primitives::GeometrySystem::new(&device);
-        let gpu_scene = super::gpu_scene::GpuSceneBuffer::new(&device);
-        let gpu_culling = super::gpu_scene::GpuCullingSystem::new(&device, &queue);
-
-        let shadow = ae_pbr::ShadowSystem::new(
-            &device,
-            &graphics_settings.to_cascade_config(),
-            &uniforms.material_bind_group_layout,
-        );
-
-        let scene_format = ae_post_process::select_scene_hdr_format(&adapter, config.format);
-        let post_process = ae_post_process::PostProcessSystem::new(
-            &device,
-            &queue,
-            &config,
-            scene_format,
-            initial_msaa,
-            graphics_settings.to_bloom_params(),
-        );
-
-        let pipelines = ae_pbr::PipelineManager::new(
-            &device,
-            &ae_pbr::PipelineConfigParams {
-                camera_bgl: &uniforms.camera_bind_group_layout,
-                light_bgl: &uniforms.light_bind_group_layout,
-                shadow_bgl: &shadow.shadow_bind_group_layout,
-                material_bgl: &uniforms.material_bind_group_layout,
-                texture_bgl: &uniforms.texture_bind_group_layout,
-                sky_bgl: &uniforms.sky_bind_group_layout,
-                scene_format: post_process.scene_format,
-                msaa_samples: initial_msaa,
-            },
-        );
-
-        let outline = ae_post_process::SelectionOutlinePass::new(
-            &device,
-            config.format,
-            &uniforms.camera_bind_group_layout,
-            ae_pbr::vertex_buffer_layout(),
-            ae_pbr::Instance::desc(),
-        );
+        let texture_bind_group_layout = ae_pbr::create_texture_bind_group_layout(&device);
+        let hdr_scene_format = ae_post_process::select_scene_hdr_format(&adapter, config.format);
         let overlay_msaa_cap =
             ae_post_process::select_overlay_msaa_samples(&adapter, config.format, 4);
         let initial_overlay_msaa =
@@ -264,15 +198,20 @@ impl RenderState {
         let default_white_texture = crate::render::resources::upload_raw_texture(
             &device,
             &queue,
-            &uniforms.texture_bind_group_layout,
+            &texture_bind_group_layout,
             &default_white_cpu,
         );
-        let material_cache = crate::render::resources::PbrMaterialCache::new(
-            &device,
-            &queue,
-            &uniforms.material_bind_group_layout,
-        );
-        let probe_cache = crate::render::resources::ReflectionProbeCache::new();
+
+        let r3d = enable_3d.then(|| {
+            Render3DState::new(Render3DCreateParams {
+                device: &device,
+                queue: &queue,
+                config: &config,
+                scene_format: hdr_scene_format,
+                graphics_settings: &graphics_settings,
+                camera: &camera,
+            })
+        });
 
         let adapter_info = adapter.get_info();
         let gpu_profiler = super::engine::GpuPassProfiler::try_new(&device, &queue);
@@ -289,21 +228,12 @@ impl RenderState {
             config,
             size,
             viewport_texture: None,
-            pipelines,
-            uniforms,
-            geometry,
-            gpu_scene,
-            gpu_culling,
+            texture_bind_group_layout,
             default_white_texture,
-            material_cache,
-            sky_atmosphere,
-            ibl_system,
-            probe_cache,
-            post_process,
-            shadow,
-            outline,
             editor_overlay,
             overlay_msaa_cap,
+            hdr_scene_format,
+            r3d,
             graphics_settings,
             last_viewport_rect: ViewportRect::default(),
             supported_present_modes,
@@ -314,11 +244,46 @@ impl RenderState {
             gpu_profiler,
             last_gpu_timings: initial_gpu_timings,
             adapter_info,
-            frame_scratch: super::engine::RenderFrameScratch::default(),
-            last_screen_space_gen: 0,
-            last_ss_camera_pos: None,
         };
         Ok((state, camera))
+    }
+
+    /// Lazily initializes [`Render3DState`] if not yet provisioned (e.g., opening a 3D world from 2D).
+    pub fn ensure_3d(&mut self, camera: &Camera) {
+        if self.r3d.is_none() {
+            self.r3d = Some(Render3DState::new(Render3DCreateParams {
+                device: &self.device,
+                queue: &self.queue,
+                config: &self.config,
+                scene_format: self.hdr_scene_format,
+                graphics_settings: &self.graphics_settings,
+                camera,
+            }));
+        }
+    }
+
+    /// Releases [`Render3DState`], freeing all 3D PBR, sky/IBL LUT, shadow, culling, and HDR VRAM targets.
+    pub fn release_3d(&mut self) {
+        self.r3d = None;
+    }
+
+    /// Returns the active 3D scene HDR format (or preferred `hdr_scene_format` when `r3d` is absent).
+    #[inline]
+    #[must_use]
+    pub fn scene_format(&self) -> wgpu::TextureFormat {
+        self.r3d
+            .as_ref()
+            .map_or(self.hdr_scene_format, |r3d| r3d.post_process.scene_format)
+    }
+
+    /// Returns the active 3D scene MSAA sample count (or configured setting when `r3d` is absent).
+    #[inline]
+    #[must_use]
+    pub fn scene_msaa_samples(&self) -> u32 {
+        self.r3d.as_ref().map_or_else(
+            || self.graphics_settings.msaa_samples.max(1),
+            |r3d| r3d.post_process.msaa_samples,
+        )
     }
 
     /// Drops the active swapchain surface when the mobile/window surface is suspended
@@ -348,8 +313,9 @@ impl RenderState {
         self.config.width = clamped_w;
         self.config.height = clamped_h;
         surface.configure(&self.device, &self.config);
-        self.post_process
-            .resize(&self.device, &self.config, self.post_process.msaa_samples);
+        if let Some(ref mut r3d) = self.r3d {
+            r3d.resize_surface_targets(&self.device, &self.config);
+        }
         self.surface = Some(surface);
         Ok(())
     }
@@ -386,9 +352,9 @@ impl RenderState {
             if let Some(ref surface) = self.surface {
                 surface.configure(&self.device, &self.config);
             }
-            self.post_process
-                .resize(&self.device, &self.config, self.post_process.msaa_samples);
-            self.gpu_culling.hiz.invalidate_history();
+            if let Some(ref mut r3d) = self.r3d {
+                r3d.resize_surface_targets(&self.device, &self.config);
+            }
         }
     }
 
@@ -397,41 +363,11 @@ impl RenderState {
     /// Returns `Some(new_msaa_count)` when MSAA sample count changed, so the caller
     /// (engine) can rebuild external systems (e.g. overlay renderers) that depend on MSAA.
     pub fn apply_settings_changes(&mut self) -> Option<u32> {
+        let msaa_changed = self.r3d.as_mut().and_then(|r3d| {
+            r3d.apply_settings_changes(&self.device, &self.config, &self.graphics_settings)
+        });
+
         let gs = &self.graphics_settings;
-        let mut msaa_changed: Option<u32> = None;
-
-        // --- MSAA Change ---
-        if gs.msaa_samples != self.post_process.msaa_samples {
-            let new_msaa = gs.msaa_samples.max(1);
-
-            // 1. Resize post-process targets to update MSAA samples and textures
-            self.post_process
-                .resize(&self.device, &self.config, new_msaa);
-
-            self.pipelines.rebuild_for_msaa(
-                &self.device,
-                &ae_pbr::PipelineConfigParams {
-                    camera_bgl: &self.uniforms.camera_bind_group_layout,
-                    light_bgl: &self.uniforms.light_bind_group_layout,
-                    shadow_bgl: &self.shadow.shadow_bind_group_layout,
-                    material_bgl: &self.uniforms.material_bind_group_layout,
-                    texture_bgl: &self.uniforms.texture_bind_group_layout,
-                    sky_bgl: &self.uniforms.sky_bind_group_layout,
-                    scene_format: self.post_process.scene_format,
-                    msaa_samples: new_msaa,
-                },
-            );
-
-            msaa_changed = Some(new_msaa);
-        }
-
-        // --- Shadow Resolution Change ---
-        let new_shadow_res = gs.shadow_resolution.as_u32();
-        if self.shadow.shadow_depth_texture.size().width != new_shadow_res {
-            self.shadow.resize_targets(&self.device, new_shadow_res);
-            self.post_process.volumetric.invalidate_bindings();
-        }
-
         // --- FPS Limit / Present Mode Change ---
         let new_present_mode = choose_present_mode(gs.fps_limit, &self.supported_present_modes);
         let new_latency = choose_frame_latency(gs.fps_limit);

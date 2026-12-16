@@ -550,11 +550,12 @@ pub fn resolve_surface_material_spec(
     (uniform, resolved_slots)
 }
 
-impl crate::render::RenderState {
+impl crate::render::engine::Render3DState {
     /// Pre-warms cached `@group(3)` PBR material buffers and bind groups for all active primitive
     /// and model submesh batches before recording the forward pass.
     pub(crate) fn prepare_frame_materials(
         &mut self,
+        device: &wgpu::Device,
         scene: &crate::render::RenderScene,
         asset_manager: &crate::asset::AssetManager,
         use_indirect_fallback: bool,
@@ -577,7 +578,7 @@ impl crate::render::RenderState {
                 &asset_manager.textures,
             );
             cache.resolve_or_insert(
-                &self.device,
+                device,
                 &self.uniforms.material_bind_group_layout,
                 &asset_manager.textures,
                 &uniform,

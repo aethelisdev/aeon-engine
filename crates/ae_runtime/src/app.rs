@@ -54,7 +54,7 @@ impl RuntimeSession {
     ) -> Result<Self, String> {
         let win_size = window.inner_size();
         let (mut render_state, camera) =
-            RenderState::new(Arc::clone(&window), win_size.width, win_size.height).await?;
+            RenderState::new(Arc::clone(&window), win_size.width, win_size.height, false).await?;
         let scale = window.scale_factor() as f32;
         render_state.graphics_settings.fps_limit =
             ae_renderer::graphics_settings::FpsLimit::Limit60;
@@ -74,10 +74,13 @@ impl RuntimeSession {
             vfs,
             &entry_world,
             save_games_dir,
-            &render_state,
-            &mut asset_manager,
-            &mut world,
-            &mut physics_world,
+            crate::world_loader::RuntimeWorldLoadParams {
+                render_state: &mut render_state,
+                camera: &camera,
+                asset_manager: &mut asset_manager,
+                world: &mut world,
+                physics_world: &mut physics_world,
+            },
         )?;
 
         let dimension_mode = if world_info.is_2d {
@@ -225,9 +228,7 @@ impl RuntimeSession {
             if self.core.world.structural_revision() != rev_before {
                 self.render
                     .render_state
-                    .gpu_scene
-                    .tracker
-                    .acknowledge_marker_cleanup(self.core.world.structural_revision());
+                    .acknowledge_marker_cleanup_if_3d(self.core.world.structural_revision());
             }
         }
 

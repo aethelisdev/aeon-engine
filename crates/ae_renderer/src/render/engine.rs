@@ -7,7 +7,9 @@ pub mod frame;
 pub mod gpu_profiler;
 pub mod skinning;
 pub mod state;
+pub mod state_3d;
 
 pub use frame::*;
 pub use gpu_profiler::GpuPassProfiler;
 pub use state::*;
+pub use state_3d::*;

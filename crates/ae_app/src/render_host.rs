@@ -321,26 +321,24 @@ impl RenderHost {
 
         let t_extract = std::time::Instant::now();
         if render_enabled && !is_2d {
-            self.render_state.gpu_scene.sync_delta(&GpuSceneSyncParams {
-                world,
-                asset_manager: &self.asset_manager,
-                selected_entities,
-                active_entity: primary_selected,
-                spatial_grid: &self.spatial_grid,
-                extra_dirty_entities: self.transform_scratch.propagated_entities(),
-            });
-            self.render_state
-                .gpu_scene
-                .tracker
-                .clear_visual_dirty(world);
+            self.render_state.ensure_3d(&self.camera);
+            if let Some(ref mut r3d) = self.render_state.r3d {
+                r3d.gpu_scene.sync_delta(&GpuSceneSyncParams {
+                    world,
+                    asset_manager: &self.asset_manager,
+                    selected_entities,
+                    active_entity: primary_selected,
+                    spatial_grid: &self.spatial_grid,
+                    extra_dirty_entities: self.transform_scratch.propagated_entities(),
+                });
+                r3d.gpu_scene.tracker.clear_visual_dirty(world);
+            }
         }
         let rev_before_clear = world.structural_revision();
         clear_non_physics_transform_dirty_with_scratch(world, &mut self.transform_scratch);
         if render_enabled && !is_2d && world.structural_revision() != rev_before_clear {
             self.render_state
-                .gpu_scene
-                .tracker
-                .acknowledge_marker_cleanup(world.structural_revision());
+                .acknowledge_marker_cleanup_if_3d(world.structural_revision());
         }
 
         if render_enabled && !is_2d {
@@ -355,11 +353,13 @@ impl RenderHost {
                 active_entity: primary_selected,
                 spatial_grid: &self.spatial_grid,
             };
-            if self.render_state.can_use_gpu_indirect(wireframe_enabled) {
+            if self.render_state.can_use_gpu_indirect(wireframe_enabled)
+                && let Some(ref r3d) = self.render_state.r3d
+            {
                 self.reusable_scene.extract_non_indirect_with_scratch(
                     &extract_params,
-                    self.render_state.gpu_scene.tracker.non_indirect_entities(),
-                    self.render_state.gpu_scene.tracker.reflection_probes(),
+                    r3d.gpu_scene.tracker.non_indirect_entities(),
+                    r3d.gpu_scene.tracker.reflection_probes(),
                     &mut self.scene_scratch,
                 );
             } else {

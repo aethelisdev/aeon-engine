@@ -45,15 +45,18 @@ impl RenderState {
                 usage: wgpu::BufferUsages::INDEX,
             });
 
-        let gpu_deform = (!data.raw_skin_vertices.is_empty() || !data.morph_targets.is_empty())
-            .then(|| {
-                build_model_deformation_gpu(
-                    &self.device,
-                    &self.pipelines.morph_skin.bind_group_layout,
-                    &vertex_buffer,
-                    &data,
-                )
-            });
+        let gpu_deform = if let Some(ref r3d) = self.r3d
+            && (!data.raw_skin_vertices.is_empty() || !data.morph_targets.is_empty())
+        {
+            Some(build_model_deformation_gpu(
+                &self.device,
+                &r3d.pipelines.morph_skin.bind_group_layout,
+                &vertex_buffer,
+                &data,
+            ))
+        } else {
+            None
+        };
 
         let mut embedded_textures = Vec::new();
         for (i, cpu_tex) in data.embedded_textures.into_iter().enumerate() {

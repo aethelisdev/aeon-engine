@@ -16,7 +16,9 @@ impl RenderState {
         let Some(model) = assets.models.get_mut(handle) else {
             return;
         };
-        if let Some(ref gpu) = model.gpu_deform {
+        if let Some(ref r3d) = self.r3d
+            && let Some(ref gpu) = model.gpu_deform
+        {
             let active_morphs = morph_weights.len().min(gpu.max_morphs) as u32;
             if active_morphs > 0 {
                 self.queue.write_buffer(
@@ -53,7 +55,7 @@ impl RenderState {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("Morph & Skin Compute Encoder"),
                 });
-            self.pipelines
+            r3d.pipelines
                 .morph_skin
                 .dispatch(&mut encoder, &gpu.bind_group, gpu.vertex_count);
             self.queue.submit(std::iter::once(encoder.finish()));

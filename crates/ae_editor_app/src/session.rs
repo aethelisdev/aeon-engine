@@ -123,8 +123,14 @@ impl EditorSession {
     /// Returns a diagnostic string when GPU initialization or `--inspect` setup fails.
     pub async fn new(window: Arc<Window>, cli_args: crate::cli::CliArgs) -> Result<Self, String> {
         let init_size = window.inner_size();
-        let (render_state, camera) =
-            RenderState::new(Arc::clone(&window), init_size.width, init_size.height).await?;
+        let enable_3d = !cli_args.mode.is_2d();
+        let (render_state, camera) = RenderState::new(
+            Arc::clone(&window),
+            init_size.width,
+            init_size.height,
+            enable_3d,
+        )
+        .await?;
         let mut ui =
             ae_editor_ui::ui::EngineUi::new(&render_state.device, render_state.config.format);
         ui.on_window_resized(init_size.width, init_size.height);
@@ -132,7 +138,7 @@ impl EditorSession {
         let debug_format = if cli_args.mode.is_2d() {
             render_state.config.format
         } else {
-            render_state.post_process.scene_format
+            render_state.scene_format()
         };
         let gizmos = EditorGizmos::new(
             &render_state.device,
@@ -140,7 +146,7 @@ impl EditorSession {
             render_state.config.format,
             render_state.editor_overlay_msaa_samples(),
             debug_format,
-            render_state.post_process.msaa_samples,
+            render_state.scene_msaa_samples(),
             cli_args.mode.is_2d(),
         );
 

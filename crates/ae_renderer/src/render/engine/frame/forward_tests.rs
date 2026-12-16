@@ -151,7 +151,7 @@ fn test_primitive_palette_coalescing_and_boundary_safety() {
     assert!(!spec.same_draw_batch(&red_probe, &overrides, true));
     assert!(spec.same_draw_batch(&red_probe, &overrides, false));
 
-    let mut scratch = crate::render::engine::state::RenderFrameScratch::default();
+    let mut scratch = crate::render::RenderFrameScratch::default();
     scratch.populate_material_palette(&overrides);
     assert_eq!(scratch.material_palette.len(), 5);
     assert_eq!(
@@ -243,7 +243,7 @@ fn test_indirect_eligibility_command_offsets_and_canonical_remapping() {
     assert_eq!(indirect_cmd_byte_offset(2, 3, 2, 20), 160);
 
     // Canonical remapping translates valid untextured overrides and keeps textures/empty at 0.
-    let mut scratch = crate::render::engine::state::RenderFrameScratch::default();
+    let mut scratch = crate::render::RenderFrameScratch::default();
     scratch.push_primitives_mapped(
         &[mk(false, 0, 1, None), mk(false, 0, 3, None)],
         &overrides,

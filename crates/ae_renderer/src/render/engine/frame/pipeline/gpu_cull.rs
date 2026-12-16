@@ -4,17 +4,17 @@
 //! GPU-driven compute frustum and previous-frame `MAX` Hi-Z occlusion culling integration for [`RenderState`].
 
 use crate::asset::AssetManager;
+use crate::render::engine::Render3DState;
 use crate::render::engine::frame::forward::{PreparedModelBatch, TransparentSubmeshDraw};
 use crate::render::engine::frame::forward_types::{
     ForwardShadingMode, is_item_indirect_eligible, primitive_instance_material_index_mapped,
     resolve_forward_shading_mode,
 };
-use crate::render::engine::state::RenderState;
 use crate::render::gpu_scene::{GpuCullingInputs, MAX_CULL_SHADOW_CASCADES};
 use crate::render::types::RenderScene;
 use ae_camera::{Camera, Frustum};
 
-/// Per-frame staging offsets produced by [`RenderState::stage_frame_geometry`].
+/// Per-frame staging offsets produced by [`Render3DState::stage_frame_geometry`].
 pub(super) struct StagedGeometryOffsets {
     pub use_gpu_indirect: bool,
     pub tri_start: usize,
@@ -26,37 +26,56 @@ pub(super) struct StagedGeometryOffsets {
     pub sprite_start: usize,
 }
 
-impl RenderState {
+/// Grouped arguments passed into [`Render3DState::stage_frame_geometry`].
+pub(super) struct StageGeometryParams<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub shadow_res: u32,
+    pub scene: &'a RenderScene,
+    pub camera: &'a Camera,
+    pub asset_manager: &'a AssetManager,
+    pub shading_mode: ForwardShadingMode,
+}
+
+impl Render3DState {
     /// Returns `true` when GPU-driven compute culling and indirect draw paths will execute on the
     /// upcoming frame for `wireframe_enabled`, without requiring prior full CPU scene extraction.
     ///
     /// Evaluates the exact same hardware feature, indirect-count, shading mode, and clean-probe
     /// conditions checked by [`Self::stage_frame_geometry`].
     #[must_use]
-    pub fn can_use_gpu_indirect(&self, wireframe_enabled: bool) -> bool {
+    pub fn can_use_gpu_indirect(
+        &self,
+        device: &wgpu::Device,
+        shadow_res: u32,
+        wireframe_enabled: bool,
+    ) -> bool {
         let shading_mode = resolve_forward_shading_mode(
             wireframe_enabled,
             self.pipelines.wireframe_pipeline.is_some(),
         );
         self.can_use_gpu_indirect_with_probes(
+            device,
             shading_mode,
             self.gpu_scene.tracker.reflection_probes(),
+            shadow_res,
         )
     }
 
     #[inline]
     pub(super) fn can_use_gpu_indirect_with_probes(
         &self,
+        device: &wgpu::Device,
         shading_mode: ForwardShadingMode,
         probes: &[crate::render::types::ExtractedReflectionProbe],
+        shadow_res: u32,
     ) -> bool {
         shading_mode == ForwardShadingMode::Lit
-            && self
-                .device
+            && device
                 .features()
                 .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
             && self.gpu_scene.tracker.indirect_eligible_total() > 0
-            && !self.has_dirty_probes(probes)
+            && !self.has_dirty_probes(probes, shadow_res)
     }
 
     /// Flattens either full direct geometry or strictly non-indirect fallback geometry into
@@ -66,13 +85,23 @@ impl RenderState {
     /// indirect count equals their total slot count skip CPU iteration and GPU upload completely.
     pub(super) fn stage_frame_geometry(
         &mut self,
-        scene: &RenderScene,
-        camera: &Camera,
-        asset_manager: &AssetManager,
-        shading_mode: ForwardShadingMode,
+        params: StageGeometryParams<'_>,
     ) -> StagedGeometryOffsets {
-        let use_gpu_indirect =
-            self.can_use_gpu_indirect_with_probes(shading_mode, &scene.reflection_probes);
+        let StageGeometryParams {
+            device,
+            queue,
+            shadow_res,
+            scene,
+            camera,
+            asset_manager,
+            shading_mode,
+        } = params;
+        let use_gpu_indirect = self.can_use_gpu_indirect_with_probes(
+            device,
+            shading_mode,
+            &scene.reflection_probes,
+            shadow_res,
+        );
         let tracker = &self.gpu_scene.tracker;
 
         let scratch = &mut self.frame_scratch;
@@ -241,16 +270,13 @@ impl RenderState {
 
         scratch.sort_transparent_model_draws();
         self.geometry.update_instances_with_materials(
-            &self.device,
-            &self.queue,
+            device,
+            queue,
             &self.frame_scratch.all_instances,
             &self.frame_scratch.all_instance_materials,
         );
-        self.uniforms.update_material_palette(
-            &self.device,
-            &self.queue,
-            &self.frame_scratch.material_palette,
-        );
+        self.uniforms
+            .update_material_palette(device, queue, &self.frame_scratch.material_palette);
 
         StagedGeometryOffsets {
             use_gpu_indirect,
@@ -268,6 +294,8 @@ impl RenderState {
     /// the resulting storage buffers to PBR `@group(0)` and Shadow `@group(1)` indirect passes.
     pub(super) fn prepare_gpu_culling(
         &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
         camera: &Camera,
         asset_manager: &AssetManager,
         shadows_enabled: bool,
@@ -312,8 +340,8 @@ impl RenderState {
         ];
 
         self.gpu_culling.prepare_frame(
-            &self.device,
-            &self.queue,
+            device,
+            queue,
             &GpuCullingInputs {
                 gpu_scene: &self.gpu_scene,
                 camera_frustum: cam_frustum,
@@ -328,14 +356,14 @@ impl RenderState {
             self.gpu_culling.visible_ids_generation(),
         );
         self.uniforms.bind_indirect_scene(
-            &self.device,
+            device,
             &self.gpu_scene.instance_buffer,
             &self.gpu_scene.meta_buffer,
             self.gpu_culling.visible_ids_buffer(),
             indirect_gen_key,
         );
         self.shadow.update_indirect_sources(
-            &self.device,
+            device,
             &self.gpu_scene.instance_buffer,
             self.gpu_culling.visible_ids_buffer(),
             indirect_gen_key,

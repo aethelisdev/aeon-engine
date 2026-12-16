@@ -46,7 +46,7 @@ impl EditorSession {
                 (self.render.render_state.config.format, None, 1)
             } else {
                 (
-                    self.render.render_state.post_process.scene_format,
+                    self.render.render_state.scene_format(),
                     Some(wgpu::TextureFormat::Depth32Float),
                     new_msaa,
                 )
@@ -95,9 +95,7 @@ impl EditorSession {
             if self.core.world.structural_revision() != rev_before {
                 self.render
                     .render_state
-                    .gpu_scene
-                    .tracker
-                    .acknowledge_marker_cleanup(self.core.world.structural_revision());
+                    .acknowledge_marker_cleanup_if_3d(self.core.world.structural_revision());
             }
         }
         let is_2d = prepared.is_2d;
@@ -106,9 +104,9 @@ impl EditorSession {
             (self.render.render_state.config.format, None, 1)
         } else {
             (
-                self.render.render_state.post_process.scene_format,
+                self.render.render_state.scene_format(),
                 Some(wgpu::TextureFormat::Depth32Float),
-                self.render.render_state.post_process.msaa_samples,
+                self.render.render_state.scene_msaa_samples(),
             )
         };
         self.gizmos.ensure_debug_format(

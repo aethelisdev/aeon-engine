@@ -15,8 +15,9 @@ mod surface;
 pub(crate) use surface::AcquiredFrameSurface;
 pub use surface::{VIEWPORT_BUCKET_SIZE, quantize_dimension, resolve_surface_target_size};
 
+use super::super::gpu_profiler::GpuPassProfiler;
 use super::forward;
-use crate::render::engine::state::{RenderOptions, RenderState};
+use crate::render::engine::state::{RenderOptions, RenderState, linear_environment_clear_color};
 use crate::render::types::{OverlayRenderer, RenderError};
 use crate::render::viewport_texture::ViewportTexture;
 use ae_camera::{Camera, ViewportRect};
@@ -54,41 +55,34 @@ impl RenderState {
     /// Avoids repeating redundant perceptual powf(2.2) conversions across render passes.
     #[inline]
     pub fn environment_clear_color(&self) -> wgpu::Color {
-        let [r, g, b] = ae_light::linear_clear_rgb(self.graphics_settings.environment_color);
-        wgpu::Color { r, g, b, a: 1.0 }
+        linear_environment_clear_color(&self.graphics_settings)
+    }
+
+    /// Returns `true` when 3D GPU-driven indirect culling & draw paths can run for `wireframe_enabled`.
+    #[must_use]
+    pub fn can_use_gpu_indirect(&self, wireframe_enabled: bool) -> bool {
+        self.r3d.as_ref().is_some_and(|r3d| {
+            r3d.can_use_gpu_indirect(
+                &self.device,
+                self.graphics_settings.shadow_resolution.as_u32(),
+                wireframe_enabled,
+            )
+        })
+    }
+
+    /// Acknowledges ECS structural revision changes after marker cleanup when 3D scene tracking is active.
+    #[inline]
+    pub fn acknowledge_marker_cleanup_if_3d(&mut self, structural_revision: u64) {
+        if let Some(ref mut r3d) = self.r3d {
+            r3d.gpu_scene
+                .tracker
+                .acknowledge_marker_cleanup(structural_revision);
+        }
     }
 
     /// Acquires the next swapchain surface texture, handling surface loss and reconfiguration.
     pub(crate) fn acquire_surface_frame(&self) -> Result<AcquiredFrameSurface, RenderError> {
-        let Some(ref surface) = self.surface else {
-            return Err(RenderError::SurfaceLost);
-        };
-        let acquire_start = std::time::Instant::now();
-        let output = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(tex)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
-            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                surface.configure(&self.device, &self.config);
-                return Err(RenderError::SurfaceLost);
-            }
-            other => return Err(RenderError::Other(format!("{:?}", other))),
-        };
-        let acquire_wait = acquire_start.elapsed();
-        let tex_extent = output.texture.size();
-        let surface_size = resolve_surface_target_size(
-            (tex_extent.width, tex_extent.height),
-            (self.config.width, self.config.height),
-        );
-        let surface_view = output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-
-        Ok(AcquiredFrameSurface {
-            output,
-            surface_view,
-            surface_size,
-            acquire_wait,
-        })
+        acquire_surface_frame_parts(self.surface.as_ref(), &self.device, &self.config)
     }
 
     /// Submits the finished command encoder and presents the frame to the display subsystem.
@@ -100,16 +94,14 @@ impl RenderState {
         output: wgpu::SurfaceTexture,
         acquire_wait: std::time::Duration,
     ) {
-        let submit_start = std::time::Instant::now();
-        self.queue.submit(std::iter::once(encoder.finish()));
-        self.gpu_culling.hiz.flush_retired();
-        let submit_wait = submit_start.elapsed();
-
-        let present_start = std::time::Instant::now();
-        self.queue.present(output);
-        let present_wait = present_start.elapsed();
-
-        self.last_present_wait_secs = (acquire_wait + submit_wait + present_wait).as_secs_f32();
+        submit_and_present_parts(
+            &self.queue,
+            &mut self.last_present_wait_secs,
+            self.r3d.as_mut().map(|r| &mut r.gpu_culling.hiz),
+            encoder,
+            output,
+            acquire_wait,
+        );
     }
 
     /// Encodes a single color clear render pass on the target texture view.
@@ -206,30 +198,34 @@ impl RenderState {
                     "Viewport Texture",
                 ));
 
-                // Re-configure post-process pipeline intermediate targets to bucketed viewport size
-                let vp_config = wgpu::SurfaceConfiguration {
-                    usage: self.config.usage,
-                    format: self.config.format,
-                    width: bucket_w,
-                    height: bucket_h,
-                    present_mode: self.config.present_mode,
-                    alpha_mode: self.config.alpha_mode,
-                    view_formats: vec![],
-                    desired_maximum_frame_latency: self.config.desired_maximum_frame_latency,
-                    color_space: self.config.color_space,
-                };
-                self.post_process.resize(
-                    &self.device,
-                    &vp_config,
-                    self.graphics_settings.msaa_samples,
-                );
-                self.gpu_culling.hiz.invalidate_history();
+                // Re-configure 3D post-process & outline targets only when 3D state is provisioned.
+                if let Some(ref mut r3d) = self.r3d {
+                    let vp_config = wgpu::SurfaceConfiguration {
+                        usage: self.config.usage,
+                        format: self.config.format,
+                        width: bucket_w,
+                        height: bucket_h,
+                        present_mode: self.config.present_mode,
+                        alpha_mode: self.config.alpha_mode,
+                        view_formats: vec![],
+                        desired_maximum_frame_latency: self.config.desired_maximum_frame_latency,
+                        color_space: self.config.color_space,
+                    };
+                    r3d.post_process.resize(
+                        &self.device,
+                        &vp_config,
+                        self.graphics_settings.msaa_samples,
+                    );
+                    r3d.gpu_culling.hiz.invalidate_history();
+                }
             } else if let Some(vt) = &mut self.viewport_texture {
                 vt.logical_width = vp_w;
                 vt.logical_height = vp_h;
             }
-            if self.outline.width != bucket_w || self.outline.height != bucket_h {
-                self.outline
+            if let Some(ref mut r3d) = self.r3d
+                && (r3d.outline.width != bucket_w || r3d.outline.height != bucket_h)
+            {
+                r3d.outline
                     .resize(&self.device, &self.queue, bucket_w, bucket_h);
             }
         }
@@ -243,9 +239,11 @@ impl RenderState {
 
         if !render_enabled {
             self.last_gpu_upload_ms = 0.0;
-            self.post_process.invalidate_screen_space_history();
-            self.gpu_culling.hiz.invalidate_history();
-            self.last_ss_camera_pos = None;
+            if let Some(ref mut r3d) = self.r3d {
+                r3d.post_process.invalidate_screen_space_history();
+                r3d.gpu_culling.hiz.invalidate_history();
+                r3d.last_ss_camera_pos = None;
+            }
             let AcquiredFrameSurface {
                 output,
                 surface_view,
@@ -294,15 +292,27 @@ impl RenderState {
         }
 
         if is_2d_mode {
-            self.post_process.invalidate_screen_space_history();
-            self.gpu_culling.hiz.invalidate_history();
-            self.last_ss_camera_pos = None;
+            if let Some(ref mut r3d) = self.r3d {
+                r3d.post_process.invalidate_screen_space_history();
+                r3d.gpu_culling.hiz.invalidate_history();
+                r3d.last_ss_camera_pos = None;
+            }
             return self.render_2d_frame(overlays, editor_overlays, ui_renderer);
         }
 
+        self.ensure_3d(camera);
+        let clear_rgb = linear_environment_clear_color(&self.graphics_settings);
+        let shadow_res = self.graphics_settings.shadow_resolution.as_u32();
+        let shadow_enabled = self.graphics_settings.shadow_enabled;
+        let shadow_cascades = self.graphics_settings.shadow_cascades;
+        let overlay_msaa = self.editor_overlay_msaa_samples();
+        let Some(ref mut r3d) = self.r3d else {
+            return Ok(());
+        };
+
         let shading_mode = super::forward::resolve_forward_shading_mode(
             options.wireframe_enabled,
-            self.pipelines.wireframe_pipeline.is_some(),
+            r3d.pipelines.wireframe_pipeline.is_some(),
         );
         let ss_config = if shading_mode == super::forward::ForwardShadingMode::Lit {
             self.graphics_settings.to_screen_space_config()
@@ -314,40 +324,40 @@ impl RenderState {
         } else {
             ae_post_process::VolumetricConfig::disabled()
         };
-        self.post_process.sync_screen_space(&self.device, ss_config);
+        r3d.post_process.sync_screen_space(&self.device, ss_config);
 
-        let cur_ss_gen = self.post_process.screen_space.generation();
-        if cur_ss_gen != self.last_screen_space_gen {
-            if let Some((gtao_view, ssr_view)) = self.post_process.screen_space.output_views() {
-                self.uniforms.set_screen_space_targets(
+        let cur_ss_gen = r3d.post_process.screen_space.generation();
+        if cur_ss_gen != r3d.last_screen_space_gen {
+            if let Some((gtao_view, ssr_view)) = r3d.post_process.screen_space.output_views() {
+                r3d.uniforms.set_screen_space_targets(
                     &self.device,
                     Some(gtao_view),
                     Some(ssr_view),
                 );
             } else {
-                self.uniforms
+                r3d.uniforms
                     .set_screen_space_targets(&self.device, None, None);
             }
-            self.last_screen_space_gen = cur_ss_gen;
+            r3d.last_screen_space_gen = cur_ss_gen;
         }
-        self.post_process.sync_volumetric(
+        r3d.post_process.sync_volumetric(
             &self.device,
             volumetric_config,
-            &self.shadow.shadow_array_view,
-            &self.shadow.shadow_sampler,
+            &r3d.shadow.shadow_array_view,
+            &r3d.shadow.shadow_sampler,
         );
 
         let cam_p = [camera.position.x, camera.position.y, camera.position.z];
-        if let Some(prev_p) = self.last_ss_camera_pos {
+        if let Some(prev_p) = r3d.last_ss_camera_pos {
             let jump_sq = (cam_p[0] - prev_p[0]).powi(2)
                 + (cam_p[1] - prev_p[1]).powi(2)
                 + (cam_p[2] - prev_p[2]).powi(2);
             if jump_sq > 625.0 {
-                self.post_process.invalidate_screen_space_history();
-                self.gpu_culling.hiz.invalidate_history();
+                r3d.post_process.invalidate_screen_space_history();
+                r3d.gpu_culling.hiz.invalidate_history();
             }
         }
-        self.last_ss_camera_pos = Some(cam_p);
+        r3d.last_ss_camera_pos = Some(cam_p);
 
         let upload_timer = std::time::Instant::now();
         if scene.transparent_objs.len() > 1 {
@@ -356,45 +366,59 @@ impl RenderState {
                 .sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         }
 
-        let staged = self.stage_frame_geometry(scene, camera, asset_manager, shading_mode);
+        let staged = r3d.stage_frame_geometry(gpu_cull::StageGeometryParams {
+            device: &self.device,
+            queue: &self.queue,
+            shadow_res,
+            scene,
+            camera,
+            asset_manager,
+            shading_mode,
+        });
 
-        self.uniforms.update(&self.queue, camera);
-        self.uniforms.light_uniform.grid_scale = if options.grid_scale > 0.001 {
+        r3d.uniforms.update(&self.queue, camera);
+        r3d.uniforms.light_uniform.grid_scale = if options.grid_scale > 0.001 {
             options.grid_scale
         } else {
             1.0
         };
-        self.uniforms
+        r3d.uniforms
             .update_pbr_config(&self.queue, self.graphics_settings.to_pbr_global_uniform());
-        self.ibl_system
+        r3d.ibl_system
             .set_resolution(self.graphics_settings.pbr.ibl_resolution);
-        self.uniforms.update_environment(
+        r3d.uniforms.update_environment(
             &self.queue,
             &self.graphics_settings.to_environment_light_config(),
             &scene.light_uniform,
         );
 
         // Shadow Cascades share the sun vector
-        self.shadow.update_cascades(
+        r3d.shadow.update_cascades(
             &self.queue,
             &self.graphics_settings.to_cascade_config(),
             camera,
             cgmath::Vector3::new(
-                self.uniforms.light_uniform.direction[0],
-                self.uniforms.light_uniform.direction[1],
-                self.uniforms.light_uniform.direction[2],
+                r3d.uniforms.light_uniform.direction[0],
+                r3d.uniforms.light_uniform.direction[1],
+                r3d.uniforms.light_uniform.direction[2],
             ),
         );
 
         // Write effective post-processing & bloom parameters (cached inside PostProcessSystem)
-        self.post_process
+        r3d.post_process
             .set_bloom_params(&self.queue, self.graphics_settings.to_bloom_params());
 
-        self.gpu_scene
+        r3d.gpu_scene
             .stage_pending_uploads(&self.device, &self.queue);
-        self.prepare_gpu_culling(camera, asset_manager, self.graphics_settings.shadow_enabled);
-        self.prepare_frame_materials(scene, asset_manager, staged.use_gpu_indirect);
-        self.prepare_ibl_and_probes(scene, asset_manager);
+        r3d.prepare_gpu_culling(
+            &self.device,
+            &self.queue,
+            camera,
+            asset_manager,
+            shadow_enabled,
+        );
+        r3d.prepare_frame_materials(&self.device, scene, asset_manager, staged.use_gpu_indirect);
+        r3d.prepare_ibl_and_probes(&self.device, &self.queue, shadow_res, scene, asset_manager);
         self.last_gpu_upload_ms = upload_timer.elapsed().as_secs_f32() * 1000.0;
 
         let mut encoder = self
@@ -402,36 +426,39 @@ impl RenderState {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("3D Forward Command Encoder"),
             });
-        let gpu_slot = self.gpu_poll_and_reserve();
-        let cull_readback_slot = self
+        let gpu_slot = self
+            .gpu_profiler
+            .as_mut()
+            .and_then(|p| p.poll_and_reserve(&self.device, &mut self.last_gpu_timings));
+        let cull_readback_slot = r3d
             .gpu_culling
             .poll_and_reserve_readback(&self.device, staged.use_gpu_indirect);
         let mut compute_dispatches = 0_u32;
-        compute_dispatches += self.gpu_scene.record_scatter_pass(&mut encoder);
-        compute_dispatches += self.gpu_culling.record_passes(&mut encoder);
-        self.gpu_culling
+        compute_dispatches += r3d.gpu_scene.record_scatter_pass(&mut encoder);
+        compute_dispatches += r3d.gpu_culling.record_passes(&mut encoder);
+        r3d.gpu_culling
             .record_readback_copy(&mut encoder, cull_readback_slot);
 
         let indirect_sources =
             staged
                 .use_gpu_indirect
                 .then(|| super::forward_types::IndirectDrawSources {
-                    prim_counts: *self.gpu_scene.tracker.indirect_primitive_counts(),
-                    model_handles: self.gpu_scene.tracker.model_handles(),
-                    model_counts: self.gpu_scene.tracker.indirect_model_counts(),
-                    prim_indirect_buffer: &self.gpu_culling.prim_indirect_buffer,
-                    model_indirect_buffer: &self.gpu_culling.model_indirect_buffer,
-                    readback: self.gpu_culling.readback.latest(),
+                    prim_counts: *r3d.gpu_scene.tracker.indirect_primitive_counts(),
+                    model_handles: r3d.gpu_scene.tracker.model_handles(),
+                    model_counts: r3d.gpu_scene.tracker.indirect_model_counts(),
+                    prim_indirect_buffer: &r3d.gpu_culling.prim_indirect_buffer,
+                    model_indirect_buffer: &r3d.gpu_culling.model_indirect_buffer,
+                    readback: r3d.gpu_culling.readback.latest(),
                 });
         let (tri_slice, cube_slice, sphere_slice, cyl_slice, cap_slice, tor_slice) =
             if staged.use_gpu_indirect {
                 (
-                    self.frame_scratch.fallback_primitives[0].as_slice(),
-                    self.frame_scratch.fallback_primitives[1].as_slice(),
-                    self.frame_scratch.fallback_primitives[2].as_slice(),
-                    self.frame_scratch.fallback_primitives[3].as_slice(),
-                    self.frame_scratch.fallback_primitives[4].as_slice(),
-                    self.frame_scratch.fallback_primitives[5].as_slice(),
+                    r3d.frame_scratch.fallback_primitives[0].as_slice(),
+                    r3d.frame_scratch.fallback_primitives[1].as_slice(),
+                    r3d.frame_scratch.fallback_primitives[2].as_slice(),
+                    r3d.frame_scratch.fallback_primitives[3].as_slice(),
+                    r3d.frame_scratch.fallback_primitives[4].as_slice(),
+                    r3d.frame_scratch.fallback_primitives[5].as_slice(),
                 )
             } else {
                 (
@@ -446,12 +473,14 @@ impl RenderState {
 
         let shadow_timer = std::time::Instant::now();
         if shading_mode == super::forward::ForwardShadingMode::Lit {
-            self.gpu_span_begin(&mut encoder, gpu_slot, 0);
-            self.execute_shadow_passes(
+            GpuPassProfiler::begin_span_opt(&self.gpu_profiler, &mut encoder, gpu_slot, 0);
+            r3d.execute_shadow_passes(
                 &mut encoder,
+                shadow_enabled,
+                shadow_cascades,
                 super::shadow::ShadowPassParams {
                     offsets: super::shadow::ShadowBatchOffsets {
-                        all_instances_count: self.frame_scratch.all_instances.len(),
+                        all_instances_count: r3d.frame_scratch.all_instances.len(),
                         triangle_instances_count: tri_slice.len(),
                         tri_start: staged.tri_start,
                         cube_instances_count: cube_slice.len(),
@@ -467,24 +496,19 @@ impl RenderState {
                     },
                     indirect: indirect_sources,
                     asset_manager,
-                    model_batches: &self.frame_scratch.model_batches,
-                    model_instances: &self.frame_scratch.model_instances,
+                    model_batches: &r3d.frame_scratch.model_batches,
+                    model_instances: &r3d.frame_scratch.model_instances,
                     material_overrides: &scene.material_overrides,
                 },
             );
-            super::super::GpuPassProfiler::end_span_opt(
-                &mut self.gpu_profiler,
-                &mut encoder,
-                gpu_slot,
-                0,
-            );
+            GpuPassProfiler::end_span_opt(&mut self.gpu_profiler, &mut encoder, gpu_slot, 0);
         }
         let shadow_pass_record_ms = shadow_timer.elapsed().as_secs_f32() * 1000.0;
 
         let forward_ctx = forward::ForwardPassContext {
             options,
             indirect: indirect_sources,
-            all_instances_len: self.frame_scratch.all_instances.len(),
+            all_instances_len: r3d.frame_scratch.all_instances.len(),
             triangle_instances: tri_slice,
             tri_start: staged.tri_start,
             cube_instances: cube_slice,
@@ -499,9 +523,9 @@ impl RenderState {
             torus_start: staged.torus_start,
             transparent_objs: &scene.transparent_objs,
             sprite_start: staged.sprite_start,
-            model_batches: &self.frame_scratch.model_batches,
-            model_instances: &self.frame_scratch.model_instances,
-            transparent_model_draws: &self.frame_scratch.transparent_model_draws,
+            model_batches: &r3d.frame_scratch.model_batches,
+            model_instances: &r3d.frame_scratch.model_instances,
+            transparent_model_draws: &r3d.frame_scratch.transparent_model_draws,
             material_overrides: &scene.material_overrides,
             reflection_probes: &scene.reflection_probes,
             overlays,
@@ -512,10 +536,10 @@ impl RenderState {
         let main_timer = std::time::Instant::now();
         if ss_config.is_active()
             && let Some((prepass_depth, prepass_normal)) =
-                self.post_process.screen_space.prepass_targets()
+                r3d.post_process.screen_space.prepass_targets()
         {
-            self.gpu_span_begin(&mut encoder, gpu_slot, 1);
-            self.execute_depth_normal_prepass(
+            GpuPassProfiler::begin_span_opt(&self.gpu_profiler, &mut encoder, gpu_slot, 1);
+            r3d.execute_depth_normal_prepass(
                 &mut encoder,
                 prepass_depth,
                 prepass_normal,
@@ -523,45 +547,36 @@ impl RenderState {
             );
             compute_dispatches += gpu_cull::record_occlusion_hiz_build(
                 &self.device,
-                &mut self.gpu_culling.hiz,
-                self.post_process.prepass_depth_target(),
-                self.uniforms.camera_uniform.view_proj,
+                &mut r3d.gpu_culling.hiz,
+                r3d.post_process.prepass_depth_target(),
+                r3d.uniforms.camera_uniform.view_proj,
                 &mut encoder,
             );
             let ss_camera = ae_post_process::ScreenSpaceCameraData {
-                view_proj: self.uniforms.camera_uniform.view_proj,
-                view_inv: self.uniforms.camera_uniform.view_inv,
-                proj_inv: self.uniforms.camera_uniform.proj_inv,
-                camera_pos: self.uniforms.camera_uniform.camera_pos,
+                view_proj: r3d.uniforms.camera_uniform.view_proj,
+                view_inv: r3d.uniforms.camera_uniform.view_inv,
+                proj_inv: r3d.uniforms.camera_uniform.proj_inv,
+                camera_pos: r3d.uniforms.camera_uniform.camera_pos,
             };
-            compute_dispatches += self.post_process.execute_screen_space_compute(
+            compute_dispatches += r3d.post_process.execute_screen_space_compute(
                 &mut encoder,
                 &self.queue,
                 &ss_camera,
                 ss_config,
             );
-            super::super::GpuPassProfiler::end_span_opt(
-                &mut self.gpu_profiler,
-                &mut encoder,
-                gpu_slot,
-                1,
-            );
+            GpuPassProfiler::end_span_opt(&mut self.gpu_profiler, &mut encoder, gpu_slot, 1);
         }
 
         // PASS 1: MAIN FORWARD PASS (renders to decoupled scene_texture / MSAA target)
-        self.gpu_span_begin(&mut encoder, gpu_slot, 2);
-        self.last_render_stats = self.execute_main_forward_pass(&mut encoder, forward_ctx);
+        GpuPassProfiler::begin_span_opt(&self.gpu_profiler, &mut encoder, gpu_slot, 2);
+        self.last_render_stats =
+            r3d.execute_main_forward_pass(&self.queue, clear_rgb, &mut encoder, forward_ctx);
         compute_dispatches +=
-            self.record_volumetric_composite(&mut encoder, camera, volumetric_config);
-        super::super::GpuPassProfiler::end_span_opt(
-            &mut self.gpu_profiler,
-            &mut encoder,
-            gpu_slot,
-            2,
-        );
+            r3d.record_volumetric_composite(&self.queue, &mut encoder, camera, volumetric_config);
+        GpuPassProfiler::end_span_opt(&mut self.gpu_profiler, &mut encoder, gpu_slot, 2);
         let main_opaque_pass_record_ms = main_timer.elapsed().as_secs_f32() * 1000.0;
         let gpu_culled_meshes = if staged.use_gpu_indirect {
-            self.gpu_culling.latest_readback().map_or(0, |rb| {
+            r3d.gpu_culling.latest_readback().map_or(0, |rb| {
                 rb.main_frustum_culled.saturating_add(rb.main_hiz_culled)
             })
         } else {
@@ -572,20 +587,19 @@ impl RenderState {
             .saturating_add(gpu_culled_meshes);
 
         // Late Swapchain Acquisition:
-        // When decoupled ViewportTexture is active, defer swapchain surface acquisition
-        // until post-processing and outlines have recorded their commands.
-        // This avoids blocking CPU threads on VSync (FIFO/Mailbox get_current_texture stalls)
-        // during shadow cascade updates, forward pass encoding, and bloom execution.
         let has_viewport = self.viewport_texture.is_some();
         let early_acquired_surface = if !has_viewport {
-            Some(self.acquire_surface_frame()?)
+            Some(acquire_surface_frame_parts(
+                self.surface.as_ref(),
+                &self.device,
+                &self.config,
+            )?)
         } else {
             None
         };
 
         // BLOOM & POST PROCESS
         let post_timer = std::time::Instant::now();
-        let overlay_msaa = self.editor_overlay_msaa_samples();
         let (target_view, target_w, target_h) = if let Some(vt) = &self.viewport_texture {
             (&vt.view, vt.width, vt.height)
         } else if let Some(early_surface) = &early_acquired_surface {
@@ -597,22 +611,23 @@ impl RenderState {
         } else {
             return Ok(());
         };
-        self.gpu_span_begin(&mut encoder, gpu_slot, 3);
+        GpuPassProfiler::begin_span_opt(&self.gpu_profiler, &mut encoder, gpu_slot, 3);
         compute_dispatches += Self::record_post_process_composite(
             &mut encoder,
             post_pass::PostProcessStageContext {
-                post_process: &mut self.post_process,
+                post_process: &mut r3d.post_process,
                 queue: &self.queue,
                 settings: &self.graphics_settings,
                 target_view,
-                view_proj: self.uniforms.camera_uniform.view_proj,
+                view_proj: r3d.uniforms.camera_uniform.view_proj,
                 shading_mode,
                 delta_time: options.delta_time,
             },
         );
 
         // PASS 2: SCREEN-SPACE SILHOUETTE OUTLINE PASS
-        self.execute_selection_outline_pass(
+        r3d.execute_selection_outline_pass(
+            &self.device,
             &mut encoder,
             target_view,
             &scene.selected_primitive_instances,
@@ -629,7 +644,7 @@ impl RenderState {
             (target_view, target_w, target_h, overlay_msaa),
             editor_overlays,
         );
-        self.gpu_span_end(&mut encoder, gpu_slot, 3);
+        GpuPassProfiler::end_span_opt(&mut self.gpu_profiler, &mut encoder, gpu_slot, 3);
         let post_process_pass_record_ms = post_timer.elapsed().as_secs_f32() * 1000.0;
 
         // Acquire swapchain surface now if it was deferred during decoupled viewport rendering
@@ -640,12 +655,12 @@ impl RenderState {
             acquire_wait,
         } = match early_acquired_surface {
             Some(s) => s,
-            None => self.acquire_surface_frame()?,
+            None => acquire_surface_frame_parts(self.surface.as_ref(), &self.device, &self.config)?,
         };
 
         let ui_timer = std::time::Instant::now();
         if let Some(render_ui) = ui_renderer {
-            self.gpu_span_begin(&mut encoder, gpu_slot, 4);
+            GpuPassProfiler::begin_span_opt(&self.gpu_profiler, &mut encoder, gpu_slot, 4);
             let vt_view = self.viewport_texture.as_ref().map(|vt| &vt.view);
             self.last_viewport_rect = render_ui(
                 &self.device,
@@ -655,7 +670,7 @@ impl RenderState {
                 vt_view,
                 surface_size,
             );
-            self.gpu_span_end(&mut encoder, gpu_slot, 4);
+            GpuPassProfiler::end_span_opt(&mut self.gpu_profiler, &mut encoder, gpu_slot, 4);
         }
         let ui_pass_record_ms = ui_timer.elapsed().as_secs_f32() * 1000.0;
 
@@ -672,13 +687,82 @@ impl RenderState {
         };
 
         self.last_render_stats.dispatched_compute = compute_dispatches;
-        self.gpu_resolve_and_copy(&mut encoder, gpu_slot);
-        self.submit_and_present(encoder, output, acquire_wait);
-        self.gpu_begin_readback(gpu_slot);
-        self.gpu_culling.begin_readback(cull_readback_slot);
+        if let (Some(p), Some(s)) = (self.gpu_profiler.as_ref(), gpu_slot) {
+            p.resolve_and_copy(&mut encoder, s);
+        }
+        submit_and_present_parts(
+            &self.queue,
+            &mut self.last_present_wait_secs,
+            Some(&mut r3d.gpu_culling.hiz),
+            encoder,
+            output,
+            acquire_wait,
+        );
+        if let (Some(p), Some(s)) = (self.gpu_profiler.as_mut(), gpu_slot) {
+            p.begin_async_readback(s);
+        }
+        r3d.gpu_culling.begin_readback(cull_readback_slot);
 
         Ok(())
     }
+}
+
+fn acquire_surface_frame_parts(
+    surface: Option<&wgpu::Surface<'static>>,
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) -> Result<AcquiredFrameSurface, RenderError> {
+    let Some(surface) = surface else {
+        return Err(RenderError::SurfaceLost);
+    };
+    let acquire_start = std::time::Instant::now();
+    let output = match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(tex)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
+        wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+            surface.configure(device, config);
+            return Err(RenderError::SurfaceLost);
+        }
+        other => return Err(RenderError::Other(format!("{:?}", other))),
+    };
+    let acquire_wait = acquire_start.elapsed();
+    let tex_extent = output.texture.size();
+    let surface_size = resolve_surface_target_size(
+        (tex_extent.width, tex_extent.height),
+        (config.width, config.height),
+    );
+    let surface_view = output
+        .texture
+        .create_view(&wgpu::TextureViewDescriptor::default());
+
+    Ok(AcquiredFrameSurface {
+        output,
+        surface_view,
+        surface_size,
+        acquire_wait,
+    })
+}
+
+fn submit_and_present_parts(
+    queue: &wgpu::Queue,
+    last_present_wait_secs: &mut f32,
+    hiz: Option<&mut crate::render::gpu_scene::GpuOcclusionHiz>,
+    encoder: wgpu::CommandEncoder,
+    output: wgpu::SurfaceTexture,
+    acquire_wait: std::time::Duration,
+) {
+    let submit_start = std::time::Instant::now();
+    queue.submit(std::iter::once(encoder.finish()));
+    if let Some(hiz_pass) = hiz {
+        hiz_pass.flush_retired();
+    }
+    let submit_wait = submit_start.elapsed();
+
+    let present_start = std::time::Instant::now();
+    queue.present(output);
+    let present_wait = present_start.elapsed();
+
+    *last_present_wait_secs = (acquire_wait + submit_wait + present_wait).as_secs_f32();
 }
 
 #[cfg(test)]

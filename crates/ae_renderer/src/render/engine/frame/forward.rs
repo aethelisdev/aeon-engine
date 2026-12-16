@@ -6,7 +6,7 @@
 //! Employs contiguous batch iteration, precomputed matrix reflection parity, and redundant state command elimination
 //! to minimize CPU-side submission overhead and GPU state thrashing.
 
-use crate::render::engine::state::RenderState;
+use crate::render::engine::Render3DState;
 use crate::render::types::FrameRenderStats;
 use ae_mesh::SubmeshAlphaMode;
 use ae_pbr::INSTANCE_SIZE;
@@ -25,7 +25,7 @@ struct ModelBatchPassConfig<'a> {
     is_cutout: bool,
 }
 
-impl RenderState {
+impl Render3DState {
     pub(crate) fn bind_surface_material_at<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -89,16 +89,16 @@ impl RenderState {
     }
     /// Executes the main forward render pass:
     /// Skybox → Grid → Opaque Primitives & Models → Cutout Models → Wireframe → Transparent Models → Sprites → Overlays.
-    pub fn execute_main_forward_pass(
+    pub(crate) fn execute_main_forward_pass(
         &self,
+        queue: &wgpu::Queue,
+        clear_rgb: wgpu::Color,
         encoder: &mut wgpu::CommandEncoder,
         ctx: ForwardPassContext<'_>,
     ) -> FrameRenderStats {
         let mut stats = FrameRenderStats::default();
 
         let (color_view, resolve_target, depth_view) = self.post_process.forward_targets();
-
-        let clear_rgb = self.environment_clear_color();
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Main Forward Pass"),
@@ -242,7 +242,7 @@ impl RenderState {
 
         // --- EDITOR OVERLAYS ---
         for ov in ctx.overlays {
-            ov.draw_overlay(&self.queue, &mut pass);
+            ov.draw_overlay(queue, &mut pass);
         }
 
         drop(pass);

@@ -8,9 +8,9 @@
 //! invalidation so steady-state frames incur `0.0 ms` probe baking cost.
 
 use crate::asset::AssetManager;
+use crate::render::engine::Render3DState;
 use crate::render::engine::frame::forward::PreparedModelBatch;
 use crate::render::engine::frame::forward_types::{PrimitiveBatchSpec, resolve_material_override};
-use crate::render::engine::state::RenderState;
 use crate::render::resources::resolve_surface_material_spec;
 use crate::render::types::ExtractedReflectionProbe;
 use ae_mesh::SubmeshAlphaMode;
@@ -165,20 +165,22 @@ struct ProbeSceneDrawCtx<'a> {
     asset_manager: &'a AssetManager,
 }
 
-impl RenderState {
+impl Render3DState {
     /// Returns `true` when any active scene [`ae_plugin_api::ReflectionProbe`] requires cubemap
     /// baking this frame so callers keep full scene instances staged for 6-face capture.
     ///
     /// Returns `false` in `O(1)` when no local probes are present.
     #[must_use]
-    pub(crate) fn has_dirty_probes(&self, probes: &[ExtractedReflectionProbe]) -> bool {
+    pub(crate) fn has_dirty_probes(
+        &self,
+        probes: &[ExtractedReflectionProbe],
+        shadow_res: u32,
+    ) -> bool {
         if probes.is_empty() {
             return false;
         }
-        let sky_sig = EnvironmentSignature::from_sky(
-            &self.uniforms.sky_uniform,
-            self.graphics_settings.shadow_resolution.as_u32().min(256),
-        );
+        let sky_sig =
+            EnvironmentSignature::from_sky(&self.uniforms.sky_uniform, shadow_res.min(256));
         probes.iter().any(|item| {
             let res = item.probe.sanitized().resolution;
             let sig = ProbeBakeSignature::from_probe(item, sky_sig);
@@ -199,29 +201,30 @@ impl RenderState {
     /// Returns without GPU encoding work when neither the sky environment nor any local probe changed.
     pub(crate) fn prepare_ibl_and_probes(
         &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shadow_res: u32,
         scene: &crate::render::RenderScene,
         asset_manager: &AssetManager,
     ) {
         let mut encoder: Option<wgpu::CommandEncoder> = None;
 
         // 1. Update Physical Sky-Atmosphere LUTs and Global Sky IBL strictly on dirty changes.
-        let mut sky_encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Atmosphere & IBL Sync Encoder"),
-            });
+        let mut sky_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Atmosphere & IBL Sync Encoder"),
+        });
         let luts_updated = self
             .sky_atmosphere
             .sync_if_dirty(&mut sky_encoder, &self.uniforms.sky_uniform);
         let sky_updated = self.ibl_system.sync_if_dirty(
-            &self.device,
+            device,
             &mut sky_encoder,
             &self.uniforms.sky_bind_group,
             &self.uniforms.sky_uniform,
         );
         if sky_updated {
             self.uniforms.set_global_ibl(
-                &self.device,
+                device,
                 self.ibl_system.irradiance_view(),
                 self.ibl_system.prefiltered_view(),
                 &self.ibl_system.brdf_lut_view,
@@ -237,7 +240,7 @@ impl RenderState {
                 self.probe_cache.entries.clear();
             }
             if let Some(enc) = encoder {
-                self.queue.submit(std::iter::once(enc.finish()));
+                queue.submit(std::iter::once(enc.finish()));
             }
             return;
         }
@@ -255,7 +258,7 @@ impl RenderState {
         if ss_targets_changed {
             for entry in self.probe_cache.entries.values_mut() {
                 entry.light_bind_group = self.uniforms.create_probe_light_bind_group(
-                    &self.device,
+                    device,
                     &entry.irradiance_target.cube_view,
                     &entry.prefilter_target.cube_view,
                     &self.ibl_system.brdf_lut_view,
@@ -269,20 +272,18 @@ impl RenderState {
             for entry in self.probe_cache.entries.values_mut() {
                 entry.face_camera_bind_groups = std::array::from_fn(|face| {
                     self.uniforms
-                        .create_camera_bind_group(&self.device, &entry.face_camera_buffers[face])
+                        .create_camera_bind_group(device, &entry.face_camera_buffers[face])
                 });
             }
             self.probe_cache.last_material_palette_gen = current_palette_gen;
         }
 
-        let sky_sig = EnvironmentSignature::from_sky(
-            &self.uniforms.sky_uniform,
-            self.graphics_settings.shadow_resolution.as_u32().min(256),
-        );
+        let sky_sig =
+            EnvironmentSignature::from_sky(&self.uniforms.sky_uniform, shadow_res.min(256));
 
         let pipelines = self.probe_cache.pipelines.get_or_insert_with(|| {
             ProbeCapturePipelines::new(
-                &self.device,
+                device,
                 &self.uniforms.camera_bind_group_layout,
                 &self.uniforms.light_bind_group_layout,
                 &self.shadow.shadow_bind_group_layout,
@@ -303,28 +304,27 @@ impl RenderState {
                 .or_insert_with(|| {
                     let (env_target, irradiance_target, prefilter_target) =
                         ae_pbr::ibl::IblConvolver::allocate_probe_targets(
-                            &self.device,
+                            device,
                             res,
                             "Local ReflectionProbe",
                         );
                     let probe_uniform =
                         ReflectionProbeUniform::from_probe(item.center, &item.probe);
                     let probe_uniform_buffer =
-                        self.device
-                            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                                label: Some("Local ReflectionProbe Uniform Buffer"),
-                                contents: bytemuck::bytes_of(&probe_uniform),
-                                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                            });
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Local ReflectionProbe Uniform Buffer"),
+                            contents: bytemuck::bytes_of(&probe_uniform),
+                            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                        });
                     let light_bind_group = self.uniforms.create_probe_light_bind_group(
-                        &self.device,
+                        device,
                         &irradiance_target.cube_view,
                         &prefilter_target.cube_view,
                         &self.ibl_system.brdf_lut_view,
                         &probe_uniform_buffer,
                     );
                     let face_camera_buffers = std::array::from_fn(|_| {
-                        self.device.create_buffer(&wgpu::BufferDescriptor {
+                        device.create_buffer(&wgpu::BufferDescriptor {
                             label: Some("Probe Face Camera Buffer"),
                             size: core::mem::size_of::<ae_camera::CameraUniform>() as u64,
                             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -333,7 +333,7 @@ impl RenderState {
                     });
                     let face_camera_bind_groups = std::array::from_fn(|face| {
                         self.uniforms
-                            .create_camera_bind_group(&self.device, &face_camera_buffers[face])
+                            .create_camera_bind_group(device, &face_camera_buffers[face])
                     });
                     CachedProbeEntry {
                         env_target,
@@ -351,7 +351,7 @@ impl RenderState {
             if entry.env_target.size != res {
                 let (env_target, irradiance_target, prefilter_target) =
                     ae_pbr::ibl::IblConvolver::allocate_probe_targets(
-                        &self.device,
+                        device,
                         res,
                         "Local ReflectionProbe",
                     );
@@ -359,7 +359,7 @@ impl RenderState {
                 entry.irradiance_target = irradiance_target;
                 entry.prefilter_target = prefilter_target;
                 entry.light_bind_group = self.uniforms.create_probe_light_bind_group(
-                    &self.device,
+                    device,
                     &entry.irradiance_target.cube_view,
                     &entry.prefilter_target.cube_view,
                     &self.ibl_system.brdf_lut_view,
@@ -372,7 +372,7 @@ impl RenderState {
             entry.last_dirty = item.probe.dirty;
             if entry.last_signature != Some(sig) || rising_dirty {
                 let probe_uniform = ReflectionProbeUniform::from_probe(item.center, &item.probe);
-                self.queue.write_buffer(
+                queue.write_buffer(
                     &entry.probe_uniform_buffer,
                     0,
                     bytemuck::bytes_of(&probe_uniform),
@@ -385,21 +385,20 @@ impl RenderState {
         let _ = pipelines;
         if dirty_probes.is_empty() {
             if let Some(enc) = encoder {
-                self.queue.submit(std::iter::once(enc.finish()));
+                queue.submit(std::iter::once(enc.finish()));
             }
             return;
         }
 
         for item in &dirty_probes {
             self.probe_cache
-                .ensure_depth_view(&self.device, item.probe.sanitized().resolution);
+                .ensure_depth_view(device, item.probe.sanitized().resolution);
         }
 
         let mut enc = encoder.unwrap_or_else(|| {
-            self.device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("ReflectionProbe Bake Encoder"),
-                })
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ReflectionProbe Bake Encoder"),
+            })
         });
         let draw_ctx = ProbeSceneDrawCtx {
             scene,
@@ -423,7 +422,7 @@ impl RenderState {
                 let mut cam_u = ae_camera::CameraUniform::new();
                 cam_u.view_proj = cubemap_face_view_proj(item.center, face, 0.1, 1000.0);
                 cam_u.camera_pos = [item.center[0], item.center[1], item.center[2], 1.0];
-                self.queue.write_buffer(
+                queue.write_buffer(
                     &entry.face_camera_buffers[face],
                     0,
                     bytemuck::bytes_of(&cam_u),
@@ -467,7 +466,7 @@ impl RenderState {
             }
 
             self.ibl_system.convolver.convolve_cubemap(
-                &self.device,
+                device,
                 &mut enc,
                 &entry.env_target,
                 &entry.irradiance_target,
@@ -475,7 +474,7 @@ impl RenderState {
             );
         }
 
-        self.queue.submit(std::iter::once(enc.finish()));
+        queue.submit(std::iter::once(enc.finish()));
     }
 
     fn encode_probe_scene_geometry<'a>(

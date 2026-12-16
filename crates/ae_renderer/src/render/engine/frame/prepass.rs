@@ -12,10 +12,10 @@ use super::forward_types::{
     PrimitiveBatchSpec, RenderPassTracker, SurfaceMaterialQuery, indirect_cmd_byte_offset,
     is_override_double_sided,
 };
-use crate::render::engine::state::RenderState;
+use crate::render::engine::Render3DState;
 use ae_mesh::SubmeshAlphaMode;
 
-impl RenderState {
+impl Render3DState {
     fn draw_prepass_primitives<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,

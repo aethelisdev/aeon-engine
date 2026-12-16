@@ -198,6 +198,18 @@ pub fn resolve_entry_world_path(vfs: &dyn VfsProvider, explicit_world: Option<&s
 
 /// Loads a world from `vfs`, spawns its initial entities into `world`, binds VFS models/textures
 /// via `render_state`, syncs physics colliders, and initializes [`RuntimeStreamingManager`].
+/// Grouped mutable engine handles required by [`load_world_into_runtime`].
+pub struct RuntimeWorldLoadParams<'a> {
+    pub render_state: &'a mut RenderState,
+    pub camera: &'a ae_camera::Camera,
+    pub asset_manager: &'a mut AssetManager,
+    pub world: &'a mut ae_ecs::World,
+    pub physics_world: &'a mut PhysicsWorld,
+}
+
+/// Decodes and mounts an entry `.aeworld` document (single-file or partitioned) from `vfs`,
+/// spawning its initial entities, initializing 3D render state if `!is_2d`, syncing physics bodies,
+/// and configuring runtime streaming.
 ///
 /// # Errors
 /// Returns an error string if the world cannot be read or decoded from `vfs`.
@@ -205,11 +217,15 @@ pub fn load_world_into_runtime(
     vfs: Arc<dyn VfsProvider>,
     world_virtual_path: &str,
     save_games_dir: PathBuf,
-    render_state: &RenderState,
-    asset_manager: &mut AssetManager,
-    world: &mut ae_ecs::World,
-    physics_world: &mut PhysicsWorld,
+    params: RuntimeWorldLoadParams<'_>,
 ) -> Result<(LoadedRuntimeWorld, RuntimeStreamingManager), String> {
+    let RuntimeWorldLoadParams {
+        render_state,
+        camera,
+        asset_manager,
+        world,
+        physics_world,
+    } = params;
     let mut allowed = ae_scene::scene_component_registry().known_type_hashes();
     allowed.insert(component_type_hash(SCENE_ASSET_BINDING_TYPE));
 
@@ -222,6 +238,10 @@ pub fn load_world_into_runtime(
     let is_2d = doc.is_2d;
     let cell_size = doc.cell_size;
     let records = doc.into_all_entities();
+
+    if !is_2d {
+        render_state.ensure_3d(camera);
+    }
 
     spawn_world_records(
         records,

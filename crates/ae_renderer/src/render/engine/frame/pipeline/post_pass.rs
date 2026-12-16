@@ -5,6 +5,7 @@
 
 use super::forward::ForwardShadingMode;
 use crate::graphics_settings::GraphicsSettings;
+use crate::render::engine::Render3DState;
 use crate::render::engine::state::RenderState;
 use ae_camera::Camera;
 
@@ -20,11 +21,12 @@ pub(crate) struct PostProcessStageContext<'a> {
     pub delta_time: f32,
 }
 
-impl RenderState {
+impl Render3DState {
     /// Records Stage 6 half-resolution CSM-shadowed volumetric fog & bilateral upsampling
     /// onto the resolved HDR scene texture immediately before bloom extraction.
     pub(crate) fn record_volumetric_composite(
         &mut self,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         camera: &Camera,
         volumetric_config: ae_post_process::VolumetricConfig,
@@ -52,12 +54,14 @@ impl RenderState {
         };
         self.post_process.execute_volumetric_composite(
             encoder,
-            &self.queue,
+            queue,
             &vol_inputs,
             volumetric_config,
         )
     }
+}
 
+impl RenderState {
     /// Executes Stage 7 compute histogram auto-exposure (when enabled), bloom pyramid, and
     /// final filmic tonemapping composite onto `ctx.target_view`, returning compute dispatches.
     pub(crate) fn record_post_process_composite(

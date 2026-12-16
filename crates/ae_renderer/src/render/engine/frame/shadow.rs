@@ -6,7 +6,7 @@
 use super::forward_types::{
     IndirectDrawSources, PreparedModelBatch, indirect_cmd_byte_offset, resolve_material_override,
 };
-use crate::render::engine::state::RenderState;
+use crate::render::engine::Render3DState;
 use crate::render::resources::resolve_surface_material_spec;
 use ae_mesh::SubmeshAlphaMode;
 use ae_pbr::{INSTANCE_SIZE, RenderInstanceItem};
@@ -30,7 +30,7 @@ pub(crate) struct ShadowBatchOffsets {
     pub torus_start: usize,
 }
 
-/// Grouped scene geometry and indirect sources passed into [`RenderState::execute_shadow_passes`].
+/// Grouped scene geometry and indirect sources passed into [`Render3DState::execute_shadow_passes`].
 pub(crate) struct ShadowPassParams<'a> {
     pub offsets: ShadowBatchOffsets,
     pub indirect: Option<IndirectDrawSources<'a>>,
@@ -40,11 +40,13 @@ pub(crate) struct ShadowPassParams<'a> {
     pub material_overrides: &'a [PbrMaterial],
 }
 
-impl RenderState {
+impl Render3DState {
     /// Executes all active directional shadow cascade passes against current scene geometry.
     pub(crate) fn execute_shadow_passes(
         &self,
         encoder: &mut wgpu::CommandEncoder,
+        shadow_enabled: bool,
+        shadow_cascades: u32,
         params: ShadowPassParams<'_>,
     ) {
         let ShadowPassParams {
@@ -105,8 +107,8 @@ impl RenderState {
 
         self.shadow.execute_pass(
             encoder,
-            self.graphics_settings.shadow_enabled,
-            self.graphics_settings.shadow_cascades,
+            shadow_enabled,
+            shadow_cascades,
             has_casters,
             |cascade_pass| {
                 if let Some(ind) = indirect
