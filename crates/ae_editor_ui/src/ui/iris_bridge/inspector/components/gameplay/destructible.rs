@@ -5,7 +5,9 @@
 //!
 //! Provides a declarative inspector card for destructible entities with numeric health readout and visual health bar.
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -30,38 +32,43 @@ fn health_color(theme: Theme, health: f32, max_health: f32) -> Color {
 
 /// Renders the declarative Destructible Target component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Encapsulates interactive health scrubbers and a visual progress health bar with zero intermediate variable plumbing.
+/// Encapsulates interactive health scrubbers and a visual progress health bar inside a collapsible
+/// Inspector section.
 pub fn draw_destructible_target_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::DestructibleTarget>(
+    edit_component_section::<ae_plugin_api::DestructibleTarget>(
         scope,
         world,
         entity,
-        "DestructibleTarget",
+        SectionDesc::new(
+            "DestructibleTargetCard",
+            "DestructibleTarget",
+            "Destructible Target",
+            "🎯",
+            Color::rgba(0.95, 0.35, 0.35, 1.0),
+        ),
         action_bus,
-        |s, target| {
-            s.card_panel("DestructibleTargetCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "DestructibleTarget",
-                    "Destructible Target",
-                    "🎯",
-                    Color::rgba(0.95, 0.35, 0.35, 1.0),
-                ));
-                card.prop_f32("Health:", &mut target.health, 0.0..=100_000.0, 1.0);
-                card.prop_f32("Max Health:", &mut target.max_health, 1.0..=100_000.0, 1.0);
-                card.progress_bar_named(
-                    "HealthBarTrack",
-                    "HealthBarFill",
-                    244.0,
-                    10.0,
-                    health_fraction(target.health, target.max_health),
-                    health_color(card.theme(), target.health, target.max_health),
-                );
-            });
+        |card, target| {
+            fields::prop_f32(card, "Health", &mut target.health, 0.0..=100_000.0, 1.0);
+            fields::prop_f32(
+                card,
+                "Max Health",
+                &mut target.max_health,
+                1.0..=100_000.0,
+                1.0,
+            );
+            card.progress_bar_named(
+                "HealthBarTrack",
+                "HealthBarFill",
+                244.0,
+                10.0,
+                health_fraction(target.health, target.max_health),
+                health_color(card.theme(), target.health, target.max_health),
+            );
         },
     );
 }
@@ -69,6 +76,7 @@ pub fn draw_destructible_target_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_destructible_target_render_tag() {
@@ -81,8 +89,21 @@ mod tests {
         let mut bus = ActionBus::new();
         draw_destructible_target_card(&mut scope, &world, entity, &mut bus);
 
-        let del_tag = UiScope::action_tag("DestructibleTarget");
-        assert!(tree.iter().any(|(_, n)| n.tag == del_tag));
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.tag == section_menu_tag("DestructibleTarget"))
+        );
+        {
+            let mut menu_tree = UiTree::new();
+            menu_tree.set_popup_tag_active(section_menu_tag("DestructibleTarget"), true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+            draw_destructible_target_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("DestructibleTarget"))
+            );
+        }
 
         let has_track = tree
             .iter()

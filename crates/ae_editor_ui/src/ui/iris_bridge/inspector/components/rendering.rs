@@ -6,7 +6,9 @@
 //! Provides declarative inspector cards for `💡 Light`, `📦 ModelId`, and `🎲 Shape`.
 
 use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_LIGHT};
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_component_section};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -59,6 +61,79 @@ pub const fn index_to_camera_proj(index: usize) -> ae_plugin_api::CameraProjecti
     }
 }
 
+fn draw_camera_rig_3d_fields(card: &mut UiScope<'_>, rig: &mut ae_plugin_api::CameraRig) {
+    fields::prop_combobox(
+        card,
+        "Mode",
+        camera_mode_to_index(rig.mode),
+        &[
+            "Third Person",
+            "First Person",
+            "Planar Follow",
+            "Fixed",
+            "Manual",
+        ],
+        &mut rig.mode,
+        index_to_camera_mode,
+    );
+    fields::prop_combobox(
+        card,
+        "Projection",
+        camera_proj_to_index(rig.projection),
+        &["Auto", "Perspective", "Orthographic"],
+        &mut rig.projection,
+        index_to_camera_proj,
+    );
+    fields::prop_f32(card, "FOV Y", &mut rig.fov_y, 10.0..=150.0, 0.5);
+}
+
+fn draw_camera_rig_orbit_fields(card: &mut UiScope<'_>, rig: &mut ae_plugin_api::CameraRig) {
+    fields::prop_f32(
+        card,
+        "Arm Distance",
+        &mut rig.arm_distance,
+        0.1..=200.0,
+        0.1,
+    );
+    fields::prop_vec3(card, "Target Offset", &mut rig.target_offset, 0.05, None);
+    fields::prop_vec3(card, "Follow Offset", &mut rig.follow_offset, 0.1, None);
+    fields::prop_f32(
+        card,
+        "Sensitivity",
+        &mut rig.sensitivity_scale,
+        0.0..=10.0,
+        0.05,
+    );
+    fields::prop_f32(card, "Max Pitch", &mut rig.max_pitch_deg, 1.0..=89.5, 0.5);
+    fields::prop_bool(card, "Lock Cursor", &mut rig.lock_cursor);
+}
+
+fn draw_camera_rig_body(
+    card: &mut UiScope<'_>,
+    rig: &mut ae_plugin_api::CameraRig,
+    is_2d_mode: bool,
+) {
+    fields::prop_bool(card, "Active Camera", &mut rig.is_active);
+    if !is_2d_mode {
+        draw_camera_rig_3d_fields(card, rig);
+    }
+    fields::prop_f32(card, "Ortho Scale", &mut rig.ortho_scale, 0.1..=500.0, 0.25);
+    fields::prop_f32(card, "Smooth Speed", &mut rig.smooth_speed, 0.0..=50.0, 0.2);
+    fields::prop_bool(card, "Follow Player", &mut rig.follow_player);
+    if !is_2d_mode {
+        fields::sub_foldout(card, "cam_orbit", "Orbit & Follow Offset", true, |orbit| {
+            draw_camera_rig_orbit_fields(orbit, rig);
+        });
+    }
+    fields::sub_foldout(
+        card,
+        "cam_bounds",
+        "Planar Deadzone & Bounds",
+        rig.bounds_enabled,
+        |bounds| draw_camera_planar_bounds_fields(bounds, rig),
+    );
+}
+
 /// Renders the declarative [`ae_plugin_api::CameraRig`] component card into [`UiScope`],
 /// filtering 3D-only projection/orbit controls when `is_2d_mode` is `true`.
 pub fn draw_camera_rig_card_for_mode(
@@ -68,62 +143,19 @@ pub fn draw_camera_rig_card_for_mode(
     is_2d_mode: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::CameraRig>(
+    edit_component_section::<ae_plugin_api::CameraRig>(
         scope,
         world,
         entity,
-        "CameraRig",
+        SectionDesc::new(
+            "CameraRigCard",
+            "CameraRig",
+            "Camera Rig",
+            "📷",
+            Color::rgba(0.35, 0.78, 0.98, 1.0),
+        ),
         action_bus,
-        |s, rig| {
-            s.card_panel("CameraRigCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "CameraRig",
-                    "Camera Rig",
-                    "📷",
-                    Color::rgba(0.35, 0.78, 0.98, 1.0),
-                ));
-                card.prop_checkbox("Active Camera", &mut rig.is_active);
-                if !is_2d_mode {
-                    card.prop_combobox_mapped_styled(
-                        "Mode:",
-                        camera_mode_to_index(rig.mode),
-                        &[
-                            "Third Person",
-                            "First Person",
-                            "Planar Follow",
-                            "Fixed",
-                            "Manual",
-                        ],
-                        ComboRowLayout::new(65.0, 118.0),
-                        &mut rig.mode,
-                        index_to_camera_mode,
-                    );
-                    card.prop_combobox_mapped_styled(
-                        "Projection:",
-                        camera_proj_to_index(rig.projection),
-                        &["Auto", "Perspective", "Orthographic"],
-                        ComboRowLayout::new(65.0, 118.0),
-                        &mut rig.projection,
-                        index_to_camera_proj,
-                    );
-                    card.prop_f32("FOV Y:", &mut rig.fov_y, 10.0..=150.0, 0.5);
-                }
-                card.prop_f32("Ortho Scale:", &mut rig.ortho_scale, 0.1..=500.0, 0.25);
-                if !is_2d_mode {
-                    card.prop_f32("Arm Distance:", &mut rig.arm_distance, 0.1..=200.0, 0.1);
-                    card.prop_vec3("Target Offset:", &mut rig.target_offset, 0.05, None);
-                    card.prop_vec3("Follow Offset:", &mut rig.follow_offset, 0.1, None);
-                    card.prop_f32("Sensitivity:", &mut rig.sensitivity_scale, 0.0..=10.0, 0.05);
-                    card.prop_f32("Max Pitch:", &mut rig.max_pitch_deg, 1.0..=89.5, 0.5);
-                }
-                card.prop_f32("Smooth Speed:", &mut rig.smooth_speed, 0.0..=50.0, 0.2);
-                card.prop_checkbox("Follow Player", &mut rig.follow_player);
-                if !is_2d_mode {
-                    card.prop_checkbox("Lock Cursor", &mut rig.lock_cursor);
-                }
-                draw_camera_planar_bounds_fields(card, rig);
-            });
-        },
+        |card, rig| draw_camera_rig_body(card, rig, is_2d_mode),
     );
 }
 
@@ -138,90 +170,102 @@ pub fn draw_camera_rig_card(
 }
 
 fn draw_camera_planar_bounds_fields(card: &mut UiScope<'_>, rig: &mut ae_plugin_api::CameraRig) {
-    card.prop_f32(
-        "Deadzone X:",
+    fields::prop_f32(
+        card,
+        "Deadzone X",
         &mut rig.deadzone_half_extents[0],
         0.0..=100.0,
         0.05,
     );
-    card.prop_f32(
-        "Deadzone Y:",
+    fields::prop_f32(
+        card,
+        "Deadzone Y",
         &mut rig.deadzone_half_extents[1],
         0.0..=100.0,
         0.05,
     );
-    card.prop_checkbox("Bounds Enabled", &mut rig.bounds_enabled);
+    fields::prop_bool(card, "Bounds Enabled", &mut rig.bounds_enabled);
     if !rig.bounds_enabled {
         return;
     }
-    card.prop_checkbox("Clamp Viewport", &mut rig.bounds_clamp_viewport);
-    card.prop_f32(
-        "Bounds Min X:",
+    fields::prop_bool(card, "Clamp Viewport", &mut rig.bounds_clamp_viewport);
+    fields::prop_f32(
+        card,
+        "Bounds Min X",
         &mut rig.bounds_min[0],
         -10000.0..=10000.0,
         0.5,
     );
-    card.prop_f32(
-        "Bounds Min Y:",
+    fields::prop_f32(
+        card,
+        "Bounds Min Y",
         &mut rig.bounds_min[1],
         -10000.0..=10000.0,
         0.5,
     );
-    card.prop_f32(
-        "Bounds Max X:",
+    fields::prop_f32(
+        card,
+        "Bounds Max X",
         &mut rig.bounds_max[0],
         -10000.0..=10000.0,
         0.5,
     );
-    card.prop_f32(
-        "Bounds Max Y:",
+    fields::prop_f32(
+        card,
+        "Bounds Max Y",
         &mut rig.bounds_max[1],
         -10000.0..=10000.0,
         0.5,
     );
 }
 
+fn draw_light_body(card: &mut UiScope<'_>, light: &mut ae_light::Light) {
+    fields::prop_f32(
+        card,
+        "Light Offset Y",
+        &mut light.position[1],
+        -1_000.0..=1_000.0,
+        0.05,
+    );
+    fields::prop_f32(card, "Color R", &mut light.color[0], 0.0..=1.0, 0.01);
+    fields::prop_f32(card, "Color G", &mut light.color[1], 0.0..=1.0, 0.01);
+    fields::prop_f32(card, "Color B", &mut light.color[2], 0.0..=1.0, 0.01);
+    fields::prop_f32(card, "Intensity", &mut light.intensity, 0.0..=64.0, 0.05);
+    fields::prop_f32(card, "Range", &mut light.range, 0.5..=200.0, 0.25);
+}
+
 /// Renders the declarative Light component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Encapsulates position offset, RGB illumination color, HDR intensity, and attenuation range
-/// scrubbers with zero intermediate variable plumbing.
+/// scrubbers inside a collapsible Inspector section.
 pub fn draw_light_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_light::Light>(
+    edit_component_section::<ae_light::Light>(
         scope,
         world,
         entity,
-        "Light",
+        SectionDesc::new(
+            "LightCard",
+            "Light",
+            "Light",
+            "💡",
+            Color::rgba(0.98, 0.80, 0.20, 1.0),
+        )
+        .atlas_icon(ICON_LIGHT),
         action_bus,
-        |s, light| {
-            s.card_panel("LightCard", |card| {
-                card.card_header_desc(
-                    UiScope::comp_card_desc(
-                        "Light",
-                        "Light",
-                        "💡",
-                        Color::rgba(0.98, 0.80, 0.20, 1.0),
-                    )
-                    .atlas_icon(ICON_LIGHT),
-                );
-                card.prop_f32(
-                    "Light Offset Y:",
-                    &mut light.position[1],
-                    -1_000.0..=1_000.0,
-                    0.05,
-                );
-                card.prop_f32("Color R:", &mut light.color[0], 0.0..=1.0, 0.01);
-                card.prop_f32("Color G:", &mut light.color[1], 0.0..=1.0, 0.01);
-                card.prop_f32("Color B:", &mut light.color[2], 0.0..=1.0, 0.01);
-                card.prop_f32("Intensity:", &mut light.intensity, 0.0..=64.0, 0.05);
-                card.prop_f32("Range:", &mut light.range, 0.5..=200.0, 0.25);
-            });
-        },
+        draw_light_body,
     );
+}
+
+fn draw_emissive_body(card: &mut UiScope<'_>, emissive: &mut ae_plugin_api::Emissive) {
+    fields::prop_f32(card, "Color R", &mut emissive.color[0], 0.0..=1.0, 0.01);
+    fields::prop_f32(card, "Color G", &mut emissive.color[1], 0.0..=1.0, 0.01);
+    fields::prop_f32(card, "Color B", &mut emissive.color[2], 0.0..=1.0, 0.01);
+    fields::prop_f32(card, "Intensity", &mut emissive.intensity, 0.0..=64.0, 0.05);
 }
 
 /// Renders the declarative [`ae_plugin_api::Emissive`] HDR self-illumination card into [`UiScope`].
@@ -231,28 +275,23 @@ pub fn draw_emissive_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::Emissive>(
+    edit_component_section::<ae_plugin_api::Emissive>(
         scope,
         world,
         entity,
-        "Emissive",
+        SectionDesc::new(
+            "EmissiveCard",
+            "Emissive",
+            "Emissive HDR Glow",
+            "✨",
+            Color::rgba(1.0, 0.65, 0.25, 1.0),
+        ),
         action_bus,
-        |s, emissive| {
-            s.card_panel("EmissiveCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "Emissive",
-                    "Emissive HDR Glow",
-                    "✨",
-                    Color::rgba(1.0, 0.65, 0.25, 1.0),
-                ));
-                card.prop_f32("Color R:", &mut emissive.color[0], 0.0..=1.0, 0.01);
-                card.prop_f32("Color G:", &mut emissive.color[1], 0.0..=1.0, 0.01);
-                card.prop_f32("Color B:", &mut emissive.color[2], 0.0..=1.0, 0.01);
-                card.prop_f32("Intensity:", &mut emissive.intensity, 0.0..=64.0, 0.05);
-            });
-        },
+        draw_emissive_body,
     );
 }
+
+fn noop_model_reset() {}
 
 /// Renders the declarative 3D Model / Mesh component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
@@ -263,20 +302,26 @@ pub fn draw_model_mesh_card(
     entity: ae_ecs::Entity,
     _action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    scope.card_panel_desc_when_ok(
-        "ModelMeshCard",
-        UiScope::comp_card_desc(
-            "ModelId",
-            "3D Model / Mesh",
-            "📦",
-            Color::rgba(0.38, 0.65, 0.98, 1.0),
-        )
-        .atlas_icon(crate::ui::iris_bridge::icons::ICON_CUBE),
-        world.get_copied::<ae_plugin_api::ModelId>(entity),
-        |card, model| {
-            card.label_desc("ModelAssetInfo", format!("Asset Handle: {:?}", model.0));
-        },
-    );
+    world
+        .inspect::<ae_plugin_api::ModelId, _>(entity, |model| {
+            draw_component_section(
+                scope,
+                SectionDesc::new(
+                    "ModelMeshCard",
+                    "ModelId",
+                    "3D Model / Mesh",
+                    "📦",
+                    Color::rgba(0.38, 0.65, 0.98, 1.0),
+                )
+                .atlas_icon(ICON_CUBE)
+                .resettable(false),
+                |card| {
+                    card.label_desc("ModelAssetInfo", format!("Asset Handle: {:?}", model.0));
+                },
+                noop_model_reset,
+            );
+        })
+        .ok();
 }
 
 /// Converts a [`ae_plugin_api::Shape`] enum variant to its combobox option index.
@@ -317,32 +362,28 @@ pub fn draw_shape_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::Shape>(
+    edit_component_section::<ae_plugin_api::Shape>(
         scope,
         world,
         entity,
-        "Shape",
+        SectionDesc::new(
+            "ShapeCard",
+            "Shape",
+            "Procedural 3D Shape",
+            "🌐",
+            Color::rgba(0.20, 0.85, 0.60, 1.0),
+        )
+        .atlas_icon(ICON_CUBE),
         action_bus,
-        |s, shape| {
-            s.card_panel("ShapeCard", |card| {
-                card.card_header_desc(
-                    UiScope::comp_card_desc(
-                        "Shape",
-                        "Procedural 3D Shape",
-                        "🌐",
-                        Color::rgba(0.20, 0.85, 0.60, 1.0),
-                    )
-                    .atlas_icon(ICON_CUBE),
-                );
-                card.prop_combobox_mapped_styled(
-                    "Geometry:",
-                    shape_to_index(*shape),
-                    &["Cube", "Sphere", "Cylinder", "Capsule", "Torus", "Triangle"],
-                    ComboRowLayout::new(65.0, 96.0),
-                    shape,
-                    index_to_shape,
-                );
-            });
+        |card, shape| {
+            fields::prop_combobox(
+                card,
+                "Geometry",
+                shape_to_index(*shape),
+                &["Cube", "Sphere", "Cylinder", "Capsule", "Torus", "Triangle"],
+                shape,
+                index_to_shape,
+            );
         },
     );
 }
@@ -350,6 +391,7 @@ pub fn draw_shape_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_light_render_and_in_place_mutation() {
@@ -368,11 +410,22 @@ mod tests {
         draw_light_card(&mut scope, &world, entity, &mut bus);
         assert!(bus.is_empty());
 
-        let del_tag = UiScope::action_tag("Light");
         assert!(
-            tree.iter().any(|(_, n)| n.tag == del_tag),
-            "Light card must tag delete button with semantic delete tag"
+            tree.iter().any(|(_, n)| n.tag == section_menu_tag("Light")),
+            "Light card must tag its options menu"
         );
+        {
+            let mut menu_tree = UiTree::new();
+            menu_tree.set_popup_tag_active(section_menu_tag("Light"), true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+            draw_light_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("Light")),
+                "Light Remove Component item must be tagged inside menu"
+            );
+        }
 
         let numeric_pills = tree
             .iter()
@@ -591,11 +644,22 @@ mod tests {
         let mut bus = ActionBus::new();
         draw_shape_card(&mut scope, &world, entity, &mut bus);
 
-        let del_tag = UiScope::action_tag("Shape");
         assert!(
-            tree.iter().any(|(_, n)| n.tag == del_tag),
-            "Shape delete button must be tagged"
+            tree.iter().any(|(_, n)| n.tag == section_menu_tag("Shape")),
+            "Shape card must tag its options menu"
         );
+        {
+            let mut menu_tree = UiTree::new();
+            menu_tree.set_popup_tag_active(section_menu_tag("Shape"), true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+            draw_shape_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("Shape")),
+                "Shape Remove Component item must be tagged inside menu"
+            );
+        }
 
         let has_cube_icon = tree.iter().any(|(_, n)| {
             n.name.as_deref() == Some("CardAtlasIcon") && n.texture_uv == Some(ICON_CUBE)
@@ -685,8 +749,22 @@ mod tests {
         draw_camera_rig_card(&mut scope, &world, entity, &mut bus);
 
         assert!(tree.has_node_named("CameraRigCard"));
-        let del_tag = UiScope::action_tag("CameraRig");
-        assert!(tree.iter().any(|(_, n)| n.tag == del_tag));
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.tag == section_menu_tag("CameraRig"))
+        );
+        {
+            let mut menu_tree = UiTree::new();
+            let menu_root = menu_tree.create_root().expect("Menu root");
+            menu_tree.set_popup_tag_active(section_menu_tag("CameraRig"), true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, menu_root);
+            draw_camera_rig_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("CameraRig"))
+            );
+        }
 
         let mut empty_tree = UiTree::new();
         let empty_root = empty_tree.create_root().expect("Root node");

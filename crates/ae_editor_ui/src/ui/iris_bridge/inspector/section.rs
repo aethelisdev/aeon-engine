@@ -308,6 +308,42 @@ pub fn draw_component_section<F, R>(
     draw_component_section_with(scope, &mut (), desc, |s, _| body(s), |_| on_reset());
 }
 
+/// Renders a read-only/custom-action collapsible section without editable snapshot state and returns
+/// any value produced by `body` while open.
+pub fn draw_static_section<Out>(
+    scope: &mut UiScope<'_>,
+    desc: SectionDesc<'_>,
+    body: impl FnOnce(&mut UiScope<'_>) -> Out,
+) -> Option<Out> {
+    scope
+        .container_named(desc.card_name, section_root_style(scope), |sec| {
+            draw_section_header(
+                sec,
+                desc,
+                sec.is_collapsing_open(
+                    section_collapse_tag(desc.component_name),
+                    desc.default_open,
+                ),
+            );
+            (
+                sec.when(
+                    sec.is_collapsing_open(
+                        section_collapse_tag(desc.component_name),
+                        desc.default_open,
+                    ),
+                    |content| {
+                        content
+                            .container_named("SectionBody", section_body_style(), body)
+                            .inner
+                    },
+                ),
+                sec.divider_themed(),
+            )
+                .0
+        })
+        .inner
+}
+
 /// Variant of [`draw_component_section`] threading mutable `shared` state sequentially through
 /// the section body and the `Reset` callback without borrow conflicts or intermediate `let`s.
 pub fn draw_component_section_with<Shared, F, R>(

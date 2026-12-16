@@ -5,40 +5,41 @@
 //!
 //! Provides a declarative inspector card for 3D linear velocity components (`X`, `Y`, `Z`).
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 /// Renders the declarative Velocity component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Encapsulates 3D linear velocity coordinate vector scrubbers (X, Y, Z) with zero intermediate variable plumbing.
+/// Encapsulates 3D linear velocity coordinate vector scrubbers (X, Y, Z) inside a collapsible
+/// Inspector section.
 pub fn draw_velocity_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::Velocity>(
+    edit_component_section::<ae_plugin_api::Velocity>(
         scope,
         world,
         entity,
-        "Velocity",
+        SectionDesc::new(
+            "VelocityCard",
+            "Velocity",
+            "Velocity",
+            "📎",
+            Color::rgba(0.22, 0.74, 0.98, 1.0),
+        ),
         action_bus,
-        |s, v| {
-            s.card_panel("VelocityCard", |card| {
-                card.card_header_desc(UiScope::component_card_desc(
-                    "Velocity",
-                    "📎",
-                    Color::rgba(0.22, 0.74, 0.98, 1.0),
-                ));
-                card.prop_vec3_xyz(
-                    "Linear",
-                    (&mut v.x, &mut v.y, &mut v.z),
-                    0.05,
-                    Some([0.0, 0.0, 0.0]),
-                );
-            });
+        |card, v| {
+            card.prop_vec3_xyz(
+                "Linear",
+                (&mut v.x, &mut v.y, &mut v.z),
+                0.05,
+                Some([0.0, 0.0, 0.0]),
+            );
         },
     );
 }
@@ -46,6 +47,7 @@ pub fn draw_velocity_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_velocity_render_and_in_place_mutation() {
@@ -62,11 +64,23 @@ mod tests {
         let mut bus = ActionBus::new();
         draw_velocity_card(&mut scope, &world, entity, &mut bus);
 
-        let del_tag = UiScope::action_tag("Velocity");
         assert!(
-            tree.iter().any(|(_, n)| n.tag == del_tag),
-            "Velocity card must tag delete button with semantic delete tag"
+            tree.iter()
+                .any(|(_, n)| n.tag == section_menu_tag("Velocity")),
+            "Velocity card must tag its options menu"
         );
+        {
+            let mut menu_tree = UiTree::new();
+            menu_tree.set_popup_tag_active(section_menu_tag("Velocity"), true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+            draw_velocity_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("Velocity")),
+                "Velocity Remove Component item must be tagged inside menu"
+            );
+        }
 
         let numeric_pills = tree
             .iter()

@@ -74,10 +74,20 @@ fn test_velocity_card_declarative_structure() {
     let mut bus = ActionBus::new();
     draw_velocity_card(&mut scope, &world, entity, &mut bus);
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("Velocity"));
-    assert!(has_delete, "Velocity delete button must be tagged");
+    let menu_tag = section_menu_tag("Velocity");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_velocity_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("Velocity")),
+            "Velocity Remove Component item must be tagged inside menu"
+        );
+    }
 
     let numeric_pills = tree
         .iter()
@@ -106,10 +116,20 @@ fn test_shape_card_declarative_structure_and_chevron() {
     let mut bus = ActionBus::new();
     draw_shape_card(&mut scope, &world, entity, &mut bus);
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("Shape"));
-    assert!(has_delete, "Shape delete button must be tagged");
+    let menu_tag = section_menu_tag("Shape");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_shape_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("Shape")),
+            "Shape Remove Component item must be tagged inside menu"
+        );
+    }
 
     let has_combo = tree
         .iter()
@@ -255,8 +275,8 @@ fn test_gameplay_cards_declarative_structure() {
         );
         let has_axis_x = tree
             .iter()
-            .any(|(_, n)| n.name.as_deref() == Some("NumBox_Axis:_X"));
-        assert!(has_axis_x, "Rotator must render NumBox_Axis:_X");
+            .any(|(_, n)| n.name.as_deref() == Some("NumBox_Axis_X"));
+        assert!(has_axis_x, "Rotator must render NumBox_Axis_X");
     }
 
     // MovingPlatform
@@ -264,17 +284,24 @@ fn test_gameplay_cards_declarative_structure() {
         let mut tree = UiTree::new();
         let mut scope = UiScope::new(&mut tree, WidgetId::default());
         draw_moving_platform_card(&mut scope, &world, entity, &mut bus);
-        let has_delete = tree
-            .iter()
-            .any(|(_, n)| n.tag == UiScope::action_tag("MovingPlatform"));
-        assert!(has_delete, "MovingPlatform delete button must be tagged");
+        let menu_tag = section_menu_tag("MovingPlatform");
+        assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+        {
+            let mut menu_tree = UiTree::new();
+            menu_tree.set_popup_tag_active(menu_tag, true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+            draw_moving_platform_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("MovingPlatform")),
+                "MovingPlatform Remove Component item must be tagged inside menu"
+            );
+        }
         let has_target = tree
             .iter()
-            .any(|(_, n)| n.name.as_deref() == Some("NumBox_Target Pos:_X"));
-        assert!(
-            has_target,
-            "MovingPlatform must render NumBox_Target Pos:_X"
-        );
+            .any(|(_, n)| n.name.as_deref() == Some("NumBox_Target Pos_X"));
+        assert!(has_target, "MovingPlatform must render NumBox_Target Pos_X");
     }
 
     // TriggerZone

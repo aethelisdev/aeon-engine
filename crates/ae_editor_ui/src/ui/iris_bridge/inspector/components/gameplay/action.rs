@@ -5,64 +5,89 @@
 //!
 //! Provides a declarative inspector card for configuring action speed, range, and cooldown times.
 
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
+fn draw_character_action_projectile_fields(
+    card: &mut UiScope<'_>,
+    a: &mut ae_plugin_api::CharacterAction,
+) {
+    fields::prop_bool(card, "Spawn Projectile", &mut a.spawn_projectile);
+    fields::prop_f32(
+        card,
+        "Proj Radius",
+        &mut a.projectile_radius,
+        0.01..=50.0,
+        0.02,
+    );
+    fields::prop_f32(
+        card,
+        "Proj Lifetime",
+        &mut a.projectile_lifetime,
+        0.05..=60.0,
+        0.1,
+    );
+    fields::prop_f32(
+        card,
+        "Proj Gravity",
+        &mut a.projectile_gravity_scale,
+        -10.0..=10.0,
+        0.1,
+    );
+}
+
+fn draw_character_action_body(card: &mut UiScope<'_>, a: &mut ae_plugin_api::CharacterAction) {
+    fields::prop_f32(card, "Projectile Speed", &mut a.speed, 0.0..=10_000.0, 0.5);
+    fields::prop_f32(card, "Cooldown", &mut a.cooldown, 0.0..=3_600.0, 0.05);
+    fields::prop_f32(card, "Max Range", &mut a.max_range, 0.0..=10_000.0, 1.0);
+    fields::prop_f32(card, "Damage", &mut a.damage, 0.0..=10_000.0, 1.0);
+    fields::prop_f32(card, "Impulse", &mut a.impulse, 0.0..=1_000.0, 0.5);
+    fields::prop_vec3(card, "Origin Offset", &mut a.origin_offset, 0.05, None);
+    fields::prop_vec3(card, "Local Axis", &mut a.axis, 0.05, None);
+    fields::prop_bool(card, "Use Camera Aim", &mut a.use_camera_aim);
+    fields::sub_foldout(
+        card,
+        "char_action_proj",
+        "Projectile Settings",
+        true,
+        |proj| draw_character_action_projectile_fields(proj, a),
+    );
+}
+
 /// Renders the declarative Character Action component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
-/// Encapsulates speed/range and cooldown numeric scrubbers with zero intermediate variable plumbing.
+/// Encapsulates speed/range, cooldown, and collapsible projectile settings inside an Inspector
+/// section.
 pub fn draw_character_action_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ae_plugin_api::CharacterAction>(
+    edit_component_section::<ae_plugin_api::CharacterAction>(
         scope,
         world,
         entity,
-        "CharacterAction",
+        SectionDesc::new(
+            "CharacterActionCard",
+            "CharacterAction",
+            "CharacterAction",
+            "💨",
+            Color::rgba(0.68, 0.40, 0.96, 1.0),
+        ),
         action_bus,
-        |s, a| {
-            s.card_panel("CharacterActionCard", |card| {
-                card.card_header_desc(UiScope::comp_card_desc(
-                    "CharacterAction",
-                    "CharacterAction",
-                    "💨",
-                    Color::rgba(0.68, 0.40, 0.96, 1.0),
-                ));
-                card.prop_f32("Projectile Speed:", &mut a.speed, 0.0..=10_000.0, 0.5);
-                card.prop_f32("Cooldown:", &mut a.cooldown, 0.0..=3_600.0, 0.05);
-                card.prop_f32("Max Range:", &mut a.max_range, 0.0..=10_000.0, 1.0);
-                card.prop_f32("Damage:", &mut a.damage, 0.0..=10_000.0, 1.0);
-                card.prop_f32("Impulse:", &mut a.impulse, 0.0..=1_000.0, 0.5);
-                card.prop_vec3("Origin Offset:", &mut a.origin_offset, 0.05, None);
-                card.prop_vec3("Local Axis:", &mut a.axis, 0.05, None);
-                card.prop_checkbox("Use Camera Aim", &mut a.use_camera_aim);
-                card.prop_checkbox("Spawn Projectile", &mut a.spawn_projectile);
-                card.prop_f32("Proj Radius:", &mut a.projectile_radius, 0.01..=50.0, 0.02);
-                card.prop_f32(
-                    "Proj Lifetime:",
-                    &mut a.projectile_lifetime,
-                    0.05..=60.0,
-                    0.1,
-                );
-                card.prop_f32(
-                    "Proj Gravity:",
-                    &mut a.projectile_gravity_scale,
-                    -10.0..=10.0,
-                    0.1,
-                );
-            });
-        },
+        draw_character_action_body,
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::iris_bridge::inspector::section::section_menu_tag;
 
     #[test]
     fn test_character_action_render_and_in_place_mutation() {
@@ -75,11 +100,23 @@ mod tests {
         let mut bus = ActionBus::new();
         draw_character_action_card(&mut scope, &world, entity, &mut bus);
 
-        let del_tag = UiScope::action_tag("CharacterAction");
         assert!(
-            tree.iter().any(|(_, n)| n.tag == del_tag),
-            "CharacterAction card must tag delete button with semantic delete tag"
+            tree.iter()
+                .any(|(_, n)| n.tag == section_menu_tag("CharacterAction")),
+            "CharacterAction card must tag its options menu"
         );
+        {
+            let mut menu_tree = UiTree::new();
+            menu_tree.set_popup_tag_active(section_menu_tag("CharacterAction"), true);
+            let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+            draw_character_action_card(&mut menu_scope, &world, entity, &mut bus);
+            assert!(
+                menu_tree
+                    .iter()
+                    .any(|(_, n)| n.tag == UiScope::action_tag("CharacterAction")),
+                "CharacterAction Remove Component item must be tagged inside menu"
+            );
+        }
 
         let numeric_pills = tree
             .iter()

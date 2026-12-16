@@ -146,6 +146,24 @@ pub fn prop_vec2_xy(scope: &mut UiScope<'_>, label: &str, values: &mut [f32; 2],
     prop_vec2(scope, label, values, ["X", "Y"], speed);
 }
 
+/// Emits a 3D vector property row aligned to [`DEFAULT_INSPECTOR_LABEL_WIDTH`].
+#[inline]
+pub fn prop_vec3(
+    scope: &mut UiScope<'_>,
+    label: &str,
+    values: &mut [f32; 3],
+    speed: f32,
+    reset_value: Option<[f32; 3]>,
+) {
+    scope.prop_vec3_styled(
+        label,
+        values,
+        speed,
+        reset_value,
+        Some(DEFAULT_INSPECTOR_LABEL_WIDTH),
+    );
+}
+
 /// Emits a mapped enum combobox row aligned to [`DEFAULT_INSPECTOR_LABEL_WIDTH`] and
 /// [`INSPECTOR_CONTROL_WIDTH`].
 #[inline]

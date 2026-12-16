@@ -5,6 +5,7 @@
 //!
 //! Provides declarative inspection and unparenting actions for entity parent-child relationships.
 
+use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_static_section};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 
@@ -39,15 +40,21 @@ pub fn draw_parent_card(
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
 ) -> Option<EngineUiAction> {
-    scope
-        .card_builder("Parent / Hierarchy")
-        .name("ParentingCard")
-        .icon("🔗")
-        .color(Color::rgba(0.98, 0.80, 0.08, 1.0))
-        .show(|card| {
+    draw_static_section(
+        scope,
+        SectionDesc::new(
+            "ParentingCard",
+            "Parent",
+            "Parent / Hierarchy",
+            "🔗",
+            Color::rgba(0.98, 0.80, 0.08, 1.0),
+        )
+        .removable(false)
+        .resettable(false),
+        |card| {
             card.prop_optional_action_row(
                 PropertyActionRow::reference_target(
-                    "Parent: ",
+                    "Parent",
                     parent_name(world, entity),
                     parent_entity_id(world, entity),
                     "Entity #",
@@ -63,8 +70,9 @@ pub fn draw_parent_card(
                 ),
             )
             .map_click(|| EngineUiAction::UnparentEntity(entity))
-        })
-        .into_inner()
+        },
+    )
+    .flatten()
 }
 
 /// Renders the Parent / Hierarchy card if `entity` participates in a parent or child relationship.

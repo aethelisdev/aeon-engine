@@ -13,6 +13,7 @@ use ae_editor_ui::ui::iris_bridge::inspector::components::lod::draw_lod_group_ca
 use ae_editor_ui::ui::iris_bridge::inspector::components::rendering::{
     draw_light_card, draw_model_mesh_card, draw_shape_card,
 };
+use ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag;
 use irisui::prelude::*;
 
 #[test]
@@ -31,10 +32,20 @@ fn test_light_card_declarative_structure() {
     let mut bus = ActionBus::new();
     draw_light_card(&mut scope, &world, entity, &mut bus);
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("Light"));
-    assert!(has_delete, "Light delete button must be tagged");
+    let menu_tag = section_menu_tag("Light");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_light_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("Light")),
+            "Light Remove Component item must be tagged inside menu"
+        );
+    }
 
     let numeric_pills = tree
         .iter()
@@ -57,10 +68,20 @@ fn test_model_mesh_card_declarative_structure() {
     let mut bus = ActionBus::new();
     draw_model_mesh_card(&mut scope, &world, entity, &mut bus);
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("ModelId"));
-    assert!(has_delete, "ModelId delete button must be tagged");
+    let menu_tag = section_menu_tag("ModelId");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_model_mesh_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("ModelId")),
+            "ModelId Remove Component item must be tagged inside menu"
+        );
+    }
 
     let has_info = tree.iter().any(|(_, n)| {
         n.name.as_deref() == Some("ModelAssetInfo")
@@ -156,10 +177,20 @@ fn test_shape_card_in_rendering_integration() {
     let mut bus = ActionBus::new();
     draw_shape_card(&mut scope, &world, entity, &mut bus);
 
-    let has_delete = tree
-        .iter()
-        .any(|(_, n)| n.tag == UiScope::action_tag("Shape"));
-    assert!(has_delete, "Shape delete button must be tagged");
+    let menu_tag = section_menu_tag("Shape");
+    assert!(tree.iter().any(|(_, n)| n.tag == menu_tag));
+    {
+        let mut menu_tree = UiTree::new();
+        menu_tree.set_popup_tag_active(menu_tag, true);
+        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
+        draw_shape_card(&mut menu_scope, &world, entity, &mut bus);
+        assert!(
+            menu_tree
+                .iter()
+                .any(|(_, n)| n.tag == UiScope::action_tag("Shape")),
+            "Shape Remove Component item must be tagged inside menu"
+        );
+    }
 
     let has_combo = tree
         .iter()
