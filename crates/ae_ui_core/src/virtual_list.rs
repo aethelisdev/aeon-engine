@@ -274,6 +274,12 @@ impl UiVirtualListController {
         }
     }
 
+    /// Returns total logical dataset item count tracked by this controller.
+    #[must_use]
+    pub const fn item_count(&self) -> usize {
+        self.item_count
+    }
+
     /// Refines the measured main-axis extent of item `index` in variable-height mode (`O(log N)`).
     pub fn report_measured_item_extent(&mut self, index: usize, extent: f32) {
         if matches!(self.size_mode, VirtualListItemSizeMode::Variable { .. }) {
