@@ -17,8 +17,17 @@ use std::path::{Path, PathBuf};
 /// Magic signature identifying binary `.aemeta` companion asset metadata files.
 pub const AEMETA_MAGIC: [u8; 8] = *b"AEMET001";
 
-/// Current `.aemeta` binary format version.
-pub const AEMETA_FORMAT_VERSION: u32 = 1;
+/// Current `.aemeta` binary format version (`v1` legacy, `v2` includes `generate_alpha_hit_mask`).
+pub const AEMETA_FORMAT_VERSION: u32 = 2;
+
+/// Legacy v1 companion binary metadata payload without `generate_alpha_hit_mask`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct AssetMetaV1 {
+    guid: AssetGuid,
+    kind: AssetKind,
+    source_size: u64,
+    source_crc32: u32,
+}
 
 /// Companion binary metadata stored beside each source asset inside `Content/` (`<asset>.aemeta`).
 ///
@@ -34,9 +43,29 @@ pub struct AssetMeta {
     pub source_size: u64,
     /// Source asset CRC32 recorded when metadata was last synchronized.
     pub source_crc32: u32,
+    /// Opt-in flag instructing CPU asset decoding and offline `ae_export` cook passes to build
+    /// a compact 1-bit CPU alpha hit-test mask for irregular UI images without GPU readbacks.
+    #[serde(default)]
+    pub generate_alpha_hit_mask: bool,
 }
 
 impl AssetMeta {
+    /// Constructs standard asset metadata with CPU alpha hit-mask generation disabled by default.
+    #[must_use]
+    pub const fn new(
+        guid: AssetGuid,
+        kind: AssetKind,
+        source_size: u64,
+        source_crc32: u32,
+    ) -> Self {
+        Self {
+            guid,
+            kind,
+            source_size,
+            source_crc32,
+            generate_alpha_hit_mask: false,
+        }
+    }
     /// Returns the companion metadata path for `asset_path` (e.g., `hero.glb` -> `hero.glb.aemeta`).
     #[must_use]
     pub fn companion_path(asset_path: &Path) -> PathBuf {
@@ -71,13 +100,31 @@ impl AssetMeta {
         ))
     }
 
-    /// Validates and decodes an `.aemeta` binary buffer.
+    /// Validates and decodes an `.aemeta` binary buffer (supporting `v1` and `v2` envelopes).
     ///
     /// # Errors
     /// Returns [`WorldIoError`] on magic, version, CRC32, or `postcard` errors.
     pub fn decode(bytes: &[u8]) -> WorldResult<Self> {
         let env = decode_checksummed_envelope(bytes, AEMETA_MAGIC, AEMETA_FORMAT_VERSION)?;
-        postcard::from_bytes(env.payload).map_err(|e| WorldIoError::Serialization(e.to_string()))
+        match env.header.format_version {
+            1 => {
+                let v1: AssetMetaV1 = postcard::from_bytes(env.payload)
+                    .map_err(|e| WorldIoError::Serialization(e.to_string()))?;
+                Ok(Self {
+                    guid: v1.guid,
+                    kind: v1.kind,
+                    source_size: v1.source_size,
+                    source_crc32: v1.source_crc32,
+                    generate_alpha_hit_mask: false,
+                })
+            }
+            2 => postcard::from_bytes(env.payload)
+                .map_err(|e| WorldIoError::Serialization(e.to_string())),
+            other => Err(WorldIoError::UnsupportedVersion {
+                found: other,
+                max_supported: AEMETA_FORMAT_VERSION,
+            }),
+        }
     }
 
     /// Reads an existing companion `.aemeta` file or creates/updates one atomically for `asset_path`.
@@ -112,12 +159,12 @@ impl AssetMeta {
             return Ok(existing);
         }
 
-        let created = Self {
-            guid: asset_guid_from_virtual_path(virtual_path_for_seed),
+        let created = Self::new(
+            asset_guid_from_virtual_path(virtual_path_for_seed),
             kind,
             source_size,
             source_crc32,
-        };
+        );
         created.write_atomic(&meta_path)?;
         Ok(created)
     }
@@ -454,5 +501,47 @@ mod tests {
         assert_eq!(re_synced[0].1.guid, original_guid);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_asset_meta_alpha_hit_mask_opt_in_and_v1_compat_decode() {
+        #[derive(Serialize)]
+        struct LegacyV1 {
+            guid: AssetGuid,
+            kind: AssetKind,
+            source_size: u64,
+            source_crc32: u32,
+        }
+
+        let guid = asset_guid_from_virtual_path("Content/UI/shield_icon.png");
+        let v1_payload = postcard::to_stdvec(&LegacyV1 {
+            guid,
+            kind: AssetKind::Texture,
+            source_size: 512,
+            source_crc32: 0xDEAD_BEEF,
+        })
+        .expect("encode v1");
+        let v1_bytes = encode_checksummed_envelope(AEMETA_MAGIC, 1, 0, &v1_payload);
+        let decoded_v1 = AssetMeta::decode(&v1_bytes).expect("v1 decode must succeed");
+        assert_eq!(decoded_v1.guid, guid);
+        assert!(!decoded_v1.generate_alpha_hit_mask);
+
+        let mut v2 = AssetMeta::new(guid, AssetKind::Texture, 512, 0xDEAD_BEEF);
+        v2.generate_alpha_hit_mask = true;
+        let v2_bytes = v2.encode().expect("encode v2");
+        let decoded_v2 = AssetMeta::decode(&v2_bytes).expect("v2 decode must succeed");
+        assert!(decoded_v2.generate_alpha_hit_mask);
+
+        // Negative version check: version 0 and future versions must be rejected.
+        let bad_v0 = encode_checksummed_envelope(AEMETA_MAGIC, 0, 0, &v1_payload);
+        assert!(matches!(
+            AssetMeta::decode(&bad_v0),
+            Err(WorldIoError::UnsupportedVersion { found: 0, .. })
+        ));
+        let bad_future = encode_checksummed_envelope(AEMETA_MAGIC, 99, 0, &v1_payload);
+        assert!(matches!(
+            AssetMeta::decode(&bad_future),
+            Err(WorldIoError::UnsupportedVersion { found: 99, .. })
+        ));
     }
 }

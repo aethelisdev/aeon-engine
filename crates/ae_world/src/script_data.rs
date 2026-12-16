@@ -365,12 +365,12 @@ mod tests {
         let weapon_bytes = encode_script_data_json_pretty(&weapon).expect("serialize weapon");
 
         let meta_guid = crate::guid::asset_guid_from_virtual_path("Content/Data/rifle.aedata");
-        let meta = AssetMeta {
-            guid: meta_guid,
-            kind: AssetKind::ScriptData,
-            source_size: weapon_bytes.len() as u64,
-            source_crc32: crate::header::compute_crc32(&weapon_bytes),
-        };
+        let meta = AssetMeta::new(
+            meta_guid,
+            AssetKind::ScriptData,
+            weapon_bytes.len() as u64,
+            crate::header::compute_crc32(&weapon_bytes),
+        );
 
         let mut pak = PakBuilder::new();
         pak.add_asset(
