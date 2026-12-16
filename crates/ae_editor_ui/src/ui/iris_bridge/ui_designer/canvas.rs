@@ -66,16 +66,16 @@ fn apply_element_drag(
         entity,
         "UiElement",
         &UiElement {
-            offset: [
+            anchored_position: [
                 snap_scalar(
                     ctx.drag_state
                         .get_or_insert_with(|| UiDragState {
                             entity,
                             anchor_origin: elem
-                                .anchor
+                                .anchor_preset()
                                 .compute_origin(virtual_size.width, virtual_size.height),
                             drag_start_mouse_canvas: [0.0, 0.0],
-                            initial_offset: elem.offset,
+                            initial_offset: elem.anchored_position,
                         })
                         .initial_offset[0]
                         + total_virtual_delta.x,
@@ -84,7 +84,7 @@ fn apply_element_drag(
                 snap_scalar(
                     ctx.drag_state
                         .filter(|d| d.entity == entity)
-                        .map_or(elem.offset[1], |d| d.initial_offset[1])
+                        .map_or(elem.anchored_position[1], |d| d.initial_offset[1])
                         + total_virtual_delta.y,
                     ctx.snap_grid,
                 ),
@@ -121,12 +121,12 @@ fn build_element_box_spec(
     .with_anchor_guide(
         is_selected && show_anchor_guides,
         Point::new(
-            elem.anchor
+            elem.anchor_preset()
                 .compute_origin(virtual_size.width, virtual_size.height)[0],
-            elem.anchor
+            elem.anchor_preset()
                 .compute_origin(virtual_size.width, virtual_size.height)[1],
         ),
-        anchor_label(elem.anchor),
+        anchor_label(elem.anchor_preset()),
     )
 }
 
@@ -207,12 +207,12 @@ fn emit_canvas_elements(
             if ctx.drag_state.is_none_or(|d| d.entity != ent) {
                 *ctx.drag_state = Some(UiDragState {
                     entity: ent,
-                    anchor_origin: elem.anchor.compute_origin(
+                    anchor_origin: elem.anchor_preset().compute_origin(
                         pz.transform().virtual_size.width,
                         pz.transform().virtual_size.height,
                     ),
                     drag_start_mouse_canvas: [0.0, 0.0],
-                    initial_offset: elem.offset,
+                    initial_offset: elem.anchored_position,
                 });
                 ctx.action_bus.emit(EngineUiAction::SelectEntity(Some(ent)));
             }

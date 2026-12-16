@@ -75,15 +75,7 @@ fn test_ui_designer_canvas_projection_and_click_selection() {
     let mut world = ae_ecs::World::new();
 
     let ent = world.spawn((
-        UiElement {
-            anchor: UiAnchor::Center,
-            offset: [12.0, 34.0],
-            size: [200.0, 50.0],
-            pivot: [0.5, 0.5],
-            visible: true,
-            z_index: 0,
-            alpha: 1.0,
-        },
+        UiElement::from_anchor(UiAnchor::Center, [12.0, 34.0], [200.0, 50.0]),
         UiButton {
             text: "Start Game".to_string(),
             ..Default::default()
@@ -136,15 +128,11 @@ fn test_ui_designer_element_drag_emits_modify_component() {
     let mut tree = UiTree::new();
     let root = tree.create_root().expect("Root node creation must succeed");
     let mut world = ae_ecs::World::new();
-    let ent = world.spawn((UiElement {
-        anchor: UiAnchor::TopLeft,
-        offset: [240.0, 160.0],
-        size: [160.0, 48.0],
-        pivot: [0.5, 0.5],
-        visible: true,
-        z_index: 0,
-        alpha: 1.0,
-    },));
+    let ent = world.spawn((UiElement::from_anchor(
+        UiAnchor::TopLeft,
+        [240.0, 160.0],
+        [160.0, 48.0],
+    ),));
 
     let mut state = UiDesignerState {
         snap_grid: Some(8.0),
@@ -212,8 +200,8 @@ fn test_ui_designer_element_drag_emits_modify_component() {
         _ => None,
     });
     let updated = modified.expect("Dragging UiCanvasElement must emit ModifyComponent(UiElement)");
-    assert!(updated.offset[0] > 240.0);
-    assert!(updated.offset[1] > 160.0);
+    assert!(updated.anchored_position[0] > 240.0);
+    assert!(updated.anchored_position[1] > 160.0);
 }
 
 #[test]
@@ -305,15 +293,7 @@ fn test_ui_designer_element_click_not_occluded_and_add_popup_anchored() {
     let root = tree.create_root().expect("Root node creation must succeed");
     let mut world = ae_ecs::World::new();
     let ent = world.spawn((
-        UiElement {
-            anchor: UiAnchor::TopLeft,
-            offset: [120.0, 36.0],
-            size: [180.0, 16.0],
-            pivot: [0.5, 0.5],
-            visible: true,
-            z_index: 10,
-            alpha: 1.0,
-        },
+        UiElement::from_anchor(UiAnchor::TopLeft, [120.0, 36.0], [180.0, 16.0]).with_z_index(10),
         ae_plugin_api::UiProgressBar {
             min: 0.0,
             max: 100.0,

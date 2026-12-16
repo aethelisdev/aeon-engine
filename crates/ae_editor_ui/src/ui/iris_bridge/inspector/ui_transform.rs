@@ -76,20 +76,28 @@ const ANCHOR_LABELS: [&str; 9] = [
 ];
 
 fn draw_ui_transform_fields(scope: &mut UiScope<'_>, u: &mut UiElement) {
-    fields::prop_combobox(
-        scope,
-        "Anchor",
-        anchor_to_index(u.anchor),
-        &ANCHOR_LABELS,
-        &mut u.anchor,
-        index_to_anchor,
+    scope.edit_snapshot(
+        &u.anchor_preset(),
+        |s, preset| {
+            fields::prop_combobox(
+                s,
+                "Anchor",
+                anchor_to_index(*preset),
+                &ANCHOR_LABELS,
+                preset,
+                index_to_anchor,
+            );
+        },
+        |_, next| u.set_anchor_preset(next),
     );
-    fields::prop_vec2(scope, "Offset", &mut u.offset, ["X", "Y"], 1.0);
-    fields::prop_vec2(scope, "Size", &mut u.size, ["W", "H"], 1.0);
+    fields::prop_vec2(scope, "Offset", &mut u.anchored_position, ["X", "Y"], 1.0);
+    fields::prop_vec2(scope, "Size", &mut u.size_delta, ["W", "H"], 1.0);
     fields::prop_vec2(scope, "Pivot", &mut u.pivot, ["X", "Y"], 0.05);
     fields::prop_i32(scope, "Layer (Z)", &mut u.z_index, -1000..=1000);
     fields::prop_f32(scope, "Alpha (α)", &mut u.alpha, 0.0..=1.0, 0.05);
     fields::prop_bool(scope, "Visible", &mut u.visible);
+    fields::prop_bool(scope, "Raycast Target", &mut u.raycast_target);
+    fields::prop_bool(scope, "Ignore Layout", &mut u.ignore_layout);
 }
 
 /// Renders the declarative `📐 2D Screen Transform` card by mutating `UiElement` in-place
@@ -141,15 +149,9 @@ mod tests {
         let mut tree = UiTree::new();
         let root = WidgetId::default();
 
-        let mut element = UiElement {
-            anchor: UiAnchor::Center,
-            offset: [15.0, 25.0],
-            size: [120.0, 45.0],
-            pivot: [0.5, 0.5],
-            z_index: 3,
-            alpha: 0.9,
-            visible: true,
-        };
+        let mut element = UiElement::from_anchor(UiAnchor::Center, [15.0, 25.0], [120.0, 45.0])
+            .with_z_index(3)
+            .with_alpha(0.9);
 
         let mut scope = UiScope::new(&mut tree, root);
         draw_ui_transform_card(&mut scope, &mut element);

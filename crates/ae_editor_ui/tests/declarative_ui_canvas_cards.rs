@@ -18,15 +18,13 @@ use irisui::prelude::*;
 #[test]
 fn test_ui_transform_card_declarative_structure() {
     let mut world = ae_ecs::World::new();
-    let entity = world.spawn((ae_plugin_api::UiElement {
-        anchor: ae_plugin_api::UiAnchor::Center,
-        offset: [15.0, 25.0],
-        size: [120.0, 45.0],
-        pivot: [0.5, 0.5],
-        z_index: 3,
-        alpha: 0.9,
-        visible: true,
-    },));
+    let entity = world.spawn((ae_plugin_api::UiElement::from_anchor(
+        ae_plugin_api::UiAnchor::Center,
+        [15.0, 25.0],
+        [120.0, 45.0],
+    )
+    .with_z_index(3)
+    .with_alpha(0.9),));
     let mut tree = UiTree::new();
     let root = WidgetId::default();
 
@@ -376,15 +374,12 @@ fn test_ui_controls_declarative_structure() {
 fn test_ui_element_and_layout_group_cards_declarative_structure() {
     let mut world = ae_ecs::World::new();
     let entity = world.spawn((
-        ae_plugin_api::UiElement {
-            anchor: ae_plugin_api::UiAnchor::Center,
-            offset: [10.0, 20.0],
-            size: [100.0, 50.0],
-            pivot: [0.5, 0.5],
-            z_index: 1,
-            alpha: 1.0,
-            visible: true,
-        },
+        ae_plugin_api::UiElement::from_anchor(
+            ae_plugin_api::UiAnchor::Center,
+            [10.0, 20.0],
+            [100.0, 50.0],
+        )
+        .with_z_index(1),
         ae_plugin_api::UiLayoutGroup {
             layout_type: ae_plugin_api::UiLayoutType::Vertical,
             spacing: 8.0,

@@ -146,15 +146,9 @@ fn test_inspector_2d_ui_entity_replaces_3d_transform_with_screen_transform() {
 
     let entity = world.spawn((
         Name("Title Text".to_string()),
-        UiElement {
-            anchor: UiAnchor::Center,
-            offset: [120.0, -40.0],
-            size: [240.0, 50.0],
-            pivot: [0.5, 0.5],
-            visible: true,
-            z_index: 2,
-            alpha: 0.95,
-        },
+        UiElement::from_anchor(UiAnchor::Center, [120.0, -40.0], [240.0, 50.0])
+            .with_z_index(2)
+            .with_alpha(0.95),
         UiText {
             text: "Welcome to Aeon".to_string(),
             font_size: 24.0,
