@@ -2,17 +2,20 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Headless, deterministic runtime UI core (`alpha_mask`, `binding`, `dirty`, `geometry`,
-//! `layout_solver`, `reflection`, `rich_text`, `stats`, `template`, `test_driver`, `trace`,
-//! `traits`, `virtual_list`, `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
+//! `layout_solver`, `localization`, `reflection`, `rich_text`, `stats`, `style`, `template`,
+//! `test_driver`, `trace`, `traits`, `virtual_list`, `widget`, `world_anchor`) with zero GPU,
+//! windowing, or OS clipboard dependencies.
 
 pub mod alpha_mask;
 pub mod binding;
 pub mod dirty;
 pub mod geometry;
 pub mod layout_solver;
+pub mod localization;
 pub mod reflection;
 pub mod rich_text;
 pub mod stats;
+pub mod style;
 pub mod template;
 pub mod test_driver;
 pub mod trace;
@@ -39,6 +42,10 @@ pub use layout_solver::{
     SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutAlign, UiLayoutFlow,
     UiLayoutFlowKind, UiLayoutJustify, UiLayoutSolveContext, UiLayoutSolver,
 };
+pub use localization::{
+    UiLocaleApplyReport, UiLocaleAsset, UiLocaleError, UiLocalizationManager, UiLocalizedText,
+    format_localized_template,
+};
 pub use reflection::{
     UiPropWriteOutcome, UiPropertyAccessor, UiPropertyDescriptor, UiPropertyKind,
     UiPropertyMetadata, UiPropertyValue, UiReflectionError, UiWidgetRegistration, UiWidgetRegistry,
@@ -50,6 +57,12 @@ pub use rich_text::{
     parse_rich_text,
 };
 pub use stats::UiFrameStats;
+pub use style::{
+    StyleRuleOrigin, StyleSourceTrace, UiCombinator, UiCompoundSelector, UiInteractionState,
+    UiPseudoClass, UiSelector, UiSelectorError, UiSpecificity, UiStyleApplyReport,
+    UiStyleDeclValue, UiStyleEngine, UiStyleOverrideMask, UiStyleProperty, UiStyleRef, UiStyleRule,
+    UiStyleRuleDecl, UiStyleSheetAsset, UiThemeAsset, UiThemeError, UiThemeMode, UiTokenValue,
+};
 pub use template::{
     UiExposedPropBindingTarget, UiExposedPropDef, UiExposedPropValue, UiResolvedTemplateNode,
     UiResolvedTemplateState, UiTemplateApplyReport, UiTemplateAsset, UiTemplateError,
