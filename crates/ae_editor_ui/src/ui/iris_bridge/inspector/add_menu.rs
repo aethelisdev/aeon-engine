@@ -97,6 +97,7 @@ fn category_has_available(
     cat: ComponentCategory,
     world: &ae_ecs::World,
     entity: Option<ae_ecs::Entity>,
+    is_2d_mode: bool,
 ) -> bool {
     if cat == ComponentCategory::CustomDynamic {
         ae_scene::scene_component_registry()
@@ -105,12 +106,13 @@ fn category_has_available(
             .any(|h| {
                 !is_built_in_inspector_component(h.type_name())
                     && !is_internal_or_specialized(h.type_name())
+                    && (!is_2d_mode || ae_scene::is_component_visible_in_2d(h.type_name()))
                     && entity.is_none_or(|ent| !h.has_component(world, ent))
             })
     } else {
         BUILTIN_COMPONENTS
             .iter()
-            .filter(|e| e.category == cat.to_builtin())
+            .filter(|e| e.category == cat.to_builtin() && e.is_visible_in_mode(is_2d_mode))
             .any(|e| entity.is_none_or(|ent| !(e.has_component)(world, ent)))
     }
 }
@@ -119,6 +121,7 @@ fn category_has_available(
 fn get_custom_dynamic_child_items(
     world: &ae_ecs::World,
     entity: Option<ae_ecs::Entity>,
+    is_2d_mode: bool,
 ) -> Vec<CascadingMenuItem> {
     ae_scene::scene_component_registry()
         .handlers()
@@ -126,6 +129,7 @@ fn get_custom_dynamic_child_items(
         .filter(|h| {
             !is_built_in_inspector_component(h.type_name())
                 && !is_internal_or_specialized(h.type_name())
+                && (!is_2d_mode || ae_scene::is_component_visible_in_2d(h.type_name()))
                 && entity.is_none_or(|ent| !h.has_component(world, ent))
         })
         .map(|h| {
@@ -143,14 +147,16 @@ fn get_category_child_items(
     cat: ComponentCategory,
     world: &ae_ecs::World,
     entity: Option<ae_ecs::Entity>,
+    is_2d_mode: bool,
 ) -> Vec<CascadingMenuItem> {
     if cat == ComponentCategory::CustomDynamic {
-        get_custom_dynamic_child_items(world, entity)
+        get_custom_dynamic_child_items(world, entity, is_2d_mode)
     } else {
         BUILTIN_COMPONENTS
             .iter()
             .filter(|e| {
                 e.category == cat.to_builtin()
+                    && e.is_visible_in_mode(is_2d_mode)
                     && entity.is_none_or(|ent| !(e.has_component)(world, ent))
             })
             .map(|e| {
@@ -164,15 +170,17 @@ fn get_category_child_items(
     }
 }
 
-/// Constructs the declarative cascading menu item hierarchy for `➕ Add Component`.
+/// Constructs the declarative cascading menu item hierarchy for `➕ Add Component`,
+/// hiding 3D-only components when `is_2d_mode` is `true` while leaving 3D mode untouched.
 #[must_use]
-pub fn get_add_component_menu_items(
+pub fn get_add_component_menu_items_for_mode(
     world: &ae_ecs::World,
     entity: Option<ae_ecs::Entity>,
+    is_2d_mode: bool,
 ) -> Vec<CascadingMenuItem> {
     ALL_COMPONENT_CATEGORIES
         .into_iter()
-        .filter(|&cat| category_has_available(cat, world, entity))
+        .filter(|&cat| category_has_available(cat, world, entity, is_2d_mode))
         .map(|cat| {
             CascadingMenuItem::branch(
                 cat.title(),
@@ -180,10 +188,19 @@ pub fn get_add_component_menu_items(
                     .map(CascadingMenuIcon::Texture)
                     .or_else(|| Some(CascadingMenuIcon::Text(cat.icon()))),
                 cat.to_tag(),
-                get_category_child_items(cat, world, entity),
+                get_category_child_items(cat, world, entity, is_2d_mode),
             )
         })
         .collect()
+}
+
+/// Constructs the declarative cascading menu item hierarchy for `➕ Add Component`.
+#[must_use]
+pub fn get_add_component_menu_items(
+    world: &ae_ecs::World,
+    entity: Option<ae_ecs::Entity>,
+) -> Vec<CascadingMenuItem> {
+    get_add_component_menu_items_for_mode(world, entity, false)
 }
 
 /// Renders component items in a category submenu and returns any component addition action triggered.
@@ -240,14 +257,15 @@ fn render_category_items(
         .find_map(|item| render_category_item(card, item, selected_entity))
 }
 
-/// Renders the root Add Component popup menu card into [`UiScope`] when active in `UiTree`,
-/// returning the outer bounding bounds and any triggered action.
-pub fn draw_add_component_menu(
+/// Renders the root Add Component popup menu card into [`UiScope`] for the active editor
+/// dimension (`is_2d_mode`), returning the outer bounding bounds and any triggered action.
+pub fn draw_add_component_menu_for_mode(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     selected_entity: Option<ae_ecs::Entity>,
+    is_2d_mode: bool,
 ) -> (Option<Rect>, Option<crate::ui::types::EngineUiAction>) {
-    match get_add_component_menu_items(world, selected_entity) {
+    match get_add_component_menu_items_for_mode(world, selected_entity, is_2d_mode) {
         items if !items.is_empty() => scope
             .scoped_cascading_popup_anchored_auto(
                 "AddComponentMenu",
@@ -260,6 +278,16 @@ pub fn draw_add_component_menu(
             .unwrap_or((None, None)),
         _ => (None, None),
     }
+}
+
+/// Renders the root Add Component popup menu card into [`UiScope`] when active in `UiTree`,
+/// returning the outer bounding bounds and any triggered action.
+pub fn draw_add_component_menu(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    selected_entity: Option<ae_ecs::Entity>,
+) -> (Option<Rect>, Option<crate::ui::types::EngineUiAction>) {
+    draw_add_component_menu_for_mode(scope, world, selected_entity, false)
 }
 
 #[cfg(test)]
@@ -459,5 +487,32 @@ mod tests {
             !has_rigidbody_child,
             "Attached component 'RigidBody' must be filtered out from the Add Component menu"
         );
+    }
+
+    #[test]
+    fn test_add_component_menu_hides_3d_components_in_2d_but_preserves_3d_mode() {
+        let world = ae_ecs::World::new();
+        let items_2d = get_add_component_menu_items_for_mode(&world, None, true);
+        let items_3d = get_add_component_menu_items_for_mode(&world, None, false);
+
+        let contains_tag = |items: &[CascadingMenuItem], comp_name: &str| {
+            items.iter().any(|cat| {
+                cat.submenu.as_ref().is_some_and(|sub| {
+                    sub.iter()
+                        .any(|child| child.tag == component_name_to_tag(comp_name))
+                })
+            })
+        };
+
+        assert!(!contains_tag(&items_2d, "Collider"));
+        assert!(!contains_tag(&items_2d, "RigidBody"));
+        assert!(!contains_tag(&items_2d, "ModelId"));
+        assert!(!contains_tag(&items_2d, "Light"));
+        assert!(contains_tag(&items_2d, "Collider2D"));
+        assert!(contains_tag(&items_2d, "CharacterController2D"));
+
+        // 3D mode stays untouched and preserves both 3D and 2D entries.
+        assert!(contains_tag(&items_3d, "Collider"));
+        assert!(contains_tag(&items_3d, "Collider2D"));
     }
 }

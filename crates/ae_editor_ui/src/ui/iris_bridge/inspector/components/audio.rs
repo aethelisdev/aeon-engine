@@ -25,13 +25,13 @@ pub fn apply_picked_audio_path(audio: &mut ae_audio::AudioSource, path: String) 
     audio.is_playing = true;
 }
 
-/// Renders the declarative Audio Source component card into [`UiScope`] if present on [`ae_ecs::Entity`].
-///
-/// Encapsulates asset file slot, volume/pitch scrubbers, and spatial/looping/play-on-start checkboxes with zero intermediate variable plumbing.
-pub fn draw_audio_source_card(
+/// Renders the declarative Audio Source component card into [`UiScope`],
+/// hiding the 3D spatial option when `is_2d_mode` is `true`.
+pub fn draw_audio_source_card_for_mode(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    is_2d_mode: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     edit_component_with::<ae_audio::AudioSource>(
@@ -64,12 +64,26 @@ pub fn draw_audio_source_card(
 
                 card.prop_f32("Volume:", &mut audio.volume, 0.0..=1.0, 0.02);
                 card.prop_f32("Pitch:", &mut audio.pitch, 0.1..=10.0, 0.05);
-                card.prop_checkbox("Spatial 3D Audio", &mut audio.is_spatial);
+                if !is_2d_mode {
+                    card.prop_checkbox("Spatial 3D Audio", &mut audio.is_spatial);
+                }
                 card.prop_checkbox("Looping", &mut audio.looping);
                 card.prop_checkbox("Play on Start", &mut audio.play_on_start);
             });
         },
     );
+}
+
+/// Renders the declarative Audio Source component card into [`UiScope`] if present on [`ae_ecs::Entity`].
+///
+/// Encapsulates asset file slot, volume/pitch scrubbers, and spatial/looping/play-on-start checkboxes with zero intermediate variable plumbing.
+pub fn draw_audio_source_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    draw_audio_source_card_for_mode(scope, world, entity, false, action_bus);
 }
 
 /// Renders the declarative Audio Listener component card into [`UiScope`] if present on [`ae_ecs::Entity`].

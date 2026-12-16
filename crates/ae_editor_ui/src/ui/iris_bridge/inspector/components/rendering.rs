@@ -59,11 +59,13 @@ pub const fn index_to_camera_proj(index: usize) -> ae_plugin_api::CameraProjecti
     }
 }
 
-/// Renders the declarative [`ae_plugin_api::CameraRig`] component card into [`UiScope`].
-pub fn draw_camera_rig_card(
+/// Renders the declarative [`ae_plugin_api::CameraRig`] component card into [`UiScope`],
+/// filtering 3D-only projection/orbit controls when `is_2d_mode` is `true`.
+pub fn draw_camera_rig_card_for_mode(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    is_2d_mode: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     edit_component_with::<ae_plugin_api::CameraRig>(
@@ -81,42 +83,58 @@ pub fn draw_camera_rig_card(
                     Color::rgba(0.35, 0.78, 0.98, 1.0),
                 ));
                 card.prop_checkbox("Active Camera", &mut rig.is_active);
-                card.prop_combobox_mapped_styled(
-                    "Mode:",
-                    camera_mode_to_index(rig.mode),
-                    &[
-                        "Third Person",
-                        "First Person",
-                        "Planar Follow",
-                        "Fixed",
-                        "Manual",
-                    ],
-                    ComboRowLayout::new(65.0, 118.0),
-                    &mut rig.mode,
-                    index_to_camera_mode,
-                );
-                card.prop_combobox_mapped_styled(
-                    "Projection:",
-                    camera_proj_to_index(rig.projection),
-                    &["Auto", "Perspective", "Orthographic"],
-                    ComboRowLayout::new(65.0, 118.0),
-                    &mut rig.projection,
-                    index_to_camera_proj,
-                );
-                card.prop_f32("FOV Y:", &mut rig.fov_y, 10.0..=150.0, 0.5);
+                if !is_2d_mode {
+                    card.prop_combobox_mapped_styled(
+                        "Mode:",
+                        camera_mode_to_index(rig.mode),
+                        &[
+                            "Third Person",
+                            "First Person",
+                            "Planar Follow",
+                            "Fixed",
+                            "Manual",
+                        ],
+                        ComboRowLayout::new(65.0, 118.0),
+                        &mut rig.mode,
+                        index_to_camera_mode,
+                    );
+                    card.prop_combobox_mapped_styled(
+                        "Projection:",
+                        camera_proj_to_index(rig.projection),
+                        &["Auto", "Perspective", "Orthographic"],
+                        ComboRowLayout::new(65.0, 118.0),
+                        &mut rig.projection,
+                        index_to_camera_proj,
+                    );
+                    card.prop_f32("FOV Y:", &mut rig.fov_y, 10.0..=150.0, 0.5);
+                }
                 card.prop_f32("Ortho Scale:", &mut rig.ortho_scale, 0.1..=500.0, 0.25);
-                card.prop_f32("Arm Distance:", &mut rig.arm_distance, 0.1..=200.0, 0.1);
-                card.prop_vec3("Target Offset:", &mut rig.target_offset, 0.05, None);
-                card.prop_vec3("Follow Offset:", &mut rig.follow_offset, 0.1, None);
-                card.prop_f32("Sensitivity:", &mut rig.sensitivity_scale, 0.0..=10.0, 0.05);
-                card.prop_f32("Max Pitch:", &mut rig.max_pitch_deg, 1.0..=89.5, 0.5);
+                if !is_2d_mode {
+                    card.prop_f32("Arm Distance:", &mut rig.arm_distance, 0.1..=200.0, 0.1);
+                    card.prop_vec3("Target Offset:", &mut rig.target_offset, 0.05, None);
+                    card.prop_vec3("Follow Offset:", &mut rig.follow_offset, 0.1, None);
+                    card.prop_f32("Sensitivity:", &mut rig.sensitivity_scale, 0.0..=10.0, 0.05);
+                    card.prop_f32("Max Pitch:", &mut rig.max_pitch_deg, 1.0..=89.5, 0.5);
+                }
                 card.prop_f32("Smooth Speed:", &mut rig.smooth_speed, 0.0..=50.0, 0.2);
                 card.prop_checkbox("Follow Player", &mut rig.follow_player);
-                card.prop_checkbox("Lock Cursor", &mut rig.lock_cursor);
+                if !is_2d_mode {
+                    card.prop_checkbox("Lock Cursor", &mut rig.lock_cursor);
+                }
                 draw_camera_planar_bounds_fields(card, rig);
             });
         },
     );
+}
+
+/// Renders the declarative [`ae_plugin_api::CameraRig`] component card into [`UiScope`].
+pub fn draw_camera_rig_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    draw_camera_rig_card_for_mode(scope, world, entity, false, action_bus);
 }
 
 fn draw_camera_planar_bounds_fields(card: &mut UiScope<'_>, rig: &mut ae_plugin_api::CameraRig) {

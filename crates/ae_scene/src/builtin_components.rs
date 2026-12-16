@@ -152,6 +152,20 @@ pub fn spawn_audio_listener(world: &mut ae_ecs::World, entity: ae_ecs::Entity) {
         .ok();
 }
 
+/// Dimension visibility scope of a built-in component inside the Editor UI.
+///
+/// Used by Inspector cards and the `➕ Add Component` menu to hide 3D-only components in 2D mode
+/// while keeping all components available in 3D mode (supporting hybrid 2D puzzles inside 3D scenes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ComponentDimensionScope {
+    /// Available in both 2D and 3D editor modes.
+    Both,
+    /// Strictly 3D feature; hidden in 2D mode.
+    Only3D,
+    /// 2D physics/rendering feature (visible in 2D mode, and preserved in 3D mode for hybrid 2D puzzles).
+    Only2D,
+}
+
 /// Static runtime descriptor for an attachable built-in ECS component.
 #[derive(Debug, Clone, Copy)]
 pub struct BuiltinComponentSpec {
@@ -161,6 +175,8 @@ pub struct BuiltinComponentSpec {
     pub display_title: &'static str,
     /// Functional domain category.
     pub category: BuiltinComponentCategory,
+    /// Dimension compatibility scope used when filtering 2D-only editor menus.
+    pub dimension: ComponentDimensionScope,
     /// Function pointer testing whether `entity` already owns this component.
     pub has_component: fn(&ae_ecs::World, ae_ecs::Entity) -> bool,
     /// Function pointer attaching the default component onto `entity`.
@@ -169,12 +185,24 @@ pub struct BuiltinComponentSpec {
     pub remove_component: fn(&mut ae_ecs::World, ae_ecs::Entity) -> bool,
 }
 
+impl BuiltinComponentSpec {
+    /// Returns `true` when this component should be displayed for the active editor dimension (`is_2d`).
+    ///
+    /// In 3D mode (`is_2d == false`), every component stays visible so 3D scenes can mix 2D mechanics.
+    #[inline]
+    #[must_use]
+    pub const fn is_visible_in_mode(self, is_2d: bool) -> bool {
+        !is_2d || !matches!(self.dimension, ComponentDimensionScope::Only3D)
+    }
+}
+
 macro_rules! builtin_entry {
-    ($name:literal, $title:literal, $cat:ident, $ty:ty) => {
+    ($name:literal, $title:literal, $cat:ident, $dim:ident, $ty:ty) => {
         BuiltinComponentSpec {
             component_name: $name,
             display_title: $title,
             category: BuiltinComponentCategory::$cat,
+            dimension: ComponentDimensionScope::$dim,
             has_component: has_comp::<$ty>,
             spawn_default: spawn_comp::<$ty>,
             remove_component: remove_comp::<$ty>,
@@ -189,6 +217,7 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         component_name: "RigidBody",
         display_title: "RigidBody",
         category: BuiltinComponentCategory::Physics,
+        dimension: ComponentDimensionScope::Only3D,
         has_component: has_comp::<ae_plugin_api::RigidBody>,
         spawn_default: spawn_rigidbody,
         remove_component: remove_comp::<ae_plugin_api::RigidBody>,
@@ -197,6 +226,7 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         component_name: "Collider",
         display_title: "3D Collider",
         category: BuiltinComponentCategory::Physics,
+        dimension: ComponentDimensionScope::Only3D,
         has_component: has_comp::<ae_plugin_api::Collider>,
         spawn_default: spawn_collider,
         remove_component: remove_comp::<ae_plugin_api::Collider>,
@@ -205,43 +235,56 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         "PhysicsMaterial",
         "Physics Material",
         Physics,
+        Only3D,
         ae_plugin_api::PhysicsMaterial
     ),
     builtin_entry!(
         "RigidBody2D",
         "2D RigidBody",
         Physics,
+        Only2D,
         ae_plugin_api::RigidBody2D
     ),
     builtin_entry!(
         "Collider2D",
         "2D Collider",
         Physics,
+        Only2D,
         ae_plugin_api::Collider2D
     ),
     builtin_entry!(
         "Velocity2D",
         "2D Velocity",
         Physics,
+        Only2D,
         ae_plugin_api::Velocity2D
     ),
     builtin_entry!(
         "ConstantForce2D",
         "2D Constant Force",
         Physics,
+        Only2D,
         ae_plugin_api::ConstantForce2D
     ),
-    builtin_entry!("Joint2D", "2D Joint", Physics, ae_plugin_api::Joint2D),
+    builtin_entry!(
+        "Joint2D",
+        "2D Joint",
+        Physics,
+        Only2D,
+        ae_plugin_api::Joint2D
+    ),
     builtin_entry!(
         "Effector2D",
         "2D Effector",
         Physics,
+        Only2D,
         ae_plugin_api::Effector2D
     ),
     builtin_entry!(
         "CharacterController2D",
         "2D Character Controller",
         Physics,
+        Only2D,
         ae_plugin_api::CharacterController2D
     ),
     // 2. Character & Gameplay Components
@@ -249,6 +292,7 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         component_name: "CharacterController",
         display_title: "Character Controller",
         category: BuiltinComponentCategory::Gameplay,
+        dimension: ComponentDimensionScope::Only3D,
         has_component: has_comp::<ae_plugin_api::CharacterController>,
         spawn_default: spawn_character_controller,
         remove_component: remove_comp::<ae_plugin_api::CharacterController>,
@@ -257,44 +301,63 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         "CharacterAction",
         "CharacterAction",
         Gameplay,
+        Only3D,
         ae_plugin_api::CharacterAction
     ),
     builtin_entry!(
         "PlayerTag",
         "Player Tag",
         Gameplay,
+        Both,
         ae_plugin_api::PlayerTag
     ),
-    builtin_entry!("Velocity", "Velocity", Gameplay, ae_plugin_api::Velocity),
-    builtin_entry!("Rotator", "Rotator", Gameplay, ae_plugin_api::Rotator),
+    builtin_entry!(
+        "Velocity",
+        "Velocity",
+        Gameplay,
+        Only3D,
+        ae_plugin_api::Velocity
+    ),
+    builtin_entry!(
+        "Rotator",
+        "Rotator",
+        Gameplay,
+        Only3D,
+        ae_plugin_api::Rotator
+    ),
     builtin_entry!(
         "MovingPlatform",
         "Moving Platform",
         Gameplay,
+        Only3D,
         ae_plugin_api::MovingPlatform
     ),
     builtin_entry!(
         "TriggerZone",
         "Trigger Zone",
         Gameplay,
+        Only3D,
         ae_plugin_api::TriggerZone
     ),
     builtin_entry!(
         "DestructibleTarget",
         "Destructible Target",
         Gameplay,
+        Both,
         ae_plugin_api::DestructibleTarget
     ),
     builtin_entry!(
         "ScriptStack",
         "Script Stack",
         Gameplay,
+        Both,
         ae_plugin_api::ScriptStack
     ),
     builtin_entry!(
         "ScriptTag",
         "Script Tag",
         Gameplay,
+        Both,
         ae_plugin_api::ScriptTag
     ),
     // 3. Rendering, LOD & Illumination Components
@@ -302,53 +365,73 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         "CameraRig",
         "Camera Rig",
         Rendering,
+        Both,
         ae_plugin_api::CameraRig
     ),
-    builtin_entry!("Light", "Light", Rendering, ae_light::Light),
+    builtin_entry!("Light", "Light", Rendering, Only3D, ae_light::Light),
     builtin_entry!(
         "Emissive",
         "Emissive HDR Glow",
         Rendering,
+        Only3D,
         ae_plugin_api::Emissive
     ),
     builtin_entry!(
         "PbrMaterial",
         "PBR Surface Material",
         Rendering,
+        Only3D,
         ae_plugin_api::PbrMaterial
     ),
     builtin_entry!(
         "ReflectionProbe",
         "Reflection Probe",
         Rendering,
+        Only3D,
         ae_plugin_api::ReflectionProbe
     ),
     builtin_entry!(
         "ModelId",
         "3D Model / Mesh",
         Rendering,
+        Only3D,
         ae_plugin_api::ModelId
     ),
     builtin_entry!(
         "Shape",
         "3D Shape Primitive",
         Rendering,
+        Only3D,
         ae_plugin_api::Shape
     ),
-    builtin_entry!("LodGroup", "LOD Group", Rendering, ae_plugin_api::LodGroup),
+    builtin_entry!(
+        "LodGroup",
+        "LOD Group",
+        Rendering,
+        Only3D,
+        ae_plugin_api::LodGroup
+    ),
     // 4. Skeletal Animation Components
     builtin_entry!(
         "AnimationPlayer",
         "Animation Player",
         Animation,
+        Only3D,
         ae_animation::AnimationPlayer
     ),
     // 5. Audio Components
-    builtin_entry!("AudioSource", "Audio Source", Audio, ae_audio::AudioSource),
+    builtin_entry!(
+        "AudioSource",
+        "Audio Source",
+        Audio,
+        Both,
+        ae_audio::AudioSource
+    ),
     BuiltinComponentSpec {
         component_name: "AudioListener",
         display_title: "Audio Listener",
         category: BuiltinComponentCategory::Audio,
+        dimension: ComponentDimensionScope::Only3D,
         has_component: has_comp::<ae_audio::AudioListener>,
         spawn_default: spawn_audio_listener,
         remove_component: remove_comp::<ae_audio::AudioListener>,
@@ -358,68 +441,91 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         "UiElement",
         "2D Screen UI Element",
         UiHud,
+        Both,
         ae_plugin_api::UiElement
     ),
     builtin_entry!(
         "UiPanel",
         "UI Background Panel",
         UiHud,
+        Both,
         ae_plugin_api::UiPanel
     ),
-    builtin_entry!("UiText", "UI Text Label", UiHud, ae_plugin_api::UiText),
+    builtin_entry!(
+        "UiText",
+        "UI Text Label",
+        UiHud,
+        Both,
+        ae_plugin_api::UiText
+    ),
     builtin_entry!(
         "UiProgressBar",
         "UI Progress Bar",
         UiHud,
+        Both,
         ae_plugin_api::UiProgressBar
     ),
     builtin_entry!(
         "UiButton",
         "Interactive Button",
         UiHud,
+        Both,
         ae_plugin_api::UiButton
     ),
-    builtin_entry!("UiImage", "UI Sprite Image", UiHud, ae_plugin_api::UiImage),
+    builtin_entry!(
+        "UiImage",
+        "UI Sprite Image",
+        UiHud,
+        Both,
+        ae_plugin_api::UiImage
+    ),
     builtin_entry!(
         "UiSlider",
         "UI Numeric Slider",
         UiHud,
+        Both,
         ae_plugin_api::UiSlider
     ),
     builtin_entry!(
         "UiCheckbox",
         "UI Checkbox",
         UiHud,
+        Both,
         ae_plugin_api::UiCheckbox
     ),
     builtin_entry!(
         "UiTextInput",
         "UI Text Input Field",
         UiHud,
+        Both,
         ae_plugin_api::UiTextInput
     ),
     builtin_entry!(
         "UiLayoutGroup",
         "UI Layout Group",
         UiHud,
+        Both,
         ae_plugin_api::UiLayoutGroup
     ),
     builtin_entry!(
         "PlayerHealthBarTag",
         "Health Bar Tag",
         UiHud,
+        Both,
         ae_plugin_api::PlayerHealthBarTag
     ),
     builtin_entry!(
         "ScoreDisplayTag",
         "Score Display Tag",
         UiHud,
+        Both,
         ae_plugin_api::ScoreDisplayTag
     ),
     builtin_entry!(
         "ReticleTag",
         "Reticle Tag",
         UiHud,
+        Both,
         ae_plugin_api::ReticleTag
     ),
 ];
@@ -431,6 +537,16 @@ pub fn find_builtin_component(type_name: &str) -> Option<&'static BuiltinCompone
     BUILTIN_COMPONENTS
         .iter()
         .find(|e| e.component_name == type_name)
+}
+
+/// Returns `true` if `type_name` should be displayed in 2D editor menus and inspector cards.
+#[inline]
+#[must_use]
+pub fn is_component_visible_in_2d(type_name: &str) -> bool {
+    match type_name {
+        "ModelMesh" => false,
+        other => find_builtin_component(other).is_none_or(|spec| spec.is_visible_in_mode(true)),
+    }
 }
 
 #[cfg(test)]
@@ -541,5 +657,30 @@ mod tests {
         );
         assert!(find_builtin_component("").is_none());
         assert!(find_builtin_component("DoesNotExist").is_none());
+    }
+
+    #[test]
+    fn test_component_dimension_visibility_2d_vs_3d() {
+        for spec in BUILTIN_COMPONENTS {
+            assert!(
+                spec.is_visible_in_mode(false),
+                "3D mode must preserve every component including 2D mechanics: {}",
+                spec.component_name
+            );
+        }
+        assert!(!is_component_visible_in_2d("RigidBody"));
+        assert!(!is_component_visible_in_2d("Collider"));
+        assert!(!is_component_visible_in_2d("CharacterController"));
+        assert!(!is_component_visible_in_2d("Light"));
+        assert!(!is_component_visible_in_2d("ModelId"));
+        assert!(!is_component_visible_in_2d("Shape"));
+        assert!(!is_component_visible_in_2d("AnimationPlayer"));
+
+        assert!(is_component_visible_in_2d("Collider2D"));
+        assert!(is_component_visible_in_2d("RigidBody2D"));
+        assert!(is_component_visible_in_2d("CharacterController2D"));
+        assert!(is_component_visible_in_2d("CameraRig"));
+        assert!(is_component_visible_in_2d("AudioSource"));
+        assert!(is_component_visible_in_2d("CustomScriptComponent"));
     }
 }

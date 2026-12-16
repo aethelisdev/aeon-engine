@@ -50,6 +50,7 @@ impl InspectorPanelState {
                     Some(&InspectorScriptCtx {
                         is_editing: ctx.data.is_editing,
                         is_play_paused: ctx.data.scripting.status.is_play_paused,
+                        is_2d_mode: ctx.data.is_2d_mode,
                         snapshots: ctx.data.scripting.entity_scripts,
                     }),
                     ctx.data.physics_2d.settings,
@@ -70,6 +71,7 @@ fn entity_display_name(world: &ae_ecs::World, entity: ae_ecs::Entity) -> String 
 struct InspectorScriptCtx<'a> {
     is_editing: bool,
     is_play_paused: bool,
+    is_2d_mode: bool,
     snapshots: &'a [ae_scripting::EntityScriptAttachmentSnapshot],
 }
 
@@ -161,7 +163,13 @@ fn render_inspected_entity(
     );
     emit_opt(
         action_bus,
-        add_menu::draw_add_component_menu(scope, world, Some(entity)).1,
+        add_menu::draw_add_component_menu_for_mode(
+            scope,
+            world,
+            Some(entity),
+            script_ctx.is_some_and(|c| c.is_2d_mode),
+        )
+        .1,
     );
     color_picker_popup::build_color_picker_popup(scope, world, Some(entity), action_bus);
 }
@@ -175,7 +183,13 @@ fn render_inspector_cards(
     physics_2d_settings: Option<&ae_plugin_api::Physics2DSettings>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    render_primary_cards(scope, world, entity, action_bus);
+    render_primary_cards_for_mode(
+        scope,
+        world,
+        entity,
+        script_ctx.is_some_and(|c| c.is_2d_mode),
+        action_bus,
+    );
     render_script_stack_slot(scope, world, entity, script_ctx, action_bus);
     scope.with_id("Collider2D", |card_scope| {
         super::components::draw_collider_2d_card_with_settings(
@@ -190,7 +204,13 @@ fn render_inspector_cards(
         action_bus,
         header::component_delete_action(scope, entity, "Collider2D"),
     );
-    render_registry_cards(scope, world, entity, action_bus);
+    render_registry_cards_for_mode(
+        scope,
+        world,
+        entity,
+        script_ctx.is_some_and(|c| c.is_2d_mode),
+        action_bus,
+    );
     emit_opt(
         action_bus,
         super::components::hierarchy::draw_parent_card_if_present(scope, world, entity),
@@ -223,11 +243,13 @@ fn render_script_stack_slot(
     );
 }
 
-/// Renders the primary transform or UI layout card followed by the appearance card.
-pub fn render_primary_cards(
+/// Renders the primary transform or UI layout card followed by the appearance card,
+/// hiding 3D transform axes and 3D `Appearance` fallback card when `is_2d_mode` is `true`.
+pub fn render_primary_cards_for_mode(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
+    is_2d_mode: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     if world.has::<ae_plugin_api::UiElement>(entity) {
@@ -237,12 +259,24 @@ pub fn render_primary_cards(
             header::component_delete_action(scope, entity, ui_transform::UI_ELEMENT_COMPONENT_NAME),
         );
     } else {
-        transform::build_transform_card(scope, world, entity, action_bus);
-        emit_opt(
-            action_bus,
-            appearance::build_appearance_card(scope, world, entity),
-        );
+        transform::build_transform_card_for_mode(scope, world, entity, is_2d_mode, action_bus);
+        if !is_2d_mode {
+            emit_opt(
+                action_bus,
+                appearance::build_appearance_card(scope, world, entity),
+            );
+        }
     }
+}
+
+/// Renders the primary transform or UI layout card followed by the appearance card.
+pub fn render_primary_cards(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    render_primary_cards_for_mode(scope, world, entity, false, action_bus);
 }
 
 /// Built-in component inspector card descriptor pairing canonical component name with its pure render function.
@@ -437,6 +471,55 @@ const BUILTIN_COMPONENT_CARDS: [BuiltinComponentCard; 43] = [
     },
 ];
 
+fn render_registry_card_for_mode(
+    card: &BuiltinComponentCard,
+    card_scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    is_2d_mode: bool,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    match card.name {
+        "CameraRig" => {
+            super::components::draw_camera_rig_card_for_mode(
+                card_scope, world, entity, is_2d_mode, action_bus,
+            );
+        }
+        "AudioSource" => {
+            super::components::draw_audio_source_card_for_mode(
+                card_scope, world, entity, is_2d_mode, action_bus,
+            );
+        }
+        _ => (card.draw)(card_scope, world, entity, action_bus),
+    }
+}
+
+/// Renders all non-hierarchy component inspector cards for the active editor dimension (`is_2d_mode`).
+///
+/// In 2D mode, 3D-only component cards are omitted; in 3D mode, all component cards remain available.
+pub fn render_registry_cards_for_mode(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    is_2d_mode: bool,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    BUILTIN_COMPONENT_CARDS
+        .iter()
+        .filter(|card| !is_2d_mode || ae_scene::is_component_visible_in_2d(card.name))
+        .for_each(|card| {
+            scope.with_id(card.name, |card_scope| {
+                render_registry_card_for_mode(
+                    card, card_scope, world, entity, is_2d_mode, action_bus,
+                );
+            });
+            emit_opt(
+                action_bus,
+                header::component_delete_action(scope, entity, card.name),
+            );
+        });
+}
+
 /// Renders all non-hierarchy component inspector cards via a direct pure function pipeline
 /// and emits card edit or remove actions directly onto `action_bus`.
 pub fn render_registry_cards(
@@ -445,15 +528,7 @@ pub fn render_registry_cards(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    BUILTIN_COMPONENT_CARDS.iter().for_each(|card| {
-        scope.with_id(card.name, |card_scope| {
-            (card.draw)(card_scope, world, entity, action_bus);
-        });
-        emit_opt(
-            action_bus,
-            header::component_delete_action(scope, entity, card.name),
-        );
-    });
+    render_registry_cards_for_mode(scope, world, entity, false, action_bus);
 }
 
 /// Renders the empty state placeholder when no entity is selected in the editor,

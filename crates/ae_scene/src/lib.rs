@@ -23,7 +23,8 @@ pub use autosave::{
     EditorAutosaveState, resolve_autosave_target, write_autosave_if_changed,
 };
 pub use builtin_components::{
-    BUILTIN_COMPONENTS, BuiltinComponentCategory, BuiltinComponentSpec, find_builtin_component,
+    BUILTIN_COMPONENTS, BuiltinComponentCategory, BuiltinComponentSpec, ComponentDimensionScope,
+    find_builtin_component, is_component_visible_in_2d,
 };
 pub use defaults::{spawn_default_2d_scene, spawn_default_3d_scene};
 pub use loader::{

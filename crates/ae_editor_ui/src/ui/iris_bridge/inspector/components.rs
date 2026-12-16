@@ -20,7 +20,9 @@ pub mod sprite_renderer;
 pub mod ui_canvas;
 
 pub use animation::draw_animation_player_card;
-pub use audio::{draw_audio_listener_card, draw_audio_source_card};
+pub use audio::{
+    draw_audio_listener_card, draw_audio_source_card, draw_audio_source_card_for_mode,
+};
 pub use character::{draw_character_controller_card, draw_player_tag_card};
 pub use gameplay::{
     draw_character_action_card, draw_destructible_target_card, draw_moving_platform_card,
@@ -36,8 +38,8 @@ pub use physics_2d::{
     draw_velocity_2d_card,
 };
 pub use rendering::{
-    draw_camera_rig_card, draw_emissive_card, draw_light_card, draw_model_mesh_card,
-    draw_shape_card,
+    draw_camera_rig_card, draw_camera_rig_card_for_mode, draw_emissive_card, draw_light_card,
+    draw_model_mesh_card, draw_shape_card,
 };
 pub use scripting::{ScriptStackUiContext, draw_script_stack_card, draw_script_tag_card};
 pub use sprite_renderer::draw_sprite_renderer_card;

@@ -10,6 +10,92 @@ use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
+/// Intermediate 2D-only Transform draft binding planar `Position`, Z-axis rotation angle, and `Scale`.
+///
+/// Preserves existing `Position.z` and `Scale.z` when applying edits back onto 3D ECS components.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Transform2DDraft {
+    pos: [f32; 2],
+    angle_deg: f32,
+    scale: [f32; 2],
+}
+
+#[inline]
+fn quat_to_z_deg(rot: &ae_plugin_api::Rotation) -> f32 {
+    if rot.z.is_finite() && rot.w.is_finite() {
+        (2.0 * rot.z.atan2(rot.w)).to_degrees()
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn z_deg_to_quat(angle_deg: f32) -> ae_plugin_api::Rotation {
+    ae_plugin_api::Rotation {
+        x: 0.0,
+        y: 0.0,
+        z: ((if angle_deg.is_finite() {
+            angle_deg
+        } else {
+            0.0
+        })
+        .to_radians()
+            * 0.5)
+            .sin(),
+        w: ((if angle_deg.is_finite() {
+            angle_deg
+        } else {
+            0.0
+        })
+        .to_radians()
+            * 0.5)
+            .cos(),
+    }
+}
+
+impl Transform2DDraft {
+    #[inline]
+    fn from_ecs(
+        pos: &ae_plugin_api::Position,
+        rot: &ae_plugin_api::Rotation,
+        scale: &ae_plugin_api::Scale,
+    ) -> Self {
+        Self {
+            pos: [pos.x, pos.y],
+            angle_deg: quat_to_z_deg(rot),
+            scale: [scale.x, scale.y],
+        }
+    }
+
+    #[inline]
+    fn to_position(self, z: f32) -> ae_plugin_api::Position {
+        ae_plugin_api::Position::new(self.pos[0], self.pos[1], z)
+    }
+
+    #[inline]
+    fn to_rotation(self) -> ae_plugin_api::Rotation {
+        z_deg_to_quat(self.angle_deg)
+    }
+
+    #[inline]
+    fn to_scale(self, z: f32) -> ae_plugin_api::Scale {
+        ae_plugin_api::Scale::new(self.scale[0], self.scale[1], z)
+    }
+}
+
+fn draw_transform_2d_draft_card(scope: &mut UiScope<'_>, draft: &mut Transform2DDraft) {
+    scope.card_named("TransformCard", "📐 Transform", |card| {
+        card.prop_vec2_xy("Position", &mut draft.pos, 0.1);
+        card.prop_f32(
+            "Rotation (deg):",
+            &mut draft.angle_deg,
+            -3600.0..=3600.0,
+            0.5,
+        );
+        card.prop_vec2_xy("Scale", &mut draft.scale, 0.01);
+    });
+}
+
 /// Renders the `📐 Transform` card declaratively by mutating `Position`, `Rotation`, and `Scale` in-place
 /// without intermediate `let` variables or heap allocations.
 pub fn draw_transform_card(
@@ -40,6 +126,109 @@ pub fn draw_transform_card(
             Some([1.0, 1.0, 1.0]),
         );
     });
+}
+
+/// Renders the `📐 Transform` card declaratively from read-only ECS inspection, emitting
+/// [`EngineUiAction::ModifyComponent`] during continuous drags and
+/// [`EngineUiAction::CommitComponentModify`] upon commit via [`super::component_edit`].
+///
+/// When `is_2d_mode` is `true`, exposes only planar 2D `Position (X/Y)`, Z-axis `Rotation (deg)`,
+/// and planar `Scale (X/Y)` while leaving `Z` depth/scale values intact.
+pub fn build_transform_card_for_mode(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    is_2d_mode: bool,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    if is_2d_mode {
+        build_transform_2d_card(scope, world, entity, action_bus);
+    } else {
+        build_transform_card(scope, world, entity, action_bus);
+    }
+}
+
+fn build_transform_2d_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    world
+        .inspect::<ae_plugin_api::Position, _>(entity, |p| {
+            world
+                .inspect::<ae_plugin_api::Rotation, _>(entity, |r| {
+                    world
+                        .inspect::<ae_plugin_api::Scale, _>(entity, |s| {
+                            scope.edit_snapshot_committed_with(
+                                action_bus,
+                                scope.tag_for("TransformCard") ^ entity.to_bits().get(),
+                                &(*p, *r, *s, Transform2DDraft::from_ecs(p, r, s)),
+                                |card_scope, _, (_, _, _, draft)| {
+                                    draw_transform_2d_draft_card(card_scope, draft);
+                                },
+                                |bus, (op, _or, _os, orig_d), (_, _, os_ref, new_d)| {
+                                    if new_d.pos != orig_d.pos {
+                                        super::component_edit::emit_component_modify(
+                                            entity,
+                                            "Position",
+                                            &new_d.to_position(op.z),
+                                            bus,
+                                        );
+                                    }
+                                    if (new_d.angle_deg - orig_d.angle_deg).abs() > 1e-4 {
+                                        super::component_edit::emit_component_modify(
+                                            entity,
+                                            "Rotation",
+                                            &new_d.to_rotation(),
+                                            bus,
+                                        );
+                                    }
+                                    if new_d.scale != orig_d.scale {
+                                        super::component_edit::emit_component_modify(
+                                            entity,
+                                            "Scale",
+                                            &new_d.to_scale(os_ref.z),
+                                            bus,
+                                        );
+                                    }
+                                },
+                                |bus, (op, or, os, orig_d), (_, _, _, new_d)| {
+                                    if new_d.pos != orig_d.pos {
+                                        super::component_edit::emit_component_commit(
+                                            entity,
+                                            "Position",
+                                            &op,
+                                            &new_d.to_position(op.z),
+                                            bus,
+                                        );
+                                    }
+                                    if (new_d.angle_deg - orig_d.angle_deg).abs() > 1e-4 {
+                                        super::component_edit::emit_component_commit(
+                                            entity,
+                                            "Rotation",
+                                            &or,
+                                            &new_d.to_rotation(),
+                                            bus,
+                                        );
+                                    }
+                                    if new_d.scale != orig_d.scale {
+                                        super::component_edit::emit_component_commit(
+                                            entity,
+                                            "Scale",
+                                            &os,
+                                            &new_d.to_scale(os.z),
+                                            bus,
+                                        );
+                                    }
+                                },
+                            );
+                        })
+                        .ok();
+                })
+                .ok();
+        })
+        .ok();
 }
 
 /// Renders the `📐 Transform` card declaratively from read-only ECS inspection, emitting
@@ -374,5 +563,36 @@ mod tests {
             &mut scale,
         );
         assert_eq!(scale, Scale::one());
+    }
+
+    #[test]
+    fn test_build_transform_2d_card_renders_only_planar_axes_and_handles_nan_rot() {
+        let mut world = ae_ecs::World::new();
+        let entity = world.spawn((
+            Position::new(4.0, -2.0, -1.0),
+            Rotation {
+                x: 0.0,
+                y: 0.0,
+                z: f32::NAN,
+                w: 1.0,
+            },
+            Scale::new(2.0, 3.0, 1.0),
+        ));
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("Root node");
+        let mut scope = UiScope::new(&mut tree, root);
+        let mut bus = ActionBus::new();
+
+        build_transform_card_for_mode(&mut scope, &world, entity, true, &mut bus);
+        assert!(tree.has_node_named("TransformCard"));
+        assert!(tree.has_node_named("NumBox_Position_X"));
+        assert!(tree.has_node_named("NumBox_Position_Y"));
+        assert!(!tree.has_node_named("NumBox_Position_Z"));
+        assert!(!tree.has_node_named("NumBox_Rotation_X"));
+        assert!(!tree.has_node_named("NumBox_Rotation_Y"));
+        assert!(!tree.has_node_named("NumBox_Rotation_Z"));
+        assert!(tree.has_node_named("NumBox_Scale_X"));
+        assert!(tree.has_node_named("NumBox_Scale_Y"));
+        assert!(!tree.has_node_named("NumBox_Scale_Z"));
     }
 }
