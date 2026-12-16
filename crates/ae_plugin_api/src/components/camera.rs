@@ -36,6 +36,18 @@ pub enum CameraFollowMode {
     Manual,
 }
 
+fn default_bounds_min() -> [f32; 2] {
+    [-1000.0, -1000.0]
+}
+
+fn default_bounds_max() -> [f32; 2] {
+    [1000.0, 1000.0]
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// Attachable ECS camera configuration component driving Play-mode viewport behavior.
 ///
 /// When an active `CameraRig` (`is_active == true`) exists in the world, Play-mode camera
@@ -50,7 +62,7 @@ pub struct CameraRig {
     pub projection: CameraProjectionMode,
     /// Vertical field of view in degrees when using Perspective projection.
     pub fov_y: f32,
-    /// Vertical orthographic half-extent scale when using Orthographic projection.
+    /// Vertical orthographic half-extent when using Orthographic projection.
     pub ortho_scale: f32,
     /// Near clipping plane distance.
     pub z_near: f32,
@@ -72,6 +84,21 @@ pub struct CameraRig {
     pub follow_player: bool,
     /// Whether Play mode should lock the OS cursor for mouselook when this rig is active.
     pub lock_cursor: bool,
+    /// Planar `[x, y]` half-extents around camera center where target motion does not pull the camera (`0.0` disables).
+    #[serde(default)]
+    pub deadzone_half_extents: [f32; 2],
+    /// Clamps planar camera XY inside [`Self::bounds_min`]..=[`Self::bounds_max`] when `true`.
+    #[serde(default)]
+    pub bounds_enabled: bool,
+    /// Minimum planar world coordinate `[min_x, min_y]` for [`CameraFollowMode::PlanarFollow`].
+    #[serde(default = "default_bounds_min")]
+    pub bounds_min: [f32; 2],
+    /// Maximum planar world coordinate `[max_x, max_y]` for [`CameraFollowMode::PlanarFollow`].
+    #[serde(default = "default_bounds_max")]
+    pub bounds_max: [f32; 2],
+    /// Shrinks bounds by orthographic half-viewport extents so screen edges never leave the level bounds.
+    #[serde(default = "default_true")]
+    pub bounds_clamp_viewport: bool,
 }
 
 impl Default for CameraRig {
@@ -92,6 +119,11 @@ impl Default for CameraRig {
             smooth_speed: 0.0,
             follow_player: true,
             lock_cursor: true,
+            deadzone_half_extents: [0.0, 0.0],
+            bounds_enabled: false,
+            bounds_min: default_bounds_min(),
+            bounds_max: default_bounds_max(),
+            bounds_clamp_viewport: true,
         }
     }
 }

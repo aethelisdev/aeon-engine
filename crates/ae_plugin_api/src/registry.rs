@@ -12,6 +12,25 @@ use serde::Deserialize;
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
+struct CameraRigV1 {
+    is_active: bool,
+    mode: crate::CameraFollowMode,
+    projection: crate::CameraProjectionMode,
+    fov_y: f32,
+    ortho_scale: f32,
+    z_near: f32,
+    z_far: f32,
+    arm_distance: f32,
+    target_offset: [f32; 3],
+    follow_offset: [f32; 3],
+    sensitivity_scale: f32,
+    max_pitch_deg: f32,
+    smooth_speed: f32,
+    follow_player: bool,
+    lock_cursor: bool,
+}
+
+#[derive(Deserialize)]
 struct SpriteRendererV1 {
     texture: Option<crate::AssetHandle>,
     uv_rect: [f32; 4],
@@ -70,7 +89,28 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
         "CharacterController",
         CharacterController::default,
     );
-    registry.register_with_default::<CameraRig>("CameraRig", CameraRig::default);
+    registry.register_handler(
+        TypedComponentHandler::<CameraRig>::with_default("CameraRig", CameraRig::default)
+            .with_schema_version(2)
+            .with_migration::<CameraRigV1>(1, |v1| CameraRig {
+                is_active: v1.is_active,
+                mode: v1.mode,
+                projection: v1.projection,
+                fov_y: v1.fov_y,
+                ortho_scale: v1.ortho_scale,
+                z_near: v1.z_near,
+                z_far: v1.z_far,
+                arm_distance: v1.arm_distance,
+                target_offset: v1.target_offset,
+                follow_offset: v1.follow_offset,
+                sensitivity_scale: v1.sensitivity_scale,
+                max_pitch_deg: v1.max_pitch_deg,
+                smooth_speed: v1.smooth_speed,
+                follow_player: v1.follow_player,
+                lock_cursor: v1.lock_cursor,
+                ..Default::default()
+            }),
+    );
     registry.register_with_default::<PlayerTag>("PlayerTag", PlayerTag::default);
     registry.register_with_default::<BoundingRadius>("BoundingRadius", BoundingRadius::default);
     registry.register_with_default::<BoundingBox>("BoundingBox", BoundingBox::default);
@@ -544,5 +584,65 @@ mod tests {
             assert!(handler.remove_component(&mut dst, dst_ent));
             assert!(!handler.has_component(&dst, dst_ent));
         }
+    }
+
+    #[test]
+    fn test_camera_rig_v1_migrates_to_v2_cleanly() {
+        #[derive(serde::Serialize)]
+        struct LegacyRigV1 {
+            is_active: bool,
+            mode: crate::CameraFollowMode,
+            projection: crate::CameraProjectionMode,
+            fov_y: f32,
+            ortho_scale: f32,
+            z_near: f32,
+            z_far: f32,
+            arm_distance: f32,
+            target_offset: [f32; 3],
+            follow_offset: [f32; 3],
+            sensitivity_scale: f32,
+            max_pitch_deg: f32,
+            smooth_speed: f32,
+            follow_player: bool,
+            lock_cursor: bool,
+        }
+        let legacy = LegacyRigV1 {
+            is_active: true,
+            mode: crate::CameraFollowMode::PlanarFollow,
+            projection: crate::CameraProjectionMode::Orthographic,
+            fov_y: 45.0,
+            ortho_scale: 14.0,
+            z_near: 0.1,
+            z_far: 500.0,
+            arm_distance: 6.0,
+            target_offset: [0.0, 0.0, 0.0],
+            follow_offset: [0.0, 1.0, 10.0],
+            sensitivity_scale: 1.0,
+            max_pitch_deg: 75.0,
+            smooth_speed: 6.0,
+            follow_player: true,
+            lock_cursor: false,
+        };
+        let bytes = postcard::to_allocvec(&legacy).expect("serialize legacy v1 CameraRig");
+        let handler = engine_component_registry()
+            .get_by_name("CameraRig")
+            .expect("CameraRig registered");
+        let mut world = World::new();
+        let ent = world.spawn(());
+        handler
+            .apply_versioned(&mut world, ent, 1, &bytes)
+            .expect("migrate v1 -> v2");
+        let rig = world
+            .get_copied::<crate::CameraRig>(ent)
+            .expect("CameraRig present");
+        assert_eq!(rig.mode, crate::CameraFollowMode::PlanarFollow);
+        assert_eq!(rig.ortho_scale, 14.0);
+        assert!(!rig.bounds_enabled);
+        assert_eq!(rig.deadzone_half_extents, [0.0, 0.0]);
+        assert!(
+            handler
+                .apply_versioned(&mut world, ent, 1, &[0xFF])
+                .is_err()
+        );
     }
 }

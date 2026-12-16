@@ -229,20 +229,27 @@ fn apply_planar_follow(
         return;
     };
 
-    let desired_pos = Point3::new(
-        base.x + rig.follow_offset[0],
-        base.y + rig.follow_offset[1],
-        base.z + rig.follow_offset[2],
+    let raw_target = [base.x + rig.follow_offset[0], base.y + rig.follow_offset[1]];
+    let target_xy = apply_planar_deadzone(
+        [camera.position.x, camera.position.y],
+        raw_target,
+        rig.deadzone_half_extents,
     );
+    let desired_z = base.z + rig.follow_offset[2];
     let alpha = if rig.smooth_speed > 0.0 && dt > 0.0 && dt.is_finite() {
         (1.0 - (-rig.smooth_speed * dt).exp()).clamp(0.0, 1.0)
     } else {
         1.0
     };
+    let next_xy = [
+        camera.position.x + (target_xy[0] - camera.position.x) * alpha,
+        camera.position.y + (target_xy[1] - camera.position.y) * alpha,
+    ];
+    let clamped_xy = clamp_planar_bounds(next_xy, rig, camera);
     camera.position = Point3::new(
-        camera.position.x + (desired_pos.x - camera.position.x) * alpha,
-        camera.position.y + (desired_pos.y - camera.position.y) * alpha,
-        camera.position.z + (desired_pos.z - camera.position.z) * alpha,
+        clamped_xy[0],
+        clamped_xy[1],
+        camera.position.z + (desired_z - camera.position.z) * alpha,
     );
 
     if camera.mode == ProjectionMode::Orthographic {
@@ -264,6 +271,65 @@ fn apply_planar_follow(
         }
         camera.target = look_at;
     }
+}
+
+fn resolve_deadzone_axis(cam: f32, target: f32, half_dz: f32) -> f32 {
+    if !cam.is_finite() || !target.is_finite() || !half_dz.is_finite() || half_dz <= 0.0 {
+        return target;
+    }
+    let delta = target - cam;
+    if delta > half_dz {
+        target - half_dz
+    } else if delta < -half_dz {
+        target + half_dz
+    } else {
+        cam
+    }
+}
+
+fn apply_planar_deadzone(cam_xy: [f32; 2], target_xy: [f32; 2], half_dz: [f32; 2]) -> [f32; 2] {
+    [
+        resolve_deadzone_axis(cam_xy[0], target_xy[0], half_dz[0]),
+        resolve_deadzone_axis(cam_xy[1], target_xy[1], half_dz[1]),
+    ]
+}
+
+fn clamp_bounds_axis(val: f32, raw_min: f32, raw_max: f32, half_view: f32) -> f32 {
+    if !val.is_finite() || !raw_min.is_finite() || !raw_max.is_finite() {
+        return val;
+    }
+    let lo = raw_min.min(raw_max);
+    let hi = raw_min.max(raw_max);
+    let margin = if half_view.is_finite() && half_view > 0.0 {
+        half_view
+    } else {
+        0.0
+    };
+    let eff_lo = lo + margin;
+    let eff_hi = hi - margin;
+    if eff_lo >= eff_hi {
+        (lo + hi) * 0.5
+    } else {
+        val.clamp(eff_lo, eff_hi)
+    }
+}
+
+fn clamp_planar_bounds(pos_xy: [f32; 2], rig: &CameraRig, camera: &Camera) -> [f32; 2] {
+    if !rig.bounds_enabled {
+        return pos_xy;
+    }
+    let (half_w, half_h) =
+        if camera.mode == ProjectionMode::Orthographic && rig.bounds_clamp_viewport {
+            let hh = camera.ortho_scale.max(0.0001) * 0.5;
+            let hw = hh * camera.aspect.max(0.0001);
+            (hw, hh)
+        } else {
+            (0.0, 0.0)
+        };
+    [
+        clamp_bounds_axis(pos_xy[0], rig.bounds_min[0], rig.bounds_max[0], half_w),
+        clamp_bounds_axis(pos_xy[1], rig.bounds_min[1], rig.bounds_max[1], half_h),
+    ]
 }
 
 fn apply_look_deltas(
@@ -505,5 +571,122 @@ mod tests {
         assert!(!out_manual.wants_cursor_lock);
         assert_eq!(camera.position, prev_pos);
         assert_eq!(delta, (5.0, -3.0));
+    }
+
+    #[test]
+    fn test_planar_follow_deadzone_and_viewport_clamped_bounds() {
+        let mut world = ae_ecs::World::new();
+        let player = world.spawn((
+            PlayerTag,
+            Position::new(1.0, 0.5, 0.0),
+            CameraRig {
+                mode: CameraFollowMode::PlanarFollow,
+                projection: CameraProjectionMode::Orthographic,
+                ortho_scale: 10.0, // half_h = 5.0, half_w = 5.0 * (16/9) = 8.888...
+                deadzone_half_extents: [2.0, 1.5],
+                bounds_enabled: true,
+                bounds_min: [-20.0, -10.0],
+                bounds_max: [20.0, 10.0],
+                bounds_clamp_viewport: true,
+                smooth_speed: 0.0,
+                ..Default::default()
+            },
+        ));
+
+        let mut camera = make_test_camera(ProjectionMode::Orthographic);
+        camera.aspect = 1.6; // half_w = 5.0 * 1.6 = 8.0, eff_x in [-12, 12], eff_y in [-5, 5]
+        camera.position = Point3::new(0.0, 0.0, 10.0);
+        let mut delta = (0.0, 0.0);
+
+        // Inside deadzone ([1.0, 0.5] within +-2.0, +-1.5): camera holds steady at (0, 0).
+        let _ = update_play_camera(
+            &mut world,
+            &mut camera,
+            &mut delta,
+            FollowCameraConfig::default(),
+            0.016,
+        );
+        assert!((camera.position.x - 0.0).abs() < 1e-5);
+        assert!((camera.position.y - 0.0).abs() < 1e-5);
+
+        // Outside deadzone (+X = 5.0 -> pulls camera to 5.0 - 2.0 = 3.0).
+        world
+            .mutate::<Position, _>(player, |p| p.x = 5.0)
+            .expect("mutate pos");
+        let _ = update_play_camera(
+            &mut world,
+            &mut camera,
+            &mut delta,
+            FollowCameraConfig::default(),
+            0.016,
+        );
+        assert!((camera.position.x - 3.0).abs() < 1e-5);
+
+        // Beyond world bounds (+X = 30.0 -> clamped to 20.0 - 8.0 = 12.0; -Y = -20.0 -> -5.0).
+        world
+            .mutate::<Position, _>(player, |p| {
+                p.x = 30.0;
+                p.y = -20.0;
+            })
+            .expect("mutate pos");
+        let _ = update_play_camera(
+            &mut world,
+            &mut camera,
+            &mut delta,
+            FollowCameraConfig::default(),
+            0.016,
+        );
+        assert!((camera.position.x - 12.0).abs() < 1e-5);
+        assert!((camera.position.y + 5.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_planar_follow_narrow_inverted_and_non_finite_bounds_remain_safe() {
+        let mut world = ae_ecs::World::new();
+        let player = world.spawn((
+            PlayerTag,
+            Position::new(100.0, 4.0, 0.0),
+            CameraRig {
+                mode: CameraFollowMode::PlanarFollow,
+                projection: CameraProjectionMode::Orthographic,
+                ortho_scale: 12.0, // half_h = 6.0 -> taller than bounds span [-4, 4]
+                bounds_enabled: true,
+                bounds_min: [15.0, 4.0], // intentionally inverted min/max
+                bounds_max: [5.0, -4.0], // width = 10.0 < 2*half_w -> centers at 10.0; y centers at 0.0
+                bounds_clamp_viewport: true,
+                ..Default::default()
+            },
+        ));
+        let mut camera = make_test_camera(ProjectionMode::Orthographic);
+        camera.aspect = 1.5;
+        let mut delta = (0.0, 0.0);
+
+        let _ = update_play_camera(
+            &mut world,
+            &mut camera,
+            &mut delta,
+            FollowCameraConfig::default(),
+            0.016,
+        );
+        assert!((camera.position.x - 10.0).abs() < 1e-5);
+        assert!((camera.position.y - 0.0).abs() < 1e-5);
+
+        // Negative: NaN bounds & negative deadzone do not produce NaN camera positions.
+        world
+            .mutate::<CameraRig, _>(player, |r| {
+                r.deadzone_half_extents = [-3.0, f32::NAN];
+                r.bounds_min = [f32::NAN, f32::NEG_INFINITY];
+            })
+            .expect("mutate rig");
+        let _ = update_play_camera(
+            &mut world,
+            &mut camera,
+            &mut delta,
+            FollowCameraConfig::default(),
+            0.016,
+        );
+        assert!(camera.position.x.is_finite() && camera.position.y.is_finite());
+        assert!((camera.position.x - 100.0).abs() < 1e-4);
+        assert!((camera.position.y - 4.0).abs() < 1e-4);
     }
 }

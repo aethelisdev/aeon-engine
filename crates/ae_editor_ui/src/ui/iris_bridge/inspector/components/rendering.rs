@@ -113,8 +113,53 @@ pub fn draw_camera_rig_card(
                 card.prop_f32("Smooth Speed:", &mut rig.smooth_speed, 0.0..=50.0, 0.2);
                 card.prop_checkbox("Follow Player", &mut rig.follow_player);
                 card.prop_checkbox("Lock Cursor", &mut rig.lock_cursor);
+                draw_camera_planar_bounds_fields(card, rig);
             });
         },
+    );
+}
+
+fn draw_camera_planar_bounds_fields(card: &mut UiScope<'_>, rig: &mut ae_plugin_api::CameraRig) {
+    card.prop_f32(
+        "Deadzone X:",
+        &mut rig.deadzone_half_extents[0],
+        0.0..=100.0,
+        0.05,
+    );
+    card.prop_f32(
+        "Deadzone Y:",
+        &mut rig.deadzone_half_extents[1],
+        0.0..=100.0,
+        0.05,
+    );
+    card.prop_checkbox("Bounds Enabled", &mut rig.bounds_enabled);
+    if !rig.bounds_enabled {
+        return;
+    }
+    card.prop_checkbox("Clamp Viewport", &mut rig.bounds_clamp_viewport);
+    card.prop_f32(
+        "Bounds Min X:",
+        &mut rig.bounds_min[0],
+        -10000.0..=10000.0,
+        0.5,
+    );
+    card.prop_f32(
+        "Bounds Min Y:",
+        &mut rig.bounds_min[1],
+        -10000.0..=10000.0,
+        0.5,
+    );
+    card.prop_f32(
+        "Bounds Max X:",
+        &mut rig.bounds_max[0],
+        -10000.0..=10000.0,
+        0.5,
+    );
+    card.prop_f32(
+        "Bounds Max Y:",
+        &mut rig.bounds_max[1],
+        -10000.0..=10000.0,
+        0.5,
     );
 }
 
