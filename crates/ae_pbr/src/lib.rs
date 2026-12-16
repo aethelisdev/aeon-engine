@@ -43,7 +43,7 @@ pub use morph_skin::{MorphSkinParamsUniform, MorphSkinPipeline};
 pub use pbr::ProbeCapturePipelines;
 pub use prepass::{PREPASS_NORMAL_FORMAT, PrepassPipelines, create_prepass_pipelines};
 pub use shadow_system::{ShadowCascadePass, ShadowSystem};
-pub use uniforms::SceneUniforms;
+pub use uniforms::{SceneUniforms, create_texture_bind_group_layout};
 pub use vertex::{
     INSTANCE_MATERIAL_INDEX_SIZE, INSTANCE_SIZE, Instance, InstanceMaterialIndex, PBR_DEPTH_FORMAT,
     RenderInstanceItem, sprite_vertex_buffer_layout, vertex_buffer_layout,
