@@ -8,7 +8,7 @@
 //! using pure declarative Taffy flexbox layout without manual pixel math.
 
 use super::cards::build_asset_grid_cards_scope;
-use super::chips::build_category_chips_scope;
+use super::chips::build_category_chips_scope_for_mode;
 use super::drag_overlay::build_asset_drag_overlays_scope;
 use super::footer::build_asset_footer_scope;
 use super::list::build_asset_list_table_scope;
@@ -128,7 +128,7 @@ fn build_assets_panel_view(
     actions: &mut Vec<AssetsPanelAction>,
 ) {
     build_asset_toolbar_scope(scope, asset_browser, view.search_input, actions);
-    build_category_chips_scope(scope, asset_browser.active_category, actions);
+    build_category_chips_scope_for_mode(scope, asset_browser.active_category, is_2d_mode, actions);
     build_assets_body_and_footer(
         scope,
         asset_browser,

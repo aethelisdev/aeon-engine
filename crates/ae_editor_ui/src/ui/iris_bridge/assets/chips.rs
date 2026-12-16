@@ -24,10 +24,12 @@ pub const CATEGORY_CHIPS: &[(AssetCategory, &str, f32)] = &[
     (AssetCategory::Data, "Data", 54.0),
 ];
 
-/// Declarative construction of the Category Filter Chips horizontal bar using [`UiScope`].
-pub fn build_category_chips_scope(
+/// Declarative construction of the Category Filter Chips horizontal bar for 2D or 3D mode,
+/// omitting the `3D Models` chip when `is_2d_mode` is `true` while leaving 3D mode untouched.
+pub fn build_category_chips_scope_for_mode(
     scope: &mut UiScope<'_>,
     active_cat: AssetCategory,
+    is_2d_mode: bool,
     actions: &mut Vec<AssetsPanelAction>,
 ) {
     scope.container_named(
@@ -41,7 +43,11 @@ pub fn build_category_chips_scope(
             .gap(6.0)
             .background(scope.theme().panel_bg),
         |row| {
-            for (idx, &(cat, label, width)) in CATEGORY_CHIPS.iter().enumerate() {
+            for (idx, &(cat, label, width)) in CATEGORY_CHIPS
+                .iter()
+                .enumerate()
+                .filter(|&(_, &(cat, _, _))| !is_2d_mode || cat != AssetCategory::Models3D)
+            {
                 row.add(
                     Chip::new(label)
                         .selected(active_category(row, active_cat) == cat)
@@ -55,6 +61,15 @@ pub fn build_category_chips_scope(
             }
         },
     );
+}
+
+/// Declarative construction of the Category Filter Chips horizontal bar using [`UiScope`].
+pub fn build_category_chips_scope(
+    scope: &mut UiScope<'_>,
+    active_cat: AssetCategory,
+    actions: &mut Vec<AssetsPanelAction>,
+) {
+    build_category_chips_scope_for_mode(scope, active_cat, false, actions);
 }
 
 #[inline]
@@ -171,5 +186,39 @@ mod tests {
             "Audio chip click must emit AssetsPanelAction::SelectCategory(AssetCategory::Audio), got: {:?}",
             click_actions
         );
+    }
+
+    #[test]
+    fn test_category_chips_2d_hides_3d_models_but_preserves_3d_mode() {
+        let mut tree_2d = UiTree::new();
+        let root_2d = tree_2d.create_root().expect("root 2d");
+        let mut actions_2d = Vec::new();
+        build_category_chips_scope_for_mode(
+            &mut UiScope::new(&mut tree_2d, root_2d),
+            AssetCategory::All,
+            true,
+            &mut actions_2d,
+        );
+        let texts_2d: Vec<&str> = tree_2d
+            .iter()
+            .filter_map(|(_, n)| n.text.as_deref())
+            .collect();
+        assert!(!texts_2d.contains(&"3D Models"));
+        assert!(texts_2d.contains(&"Textures"));
+
+        let mut tree_3d = UiTree::new();
+        let root_3d = tree_3d.create_root().expect("root 3d");
+        let mut actions_3d = Vec::new();
+        build_category_chips_scope_for_mode(
+            &mut UiScope::new(&mut tree_3d, root_3d),
+            AssetCategory::All,
+            false,
+            &mut actions_3d,
+        );
+        let texts_3d: Vec<&str> = tree_3d
+            .iter()
+            .filter_map(|(_, n)| n.text.as_deref())
+            .collect();
+        assert!(texts_3d.contains(&"3D Models"));
     }
 }
