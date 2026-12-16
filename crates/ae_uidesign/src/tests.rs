@@ -39,8 +39,6 @@ fn test_ui_element_type_labels_and_icons() {
         UiElementType::Slider,
         UiElementType::Checkbox,
         UiElementType::TextInput,
-        UiElementType::HealthBar,
-        UiElementType::ScoreDisplay,
     ];
     for t in types {
         assert!(!t.label().is_empty());
@@ -60,23 +58,12 @@ fn test_spawn_ui_element_all_types() {
     // 2. ProgressBar
     let ent = spawn_ui_element(&mut world, UiElementType::ProgressBar);
     assert!(world.has::<UiProgressBar>(ent));
-    assert!(!world.has::<PlayerHealthBarTag>(ent)); // Generic progress bar has no player tag
 
-    // 3. HealthBar
-    let ent = spawn_ui_element(&mut world, UiElementType::HealthBar);
-    assert!(world.has::<UiProgressBar>(ent));
-    assert!(world.has::<PlayerHealthBarTag>(ent)); // HUD preset has tag
-
-    // 4. Text
+    // 3. Text
     let ent = spawn_ui_element(&mut world, UiElementType::Text);
     assert!(world.has::<UiText>(ent));
 
-    // 5. ScoreDisplay
-    let ent = spawn_ui_element(&mut world, UiElementType::ScoreDisplay);
-    assert!(world.has::<UiText>(ent));
-    assert!(world.has::<ScoreDisplayTag>(ent));
-
-    // 6. Button
+    // 4. Button
     let ent = spawn_ui_element(&mut world, UiElementType::Button);
     assert!(world.has::<UiButton>(ent));
 

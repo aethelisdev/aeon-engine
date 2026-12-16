@@ -24,10 +24,6 @@ pub enum UiElementType {
     Checkbox,
     /// Single-line interactive text input field.
     TextInput,
-    /// HUD Preset: Player health gauge bound to gameplay events.
-    HealthBar,
-    /// HUD Preset: Gameplay score readout bound to score events.
-    ScoreDisplay,
 }
 
 impl UiElementType {
@@ -42,8 +38,6 @@ impl UiElementType {
             Self::Slider => "Numeric Slider",
             Self::Checkbox => "Toggle Checkbox",
             Self::TextInput => "Text Input Field",
-            Self::HealthBar => "Health Bar (Player Tag)",
-            Self::ScoreDisplay => "Score Display (Score Tag)",
         }
     }
 
@@ -58,8 +52,6 @@ impl UiElementType {
             Self::Slider => "🎚️",
             Self::Checkbox => "☑️",
             Self::TextInput => "📝",
-            Self::HealthBar => "❤️",
-            Self::ScoreDisplay => "⭐",
         }
     }
 }
