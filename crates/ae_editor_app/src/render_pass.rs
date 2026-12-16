@@ -191,20 +191,27 @@ impl EditorSession {
 
         self.sync_ui_telemetry();
 
-        let sprite_overlay = ae_app::prepare_2d_overlay(
+        let prepared_2d = ae_app::prepare_2d_overlays_with_grid(
             self.render.sprite_2d.as_mut(),
             &self.render.render_state,
             &self.core.world,
             &self.render.camera,
             &self.render.asset_manager,
-            render_enabled,
-            is_2d,
+            ae_app::Prepare2DOverlayOptions {
+                render_enabled,
+                is_2d,
+                grid_scale: (self.editor.grid_enabled && self.window.mode == EngineMode::Edit)
+                    .then_some(self.editor.snapping.grid_size),
+            },
         );
 
         let mut overlays: Vec<&dyn ae_renderer::render::OverlayRenderer> = Vec::new();
         let mut editor_overlays: Vec<&dyn ae_renderer::render::OverlayRenderer> = Vec::new();
-        if let Some(ref so) = sprite_overlay {
+        if let Some((ref so, ref grid_opt)) = prepared_2d {
             overlays.push(so);
+            if let Some(grid) = grid_opt {
+                overlays.push(grid);
+            }
         }
         if render_enabled && self.gizmos.debug.has_vertices() {
             overlays.push(&self.gizmos.debug);

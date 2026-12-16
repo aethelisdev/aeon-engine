@@ -40,8 +40,8 @@ pub use ae_2d_physics::{
     Physics2DWorld, PhysicsMaterial2DAsset, RigidBody2D, RigidBodyType2D, Velocity2D,
 };
 pub use ae_2d_render::{
-    Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatch,
-    SpriteBatcher, SpriteInstance, SpriteVertex,
+    Grid2DPipeline, Grid2DUniform, Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex,
+    Sprite2DPipeline, SpriteBatch, SpriteBatcher, SpriteInstance, SpriteVertex,
 };
 pub use ae_2d_skeleton::{
     Bone2D, BoneMask2D, BoneTrack2D, FabrikChain2D, MeshSkin2D, PoseBuffer2D, SkeletalClip2DAsset,
@@ -49,8 +49,8 @@ pub use ae_2d_skeleton::{
     TwoBoneIk2D,
 };
 pub use overlay::{
-    Sprite2DOverlay, Sprite2DSystem, collect_world_skinned_meshes, collect_world_sprites,
-    configure_2d_camera,
+    Grid2DOverlay, Sprite2DOverlay, Sprite2DSystem, collect_world_skinned_meshes,
+    collect_world_sprites, configure_2d_camera,
 };
 
 /// Convenient common imports for 2D development with Aeon Engine.

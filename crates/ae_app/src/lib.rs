@@ -48,7 +48,7 @@ pub use plugin::{AppPlugin, PluginRegistry};
 pub use plugin_group::{PluginGroup, PluginGroupBuilder};
 pub use plugins::DefaultCorePlugins;
 #[cfg(all(feature = "rendering", feature = "2d"))]
-pub use render_host::prepare_2d_overlay;
+pub use render_host::{Prepare2DOverlayOptions, prepare_2d_overlay, prepare_2d_overlays_with_grid};
 #[cfg(feature = "rendering")]
 pub use render_host::{PrepareSceneParams, PreparedRenderScene, RenderHost, empty_render_scene};
 pub use schedule::{AppPhase, AppSchedule, AppSystemFn};

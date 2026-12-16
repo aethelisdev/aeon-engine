@@ -7,7 +7,9 @@
 //! and resize logic between the editor host and standalone runtime executable.
 
 #[cfg(feature = "2d")]
-use ae_2d::{ActiveDimensionMode, Sprite2DOverlay, Sprite2DSystem, configure_2d_camera};
+use ae_2d::{
+    ActiveDimensionMode, Grid2DOverlay, Sprite2DOverlay, Sprite2DSystem, configure_2d_camera,
+};
 use ae_camera::Camera;
 use ae_core::Resources;
 use ae_core::events::DynamicEventBus;
@@ -81,6 +83,48 @@ pub struct PreparedRenderScene {
     pub scene_extract_ms: f32,
 }
 
+/// Options configuring 2D sprite and optional Edit-mode grid overlay preparation.
+#[cfg(feature = "2d")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Prepare2DOverlayOptions {
+    /// Whether active 2D rendering is enabled (`EngineModule::Render2D`).
+    pub render_enabled: bool,
+    /// Whether the active viewport is in 2D mode.
+    pub is_2d: bool,
+    /// Optional Edit-mode snap grid spacing; `None` omits the 2D XY grid overlay.
+    pub grid_scale: Option<f32>,
+}
+
+/// Prepares both the 2D sprite batch overlay and optional analytical XY viewport grid when enabled.
+///
+/// Taking `sprite_2d` separately keeps the mutable borrow disjoint from `render_state`, `camera`,
+/// and `asset_manager` during [`RenderState::render`].
+#[cfg(feature = "2d")]
+#[must_use]
+pub fn prepare_2d_overlays_with_grid<'a>(
+    sprite_2d: Option<&'a mut Sprite2DSystem>,
+    render_state: &RenderState,
+    world: &World,
+    camera: &Camera,
+    asset_manager: &'a AssetManager,
+    options: Prepare2DOverlayOptions,
+) -> Option<(Sprite2DOverlay<'a>, Option<Grid2DOverlay<'a>>)> {
+    (options.render_enabled && options.is_2d)
+        .then_some(())
+        .and_then(|()| {
+            sprite_2d.map(|sprite_sys| {
+                sprite_sys.prepare_overlays_with_grid(
+                    &render_state.device,
+                    &render_state.queue,
+                    world,
+                    camera,
+                    &asset_manager.textures,
+                    options.grid_scale,
+                )
+            })
+        })
+}
+
 /// Prepares the 2D instanced sprite batch overlay when `render_enabled && is_2d`.
 ///
 /// Taking `sprite_2d` separately keeps the mutable borrow disjoint from `render_state`, `camera`,
@@ -96,17 +140,19 @@ pub fn prepare_2d_overlay<'a>(
     render_enabled: bool,
     is_2d: bool,
 ) -> Option<Sprite2DOverlay<'a>> {
-    (render_enabled && is_2d).then_some(()).and_then(|()| {
-        sprite_2d.map(|sprite_sys| {
-            sprite_sys.prepare_overlay(
-                &render_state.device,
-                &render_state.queue,
-                world,
-                camera,
-                &asset_manager.textures,
-            )
-        })
-    })
+    prepare_2d_overlays_with_grid(
+        sprite_2d,
+        render_state,
+        world,
+        camera,
+        asset_manager,
+        Prepare2DOverlayOptions {
+            render_enabled,
+            is_2d,
+            grid_scale: None,
+        },
+    )
+    .map(|(sprites, _)| sprites)
 }
 
 impl RenderHost {

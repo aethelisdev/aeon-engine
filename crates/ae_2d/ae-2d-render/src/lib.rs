@@ -9,6 +9,7 @@
 //! - [`SpriteInstance`] & [`SpriteVertex`]: Memory-compact, GPU-aligned pod structs for zero-overhead quad submission.
 
 pub mod batcher;
+pub mod grid;
 pub mod instance;
 pub mod mesh_batcher;
 pub mod pipeline;
@@ -17,6 +18,7 @@ pub mod pipeline;
 mod tests;
 
 pub use batcher::{SpriteBatch, SpriteBatcher};
+pub use grid::{Grid2DPipeline, Grid2DUniform};
 pub use instance::{SpriteInstance, SpriteVertex};
 pub use mesh_batcher::{Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex};
 pub use pipeline::Sprite2DPipeline;

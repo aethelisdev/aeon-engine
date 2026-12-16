@@ -10,7 +10,8 @@ pub mod sprite_quads;
 
 use ae_2d_core::components::{SpriteRenderer, SpriteSortKey};
 use ae_2d_render::{
-    Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatcher, SpriteInstance,
+    Grid2DPipeline, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatcher,
+    SpriteInstance,
 };
 use ae_2d_skeleton::MeshSkin2D;
 use ae_camera::{Camera, ProjectionMode};
@@ -31,6 +32,8 @@ pub struct Sprite2DSystem {
     pub mesh_pipeline: Mesh2DPipeline,
     /// Zero-steady-state-allocation indexed triangle batcher for deformed 2D meshes.
     pub mesh_batcher: Mesh2DBatcher,
+    /// Analytical anti-aliased XY viewport grid pipeline rendered in Edit mode.
+    pub grid_pipeline: Grid2DPipeline,
     mesh_vertex_scratch: Vec<Mesh2DVertex>,
 }
 
@@ -42,11 +45,13 @@ impl Sprite2DSystem {
         let batcher = SpriteBatcher::new(device, queue, &pipeline);
         let mesh_pipeline = Mesh2DPipeline::new(device, format, None, 1);
         let mesh_batcher = Mesh2DBatcher::new(device, queue, &mesh_pipeline);
+        let grid_pipeline = Grid2DPipeline::new(device, format, None, 1);
         Self {
             pipeline,
             batcher,
             mesh_pipeline,
             mesh_batcher,
+            grid_pipeline,
             mesh_vertex_scratch: Vec::with_capacity(256),
         }
     }
@@ -62,15 +67,16 @@ impl Sprite2DSystem {
     }
 
     /// Collects visible ECS [`SpriteRenderer`] quads and [`MeshSkin2D`] triangulated meshes,
-    /// uploads GPU buffers, and builds a unified draw overlay.
-    pub fn prepare_overlay<'a>(
+    /// uploads GPU buffers, and builds unified sprite and optional analytical XY grid overlays.
+    pub fn prepare_overlays_with_grid<'a>(
         &'a mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         world: &World,
         camera: &Camera,
         textures: &'a AssetStorage<TextureAsset>,
-    ) -> Sprite2DOverlay<'a> {
+        grid_scale: Option<f32>,
+    ) -> (Sprite2DOverlay<'a>, Option<Grid2DOverlay<'a>>) {
         self.batcher.begin_frame();
         self.mesh_batcher.begin_frame();
         let view_proj = camera.build_view_projection_matrix();
@@ -80,13 +86,37 @@ impl Sprite2DSystem {
         collect_world_skinned_meshes(&mut self.mesh_batcher, world, &mut self.mesh_vertex_scratch);
         self.batcher.finish_and_upload(device, queue);
         self.mesh_batcher.finish_and_upload(device, queue);
-        Sprite2DOverlay {
-            pipeline: &self.pipeline,
-            batcher: &self.batcher,
-            mesh_pipeline: &self.mesh_pipeline,
-            mesh_batcher: &self.mesh_batcher,
-            textures,
-        }
+        let grid_overlay = grid_scale.map(|scale| {
+            let vp_cols: [[f32; 4]; 4] = view_proj.into();
+            self.grid_pipeline.update_uniform(queue, &vp_cols, scale);
+            Grid2DOverlay {
+                pipeline: &self.grid_pipeline,
+            }
+        });
+        (
+            Sprite2DOverlay {
+                pipeline: &self.pipeline,
+                batcher: &self.batcher,
+                mesh_pipeline: &self.mesh_pipeline,
+                mesh_batcher: &self.mesh_batcher,
+                textures,
+            },
+            grid_overlay,
+        )
+    }
+
+    /// Collects visible ECS [`SpriteRenderer`] quads and [`MeshSkin2D`] triangulated meshes,
+    /// uploads GPU buffers, and builds a unified draw overlay.
+    pub fn prepare_overlay<'a>(
+        &'a mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        world: &World,
+        camera: &Camera,
+        textures: &'a AssetStorage<TextureAsset>,
+    ) -> Sprite2DOverlay<'a> {
+        self.prepare_overlays_with_grid(device, queue, world, camera, textures, None)
+            .0
     }
 }
 
@@ -251,6 +281,17 @@ pub struct Sprite2DOverlay<'a> {
     mesh_pipeline: &'a Mesh2DPipeline,
     mesh_batcher: &'a Mesh2DBatcher,
     textures: &'a AssetStorage<TextureAsset>,
+}
+
+/// Overlay adapter drawing the analytical screen-space anti-aliased 2D XY viewport grid.
+pub struct Grid2DOverlay<'a> {
+    pipeline: &'a Grid2DPipeline,
+}
+
+impl OverlayRenderer for Grid2DOverlay<'_> {
+    fn draw_overlay<'b>(&'b self, _queue: &wgpu::Queue, pass: &mut wgpu::RenderPass<'b>) {
+        self.pipeline.render(pass);
+    }
 }
 
 impl OverlayRenderer for Sprite2DOverlay<'_> {
