@@ -290,6 +290,21 @@ macro_rules! aeon_query_catalog {
                 (i32, "ae_sprite_get_order_in_layer", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Sprite(HostSpriteQuery::GetOrderInLayer { entity_bits, out_ptr })),
                 (i32, "ae_sprite_get_uv_rect", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Sprite(HostSpriteQuery::GetUvRect { entity_bits, out_ptr })),
                 (i32, "ae_sprite_set_texture", (entity_bits: u64, ptr: i32, len: i32), HostWorldQuery::Sprite(HostSpriteQuery::SetTexture { entity_bits, ptr, len })),
+                (i32, "ae_ui_vm_get_bool", (vm_ptr: i32, vm_len: i32, prop_ptr: i32, prop_len: i32), HostWorldQuery::Ui(HostUiQuery::VmGetBool { vm_ptr, vm_len, prop_ptr, prop_len })),
+                (i32, "ae_ui_vm_get_int", (vm_ptr: i32, vm_len: i32, prop_ptr: i32, prop_len: i32, out_ptr: i32), HostWorldQuery::Ui(HostUiQuery::VmGetInt { vm_ptr, vm_len, prop_ptr, prop_len, out_ptr })),
+                (i32, "ae_ui_vm_get_float", (vm_ptr: i32, vm_len: i32, prop_ptr: i32, prop_len: i32, out_ptr: i32), HostWorldQuery::Ui(HostUiQuery::VmGetFloat { vm_ptr, vm_len, prop_ptr, prop_len, out_ptr })),
+                (i32, "ae_ui_vm_get_string", (vm_ptr: i32, vm_len: i32, prop_ptr: i32, prop_len: i32, out_ptr: i32, out_cap: i32), HostWorldQuery::Ui(HostUiQuery::VmGetString { vm_ptr, vm_len, prop_ptr, prop_len, out_ptr, out_cap })),
+                (i32, "ae_ui_vm_get_color", (vm_ptr: i32, vm_len: i32, prop_ptr: i32, prop_len: i32, out_ptr: i32), HostWorldQuery::Ui(HostUiQuery::VmGetColor { vm_ptr, vm_len, prop_ptr, prop_len, out_ptr })),
+                (i32, "ae_ui_vm_collection_len", (vm_ptr: i32, vm_len: i32, col_ptr: i32, col_len: i32), HostWorldQuery::Ui(HostUiQuery::VmCollectionLen { vm_ptr, vm_len, col_ptr, col_len })),
+                (i32, "ae_ui_flow_top", (out_ptr: i32, out_cap: i32), HostWorldQuery::Ui(HostUiQuery::FlowTop { out_ptr, out_cap })),
+                (i32, "ae_ui_flow_depth", (), HostWorldQuery::Ui(HostUiQuery::FlowDepth)),
+                (i32, "ae_ui_flow_is_open", (ptr: i32, len: i32), HostWorldQuery::Ui(HostUiQuery::FlowIsOpen { ptr, len })),
+                (u64, "ae_ui_focus_get", (player: u32), HostWorldQuery::Ui(HostUiQuery::FocusGet { player })),
+                (i32, "ae_ui_widget_get_bool", (entity_bits: u64, prop_ptr: i32, prop_len: i32), HostWorldQuery::Ui(HostUiQuery::WidgetGetBool { entity_bits, prop_ptr, prop_len })),
+                (i32, "ae_ui_widget_get_float", (entity_bits: u64, prop_ptr: i32, prop_len: i32, out_ptr: i32), HostWorldQuery::Ui(HostUiQuery::WidgetGetFloat { entity_bits, prop_ptr, prop_len, out_ptr })),
+                (i32, "ae_ui_widget_get_string", (entity_bits: u64, prop_ptr: i32, prop_len: i32, out_ptr: i32, out_cap: i32), HostWorldQuery::Ui(HostUiQuery::WidgetGetString { entity_bits, prop_ptr, prop_len, out_ptr, out_cap })),
+                (i32, "ae_ui_theme_get", (out_ptr: i32, out_cap: i32), HostWorldQuery::Ui(HostUiQuery::ThemeGet { out_ptr, out_cap })),
+                (i32, "ae_ui_locale_get", (out_ptr: i32, out_cap: i32), HostWorldQuery::Ui(HostUiQuery::LocaleGet { out_ptr, out_cap })),
             }
         )
     };
@@ -303,7 +318,7 @@ macro_rules! aeon_query_catalog_impl {
         queries { $( ($kind:ident, $name:literal, ($($arg:ident : $aty:ty),*), $query:expr) ),* $(,)? }
     ) => {{
         use $crate::host_dispatch::{
-            HostAnimatorQuery, HostPhysics2DQuery, HostSpriteQuery, HostWorldQuery,
+            HostAnimatorQuery, HostPhysics2DQuery, HostSpriteQuery, HostUiQuery, HostWorldQuery,
         };
         let l = $linker;
         $(
@@ -323,7 +338,7 @@ macro_rules! aeon_query_catalog_impl {
         queries { $( ($kind:ident, $name:literal, ($($arg:ident : $aty:ty),*), $query:expr) ),* $(,)? }
     ) => {{
         use $crate::host_dispatch::{
-            HostAnimatorQuery, HostPhysics2DQuery, HostSpriteQuery, HostWorldQuery,
+            HostAnimatorQuery, HostPhysics2DQuery, HostSpriteQuery, HostUiQuery, HostWorldQuery,
         };
         let l = $linker;
         $(

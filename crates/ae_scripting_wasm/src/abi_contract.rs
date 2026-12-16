@@ -64,6 +64,23 @@ pub const EXPORT_ON_STATE_ENTER: &str = "ae_on_state_enter";
 /// Animation export: state machine exit (`(entity: u64, layer_id: u32, state_id: u32, name_ptr: i32, name_len: i32)`).
 pub const EXPORT_ON_STATE_EXIT: &str = "ae_on_state_exit";
 
+/// UI export: button/interactive activation (`(entity: u64, target: u64)`).
+pub const EXPORT_ON_UI_CLICK: &str = "ae_on_ui_click";
+/// UI export: reflected value change (`(entity: u64, target: u64, prop_ptr: i32, prop_len: i32, val_ptr: i32, val_len: i32, float_val: f32)`).
+pub const EXPORT_ON_UI_VALUE_CHANGED: &str = "ae_on_ui_value_changed";
+/// UI export: text input submit (`(entity: u64, target: u64, ptr: i32, len: i32)`).
+pub const EXPORT_ON_UI_SUBMIT: &str = "ae_on_ui_submit";
+/// UI export: focus enter/exit (`(entity: u64, target: u64, focused: i32, player: u32)`).
+pub const EXPORT_ON_UI_FOCUS: &str = "ae_on_ui_focus";
+/// UI export: ScreenFlow route enter/exit (`(entity: u64, route_ptr: i32, route_len: i32, entered: i32)`).
+pub const EXPORT_ON_UI_SCREEN_TRANSITION: &str = "ae_on_ui_screen_transition";
+/// UI export: drag-drop lifecycle (`(entity: u64, src: u64, dst: u64, kind: u32, key_ptr: i32, key_len: i32)`).
+pub const EXPORT_ON_UI_DRAG: &str = "ae_on_ui_drag";
+/// UI export: named UI action trigger (`(entity: u64, target: u64, ptr: i32, len: i32)`).
+pub const EXPORT_ON_UI_ACTION: &str = "ae_on_ui_action";
+/// UI export: VirtualList slot bind (`(entity: u64, list: u64, item: u64, index: u32, key_ptr: i32, key_len: i32)`).
+pub const EXPORT_ON_UI_LIST_BIND: &str = "ae_on_ui_list_bind";
+
 /// Reflection export: writes encoded property descriptors (`(out_ptr: i32, out_cap: i32) -> i32`).
 pub const EXPORT_DESCRIBE_PROPERTIES: &str = "ae_describe_properties";
 /// Snapshot export: writes encoded mutable fields (`(out_ptr: i32, out_cap: i32) -> i32`).

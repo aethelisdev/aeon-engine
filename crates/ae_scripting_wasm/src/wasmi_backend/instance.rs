@@ -84,6 +84,7 @@ pub(super) struct CachedExports {
     pub(super) on_animation_event_window: Option<AnimEventWindowFunc>,
     pub(super) on_state_enter: Option<StateChangeFunc>,
     pub(super) on_state_exit: Option<StateChangeFunc>,
+    pub(super) ui: CachedUiExports,
     describe_properties: Option<TypedFunc<(i32, i32), i32>>,
     serialize_fields: Option<TypedFunc<(i32, i32), i32>>,
     deserialize_fields: Option<TypedFunc<(i32, i32), ()>>,
@@ -126,6 +127,7 @@ impl CachedExports {
                 .ok(),
             on_state_enter: instance.get_typed_func(store, EXPORT_ON_STATE_ENTER).ok(),
             on_state_exit: instance.get_typed_func(store, EXPORT_ON_STATE_EXIT).ok(),
+            ui: CachedUiExports::resolve(instance, store),
             describe_properties: instance
                 .get_typed_func(store, EXPORT_DESCRIBE_PROPERTIES)
                 .ok(),
@@ -721,6 +723,8 @@ fn host_query_result_to_vals(res: HostQueryResult) -> ResumeVals {
     }
 }
 
+crate::define_wasm_ui_exports!(TypedFunc, Instance, Store<WasmiStoreState>, wasmi);
+
 crate::impl_wasm_animator_hooks!(
     instance: WasmiInstance,
     func_ref: copy,
@@ -731,5 +735,14 @@ crate::impl_wasm_animator_hooks!(
     get_enter: |this| this.exports.on_state_enter,
     get_exit: |this| this.exports.on_state_exit,
     get_joint_broken_2d: |this| this.exports.on_joint_broken_2d,
+    run_resumable: |this, func, params, ctx, export| this.run_resumable(func, params, ctx, export)
+);
+
+crate::impl_wasm_ui_hooks!(
+    instance: WasmiInstance,
+    func_ref: copy,
+    entity_bits: |this| this.entity_bits,
+    write_scratch: |this, bytes| this.write_to_scratch(bytes),
+    ui_exports: |this| this.exports.ui,
     run_resumable: |this, func, params, ctx, export| this.run_resumable(func, params, ctx, export)
 );

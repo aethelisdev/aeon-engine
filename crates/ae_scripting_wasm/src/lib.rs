@@ -30,6 +30,8 @@ mod physics_2d_tests;
 mod sprite_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_tests;
 
 pub use abi_contract::{
     AEON_IMPORT_MODULE, EXPORT_APPLY_PROPERTY, EXPORT_DESCRIBE_PROPERTIES,

@@ -59,6 +59,17 @@ pub use crate::sprite::{
     sprite_set_uv_rect,
 };
 pub use crate::timer::{self, SequenceState};
+pub use crate::ui::{
+    ui_action_trigger, ui_anim_play, ui_anim_stop, ui_flow_depth, ui_flow_is_open, ui_flow_pop,
+    ui_flow_push, ui_flow_replace, ui_flow_top, ui_focus_get, ui_focus_set, ui_focus_set_player,
+    ui_layer_pop, ui_layer_push, ui_list_scroll_to, ui_list_set_count, ui_locale_get,
+    ui_locale_set, ui_theme_get, ui_theme_set, ui_vm_collection_clear, ui_vm_collection_len,
+    ui_vm_collection_push, ui_vm_collection_remove, ui_vm_get_bool, ui_vm_get_color,
+    ui_vm_get_float, ui_vm_get_int, ui_vm_get_string, ui_vm_get_string_into, ui_vm_set_bool,
+    ui_vm_set_color, ui_vm_set_float, ui_vm_set_int, ui_vm_set_string, ui_widget_get_bool,
+    ui_widget_get_float, ui_widget_get_string, ui_widget_set_bool, ui_widget_set_color,
+    ui_widget_set_float, ui_widget_set_string, ui_widget_set_visible,
+};
 pub use crate::wire::{
     PropertyDescriptor, PropertyKind, PropertySchemaEncoder, PropertyValue, StateSnapshotReader,
     StateSnapshotWriter, decode_property_assignment, decode_property_assignment_ptr,

@@ -3,21 +3,18 @@
 
 //! Owned VM host runtime buffers and zero-yield write-command validation helpers.
 
+pub use super::slab::frame_slab_bytes;
 use crate::abi_contract::{read_guest_pod_vec, read_guest_utf8};
-use crate::types::{
-    BatchTransformEntry, BatchVelocityEntry, FrameContextSlab, FrameSlabAxisConfig,
-    WasmSandboxLimits,
-};
+use crate::types::{BatchTransformEntry, BatchVelocityEntry, WasmSandboxLimits};
 use ae_ecs::Entity;
-use ae_input::InputManager;
 use ae_scripting::{
     AnimatorWriteShadow, AudioReadCache, AudioScriptCommand, AudioWriteShadow, ExtensionCommand,
     ExtensionCommandQueue, HostScheduler, HostSignal, Physics2DWriteShadow, ScriptCommand,
     ScriptCustomCall, ScriptDebugShape, ScriptDirectOutput, ScriptHostContext, ScriptHostOutput,
     ScriptLogEntry, ScriptLogLevel, ScriptReadView, ShardSignalOp, ShardTimerOp, SpriteWriteShadow,
-    SymbolId, SymbolInterner, WorkerOutputShard, sanitize_audio_pitch, sanitize_audio_volume,
+    SymbolId, SymbolInterner, UiWriteShadow, WorkerOutputShard, sanitize_audio_pitch,
+    sanitize_audio_volume,
 };
-use bytemuck::bytes_of;
 
 /// Discriminant for uniform finite `[f32; 3]` deferred entity commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +74,8 @@ pub struct HostStateBuffer {
     pub animator_shadow: AnimatorWriteShadow,
     /// Intra-callback write-through shadow overlay for synchronous same-frame audio channel state.
     pub audio_shadow: AudioWriteShadow,
+    /// Intra-callback write-through shadow overlay for synchronous same-frame UI queries.
+    pub ui_shadow: UiWriteShadow,
     /// Single-frame debug wireframe primitives emitted during execution.
     pub debug_shapes: Vec<ScriptDebugShape>,
     /// Structured logs emitted during execution.
@@ -137,12 +136,13 @@ impl HostStateBuffer {
         self.self_attachment_id = ctx.read.self_attachment_id;
     }
 
-    /// Clears per-frame 2D physics, sprite, animator, and audio write-through shadows after end-of-tick flush & cache sync.
+    /// Clears per-frame 2D physics, sprite, animator, audio, and UI shadows after tick flush & sync.
     pub fn clear_frame_shadows(&mut self) {
         self.physics_2d_shadow.clear();
         self.sprite_shadow.clear();
         self.animator_shadow.clear();
         self.audio_shadow.clear();
+        self.ui_shadow.clear();
     }
 
     pub(super) fn resolve_sym<'a>(
@@ -738,42 +738,6 @@ impl HostStateBuffer {
         }
         queued
     }
-}
-
-/// Builds a compact [`FrameContextSlab`] snapshot for direct linear-memory injection before a call.
-#[must_use]
-pub fn populate_frame_slab(
-    read: &ScriptReadView<'_>,
-    axes: &FrameSlabAxisConfig,
-) -> FrameContextSlab {
-    let (move_xy, look_xy, mouse_delta_xy) = match read.input {
-        Some(input) => {
-            let mx = input.get_axis(axes.move_x_axis);
-            let my = input.get_axis(axes.move_y_axis);
-            let lx = input.get_axis(axes.look_x_axis);
-            let ly = input.get_axis(axes.look_y_axis);
-            let (dx, dy) = InputManager::mouse_delta(input);
-            ([mx, my], [lx, ly], [dx, dy])
-        }
-        None => ([0.0, 0.0], [0.0, 0.0], [0.0, 0.0]),
-    };
-
-    FrameContextSlab {
-        dt: read.delta_time,
-        fixed_dt: read.fixed_delta_time,
-        elapsed_time: read.total_time,
-        _pad0: 0,
-        frame_count: read.frame_count,
-        move_xy,
-        look_xy,
-        mouse_delta_xy,
-    }
-}
-
-/// Returns raw byte view of [`FrameContextSlab`] for single-copy guest injection.
-#[must_use]
-pub fn frame_slab_bytes(slab: &FrameContextSlab) -> &[u8] {
-    bytes_of(slab)
 }
 
 const fn is_finite3(v: [f32; 3]) -> bool {

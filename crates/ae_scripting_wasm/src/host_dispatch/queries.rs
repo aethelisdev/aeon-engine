@@ -8,6 +8,7 @@ use super::animator::{HostAnimatorQuery, resolve_wasm_animator_query};
 use super::buffers::HostStateBuffer;
 use super::physics_2d::{HostPhysics2DQuery, resolve_wasm_p2d_query};
 use super::sprite::{HostSpriteQuery, resolve_wasm_sprite_query};
+use super::ui::{HostUiQuery, resolve_wasm_ui_query};
 use crate::abi_contract::{
     encode_property_assignment, keycode_from_abi, mouse_button_from_abi, read_guest_bytes,
     read_guest_pod_vec, write_guest_bytes, write_guest_pod,
@@ -266,6 +267,8 @@ pub enum HostWorldQuery {
     Sprite(HostSpriteQuery),
     /// Routes synchronous animator duration, state telemetry, and named playback onto `HostAnimatorQuery`.
     Animator(HostAnimatorQuery),
+    /// Routes synchronous runtime UI queries onto `HostUiQuery`.
+    Ui(HostUiQuery),
 }
 
 /// Scalar return value fed back into a suspended WASM frame upon resuming [`HostWorldQuery`].
@@ -327,6 +330,9 @@ pub fn resolve_world_query(
     }
     if let HostWorldQuery::Animator(aq) = query {
         return resolve_wasm_animator_query(aq, guest_mem, &frame_read, host_buf);
+    }
+    if let HostWorldQuery::Ui(uq) = query {
+        return resolve_wasm_ui_query(uq, guest_mem, &frame_read, host_buf);
     }
     if let HostWorldQuery::AnimGetFloat {
         entity_bits,
@@ -576,6 +582,7 @@ fn dispatch_query_inner(
         HostWorldQuery::Physics2D(_)
         | HostWorldQuery::Sprite(_)
         | HostWorldQuery::Animator(_)
+        | HostWorldQuery::Ui(_)
         | HostWorldQuery::IsAudioChannelPlaying { .. } => HostQueryResult::I32(0),
     }
 }

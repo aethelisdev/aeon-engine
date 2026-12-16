@@ -54,6 +54,9 @@ macro_rules! impl_wasm_animator_hooks {
                 if let Some(jb) = hook.downcast_ref::<ae_scripting::JointBrokenScriptEvent2D>() {
                     return self.dispatch_joint_broken_2d(jb, ctx);
                 }
+                if let Some(ui) = hook.downcast_ref::<ae_scripting::UiScriptEvent>() {
+                    return self.dispatch_ui_extension_hook(ui, ctx);
+                }
                 let Some(ev) = hook.downcast_ref::<ae_scripting::AnimatorScriptEvent>() else {
                     return Ok(());
                 };

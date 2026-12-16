@@ -10,6 +10,7 @@ pub mod instance;
 pub mod linker;
 mod physics_2d_stage;
 pub mod trap_trace;
+mod ui_stage;
 
 #[cfg(test)]
 mod tests;

@@ -86,6 +86,7 @@ pub(super) struct CachedWasmtimeExports {
     pub(super) on_animation_event_window: Option<AnimEventWindowFunc>,
     pub(super) on_state_enter: Option<StateChangeFunc>,
     pub(super) on_state_exit: Option<StateChangeFunc>,
+    pub(super) ui: CachedUiExports,
     describe_properties: Option<TypedFunc<(i32, i32), i32>>,
     serialize_fields: Option<TypedFunc<(i32, i32), i32>>,
     deserialize_fields: Option<TypedFunc<(i32, i32), ()>>,
@@ -146,6 +147,7 @@ impl CachedWasmtimeExports {
             on_state_exit: instance
                 .get_typed_func(&mut *store, EXPORT_ON_STATE_EXIT)
                 .ok(),
+            ui: CachedUiExports::resolve(instance, store),
             describe_properties: instance
                 .get_typed_func(&mut *store, EXPORT_DESCRIBE_PROPERTIES)
                 .ok(),
@@ -697,6 +699,8 @@ fn poll_future_with_exchange<F: Future>(
     }
 }
 
+crate::define_wasm_ui_exports!(TypedFunc, Instance, Store<WasmtimeStoreState>, wasmtime);
+
 crate::impl_wasm_animator_hooks!(
     instance: WasmtimeInstance,
     func_ref: clone,
@@ -707,6 +711,17 @@ crate::impl_wasm_animator_hooks!(
     get_enter: |this| this.exports.on_state_enter.clone(),
     get_exit: |this| this.exports.on_state_exit.clone(),
     get_joint_broken_2d: |this| this.exports.on_joint_broken_2d.clone(),
+    run_resumable: |this, func, params, ctx, export| {
+        this.runner.run_resumable(&func, params, ctx, export)
+    }
+);
+
+crate::impl_wasm_ui_hooks!(
+    instance: WasmtimeInstance,
+    func_ref: clone,
+    entity_bits: |this| this.runner.entity_bits,
+    write_scratch: |this, bytes| this.runner.write_to_scratch(bytes),
+    ui_exports: |this| this.exports.ui,
     run_resumable: |this, func, params, ctx, export| {
         this.runner.run_resumable(&func, params, ctx, export)
     }
