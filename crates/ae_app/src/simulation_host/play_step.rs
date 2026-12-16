@@ -159,6 +159,11 @@ impl SimulationHost {
                 .drain_extension_commands::<AnimatorScriptCommand>();
             self.animator_pipeline
                 .apply_script_commands(&mut core.world, &reactive_cmds);
+            self.audio_bridge.end_script_scope(
+                &mut self.audio_manager,
+                &mut self.script_manager,
+                false,
+            );
             self.script_manager.clear_frame_shadows();
         }
         core.event_bus.clear();
@@ -373,6 +378,8 @@ impl SimulationHost {
             &render.asset_manager,
             self.script_manager.extensions_mut(),
         );
+        self.audio_bridge
+            .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
         let vfs_ref = self.active_vfs.as_deref();
         let is_2d = render.is_2d();
         let asset_manager = &mut render.asset_manager;
@@ -402,6 +409,11 @@ impl SimulationHost {
                 };
                 f(&mut self.script_manager, &mut inputs, vfs_ref)
             };
+            self.audio_bridge.end_script_scope(
+                &mut self.audio_manager,
+                &mut self.script_manager,
+                false,
+            );
             self.physics_2d.end_script_scope(
                 &mut core.world,
                 &settings,
@@ -436,6 +448,11 @@ impl SimulationHost {
             };
             f(&mut self.script_manager, &mut inputs, vfs_ref)
         };
+        self.audio_bridge.end_script_scope(
+            &mut self.audio_manager,
+            &mut self.script_manager,
+            false,
+        );
         self.sprite_bridge.end_script_scope(
             &mut core.world,
             self.active_vfs.as_ref(),

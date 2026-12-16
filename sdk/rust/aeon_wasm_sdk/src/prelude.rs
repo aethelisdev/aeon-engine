@@ -20,12 +20,14 @@ pub use crate::ffi::{
     BatchTransformEntry, BatchVelocityEntry, FrameContext, LightParams, RaycastHit, RaycastHit2D,
 };
 pub use crate::gameplay::{
-    KeyCode, MouseButton, add_force, apply_impulse, debug, emit_named_event, get_axis,
-    get_camera_fov, get_light_params, get_linear_velocity, is_action_just_pressed,
-    is_action_just_released, is_action_pressed, is_key_just_pressed, is_key_pressed,
-    is_mouse_button_pressed, log_error, log_info, log_warn, move_character, physics_overlap_sphere,
-    physics_raycast, play_audio, set_angular_velocity, set_camera_fov, set_cursor_locked,
+    KeyCode, MouseButton, add_force, apply_impulse, audio_channel_id, debug, emit_named_event,
+    get_axis, get_camera_fov, get_light_params, get_linear_velocity, is_action_just_pressed,
+    is_action_just_released, is_action_pressed, is_audio_channel_playing, is_key_just_pressed,
+    is_key_pressed, is_mouse_button_pressed, log_error, log_info, log_warn, move_character,
+    physics_overlap_sphere, physics_raycast, play_audio, play_audio_channel, set_angular_velocity,
+    set_audio_channel_pitch, set_audio_channel_volume, set_camera_fov, set_cursor_locked,
     set_light_params, set_pbr_params, set_ui_progress, set_ui_text, set_velocity, set_visible,
+    stop_audio_channel,
 };
 pub use crate::physics_2d::{
     JointAttachDescV1, Physics2DFilter, QUERY_ALL, QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY,

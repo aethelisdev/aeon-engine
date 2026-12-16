@@ -287,6 +287,59 @@ macro_rules! bind_aeon_sync_gameplay {
 
         l.func_wrap(
             $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_play_audio_channel",
+            |mut caller: $caller_ty<'_, $state_ty>,
+             channel_id: u64,
+             clip_sym: u32,
+             volume: f32,
+             pitch: f32,
+             looped: i32| {
+                caller.data_mut().host.queue_audio_play_channel(
+                    channel_id,
+                    clip_sym,
+                    volume,
+                    pitch,
+                    looped != 0,
+                );
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_stop_audio_channel",
+            |mut caller: $caller_ty<'_, $state_ty>, channel_id: u64| {
+                caller.data_mut().host.queue_audio_stop_channel(channel_id);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_set_audio_channel_volume",
+            |mut caller: $caller_ty<'_, $state_ty>, channel_id: u64, volume: f32| {
+                caller
+                    .data_mut()
+                    .host
+                    .queue_audio_set_channel_volume(channel_id, volume);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_set_audio_channel_pitch",
+            |mut caller: $caller_ty<'_, $state_ty>, channel_id: u64, pitch: f32| {
+                caller
+                    .data_mut()
+                    .host
+                    .queue_audio_set_channel_pitch(channel_id, pitch);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
             "ae_emit_named_event",
             |mut caller: $caller_ty<'_, $state_ty>, event_sym: u32, payload_f32: f32| {
                 caller

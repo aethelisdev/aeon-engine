@@ -255,6 +255,11 @@ pub enum HostWorldQuery {
         /// Interned state name symbol.
         state_sym: u32,
     },
+    /// Checks whether deterministic hashed audio channel `channel_id` is playing (`-> i32` bool).
+    IsAudioChannelPlaying {
+        /// FNV-1a channel key.
+        channel_id: u64,
+    },
     /// Routes synchronous 2D physics read or spatial query onto `HostPhysics2DQuery`.
     Physics2D(HostPhysics2DQuery),
     /// Routes synchronous `SpriteRenderer` read or non-blocking texture lookup onto `HostSpriteQuery`.
@@ -309,6 +314,11 @@ pub fn resolve_world_query(
         self_attachment_id: host_buf.self_attachment_id,
         self_lane_idx: read.self_lane_idx,
     };
+    if let HostWorldQuery::IsAudioChannelPlaying { channel_id } = query {
+        return HostQueryResult::I32(i32::from(
+            host_buf.resolve_audio_channel_playing(&frame_read, channel_id),
+        ));
+    }
     if let HostWorldQuery::Physics2D(p2d) = query {
         return resolve_wasm_p2d_query(p2d, guest_mem, &frame_read, host_buf);
     }
@@ -563,9 +573,10 @@ fn dispatch_query_inner(
                 .is_some_and(|n| ctx.anim_is_in_state(entity_bits, layer_id, n));
             HostQueryResult::I32(i32::from(active))
         }
-        HostWorldQuery::Physics2D(_) | HostWorldQuery::Sprite(_) | HostWorldQuery::Animator(_) => {
-            HostQueryResult::I32(0)
-        }
+        HostWorldQuery::Physics2D(_)
+        | HostWorldQuery::Sprite(_)
+        | HostWorldQuery::Animator(_)
+        | HostWorldQuery::IsAudioChannelPlaying { .. } => HostQueryResult::I32(0),
     }
 }
 

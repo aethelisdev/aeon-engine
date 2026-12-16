@@ -12,8 +12,9 @@ use crate::types::{BatchTransform, RhaiRaycastHit, RhaiRaycastHit2D};
 use ae_input::{KeyCode, MouseButton};
 use ae_plugin_api::{ScriptPropertyValue, SpriteDrawMode};
 use ae_scripting::{
-    AnimatorWriteShadow, Physics2DScriptCommand, Physics2DWriteShadow, ScriptHostContext,
-    ScriptLogLevel, SpriteScriptCommand, SpriteWriteShadow, SymbolId, animator_name_hash,
+    AnimatorWriteShadow, AudioScriptCommand, AudioWriteShadow, Physics2DScriptCommand,
+    Physics2DWriteShadow, ScriptHostContext, ScriptLogLevel, SpriteScriptCommand,
+    SpriteWriteShadow, SymbolId, animator_name_hash, sanitize_audio_pitch, sanitize_audio_volume,
 };
 
 /// Selector for [`RhaiHostQuery::ActionState`].
@@ -89,6 +90,20 @@ pub enum RhaiDeferredOp {
         volume: f32,
         pitch: f32,
     },
+    /// Starts or replaces playback on hashed channel `channel_id`.
+    PlayAudioChannel {
+        channel_id: u64,
+        clip_path: String,
+        volume: f32,
+        pitch: f32,
+        looping: bool,
+    },
+    /// Stops active playback on hashed channel `channel_id`.
+    StopAudioChannel { channel_id: u64 },
+    /// Updates active gain on hashed channel `channel_id`.
+    SetAudioChannelVolume { channel_id: u64, volume: f32 },
+    /// Updates active speed/pitch on hashed channel `channel_id`.
+    SetAudioChannelPitch { channel_id: u64, pitch: f32 },
     /// Broadcasts a named `CustomGameplayEvent`.
     EmitNamedEvent {
         event_name: String,
@@ -300,6 +315,8 @@ pub enum RhaiHostQuery {
         layer_id: u32,
         state_name: String,
     },
+    /// Queries whether hashed runtime audio channel `u64` is playing.
+    IsAudioChannelPlaying(u64),
     Animator(RhaiAnimatorQuery),
     Physics2D(RhaiPhysics2DQuery),
     Sprite(RhaiSpriteQuery),
@@ -344,6 +361,7 @@ pub struct RhaiCommandSink {
     physics_2d_shadow: Physics2DWriteShadow,
     sprite_shadow: SpriteWriteShadow,
     animator_shadow: AnimatorWriteShadow,
+    audio_shadow: AudioWriteShadow,
     overlap_last_total_count: u32,
     overlap_last_truncated: bool,
 }
@@ -363,6 +381,30 @@ impl RhaiCommandSink {
                 .record_float(entity_bits, animator_name_hash(param), value),
             RhaiDeferredOp::AnimSetSpeed { entity_bits, speed } => {
                 self.animator_shadow.record_speed(entity_bits, speed);
+            }
+            RhaiDeferredOp::PlayAudioChannel {
+                channel_id,
+                ref clip_path,
+                volume,
+                pitch,
+                looping,
+            } if channel_id != 0
+                && !clip_path.trim().is_empty()
+                && sanitize_audio_volume(volume).is_some()
+                && sanitize_audio_pitch(pitch).is_some() =>
+            {
+                self.audio_shadow
+                    .record_command(&AudioScriptCommand::PlayChannel {
+                        channel_id,
+                        clip_sym: SymbolId::INVALID,
+                        volume,
+                        pitch,
+                        looping,
+                    });
+            }
+            RhaiDeferredOp::StopAudioChannel { channel_id } if channel_id != 0 => {
+                self.audio_shadow
+                    .record_command(&AudioScriptCommand::StopChannel { channel_id });
             }
             _ => {}
         }
@@ -411,6 +453,17 @@ impl RhaiCommandSink {
     /// Clears the per-tick sprite write-through shadow after tick flush or mode reset.
     pub fn clear_sprite_shadow(&mut self) {
         self.sprite_shadow.clear();
+    }
+
+    /// Returns read-only access to per-lane audio channel write-through shadow.
+    #[must_use]
+    pub fn audio_shadow(&self) -> &AudioWriteShadow {
+        &self.audio_shadow
+    }
+
+    /// Clears the per-tick audio channel write-through shadow after tick flush or mode reset.
+    pub fn clear_audio_shadow(&mut self) {
+        self.audio_shadow.clear();
     }
 
     /// Returns read access to the per-lane animator write-through shadow.
@@ -523,6 +576,27 @@ fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
         } => {
             let sym = ctx.intern(&clip_path);
             ctx.play_audio(sym, volume, pitch);
+        }
+        RhaiDeferredOp::PlayAudioChannel {
+            channel_id,
+            clip_path,
+            volume,
+            pitch,
+            looping,
+        } => {
+            if !clip_path.trim().is_empty() && channel_id != 0 {
+                let sym = ctx.intern(&clip_path);
+                ctx.audio_play_channel(channel_id, sym, volume, pitch, looping);
+            }
+        }
+        RhaiDeferredOp::StopAudioChannel { channel_id } => {
+            ctx.audio_stop_channel(channel_id);
+        }
+        RhaiDeferredOp::SetAudioChannelVolume { channel_id, volume } => {
+            ctx.audio_set_channel_volume(channel_id, volume);
+        }
+        RhaiDeferredOp::SetAudioChannelPitch { channel_id, pitch } => {
+            ctx.audio_set_channel_pitch(channel_id, pitch);
         }
         RhaiDeferredOp::EmitNamedEvent {
             event_name,

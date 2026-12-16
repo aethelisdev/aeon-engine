@@ -136,6 +136,20 @@ pub(crate) fn ae_get_camera_fov(_e: u64) -> f32 {
 pub(crate) fn set_ui_text_raw(_entity: u64, _text: &[u8]) {}
 pub(crate) fn ae_set_ui_progress(_e: u64, _value: f32) {}
 pub(crate) fn ae_play_audio(_clip_sym: u32, _volume: f32, _pitch: f32) {}
+pub(crate) fn ae_play_audio_channel(
+    _channel_id: u64,
+    _clip_sym: u32,
+    _volume: f32,
+    _pitch: f32,
+    _looped: i32,
+) {
+}
+pub(crate) fn ae_stop_audio_channel(_channel_id: u64) {}
+pub(crate) fn ae_set_audio_channel_volume(_channel_id: u64, _volume: f32) {}
+pub(crate) fn ae_set_audio_channel_pitch(_channel_id: u64, _pitch: f32) {}
+pub(crate) fn ae_is_audio_channel_playing(_channel_id: u64) -> i32 {
+    0
+}
 pub(crate) fn ae_emit_named_event(_event_sym: u32, _payload_f32: f32) {}
 pub(crate) fn ae_set_cursor_locked(_locked: i32) {}
 

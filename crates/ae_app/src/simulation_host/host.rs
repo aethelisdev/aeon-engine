@@ -4,6 +4,7 @@
 //! Cohesive [`SimulationHost`] container, fixed-step physics dispatcher, audio listener updates,
 //! VFS script/prefab loading helpers, and Edit ↔ Play transition resets.
 
+use super::audio_bridge::AudioScriptBridge;
 use super::platform::sync_world_transforms_and_physics;
 use super::sprite::SpriteScriptBridge;
 use super::types::FixedStepTimings;
@@ -50,6 +51,8 @@ pub struct SimulationHost {
     pub script_manager: ScriptManager,
     /// Host bridge populating `SpriteReadCache`, non-blocking textures, and FIFO sprite commands.
     pub sprite_bridge: SpriteScriptBridge,
+    /// Host bridge populating `AudioReadCache` and flushing FIFO runtime audio channel commands.
+    pub audio_bridge: AudioScriptBridge,
     /// Runtime spatial chunk streamer (populated when a partitioned world is mounted).
     pub streaming: Option<RuntimeStreamingManager>,
     /// Strict 6-step animation simulation pipeline (eval, `rayon` merge, root motion, IK, hooks).
@@ -86,6 +89,7 @@ impl SimulationHost {
             in_game_hud: InGameHudState::new(),
             script_manager: ScriptManager::new(),
             sprite_bridge: SpriteScriptBridge::new(),
+            audio_bridge: AudioScriptBridge::new(),
             streaming,
             animator_pipeline: AnimatorPipeline::new(),
             active_vfs,
@@ -259,6 +263,8 @@ impl SimulationHost {
                 &render.asset_manager,
                 self.script_manager.extensions_mut(),
             );
+            self.audio_bridge
+                .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
             let mut cmd_scratch = EntityCommandBuffer::new();
             let (physics_ms, fixed_script_ms) = self.physics_2d.step_single_fixed_2d(
                 core,
@@ -266,6 +272,11 @@ impl SimulationHost {
                 &mut self.script_manager,
                 &mut self.state_manager,
                 &mut cmd_scratch,
+            );
+            self.audio_bridge.end_script_scope(
+                &mut self.audio_manager,
+                &mut self.script_manager,
+                false,
             );
             self.sprite_bridge.end_script_scope(
                 &mut core.world,
@@ -339,6 +350,8 @@ impl SimulationHost {
             &render.asset_manager,
             self.script_manager.extensions_mut(),
         );
+        self.audio_bridge
+            .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
         self.script_manager.step_fixed_update(
             &mut ScriptTickInputs {
                 world: &mut core.world,
@@ -348,6 +361,11 @@ impl SimulationHost {
                 platform: None,
             },
             core.time.fixed_time_step,
+        );
+        self.audio_bridge.end_script_scope(
+            &mut self.audio_manager,
+            &mut self.script_manager,
+            false,
         );
         self.sprite_bridge.end_script_scope(
             &mut core.world,
@@ -407,6 +425,10 @@ impl SimulationHost {
 
     /// Resets transient HUD, state machine, and Rapier poses when switching Edit ↔ Play modes.
     pub fn reset_for_mode_transition(&mut self, world: &mut World, asset_manager: &AssetManager) {
+        self.audio_bridge.reset(
+            &mut self.audio_manager,
+            self.script_manager.extensions_mut(),
+        );
         self.sprite_bridge
             .reset(self.script_manager.extensions_mut());
         self.script_manager.reset_for_mode_transition();

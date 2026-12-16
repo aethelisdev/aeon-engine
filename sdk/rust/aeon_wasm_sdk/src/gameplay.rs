@@ -289,6 +289,70 @@ pub fn play_audio(clip_path: &str, volume: f32, pitch: f32) {
     ffi::ae_play_audio(intern(clip_path), volume, pitch);
 }
 
+/// Computes deterministic non-zero FNV-1a 64-bit audio channel ID (`0` when empty).
+#[must_use]
+pub const fn audio_channel_id(channel: &str) -> u64 {
+    let bytes = channel.as_bytes();
+    let mut start = 0usize;
+    let mut end = bytes.len();
+    while start < end && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    while end > start && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    if start >= end {
+        return 0;
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut idx = start;
+    while idx < end {
+        hash ^= bytes[idx] as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+        idx += 1;
+    }
+    if hash == 0 { 1 } else { hash }
+}
+
+/// Starts or replaces playback on named `channel` with `clip_path`, gain, pitch, and optional loop.
+pub fn play_audio_channel(channel: &str, clip_path: &str, volume: f32, pitch: f32, looped: bool) {
+    let ch_id = audio_channel_id(channel);
+    if ch_id != 0 {
+        ffi::ae_play_audio_channel(ch_id, intern(clip_path), volume, pitch, i32::from(looped));
+    }
+}
+
+/// Stops any active playback on named `channel`.
+pub fn stop_audio_channel(channel: &str) {
+    let ch_id = audio_channel_id(channel);
+    if ch_id != 0 {
+        ffi::ae_stop_audio_channel(ch_id);
+    }
+}
+
+/// Modulates active volume `[0.0, 4.0]` on named `channel` without restarting playback.
+pub fn set_audio_channel_volume(channel: &str, volume: f32) {
+    let ch_id = audio_channel_id(channel);
+    if ch_id != 0 {
+        ffi::ae_set_audio_channel_volume(ch_id, volume);
+    }
+}
+
+/// Modulates active pitch/speed `[0.05, 8.0]` on named `channel` without restarting playback.
+pub fn set_audio_channel_pitch(channel: &str, pitch: f32) {
+    let ch_id = audio_channel_id(channel);
+    if ch_id != 0 {
+        ffi::ae_set_audio_channel_pitch(ch_id, pitch);
+    }
+}
+
+/// Returns `true` when named `channel` is currently active honoring intra-tick writes.
+#[must_use]
+pub fn is_audio_channel_playing(channel: &str) -> bool {
+    let ch_id = audio_channel_id(channel);
+    ch_id != 0 && ffi::ae_is_audio_channel_playing(ch_id) != 0
+}
+
 /// Emits a named gameplay event (`event_name`) with scalar float payload.
 pub fn emit_named_event(event_name: &str, payload: f32) {
     ffi::ae_emit_named_event(intern(event_name), payload);

@@ -14,7 +14,7 @@ use crate::bridge::{ActionQueryMode, RhaiDeferredOp, RhaiHostQuery, RhaiHostQuer
 use crate::properties::property_value_to_dynamic;
 use crate::timers::RhaiTimerTarget;
 use crate::types::{EntityHandle, RhaiColorRgba, RhaiEntityGuid, RhaiRaycastHit, RhaiVec3};
-use ae_scripting::ScriptLogLevel;
+use ae_scripting::{ScriptLogLevel, audio_channel_hash};
 use rhai::{Dynamic, Engine, EvalAltResult, FnPtr, NativeCallContext};
 
 pub(super) fn register_gameplay(engine: &mut Engine) {
@@ -420,6 +420,70 @@ fn register_scene_and_media(engine: &mut Engine) {
                     pitch: dyn_to_f32(pitch)?,
                 },
             )
+        },
+    );
+    engine.register_fn(
+        "play_audio_channel",
+        |ctx: NativeCallContext,
+         channel: &str,
+         clip_path: &str,
+         volume: Dynamic,
+         pitch: Dynamic,
+         looped: bool| {
+            push_deferred(
+                &ctx,
+                RhaiDeferredOp::PlayAudioChannel {
+                    channel_id: audio_channel_hash(channel),
+                    clip_path: clip_path.to_owned(),
+                    volume: dyn_to_f32(volume)?,
+                    pitch: dyn_to_f32(pitch)?,
+                    looping: looped,
+                },
+            )
+        },
+    );
+    engine.register_fn(
+        "stop_audio_channel",
+        |ctx: NativeCallContext, channel: &str| {
+            push_deferred(
+                &ctx,
+                RhaiDeferredOp::StopAudioChannel {
+                    channel_id: audio_channel_hash(channel),
+                },
+            )
+        },
+    );
+    engine.register_fn(
+        "set_audio_channel_volume",
+        |ctx: NativeCallContext, channel: &str, volume: Dynamic| {
+            push_deferred(
+                &ctx,
+                RhaiDeferredOp::SetAudioChannelVolume {
+                    channel_id: audio_channel_hash(channel),
+                    volume: dyn_to_f32(volume)?,
+                },
+            )
+        },
+    );
+    engine.register_fn(
+        "set_audio_channel_pitch",
+        |ctx: NativeCallContext, channel: &str, pitch: Dynamic| {
+            push_deferred(
+                &ctx,
+                RhaiDeferredOp::SetAudioChannelPitch {
+                    channel_id: audio_channel_hash(channel),
+                    pitch: dyn_to_f32(pitch)?,
+                },
+            )
+        },
+    );
+    engine.register_fn(
+        "is_audio_channel_playing",
+        |ctx: NativeCallContext, channel: &str| {
+            expect_bool(query_host(
+                &ctx,
+                RhaiHostQuery::IsAudioChannelPlaying(audio_channel_hash(channel)),
+            )?)
         },
     );
     engine.register_fn(

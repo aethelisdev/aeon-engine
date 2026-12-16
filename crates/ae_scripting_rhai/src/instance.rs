@@ -249,6 +249,7 @@ impl ScriptInstance for RhaiInstance {
             guard.clear_physics_2d_shadow();
             guard.clear_sprite_shadow();
             guard.clear_animator_shadow();
+            guard.clear_audio_shadow();
         }
     }
 

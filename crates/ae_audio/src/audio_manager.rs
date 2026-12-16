@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
+use crate::channels::{
+    AudioChannelSlot, pause_all_channels, sanitize_channel_params, sanitize_channel_pitch,
+    sanitize_channel_volume, sync_and_prune_channels, validate_audio_payload,
+};
 use crate::components::{AudioListener, AudioSource};
 use crate::spatial::SpatialAudioMath;
 use ae_ecs::{Entity, World};
@@ -8,7 +12,7 @@ use ae_plugin_api::Position;
 use ae_world::{COOKED_AUDIO_MAGIC, CookedAudio, VfsProvider};
 use glam::Vec3;
 use rodio::Source;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -20,8 +24,10 @@ use std::sync::Arc;
 pub struct AudioManager {
     _stream: Option<rodio::OutputStream>,
     stream_handle: Option<rodio::OutputStreamHandle>,
+    allow_device_reconnect: bool,
     sinks: HashMap<Entity, (rodio::Sink, String)>,
     one_shot_sinks: Vec<rodio::Sink>,
+    channels: BTreeMap<u64, AudioChannelSlot>,
     clip_bytes_cache: HashMap<String, Arc<[u8]>>,
     vfs: Option<Arc<dyn VfsProvider>>,
     master_volume: f32,
@@ -45,8 +51,10 @@ impl AudioManager {
         Self {
             _stream: None,
             stream_handle: None,
+            allow_device_reconnect: false,
             sinks: HashMap::new(),
             one_shot_sinks: Vec::new(),
+            channels: BTreeMap::new(),
             clip_bytes_cache: HashMap::new(),
             vfs: None,
             master_volume: 1.0,
@@ -89,8 +97,10 @@ impl AudioManager {
         Self {
             _stream: stream,
             stream_handle,
+            allow_device_reconnect: true,
             sinks: HashMap::new(),
             one_shot_sinks: Vec::new(),
+            channels: BTreeMap::new(),
             clip_bytes_cache: HashMap::new(),
             vfs: None,
             master_volume: 1.0,
@@ -197,6 +207,148 @@ impl AudioManager {
         true
     }
 
+    /// Plays or replaces a named/hashed runtime channel (`channel_id != 0`) with optional looping,
+    /// sanitized `[0.0, 4.0]` gain, and `(0.0, 8.0]` pitch speed.
+    ///
+    /// Returns `true` when clip bytes resolve and validate cleanly (`sink` plays immediately on
+    /// audio hardware, or tracks logical active state in silent/headless environments).
+    pub fn play_channel(
+        &mut self,
+        channel_id: u64,
+        clip_path: &str,
+        volume: f32,
+        pitch: f32,
+        looping: bool,
+    ) -> bool {
+        if self.is_muted || channel_id == 0 || clip_path.trim().is_empty() {
+            return false;
+        }
+        let Some((clean_vol, clean_pitch)) = sanitize_channel_params(volume, pitch) else {
+            return false;
+        };
+        let Ok(bytes) = self.read_audio_bytes_cached(clip_path) else {
+            return false;
+        };
+        self.stop_channel(channel_id);
+
+        if self.allow_device_reconnect
+            && self.stream_handle.is_none()
+            && let Ok((stream, handle)) = rodio::OutputStream::try_default()
+        {
+            self._stream = Some(stream);
+            self.stream_handle = Some(handle);
+        }
+
+        let sink = if self.stream_handle.is_some() {
+            let Some(s) =
+                self.create_decoded_sink(clip_path, bytes, clean_vol, clean_pitch, looping)
+            else {
+                return false;
+            };
+            Some(s)
+        } else {
+            if let Err(e) = validate_audio_payload(&bytes) {
+                log::warn!("Failed to validate channel audio '{clip_path}': {e}");
+                return false;
+            }
+            None
+        };
+
+        self.channels.insert(
+            channel_id,
+            AudioChannelSlot {
+                sink,
+                volume: clean_vol,
+                pitch: clean_pitch,
+                looping,
+            },
+        );
+        true
+    }
+
+    /// Stops and removes any active playback bound to `channel_id`.
+    pub fn stop_channel(&mut self, channel_id: u64) -> bool {
+        if channel_id == 0 {
+            return false;
+        }
+        let Some(slot) = self.channels.remove(&channel_id) else {
+            return false;
+        };
+        if let Some(sink) = slot.sink {
+            sink.stop();
+        }
+        true
+    }
+
+    /// Updates volume `[0.0, 4.0]` on an active channel without restarting playback.
+    pub fn set_channel_volume(&mut self, channel_id: u64, volume: f32) -> bool {
+        let Some(clean_vol) = sanitize_channel_volume(volume) else {
+            return false;
+        };
+        let Some(slot) = self.channels.get_mut(&channel_id) else {
+            return false;
+        };
+        slot.volume = clean_vol;
+        if let Some(sink) = &slot.sink {
+            sink.set_volume(clean_vol * self.master_volume);
+        }
+        true
+    }
+
+    /// Updates playback speed/pitch `(0.0, 8.0]` on an active channel without restarting playback.
+    pub fn set_channel_pitch(&mut self, channel_id: u64, pitch: f32) -> bool {
+        let Some(clean_pitch) = sanitize_channel_pitch(pitch) else {
+            return false;
+        };
+        let Some(slot) = self.channels.get_mut(&channel_id) else {
+            return false;
+        };
+        slot.pitch = clean_pitch;
+        if let Some(sink) = &slot.sink {
+            sink.set_speed(clean_pitch);
+        }
+        true
+    }
+
+    /// Returns `true` when `channel_id` is currently active and has not finished playback.
+    #[must_use]
+    pub fn is_channel_playing(&self, channel_id: u64) -> bool {
+        if channel_id == 0 {
+            return false;
+        }
+        self.channels
+            .get(&channel_id)
+            .is_some_and(|slot| slot.sink.as_ref().is_none_or(|s| !s.empty()))
+    }
+
+    /// Returns the stored normalized `[0.0, 4.0]` volume and `(0.0, 8.0]` pitch of an active channel.
+    #[must_use]
+    pub fn channel_params(&self, channel_id: u64) -> Option<(f32, f32, bool)> {
+        self.channels
+            .get(&channel_id)
+            .map(|s| (s.volume, s.pitch, s.looping))
+    }
+
+    /// Appends every currently playing deterministic `channel_id` into `out` in ascending sorted order.
+    pub fn collect_active_channel_ids(&self, out: &mut Vec<u64>) {
+        out.clear();
+        for (&id, slot) in &self.channels {
+            if slot.sink.as_ref().is_none_or(|s| !s.empty()) {
+                out.push(id);
+            }
+        }
+    }
+
+    /// Stops and removes all runtime channel sinks (called on Edit/Play mode transitions).
+    pub fn clear_channels(&mut self) {
+        let drained = std::mem::take(&mut self.channels);
+        for (_, slot) in drained {
+            if let Some(sink) = slot.sink {
+                sink.stop();
+            }
+        }
+    }
+
     fn create_decoded_sink(
         &mut self,
         label: &str,
@@ -208,7 +360,8 @@ impl AudioManager {
         if self.is_muted {
             return None;
         }
-        if self.stream_handle.is_none()
+        if self.allow_device_reconnect
+            && self.stream_handle.is_none()
             && let Ok((stream, handle)) = rodio::OutputStream::try_default()
         {
             log::info!("🔊 Audio Manager reconnected to hardware output device.");
@@ -319,6 +472,7 @@ impl AudioManager {
             for sink in &self.one_shot_sinks {
                 sink.pause();
             }
+            pause_all_channels(&self.channels);
             self.one_shot_sinks.retain(|sink| !sink.empty());
             return;
         }
@@ -334,6 +488,7 @@ impl AudioManager {
                 sink.play();
             }
         }
+        sync_and_prune_channels(&mut self.channels, self.master_volume);
 
         // 1. Locate active AudioListener entity position & listener orientation
         let mut listener_pos = fallback_listener_pos;

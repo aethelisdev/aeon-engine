@@ -111,6 +111,7 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "sprite_get_sorting_layer",
     "sprite_get_order_in_layer",
     "sprite_get_uv_rect",
+    "is_audio_channel_playing",
 ];
 
 /// Returns `true` when Rhai source `script_src` references any synchronous host query, spawn, or
@@ -518,6 +519,14 @@ fn execute_host_query(
             layer_id,
             state_name,
         } => RhaiHostQueryResult::Bool(ctx.anim_is_in_state(entity_bits, layer_id, &state_name)),
+        RhaiHostQuery::IsAudioChannelPlaying(channel_id) => {
+            let playing = if let Ok(guard) = sink.lock() {
+                ctx.audio_is_channel_playing(channel_id, Some(guard.audio_shadow()))
+            } else {
+                ctx.audio_is_channel_playing(channel_id, None)
+            };
+            RhaiHostQueryResult::Bool(playing)
+        }
         RhaiHostQuery::Animator(aq) => {
             if let Ok(guard) = sink.lock() {
                 resolve_animator_query(aq, ctx, Some(guard.animator_shadow()))

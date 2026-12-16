@@ -161,6 +161,11 @@ fn set_pbr_params(entity, base_color, metallic, roughness, emissive, emissive_in
 fn set_ui_text(entity, text) {}
 fn set_ui_progress(entity, value) {}
 fn play_audio(clip_path, volume, pitch) {}
+fn play_audio_channel(channel, clip_path, volume, pitch, looped) {}
+fn stop_audio_channel(channel) {}
+fn set_audio_channel_volume(channel, volume) {}
+fn set_audio_channel_pitch(channel, pitch) {}
+fn is_audio_channel_playing(channel) {}
 fn emit_named_event(event_name, payload_f32) {}
 fn set_cursor_locked(locked) {}
 fn call_script(target_entity, script_path, fn_name, payload_str) {}

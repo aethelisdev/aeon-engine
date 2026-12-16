@@ -6,6 +6,7 @@
 //!
 //! Eliminates duplicated Play-mode update loops between standalone runtime players and the editor.
 
+pub mod audio_bridge;
 pub mod host;
 pub mod platform;
 pub mod play_step;
@@ -14,6 +15,7 @@ pub mod sprite;
 mod tests;
 pub mod types;
 
+pub use audio_bridge::AudioScriptBridge;
 pub use host::SimulationHost;
 pub use platform::sync_world_transforms_and_physics;
 pub use sprite::SpriteScriptBridge;

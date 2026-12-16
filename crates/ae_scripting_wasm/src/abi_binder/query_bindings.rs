@@ -277,6 +277,7 @@ macro_rules! aeon_query_catalog {
                 (i32, "ae_p2d_closest_point", (entity_bits: u64, px: f32, py: f32, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::ClosestPoint { entity_bits, point: [px, py], out_ptr })),
                 (i32, "ae_p2d_distance", (entity_a: u64, entity_b: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::Distance { entity_a, entity_b, out_ptr })),
                 (i32, "ae_p2d_is_touching", (entity_a: u64, entity_b: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::IsTouching { entity_a, entity_b })),
+                (i32, "ae_is_audio_channel_playing", (channel_id: u64), HostWorldQuery::IsAudioChannelPlaying { channel_id }),
                 (i32, "ae_sprite_get_enabled", (entity_bits: u64), HostWorldQuery::Sprite(HostSpriteQuery::GetEnabled { entity_bits })),
                 (i64, "ae_sprite_get_texture_id", (entity_bits: u64), HostWorldQuery::Sprite(HostSpriteQuery::GetTextureId { entity_bits })),
                 (i32, "ae_sprite_get_size", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Sprite(HostSpriteQuery::GetSize { entity_bits, out_ptr })),

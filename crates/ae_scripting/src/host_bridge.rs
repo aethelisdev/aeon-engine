@@ -4,6 +4,7 @@
 //! Safe engine read/command bridge exposed to all scripting backends without raw ECS pointers.
 
 pub mod animator;
+pub mod audio;
 pub mod commands;
 pub mod physics_2d;
 pub mod read_queries;
@@ -18,6 +19,10 @@ pub use animator::{
     EntityAnimatorSnapshot, LayerAnimatorStateSnapshot, QueuedAnimatorCommand, animator_name_hash,
     resolve_anim_clip_duration, resolve_anim_effective_duration, resolve_anim_float,
     resolve_anim_is_paused,
+};
+pub use audio::{
+    AudioReadCache, AudioScriptCommand, AudioWriteShadow, audio_channel_hash,
+    resolve_audio_channel_playing, sanitize_audio_pitch, sanitize_audio_volume,
 };
 pub use commands::{PlayerLookupCache, ScriptCommand, ScriptPropertyLookup, ScriptReadView};
 pub use physics_2d::{

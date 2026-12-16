@@ -88,6 +88,17 @@ unsafe extern "C" {
     unsafe fn ae_set_ui_text(entity: u64, ptr: i32, len: i32);
     pub(crate) safe fn ae_set_ui_progress(entity: u64, value: f32);
     pub(crate) safe fn ae_play_audio(clip_sym: u32, volume: f32, pitch: f32);
+    pub(crate) safe fn ae_play_audio_channel(
+        channel_id: u64,
+        clip_sym: u32,
+        volume: f32,
+        pitch: f32,
+        looped: i32,
+    );
+    pub(crate) safe fn ae_stop_audio_channel(channel_id: u64);
+    pub(crate) safe fn ae_set_audio_channel_volume(channel_id: u64, volume: f32);
+    pub(crate) safe fn ae_set_audio_channel_pitch(channel_id: u64, pitch: f32);
+    pub(crate) safe fn ae_is_audio_channel_playing(channel_id: u64) -> i32;
     pub(crate) safe fn ae_emit_named_event(event_sym: u32, payload_f32: f32);
     pub(crate) safe fn ae_set_cursor_locked(locked: i32);
     pub(crate) safe fn ae_set_tick_hooks(mask: i32);

@@ -21,6 +21,12 @@ impl ScriptManager {
         &mut self.extensions
     }
 
+    /// Resolves an interned [`crate::SymbolId`] string slice from the coordinator's symbol table.
+    #[must_use]
+    pub fn resolve_symbol(&self, sym: crate::SymbolId) -> Option<&str> {
+        self.host.symbols.resolve(sym)
+    }
+
     /// Drains resolved FIFO extension commands of type `T` queued during prior script execution phases.
     pub fn drain_extension_commands<T: Any + Send>(&mut self) -> Vec<T> {
         self.host.ext_commands.drain::<T>()

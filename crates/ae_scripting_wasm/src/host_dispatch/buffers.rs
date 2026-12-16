@@ -11,10 +11,11 @@ use crate::types::{
 use ae_ecs::Entity;
 use ae_input::InputManager;
 use ae_scripting::{
-    AnimatorWriteShadow, ExtensionCommand, ExtensionCommandQueue, HostScheduler, HostSignal,
-    Physics2DWriteShadow, ScriptCommand, ScriptCustomCall, ScriptDebugShape, ScriptDirectOutput,
-    ScriptHostContext, ScriptHostOutput, ScriptLogEntry, ScriptLogLevel, ScriptReadView,
-    ShardSignalOp, ShardTimerOp, SpriteWriteShadow, SymbolId, SymbolInterner, WorkerOutputShard,
+    AnimatorWriteShadow, AudioReadCache, AudioScriptCommand, AudioWriteShadow, ExtensionCommand,
+    ExtensionCommandQueue, HostScheduler, HostSignal, Physics2DWriteShadow, ScriptCommand,
+    ScriptCustomCall, ScriptDebugShape, ScriptDirectOutput, ScriptHostContext, ScriptHostOutput,
+    ScriptLogEntry, ScriptLogLevel, ScriptReadView, ShardSignalOp, ShardTimerOp, SpriteWriteShadow,
+    SymbolId, SymbolInterner, WorkerOutputShard, sanitize_audio_pitch, sanitize_audio_volume,
 };
 use bytemuck::bytes_of;
 
@@ -74,6 +75,8 @@ pub struct HostStateBuffer {
     pub sprite_shadow: SpriteWriteShadow,
     /// Intra-callback write-through shadow overlay for synchronous same-frame animator speed/float reads.
     pub animator_shadow: AnimatorWriteShadow,
+    /// Intra-callback write-through shadow overlay for synchronous same-frame audio channel state.
+    pub audio_shadow: AudioWriteShadow,
     /// Single-frame debug wireframe primitives emitted during execution.
     pub debug_shapes: Vec<ScriptDebugShape>,
     /// Structured logs emitted during execution.
@@ -134,11 +137,12 @@ impl HostStateBuffer {
         self.self_attachment_id = ctx.read.self_attachment_id;
     }
 
-    /// Clears per-frame 2D physics, sprite, and animator write-through shadows after end-of-tick flush & cache sync.
+    /// Clears per-frame 2D physics, sprite, animator, and audio write-through shadows after end-of-tick flush & cache sync.
     pub fn clear_frame_shadows(&mut self) {
         self.physics_2d_shadow.clear();
         self.sprite_shadow.clear();
         self.animator_shadow.clear();
+        self.audio_shadow.clear();
     }
 
     pub(super) fn resolve_sym<'a>(
@@ -434,6 +438,80 @@ impl HostStateBuffer {
                 pitch: pitch.clamp(0.1, 4.0),
             });
         }
+    }
+
+    /// Queues playing/replacing deterministic audio channel `channel_id` and records shadow state.
+    pub fn queue_audio_play_channel(
+        &mut self,
+        channel_id: u64,
+        clip_sym: u32,
+        volume: f32,
+        pitch: f32,
+        looping: bool,
+    ) {
+        let sym = SymbolId(clip_sym);
+        let Some(clean_vol) = sanitize_audio_volume(volume) else {
+            return;
+        };
+        let Some(clean_pitch) = sanitize_audio_pitch(pitch) else {
+            return;
+        };
+        if channel_id != 0 && !sym.is_invalid() {
+            let cmd = AudioScriptCommand::PlayChannel {
+                channel_id,
+                clip_sym: sym,
+                volume: clean_vol,
+                pitch: clean_pitch,
+                looping,
+            };
+            self.audio_shadow.record_command(&cmd);
+            self.push_ext_cmd(cmd);
+        }
+    }
+
+    /// Queues stopping active playback on `channel_id` and records shadow state.
+    pub fn queue_audio_stop_channel(&mut self, channel_id: u64) {
+        if channel_id != 0 {
+            let cmd = AudioScriptCommand::StopChannel { channel_id };
+            self.audio_shadow.record_command(&cmd);
+            self.push_ext_cmd(cmd);
+        }
+    }
+
+    /// Queues updating active volume on `channel_id`.
+    pub fn queue_audio_set_channel_volume(&mut self, channel_id: u64, volume: f32) {
+        if channel_id != 0
+            && let Some(clean_vol) = sanitize_audio_volume(volume)
+        {
+            self.push_ext_cmd(AudioScriptCommand::SetChannelVolume {
+                channel_id,
+                volume: clean_vol,
+            });
+        }
+    }
+
+    /// Queues updating active pitch/speed on `channel_id`.
+    pub fn queue_audio_set_channel_pitch(&mut self, channel_id: u64, pitch: f32) {
+        if channel_id != 0
+            && let Some(clean_pitch) = sanitize_audio_pitch(pitch)
+        {
+            self.push_ext_cmd(AudioScriptCommand::SetChannelPitch {
+                channel_id,
+                pitch: clean_pitch,
+            });
+        }
+    }
+
+    /// Evaluates whether `channel_id` is currently active honoring intra-tick `audio_shadow`.
+    #[must_use]
+    pub fn resolve_audio_channel_playing(
+        &self,
+        read: &ScriptReadView<'_>,
+        channel_id: u64,
+    ) -> bool {
+        let cache = read.extensions.and_then(|e| e.get::<AudioReadCache>());
+        let sh = (!self.audio_shadow.is_empty()).then_some(&self.audio_shadow);
+        ae_scripting::resolve_audio_channel_playing(channel_id, cache, sh)
     }
 
     /// Queues a `CustomGameplayEvent` broadcast onto `DynamicEventBus`.

@@ -8,10 +8,12 @@
 //! module isolation support (`EngineModule::Audio`).
 
 pub mod audio_manager;
+pub mod channels;
 pub mod components;
 pub mod spatial;
 
 pub use audio_manager::AudioManager;
+pub use channels::audio_channel_id;
 pub use components::{AudioListener, AudioSource};
 pub use glam::Vec3;
 pub use spatial::SpatialAudioMath;

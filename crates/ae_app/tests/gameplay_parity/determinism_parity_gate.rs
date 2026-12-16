@@ -577,6 +577,13 @@ fn api_inventory_parity_gate_across_rhai_wasm_and_sdk() {
         root.join("crates/ae_scripting_wasm/src/abi_binder/physics_2d_bindings.rs"),
     )
     .expect("physics_2d_bindings.rs");
+    let rhai_gp =
+        std::fs::read_to_string(root.join("crates/ae_scripting_rhai/src/api/gameplay.rs"))
+            .expect("rhai gameplay.rs");
+    let wasm_sync = std::fs::read_to_string(
+        root.join("crates/ae_scripting_wasm/src/abi_binder/sync_bindings.rs"),
+    )
+    .expect("sync_bindings.rs");
     let wasm_qry = std::fs::read_to_string(
         root.join("crates/ae_scripting_wasm/src/abi_binder/query_bindings.rs"),
     )
@@ -585,6 +592,8 @@ fn api_inventory_parity_gate_across_rhai_wasm_and_sdk() {
         root.join("crates/ae_scripting_wasm/src/abi_binder/sprite_bindings.rs"),
     )
     .expect("sprite_bindings.rs");
+    let sdk_gp = std::fs::read_to_string(root.join("sdk/rust/aeon_wasm_sdk/src/gameplay.rs"))
+        .expect("sdk gameplay.rs");
     let sdk_p2d = std::fs::read_to_string(root.join("sdk/rust/aeon_wasm_sdk/src/physics_2d.rs"))
         .expect("sdk physics_2d.rs");
     let sdk_spr = std::fs::read_to_string(root.join("sdk/rust/aeon_wasm_sdk/src/sprite.rs"))
@@ -642,21 +651,51 @@ fn api_inventory_parity_gate_across_rhai_wasm_and_sdk() {
             "ae_anim_state_effective_duration",
             "anim_state_effective_duration",
         ),
+        (
+            "play_audio_channel",
+            "ae_play_audio_channel",
+            "play_audio_channel",
+        ),
+        (
+            "stop_audio_channel",
+            "ae_stop_audio_channel",
+            "stop_audio_channel",
+        ),
+        (
+            "set_audio_channel_volume",
+            "ae_set_audio_channel_volume",
+            "set_audio_channel_volume",
+        ),
+        (
+            "set_audio_channel_pitch",
+            "ae_set_audio_channel_pitch",
+            "set_audio_channel_pitch",
+        ),
+        (
+            "is_audio_channel_playing",
+            "ae_is_audio_channel_playing",
+            "is_audio_channel_playing",
+        ),
     ] {
         assert!(
             rhai_p2d.contains(rhai_sym)
                 || rhai_spr.contains(rhai_sym)
-                || rhai_anim.contains(rhai_sym),
+                || rhai_anim.contains(rhai_sym)
+                || rhai_gp.contains(rhai_sym),
             "Rhai API missing {rhai_sym}"
         );
         assert!(
             wasm_p2d.contains(wasm_sym)
                 || wasm_qry.contains(wasm_sym)
-                || wasm_spr.contains(wasm_sym),
+                || wasm_spr.contains(wasm_sym)
+                || wasm_sync.contains(wasm_sym),
             "WASM ABI missing {wasm_sym}"
         );
         assert!(
-            sdk_p2d.contains(sdk_sym) || sdk_spr.contains(sdk_sym) || sdk_anim.contains(sdk_sym),
+            sdk_p2d.contains(sdk_sym)
+                || sdk_spr.contains(sdk_sym)
+                || sdk_anim.contains(sdk_sym)
+                || sdk_gp.contains(sdk_sym),
             "WASM SDK missing {sdk_sym}"
         );
     }
