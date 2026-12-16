@@ -14,7 +14,7 @@ use crate::animation::UiPerGlyphSample;
 use ae_ecs::World;
 use ae_plugin_api::{
     EntityGuid, UiButton, UiCheckbox, UiImage, UiLayoutDirection, UiPanel, UiProgressBar, UiRect,
-    UiSliceMode, UiSlider, UiText, UiTextAlignment, UiTextInput,
+    UiSliceMode, UiSlider, UiText, UiTextAlignment, UiTextEffects, UiTextInput,
 };
 use ae_ui_core::contract::UiResolvedWidgetStyle;
 use ae_ui_core::geometry::{
@@ -460,6 +460,7 @@ pub(crate) fn emit_button(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDr
                 glyph_offsets: Vec::new(),
                 glyph_alphas: Vec::new(),
                 inline_icons,
+                effects: UiTextEffects::default(),
             },
         );
     }
@@ -491,7 +492,13 @@ pub(crate) fn emit_text_or_input(
                 &options,
                 target.ctx.text_measurer,
             );
-            (fitted, txt.color, txt.alignment, txt.shadow_color)
+            (
+                fitted,
+                txt.color,
+                txt.alignment,
+                txt.shadow_color,
+                txt.effects,
+            )
         })
         .ok()
         .or_else(|| {
@@ -513,14 +520,34 @@ pub(crate) fn emit_text_or_input(
                         &options,
                         target.ctx.text_measurer,
                     );
-                    (fitted, color, UiTextAlignment::Left, None)
+                    (
+                        fitted,
+                        color,
+                        UiTextAlignment::Left,
+                        None,
+                        UiTextEffects::default(),
+                    )
                 })
                 .ok()
         });
 
-    let Some((fitted, base_color, alignment, shadow_color)) = fitted_spec else {
+    let Some((fitted, base_color, alignment, shadow_color, mut effects)) = fitted_spec else {
         return;
     };
+    effects.outline_color = modulate_alpha(effects.outline_color, target.alpha);
+    effects.underlay_color = modulate_alpha(effects.underlay_color, target.alpha);
+    effects.outline_width = canonicalize_f32(effects.outline_width).max(0.0);
+    effects.shadow_offset = [
+        canonicalize_f32(effects.shadow_offset[0]),
+        canonicalize_f32(effects.shadow_offset[1]),
+    ];
+    effects.shadow_softness = canonicalize_f32(effects.shadow_softness).max(0.0);
+    effects.underlay_offset = [
+        canonicalize_f32(effects.underlay_offset[0]),
+        canonicalize_f32(effects.underlay_offset[1]),
+    ];
+    effects.underlay_dilate = canonicalize_f32(effects.underlay_dilate).clamp(0.0, 0.45);
+    effects.underlay_softness = canonicalize_f32(effects.underlay_softness).max(0.0);
 
     let node_bits = target.node.entity.to_bits().get();
     let clip_active = options.overflow == UiTextOverflowMode::Clip;
@@ -589,6 +616,7 @@ pub(crate) fn emit_text_or_input(
             glyph_offsets,
             glyph_alphas,
             inline_icons,
+            effects,
         },
     );
 

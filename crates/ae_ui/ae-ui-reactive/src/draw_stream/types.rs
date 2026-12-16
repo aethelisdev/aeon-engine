@@ -4,7 +4,9 @@
 //! Serializable headless draw primitives (`ResolvedUiDrawItem`, `ResolvedUiQuad`,
 //! `ResolvedUiTriangle`, `ResolvedUiTextRun`) and canonical float normalization utilities.
 
-use ae_plugin_api::{EntityGuid, UiLayoutDirection, UiRect, UiRenderTransform, UiTextAlignment};
+use ae_plugin_api::{
+    EntityGuid, UiLayoutDirection, UiRect, UiRenderTransform, UiTextAlignment, UiTextEffects,
+};
 use ae_ui_core::geometry::{UiQuadGeometry, UiTriangleGeometry};
 use serde::{Deserialize, Serialize};
 
@@ -214,6 +216,9 @@ pub struct ResolvedUiTextRun {
     /// Optional inline icon textures resolved inside this text run (`[icon:...]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inline_icons: Vec<ResolvedUiInlineIcon>,
+    /// Outline, shadow offset/softness, and MSDF underlay parameters.
+    #[serde(default, skip_serializing_if = "UiTextEffects::is_default")]
+    pub effects: UiTextEffects,
 }
 
 /// Single ordered instruction inside a [`ResolvedUiDrawStream`].

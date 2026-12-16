@@ -580,6 +580,36 @@ fn draw_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f32) -
                 && approx_eq(ra.measured_size[1], rb.measured_size[1], eps)
                 && rgba_approx_eq(ra.color, rb.color, eps)
                 && opt_rgba_approx_eq(ra.shadow_color, rb.shadow_color, eps)
+                && rgba_approx_eq(ra.effects.outline_color, rb.effects.outline_color, eps)
+                && approx_eq(ra.effects.outline_width, rb.effects.outline_width, eps)
+                && approx_eq(
+                    ra.effects.shadow_offset[0],
+                    rb.effects.shadow_offset[0],
+                    eps,
+                )
+                && approx_eq(
+                    ra.effects.shadow_offset[1],
+                    rb.effects.shadow_offset[1],
+                    eps,
+                )
+                && approx_eq(ra.effects.shadow_softness, rb.effects.shadow_softness, eps)
+                && rgba_approx_eq(ra.effects.underlay_color, rb.effects.underlay_color, eps)
+                && approx_eq(
+                    ra.effects.underlay_offset[0],
+                    rb.effects.underlay_offset[0],
+                    eps,
+                )
+                && approx_eq(
+                    ra.effects.underlay_offset[1],
+                    rb.effects.underlay_offset[1],
+                    eps,
+                )
+                && approx_eq(ra.effects.underlay_dilate, rb.effects.underlay_dilate, eps)
+                && approx_eq(
+                    ra.effects.underlay_softness,
+                    rb.effects.underlay_softness,
+                    eps,
+                )
                 && vec2_slice_approx_eq(&ra.glyph_offsets, &rb.glyph_offsets, eps)
                 && f32_slice_approx_eq(&ra.glyph_alphas, &rb.glyph_alphas, eps)
                 && ra.inline_icons.len() == rb.inline_icons.len()
