@@ -4,29 +4,15 @@
 //! Typed deferred command operations, synchronous host query envelopes, and causal FIFO
 //! sink flushing directly onto [`ae_scripting::ScriptHostContext`].
 
-use super::animator::RhaiAnimatorQuery;
-use super::physics_2d::RhaiPhysics2DQuery;
-use super::sprite::RhaiSpriteQuery;
+pub use super::query_types::{ActionQueryMode, RhaiHostQuery, RhaiHostQueryResult};
 use crate::timers::{RhaiTimerAction, RhaiTimerRegistry};
-use crate::types::{BatchTransform, RhaiRaycastHit, RhaiRaycastHit2D};
-use ae_input::{KeyCode, MouseButton};
-use ae_plugin_api::{ScriptPropertyValue, SpriteDrawMode};
+use crate::types::BatchTransform;
 use ae_scripting::{
     AnimatorWriteShadow, AudioScriptCommand, AudioWriteShadow, Physics2DScriptCommand,
     Physics2DWriteShadow, ScriptHostContext, ScriptLogLevel, SpriteScriptCommand,
-    SpriteWriteShadow, SymbolId, animator_name_hash, sanitize_audio_pitch, sanitize_audio_volume,
+    SpriteWriteShadow, SymbolId, UiScriptCommand, UiWriteShadow, animator_name_hash,
+    sanitize_audio_pitch, sanitize_audio_volume,
 };
-
-/// Selector for [`RhaiHostQuery::ActionState`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActionQueryMode {
-    /// Held continuously this frame.
-    Pressed,
-    /// Transitioned to pressed this frame.
-    JustPressed,
-    /// Transitioned to released this frame.
-    JustReleased,
-}
 
 /// Deferred write/log/messaging operations accumulated safely inside a callback and drained in
 /// strict FIFO order into [`ScriptHostContext`] (reusing engine validation and sharding).
@@ -227,130 +213,8 @@ pub enum RhaiDeferredOp {
     Physics2D(Physics2DScriptCommand),
     /// Deferred `SpriteRenderer` command routed into [`ae_scripting::ExtensionCommandQueue`].
     Sprite(SpriteScriptCommand),
-}
-
-/// Synchronous read query, reserved entity spawn, or cross-script call issued to host context.
-#[derive(Debug, Clone)]
-pub enum RhaiHostQuery {
-    IsAlive(u64),
-    GetPosition(u64),
-    GetWorldPosition(u64),
-    GetRotationQuat(u64),
-    GetRotationEuler(u64),
-    GetForward(u64),
-    GetRight(u64),
-    GetUp(u64),
-    GetScale(u64),
-    GetParent(u64),
-    GetChildren(u64),
-    GetLinearVelocity(u64),
-    GetLightParams(u64),
-    GetCameraFov(u64),
-    LookAt {
-        entity_bits: u64,
-        target: [f32; 3],
-        up_hint: [f32; 3],
-    },
-    PhysicsRaycast {
-        origin: [f32; 3],
-        direction: [f32; 3],
-        max_distance: f32,
-        exclude_bits: Option<u64>,
-        exclude_sensors: bool,
-    },
-    OverlapSphere {
-        center: [f32; 3],
-        radius: f32,
-        exclude_sensors: bool,
-    },
-    FindPlayer,
-    FindByGuid(u128),
-    FindByTag(String),
-    GetScriptProperty {
-        entity_bits: u64,
-        prop_name: String,
-    },
-    ActionState {
-        action: String,
-        mode: ActionQueryMode,
-    },
-    GetAxis(String),
-    KeyState {
-        key: KeyCode,
-        just_pressed: bool,
-    },
-    MouseButtonPressed(MouseButton),
-    MouseDelta,
-    SpawnEmpty,
-    SpawnPrefab {
-        path: String,
-        position: [f32; 3],
-        rotation_quat: Option<[f32; 4]>,
-    },
-    BatchGetTransforms(Vec<u64>),
-    CallScript {
-        target_bits: u64,
-        script_path: String,
-        fn_name: String,
-        payload: Vec<u8>,
-    },
-    AnimGetBool {
-        entity_bits: u64,
-        param: String,
-    },
-    AnimGetInt {
-        entity_bits: u64,
-        param: String,
-    },
-    AnimGetFloat {
-        entity_bits: u64,
-        param: String,
-    },
-    AnimGetCurve {
-        entity_bits: u64,
-        curve: String,
-    },
-    AnimIsInState {
-        entity_bits: u64,
-        layer_id: u32,
-        state_name: String,
-    },
-    /// Queries whether hashed runtime audio channel `u64` is playing.
-    IsAudioChannelPlaying(u64),
-    Animator(RhaiAnimatorQuery),
-    Physics2D(RhaiPhysics2DQuery),
-    Sprite(RhaiSpriteQuery),
-}
-
-/// Typed host response returned synchronously over the scoped query channel.
-#[derive(Debug, Clone)]
-pub enum RhaiHostQueryResult {
-    Unit,
-    Bool(bool),
-    Int(i64),
-    Float(f32),
-    Float64(f64),
-    Text(String),
-    OptFloat(Option<f32>),
-    Vec2([f32; 2]),
-    OptVec2(Option<[f32; 2]>),
-    OptVec3(Option<[f32; 3]>),
-    OptVec4(Option<[f32; 4]>),
-    OptLight(Option<([f32; 3], f32)>),
-    EntityBits(u64),
-    EntityList(Vec<u64>),
-    OverlapResult {
-        hits: Vec<u64>,
-        total_count: u32,
-        truncated: bool,
-    },
-    OptBool(Option<bool>),
-    OptInt(Option<i32>),
-    OptSpriteDrawMode(Option<SpriteDrawMode>),
-    Raycast(RhaiRaycastHit),
-    Raycast2D(RhaiRaycastHit2D),
-    Property(Option<ScriptPropertyValue>),
-    BatchTransforms(Vec<BatchTransform>),
+    /// Deferred UI extension command routed into [`ae_scripting::ExtensionCommandQueue`].
+    Ui(UiScriptCommand),
 }
 
 /// Reusable per-instance deferred command collector preserving heap allocation across frames.
@@ -362,6 +226,7 @@ pub struct RhaiCommandSink {
     sprite_shadow: SpriteWriteShadow,
     animator_shadow: AnimatorWriteShadow,
     audio_shadow: AudioWriteShadow,
+    ui_shadow: UiWriteShadow,
     overlap_last_total_count: u32,
     overlap_last_truncated: bool,
 }
@@ -372,6 +237,7 @@ impl RhaiCommandSink {
         match op {
             RhaiDeferredOp::Physics2D(ref cmd) => self.physics_2d_shadow.record_command(cmd),
             RhaiDeferredOp::Sprite(ref cmd) => self.sprite_shadow.record_command(cmd),
+            RhaiDeferredOp::Ui(ref cmd) => self.ui_shadow.record_command(cmd),
             RhaiDeferredOp::AnimSetFloat {
                 entity_bits,
                 ref param,
@@ -475,6 +341,17 @@ impl RhaiCommandSink {
     /// Clears the per-tick animator write-through shadow after tick flush or mode reset.
     pub fn clear_animator_shadow(&mut self) {
         self.animator_shadow.clear();
+    }
+
+    /// Returns read access to the per-lane UI write-through shadow.
+    #[must_use]
+    pub const fn ui_shadow(&self) -> &UiWriteShadow {
+        &self.ui_shadow
+    }
+
+    /// Clears the per-tick UI write-through shadow after tick flush or mode reset.
+    pub fn clear_ui_shadow(&mut self) {
+        self.ui_shadow.clear();
     }
 
     /// Buffers a closure/named-function timer registration or cancellation for [`RhaiTimerRegistry`].
@@ -782,5 +659,6 @@ fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
         }
         RhaiDeferredOp::Physics2D(cmd) => ctx.push_extension_command(cmd),
         RhaiDeferredOp::Sprite(cmd) => ctx.push_extension_command(cmd),
+        RhaiDeferredOp::Ui(cmd) => ctx.push_extension_command(cmd),
     }
 }

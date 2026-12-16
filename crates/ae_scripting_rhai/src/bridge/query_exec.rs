@@ -10,6 +10,7 @@ use super::ops::{
 };
 use super::physics_2d::resolve_p2d_query;
 use super::sprite::resolve_sprite_query;
+use super::ui::resolve_ui_query;
 use crate::timers::{RhaiTimerAction, RhaiTimerTarget};
 use crate::types::{BatchTransform, EntityHandle, RhaiRaycastHit, RhaiTimeSnapshot, RhaiVec3};
 use ae_plugin_api::EntityGuid;
@@ -112,6 +113,21 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "sprite_get_order_in_layer",
     "sprite_get_uv_rect",
     "is_audio_channel_playing",
+    "ui_vm_get_bool",
+    "ui_vm_get_int",
+    "ui_vm_get_float",
+    "ui_vm_get_string",
+    "ui_vm_get_color",
+    "ui_vm_collection_len",
+    "ui_flow_top",
+    "ui_flow_depth",
+    "ui_flow_is_open",
+    "ui_focus_get",
+    "ui_widget_get_bool",
+    "ui_widget_get_float",
+    "ui_widget_get_string",
+    "ui_theme_get",
+    "ui_locale_get",
 ];
 
 /// Returns `true` when Rhai source `script_src` references any synchronous host query, spawn, or
@@ -542,6 +558,13 @@ fn execute_host_query(
                 resolve_sprite_query(sq, ctx, guard.sprite_shadow_mut())
             } else {
                 resolve_sprite_query(sq, ctx, &mut SpriteWriteShadow::default())
+            }
+        }
+        RhaiHostQuery::Ui(uq) => {
+            if let Ok(guard) = sink.lock() {
+                resolve_ui_query(uq, ctx, Some(guard.ui_shadow()))
+            } else {
+                resolve_ui_query(uq, ctx, None)
             }
         }
     }

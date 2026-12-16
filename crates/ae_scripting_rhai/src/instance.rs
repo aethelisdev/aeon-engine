@@ -83,13 +83,21 @@ impl RhaiInstance {
         })
     }
 
+    pub(crate) const fn hooks(&self) -> &RhaiHookTable {
+        &self.hooks
+    }
+
+    pub(crate) const fn entity_handle(&self) -> EntityHandle {
+        self.entity
+    }
+
     fn sync_timer_actions(&mut self) {
         if let Ok(mut guard) = self.sink.lock() {
             guard.apply_timer_actions_into(&mut self.timers);
         }
     }
 
-    fn call_hook<A: FuncArgs + Send>(
+    pub(crate) fn call_hook<A: FuncArgs + Send>(
         &mut self,
         fn_name: &str,
         phase_label: &str,
@@ -250,6 +258,7 @@ impl ScriptInstance for RhaiInstance {
             guard.clear_sprite_shadow();
             guard.clear_animator_shadow();
             guard.clear_audio_shadow();
+            guard.clear_ui_shadow();
         }
     }
 
@@ -490,6 +499,9 @@ impl ScriptInstance for RhaiInstance {
     ) -> Result<(), String> {
         if let Some(jb) = hook.downcast_ref::<JointBrokenScriptEvent2D>() {
             return self.dispatch_joint_broken_2d(jb, ctx);
+        }
+        if let Some(ui) = hook.downcast_ref::<ae_scripting::UiScriptEvent>() {
+            return self.dispatch_ui_event(ui, ctx);
         }
         let Some(event) = hook.downcast_ref::<AnimatorScriptEvent>() else {
             return Ok(());

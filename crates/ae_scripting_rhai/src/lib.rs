@@ -16,6 +16,7 @@ pub mod properties;
 pub mod stub_gen;
 pub mod timers;
 pub mod types;
+mod ui_hooks;
 pub mod watch_repl;
 
 pub use backend::RhaiBackend;

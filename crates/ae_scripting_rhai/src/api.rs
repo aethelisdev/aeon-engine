@@ -12,6 +12,7 @@ mod physics_2d_ext;
 mod sprite;
 mod transforms;
 mod types_reg;
+mod ui;
 
 use rhai::Engine;
 
@@ -26,4 +27,5 @@ pub fn register_aeon_api(engine: &mut Engine) {
     physics_2d::register_physics_2d(engine);
     physics_2d_ext::register_physics_2d_ext(engine);
     sprite::register_sprite(engine);
+    ui::register_ui(engine);
 }

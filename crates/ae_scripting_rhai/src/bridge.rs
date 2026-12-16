@@ -8,12 +8,14 @@ mod animator;
 mod ops;
 mod physics_2d;
 mod query_exec;
+mod query_types;
 mod sprite;
+mod ui;
 
 pub use animator::RhaiAnimatorQuery;
-pub use ops::{
-    ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
-};
+pub use ops::{RhaiCommandSink, RhaiDeferredOp};
 pub use physics_2d::{RHAI_OVERLAP_CAP, RhaiPhysics2DQuery};
 pub use query_exec::{RhaiCallTag, RhaiQueryClient, ast_may_use_queries, run_with_host_bridge};
+pub use query_types::{ActionQueryMode, RhaiHostQuery, RhaiHostQueryResult};
 pub use sprite::RhaiSpriteQuery;
+pub use ui::RhaiUiQuery;

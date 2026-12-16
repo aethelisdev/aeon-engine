@@ -332,5 +332,57 @@ fn self_entity() {}
 // fn on_animation_event_window(self_ent, event_name, phase, float_val, int_val) {}
 // fn on_state_enter(self_ent, layer_id, state_name) {}
 // fn on_state_exit(self_ent, layer_id, state_name) {}
+
+// --- Runtime UI (ViewModel, ScreenFlow, Focus, Widgets, Anim, Theme, Locale, Action) ---
+fn ui_vm_set_bool(vm, prop, val) {}
+fn ui_vm_get_bool(vm, prop) {}
+fn ui_vm_set_int(vm, prop, val) {}
+fn ui_vm_get_int(vm, prop) {}
+fn ui_vm_set_float(vm, prop, val) {}
+fn ui_vm_get_float(vm, prop) {}
+fn ui_vm_set_string(vm, prop, val) {}
+fn ui_vm_get_string(vm, prop) {}
+fn ui_vm_set_color(vm, prop, r, g, b, a) {}
+fn ui_vm_get_color(vm, prop) {}
+fn ui_vm_collection_len(vm, collection) {}
+fn ui_vm_collection_clear(vm, collection) {}
+fn ui_vm_collection_push(vm, collection, key, label, value) {}
+fn ui_vm_collection_remove(vm, collection, key) {}
+fn ui_flow_push(route) {}
+fn ui_flow_pop() {}
+fn ui_flow_replace(route) {}
+fn ui_flow_top() {}
+fn ui_flow_depth() {}
+fn ui_flow_is_open(route) {}
+fn ui_layer_push(entity, layer_kind, dismiss_outside) {}
+fn ui_layer_pop(entity) {}
+fn ui_focus_set(entity) {}
+fn ui_focus_set_player(player, entity) {}
+fn ui_focus_get(player) {}
+fn ui_widget_set_visible(entity, visible) {}
+fn ui_widget_set_bool(entity, widget_type, prop, val) {}
+fn ui_widget_get_bool(entity, prop) {}
+fn ui_widget_set_float(entity, widget_type, prop, val) {}
+fn ui_widget_get_float(entity, prop) {}
+fn ui_widget_set_string(entity, widget_type, prop, val) {}
+fn ui_widget_get_string(entity, prop) {}
+fn ui_widget_set_color(entity, widget_type, prop, r, g, b, a) {}
+fn ui_anim_play(entity, clip_name) {}
+fn ui_anim_stop(entity, clip_name) {}
+fn ui_theme_set(theme_name) {}
+fn ui_theme_get() {}
+fn ui_locale_set(locale_code) {}
+fn ui_locale_get() {}
+fn ui_list_set_count(entity, count) {}
+fn ui_list_scroll_to(entity, index) {}
+fn ui_action_trigger(entity, action_name) {}
+// fn on_ui_click(self_ent, target) {}
+// fn on_ui_value_changed(self_ent, target, prop, value) {}
+// fn on_ui_submit(self_ent, target, text) {}
+// fn on_ui_focus(self_ent, target, focused, player_index) {}
+// fn on_ui_screen_transition(self_ent, route, entered) {}
+// fn on_ui_drag(self_ent, source, target, kind, payload_key) {}
+// fn on_ui_action(self_ent, target, action_name) {}
+// fn on_ui_list_bind(self_ent, list_ent, item_ent, data_index, data_key) {}
 "#
 }

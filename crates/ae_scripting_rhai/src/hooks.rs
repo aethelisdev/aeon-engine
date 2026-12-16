@@ -102,6 +102,14 @@ pub(crate) struct RhaiHookTable {
     pub animation_event_window: NamedHook,
     pub state_enter: NamedHook,
     pub state_exit: NamedHook,
+    pub ui_click: NamedHook,
+    pub ui_value_changed: NamedHook,
+    pub ui_submit: NamedHook,
+    pub ui_focus: NamedHook,
+    pub ui_screen_transition: NamedHook,
+    pub ui_drag: NamedHook,
+    pub ui_action: NamedHook,
+    pub ui_list_bind: NamedHook,
 }
 
 impl RhaiHookTable {
@@ -152,6 +160,24 @@ impl RhaiHookTable {
                 "on_state_enter" => table.state_enter.plain.record(arity),
                 "ae_on_state_exit" => table.state_exit.ae_prefixed.record(arity),
                 "on_state_exit" => table.state_exit.plain.record(arity),
+                "ae_on_ui_click" => table.ui_click.ae_prefixed.record(arity),
+                "on_ui_click" => table.ui_click.plain.record(arity),
+                "ae_on_ui_value_changed" => table.ui_value_changed.ae_prefixed.record(arity),
+                "on_ui_value_changed" => table.ui_value_changed.plain.record(arity),
+                "ae_on_ui_submit" => table.ui_submit.ae_prefixed.record(arity),
+                "on_ui_submit" => table.ui_submit.plain.record(arity),
+                "ae_on_ui_focus" => table.ui_focus.ae_prefixed.record(arity),
+                "on_ui_focus" => table.ui_focus.plain.record(arity),
+                "ae_on_ui_screen_transition" => {
+                    table.ui_screen_transition.ae_prefixed.record(arity)
+                }
+                "on_ui_screen_transition" => table.ui_screen_transition.plain.record(arity),
+                "ae_on_ui_drag" => table.ui_drag.ae_prefixed.record(arity),
+                "on_ui_drag" => table.ui_drag.plain.record(arity),
+                "ae_on_ui_action" => table.ui_action.ae_prefixed.record(arity),
+                "on_ui_action" => table.ui_action.plain.record(arity),
+                "ae_on_ui_list_bind" => table.ui_list_bind.ae_prefixed.record(arity),
+                "on_ui_list_bind" => table.ui_list_bind.plain.record(arity),
                 _ => {}
             }
         }
