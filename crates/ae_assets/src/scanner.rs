@@ -478,6 +478,9 @@ pub fn classify_asset_category(path: &Path) -> Option<AssetCategory> {
         "wav" | "ogg" | "mp3" | "flac" => Some(AssetCategory::Audio),
         "wasm" | "rhai" => Some(AssetCategory::Scripts),
         "aedata" => Some(AssetCategory::Data),
+        _ if ae_plugin_api::UiAssetKind::from_extension(&ext).is_some() => {
+            Some(AssetCategory::Data)
+        }
         _ => None,
     }
 }

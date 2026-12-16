@@ -17,6 +17,7 @@ pub mod scene_assets;
 pub mod sprite_outline;
 pub mod thumbnails;
 pub mod types;
+pub mod ui_assets;
 
 pub use clip_import::{
     GltfClipImportOptions, ImportedClipResult, ImportedGltfAnimationBundle,
@@ -39,4 +40,8 @@ pub use sprite_outline::{
 pub use types::{
     AssetBrowserState, AssetCategory, AssetDragPayload, AssetItem, AssetSource, AssetViewMode,
     RenamingState,
+};
+pub use ui_assets::{
+    discover_ui_assets, load_ui_locale_table, load_ui_style_sheet, load_ui_template, load_ui_theme,
+    save_ui_locale_table, save_ui_style_sheet, save_ui_template, save_ui_theme,
 };

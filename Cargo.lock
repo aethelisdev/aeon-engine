@@ -177,6 +177,7 @@ dependencies = [
  "ae_plugin_api",
  "ae_renderer",
  "ae_texture",
+ "ae_ui_core",
  "ae_world",
  "image",
  "log",
