@@ -228,3 +228,45 @@ fn test_input_context_router_isolation_and_multi_touch_contact_iteration() {
     input.for_each_touch_contact(|c| ids.push(c.pointer_id));
     assert_eq!(ids, vec![11, 22]);
 }
+
+#[test]
+fn test_input_device_auto_detection_vendor_mapping_and_cursor_auto_hide() {
+    use crate::InputDeviceKind;
+
+    assert_eq!(
+        InputDeviceKind::from_vendor_product_ids(0x054C, 0x0CE6),
+        InputDeviceKind::PlayStation
+    );
+    assert_eq!(
+        InputDeviceKind::from_vendor_product_ids(0x057E, 0x2009),
+        InputDeviceKind::Switch
+    );
+    assert_eq!(
+        InputDeviceKind::from_vendor_product_ids(0x28DE, 0x1205),
+        InputDeviceKind::SteamDeck
+    );
+    assert_eq!(
+        InputDeviceKind::from_vendor_product_ids(0x045E, 0x0B12),
+        InputDeviceKind::Xbox
+    );
+
+    let mut input = InputManager::new();
+    assert_eq!(input.active_device(), InputDeviceKind::KeyboardMouse);
+    assert!(input.should_show_pointer_cursor());
+
+    // Switching to PlayStation controller hides pointer cursor automatically.
+    assert!(input.report_gamepad_activity(InputDeviceKind::PlayStation));
+    assert_eq!(input.active_device(), InputDeviceKind::PlayStation);
+    assert!(!input.should_show_pointer_cursor());
+
+    // Sub-threshold mouse drift (2px < 4px) does not flip device away from controller.
+    input.process_cursor_moved(100.0, 100.0);
+    input.process_cursor_moved(102.0, 100.0);
+    assert_eq!(input.active_device(), InputDeviceKind::PlayStation);
+    assert!(!input.should_show_pointer_cursor());
+
+    // Intentional pointer travel (>= 4px) switches back to KeyboardMouse and restores cursor.
+    input.process_cursor_moved(120.0, 100.0);
+    assert_eq!(input.active_device(), InputDeviceKind::KeyboardMouse);
+    assert!(input.should_show_pointer_cursor());
+}

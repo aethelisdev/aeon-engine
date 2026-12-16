@@ -5,6 +5,7 @@
 //! input tracking paired with [`ActionMap`].
 
 use crate::action_map::ActionMap;
+use crate::device::{InputDeviceKind, InputDeviceTracker};
 use std::collections::HashSet;
 use winit::event::{ElementState, MouseButton, Touch, TouchPhase};
 use winit::keyboard::KeyCode;
@@ -61,6 +62,8 @@ pub struct InputManager {
     touch_move_axes: (f32, f32),
     /// High-level virtual action and analog axis mapping table.
     pub action_map: ActionMap,
+    /// Tracks active input hardware (`KeyboardMouse`, Gamepad, `Touch`) and cursor auto-hide policy.
+    pub device_tracker: InputDeviceTracker,
 }
 
 impl InputManager {
@@ -83,6 +86,7 @@ impl InputManager {
             touch_viewport: (1280.0, 720.0, 1.0),
             touch_move_axes: (0.0, 0.0),
             action_map: ActionMap::default(),
+            device_tracker: InputDeviceTracker::new(),
         }
     }
 
@@ -91,6 +95,7 @@ impl InputManager {
     /// OS key-repeat `Pressed` events do not re-trigger `just_pressed` while held.
     pub fn process_key_event(&mut self, keycode: KeyCode, state: ElementState) {
         if state == ElementState::Pressed {
+            self.device_tracker.notify_keyboard_or_mouse_button();
             if self.keys_pressed.insert(keycode) {
                 self.keys_just_pressed.insert(keycode);
             }
@@ -103,6 +108,7 @@ impl InputManager {
     /// Processes a mouse button transition into the three-state button tracking sets.
     pub fn process_mouse_button_event(&mut self, button: MouseButton, state: ElementState) {
         if state == ElementState::Pressed {
+            self.device_tracker.notify_keyboard_or_mouse_button();
             if self.mouse_buttons_pressed.insert(button) {
                 self.mouse_buttons_just_pressed.insert(button);
             }
@@ -121,8 +127,11 @@ impl InputManager {
             return;
         }
         if self.has_cursor_pos {
-            self.cursor_delta.0 += x - self.cursor_pos.0;
-            self.cursor_delta.1 += y - self.cursor_pos.1;
+            let dx = x - self.cursor_pos.0;
+            let dy = y - self.cursor_pos.1;
+            self.cursor_delta.0 += dx;
+            self.cursor_delta.1 += dy;
+            self.device_tracker.notify_mouse_motion(dx, dy);
         } else {
             self.has_cursor_pos = true;
         }
@@ -314,6 +323,7 @@ impl InputManager {
         if !physical_x.is_finite() || !physical_y.is_finite() {
             return;
         }
+        self.device_tracker.notify_touch();
         match phase {
             TouchPhase::Started => {
                 let role = if physical_x < self.touch_viewport.0 * 0.5 {
@@ -435,6 +445,23 @@ impl InputManager {
     #[must_use]
     pub fn is_action_just_released(&self, action_name: &str) -> bool {
         self.action_map.is_action_just_released(self, action_name)
+    }
+
+    /// Records hardware gamepad activity for `[action:...]` glyph switching and cursor auto-hide.
+    pub fn report_gamepad_activity(&mut self, profile: InputDeviceKind) -> bool {
+        self.device_tracker.notify_gamepad_input(profile)
+    }
+
+    /// Returns currently active input device classification.
+    #[must_use]
+    pub const fn active_device(&self) -> InputDeviceKind {
+        self.device_tracker.active_device()
+    }
+
+    /// Returns `true` when OS cursor should stay visible (auto-hidden when gamepad/touch is active).
+    #[must_use]
+    pub const fn should_show_pointer_cursor(&self) -> bool {
+        self.device_tracker.should_show_cursor()
     }
 
     /// Returns the combined clamped analog axis value in `[-1.0, 1.0]` for `axis_name`.
