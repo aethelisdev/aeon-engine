@@ -55,7 +55,6 @@ fn build_launcher_workspace(
                     .or_else(|| crate::ui::sidebar::eval_sidebar_action(root_scope))
             },
         )
-        .inner
         .unwrap_or(LauncherAction::None)
 }
 
@@ -79,18 +78,16 @@ fn render_content_section(
     registry: &ProjectRegistry,
     screen_size: Vec2,
 ) -> Option<LauncherAction> {
-    scope
-        .container_named(
-            "LauncherContentArea",
-            Style::new()
-                .width(screen_size.x - LAUNCHER_SIDEBAR_WIDTH)
-                .height(screen_size.y),
-            |content_scope| match state.active_tab {
-                LauncherTab::RecentProjects => build_recent_projects_view(content_scope, registry),
-                LauncherTab::NewProject => build_new_project_view(content_scope, state),
-            },
-        )
-        .inner
+    scope.container_named(
+        "LauncherContentArea",
+        Style::new()
+            .width(screen_size.x - LAUNCHER_SIDEBAR_WIDTH)
+            .height(screen_size.y),
+        |content_scope| match state.active_tab {
+            LauncherTab::RecentProjects => build_recent_projects_view(content_scope, registry),
+            LauncherTab::NewProject => build_new_project_view(content_scope, state),
+        },
+    )
 }
 
 #[cfg(test)]

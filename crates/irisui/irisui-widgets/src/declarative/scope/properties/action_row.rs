@@ -328,7 +328,6 @@ impl<'a> UiScope<'a> {
             }
             btn_resp.response
         })
-        .inner
     }
 }
 

@@ -14,10 +14,7 @@ use crate::declarative::types::WidgetResponse;
 use irisui_core::Rect;
 
 impl<'a> UiScope<'a> {
-    /// Emits an autonomous cascading submenu row and executes a child builder closure if active.
-    ///
-    /// Returns an [`InnerResponse`] containing the item row's [`WidgetResponse`] and the optional
-    /// result returned by `f`.
+    /// Emits an autonomous cascading submenu row and returns the child builder output if active.
     pub fn submenu_named_with_inner<R, F>(
         &mut self,
         popup_name: &'static str,
@@ -25,7 +22,7 @@ impl<'a> UiScope<'a> {
         icon: Option<&str>,
         tag: u64,
         f: F,
-    ) -> InnerResponse<Option<R>>
+    ) -> Option<R>
     where
         F: FnOnce(&mut UiScope<'_>) -> R,
     {
@@ -34,9 +31,10 @@ impl<'a> UiScope<'a> {
             _ => DropdownIcon::None,
         };
         self.render_submenu_impl(popup_name, label, icon_val, tag, f)
+            .inner
     }
 
-    /// Emits an elevated, cascading branching submenu item row supporting optional text or texture atlas icons.
+    /// Emits an elevated, cascading branching submenu item row supporting optional text or texture atlas icons, returning the submenu closure result directly.
     pub fn submenu_named_with_icon_inner<R, F>(
         &mut self,
         popup_name: &'static str,
@@ -44,16 +42,15 @@ impl<'a> UiScope<'a> {
         icon: Option<crate::cascading_menu::CascadingMenuIcon>,
         tag: u64,
         f: F,
-    ) -> InnerResponse<Option<R>>
+    ) -> Option<R>
     where
         F: FnOnce(&mut UiScope<'_>) -> R,
     {
         self.render_submenu_impl(popup_name, label, icon.into(), tag, f)
+            .inner
     }
 
-    /// Emits an elevated, cascading branching submenu item row using unified [`irisui_core::UiIcon`] and [`irisui_core::UiTag`].
-    ///
-    /// Hovering opens the nested submenu automatically using `UiTree` SSOT state without caller-side submenu booleans.
+    /// Emits an elevated, cascading branching submenu item row using unified [`irisui_core::UiIcon`] and [`irisui_core::UiTag`], returning the submenu result directly.
     pub fn submenu_named_with_ui_icon_inner<R, F>(
         &mut self,
         popup_name: &'static str,
@@ -61,11 +58,12 @@ impl<'a> UiScope<'a> {
         icon: Option<irisui_core::UiIcon>,
         tag: irisui_core::UiTag,
         f: F,
-    ) -> InnerResponse<Option<R>>
+    ) -> Option<R>
     where
         F: FnOnce(&mut UiScope<'_>) -> R,
     {
         self.render_submenu_impl(popup_name, label, icon.into(), tag.raw(), f)
+            .inner
     }
 
     /// Internal rendering implementation for cascading submenu rows and floating popup cards.
@@ -170,8 +168,14 @@ impl<'a> UiScope<'a> {
     where
         F: FnOnce(&mut UiScope<'_>) -> R,
     {
-        self.submenu_named_with_inner(popup_name, label, icon, tag, f)
-            .response
+        self.render_submenu_impl(
+            popup_name,
+            label,
+            DropdownIcon::Text(icon.unwrap_or("")),
+            tag,
+            f,
+        )
+        .response
     }
 
     /// Emits an elevated, cascading branching submenu item row with default popup container naming.

@@ -307,7 +307,7 @@ impl<'a> UiScope<'a> {
         let sidebar_badge = spec.sidebar_badge;
         let resolved_track_w = track_bounds.width.max(10.0);
 
-        let inner = self.container_named(spec.name, outer_style, |row| {
+        let inner = self.container_named_resp(spec.name, outer_style, |row| {
             row.container_named("ScrubberSidebarCol", sidebar_col_style, |col| {
                 col.container_named("ScrubberMasterBadge", badge_style, |badge| {
                     badge.label_custom(sidebar_badge, 8.5, style.needle_color, TextAlign::Left);

@@ -410,7 +410,7 @@ impl<'a> UiScope<'a> {
             .border_radius(6.0)
             .padding_insets(Insets::new(6.0, 8.0, 6.0, 8.0))
             .gap(4.0);
-        self.container_named(name, card_style, f)
+        self.container_named_resp(name, card_style, f)
     }
 
     /// Emits a standardized card header bar with title, optional icon, and optional accent color.
@@ -466,7 +466,7 @@ impl<'a> UiScope<'a> {
             .height(20.0)
             .padding_insets(Insets::new(0.0, 2.0, 0.0, 2.0));
 
-        let resp = self.container_named("CardHeader", header_style, |header_scope| {
+        let resp = self.container_named_resp("CardHeader", header_style, |header_scope| {
             let title_group_style = Style::new()
                 .flex_row()
                 .align_items(AlignItems::Center)
@@ -633,7 +633,7 @@ impl<'a> UiScope<'a> {
             .padding_insets(Insets::new(6.0, 8.0, 6.0, 8.0))
             .gap(4.0);
 
-        let card_resp = self.container_named(name, card_style, |card_scope| {
+        let card_resp = self.container_named_resp(name, card_style, |card_scope| {
             let header_desc = CardHeaderDescriptor {
                 title,
                 icon: options.icon,

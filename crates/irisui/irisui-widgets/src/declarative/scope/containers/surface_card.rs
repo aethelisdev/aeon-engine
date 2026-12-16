@@ -53,7 +53,7 @@ impl<'a> UiScope<'a> {
             .padding_insets(Insets::new(12.0, 14.0, 10.0, 14.0))
             .margin_insets(Insets::new(0.0, 0.0, 12.0, 0.0));
 
-        self.container_named(card_name, card_style, |card| {
+        self.container_named_resp(card_name, card_style, |card| {
             card.label_styled_passive(
                 title_name,
                 title,

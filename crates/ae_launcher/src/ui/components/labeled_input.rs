@@ -168,82 +168,85 @@ impl LabeledInputExt for UiScope<'_> {
             config.width
         };
 
-        self.container_named(node_name, Style::new().flex_col().gap(6.0), |col| {
-            col.label_styled_passive(
-                "FieldLabel",
-                config.label,
-                10.0,
-                theme.text_muted,
-                TextAlign::Left,
-                Style::new().width(config.width).height(16.0),
-            );
+        self.column_with()
+            .name(node_name)
+            .gap(6.0)
+            .show(|col| {
+                col.label_styled_passive(
+                    "FieldLabel",
+                    config.label,
+                    10.0,
+                    theme.text_muted,
+                    TextAlign::Left,
+                    Style::new().width(config.width).height(16.0),
+                );
 
-            col.container_named(
-                "InputRow",
-                Style::new()
-                    .flex_row()
-                    .gap(8.0)
-                    .align_items(AlignItems::Center),
-                |row| {
-                    row.container_tagged(
-                        "InputBox",
-                        Style::new()
-                            .flex_row()
-                            .align_items(AlignItems::Center)
-                            .width(box_width)
-                            .height(config.height)
-                            .padding_insets(Insets::new(0.0, 12.0, 0.0, 12.0))
-                            .background(theme.card_bg)
-                            .border_radius(theme.corner_radius_sm)
-                            .border(border_width, border_color),
-                        WidgetRole::TextInput,
-                        config.tag,
-                        |box_scope| {
-                            box_scope.label_styled_passive(
-                                "InputValue",
-                                config.value,
-                                11.5,
-                                if config.focused {
-                                    theme.text_primary
-                                } else {
-                                    theme.text_secondary
-                                },
-                                TextAlign::Left,
-                                Style::new().flex_grow(1.0).height(18.0),
-                            );
-                        },
-                    );
-
-                    if let Some(btn) = config.trailing_button {
-                        let icon_tint = btn.icon_tint.unwrap_or(theme.warning);
+                col.container_named(
+                    "InputRow",
+                    Style::new()
+                        .flex_row()
+                        .gap(8.0)
+                        .align_items(AlignItems::Center),
+                    |row| {
                         row.container_tagged(
-                            "TrailingButton",
+                            "InputBox",
                             Style::new()
                                 .flex_row()
                                 .align_items(AlignItems::Center)
-                                .justify_content(JustifyContent::Center)
-                                .width(40.0)
+                                .width(box_width)
                                 .height(config.height)
-                                .background(theme.button_idle_bg)
-                                .hover_background(theme.button_hover_bg)
+                                .padding_insets(Insets::new(0.0, 12.0, 0.0, 12.0))
+                                .background(theme.card_bg)
                                 .border_radius(theme.corner_radius_sm)
-                                .border(1.0, theme.card_border),
-                            WidgetRole::Button,
-                            btn.tag,
-                            |btn_scope| {
-                                btn_scope.icon_named(
-                                    "TrailingIcon",
-                                    btn.atlas_icon,
-                                    icon_tint,
-                                    18.0,
+                                .border(border_width, border_color),
+                            WidgetRole::TextInput,
+                            config.tag,
+                            |box_scope| {
+                                box_scope.label_styled_passive(
+                                    "InputValue",
+                                    config.value,
+                                    11.5,
+                                    if config.focused {
+                                        theme.text_primary
+                                    } else {
+                                        theme.text_secondary
+                                    },
+                                    TextAlign::Left,
+                                    Style::new().flex_grow(1.0).height(18.0),
                                 );
                             },
                         );
-                    }
-                },
-            );
-        })
-        .response
+
+                        if let Some(btn) = config.trailing_button {
+                            let icon_tint = btn.icon_tint.unwrap_or(theme.warning);
+                            row.container_tagged(
+                                "TrailingButton",
+                                Style::new()
+                                    .flex_row()
+                                    .align_items(AlignItems::Center)
+                                    .justify_content(JustifyContent::Center)
+                                    .width(40.0)
+                                    .height(config.height)
+                                    .background(theme.button_idle_bg)
+                                    .hover_background(theme.button_hover_bg)
+                                    .border_radius(theme.corner_radius_sm)
+                                    .border(1.0, theme.card_border),
+                                WidgetRole::Button,
+                                btn.tag,
+                                |btn_scope| {
+                                    btn_scope.icon_named(
+                                        "TrailingIcon",
+                                        btn.atlas_icon,
+                                        icon_tint,
+                                        18.0,
+                                    );
+                                },
+                            );
+                        }
+                    },
+                );
+            })
+            .response
     }
 
     /// Emits a standardized labeled text input field using Iris's native editable text box.
@@ -278,55 +281,58 @@ impl LabeledInputExt for UiScope<'_> {
             width
         };
 
-        self.container_named(node_name, Style::new().flex_col().gap(6.0), |col| {
-            col.label_styled_passive(
-                "FieldLabel",
-                label,
-                10.0,
-                theme.text_muted,
-                TextAlign::Left,
-                Style::new().width(width).height(16.0),
-            );
+        self.column_with()
+            .name(node_name)
+            .gap(6.0)
+            .show(|col| {
+                col.label_styled_passive(
+                    "FieldLabel",
+                    label,
+                    10.0,
+                    theme.text_muted,
+                    TextAlign::Left,
+                    Style::new().width(width).height(16.0),
+                );
 
-            col.container_named(
-                "InputRow",
-                Style::new()
-                    .flex_row()
-                    .gap(8.0)
-                    .align_items(AlignItems::Center),
-                |row| {
-                    row.text_input_with_width_tagged("", tag, box_width, text);
+                col.container_named(
+                    "InputRow",
+                    Style::new()
+                        .flex_row()
+                        .gap(8.0)
+                        .align_items(AlignItems::Center),
+                    |row| {
+                        row.text_input_with_width_tagged("", tag, box_width, text);
 
-                    if let Some(btn) = trailing_button {
-                        let icon_tint = btn.icon_tint.unwrap_or(theme.warning);
-                        row.container_tagged(
-                            "TrailingButton",
-                            Style::new()
-                                .flex_row()
-                                .align_items(AlignItems::Center)
-                                .justify_content(JustifyContent::Center)
-                                .width(40.0)
-                                .height(26.0)
-                                .background(theme.button_idle_bg)
-                                .hover_background(theme.button_hover_bg)
-                                .border_radius(theme.corner_radius_sm)
-                                .border(1.0, theme.card_border),
-                            WidgetRole::Button,
-                            btn.tag,
-                            |btn_scope| {
-                                btn_scope.icon_named(
-                                    "TrailingIcon",
-                                    btn.atlas_icon,
-                                    icon_tint,
-                                    18.0,
-                                );
-                            },
-                        );
-                    }
-                },
-            );
-        })
-        .response
+                        if let Some(btn) = trailing_button {
+                            let icon_tint = btn.icon_tint.unwrap_or(theme.warning);
+                            row.container_tagged(
+                                "TrailingButton",
+                                Style::new()
+                                    .flex_row()
+                                    .align_items(AlignItems::Center)
+                                    .justify_content(JustifyContent::Center)
+                                    .width(40.0)
+                                    .height(26.0)
+                                    .background(theme.button_idle_bg)
+                                    .hover_background(theme.button_hover_bg)
+                                    .border_radius(theme.corner_radius_sm)
+                                    .border(1.0, theme.card_border),
+                                WidgetRole::Button,
+                                btn.tag,
+                                |btn_scope| {
+                                    btn_scope.icon_named(
+                                        "TrailingIcon",
+                                        btn.atlas_icon,
+                                        icon_tint,
+                                        18.0,
+                                    );
+                                },
+                            );
+                        }
+                    },
+                );
+            })
+            .response
     }
 }
 

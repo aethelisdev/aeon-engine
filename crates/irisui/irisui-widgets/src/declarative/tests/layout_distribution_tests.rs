@@ -333,7 +333,7 @@ fn test_space_between_does_not_stretch_unconstrained_children() {
     let root = tree.create_root().expect("Root should be created");
 
     let mut scope = UiScope::new(&mut tree, root);
-    let tb_resp = scope.container_named(
+    let tb_resp = scope.container_named_resp(
         "Toolbar",
         irisui_core::Style::new()
             .flex_row()
@@ -341,7 +341,7 @@ fn test_space_between_does_not_stretch_unconstrained_children() {
             .width(1000.0)
             .height(30.0),
         |tb| {
-            let l_resp = tb.container_named(
+            let l_resp = tb.container_named_resp(
                 "LeftGroup",
                 irisui_core::Style::new().flex_row().height(24.0),
                 |left| {
@@ -356,7 +356,7 @@ fn test_space_between_does_not_stretch_unconstrained_children() {
                 },
             );
 
-            let r_resp = tb.container_named(
+            let r_resp = tb.container_named_resp(
                 "RightGroup",
                 irisui_core::Style::new()
                     .flex_row()

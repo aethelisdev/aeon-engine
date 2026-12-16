@@ -269,7 +269,7 @@ impl<'a> UiScope<'a> {
             .border(1.0, style.sidebar_badge_border)
             .border_radius(3.0);
 
-        let inner = self.container_named(spec.name, lane_style, |lane| {
+        let inner = self.container_named_resp(spec.name, lane_style, |lane| {
             lane.container_named("TrackLaneSidebar", sidebar_col_style, |col| {
                 col.container_named("TrackLaneBadge", badge_style, |badge| {
                     badge.colored_label(spec.badge_color, spec.badge_code);
@@ -343,7 +343,7 @@ impl<'a> UiScope<'a> {
             .right(0.0)
             .bottom(0.0);
 
-        self.container_named(spec.name, group_style, |area| {
+        self.container_named_resp(spec.name, group_style, |area| {
             build_lanes(area);
             area.live_canvas_overlay(
                 "TrackLaneGroupPlayhead",

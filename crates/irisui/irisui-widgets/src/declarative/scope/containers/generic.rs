@@ -83,13 +83,15 @@ impl<'a> UiScope<'a> {
         InnerResponse::new(response, inner)
     }
 
-    /// Emits a generic styled container with a descriptive node name for tree inspection and debugging.
-    ///
-    /// # Arguments
-    /// * `name` - Descriptive identifier assigned to the created UI node.
-    /// * `style` - Flexbox and visual styling properties applied to the container.
-    /// * `f` - Closure executing within the newly formed child scope.
-    pub fn container_named<R, F>(
+    /// Emits a generic styled container with a descriptive node name and returns the closure output directly.
+    pub fn container_named<R, F>(&mut self, name: impl Into<String>, style: Style, f: F) -> R
+    where
+        F: FnOnce(&mut UiScope<'_>) -> R,
+    {
+        self.container_named_resp(name, style, f).inner
+    }
+
+    pub(crate) fn container_named_resp<R, F>(
         &mut self,
         name: impl Into<String>,
         style: Style,
@@ -105,7 +107,6 @@ impl<'a> UiScope<'a> {
             node.set_style(style);
         }
         let _ = self.tree.add_child(self.parent, node_id);
-
         let mut child_scope = self.child_scope(node_id);
         let inner = f(&mut child_scope);
         let response = self.response(node_id);
@@ -113,13 +114,6 @@ impl<'a> UiScope<'a> {
     }
 
     /// Emits a non-interactive (passive) container that allows clicks to pass through to underlying viewports or handlers.
-    ///
-    /// The container node is marked with `interactive = false`, ensuring hardware raycasts and UI hit-testing
-    /// completely ignore this bounding box while still computing correct flexbox and scissor layout for its children.
-    ///
-    /// # Arguments
-    /// * `style` - Flexbox and visual styling properties applied to the container.
-    /// * `f` - Closure executing within the newly formed child scope.
     pub fn container_passive<R, F>(&mut self, style: Style, f: F) -> InnerResponse<R>
     where
         F: FnOnce(&mut UiScope<'_>) -> R,

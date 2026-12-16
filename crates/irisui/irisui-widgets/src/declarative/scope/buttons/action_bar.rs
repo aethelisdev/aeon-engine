@@ -342,7 +342,6 @@ impl<'a> UiScope<'a> {
             let secondary_resp = row.action_bar_button(btn_w, footer_h, secondary);
             DualActionBarResponse::new(primary_resp, secondary_resp)
         })
-        .inner
     }
 
     /// Emits a horizontal two-button bottom action bar sized automatically from [`Self::available_rect`]

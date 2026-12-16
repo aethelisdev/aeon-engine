@@ -315,33 +315,24 @@ pub fn draw_static_section<Out>(
     desc: SectionDesc<'_>,
     body: impl FnOnce(&mut UiScope<'_>) -> Out,
 ) -> Option<Out> {
-    scope
-        .container_named(desc.card_name, section_root_style(scope), |sec| {
-            draw_section_header(
-                sec,
-                desc,
+    scope.container_named(desc.card_name, section_root_style(scope), |sec| {
+        draw_section_header(
+            sec,
+            desc,
+            sec.is_collapsing_open(section_collapse_tag(desc.component_name), desc.default_open),
+        );
+        (
+            sec.when(
                 sec.is_collapsing_open(
                     section_collapse_tag(desc.component_name),
                     desc.default_open,
                 ),
-            );
-            (
-                sec.when(
-                    sec.is_collapsing_open(
-                        section_collapse_tag(desc.component_name),
-                        desc.default_open,
-                    ),
-                    |content| {
-                        content
-                            .container_named("SectionBody", section_body_style(), body)
-                            .inner
-                    },
-                ),
-                sec.divider_themed(),
-            )
-                .0
-        })
-        .inner
+                |content| content.container_named("SectionBody", section_body_style(), body),
+            ),
+            sec.divider_themed(),
+        )
+            .0
+    })
 }
 
 /// Variant of [`draw_component_section`] threading mutable `shared` state sequentially through

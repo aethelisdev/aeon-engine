@@ -113,49 +113,52 @@ impl PrimaryButtonExt for UiScope<'_> {
         let theme = self.theme();
         let status_color = config.status_color.unwrap_or(theme.warning);
 
-        self.container_named(node_name, Style::new().flex_col().gap(10.0), |col| {
-            col.container_tagged(
-                "PrimaryButtonInteractive",
-                Style::new()
-                    .flex_row()
-                    .align_items(AlignItems::Center)
-                    .justify_content(JustifyContent::Center)
-                    .width(config.width)
-                    .height(config.height)
-                    .gap(8.0)
-                    .background(theme.button_idle_bg)
-                    .hover_background(theme.button_hover_bg)
-                    .border_radius(theme.corner_radius_md)
-                    .border(1.5, theme.accent),
-                WidgetRole::Button,
-                config.tag,
-                |btn| {
-                    if let Some(uv) = config.atlas_icon {
-                        btn.icon_named("PrimaryButtonIcon", uv, theme.accent, 16.0);
-                    }
-                    btn.label_styled_passive(
-                        "PrimaryButtonText",
-                        config.label,
-                        13.0,
-                        theme.text_primary,
-                        TextAlign::Center,
-                        Style::new().width(180.0).height(20.0),
-                    );
-                },
-            );
-
-            if let Some(status_text) = config.status_message {
-                col.label_styled_passive(
-                    "PrimaryButtonStatus",
-                    status_text,
-                    11.0,
-                    status_color,
-                    TextAlign::Left,
-                    Style::new().width(config.width).height(18.0),
+        self.column_with()
+            .name(node_name)
+            .gap(10.0)
+            .show(|col| {
+                col.container_tagged(
+                    "PrimaryButtonInteractive",
+                    Style::new()
+                        .flex_row()
+                        .align_items(AlignItems::Center)
+                        .justify_content(JustifyContent::Center)
+                        .width(config.width)
+                        .height(config.height)
+                        .gap(8.0)
+                        .background(theme.button_idle_bg)
+                        .hover_background(theme.button_hover_bg)
+                        .border_radius(theme.corner_radius_md)
+                        .border(1.5, theme.accent),
+                    WidgetRole::Button,
+                    config.tag,
+                    |btn| {
+                        if let Some(uv) = config.atlas_icon {
+                            btn.icon_named("PrimaryButtonIcon", uv, theme.accent, 16.0);
+                        }
+                        btn.label_styled_passive(
+                            "PrimaryButtonText",
+                            config.label,
+                            13.0,
+                            theme.text_primary,
+                            TextAlign::Center,
+                            Style::new().width(180.0).height(20.0),
+                        );
+                    },
                 );
-            }
-        })
-        .response
+
+                if let Some(status_text) = config.status_message {
+                    col.label_styled_passive(
+                        "PrimaryButtonStatus",
+                        status_text,
+                        11.0,
+                        status_color,
+                        TextAlign::Left,
+                        Style::new().width(config.width).height(18.0),
+                    );
+                }
+            })
+            .response
     }
 }
 

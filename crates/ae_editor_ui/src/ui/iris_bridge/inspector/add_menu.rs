@@ -229,7 +229,7 @@ fn render_category_item(
         return None;
     }
 
-    card.submenu_named_with_icon_inner(
+    Option::flatten(card.submenu_named_with_icon_inner(
         "AddComponentSubmenu",
         &item.label,
         item.icon,
@@ -241,9 +241,7 @@ fn render_category_item(
                 selected_entity,
             )
         },
-    )
-    .inner
-    .flatten()
+    ))
 }
 
 /// Renders all category items in the root menu card and returns any component addition action triggered.

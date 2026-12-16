@@ -171,7 +171,7 @@ impl<'a> UiScope<'a> {
             .gap(6.0)
             .padding_insets(Insets::new(0.0, 8.0, 0.0, 8.0))
             .border(1.0, Color::rgba(1.0, 1.0, 1.0, 0.08));
-        self.container_named(name, style, f)
+        self.container_named_resp(name, style, f)
     }
 }
 

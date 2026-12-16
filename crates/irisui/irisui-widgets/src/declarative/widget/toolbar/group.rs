@@ -124,7 +124,7 @@ impl ToolbarGroup {
         }
 
         let mut result = None;
-        let response = scope.container_named("ToolbarGroup", style, |group_scope| {
+        let response = scope.container_named_resp("ToolbarGroup", style, |group_scope| {
             let mut g_scope = ToolbarGroupScope::new(group_scope, parent_height);
             result = Some(f(&mut g_scope));
         });

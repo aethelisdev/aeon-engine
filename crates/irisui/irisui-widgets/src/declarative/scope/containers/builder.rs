@@ -195,7 +195,7 @@ impl<'a, 'b> RowBuilder<'a, 'b> {
             self.scope
                 .container_tagged(name, self.style, self.role, self.tag, f)
         } else if let Some(name) = self.name {
-            self.scope.container_named(name, self.style, f)
+            self.scope.container_named_resp(name, self.style, f)
         } else {
             self.scope.container(self.style, f)
         }
@@ -392,7 +392,7 @@ impl<'a, 'b> ColumnBuilder<'a, 'b> {
             self.scope
                 .container_tagged(name, self.style, self.role, self.tag, f)
         } else if let Some(name) = self.name {
-            self.scope.container_named(name, self.style, f)
+            self.scope.container_named_resp(name, self.style, f)
         } else {
             self.scope.container(self.style, f)
         }
