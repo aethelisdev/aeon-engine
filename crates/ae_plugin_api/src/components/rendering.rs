@@ -10,6 +10,16 @@ slotmap::new_key_type! {
     pub struct AssetHandle;
 }
 
+impl AssetHandle {
+    /// Returns the compact 32-bit slot identifier used for deterministic draw-batch sort keys.
+    #[inline]
+    #[must_use]
+    pub fn as_ffi_u32(self) -> u32 {
+        use slotmap::Key;
+        self.data().as_ffi() as u32
+    }
+}
+
 /// Asset handle reference to a loaded 3D model.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelId(pub AssetHandle);
@@ -328,6 +338,13 @@ impl SpriteRenderer {
             sanitize_non_neg(self.size[0]),
             sanitize_non_neg(self.size[1]),
         ]
+    }
+
+    /// Returns the compact 32-bit texture sort identifier (`0` when untextured).
+    #[inline]
+    #[must_use]
+    pub fn texture_sort_id(&self) -> u32 {
+        self.texture.map_or(0, AssetHandle::as_ffi_u32)
     }
 
     /// Sets the texture UV sub-rectangle for sprite sheet / texture atlas extraction.

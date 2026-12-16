@@ -71,14 +71,7 @@ fn lerp_uv(a: f32, b: f32, t: f32) -> f32 {
 #[inline]
 #[must_use]
 pub(super) fn build_sprite_sort_key(sprite: &SpriteRenderer) -> SpriteSortKey {
-    let tex_id = sprite
-        .texture
-        .map(|t| {
-            use slotmap::Key;
-            t.data().as_ffi() as u32
-        })
-        .unwrap_or(0);
-    SpriteSortKey::from_layer_order_texture(sprite.sorting_layer, sprite.order_in_layer, tex_id)
+    SpriteSortKey::from_sprite(sprite)
 }
 
 /// Emits zero or more [`SpriteInstance`] quads for one [`SpriteRenderer`] using its [`SpriteDrawMode`].

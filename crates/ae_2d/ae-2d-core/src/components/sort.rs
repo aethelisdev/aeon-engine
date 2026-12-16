@@ -22,6 +22,19 @@ pub enum SortMode {
 pub struct SpriteSortKey(pub u64);
 
 impl SpriteSortKey {
+    /// Constructs the canonical 64-bit sort key for a [`super::SpriteRenderer`] component.
+    ///
+    /// Shared as the single source of truth between 2D batch rendering and 2D editor picking.
+    #[inline]
+    #[must_use]
+    pub fn from_sprite(sprite: &super::SpriteRenderer) -> Self {
+        Self::from_layer_order_texture(
+            sprite.sorting_layer,
+            sprite.order_in_layer,
+            sprite.texture_sort_id(),
+        )
+    }
+
     /// Constructs a 64-bit sort key from layer, order, and texture asset index.
     ///
     /// Bit layout:

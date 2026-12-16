@@ -83,3 +83,24 @@ fn test_active_dimension_mode() {
 
     assert_eq!(SortMode::default(), SortMode::LayerAndOrder);
 }
+
+#[test]
+fn test_sprite_sort_key_from_sprite_matches_layer_order_and_extreme_bounds() {
+    let untextured_low = SpriteRenderer::default().with_sorting(-50, 100);
+    let untextured_mid = SpriteRenderer::default().with_sorting(0, -10);
+    let untextured_high = SpriteRenderer::default().with_sorting(0, 10);
+    let clamped_min = SpriteRenderer::default().with_sorting(i32::MIN, i32::MIN);
+    let clamped_max = SpriteRenderer::default().with_sorting(i32::MAX, i32::MAX);
+
+    let k_low = SpriteSortKey::from_sprite(&untextured_low);
+    let k_mid = SpriteSortKey::from_sprite(&untextured_mid);
+    let k_high = SpriteSortKey::from_sprite(&untextured_high);
+    let k_min = SpriteSortKey::from_sprite(&clamped_min);
+    let k_max = SpriteSortKey::from_sprite(&clamped_max);
+
+    assert_eq!(k_low, SpriteSortKey::from_layer_order_texture(-50, 100, 0));
+    assert!(k_min < k_low);
+    assert!(k_low < k_mid);
+    assert!(k_mid < k_high);
+    assert!(k_high < k_max);
+}
