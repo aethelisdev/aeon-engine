@@ -10,6 +10,9 @@ use ae_input::{ElementState, KeyCode, MouseButton};
 use winit::event::{KeyEvent, MouseScrollDelta, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
+/// Logical UI scroll pixels per discrete mouse wheel notch (matches `irisui-winit` line step).
+pub const LOGICAL_PIXELS_PER_SCROLL_NOTCH: f32 = 32.0;
+
 /// Represents which subsystem currently holds exclusive pointer capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PointerCapture {
@@ -105,7 +108,14 @@ impl InputArbiter {
             return false;
         }
 
-        Self::dispatch_ui_event(session, &ui_event)
+        Self::dispatch_ui_hit_test(session, &ui_event)
+    }
+
+    fn dispatch_ui_hit_test(
+        session: &mut EditorSession,
+        ui_event: &irisui::prelude::UiEvent,
+    ) -> bool {
+        session.ui.handle_ui_event(&session.window.window, ui_event)
     }
 
     /// Dispatches a translated or synthetic [`irisui::prelude::UiEvent`] through UI hit-testing
@@ -183,10 +193,12 @@ impl InputArbiter {
                     .input
                     .process_cursor_moved(point.x as f64 * zoom, point.y as f64 * zoom);
                 if !consumed && !matches!(self.pointer_capture, PointerCapture::Ui(_)) {
-                    session.core.input.process_mouse_wheel(*delta_x, *delta_y);
+                    let notches_x = Self::logical_pixels_to_wheel_notches(*delta_x);
+                    let notches_y = Self::logical_pixels_to_wheel_notches(*delta_y);
+                    session.core.input.process_mouse_wheel(notches_x, notches_y);
                     if session.window.mode == EngineMode::Play || !session.ui.wants_pointer_input()
                     {
-                        session.handle_mouse_scroll(*delta_y);
+                        session.handle_mouse_scroll(notches_y);
                     }
                 }
             }
@@ -233,6 +245,39 @@ impl InputArbiter {
         }
     }
 
+    /// Normalizes a native Winit [`MouseScrollDelta`] into discrete wheel-notch units,
+    /// scaling high-precision [`MouseScrollDelta::PixelDelta`] consistently across DPI scales.
+    ///
+    /// Non-finite components safely sanitize to `0.0`.
+    #[must_use]
+    pub fn normalize_wheel_notches(delta: &MouseScrollDelta, scale_factor: f32) -> (f32, f32) {
+        let safe_scale = if scale_factor.is_finite() && scale_factor >= 0.1 {
+            scale_factor as f64
+        } else {
+            1.0
+        };
+        let px_per_notch = (LOGICAL_PIXELS_PER_SCROLL_NOTCH as f64) * safe_scale;
+        let sanitize = |v: f32| if v.is_finite() { v } else { 0.0 };
+        match delta {
+            MouseScrollDelta::LineDelta(x, y) => (sanitize(*x), sanitize(*y)),
+            MouseScrollDelta::PixelDelta(pos) => (
+                sanitize((pos.x / px_per_notch) as f32),
+                sanitize((pos.y / px_per_notch) as f32),
+            ),
+        }
+    }
+
+    /// Converts logical pixel scroll delta from synthetic [`irisui::prelude::UiEvent::MouseScroll`]
+    /// into normalized wheel-notch units (`0.0` for non-finite values).
+    #[must_use]
+    pub fn logical_pixels_to_wheel_notches(delta_px: f32) -> f32 {
+        if delta_px.is_finite() {
+            delta_px / LOGICAL_PIXELS_PER_SCROLL_NOTCH
+        } else {
+            0.0
+        }
+    }
+
     fn handle_mouse_wheel(
         &self,
         session: &mut EditorSession,
@@ -243,10 +288,7 @@ impl InputArbiter {
             return;
         }
 
-        let (dx, dy) = match delta {
-            MouseScrollDelta::LineDelta(x, y) => (*x, *y),
-            MouseScrollDelta::PixelDelta(pos) => (pos.x as f32 * 0.02, pos.y as f32 * 0.02),
-        };
+        let (dx, dy) = Self::normalize_wheel_notches(delta, session.ui.scale_factor());
         session.core.input.process_mouse_wheel(dx, dy);
 
         if session.window.mode == EngineMode::Play || !session.ui.wants_pointer_input() {

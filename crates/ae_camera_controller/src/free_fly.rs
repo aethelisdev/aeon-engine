@@ -147,7 +147,8 @@ pub fn apply_mouse_look(camera: &mut Camera, dx: f64, dy: f64, mouse_sensitivity
     }
 }
 
-/// Applies scroll zoom to either orthographic scale (`>= 1.0`) or perspective forward dolly.
+/// Applies scroll zoom to either orthographic scale (`[MIN_ORTHO_SCALE, MAX_ORTHO_SCALE]`)
+/// or perspective forward dolly.
 pub fn apply_scroll_zoom(
     camera: &mut Camera,
     scroll_amount: f32,
@@ -159,8 +160,13 @@ pub fn apply_scroll_zoom(
     }
 
     if camera.mode == ProjectionMode::Orthographic {
-        let zoom_speed = 2.0;
-        camera.ortho_scale = (camera.ortho_scale - scroll_amount * zoom_speed).max(1.0);
+        super::ortho::apply_ortho_scroll_zoom(
+            camera,
+            scroll_amount,
+            boost,
+            config.scroll_speed,
+            None,
+        );
     } else {
         let forward = camera.get_forward();
         let speed = if boost {
@@ -311,8 +317,10 @@ mod tests {
     #[test]
     fn test_ortho_zoom_clamps_and_mouse_look_rejects_nan() {
         let mut camera = make_camera(ProjectionMode::Orthographic);
-        apply_scroll_zoom(&mut camera, 100.0, false, EditorCameraConfig::default());
-        assert_eq!(camera.ortho_scale, 1.0);
+        for _ in 0..8 {
+            apply_scroll_zoom(&mut camera, 16.0, true, EditorCameraConfig::default());
+        }
+        assert_eq!(camera.ortho_scale, super::super::ortho::MIN_ORTHO_SCALE);
 
         let before_yaw = camera.yaw;
         apply_mouse_look(&mut camera, f64::NAN, 10.0, 0.01);

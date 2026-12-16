@@ -8,16 +8,38 @@ use ae_core::modules::EngineMode;
 
 impl EditorSession {
     /// Forwards mouse scroll deltas to the Edit-mode viewport camera zoom controller.
+    ///
+    /// In `Orthographic` mode, zooms exponentially while anchoring the world point under the
+    /// active viewport cursor; `Perspective` mode continues using forward linear dolly.
     pub fn handle_mouse_scroll(&mut self, scroll_amount: f32) {
         if self.window.mode != EngineMode::Edit {
             return;
         }
         let boost = self.core.input.is_shift_pressed();
+        let config = self.editor.config.camera_config();
+        if self.render.camera.mode == ae_camera::ProjectionMode::Orthographic {
+            let (phys_x, phys_y) = self.core.input.cursor_pos();
+            let scale_factor = self.ui.scale_factor().max(0.1);
+            let vp_rect = self.render.render_state.last_viewport_rect;
+            let anchor = ae_camera_controller::OrthoCursorAnchor::from_viewport_cursor(
+                [phys_x as f32 / scale_factor, phys_y as f32 / scale_factor],
+                [vp_rect.min_x, vp_rect.min_y],
+                [vp_rect.max_x - vp_rect.min_x, vp_rect.max_y - vp_rect.min_y],
+            );
+            ae_camera_controller::apply_ortho_scroll_zoom(
+                &mut self.render.camera,
+                scroll_amount,
+                boost,
+                config.scroll_speed,
+                anchor,
+            );
+            return;
+        }
         ae_camera_controller::apply_scroll_zoom(
             &mut self.render.camera,
             scroll_amount,
             boost,
-            self.editor.config.camera_config(),
+            config,
         );
     }
 

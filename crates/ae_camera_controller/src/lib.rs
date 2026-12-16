@@ -9,11 +9,16 @@
 
 pub mod follow;
 pub mod free_fly;
+pub mod ortho;
 
 pub use follow::{
     CameraControllerOutcome, FollowCameraConfig, update_follow_camera, update_play_camera,
 };
 pub use free_fly::{
     EditorCameraConfig, FreeCameraInput, apply_mouse_look, apply_scroll_zoom,
-    focus_camera_on_entity, focus_camera_on_point, pan_orthographic_camera, step_free_camera,
+    focus_camera_on_entity, focus_camera_on_point, step_free_camera,
+};
+pub use ortho::{
+    MAX_ORTHO_SCALE, MIN_ORTHO_SCALE, OrthoCursorAnchor, apply_ortho_scroll_zoom,
+    pan_orthographic_camera,
 };
