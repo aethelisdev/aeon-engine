@@ -83,26 +83,26 @@ fn test_hierarchy_add_submenu_renders_text_without_self_occlusion() {
 }
 
 #[test]
-fn test_hierarchy_hud_presets_sub_submenu_cascading_and_spawning() {
+fn test_hierarchy_ui_canvas_submenu_cascading_and_spawning() {
     let mut tree = UiTree::new();
     let root_id = tree.create_root().expect("Root node must be created");
     let root_tag = irisui::widgets::declarative::hash_label("HierarchyAddMenu");
     tree.set_active_submenu(root_tag, AddSubmenuId::UiCanvas.tag().raw());
-    tree.set_active_submenu(
-        AddSubmenuId::UiCanvas.tag().raw(),
-        AddSubmenuId::HudPresets.tag().raw(),
-    );
 
     let mut bus = ActionBus::new();
     tree.set_root_bounds(Rect::new(0.0, 0.0, 1280.0, 720.0));
     let menu_rects = build_add_menu(&mut tree, root_id, false, &mut bus);
 
-    assert_eq!(menu_rects.len(), 3);
+    assert_eq!(menu_rects.len(), 2);
+    let root_card_rect = tree
+        .find_node_by_name("HierarchyAddMenu")
+        .and_then(|id| tree.get(id))
+        .map(|n| n.computed_rect)
+        .expect("HierarchyAddMenu card must exist");
     let submenu_rect = menu_rects[1];
-    let sub_submenu_rect = menu_rects[2];
-    assert!(sub_submenu_rect.x >= submenu_rect.right());
+    assert!(submenu_rect.x >= root_card_rect.right());
 
-    let active_dropdowns = [menu_rects[0], submenu_rect, sub_submenu_rect];
+    let active_dropdowns = [root_card_rect, submenu_rect];
     let sections = irisui::IrisSurfaceHost::collect_text_sections_from_tree(
         &tree,
         &active_dropdowns,
@@ -110,16 +110,16 @@ fn test_hierarchy_hud_presets_sub_submenu_cascading_and_spawning() {
         &[],
     );
     let rendered_texts: Vec<&str> = sections.iter().map(|s| s.text.as_ref()).collect();
-    assert!(rendered_texts.contains(&"Health Bar (Player Tag)"));
-    assert!(rendered_texts.contains(&"Score Display (Score Tag)"));
+    assert!(rendered_texts.contains(&"Panel / Canvas Box"));
+    assert!(rendered_texts.contains(&"Progress Bar"));
 
-    let health_click = Point::new(sub_submenu_rect.x + 20.0, sub_submenu_rect.y + 10.0);
+    let panel_click = Point::new(submenu_rect.x + 20.0, submenu_rect.y + 10.0);
     let hit = tree
-        .hit_test_target(health_click)
-        .expect("Must hit HealthBar item");
+        .hit_test_target(panel_click)
+        .expect("Must hit Panel item");
     assert_eq!(hit.layer, UiLayer::Popup);
     assert_eq!(hit.role, WidgetRole::DropdownItem);
-    assert_eq!(hit.tag, UiTag::from_str("Health Bar (Player Tag)").raw());
+    assert_eq!(hit.tag, UiTag::from_str("Panel / Canvas Box").raw());
 }
 
 #[test]

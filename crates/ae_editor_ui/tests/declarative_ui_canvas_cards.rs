@@ -5,10 +5,9 @@
 //!
 //! Integration tests verifying declarative UiScope rendering, hierarchy construction,
 //! and semantic tag assignments for `UiElement`, `UiPanel`, `UiText`, `UiProgressBar`,
-//! `UiButton`, `UiImage`, `UiSlider`, `UiCheckbox`, `UiTextInput`, and HUD tags.
+//! `UiButton`, `UiImage`, `UiSlider`, `UiCheckbox`, and `UiTextInput`.
 
 use ae_editor_ui::ui::iris_bridge::inspector::components::ui_canvas::{
-    draw_player_health_bar_tag_card, draw_reticle_tag_card, draw_score_display_tag_card,
     draw_ui_button_card, draw_ui_checkbox_card, draw_ui_element_card, draw_ui_image_card,
     draw_ui_layout_group_card, draw_ui_panel_card, draw_ui_progress_bar_card, draw_ui_slider_card,
     draw_ui_text_card, draw_ui_text_input_card,
@@ -374,63 +373,6 @@ fn test_ui_controls_declarative_structure() {
 }
 
 #[test]
-fn test_ui_hud_tags_declarative_structure() {
-    let mut world = ae_ecs::World::new();
-    let entity = world.spawn((
-        ae_plugin_api::PlayerHealthBarTag,
-        ae_plugin_api::ScoreDisplayTag,
-        ae_plugin_api::ReticleTag,
-    ));
-
-    let mut tree = UiTree::new();
-    let root = WidgetId::default();
-
-    let mut bus = ActionBus::new();
-    {
-        let mut scope = UiScope::new(&mut tree, root);
-        draw_player_health_bar_tag_card(&mut scope, &world, entity, &mut bus);
-        draw_score_display_tag_card(&mut scope, &world, entity, &mut bus);
-        draw_reticle_tag_card(&mut scope, &world, entity, &mut bus);
-    }
-
-    for comp in ["PlayerHealthBarTag", "ScoreDisplayTag", "ReticleTag"] {
-        let menu_tag = ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag(comp);
-        assert!(
-            tree.iter().any(|(_, n)| n.tag == menu_tag),
-            "{comp} menu button must be tagged"
-        );
-    }
-    {
-        let mut menu_tree = UiTree::new();
-        for comp in ["PlayerHealthBarTag", "ScoreDisplayTag", "ReticleTag"] {
-            menu_tree.set_popup_tag_active(
-                ae_editor_ui::ui::iris_bridge::inspector::section::section_menu_tag(comp),
-                true,
-            );
-        }
-        let mut menu_scope = UiScope::new(&mut menu_tree, WidgetId::default());
-        draw_player_health_bar_tag_card(&mut menu_scope, &world, entity, &mut bus);
-        draw_score_display_tag_card(&mut menu_scope, &world, entity, &mut bus);
-        draw_reticle_tag_card(&mut menu_scope, &world, entity, &mut bus);
-        assert!(
-            menu_tree
-                .iter()
-                .any(|(_, n)| n.tag == UiScope::action_tag("PlayerHealthBarTag"))
-        );
-        assert!(
-            menu_tree
-                .iter()
-                .any(|(_, n)| n.tag == UiScope::action_tag("ScoreDisplayTag"))
-        );
-        assert!(
-            menu_tree
-                .iter()
-                .any(|(_, n)| n.tag == UiScope::action_tag("ReticleTag"))
-        );
-    }
-}
-
-#[test]
 fn test_ui_element_and_layout_group_cards_declarative_structure() {
     let mut world = ae_ecs::World::new();
     let entity = world.spawn((
@@ -520,9 +462,6 @@ fn test_ui_canvas_cards_missing_components_safely_ignored() {
         draw_ui_checkbox_card(&mut scope, &world, empty_entity, &mut bus);
         draw_ui_text_input_card(&mut scope, &world, empty_entity, &mut bus);
         draw_ui_layout_group_card(&mut scope, &world, empty_entity, &mut bus);
-        draw_player_health_bar_tag_card(&mut scope, &world, empty_entity, &mut bus);
-        draw_score_display_tag_card(&mut scope, &world, empty_entity, &mut bus);
-        draw_reticle_tag_card(&mut scope, &world, empty_entity, &mut bus);
     }
     assert!(bus.is_empty());
 

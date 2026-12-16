@@ -14,19 +14,6 @@ use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-const ADD_MENU_HUD_PRESETS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
-    CascadingMenuEntry::item_with_icon(
-        "Health Bar (Player Tag)",
-        UiIcon::Glyph("❤️"),
-        EngineUiAction::SpawnUiElement(UiElementType::HealthBar),
-    ),
-    CascadingMenuEntry::item_with_icon(
-        "Score Display (Score Tag)",
-        UiIcon::Glyph("⭐"),
-        EngineUiAction::SpawnUiElement(UiElementType::ScoreDisplay),
-    ),
-];
-
 const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::item_with_icon(
         "Panel / Canvas Box",
@@ -67,13 +54,6 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
         "Text Input Field",
         UiIcon::Glyph("📝"),
         EngineUiAction::SpawnUiElement(UiElementType::TextInput),
-    ),
-    CascadingMenuEntry::separator(),
-    CascadingMenuEntry::submenu(
-        "HUD Presets",
-        Some(UiIcon::Glyph("🎮")),
-        AddSubmenuId::HudPresets.tag(),
-        ADD_MENU_HUD_PRESETS,
     ),
 ];
 

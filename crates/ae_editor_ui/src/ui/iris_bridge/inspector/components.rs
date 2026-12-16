@@ -44,7 +44,6 @@ pub use rendering::{
 pub use scripting::{ScriptStackUiContext, draw_script_stack_card, draw_script_tag_card};
 pub use sprite_renderer::draw_sprite_renderer_card;
 pub use ui_canvas::{
-    draw_player_health_bar_tag_card, draw_reticle_tag_card, draw_score_display_tag_card,
     draw_ui_button_card, draw_ui_checkbox_card, draw_ui_element_card, draw_ui_image_card,
     draw_ui_layout_group_card, draw_ui_panel_card, draw_ui_progress_bar_card, draw_ui_slider_card,
     draw_ui_text_card, draw_ui_text_input_card,

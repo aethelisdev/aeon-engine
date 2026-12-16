@@ -401,10 +401,9 @@ mod tests {
     fn test_viewport_hud_sync_play_hud_changes_keeps_live_text_in_place_and_detects_structural() {
         let registry = ae_plugin_api::engine_component_registry();
         let mut world = World::new();
-        let score_ent = world.spawn((
-            ae_plugin_api::ScoreDisplayTag,
+        let text_ent = world.spawn((
             ae_plugin_api::UiElement::default(),
-            ae_plugin_api::UiText::new("SCORE: 00000", 20.0),
+            ae_plugin_api::UiText::new("Status: 00000", 20.0),
         ));
 
         let mut hud_state = ViewportHudState::default();
@@ -414,15 +413,14 @@ mod tests {
 
         // Live UiText string changes refresh in-place via volatile text without rebuilding Viewport.
         world
-            .mutate::<ae_plugin_api::UiText, _>(score_ent, |t| {
-                t.text = "SCORE: 00035".to_string();
+            .mutate::<ae_plugin_api::UiText, _>(text_ent, |t| {
+                t.text = "Status: 00035".to_string();
             })
             .expect("UiText mutation");
         assert!(!hud_state.sync_play_hud_changes(&world, false, None, registry));
 
-        // Structural HUD updates (e.g. progress bar or layout change) DO require a Viewport rebuild.
+        // Structural UI updates (e.g. progress bar or layout change) DO require a Viewport rebuild.
         let bar_ent = world.spawn((
-            ae_plugin_api::PlayerHealthBarTag,
             ae_plugin_api::UiElement::default(),
             ae_plugin_api::UiProgressBar::default(),
         ));

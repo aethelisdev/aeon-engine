@@ -58,9 +58,6 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"UiCheckbox" => CascadingMenuIcon::Text("☑️"),
         b"UiTextInput" => CascadingMenuIcon::Text("📝"),
         b"UiLayoutGroup" => CascadingMenuIcon::Text("🗂️"),
-        b"PlayerHealthBarTag" => CascadingMenuIcon::Text("❤️"),
-        b"ScoreDisplayTag" => CascadingMenuIcon::Text("🏆"),
-        b"ReticleTag" => CascadingMenuIcon::Text("🎯"),
         _ => CascadingMenuIcon::Text("🧩"),
     }
 }

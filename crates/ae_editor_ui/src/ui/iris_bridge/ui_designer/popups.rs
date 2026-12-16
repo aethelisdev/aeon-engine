@@ -45,7 +45,7 @@ pub const fn aspect_ratio_index(ratio: CanvasAspectRatio) -> usize {
 }
 
 /// Ordered catalog of UI element types spawnable from the UI Designer palette.
-pub const UI_ELEMENT_TYPES: [UiElementType; 10] = [
+pub const UI_ELEMENT_TYPES: [UiElementType; 8] = [
     UiElementType::Panel,
     UiElementType::ProgressBar,
     UiElementType::Text,
@@ -54,8 +54,6 @@ pub const UI_ELEMENT_TYPES: [UiElementType; 10] = [
     UiElementType::Slider,
     UiElementType::Checkbox,
     UiElementType::TextInput,
-    UiElementType::HealthBar,
-    UiElementType::ScoreDisplay,
 ];
 
 /// Builds the anchored `Add Element` palette popup when active in [`UiTree`](irisui_core::UiTree).

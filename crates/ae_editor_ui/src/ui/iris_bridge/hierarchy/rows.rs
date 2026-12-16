@@ -20,7 +20,7 @@ use std::fmt::Write as _;
 /// Physical height in pixels for an individual Scene Hierarchy tree row.
 pub const HIERARCHY_ROW_HEIGHT: f32 = 24.0;
 
-/// Vertical gap between consecutive tree rows in physical pixels (`0.0` for  striping).
+/// Vertical gap between consecutive tree rows in physical pixels (`0.0` for striping).
 pub const HIERARCHY_ROW_GAP: f32 = 0.0;
 
 /// Total vertical stride for a single row including row gap (`24.0 px`).
@@ -178,13 +178,7 @@ fn resolve_component_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bool) ->
 fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bool) -> EntityIcon {
     if ent_ref.has::<ae_plugin_api::UiPanel>() {
         EntityIcon::Text("🔲")
-    } else if ent_ref.has::<ae_plugin_api::PlayerHealthBarTag>() {
-        EntityIcon::Text("❤️")
-    } else if ent_ref.has::<ae_plugin_api::ScoreDisplayTag>() {
-        EntityIcon::Text("⭐")
-    } else if ent_ref.has::<ae_plugin_api::ReticleTag>()
-        || ent_ref.has::<ae_plugin_api::DestructibleTarget>()
-    {
+    } else if ent_ref.has::<ae_plugin_api::DestructibleTarget>() {
         EntityIcon::Text("🎯")
     } else if ent_ref.has::<ae_plugin_api::UiProgressBar>() {
         EntityIcon::Text("📊")

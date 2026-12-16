@@ -20,8 +20,6 @@ pub enum AddSubmenuId {
     Objects2D,
     /// 2D Canvas & UI elements submenu.
     UiCanvas,
-    /// Preset in-game HUD widgets submenu.
-    HudPresets,
     /// Assets and prefabs submenu.
     AssetsPrefabs,
     /// Stress testing and performance benchmarks submenu.
@@ -37,7 +35,6 @@ impl AddSubmenuId {
             Self::Objects3D => UiTag::from_str("ae.hierarchy.add_menu.objects_3d"),
             Self::Objects2D => UiTag::from_str("ae.hierarchy.add_menu.objects_2d"),
             Self::UiCanvas => UiTag::from_str("ae.hierarchy.add_menu.ui_canvas"),
-            Self::HudPresets => UiTag::from_str("ae.hierarchy.add_menu.hud_presets"),
             Self::AssetsPrefabs => UiTag::from_str("ae.hierarchy.add_menu.assets_prefabs"),
             Self::StressBenchmarks => UiTag::from_str("ae.hierarchy.add_menu.stress_benchmarks"),
         }
