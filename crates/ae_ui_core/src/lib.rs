@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Headless, deterministic runtime UI core (`alpha_mask`, `dirty`, `geometry`, `layout_solver`,
-//! `reflection`, `rich_text`, `stats`, `test_driver`, `trace`, `traits`, `virtual_list`,
-//! `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
+//! Headless, deterministic runtime UI core (`alpha_mask`, `binding`, `dirty`, `geometry`,
+//! `layout_solver`, `reflection`, `rich_text`, `stats`, `test_driver`, `trace`, `traits`,
+//! `virtual_list`, `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
 
 pub mod alpha_mask;
+pub mod binding;
 pub mod dirty;
 pub mod geometry;
 pub mod layout_solver;
@@ -20,6 +21,13 @@ pub mod widget;
 pub mod world_anchor;
 
 pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
+pub use binding::{
+    BindingDiagnostic, BindingDiagnosticKind, BindingDiagnosticSeverity, MAX_PROPAGATION_PASSES,
+    UiBinding, UiBindingEngine, UiBindingError, UiBindingExpr, UiBindingMode, UiBindingStepReport,
+    UiBindingTarget, UiCollectionDelta, UiConverterChain, UiObservableCollection, UiObservableItem,
+    UiPathSegment, UiPropertyPath, UiValueConverter, UiViewModel, UiViewModelValue,
+    UiViewModelWriteOutcome,
+};
 pub use dirty::{DirtyReason, EntityDirtyRecord, UiDirtyTracker};
 pub use geometry::{
     UiQuadGeometry, UiRadialFillDirection, UiRadialOrigin, UiTriangleGeometry,
