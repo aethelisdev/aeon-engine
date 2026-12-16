@@ -12,6 +12,7 @@ use std::sync::mpsc;
 
 use ae_plugin_api::{EntityGuid, UiLayoutDirection, UiRect, UiRenderTransform, UiTextAlignment};
 use ae_ui::UnifiedUiRenderer;
+use ae_ui::core::UiQualityTier;
 use ae_ui::core::rich_text::parser::INLINE_SLOT_CHAR;
 use ae_ui::reactive::{
     ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
@@ -272,11 +273,13 @@ fn golden_v0_sdf_rounded_quad_border_and_registered_texture_pixels() {
             &snapshot,
             UiRenderTargetSpec {
                 color_view: &target.view,
+                color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
                 depth_view: None,
                 target_size: [128, 128],
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
+                quality_tier: UiQualityTier::Ultra,
             },
         )
         .expect("valid pass plan must render cleanly");
@@ -316,11 +319,13 @@ fn golden_v0_sdf_rounded_quad_border_and_registered_texture_pixels() {
             &snapshot,
             UiRenderTargetSpec {
                 color_view: &target.view,
+                color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
                 depth_view: None,
                 target_size: [128, 128],
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
+                quality_tier: UiQualityTier::Ultra,
             },
         )
         .expect("texture replacement re-render succeeds");
@@ -429,11 +434,13 @@ fn golden_v0_unified_z_order_text_inline_icon_clip_and_overlap() {
             &snapshot,
             UiRenderTargetSpec {
                 color_view: &target.view,
+                color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
                 depth_view: None,
                 target_size: [256, 128],
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
+                quality_tier: UiQualityTier::Ultra,
             },
         )
         .expect("text + inline icon + clip render succeeds");
@@ -529,11 +536,13 @@ fn golden_v0_backdrop_filter_pass_split_preserves_prior_pixels_with_load_op_load
             &snapshot,
             UiRenderTargetSpec {
                 color_view: &target.view,
+                color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
                 depth_view: None,
                 target_size: [128, 128],
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
+                quality_tier: UiQualityTier::Ultra,
             },
         )
         .expect("backdrop split pass plan executes cleanly");
@@ -668,11 +677,13 @@ fn golden_v0_world_space_depth_culling_and_negative_nan_resilience() {
             &snapshot,
             UiRenderTargetSpec {
                 color_view: &target.view,
+                color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
                 depth_view: Some(&target.depth_view),
                 target_size: [128, 128],
                 scale_factor: 1.0,
                 clear_color: None,
+                quality_tier: UiQualityTier::Ultra,
             },
         )
         .expect("world-space depth-tested canvases execute cleanly");

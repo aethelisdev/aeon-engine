@@ -68,6 +68,8 @@ pub struct TextRunShapeSpec {
     pub is_rotated_or_skewed: bool,
     /// `true` when the owning canvas projects in 3D `WorldSpace`.
     pub is_world_space: bool,
+    /// When `false` (e.g., [`ae_ui_core::UiQualityTier::Low`]), drops shadow & underlay passes.
+    pub enable_shadows: bool,
 }
 
 /// Combined diagnostics covering bitmap atlas, MSDF atlas, and shaped paragraph cache.
@@ -320,6 +322,7 @@ impl UiGlyphAtlasCache {
                         glyph_alpha,
                         layer_alpha: spec.alpha,
                         scale,
+                        enable_shadows: spec.enable_shadows,
                     },
                     &mut self.buckets,
                 ),
@@ -334,6 +337,7 @@ impl UiGlyphAtlasCache {
                             glyph_offset,
                             glyph_alpha,
                             layer_alpha: spec.alpha,
+                            enable_shadows: spec.enable_shadows,
                         },
                         &mut self.buckets,
                     ) {
@@ -350,6 +354,7 @@ impl UiGlyphAtlasCache {
                                 glyph_alpha,
                                 layer_alpha: spec.alpha,
                                 scale,
+                                enable_shadows: spec.enable_shadows,
                             },
                             &mut self.buckets,
                         );
@@ -379,6 +384,7 @@ struct BitmapEmitOrigin {
     glyph_alpha: f32,
     layer_alpha: f32,
     scale: f32,
+    enable_shadows: bool,
 }
 
 fn emit_bitmap_glyph(
@@ -419,7 +425,9 @@ fn emit_bitmap_glyph(
     let gh = (entry.height as f32) / origin.scale;
     let _ = origin.baseline_y;
 
-    if let Some(sc) = run.shadow_color {
+    if origin.enable_shadows
+        && let Some(sc) = run.shadow_color
+    {
         let sa = (sc[3].clamp(0.0, 1.0)) * origin.layer_alpha.clamp(0.0, 1.0);
         if sa > 0.0005 {
             buckets.shadows.push(UiGlyphQuad {
@@ -456,6 +464,7 @@ struct MsdfEmitOrigin {
     glyph_offset: [f32; 2],
     glyph_alpha: f32,
     layer_alpha: f32,
+    enable_shadows: bool,
 }
 
 fn emit_msdf_glyph(
@@ -485,7 +494,11 @@ fn emit_msdf_glyph(
     let unit_v = entry.meta.px_range / (atlas_h as f32);
 
     let uc = run.effects.underlay_color;
-    let ua = (uc[3].clamp(0.0, 1.0)) * origin.layer_alpha.clamp(0.0, 1.0);
+    let ua = if origin.enable_shadows {
+        (uc[3].clamp(0.0, 1.0)) * origin.layer_alpha.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     if ua > 0.0005 && (run.effects.underlay_dilate > 0.0 || run.effects.underlay_softness > 0.0) {
         buckets.underlays.push(UiGlyphQuad {
             texture_slot: GLYPH_MSDF_ATLAS_INDEX,
@@ -508,7 +521,9 @@ fn emit_msdf_glyph(
         });
     }
 
-    if let Some(sc) = run.shadow_color {
+    if origin.enable_shadows
+        && let Some(sc) = run.shadow_color
+    {
         let sa = (sc[3].clamp(0.0, 1.0)) * origin.layer_alpha.clamp(0.0, 1.0);
         if sa > 0.0005 {
             buckets.shadows.push(UiGlyphQuad {

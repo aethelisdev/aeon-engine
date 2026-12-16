@@ -6,18 +6,22 @@
 //! pass-splitting (`LoadOp::Load`) pipeline for both screen-space and `WorldSpace` canvases.
 
 pub mod atlas_allocator;
+pub mod backdrop_blur;
 pub mod frame_snapshot;
 mod glyph_atlas_host;
 pub mod glyph_cache;
 pub mod msdf_generator;
 pub mod pass_plan;
 pub mod pass_splitter;
+#[cfg(test)]
+mod pass_splitter_tests;
 pub mod pipeline;
 pub mod renderer;
 pub mod text_layout_cache;
 pub mod texture_registry;
 
 pub use atlas_allocator::{AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator};
+pub use backdrop_blur::{UiBackdropBlurHost, UiBackdropCapturePlan};
 pub use frame_snapshot::{UiCanvasProjection, UiFrameCanvasPacket, UiFrameSnapshot};
 pub use glyph_cache::{
     DEFAULT_GLYPH_ATLAS_SIZE, MSDF_FONT_SIZE_THRESHOLD_PX, TextRunShapeSpec, UiGlyphAtlasCache,

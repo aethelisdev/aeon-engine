@@ -53,9 +53,9 @@ pub mod prelude {
     pub use ae_ui_core::{
         DirtyReason, MemoryClipboard, MonospaceMockTextMeasurer, SafeAreaInsets, UiClipboard,
         UiDirtyTracker, UiFeedbackEvent, UiFeedbackQueue, UiInputDeviceFamily, UiInputGlyphSet,
-        UiLayoutSolver, UiPropertyValue, UiResolvedWidgetStyle, UiSemanticRole, UiSemantics,
-        UiTextEditState, UiTextMeasurer, UiVirtualListController, UiWidget, UiWidgetContext,
-        UiWidgetRegistry,
+        UiLayoutSolver, UiPropertyValue, UiQualityFallbackTable, UiQualityProfile, UiQualityTier,
+        UiResolvedWidgetStyle, UiSemanticRole, UiSemantics, UiTextEditState, UiTextMeasurer,
+        UiVirtualListController, UiWidget, UiWidgetContext, UiWidgetRegistry,
     };
     pub use ae_ui_flow::{
         LocalPlayerId, UiActionEvent, UiActionGraphAsset, UiActionGraphExecutor, UiActionRouter,

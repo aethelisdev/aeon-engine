@@ -9,8 +9,10 @@
 
 use std::num::NonZeroU64;
 
+use ae_ui_core::{UiQualityFallbackTable, UiQualityProfile, UiQualityTier};
 use bytemuck::cast_slice;
 
+use super::backdrop_blur::UiBackdropBlurHost;
 use super::frame_snapshot::UiFrameSnapshot;
 use super::glyph_cache::{UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats};
 use super::pass_plan::{
@@ -28,6 +30,8 @@ const INITIAL_UNIFORM_BYTES: u64 = 4096;
 pub struct UiRenderTargetSpec<'a> {
     /// Color attachment view receiving UI output (screen target or offscreen golden buffer).
     pub color_view: &'a wgpu::TextureView,
+    /// Optional underlying color texture (`COPY_SRC`) required when active blur panels snapshot the backdrop.
+    pub color_texture: Option<&'a wgpu::Texture>,
     /// Texture format of `color_view`.
     pub color_format: wgpu::TextureFormat,
     /// Optional `Depth32Float` buffer enabling `WorldSpace` depth culling when present.
@@ -38,6 +42,8 @@ pub struct UiRenderTargetSpec<'a> {
     pub scale_factor: f32,
     /// Optional clear color for slice `0` (`None` preserves underlying 3D/2D scene pixels).
     pub clear_color: Option<wgpu::Color>,
+    /// Runtime fidelity tier governing backdrop blur, shadows, and effect fallbacks.
+    pub quality_tier: UiQualityTier,
 }
 
 /// Persistent GPU resources and CPU plan scratch buffers driving unified in-game UI rendering.
@@ -45,6 +51,8 @@ pub struct UnifiedUiRenderer {
     pipelines: UiShaderPipelines,
     textures: UiTextureRegistry,
     glyph_cache: UiGlyphAtlasCache,
+    backdrop_blur: UiBackdropBlurHost,
+    quality_table: UiQualityFallbackTable,
     scratch: UiPlanScratch,
     plan: UiPassPlan,
     vertex_buffer: wgpu::Buffer,
@@ -115,10 +123,14 @@ impl UnifiedUiRenderer {
             &uniform_buffer,
         );
 
+        let backdrop_blur = UiBackdropBlurHost::new(device, pipelines.texture_bind_group_layout());
+
         Self {
             pipelines,
             textures,
             glyph_cache,
+            backdrop_blur,
+            quality_table: UiQualityFallbackTable::default(),
             scratch: UiPlanScratch::default(),
             plan: UiPassPlan::default(),
             vertex_buffer,
@@ -184,6 +196,17 @@ impl UnifiedUiRenderer {
         self.glyph_cache.stats()
     }
 
+    /// Overrides the four-tier fallback matrix used during UI quality evaluation.
+    pub fn set_quality_fallback_table(&mut self, table: UiQualityFallbackTable) {
+        self.quality_table = table;
+    }
+
+    /// Resolves active capability profile for `tier` from the configured fallback matrix.
+    #[must_use]
+    pub const fn quality_profile_for(&self, tier: UiQualityTier) -> UiQualityProfile {
+        self.quality_table.profile_for(tier)
+    }
+
     /// Compiles `snapshot`, validates pass splits and scissors, uploads GPU data, and records passes.
     pub fn prepare_and_render(
         &mut self,
@@ -201,6 +224,7 @@ impl UnifiedUiRenderer {
                 .ensure_pipeline(device, target.color_format, true);
         }
 
+        let quality_profile = self.quality_table.profile_for(target.quality_tier);
         let tex_snapshot = self.textures.snapshot();
         build_pass_plan(
             snapshot,
@@ -211,13 +235,27 @@ impl UnifiedUiRenderer {
                 target_size: target.target_size,
                 scale_factor: target.scale_factor,
                 clear_first_pass: target.clear_color.is_some(),
+                quality_profile,
             },
             &mut self.plan,
         );
         self.glyph_cache.flush_atlas_if_dirty(queue);
+        let kawase_passes = if target.color_texture.is_some() {
+            self.backdrop_blur.prepare_captures(
+                device,
+                queue,
+                target.color_format,
+                target.target_size,
+                &self.plan.backdrop_captures,
+                quality_profile.backdrop_downsample_iterations,
+            )
+        } else {
+            0
+        };
+        self.plan.report.backdrop_kawase_passes = kawase_passes;
         PassSplitValidator::validate(&self.plan)?;
         self.upload_buffers(device, queue);
-        self.encode_render_passes(encoder, &target);
+        self.encode_render_passes(encoder, &target, quality_profile);
         Ok(self.plan.report)
     }
 
@@ -292,6 +330,7 @@ impl UnifiedUiRenderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &UiRenderTargetSpec<'_>,
+        quality_profile: UiQualityProfile,
     ) {
         if self.plan.slices.is_empty() {
             if let Some(clear) = target.clear_color {
@@ -317,6 +356,18 @@ impl UnifiedUiRenderer {
 
         let [full_w, full_h] = self.plan.target_size;
         for (slice_idx, slice) in self.plan.slices.iter().enumerate() {
+            if let Some(cap_id) = slice.trigger_backdrop_capture
+                && let Some(src_tex) = target.color_texture
+                && quality_profile.backdrop_blur_enabled
+            {
+                self.backdrop_blur.encode_capture_passes(
+                    encoder,
+                    src_tex,
+                    target.color_format,
+                    cap_id,
+                    quality_profile.backdrop_downsample_iterations,
+                );
+            }
             self.encode_single_slice(encoder, target, slice_idx, slice, [full_w, full_h]);
         }
     }
@@ -380,7 +431,7 @@ impl UnifiedUiRenderer {
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
 
         let mut active_scissor = [u32::MAX; 4];
-        let mut active_tex = u32::MAX;
+        let mut active_binding: (Option<usize>, u32) = (None, u32::MAX);
         for batch in &self.plan.batches[slice.batch_range.clone()] {
             let scissor = batch
                 .scissor_rect
@@ -389,9 +440,17 @@ impl UnifiedUiRenderer {
                 pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
                 active_scissor = scissor;
             }
-            if batch.texture_index != active_tex {
-                pass.set_bind_group(1, self.textures.bind_group(batch.texture_index), &[]);
-                active_tex = batch.texture_index;
+            let bind_key = (batch.backdrop_capture_id, batch.texture_index);
+            if bind_key != active_binding {
+                let bg = match batch.backdrop_capture_id {
+                    Some(cap_id) => self
+                        .backdrop_blur
+                        .capture_bind_group(cap_id)
+                        .unwrap_or_else(|| self.textures.bind_group(batch.texture_index)),
+                    None => self.textures.bind_group(batch.texture_index),
+                };
+                pass.set_bind_group(1, bg, &[]);
+                active_binding = bind_key;
             }
             let end = batch.index_start.saturating_add(batch.index_count);
             pass.draw_indexed(batch.index_start..end, 0, 0..1);

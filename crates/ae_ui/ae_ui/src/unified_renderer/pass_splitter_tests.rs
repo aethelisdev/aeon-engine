@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Unit tests verifying pass splitting, scissor culling, shared blur captures, and `UiQualityTier`.
+
+use ae_plugin_api::{UiRect, UiRenderTransform};
+use ae_ui_core::{UiQualityProfile, UiQualityTier};
+use ae_ui_reactive::{
+    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad,
+};
+
+use super::frame_snapshot::{UiCanvasProjection, UiFrameCanvasPacket, UiFrameSnapshot};
+use super::pass_plan::{PassSplitError, PassSplitValidator, UiDrawBatch, UiPassPlan};
+use super::pass_splitter::{PassPlanConfig, UiPlanScratch, build_pass_plan};
+use super::texture_registry::UiTextureFrameSnapshot;
+
+fn solid_quad(rect: UiRect, color: [f32; 4]) -> ResolvedUiQuad {
+    ResolvedUiQuad {
+        rect,
+        uv: UiRect::new(0.0, 0.0, 1.0, 1.0),
+        color,
+        border_color: [0.0; 4],
+        border_width: 0.0,
+        corner_radius: 0.0,
+        texture_id: None,
+    }
+}
+
+#[test]
+fn pass_splitter_isolates_backdrop_filter_with_load_op_load_and_clips_nested_rects() {
+    let mut stream = ResolvedUiDrawStream::default();
+    stream.items.push(ResolvedUiDrawItem::PushClip {
+        node_bits: 1,
+        clip: ResolvedUiClipRect {
+            rect: UiRect::new(10.0, 20.0, 110.0, 120.0),
+            corner_radius: 0.0,
+        },
+    });
+    stream.items.push(ResolvedUiDrawItem::PushClip {
+        node_bits: 2,
+        clip: ResolvedUiClipRect {
+            rect: UiRect::new(50.0, 60.0, 170.0, 180.0),
+            corner_radius: 0.0,
+        },
+    });
+    stream.items.push(ResolvedUiDrawItem::Quad {
+        node_bits: 3,
+        guid: None,
+        z_index: 0,
+        quad: solid_quad(UiRect::new(0.0, 0.0, 200.0, 200.0), [1.0, 0.0, 0.0, 1.0]),
+    });
+    stream.items.push(ResolvedUiDrawItem::BackdropFilter {
+        node_bits: 4,
+        rect: UiRect::new(50.0, 60.0, 90.0, 100.0),
+        corner_radius: 8.0,
+        blur_radius: 12.0,
+    });
+    stream.items.push(ResolvedUiDrawItem::Quad {
+        node_bits: 5,
+        guid: None,
+        z_index: 1,
+        quad: solid_quad(UiRect::new(55.0, 65.0, 85.0, 95.0), [0.0, 1.0, 0.0, 1.0]),
+    });
+    stream.items.push(ResolvedUiDrawItem::PopClip);
+    stream.items.push(ResolvedUiDrawItem::PopClip);
+
+    let mut snapshot = UiFrameSnapshot::new();
+    snapshot.push_canvas(UiFrameCanvasPacket {
+        stream,
+        projection: UiCanvasProjection::ScreenSpaceOverlay {
+            logical_size: [200.0, 200.0],
+        },
+    });
+    let textures = UiTextureFrameSnapshot::default();
+    let mut scratch = UiPlanScratch::default();
+    let mut plan = UiPassPlan::default();
+    build_pass_plan(
+        &snapshot,
+        &textures,
+        None,
+        &mut scratch,
+        PassPlanConfig {
+            target_size: [200, 200],
+            scale_factor: 1.0,
+            clear_first_pass: true,
+            quality_profile: UiQualityProfile::default_for(UiQualityTier::Ultra),
+        },
+        &mut plan,
+    );
+
+    assert_eq!(PassSplitValidator::validate(&plan), Ok(()));
+    assert_eq!(plan.slices.len(), 2);
+    assert!(plan.slices[0].clear_on_load);
+    assert!(!plan.slices[0].after_backdrop_filter);
+    assert!(!plan.slices[1].clear_on_load);
+    assert!(plan.slices[1].after_backdrop_filter);
+    assert_eq!(plan.slices[1].trigger_backdrop_capture, Some(0));
+    assert_eq!(plan.batches[0].scissor_rect, Some([50, 60, 60, 60]));
+    assert_eq!(plan.report.backdrop_split_count, 1);
+    assert_eq!(plan.report.backdrop_capture_count, 1);
+}
+
+#[test]
+fn consecutive_unoccluded_blur_panels_share_single_capture_while_opaque_blocker_forces_second() {
+    let mut stream = ResolvedUiDrawStream::default();
+    stream.items.push(ResolvedUiDrawItem::Quad {
+        node_bits: 1,
+        guid: None,
+        z_index: 0,
+        quad: solid_quad(UiRect::new(0.0, 0.0, 300.0, 200.0), [0.1, 0.2, 0.5, 1.0]),
+    });
+    // Card 1 + translucent glass + Card 2 + Card 3 without opaque blocker overlapping Cards 2/3.
+    stream.items.push(ResolvedUiDrawItem::BackdropFilter {
+        node_bits: 2,
+        rect: UiRect::new(10.0, 10.0, 80.0, 80.0),
+        corner_radius: 6.0,
+        blur_radius: 10.0,
+    });
+    stream.items.push(ResolvedUiDrawItem::Quad {
+        node_bits: 3,
+        guid: None,
+        z_index: 1,
+        quad: solid_quad(UiRect::new(10.0, 10.0, 80.0, 80.0), [1.0, 1.0, 1.0, 0.25]),
+    });
+    stream.items.push(ResolvedUiDrawItem::BackdropFilter {
+        node_bits: 4,
+        rect: UiRect::new(100.0, 10.0, 180.0, 80.0),
+        corner_radius: 6.0,
+        blur_radius: 14.0,
+    });
+    stream.items.push(ResolvedUiDrawItem::BackdropFilter {
+        node_bits: 5,
+        rect: UiRect::new(200.0, 10.0, 280.0, 80.0),
+        corner_radius: 6.0,
+        blur_radius: 16.0,
+    });
+    // Now draw an opaque banner overlapping (190..290, 90..180) and a blur panel atop it -> new capture!
+    stream.items.push(ResolvedUiDrawItem::Quad {
+        node_bits: 6,
+        guid: None,
+        z_index: 2,
+        quad: solid_quad(UiRect::new(190.0, 90.0, 290.0, 180.0), [0.9, 0.1, 0.1, 1.0]),
+    });
+    stream.items.push(ResolvedUiDrawItem::BackdropFilter {
+        node_bits: 7,
+        rect: UiRect::new(200.0, 100.0, 270.0, 170.0),
+        corner_radius: 6.0,
+        blur_radius: 12.0,
+    });
+
+    let mut snapshot = UiFrameSnapshot::new();
+    snapshot.push_canvas(UiFrameCanvasPacket {
+        stream,
+        projection: UiCanvasProjection::ScreenSpaceOverlay {
+            logical_size: [300.0, 200.0],
+        },
+    });
+    let textures = UiTextureFrameSnapshot::default();
+    let mut scratch = UiPlanScratch::default();
+    let mut plan = UiPassPlan::default();
+    build_pass_plan(
+        &snapshot,
+        &textures,
+        None,
+        &mut scratch,
+        PassPlanConfig {
+            target_size: [300, 200],
+            scale_factor: 1.0,
+            clear_first_pass: true,
+            quality_profile: UiQualityProfile::default_for(UiQualityTier::High),
+        },
+        &mut plan,
+    );
+
+    assert_eq!(PassSplitValidator::validate(&plan), Ok(()));
+    assert_eq!(plan.report.backdrop_capture_count, 2);
+    assert_eq!(plan.report.shared_backdrop_reuses, 2);
+    assert_eq!(plan.slices.len(), 3);
+    assert_eq!(plan.backdrop_captures[0].max_effective_radius, 16.0);
+    assert_eq!(plan.backdrop_captures[1].max_effective_radius, 12.0);
+}
+
+#[test]
+fn low_quality_tier_disables_all_backdrop_blurs_and_keeps_single_pass() {
+    let mut stream = ResolvedUiDrawStream::default();
+    stream.items.push(ResolvedUiDrawItem::Quad {
+        node_bits: 1,
+        guid: None,
+        z_index: 0,
+        quad: solid_quad(UiRect::new(0.0, 0.0, 200.0, 200.0), [1.0; 4]),
+    });
+    stream.items.push(ResolvedUiDrawItem::BackdropFilter {
+        node_bits: 2,
+        rect: UiRect::new(20.0, 20.0, 100.0, 100.0),
+        corner_radius: 8.0,
+        blur_radius: 20.0,
+    });
+
+    let mut snapshot = UiFrameSnapshot::new();
+    snapshot.push_canvas(UiFrameCanvasPacket {
+        stream,
+        projection: UiCanvasProjection::ScreenSpaceOverlay {
+            logical_size: [200.0, 200.0],
+        },
+    });
+    let textures = UiTextureFrameSnapshot::default();
+    let mut scratch = UiPlanScratch::default();
+    let mut plan = UiPassPlan::default();
+    build_pass_plan(
+        &snapshot,
+        &textures,
+        None,
+        &mut scratch,
+        PassPlanConfig {
+            target_size: [200, 200],
+            scale_factor: 1.0,
+            clear_first_pass: true,
+            quality_profile: UiQualityProfile::default_for(UiQualityTier::Low),
+        },
+        &mut plan,
+    );
+
+    assert_eq!(PassSplitValidator::validate(&plan), Ok(()));
+    assert_eq!(plan.report.backdrop_capture_count, 0);
+    assert_eq!(plan.report.culled_low_tier_blurs, 1);
+    assert_eq!(plan.slices.len(), 1);
+}
+
+#[test]
+fn pass_splitter_culls_zero_area_clip_and_validator_rejects_malformed_plan() {
+    let mut stream = ResolvedUiDrawStream::default();
+    stream.items.push(ResolvedUiDrawItem::PushClip {
+        node_bits: 10,
+        clip: ResolvedUiClipRect {
+            rect: UiRect::new(0.0, 0.0, 20.0, 20.0),
+            corner_radius: 0.0,
+        },
+    });
+    stream.items.push(ResolvedUiDrawItem::PushClip {
+        node_bits: 11,
+        clip: ResolvedUiClipRect {
+            rect: UiRect::new(100.0, 100.0, 120.0, 120.0),
+            corner_radius: 0.0,
+        },
+    });
+    stream.items.push(ResolvedUiDrawItem::PushLayer {
+        node_bits: 13,
+        guid: None,
+        alpha: 1.0,
+        isolated: false,
+        bounds: UiRect::new(0.0, 0.0, 150.0, 150.0),
+        transform: UiRenderTransform::default(),
+    });
+    stream.items.push(ResolvedUiDrawItem::Quad {
+        node_bits: 12,
+        guid: None,
+        z_index: 0,
+        quad: solid_quad(UiRect::new(0.0, 0.0, 150.0, 150.0), [1.0; 4]),
+    });
+    stream.items.push(ResolvedUiDrawItem::PopLayer);
+    stream.items.push(ResolvedUiDrawItem::PopClip);
+    stream.items.push(ResolvedUiDrawItem::PopClip);
+
+    let mut snapshot = UiFrameSnapshot::new();
+    snapshot.push_canvas(UiFrameCanvasPacket {
+        stream,
+        projection: UiCanvasProjection::ScreenSpaceOverlay {
+            logical_size: [200.0, 200.0],
+        },
+    });
+    let textures = UiTextureFrameSnapshot::default();
+    let mut scratch = UiPlanScratch::default();
+    let mut plan = UiPassPlan::default();
+    build_pass_plan(
+        &snapshot,
+        &textures,
+        None,
+        &mut scratch,
+        PassPlanConfig {
+            target_size: [200, 200],
+            scale_factor: 1.0,
+            clear_first_pass: true,
+            quality_profile: UiQualityProfile::default_for(UiQualityTier::Ultra),
+        },
+        &mut plan,
+    );
+    assert_eq!(PassSplitValidator::validate(&plan), Ok(()));
+    assert_eq!(plan.report.culled_empty_clip_items, 1);
+    assert!(plan.batches.is_empty());
+
+    plan.texture_slot_count = 3;
+    plan.indices.extend_from_slice(&[0, 1, 2]);
+    plan.batches.push(UiDrawBatch {
+        canvas_index: 0,
+        texture_index: 0,
+        backdrop_capture_id: None,
+        scissor_rect: Some([180, 180, 30, 30]),
+        index_start: 0,
+        index_count: 3,
+    });
+    assert!(matches!(
+        PassSplitValidator::validate(&plan),
+        Err(PassSplitError::ScissorOutOfBounds { .. })
+    ));
+}

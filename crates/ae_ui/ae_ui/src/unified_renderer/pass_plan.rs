@@ -8,6 +8,7 @@
 
 use std::ops::Range;
 
+use super::backdrop_blur::UiBackdropCapturePlan;
 use ae_plugin_api::UiRect;
 use bytemuck::{Pod, Zeroable};
 
@@ -57,6 +58,8 @@ pub struct UiDrawBatch {
     pub canvas_index: usize,
     /// Dense slot index inside [`super::texture_registry::UiTextureRegistry`].
     pub texture_index: u32,
+    /// Optional shared downsampled blur capture slot overriding `texture_index` when binding `@group(1)`.
+    pub backdrop_capture_id: Option<usize>,
     /// Physical framebuffer scissor rectangle `[x, y, width, height]`, or `None` for 3D world canvases.
     pub scissor_rect: Option<[u32; 4]>,
     /// Starting offset in [`UiPassPlan::indices`].
@@ -82,6 +85,8 @@ pub struct UiPassSlice {
     pub backdrop_rect: Option<UiRect>,
     /// Blur radius requested by the triggering `BackdropFilter` node.
     pub backdrop_blur_radius: f32,
+    /// Shared Dual-Kawase capture slot to populate via `copy_texture_to_texture` + blur BEFORE opening this slice.
+    pub trigger_backdrop_capture: Option<usize>,
     /// Range of [`UiDrawBatch`] indices executed within this render pass.
     pub batch_range: Range<usize>,
 }
@@ -105,6 +110,14 @@ pub struct UiRenderReport {
     pub pass_slice_count: usize,
     /// Number of `BackdropFilter` pass-split boundaries encountered.
     pub backdrop_split_count: usize,
+    /// Number of unique downsampled backdrop blur captures executed on GPU.
+    pub backdrop_capture_count: usize,
+    /// Number of `BackdropFilter` panels that reused an already-captured shared blur surface.
+    pub shared_backdrop_reuses: usize,
+    /// Total Dual-Kawase downsample + upsample GPU passes executed across all captures.
+    pub backdrop_kawase_passes: usize,
+    /// Number of `BackdropFilter` items culled under `UiQualityTier::Low` fallback.
+    pub culled_low_tier_blurs: usize,
     /// Number of items skipped cleanly due to degenerate/zero-area scissor intersections.
     pub culled_empty_clip_items: usize,
 }
@@ -120,6 +133,8 @@ pub struct UiPassPlan {
     pub batches: Vec<UiDrawBatch>,
     /// Ordered render pass slices preserving `LoadOp::Load` continuity across splits.
     pub slices: Vec<UiPassSlice>,
+    /// Shared Dual-Kawase backdrop blur captures triggered during this frame.
+    pub backdrop_captures: Vec<UiBackdropCapturePlan>,
     /// Target physical surface extent `[width, height]` used for scissor clamping.
     pub target_size: [u32; 2],
     /// DPI scale factor mapping logical coordinates to physical pixels.
@@ -137,6 +152,7 @@ impl UiPassPlan {
         self.indices.clear();
         self.batches.clear();
         self.slices.clear();
+        self.backdrop_captures.clear();
         self.report = UiRenderReport::default();
     }
 }
@@ -196,6 +212,13 @@ pub enum PassSplitError {
         /// Available index buffer length.
         indices_len: usize,
     },
+    /// A batch or slice references an unregistered `backdrop_capture_id`.
+    BackdropCaptureOutOfBounds {
+        /// Requested capture index.
+        capture_index: usize,
+        /// Number of allocated captures in `plan.backdrop_captures`.
+        capture_len: usize,
+    },
 }
 
 /// Contract verifier ensuring every planned pass slice and scissor batch is safe for GPU execution.
@@ -226,6 +249,14 @@ impl PassSplitValidator {
             if (slice_index > 0 || slice.after_backdrop_filter) && slice.clear_on_load {
                 return Err(PassSplitError::SplitSliceRequestsClear { slice_index });
             }
+            if let Some(cap_id) = slice.trigger_backdrop_capture
+                && cap_id >= plan.backdrop_captures.len()
+            {
+                return Err(PassSplitError::BackdropCaptureOutOfBounds {
+                    capture_index: cap_id,
+                    capture_len: plan.backdrop_captures.len(),
+                });
+            }
         }
         for (batch_index, batch) in plan.batches.iter().enumerate() {
             validate_batch(batch_index, batch, plan, tw, th)?;
@@ -241,6 +272,14 @@ fn validate_batch(
     tw: u32,
     th: u32,
 ) -> Result<(), PassSplitError> {
+    if let Some(cap_id) = batch.backdrop_capture_id
+        && cap_id >= plan.backdrop_captures.len()
+    {
+        return Err(PassSplitError::BackdropCaptureOutOfBounds {
+            capture_index: cap_id,
+            capture_len: plan.backdrop_captures.len(),
+        });
+    }
     if (batch.texture_index as usize) >= plan.texture_slot_count {
         return Err(PassSplitError::TextureSlotOutOfBounds {
             batch_index,
@@ -289,6 +328,7 @@ mod tests {
             batches: vec![UiDrawBatch {
                 canvas_index: 0,
                 texture_index: 5,
+                backdrop_capture_id: None,
                 scissor_rect: Some([0, 0, 50, 50]),
                 index_start: 0,
                 index_count: 3,
@@ -301,6 +341,7 @@ mod tests {
                 after_backdrop_filter: true,
                 backdrop_rect: None,
                 backdrop_blur_radius: 0.0,
+                trigger_backdrop_capture: None,
                 batch_range: 0..1,
             }],
             ..Default::default()

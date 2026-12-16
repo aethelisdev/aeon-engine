@@ -8,6 +8,7 @@ use std::sync::mpsc;
 
 use ae_plugin_api::{UiLayoutDirection, UiRect, UiRenderTransform, UiTextAlignment, UiTextEffects};
 use ae_ui::UnifiedUiRenderer;
+use ae_ui::core::UiQualityTier;
 use ae_ui::reactive::{ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiTextRun};
 use ae_ui::unified_renderer::{
     GLYPH_ATLAS_TEXTURE_INDEX, GLYPH_MSDF_ATLAS_INDEX, UiCanvasProjection, UiFrameCanvasPacket,
@@ -199,11 +200,13 @@ fn render_overlay(
             &snapshot,
             UiRenderTargetSpec {
                 color_view: &target.view,
+                color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
                 depth_view: None,
                 target_size: [target.width, target.height],
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
+                quality_tier: UiQualityTier::Ultra,
             },
         )
         .expect("render succeeds cleanly");
@@ -382,11 +385,13 @@ fn rotated_and_world_space_small_text_route_to_msdf_and_hit_layout_cache() {
                 &snapshot,
                 UiRenderTargetSpec {
                     color_view: &target.view,
+                    color_texture: Some(&target.texture),
                     color_format: wgpu::TextureFormat::Rgba8Unorm,
                     depth_view: None,
                     target_size: [256, 128],
                     scale_factor: 1.0,
                     clear_color: Some(wgpu::Color::BLACK),
+                    quality_tier: UiQualityTier::Ultra,
                 },
             )
             .expect("rotated + world render succeeds");
