@@ -114,6 +114,11 @@ pub enum UiActionTrigger {
         /// Route / screen identifier entered.
         screen_id: String,
     },
+    /// Named script or designer custom UI action trigger (`ui_action_trigger`).
+    Custom {
+        /// Action identifier string (must be non-empty).
+        name: String,
+    },
 }
 
 /// Source value written by [`UiNoCodeAction::SetViewModelProp`].
@@ -308,6 +313,9 @@ fn validate_trigger(rule: &UiActionRule) -> Result<(), UiActionGraphError> {
         }
         UiActionTrigger::ScreenEntered { screen_id } => {
             require_non_empty(&rule.id, "trigger.screen_id", screen_id)?;
+        }
+        UiActionTrigger::Custom { name } => {
+            require_non_empty(&rule.id, "trigger.name", name)?;
         }
         _ => {}
     }

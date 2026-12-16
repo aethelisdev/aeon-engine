@@ -105,35 +105,38 @@ impl UiScriptValue {
     }
 }
 
-/// UI presentation layer tier passed from scripts (`0..=5`, matching `UiLayerKind`).
+/// UI presentation layer tier passed from scripts (`0..=6`, matching `UiLayerKind` `0..=5` + `Tooltip`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum UiScriptLayerKind {
-    /// Persistent HUD / gameplay layer (`0`).
+    /// Persistent HUD / gameplay layer (`0`, maps to `UiLayerKind::Game`).
     Game = 0,
-    /// Full-screen or pause menu stack layer (`1`).
+    /// Full-screen or pause menu stack layer (`1`, maps to `UiLayerKind::Menu`).
     Menu = 1,
-    /// Context menu / dropdown flyout (`2`).
-    Popup = 2,
-    /// Focus-trapping blocking modal dialog (`3`).
-    Modal = 3,
-    /// Hover/focus tooltip overlay (`4`).
-    Tooltip = 4,
-    /// Non-blocking transient notification toast (`5`).
+    /// Persistent non-blocking overlay bars / HUD telemetry (`2`, maps to `UiLayerKind::Overlay`).
+    Overlay = 2,
+    /// Context menu / dropdown flyout (`3`, maps to `UiLayerKind::Popup`).
+    Popup = 3,
+    /// Focus-trapping blocking modal dialog (`4`, maps to `UiLayerKind::Modal`).
+    Modal = 4,
+    /// Non-blocking transient notification toast (`5`, maps to `UiLayerKind::Toast`).
     Toast = 5,
+    /// Hover/focus tooltip overlay (`6`, maps to `UiLayerKind::Popup` tier).
+    Tooltip = 6,
 }
 
 impl UiScriptLayerKind {
-    /// Decodes a canonical `u32` ABI layer tag (`0..=5`).
+    /// Decodes a canonical `u32` ABI layer tag (`0..=6`).
     #[must_use]
     pub const fn from_abi(raw: u32) -> Option<Self> {
         match raw {
             0 => Some(Self::Game),
             1 => Some(Self::Menu),
-            2 => Some(Self::Popup),
-            3 => Some(Self::Modal),
-            4 => Some(Self::Tooltip),
+            2 => Some(Self::Overlay),
+            3 => Some(Self::Popup),
+            4 => Some(Self::Modal),
             5 => Some(Self::Toast),
+            6 => Some(Self::Tooltip),
             _ => None,
         }
     }

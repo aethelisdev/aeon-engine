@@ -16,11 +16,11 @@ enum ScreenOp {
     ReplaceTop(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum CollectionOp {
     Clear,
-    Push,
-    Remove,
+    Push(String),
+    Remove(String),
     SetCount(usize),
 }
 
@@ -51,6 +51,12 @@ impl UiWriteShadow {
         self.focus_overrides = [None; MAX_UI_FOCUS_PLAYERS];
     }
 
+    /// Returns `true` when any ScreenFlow mutation was queued within this tick.
+    #[must_use]
+    pub fn has_screen_ops(&self) -> bool {
+        !self.screen_ops.is_empty()
+    }
+
     /// Records the intra-tick state effect of one queued [`UiScriptCommand`].
     pub fn record_command(&mut self, cmd: &UiScriptCommand) {
         match cmd {
@@ -66,13 +72,14 @@ impl UiWriteShadow {
             UiScriptCommand::PushCollectionItem {
                 vm_name,
                 collection,
+                item_key,
                 ..
-            } => self.push_col_op(vm_name, collection, CollectionOp::Push),
+            } => self.push_col_op(vm_name, collection, CollectionOp::Push(item_key.clone())),
             UiScriptCommand::RemoveCollectionItem {
                 vm_name,
                 collection,
-                ..
-            } => self.push_col_op(vm_name, collection, CollectionOp::Remove),
+                item_key,
+            } => self.push_col_op(vm_name, collection, CollectionOp::Remove(item_key.clone())),
             UiScriptCommand::SetCollectionCount {
                 vm_name,
                 collection,
@@ -98,12 +105,17 @@ impl UiWriteShadow {
                 prop_name,
                 value,
                 ..
-            } => upsert_entity_str(
-                &mut self.widget_props,
-                *entity_bits,
-                prop_name,
-                value.clone(),
-            ),
+            } => {
+                // "visible" belongs to UiElement (SetVisible), not reflected UiWidget properties.
+                if prop_name != "visible" {
+                    upsert_entity_str(
+                        &mut self.widget_props,
+                        *entity_bits,
+                        prop_name,
+                        value.clone(),
+                    );
+                }
+            }
             UiScriptCommand::SetVisible {
                 entity_bits,
                 visible,
@@ -160,7 +172,7 @@ impl UiWriteShadow {
         Some(&self.vm_props[idx].1)
     }
 
-    /// Computes shadowed collection length layered over optional `cache`.
+    /// Computes shadowed collection length layered accurately by key over optional `cache`.
     #[must_use]
     pub fn collection_len(
         &self,
@@ -174,18 +186,31 @@ impl UiWriteShadow {
                 vm.as_str().cmp(vm_name).then(col.as_str().cmp(collection))
             })
             .ok()?;
-        let mut len = cache
-            .and_then(|c| c.collection_len(vm_name, collection))
-            .unwrap_or(0);
+        let mut keys: Vec<String> = cache
+            .and_then(|c| c.collection_keys(vm_name, collection))
+            .map(<[String]>::to_vec)
+            .unwrap_or_default();
         for op in &self.collection_ops[idx].1 {
-            match *op {
-                CollectionOp::Clear => len = 0,
-                CollectionOp::Push => len = len.saturating_add(1),
-                CollectionOp::Remove => len = len.saturating_sub(1),
-                CollectionOp::SetCount(n) => len = n,
+            match op {
+                CollectionOp::Clear => keys.clear(),
+                CollectionOp::Push(k) => keys.push(k.clone()),
+                CollectionOp::Remove(k) => {
+                    if let Some(pos) = keys.iter().position(|existing| existing == k) {
+                        keys.remove(pos);
+                    }
+                }
+                CollectionOp::SetCount(target) => {
+                    if *target < keys.len() {
+                        keys.truncate(*target);
+                    } else {
+                        for i in keys.len()..*target {
+                            keys.push(format!("item_{i}"));
+                        }
+                    }
+                }
             }
         }
-        Some(len)
+        Some(keys.len())
     }
 
     /// Reads shadowed widget property override `(entity_bits, prop_name)`.
@@ -200,22 +225,36 @@ impl UiWriteShadow {
         Some(&self.widget_props[idx].1)
     }
 
-    /// Computes effective ScreenFlow stack combining `cache` and intra-tick screen mutations.
+    /// Computes effective ScreenFlow stack combining `cache` validation/blocking rules and
+    /// intra-tick screen mutations.
     #[must_use]
     pub fn effective_screen_stack(&self, cache: Option<&UiReadCache>) -> Vec<String> {
+        if let Some(c) = cache
+            && !c.has_screen_flow()
+        {
+            return Vec::new();
+        }
         let mut stack: Vec<String> = cache.map(|c| c.screen_stack().to_vec()).unwrap_or_default();
+        if cache.is_some_and(UiReadCache::is_screen_blocked) {
+            return stack;
+        }
         for op in &self.screen_ops {
             match op {
                 ScreenOp::Push(route) => {
-                    if !route.is_empty() {
+                    if !route.is_empty() && cache.is_none_or(|c| c.is_known_screen(route)) {
                         stack.push(route.clone());
                     }
                 }
                 ScreenOp::Pop => {
-                    stack.pop();
+                    if stack.len() > 1 {
+                        stack.pop();
+                    }
                 }
                 ScreenOp::ReplaceTop(route) => {
-                    if !route.is_empty() {
+                    if !stack.is_empty()
+                        && !route.is_empty()
+                        && cache.is_none_or(|c| c.is_known_screen(route))
+                    {
                         stack.pop();
                         stack.push(route.clone());
                     }

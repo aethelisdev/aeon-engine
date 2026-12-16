@@ -47,6 +47,7 @@ pub use ui::{
     UiScriptLayerKind, UiScriptPropKind, UiScriptValue, UiVirtualListSnapshot, UiWriteShadow,
     resolve_ui_collection_len, resolve_ui_focus, resolve_ui_is_screen_open, resolve_ui_locale,
     resolve_ui_screen_depth, resolve_ui_theme, resolve_ui_top_screen,
-    resolve_ui_virtual_list_count, resolve_ui_vm_prop, resolve_ui_widget_prop, sanitize_ui_color,
+    resolve_ui_virtual_list_count, resolve_ui_vm_prop, resolve_ui_vm_prop_ref,
+    resolve_ui_widget_prop, resolve_ui_widget_prop_ref, sanitize_ui_color,
 };
 pub use write_context::{ScriptDirectOutput, ScriptHostContext, ScriptHostOutput};

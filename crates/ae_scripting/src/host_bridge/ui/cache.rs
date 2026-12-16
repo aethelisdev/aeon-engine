@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Capacity-retaining sorted read cache (`UiReadCache`) populated inside [`ExtensionReadRegistry`]
+//! Capacity-retaining sorted read cache (`UiReadCache`) populated inside [`crate::ExtensionReadRegistry`]
 //! and intra-callback shadow overlay resolvers (`0` steady-state `BTreeMap` node allocations).
 
 use super::shadow::UiWriteShadow;
@@ -29,10 +29,13 @@ pub struct UiVirtualListSnapshot {
 #[derive(Debug, Clone, Default)]
 pub struct UiReadCache {
     vm_props: Vec<((String, String), UiScriptValue)>,
-    collection_lens: Vec<((String, String), usize)>,
+    collections: Vec<((String, String), Vec<String>)>,
     widget_props: Vec<((u64, String), UiScriptValue)>,
     virtual_lists: Vec<(u64, UiVirtualListSnapshot)>,
     screen_stack: Vec<String>,
+    known_screens: Vec<String>,
+    has_screen_flow: bool,
+    screen_blocked: bool,
     active_theme: String,
     active_locale: String,
     focused_entities: [u64; MAX_UI_FOCUS_PLAYERS],
@@ -48,10 +51,13 @@ impl UiReadCache {
     /// Clears all cached entries while keeping allocated backing vector capacities.
     pub fn clear(&mut self) {
         self.vm_props.clear();
-        self.collection_lens.clear();
+        self.collections.clear();
         self.widget_props.clear();
         self.virtual_lists.clear();
         self.screen_stack.clear();
+        self.known_screens.clear();
+        self.has_screen_flow = false;
+        self.screen_blocked = false;
         self.active_theme.clear();
         self.active_locale.clear();
         self.focused_entities = [0; MAX_UI_FOCUS_PLAYERS];
@@ -63,13 +69,25 @@ impl UiReadCache {
             .push(((vm_name.to_string(), prop_path.to_string()), value));
     }
 
-    /// Records an observable collection item count prior to calling [`Self::finish_populate`].
-    pub fn push_collection_len_unsorted(&mut self, vm_name: &str, collection: &str, len: usize) {
-        self.collection_lens
-            .push(((vm_name.to_string(), collection.to_string()), len));
+    /// Records exact ordered observable collection item keys prior to calling [`Self::finish_populate`].
+    pub fn push_collection_keys_unsorted(
+        &mut self,
+        vm_name: &str,
+        collection: &str,
+        keys: Vec<String>,
+    ) {
+        self.collections
+            .push(((vm_name.to_string(), collection.to_string()), keys));
     }
 
-    /// Records a readable widget property prior to calling [`Self::finish_populate`].
+    /// Records an observable collection item count using synthetic keys prior to calling
+    /// [`Self::finish_populate`].
+    pub fn push_collection_len_unsorted(&mut self, vm_name: &str, collection: &str, len: usize) {
+        let keys = (0..len).map(|i| format!("item_{i}")).collect();
+        self.push_collection_keys_unsorted(vm_name, collection, keys);
+    }
+
+    /// Records a readable widget or `UiElement` property prior to calling [`Self::finish_populate`].
     pub fn push_widget_prop_unsorted(
         &mut self,
         entity_bits: u64,
@@ -85,10 +103,24 @@ impl UiReadCache {
         self.virtual_lists.push((entity_bits, snap));
     }
 
-    /// Replaces active screen route stack in bottom-to-top order.
+    /// Replaces active screen route stack in bottom-to-top order and marks ScreenFlow active.
     pub fn set_screen_stack(&mut self, routes: impl IntoIterator<Item = String>) {
         self.screen_stack.clear();
         self.screen_stack.extend(routes);
+        self.has_screen_flow = true;
+    }
+
+    /// Publishes ScreenFlow controller availability, mid-transition block state, and valid routes.
+    pub fn set_screen_flow_meta(
+        &mut self,
+        has_flow: bool,
+        blocked: bool,
+        known_routes: impl IntoIterator<Item = String>,
+    ) {
+        self.has_screen_flow = has_flow;
+        self.screen_blocked = blocked;
+        self.known_screens.clear();
+        self.known_screens.extend(known_routes);
     }
 
     /// Sets active theme name identifier.
@@ -115,14 +147,17 @@ impl UiReadCache {
         self.vm_props.sort_by(|(a, _), (b, _)| a.cmp(b));
         self.vm_props.dedup_by(|(a, _), (b, _)| a == b);
 
-        self.collection_lens.sort_by(|(a, _), (b, _)| a.cmp(b));
-        self.collection_lens.dedup_by(|(a, _), (b, _)| a == b);
+        self.collections.sort_by(|(a, _), (b, _)| a.cmp(b));
+        self.collections.dedup_by(|(a, _), (b, _)| a == b);
 
         self.widget_props.sort_by(|(a, _), (b, _)| a.cmp(b));
         self.widget_props.dedup_by(|(a, _), (b, _)| a == b);
 
         self.virtual_lists.sort_unstable_by_key(|(k, _)| *k);
         self.virtual_lists.dedup_by_key(|(k, _)| *k);
+
+        self.known_screens.sort();
+        self.known_screens.dedup();
     }
 
     /// Looks up a ViewModel property by `(vm_name, prop_path)`.
@@ -140,13 +175,20 @@ impl UiReadCache {
     /// Looks up an observable collection length by `(vm_name, collection)`.
     #[must_use]
     pub fn collection_len(&self, vm_name: &str, collection: &str) -> Option<usize> {
+        self.collection_keys(vm_name, collection)
+            .map(<[String]>::len)
+    }
+
+    /// Returns cached item keys of an observable collection in `(vm_name, collection)`.
+    #[must_use]
+    pub fn collection_keys(&self, vm_name: &str, collection: &str) -> Option<&[String]> {
         let idx = self
-            .collection_lens
+            .collections
             .binary_search_by(|((vm, col), _)| {
                 vm.as_str().cmp(vm_name).then(col.as_str().cmp(collection))
             })
             .ok()?;
-        Some(self.collection_lens[idx].1)
+        Some(self.collections[idx].1.as_slice())
     }
 
     /// Looks up a readable widget property by `(entity_bits, prop_name)`.
@@ -171,6 +213,28 @@ impl UiReadCache {
     #[must_use]
     pub fn screen_stack(&self) -> &[String] {
         &self.screen_stack
+    }
+
+    /// Returns `true` when an active `UiScreenFlowController` exists on host.
+    #[must_use]
+    pub const fn has_screen_flow(&self) -> bool {
+        self.has_screen_flow
+    }
+
+    /// Returns `true` when mid-transition policy rejects new screen commands this tick.
+    #[must_use]
+    pub const fn is_screen_blocked(&self) -> bool {
+        self.screen_blocked
+    }
+
+    /// Returns `true` if `route` is valid according to published routes (or no allowlist was set).
+    #[must_use]
+    pub fn is_known_screen(&self, route: &str) -> bool {
+        self.known_screens.is_empty()
+            || self
+                .known_screens
+                .binary_search_by(|s| s.as_str().cmp(route))
+                .is_ok()
     }
 
     /// Returns active top screen route identifier, if stack is non-empty.
@@ -201,6 +265,20 @@ impl UiReadCache {
     }
 }
 
+/// Zero-allocation reference lookup of ViewModel property `(vm_name, prop_path)`.
+#[must_use]
+pub fn resolve_ui_vm_prop_ref<'a>(
+    vm_name: &str,
+    prop_path: &str,
+    cache: Option<&'a UiReadCache>,
+    shadow: Option<&'a UiWriteShadow>,
+) -> Option<&'a UiScriptValue> {
+    if let Some(val) = shadow.and_then(|s| s.vm_prop(vm_name, prop_path)) {
+        return Some(val);
+    }
+    cache.and_then(|c| c.vm_prop(vm_name, prop_path))
+}
+
 /// Resolves ViewModel property `(vm_name, prop_path)` layering per-lane `shadow` over `cache`.
 #[must_use]
 pub fn resolve_ui_vm_prop(
@@ -209,10 +287,7 @@ pub fn resolve_ui_vm_prop(
     cache: Option<&UiReadCache>,
     shadow: Option<&UiWriteShadow>,
 ) -> Option<UiScriptValue> {
-    if let Some(val) = shadow.and_then(|s| s.vm_prop(vm_name, prop_path)) {
-        return Some(val.clone());
-    }
-    cache.and_then(|c| c.vm_prop(vm_name, prop_path).cloned())
+    resolve_ui_vm_prop_ref(vm_name, prop_path, cache, shadow).cloned()
 }
 
 /// Resolves observable collection length layering per-lane `shadow` over `cache`.
@@ -231,6 +306,20 @@ pub fn resolve_ui_collection_len(
         .unwrap_or(0)
 }
 
+/// Zero-allocation reference lookup of widget property `(entity_bits, prop_name)`.
+#[must_use]
+pub fn resolve_ui_widget_prop_ref<'a>(
+    entity_bits: u64,
+    prop_name: &str,
+    cache: Option<&'a UiReadCache>,
+    shadow: Option<&'a UiWriteShadow>,
+) -> Option<&'a UiScriptValue> {
+    if let Some(val) = shadow.and_then(|s| s.widget_prop(entity_bits, prop_name)) {
+        return Some(val);
+    }
+    cache.and_then(|c| c.widget_prop(entity_bits, prop_name))
+}
+
 /// Resolves readable widget property `(entity_bits, prop_name)` layering `shadow` over `cache`.
 #[must_use]
 pub fn resolve_ui_widget_prop(
@@ -239,10 +328,7 @@ pub fn resolve_ui_widget_prop(
     cache: Option<&UiReadCache>,
     shadow: Option<&UiWriteShadow>,
 ) -> Option<UiScriptValue> {
-    if let Some(val) = shadow.and_then(|s| s.widget_prop(entity_bits, prop_name)) {
-        return Some(val.clone());
-    }
-    cache.and_then(|c| c.widget_prop(entity_bits, prop_name).cloned())
+    resolve_ui_widget_prop_ref(entity_bits, prop_name, cache, shadow).cloned()
 }
 
 /// Resolves effective ScreenFlow stack depth layering `shadow` ops over `cache`.
@@ -251,10 +337,12 @@ pub fn resolve_ui_screen_depth(
     cache: Option<&UiReadCache>,
     shadow: Option<&UiWriteShadow>,
 ) -> usize {
-    shadow.map_or_else(
-        || cache.map_or(0, |c| c.screen_stack().len()),
-        |s| s.effective_screen_stack(cache).len(),
-    )
+    if let Some(s) = shadow
+        && s.has_screen_ops()
+    {
+        return s.effective_screen_stack(cache).len();
+    }
+    cache.map_or(0, |c| c.screen_stack().len())
 }
 
 /// Resolves active top screen route layering `shadow` ops over `cache`.
@@ -263,8 +351,10 @@ pub fn resolve_ui_top_screen(
     cache: Option<&UiReadCache>,
     shadow: Option<&UiWriteShadow>,
 ) -> Option<String> {
-    if let Some(s) = shadow {
-        return s.effective_screen_stack(cache).last().cloned();
+    if let Some(s) = shadow
+        && s.has_screen_ops()
+    {
+        return s.effective_screen_stack(cache).pop();
     }
     cache.and_then(|c| c.top_screen().map(str::to_string))
 }
@@ -276,7 +366,9 @@ pub fn resolve_ui_is_screen_open(
     cache: Option<&UiReadCache>,
     shadow: Option<&UiWriteShadow>,
 ) -> bool {
-    if let Some(s) = shadow {
+    if let Some(s) = shadow
+        && s.has_screen_ops()
+    {
         return s.effective_screen_stack(cache).iter().any(|r| r == route);
     }
     cache.is_some_and(|c| c.screen_stack().iter().any(|r| r == route))

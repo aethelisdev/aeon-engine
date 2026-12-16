@@ -190,6 +190,12 @@ impl UiScreenFlowController {
         &self.stack
     }
 
+    /// Returns the validated `.aeuiflow` graph definition driving this controller.
+    #[must_use]
+    pub const fn asset(&self) -> &UiFlowAsset {
+        &self.asset
+    }
+
     /// Returns the topmost screen ID, if any.
     #[must_use]
     pub fn current_screen(&self) -> Option<&str> {
@@ -200,6 +206,15 @@ impl UiScreenFlowController {
     #[must_use]
     pub const fn is_transitioning(&self) -> bool {
         self.active_transition.is_some()
+    }
+
+    /// Returns `true` when an in-flight transition blocks new stack commands under
+    /// [`TransitionInputPolicy::BlockDuringTransition`].
+    #[must_use]
+    pub fn is_input_blocked(&self) -> bool {
+        self.active_transition
+            .as_ref()
+            .is_some_and(|tr| tr.spec.input_policy == TransitionInputPolicy::BlockDuringTransition)
     }
 
     /// Returns number of buffered commands waiting in the `QueueNext` queue.

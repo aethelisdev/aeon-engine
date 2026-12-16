@@ -50,8 +50,9 @@ pub use host_bridge::{
     resolve_gravity_scale, resolve_joint_alive, resolve_sprite_snapshot, resolve_ui_collection_len,
     resolve_ui_focus, resolve_ui_is_screen_open, resolve_ui_locale, resolve_ui_screen_depth,
     resolve_ui_theme, resolve_ui_top_screen, resolve_ui_virtual_list_count, resolve_ui_vm_prop,
-    resolve_ui_widget_prop, sanitize_audio_pitch, sanitize_audio_volume, sanitize_sprite_tint,
-    sanitize_ui_color, validate_sprite_draw_mode, validate_sprite_size, validate_sprite_uv_rect,
+    resolve_ui_vm_prop_ref, resolve_ui_widget_prop, resolve_ui_widget_prop_ref,
+    sanitize_audio_pitch, sanitize_audio_volume, sanitize_sprite_tint, sanitize_ui_color,
+    validate_sprite_draw_mode, validate_sprite_size, validate_sprite_uv_rect,
 };
 pub use manager::{
     EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,

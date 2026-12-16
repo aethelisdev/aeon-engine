@@ -87,8 +87,8 @@ pub struct UiActionExecutionContext<'a> {
     pub layers: &'a UiLayerStack,
     /// Multi-player focus manager updated by [`UiNoCodeAction::SetFocus`].
     pub focus: &'a mut UiFocusManager,
-    /// Screen navigation controller driven by `PushScreen` and `PopScreen`.
-    pub screen_flow: &'a mut UiScreenFlowController,
+    /// Optional ScreenFlow navigation controller driven by `PushScreen` and `PopScreen`.
+    pub screen_flow: Option<&'a mut UiScreenFlowController>,
     /// MVVM binding engine evaluated alongside rules with shared cycle breaking.
     pub bindings: &'a mut UiBindingEngine,
     /// Reflected widget registry used to read widget properties for `ValueChanged` rules.
@@ -340,10 +340,14 @@ fn execute_action(
             screen_id,
             transition,
         } => {
-            exec_push_screen(ctx.screen_flow, screen_id, *transition);
+            if let Some(flow) = ctx.screen_flow.as_deref_mut() {
+                exec_push_screen(flow, screen_id, *transition);
+            }
         }
         UiNoCodeAction::PopScreen { transition } => {
-            let _ = ctx.screen_flow.pop(*transition);
+            if let Some(flow) = ctx.screen_flow.as_deref_mut() {
+                let _ = flow.pop(*transition);
+            }
         }
         UiNoCodeAction::PlayUiAnim {
             clip_name,

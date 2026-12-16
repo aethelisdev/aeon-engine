@@ -165,4 +165,68 @@ fn extension_registry_command_queue_and_negative_validation() {
         payload_key: "slot_a".to_string(),
     };
     assert_eq!(drag_ev.target_entity_bits(), 20);
+    assert_eq!(
+        UiScriptLayerKind::from_abi(2),
+        Some(UiScriptLayerKind::Overlay)
+    );
+    assert_eq!(
+        UiScriptLayerKind::from_abi(6),
+        Some(UiScriptLayerKind::Tooltip)
+    );
+}
+
+#[test]
+fn write_shadow_enforces_keyed_collection_removals_root_screen_and_visible_guards() {
+    let mut cache = UiReadCache::new();
+    cache.push_collection_keys_unsorted("hud", "inv", vec!["sword".to_string()]);
+    cache.push_widget_prop_unsorted(10, "visible", UiScriptValue::Bool(true));
+    cache.set_screen_stack(["Main".to_string()]);
+    cache.set_screen_flow_meta(true, false, ["Main".to_string(), "Pause".to_string()]);
+    cache.finish_populate();
+
+    let mut shadow = UiWriteShadow::default();
+    // Removing nonexistent key does not falsely decrement baseline len.
+    shadow.record_command(&UiScriptCommand::RemoveCollectionItem {
+        vm_name: "hud".to_string(),
+        collection: "inv".to_string(),
+        item_key: "missing".to_string(),
+    });
+    assert_eq!(
+        resolve_ui_collection_len("hud", "inv", Some(&cache), Some(&shadow)),
+        1
+    );
+
+    // Removing existing baseline key drops len cleanly to 0.
+    shadow.record_command(&UiScriptCommand::RemoveCollectionItem {
+        vm_name: "hud".to_string(),
+        collection: "inv".to_string(),
+        item_key: "sword".to_string(),
+    });
+    assert_eq!(
+        resolve_ui_collection_len("hud", "inv", Some(&cache), Some(&shadow)),
+        0
+    );
+
+    // Root screen cannot be popped below depth 1, and unknown route cannot be pushed.
+    shadow.record_command(&UiScriptCommand::PopScreen);
+    shadow.record_command(&UiScriptCommand::PushScreen {
+        route: "UnknownScreen".to_string(),
+    });
+    assert_eq!(resolve_ui_screen_depth(Some(&cache), Some(&shadow)), 1);
+    assert_eq!(
+        resolve_ui_top_screen(Some(&cache), Some(&shadow)).as_deref(),
+        Some("Main")
+    );
+
+    // SetWidgetProp("visible") never shadows UiElement::visible (SetVisible).
+    shadow.record_command(&UiScriptCommand::SetWidgetProp {
+        entity_bits: 10,
+        widget_type: "UiPanel".to_string(),
+        prop_name: "visible".to_string(),
+        value: UiScriptValue::Bool(false),
+    });
+    assert_eq!(
+        resolve_ui_widget_prop(10, "visible", Some(&cache), Some(&shadow)),
+        Some(UiScriptValue::Bool(true))
+    );
 }
