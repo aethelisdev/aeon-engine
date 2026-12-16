@@ -53,7 +53,7 @@ pub fn ui_vm_get_float(vm: &str, prop: &str) -> Option<f32> {
 pub fn ui_vm_set_string(vm: &str, prop: &str, val: &str) {
     ffi::ui_vm_set_string_raw(vm, prop, val);
 }
-/// Reads a string ViewModel property into `out`, returning bytes written (`None` if absent).
+/// Reads a string ViewModel property into `out`, returning the decoded UTF-8 slice (`None` on missing, overflow, or OOB).
 #[must_use]
 pub fn ui_vm_get_string_into<'a>(vm: &str, prop: &str, out: &'a mut [u8]) -> Option<&'a str> {
     let n = usize::try_from(ffi::ui_vm_get_string_raw(vm, prop, out)).ok()?;
@@ -107,10 +107,18 @@ pub fn ui_flow_pop() {
 pub fn ui_flow_replace(route: &str) {
     ffi::ui_flow_replace_raw(route);
 }
-/// Reads active top ScreenFlow route name.
+/// Reads active top ScreenFlow route name into caller-supplied `out` (`None` when empty or overflow).
+#[must_use]
+pub fn ui_flow_top_into<'a>(out: &'a mut [u8]) -> Option<&'a str> {
+    let n = usize::try_from(ffi::ui_flow_top_raw(out)).ok()?;
+    (n <= out.len())
+        .then(|| core::str::from_utf8(&out[..n]).ok())
+        .flatten()
+}
+/// Reads active top ScreenFlow route name (`<= 512` UTF-8 bytes; use [`ui_flow_top_into`] for longer routes).
 #[must_use]
 pub fn ui_flow_top() -> Option<String> {
-    let mut buf = [0_u8; 256];
+    let mut buf = [0_u8; 512];
     decode_utf8_len(ffi::ui_flow_top_raw(&mut buf), &buf)
 }
 /// Returns current ScreenFlow stack depth.
@@ -124,7 +132,7 @@ pub fn ui_flow_is_open(route: &str) -> bool {
     ffi::ui_flow_is_open_raw(route) == 1
 }
 
-/// Pushes `entity` onto `UiLayerStack` (`layer_kind` `0..=5`).
+/// Pushes `entity` onto `UiLayerStack` (`layer_kind` `0..=6`: `Game..Tooltip`).
 pub fn ui_layer_push(entity: impl Into<Entity>, layer_kind: u32, dismiss_outside: bool) {
     ffi::ae_ui_layer_push(
         entity.into().to_bits(),
@@ -181,7 +189,24 @@ pub fn ui_widget_get_float(entity: impl Into<Entity>, prop: &str) -> Option<f32>
 pub fn ui_widget_set_string(entity: impl Into<Entity>, widget_type: &str, prop: &str, val: &str) {
     ffi::ui_widget_set_string_raw(entity.into().to_bits(), widget_type, prop, val);
 }
-/// Reads cached/shadowed string widget property.
+/// Reads cached/shadowed string widget property into `out` (`None` on missing, overflow, or OOB).
+#[must_use]
+pub fn ui_widget_get_string_into<'a>(
+    entity: impl Into<Entity>,
+    prop: &str,
+    out: &'a mut [u8],
+) -> Option<&'a str> {
+    let n = usize::try_from(ffi::ui_widget_get_string_raw(
+        entity.into().to_bits(),
+        prop,
+        out,
+    ))
+    .ok()?;
+    (n <= out.len())
+        .then(|| core::str::from_utf8(&out[..n]).ok())
+        .flatten()
+}
+/// Reads cached/shadowed string widget property (`<= 512` UTF-8 bytes; see [`ui_widget_get_string_into`]).
 #[must_use]
 pub fn ui_widget_get_string(entity: impl Into<Entity>, prop: &str) -> Option<String> {
     let mut buf = [0_u8; 512];
@@ -212,20 +237,20 @@ pub fn ui_anim_stop(entity: impl Into<Entity>, clip_name: &str) {
 pub fn ui_theme_set(theme_name: &str) {
     ffi::ui_theme_set_raw(theme_name);
 }
-/// Returns active UI theme preset identifier.
+/// Returns active UI theme preset identifier (`<= 512` UTF-8 bytes).
 #[must_use]
 pub fn ui_theme_get() -> String {
-    let mut buf = [0_u8; 256];
+    let mut buf = [0_u8; 512];
     decode_utf8_len(ffi::ui_theme_get_raw(&mut buf), &buf).unwrap_or_default()
 }
 /// Switches active UI locale code.
 pub fn ui_locale_set(locale: &str) {
     ffi::ui_locale_set_raw(locale);
 }
-/// Returns active UI locale code.
+/// Returns active UI locale code (`<= 512` UTF-8 bytes).
 #[must_use]
 pub fn ui_locale_get() -> String {
-    let mut buf = [0_u8; 128];
+    let mut buf = [0_u8; 512];
     decode_utf8_len(ffi::ui_locale_get_raw(&mut buf), &buf).unwrap_or_default()
 }
 /// Updates `UiVirtualList` total logical item count.

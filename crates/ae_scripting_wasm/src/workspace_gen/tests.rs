@@ -143,11 +143,25 @@ fn test_create_rust_script_populates_embedded_sdk_idempotently() {
     assert!(generated.created_source);
 
     let sdk_manifest = paths.sdk_dir().join("rust/aeon_wasm_sdk/Cargo.toml");
+    let sdk_src_dir = paths.sdk_dir().join("rust/aeon_wasm_sdk/src");
     let sdk_lib = paths.scripts_dir().join(RUST_SDK_LIB_REL);
     let macros_manifest = paths.sdk_dir().join("rust/aeon_wasm_sdk_macros/Cargo.toml");
     assert!(sdk_manifest.is_file());
     assert!(sdk_lib.is_file());
     assert!(macros_manifest.is_file());
+    for req in [
+        "ui.rs",
+        "ffi_ui_wasm32.rs",
+        "ffi_ui_host_stub.rs",
+        "sprite.rs",
+        "animator.rs",
+        "physics_2d.rs",
+    ] {
+        assert!(
+            sdk_src_dir.join(req).is_file(),
+            "missing embedded SDK module file {req}"
+        );
+    }
 
     let mtime_before = fs::metadata(&sdk_manifest)
         .and_then(|m| m.modified())

@@ -10,8 +10,8 @@ use crate::abi_contract::{read_guest_utf8, write_guest_bytes, write_guest_pod};
 use ae_scripting::{
     ScriptReadView, UiReadCache, UiScriptCommand, UiScriptLayerKind, UiScriptValue,
     resolve_ui_collection_len, resolve_ui_focus, resolve_ui_is_screen_open, resolve_ui_locale,
-    resolve_ui_screen_depth, resolve_ui_theme, resolve_ui_top_screen, resolve_ui_vm_prop,
-    resolve_ui_widget_prop, sanitize_ui_color,
+    resolve_ui_screen_depth, resolve_ui_theme, resolve_ui_top_screen, resolve_ui_vm_prop_ref,
+    resolve_ui_widget_prop_ref, sanitize_ui_color,
 };
 
 const MAX_UI_PATH_BYTES: usize = 512;
@@ -530,17 +530,28 @@ impl HostStateBuffer {
     }
 }
 
+fn has_valid_out_bounds(mem: &[u8], out_ptr: i32, byte_len: usize) -> bool {
+    !mem.is_empty()
+        && usize::try_from(out_ptr)
+            .ok()
+            .and_then(|start| start.checked_add(byte_len))
+            .is_some_and(|end| end <= mem.len())
+}
+
 fn write_guest_str_opt(
     mem: &mut [u8],
     val: Option<&str>,
     out_ptr: i32,
     out_cap: i32,
 ) -> HostQueryResult {
+    let Some(cap) = usize::try_from(out_cap)
+        .ok()
+        .filter(|&c| has_valid_out_bounds(mem, out_ptr, c))
+    else {
+        return HostQueryResult::I32(-2);
+    };
     let Some(text) = val else {
         return HostQueryResult::I32(-1);
-    };
-    let Ok(cap) = usize::try_from(out_cap) else {
-        return HostQueryResult::I32(-2);
     };
     let bytes = text.as_bytes();
     if bytes.len() > cap {
@@ -574,7 +585,7 @@ pub(super) fn resolve_wasm_ui_query(
             ) else {
                 return HostQueryResult::I32(-2);
             };
-            match resolve_ui_vm_prop(vm, prop, cache, shadow).and_then(|v| v.as_bool()) {
+            match resolve_ui_vm_prop_ref(vm, prop, cache, shadow).and_then(UiScriptValue::as_bool) {
                 Some(b) => HostQueryResult::I32(i32::from(b)),
                 None => HostQueryResult::I32(-1),
             }
@@ -586,13 +597,16 @@ pub(super) fn resolve_wasm_ui_query(
             prop_len,
             out_ptr,
         } => {
+            if !has_valid_out_bounds(mem, out_ptr, 8) {
+                return HostQueryResult::I32(-2);
+            }
             let (Ok(vm), Ok(prop)) = (
                 read_guest_utf8(mem, vm_ptr, vm_len, MAX_UI_PATH_BYTES),
                 read_guest_utf8(mem, prop_ptr, prop_len, MAX_UI_PATH_BYTES),
             ) else {
                 return HostQueryResult::I32(-2);
             };
-            match resolve_ui_vm_prop(vm, prop, cache, shadow).and_then(|v| v.as_int()) {
+            match resolve_ui_vm_prop_ref(vm, prop, cache, shadow).and_then(UiScriptValue::as_int) {
                 Some(v) => match write_guest_pod(mem, out_ptr, &v) {
                     Ok(()) => HostQueryResult::I32(1),
                     Err(_) => HostQueryResult::I32(-2),
@@ -607,13 +621,17 @@ pub(super) fn resolve_wasm_ui_query(
             prop_len,
             out_ptr,
         } => {
+            if !has_valid_out_bounds(mem, out_ptr, 4) {
+                return HostQueryResult::I32(-2);
+            }
             let (Ok(vm), Ok(prop)) = (
                 read_guest_utf8(mem, vm_ptr, vm_len, MAX_UI_PATH_BYTES),
                 read_guest_utf8(mem, prop_ptr, prop_len, MAX_UI_PATH_BYTES),
             ) else {
                 return HostQueryResult::I32(-2);
             };
-            match resolve_ui_vm_prop(vm, prop, cache, shadow).and_then(|v| v.as_float()) {
+            match resolve_ui_vm_prop_ref(vm, prop, cache, shadow).and_then(UiScriptValue::as_float)
+            {
                 Some(v) => match write_guest_pod(mem, out_ptr, &v) {
                     Ok(()) => HostQueryResult::I32(1),
                     Err(_) => HostQueryResult::I32(-2),
@@ -629,17 +647,20 @@ pub(super) fn resolve_wasm_ui_query(
             out_ptr,
             out_cap,
         } => {
+            if usize::try_from(out_cap)
+                .ok()
+                .is_none_or(|c| !has_valid_out_bounds(mem, out_ptr, c))
+            {
+                return HostQueryResult::I32(-2);
+            }
             let (Ok(vm), Ok(prop)) = (
                 read_guest_utf8(mem, vm_ptr, vm_len, MAX_UI_PATH_BYTES),
                 read_guest_utf8(mem, prop_ptr, prop_len, MAX_UI_PATH_BYTES),
             ) else {
                 return HostQueryResult::I32(-2);
             };
-            let s = resolve_ui_vm_prop(vm, prop, cache, shadow).and_then(|v| match v {
-                UiScriptValue::Text(t) => Some(t),
-                _ => None,
-            });
-            write_guest_str_opt(mem, s.as_deref(), out_ptr, out_cap)
+            let s = resolve_ui_vm_prop_ref(vm, prop, cache, shadow).and_then(UiScriptValue::as_str);
+            write_guest_str_opt(mem, s, out_ptr, out_cap)
         }
         HostUiQuery::VmGetColor {
             vm_ptr,
@@ -648,13 +669,17 @@ pub(super) fn resolve_wasm_ui_query(
             prop_len,
             out_ptr,
         } => {
+            if !has_valid_out_bounds(mem, out_ptr, 16) {
+                return HostQueryResult::I32(-2);
+            }
             let (Ok(vm), Ok(prop)) = (
                 read_guest_utf8(mem, vm_ptr, vm_len, MAX_UI_PATH_BYTES),
                 read_guest_utf8(mem, prop_ptr, prop_len, MAX_UI_PATH_BYTES),
             ) else {
                 return HostQueryResult::I32(-2);
             };
-            match resolve_ui_vm_prop(vm, prop, cache, shadow).and_then(|v| v.as_color()) {
+            match resolve_ui_vm_prop_ref(vm, prop, cache, shadow).and_then(UiScriptValue::as_color)
+            {
                 Some(c) => match write_guest_pod(mem, out_ptr, &c) {
                     Ok(()) => HostQueryResult::I32(1),
                     Err(_) => HostQueryResult::I32(-2),
@@ -703,7 +728,8 @@ pub(super) fn resolve_wasm_ui_query(
             let Ok(prop) = read_guest_utf8(mem, prop_ptr, prop_len, MAX_UI_PATH_BYTES) else {
                 return HostQueryResult::I32(-2);
             };
-            match resolve_ui_widget_prop(entity_bits, prop, cache, shadow).and_then(|v| v.as_bool())
+            match resolve_ui_widget_prop_ref(entity_bits, prop, cache, shadow)
+                .and_then(UiScriptValue::as_bool)
             {
                 Some(b) => HostQueryResult::I32(i32::from(b)),
                 None => HostQueryResult::I32(-1),
@@ -715,11 +741,14 @@ pub(super) fn resolve_wasm_ui_query(
             prop_len,
             out_ptr,
         } => {
+            if !has_valid_out_bounds(mem, out_ptr, 4) {
+                return HostQueryResult::I32(-2);
+            }
             let Ok(prop) = read_guest_utf8(mem, prop_ptr, prop_len, MAX_UI_PATH_BYTES) else {
                 return HostQueryResult::I32(-2);
             };
-            match resolve_ui_widget_prop(entity_bits, prop, cache, shadow)
-                .and_then(|v| v.as_float())
+            match resolve_ui_widget_prop_ref(entity_bits, prop, cache, shadow)
+                .and_then(UiScriptValue::as_float)
             {
                 Some(v) => match write_guest_pod(mem, out_ptr, &v) {
                     Ok(()) => HostQueryResult::I32(1),
@@ -735,15 +764,18 @@ pub(super) fn resolve_wasm_ui_query(
             out_ptr,
             out_cap,
         } => {
+            if usize::try_from(out_cap)
+                .ok()
+                .is_none_or(|c| !has_valid_out_bounds(mem, out_ptr, c))
+            {
+                return HostQueryResult::I32(-2);
+            }
             let Ok(prop) = read_guest_utf8(mem, prop_ptr, prop_len, MAX_UI_PATH_BYTES) else {
                 return HostQueryResult::I32(-2);
             };
-            let s =
-                resolve_ui_widget_prop(entity_bits, prop, cache, shadow).and_then(|v| match v {
-                    UiScriptValue::Text(t) => Some(t),
-                    _ => None,
-                });
-            write_guest_str_opt(mem, s.as_deref(), out_ptr, out_cap)
+            let s = resolve_ui_widget_prop_ref(entity_bits, prop, cache, shadow)
+                .and_then(UiScriptValue::as_str);
+            write_guest_str_opt(mem, s, out_ptr, out_cap)
         }
         HostUiQuery::ThemeGet { out_ptr, out_cap } => {
             let theme = resolve_ui_theme(cache, shadow);

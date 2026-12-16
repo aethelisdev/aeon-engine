@@ -344,7 +344,9 @@ fn prepare_query_stage(
         HostWorldQuery::Physics2D(p2d) => {
             prepare_physics_2d_query(p2d, guest_mem, staged_bytes, limits.max_string_bytes)
         }
-        HostWorldQuery::Ui(ui) => prepare_ui_query(ui, guest_mem, staged_bytes),
+        HostWorldQuery::Ui(ui) => {
+            prepare_ui_query(ui, guest_mem, staged_bytes, limits.max_string_bytes)
+        }
         other => PreparedQuery {
             relocated: other,
             write_back: StagedWriteBack::None,

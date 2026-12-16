@@ -31,6 +31,8 @@ mod sprite_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod ui_parity_edge_tests;
+#[cfg(test)]
 mod ui_tests;
 
 pub use abi_contract::{

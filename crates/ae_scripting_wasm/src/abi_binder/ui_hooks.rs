@@ -170,14 +170,22 @@ macro_rules! impl_wasm_ui_hooks {
                         let Some($r_func) = func else {
                             return Ok(());
                         };
-                        let text_repr = match value {
-                            ae_scripting::UiScriptValue::Text(s) => s.clone(),
+                        let (text_repr, float_val) = match value {
+                            ae_scripting::UiScriptValue::Text(s) => (s.clone(), 0.0),
                             ae_scripting::UiScriptValue::Bool(b) => {
-                                if *b { "true" } else { "false" }.to_string()
+                                (if *b { "true" } else { "false" }.to_string(), 0.0)
                             }
-                            _ => String::new(),
+                            ae_scripting::UiScriptValue::Color([r, g, b, a]) => {
+                                (format!("{r},{g},{b},{a}"), *r)
+                            }
+                            ae_scripting::UiScriptValue::Vec2([x, y]) => {
+                                (format!("{x},{y}"), *x)
+                            }
+                            ae_scripting::UiScriptValue::Vec3([x, y, z]) => {
+                                (format!("{x},{y},{z}"), *x)
+                            }
+                            _ => (String::new(), value.as_float().unwrap_or(0.0)),
                         };
-                        let float_val = value.as_float().unwrap_or(0.0);
                         let (pp, pl, vp, vl) = self.write_two_strings_to_scratch(property, &text_repr);
                         let $r_params = (ebits, *entity_bits, pp, pl, vp, vl, float_val);
                         let $r_ctx = ctx;

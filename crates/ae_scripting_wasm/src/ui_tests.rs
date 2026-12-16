@@ -125,7 +125,7 @@ fn build_ui_roundtrip_wat() -> Vec<u8> {
                 (if (f32.ne (f32.load (i32.const 520)) (f32.const 0.85))
                     (then (unreachable)))
 
-                (call $layer_push (local.get $ent) (i32.const 3) (i32.const 1))
+                (call $layer_push (local.get $ent) (i32.const 4) (i32.const 1))
             )
             (func (export "ae_on_update") (param $ent i64) (param $dt f32)
                 ;; Frame 1 Update keeps intra-tick shadow (hp=75); Frame 2 Update after clear_frame_shadows reverts to ReadCache (hp=100).
