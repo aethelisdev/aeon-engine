@@ -285,6 +285,12 @@ impl UiViewModel {
         self.revision
     }
 
+    /// Borrows all top-level ViewModel entries (`Scalar`, `Collection`, or nested `Object`).
+    #[must_use]
+    pub const fn fields(&self) -> &BTreeMap<String, UiViewModelValue> {
+        &self.fields
+    }
+
     /// Returns `true` if any top-level property or collection changed since [`Self::clear_dirty`].
     #[must_use]
     pub fn has_dirty(&self) -> bool {

@@ -146,6 +146,19 @@ impl UiBindingEngine {
         self.view_models.insert(vm.name.clone(), vm);
     }
 
+    /// Borrows all registered ViewModels keyed by name.
+    #[must_use]
+    pub const fn view_models(&self) -> &BTreeMap<String, UiViewModel> {
+        &self.view_models
+    }
+
+    /// Mutably borrows an existing ViewModel or inserts a fresh empty [`UiViewModel`] for `name`.
+    pub fn get_or_create_view_model_mut(&mut self, name: &str) -> &mut UiViewModel {
+        self.view_models
+            .entry(name.to_owned())
+            .or_insert_with(|| UiViewModel::new(name))
+    }
+
     /// Borrows a registered ViewModel by name.
     #[must_use]
     pub fn view_model(&self, name: &str) -> Option<&UiViewModel> {
