@@ -705,11 +705,8 @@ fn test_preferences_stage5_post_processing_sliders_and_conditional_bloom() {
 #[test]
 fn test_preferences_2d_hides_3d_tabs_modules_and_clamps_stale_tab() {
     use super::panel::SIDEBAR_TABS_2D;
-    assert!(
-        !SIDEBAR_TABS_2D
-            .iter()
-            .any(|&(l, _)| l == "Graphics" || l == "Navigation")
-    );
+    assert!(SIDEBAR_TABS_2D.iter().any(|&(l, _)| l == "Graphics"));
+    assert!(!SIDEBAR_TABS_2D.iter().any(|&(l, _)| l == "Navigation"));
     assert!(SIDEBAR_TABS_2D.iter().any(|&(l, _)| l == "Physics 2D"));
 
     let mut tree = UiTree::new();
@@ -740,4 +737,77 @@ fn test_preferences_2d_hides_3d_tabs_modules_and_clamps_stale_tab() {
         .collect();
     assert!(labels_3d.contains(&"3D Render"));
     assert!(labels_3d.contains(&"2D Render"));
+}
+
+#[test]
+fn test_graphics_tab_2d_exposes_2d_controls_hides_3d_passes_and_resets_malformed_clear_color() {
+    let mut tree_2d = UiTree::new();
+    let root_2d = tree_2d.create_root().expect("Root2D");
+    let mut gs = GraphicsSettings {
+        environment_color: [f32::NAN, -5.0, 99.0],
+        ..GraphicsSettings::default()
+    };
+    {
+        let mut scope = UiScope::new(&mut tree_2d, root_2d);
+        super::tabs::build_graphics_tab_for_mode(&mut scope, &mut gs, true);
+    }
+    let labels_2d: Vec<&str> = tree_2d
+        .iter()
+        .filter_map(|(_, n)| n.text.as_deref())
+        .collect();
+    assert!(labels_2d.contains(&"2D Graphics Settings"));
+    assert!(
+        labels_2d
+            .iter()
+            .any(|t| t.contains("Performance & Framerate"))
+    );
+    assert!(
+        labels_2d
+            .iter()
+            .any(|t| t.contains("Editor Overlay Anti-Aliasing"))
+    );
+    assert!(
+        labels_2d
+            .iter()
+            .any(|t| t.contains("2D Viewport Background"))
+    );
+    assert!(!labels_2d.iter().any(|t| t.contains("PBR")));
+    assert!(!labels_2d.iter().any(|t| t.contains("Post-Processing")));
+    assert!(!labels_2d.iter().any(|t| t.contains("Environment & Sky")));
+
+    let reset_tag = tree_2d
+        .iter()
+        .find_map(|(_, n)| {
+            (n.role == WidgetRole::Button && n.text.as_deref() == Some("Reset Default Background"))
+                .then_some(n.tag)
+        })
+        .expect("Reset Default Background button must render in 2D graphics tab");
+    tree_2d.clear();
+    let root_reset = tree_2d.create_root().expect("RootReset");
+    tree_2d.event_state.frame_clicked_tag = Some(reset_tag);
+    {
+        let mut scope = UiScope::new(&mut tree_2d, root_reset);
+        super::tabs::build_graphics_tab_for_mode(&mut scope, &mut gs, true);
+    }
+    assert_eq!(gs.environment_color, [0.12, 0.35, 0.65]);
+
+    let mut tree_3d = UiTree::new();
+    let root_3d = tree_3d.create_root().expect("Root3D");
+    let mut gs_3d = GraphicsSettings::default();
+    {
+        let mut scope = UiScope::new(&mut tree_3d, root_3d);
+        super::tabs::build_graphics_tab_for_mode(&mut scope, &mut gs_3d, false);
+    }
+    let labels_3d: Vec<&str> = tree_3d
+        .iter()
+        .filter_map(|(_, n)| n.text.as_deref())
+        .collect();
+    assert!(labels_3d.contains(&"Graphics Settings"));
+    assert!(labels_3d.iter().any(|t| t.contains("Post-Processing")));
+    assert!(labels_3d.iter().any(|t| t.contains("Environment & Sky")));
+    assert!(
+        !labels_3d
+            .iter()
+            .any(|t| t.contains("2D Viewport Background"))
+    );
 }

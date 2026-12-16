@@ -37,18 +37,40 @@ pub fn build_perf_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings)
 
 /// Builds the Anti-Aliasing (MSAA) card declaratively using [`UiScope`].
 pub fn build_aa_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
-    scope.collapsing_section("graphics_aa", "🔍  Anti-Aliasing (MSAA)", true, |body| {
-        body.prop_combobox_mapped_styled(
-            "MSAA Samples",
-            match graphics.msaa_samples {
-                1 => 0,
-                2 => 1,
-                _ => 2,
-            },
-            &MSAA_LABELS,
-            PREF_COMBO_LAYOUT,
-            &mut graphics.msaa_samples,
-            |idx| MSAA_OPTIONS.get(idx).map_or(4, |&(samples, _)| samples),
-        );
-    });
+    build_aa_card_for_mode(scope, graphics, false);
+}
+
+/// Builds the MSAA selector card for 3D scene/overlay rendering or 2D editor overlays only.
+pub fn build_aa_card_for_mode(
+    scope: &mut UiScope<'_>,
+    graphics: &mut GraphicsSettings,
+    is_2d_mode: bool,
+) {
+    scope.collapsing_section(
+        "graphics_aa",
+        if is_2d_mode {
+            "🔍  Editor Overlay Anti-Aliasing (MSAA)"
+        } else {
+            "🔍  Anti-Aliasing (MSAA)"
+        },
+        true,
+        |body| {
+            body.prop_combobox_mapped_styled(
+                if is_2d_mode {
+                    "Overlay MSAA Samples"
+                } else {
+                    "MSAA Samples"
+                },
+                match graphics.msaa_samples {
+                    1 => 0,
+                    2 => 1,
+                    _ => 2,
+                },
+                &MSAA_LABELS,
+                PREF_COMBO_LAYOUT,
+                &mut graphics.msaa_samples,
+                |idx| MSAA_OPTIONS.get(idx).map_or(4, |&(samples, _)| samples),
+            );
+        },
+    );
 }

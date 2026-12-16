@@ -13,7 +13,8 @@ pub mod performance;
 pub mod post_processing;
 pub mod shadows;
 pub mod types;
+pub mod viewport_2d;
 
-pub use panel::build_graphics_tab;
+pub use panel::{build_graphics_tab, build_graphics_tab_for_mode};
 pub use pbr_pipeline::{build_pbr_pipeline_card, build_screen_space_lighting_card};
 pub use types::*;

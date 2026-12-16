@@ -22,7 +22,7 @@ pub use addons::build_addons_tab;
 pub use editor::build_editor_tab;
 pub use experimental::build_experimental_tab;
 pub use general::build_general_tab;
-pub use graphics::build_graphics_tab;
+pub use graphics::{build_graphics_tab, build_graphics_tab_for_mode};
 pub use input::build_input_tab;
 pub use keymap::{build_keymap_tab, build_keymap_tab_for_mode};
 pub use modules_tab::{build_modules_tab, build_modules_tab_for_mode};

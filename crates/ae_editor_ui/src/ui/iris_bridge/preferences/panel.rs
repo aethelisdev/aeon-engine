@@ -36,9 +36,10 @@ pub const SIDEBAR_TABS: [(&str, u8); 12] = [
     ("Experimental", 8),
 ];
 
-/// Sidebar tabs descriptor list for 2D editor mode: omits 3D-only `Graphics` and `Navigation`.
-pub const SIDEBAR_TABS_2D: [(&str, u8); 10] = [
+/// Sidebar tabs descriptor list for 2D editor mode: keeps `Graphics` (filtered to 2D) and omits 3D-only `Navigation`.
+pub const SIDEBAR_TABS_2D: [(&str, u8); 11] = [
     ("General", 0),
+    ("Graphics", 1),
     ("Editor", 2),
     ("Input", 7),
     ("Keymap", 4),
@@ -58,7 +59,7 @@ pub fn build_preferences_view(
     zoom_factor: f32,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    if frame.is_2d_mode && (state.tab == 1 || state.tab == 3) {
+    if frame.is_2d_mode && state.tab == 3 {
         state.tab = 0;
     }
     body.container_named(
@@ -106,7 +107,7 @@ fn render_active_preferences_tab(
         1 => scroll_col.edit_with_state(
             action_bus,
             *frame.graphics_settings,
-            |s, _bus, gfx| build_graphics_tab(s, gfx),
+            |s, _bus, gfx| build_graphics_tab_for_mode(s, gfx, frame.is_2d_mode),
             |bus, updated| bus.emit(EngineUiAction::UpdateGraphicsSettings(updated)),
         ),
         2 => scroll_col.edit_with_state(
