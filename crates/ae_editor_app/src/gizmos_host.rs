@@ -10,7 +10,7 @@ use ae_gizmos::{
     DebugLineVertex, Gizmo2D, Physics2DGizmoTool, RootMotionTrailPoint, RootMotionWarpGizmoMarker,
     TransformGizmo,
 };
-use ae_gizmos_render::{BillboardSystem, DebugRenderer, GizmoRenderer};
+use ae_gizmos_render::{BillboardSystem, DebugRenderer, Gizmo2DRenderer, GizmoRenderer};
 
 /// Viewport-only 3D gizmos, entity icon billboards, and skeletal root-motion overlay state.
 pub struct EditorGizmos3D {
@@ -36,6 +36,8 @@ pub struct EditorGizmos3D {
 pub struct EditorGizmos2D {
     /// Planar `Vec2` 2D transform gizmo state machine (`W`/`E`/`R`).
     pub gizmo_2d: Gizmo2D,
+    /// WGPU MSAA overlay renderer drawing solid filled + dark-haloed 2D transform gizmos.
+    pub renderer: Gizmo2DRenderer,
     /// Authoritative `curr_isometry` 2D Physics Debugger toggles and selection filters.
     pub physics_2d_debug: ae_2d::physics::Physics2DDebugOptions,
     /// Reusable CPU snapshot extracted from `Physics2DWorld` (`curr_isometry`) for 2D debugging.
@@ -85,6 +87,7 @@ impl EditorGizmos {
         let mode = if is_2d {
             EditorGizmosMode::Mode2D(Box::new(EditorGizmos2D {
                 gizmo_2d: Gizmo2D::new(),
+                renderer: Gizmo2DRenderer::new(device, surface_format, overlay_msaa),
                 physics_2d_debug: ae_2d::physics::Physics2DDebugOptions::default(),
                 physics_2d_snapshot: ae_2d::physics::Physics2DDebugSnapshot::default(),
                 physics_2d_handles: Physics2DGizmoTool::new(),
@@ -240,11 +243,17 @@ impl EditorGizmos {
         debug_msaa: u32,
     ) {
         let target_msaa = debug_msaa.max(1);
-        if let EditorGizmosMode::Mode3D(g3d) = &mut self.mode {
-            g3d.renderer
-                .rebuild_pipeline(device, surface_format, overlay_msaa);
-            g3d.billboards
-                .rebuild_pipeline(device, surface_format, overlay_msaa);
+        match &mut self.mode {
+            EditorGizmosMode::Mode3D(g3d) => {
+                g3d.renderer
+                    .rebuild_pipeline(device, surface_format, overlay_msaa);
+                g3d.billboards
+                    .rebuild_pipeline(device, surface_format, overlay_msaa);
+            }
+            EditorGizmosMode::Mode2D(g2d) => {
+                g2d.renderer
+                    .rebuild_pipeline(device, surface_format, overlay_msaa);
+            }
         }
         self.debug
             .rebuild_pipeline_with_depth(device, debug_format, depth_format, target_msaa);

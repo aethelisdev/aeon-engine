@@ -222,13 +222,19 @@ impl EditorSession {
         if render_enabled && self.gizmos.debug.has_vertices() {
             overlays.push(&self.gizmos.debug);
         }
-        if render_enabled
-            && self.window.mode == EngineMode::Edit
-            && let Some(g3d) = self.gizmos.as_3d()
-        {
-            editor_overlays.push(&g3d.billboards);
-            if has_gizmo_overlay {
-                editor_overlays.push(&g3d.renderer);
+        if render_enabled && self.window.mode == EngineMode::Edit {
+            match &self.gizmos.mode {
+                crate::gizmos_host::EditorGizmosMode::Mode3D(g3d) => {
+                    editor_overlays.push(&g3d.billboards);
+                    if has_gizmo_overlay {
+                        editor_overlays.push(&g3d.renderer);
+                    }
+                }
+                crate::gizmos_host::EditorGizmosMode::Mode2D(g2d) => {
+                    if has_gizmo_overlay {
+                        editor_overlays.push(&g2d.renderer);
+                    }
+                }
             }
         }
 
@@ -405,14 +411,6 @@ impl EditorSession {
                     ae_editor::interactions::ortho_handle_half_size(&self.render.camera, vp_h);
                 g2d.physics_2d_handles
                     .emit_overlay_lines(debug_lines, half_size, 0.02);
-                if let Some(metrics) = ae_editor::interactions::metrics_for_primary_entity(
-                    &self.core.world,
-                    sel,
-                    &self.render.camera,
-                    vp_h,
-                ) {
-                    g2d.gizmo_2d.emit_overlay_lines(&metrics, debug_lines);
-                }
             } else {
                 g2d.physics_2d_handles.clear_handles();
             }
@@ -453,8 +451,44 @@ impl EditorSession {
     }
 
     fn prepare_edit_gizmo_overlay(&mut self, render_enabled: bool, is_2d: bool) -> bool {
-        if !render_enabled || self.window.mode != EngineMode::Edit || is_2d {
+        if !render_enabled || self.window.mode != EngineMode::Edit {
+            if let Some(g2d) = self.gizmos.as_2d_mut() {
+                g2d.renderer.clear();
+            }
             return false;
+        }
+        if is_2d {
+            let Some(ent) = self.editor.primary_selected() else {
+                if let Some(g2d) = self.gizmos.as_2d_mut() {
+                    g2d.renderer.clear();
+                }
+                return false;
+            };
+            let vp_rect = self.render.render_state.last_viewport_rect;
+            let vp_h = ((vp_rect.max_y - vp_rect.min_y) * self.ui.scale_factor()).max(64.0);
+            let Some(metrics) = ae_editor::interactions::metrics_for_primary_entity(
+                &self.core.world,
+                ent,
+                &self.render.camera,
+                vp_h,
+            ) else {
+                if let Some(g2d) = self.gizmos.as_2d_mut() {
+                    g2d.renderer.clear();
+                }
+                return false;
+            };
+            let view_proj = self.render.camera.build_view_projection_matrix();
+            let Some(g2d) = self.gizmos.as_2d_mut() else {
+                return false;
+            };
+            g2d.renderer.prepare_overlay(
+                &self.render.render_state.device,
+                &self.render.render_state.queue,
+                &g2d.gizmo_2d,
+                &metrics,
+                view_proj,
+            );
+            return g2d.renderer.has_vertices();
         }
         let Some(ent) = self.editor.primary_selected() else {
             return false;
