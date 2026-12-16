@@ -5,6 +5,7 @@ edition = "2024"
 description = "Aeon Engine - Editor utilities, camera, gizmo, snapping, and undo/redo"
 
 [dependencies]
+ae-2d-core = { workspace = true }
 ae-2d-physics = { workspace = true }
 ae_camera = { workspace = true }
 ae_camera_controller = { workspace = true }

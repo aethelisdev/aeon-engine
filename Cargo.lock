@@ -127,6 +127,7 @@ dependencies = [
 name = "ae_animator"
 version = "0.1.0"
 dependencies = [
+ "log",
  "serde",
  "serde_json",
 ]
@@ -243,6 +244,7 @@ dependencies = [
 name = "ae_editor"
 version = "0.9.0"
 dependencies = [
+ "ae-2d-core",
  "ae-2d-physics",
  "ae_camera",
  "ae_camera_controller",

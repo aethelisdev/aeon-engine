@@ -154,7 +154,47 @@ pub fn on_left_click_pressed(
     }
 
     if !gizmo_drag_started {
-        try_select_entity(editor, world, spatial_grid, input, &ray);
+        if editor.is_2d {
+            super::selection_2d::try_select_entity_2d(
+                editor,
+                camera,
+                world,
+                input,
+                local_size,
+                (local_mx, local_my),
+            );
+        } else {
+            try_select_entity(editor, world, spatial_grid, input, &ray);
+        }
+    }
+}
+
+/// Applies Shift-toggle multi-selection or single-entity replacement onto [`EditorState`].
+pub(super) fn apply_entity_selection(
+    editor: &mut EditorState,
+    input: &InputManager,
+    selected: Option<ae_ecs::Entity>,
+) {
+    if let Some(ent) = selected {
+        let shift =
+            input.is_key_pressed(KeyCode::ShiftLeft) || input.is_key_pressed(KeyCode::ShiftRight);
+        if shift {
+            if editor.selected_entities.contains(&ent) {
+                editor.selected_entities.retain(|e| *e != ent);
+                editor.selected_entities_set.remove(&ent);
+            } else {
+                editor.selected_entities.push(ent);
+                editor.selected_entities_set.insert(ent);
+            }
+        } else {
+            editor.selected_entities.clear();
+            editor.selected_entities.push(ent);
+            editor.selected_entities_set.clear();
+            editor.selected_entities_set.insert(ent);
+        }
+    } else {
+        editor.selected_entities.clear();
+        editor.selected_entities_set.clear();
     }
 }
 
@@ -291,27 +331,7 @@ pub fn try_select_entity(
         }
     }
 
-    if let Some(ent) = selected {
-        let shift =
-            input.is_key_pressed(KeyCode::ShiftLeft) || input.is_key_pressed(KeyCode::ShiftRight);
-        if shift {
-            if editor.selected_entities.contains(&ent) {
-                editor.selected_entities.retain(|e| *e != ent);
-                editor.selected_entities_set.remove(&ent);
-            } else {
-                editor.selected_entities.push(ent);
-                editor.selected_entities_set.insert(ent);
-            }
-        } else {
-            editor.selected_entities.clear();
-            editor.selected_entities.push(ent);
-            editor.selected_entities_set.clear();
-            editor.selected_entities_set.insert(ent);
-        }
-    } else {
-        editor.selected_entities.clear();
-        editor.selected_entities_set.clear();
-    }
+    apply_entity_selection(editor, input, selected);
 }
 
 /// Parameters for processing left-click release events in the viewport.
@@ -416,7 +436,7 @@ fn collider_2d_local_bounds(col: &ae_plugin_api::Collider2D) -> ([f32; 3], [f32;
     ([min_xy[0], min_xy[1], -0.25], [max_xy[0], max_xy[1], 0.25])
 }
 
-fn shape_2d_bounds(shape: &ae_plugin_api::ColliderShape2D) -> ([f32; 2], [f32; 2]) {
+pub(super) fn shape_2d_bounds(shape: &ae_plugin_api::ColliderShape2D) -> ([f32; 2], [f32; 2]) {
     match shape {
         ae_plugin_api::ColliderShape2D::Cuboid {
             half_extents,

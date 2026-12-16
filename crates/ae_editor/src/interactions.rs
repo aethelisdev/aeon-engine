@@ -7,10 +7,12 @@ pub mod gizmo_2d;
 pub mod gizmo_drag;
 pub mod physics_2d_handles;
 pub mod selection;
+pub mod selection_2d;
 pub mod viewport;
 
 pub use gizmo_2d::*;
 pub use gizmo_drag::*;
 pub use physics_2d_handles::*;
 pub use selection::*;
+pub use selection_2d::*;
 pub use viewport::*;
