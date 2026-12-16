@@ -78,19 +78,23 @@ impl ScriptPlatformExecutor for AppScriptPlatformExecutor<'_> {
 /// and non-physics entities alike.
 pub fn sync_world_transforms_and_physics(
     world: &mut World,
-    spatial_grid: &mut SpatialGrid,
+    spatial_grid: Option<&mut SpatialGrid>,
     asset_manager: &AssetManager,
     is_2d: bool,
-    physics_world: &mut PhysicsWorld,
+    physics_world: Option<&mut PhysicsWorld>,
 ) {
     update_hierarchy_transforms(world);
     if !is_2d {
-        spatial_grid.sync(world);
+        if let Some(grid) = spatial_grid {
+            grid.sync(world);
+        }
+        if let Some(pw) = physics_world {
+            pw.sync_ecs_to_physics(world, |handle| {
+                asset_manager
+                    .get_physics_mesh_data(handle)
+                    .map(|(v, i)| (v.as_slice(), i.as_slice()))
+            });
+        }
     }
-    physics_world.sync_ecs_to_physics(world, |handle| {
-        asset_manager
-            .get_physics_mesh_data(handle)
-            .map(|(v, i)| (v.as_slice(), i.as_slice()))
-    });
     clear_transform_dirty(world);
 }

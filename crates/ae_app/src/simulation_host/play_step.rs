@@ -135,8 +135,10 @@ impl SimulationHost {
         } else {
             1.0
         };
-        self.animator_pipeline
-            .run_step5_ik_pass(&core.world, &self.physics_world, alpha);
+        if let Some(ref pw) = self.physics_world {
+            self.animator_pipeline
+                .run_step5_ik_pass(&core.world, pw, alpha);
+        }
         update_skeletal_animations(
             &mut core.world,
             &render.render_state,
@@ -186,7 +188,9 @@ impl SimulationHost {
             core.time.delta_time,
         );
 
-        render.spatial_grid.sync(&core.world);
+        if !render.is_2d() {
+            render.ensure_spatial_grid().sync(&core.world);
+        }
 
         if let Some(mut streaming) = self.streaming.take() {
             let active_vfs = Arc::clone(streaming.vfs());
@@ -227,7 +231,7 @@ impl SimulationHost {
         update_gameplay_behaviors_with_config(
             BehaviorRunnerParams {
                 world: &mut core.world,
-                physics_world: &mut self.physics_world,
+                physics_world: self.physics_world.as_mut(),
                 input: &core.input,
                 event_bus: &mut core.event_bus,
                 camera_forward: cam_fwd,
@@ -299,7 +303,7 @@ impl SimulationHost {
                 self.script_manager.step_variable_frame(
                     &mut ScriptTickInputs {
                         world: &mut core.world,
-                        physics: Some(&mut self.physics_world),
+                        physics: self.physics_world.as_mut(),
                         input: Some(&core.input),
                         event_bus: &mut core.event_bus,
                         platform: Some(&mut platform),
@@ -321,7 +325,7 @@ impl SimulationHost {
                 self.script_manager.step_variable_frame(
                     &mut ScriptTickInputs {
                         world: &mut core.world,
-                        physics: Some(&mut self.physics_world),
+                        physics: self.physics_world.as_mut(),
                         input: Some(&core.input),
                         event_bus: &mut core.event_bus,
                         platform: Some(&mut platform),
@@ -441,7 +445,7 @@ impl SimulationHost {
             };
             let mut inputs = ScriptTickInputs {
                 world: &mut core.world,
-                physics: Some(&mut self.physics_world),
+                physics: self.physics_world.as_mut(),
                 input: Some(&core.input),
                 event_bus: &mut core.event_bus,
                 platform: Some(&mut platform),

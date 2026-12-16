@@ -36,8 +36,8 @@ use std::sync::Arc;
 /// Cohesive runtime simulation container uniting physics, audio, gameplay FSM, HUD, modular
 /// scripting, and runtime chunk streaming.
 pub struct SimulationHost {
-    /// Rapier3D physics world and collider caches.
-    pub physics_world: PhysicsWorld,
+    /// Rapier3D physics world and collider caches (`None` in pure 2D sessions).
+    pub physics_world: Option<PhysicsWorld>,
     /// Isolated Rapier2D multi-world physics runtime state (`Mode2D` only).
     #[cfg(feature = "2d")]
     pub physics_2d: crate::physics_2d::Physics2DRuntimeState,
@@ -77,11 +77,18 @@ pub struct SimulationHost {
 impl SimulationHost {
     /// Creates a new [`SimulationHost`] with default subsystems and derives `active_vfs`
     /// automatically when `streaming` is present.
+    ///
+    /// Passing `enable_3d_physics = false` leaves [`Self::physics_world`] unallocated (`None`)
+    /// for lightweight 2D-only execution.
     #[must_use]
-    pub fn new(audio_manager: AudioManager, streaming: Option<RuntimeStreamingManager>) -> Self {
+    pub fn new(
+        audio_manager: AudioManager,
+        streaming: Option<RuntimeStreamingManager>,
+        enable_3d_physics: bool,
+    ) -> Self {
         let active_vfs = streaming.as_ref().map(|s| Arc::clone(s.vfs()));
         Self {
-            physics_world: PhysicsWorld::new(),
+            physics_world: enable_3d_physics.then(PhysicsWorld::new),
             #[cfg(feature = "2d")]
             physics_2d: crate::physics_2d::Physics2DRuntimeState::new(),
             audio_manager,
@@ -295,10 +302,11 @@ impl SimulationHost {
         }
 
         let physics_t0 = std::time::Instant::now();
+        let physics_world = self.physics_world.get_or_insert_with(PhysicsWorld::new);
         self.animator_pipeline.record_pre_fixed_step(&core.world);
         self.animator_pipeline.consume_fixed_root_motion(
             &mut core.world,
-            &mut self.physics_world,
+            physics_world,
             core.time.fixed_time_step,
         );
         integrate_unconstrained_velocities_with_scratch(
@@ -313,14 +321,14 @@ impl SimulationHost {
         step_player_movement(PlayerMovementParams {
             input: &core.input,
             world: &mut core.world,
-            physics_world: &mut self.physics_world,
+            physics_world,
             camera: &render.camera,
             is_2d,
             dt: core.time.fixed_time_step,
             config: gameplay_cfg,
             kcc_scratch: &mut self.kcc_scratch,
         });
-        self.physics_world.step(
+        physics_world.step(
             &mut core.world,
             |handle| {
                 render
@@ -355,7 +363,7 @@ impl SimulationHost {
         self.script_manager.step_fixed_update(
             &mut ScriptTickInputs {
                 world: &mut core.world,
-                physics: Some(&mut self.physics_world),
+                physics: self.physics_world.as_mut(),
                 input: Some(&core.input),
                 event_bus: &mut core.event_bus,
                 platform: None,
@@ -389,6 +397,20 @@ impl SimulationHost {
 }
 
 impl SimulationHost {
+    /// Ensures 3D `PhysicsWorld` and `SpatialGrid` are provisioned and synchronizes ECS transforms
+    /// and 3D physics colliders (used by `Mode3D` scenes and MCP edits).
+    pub fn sync_world_transforms_3d(&mut self, world: &mut World, render: &mut RenderHost) {
+        let physics_world = self.physics_world.get_or_insert_with(PhysicsWorld::new);
+        let _ = render.ensure_spatial_grid();
+        sync_world_transforms_and_physics(
+            world,
+            render.spatial_grid.as_mut(),
+            &render.asset_manager,
+            false,
+            Some(physics_world),
+        );
+    }
+
     /// Performs lazy ECS-to-Rapier synchronization when [`Self::physics_sync_dirty`] is set,
     /// updating hierarchy transforms and spatial partitioning before clearing `TransformDirty`.
     pub fn sync_dirty_physics(&mut self, world: &mut World, render: &mut RenderHost) {
@@ -404,13 +426,9 @@ impl SimulationHost {
             clear_transform_dirty(world);
             return;
         }
-        sync_world_transforms_and_physics(
-            world,
-            &mut render.spatial_grid,
-            &render.asset_manager,
-            is_2d,
-            &mut self.physics_world,
-        );
+        if !is_2d {
+            self.sync_world_transforms_3d(world, render);
+        }
     }
 
     /// Updates spatial 3D audio listener and source positions for the current frame.
@@ -438,12 +456,14 @@ impl SimulationHost {
         self.pending_cursor_lock = None;
         self.in_game_hud.reset(world);
         self.state_manager = StateManager::new();
-        self.physics_world.sync_ecs_to_physics(world, |handle| {
-            asset_manager
-                .get_physics_mesh_data(handle)
-                .map(|(v, i)| (v.as_slice(), i.as_slice()))
-        });
-        self.physics_world.reset_simulation_poses(world);
+        if let Some(ref mut pw) = self.physics_world {
+            pw.sync_ecs_to_physics(world, |handle| {
+                asset_manager
+                    .get_physics_mesh_data(handle)
+                    .map(|(v, i)| (v.as_slice(), i.as_slice()))
+            });
+            pw.reset_simulation_poses(world);
+        }
         #[cfg(feature = "2d")]
         self.physics_2d
             .reset_for_mode_transition(world, self.script_manager.extensions_mut());

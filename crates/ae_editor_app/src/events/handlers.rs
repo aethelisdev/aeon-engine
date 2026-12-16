@@ -114,7 +114,7 @@ impl EditorSession {
                 gizmo_3d,
                 &mut self.core.world,
                 ae_editor::interactions::MouseClickParams {
-                    spatial_grid: &self.render.spatial_grid,
+                    spatial_grid: self.render.spatial_grid.as_ref(),
                     window_size,
                     last_viewport_rect: self.render.render_state.last_viewport_rect,
                     scale_factor,
@@ -412,7 +412,11 @@ mod tests {
     fn test_compute_cursor_ipc_update_reapplies_all_scroll_after_ui_default_reset() {
         let mut cached = Some(winit::window::CursorIcon::AllScroll);
         assert_eq!(
-            compute_cursor_ipc_update(&mut cached, Some(winit::window::CursorIcon::AllScroll), true),
+            compute_cursor_ipc_update(
+                &mut cached,
+                Some(winit::window::CursorIcon::AllScroll),
+                true
+            ),
             None
         );
 
@@ -428,7 +432,11 @@ mod tests {
 
         // Redundant hover moves with unchanged AllScroll emit no duplicate OS cursor call.
         assert_eq!(
-            compute_cursor_ipc_update(&mut cached, Some(winit::window::CursorIcon::AllScroll), true),
+            compute_cursor_ipc_update(
+                &mut cached,
+                Some(winit::window::CursorIcon::AllScroll),
+                true
+            ),
             None
         );
 

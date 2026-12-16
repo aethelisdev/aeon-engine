@@ -204,7 +204,7 @@ pub struct RuntimeWorldLoadParams<'a> {
     pub camera: &'a ae_camera::Camera,
     pub asset_manager: &'a mut AssetManager,
     pub world: &'a mut ae_ecs::World,
-    pub physics_world: &'a mut PhysicsWorld,
+    pub physics_world: &'a mut Option<PhysicsWorld>,
 }
 
 /// Decodes and mounts an entry `.aeworld` document (single-file or partitioned) from `vfs`,
@@ -251,11 +251,14 @@ pub fn load_world_into_runtime(
         world,
     );
     update_hierarchy_transforms(world);
-    physics_world.sync_ecs_to_physics(world, |handle| {
-        asset_manager
-            .get_physics_mesh_data(handle)
-            .map(|(v, i)| (v.as_slice(), i.as_slice()))
-    });
+    if !is_2d {
+        let pw = physics_world.get_or_insert_with(PhysicsWorld::new);
+        pw.sync_ecs_to_physics(world, |handle| {
+            asset_manager
+                .get_physics_mesh_data(handle)
+                .map(|(v, i)| (v.as_slice(), i.as_slice()))
+        });
+    }
     ae_transform::clear_transform_dirty(world);
 
     let loaded_cells = if is_partitioned {

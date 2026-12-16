@@ -57,7 +57,7 @@ fn test_native_behavior_lifecycle_and_deferred_commands() {
     // Execute first frame
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -90,7 +90,7 @@ fn test_native_behavior_lifecycle_and_deferred_commands() {
     // Execute second frame to verify on_start is NOT called again
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),

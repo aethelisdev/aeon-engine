@@ -555,13 +555,9 @@ pub(crate) fn sync_physics_and_ui(engine: &mut EditorSession) {
             .sim
             .sync_dirty_physics(&mut engine.core.world, &mut engine.render);
     } else {
-        ae_app::sync_world_transforms_and_physics(
-            &mut engine.core.world,
-            &mut engine.render.spatial_grid,
-            &engine.render.asset_manager,
-            false,
-            &mut engine.sim.physics_world,
-        );
+        engine
+            .sim
+            .sync_world_transforms_3d(&mut engine.core.world, &mut engine.render);
         engine.sim.physics_sync_dirty = false;
     }
     engine.ui.refresh_selection_panels();

@@ -121,7 +121,9 @@ pub(crate) fn apply_loaded_scene_to_session(
     scene_data: ae_assets::PendingSceneData,
     requested_path: Option<std::path::PathBuf>,
 ) {
-    engine.sim.physics_world.clear();
+    if let Some(ref mut pw) = engine.sim.physics_world {
+        pw.clear();
+    }
     engine.editor.select_single(None);
     engine.editor.current_edit_snapshots.clear();
     engine.editor.multi_start_positions.clear();
@@ -152,13 +154,19 @@ pub(crate) fn apply_loaded_scene_to_session(
     engine.sim.streaming = applied.streaming;
 
     let is_2d = engine.render.is_2d();
-    ae_app::sync_world_transforms_and_physics(
-        &mut engine.core.world,
-        &mut engine.render.spatial_grid,
-        &engine.render.asset_manager,
-        is_2d,
-        &mut engine.sim.physics_world,
-    );
+    if is_2d {
+        ae_app::sync_world_transforms_and_physics(
+            &mut engine.core.world,
+            None,
+            &engine.render.asset_manager,
+            true,
+            None,
+        );
+    } else {
+        engine
+            .sim
+            .sync_world_transforms_3d(&mut engine.core.world, &mut engine.render);
+    }
     engine.sim.physics_sync_dirty = false;
     engine.editor.is_loading_assets = false;
     engine.ui.invalidate_all();

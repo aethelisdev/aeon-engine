@@ -68,7 +68,7 @@ impl RuntimeSession {
         let (vfs, entry_world, save_games_dir) = discover_vfs_and_entry(args, embedded_pak)?;
         let mut world = ae_ecs::World::new();
         let mut asset_manager = AssetManager::new();
-        let mut physics_world = PhysicsWorld::new();
+        let mut physics_world: Option<PhysicsWorld> = None;
 
         let (world_info, streaming) = load_world_into_runtime(
             vfs,
@@ -115,7 +115,7 @@ impl RuntimeSession {
         let mut audio_manager = AudioManager::new();
         audio_manager.set_vfs_provider(Some(Arc::clone(streaming.vfs())));
 
-        let mut sim = SimulationHost::new(audio_manager, Some(streaming));
+        let mut sim = SimulationHost::new(audio_manager, Some(streaming), !world_info.is_2d);
         ae_app::configure_script_backends(&mut sim, ae_app::WasmVmPreference::Wasmi);
         sim.physics_world = physics_world;
 

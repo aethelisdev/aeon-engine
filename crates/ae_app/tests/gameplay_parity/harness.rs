@@ -24,7 +24,6 @@ use ae_scripting::{
     decode_asset_handle_u64, encode_asset_handle_u64,
 };
 use ae_scripting_wasm::WASM_JOINT_DESC_V1_BYTES;
-use ae_transform::SpatialGrid;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -62,7 +61,7 @@ impl ParityHarness {
             gravity,
             ..Physics2DSettings::default()
         });
-        let mut sim = SimulationHost::new(AudioManager::new(), None);
+        let mut sim = SimulationHost::new(AudioManager::new(), None, false);
         configure_script_backends(&mut sim, pref);
         Self {
             core,
@@ -107,14 +106,7 @@ impl ParityHarness {
 
     /// Synchronizes ECS transforms into 2D physics prior to launching simulation frames.
     pub(crate) fn sync_initial_2d(&mut self) {
-        let mut grid = SpatialGrid::new(128.0);
-        sync_world_transforms_and_physics(
-            &mut self.core.world,
-            &mut grid,
-            &self.assets,
-            true,
-            &mut self.sim.physics_world,
-        );
+        sync_world_transforms_and_physics(&mut self.core.world, None, &self.assets, true, None);
         self.sim.physics_2d.sync_dirty_edit(&mut self.core.world);
     }
 

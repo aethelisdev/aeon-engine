@@ -441,7 +441,7 @@ mod tests {
             }
         }
 
-        let mut sim = SimulationHost::new(AudioManager::new(), None);
+        let mut sim = SimulationHost::new(AudioManager::new(), None, false);
         configure_script_backends(&mut sim, WasmVmPreference::Auto);
 
         let mut world = ae_ecs::World::new();

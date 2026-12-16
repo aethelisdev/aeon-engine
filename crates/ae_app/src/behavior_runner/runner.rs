@@ -16,7 +16,7 @@ use super::{
 /// Parameters bundle for executing the gameplay behavior runner pipeline.
 pub struct BehaviorRunnerParams<'a> {
     pub world: &'a mut World,
-    pub physics_world: &'a mut PhysicsWorld,
+    pub physics_world: Option<&'a mut PhysicsWorld>,
     pub input: &'a InputManager,
     pub event_bus: &'a mut DynamicEventBus,
     pub camera_forward: cgmath::Vector3<f32>,
@@ -34,7 +34,7 @@ pub fn update_gameplay_behaviors_with_config(
     config: &GameplayConfig,
 ) {
     let world = params.world;
-    let physics_world = params.physics_world;
+    let mut physics_world = params.physics_world;
     let input = params.input;
     let event_bus = params.event_bus;
     let camera_forward = params.camera_forward;
@@ -53,7 +53,7 @@ pub fn update_gameplay_behaviors_with_config(
     let mut dirty_entities = Vec::new();
 
     // 4. Update rotational behaviors
-    rotator::update_rotators(world, physics_world, dt, &mut dirty_entities);
+    rotator::update_rotators(world, physics_world.as_deref_mut(), dt, &mut dirty_entities);
 
     // 5. Update moving platform waypoint interpolation and carry passengers
     moving_platform::update_moving_platforms(world, dt, &mut dirty_entities);

@@ -25,7 +25,7 @@ fn test_rotator_behavior_rotation_progression() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -54,7 +54,7 @@ fn test_moving_platform_waypoint_interpolation() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -98,7 +98,7 @@ fn test_trigger_zone_activation_and_elevation() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -166,7 +166,7 @@ fn test_trigger_zone_step_on_and_step_off_elevation_cycle() {
     // Frame 1: Player is on the pad -> Door raises up
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -191,7 +191,7 @@ fn test_trigger_zone_step_on_and_step_off_elevation_cycle() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -244,7 +244,7 @@ fn test_moving_platform_uses_collider_bounds_and_carries_multiple_passengers() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),

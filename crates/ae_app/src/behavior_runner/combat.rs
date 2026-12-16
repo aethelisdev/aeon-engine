@@ -33,7 +33,7 @@ struct QueuedProjectile {
 /// impulse, and optional projectile spawning).
 pub fn update_character_actions(
     world: &mut World,
-    physics_world: &mut PhysicsWorld,
+    mut physics_world: Option<&mut PhysicsWorld>,
     input: &InputManager,
     event_bus: &mut DynamicEventBus,
     camera_forward: cgmath::Vector3<f32>,
@@ -75,7 +75,7 @@ pub fn update_character_actions(
         execute_shooter_action(
             &shooter,
             camera_forward,
-            physics_world,
+            physics_world.as_deref_mut(),
             event_bus,
             &mut projectiles_to_spawn,
         );
@@ -141,7 +141,7 @@ fn resolve_ray_direction(
 fn execute_shooter_action(
     shooter: &QueuedShooter,
     camera_forward: cgmath::Vector3<f32>,
-    physics_world: &mut PhysicsWorld,
+    physics_world: Option<&mut PhysicsWorld>,
     event_bus: &mut DynamicEventBus,
     projectiles_to_spawn: &mut Vec<QueuedProjectile>,
 ) {
@@ -167,7 +167,8 @@ fn execute_shooter_action(
 
     let mut impact_lifetime = action.projectile_lifetime.max(0.01);
     if action.max_range > 0.0
-        && let Some(hit) = physics_world.raycast_filtered(
+        && let Some(pw) = physics_world
+        && let Some(hit) = pw.raycast_filtered(
             ray_origin,
             ray_dir,
             action.max_range,
@@ -185,7 +186,7 @@ fn execute_shooter_action(
 
         if action.impulse.abs() > 1e-4 {
             let impulse = ray_dir * action.impulse;
-            physics_world.apply_impulse(hit.entity, impulse);
+            pw.apply_impulse(hit.entity, impulse);
         }
 
         impact_lifetime = ((hit.distance - muzzle_offset).max(0.02)) / speed;

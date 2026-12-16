@@ -53,8 +53,9 @@ pub struct RenderHost {
     pub asset_manager: AssetManager,
     /// Active viewport or gameplay camera.
     pub camera: Camera,
-    /// Lazy-synced spatial grid accelerating 3D frustum/distance culling.
-    pub spatial_grid: SpatialGrid,
+    /// Lazy-synced spatial grid accelerating 3D frustum/distance culling (`None` in 2D).
+    pub spatial_grid: Option<SpatialGrid>,
+    spatial_grid_cell_size: f32,
     /// Dimension isolation mode (`Mode2D` vs `Mode3D`).
     #[cfg(feature = "2d")]
     pub dimension_mode: ActiveDimensionMode,
@@ -175,11 +176,15 @@ impl RenderHost {
                 render_state.config.format,
             )
         });
+        let cell_size = cell_size.max(128.0);
+        let spatial_grid =
+            (dimension_mode == ActiveDimensionMode::Mode3D).then(|| SpatialGrid::new(cell_size));
         Self {
             render_state,
             asset_manager,
             camera,
-            spatial_grid: SpatialGrid::new(cell_size.max(128.0)),
+            spatial_grid,
+            spatial_grid_cell_size: cell_size,
             dimension_mode,
             sprite_2d,
             reusable_scene: RenderScene::default(),
@@ -197,15 +202,25 @@ impl RenderHost {
         camera: Camera,
         cell_size: f32,
     ) -> Self {
+        let cell_size = cell_size.max(128.0);
         Self {
             render_state,
             asset_manager,
             camera,
-            spatial_grid: SpatialGrid::new(cell_size.max(128.0)),
+            spatial_grid: Some(SpatialGrid::new(cell_size)),
+            spatial_grid_cell_size: cell_size,
             reusable_scene: RenderScene::default(),
             scene_scratch: RenderSceneScratch::default(),
             transform_scratch: HierarchyTransformScratch::default(),
         }
+    }
+
+    /// Lazily initializes and returns the 3D [`SpatialGrid`] when switching into 3D workflows.
+    #[inline]
+    pub fn ensure_spatial_grid(&mut self) -> &mut SpatialGrid {
+        let cell_size = self.spatial_grid_cell_size;
+        self.spatial_grid
+            .get_or_insert_with(|| SpatialGrid::new(cell_size))
     }
 
     /// Returns `true` if `dimension_mode` is 2D.
@@ -314,7 +329,9 @@ impl RenderHost {
 
         let t_grid = std::time::Instant::now();
         if render_enabled && !is_2d {
+            let cell_size = self.spatial_grid_cell_size;
             self.spatial_grid
+                .get_or_insert_with(|| SpatialGrid::new(cell_size))
                 .sync_with_physics_active(world, physics_active);
         }
         let spatial_grid_ms = t_grid.elapsed().as_secs_f32() * 1000.0;
@@ -322,13 +339,15 @@ impl RenderHost {
         let t_extract = std::time::Instant::now();
         if render_enabled && !is_2d {
             self.render_state.ensure_3d(&self.camera);
-            if let Some(ref mut r3d) = self.render_state.r3d {
+            if let (Some(r3d), Some(spatial_grid)) =
+                (&mut self.render_state.r3d, self.spatial_grid.as_ref())
+            {
                 r3d.gpu_scene.sync_delta(&GpuSceneSyncParams {
                     world,
                     asset_manager: &self.asset_manager,
                     selected_entities,
                     active_entity: primary_selected,
-                    spatial_grid: &self.spatial_grid,
+                    spatial_grid,
                     extra_dirty_entities: self.transform_scratch.propagated_entities(),
                 });
                 r3d.gpu_scene.tracker.clear_visual_dirty(world);
@@ -341,7 +360,10 @@ impl RenderHost {
                 .acknowledge_marker_cleanup_if_3d(world.structural_revision());
         }
 
-        if render_enabled && !is_2d {
+        if render_enabled
+            && !is_2d
+            && let Some(spatial_grid) = self.spatial_grid.as_ref()
+        {
             for (pos, light) in world.query_mut::<(&Position, &mut Light)>() {
                 light.position = [pos.x, pos.y, pos.z];
             }
@@ -351,7 +373,7 @@ impl RenderHost {
                 asset_manager: &self.asset_manager,
                 selected_entities,
                 active_entity: primary_selected,
-                spatial_grid: &self.spatial_grid,
+                spatial_grid,
             };
             if self.render_state.can_use_gpu_indirect(wireframe_enabled)
                 && let Some(ref r3d) = self.render_state.r3d

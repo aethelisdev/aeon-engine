@@ -53,7 +53,13 @@ fn test_sync_world_transforms_and_physics_clears_reparent_dirty_on_non_physics_a
     let assets = AssetManager::new();
     let mut physics = PhysicsWorld::new();
 
-    sync_world_transforms_and_physics(&mut world, &mut grid, &assets, false, &mut physics);
+    sync_world_transforms_and_physics(
+        &mut world,
+        Some(&mut grid),
+        &assets,
+        false,
+        Some(&mut physics),
+    );
 
     assert!(!world.has::<TransformDirty>(gate));
     assert!(!world.has::<TransformDirty>(emblem));
@@ -68,14 +74,21 @@ fn test_sync_world_transforms_and_physics_clears_reparent_dirty_on_non_physics_a
     // Negative boundary: 2D sync skips 3D spatial grid population while still clearing dirty flags.
     let _ = world.insert_one(emblem, TransformDirty);
     let mut grid_2d = SpatialGrid::new(10.0);
-    sync_world_transforms_and_physics(&mut world, &mut grid_2d, &assets, true, &mut physics);
+    sync_world_transforms_and_physics(
+        &mut world,
+        Some(&mut grid_2d),
+        &assets,
+        true,
+        Some(&mut physics),
+    );
     assert!(!world.has::<TransformDirty>(emblem));
     assert!(grid_2d.cells.is_empty());
 }
 
 #[test]
 fn test_editor_pause_and_step_single_frame_lock_semantics() {
-    let mut sim = SimulationHost::new(AudioManager::new(), None);
+    let mut sim = SimulationHost::new(AudioManager::new(), None, false);
+    assert!(sim.physics_world.is_none());
     assert!(!sim.is_simulation_paused());
     sim.set_editor_paused(true);
     assert!(sim.is_editor_paused());
@@ -86,4 +99,19 @@ fn test_editor_pause_and_step_single_frame_lock_semantics() {
     sim.reset_for_mode_transition(&mut World::new(), &AssetManager::new());
     assert!(!sim.is_editor_paused());
     assert!(sim.script_debug_lines().is_empty());
+    assert!(sim.physics_world.is_none());
+
+    // 2D-only behavior runner execution without PhysicsWorld must complete safely without panics.
+    let mut world = World::new();
+    let mut bus = ae_core::events::DynamicEventBus::new();
+    crate::behavior_runner::update_gameplay_behaviors(
+        crate::behavior_runner::BehaviorRunnerParams {
+            world: &mut world,
+            physics_world: None,
+            input: &ae_input::InputManager::new(),
+            event_bus: &mut bus,
+            camera_forward: cgmath::Vector3::unit_z(),
+            delta_time: 1.0 / 60.0,
+        },
+    );
 }

@@ -203,7 +203,7 @@ impl EditorSession {
         let mut audio_manager = ae_audio::AudioManager::new();
         audio_manager.set_vfs_provider(Some(Arc::clone(&active_vfs)));
 
-        let mut sim = SimulationHost::new(audio_manager, None);
+        let mut sim = SimulationHost::new(audio_manager, None, !cli_args.mode.is_2d());
         sim.set_vfs_provider(Some(Arc::clone(&active_vfs)));
         sim.physics_sync_dirty = true;
         let mut scripting = crate::scripting::EditorScriptingHost::new();

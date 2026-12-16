@@ -11,7 +11,7 @@ use cgmath::{InnerSpace, Rotation3};
 /// Updates continuous angular rotation for entities holding a `Rotator` component.
 pub fn update_rotators(
     world: &mut World,
-    physics_world: &mut PhysicsWorld,
+    mut physics_world: Option<&mut PhysicsWorld>,
     dt: f32,
     dirty_entities: &mut Vec<Entity>,
 ) {
@@ -49,8 +49,9 @@ pub fn update_rotators(
         rot.z = new_q.v.z;
         rot.w = new_q.s;
 
-        if let Some(&handle) = physics_world.entity_to_body.get(&ent)
-            && let Some(body) = physics_world.rigid_body_set.get_mut(handle)
+        if let Some(pw) = physics_world.as_deref_mut()
+            && let Some(&handle) = pw.entity_to_body.get(&ent)
+            && let Some(body) = pw.rigid_body_set.get_mut(handle)
         {
             let rot_glam = ae_physics::glam::Quat::from_xyzw(rot.x, rot.y, rot.z, rot.w);
             body.set_rotation(rot_glam, true);

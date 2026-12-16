@@ -37,7 +37,7 @@ fn test_destructible_target_damage_and_destruction_event() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -63,7 +63,7 @@ fn test_destructible_target_damage_and_destruction_event() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -109,7 +109,7 @@ fn test_destructible_target_hit_flash_restores_original_color() {
     // Step 1: Hit applied -> flash active
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -125,7 +125,7 @@ fn test_destructible_target_hit_flash_restores_original_color() {
     // Step 2: Simulate 300ms passing -> flash timer expires
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -159,7 +159,7 @@ fn test_entities_without_character_action_do_not_shoot() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -187,7 +187,7 @@ fn test_entities_without_character_action_do_not_shoot() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -229,7 +229,7 @@ fn test_character_action_cooldown_and_speed() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -259,7 +259,7 @@ fn test_character_action_cooldown_and_speed() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -280,7 +280,7 @@ fn test_character_action_cooldown_and_speed() {
     input.end_frame();
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -292,7 +292,7 @@ fn test_character_action_cooldown_and_speed() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -361,7 +361,7 @@ fn test_character_action_shoots_and_pushes_dynamic_cube() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         camera_forward: cgmath::Vector3::unit_z(),
@@ -455,7 +455,7 @@ fn test_character_action_hitscan_entity_aim_skips_projectile_spawn() {
 
     update_gameplay_behaviors(BehaviorRunnerParams {
         world: &mut world,
-        physics_world: &mut physics,
+        physics_world: Some(&mut physics),
         input: &input,
         event_bus: &mut event_bus,
         // Camera looks in -Z, proving use_camera_aim=false uses shooter's +X axis instead

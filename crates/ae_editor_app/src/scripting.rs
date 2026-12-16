@@ -566,7 +566,7 @@ mod tests {
         let script_str = script_path.to_string_lossy().into_owned();
         std::fs::write(&script_path, "fn on_start(_e) { log_info(\"v1\"); }\n").expect("write v1");
 
-        let mut sim = SimulationHost::new(ae_audio::AudioManager::new_silent(), None);
+        let mut sim = SimulationHost::new(ae_audio::AudioManager::new_silent(), None, false);
         configure_script_backends(&mut sim, WasmVmPreference::Wasmi);
         let mut host = EditorScriptingHost::new();
         let mut world = World::new();
