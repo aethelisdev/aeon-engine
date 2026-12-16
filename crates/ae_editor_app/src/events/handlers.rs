@@ -239,21 +239,36 @@ impl EditorSession {
             pointer_capture: self.window.input_arbiter.pointer_capture(),
         });
 
-        match (desired, self.window.last_viewport_cursor) {
-            (Some(icon), prev) if prev != Some(icon) => {
-                self.window.window.set_cursor(icon);
-                self.window.last_viewport_cursor = Some(icon);
-            }
-            (None, Some(prev)) => {
-                if reset_to_default_on_exit && prev != winit::window::CursorIcon::Default {
-                    self.window
-                        .window
-                        .set_cursor(winit::window::CursorIcon::Default);
-                }
-                self.window.last_viewport_cursor = None;
-            }
-            _ => {}
+        if let Some(icon) = compute_cursor_ipc_update(
+            &mut self.window.last_viewport_cursor,
+            desired,
+            reset_to_default_on_exit,
+        ) {
+            self.window.window.set_cursor(icon);
         }
+    }
+}
+
+/// Computes the next OS cursor IPC update from desired viewport state, mutating `cached_cursor`.
+///
+/// Returns `Some(icon)` only when `window.set_cursor(icon)` must be invoked cleanly.
+#[must_use]
+pub fn compute_cursor_ipc_update(
+    cached_cursor: &mut Option<winit::window::CursorIcon>,
+    desired: Option<winit::window::CursorIcon>,
+    reset_to_default_on_exit: bool,
+) -> Option<winit::window::CursorIcon> {
+    match (desired, *cached_cursor) {
+        (Some(icon), prev) if prev != Some(icon) => {
+            *cached_cursor = Some(icon);
+            Some(icon)
+        }
+        (None, Some(prev)) => {
+            *cached_cursor = None;
+            (reset_to_default_on_exit && prev != winit::window::CursorIcon::Default)
+                .then_some(winit::window::CursorIcon::Default)
+        }
+        _ => None,
     }
 }
 
@@ -391,5 +406,37 @@ mod tests {
             ..base_ctx()
         };
         assert_eq!(resolve_viewport_cursor(&grabbed_ctx), None);
+    }
+
+    #[test]
+    fn test_compute_cursor_ipc_update_reapplies_all_scroll_after_ui_default_reset() {
+        let mut cached = Some(winit::window::CursorIcon::AllScroll);
+        assert_eq!(
+            compute_cursor_ipc_update(&mut cached, Some(winit::window::CursorIcon::AllScroll), true),
+            None
+        );
+
+        // Uncaptured UI dispatch resets the actual OS cursor to Default; cache syncs to Default.
+        cached = Some(winit::window::CursorIcon::Default);
+        let update = compute_cursor_ipc_update(
+            &mut cached,
+            Some(winit::window::CursorIcon::AllScroll),
+            true,
+        );
+        assert_eq!(update, Some(winit::window::CursorIcon::AllScroll));
+        assert_eq!(cached, Some(winit::window::CursorIcon::AllScroll));
+
+        // Redundant hover moves with unchanged AllScroll emit no duplicate OS cursor call.
+        assert_eq!(
+            compute_cursor_ipc_update(&mut cached, Some(winit::window::CursorIcon::AllScroll), true),
+            None
+        );
+
+        // Moving onto UI clears override and emits a single Default reset when allowed.
+        assert_eq!(
+            compute_cursor_ipc_update(&mut cached, None, true),
+            Some(winit::window::CursorIcon::Default)
+        );
+        assert_eq!(cached, None);
     }
 }

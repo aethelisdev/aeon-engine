@@ -53,7 +53,23 @@ impl InputArbiter {
 
     /// Dispatches an incoming Winit window event to the appropriate editor subsystem.
     pub fn dispatch(&mut self, session: &mut EditorSession, event: &WindowEvent) {
+        let ui_dispatched_pointer = !matches!(self.pointer_capture, PointerCapture::Viewport(_))
+            && matches!(
+                event,
+                WindowEvent::CursorMoved { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+            );
         let consumed = self.determine_ui_consumption(session, event);
+        if ui_dispatched_pointer {
+            // `Workbench::handle_event` resets the OS cursor via `outcome.cursor.unwrap_or(Default)`
+            // on uncaptured pointer events; reconcile our cache before `sync_viewport_cursor`.
+            session.window.last_viewport_cursor = if consumed {
+                None
+            } else {
+                Some(winit::window::CursorIcon::Default)
+            };
+        }
 
         match event {
             WindowEvent::Resized(physical_size) => session.resize(*physical_size),
