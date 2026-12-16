@@ -6,6 +6,7 @@
 
 pub mod command_map;
 pub mod host;
+pub mod player_movement;
 pub mod queries;
 
 #[cfg(test)]

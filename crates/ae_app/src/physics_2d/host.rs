@@ -34,6 +34,7 @@ pub struct Physics2DRuntimeState {
     query_container: Arc<Physics2DQueryContainer>,
     last_settings: Physics2DSettings,
     record_debug_rays: bool,
+    kcc_move_scratch: Vec<Entity>,
     stay_col_scratch: Vec<u64>,
     stay_trig_scratch: Vec<u64>,
 }
@@ -53,6 +54,7 @@ impl Physics2DRuntimeState {
             query_container: Arc::new(Physics2DQueryContainer::default()),
             last_settings: Physics2DSettings::default(),
             record_debug_rays: false,
+            kcc_move_scratch: Vec::new(),
             stay_col_scratch: Vec::new(),
             stay_trig_scratch: Vec::new(),
         }
@@ -433,6 +435,14 @@ impl Physics2DRuntimeState {
                 .set_script_stay_subscriptions(&self.stay_col_scratch, &self.stay_trig_scratch);
             main.tick_debug_rays();
             main.sync_ecs(&mut core.world, settings);
+            super::player_movement::step_2d_player_movement(
+                &core.input,
+                &mut core.world,
+                main,
+                core.time.fixed_time_step,
+                core.resources.get::<ae_plugin_api::GameplayConfig>(),
+                &mut self.kcc_move_scratch,
+            );
             main.step_ecs(&mut core.world, settings, core.time.fixed_time_step);
             main.drain_physics_events_to_bus(&mut core.event_bus);
         }
