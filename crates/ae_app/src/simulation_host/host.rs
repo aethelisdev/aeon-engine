@@ -8,6 +8,10 @@ use super::audio_bridge::AudioScriptBridge;
 use super::platform::sync_world_transforms_and_physics;
 use super::sprite::SpriteScriptBridge;
 use super::types::FixedStepTimings;
+#[cfg(feature = "ui")]
+use super::ui::UiRuntimeState;
+#[cfg(all(feature = "scripting", feature = "ui"))]
+use super::ui::UiScriptBridge;
 use crate::animator_pipeline::AnimatorPipeline;
 use crate::core_world::CoreWorld;
 use crate::render_host::RenderHost;
@@ -50,6 +54,12 @@ pub struct SimulationHost {
     pub sprite_bridge: SpriteScriptBridge,
     /// Host bridge populating `AudioReadCache` and flushing FIFO runtime audio channel commands.
     pub audio_bridge: AudioScriptBridge,
+    /// Runtime Play-session UI subsystems (`ViewModel`, `ScreenFlow`, themes, locales, focus, animations).
+    #[cfg(feature = "ui")]
+    pub ui_runtime: UiRuntimeState,
+    /// Host bridge populating `UiReadCache`, flushing `UiScriptCommand`s, and dispatching `UiScriptEvent` hooks.
+    #[cfg(all(feature = "scripting", feature = "ui"))]
+    pub ui_bridge: UiScriptBridge,
     /// Runtime spatial chunk streamer (populated when a partitioned world is mounted).
     pub streaming: Option<RuntimeStreamingManager>,
     /// Strict 6-step animation simulation pipeline (eval, `rayon` merge, root motion, IK, hooks).
@@ -93,6 +103,10 @@ impl SimulationHost {
             script_manager: ScriptManager::new(),
             sprite_bridge: SpriteScriptBridge::new(),
             audio_bridge: AudioScriptBridge::new(),
+            #[cfg(feature = "ui")]
+            ui_runtime: UiRuntimeState::new(),
+            #[cfg(all(feature = "scripting", feature = "ui"))]
+            ui_bridge: UiScriptBridge::new(),
             streaming,
             animator_pipeline: AnimatorPipeline::new(),
             active_vfs,
@@ -268,6 +282,12 @@ impl SimulationHost {
             );
             self.audio_bridge
                 .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
+            #[cfg(all(feature = "scripting", feature = "ui"))]
+            self.ui_bridge.begin_script_scope(
+                &core.world,
+                &self.ui_runtime,
+                self.script_manager.extensions_mut(),
+            );
             let mut cmd_scratch = EntityCommandBuffer::new();
             let (physics_ms, fixed_script_ms) = self.physics_2d.step_single_fixed_2d(
                 core,
@@ -278,6 +298,13 @@ impl SimulationHost {
             );
             self.audio_bridge.end_script_scope(
                 &mut self.audio_manager,
+                &mut self.script_manager,
+                false,
+            );
+            #[cfg(all(feature = "scripting", feature = "ui"))]
+            self.ui_bridge.end_script_scope(
+                &mut core.world,
+                &mut self.ui_runtime,
                 &mut self.script_manager,
                 false,
             );
@@ -356,6 +383,12 @@ impl SimulationHost {
         );
         self.audio_bridge
             .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
+        #[cfg(all(feature = "scripting", feature = "ui"))]
+        self.ui_bridge.begin_script_scope(
+            &core.world,
+            &self.ui_runtime,
+            self.script_manager.extensions_mut(),
+        );
         self.script_manager.step_fixed_update(
             &mut ScriptTickInputs {
                 world: &mut core.world,
@@ -368,6 +401,13 @@ impl SimulationHost {
         );
         self.audio_bridge.end_script_scope(
             &mut self.audio_manager,
+            &mut self.script_manager,
+            false,
+        );
+        #[cfg(all(feature = "scripting", feature = "ui"))]
+        self.ui_bridge.end_script_scope(
+            &mut core.world,
+            &mut self.ui_runtime,
             &mut self.script_manager,
             false,
         );
@@ -445,6 +485,11 @@ impl SimulationHost {
         );
         self.sprite_bridge
             .reset(self.script_manager.extensions_mut());
+        #[cfg(all(feature = "scripting", feature = "ui"))]
+        self.ui_bridge
+            .reset(&mut self.ui_runtime, self.script_manager.extensions_mut());
+        #[cfg(all(feature = "ui", not(feature = "scripting")))]
+        self.ui_runtime.reset();
         self.script_manager.reset_for_mode_transition();
         self.animator_pipeline.reset_for_mode_transition();
         self.editor_paused = false;

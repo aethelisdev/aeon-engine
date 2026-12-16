@@ -14,9 +14,15 @@ pub mod sprite;
 #[cfg(test)]
 mod tests;
 pub mod types;
+#[cfg(feature = "ui")]
+pub mod ui;
 
 pub use audio_bridge::AudioScriptBridge;
 pub use host::SimulationHost;
 pub use platform::sync_world_transforms_and_physics;
 pub use sprite::SpriteScriptBridge;
 pub use types::{FixedStepTimings, PauseTransition, PlayFrameParams};
+#[cfg(feature = "ui")]
+pub use ui::UiRuntimeState;
+#[cfg(all(feature = "scripting", feature = "ui"))]
+pub use ui::UiScriptBridge;

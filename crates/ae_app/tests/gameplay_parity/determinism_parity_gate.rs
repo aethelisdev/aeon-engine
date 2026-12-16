@@ -700,3 +700,144 @@ fn api_inventory_parity_gate_across_rhai_wasm_and_sdk() {
         );
     }
 }
+
+#[test]
+fn ui_api_inventory_parity_gate_across_rhai_wasm_and_sdk() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .parent()
+        .expect("workspace root");
+
+    let rhai_ui = std::fs::read_to_string(root.join("crates/ae_scripting_rhai/src/api/ui.rs"))
+        .expect("rhai ui.rs");
+    let wasm_ui = std::fs::read_to_string(
+        root.join("crates/ae_scripting_wasm/src/abi_binder/ui_bindings.rs"),
+    )
+    .expect("ui_bindings.rs");
+    let wasm_qry = std::fs::read_to_string(
+        root.join("crates/ae_scripting_wasm/src/abi_binder/query_bindings.rs"),
+    )
+    .expect("query_bindings.rs");
+    let sdk_ui =
+        std::fs::read_to_string(root.join("sdk/rust/aeon_wasm_sdk/src/ui.rs")).expect("sdk ui.rs");
+
+    for (rhai_sym, wasm_sym, sdk_sym) in [
+        ("ui_vm_set_bool", "ae_ui_vm_set_bool", "ui_vm_set_bool"),
+        ("ui_vm_get_bool", "ae_ui_vm_get_bool", "ui_vm_get_bool"),
+        ("ui_vm_set_int", "ae_ui_vm_set_int", "ui_vm_set_int"),
+        ("ui_vm_get_int", "ae_ui_vm_get_int", "ui_vm_get_int"),
+        ("ui_vm_set_float", "ae_ui_vm_set_float", "ui_vm_set_float"),
+        ("ui_vm_get_float", "ae_ui_vm_get_float", "ui_vm_get_float"),
+        (
+            "ui_vm_set_string",
+            "ae_ui_vm_set_string",
+            "ui_vm_set_string",
+        ),
+        (
+            "ui_vm_get_string",
+            "ae_ui_vm_get_string",
+            "ui_vm_get_string",
+        ),
+        ("ui_vm_set_color", "ae_ui_vm_set_color", "ui_vm_set_color"),
+        ("ui_vm_get_color", "ae_ui_vm_get_color", "ui_vm_get_color"),
+        (
+            "ui_vm_collection_len",
+            "ae_ui_vm_collection_len",
+            "ui_vm_collection_len",
+        ),
+        (
+            "ui_vm_collection_clear",
+            "ae_ui_vm_collection_clear",
+            "ui_vm_collection_clear",
+        ),
+        (
+            "ui_vm_collection_push",
+            "ae_ui_vm_collection_push",
+            "ui_vm_collection_push",
+        ),
+        (
+            "ui_vm_collection_remove",
+            "ae_ui_vm_collection_remove",
+            "ui_vm_collection_remove",
+        ),
+        ("ui_flow_push", "ae_ui_flow_push", "ui_flow_push"),
+        ("ui_flow_pop", "ae_ui_flow_pop", "ui_flow_pop"),
+        ("ui_flow_replace", "ae_ui_flow_replace", "ui_flow_replace"),
+        ("ui_flow_top", "ae_ui_flow_top", "ui_flow_top"),
+        ("ui_flow_depth", "ae_ui_flow_depth", "ui_flow_depth"),
+        ("ui_flow_is_open", "ae_ui_flow_is_open", "ui_flow_is_open"),
+        ("ui_layer_push", "ae_ui_layer_push", "ui_layer_push"),
+        ("ui_layer_pop", "ae_ui_layer_pop", "ui_layer_pop"),
+        ("ui_focus_set", "ae_ui_focus_set", "ui_focus_set"),
+        ("ui_focus_get", "ae_ui_focus_get", "ui_focus_get"),
+        (
+            "ui_widget_set_visible",
+            "ae_ui_widget_set_visible",
+            "ui_widget_set_visible",
+        ),
+        (
+            "ui_widget_set_bool",
+            "ae_ui_widget_set_bool",
+            "ui_widget_set_bool",
+        ),
+        (
+            "ui_widget_get_bool",
+            "ae_ui_widget_get_bool",
+            "ui_widget_get_bool",
+        ),
+        (
+            "ui_widget_set_float",
+            "ae_ui_widget_set_float",
+            "ui_widget_set_float",
+        ),
+        (
+            "ui_widget_get_float",
+            "ae_ui_widget_get_float",
+            "ui_widget_get_float",
+        ),
+        (
+            "ui_widget_set_string",
+            "ae_ui_widget_set_string",
+            "ui_widget_set_string",
+        ),
+        (
+            "ui_widget_get_string",
+            "ae_ui_widget_get_string",
+            "ui_widget_get_string",
+        ),
+        (
+            "ui_widget_set_color",
+            "ae_ui_widget_set_color",
+            "ui_widget_set_color",
+        ),
+        ("ui_anim_play", "ae_ui_anim_play", "ui_anim_play"),
+        ("ui_anim_stop", "ae_ui_anim_stop", "ui_anim_stop"),
+        ("ui_theme_set", "ae_ui_theme_set", "ui_theme_set"),
+        ("ui_theme_get", "ae_ui_theme_get", "ui_theme_get"),
+        ("ui_locale_set", "ae_ui_locale_set", "ui_locale_set"),
+        ("ui_locale_get", "ae_ui_locale_get", "ui_locale_get"),
+        (
+            "ui_list_set_count",
+            "ae_ui_list_set_count",
+            "ui_list_set_count",
+        ),
+        (
+            "ui_list_scroll_to",
+            "ae_ui_list_scroll_to",
+            "ui_list_scroll_to",
+        ),
+        (
+            "ui_action_trigger",
+            "ae_ui_action_trigger",
+            "ui_action_trigger",
+        ),
+    ] {
+        assert!(rhai_ui.contains(rhai_sym), "Rhai UI API missing {rhai_sym}");
+        assert!(
+            wasm_ui.contains(wasm_sym) || wasm_qry.contains(wasm_sym),
+            "WASM UI ABI missing {wasm_sym}"
+        );
+        assert!(sdk_ui.contains(sdk_sym), "WASM UI SDK missing {sdk_sym}");
+    }
+}

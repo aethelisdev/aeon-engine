@@ -245,6 +245,12 @@ impl SimulationHost {
                 &render.asset_manager,
                 self.script_manager.extensions_mut(),
             );
+            #[cfg(all(feature = "scripting", feature = "ui"))]
+            self.ui_bridge.begin_script_scope(
+                &core.world,
+                &self.ui_runtime,
+                self.script_manager.extensions_mut(),
+            );
             let vfs_ref = self.active_vfs.as_deref();
             let mut loader = |path: &str, _lang: ScriptLanguageKind| -> Option<Vec<u8>> {
                 vfs_ref
@@ -338,8 +344,43 @@ impl SimulationHost {
                 &mut self.script_manager,
                 false,
             );
+            #[cfg(all(feature = "scripting", feature = "ui"))]
+            {
+                self.ui_bridge.end_script_scope(
+                    &mut core.world,
+                    &mut self.ui_runtime,
+                    &mut self.script_manager,
+                    false,
+                );
+                let step_dt = core.time.delta_time;
+                if !self.ui_runtime.pending_script_events.is_empty() {
+                    let ui_events = std::mem::take(&mut self.ui_runtime.pending_script_events);
+                    let world_ptr = &mut core.world;
+                    self.script_manager.dispatch_extension_hooks(
+                        &mut ScriptTickInputs {
+                            world: world_ptr,
+                            physics: None,
+                            input: Some(&core.input),
+                            event_bus: &mut core.event_bus,
+                            platform: None,
+                        },
+                        &ui_events,
+                        ae_scripting::UiScriptEvent::target_entity_bits,
+                        step_dt,
+                    );
+                    self.ui_bridge.end_script_scope(
+                        &mut core.world,
+                        &mut self.ui_runtime,
+                        &mut self.script_manager,
+                        false,
+                    );
+                }
+            }
             self.last_script_debug_lines = self.script_manager.take_debug_line_vertices();
         }
+        #[cfg(feature = "ui")]
+        self.ui_runtime
+            .step_animations(&mut core.world, core.time.delta_time);
         if !self.animator_pipeline.assets.montages().is_empty()
             || core
                 .world
@@ -382,6 +423,12 @@ impl SimulationHost {
         );
         self.audio_bridge
             .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
+        #[cfg(all(feature = "scripting", feature = "ui"))]
+        self.ui_bridge.begin_script_scope(
+            &core.world,
+            &self.ui_runtime,
+            self.script_manager.extensions_mut(),
+        );
         let vfs_ref = self.active_vfs.as_deref();
         let is_2d = render.is_2d();
         let asset_manager = &mut render.asset_manager;
@@ -413,6 +460,13 @@ impl SimulationHost {
             };
             self.audio_bridge.end_script_scope(
                 &mut self.audio_manager,
+                &mut self.script_manager,
+                false,
+            );
+            #[cfg(all(feature = "scripting", feature = "ui"))]
+            self.ui_bridge.end_script_scope(
+                &mut core.world,
+                &mut self.ui_runtime,
                 &mut self.script_manager,
                 false,
             );
@@ -452,6 +506,13 @@ impl SimulationHost {
         };
         self.audio_bridge.end_script_scope(
             &mut self.audio_manager,
+            &mut self.script_manager,
+            false,
+        );
+        #[cfg(all(feature = "scripting", feature = "ui"))]
+        self.ui_bridge.end_script_scope(
+            &mut core.world,
+            &mut self.ui_runtime,
             &mut self.script_manager,
             false,
         );

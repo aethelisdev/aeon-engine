@@ -85,13 +85,15 @@ impl UiClipboard for HostUiClipboard {
     }
 
     fn set_text(&mut self, text: &str) -> bool {
-        let mut wrote_native = false;
         #[cfg(all(feature = "ui-clipboard-os", not(target_os = "android")))]
-        if let Ok(mut guard) = self.native.lock()
-            && let Some(clip) = guard.as_mut()
-        {
-            wrote_native = clip.set_text(text.to_string()).is_ok();
-        }
+        let wrote_native = self
+            .native
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.as_mut().map(|c| c.set_text(text.to_string()).is_ok()))
+            .unwrap_or(false);
+        #[cfg(not(all(feature = "ui-clipboard-os", not(target_os = "android"))))]
+        let wrote_native = false;
         let wrote_fallback = self.fallback.set_text(text);
         wrote_native || wrote_fallback
     }
