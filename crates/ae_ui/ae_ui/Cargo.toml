@@ -13,6 +13,9 @@ ae-ui-widgets = { workspace = true }
 ae_ecs = { workspace = true }
 ae_plugin_api = { path = "../../ae_plugin_api" }
 ae_state = { workspace = true }
+bytemuck = { workspace = true }
+cosmic-text = { workspace = true }
+glam = { workspace = true }
 irisui-core = { workspace = true }
 irisui-layout = { workspace = true }
 irisui-text = { workspace = true }
@@ -20,6 +23,9 @@ irisui-wgpu = { workspace = true }
 irisui-widgets = { workspace = true, default-features = false }
 log = { workspace = true }
 wgpu = "30.0.2"
+
+[dev-dependencies]
+pollster = { workspace = true }
 
 [lints]
 workspace = true

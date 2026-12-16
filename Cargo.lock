@@ -775,12 +775,16 @@ dependencies = [
  "ae_ecs",
  "ae_plugin_api",
  "ae_state",
+ "bytemuck",
+ "cosmic-text",
+ "glam 0.33.12",
  "irisui-core",
  "irisui-layout",
  "irisui-text",
  "irisui-wgpu",
  "irisui-widgets",
  "log",
+ "pollster 1.0.1",
  "wgpu",
 ]
 

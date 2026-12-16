@@ -18,6 +18,7 @@ pub mod layout;
 pub mod pause_menu;
 pub mod play_digest;
 pub mod runtime_overlay;
+pub mod unified_renderer;
 
 pub use ae_ui_core as core;
 pub use ae_ui_flow as flow;
@@ -37,6 +38,12 @@ pub use layout::{PauseMenuUiTag, UiDrawCommand, UiLayoutResolver};
 pub use pause_menu::InGamePauseState;
 pub use play_digest::{compute_play_hud_digest, hud_text_tag};
 pub use runtime_overlay::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
+pub use unified_renderer::{
+    PassPlanConfig, PassSplitError, PassSplitValidator, UiCanvasProjection, UiDrawBatch,
+    UiFrameCanvasPacket, UiFrameSnapshot, UiGlyphAtlasCache, UiPassPlan, UiPassSlice,
+    UiRenderReport, UiRenderTargetSpec, UiTextureEntry, UiTextureFrameSnapshot, UiTextureRegistry,
+    UiVertex, UnifiedUiRenderer, build_pass_plan,
+};
 
 /// Convenient common imports for headless and GPU runtime UI development with Aeon Engine.
 pub mod prelude {
