@@ -2,8 +2,8 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Headless, deterministic runtime UI core (`alpha_mask`, `binding`, `dirty`, `geometry`,
-//! `layout_solver`, `reflection`, `rich_text`, `stats`, `test_driver`, `trace`, `traits`,
-//! `virtual_list`, `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
+//! `layout_solver`, `reflection`, `rich_text`, `stats`, `template`, `test_driver`, `trace`,
+//! `traits`, `virtual_list`, `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
 
 pub mod alpha_mask;
 pub mod binding;
@@ -13,6 +13,7 @@ pub mod layout_solver;
 pub mod reflection;
 pub mod rich_text;
 pub mod stats;
+pub mod template;
 pub mod test_driver;
 pub mod trace;
 pub mod traits;
@@ -49,6 +50,12 @@ pub use rich_text::{
     parse_rich_text,
 };
 pub use stats::UiFrameStats;
+pub use template::{
+    UiExposedPropBindingTarget, UiExposedPropDef, UiExposedPropValue, UiResolvedTemplateNode,
+    UiResolvedTemplateState, UiTemplateApplyReport, UiTemplateAsset, UiTemplateError,
+    UiTemplateNodeSnapshot, UiVariantAxis, UiVariantPatchOp, UiVariantRule, UiVariantSet,
+    apply_template_to_world, compute_property_override_diff, resolve_template_instance,
+};
 pub use test_driver::{
     DeterministicPrng, UiFuzzConfig, UiFuzzReport, UiLayoutInvariantViolation, UiTestDriver,
     run_layout_fuzz_suite, run_primitives_fuzz_suite, run_rich_text_fuzz_suite,
