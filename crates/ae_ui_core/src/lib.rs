@@ -2,15 +2,17 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Headless, deterministic runtime UI core (`alpha_mask`, `animation`, `binding`, `dirty`,
-//! `geometry`, `layout_solver`, `localization`, `reflection`, `rich_text`, `stats`, `style`,
-//! `template`, `test_driver`, `trace`, `traits`, `virtual_list`, `widget`, `world_anchor`) with
-//! zero GPU, windowing, or OS clipboard dependencies.
+//! `draw_stream`, `geometry`, `golden`, `layout_solver`, `localization`, `reflection`,
+//! `rich_text`, `stats`, `style`, `template`, `test_driver`, `trace`, `traits`, `virtual_list`,
+//! `widget`, `world_anchor`) with zero GPU, windowing, or OS clipboard dependencies.
 
 pub mod alpha_mask;
 pub mod animation;
 pub mod binding;
 pub mod dirty;
+pub mod draw_stream;
 pub mod geometry;
+pub mod golden;
 pub mod layout_solver;
 pub mod localization;
 pub mod reflection;
@@ -41,10 +43,22 @@ pub use binding::{
     UiViewModelWriteOutcome,
 };
 pub use dirty::{DirtyReason, EntityDirtyRecord, UiDirtyTracker};
+pub use draw_stream::{
+    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad,
+    ResolvedUiTextRun, ResolvedUiTriangle, UiDrawStreamContext, build_resolved_draw_stream,
+    canonicalize_f32,
+};
 pub use geometry::{
     UiQuadGeometry, UiRadialFillDirection, UiRadialOrigin, UiTriangleGeometry,
     generate_nine_slice_quads, generate_preserve_aspect_quad, generate_radial_360_triangles,
     generate_tiled_quads,
+};
+pub use golden::{
+    CURRENT_GOLDEN_SNAPSHOT_VERSION, CURRENT_INPUT_RECORDING_VERSION, InputReplay,
+    LayoutTreeNodeSnapshot, LayoutTreeSnapshot, UiGoldenDiff, UiGoldenError, UiGoldenMismatch,
+    UiGoldenMismatchKind, UiGoldenSnapshot, UiInputRecorder, UiInputRecording,
+    UiRecordedInputEvent, UiRecordedInputKind, UiReplayError, UiReplayStepReport,
+    compare_golden_snapshots, compute_golden_digest_fnv1a,
 };
 pub use layout_solver::{
     SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutAlign, UiLayoutFlow,

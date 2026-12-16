@@ -5,6 +5,8 @@
 //! capture, `taffy` + `RectTransform` layout evaluation, pointer hit-testing, and finiteness checks.
 
 use crate::dirty::{DirtyReason, UiDirtyTracker};
+use crate::draw_stream::{ResolvedUiDrawStream, UiDrawStreamContext, build_resolved_draw_stream};
+use crate::golden::{LayoutTreeSnapshot, UiGoldenSnapshot};
 use crate::layout_solver::{
     SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutSolveContext, UiLayoutSolver,
 };
@@ -236,6 +238,29 @@ impl UiTestDriver {
     pub fn hit_test(&mut self, pointer: [f32; 2]) -> Option<Entity> {
         self.trace
             .record_hit_test(&self.world, &self.last_layout, pointer)
+    }
+
+    /// Emits a deterministic headless [`ResolvedUiDrawStream`] for the latest solved layout.
+    #[must_use]
+    pub fn build_draw_stream(&self, measurer: &dyn UiTextMeasurer) -> ResolvedUiDrawStream {
+        build_resolved_draw_stream(
+            &self.world,
+            &self.last_layout,
+            &UiDrawStreamContext::new(measurer),
+        )
+    }
+
+    /// Captures a canonical, digest-sealed [`UiGoldenSnapshot`] of the current solved layout and
+    /// [`ResolvedUiDrawStream`] at `frame_index`.
+    #[must_use]
+    pub fn capture_golden_snapshot(
+        &self,
+        frame_index: u64,
+        measurer: &dyn UiTextMeasurer,
+    ) -> UiGoldenSnapshot {
+        let layout_tree = LayoutTreeSnapshot::from_solved(&self.world, &self.last_layout);
+        let draw_stream = self.build_draw_stream(measurer);
+        UiGoldenSnapshot::seal(frame_index, layout_tree, draw_stream, self.stats)
     }
 
     /// Returns the solved visual rectangle for `entity` from the latest layout step.
