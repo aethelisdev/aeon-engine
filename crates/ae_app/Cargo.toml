@@ -31,7 +31,8 @@ script-live-compiler = ["script-wasmi", "ae_scripting_wasm/live-compiler"]
 script-rhai = ["scripting", "dep:ae_scripting_rhai"]
 state = ["dep:ae_state"]
 2d = ["dep:ae_2d", "rendering"]
-ui = ["dep:ae_ui", "state"]
+ui = ["dep:ae_ui", "dep:ae_ui_core", "state"]
+ui-clipboard-os = ["ui", "dep:arboard"]
 rendering = [
     "dep:ae_renderer",
     "dep:ae_light",
@@ -71,6 +72,8 @@ ae_scripting_wasm = { path = "../ae_scripting_wasm", default-features = false, f
 ae_state = { workspace = true, optional = true }
 ae_transform = { workspace = true, optional = true }
 ae_ui = { workspace = true, optional = true }
+ae_ui_core = { workspace = true, optional = true }
+arboard = { workspace = true, optional = true }
 cgmath = { version = "0.18", optional = true }
 rayon = { workspace = true, optional = true }
 wgpu = { version = "30.0.2", optional = true }

@@ -24,6 +24,8 @@ pub mod scripting_host;
 pub mod simulation;
 #[cfg(feature = "gameplay")]
 pub mod simulation_host;
+#[cfg(feature = "ui")]
+pub mod ui_platform;
 
 #[cfg(feature = "scripting")]
 pub use ae_scripting::{
@@ -77,4 +79,8 @@ pub use simulation::{
 pub use simulation_host::{
     FixedStepTimings, PauseTransition, PlayFrameParams, SimulationHost, SpriteScriptBridge,
     sync_world_transforms_and_physics,
+};
+#[cfg(feature = "ui")]
+pub use ui_platform::{
+    HostUiClipboard, UiHapticRecord, UiHostFeedbackDispatcher, UiPlatformServices,
 };
