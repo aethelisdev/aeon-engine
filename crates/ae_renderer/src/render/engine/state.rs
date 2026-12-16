@@ -99,6 +99,12 @@ pub struct RenderState {
 }
 
 impl RenderState {
+    /// Returns the configured swapchain/viewport color texture format.
+    #[must_use]
+    pub const fn surface_format(&self) -> wgpu::TextureFormat {
+        self.config.format
+    }
+
     /// Computes a granular breakdown of allocated Video RAM (VRAM) across active subsystems.
     ///
     /// Excludes all 3D primitive, GPU scene/culling, shadow atlas, and HDR post-process VRAM

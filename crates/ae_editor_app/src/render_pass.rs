@@ -349,6 +349,7 @@ impl EditorSession {
             camera,
             overlays: &overlays,
             editor_overlays: &editor_overlays,
+            viewport_passes: &[],
             asset_manager,
             enabled_modules: &event_bus.enabled_modules,
             options: &render_options,

@@ -5,7 +5,9 @@
 
 use super::{AcquiredFrameSurface, UiRenderCallback};
 use crate::render::engine::state::RenderState;
-use crate::render::types::{FrameRenderStats, OverlayRenderer, RenderError};
+use crate::render::types::{
+    FrameRenderStats, OverlayRenderer, RenderError, ViewportPassRenderer, ViewportPassTarget,
+};
 
 impl RenderState {
     /// Executes an isolated, low-latency 2D render frame preserving 100% of 2D scene fidelity.
@@ -21,7 +23,9 @@ impl RenderState {
         &mut self,
         overlays: &[&dyn OverlayRenderer],
         editor_overlays: &[&dyn OverlayRenderer],
+        viewport_passes: &[&dyn ViewportPassRenderer],
         ui_renderer: Option<UiRenderCallback<'_>>,
+        scale_factor: f32,
     ) -> Result<(), RenderError> {
         let AcquiredFrameSurface {
             output,
@@ -91,6 +95,25 @@ impl RenderState {
             (target_view, target_w, target_h, overlay_msaa),
             editor_overlays,
         );
+        let logical_size = self
+            .viewport_texture
+            .as_ref()
+            .map_or((target_w, target_h), |vt| {
+                (vt.logical_width, vt.logical_height)
+            });
+        for vp_pass in viewport_passes {
+            vp_pass.render_viewport_passes(ViewportPassTarget {
+                device: &self.device,
+                queue: &self.queue,
+                encoder: &mut encoder,
+                color_view: target_view,
+                color_format: self.config.format,
+                depth_view: None,
+                texture_size: (target_w, target_h),
+                logical_size,
+                scale_factor,
+            });
+        }
         let main_opaque_pass_record_ms = main_timer.elapsed().as_secs_f32() * 1000.0;
 
         // Reset 3D render stats for 2D mode

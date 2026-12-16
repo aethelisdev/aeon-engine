@@ -18,7 +18,9 @@ pub use surface::{VIEWPORT_BUCKET_SIZE, quantize_dimension, resolve_surface_targ
 use super::super::gpu_profiler::GpuPassProfiler;
 use super::forward;
 use crate::render::engine::state::{RenderOptions, RenderState, linear_environment_clear_color};
-use crate::render::types::{OverlayRenderer, RenderError};
+use crate::render::types::{
+    OverlayRenderer, RenderError, ViewportPassRenderer, ViewportPassTarget,
+};
 use crate::render::viewport_texture::ViewportTexture;
 use ae_camera::{Camera, ViewportRect};
 
@@ -43,6 +45,8 @@ pub struct RenderFrameParams<'a> {
     pub overlays: &'a [&'a dyn OverlayRenderer],
     /// Post-tonemap screen-space overlays (gizmos, editor HUD) rendered directly onto target_view.
     pub editor_overlays: &'a [&'a dyn OverlayRenderer],
+    /// Multi-pass viewport overlays (e.g. pass-splitting runtime UI) rendered onto target_view.
+    pub viewport_passes: &'a [&'a dyn ViewportPassRenderer],
     pub asset_manager: &'a crate::asset::AssetManager,
     pub enabled_modules: &'a std::collections::HashSet<ae_core::modules::EngineModule>,
     pub options: &'a RenderOptions,
@@ -160,6 +164,7 @@ impl RenderState {
             camera,
             overlays,
             editor_overlays,
+            viewport_passes,
             asset_manager,
             enabled_modules,
             options,
@@ -297,7 +302,13 @@ impl RenderState {
                 r3d.gpu_culling.hiz.invalidate_history();
                 r3d.last_ss_camera_pos = None;
             }
-            return self.render_2d_frame(overlays, editor_overlays, ui_renderer);
+            return self.render_2d_frame(
+                overlays,
+                editor_overlays,
+                viewport_passes,
+                ui_renderer,
+                options.scale_factor,
+            );
         }
 
         self.ensure_3d(camera);
@@ -644,6 +655,25 @@ impl RenderState {
             (target_view, target_w, target_h, overlay_msaa),
             editor_overlays,
         );
+        let logical_size = self
+            .viewport_texture
+            .as_ref()
+            .map_or((target_w, target_h), |vt| {
+                (vt.logical_width, vt.logical_height)
+            });
+        for vp_pass in viewport_passes {
+            vp_pass.render_viewport_passes(ViewportPassTarget {
+                device: &self.device,
+                queue: &self.queue,
+                encoder: &mut encoder,
+                color_view: target_view,
+                color_format: self.config.format,
+                depth_view: None,
+                texture_size: (target_w, target_h),
+                logical_size,
+                scale_factor: options.scale_factor,
+            });
+        }
         GpuPassProfiler::end_span_opt(&mut self.gpu_profiler, &mut encoder, gpu_slot, 3);
         let post_process_pass_record_ms = post_timer.elapsed().as_secs_f32() * 1000.0;
 

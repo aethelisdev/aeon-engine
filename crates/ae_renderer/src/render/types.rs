@@ -16,4 +16,6 @@ pub use assets::{ModelAsset, ModelDeformationGpu, TextureAsset};
 pub use scene::{
     ExtractedReflectionProbe, RenderScene, RenderSceneExtractParams, RenderSceneScratch,
 };
-pub use viewport::{FrameRenderStats, OverlayRenderer, RenderError};
+pub use viewport::{
+    FrameRenderStats, OverlayRenderer, RenderError, ViewportPassRenderer, ViewportPassTarget,
+};

@@ -286,6 +286,7 @@ impl RuntimeSession {
             camera: &self.render.camera,
             overlays: &overlays,
             editor_overlays: &[],
+            viewport_passes: &[],
             asset_manager: &self.render.asset_manager,
             enabled_modules: &self.core.event_bus.enabled_modules,
             options: &options,
