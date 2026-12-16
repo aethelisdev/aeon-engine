@@ -243,8 +243,8 @@ fn render_script_stack_slot(
     );
 }
 
-/// Renders the primary transform or UI layout card followed by the appearance card,
-/// hiding 3D transform axes and 3D `Appearance` fallback card when `is_2d_mode` is `true`.
+/// Renders the primary transform or UI layout card followed by `SpriteRenderer` (in 2D mode)
+/// or the `Appearance` fallback card (in 3D mode).
 pub fn render_primary_cards_for_mode(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -260,13 +260,30 @@ pub fn render_primary_cards_for_mode(
         );
     } else {
         transform::build_transform_card_for_mode(scope, world, entity, is_2d_mode, action_bus);
-        if !is_2d_mode {
+        if is_2d_mode {
+            render_primary_sprite_card(scope, world, entity, action_bus);
+        } else {
             emit_opt(
                 action_bus,
                 appearance::build_appearance_card(scope, world, entity),
             );
         }
     }
+}
+
+fn render_primary_sprite_card(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    scope.with_id("SpriteRenderer", |card_scope| {
+        super::components::draw_sprite_renderer_card(card_scope, world, entity, action_bus);
+    });
+    emit_opt(
+        action_bus,
+        header::component_delete_action(scope, entity, "SpriteRenderer"),
+    );
 }
 
 /// Renders the primary transform or UI layout card followed by the appearance card.
@@ -506,7 +523,12 @@ pub fn render_registry_cards_for_mode(
 ) {
     BUILTIN_COMPONENT_CARDS
         .iter()
-        .filter(|card| !is_2d_mode || ae_scene::is_component_visible_in_2d(card.name))
+        .filter(|card| {
+            !is_2d_mode
+                || (ae_scene::is_component_visible_in_2d(card.name)
+                    && (card.name != "SpriteRenderer"
+                        || world.has::<ae_plugin_api::UiElement>(entity)))
+        })
         .for_each(|card| {
             scope.with_id(card.name, |card_scope| {
                 render_registry_card_for_mode(
@@ -691,5 +713,126 @@ mod tests {
                 "Delete action must emit EngineUiAction::RemoveComponent for clicked card"
             );
         }
+    }
+
+    #[test]
+    fn test_2d_inspector_places_sprite_renderer_immediately_below_transform_without_duplication() {
+        let mut world = ae_ecs::World::new();
+        let entity = world.spawn((
+            ae_plugin_api::Position::default(),
+            ae_plugin_api::Rotation::identity(),
+            ae_plugin_api::Scale::one(),
+            ae_plugin_api::SpriteRenderer::default(),
+            ae_plugin_api::Collider2D::default(),
+            ae_plugin_api::RigidBody2D::default(),
+        ));
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("Root must be created");
+        let mut bus = ActionBus::new();
+
+        let script_ctx = InspectorScriptCtx {
+            is_editing: true,
+            is_play_paused: false,
+            is_2d_mode: true,
+            snapshots: &[],
+        };
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            render_inspector_cards(
+                &mut scope,
+                entity,
+                &world,
+                Some(&script_ctx),
+                None,
+                &mut bus,
+            );
+        }
+
+        let ordered_names: Vec<String> = tree
+            .iter()
+            .filter_map(|(_, node)| node.name.clone())
+            .filter(|name| {
+                matches!(
+                    name.as_str(),
+                    "TransformCard" | "SpriteRendererCard" | "Collider2DCard" | "RigidBody2DCard"
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            ordered_names,
+            vec![
+                "TransformCard",
+                "SpriteRendererCard",
+                "Collider2DCard",
+                "RigidBody2DCard"
+            ],
+            "2D inspector must place SpriteRendererCard directly under TransformCard without duplicates"
+        );
+    }
+
+    #[test]
+    fn test_2d_inspector_sprite_renderer_delete_and_absent_entity_negative_guard() {
+        let mut world = ae_ecs::World::new();
+        let plain_2d = world.spawn((
+            ae_plugin_api::Position::default(),
+            ae_plugin_api::Rotation::identity(),
+            ae_plugin_api::Scale::one(),
+        ));
+        let sprite_ent = world.spawn((
+            ae_plugin_api::Position::default(),
+            ae_plugin_api::Rotation::identity(),
+            ae_plugin_api::Scale::one(),
+            ae_plugin_api::SpriteRenderer::default(),
+        ));
+        let script_ctx = InspectorScriptCtx {
+            is_editing: true,
+            is_play_paused: false,
+            is_2d_mode: true,
+            snapshots: &[],
+        };
+
+        // Negative case: entity without SpriteRenderer yields no SpriteRendererCard.
+        let mut tree_empty = UiTree::new();
+        let root_empty = tree_empty.create_root().expect("Root must be created");
+        let mut bus_empty = ActionBus::new();
+        {
+            let mut scope = UiScope::new(&mut tree_empty, root_empty);
+            render_inspector_cards(
+                &mut scope,
+                plain_2d,
+                &world,
+                Some(&script_ctx),
+                None,
+                &mut bus_empty,
+            );
+        }
+        assert!(tree_empty.find_node_by_name("SpriteRendererCard").is_none());
+        assert!(bus_empty.drain().next().is_none());
+
+        // Positive delete case: primary-slot SpriteRenderer delete button emits RemoveComponent.
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("Root must be created");
+        let mut bus = ActionBus::new();
+        tree.event_state.frame_clicked_tag = Some(UiScope::action_tag("SpriteRenderer"));
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            render_inspector_cards(
+                &mut scope,
+                sprite_ent,
+                &world,
+                Some(&script_ctx),
+                None,
+                &mut bus,
+            );
+        }
+        let emitted: Vec<_> = bus.drain().collect();
+        assert!(
+            matches!(
+                emitted.as_slice(),
+                [EngineUiAction::RemoveComponent(ent, "SpriteRenderer")] if *ent == sprite_ent
+            ),
+            "Clicking delete on primary-slot SpriteRenderer must emit RemoveComponent"
+        );
     }
 }
