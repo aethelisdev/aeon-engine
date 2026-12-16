@@ -16,6 +16,7 @@ pub mod registry;
 pub mod serialization;
 pub mod spawning;
 pub mod streaming;
+pub mod ui_migration;
 
 pub use asset_spawning::{spawn_model_from_path, spawn_parsed_model_at, spawn_sprite_from_path};
 pub use autosave::{
@@ -46,3 +47,4 @@ pub use spawning::{
 pub use streaming::{
     RuntimeStreamingManager, StreamingStepReport, bind_entity_assets_from_binding,
 };
+pub use ui_migration::{UiAssetMigrationError, UiAssetMigrator};
