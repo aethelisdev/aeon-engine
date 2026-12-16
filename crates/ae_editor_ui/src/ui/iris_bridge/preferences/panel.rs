@@ -36,6 +36,20 @@ pub const SIDEBAR_TABS: [(&str, u8); 12] = [
     ("Experimental", 8),
 ];
 
+/// Sidebar tabs descriptor list for 2D editor mode: omits 3D-only `Graphics` and `Navigation`.
+pub const SIDEBAR_TABS_2D: [(&str, u8); 10] = [
+    ("General", 0),
+    ("Editor", 2),
+    ("Input", 7),
+    ("Keymap", 4),
+    ("System", 5),
+    ("Add-ons", 6),
+    ("Modules", 9),
+    ("Scripting", 10),
+    ("Physics 2D", 11),
+    ("Experimental", 8),
+];
+
 /// Renders the complete body of the preferences panel (sidebar tabs, divider, autonomous scrollable content area).
 pub fn build_preferences_view(
     body: &mut UiScope<'_>,
@@ -44,6 +58,9 @@ pub fn build_preferences_view(
     zoom_factor: f32,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
+    if frame.is_2d_mode && (state.tab == 1 || state.tab == 3) {
+        state.tab = 0;
+    }
     body.container_named(
         "PrefSidebarContainer",
         Style::new()
@@ -51,7 +68,15 @@ pub fn build_preferences_view(
             .width(SIDEBAR_WIDTH)
             .flex_shrink(0.0),
         |sb| {
-            sb.sidebar_tabs(&SIDEBAR_TABS, &mut state.tab, Some(PREF_TAG_CONTENT_VIEW));
+            sb.sidebar_tabs(
+                if frame.is_2d_mode {
+                    &SIDEBAR_TABS_2D
+                } else {
+                    &SIDEBAR_TABS
+                },
+                &mut state.tab,
+                Some(PREF_TAG_CONTENT_VIEW),
+            );
         },
     );
     body.vertical_divider_fill_themed();
@@ -112,7 +137,7 @@ fn render_active_preferences_tab(
             |s, _bus, cfg| build_navigation_tab(s, cfg),
             |bus, updated| bus.emit(EngineUiAction::UpdateEditorConfig(updated)),
         ),
-        4 => build_keymap_tab(scroll_col),
+        4 => build_keymap_tab_for_mode(scroll_col, frame.is_2d_mode),
         5 => build_system_tab(scroll_col),
         6 => build_addons_tab(scroll_col),
         7 => scroll_col.edit_with_state(
@@ -122,7 +147,12 @@ fn render_active_preferences_tab(
             |bus, updated| bus.emit(EngineUiAction::UpdateEditorConfig(updated)),
         ),
         8 => build_experimental_tab(scroll_col),
-        9 => build_modules_tab(scroll_col, frame.enabled_modules, action_bus),
+        9 => build_modules_tab_for_mode(
+            scroll_col,
+            frame.enabled_modules,
+            frame.is_2d_mode,
+            action_bus,
+        ),
         10 => build_scripting_tab(
             scroll_col,
             frame.scripting.wasm_vm_preference,

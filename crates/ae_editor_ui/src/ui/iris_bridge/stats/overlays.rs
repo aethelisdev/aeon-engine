@@ -16,10 +16,12 @@ use irisui::workbench::ActionBus;
 pub struct ViewportOverlaySettings {
     /// Whether triangle wireframe shading mode is active in the 3D viewport.
     pub wireframe_enabled: bool,
-    /// Whether the world floor grid overlay is drawn in 3D Edit mode.
+    /// Whether the world floor / XY grid overlay is drawn in Edit mode.
     pub grid_enabled: bool,
     /// Whether all scene collider wireframes are shown (`false` draws selected entities only).
     pub show_all_colliders: bool,
+    /// When `true`, hides 3D-only wireframe shading toggle in the Stats panel.
+    pub is_2d_mode: bool,
 }
 
 /// Builds the Viewport Overlays section inside the declarative stats card.
@@ -32,13 +34,15 @@ pub fn build_viewport_overlays_content(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     scope.container(Style::new().flex_col().gap(6.0), |s| {
-        s.add(
-            Checkbox::new("🕸 Wireframe Mode (Edges)", overlays.wireframe_enabled)
-                .tag(STATS_TAG_TOGGLE_WIREFRAME),
-        )
-        .on_click(|| {
-            action_bus.emit(EngineUiAction::SetWireframe(!overlays.wireframe_enabled));
-        });
+        if !overlays.is_2d_mode {
+            s.add(
+                Checkbox::new("🕸 Wireframe Mode (Edges)", overlays.wireframe_enabled)
+                    .tag(STATS_TAG_TOGGLE_WIREFRAME),
+            )
+            .on_click(|| {
+                action_bus.emit(EngineUiAction::SetWireframe(!overlays.wireframe_enabled));
+            });
+        }
 
         s.add(Checkbox::new("🔲 Show Grid", overlays.grid_enabled).tag(STATS_TAG_TOGGLE_GRID))
             .on_click(|| {

@@ -119,16 +119,98 @@ const KEYMAP_GROUPS: [KeymapGroup; 4] = [
     },
 ];
 
-/// Builds the Keymap preferences tab content declaratively using [`UiScope`].
-pub fn build_keymap_tab(scope: &mut UiScope<'_>) {
+const KEYMAP_GROUPS_2D: [KeymapGroup; 3] = [
+    KeymapGroup {
+        title: "🎮  2D Viewport Navigation",
+        shortcuts: &[
+            (
+                "Pan View",
+                "MMB / RMB Drag",
+                "Translate 2D orthographic camera horizontally and vertically.",
+            ),
+            (
+                "Zoom View",
+                "Scroll Wheel",
+                "Zoom 2D orthographic viewport scale in or out.",
+            ),
+            (
+                "Focus Selected",
+                "F",
+                "Center 2D viewport camera on the selected entity.",
+            ),
+        ],
+    },
+    KeymapGroup {
+        title: "✨  Scene Editing & History",
+        shortcuts: &[
+            ("Undo", "Ctrl + Z", "Revert last scene or transform action."),
+            (
+                "Redo",
+                "Ctrl + Y / Ctrl + Shift + Z",
+                "Re-apply previously reverted action.",
+            ),
+            (
+                "Save Scene",
+                "Ctrl + S",
+                "Save active scene hierarchy to disk.",
+            ),
+            (
+                "Delete Entity",
+                "Delete",
+                "Remove selected entity from active ECS world.",
+            ),
+            (
+                "Rename Entity",
+                "F2",
+                "Focus inline name text edit in Hierarchy panel.",
+            ),
+            (
+                "Duplicate Entity",
+                "Ctrl + D",
+                "Clone selected entity with its components and transforms.",
+            ),
+        ],
+    },
+    KeymapGroup {
+        title: "🪟  Workspace & View Toggles",
+        shortcuts: &[
+            (
+                "Toggle Preferences",
+                "Ctrl + ,",
+                "Open or dismiss the Preferences dialog.",
+            ),
+            (
+                "Toggle Grid",
+                "Shift + G",
+                "Show or hide the 2D XY viewport grid.",
+            ),
+        ],
+    },
+];
+
+/// Builds the Keymap preferences tab content declaratively for either 2D or 3D editor mode.
+pub fn build_keymap_tab_for_mode(scope: &mut UiScope<'_>, is_2d_mode: bool) {
     scope.section_heading(
         "⌨  Keymap & Shortcuts",
-        "Essential keyboard shortcuts, transform hotkeys, and viewport navigation gestures.",
+        if is_2d_mode {
+            "Essential keyboard shortcuts and 2D viewport navigation gestures."
+        } else {
+            "Essential keyboard shortcuts, transform hotkeys, and viewport navigation gestures."
+        },
     );
 
-    for group in &KEYMAP_GROUPS {
+    for group in if is_2d_mode {
+        &KEYMAP_GROUPS_2D[..]
+    } else {
+        &KEYMAP_GROUPS[..]
+    } {
         render_keymap_group(scope, group);
     }
+}
+
+/// Builds the Keymap preferences tab content declaratively using [`UiScope`].
+pub fn build_keymap_tab(scope: &mut UiScope<'_>) {
+    build_keymap_tab_for_mode(scope, false);
 }
 
 fn render_keymap_group(scope: &mut UiScope<'_>, group: &KeymapGroup) {

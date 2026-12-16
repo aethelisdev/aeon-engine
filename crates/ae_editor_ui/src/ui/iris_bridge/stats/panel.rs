@@ -7,7 +7,7 @@
 //! individual telemetry cards purely using [`UiScope`] and percentage-flex cards.
 
 use super::cpu_breakdown::{build_cpu_breakdown_content, update_cpu_breakdown_texts};
-use super::gpu_breakdown::{build_gpu_breakdown_content, update_gpu_breakdown_texts};
+use super::gpu_breakdown::{build_gpu_breakdown_content_for_mode, update_gpu_breakdown_texts};
 use super::graph::{build_frame_pacing_content, refresh_live_oscilloscope};
 use super::metrics::{
     build_scene_geometry_content, build_vram_breakdown_content, update_scene_geometry_texts,
@@ -38,6 +38,7 @@ impl StatsPanelState {
                 wireframe_enabled: ctx.data.editor_state.wireframe_enabled,
                 grid_enabled: ctx.data.editor_state.grid_enabled,
                 show_all_colliders: ctx.data.editor_state.show_all_colliders,
+                is_2d_mode: ctx.data.is_2d_mode,
             },
             ctx.action_bus,
         );
@@ -105,23 +106,26 @@ pub fn build_stats_panel(
             build_script_budget_content(card_scope, script_budget);
         });
         vp_scope.telemetry_card("⚡", "GPU Render Passes", |card_scope| {
-            build_gpu_breakdown_content(
+            build_gpu_breakdown_content_for_mode(
                 card_scope,
                 &telemetry.pass_recording_timings,
                 &telemetry.gpu_timings,
                 gpu_adapter_name,
                 gpu_backend,
+                overlays.is_2d_mode,
             );
         });
-        vp_scope.telemetry_card("📐", "Scene & Geometry Metrics", |card_scope| {
-            build_scene_geometry_content(
-                card_scope,
-                &telemetry.draw_call_stats,
-                telemetry.render_triangles,
-                telemetry.render_vertices,
-                active_entities_count,
-            );
-        });
+        if !overlays.is_2d_mode {
+            vp_scope.telemetry_card("📐", "Scene & Geometry Metrics", |card_scope| {
+                build_scene_geometry_content(
+                    card_scope,
+                    &telemetry.draw_call_stats,
+                    telemetry.render_triangles,
+                    telemetry.render_vertices,
+                    active_entities_count,
+                );
+            });
+        }
         vp_scope.telemetry_card("💾", "Video RAM & Memory Allocations", |card_scope| {
             build_vram_breakdown_content(card_scope, &telemetry.vram_stats);
         });

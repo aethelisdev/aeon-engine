@@ -701,3 +701,43 @@ fn test_preferences_stage5_post_processing_sliders_and_conditional_bloom() {
     assert!((gs.bloom_clamp_max - 74.0).abs() < 1e-4);
     assert!((gs.bloom_tint[0] - 1.1).abs() < 1e-4);
 }
+
+#[test]
+fn test_preferences_2d_hides_3d_tabs_modules_and_clamps_stale_tab() {
+    use super::panel::SIDEBAR_TABS_2D;
+    assert!(
+        !SIDEBAR_TABS_2D
+            .iter()
+            .any(|&(l, _)| l == "Graphics" || l == "Navigation")
+    );
+    assert!(SIDEBAR_TABS_2D.iter().any(|&(l, _)| l == "Physics 2D"));
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("Root");
+    let enabled = HashSet::new();
+    let mut bus = ActionBus::new();
+    super::tabs::build_modules_tab_for_mode(
+        &mut UiScope::new(&mut tree, root),
+        &enabled,
+        true,
+        &mut bus,
+    );
+    let labels: Vec<&str> = tree.iter().filter_map(|(_, n)| n.text.as_deref()).collect();
+    assert!(!labels.contains(&"3D Render"));
+    assert!(labels.contains(&"2D Render"));
+
+    let mut tree_3d = UiTree::new();
+    let root_3d = tree_3d.create_root().expect("Root3D");
+    super::tabs::build_modules_tab_for_mode(
+        &mut UiScope::new(&mut tree_3d, root_3d),
+        &enabled,
+        false,
+        &mut bus,
+    );
+    let labels_3d: Vec<&str> = tree_3d
+        .iter()
+        .filter_map(|(_, n)| n.text.as_deref())
+        .collect();
+    assert!(labels_3d.contains(&"3D Render"));
+    assert!(labels_3d.contains(&"2D Render"));
+}

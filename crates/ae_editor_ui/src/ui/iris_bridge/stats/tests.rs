@@ -69,6 +69,7 @@ fn test_build_stats_panel_declarative_structure() {
                     wireframe_enabled: true,
                     grid_enabled: false,
                     show_all_colliders: false,
+                    is_2d_mode: false,
                 },
                 &mut bus,
             );
@@ -135,6 +136,7 @@ fn test_stats_panel_state_ring_buffer_snapshot_and_live_text_refresh() {
             wireframe_enabled: false,
             grid_enabled: true,
             show_all_colliders: false,
+            is_2d_mode: false,
         },
         &mut bus,
     );
@@ -215,6 +217,7 @@ fn test_stats_panel_declarative_action_bus_emission() {
             wireframe_enabled: true,
             grid_enabled: false,
             show_all_colliders: false,
+            is_2d_mode: false,
         },
         &mut initial_bus,
     );
@@ -232,6 +235,7 @@ fn test_stats_panel_declarative_action_bus_emission() {
             wireframe_enabled: true,
             grid_enabled: false,
             show_all_colliders: false,
+            is_2d_mode: false,
         },
         &mut clicked_bus,
     );
@@ -252,6 +256,7 @@ fn test_stats_panel_declarative_action_bus_emission() {
             wireframe_enabled: true,
             grid_enabled: false,
             show_all_colliders: false,
+            is_2d_mode: false,
         },
         &mut colliders_bus,
     );
@@ -301,6 +306,7 @@ fn test_stats_script_breakdown_renders_per_file_and_updates_in_place() {
             wireframe_enabled: false,
             grid_enabled: true,
             show_all_colliders: false,
+            is_2d_mode: false,
         },
         &mut bus,
     );
@@ -346,4 +352,31 @@ fn test_stats_script_breakdown_renders_per_file_and_updates_in_place() {
             .and_then(|n| n.text.as_deref()),
         Some("0")
     );
+}
+
+#[test]
+fn test_stats_panel_2d_hides_wireframe_and_3d_passes_while_keeping_show_grid() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root must exist");
+    let telemetry = EditorTelemetrySnapshot::default();
+    let mut bus = ActionBus::new();
+
+    build_stats_panel(
+        &mut UiScope::new(&mut tree, root),
+        &telemetry,
+        &ScriptBudgetSnapshot::default(),
+        ("MockGPU", "Vulkan"),
+        5,
+        ViewportOverlaySettings {
+            wireframe_enabled: false,
+            grid_enabled: true,
+            show_all_colliders: true,
+            is_2d_mode: true,
+        },
+        &mut bus,
+    );
+
+    assert!(tree.node_tagged(STATS_TAG_TOGGLE_WIREFRAME).is_none());
+    assert!(tree.node_tagged(STATS_TAG_TOGGLE_GRID).is_some());
+    assert!(tree.node_tagged(STATS_TAG_TOGGLE_COLLIDERS).is_some());
 }

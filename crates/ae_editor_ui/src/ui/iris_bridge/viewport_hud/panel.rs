@@ -282,7 +282,8 @@ mod tests {
         let tags: Vec<u64> = tree.iter().map(|(_, n)| n.tag).collect();
         assert!(!tags.contains(&TAG_VIEWPORT_CAMERA_MODE));
         assert!(!tags.contains(&TAG_VIEWPORT_SHADING_MODE));
-        assert!(tags.contains(&TAG_GIZMO_TRANSLATE));
+        assert!(!tags.contains(&TAG_GIZMO_TRANSLATE));
+        assert!(tags.contains(&crate::ui::iris_bridge::viewport_hud::TAG_SNAP_GRID_TOGGLE));
         assert!(!tags.contains(&TAG_COMPASS_CANVAS));
         assert!(!tags.contains(&TAG_CAMERA_HUD));
     }

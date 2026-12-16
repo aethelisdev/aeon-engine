@@ -33,6 +33,26 @@ pub fn build_gpu_breakdown_content(
     gpu_adapter_name: &str,
     gpu_backend: &str,
 ) {
+    build_gpu_breakdown_content_for_mode(
+        scope,
+        pass_recording_timings,
+        gpu_timings,
+        gpu_adapter_name,
+        gpu_backend,
+        false,
+    );
+}
+
+/// Builds the Render Pass breakdown filtered for 2D mode (omitting 3D Shadow/Post-Process/Pre-Pass rows)
+/// while keeping 3D mode complete.
+pub fn build_gpu_breakdown_content_for_mode(
+    scope: &mut UiScope<'_>,
+    pass_recording_timings: &RenderPassRecordingTimings,
+    gpu_timings: &GpuPassExecutionTimings,
+    gpu_adapter_name: &str,
+    gpu_backend: &str,
+    is_2d_mode: bool,
+) {
     build_gpu_breakdown_with_total(
         scope,
         pass_recording_timings,
@@ -40,6 +60,7 @@ pub fn build_gpu_breakdown_content(
         total_record_ms(pass_recording_timings),
         gpu_adapter_name,
         gpu_backend,
+        is_2d_mode,
     );
 }
 
@@ -50,61 +71,90 @@ fn build_gpu_breakdown_with_total(
     total_ms: f32,
     adapter: &str,
     backend: &str,
+    is_2d_mode: bool,
 ) {
     scope.container(Style::new().flex_col().gap(4.0), |s| {
         build_gpu_device_row(s, adapter, backend);
 
-        s.segmented_bar(&[
-            (
-                rec.shadow_pass_record_ms / total_ms,
-                Color::rgba(0.96, 0.57, 0.12, 1.0),
-            ),
-            (
-                rec.main_opaque_pass_record_ms / total_ms,
-                Color::rgba(0.35, 0.51, 0.94, 1.0),
-            ),
-            (
-                rec.post_process_pass_record_ms / total_ms,
-                Color::rgba(0.86, 0.35, 0.67, 1.0),
-            ),
-            (
-                rec.ui_pass_record_ms / total_ms,
-                Color::rgba(0.86, 0.71, 0.20, 1.0),
-            ),
-        ]);
-
-        [
-            (
-                "Shadow Pass Record",
-                rec.shadow_pass_record_ms,
-                Color::rgba(0.96, 0.57, 0.12, 1.0),
-                STATS_TAG_GPU_SHADOW,
-            ),
-            (
-                "Main Forward Record",
-                rec.main_opaque_pass_record_ms,
-                Color::rgba(0.35, 0.51, 0.94, 1.0),
-                STATS_TAG_GPU_FORWARD,
-            ),
-            (
-                "Post-Process Record",
-                rec.post_process_pass_record_ms,
-                Color::rgba(0.86, 0.35, 0.67, 1.0),
-                STATS_TAG_GPU_POST,
-            ),
-            (
-                "UI Composite Record",
-                rec.ui_pass_record_ms,
-                Color::rgba(0.86, 0.71, 0.20, 1.0),
-                STATS_TAG_GPU_UI,
-            ),
-        ]
-        .iter()
-        .for_each(|&(name, val, col, tag)| build_timing_row_tagged(s, name, val, col, tag));
+        if is_2d_mode {
+            s.segmented_bar(&[
+                (
+                    rec.main_opaque_pass_record_ms / total_ms,
+                    Color::rgba(0.35, 0.51, 0.94, 1.0),
+                ),
+                (
+                    rec.ui_pass_record_ms / total_ms,
+                    Color::rgba(0.86, 0.71, 0.20, 1.0),
+                ),
+            ]);
+            [
+                (
+                    "2D Viewport Record",
+                    rec.main_opaque_pass_record_ms,
+                    Color::rgba(0.35, 0.51, 0.94, 1.0),
+                    STATS_TAG_GPU_FORWARD,
+                ),
+                (
+                    "UI Composite Record",
+                    rec.ui_pass_record_ms,
+                    Color::rgba(0.86, 0.71, 0.20, 1.0),
+                    STATS_TAG_GPU_UI,
+                ),
+            ]
+            .iter()
+            .for_each(|&(name, val, col, tag)| build_timing_row_tagged(s, name, val, col, tag));
+        } else {
+            s.segmented_bar(&[
+                (
+                    rec.shadow_pass_record_ms / total_ms,
+                    Color::rgba(0.96, 0.57, 0.12, 1.0),
+                ),
+                (
+                    rec.main_opaque_pass_record_ms / total_ms,
+                    Color::rgba(0.35, 0.51, 0.94, 1.0),
+                ),
+                (
+                    rec.post_process_pass_record_ms / total_ms,
+                    Color::rgba(0.86, 0.35, 0.67, 1.0),
+                ),
+                (
+                    rec.ui_pass_record_ms / total_ms,
+                    Color::rgba(0.86, 0.71, 0.20, 1.0),
+                ),
+            ]);
+            [
+                (
+                    "Shadow Pass Record",
+                    rec.shadow_pass_record_ms,
+                    Color::rgba(0.96, 0.57, 0.12, 1.0),
+                    STATS_TAG_GPU_SHADOW,
+                ),
+                (
+                    "Main Forward Record",
+                    rec.main_opaque_pass_record_ms,
+                    Color::rgba(0.35, 0.51, 0.94, 1.0),
+                    STATS_TAG_GPU_FORWARD,
+                ),
+                (
+                    "Post-Process Record",
+                    rec.post_process_pass_record_ms,
+                    Color::rgba(0.86, 0.35, 0.67, 1.0),
+                    STATS_TAG_GPU_POST,
+                ),
+                (
+                    "UI Composite Record",
+                    rec.ui_pass_record_ms,
+                    Color::rgba(0.86, 0.71, 0.20, 1.0),
+                    STATS_TAG_GPU_UI,
+                ),
+            ]
+            .iter()
+            .for_each(|&(name, val, col, tag)| build_timing_row_tagged(s, name, val, col, tag));
+        }
 
         build_gpu_total_row(s, "Total Command Recording:", total_ms, STATS_TAG_GPU_TOTAL);
 
-        s.when(gpu.supported, |hw| {
+        s.when(gpu.supported && !is_2d_mode, |hw| {
             hw.divider(Color::rgba(0.18, 0.20, 0.24, 0.9));
             [
                 (

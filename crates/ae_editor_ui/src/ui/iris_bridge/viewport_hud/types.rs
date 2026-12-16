@@ -255,13 +255,17 @@ pub fn toolbar_total_width(
     debug_view: ae_renderer::graphics_settings::PbrDebugView,
     is_2d: bool,
 ) -> f32 {
-    view_modes_group_width(camera, wireframe_enabled, debug_view, is_2d)
-        + 8.0
-        + 140.0
-        + 8.0
-        + 32.0
-        + 8.0
-        + 84.0
+    if is_2d {
+        view_modes_group_width(camera, wireframe_enabled, debug_view, true) + 8.0 + 84.0
+    } else {
+        view_modes_group_width(camera, wireframe_enabled, debug_view, false)
+            + 8.0
+            + 140.0
+            + 8.0
+            + 32.0
+            + 8.0
+            + 84.0
+    }
 }
 
 #[cfg(test)]

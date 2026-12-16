@@ -215,17 +215,19 @@ pub fn build_viewport_toolbar(
                 is_2d,
                 action_bus,
             );
-            build_gizmo_group(tb, editor_state.gizmo_mode, action_bus);
-            tb.toggle_tool_tagged(
-                editor_state.gizmo_space == GizmoSpace::Local,
-                if editor_state.gizmo_space == GizmoSpace::Local {
-                    ICON_LOCAL
-                } else {
-                    ICON_WORLD
-                },
-                TAG_GIZMO_SPACE_TOGGLE,
-            )
-            .on_click(|| action_bus.emit(EngineUiAction::ToggleGizmoSpace));
+            if !is_2d {
+                build_gizmo_group(tb, editor_state.gizmo_mode, action_bus);
+                tb.toggle_tool_tagged(
+                    editor_state.gizmo_space == GizmoSpace::Local,
+                    if editor_state.gizmo_space == GizmoSpace::Local {
+                        ICON_LOCAL
+                    } else {
+                        ICON_WORLD
+                    },
+                    TAG_GIZMO_SPACE_TOGGLE,
+                )
+                .on_click(|| action_bus.emit(EngineUiAction::ToggleGizmoSpace));
+            }
             build_snapping_group(tb, snapping, action_bus);
         });
 }

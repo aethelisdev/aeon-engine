@@ -59,10 +59,12 @@ const MODULES: [ModuleCardData; 5] = [
     },
 ];
 
-/// Builds the System Modules preferences tab content declaratively using [`UiScope`].
-pub fn build_modules_tab(
+/// Builds the System Modules preferences tab content declaratively using [`UiScope`],
+/// omitting the 3D Render card when `is_2d_mode` is `true`.
+pub fn build_modules_tab_for_mode(
     scope: &mut UiScope<'_>,
     enabled_modules: &HashSet<EngineModule>,
+    is_2d_mode: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     scope.section_heading(
@@ -70,7 +72,10 @@ pub fn build_modules_tab(
         "Enable or disable core systems to optimize performance or isolate systems. Disabled modules consume zero background CPU/GPU cycles.",
     );
 
-    for card_data in &MODULES {
+    for card_data in MODULES
+        .iter()
+        .filter(|m| !is_2d_mode || m.module != EngineModule::Render)
+    {
         scope.with_id(card_data.name, |mod_scope| {
             mod_scope.container_named(
                 "ModuleCard",
@@ -159,4 +164,13 @@ pub fn build_modules_tab(
             );
         });
     }
+}
+
+/// Builds the System Modules preferences tab content declaratively using [`UiScope`].
+pub fn build_modules_tab(
+    scope: &mut UiScope<'_>,
+    enabled_modules: &HashSet<EngineModule>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    build_modules_tab_for_mode(scope, enabled_modules, false, action_bus);
 }
