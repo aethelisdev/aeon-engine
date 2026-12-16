@@ -37,15 +37,8 @@ impl GameState for InGamePauseState {
         ctx.commands.spawn_with(|w| {
             w.spawn((
                 PauseMenuUiTag,
-                UiElement {
-                    anchor: UiAnchor::Center,
-                    offset: [0.0, -80.0],
-                    size: [240.0, 40.0],
-                    pivot: [0.5, 0.5],
-                    z_index: 50,
-                    alpha: 1.0,
-                    visible: true,
-                },
+                UiElement::from_anchor(UiAnchor::Center, [0.0, -80.0], [240.0, 40.0])
+                    .with_z_index(50),
                 UiText::new("GAME PAUSED", 26.0)
                     .with_color([1.0, 1.0, 1.0, 1.0])
                     .with_alignment(UiTextAlignment::Center),
@@ -55,15 +48,8 @@ impl GameState for InGamePauseState {
         ctx.commands.spawn_with(|w| {
             w.spawn((
                 PauseMenuUiTag,
-                UiElement {
-                    anchor: UiAnchor::Center,
-                    offset: [0.0, -15.0],
-                    size: [180.0, 36.0],
-                    pivot: [0.5, 0.5],
-                    z_index: 50,
-                    alpha: 1.0,
-                    visible: true,
-                },
+                UiElement::from_anchor(UiAnchor::Center, [0.0, -15.0], [180.0, 36.0])
+                    .with_z_index(50),
                 UiButton::new("Resume"),
             ))
         });
@@ -71,15 +57,8 @@ impl GameState for InGamePauseState {
         ctx.commands.spawn_with(|w| {
             w.spawn((
                 PauseMenuUiTag,
-                UiElement {
-                    anchor: UiAnchor::Center,
-                    offset: [0.0, 35.0],
-                    size: [180.0, 36.0],
-                    pivot: [0.5, 0.5],
-                    z_index: 50,
-                    alpha: 1.0,
-                    visible: true,
-                },
+                UiElement::from_anchor(UiAnchor::Center, [0.0, 35.0], [180.0, 36.0])
+                    .with_z_index(50),
                 UiButton::new("Exit to Editor"),
             ))
         });

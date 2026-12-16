@@ -27,11 +27,15 @@ fn mix_hash(acc: &mut u64, val: u64) {
 fn hash_ui_element_layout(acc: &mut u64, elem: &UiElement) {
     mix_hash(acc, u64::from(elem.visible));
     mix_hash(acc, elem.z_index as i64 as u64);
-    mix_hash(acc, elem.anchor as u64);
-    mix_hash(acc, u64::from(elem.offset[0].to_bits()));
-    mix_hash(acc, u64::from(elem.offset[1].to_bits()));
-    mix_hash(acc, u64::from(elem.size[0].to_bits()));
-    mix_hash(acc, u64::from(elem.size[1].to_bits()));
+    mix_hash(acc, u64::from(elem.ignore_layout));
+    mix_hash(acc, u64::from(elem.anchor_min[0].to_bits()));
+    mix_hash(acc, u64::from(elem.anchor_min[1].to_bits()));
+    mix_hash(acc, u64::from(elem.anchor_max[0].to_bits()));
+    mix_hash(acc, u64::from(elem.anchor_max[1].to_bits()));
+    mix_hash(acc, u64::from(elem.anchored_position[0].to_bits()));
+    mix_hash(acc, u64::from(elem.anchored_position[1].to_bits()));
+    mix_hash(acc, u64::from(elem.size_delta[0].to_bits()));
+    mix_hash(acc, u64::from(elem.size_delta[1].to_bits()));
 }
 
 /// Computes a deterministic 64-bit FNV-1a structural digest across active Play-mode UI entities

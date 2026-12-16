@@ -450,13 +450,7 @@ mod tests {
     fn test_ui_text_input_resolver() {
         let mut world = World::new();
         world.spawn((
-            UiElement {
-                anchor: UiAnchor::Center,
-                offset: [0.0, 0.0],
-                size: [180.0, 32.0],
-                z_index: 5,
-                ..Default::default()
-            },
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [180.0, 32.0]).with_z_index(5),
             UiTextInput {
                 text: "Player1".to_string(),
                 placeholder: "Enter name...".to_string(),
