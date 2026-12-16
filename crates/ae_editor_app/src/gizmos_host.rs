@@ -177,10 +177,18 @@ impl EditorGizmos {
     #[inline]
     pub fn interaction_targets_mut(
         &mut self,
-    ) -> (Option<&mut TransformGizmo>, Option<&mut Physics2DGizmoTool>) {
+    ) -> (
+        Option<&mut TransformGizmo>,
+        Option<&mut Gizmo2D>,
+        Option<&mut Physics2DGizmoTool>,
+    ) {
         match &mut self.mode {
-            EditorGizmosMode::Mode2D(g2d) => (None, Some(&mut g2d.physics_2d_handles)),
-            EditorGizmosMode::Mode3D(g3d) => (Some(&mut g3d.transform), None),
+            EditorGizmosMode::Mode2D(g2d) => (
+                None,
+                Some(&mut g2d.gizmo_2d),
+                Some(&mut g2d.physics_2d_handles),
+            ),
+            EditorGizmosMode::Mode3D(g3d) => (Some(&mut g3d.transform), None, None),
         }
     }
 

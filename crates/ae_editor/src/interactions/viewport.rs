@@ -14,10 +14,11 @@ pub struct CursorMoveParams<'a> {
     pub scale_factor: f32,
     pub is_edit_mode: bool,
     pub input: &'a InputManager,
+    pub gizmo_2d: Option<&'a mut ae_gizmos::Gizmo2D>,
     pub physics_2d_handles: Option<&'a mut ae_gizmos::Physics2DGizmoTool>,
 }
 
-/// Handles cursor movement events — delegates to mouse-look and gizmo/2D-handle drag.
+/// Handles cursor movement events — delegates to mouse-look, pan, and 2D/3D gizmo dragging.
 pub fn handle_cursor_moved(
     editor: &mut EditorState,
     camera: &mut ae_camera::Camera,
@@ -31,7 +32,8 @@ pub fn handle_cursor_moved(
         scale_factor,
         is_edit_mode,
         input,
-        physics_2d_handles,
+        mut gizmo_2d,
+        mut physics_2d_handles,
     } = params;
 
     let (x, y) = input.cursor_pos();
@@ -64,7 +66,7 @@ pub fn handle_cursor_moved(
         let (local_x, local_y, local_size) =
             map_window_to_viewport(x, y, window_size, last_viewport_rect, scale_factor);
         if editor.is_2d
-            && let Some(tool) = physics_2d_handles
+            && let Some(tool) = physics_2d_handles.as_deref_mut()
             && tool.is_dragging()
         {
             if let Some(world_xy) = super::physics_2d_handles::screen_to_world_2d_z0(
@@ -73,6 +75,20 @@ pub fn handle_cursor_moved(
                 let _ =
                     super::physics_2d_handles::apply_2d_handle_drag(world, editor, tool, world_xy);
             }
+            return;
+        }
+        if editor.is_2d
+            && let Some(g2d) = gizmo_2d.as_deref_mut()
+            && g2d.dragging
+        {
+            super::gizmo_2d::apply_gizmo_2d_drag(
+                editor,
+                camera,
+                g2d,
+                world,
+                local_size,
+                (local_x, local_y),
+            );
             return;
         }
         if let Some(gizmo_system) = gizmo_3d {
@@ -99,16 +115,34 @@ pub fn handle_cursor_moved(
         if is_inside_viewport {
             let (local_x, local_y, local_size) =
                 map_window_to_viewport(x, y, window_size, last_viewport_rect, scale_factor);
-            if editor.is_2d
-                && let Some(tool) = physics_2d_handles
-                && let Some(world_xy) = super::physics_2d_handles::screen_to_world_2d_z0(
-                    camera, local_size, local_x, local_y,
-                )
-            {
-                let pick_r =
-                    super::physics_2d_handles::ortho_handle_half_size(camera, local_size.1 as f32)
-                        * 1.6;
-                tool.update_hover(world_xy, pick_r);
+            if editor.is_2d {
+                let mut handle_hovered = false;
+                if let Some(tool) = physics_2d_handles.as_deref_mut()
+                    && let Some(world_xy) = super::physics_2d_handles::screen_to_world_2d_z0(
+                        camera, local_size, local_x, local_y,
+                    )
+                {
+                    let pick_r = super::physics_2d_handles::ortho_handle_half_size(
+                        camera,
+                        local_size.1 as f32,
+                    ) * 1.6;
+                    tool.update_hover(world_xy, pick_r);
+                    handle_hovered = tool.hovered_handle.is_some();
+                }
+                if let Some(g2d) = gizmo_2d.as_deref_mut() {
+                    if handle_hovered {
+                        g2d.hovered_axis = ae_gizmos::ActiveAxis2D::None;
+                    } else {
+                        super::gizmo_2d::update_gizmo_2d_hover(
+                            editor,
+                            camera,
+                            g2d,
+                            world,
+                            local_size,
+                            (local_x, local_y),
+                        );
+                    }
+                }
                 if let Some(g3d) = gizmo_3d.as_deref_mut() {
                     g3d.hovered_axis = ae_gizmos::ActiveAxis::None;
                 }
@@ -152,6 +186,9 @@ pub fn handle_cursor_moved(
             if let Some(tool) = physics_2d_handles {
                 tool.hovered_handle = None;
             }
+            if let Some(g2d) = gizmo_2d {
+                g2d.hovered_axis = ae_gizmos::ActiveAxis2D::None;
+            }
             if let Some(g3d) = gizmo_3d {
                 g3d.hovered_axis = ae_gizmos::ActiveAxis::None;
             }
@@ -170,6 +207,7 @@ pub struct MouseClickParams<'a> {
     pub input: &'a InputManager,
     pub button: ae_input::MouseButton,
     pub state: ae_input::ElementState,
+    pub gizmo_2d: Option<&'a mut ae_gizmos::Gizmo2D>,
     pub physics_2d_handles: Option<&'a mut ae_gizmos::Physics2DGizmoTool>,
 }
 
@@ -191,6 +229,7 @@ pub fn handle_mouse_click(
         input,
         button,
         state,
+        gizmo_2d,
         physics_2d_handles,
     } = params;
 
@@ -233,6 +272,7 @@ pub fn handle_mouse_click(
                     is_point_over_ui,
                     is_edit_mode,
                     input,
+                    gizmo_2d,
                     physics_2d_handles,
                 },
             );
@@ -248,6 +288,7 @@ pub fn handle_mouse_click(
                     scale_factor,
                     is_edit_mode,
                     input,
+                    gizmo_2d,
                     physics_2d_handles,
                 },
             );
@@ -280,6 +321,7 @@ pub fn should_pass_to_3d(
 pub fn handle_focus_lost(
     editor: &mut EditorState,
     gizmo_3d: Option<&mut ae_gizmos::TransformGizmo>,
+    gizmo_2d: Option<&mut ae_gizmos::Gizmo2D>,
     physics_2d_handles: Option<&mut ae_gizmos::Physics2DGizmoTool>,
     world: &mut ae_ecs::World,
 ) {
@@ -289,6 +331,9 @@ pub fn handle_focus_lost(
         }
         if let Some(g3d) = gizmo_3d {
             g3d.end_drag();
+        }
+        if let Some(g2d) = gizmo_2d {
+            g2d.end_drag();
         }
         if let Some(tool) = physics_2d_handles {
             tool.end_drag();

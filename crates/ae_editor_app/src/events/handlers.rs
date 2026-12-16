@@ -56,7 +56,7 @@ impl EditorSession {
             .as_2d()
             .is_some_and(|g| g.physics_2d_handles.is_dragging())
             && self.editor.gizmo_dragging;
-        let (gizmo_3d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
+        let (gizmo_3d, gizmo_2d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
         ae_editor::interactions::handle_cursor_moved(
             &mut self.editor,
             &mut self.render.camera,
@@ -68,6 +68,7 @@ impl EditorSession {
                 last_viewport_rect,
                 scale_factor,
                 is_edit_mode: self.window.mode == EngineMode::Edit,
+                gizmo_2d,
                 physics_2d_handles,
             },
         );
@@ -106,7 +107,7 @@ impl EditorSession {
             let is_point_over_ui = move |pos| ui_ref.wants_pointer_at(pos);
 
             let was_dragging = self.gizmos.is_any_dragging();
-            let (gizmo_3d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
+            let (gizmo_3d, gizmo_2d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
             ae_editor::interactions::handle_mouse_click(
                 &mut self.editor,
                 &self.render.camera,
@@ -122,6 +123,7 @@ impl EditorSession {
                     input: &self.core.input,
                     button,
                     state,
+                    gizmo_2d,
                     physics_2d_handles,
                 },
             );
@@ -183,10 +185,11 @@ impl EditorSession {
     pub fn handle_focus_change(&mut self, focused: bool) {
         if !focused {
             self.set_cursor_grab(false);
-            let (gizmo_3d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
+            let (gizmo_3d, gizmo_2d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
             ae_editor::interactions::handle_focus_lost(
                 &mut self.editor,
                 gizmo_3d,
+                gizmo_2d,
                 physics_2d_handles,
                 &mut self.core.world,
             );

@@ -32,10 +32,11 @@ pub struct LeftClickPressParams<'a> {
     pub is_point_over_ui: &'a dyn Fn([f32; 2]) -> bool,
     pub is_edit_mode: bool,
     pub input: &'a InputManager,
+    pub gizmo_2d: Option<&'a mut ae_gizmos::Gizmo2D>,
     pub physics_2d_handles: Option<&'a mut ae_gizmos::Physics2DGizmoTool>,
 }
 
-/// Handles left-click press in Edit Mode — initiates gizmo/2D-handle drag or entity selection.
+/// Handles left-click press in Edit Mode — initiates 2D/3D gizmo/handle drag or entity selection.
 pub fn on_left_click_pressed(
     editor: &mut EditorState,
     camera: &ae_camera::Camera,
@@ -51,6 +52,7 @@ pub fn on_left_click_pressed(
         is_point_over_ui,
         is_edit_mode,
         input,
+        gizmo_2d,
         physics_2d_handles,
     } = params;
 
@@ -100,6 +102,20 @@ pub fn on_left_click_pressed(
     }
 
     if !gizmo_drag_started
+        && editor.is_2d
+        && let Some(g2d) = gizmo_2d
+    {
+        gizmo_drag_started = super::gizmo_2d::begin_gizmo_2d_drag(
+            editor,
+            camera,
+            g2d,
+            world,
+            local_size,
+            (local_mx, local_my),
+        );
+    }
+
+    if !gizmo_drag_started
         && !editor.is_2d
         && let Some(gizmo_system) = gizmo_3d
         && let Some(&selected_ent) = editor.selected_entities.first()
@@ -132,38 +148,7 @@ pub fn on_left_click_pressed(
         if gizmo_system.dragging_active() {
             gizmo_drag_started = true;
             editor.gizmo_dragging = true;
-            editor.current_edit_snapshots.clear();
-            for &ent in &editor.selected_entities {
-                editor.current_edit_snapshots.insert(
-                    ent,
-                    crate::undo_redo::EntitySnapshot::capture_with_registry(
-                        world,
-                        ent,
-                        editor.component_registry,
-                    ),
-                );
-            }
-
-            editor.multi_start_positions.clear();
-            editor.multi_start_scales.clear();
-            editor.multi_start_rotations.clear();
-            for &ent in &editor.selected_entities {
-                if let Ok(p) = world.get_copied::<Position>(ent) {
-                    editor
-                        .multi_start_positions
-                        .insert(ent, cgmath::Vector3::new(p.x, p.y, p.z));
-                }
-                if let Ok(r) = world.get_copied::<Rotation>(ent) {
-                    editor
-                        .multi_start_rotations
-                        .insert(ent, cgmath::Quaternion::new(r.w, r.x, r.y, r.z));
-                }
-                if let Ok(s) = world.get_copied::<Scale>(ent) {
-                    editor
-                        .multi_start_scales
-                        .insert(ent, cgmath::Vector3::new(s.x, s.y, s.z));
-                }
-            }
+            super::gizmo_2d::capture_selected_start_transforms(editor, world);
             log::info!("Gizmo dragging started for entity: {:?}", selected_ent);
         }
     }
@@ -336,10 +321,11 @@ pub struct LeftClickReleaseParams<'a> {
     pub last_viewport_rect: ae_camera::ViewportRect,
     pub scale_factor: f32,
     pub is_edit_mode: bool,
+    pub gizmo_2d: Option<&'a mut ae_gizmos::Gizmo2D>,
     pub physics_2d_handles: Option<&'a mut ae_gizmos::Physics2DGizmoTool>,
 }
 
-/// Handles left-click release — finalizes gizmo/2D-handle drag and commits undo history.
+/// Handles left-click release — finalizes 2D/3D gizmo/handle drag and commits undo history.
 pub fn on_left_click_released(
     editor: &mut EditorState,
     camera: &ae_camera::Camera,
@@ -353,6 +339,7 @@ pub fn on_left_click_released(
         last_viewport_rect,
         scale_factor,
         is_edit_mode,
+        gizmo_2d,
         physics_2d_handles,
     } = params;
 
@@ -371,6 +358,16 @@ pub fn on_left_click_released(
                 }
             }
             tool.end_drag();
+            editor.gizmo_dragging = false;
+            return;
+        }
+        if let Some(g2d) = gizmo_2d
+            && g2d.dragging
+        {
+            if let Some(&sel) = editor.selected_entities.first() {
+                crate::history::commit_undo_history(editor, world, sel);
+            }
+            g2d.end_drag();
             editor.gizmo_dragging = false;
             return;
         }

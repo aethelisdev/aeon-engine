@@ -24,8 +24,12 @@ pub struct Gizmo2D {
     pub active_axis: ActiveAxis2D,
     /// Drag start pointer position in 2D world XY coordinates.
     pub drag_start_world: [f32; 2],
-    /// Drag start angle (`atan2`) relative to gizmo origin in radians for `Rotate` mode.
+    /// Drag start pointer angle (`atan2`) relative to gizmo origin in radians for `Rotate` mode.
     pub drag_start_angle_rad: f32,
+    /// Previous frame pointer angle (`atan2`) for wrap-free continuous `Rotate` accumulation.
+    pub drag_prev_angle_rad: f32,
+    /// Cumulative signed rotation angle delta in radians during an active `Rotate` drag.
+    pub drag_cumulative_angle_rad: f32,
     /// True while a 2D transform handle drag is in progress.
     pub dragging: bool,
 }
@@ -48,6 +52,8 @@ impl Gizmo2D {
             active_axis: ActiveAxis2D::None,
             drag_start_world: [0.0, 0.0],
             drag_start_angle_rad: 0.0,
+            drag_prev_angle_rad: 0.0,
+            drag_cumulative_angle_rad: 0.0,
             dragging: false,
         }
     }
@@ -94,6 +100,7 @@ impl Gizmo2D {
     pub fn end_drag(&mut self) {
         self.dragging = false;
         self.active_axis = ActiveAxis2D::None;
+        self.drag_cumulative_angle_rad = 0.0;
     }
 }
 

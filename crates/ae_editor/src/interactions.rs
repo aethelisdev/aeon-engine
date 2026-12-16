@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! 3D Viewport Interaction System — Modular input, raycast selection, gizmo dragging, and camera operations.
+//! Viewport Interaction System — Modular input, picking, 2D/3D gizmo dragging, and camera operations.
 
+pub mod gizmo_2d;
 pub mod gizmo_drag;
 pub mod physics_2d_handles;
 pub mod selection;
 pub mod viewport;
 
+pub use gizmo_2d::*;
 pub use gizmo_drag::*;
 pub use physics_2d_handles::*;
 pub use selection::*;

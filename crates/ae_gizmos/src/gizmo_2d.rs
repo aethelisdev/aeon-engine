@@ -7,6 +7,9 @@
 //! runtimes carry zero 3D gizmo overhead.
 
 pub mod core;
+pub mod drag;
+pub mod geometry;
+pub mod picking;
 pub mod types;
 
 pub use core::Gizmo2D;

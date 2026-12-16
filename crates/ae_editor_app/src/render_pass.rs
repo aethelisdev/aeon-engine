@@ -405,6 +405,14 @@ impl EditorSession {
                     ae_editor::interactions::ortho_handle_half_size(&self.render.camera, vp_h);
                 g2d.physics_2d_handles
                     .emit_overlay_lines(debug_lines, half_size, 0.02);
+                if let Some(metrics) = ae_editor::interactions::metrics_for_primary_entity(
+                    &self.core.world,
+                    sel,
+                    &self.render.camera,
+                    vp_h,
+                ) {
+                    g2d.gizmo_2d.emit_overlay_lines(&metrics, debug_lines);
+                }
             } else {
                 g2d.physics_2d_handles.clear_handles();
             }
