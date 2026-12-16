@@ -97,6 +97,8 @@ pub struct EditorSession {
     pub host_io: EditorHostIo,
     /// Scripting runtime backend selector, live WASM compiler watcher, and `$EDITOR` launcher.
     pub scripting: crate::scripting::EditorScriptingHost,
+    /// Shared OS clipboard (`arboard`) and UI audio/haptic feedback services (`U3.2b`).
+    pub ui_platform: ae_app::UiPlatformServices,
     /// Window input arbiter, profiling, active mode, cursor grab, and optional MCP server.
     pub window: EditorWindowState,
 }
@@ -114,6 +116,11 @@ impl EditorSession {
     /// Pushes a command onto editor Undo history.
     pub fn push_undo(&mut self, cmd: Command) {
         ae_editor::history::push_undo(&mut self.editor, cmd);
+    }
+
+    /// Borrows the injected desktop clipboard driver (`arboard`) for runtime UI inputs.
+    pub fn ui_clipboard_mut(&mut self) -> &mut dyn ae_ui_core::UiClipboard {
+        &mut self.ui_platform.clipboard
     }
 
     /// Asynchronously initializes WGPU rendering, Iris UI, starter 2D/3D scene, editor overlays,
@@ -227,6 +234,7 @@ impl EditorSession {
                 active_vfs: Some(active_vfs),
             },
             scripting,
+            ui_platform: ae_app::UiPlatformServices::new(),
             window: EditorWindowState {
                 winit_state: irisui::winit::WinitState::new(window.scale_factor()),
                 window,

@@ -75,6 +75,7 @@ impl EditorSession {
         }
 
         self.poll_async_export();
+        let _ = self.ui_platform.flush(&mut self.sim.audio_manager);
         self.window
             .profiler
             .end_ecs_with_fixed_ms(fixed_timings.fixed_script_ms);

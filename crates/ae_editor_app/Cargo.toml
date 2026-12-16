@@ -45,6 +45,7 @@ ae_animation = { path = "../ae_animation" }
 ae_animator = { workspace = true }
 ae_texture = { path = "../ae_texture" }
 ae_renderer = { path = "../ae_renderer" }
+ae_ui_core = { workspace = true }
 ae_uidesign = { path = "../ae_uidesign" }
 ae_editor = { path = "../ae_editor" }
 ae_editor_ui = { path = "../ae_editor_ui" }
@@ -54,6 +55,9 @@ ae_mcp = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3.0"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ae_app = { workspace = true, features = ["ui-clipboard-os"] }
 
 [target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
 jemallocator = "0.5"
