@@ -119,3 +119,35 @@ fn test_ui_prefab_instance_link_override_and_slot_crud() {
     assert!(link.unbind_slot("icon"));
     assert!(link.slot_bindings.is_empty());
 }
+
+#[test]
+fn test_atomic_spinbox_and_radio_toggle_schemas_enforce_bounds_and_serde() {
+    let mut spin = UiSpinBox::new(10.0, 20.0, 12.0, 2.5);
+    spin.decimal_places = 1;
+    spin.prefix = "$".to_string();
+    spin.suffix = " USD".to_string();
+    assert_eq!(spin.formatted_value(), "$12.0 USD");
+    assert!(spin.step_by(2));
+    assert!((spin.value - 17.0).abs() < 1e-4);
+    // Rejects NaN and clamps upper bound safely
+    assert!(!spin.set_value_clamped(f32::NAN));
+    assert!(spin.set_value_clamped(999.0));
+    assert!((spin.value - 20.0).abs() < 1e-4);
+
+    // Inverted bounds + negative step normalize deterministically
+    let mut wrapped = UiSpinBox::new(5.0, 1.0, 1.0, -2.0);
+    wrapped.wrap = true;
+    assert!((wrapped.min - 1.0).abs() < 1e-4);
+    assert!((wrapped.max - 5.0).abs() < 1e-4);
+    assert!(wrapped.step_by(-1));
+
+    let group = UiToggleGroup::radio("Difficulty");
+    assert!(!group.allow_switch_off);
+    assert!(!group.multi_select);
+    let opt = UiRadioOption::new("Hard", "hard")
+        .with_group(crate::EntityGuid(99))
+        .selected(true);
+    let encoded = serde_json::to_string(&opt).expect("serialize option");
+    let decoded: UiRadioOption = serde_json::from_str(&encoded).expect("deserialize option");
+    assert_eq!(decoded, opt);
+}

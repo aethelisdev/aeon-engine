@@ -3,6 +3,7 @@
 
 //! Universal UI ECS components, anchoring, layout constraints, prefab links, and asset headers.
 
+pub mod atomic_controls;
 pub mod canvas;
 pub mod element;
 pub mod prefab_link;
@@ -10,6 +11,8 @@ pub mod schema;
 #[cfg(test)]
 mod tests;
 pub mod widgets;
+
+pub use atomic_controls::{UiRadioOption, UiSpinBox, UiToggleGroup};
 
 pub use canvas::{
     UiCanvas, UiCanvasGroup, UiCanvasRenderMode, UiCanvasScaleMode, UiLayoutDirection, UiSafeArea,
