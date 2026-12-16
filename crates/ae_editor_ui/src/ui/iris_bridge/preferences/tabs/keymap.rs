@@ -47,17 +47,22 @@ const KEYMAP_GROUPS: [KeymapGroup; 4] = [
     KeymapGroup {
         title: "📐  Transform Gizmos",
         shortcuts: &[
+            (
+                "Hand / Pan Tool",
+                "H",
+                "Activate Hand pan mode (LMB drags viewport parallel to camera plane).",
+            ),
+            (
+                "Select Mode",
+                "Q",
+                "Activate entity box selection cursor mode.",
+            ),
             ("Translate Mode", "W", "Activate 3D axis translation gizmo."),
             ("Rotate Mode", "E", "Activate 3D rotation ring gizmo."),
             (
                 "Scale Mode",
                 "R",
                 "Activate 3D uniform and per-axis scale gizmo.",
-            ),
-            (
-                "Coordinate Space",
-                "Q",
-                "Toggle between World and Local manipulation frames.",
             ),
         ],
     },
@@ -119,13 +124,13 @@ const KEYMAP_GROUPS: [KeymapGroup; 4] = [
     },
 ];
 
-const KEYMAP_GROUPS_2D: [KeymapGroup; 3] = [
+const KEYMAP_GROUPS_2D: [KeymapGroup; 4] = [
     KeymapGroup {
         title: "🎮  2D Viewport Navigation",
         shortcuts: &[
             (
                 "Pan View",
-                "MMB / RMB Drag",
+                "Q / H + LMB, MMB, or RMB Drag",
                 "Translate 2D orthographic camera horizontally and vertically.",
             ),
             (
@@ -137,6 +142,27 @@ const KEYMAP_GROUPS_2D: [KeymapGroup; 3] = [
                 "Focus Selected",
                 "F",
                 "Center 2D viewport camera on the selected entity.",
+            ),
+        ],
+    },
+    KeymapGroup {
+        title: "📐  2D Transform Gizmos",
+        shortcuts: &[
+            (
+                "Hand / Pan Tool",
+                "Q / H",
+                "Switch to Hand pan tool (LMB drag pans the 2D camera).",
+            ),
+            (
+                "Translate Mode",
+                "W",
+                "Activate 2D X/Y axis and XY plane translation gizmo.",
+            ),
+            ("Rotate Mode", "E", "Activate 2D Z-ring rotation gizmo."),
+            (
+                "Scale Mode",
+                "R",
+                "Activate 2D X/Y per-axis and uniform scale gizmo.",
             ),
         ],
     },
@@ -193,7 +219,7 @@ pub fn build_keymap_tab_for_mode(scope: &mut UiScope<'_>, is_2d_mode: bool) {
     scope.section_heading(
         "⌨  Keymap & Shortcuts",
         if is_2d_mode {
-            "Essential keyboard shortcuts and 2D viewport navigation gestures."
+            "Essential keyboard shortcuts, 2D gizmo hotkeys, and viewport navigation gestures."
         } else {
             "Essential keyboard shortcuts, transform hotkeys, and viewport navigation gestures."
         },

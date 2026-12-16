@@ -834,3 +834,38 @@ fn test_graphics_tab_2d_exposes_2d_controls_hides_3d_passes_and_resets_malformed
             .any(|t| t.contains("2D Viewport Background"))
     );
 }
+
+#[test]
+fn test_keymap_tab_exposes_2d_hand_and_transform_gizmos_and_3d_select_shortcuts() {
+    let mut tree_2d = UiTree::new();
+    let root_2d = tree_2d.create_root().expect("RootKeymap2D");
+    {
+        let mut scope = UiScope::new(&mut tree_2d, root_2d);
+        super::tabs::build_keymap_tab_for_mode(&mut scope, true);
+    }
+    let labels_2d: Vec<&str> = tree_2d
+        .iter()
+        .filter_map(|(_, n)| n.text.as_deref())
+        .collect();
+    assert!(labels_2d.contains(&"📐  2D Transform Gizmos"));
+    assert!(labels_2d.contains(&"Hand / Pan Tool"));
+    assert!(labels_2d.contains(&"Translate Mode"));
+    assert!(labels_2d.contains(&"Rotate Mode"));
+    assert!(labels_2d.contains(&"Scale Mode"));
+    assert!(labels_2d.contains(&"Q / H"));
+
+    let mut tree_3d = UiTree::new();
+    let root_3d = tree_3d.create_root().expect("RootKeymap3D");
+    {
+        let mut scope = UiScope::new(&mut tree_3d, root_3d);
+        super::tabs::build_keymap_tab_for_mode(&mut scope, false);
+    }
+    let labels_3d: Vec<&str> = tree_3d
+        .iter()
+        .filter_map(|(_, n)| n.text.as_deref())
+        .collect();
+    assert!(labels_3d.contains(&"📐  Transform Gizmos"));
+    assert!(labels_3d.contains(&"Hand / Pan Tool"));
+    assert!(labels_3d.contains(&"Select Mode"));
+    assert!(!labels_3d.contains(&"📐  2D Transform Gizmos"));
+}

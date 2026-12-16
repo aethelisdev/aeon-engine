@@ -13,9 +13,10 @@ use super::popup::{
     resolve_shading_mode_action, shading_mode_selected_index,
 };
 use super::types::{
-    CameraViewOrientation, ShadingViewMode, TAG_GIZMO_ROTATE, TAG_GIZMO_SCALE, TAG_GIZMO_SELECT,
-    TAG_GIZMO_SPACE_TOGGLE, TAG_GIZMO_TRANSLATE, TAG_SNAP_GRID_DROPDOWN, TAG_SNAP_GRID_TOGGLE,
-    TAG_VIEWPORT_SHADING_MODE, toolbar_total_width, view_modes_group_width,
+    CameraViewOrientation, ShadingViewMode, TAG_GIZMO_PAN, TAG_GIZMO_ROTATE, TAG_GIZMO_SCALE,
+    TAG_GIZMO_SELECT, TAG_GIZMO_SPACE_TOGGLE, TAG_GIZMO_TRANSLATE, TAG_SNAP_GRID_DROPDOWN,
+    TAG_SNAP_GRID_TOGGLE, TAG_VIEWPORT_SHADING_MODE, gizmo_group_width, toolbar_total_width,
+    view_modes_group_width,
 };
 use crate::ui::iris_bridge::icons::{
     ICON_LOCAL, ICON_ROTATE, ICON_SCALE, ICON_SELECT, ICON_SNAP_GRID, ICON_TRANSLATE, ICON_WORLD,
@@ -124,13 +125,39 @@ fn build_view_modes_group(
 fn build_gizmo_group(
     tb: &mut irisui::widgets::declarative::ToolbarScope<'_, '_>,
     gizmo_mode: GizmoMode,
+    is_2d: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     tb.group_styled(
-        ToolbarGroup::new().width(140.0).gap(4.0).transparent(),
+        ToolbarGroup::new()
+            .width(gizmo_group_width(is_2d))
+            .gap(4.0)
+            .transparent(),
         |gg| {
+            gg.add(
+                ToolbarButton::new("✋")
+                    .tag(TAG_GIZMO_PAN)
+                    .active(gizmo_mode == GizmoMode::Pan)
+                    .width(32.0)
+                    .height(32.0)
+                    .tooltip(if is_2d {
+                        "Hand / Pan View (Q / H)"
+                    } else {
+                        "Hand / Pan View (H)"
+                    }),
+            )
+            .on_click(|| action_bus.emit(EngineUiAction::SetGizmoMode(GizmoMode::Pan)));
+
+            if !is_2d {
+                gg.selectable_tool_tagged(
+                    gizmo_mode == GizmoMode::Select,
+                    ICON_SELECT,
+                    TAG_GIZMO_SELECT,
+                )
+                .on_click(|| action_bus.emit(EngineUiAction::SetGizmoMode(GizmoMode::Select)));
+            }
+
             [
-                (GizmoMode::Select, ICON_SELECT, TAG_GIZMO_SELECT),
                 (GizmoMode::Translate, ICON_TRANSLATE, TAG_GIZMO_TRANSLATE),
                 (GizmoMode::Rotate, ICON_ROTATE, TAG_GIZMO_ROTATE),
                 (GizmoMode::Scale, ICON_SCALE, TAG_GIZMO_SCALE),
@@ -211,19 +238,17 @@ pub fn build_viewport_toolbar(
                 is_2d,
                 action_bus,
             );
-            if !is_2d {
-                build_gizmo_group(tb, editor_state.gizmo_mode, action_bus);
-                tb.toggle_tool_tagged(
-                    editor_state.gizmo_space == GizmoSpace::Local,
-                    if editor_state.gizmo_space == GizmoSpace::Local {
-                        ICON_LOCAL
-                    } else {
-                        ICON_WORLD
-                    },
-                    TAG_GIZMO_SPACE_TOGGLE,
-                )
-                .on_click(|| action_bus.emit(EngineUiAction::ToggleGizmoSpace));
-            }
+            build_gizmo_group(tb, editor_state.gizmo_mode, is_2d, action_bus);
+            tb.toggle_tool_tagged(
+                editor_state.gizmo_space == GizmoSpace::Local,
+                if editor_state.gizmo_space == GizmoSpace::Local {
+                    ICON_LOCAL
+                } else {
+                    ICON_WORLD
+                },
+                TAG_GIZMO_SPACE_TOGGLE,
+            )
+            .on_click(|| action_bus.emit(EngineUiAction::ToggleGizmoSpace));
             build_snapping_group(tb, snapping, action_bus);
         });
 }
@@ -459,6 +484,92 @@ mod tests {
 
         assert!(tree.iter().any(|(_, n)| n.tag == TAG_SNAP_GRID_TOGGLE));
         assert!(tree.iter().any(|(_, n)| n.tag == TAG_SNAP_GRID_DROPDOWN));
+    }
+
+    #[test]
+    fn test_toolbar_mode_2d_exposes_pan_and_transform_gizmos_without_3d_menus() {
+        let mut tree = UiTree::new();
+        let parent_id = tree.create_root().expect("Root node creation failed");
+        let camera = make_camera(ProjectionMode::Orthographic);
+        let snapping = SnapSettings::default();
+        let editor_state = EditorState {
+            gizmo_mode: GizmoMode::Pan,
+            ..Default::default()
+        };
+        let viewport_rect = Rect::new(0.0, 0.0, 1280.0, 720.0);
+
+        let mut bus = ActionBus::new();
+        build_viewport_toolbar(
+            &mut UiScope::new(&mut tree, parent_id),
+            &camera,
+            &editor_state,
+            &snapping,
+            ae_renderer::graphics_settings::PbrDebugView::Lit,
+            true,
+            &mut bus,
+        );
+        UiScope::new(&mut tree, parent_id).finish_layout(viewport_rect);
+
+        assert!(
+            !tree.iter().any(|(_, n)| n.tag == TAG_VIEWPORT_CAMERA_MODE),
+            "CameraMode dropdown trigger must be suppressed in 2D mode"
+        );
+        assert!(
+            !tree.iter().any(|(_, n)| n.tag == TAG_VIEWPORT_SHADING_MODE),
+            "ShadingMode dropdown trigger must be suppressed in 2D mode"
+        );
+        assert!(
+            !tree.iter().any(|(_, n)| n.tag == TAG_GIZMO_SELECT),
+            "3D box Select button must stay hidden in 2D mode"
+        );
+        for required in [
+            TAG_GIZMO_PAN,
+            TAG_GIZMO_TRANSLATE,
+            TAG_GIZMO_ROTATE,
+            TAG_GIZMO_SCALE,
+            TAG_GIZMO_SPACE_TOGGLE,
+            TAG_SNAP_GRID_TOGGLE,
+        ] {
+            let node = tree
+                .node_tagged(required)
+                .expect("Expected 2D gizmo/snap button node missing");
+            assert!(
+                node.computed_rect.width > 0.0 && node.computed_rect.height > 0.0,
+                "2D toolbar button must lay out with non-zero dimensions"
+            );
+        }
+
+        let pan_rect = tree
+            .node_tagged(TAG_GIZMO_PAN)
+            .expect("Pan node must exist")
+            .computed_rect;
+        let click_pt = Point::new(pan_rect.x + 8.0, pan_rect.y + 8.0);
+        tree.dispatch_event(&UiEvent::MouseDown {
+            point: click_pt,
+            button: MouseButton::Left,
+        });
+        tree.dispatch_event(&UiEvent::MouseUp {
+            point: click_pt,
+            button: MouseButton::Left,
+        });
+
+        let mut rebuild_tree = UiTree::new();
+        let rebuild_root = rebuild_tree.create_root().expect("Root creation failed");
+        rebuild_tree.event_state = tree.event_state;
+        build_viewport_toolbar(
+            &mut UiScope::new(&mut rebuild_tree, rebuild_root),
+            &camera,
+            &editor_state,
+            &snapping,
+            ae_renderer::graphics_settings::PbrDebugView::Lit,
+            true,
+            &mut bus,
+        );
+        assert!(
+            bus.drain()
+                .any(|a| matches!(a, EngineUiAction::SetGizmoMode(GizmoMode::Pan))),
+            "Clicking Hand/Pan button in 2D toolbar must emit EngineUiAction::SetGizmoMode(Pan)"
+        );
     }
 
     #[test]

@@ -14,6 +14,8 @@ use irisui::prelude::*;
 pub const TAG_VIEWPORT_CAMERA_MODE: u64 = UiTag::from_str("viewport.hud.camera_mode").raw();
 /// Semantic tag for the Viewport Shading Mode dropdown trigger button.
 pub const TAG_VIEWPORT_SHADING_MODE: u64 = UiTag::from_str("viewport.hud.shading_mode").raw();
+/// Semantic tag for the Gizmo Hand / Pan tool button.
+pub const TAG_GIZMO_PAN: u64 = UiTag::from_str("viewport.hud.gizmo.pan").raw();
 /// Semantic tag for the Gizmo Select tool button.
 pub const TAG_GIZMO_SELECT: u64 = UiTag::from_str("viewport.hud.gizmo.select").raw();
 /// Semantic tag for the Gizmo Translate tool button.
@@ -246,6 +248,19 @@ pub fn view_modes_group_width(
         }
 }
 
+/// Returns the exact required pixel width for the Gizmo tool button group in 2D or 3D mode.
+///
+/// 2D mounts 4 buttons (`Pan`, `Translate`, `Rotate`, `Scale`); 3D adds `Select` (5 buttons).
+#[inline]
+#[must_use]
+pub const fn gizmo_group_width(is_2d: bool) -> f32 {
+    if is_2d {
+        4.0 * 32.0 + 3.0 * 4.0
+    } else {
+        5.0 * 32.0 + 4.0 * 4.0
+    }
+}
+
 /// Returns the total required width for the floating toolbar strip.
 #[inline]
 #[must_use]
@@ -255,17 +270,13 @@ pub fn toolbar_total_width(
     debug_view: ae_renderer::graphics_settings::PbrDebugView,
     is_2d: bool,
 ) -> f32 {
-    if is_2d {
-        view_modes_group_width(camera, wireframe_enabled, debug_view, true) + 8.0 + 84.0
-    } else {
-        view_modes_group_width(camera, wireframe_enabled, debug_view, false)
-            + 8.0
-            + 140.0
-            + 8.0
-            + 32.0
-            + 8.0
-            + 84.0
-    }
+    view_modes_group_width(camera, wireframe_enabled, debug_view, is_2d)
+        + 8.0
+        + gizmo_group_width(is_2d)
+        + 8.0
+        + 32.0
+        + 8.0
+        + 84.0
 }
 
 #[cfg(test)]

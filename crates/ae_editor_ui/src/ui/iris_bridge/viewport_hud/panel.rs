@@ -197,8 +197,9 @@ mod tests {
     use super::*;
     use crate::ui::iris_bridge::viewport_hud::types::with_test_frame_data;
     use crate::ui::iris_bridge::viewport_hud::{
-        TAG_CAMERA_HUD, TAG_COMPASS_CANVAS, TAG_GIZMO_TRANSLATE, TAG_PLAY_EXIT, TAG_PLAY_RESUME,
-        TAG_VIEWPORT_CAMERA_MODE, TAG_VIEWPORT_SHADING_MODE,
+        TAG_CAMERA_HUD, TAG_COMPASS_CANVAS, TAG_GIZMO_PAN, TAG_GIZMO_ROTATE, TAG_GIZMO_SCALE,
+        TAG_GIZMO_SELECT, TAG_GIZMO_SPACE_TOGGLE, TAG_GIZMO_TRANSLATE, TAG_PLAY_EXIT,
+        TAG_PLAY_RESUME, TAG_VIEWPORT_CAMERA_MODE, TAG_VIEWPORT_SHADING_MODE,
     };
     use ae_camera::{Camera, ProjectionMode};
     use ae_ecs::World;
@@ -282,7 +283,12 @@ mod tests {
         let tags: Vec<u64> = tree.iter().map(|(_, n)| n.tag).collect();
         assert!(!tags.contains(&TAG_VIEWPORT_CAMERA_MODE));
         assert!(!tags.contains(&TAG_VIEWPORT_SHADING_MODE));
-        assert!(!tags.contains(&TAG_GIZMO_TRANSLATE));
+        assert!(!tags.contains(&TAG_GIZMO_SELECT));
+        assert!(tags.contains(&TAG_GIZMO_PAN));
+        assert!(tags.contains(&TAG_GIZMO_TRANSLATE));
+        assert!(tags.contains(&TAG_GIZMO_ROTATE));
+        assert!(tags.contains(&TAG_GIZMO_SCALE));
+        assert!(tags.contains(&TAG_GIZMO_SPACE_TOGGLE));
         assert!(tags.contains(&crate::ui::iris_bridge::viewport_hud::TAG_SNAP_GRID_TOGGLE));
         assert!(!tags.contains(&TAG_COMPASS_CANVAS));
         assert!(!tags.contains(&TAG_CAMERA_HUD));
@@ -322,6 +328,8 @@ mod tests {
         let tags: Vec<u64> = tree.iter().map(|(_, n)| n.tag).collect();
         assert!(!tags.contains(&TAG_VIEWPORT_CAMERA_MODE));
         assert!(!tags.contains(&TAG_COMPASS_CANVAS));
+        assert!(!tags.contains(&TAG_GIZMO_PAN));
+        assert!(!tags.contains(&TAG_GIZMO_TRANSLATE));
         assert!(tags.contains(&TAG_PLAY_EXIT));
         assert!(tags.contains(&TAG_PLAY_RESUME));
     }
