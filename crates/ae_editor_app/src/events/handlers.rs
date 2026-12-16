@@ -209,4 +209,187 @@ impl EditorSession {
             self.core.input.add_mouse_delta(*dx as f32, *dy as f32);
         }
     }
+
+    /// Synchronizes the OS viewport mouse cursor icon for Hand/Pan mode and active pan/look drags.
+    ///
+    /// Leaves UI panel and widget cursors completely under Iris UI ownership whenever the cursor
+    /// is outside the viewport and not captured by an active viewport pan or right-click steer.
+    pub fn sync_viewport_cursor(&mut self, reset_to_default_on_exit: bool) {
+        let (phys_x, phys_y) = self.core.input.cursor_pos();
+        let scale = self.ui.scale_factor().max(0.1);
+        let lx = phys_x as f32 / scale;
+        let ly = phys_y as f32 / scale;
+        let vp = self.render.render_state.last_viewport_rect;
+        let cursor_inside_viewport = vp.max_x > vp.min_x
+            && vp.max_y > vp.min_y
+            && lx.is_finite()
+            && ly.is_finite()
+            && lx >= vp.min_x
+            && lx <= vp.max_x
+            && ly >= vp.min_y
+            && ly <= vp.max_y;
+        let desired = resolve_viewport_cursor(&ViewportCursorContext {
+            mode: self.window.mode,
+            is_cursor_grabbed: self.window.is_cursor_grabbed,
+            gizmo_mode: self.editor.gizmo_mode,
+            viewport_camera_pan_active: self.editor.viewport_camera_pan_active,
+            viewport_camera_look_active: self.editor.viewport_camera_look_active,
+            wants_pointer_input: self.ui.wants_pointer_input(),
+            cursor_inside_viewport,
+            pointer_capture: self.window.input_arbiter.pointer_capture(),
+        });
+
+        match (desired, self.window.last_viewport_cursor) {
+            (Some(icon), prev) if prev != Some(icon) => {
+                self.window.window.set_cursor(icon);
+                self.window.last_viewport_cursor = Some(icon);
+            }
+            (None, Some(prev)) => {
+                if reset_to_default_on_exit && prev != winit::window::CursorIcon::Default {
+                    self.window
+                        .window
+                        .set_cursor(winit::window::CursorIcon::Default);
+                }
+                self.window.last_viewport_cursor = None;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Snapshot of editor pointer/camera state governing OS viewport cursor resolution.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewportCursorContext {
+    /// Active engine execution mode (`Edit` vs `Play`).
+    pub mode: EngineMode,
+    /// True when hardware cursor is locked/hidden in Play mode.
+    pub is_cursor_grabbed: bool,
+    /// Active editor transform/navigation tool mode.
+    pub gizmo_mode: ae_gizmos::GizmoMode,
+    /// True while Hand/MMB/2D pan drag is active.
+    pub viewport_camera_pan_active: bool,
+    /// True while Right-click look/pan drag is active.
+    pub viewport_camera_look_active: bool,
+    /// True when the pointer is hovered over UI panels/toolbars.
+    pub wants_pointer_input: bool,
+    /// True when the pointer falls inside the active viewport rectangle.
+    pub cursor_inside_viewport: bool,
+    /// Current pointer capture target held by [`crate::events::InputArbiter`].
+    pub pointer_capture: crate::events::PointerCapture,
+}
+
+/// Resolves the desired OS mouse cursor icon for the viewport without overriding UI widget cursors.
+///
+/// Returns [`winit::window::CursorIcon::AllScroll`] during Hand/Pan tool hover in the viewport as well
+/// as any active pan or right-click steering drag, [`winit::window::CursorIcon::Default`] over the
+/// non-pan viewport, and `None` when Iris UI owns the cursor.
+#[must_use]
+pub fn resolve_viewport_cursor(ctx: &ViewportCursorContext) -> Option<winit::window::CursorIcon> {
+    if ctx.mode != EngineMode::Edit || ctx.is_cursor_grabbed {
+        return None;
+    }
+
+    let is_pan_or_look = ctx.viewport_camera_pan_active
+        || ctx.viewport_camera_look_active
+        || matches!(
+            ctx.pointer_capture,
+            crate::events::PointerCapture::Viewport(
+                ae_input::MouseButton::Right | ae_input::MouseButton::Middle
+            )
+        );
+    if is_pan_or_look {
+        return Some(winit::window::CursorIcon::AllScroll);
+    }
+
+    if !ctx.wants_pointer_input && ctx.cursor_inside_viewport {
+        return Some(if ctx.gizmo_mode == ae_gizmos::GizmoMode::Pan {
+            winit::window::CursorIcon::AllScroll
+        } else {
+            winit::window::CursorIcon::Default
+        });
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::PointerCapture;
+    use ae_gizmos::GizmoMode;
+
+    fn base_ctx() -> ViewportCursorContext {
+        ViewportCursorContext {
+            mode: EngineMode::Edit,
+            is_cursor_grabbed: false,
+            gizmo_mode: GizmoMode::Translate,
+            viewport_camera_pan_active: false,
+            viewport_camera_look_active: false,
+            wants_pointer_input: false,
+            cursor_inside_viewport: true,
+            pointer_capture: PointerCapture::None,
+        }
+    }
+
+    #[test]
+    fn test_resolve_viewport_cursor_uses_all_scroll_for_pan_and_right_click_steer() {
+        let pan_ctx = ViewportCursorContext {
+            gizmo_mode: GizmoMode::Pan,
+            ..base_ctx()
+        };
+        assert_eq!(
+            resolve_viewport_cursor(&pan_ctx),
+            Some(winit::window::CursorIcon::AllScroll)
+        );
+
+        let rmb_ctx = ViewportCursorContext {
+            viewport_camera_look_active: true,
+            wants_pointer_input: true,
+            cursor_inside_viewport: false,
+            pointer_capture: PointerCapture::Viewport(ae_input::MouseButton::Right),
+            ..base_ctx()
+        };
+        assert_eq!(
+            resolve_viewport_cursor(&rmb_ctx),
+            Some(winit::window::CursorIcon::AllScroll)
+        );
+
+        let mmb_ctx = ViewportCursorContext {
+            viewport_camera_pan_active: true,
+            ..base_ctx()
+        };
+        assert_eq!(
+            resolve_viewport_cursor(&mmb_ctx),
+            Some(winit::window::CursorIcon::AllScroll)
+        );
+    }
+
+    #[test]
+    fn test_resolve_viewport_cursor_yields_to_ui_and_play_mode_negatives() {
+        assert_eq!(
+            resolve_viewport_cursor(&base_ctx()),
+            Some(winit::window::CursorIcon::Default)
+        );
+
+        let ui_hover = ViewportCursorContext {
+            gizmo_mode: GizmoMode::Pan,
+            wants_pointer_input: true,
+            ..base_ctx()
+        };
+        assert_eq!(resolve_viewport_cursor(&ui_hover), None);
+
+        let play_ctx = ViewportCursorContext {
+            mode: EngineMode::Play,
+            gizmo_mode: GizmoMode::Pan,
+            ..base_ctx()
+        };
+        assert_eq!(resolve_viewport_cursor(&play_ctx), None);
+
+        let grabbed_ctx = ViewportCursorContext {
+            is_cursor_grabbed: true,
+            viewport_camera_look_active: true,
+            ..base_ctx()
+        };
+        assert_eq!(resolve_viewport_cursor(&grabbed_ctx), None);
+    }
 }

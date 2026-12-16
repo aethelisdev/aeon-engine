@@ -369,6 +369,7 @@ impl EditorSession {
         if !ui_actions.is_empty() {
             self.process_ui_actions(ui_actions);
         }
+        self.sync_viewport_cursor(false);
         self.sync_play_cursor_grab();
         self.window.profiler.end_render();
         Ok(())

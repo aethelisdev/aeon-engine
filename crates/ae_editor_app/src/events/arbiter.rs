@@ -85,6 +85,7 @@ impl InputArbiter {
             }
             _ => {}
         }
+        session.sync_viewport_cursor(true);
     }
 
     fn determine_ui_consumption(&self, session: &mut EditorSession, event: &WindowEvent) -> bool {

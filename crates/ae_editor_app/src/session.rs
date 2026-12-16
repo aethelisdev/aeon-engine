@@ -72,6 +72,8 @@ pub struct EditorWindowState {
     pub heavy_telemetry: CachedHeavyTelemetry,
     /// Cached hardware cursor lock state preventing duplicate OS grab/visibility calls.
     pub is_cursor_grabbed: bool,
+    /// Last OS viewport cursor icon set by editor navigation/gizmo state to skip duplicate IPC calls.
+    pub last_viewport_cursor: Option<winit::window::CursorIcon>,
     /// Optional localhost JSON-RPC UI/world inspection server (`--inspect`).
     #[cfg(feature = "mcp")]
     pub mcp: Option<ae_mcp::McpSession>,
@@ -228,6 +230,7 @@ impl EditorSession {
                 profiler: ae_diagnostic::Profiler::with_warmup_frames(4),
                 heavy_telemetry: CachedHeavyTelemetry::default(),
                 is_cursor_grabbed: false,
+                last_viewport_cursor: None,
                 #[cfg(feature = "mcp")]
                 mcp,
             },

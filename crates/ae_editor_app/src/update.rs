@@ -42,6 +42,7 @@ impl EditorSession {
             .retain(|e| world_ref.contains(*e));
 
         self.process_editor_shortcuts();
+        self.sync_viewport_cursor(false);
 
         let is_play = self.window.mode == EngineMode::Play;
         let fixed_timings = self
