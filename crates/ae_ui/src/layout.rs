@@ -456,6 +456,7 @@ mod tests {
                 placeholder: "Enter name...".to_string(),
                 max_length: Some(16),
                 is_focused: true,
+                ..Default::default()
             },
         ));
 
