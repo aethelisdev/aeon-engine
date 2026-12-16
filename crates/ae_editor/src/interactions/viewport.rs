@@ -198,7 +198,7 @@ pub fn handle_cursor_moved(
 
 /// Parameters for handling mouse click events in the viewport.
 pub struct MouseClickParams<'a> {
-    pub spatial_grid: &'a ae_transform::SpatialGrid,
+    pub spatial_grid: Option<&'a ae_transform::SpatialGrid>,
     pub window_size: (u32, u32),
     pub last_viewport_rect: ae_camera::ViewportRect,
     pub scale_factor: f32,

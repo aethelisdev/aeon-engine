@@ -474,7 +474,6 @@ mod tests {
             is_2d: true,
             ..Default::default()
         };
-        let spatial_grid = ae_transform::SpatialGrid::new(128.0);
         let mut gizmo_2d = ae_gizmos::Gizmo2D::default();
 
         // Both sprites share (sorting_layer=0, order=0, texture=None); second entity is drawn on top.
@@ -510,7 +509,7 @@ mod tests {
             None,
             &mut world,
             LeftClickPressParams {
-                spatial_grid: &spatial_grid,
+                spatial_grid: None,
                 window_size: (800, 800),
                 last_viewport_rect: rect,
                 scale_factor: 1.0,
@@ -534,7 +533,7 @@ mod tests {
             None,
             &mut world,
             LeftClickPressParams {
-                spatial_grid: &spatial_grid,
+                spatial_grid: None,
                 window_size: (800, 800),
                 last_viewport_rect: rect,
                 scale_factor: 1.0,

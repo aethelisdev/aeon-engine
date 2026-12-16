@@ -25,7 +25,7 @@ pub fn create_ray(
 
 /// Parameters for processing left-click press events in the viewport.
 pub struct LeftClickPressParams<'a> {
-    pub spatial_grid: &'a ae_transform::SpatialGrid,
+    pub spatial_grid: Option<&'a ae_transform::SpatialGrid>,
     pub window_size: (u32, u32),
     pub last_viewport_rect: ae_camera::ViewportRect,
     pub scale_factor: f32,
@@ -202,7 +202,7 @@ pub(super) fn apply_entity_selection(
 pub fn try_select_entity(
     editor: &mut EditorState,
     world: &mut ae_ecs::World,
-    spatial_grid: &ae_transform::SpatialGrid,
+    spatial_grid: Option<&ae_transform::SpatialGrid>,
     input: &InputManager,
     ray: &picking::Ray,
 ) {
@@ -210,9 +210,9 @@ pub fn try_select_entity(
     let mut selected = None;
 
     let total_ents = world.len() as usize;
-    let use_spatial = total_ents >= 150_000 && !spatial_grid.cells.is_empty();
+    let active_grid = spatial_grid.filter(|g| total_ents >= 150_000 && !g.cells.is_empty());
 
-    if use_spatial {
+    if let Some(spatial_grid) = active_grid {
         let cell_size = spatial_grid.cell_size;
         let mut candidates = Vec::new();
 
