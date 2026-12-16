@@ -7,6 +7,8 @@ pub mod atomic_controls;
 pub mod canvas;
 pub mod composite_containers;
 pub mod composite_controls;
+pub mod composite_data;
+pub mod composite_device;
 pub mod composite_menus;
 pub mod element;
 pub mod prefab_link;
@@ -23,6 +25,11 @@ pub use composite_containers::{
 pub use composite_controls::{
     UiColorParseError, UiColorPicker, UiColorPickerMode, hsva_to_rgba, rgba_to_hsva,
 };
+pub use composite_data::{
+    UiTable, UiTableColumn, UiTableRow, UiTableSortDirection, UiTreeNode, UiTreeView,
+    UiTreeVisibleRow, UiVirtualList,
+};
+pub use composite_device::{UiActionBar, UiActionBarSlot, UiKeybindWidget, UiVirtualJoystick};
 pub use composite_menus::{
     UiContextMenu, UiContextMenuItem, UiDropdown, UiRadialMenu, UiRadialMenuItem, UiTabs, UiTooltip,
 };

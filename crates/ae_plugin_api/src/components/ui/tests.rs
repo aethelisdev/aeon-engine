@@ -222,3 +222,88 @@ fn test_composite_menu_and_container_schemas_math_and_guards() {
     assert!(toast.tick(1.0));
     assert!(!toast.is_visible);
 }
+
+#[test]
+fn test_data_and_device_widget_schemas_sorting_cycles_and_deadzone() {
+    // TreeView guards against cycles without infinite recursion
+    let mut cyclic = UiTreeView::new(
+        "Cyclic",
+        vec![
+            UiTreeNode {
+                id: 1,
+                parent_id: None,
+                label: "Root".to_string(),
+                expanded: true,
+                is_enabled: true,
+            },
+            UiTreeNode {
+                id: 2,
+                parent_id: Some(1),
+                label: "Child".to_string(),
+                expanded: true,
+                is_enabled: true,
+            },
+            UiTreeNode {
+                id: 1,
+                parent_id: Some(2),
+                label: "BackEdge".to_string(),
+                expanded: true,
+                is_enabled: true,
+            },
+        ],
+    );
+    let rows = cyclic.visible_rows();
+    assert_eq!(rows.len(), 2);
+    assert!(cyclic.toggle_expanded(1));
+    assert_eq!(cyclic.visible_rows().len(), 1);
+
+    // Table numeric + alpha sorting toggles Ascending <-> Descending deterministically
+    let mut table = UiTable::new(
+        "Scores",
+        vec![
+            UiTableColumn::new("name", "Player", 120.0),
+            UiTableColumn::new("score", "Score", 80.0),
+        ],
+        vec![
+            UiTableRow {
+                row_id: 1,
+                cells: vec!["Zed".to_string(), "25".to_string()],
+            },
+            UiTableRow {
+                row_id: 2,
+                cells: vec!["Ada".to_string(), "100".to_string()],
+            },
+            UiTableRow {
+                row_id: 3,
+                cells: vec!["Kai".to_string(), "9".to_string()],
+            },
+        ],
+    );
+    assert!(table.sort_by_column(1));
+    assert_eq!(
+        table.rows.iter().map(|r| r.row_id).collect::<Vec<_>>(),
+        vec![3, 1, 2]
+    );
+    assert!(table.sort_by_column(1));
+    assert_eq!(
+        table.rows.iter().map(|r| r.row_id).collect::<Vec<_>>(),
+        vec![2, 1, 3]
+    );
+
+    // VirtualJoystick radial deadzone + clamping + NaN guard
+    let mut stick = UiVirtualJoystick::new("Move", 100.0);
+    assert!(!stick.update_from_delta([5.0, 5.0])); // Inside deadzone
+    assert!(stick.update_from_delta([100.0, 0.0]));
+    assert!((stick.normalized_axis[0] - 1.0).abs() < 1e-4);
+    assert!(!stick.update_from_delta([f32::NAN, 0.0]));
+    assert!(stick.release());
+    assert_eq!(stick.normalized_axis, [0.0, 0.0]);
+
+    // KeybindWidget rejects blank capture
+    let mut kb = UiKeybindWidget::default();
+    assert!(kb.begin_listening());
+    assert!(!kb.apply_binding(false, "   "));
+    assert!(kb.apply_binding(false, "F"));
+    assert!(!kb.is_listening);
+    assert_eq!(kb.bound_keyboard_label, "F");
+}

@@ -173,6 +173,15 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<UiScrollView>("UiScrollView", UiScrollView::default);
     registry.register_with_default::<UiSplitter>("UiSplitter", UiSplitter::default);
     registry.register_with_default::<UiToast>("UiToast", UiToast::default);
+    registry.register_with_default::<UiVirtualList>("UiVirtualList", UiVirtualList::default);
+    registry.register_with_default::<UiTreeView>("UiTreeView", UiTreeView::default);
+    registry.register_with_default::<UiTable>("UiTable", UiTable::default);
+    registry.register_with_default::<UiVirtualJoystick>(
+        "UiVirtualJoystick",
+        UiVirtualJoystick::default,
+    );
+    registry.register_with_default::<UiActionBar>("UiActionBar", UiActionBar::default);
+    registry.register_with_default::<UiKeybindWidget>("UiKeybindWidget", UiKeybindWidget::default);
     registry.register_handler(
         TypedComponentHandler::<SpriteRenderer>::with_default(
             "SpriteRenderer",
