@@ -16,11 +16,11 @@ use ae_2d_render::{
 use ae_2d_skeleton::MeshSkin2D;
 use ae_camera::{Camera, ProjectionMode};
 use ae_ecs::World;
-use ae_plugin_api::{Hidden, Position, Rotation, Scale};
+use ae_plugin_api::{GlobalTransform, Hidden, Position, Rotation, Scale, TransformDirty};
 use ae_renderer::asset::{AssetHandle, AssetStorage};
 use ae_renderer::render::{OverlayRenderer, TextureAsset};
 use ae_transform::compose_local_matrix;
-pub use sprite_quads::emit_sprite_draw_items;
+pub use sprite_quads::{SpriteTransform2D, emit_sprite_draw_items};
 
 /// Owns the GPU 2D sprite pipeline, triangulated mesh pipeline, and dynamic batchers.
 pub struct Sprite2DSystem {
@@ -190,10 +190,13 @@ where
     F: FnMut(SpriteSortKey, SpriteInstance),
 {
     let mut pushed = 0usize;
-    for (pos, scale_opt, sprite, skin_opt, hidden_opt) in world
+    for (pos, rot_opt, scale_opt, gt_opt, dirty_opt, sprite, skin_opt, hidden_opt) in world
         .query::<(
             &Position,
+            Option<&Rotation>,
             Option<&Scale>,
+            Option<&GlobalTransform>,
+            Option<&TransformDirty>,
             &SpriteRenderer,
             Option<&MeshSkin2D>,
             Option<&Hidden>,
@@ -205,8 +208,12 @@ where
             continue;
         }
         pushed += sprite_quads::emit_sprite_draw_items(
-            *pos,
-            scale_opt.copied().unwrap_or_else(Scale::one),
+            SpriteTransform2D {
+                pos: *pos,
+                rot: rot_opt.copied(),
+                scale: scale_opt.copied().unwrap_or_else(Scale::one),
+                global_transform: gt_opt.filter(|_| dirty_opt.is_none()).copied(),
+            },
             sprite,
             &mut emit,
         );
@@ -488,5 +495,61 @@ mod tests {
             1
         );
         assert_eq!(meshes, 1);
+    }
+
+    #[test]
+    fn test_collect_world_sprites_applies_rotation_and_parent_global_transform() {
+        let mut world = World::new();
+        let rot_90 = Rotation {
+            x: 0.0,
+            y: 0.0,
+            z: std::f32::consts::FRAC_1_SQRT_2,
+            w: std::f32::consts::FRAC_1_SQRT_2,
+        };
+        let parent = world.spawn((
+            Position::new(0.0, 0.0, 0.0),
+            rot_90,
+            Scale::one(),
+            GlobalTransform(cgmath::Matrix4::from_scale(1.0)),
+            TransformDirty,
+        ));
+        let child = world.spawn((
+            Position::new(2.0, 0.0, 0.0),
+            Rotation::identity(),
+            Scale::new(2.0, 1.0, 1.0),
+            ae_plugin_api::Parent(parent),
+            GlobalTransform(cgmath::Matrix4::from_scale(1.0)),
+            TransformDirty,
+            SpriteRenderer {
+                size: [1.5, 1.0],
+                ..Default::default()
+            },
+        ));
+        let solo = world.spawn((
+            Position::new(5.0, 0.0, 0.0),
+            rot_90,
+            Scale::new(2.0, 1.0, 1.0),
+            SpriteRenderer {
+                size: [1.5, 1.0],
+                ..Default::default()
+            },
+        ));
+        ae_transform::update_hierarchy_transforms(&mut world);
+        let _ = world.remove_one::<TransformDirty>(child);
+        let _ = world.contains(solo);
+
+        let mut quads = Vec::new();
+        assert_eq!(
+            collect_world_sprites_into(&world, |k, inst| quads.push((k, inst))),
+            2
+        );
+        for (_, inst) in quads {
+            let m = cgmath::Matrix4::from(inst.model_matrix);
+            // Local +X tip (0.5) * (size 1.5 * scale 2.0 = 3.0) rotated +90deg points along +Y (+3.0).
+            let tip = m * cgmath::Vector4::new(0.5, 0.0, 0.0, 1.0);
+            let origin = m * cgmath::Vector4::new(0.0, 0.0, 0.0, 1.0);
+            assert!((tip.x - origin.x).abs() < 1e-4);
+            assert!((tip.y - (origin.y + 1.5)).abs() < 1e-4);
+        }
     }
 }

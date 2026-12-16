@@ -62,17 +62,40 @@ pub fn compose_local_matrix(
         * cgmath::Matrix4::from_nonuniform_scale(s.x, s.y, s.z)
 }
 
-/// Builds a 2D planar sprite model matrix from a `Position` and `(scale_x, scale_y)`.
+/// Builds a 2D planar sprite model matrix from `Position`, optional `Rotation`, and `(scale_x, scale_y)`.
+///
+/// Composes `T * R * S` with NaN/Inf sanitization so 2D sprites match ECS and physics orientation.
 #[must_use]
 #[inline]
-pub fn compose_2d_model_matrix(pos: Position, scale_x: f32, scale_y: f32) -> cgmath::Matrix4<f32> {
+pub fn compose_2d_model_matrix(
+    pos: Position,
+    rot: Option<Rotation>,
+    scale_x: f32,
+    scale_y: f32,
+) -> cgmath::Matrix4<f32> {
+    use cgmath::InnerSpace;
+
     let tx = if pos.x.is_finite() { pos.x } else { 0.0 };
     let ty = if pos.y.is_finite() { pos.y } else { 0.0 };
     let tz = if pos.z.is_finite() { pos.z } else { 0.0 };
+    let q = rot
+        .filter(|r| r.x.is_finite() && r.y.is_finite() && r.z.is_finite() && r.w.is_finite())
+        .map_or_else(
+            || cgmath::Quaternion::new(1.0, 0.0, 0.0, 0.0),
+            |r| {
+                let raw = cgmath::Quaternion::new(r.w, r.x, r.y, r.z);
+                if raw.magnitude2() > 1e-10 {
+                    raw.normalize()
+                } else {
+                    cgmath::Quaternion::new(1.0, 0.0, 0.0, 0.0)
+                }
+            },
+        );
     let sx = if scale_x.is_finite() { scale_x } else { 1.0 };
     let sy = if scale_y.is_finite() { scale_y } else { 1.0 };
 
     cgmath::Matrix4::from_translation(cgmath::Vector3::new(tx, ty, tz))
+        * cgmath::Matrix4::from(q)
         * cgmath::Matrix4::from_nonuniform_scale(sx, sy, 1.0)
 }
 
@@ -299,10 +322,22 @@ mod tests {
     }
 
     #[test]
-    fn test_compose_2d_model_matrix_sanitizes_nan() {
-        let mat = compose_2d_model_matrix(Position::new(f32::NAN, 4.0, 1.0), 2.0, f32::INFINITY);
+    fn test_compose_2d_model_matrix_rotates_and_sanitizes_nan() {
+        let mat =
+            compose_2d_model_matrix(Position::new(f32::NAN, 4.0, 1.0), None, 2.0, f32::INFINITY);
         assert_eq!([mat.w.x, mat.w.y, mat.w.z], [0.0, 4.0, 1.0]);
         assert_eq!(mat.x.x, 2.0);
         assert_eq!(mat.y.y, 1.0);
+
+        let rot_90 = Rotation {
+            x: 0.0,
+            y: 0.0,
+            z: std::f32::consts::FRAC_1_SQRT_2,
+            w: std::f32::consts::FRAC_1_SQRT_2,
+        };
+        let rmat = compose_2d_model_matrix(Position::new(1.0, 2.0, 0.0), Some(rot_90), 3.0, 5.0);
+        let p = rmat * cgmath::Vector4::new(1.0, 0.0, 0.0, 1.0);
+        assert!((p.x - 1.0).abs() < 1e-4);
+        assert!((p.y - 5.0).abs() < 1e-4);
     }
 }
