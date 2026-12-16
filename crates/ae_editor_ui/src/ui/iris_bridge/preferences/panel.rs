@@ -20,8 +20,8 @@ use irisui::workbench::ActionBus;
 /// Width of the left sidebar navigation tab strip in logical pixels.
 pub const SIDEBAR_WIDTH: f32 = 160.0;
 
-/// Sidebar tabs descriptor list: `(label, tab_index)`.
-pub const SIDEBAR_TABS: [(&str, u8); 12] = [
+/// Sidebar tabs descriptor list for 3D editor mode: exposes 3D `Graphics`/`Navigation` and omits `Physics 2D`.
+pub const SIDEBAR_TABS: [(&str, u8); 11] = [
     ("General", 0),
     ("Graphics", 1),
     ("Editor", 2),
@@ -32,7 +32,6 @@ pub const SIDEBAR_TABS: [(&str, u8); 12] = [
     ("Add-ons", 6),
     ("Modules", 9),
     ("Scripting", 10),
-    ("Physics 2D", 11),
     ("Experimental", 8),
 ];
 
@@ -59,7 +58,7 @@ pub fn build_preferences_view(
     zoom_factor: f32,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    if frame.is_2d_mode && state.tab == 3 {
+    if (frame.is_2d_mode && state.tab == 3) || (!frame.is_2d_mode && state.tab == 11) {
         state.tab = 0;
     }
     body.container_named(

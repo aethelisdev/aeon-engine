@@ -705,16 +705,39 @@ fn test_preferences_stage5_post_processing_sliders_and_conditional_bloom() {
 #[test]
 fn test_preferences_2d_hides_3d_tabs_modules_and_clamps_stale_tab() {
     use super::panel::SIDEBAR_TABS_2D;
+    assert!(!SIDEBAR_TABS.iter().any(|&(l, _)| l == "Physics 2D"));
+    assert!(SIDEBAR_TABS.iter().any(|&(l, _)| l == "Navigation"));
     assert!(SIDEBAR_TABS_2D.iter().any(|&(l, _)| l == "Graphics"));
     assert!(!SIDEBAR_TABS_2D.iter().any(|&(l, _)| l == "Navigation"));
     assert!(SIDEBAR_TABS_2D.iter().any(|&(l, _)| l == "Physics 2D"));
 
+    // Verify stale Physics 2D tab (11) clamps to 0 in 3D mode.
     let mut tree = UiTree::new();
-    let root = tree.create_root().expect("Root");
     let enabled = HashSet::new();
+    let mut gs = GraphicsSettings::default();
+    let mut snap = SnapSettings::default();
+    let mut cfg = EditorConfig::default();
+    let mut live = false;
+    let mut stale_3d_tab = 11;
+    build_test_view(
+        &mut tree,
+        TestHarnessInputs {
+            tab: &mut stale_3d_tab,
+            gs: &mut gs,
+            snap: &mut snap,
+            cfg: &mut cfg,
+            live: &mut live,
+            enabled_modules: &enabled,
+        },
+        &[],
+    );
+    assert_eq!(stale_3d_tab, 0);
+
+    tree.clear();
+    let root_m = tree.create_root().expect("RootM");
     let mut bus = ActionBus::new();
     super::tabs::build_modules_tab_for_mode(
-        &mut UiScope::new(&mut tree, root),
+        &mut UiScope::new(&mut tree, root_m),
         &enabled,
         true,
         &mut bus,
