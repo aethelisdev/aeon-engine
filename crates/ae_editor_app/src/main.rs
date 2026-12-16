@@ -212,6 +212,7 @@ impl ApplicationHandler for EditorAppRunner {
             }
         };
         window.set_visible(true);
+        window.set_maximized(true);
         self.session = Some(session);
         self.frame_pacer.reset();
         self.redraw_pending = false;
