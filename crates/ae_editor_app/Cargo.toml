@@ -45,7 +45,7 @@ ae_animation = { path = "../ae_animation" }
 ae_animator = { workspace = true }
 ae_texture = { path = "../ae_texture" }
 ae_renderer = { path = "../ae_renderer" }
-ae_ui_core = { workspace = true }
+ae-ui-core = { workspace = true }
 ae_uidesign = { path = "../ae_uidesign" }
 ae_editor = { path = "../ae_editor" }
 ae_editor_ui = { path = "../ae_editor_ui" }

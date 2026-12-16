@@ -1,0 +1,21 @@
+[package]
+name = "ae-ui-flow"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Runtime UI layer stack, per-player focus, ScreenFlow transitions, affine/3D DOM events, gamepad/gesture navigation, drag-drop, and no-code action graphs"
+
+[lints]
+workspace = true
+
+[dependencies]
+ae-ui-core = { workspace = true }
+ae-ui-reactive = { workspace = true }
+ae_ecs = { workspace = true }
+ae_plugin_api = { path = "../../ae_plugin_api" }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+ae-ui-test = { workspace = true }

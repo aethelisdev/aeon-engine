@@ -3,10 +3,10 @@
 
 //! Headless disk readers and writers for versioned text UI assets (`.aeuistyle`, `.aeuitheme`,
 //! `.aeuiloc`, `.aeuitemplate`) with path-traversal protection and schema validation via
-//! [`ae_ui_core`].
+//! [`ae_ui_reactive`].
 
 use ae_plugin_api::UiAssetKind;
-use ae_ui_core::{UiLocaleAsset, UiStyleSheetAsset, UiTemplateAsset, UiThemeAsset};
+use ae_ui_reactive::{UiLocaleAsset, UiStyleSheetAsset, UiTemplateAsset, UiThemeAsset};
 use std::path::{Component, Path, PathBuf};
 
 fn ensure_safe_asset_path(path: &Path, expected_kind: UiAssetKind) -> Result<(), String> {
@@ -141,7 +141,7 @@ fn collect_recursive(dir: &Path, kind: UiAssetKind, out: &mut Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ae_ui_core::{
+    use ae_ui_reactive::{
         UiStyleDeclValue, UiStyleProperty, UiStyleRuleDecl, UiThemeMode, UiTokenValue,
     };
 

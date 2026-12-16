@@ -14,8 +14,12 @@ members = [
     "crates/ae_state",
     "crates/ae_time",
     "crates/ae_transform",
-    "crates/ae_ui",
-    "crates/ae_ui_core",
+    "crates/ae_ui/ae-ui-core",
+    "crates/ae_ui/ae-ui-reactive",
+    "crates/ae_ui/ae-ui-flow",
+    "crates/ae_ui/ae-ui-widgets",
+    "crates/ae_ui/ae-ui-test",
+    "crates/ae_ui/ae_ui",
     "crates/ae_assets",
     "crates/ae_core",
     "crates/ae_world",
@@ -126,8 +130,12 @@ ae_scripting = { path = "crates/ae_scripting" }
 ae_state = { path = "crates/ae_state" }
 ae_time = { path = "crates/ae_time" }
 ae_transform = { path = "crates/ae_transform" }
-ae_ui = { path = "crates/ae_ui" }
-ae_ui_core = { path = "crates/ae_ui_core" }
+ae_ui = { path = "crates/ae_ui/ae_ui" }
+ae-ui-core = { path = "crates/ae_ui/ae-ui-core" }
+ae-ui-reactive = { path = "crates/ae_ui/ae-ui-reactive" }
+ae-ui-flow = { path = "crates/ae_ui/ae-ui-flow" }
+ae-ui-widgets = { path = "crates/ae_ui/ae-ui-widgets" }
+ae-ui-test = { path = "crates/ae_ui/ae-ui-test" }
 ae_assets = { path = "crates/ae_assets" }
 ae_mcp = { path = "crates/ae_mcp" }
 ae_export = { path = "crates/ae_export" }

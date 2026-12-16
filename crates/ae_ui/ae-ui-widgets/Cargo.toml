@@ -1,0 +1,21 @@
+[package]
+name = "ae-ui-widgets"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Built-in atomic and composite UI widgets implementing UiWidget semantics, reflection, cascade styling, and pooled ECS subtrees"
+
+[lints]
+workspace = true
+
+[dependencies]
+ae-ui-core = { workspace = true }
+ae-ui-reactive = { workspace = true }
+ae-ui-flow = { workspace = true }
+ae_ecs = { workspace = true }
+ae_plugin_api = { path = "../../ae_plugin_api" }
+serde = { workspace = true }
+
+[dev-dependencies]
+ae-ui-test = { workspace = true }
+serde_json = { workspace = true }

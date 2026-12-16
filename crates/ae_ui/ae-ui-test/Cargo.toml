@@ -1,0 +1,18 @@
+[package]
+name = "ae-ui-test"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Headless deterministic UI test driver, golden draw-stream snapshot comparison, input replay, and property fuzzing harness"
+
+[lints]
+workspace = true
+
+[dependencies]
+ae-ui-core = { workspace = true }
+ae-ui-reactive = { workspace = true }
+ae_ecs = { workspace = true }
+ae_plugin_api = { path = "../../ae_plugin_api" }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

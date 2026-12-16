@@ -1,0 +1,16 @@
+[package]
+name = "ae-ui-reactive"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Reactive UI stylesheet cascades, parameterized templates, localization tables, loop-guarded MVVM binding, timeline/spring animation, and painter-ordered CPU draw streams"
+
+[lints]
+workspace = true
+
+[dependencies]
+ae-ui-core = { workspace = true }
+ae_ecs = { workspace = true }
+ae_plugin_api = { path = "../../ae_plugin_api" }
+serde = { workspace = true }
+serde_json = { workspace = true }

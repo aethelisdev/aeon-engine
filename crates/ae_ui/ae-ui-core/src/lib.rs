@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Foundational headless, deterministic UI core for Aeon Engine (`traits`, `dirty`, `alpha_mask`,
+//! `geometry`, `stats`, `virtual_list`, `world_anchor`, `rich_text`, `text_edit`, `input_glyphs`,
+//! `layout_solver`, `trace`, `contract`, `reflection`) with zero GPU, windowing, or widget
+//! implementation dependencies.
+
+pub mod alpha_mask;
+pub mod contract;
+pub mod dirty;
+pub mod geometry;
+pub mod input_glyphs;
+pub mod layout_solver;
+pub mod reflection;
+pub mod rich_text;
+pub mod stats;
+pub mod text_edit;
+pub mod trace;
+pub mod traits;
+pub mod virtual_list;
+pub mod world_anchor;
+
+pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
+pub use contract::{
+    UiResolvedWidgetStyle, UiSemanticChecked, UiSemanticRole, UiSemantics, UiWidget,
+    UiWidgetAdapter, UiWidgetContext,
+};
+pub use dirty::{DirtyReason, EntityDirtyRecord, UiDirtyTracker};
+pub use geometry::{
+    UiQuadGeometry, UiRadialFillDirection, UiRadialOrigin, UiTriangleGeometry,
+    generate_nine_slice_quads, generate_preserve_aspect_quad, generate_radial_360_triangles,
+    generate_tiled_quads,
+};
+pub use input_glyphs::{
+    UiDeviceCursorPolicy, UiInputDeviceFamily, UiInputGlyphEntry, UiInputGlyphSet,
+    UiResolvedActionSlot, render_rich_text_with_action_prompts, resolve_rich_text_action_glyphs,
+};
+pub use layout_solver::{
+    SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutAlign, UiLayoutFlow,
+    UiLayoutFlowKind, UiLayoutJustify, UiLayoutSolveContext, UiLayoutSolver,
+};
+pub use reflection::{
+    UiPropWriteOutcome, UiPropertyAccessor, UiPropertyDescriptor, UiPropertyKind,
+    UiPropertyMetadata, UiPropertyValue, UiReflectionError, UiWidgetRegistration, UiWidgetRegistry,
+    UiWidgetStateEnvelope, get_prop_from_table, set_prop_in_table,
+};
+pub use rich_text::{
+    FittedRichTextResult, ParsedRichText, RichTextLinkSpan, RichTextSegment, RichTextStyleState,
+    UiTextOptions, UiTextOverflowMode, apply_pseudo_localization, measure_and_fit_rich_text,
+    parse_rich_text,
+};
+pub use stats::UiFrameStats;
+pub use text_edit::{
+    UiCaretMotion, UiImeEvent, UiTextEditConfig, UiTextEditOutcome, UiTextEditState,
+    UiTextInputCommand, UiTextSelection, clamp_to_char_boundary,
+    compute_soft_keyboard_viewport_shift, format_text_input_display, text_edit_config_from_input,
+};
+pub use trace::{UiHitTestProbe, UiHitTestRejectReason, UiInspectorTrace};
+pub use traits::{
+    MemoryClipboard, MonospaceMockTextMeasurer, UiClipboard, UiFeedbackEvent, UiFeedbackQueue,
+    UiMeasuredText, UiTextMeasureRequest, UiTextMeasurer,
+};
+pub use virtual_list::{
+    FenwickExtentTree, UiVirtualListController, VirtualListItemSizeMode, VirtualListOrientation,
+    VirtualSlotAssignment,
+};
+pub use world_anchor::{
+    UiWorldAnchorOutput, UiWorldAnchorProjectionInput, project_world_anchor,
+    resolve_world_anchor_world_pos,
+};

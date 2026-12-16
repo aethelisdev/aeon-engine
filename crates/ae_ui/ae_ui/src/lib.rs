@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! # Aeon UI (`ae_ui`)
+//!
+//! Unified in-game runtime UI facade, headless ECS UI stack re-exports, GPU UI render pass
+//! integration, and standalone runtime overlay.
+//!
+//! ## Sub-Ecosystem Architecture
+//! - [`core`]: Foundational headless contracts, layout solver, rich text, editing, virtual list.
+//! - [`reactive`]: Stylesheets, templates, localization, MVVM binding, animations, draw stream.
+//! - [`flow`]: Layer stacks, focus, ScreenFlow, DOM events, gamepad/touch navigation, action graph.
+//! - [`widgets`]: Built-in atomic and composite ECS widgets + pooled subtrees.
+
+pub mod iris_builder;
+pub mod iris_pass;
+pub mod layout;
+pub mod pause_menu;
+pub mod play_digest;
+pub mod runtime_overlay;
+
+pub use ae_ui_core as core;
+pub use ae_ui_flow as flow;
+pub use ae_ui_reactive as reactive;
+pub use ae_ui_widgets as widgets;
+
+pub use ae_plugin_api::{
+    UiAnchor, UiButton, UiCheckbox, UiElement, UiImage, UiLayoutGroup, UiLayoutType, UiPanel,
+    UiProgressBar, UiRect, UiSliceMode, UiSlider, UiText, UiTextAlignment, UiTextInput,
+};
+pub use iris_builder::{
+    TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu, build_ingame_ecs_ui,
+    refresh_ingame_ecs_ui_live_texts,
+};
+pub use iris_pass::{IrisRenderPassParams, iris_render_pass};
+pub use layout::{PauseMenuUiTag, UiDrawCommand, UiLayoutResolver};
+pub use pause_menu::InGamePauseState;
+pub use play_digest::{compute_play_hud_digest, hud_text_tag};
+pub use runtime_overlay::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
+
+/// Convenient common imports for headless and GPU runtime UI development with Aeon Engine.
+pub mod prelude {
+    pub use ae_ui_core::{
+        DirtyReason, MemoryClipboard, MonospaceMockTextMeasurer, SafeAreaInsets, UiClipboard,
+        UiDirtyTracker, UiFeedbackEvent, UiFeedbackQueue, UiInputDeviceFamily, UiInputGlyphSet,
+        UiLayoutSolver, UiPropertyValue, UiResolvedWidgetStyle, UiSemanticRole, UiSemantics,
+        UiTextEditState, UiTextMeasurer, UiVirtualListController, UiWidget, UiWidgetContext,
+        UiWidgetRegistry,
+    };
+    pub use ae_ui_flow::{
+        LocalPlayerId, UiActionEvent, UiActionGraphAsset, UiActionGraphExecutor, UiActionRouter,
+        UiFocusManager, UiLayerKind, UiLayerStack, UiNavDirection, UiScreenFlowController,
+        dispatch_dom_event, hit_test_advanced, step_directional_navigation,
+    };
+    pub use ae_ui_reactive::{
+        ResolvedUiDrawStream, UiAnimClipAsset, UiAnimPlayer, UiBindingEngine, UiDrawStreamContext,
+        UiLocaleAsset, UiLocalizationManager, UiStyleEngine, UiStyleSheetAsset, UiTemplateAsset,
+        UiThemeAsset, UiViewModel, build_resolved_draw_stream,
+    };
+    pub use ae_ui_widgets::register_atomic_widgets;
+}

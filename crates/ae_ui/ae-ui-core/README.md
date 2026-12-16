@@ -1,0 +1,8 @@
+# `ae-ui-core`
+
+Foundational, headless, deterministic runtime UI primitives and contracts for Aeon Engine.
+
+## Crate Boundary
+- **Owned**: `traits` (`UiTextMeasurer`, `UiClipboard`, `UiFeedbackQueue`), `dirty`, `alpha_mask`, `geometry`, `stats`, `virtual_list`, `world_anchor`, `rich_text`, `text_edit`, `input_glyphs`, `layout_solver` (`taffy` + `RectTransform`), `trace`, `contract` (`UiWidget`, `UiSemantics`, `UiResolvedWidgetStyle`), and `reflection` (`UiWidgetRegistry`).
+- **Allowed Dependencies**: `ae_ecs`, `ae_plugin_api`, `glam`, `serde`, `serde_json`, `taffy`.
+- **Forbidden**: GPU (`wgpu`), desktop editor/toolkit (`irisui*`), windowing (`winit`), OS clipboard (`arboard`), concrete widgets, animations, styling cascades, or test harnesses.

@@ -1,0 +1,17 @@
+[package]
+name = "ae-ui-core"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Foundational headless UI contracts, Taffy/RectTransform solver, rich text, text editing buffer, Fenwick virtual list, geometry, and reflection registry"
+
+[lints]
+workspace = true
+
+[dependencies]
+ae_ecs = { workspace = true }
+ae_plugin_api = { path = "../../ae_plugin_api" }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+taffy = { workspace = true }

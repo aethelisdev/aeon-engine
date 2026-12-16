@@ -91,6 +91,70 @@ dependencies = [
 ]
 
 [[package]]
+name = "ae-ui-core"
+version = "0.1.0"
+dependencies = [
+ "ae_ecs",
+ "ae_plugin_api",
+ "glam 0.33.12",
+ "serde",
+ "serde_json",
+ "taffy",
+]
+
+[[package]]
+name = "ae-ui-flow"
+version = "0.1.0"
+dependencies = [
+ "ae-ui-core",
+ "ae-ui-reactive",
+ "ae-ui-test",
+ "ae_ecs",
+ "ae_plugin_api",
+ "glam 0.33.12",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ae-ui-reactive"
+version = "0.1.0"
+dependencies = [
+ "ae-ui-core",
+ "ae_ecs",
+ "ae_plugin_api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ae-ui-test"
+version = "0.1.0"
+dependencies = [
+ "ae-ui-core",
+ "ae-ui-reactive",
+ "ae_ecs",
+ "ae_plugin_api",
+ "glam 0.33.12",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ae-ui-widgets"
+version = "0.1.0"
+dependencies = [
+ "ae-ui-core",
+ "ae-ui-flow",
+ "ae-ui-reactive",
+ "ae-ui-test",
+ "ae_ecs",
+ "ae_plugin_api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ae_2d"
 version = "0.1.0"
 dependencies = [
@@ -136,6 +200,7 @@ dependencies = [
 name = "ae_app"
 version = "0.1.0"
 dependencies = [
+ "ae-ui-core",
  "ae_2d",
  "ae_animation",
  "ae_animator",
@@ -158,7 +223,6 @@ dependencies = [
  "ae_time",
  "ae_transform",
  "ae_ui",
- "ae_ui_core",
  "ae_world",
  "arboard",
  "cgmath",
@@ -172,6 +236,7 @@ dependencies = [
 name = "ae_assets"
 version = "0.9.0"
 dependencies = [
+ "ae-ui-reactive",
  "ae_animation",
  "ae_animator",
  "ae_core",
@@ -179,7 +244,6 @@ dependencies = [
  "ae_plugin_api",
  "ae_renderer",
  "ae_texture",
- "ae_ui_core",
  "ae_world",
  "image",
  "log",
@@ -270,6 +334,7 @@ dependencies = [
 name = "ae_editor_app"
 version = "0.9.0"
 dependencies = [
+ "ae-ui-core",
  "ae_2d",
  "ae_animation",
  "ae_animator",
@@ -295,7 +360,6 @@ dependencies = [
  "ae_texture",
  "ae_time",
  "ae_transform",
- "ae_ui_core",
  "ae_uidesign",
  "ae_world",
  "cgmath",
@@ -543,6 +607,7 @@ dependencies = [
 name = "ae_runtime"
 version = "0.1.0"
 dependencies = [
+ "ae-ui-core",
  "ae_2d",
  "ae_app",
  "ae_audio",
@@ -557,7 +622,6 @@ dependencies = [
  "ae_time",
  "ae_transform",
  "ae_ui",
- "ae_ui_core",
  "ae_world",
  "android-activity",
  "env_logger",
@@ -704,6 +768,10 @@ dependencies = [
 name = "ae_ui"
 version = "0.1.0"
 dependencies = [
+ "ae-ui-core",
+ "ae-ui-flow",
+ "ae-ui-reactive",
+ "ae-ui-widgets",
  "ae_ecs",
  "ae_plugin_api",
  "ae_state",
@@ -714,18 +782,6 @@ dependencies = [
  "irisui-widgets",
  "log",
  "wgpu",
-]
-
-[[package]]
-name = "ae_ui_core"
-version = "0.1.0"
-dependencies = [
- "ae_ecs",
- "ae_plugin_api",
- "glam 0.33.12",
- "serde",
- "serde_json",
- "taffy",
 ]
 
 [[package]]

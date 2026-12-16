@@ -1,0 +1,13 @@
+# `ae_ui`
+
+Unified in-game runtime UI facade and GPU UI pass integration for Aeon Engine.
+
+## Crate Boundary
+- **Sub-Ecosystem Architecture**:
+  - `ae-ui-core` (`core`): Headless UI contracts (`UiWidget`, `UiSemantics`, `UiResolvedWidgetStyle`), `taffy`/anchored layout solver, rich text, text edit state, Fenwick virtual list, geometry, and reflection registry.
+  - `ae-ui-reactive` (`reactive`): `.aeuistyle`/`.aeuitheme` cascade, `.aeuitemplate` variants, `.aeuiloc` string tables, loop-guarded MVVM binding, `.aeuianim` animations, and `ResolvedUiDrawStream`.
+  - `ae-ui-flow` (`flow`): `UiLayerStack`, per-player focus, `.aeuiflow` screen transitions, affine/3D DOM events, gamepad/touch navigation, drag-drop, and `.aeuiaction` no-code action graphs.
+  - `ae-ui-widgets` (`widgets`): Built-in atomic & composite ECS widgets + pooled subtree builders.
+  - `ae-ui-test` (`dev-dependencies` harness): `UiTestDriver`, golden snapshots, `InputReplay`, and fuzz suites.
+- **Owned Directly**: GPU UI pass integration (`iris_builder`, `iris_pass`), runtime layout/pause bridges (`layout`, `pause_menu`, `play_digest`, `runtime_overlay`), and unified facade/prelude re-exports.
+- **Out of Scope**: `winit` windowing, `ae_renderer`, `ae_editor`, and desktop IDE panels (`ae_editor_ui`).

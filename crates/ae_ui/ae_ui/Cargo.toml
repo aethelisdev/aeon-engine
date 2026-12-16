@@ -1,0 +1,25 @@
+[package]
+name = "ae_ui"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Aeon Engine - Unified runtime UI facade, GPU render pass integration, gameplay HUD resolver, and standalone runtime overlay"
+
+[dependencies]
+ae-ui-core = { workspace = true }
+ae-ui-reactive = { workspace = true }
+ae-ui-flow = { workspace = true }
+ae-ui-widgets = { workspace = true }
+ae_ecs = { workspace = true }
+ae_plugin_api = { path = "../../ae_plugin_api" }
+ae_state = { workspace = true }
+irisui-core = { workspace = true }
+irisui-layout = { workspace = true }
+irisui-text = { workspace = true }
+irisui-wgpu = { workspace = true }
+irisui-widgets = { workspace = true, default-features = false }
+log = { workspace = true }
+wgpu = "30.0.2"
+
+[lints]
+workspace = true

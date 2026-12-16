@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Reactive UI appearance, templates, localization, MVVM binding, timeline/spring animation, and
+//! painter-ordered CPU draw stream emission (`style`, `template`, `localization`, `binding`,
+//! `animation`, `draw_stream`).
+
+pub mod animation;
+pub mod binding;
+pub mod draw_stream;
+pub mod localization;
+pub mod style;
+pub mod template;
+
+pub use animation::{
+    UiAnimClipAsset, UiAnimError, UiAnimEventMarker, UiAnimFiredEvent, UiAnimPlayer,
+    UiAnimPropertyTarget, UiAnimStepReport, UiAnimTrack, UiAnimValue, UiEasing, UiKeyframe,
+    UiPerGlyphEffectKind, UiPerGlyphSample, UiPlaybackWrapMode, UiSharedElementMorph, UiSpring,
+    UiSpring2D, UiSpringConfig, UiStaggerConfig, UiStateMachine, UiStateSnapshot,
+    UiStateTransitionSpec, UiTextAnimator, UiTween, UiVisualState, eval_easing,
+};
+pub use binding::{
+    BindingDiagnostic, BindingDiagnosticKind, BindingDiagnosticSeverity, MAX_PROPAGATION_PASSES,
+    UiBinding, UiBindingEngine, UiBindingError, UiBindingExpr, UiBindingMode, UiBindingStepReport,
+    UiBindingTarget, UiCollectionDelta, UiConverterChain, UiObservableCollection, UiObservableItem,
+    UiPathSegment, UiPropertyPath, UiValueConverter, UiViewModel, UiViewModelValue,
+    UiViewModelWriteOutcome,
+};
+pub use draw_stream::{
+    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad,
+    ResolvedUiTextRun, ResolvedUiTriangle, UiDrawStreamContext, build_resolved_draw_stream,
+    canonicalize_f32,
+};
+pub use localization::{
+    UiLocaleApplyReport, UiLocaleAsset, UiLocaleError, UiLocalizationManager, UiLocalizedText,
+    format_localized_template,
+};
+pub use style::{
+    StyleRuleOrigin, StyleSourceTrace, UiCombinator, UiCompoundSelector, UiInteractionState,
+    UiPseudoClass, UiSelector, UiSelectorError, UiSpecificity, UiStyleApplyReport,
+    UiStyleDeclValue, UiStyleEngine, UiStyleOverrideMask, UiStyleProperty, UiStyleRule,
+    UiStyleRuleDecl, UiStyleSheetAsset, UiThemeAsset, UiThemeError, UiThemeMode, UiTokenValue,
+};
+pub use template::{
+    UiExposedPropBindingTarget, UiExposedPropDef, UiExposedPropValue, UiResolvedTemplateNode,
+    UiResolvedTemplateState, UiTemplateApplyReport, UiTemplateAsset, UiTemplateError,
+    UiTemplateNodeSnapshot, UiVariantAxis, UiVariantPatchOp, UiVariantRule, UiVariantSet,
+    apply_template_to_world, compute_property_override_diff, resolve_template_instance,
+};
