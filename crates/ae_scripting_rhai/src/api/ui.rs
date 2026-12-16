@@ -7,18 +7,23 @@
 //! (`ui_action_*`).
 
 use super::helpers::{
-    dyn_to_f32, expect_bool, expect_entity, expect_i64, expect_opt_bool, expect_opt_f64,
-    expect_opt_vec4_array, expect_string, push_deferred, query_host, runtime_err,
+    dyn_array_to_rgba, dyn_num_raw, dyn_to_finite_opt, expect_bool, expect_entity, expect_i64,
+    expect_opt_bool, expect_opt_f64, expect_opt_vec4_array, expect_string, push_deferred,
+    query_host, runtime_err,
 };
 use crate::bridge::{RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult, RhaiUiQuery};
-use crate::types::EntityHandle;
+use crate::types::{EntityHandle, RhaiColorRgba};
 use ae_scripting::{UiScriptCommand, UiScriptLayerKind, UiScriptValue, sanitize_ui_color};
-use rhai::{Dynamic, Engine, EvalAltResult, NativeCallContext};
+use rhai::{Array, Dynamic, Engine, EvalAltResult, NativeCallContext};
 
 pub(super) fn register_ui(engine: &mut Engine) {
-    register_ui_viewmodel(engine);
-    register_ui_flow_and_focus(engine);
-    register_ui_widgets_and_theme(engine);
+    register_ui_viewmodel_scalars(engine);
+    register_ui_viewmodel_color_and_collections(engine);
+    register_ui_flow_and_layers(engine);
+    register_ui_focus(engine);
+    register_ui_widget_scalars(engine);
+    register_ui_widget_color_and_anim(engine);
+    register_ui_theme_list_action(engine);
 }
 
 fn push_ui(ctx: &NativeCallContext<'_>, cmd: UiScriptCommand) -> Result<bool, Box<EvalAltResult>> {
@@ -53,7 +58,50 @@ fn expect_opt_text(res: RhaiHostQueryResult) -> Result<Dynamic, Box<EvalAltResul
     }
 }
 
-fn register_ui_viewmodel(engine: &mut Engine) {
+fn push_vm_color_sanitized(
+    ctx: &NativeCallContext<'_>,
+    vm: &str,
+    prop: &str,
+    raw: [f32; 4],
+) -> Result<bool, Box<EvalAltResult>> {
+    let Some(clean) = sanitize_ui_color(raw) else {
+        return Ok(false);
+    };
+    push_ui(
+        ctx,
+        UiScriptCommand::SetViewModelProp {
+            vm_name: vm.to_owned(),
+            prop_path: prop.to_owned(),
+            value: UiScriptValue::Color(clean),
+        },
+    )
+}
+
+fn push_widget_color_sanitized(
+    ctx: &NativeCallContext<'_>,
+    entity_bits: u64,
+    widget_type: &str,
+    prop: &str,
+    raw: [f32; 4],
+) -> Result<bool, Box<EvalAltResult>> {
+    if entity_bits == 0 {
+        return Ok(false);
+    }
+    let Some(clean) = sanitize_ui_color(raw) else {
+        return Ok(false);
+    };
+    push_ui(
+        ctx,
+        UiScriptCommand::SetWidgetProp {
+            entity_bits,
+            widget_type: widget_type.to_owned(),
+            prop_name: prop.to_owned(),
+            value: UiScriptValue::Color(clean),
+        },
+    )
+}
+
+fn register_ui_viewmodel_scalars(engine: &mut Engine) {
     engine.register_fn(
         "ui_vm_set_bool",
         |ctx: NativeCallContext, vm: &str, prop: &str, val: bool| {
@@ -107,7 +155,9 @@ fn register_ui_viewmodel(engine: &mut Engine) {
     engine.register_fn(
         "ui_vm_set_float",
         |ctx: NativeCallContext, vm: &str, prop: &str, val: Dynamic| {
-            let f = dyn_to_f32(val)?;
+            let Some(f) = dyn_to_finite_opt(val)? else {
+                return Ok(false);
+            };
             push_ui(
                 &ctx,
                 UiScriptCommand::SetViewModelProp {
@@ -155,6 +205,9 @@ fn register_ui_viewmodel(engine: &mut Engine) {
             )?)
         },
     );
+}
+
+fn register_ui_viewmodel_color_and_collections(engine: &mut Engine) {
     engine.register_fn(
         "ui_vm_set_color",
         |ctx: NativeCallContext,
@@ -164,22 +217,32 @@ fn register_ui_viewmodel(engine: &mut Engine) {
          g: Dynamic,
          b: Dynamic,
          a: Dynamic| {
-            let Some(clean) = sanitize_ui_color([
-                dyn_to_f32(r)?,
-                dyn_to_f32(g)?,
-                dyn_to_f32(b)?,
-                dyn_to_f32(a)?,
-            ]) else {
+            push_vm_color_sanitized(
+                &ctx,
+                vm,
+                prop,
+                [
+                    dyn_num_raw(r)?,
+                    dyn_num_raw(g)?,
+                    dyn_num_raw(b)?,
+                    dyn_num_raw(a)?,
+                ],
+            )
+        },
+    );
+    engine.register_fn(
+        "ui_vm_set_color",
+        |ctx: NativeCallContext, vm: &str, prop: &str, rgba: RhaiColorRgba| {
+            push_vm_color_sanitized(&ctx, vm, prop, [rgba.r, rgba.g, rgba.b, rgba.a])
+        },
+    );
+    engine.register_fn(
+        "ui_vm_set_color",
+        |ctx: NativeCallContext, vm: &str, prop: &str, rgba: Array| {
+            let Some(raw) = dyn_array_to_rgba(rgba)? else {
                 return Ok(false);
             };
-            push_ui(
-                &ctx,
-                UiScriptCommand::SetViewModelProp {
-                    vm_name: vm.to_owned(),
-                    prop_path: prop.to_owned(),
-                    value: UiScriptValue::Color(clean),
-                },
-            )
+            push_vm_color_sanitized(&ctx, vm, prop, raw)
         },
     );
     engine.register_fn(
@@ -226,7 +289,9 @@ fn register_ui_viewmodel(engine: &mut Engine) {
          key: &str,
          label: &str,
          value: Dynamic| {
-            let v = dyn_to_f32(value)?;
+            let Some(v) = dyn_to_finite_opt(value)? else {
+                return Ok(false);
+            };
             push_ui(
                 &ctx,
                 UiScriptCommand::PushCollectionItem {
@@ -254,7 +319,7 @@ fn register_ui_viewmodel(engine: &mut Engine) {
     );
 }
 
-fn register_ui_flow_and_focus(engine: &mut Engine) {
+fn register_ui_flow_and_layers(engine: &mut Engine) {
     engine.register_fn("ui_flow_push", |ctx: NativeCallContext, route: &str| {
         if route.trim().is_empty() {
             return Ok(false);
@@ -327,6 +392,9 @@ fn register_ui_flow_and_focus(engine: &mut Engine) {
             },
         )
     });
+}
+
+fn register_ui_focus(engine: &mut Engine) {
     engine.register_fn("ui_focus_set", |ctx: NativeCallContext, e: EntityHandle| {
         push_ui(
             &ctx,
@@ -359,7 +427,7 @@ fn register_ui_flow_and_focus(engine: &mut Engine) {
     });
 }
 
-fn register_ui_widgets_and_theme(engine: &mut Engine) {
+fn register_ui_widget_scalars(engine: &mut Engine) {
     engine.register_fn(
         "ui_widget_set_visible",
         |ctx: NativeCallContext, e: EntityHandle, visible: bool| {
@@ -410,7 +478,9 @@ fn register_ui_widgets_and_theme(engine: &mut Engine) {
             if e.bits == 0 {
                 return Ok(false);
             }
-            let f = dyn_to_f32(val)?;
+            let Some(f) = dyn_to_finite_opt(val)? else {
+                return Ok(false);
+            };
             push_ui(
                 &ctx,
                 UiScriptCommand::SetWidgetProp {
@@ -463,6 +533,9 @@ fn register_ui_widgets_and_theme(engine: &mut Engine) {
             )?)
         },
     );
+}
+
+fn register_ui_widget_color_and_anim(engine: &mut Engine) {
     engine.register_fn(
         "ui_widget_set_color",
         |ctx: NativeCallContext,
@@ -473,26 +546,43 @@ fn register_ui_widgets_and_theme(engine: &mut Engine) {
          g: Dynamic,
          b: Dynamic,
          a: Dynamic| {
-            if e.bits == 0 {
-                return Ok(false);
-            }
-            let Some(clean) = sanitize_ui_color([
-                dyn_to_f32(r)?,
-                dyn_to_f32(g)?,
-                dyn_to_f32(b)?,
-                dyn_to_f32(a)?,
-            ]) else {
+            push_widget_color_sanitized(
+                &ctx,
+                e.bits,
+                widget_type,
+                prop,
+                [
+                    dyn_num_raw(r)?,
+                    dyn_num_raw(g)?,
+                    dyn_num_raw(b)?,
+                    dyn_num_raw(a)?,
+                ],
+            )
+        },
+    );
+    engine.register_fn(
+        "ui_widget_set_color",
+        |ctx: NativeCallContext,
+         e: EntityHandle,
+         widget_type: &str,
+         prop: &str,
+         rgba: RhaiColorRgba| {
+            push_widget_color_sanitized(
+                &ctx,
+                e.bits,
+                widget_type,
+                prop,
+                [rgba.r, rgba.g, rgba.b, rgba.a],
+            )
+        },
+    );
+    engine.register_fn(
+        "ui_widget_set_color",
+        |ctx: NativeCallContext, e: EntityHandle, widget_type: &str, prop: &str, rgba: Array| {
+            let Some(raw) = dyn_array_to_rgba(rgba)? else {
                 return Ok(false);
             };
-            push_ui(
-                &ctx,
-                UiScriptCommand::SetWidgetProp {
-                    entity_bits: e.bits,
-                    widget_type: widget_type.to_owned(),
-                    prop_name: prop.to_owned(),
-                    value: UiScriptValue::Color(clean),
-                },
-            )
+            push_widget_color_sanitized(&ctx, e.bits, widget_type, prop, raw)
         },
     );
     engine.register_fn(
@@ -525,6 +615,9 @@ fn register_ui_widgets_and_theme(engine: &mut Engine) {
             )
         },
     );
+}
+
+fn register_ui_theme_list_action(engine: &mut Engine) {
     engine.register_fn("ui_theme_set", |ctx: NativeCallContext, theme: &str| {
         if theme.trim().is_empty() {
             return Ok(false);

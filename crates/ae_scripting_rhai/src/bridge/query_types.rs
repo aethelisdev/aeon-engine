@@ -111,9 +111,13 @@ pub enum RhaiHostQuery {
     },
     /// Queries whether hashed runtime audio channel `u64` is playing.
     IsAudioChannelPlaying(u64),
+    /// Routes query envelope onto [`RhaiAnimatorQuery`].
     Animator(RhaiAnimatorQuery),
+    /// Routes query envelope onto [`RhaiPhysics2DQuery`].
     Physics2D(RhaiPhysics2DQuery),
+    /// Routes query envelope onto [`RhaiSpriteQuery`].
     Sprite(RhaiSpriteQuery),
+    /// Routes query envelope onto [`RhaiUiQuery`].
     Ui(RhaiUiQuery),
 }
 

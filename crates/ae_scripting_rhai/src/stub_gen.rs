@@ -354,6 +354,7 @@ fn ui_flow_replace(route) {}
 fn ui_flow_top() {}
 fn ui_flow_depth() {}
 fn ui_flow_is_open(route) {}
+/// `layer_kind`: `0=Game`, `1=Menu`, `2=Overlay`, `3=Popup`, `4=Modal`, `5=Toast`, `6=Tooltip`.
 fn ui_layer_push(entity, layer_kind, dismiss_outside) {}
 fn ui_layer_pop(entity) {}
 fn ui_focus_set(entity) {}

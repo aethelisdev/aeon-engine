@@ -5,7 +5,7 @@
 //! texture path resolution, and write-through shadow reads across all 10 component fields.
 
 use super::helpers::{
-    expect_bool, expect_i64, expect_opt_bool, expect_opt_vec2, expect_opt_vec4_array,
+    dyn_num_raw, expect_bool, expect_i64, expect_opt_bool, expect_opt_vec2, expect_opt_vec4_array,
     push_deferred, query_host, runtime_err,
 };
 use crate::bridge::{RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult, RhaiSpriteQuery};
@@ -20,20 +20,6 @@ use rhai::{Array, Dynamic, Engine, EvalAltResult, NativeCallContext};
 pub(super) fn register_sprite(engine: &mut Engine) {
     register_sprite_writes(engine);
     register_sprite_reads(engine);
-}
-
-#[inline]
-fn dyn_num_raw(value: Dynamic) -> Result<f32, Box<EvalAltResult>> {
-    if let Ok(f) = value.as_float() {
-        Ok(f as f32)
-    } else if let Ok(i) = value.as_int() {
-        Ok(i as f32)
-    } else {
-        Err(runtime_err(format!(
-            "Expected numeric value, found {}",
-            value.type_name()
-        )))
-    }
 }
 
 fn push_sprite_if_valid(

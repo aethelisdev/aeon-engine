@@ -284,19 +284,19 @@ impl ScriptInstance for RhaiInstance {
     ) -> Result<(), String> {
         let (hook, ae_name, plain_name, label) = match phase {
             ContactPhase::Enter => (
-                self.hooks.collision_enter.clone(),
+                self.hooks.collision_enter,
                 "ae_on_collision_enter",
                 "on_collision_enter",
                 "CollisionEnter",
             ),
             ContactPhase::Stay => (
-                self.hooks.collision_stay.clone(),
+                self.hooks.collision_stay,
                 "ae_on_collision_stay",
                 "on_collision_stay",
                 "CollisionStay",
             ),
             ContactPhase::Exit => (
-                self.hooks.collision_exit.clone(),
+                self.hooks.collision_exit,
                 "ae_on_collision_exit",
                 "on_collision_exit",
                 "CollisionExit",
@@ -329,19 +329,19 @@ impl ScriptInstance for RhaiInstance {
     ) -> Result<(), String> {
         let (hook, ae_name, plain_name, label) = match phase {
             ContactPhase::Enter => (
-                self.hooks.trigger_enter.clone(),
+                self.hooks.trigger_enter,
                 "ae_on_trigger_enter",
                 "on_trigger_enter",
                 "TriggerEnter",
             ),
             ContactPhase::Stay => (
-                self.hooks.trigger_stay.clone(),
+                self.hooks.trigger_stay,
                 "ae_on_trigger_stay",
                 "on_trigger_stay",
                 "TriggerStay",
             ),
             ContactPhase::Exit => (
-                self.hooks.trigger_exit.clone(),
+                self.hooks.trigger_exit,
                 "ae_on_trigger_exit",
                 "on_trigger_exit",
                 "TriggerExit",
@@ -373,7 +373,7 @@ impl ScriptInstance for RhaiInstance {
             Dynamic::from(f64::from(signal.payload[3])),
         ];
 
-        let hook = self.hooks.signal.clone();
+        let hook = self.hooks.signal;
         if let Some(name) = hook.pick("ae_on_signal", "on_signal", 4) {
             let _ = self.call_hook(
                 name,
@@ -427,7 +427,7 @@ impl ScriptInstance for RhaiInstance {
             }
         }
 
-        let hook = self.hooks.timer.clone();
+        let hook = self.hooks.timer;
         if let Some(name) = hook.pick("ae_on_timer", "on_timer", 2) {
             let _ = self.call_hook(name, "Timer", (self.entity, timer_name), ctx)?;
         } else if let Some(name) = hook.pick("ae_on_timer", "on_timer", 1) {
@@ -471,7 +471,7 @@ impl ScriptInstance for RhaiInstance {
         } else if self.has_direct_fn(fn_name, 0) {
             self.call_hook(fn_name, "CustomCall", (), ctx)?
         } else {
-            let hook = self.hooks.custom_call.clone();
+            let hook = self.hooks.custom_call;
             if let Some(name) = hook.pick("ae_on_custom_call", "on_custom_call", 3) {
                 self.call_hook(
                     name,
@@ -543,7 +543,7 @@ impl RhaiInstance {
         ev: &JointBrokenScriptEvent2D,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks.joint_broken_2d.clone();
+        let hook = self.hooks.joint_broken_2d;
         let connected = EntityHandle::new(ev.connected_entity_bits);
         let jid = i64::try_from(ev.dynamic_joint_id).unwrap_or(0);
         let force = f64::from(ev.peak_force);
@@ -573,7 +573,7 @@ impl RhaiInstance {
         int_val: i32,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks.animation_event.clone();
+        let hook = self.hooks.animation_event;
         let ev_str = event_name.to_owned();
         if let Some(name) = hook.pick("ae_on_animation_event", "on_animation_event", 4) {
             let _ = self.call_hook(
@@ -608,7 +608,7 @@ impl RhaiInstance {
         int_val: i32,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks.animation_event_window.clone();
+        let hook = self.hooks.animation_event_window;
         let ev_str = event_name.to_owned();
         let phase_str = match phase {
             AnimationWindowPhase::Point => "point",
@@ -664,14 +664,14 @@ impl RhaiInstance {
     ) -> Result<(), String> {
         let (hook, ae_name, plain_name, label) = if entering {
             (
-                self.hooks.state_enter.clone(),
+                self.hooks.state_enter,
                 "ae_on_state_enter",
                 "on_state_enter",
                 "StateEnter",
             )
         } else {
             (
-                self.hooks.state_exit.clone(),
+                self.hooks.state_exit,
                 "ae_on_state_exit",
                 "on_state_exit",
                 "StateExit",

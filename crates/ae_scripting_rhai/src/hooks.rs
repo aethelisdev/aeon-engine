@@ -29,7 +29,7 @@ impl CallbackArity {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct NamedHook {
     pub ae_prefixed: CallbackArity,
     pub plain: CallbackArity,

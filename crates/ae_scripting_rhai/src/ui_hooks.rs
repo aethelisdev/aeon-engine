@@ -65,11 +65,12 @@ impl RhaiInstance {
         entity_bits: u64,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks().ui_click.clone();
-        let target = EntityHandle::new(entity_bits);
+        let hook = self.hooks().ui_click;
         if let Some(name) = hook.pick("ae_on_ui_click", "on_ui_click", 2) {
+            let target = EntityHandle::new(entity_bits);
             let _ = self.call_hook(name, "UiClick", (self.entity_handle(), target), ctx)?;
         } else if let Some(name) = hook.pick("ae_on_ui_click", "on_ui_click", 1) {
+            let target = EntityHandle::new(entity_bits);
             let _ = self.call_hook(name, "UiClick", (target,), ctx)?;
         }
         Ok(())
@@ -82,11 +83,11 @@ impl RhaiInstance {
         value: &UiScriptValue,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks().ui_value_changed.clone();
-        let target = EntityHandle::new(entity_bits);
-        let prop = property.to_owned();
-        let dyn_val = ui_value_to_dynamic(value);
+        let hook = self.hooks().ui_value_changed;
         if let Some(name) = hook.pick("ae_on_ui_value_changed", "on_ui_value_changed", 4) {
+            let target = EntityHandle::new(entity_bits);
+            let prop = property.to_owned();
+            let dyn_val = ui_value_to_dynamic(value);
             let _ = self.call_hook(
                 name,
                 "UiValueChanged",
@@ -94,6 +95,9 @@ impl RhaiInstance {
                 ctx,
             )?;
         } else if let Some(name) = hook.pick("ae_on_ui_value_changed", "on_ui_value_changed", 3) {
+            let target = EntityHandle::new(entity_bits);
+            let prop = property.to_owned();
+            let dyn_val = ui_value_to_dynamic(value);
             let _ = self.call_hook(name, "UiValueChanged", (target, prop, dyn_val), ctx)?;
         }
         Ok(())
@@ -105,12 +109,14 @@ impl RhaiInstance {
         text: &str,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks().ui_submit.clone();
-        let target = EntityHandle::new(entity_bits);
-        let txt = text.to_owned();
+        let hook = self.hooks().ui_submit;
         if let Some(name) = hook.pick("ae_on_ui_submit", "on_ui_submit", 3) {
+            let target = EntityHandle::new(entity_bits);
+            let txt = text.to_owned();
             let _ = self.call_hook(name, "UiSubmit", (self.entity_handle(), target, txt), ctx)?;
         } else if let Some(name) = hook.pick("ae_on_ui_submit", "on_ui_submit", 2) {
+            let target = EntityHandle::new(entity_bits);
+            let txt = text.to_owned();
             let _ = self.call_hook(name, "UiSubmit", (target, txt), ctx)?;
         }
         Ok(())
@@ -123,10 +129,10 @@ impl RhaiInstance {
         player_index: u8,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks().ui_focus.clone();
-        let target = EntityHandle::new(entity_bits);
-        let p = i64::from(player_index);
+        let hook = self.hooks().ui_focus;
         if let Some(name) = hook.pick("ae_on_ui_focus", "on_ui_focus", 4) {
+            let target = EntityHandle::new(entity_bits);
+            let p = i64::from(player_index);
             let _ = self.call_hook(
                 name,
                 "UiFocus",
@@ -134,6 +140,7 @@ impl RhaiInstance {
                 ctx,
             )?;
         } else if let Some(name) = hook.pick("ae_on_ui_focus", "on_ui_focus", 2) {
+            let target = EntityHandle::new(entity_bits);
             let _ = self.call_hook(name, "UiFocus", (target, focused), ctx)?;
         }
         Ok(())
@@ -145,9 +152,9 @@ impl RhaiInstance {
         entered: bool,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks().ui_screen_transition.clone();
-        let r = route.to_owned();
+        let hook = self.hooks().ui_screen_transition;
         if let Some(name) = hook.pick("ae_on_ui_screen_transition", "on_ui_screen_transition", 3) {
+            let r = route.to_owned();
             let _ = self.call_hook(
                 name,
                 "UiScreenTransition",
@@ -157,6 +164,7 @@ impl RhaiInstance {
         } else if let Some(name) =
             hook.pick("ae_on_ui_screen_transition", "on_ui_screen_transition", 2)
         {
+            let r = route.to_owned();
             let _ = self.call_hook(name, "UiScreenTransition", (r, entered), ctx)?;
         }
         Ok(())
@@ -170,18 +178,18 @@ impl RhaiInstance {
         payload_key: &str,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks().ui_drag.clone();
-        let src = EntityHandle::new(source_bits);
-        let dst = EntityHandle::new(target_bits);
-        let kind_str = match kind {
+        let hook = self.hooks().ui_drag;
+        let kind_label = match kind {
             UiScriptDragKind::Start => "start",
             UiScriptDragKind::Over => "over",
             UiScriptDragKind::Drop => "drop",
             UiScriptDragKind::Cancel => "cancel",
-        }
-        .to_owned();
-        let key = payload_key.to_owned();
+        };
         if let Some(name) = hook.pick("ae_on_ui_drag", "on_ui_drag", 5) {
+            let src = EntityHandle::new(source_bits);
+            let dst = EntityHandle::new(target_bits);
+            let kind_str = kind_label.to_owned();
+            let key = payload_key.to_owned();
             let _ = self.call_hook(
                 name,
                 "UiDrag",
@@ -189,6 +197,10 @@ impl RhaiInstance {
                 ctx,
             )?;
         } else if let Some(name) = hook.pick("ae_on_ui_drag", "on_ui_drag", 4) {
+            let src = EntityHandle::new(source_bits);
+            let dst = EntityHandle::new(target_bits);
+            let kind_str = kind_label.to_owned();
+            let key = payload_key.to_owned();
             let _ = self.call_hook(name, "UiDrag", (src, dst, kind_str, key), ctx)?;
         }
         Ok(())
@@ -200,12 +212,14 @@ impl RhaiInstance {
         action_name: &str,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks().ui_action.clone();
-        let target = EntityHandle::new(entity_bits);
-        let act = action_name.to_owned();
+        let hook = self.hooks().ui_action;
         if let Some(name) = hook.pick("ae_on_ui_action", "on_ui_action", 3) {
+            let target = EntityHandle::new(entity_bits);
+            let act = action_name.to_owned();
             let _ = self.call_hook(name, "UiAction", (self.entity_handle(), target, act), ctx)?;
         } else if let Some(name) = hook.pick("ae_on_ui_action", "on_ui_action", 2) {
+            let target = EntityHandle::new(entity_bits);
+            let act = action_name.to_owned();
             let _ = self.call_hook(name, "UiAction", (target, act), ctx)?;
         }
         Ok(())
@@ -219,12 +233,12 @@ impl RhaiInstance {
         data_key: &str,
         ctx: &mut ScriptHostContext<'_>,
     ) -> Result<(), String> {
-        let hook = self.hooks().ui_list_bind.clone();
-        let list_ent = EntityHandle::new(list_entity_bits);
-        let item_ent = EntityHandle::new(item_entity_bits);
-        let idx = i64::try_from(data_index).unwrap_or(0);
-        let key = data_key.to_owned();
+        let hook = self.hooks().ui_list_bind;
         if let Some(name) = hook.pick("ae_on_ui_list_bind", "on_ui_list_bind", 5) {
+            let list_ent = EntityHandle::new(list_entity_bits);
+            let item_ent = EntityHandle::new(item_entity_bits);
+            let idx = i64::try_from(data_index).unwrap_or(i64::MAX);
+            let key = data_key.to_owned();
             let _ = self.call_hook(
                 name,
                 "UiListBind",
@@ -232,6 +246,10 @@ impl RhaiInstance {
                 ctx,
             )?;
         } else if let Some(name) = hook.pick("ae_on_ui_list_bind", "on_ui_list_bind", 4) {
+            let list_ent = EntityHandle::new(list_entity_bits);
+            let item_ent = EntityHandle::new(item_entity_bits);
+            let idx = i64::try_from(data_index).unwrap_or(i64::MAX);
+            let key = data_key.to_owned();
             let _ = self.call_hook(name, "UiListBind", (list_ent, item_ent, idx, key), ctx)?;
         }
         Ok(())

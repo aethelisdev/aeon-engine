@@ -45,6 +45,37 @@ pub(super) fn query_host(
     with_tag_ctx(ctx, |tag| tag.execute_query(req).map_err(runtime_err))
 }
 
+pub(super) fn dyn_num_raw(value: Dynamic) -> Result<f32, Box<EvalAltResult>> {
+    if let Ok(f) = value.as_float() {
+        Ok(f as f32)
+    } else if let Ok(i) = value.as_int() {
+        Ok(i as f32)
+    } else {
+        Err(runtime_err(format!(
+            "Expected numeric value, found {}",
+            value.type_name()
+        )))
+    }
+}
+
+pub(super) fn dyn_to_finite_opt(value: Dynamic) -> Result<Option<f32>, Box<EvalAltResult>> {
+    let raw = dyn_num_raw(value)?;
+    Ok(raw.is_finite().then_some(raw))
+}
+
+pub(super) fn dyn_array_to_rgba(values: Array) -> Result<Option<[f32; 4]>, Box<EvalAltResult>> {
+    let [r, g, b, a]: [Dynamic; 4] = match values.try_into() {
+        Ok(arr) => arr,
+        Err(_) => return Ok(None),
+    };
+    Ok(Some([
+        dyn_num_raw(r)?,
+        dyn_num_raw(g)?,
+        dyn_num_raw(b)?,
+        dyn_num_raw(a)?,
+    ]))
+}
+
 pub(super) fn dyn_to_f32(value: Dynamic) -> Result<f32, Box<EvalAltResult>> {
     let val = if let Ok(f) = value.as_float() {
         f as f32
