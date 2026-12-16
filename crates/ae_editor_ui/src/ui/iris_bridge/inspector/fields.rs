@@ -184,38 +184,10 @@ pub fn prop_color_rgba(scope: &mut UiScope<'_>, label: &str, rgba: &mut [f32; 4]
     );
 }
 
-/// Emits a right-column-aligned secondary action button (e.g. `"Auto Outline from Sprite"`).
-pub fn prop_action_button(
-    scope: &mut UiScope<'_>,
-    name: &'static str,
-    caption: &str,
-    on_click: impl FnOnce(),
-) {
+/// Emits a right-column-aligned secondary action button (e.g. `"Auto Outline from Sprite##col2d_outline"`).
+pub fn prop_action_button(scope: &mut UiScope<'_>, label: &str, on_click: impl FnOnce()) {
     scope.property_row_styled("", Some(DEFAULT_INSPECTOR_LABEL_WIDTH), |slot| {
-        slot.container_tagged_resp(
-            name,
-            Style::new()
-                .width(INSPECTOR_CONTROL_WIDTH)
-                .height(22.0)
-                .align_items(AlignItems::Center)
-                .justify_content(JustifyContent::Center)
-                .border_radius(4.0)
-                .border(1.0, slot.theme().card_border)
-                .background(slot.theme().card_bg),
-            WidgetRole::Button,
-            UiScope::action_tag(name),
-            |btn| {
-                btn.label_styled_passive(
-                    "ActionBtnLbl",
-                    caption,
-                    10.5,
-                    btn.theme().text_primary,
-                    TextAlign::Center,
-                    Style::new().height(16.0),
-                );
-            },
-        )
-        .on_click(on_click);
+        slot.button(label).on_click(on_click);
     });
 }
 

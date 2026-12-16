@@ -12,7 +12,9 @@ use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 use crate::ui::iris_bridge::icons::ICON_SPARKLE;
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 
 const DRAW_MODE_LABELS: [&str; 3] = ["Simple", "Sliced", "Tiled"];
@@ -37,65 +39,68 @@ const fn index_to_draw_mode(idx: usize) -> SpriteDrawMode {
     }
 }
 
-fn draw_tint_row(scope: &mut UiScope<'_>, [r, g, b, a]: &mut [f32; 4]) {
-    scope.prop_color_rgba("Tint:", (r, g, b, a));
-}
-
 fn draw_sliced_borders(scope: &mut UiScope<'_>, mode: &mut SpriteDrawMode) {
     match mode {
         SpriteDrawMode::Sliced { borders } => {
-            scope.prop_f32("Border Left:", &mut borders[0], 0.0..=100.0, 0.02);
-            scope.prop_f32("Border Bottom:", &mut borders[1], 0.0..=100.0, 0.02);
-            scope.prop_f32("Border Right:", &mut borders[2], 0.0..=100.0, 0.02);
-            scope.prop_f32("Border Top:", &mut borders[3], 0.0..=100.0, 0.02);
+            fields::prop_f32(scope, "Border Left", &mut borders[0], 0.0..=100.0, 0.02);
+            fields::prop_f32(scope, "Border Bottom", &mut borders[1], 0.0..=100.0, 0.02);
+            fields::prop_f32(scope, "Border Right", &mut borders[2], 0.0..=100.0, 0.02);
+            fields::prop_f32(scope, "Border Top", &mut borders[3], 0.0..=100.0, 0.02);
         }
         SpriteDrawMode::Simple | SpriteDrawMode::Tiled => {}
     }
 }
 
-fn draw_uv_and_sorting(scope: &mut UiScope<'_>, sprite: &mut SpriteRenderer) {
-    scope.divider_themed();
-    scope.prop_bool("Flip X:", &mut sprite.flip_x);
-    scope.prop_bool("Flip Y:", &mut sprite.flip_y);
-    scope.prop_i32(
-        "Sorting Layer:",
-        &mut sprite.sorting_layer,
-        -10_000..=10_000,
-    );
-    scope.prop_i32(
-        "Order in Layer:",
-        &mut sprite.order_in_layer,
-        -10_000..=10_000,
-    );
-    scope.prop_vec2("Pivot:", &mut sprite.pivot, ["X", "Y"], 0.05);
-    scope.prop_f32("UV Min U:", &mut sprite.uv_rect[0], 0.0..=1.0, 0.01);
-    scope.prop_f32("UV Min V:", &mut sprite.uv_rect[1], 0.0..=1.0, 0.01);
-    scope.prop_f32("UV Max U:", &mut sprite.uv_rect[2], 0.0..=1.0, 0.01);
-    scope.prop_f32("UV Max V:", &mut sprite.uv_rect[3], 0.0..=1.0, 0.01);
+fn draw_uv_bounds(scope: &mut UiScope<'_>, uv: &mut [f32; 4]) {
+    fields::prop_f32(scope, "UV Min U", &mut uv[0], 0.0..=1.0, 0.01);
+    fields::prop_f32(scope, "UV Min V", &mut uv[1], 0.0..=1.0, 0.01);
+    fields::prop_f32(scope, "UV Max U", &mut uv[2], 0.0..=1.0, 0.01);
+    fields::prop_f32(scope, "UV Max V", &mut uv[3], 0.0..=1.0, 0.01);
 }
 
 fn draw_sprite_renderer_body(card: &mut UiScope<'_>, sprite: &mut SpriteRenderer) {
-    card.card_header_desc(
-        UiScope::comp_card_desc(
-            "SpriteRenderer",
-            "Sprite Renderer",
-            "🖼",
-            Color::rgba(0.35, 0.78, 0.98, 1.0),
-        )
-        .atlas_icon(ICON_SPARKLE),
+    fields::prop_bool(card, "Enabled", &mut sprite.enabled);
+    fields::prop_color_rgba(card, "Tint", &mut sprite.tint);
+    fields::prop_bool_pair(
+        card,
+        "Flip",
+        "X",
+        &mut sprite.flip_x,
+        "Y",
+        &mut sprite.flip_y,
     );
-    card.prop_bool("Enabled:", &mut sprite.enabled);
-    draw_tint_row(card, &mut sprite.tint);
-    card.prop_vec2("Size:", &mut sprite.size, ["W", "H"], 0.05);
-    card.prop_combobox_mapped(
-        "Draw Mode:",
+    fields::prop_vec2(card, "Size", &mut sprite.size, ["W", "H"], 0.05);
+    fields::prop_combobox(
+        card,
+        "Draw Mode",
         draw_mode_to_index(&sprite.draw_mode),
         &DRAW_MODE_LABELS,
         &mut sprite.draw_mode,
         index_to_draw_mode,
     );
     draw_sliced_borders(card, &mut sprite.draw_mode);
-    draw_uv_and_sorting(card, sprite);
+    fields::prop_i32(
+        card,
+        "Sorting Layer",
+        &mut sprite.sorting_layer,
+        -10_000..=10_000,
+    );
+    fields::prop_i32(
+        card,
+        "Order in Layer",
+        &mut sprite.order_in_layer,
+        -10_000..=10_000,
+    );
+    fields::sub_foldout(
+        card,
+        "sprite_extra",
+        "Additional Settings",
+        false,
+        |extra| {
+            fields::prop_vec2(extra, "Pivot", &mut sprite.pivot, ["X", "Y"], 0.05);
+            draw_uv_bounds(extra, &mut sprite.uv_rect);
+        },
+    );
 }
 
 /// Renders the declarative [`SpriteRenderer`] component inspector card when present on `entity`.
@@ -108,17 +113,20 @@ pub fn draw_sprite_renderer_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<SpriteRenderer>(
+    edit_component_section::<SpriteRenderer>(
         scope,
         world,
         entity,
-        "SpriteRenderer",
+        SectionDesc::new(
+            "SpriteRendererCard",
+            "SpriteRenderer",
+            "Sprite Renderer",
+            "🖼",
+            Color::rgba(0.35, 0.78, 0.98, 1.0),
+        )
+        .atlas_icon(ICON_SPARKLE),
         action_bus,
-        |s, sprite| {
-            s.card_panel("SpriteRendererCard", |card| {
-                draw_sprite_renderer_body(card, sprite);
-            });
-        },
+        draw_sprite_renderer_body,
     );
 }
 
@@ -167,8 +175,8 @@ mod tests {
         }
         let sliced_texts = collect_node_texts(&sliced_tree);
         assert!(sliced_texts.iter().any(|t| t == "Sprite Renderer"));
-        assert!(sliced_texts.iter().any(|t| t == "Border Left:"));
-        assert!(sliced_texts.iter().any(|t| t == "Border Top:"));
+        assert!(sliced_texts.iter().any(|t| t == "Border Left"));
+        assert!(sliced_texts.iter().any(|t| t == "Border Top"));
 
         // Tiled entity omits 9-slice border fields while keeping Size and Draw Mode.
         let mut tiled_tree = UiTree::new();
@@ -178,9 +186,9 @@ mod tests {
             draw_sprite_renderer_card(&mut scope, &world, tiled_ent, &mut bus);
         }
         let tiled_texts = collect_node_texts(&tiled_tree);
-        assert!(tiled_texts.iter().any(|t| t == "Size:"));
-        assert!(tiled_texts.iter().any(|t| t == "Draw Mode:"));
-        assert!(!tiled_texts.iter().any(|t| t == "Border Left:"));
+        assert!(tiled_texts.iter().any(|t| t == "Size"));
+        assert!(tiled_texts.iter().any(|t| t == "Draw Mode"));
+        assert!(!tiled_texts.iter().any(|t| t == "Border Left"));
         assert!(bus.is_empty());
     }
 }

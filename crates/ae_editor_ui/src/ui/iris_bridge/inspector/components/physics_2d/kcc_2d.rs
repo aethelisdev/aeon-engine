@@ -13,7 +13,9 @@ use irisui::workbench::ActionBus;
 
 use super::common::draw_layer_mask_row;
 use crate::ui::iris_bridge::icons::ICON_PLUS;
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 
 fn write_kcc_live_summary(b: &mut StackString<80>, kcc: &CharacterController2D) {
@@ -30,30 +32,33 @@ fn write_kcc_live_summary(b: &mut StackString<80>, kcc: &CharacterController2D) 
 }
 
 fn draw_kcc_step_section(sec: &mut UiScope<'_>, kcc: &mut CharacterController2D) {
-    sec.prop_f32(
-        "Autostep Height:",
+    fields::prop_f32(
+        sec,
+        "Autostep Height",
         &mut kcc.autostep_max_height,
         0.0..=5.0,
         0.01,
     );
-    sec.prop_f32(
-        "Autostep Width:",
+    fields::prop_f32(
+        sec,
+        "Autostep Width",
         &mut kcc.autostep_min_width,
         0.0..=5.0,
         0.01,
     );
-    sec.prop_bool("Autostep Dynamic:", &mut kcc.autostep_include_dynamic);
-    sec.prop_bool("Push Dynamic Bodies:", &mut kcc.push_dynamic_bodies);
+    fields::prop_bool(sec, "Autostep Dynamic", &mut kcc.autostep_include_dynamic);
+    fields::prop_bool(sec, "Push Dynamic", &mut kcc.push_dynamic_bodies);
     if kcc.push_dynamic_bodies {
-        sec.prop_f32("Push Mass:", &mut kcc.push_mass, 0.1..=100_000.0, 0.5);
+        fields::prop_f32(sec, "Push Mass", &mut kcc.push_mass, 0.1..=100_000.0, 0.5);
     }
-    sec.prop_f32(
-        "Normal Nudge:",
+    fields::prop_f32(
+        sec,
+        "Normal Nudge",
         &mut kcc.normal_nudge_factor,
         0.0..=0.1,
         0.0001,
     );
-    draw_layer_mask_row(sec, "Ground Mask:", &mut kcc.ground_layer_mask);
+    draw_layer_mask_row(sec, "Ground Mask", &mut kcc.ground_layer_mask);
 }
 
 fn draw_kcc_live_pills(r: &mut UiScope<'_>, kcc: &CharacterController2D) {
@@ -82,39 +87,47 @@ fn draw_kcc_live_section(sec: &mut UiScope<'_>, kcc: &CharacterController2D) {
 }
 
 fn draw_kcc_2d_body(card: &mut UiScope<'_>, kcc: &mut CharacterController2D) {
-    card.card_header_desc(
-        CardHeaderDescriptor::new("CharacterController2D")
-            .icon("🏃")
-            .atlas_icon(ICON_PLUS)
-            .color(Color::rgba(0.95, 0.55, 0.32, 1.0))
-            .action("×", UiScope::action_tag("CharacterController2D")),
+    fields::prop_f32(
+        card,
+        "Half Height",
+        &mut kcc.half_height,
+        0.01..=100.0,
+        0.02,
     );
-    card.prop_f32("Half Height:", &mut kcc.half_height, 0.01..=100.0, 0.02);
-    card.prop_f32("Radius:", &mut kcc.radius, 0.01..=100.0, 0.02);
-    card.prop_f32(
-        "Max Climb Slope:",
+    fields::prop_f32(card, "Radius", &mut kcc.radius, 0.01..=100.0, 0.02);
+    fields::prop_f32(
+        card,
+        "Max Climb Slope",
         &mut kcc.max_slope_climb_deg,
         0.0..=89.0,
         0.5,
     );
-    card.prop_f32(
-        "Min Slide Slope:",
+    fields::prop_f32(
+        card,
+        "Min Slide Slope",
         &mut kcc.min_slope_slide_deg,
         0.0..=90.0,
         0.5,
     );
-    card.prop_f32("Snap To Ground:", &mut kcc.snap_to_ground, 0.0..=10.0, 0.01);
-    card.prop_f32(
-        "Corner Correct:",
+    fields::prop_f32(
+        card,
+        "Snap To Ground",
+        &mut kcc.snap_to_ground,
+        0.0..=10.0,
+        0.01,
+    );
+    fields::prop_f32(
+        card,
+        "Corner Correct",
         &mut kcc.corner_correction_distance,
         0.0..=2.0,
         0.01,
     );
-    card.prop_f32("Skin Width:", &mut kcc.skin_width, 0.001..=0.5, 0.002);
-    card.collapsing_section("kcc2d_step", "Autostep & Dynamic Push", false, |s| {
+    fields::prop_f32(card, "Skin Width", &mut kcc.skin_width, 0.001..=0.5, 0.002);
+    fields::sub_foldout(card, "kcc2d_step", "Autostep & Dynamic Push", false, |s| {
         draw_kcc_step_section(s, kcc)
     });
-    card.collapsing_section("kcc2d_live", "Runtime KCC Telemetry", true, |s| {
+    fields::sub_foldout(card, "kcc2d_live", "Runtime KCC Telemetry", true, |s| {
         draw_kcc_live_section(s, kcc)
     });
 }
@@ -126,16 +139,19 @@ pub fn draw_character_controller_2d_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<CharacterController2D>(
+    edit_component_section::<CharacterController2D>(
         scope,
         world,
         entity,
-        "CharacterController2D",
+        SectionDesc::new(
+            "CharacterController2DCard",
+            "CharacterController2D",
+            "CharacterController2D",
+            "🏃",
+            Color::rgba(0.95, 0.55, 0.32, 1.0),
+        )
+        .atlas_icon(ICON_PLUS),
         action_bus,
-        |s, kcc| {
-            s.card_panel("CharacterController2DCard", |card| {
-                draw_kcc_2d_body(card, kcc)
-            });
-        },
+        draw_kcc_2d_body,
     );
 }

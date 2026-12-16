@@ -17,7 +17,9 @@ use irisui::workbench::ActionBus;
 
 use super::common::{draw_layer_mask_row, draw_material_2d_fields};
 use crate::ui::iris_bridge::icons::ICON_SPHERE;
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with_bus;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section_with_bus;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::physics_2d_types::Physics2DUiAction;
 use crate::ui::types::EngineUiAction;
 
@@ -169,15 +171,16 @@ fn draw_composite_fields(
     chunk_count: usize,
     custom_count: usize,
 ) {
-    scope.prop_vec2("Cell Size:", cell_size, ["W", "H"], 0.05);
-    scope.prop_combobox_mapped(
-        "Geometry Mode:",
+    fields::prop_vec2(scope, "Cell Size", cell_size, ["W", "H"], 0.05);
+    fields::prop_combobox(
+        scope,
+        "Geometry Mode",
         composite_mode_to_index(*mode),
         &COMPOSITE_MODE_LABELS,
         mode,
         index_to_composite_mode,
     );
-    scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
+    fields::prop_f32(scope, "Edge Radius", edge_radius, 0.0..=10.0, 0.01);
     scope.text_colored_fmt(scope.theme().text_muted, |b| {
         write_composite_summary(b, chunk_size, chunk_count, custom_count);
     });
@@ -189,15 +192,15 @@ fn draw_shape_fields(scope: &mut UiScope<'_>, shape: &mut ColliderShape2D) {
             half_extents,
             edge_radius,
         } => {
-            scope.prop_vec2("Half Extents:", half_extents, ["W/2", "H/2"], 0.05);
-            scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
+            fields::prop_vec2(scope, "Half Extents", half_extents, ["W/2", "H/2"], 0.05);
+            fields::prop_f32(scope, "Edge Radius", edge_radius, 0.0..=10.0, 0.01);
         }
         ColliderShape2D::Circle {
             radius,
             edge_radius,
         } => {
-            scope.prop_f32("Radius:", radius, 0.001..=10_000.0, 0.05);
-            scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
+            fields::prop_f32(scope, "Radius", radius, 0.001..=10_000.0, 0.05);
+            fields::prop_f32(scope, "Edge Radius", edge_radius, 0.0..=10.0, 0.01);
         }
         ColliderShape2D::Capsule {
             half_height,
@@ -205,15 +208,15 @@ fn draw_shape_fields(scope: &mut UiScope<'_>, shape: &mut ColliderShape2D) {
             horizontal,
             edge_radius,
         } => {
-            scope.prop_f32("Half Height:", half_height, 0.001..=10_000.0, 0.05);
-            scope.prop_f32("Radius:", radius, 0.001..=10_000.0, 0.05);
-            scope.prop_bool("Horizontal:", horizontal);
-            scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
+            fields::prop_f32(scope, "Half Height", half_height, 0.001..=10_000.0, 0.05);
+            fields::prop_f32(scope, "Radius", radius, 0.001..=10_000.0, 0.05);
+            fields::prop_bool(scope, "Horizontal", horizontal);
+            fields::prop_f32(scope, "Edge Radius", edge_radius, 0.0..=10.0, 0.01);
         }
         ColliderShape2D::Segment { a, b, edge_radius } => {
-            scope.prop_vec2_xy("Point A:", a, 0.05);
-            scope.prop_vec2_xy("Point B:", b, 0.05);
-            scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
+            fields::prop_vec2_xy(scope, "Point A", a, 0.05);
+            fields::prop_vec2_xy(scope, "Point B", b, 0.05);
+            fields::prop_f32(scope, "Edge Radius", edge_radius, 0.0..=10.0, 0.01);
         }
         ColliderShape2D::Triangle {
             a,
@@ -221,10 +224,10 @@ fn draw_shape_fields(scope: &mut UiScope<'_>, shape: &mut ColliderShape2D) {
             c,
             edge_radius,
         } => {
-            scope.prop_vec2_xy("Point A:", a, 0.05);
-            scope.prop_vec2_xy("Point B:", b, 0.05);
-            scope.prop_vec2_xy("Point C:", c, 0.05);
-            scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
+            fields::prop_vec2_xy(scope, "Point A", a, 0.05);
+            fields::prop_vec2_xy(scope, "Point B", b, 0.05);
+            fields::prop_vec2_xy(scope, "Point C", c, 0.05);
+            fields::prop_f32(scope, "Edge Radius", edge_radius, 0.0..=10.0, 0.01);
         }
         ColliderShape2D::ConvexPolygon {
             points,
@@ -234,17 +237,17 @@ fn draw_shape_fields(scope: &mut UiScope<'_>, shape: &mut ColliderShape2D) {
             points,
             edge_radius,
         } => {
-            scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
-            draw_vertex_list_editor(scope, "Polygon Vertices:", points);
+            fields::prop_f32(scope, "Edge Radius", edge_radius, 0.0..=10.0, 0.01);
+            draw_vertex_list_editor(scope, "Polygon Vertices", points);
         }
         ColliderShape2D::Polyline {
             vertices,
             closed,
             edge_radius,
         } => {
-            scope.prop_bool("Closed Loop:", closed);
-            scope.prop_f32("Edge Radius:", edge_radius, 0.0..=10.0, 0.01);
-            draw_vertex_list_editor(scope, "Polyline Vertices:", vertices);
+            fields::prop_bool(scope, "Closed Loop", closed);
+            fields::prop_f32(scope, "Edge Radius", edge_radius, 0.0..=10.0, 0.01);
+            draw_vertex_list_editor(scope, "Polyline Vertices", vertices);
         }
         ColliderShape2D::CompositeGrid {
             cell_size,
@@ -383,9 +386,7 @@ fn draw_layer_and_events_section(
 ) {
     sec.edit_snapshot(
         &i32::from(col.layer),
-        |ls, layer_idx| {
-            ls.prop_i32("Layer (0-31):", layer_idx, 0..=31);
-        },
+        |ls, layer_idx| fields::prop_i32(ls, "Layer (0-31)", layer_idx, 0..=31),
         |_, next| col.layer = next.clamp(0, 31) as u8,
     );
     sec.when_some(settings, |s, cfg| {
@@ -393,21 +394,27 @@ fn draw_layer_and_events_section(
             write_layer_name(b, cfg, col.layer)
         });
     });
-    sec.prop_toggle("Filter Override:", col.filter_override.is_some(), || {
-        col.filter_override = if col.filter_override.is_some() {
-            None
-        } else {
-            Some(u32::MAX)
-        };
-    });
+    fields::prop_toggle(
+        sec,
+        "Filter Override",
+        col.filter_override.is_some(),
+        || {
+            col.filter_override = if col.filter_override.is_some() {
+                None
+            } else {
+                Some(u32::MAX)
+            };
+        },
+    );
     sec.when_some(col.filter_override.as_mut(), |fs, mask| {
-        draw_layer_mask_row(fs, "Filter Mask:", mask)
+        draw_layer_mask_row(fs, "Filter Mask", mask)
     });
-    sec.prop_bool("Report Collisions:", &mut col.report_collision_events);
-    sec.prop_bool("Report Stay Events:", &mut col.report_stay_events);
+    fields::prop_bool(sec, "Report Collisions", &mut col.report_collision_events);
+    fields::prop_bool(sec, "Report Stay", &mut col.report_stay_events);
     if col.report_collision_events {
-        sec.prop_f32(
-            "Force Threshold:",
+        fields::prop_f32(
+            sec,
+            "Force Threshold",
             &mut col.contact_force_threshold,
             0.0..=1_000_000.0,
             0.5,
@@ -421,13 +428,18 @@ fn draw_surface_material_section(
     settings: Option<&Physics2DSettings>,
 ) {
     draw_shared_material_picker(sec, col, settings);
-    sec.prop_toggle("Local Override:", col.material_override.is_some(), || {
-        col.material_override = if col.material_override.is_some() {
-            None
-        } else {
-            Some(ColliderMaterial2D::default())
-        };
-    });
+    fields::prop_toggle(
+        sec,
+        "Local Override",
+        col.material_override.is_some(),
+        || {
+            col.material_override = if col.material_override.is_some() {
+                None
+            } else {
+                Some(ColliderMaterial2D::default())
+            };
+        },
+    );
     sec.when_some(col.material_override.as_mut(), draw_material_2d_fields);
 }
 
@@ -435,6 +447,18 @@ fn emit_generate_sprite_outline(bus: &mut ActionBus<EngineUiAction>, entity: ae_
     bus.emit(EngineUiAction::Physics2D(
         Physics2DUiAction::GenerateSpriteOutline2D(entity),
     ));
+}
+
+fn draw_collider_shape_selector(card: &mut UiScope<'_>, col: &mut Collider2D) {
+    card.edit_snapshot(
+        &shape_to_index(&col.shape),
+        |s, idx| {
+            fields::prop_combobox(s, "Shape", *idx, &SHAPE_LABELS, idx, |next| next);
+        },
+        |_, next_idx| {
+            col.shape = default_shape_for_index(next_idx, col.shape.edge_radius());
+        },
+    );
 }
 
 fn draw_collider_2d_body(
@@ -445,39 +469,33 @@ fn draw_collider_2d_body(
     bus: &mut ActionBus<EngineUiAction>,
     col: &mut Collider2D,
 ) {
-    card.card_header_desc(
-        CardHeaderDescriptor::new("Collider2D")
-            .icon("◈")
-            .atlas_icon(ICON_SPHERE)
-            .color(Color::rgba(0.28, 0.88, 0.52, 1.0))
-            .action("×", UiScope::action_tag("Collider2D")),
-    );
-    card.prop_bool("Enabled:", &mut col.enabled);
-    card.prop_bool("Is Sensor:", &mut col.is_sensor);
-    card.prop_combobox_select(
-        "Shape:",
-        shape_to_index(&col.shape),
-        &SHAPE_LABELS,
-        |next_idx| {
-            col.shape = default_shape_for_index(next_idx, col.shape.edge_radius());
-        },
-    );
+    fields::prop_bool(card, "Enabled", &mut col.enabled);
+    fields::prop_bool(card, "Is Sensor", &mut col.is_sensor);
+    draw_collider_shape_selector(card, col);
     draw_shape_fields(card, &mut col.shape);
     if world.has::<SpriteRenderer>(entity) {
-        card.button("Auto Outline from Sprite##col2d_outline")
-            .on_click(|| emit_generate_sprite_outline(bus, entity));
+        fields::prop_action_button(card, "Auto Outline from Sprite##col2d_outline", || {
+            emit_generate_sprite_outline(bus, entity);
+        });
     }
-    card.prop_vec2_xy("Offset:", &mut col.offset, 0.02);
-    card.prop_f32(
-        "Rot Offset (rad):",
+    fields::prop_vec2_xy(card, "Offset", &mut col.offset, 0.02);
+    fields::prop_f32(
+        card,
+        "Rot Offset (rad)",
         &mut col.rotation_offset_rad,
         -std::f32::consts::TAU..=std::f32::consts::TAU,
         0.02,
     );
-    card.collapsing_section("col2d_layer", "Layers & Collision Events", false, |s| {
-        draw_layer_and_events_section(s, col, settings);
-    });
-    card.collapsing_section("col2d_mat", "Surface Material", false, |s| {
+    fields::sub_foldout(
+        card,
+        "col2d_layer",
+        "Layers & Collision Events",
+        false,
+        |s| {
+            draw_layer_and_events_section(s, col, settings);
+        },
+    );
+    fields::sub_foldout(card, "col2d_mat", "Surface Material", false, |s| {
         draw_surface_material_section(s, col, settings);
     });
 }
@@ -490,17 +508,20 @@ pub fn draw_collider_2d_card_with_settings(
     settings: Option<&Physics2DSettings>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with_bus::<Collider2D>(
+    edit_component_section_with_bus::<Collider2D>(
         scope,
         world,
         entity,
-        "Collider2D",
+        SectionDesc::new(
+            "Collider2DCard",
+            "Collider2D",
+            "Collider2D",
+            "◈",
+            Color::rgba(0.28, 0.88, 0.52, 1.0),
+        )
+        .atlas_icon(ICON_SPHERE),
         action_bus,
-        |s, bus, col| {
-            s.card_panel("Collider2DCard", |card| {
-                draw_collider_2d_body(card, world, entity, settings, bus, col)
-            });
-        },
+        |card, bus, col| draw_collider_2d_body(card, world, entity, settings, bus, col),
     );
 }
 

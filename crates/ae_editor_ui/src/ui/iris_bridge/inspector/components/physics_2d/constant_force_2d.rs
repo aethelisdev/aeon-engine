@@ -10,21 +10,16 @@ use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 use crate::ui::iris_bridge::icons::ICON_SPARKLE;
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 
 fn draw_constant_force_2d_body(card: &mut UiScope<'_>, cf: &mut ConstantForce2D) {
-    card.card_header_desc(
-        CardHeaderDescriptor::new("ConstantForce2D")
-            .icon("⚡")
-            .atlas_icon(ICON_SPARKLE)
-            .color(Color::rgba(0.95, 0.68, 0.25, 1.0))
-            .action("×", UiScope::action_tag("ConstantForce2D")),
-    );
-    card.prop_bool("Enabled:", &mut cf.enabled);
-    card.prop_vec2_xy("World Force:", &mut cf.force, 0.2);
-    card.prop_vec2_xy("Relative Force:", &mut cf.relative_force, 0.2);
-    card.prop_f32("Torque:", &mut cf.torque, -100_000.0..=100_000.0, 0.1);
+    fields::prop_bool(card, "Enabled", &mut cf.enabled);
+    fields::prop_vec2_xy(card, "World Force", &mut cf.force, 0.2);
+    fields::prop_vec2_xy(card, "Relative Force", &mut cf.relative_force, 0.2);
+    fields::prop_f32(card, "Torque", &mut cf.torque, -100_000.0..=100_000.0, 0.1);
 }
 
 /// Renders the declarative [`ConstantForce2D`] inspector card if present on `entity`.
@@ -34,16 +29,19 @@ pub fn draw_constant_force_2d_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<ConstantForce2D>(
+    edit_component_section::<ConstantForce2D>(
         scope,
         world,
         entity,
-        "ConstantForce2D",
+        SectionDesc::new(
+            "ConstantForce2DCard",
+            "ConstantForce2D",
+            "ConstantForce2D",
+            "⚡",
+            Color::rgba(0.95, 0.68, 0.25, 1.0),
+        )
+        .atlas_icon(ICON_SPARKLE),
         action_bus,
-        |s, cf| {
-            s.card_panel("ConstantForce2DCard", |card| {
-                draw_constant_force_2d_body(card, cf)
-            });
-        },
+        draw_constant_force_2d_body,
     );
 }

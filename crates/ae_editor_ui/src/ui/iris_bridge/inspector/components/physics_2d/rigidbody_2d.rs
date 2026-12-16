@@ -12,7 +12,9 @@ use irisui::workbench::ActionBus;
 
 use super::common::{draw_opt_f32_row, draw_opt_vec2_row};
 use crate::ui::iris_bridge::icons::ICON_GEAR;
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 
 const BODY_TYPE_LABELS: [&str; 4] = ["Dynamic", "Fixed", "KinematicVelocity", "KinematicPosition"];
@@ -65,20 +67,23 @@ fn draw_sleep_thresholds(sec: &mut UiScope<'_>, rb: &mut RigidBody2D) {
     if !rb.sleep_enabled {
         return;
     }
-    sec.prop_f32(
-        "Sleep Linear Thr:",
+    fields::prop_f32(
+        sec,
+        "Sleep Linear Thr",
         &mut rb.sleep_linear_threshold,
         0.0..=100.0,
         0.01,
     );
-    sec.prop_f32(
-        "Sleep Angular Thr:",
+    fields::prop_f32(
+        sec,
+        "Sleep Angular Thr",
         &mut rb.sleep_angular_threshold,
         0.0..=100.0,
         0.01,
     );
-    sec.prop_f32(
-        "Sleep Delay (s):",
+    fields::prop_f32(
+        sec,
+        "Sleep Delay (s)",
         &mut rb.sleep_time_until_sleep,
         0.0..=60.0,
         0.05,
@@ -86,20 +91,26 @@ fn draw_sleep_thresholds(sec: &mut UiScope<'_>, rb: &mut RigidBody2D) {
 }
 
 fn draw_constraints_and_sleep(sec: &mut UiScope<'_>, rb: &mut RigidBody2D) {
-    sec.prop_bool("Freeze X:", &mut rb.constraints.freeze_x);
-    sec.prop_bool("Freeze Y:", &mut rb.constraints.freeze_y);
-    sec.prop_bool("Freeze Rotation:", &mut rb.constraints.freeze_rotation);
+    fields::prop_bool_pair(
+        sec,
+        "Freeze Pos",
+        "X",
+        &mut rb.constraints.freeze_x,
+        "Y",
+        &mut rb.constraints.freeze_y,
+    );
+    fields::prop_bool(sec, "Freeze Rotation", &mut rb.constraints.freeze_rotation);
     sec.divider_themed();
-    sec.prop_bool("Start Asleep:", &mut rb.start_asleep);
-    sec.prop_bool("Sleep Enabled:", &mut rb.sleep_enabled);
+    fields::prop_bool(sec, "Start Asleep", &mut rb.start_asleep);
+    fields::prop_bool(sec, "Sleep Enabled", &mut rb.sleep_enabled);
     draw_sleep_thresholds(sec, rb);
 }
 
 fn draw_mass_overrides(sec: &mut UiScope<'_>, rb: &mut RigidBody2D) {
     draw_opt_f32_row(
         sec,
-        "Override Mass:",
-        "Mass (kg):",
+        "Override Mass",
+        "Mass (kg)",
         &mut rb.mass_override,
         1.0,
         0.001..=1_000_000.0,
@@ -107,16 +118,16 @@ fn draw_mass_overrides(sec: &mut UiScope<'_>, rb: &mut RigidBody2D) {
     );
     draw_opt_vec2_row(
         sec,
-        "Override CoM:",
-        "Center of Mass:",
+        "Override CoM",
+        "Center of Mass",
         &mut rb.center_of_mass_override,
         [0.0, 0.0],
         0.05,
     );
     draw_opt_f32_row(
         sec,
-        "Override Inertia:",
-        "Inertia:",
+        "Override Inertia",
+        "Inertia",
         &mut rb.inertia_override,
         1.0,
         0.0001..=1_000_000.0,
@@ -125,41 +136,53 @@ fn draw_mass_overrides(sec: &mut UiScope<'_>, rb: &mut RigidBody2D) {
 }
 
 fn draw_rigidbody_2d_body(card: &mut UiScope<'_>, rb: &mut RigidBody2D) {
-    card.card_header_desc(
-        CardHeaderDescriptor::new("RigidBody2D")
-            .icon("⚙")
-            .atlas_icon(ICON_GEAR)
-            .color(Color::rgba(0.22, 0.78, 0.96, 1.0))
-            .action("×", UiScope::action_tag("RigidBody2D")),
-    );
-    card.prop_combobox_mapped(
-        "Body Type:",
+    fields::prop_combobox(
+        card,
+        "Body Type",
         body_type_to_index(rb.body_type),
         &BODY_TYPE_LABELS,
         &mut rb.body_type,
         index_to_body_type,
     );
-    card.prop_bool("Simulated:", &mut rb.simulated);
-    card.prop_combobox_mapped(
-        "Interpolation:",
+    fields::prop_bool(card, "Simulated", &mut rb.simulated);
+    fields::prop_combobox(
+        card,
+        "Interpolation",
         interp_to_index(rb.interpolation),
         &INTERPOLATION_LABELS,
         &mut rb.interpolation,
         index_to_interp,
     );
-    card.prop_f32(
-        "Gravity Scale:",
+    fields::prop_f32(
+        card,
+        "Gravity Scale",
         &mut rb.gravity_scale,
         -100.0..=100.0,
         0.05,
     );
-    card.prop_f32("Linear Drag:", &mut rb.linear_damping, 0.0..=1000.0, 0.02);
-    card.prop_f32("Angular Drag:", &mut rb.angular_damping, 0.0..=1000.0, 0.02);
-    card.prop_bool("Continuous (CCD):", &mut rb.ccd_enabled);
-    card.collapsing_section("rb2d_constraints", "Constraints & Sleep", false, |s| {
-        draw_constraints_and_sleep(s, rb)
-    });
-    card.collapsing_section("rb2d_mass", "Mass Overrides", false, |s| {
+    fields::prop_f32(
+        card,
+        "Linear Drag",
+        &mut rb.linear_damping,
+        0.0..=1000.0,
+        0.02,
+    );
+    fields::prop_f32(
+        card,
+        "Angular Drag",
+        &mut rb.angular_damping,
+        0.0..=1000.0,
+        0.02,
+    );
+    fields::prop_bool(card, "Continuous (CCD)", &mut rb.ccd_enabled);
+    fields::sub_foldout(
+        card,
+        "rb2d_constraints",
+        "Constraints & Sleep",
+        false,
+        |s| draw_constraints_and_sleep(s, rb),
+    );
+    fields::sub_foldout(card, "rb2d_mass", "Mass Overrides", false, |s| {
         draw_mass_overrides(s, rb)
     });
 }
@@ -171,7 +194,19 @@ pub fn draw_rigidbody_2d_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<RigidBody2D>(scope, world, entity, "RigidBody2D", action_bus, |s, rb| {
-        s.card_panel("RigidBody2DCard", |card| draw_rigidbody_2d_body(card, rb));
-    });
+    edit_component_section::<RigidBody2D>(
+        scope,
+        world,
+        entity,
+        SectionDesc::new(
+            "RigidBody2DCard",
+            "RigidBody2D",
+            "RigidBody2D",
+            "⚙",
+            Color::rgba(0.22, 0.78, 0.96, 1.0),
+        )
+        .atlas_icon(ICON_GEAR),
+        action_bus,
+        draw_rigidbody_2d_body,
+    );
 }

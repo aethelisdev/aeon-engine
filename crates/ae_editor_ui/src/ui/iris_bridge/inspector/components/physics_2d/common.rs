@@ -11,6 +11,8 @@ use std::ops::RangeInclusive;
 use ae_plugin_api::{ColliderMaterial2D, CombineRule2D};
 use irisui::prelude::*;
 
+use crate::ui::iris_bridge::inspector::fields;
+
 /// Static labels for [`CombineRule2D`] dropdowns.
 pub(crate) const COMBINE_RULE_LABELS: [&str; 4] = ["Average", "Min", "Multiply", "Max"];
 
@@ -48,7 +50,7 @@ pub(crate) fn draw_opt_f32_row(
     range: RangeInclusive<f32>,
     speed: f32,
 ) {
-    scope.prop_toggle(toggle_label, opt.is_some(), || {
+    fields::prop_toggle(scope, toggle_label, opt.is_some(), || {
         *opt = if opt.is_some() {
             None
         } else {
@@ -56,7 +58,7 @@ pub(crate) fn draw_opt_f32_row(
         };
     });
     scope.when_some(opt.as_mut(), |s, inner| {
-        s.prop_f32(value_label, inner, range, speed);
+        fields::prop_f32(s, value_label, inner, range, speed);
     });
 }
 
@@ -69,7 +71,7 @@ pub(crate) fn draw_opt_vec2_row(
     default_val: [f32; 2],
     speed: f32,
 ) {
-    scope.prop_toggle(toggle_label, opt.is_some(), || {
+    fields::prop_toggle(scope, toggle_label, opt.is_some(), || {
         *opt = if opt.is_some() {
             None
         } else {
@@ -77,24 +79,26 @@ pub(crate) fn draw_opt_vec2_row(
         };
     });
     scope.when_some(opt.as_mut(), |s, inner| {
-        s.prop_vec2_xy(value_label, inner, speed);
+        fields::prop_vec2_xy(s, value_label, inner, speed);
     });
 }
 
 /// Emits all surface response coefficients for a [`ColliderMaterial2D`].
 pub(crate) fn draw_material_2d_fields(scope: &mut UiScope<'_>, mat: &mut ColliderMaterial2D) {
-    scope.prop_f32("Friction:", &mut mat.friction, 0.0..=10.0, 0.02);
-    scope.prop_f32("Restitution:", &mut mat.restitution, 0.0..=1.0, 0.02);
-    scope.prop_f32("Density:", &mut mat.density, 0.0..=1000.0, 0.05);
-    scope.prop_combobox_mapped(
-        "Friction Combine:",
+    fields::prop_f32(scope, "Friction", &mut mat.friction, 0.0..=10.0, 0.02);
+    fields::prop_f32(scope, "Restitution", &mut mat.restitution, 0.0..=1.0, 0.02);
+    fields::prop_f32(scope, "Density", &mut mat.density, 0.0..=1000.0, 0.05);
+    fields::prop_combobox(
+        scope,
+        "Friction Combine",
         combine_rule_to_index(mat.friction_combine),
         &COMBINE_RULE_LABELS,
         &mut mat.friction_combine,
         index_to_combine_rule,
     );
-    scope.prop_combobox_mapped(
-        "Bounce Combine:",
+    fields::prop_combobox(
+        scope,
+        "Bounce Combine",
         combine_rule_to_index(mat.restitution_combine),
         &COMBINE_RULE_LABELS,
         &mut mat.restitution_combine,

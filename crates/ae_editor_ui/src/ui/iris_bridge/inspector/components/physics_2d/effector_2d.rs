@@ -12,7 +12,9 @@ use irisui::workbench::ActionBus;
 
 use super::common::draw_layer_mask_row;
 use crate::ui::iris_bridge::icons::ICON_WORLD;
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 
 const EFFECTOR_KIND_LABELS: [&str; 5] = [
@@ -108,11 +110,11 @@ fn draw_effector_kind_fields(scope: &mut UiScope<'_>, kind: &mut EffectorKind2D)
             linear_drag,
             angular_drag,
         } => {
-            scope.prop_vec2_xy("Direction:", direction, 0.02);
-            scope.prop_f32("Magnitude:", magnitude, -100_000.0..=100_000.0, 0.25);
-            scope.prop_bool("Global Angle:", force_angle_global);
-            scope.prop_f32("Linear Drag:", linear_drag, 0.0..=1000.0, 0.05);
-            scope.prop_f32("Angular Drag:", angular_drag, 0.0..=1000.0, 0.05);
+            fields::prop_vec2_xy(scope, "Direction", direction, 0.02);
+            fields::prop_f32(scope, "Magnitude", magnitude, -100_000.0..=100_000.0, 0.25);
+            fields::prop_bool(scope, "Global Angle", force_angle_global);
+            fields::prop_f32(scope, "Linear Drag", linear_drag, 0.0..=1000.0, 0.05);
+            fields::prop_f32(scope, "Angular Drag", angular_drag, 0.0..=1000.0, 0.05);
         }
         EffectorKind2D::PointGravity {
             force_mode,
@@ -121,22 +123,24 @@ fn draw_effector_kind_fields(scope: &mut UiScope<'_>, kind: &mut EffectorKind2D)
             linear_drag,
             angular_drag,
         } => {
-            scope.prop_combobox_mapped(
-                "Force Mode:",
+            fields::prop_combobox(
+                scope,
+                "Force Mode",
                 point_force_mode_to_index(*force_mode),
                 &POINT_FORCE_MODE_LABELS,
                 force_mode,
                 index_to_point_force_mode,
             );
-            scope.prop_f32("Distance Scale:", distance_scale, 0.01..=1000.0, 0.05);
-            scope.prop_f32(
-                "Force Magnitude:",
+            fields::prop_f32(scope, "Distance Scale", distance_scale, 0.01..=1000.0, 0.05);
+            fields::prop_f32(
+                scope,
+                "Force Magnitude",
                 force_magnitude,
                 -100_000.0..=100_000.0,
                 0.5,
             );
-            scope.prop_f32("Linear Drag:", linear_drag, 0.0..=1000.0, 0.05);
-            scope.prop_f32("Angular Drag:", angular_drag, 0.0..=1000.0, 0.05);
+            fields::prop_f32(scope, "Linear Drag", linear_drag, 0.0..=1000.0, 0.05);
+            fields::prop_f32(scope, "Angular Drag", angular_drag, 0.0..=1000.0, 0.05);
         }
         EffectorKind2D::Buoyancy {
             surface_level_y,
@@ -146,17 +150,24 @@ fn draw_effector_kind_fields(scope: &mut UiScope<'_>, kind: &mut EffectorKind2D)
             flow_angle_deg,
             flow_magnitude,
         } => {
-            scope.prop_f32(
-                "Surface Level Y:",
+            fields::prop_f32(
+                scope,
+                "Surface Level Y",
                 surface_level_y,
                 -10_000.0..=10_000.0,
                 0.05,
             );
-            scope.prop_f32("Fluid Density:", density, 0.0..=1000.0, 0.05);
-            scope.prop_f32("Linear Drag:", linear_drag, 0.0..=1000.0, 0.05);
-            scope.prop_f32("Angular Drag:", angular_drag, 0.0..=1000.0, 0.05);
-            scope.prop_f32("Flow Angle (deg):", flow_angle_deg, -180.0..=180.0, 1.0);
-            scope.prop_f32("Flow Speed:", flow_magnitude, -1000.0..=1000.0, 0.1);
+            fields::prop_f32(scope, "Fluid Density", density, 0.0..=1000.0, 0.05);
+            fields::prop_f32(scope, "Linear Drag", linear_drag, 0.0..=1000.0, 0.05);
+            fields::prop_f32(scope, "Angular Drag", angular_drag, 0.0..=1000.0, 0.05);
+            fields::prop_f32(
+                scope,
+                "Flow Angle (deg)",
+                flow_angle_deg,
+                -180.0..=180.0,
+                1.0,
+            );
+            fields::prop_f32(scope, "Flow Speed", flow_magnitude, -1000.0..=1000.0, 0.1);
         }
         EffectorKind2D::PlatformOneWay {
             surface_arc_deg,
@@ -167,53 +178,63 @@ fn draw_effector_kind_fields(scope: &mut UiScope<'_>, kind: &mut EffectorKind2D)
             use_side_bounce,
             use_one_way_grouping,
         } => {
-            scope.prop_f32("Surface Arc (deg):", surface_arc_deg, 1.0..=360.0, 1.0);
-            scope.prop_f32(
-                "Rot Offset (deg):",
+            fields::prop_f32(
+                scope,
+                "Surface Arc (deg)",
+                surface_arc_deg,
+                1.0..=360.0,
+                1.0,
+            );
+            fields::prop_f32(
+                scope,
+                "Rot Offset (deg)",
                 rotational_offset_deg,
                 -180.0..=180.0,
                 1.0,
             );
-            scope.prop_bool("Allow Drop:", allow_drop_through);
-            scope.prop_f32("Skin Width:", penetration_skin, 0.0..=1.0, 0.005);
-            scope.prop_bool("Side Friction:", use_side_friction);
-            scope.prop_bool("Side Bounce:", use_side_bounce);
-            scope.prop_bool("One-Way Grouping:", use_one_way_grouping);
+            fields::prop_bool(scope, "Allow Drop", allow_drop_through);
+            fields::prop_f32(scope, "Skin Width", penetration_skin, 0.0..=1.0, 0.005);
+            fields::prop_bool(scope, "Side Friction", use_side_friction);
+            fields::prop_bool(scope, "Side Bounce", use_side_bounce);
+            fields::prop_bool(scope, "One-Way Grouping", use_one_way_grouping);
         }
         EffectorKind2D::SurfaceConveyor {
             speed,
             max_force,
             surface_scale,
         } => {
-            scope.prop_f32("Belt Speed:", speed, -1000.0..=1000.0, 0.1);
-            scope.prop_f32("Max Force:", max_force, 0.0..=1_000_000.0, 1.0);
-            scope.prop_f32("Surface Scale:", surface_scale, 0.0..=100.0, 0.05);
+            fields::prop_f32(scope, "Belt Speed", speed, -1000.0..=1000.0, 0.1);
+            fields::prop_f32(scope, "Max Force", max_force, 0.0..=1_000_000.0, 1.0);
+            fields::prop_f32(scope, "Surface Scale", surface_scale, 0.0..=100.0, 0.05);
         }
     }
 }
 
-fn draw_effector_2d_body(card: &mut UiScope<'_>, eff: &mut Effector2D) {
-    card.card_header_desc(
-        CardHeaderDescriptor::new("Effector2D")
-            .icon("≋")
-            .atlas_icon(ICON_WORLD)
-            .color(Color::rgba(0.24, 0.85, 0.82, 1.0))
-            .action("×", UiScope::action_tag("Effector2D")),
-    );
-    card.prop_bool("Enabled:", &mut eff.enabled);
-    card.prop_f32("Force Scale:", &mut eff.force_scale, 0.0..=100.0, 0.05);
-    card.prop_bool("Use Collider Mask:", &mut eff.use_collider_mask);
-    if eff.use_collider_mask {
-        draw_layer_mask_row(card, "Collider Mask:", &mut eff.collider_mask);
-    }
-    card.prop_combobox_select(
-        "Effector Mode:",
-        effector_kind_to_index(&eff.kind),
-        &EFFECTOR_KIND_LABELS,
-        |idx| {
-            eff.kind = default_effector_kind_for_index(idx);
+fn draw_effector_mode_selector(card: &mut UiScope<'_>, kind: &mut EffectorKind2D) {
+    card.edit_snapshot(
+        &effector_kind_to_index(kind),
+        |s, idx| {
+            fields::prop_combobox(
+                s,
+                "Effector Mode",
+                *idx,
+                &EFFECTOR_KIND_LABELS,
+                idx,
+                |next| next,
+            );
         },
+        |_, idx| *kind = default_effector_kind_for_index(idx),
     );
+}
+
+fn draw_effector_2d_body(card: &mut UiScope<'_>, eff: &mut Effector2D) {
+    fields::prop_bool(card, "Enabled", &mut eff.enabled);
+    fields::prop_f32(card, "Force Scale", &mut eff.force_scale, 0.0..=100.0, 0.05);
+    fields::prop_bool(card, "Use Collider Mask", &mut eff.use_collider_mask);
+    if eff.use_collider_mask {
+        draw_layer_mask_row(card, "Collider Mask", &mut eff.collider_mask);
+    }
+    draw_effector_mode_selector(card, &mut eff.kind);
     draw_effector_kind_fields(card, &mut eff.kind);
 }
 
@@ -224,7 +245,19 @@ pub fn draw_effector_2d_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with::<Effector2D>(scope, world, entity, "Effector2D", action_bus, |s, eff| {
-        s.card_panel("Effector2DCard", |card| draw_effector_2d_body(card, eff));
-    });
+    edit_component_section::<Effector2D>(
+        scope,
+        world,
+        entity,
+        SectionDesc::new(
+            "Effector2DCard",
+            "Effector2D",
+            "Effector2D",
+            "≋",
+            Color::rgba(0.24, 0.85, 0.82, 1.0),
+        )
+        .atlas_icon(ICON_WORLD),
+        action_bus,
+        draw_effector_2d_body,
+    );
 }

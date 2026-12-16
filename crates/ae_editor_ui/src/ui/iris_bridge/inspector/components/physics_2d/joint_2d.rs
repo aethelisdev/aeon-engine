@@ -13,7 +13,9 @@ use irisui::workbench::ActionBus;
 
 use super::common::draw_opt_f32_row;
 use crate::ui::iris_bridge::icons::ICON_LOCAL;
-use crate::ui::iris_bridge::inspector::component_edit::edit_component_with_bus;
+use crate::ui::iris_bridge::inspector::component_edit::edit_component_section_with_bus;
+use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::physics_2d_types::Physics2DUiAction;
 use crate::ui::types::EngineUiAction;
 
@@ -191,18 +193,20 @@ fn draw_prismatic_limits(
     lower_translation: &mut f32,
     upper_translation: &mut f32,
 ) {
-    scope.prop_bool("Slider Limits:", enable_limits);
+    fields::prop_bool(scope, "Slider Limits", enable_limits);
     if !*enable_limits {
         return;
     }
-    scope.prop_f32(
-        "Lower Limit:",
+    fields::prop_f32(
+        scope,
+        "Lower Limit",
         lower_translation,
         -10_000.0..=10_000.0,
         0.05,
     );
-    scope.prop_f32(
-        "Upper Limit:",
+    fields::prop_f32(
+        scope,
+        "Upper Limit",
         upper_translation,
         -10_000.0..=10_000.0,
         0.05,
@@ -215,12 +219,12 @@ fn draw_prismatic_motor(
     motor_speed: &mut f32,
     max_motor_force: &mut f32,
 ) {
-    scope.prop_bool("Linear Motor:", enable_motor);
+    fields::prop_bool(scope, "Linear Motor", enable_motor);
     if !*enable_motor {
         return;
     }
-    scope.prop_f32("Motor Speed:", motor_speed, -1_000.0..=1_000.0, 0.1);
-    scope.prop_f32("Max Force:", max_motor_force, 0.0..=1_000_000.0, 1.0);
+    fields::prop_f32(scope, "Motor Speed", motor_speed, -1_000.0..=1_000.0, 0.1);
+    fields::prop_f32(scope, "Max Force", max_motor_force, 0.0..=1_000_000.0, 1.0);
 }
 
 fn draw_revolute_limits(
@@ -229,36 +233,51 @@ fn draw_revolute_limits(
     lower_angle_rad: &mut f32,
     upper_angle_rad: &mut f32,
 ) {
-    scope.prop_bool("Angle Limits:", enable_limits);
+    fields::prop_bool(scope, "Angle Limits", enable_limits);
     if !*enable_limits {
         return;
     }
-    scope.prop_f32(
-        "Lower (rad):",
+    fields::prop_f32(
+        scope,
+        "Lower (rad)",
         lower_angle_rad,
         -std::f32::consts::TAU..=std::f32::consts::TAU,
         0.02,
     );
-    scope.prop_f32(
-        "Upper (rad):",
+    fields::prop_f32(
+        scope,
+        "Upper (rad)",
         upper_angle_rad,
         -std::f32::consts::TAU..=std::f32::consts::TAU,
         0.02,
     );
 }
 
-fn draw_revolute_motor(
+fn draw_motor_fields(
     scope: &mut UiScope<'_>,
+    motor_label: &str,
     enable_motor: &mut bool,
     motor_speed_rad_s: &mut f32,
     max_motor_torque: &mut f32,
 ) {
-    scope.prop_bool("Motor:", enable_motor);
+    fields::prop_bool(scope, motor_label, enable_motor);
     if !*enable_motor {
         return;
     }
-    scope.prop_f32("Speed (rad/s):", motor_speed_rad_s, -500.0..=500.0, 0.1);
-    scope.prop_f32("Max Torque:", max_motor_torque, 0.0..=1_000_000.0, 1.0);
+    fields::prop_f32(
+        scope,
+        "Speed (rad/s)",
+        motor_speed_rad_s,
+        -500.0..=500.0,
+        0.1,
+    );
+    fields::prop_f32(
+        scope,
+        "Max Torque",
+        max_motor_torque,
+        0.0..=1_000_000.0,
+        1.0,
+    );
 }
 
 fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
@@ -274,16 +293,23 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             motor_speed_rad_s,
             max_motor_torque,
         } => {
-            scope.prop_vec2_xy("Anchor A:", local_anchor_a, 0.02);
-            scope.prop_vec2_xy("Anchor B:", local_anchor_b, 0.02);
-            scope.prop_f32(
-                "Ref Angle (rad):",
+            fields::prop_vec2_xy(scope, "Anchor A", local_anchor_a, 0.02);
+            fields::prop_vec2_xy(scope, "Anchor B", local_anchor_b, 0.02);
+            fields::prop_f32(
+                scope,
+                "Ref Angle (rad)",
                 reference_angle_rad,
                 -std::f32::consts::TAU..=std::f32::consts::TAU,
                 0.02,
             );
             draw_revolute_limits(scope, enable_limits, lower_angle_rad, upper_angle_rad);
-            draw_revolute_motor(scope, enable_motor, motor_speed_rad_s, max_motor_torque);
+            draw_motor_fields(
+                scope,
+                "Motor",
+                enable_motor,
+                motor_speed_rad_s,
+                max_motor_torque,
+            );
         }
         JointKind2D::Distance {
             local_anchor_a,
@@ -293,12 +319,12 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             is_rope,
             auto_configure_distance,
         } => {
-            scope.prop_vec2_xy("Anchor A:", local_anchor_a, 0.02);
-            scope.prop_vec2_xy("Anchor B:", local_anchor_b, 0.02);
-            scope.prop_f32("Min Distance:", min_distance, 0.0..=10_000.0, 0.02);
-            scope.prop_f32("Max Distance:", max_distance, 0.0..=10_000.0, 0.02);
-            scope.prop_bool("Is Rope:", is_rope);
-            scope.prop_bool("Auto Distance:", auto_configure_distance);
+            fields::prop_vec2_xy(scope, "Anchor A", local_anchor_a, 0.02);
+            fields::prop_vec2_xy(scope, "Anchor B", local_anchor_b, 0.02);
+            fields::prop_f32(scope, "Min Distance", min_distance, 0.0..=10_000.0, 0.02);
+            fields::prop_f32(scope, "Max Distance", max_distance, 0.0..=10_000.0, 0.02);
+            fields::prop_bool(scope, "Is Rope", is_rope);
+            fields::prop_bool(scope, "Auto Distance", auto_configure_distance);
         }
         JointKind2D::Spring {
             local_anchor_a,
@@ -308,12 +334,12 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             damping_ratio,
             auto_configure_distance,
         } => {
-            scope.prop_vec2_xy("Anchor A:", local_anchor_a, 0.02);
-            scope.prop_vec2_xy("Anchor B:", local_anchor_b, 0.02);
-            scope.prop_f32("Rest Length:", rest_length, 0.0..=10_000.0, 0.02);
-            scope.prop_f32("Frequency (Hz):", frequency_hz, 0.01..=120.0, 0.1);
-            scope.prop_f32("Damping Ratio:", damping_ratio, 0.0..=10.0, 0.02);
-            scope.prop_bool("Auto Distance:", auto_configure_distance);
+            fields::prop_vec2_xy(scope, "Anchor A", local_anchor_a, 0.02);
+            fields::prop_vec2_xy(scope, "Anchor B", local_anchor_b, 0.02);
+            fields::prop_f32(scope, "Rest Length", rest_length, 0.0..=10_000.0, 0.02);
+            fields::prop_f32(scope, "Frequency (Hz)", frequency_hz, 0.01..=120.0, 0.1);
+            fields::prop_f32(scope, "Damping Ratio", damping_ratio, 0.0..=10.0, 0.02);
+            fields::prop_bool(scope, "Auto Distance", auto_configure_distance);
         }
         JointKind2D::Prismatic {
             local_anchor_a,
@@ -326,9 +352,9 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             motor_speed,
             max_motor_force,
         } => {
-            scope.prop_vec2_xy("Anchor A:", local_anchor_a, 0.02);
-            scope.prop_vec2_xy("Anchor B:", local_anchor_b, 0.02);
-            scope.prop_vec2_xy("Local Axis:", local_axis, 0.02);
+            fields::prop_vec2_xy(scope, "Anchor A", local_anchor_a, 0.02);
+            fields::prop_vec2_xy(scope, "Anchor B", local_anchor_b, 0.02);
+            fields::prop_vec2_xy(scope, "Local Axis", local_axis, 0.02);
             draw_prismatic_limits(scope, enable_limits, lower_translation, upper_translation);
             draw_prismatic_motor(scope, enable_motor, motor_speed, max_motor_force);
         }
@@ -337,10 +363,11 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             local_anchor_b,
             reference_angle_rad,
         } => {
-            scope.prop_vec2_xy("Anchor A:", local_anchor_a, 0.02);
-            scope.prop_vec2_xy("Anchor B:", local_anchor_b, 0.02);
-            scope.prop_f32(
-                "Ref Angle (rad):",
+            fields::prop_vec2_xy(scope, "Anchor A", local_anchor_a, 0.02);
+            fields::prop_vec2_xy(scope, "Anchor B", local_anchor_b, 0.02);
+            fields::prop_f32(
+                scope,
+                "Ref Angle (rad)",
                 reference_angle_rad,
                 -std::f32::consts::TAU..=std::f32::consts::TAU,
                 0.02,
@@ -358,18 +385,20 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             motor_speed_rad_s,
             max_motor_torque,
         } => {
-            scope.prop_vec2_xy("Anchor A:", local_anchor_a, 0.02);
-            scope.prop_vec2_xy("Anchor B:", local_anchor_b, 0.02);
-            scope.prop_vec2_xy("Suspension Axis:", local_axis, 0.02);
-            scope.prop_f32("Susp Freq (Hz):", frequency_hz, 0.01..=120.0, 0.1);
-            scope.prop_f32("Susp Damping:", damping_ratio, 0.0..=10.0, 0.02);
-            scope.prop_f32("Min Travel:", min_travel, -100.0..=100.0, 0.02);
-            scope.prop_f32("Max Travel:", max_travel, -100.0..=100.0, 0.02);
-            scope.prop_bool("Wheel Motor:", enable_motor);
-            if *enable_motor {
-                scope.prop_f32("Speed (rad/s):", motor_speed_rad_s, -500.0..=500.0, 0.1);
-                scope.prop_f32("Max Torque:", max_motor_torque, 0.0..=1_000_000.0, 1.0);
-            }
+            fields::prop_vec2_xy(scope, "Anchor A", local_anchor_a, 0.02);
+            fields::prop_vec2_xy(scope, "Anchor B", local_anchor_b, 0.02);
+            fields::prop_vec2_xy(scope, "Suspension Axis", local_axis, 0.02);
+            fields::prop_f32(scope, "Susp Freq (Hz)", frequency_hz, 0.01..=120.0, 0.1);
+            fields::prop_f32(scope, "Susp Damping", damping_ratio, 0.0..=10.0, 0.02);
+            fields::prop_f32(scope, "Min Travel", min_travel, -100.0..=100.0, 0.02);
+            fields::prop_f32(scope, "Max Travel", max_travel, -100.0..=100.0, 0.02);
+            draw_motor_fields(
+                scope,
+                "Wheel Motor",
+                enable_motor,
+                motor_speed_rad_s,
+                max_motor_torque,
+            );
         }
         JointKind2D::Target {
             local_anchor,
@@ -378,11 +407,11 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             frequency_hz,
             damping_ratio,
         } => {
-            scope.prop_vec2_xy("Local Anchor:", local_anchor, 0.02);
-            scope.prop_vec2_xy("World Target:", target, 0.05);
-            scope.prop_f32("Max Force:", max_force, 0.0..=1_000_000.0, 1.0);
-            scope.prop_f32("Frequency (Hz):", frequency_hz, 0.01..=120.0, 0.1);
-            scope.prop_f32("Damping Ratio:", damping_ratio, 0.0..=10.0, 0.02);
+            fields::prop_vec2_xy(scope, "Local Anchor", local_anchor, 0.02);
+            fields::prop_vec2_xy(scope, "World Target", target, 0.05);
+            fields::prop_f32(scope, "Max Force", max_force, 0.0..=1_000_000.0, 1.0);
+            fields::prop_f32(scope, "Frequency (Hz)", frequency_hz, 0.01..=120.0, 0.1);
+            fields::prop_f32(scope, "Damping Ratio", damping_ratio, 0.0..=10.0, 0.02);
         }
         JointKind2D::Friction {
             local_anchor_a,
@@ -390,10 +419,10 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             max_force,
             max_torque,
         } => {
-            scope.prop_vec2_xy("Anchor A:", local_anchor_a, 0.02);
-            scope.prop_vec2_xy("Anchor B:", local_anchor_b, 0.02);
-            scope.prop_f32("Max Force:", max_force, 0.0..=1_000_000.0, 0.5);
-            scope.prop_f32("Max Torque:", max_torque, 0.0..=1_000_000.0, 0.5);
+            fields::prop_vec2_xy(scope, "Anchor A", local_anchor_a, 0.02);
+            fields::prop_vec2_xy(scope, "Anchor B", local_anchor_b, 0.02);
+            fields::prop_f32(scope, "Max Force", max_force, 0.0..=1_000_000.0, 0.5);
+            fields::prop_f32(scope, "Max Torque", max_torque, 0.0..=1_000_000.0, 0.5);
         }
         JointKind2D::Relative {
             linear_offset,
@@ -403,17 +432,18 @@ fn draw_joint_kind_fields(scope: &mut UiScope<'_>, kind: &mut JointKind2D) {
             max_torque,
             auto_configure_offset,
         } => {
-            scope.prop_vec2_xy("Linear Offset:", linear_offset, 0.02);
-            scope.prop_f32(
-                "Angular Off:",
+            fields::prop_vec2_xy(scope, "Linear Offset", linear_offset, 0.02);
+            fields::prop_f32(
+                scope,
+                "Angular Off",
                 angular_offset_rad,
                 -std::f32::consts::TAU..=std::f32::consts::TAU,
                 0.02,
             );
-            scope.prop_f32("Correction:", correction_factor, 0.0..=1.0, 0.02);
-            scope.prop_f32("Max Force:", max_force, 0.0..=1_000_000.0, 1.0);
-            scope.prop_f32("Max Torque:", max_torque, 0.0..=1_000_000.0, 1.0);
-            scope.prop_bool("Auto Offset:", auto_configure_offset);
+            fields::prop_f32(scope, "Correction", correction_factor, 0.0..=1.0, 0.02);
+            fields::prop_f32(scope, "Max Force", max_force, 0.0..=1_000_000.0, 1.0);
+            fields::prop_f32(scope, "Max Torque", max_torque, 0.0..=1_000_000.0, 1.0);
+            fields::prop_bool(scope, "Auto Offset", auto_configure_offset);
         }
     }
 }
@@ -470,6 +500,14 @@ fn draw_joint_break_and_telemetry(sec: &mut UiScope<'_>, joint: &mut Joint2D) {
     });
 }
 
+fn draw_joint_kind_selector(card: &mut UiScope<'_>, kind: &mut JointKind2D) {
+    card.edit_snapshot(
+        &joint_kind_to_index(kind),
+        |s, idx| fields::prop_combobox(s, "Joint Kind", *idx, &JOINT_KIND_LABELS, idx, |next| next),
+        |_, idx| *kind = default_joint_kind_for_index(idx),
+    );
+}
+
 fn draw_joint_2d_body(
     card: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -477,35 +515,29 @@ fn draw_joint_2d_body(
     bus: &mut ActionBus<EngineUiAction>,
     joint: &mut Joint2D,
 ) {
-    card.card_header_desc(
-        CardHeaderDescriptor::new("Joint2D")
-            .icon("⛓")
-            .atlas_icon(ICON_LOCAL)
-            .color(Color::rgba(0.68, 0.52, 0.96, 1.0))
-            .action("×", UiScope::action_tag("Joint2D")),
+    draw_joint_kind_selector(card, &mut joint.kind);
+    draw_connected_body_row(card, world, entity, &mut joint.connected_entity);
+    fields::prop_bool(
+        card,
+        "Auto Anchor",
+        &mut joint.auto_configure_connected_anchor,
     );
-    card.prop_combobox_select(
-        "Joint Kind:",
-        joint_kind_to_index(&joint.kind),
-        &JOINT_KIND_LABELS,
-        |idx| {
-            joint.kind = default_joint_kind_for_index(idx);
+    fields::prop_action_button(card, "Auto Configure Anchors##j2d_auto", || {
+        bus.emit(EngineUiAction::Physics2D(
+            Physics2DUiAction::AutoConfigureJointAnchor2D(entity),
+        ));
+    });
+    fields::prop_bool(card, "Collide Connected", &mut joint.collide_connected);
+    draw_joint_kind_fields(card, &mut joint.kind);
+    fields::sub_foldout(
+        card,
+        "j2d_break",
+        "Break Limits & Live Reaction",
+        false,
+        |s| {
+            draw_joint_break_and_telemetry(s, joint);
         },
     );
-    draw_connected_body_row(card, world, entity, &mut joint.connected_entity);
-    card.row_with().gap(6.0).show(|r| {
-        r.prop_bool("Auto Anchor:", &mut joint.auto_configure_connected_anchor);
-        r.button("Auto Configure Anchors##j2d_auto").on_click(|| {
-            bus.emit(EngineUiAction::Physics2D(
-                Physics2DUiAction::AutoConfigureJointAnchor2D(entity),
-            ));
-        });
-    });
-    card.prop_bool("Collide Connected:", &mut joint.collide_connected);
-    draw_joint_kind_fields(card, &mut joint.kind);
-    card.collapsing_section("j2d_break", "Break Limits & Live Reaction", false, |s| {
-        draw_joint_break_and_telemetry(s, joint);
-    });
 }
 
 /// Renders the declarative [`Joint2D`] inspector card if present on `entity`.
@@ -515,16 +547,19 @@ pub fn draw_joint_2d_card(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    edit_component_with_bus::<Joint2D>(
+    edit_component_section_with_bus::<Joint2D>(
         scope,
         world,
         entity,
-        "Joint2D",
+        SectionDesc::new(
+            "Joint2DCard",
+            "Joint2D",
+            "Joint2D",
+            "⛓",
+            Color::rgba(0.68, 0.52, 0.96, 1.0),
+        )
+        .atlas_icon(ICON_LOCAL),
         action_bus,
-        |s, bus, joint| {
-            s.card_panel("Joint2DCard", |card| {
-                draw_joint_2d_body(card, world, entity, bus, joint)
-            });
-        },
+        |card, bus, joint| draw_joint_2d_body(card, world, entity, bus, joint),
     );
 }
