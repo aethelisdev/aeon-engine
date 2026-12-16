@@ -13,6 +13,6 @@ pub mod types;
 
 pub use builder::{UiDrawStreamContext, build_resolved_draw_stream};
 pub use types::{
-    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad,
-    ResolvedUiTextRun, ResolvedUiTriangle, canonicalize_f32,
+    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
+    ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle, canonicalize_f32,
 };

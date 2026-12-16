@@ -469,6 +469,7 @@ fn draw_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f32) -
                 guid: ga,
                 alpha: aa,
                 isolated: ia,
+                bounds: ba,
                 transform: ta,
             },
             ResolvedUiDrawItem::PushLayer {
@@ -476,6 +477,7 @@ fn draw_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f32) -
                 guid: gb,
                 alpha: ab,
                 isolated: ib,
+                bounds: bb,
                 transform: tb,
             },
         ) => {
@@ -483,6 +485,7 @@ fn draw_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f32) -
                 && ga == gb
                 && ia == ib
                 && approx_eq(*aa, *ab, eps)
+                && rect_approx_eq(*ba, *bb, eps)
                 && transform_approx_eq(*ta, *tb, eps)
         }
         (ResolvedUiDrawItem::PopLayer, ResolvedUiDrawItem::PopLayer)
@@ -579,6 +582,36 @@ fn draw_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f32) -
                 && opt_rgba_approx_eq(ra.shadow_color, rb.shadow_color, eps)
                 && vec2_slice_approx_eq(&ra.glyph_offsets, &rb.glyph_offsets, eps)
                 && f32_slice_approx_eq(&ra.glyph_alphas, &rb.glyph_alphas, eps)
+                && ra.inline_icons.len() == rb.inline_icons.len()
+                && ra
+                    .inline_icons
+                    .iter()
+                    .zip(rb.inline_icons.iter())
+                    .all(|(ia, ib)| {
+                        ia.glyph_index == ib.glyph_index
+                            && ia.texture_id == ib.texture_id
+                            && approx_eq(ia.size_px, ib.size_px, eps)
+                            && rgba_approx_eq(ia.tint, ib.tint, eps)
+                    })
+        }
+        (
+            ResolvedUiDrawItem::BackdropFilter {
+                node_bits: na,
+                rect: ra,
+                corner_radius: ca,
+                blur_radius: ba,
+            },
+            ResolvedUiDrawItem::BackdropFilter {
+                node_bits: nb,
+                rect: rb,
+                corner_radius: cb,
+                blur_radius: bb,
+            },
+        ) => {
+            na == nb
+                && rect_approx_eq(*ra, *rb, eps)
+                && approx_eq(*ca, *cb, eps)
+                && approx_eq(*ba, *bb, eps)
         }
         _ => false,
     }

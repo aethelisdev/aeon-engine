@@ -27,9 +27,9 @@ pub use binding::{
     UiViewModelWriteOutcome,
 };
 pub use draw_stream::{
-    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad,
-    ResolvedUiTextRun, ResolvedUiTriangle, UiDrawStreamContext, build_resolved_draw_stream,
-    canonicalize_f32,
+    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
+    ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle, UiDrawStreamContext,
+    build_resolved_draw_stream, canonicalize_f32,
 };
 pub use localization::{
     UiLocaleApplyReport, UiLocaleAsset, UiLocaleError, UiLocalizationManager, UiLocalizedText,

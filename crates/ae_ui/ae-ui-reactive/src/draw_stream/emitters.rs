@@ -7,8 +7,8 @@
 
 use super::builder::UiDrawStreamContext;
 use super::types::{
-    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad,
-    ResolvedUiTextRun, canonicalize_f32, canonicalize_rect, canonicalize_rgba,
+    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
+    ResolvedUiQuad, ResolvedUiTextRun, canonicalize_f32, canonicalize_rect, canonicalize_rgba,
 };
 use crate::animation::UiPerGlyphSample;
 use ae_ecs::World;
@@ -21,7 +21,10 @@ use ae_ui_core::geometry::{
     UiQuadGeometry, generate_nine_slice_quads, generate_preserve_aspect_quad, generate_tiled_quads,
 };
 use ae_ui_core::layout_solver::SolvedNodeLayout;
-use ae_ui_core::rich_text::{UiTextOptions, UiTextOverflowMode, measure_and_fit_rich_text};
+use ae_ui_core::rich_text::{
+    FittedRichTextResult, RichTextSegment, UiTextOptions, UiTextOverflowMode,
+    measure_and_fit_rich_text,
+};
 
 /// Default logical texture extent `[width, height]` assumed for headless `UiImage` slicing when
 /// no concrete asset pixel metadata is injected into [`UiDrawStreamContext`].
@@ -434,6 +437,8 @@ pub(crate) fn emit_button(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDr
                 .unwrap_or([1.0, 1.0, 1.0, 1.0]),
             target.alpha,
         );
+        let inline_icons =
+            collect_inline_icons(&fitted, fg, target.alpha, target.ctx.icon_textures);
         push_text_run(
             stream,
             target,
@@ -454,6 +459,7 @@ pub(crate) fn emit_button(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDr
                 truncated_with_ellipsis: fitted.truncated_with_ellipsis,
                 glyph_offsets: Vec::new(),
                 glyph_alphas: Vec::new(),
+                inline_icons,
             },
         );
     }
@@ -561,6 +567,7 @@ pub(crate) fn emit_text_or_input(
             .unwrap_or(base_color),
         target.alpha,
     );
+    let inline_icons = collect_inline_icons(&fitted, fg, target.alpha, target.ctx.icon_textures);
     push_text_run(
         stream,
         target,
@@ -581,12 +588,52 @@ pub(crate) fn emit_text_or_input(
             truncated_with_ellipsis: fitted.truncated_with_ellipsis,
             glyph_offsets,
             glyph_alphas,
+            inline_icons,
         },
     );
 
     if clip_active {
         stream.items.push(ResolvedUiDrawItem::PopClip);
     }
+}
+
+fn collect_inline_icons(
+    fitted: &FittedRichTextResult,
+    default_tint: [f32; 4],
+    alpha: f32,
+    icon_textures: Option<&std::collections::BTreeMap<String, u64>>,
+) -> Vec<ResolvedUiInlineIcon> {
+    let Some(map) = icon_textures else {
+        return Vec::new();
+    };
+    let display_chars = fitted.display_text.chars().count();
+    let mut icons = Vec::new();
+    for seg in &fitted.parsed.segments {
+        if let RichTextSegment::InlineIcon {
+            asset_key,
+            style,
+            glyph_index,
+        } = seg
+            && *glyph_index < display_chars
+            && let Some(&texture_id) = map.get(asset_key)
+        {
+            let tint = style
+                .color
+                .map_or(default_tint, |c| modulate_alpha(c, alpha));
+            let size_px = canonicalize_f32(
+                style
+                    .font_size_override
+                    .unwrap_or(fitted.resolved_font_size),
+            );
+            icons.push(ResolvedUiInlineIcon {
+                glyph_index: *glyph_index,
+                texture_id,
+                tint,
+                size_px,
+            });
+        }
+    }
+    icons
 }
 
 #[inline]

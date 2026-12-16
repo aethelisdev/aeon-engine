@@ -418,6 +418,7 @@ impl InputReplay {
                     text_animators: None,
                     reduce_motion: false,
                     image_extents: None,
+                    icon_textures: None,
                 },
             );
             let layout_tree = LayoutTreeSnapshot::from_solved(driver.world(), &solved);

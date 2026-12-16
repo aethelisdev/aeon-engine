@@ -191,6 +191,7 @@ fn draw_stream_evaluates_button_states_controls_and_glyph_reduce_motion() {
             text_animators: Some(&animators),
             reduce_motion: true,
             image_extents: None,
+            icon_textures: None,
         },
     );
 

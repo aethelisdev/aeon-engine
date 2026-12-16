@@ -169,6 +169,19 @@ impl ResolvedUiTriangle {
     }
 }
 
+/// Inline sprite/icon placement resolved from `[icon:asset_key]` inside Rich Text.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ResolvedUiInlineIcon {
+    /// Zero-based display character slot reserved inside [`ResolvedUiTextRun::text`].
+    pub glyph_index: usize,
+    /// Texture handle ID resolved from `UiDrawStreamContext::icon_textures`.
+    pub texture_id: u64,
+    /// Linear RGBA color tint modulated by effective widget alpha.
+    pub tint: [f32; 4],
+    /// Target square icon size in logical pixels (`0.0` falls back to run `font_size`).
+    pub size_px: f32,
+}
+
 /// Fitted, measured headless text run queued inside the same Z/clip stream as UI quads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedUiTextRun {
@@ -198,6 +211,9 @@ pub struct ResolvedUiTextRun {
     pub glyph_offsets: Vec<[f32; 2]>,
     /// Optional per-glyph alpha multipliers `[0.0..1.0]` sampled via `UiTextAnimator`.
     pub glyph_alphas: Vec<f32>,
+    /// Optional inline icon textures resolved inside this text run (`[icon:...]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline_icons: Vec<ResolvedUiInlineIcon>,
 }
 
 /// Single ordered instruction inside a [`ResolvedUiDrawStream`].
@@ -216,6 +232,9 @@ pub enum ResolvedUiDrawItem {
         alpha: f32,
         /// When `true`, descendants render into an isolated surface before applying `alpha` once.
         isolated: bool,
+        /// Solved logical bounds used as pivot reference for [`Self::PushLayer::transform`].
+        #[serde(default)]
+        bounds: UiRect,
         /// Post-layout sub-pixel affine transform applied around the node pivot.
         transform: UiRenderTransform,
     },
@@ -230,6 +249,17 @@ pub enum ResolvedUiDrawItem {
     },
     /// Pops the matching [`Self::PushClip`] scope.
     PopClip,
+    /// Marks a backdrop blur/filter pass-splitting boundary (`LoadOp::Load` resumption on GPU).
+    BackdropFilter {
+        /// Owning ECS entity raw bits.
+        node_bits: u64,
+        /// Target backdrop effect rectangle in logical UI coordinates.
+        rect: UiRect,
+        /// Rounded-rectangle corner radius in logical pixels.
+        corner_radius: f32,
+        /// Gaussian / Kawase blur radius in logical pixels.
+        blur_radius: f32,
+    },
     /// Emits a styled or textured quad in painter order.
     Quad {
         /// Owning ECS entity raw bits.

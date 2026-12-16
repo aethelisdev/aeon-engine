@@ -10,7 +10,7 @@ use super::emitters::{
 };
 use super::types::{
     CURRENT_DRAW_STREAM_VERSION, ResolvedUiDrawItem, ResolvedUiDrawStream, canonicalize_f32,
-    canonicalize_render_transform,
+    canonicalize_rect, canonicalize_render_transform,
 };
 use crate::animation::UiTextAnimator;
 use crate::style::UiInteractionState;
@@ -35,6 +35,8 @@ pub struct UiDrawStreamContext<'a> {
     pub reduce_motion: bool,
     /// Optional texture extent metadata (`[width, height]`) keyed by `sprite_id`.
     pub image_extents: Option<&'a BTreeMap<u64, [f32; 2]>>,
+    /// Optional inline icon texture handle IDs keyed by `[icon:asset_key]` identifiers.
+    pub icon_textures: Option<&'a BTreeMap<String, u64>>,
 }
 
 impl<'a> UiDrawStreamContext<'a> {
@@ -48,6 +50,7 @@ impl<'a> UiDrawStreamContext<'a> {
             text_animators: None,
             reduce_motion: false,
             image_extents: None,
+            icon_textures: None,
         }
     }
 }
@@ -147,6 +150,7 @@ fn emit_node_draw_items(
             guid,
             alpha,
             isolated: isolated_group,
+            bounds: canonicalize_rect(node.rect),
             transform: canonicalize_render_transform(node.render_transform),
         });
     }
