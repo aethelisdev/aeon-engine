@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Headless, deterministic runtime UI core (`alpha_mask`, `binding`, `dirty`, `geometry`,
-//! `layout_solver`, `localization`, `reflection`, `rich_text`, `stats`, `style`, `template`,
-//! `test_driver`, `trace`, `traits`, `virtual_list`, `widget`, `world_anchor`) with zero GPU,
-//! windowing, or OS clipboard dependencies.
+//! Headless, deterministic runtime UI core (`alpha_mask`, `animation`, `binding`, `dirty`,
+//! `geometry`, `layout_solver`, `localization`, `reflection`, `rich_text`, `stats`, `style`,
+//! `template`, `test_driver`, `trace`, `traits`, `virtual_list`, `widget`, `world_anchor`) with
+//! zero GPU, windowing, or OS clipboard dependencies.
 
 pub mod alpha_mask;
+pub mod animation;
 pub mod binding;
 pub mod dirty;
 pub mod geometry;
@@ -25,6 +26,13 @@ pub mod widget;
 pub mod world_anchor;
 
 pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
+pub use animation::{
+    UiAnimClipAsset, UiAnimError, UiAnimEventMarker, UiAnimFiredEvent, UiAnimPlayer,
+    UiAnimPropertyTarget, UiAnimStepReport, UiAnimTrack, UiAnimValue, UiEasing, UiKeyframe,
+    UiPerGlyphEffectKind, UiPerGlyphSample, UiPlaybackWrapMode, UiSharedElementMorph, UiSpring,
+    UiSpring2D, UiSpringConfig, UiStaggerConfig, UiStateMachine, UiStateSnapshot,
+    UiStateTransitionSpec, UiTextAnimator, UiTween, UiVisualState, eval_easing,
+};
 pub use binding::{
     BindingDiagnostic, BindingDiagnosticKind, BindingDiagnosticSeverity, MAX_PROPAGATION_PASSES,
     UiBinding, UiBindingEngine, UiBindingError, UiBindingExpr, UiBindingMode, UiBindingStepReport,
