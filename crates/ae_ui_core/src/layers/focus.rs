@@ -8,7 +8,8 @@ use super::layer_stack::UiLayerStack;
 use crate::layout_solver::SolvedCanvasLayout;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    Parent, UiButton, UiCanvasGroup, UiCheckbox, UiElement, UiSlider, UiTextInput,
+    Parent, UiButton, UiCanvasGroup, UiCheckbox, UiElement, UiRadioOption, UiSlider, UiSpinBox,
+    UiTextInput,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -249,11 +250,23 @@ pub fn is_node_focusable(world: &World, entity: Entity) -> bool {
     {
         return false;
     }
+    if let Ok(spin) = world.inspect::<UiSpinBox, _>(entity, |s| s.is_enabled)
+        && !spin
+    {
+        return false;
+    }
+    if let Ok(radio) = world.inspect::<UiRadioOption, _>(entity, |r| r.is_enabled)
+        && !radio
+    {
+        return false;
+    }
 
     let interactive_widget = elem.tab_index.is_some()
         || world.has::<UiButton>(entity)
         || world.has::<UiSlider>(entity)
         || world.has::<UiCheckbox>(entity)
+        || world.has::<UiSpinBox>(entity)
+        || world.has::<UiRadioOption>(entity)
         || world.has::<UiTextInput>(entity);
     if !interactive_widget {
         return false;

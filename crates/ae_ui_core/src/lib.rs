@@ -164,8 +164,10 @@ pub use virtual_list::{
     VirtualSlotAssignment,
 };
 pub use widget::{
-    UiResolvedWidgetStyle, UiSemanticChecked, UiSemanticRole, UiSemantics, UiWidget,
-    UiWidgetContext,
+    ATOMIC_WIDGET_SCHEMA_VERSION, AtomicWidgetCommand, AtomicWidgetInteractionContext,
+    AtomicWidgetInteractionOutcome, UiResolvedWidgetStyle, UiSemanticChecked, UiSemanticRole,
+    UiSemantics, UiWidget, UiWidgetContext, dispatch_atomic_widget_command,
+    register_atomic_widgets, resolve_option_group_entity,
 };
 pub use world_anchor::{
     UiWorldAnchorOutput, UiWorldAnchorProjectionInput, project_world_anchor,
