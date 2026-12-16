@@ -25,7 +25,7 @@ pub const TAG_NAME_INPUT: u64 = 0xD001;
 /// Semantic tag assigned to the project location input and folder browse button.
 pub const TAG_BROWSE_DIR: u64 = 0xD002;
 
-/// Semantic tag assigned to the 2D dimension mode card (Closed Beta locked).
+/// Semantic tag assigned to the 2D dimension mode card (Open Beta).
 pub const TAG_MODE_2D: u64 = 0xD003;
 
 /// Semantic tag assigned to the 3D dimension mode card.
@@ -123,24 +123,25 @@ fn render_dimension_mode_section(scope: &mut UiScope<'_>, state: &LauncherUiStat
                 Style::new().width(200.0).height(16.0),
             );
             col.container_named("ModeCardRow", Style::new().flex_row().gap(16.0), |row| {
-                render_mode_2d_card(row);
+                render_mode_2d_card(row, state.selected_mode == "2D");
                 render_mode_3d_card(row, state.selected_mode == "3D");
             });
         },
     );
 }
 
-/// Renders the 2D Sprite Engine mode card with locked Closed Beta status badge.
-fn render_mode_2d_card(scope: &mut UiScope<'_>) {
+/// Renders the 2D Sprite Engine mode card with selectable Open Beta status badge.
+fn render_mode_2d_card(scope: &mut UiScope<'_>, is_selected: bool) {
     scope.selection_card(
         "ModeCard2D",
         SelectionCardConfig::new(
             "2D Sprite Engine",
-            "Under active development.\nAvailable in future releases.",
+            "Open Beta: 2D sprites,\nskeletal IK & 2D physics.",
         )
         .atlas_icon(ICON_FOLDER)
-        .icon_tint(scope.theme().text_secondary)
         .badge("BETA")
+        .badge_color(scope.theme().accent)
+        .selected(is_selected)
         .tag(TAG_MODE_2D)
         .width(204.0)
         .height(84.0),
@@ -156,7 +157,6 @@ fn render_mode_3d_card(scope: &mut UiScope<'_>, is_selected: bool) {
             "Full PBR forward passes,\nCSM shadows & skeletal mesh.",
         )
         .atlas_icon(ICON_CUBE)
-        .icon_tint(scope.theme().accent)
         .selected(is_selected)
         .tag(TAG_MODE_3D)
         .width(204.0)
@@ -192,11 +192,8 @@ pub fn eval_new_project_action(
         .or_else(|| scope.map_tag_clicked(TAG_NAME_INPUT, || LauncherAction::FocusNameInput(true)))
         .or_else(|| {
             scope.map_tag_clicked(TAG_MODE_2D, || LauncherAction::SelectDimensionMode {
-                mode: "3D".to_string(),
-                status_message: Some(
-                    "2D Sprite Engine is currently in Closed Beta. Only 3D Spatial Engine is available in this release."
-                        .to_string(),
-                ),
+                mode: "2D".to_string(),
+                status_message: None,
             })
         })
         .or_else(|| {
@@ -271,5 +268,48 @@ mod tests {
                 mode: "3D".to_string(),
             })
         );
+    }
+
+    #[test]
+    fn test_mode_2d_open_beta_selection_and_create_launch_dispatch() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root node");
+        let mut state = LauncherUiState {
+            new_project_name: "My2DGame".to_string(),
+            new_project_dir: "/workspace".to_string(),
+            selected_mode: "3D".to_string(),
+            ..Default::default()
+        };
+
+        tree.event_state.frame_clicked_tag = Some(TAG_MODE_2D);
+        let select_action = build_new_project_view(&mut UiScope::new(&mut tree, root), &mut state);
+        assert_eq!(
+            select_action,
+            Some(LauncherAction::SelectDimensionMode {
+                mode: "2D".to_string(),
+                status_message: None,
+            })
+        );
+
+        tree.clear();
+        let root_2d = tree.create_root().expect("root node 2d");
+        state.selected_mode = "2D".to_string();
+        tree.event_state.frame_clicked_tag = Some(TAG_CREATE_PROJECT);
+        let create_action =
+            build_new_project_view(&mut UiScope::new(&mut tree, root_2d), &mut state);
+        assert_eq!(
+            create_action,
+            Some(LauncherAction::CreateAndLaunch {
+                name: "My2DGame".to_string(),
+                parent_dir: PathBuf::from("/workspace"),
+                mode: "2D".to_string(),
+            })
+        );
+        let mode_2d_card = tree
+            .iter()
+            .find(|(_, n)| n.name.as_deref() == Some("ModeCard2D"))
+            .map(|(_, n)| n)
+            .expect("ModeCard2D must exist");
+        assert_eq!(mode_2d_card.style.border.color, tree.theme.accent);
     }
 }
