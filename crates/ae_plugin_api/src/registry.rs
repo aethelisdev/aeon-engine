@@ -131,10 +131,8 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     );
     registry.register_with_default::<UiCanvas>("UiCanvas", UiCanvas::default);
     registry.register_with_default::<UiPadding>("UiPadding", UiPadding::default);
-    registry.register_with_default::<UiSizeConstraint>(
-        "UiSizeConstraint",
-        UiSizeConstraint::default,
-    );
+    registry
+        .register_with_default::<UiSizeConstraint>("UiSizeConstraint", UiSizeConstraint::default);
     registry.register_with_default::<UiAspectRatio>("UiAspectRatio", UiAspectRatio::default);
     registry.register_with_default::<UiRelayoutBoundary>(
         "UiRelayoutBoundary",
@@ -693,7 +691,10 @@ mod tests {
         let elem = world
             .get_copied::<crate::UiElement>(ent)
             .expect("UiElement present");
-        assert_eq!(elem.anchor_preset_exact(), Some(crate::UiAnchor::BottomCenter));
+        assert_eq!(
+            elem.anchor_preset_exact(),
+            Some(crate::UiAnchor::BottomCenter)
+        );
         assert_eq!(elem.anchored_position, [12.0, -48.0]);
         assert_eq!(elem.size_delta, [320.0, 64.0]);
         assert_eq!(elem.pivot, [0.5, 1.0]);
