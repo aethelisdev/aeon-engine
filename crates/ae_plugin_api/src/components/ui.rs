@@ -413,15 +413,3 @@ impl Default for UiLayoutGroup {
         }
     }
 }
-
-/// Marker component for the in-game Player Health Bar HUD element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct PlayerHealthBarTag;
-
-/// Marker component for the in-game Score Display HUD element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct ScoreDisplayTag;
-
-/// Marker component for center screen aiming reticle / crosshair.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct ReticleTag;

@@ -507,27 +507,6 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         Both,
         ae_plugin_api::UiLayoutGroup
     ),
-    builtin_entry!(
-        "PlayerHealthBarTag",
-        "Health Bar Tag",
-        UiHud,
-        Both,
-        ae_plugin_api::PlayerHealthBarTag
-    ),
-    builtin_entry!(
-        "ScoreDisplayTag",
-        "Score Display Tag",
-        UiHud,
-        Both,
-        ae_plugin_api::ScoreDisplayTag
-    ),
-    builtin_entry!(
-        "ReticleTag",
-        "Reticle Tag",
-        UiHud,
-        Both,
-        ae_plugin_api::ReticleTag
-    ),
 ];
 
 /// Searches [`BUILTIN_COMPONENTS`] for an entry matching `type_name`.
@@ -557,8 +536,8 @@ mod tests {
     fn test_all_builtin_components_spawn_detect_and_remove() {
         assert_eq!(
             BUILTIN_COMPONENTS.len(),
-            44,
-            "Built-in catalog must contain exactly 44 attachable ECS components"
+            41,
+            "Built-in catalog must contain exactly 41 attachable ECS components"
         );
 
         for entry in BUILTIN_COMPONENTS {

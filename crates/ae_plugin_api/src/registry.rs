@@ -134,10 +134,6 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<UiCheckbox>("UiCheckbox", UiCheckbox::default);
     registry.register_with_default::<UiTextInput>("UiTextInput", UiTextInput::default);
     registry.register_with_default::<UiLayoutGroup>("UiLayoutGroup", UiLayoutGroup::default);
-    registry
-        .register_with_default::<PlayerHealthBarTag>("PlayerHealthBarTag", || PlayerHealthBarTag);
-    registry.register_with_default::<ScoreDisplayTag>("ScoreDisplayTag", || ScoreDisplayTag);
-    registry.register_with_default::<ReticleTag>("ReticleTag", || ReticleTag);
     registry.register_handler(
         TypedComponentHandler::<SpriteRenderer>::with_default(
             "SpriteRenderer",
