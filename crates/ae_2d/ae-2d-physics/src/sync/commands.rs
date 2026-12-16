@@ -3,7 +3,7 @@
 
 //! FIFO 2D physics command queue supporting sleep/wake, kinematic sweeps, teleports, and impulses.
 
-use ae_plugin_api::JointKind2D;
+use ae_plugin_api::{ColliderShape2D, JointKind2D};
 use glam::Vec2;
 use rapier2d::prelude::{ColliderHandle, Pose, Rot2};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,8 @@ use crate::joints::dynamic::{
 };
 
 use crate::sync::collider_control::{
-    apply_collider_enabled_state, mark_passive_contacts_invalidated,
+    apply_collider_enabled_state, apply_collider_pose_update, apply_collider_shape_update,
+    mark_passive_contacts_invalidated,
 };
 use crate::sync::pose_tracker::InterpBodyPose2D;
 use crate::world::Physics2DWorld;
@@ -192,6 +193,31 @@ pub enum PhysicsCommand2D {
         entity_bits: u64,
         /// Target active collider state.
         enabled: bool,
+    },
+    /// Updates runtime rigid-body gravity multiplier immediately and wakes the body.
+    SetGravityScale {
+        /// Target rigid body entity packed 64-bit ID.
+        entity_bits: u64,
+        /// Signed gravity scale multiplier (`1.0` default, `0.0` weightless, `< 0.0` inverted).
+        gravity_scale: f32,
+    },
+    /// Replaces a registered collider's shape in place (e.g. runtime box/circle/capsule resize).
+    SetColliderShape {
+        /// Target collider entity packed 64-bit ID.
+        entity_bits: u64,
+        /// Updated shape specification.
+        shape: ColliderShape2D,
+        /// World planar scale `[sx, sy]` applied during Rapier shape construction.
+        world_scale: Vec2,
+    },
+    /// Updates a registered collider's local pose relative to owning rigid body (or world pose if static).
+    SetColliderPose {
+        /// Target collider entity packed 64-bit ID.
+        entity_bits: u64,
+        /// Target Rapier pose.
+        pose: Pose,
+        /// `true` when relative to an owning rigid body, `false` for standalone world pose.
+        has_parent_body: bool,
     },
 }
 
@@ -458,6 +484,33 @@ pub fn execute_physics_command(
             enabled,
         } => {
             apply_collider_enabled_state(world, entity_bits, enabled);
+        }
+        PhysicsCommand2D::SetGravityScale {
+            entity_bits,
+            gravity_scale,
+        } => {
+            if !gravity_scale.is_finite() {
+                return;
+            }
+            if let Some(handle) = world.ecs_sync.body_handle(entity_bits)
+                && let Some(rb) = world.rigid_body_set.get_mut(handle)
+            {
+                rb.set_gravity_scale(gravity_scale, true);
+            }
+        }
+        PhysicsCommand2D::SetColliderShape {
+            entity_bits,
+            shape,
+            world_scale,
+        } => {
+            apply_collider_shape_update(world, entity_bits, &shape, world_scale, moved_colliders);
+        }
+        PhysicsCommand2D::SetColliderPose {
+            entity_bits,
+            pose,
+            has_parent_body,
+        } => {
+            apply_collider_pose_update(world, entity_bits, pose, has_parent_body, moved_colliders);
         }
     }
 }

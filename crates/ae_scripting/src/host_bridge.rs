@@ -22,11 +22,13 @@ pub use animator::{
 pub use commands::{PlayerLookupCache, ScriptCommand, ScriptPropertyLookup, ScriptReadView};
 pub use physics_2d::{
     DynamicJointKind2D, DynamicJointScriptSpec2D, MAX_DYNAMIC_JOINT_EPOCH, MAX_DYNAMIC_JOINT_LANE,
-    MAX_DYNAMIC_JOINT_SEQ, Physics2DBodyShadow, Physics2DBodySnapshot, Physics2DOverlapHit,
-    Physics2DQueryBackend, Physics2DQueryFilter, Physics2DRayHit, Physics2DReadCache,
-    Physics2DScriptCommand, Physics2DWriteShadow, QUERY_ALL, QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY,
-    allocate_dynamic_joint_token, is_valid_sensor_mode, pack_dynamic_joint_token,
-    resolve_body_snapshot, resolve_collider_enabled, resolve_joint_alive,
+    MAX_DYNAMIC_JOINT_SEQ, Physics2DBodyShadow, Physics2DBodySnapshot, Physics2DColliderShadow,
+    Physics2DColliderSnapshot, Physics2DOverlapHit, Physics2DQueryBackend, Physics2DQueryFilter,
+    Physics2DRayHit, Physics2DReadCache, Physics2DScriptCommand, Physics2DWriteShadow, QUERY_ALL,
+    QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY, allocate_dynamic_joint_token, is_valid_sensor_mode,
+    pack_dynamic_joint_token, resolve_body_snapshot, resolve_collider_enabled,
+    resolve_collider_offset, resolve_collider_size, resolve_collider_snapshot,
+    resolve_gravity_scale, resolve_joint_alive,
 };
 pub use sprite::{
     ResolvedSpriteTexture, SPRITE_MAX_HDR_RGB, SPRITE_UV_DEGENERATE_EPSILON, SpriteEntityShadow,

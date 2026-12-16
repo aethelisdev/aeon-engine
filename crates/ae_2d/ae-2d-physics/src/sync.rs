@@ -17,6 +17,7 @@ pub mod scale_shear;
 pub mod state;
 
 pub use broadphase::collision_groups_for_collider;
+pub use colliders::compute_collider_pose_for_entity;
 pub use commands::PhysicsCommand2D;
 pub use materials::MaterialBinding2D;
 pub use pose_tracker::{InterpBodyPose2D, Pose2Bits, VisualPoseTracker2D};

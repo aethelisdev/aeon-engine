@@ -600,6 +600,36 @@ fn api_inventory_parity_gate_across_rhai_wasm_and_sdk() {
             "ae_p2d_is_joint_alive",
             "is_joint_2d_alive",
         ),
+        (
+            "set_collider_2d_size",
+            "ae_p2d_set_collider_size",
+            "set_collider_2d_size",
+        ),
+        (
+            "get_collider_2d_size",
+            "ae_p2d_get_collider_size",
+            "get_collider_2d_size",
+        ),
+        (
+            "set_collider_2d_offset",
+            "ae_p2d_set_collider_offset",
+            "set_collider_2d_offset",
+        ),
+        (
+            "get_collider_2d_offset",
+            "ae_p2d_get_collider_offset",
+            "get_collider_2d_offset",
+        ),
+        (
+            "set_gravity_scale_2d",
+            "ae_p2d_set_gravity_scale",
+            "set_gravity_scale_2d",
+        ),
+        (
+            "get_gravity_scale_2d",
+            "ae_p2d_get_gravity_scale",
+            "get_gravity_scale_2d",
+        ),
         ("overlap_box_2d", "ae_p2d_overlap_box", "overlap_box_2d"),
         (
             "sprite_set_flip_x",

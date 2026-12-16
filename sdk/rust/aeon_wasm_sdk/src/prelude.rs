@@ -37,13 +37,14 @@ pub use crate::physics_2d::{
     add_torque_2d, apply_angular_impulse_2d, apply_impulse_2d, apply_impulse_at_point_2d,
     attach_joint_2d, box_cast_2d, break_joint_2d, circle_cast_2d, closest_point_2d,
     detach_joint_2d, distance_2d, get_angular_velocity_2d, get_collider_2d_enabled,
-    get_joint_reaction_2d, get_position_2d, get_rotation_2d, get_target_joint_2d, get_velocity_2d,
-    ignore_collision_2d, is_grounded_2d, is_joint_2d_alive, is_sleeping_2d, is_touching_2d,
-    linecast_2d, move_character_2d, move_pose_2d, move_position_2d, move_rotation_2d,
-    overlap_box_2d, overlap_capsule_2d, overlap_circle_2d, overlap_point_2d, physics_2d_step,
-    raycast_2d, set_collider_2d_enabled, set_drop_through_2d, set_joint_motor_2d, set_simulated_2d,
-    set_target_joint_2d, set_target_joint_slot_2d, set_velocity_2d, sleep_2d,
-    time_since_grounded_2d, wake_up_2d,
+    get_collider_2d_offset, get_collider_2d_size, get_gravity_scale_2d, get_joint_reaction_2d,
+    get_position_2d, get_rotation_2d, get_target_joint_2d, get_velocity_2d, ignore_collision_2d,
+    is_grounded_2d, is_joint_2d_alive, is_sleeping_2d, is_touching_2d, linecast_2d,
+    move_character_2d, move_pose_2d, move_position_2d, move_rotation_2d, overlap_box_2d,
+    overlap_capsule_2d, overlap_circle_2d, overlap_point_2d, physics_2d_step, raycast_2d,
+    set_collider_2d_enabled, set_collider_2d_offset, set_collider_2d_size, set_drop_through_2d,
+    set_gravity_scale_2d, set_joint_motor_2d, set_simulated_2d, set_target_joint_2d,
+    set_target_joint_slot_2d, set_velocity_2d, sleep_2d, time_since_grounded_2d, wake_up_2d,
 };
 pub use crate::runtime::{WasmHeapAllocator, on_wasm_panic};
 pub use crate::sprite::{

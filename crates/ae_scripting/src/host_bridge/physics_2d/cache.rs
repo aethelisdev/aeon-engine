@@ -6,8 +6,8 @@
 
 use super::shadow::Physics2DWriteShadow;
 use super::types::{
-    MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ, Physics2DBodySnapshot, Physics2DQueryBackend,
-    pack_dynamic_joint_token,
+    MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ, Physics2DBodySnapshot,
+    Physics2DColliderSnapshot, Physics2DQueryBackend, pack_dynamic_joint_token,
 };
 use crate::host_bridge::sorted_table::{sorted_get, sorted_upsert};
 use std::fmt;
@@ -31,6 +31,25 @@ pub fn resolve_body_snapshot(
     }
 }
 
+/// Resolves effective [`Physics2DColliderSnapshot`] for `entity_bits`, honoring intra-tick `shadow`.
+#[must_use]
+pub fn resolve_collider_snapshot(
+    entity_bits: u64,
+    cache: Option<&Physics2DReadCache>,
+    shadow: Option<&Physics2DWriteShadow>,
+) -> Option<Physics2DColliderSnapshot> {
+    let base = cache.and_then(|c| c.collider(entity_bits));
+    let overlay = shadow.and_then(|s| s.collider(entity_bits));
+    match (base, overlay) {
+        (Some(b), Some(ov)) => Some(ov.merge_into(b)),
+        (Some(b), None) => Some(b),
+        (None, Some(ov)) if cache.is_none() => {
+            Some(ov.merge_into(Physics2DColliderSnapshot::default()))
+        }
+        _ => None,
+    }
+}
+
 /// Resolves effective `Collider2D.enabled` for `entity_bits`, honoring intra-tick `shadow` writes.
 #[must_use]
 pub fn resolve_collider_enabled(
@@ -42,6 +61,38 @@ pub fn resolve_collider_enabled(
         return Some(ov);
     }
     cache.and_then(|c| c.collider_enabled(entity_bits))
+}
+
+/// Resolves effective parametric collider full planar `[width, height]` extents for `entity_bits`.
+#[must_use]
+pub fn resolve_collider_size(
+    entity_bits: u64,
+    cache: Option<&Physics2DReadCache>,
+    shadow: Option<&Physics2DWriteShadow>,
+) -> Option<[f32; 2]> {
+    resolve_collider_snapshot(entity_bits, cache, shadow).and_then(|c| c.size)
+}
+
+/// Resolves effective `Collider2D.offset` `[x, y]` for `entity_bits`, honoring intra-tick `shadow`.
+#[must_use]
+pub fn resolve_collider_offset(
+    entity_bits: u64,
+    cache: Option<&Physics2DReadCache>,
+    shadow: Option<&Physics2DWriteShadow>,
+) -> Option<[f32; 2]> {
+    resolve_collider_snapshot(entity_bits, cache, shadow).map(|c| c.offset)
+}
+
+/// Resolves effective `RigidBody2D.gravity_scale` for `entity_bits`, honoring intra-tick `shadow`.
+#[must_use]
+pub fn resolve_gravity_scale(
+    entity_bits: u64,
+    cache: Option<&Physics2DReadCache>,
+    shadow: Option<&Physics2DWriteShadow>,
+) -> Option<f32> {
+    resolve_body_snapshot(entity_bits, cache, shadow)
+        .filter(|s| s.has_rigid_body)
+        .map(|s| s.gravity_scale)
 }
 
 /// Resolves whether `(owner_bits, slot_token)` is alive, layering per-lane attaches/detaches
@@ -122,7 +173,7 @@ pub fn allocate_dynamic_joint_token(
 /// with deterministic binary-search lookups.
 pub struct Physics2DReadCache {
     bodies: Vec<(u64, Physics2DBodySnapshot)>,
-    colliders_enabled: Vec<(u64, bool)>,
+    colliders: Vec<(u64, Physics2DColliderSnapshot)>,
     live_dynamic_joints: Vec<(u64, u64)>,
     dynamic_joint_epoch: u32,
     epoch_wrapped: bool,
@@ -139,7 +190,7 @@ impl fmt::Debug for Physics2DReadCache {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Physics2DReadCache")
             .field("body_count", &self.bodies.len())
-            .field("collider_count", &self.colliders_enabled.len())
+            .field("collider_count", &self.colliders.len())
             .field("dynamic_joint_count", &self.live_dynamic_joints.len())
             .field("dynamic_joint_epoch", &self.dynamic_joint_epoch)
             .field("epoch_wrapped", &self.epoch_wrapped)
@@ -154,7 +205,7 @@ impl Physics2DReadCache {
     pub fn new() -> Self {
         Self {
             bodies: Vec::new(),
-            colliders_enabled: Vec::new(),
+            colliders: Vec::new(),
             live_dynamic_joints: Vec::new(),
             dynamic_joint_epoch: 1,
             epoch_wrapped: false,
@@ -165,7 +216,7 @@ impl Physics2DReadCache {
     /// Clears cached body, collider, and dynamic-joint tables while retaining `Vec` capacity.
     pub fn clear_bodies(&mut self) {
         self.bodies.clear();
-        self.colliders_enabled.clear();
+        self.colliders.clear();
         self.live_dynamic_joints.clear();
         self.dynamic_joint_epoch = 1;
         self.epoch_wrapped = false;
@@ -177,9 +228,24 @@ impl Physics2DReadCache {
         self.bodies.push((entity_bits, snapshot));
     }
 
+    /// Appends a full collider snapshot during batch construction before [`Self::finish_populate`].
+    pub fn push_collider_unsorted(
+        &mut self,
+        entity_bits: u64,
+        snapshot: Physics2DColliderSnapshot,
+    ) {
+        self.colliders.push((entity_bits, snapshot));
+    }
+
     /// Appends a collider `enabled` flag during batch construction before [`Self::finish_populate`].
     pub fn push_collider_enabled_unsorted(&mut self, entity_bits: u64, enabled: bool) {
-        self.colliders_enabled.push((entity_bits, enabled));
+        self.colliders.push((
+            entity_bits,
+            Physics2DColliderSnapshot {
+                enabled,
+                ..Physics2DColliderSnapshot::default()
+            },
+        ));
     }
 
     /// Appends a live dynamic joint pair `(owner_bits, slot_token)` before [`Self::finish_populate`].
@@ -191,8 +257,8 @@ impl Physics2DReadCache {
     pub fn finish_populate(&mut self) {
         self.bodies.sort_unstable_by_key(|(k, _)| *k);
         self.bodies.dedup_by_key(|(k, _)| *k);
-        self.colliders_enabled.sort_unstable_by_key(|(k, _)| *k);
-        self.colliders_enabled.dedup_by_key(|(k, _)| *k);
+        self.colliders.sort_unstable_by_key(|(k, _)| *k);
+        self.colliders.dedup_by_key(|(k, _)| *k);
         self.live_dynamic_joints.sort_unstable();
         self.live_dynamic_joints.dedup();
     }
@@ -220,9 +286,16 @@ impl Physics2DReadCache {
         sorted_upsert(&mut self.bodies, entity_bits, snapshot);
     }
 
+    /// Inserts or replaces a full collider snapshot for `entity_bits` while keeping sort order.
+    pub fn insert_collider(&mut self, entity_bits: u64, snapshot: Physics2DColliderSnapshot) {
+        sorted_upsert(&mut self.colliders, entity_bits, snapshot);
+    }
+
     /// Inserts or replaces collider enabled status for `entity_bits` while keeping sort order.
     pub fn insert_collider_enabled(&mut self, entity_bits: u64, enabled: bool) {
-        sorted_upsert(&mut self.colliders_enabled, entity_bits, enabled);
+        let mut snap = self.collider(entity_bits).unwrap_or_default();
+        snap.enabled = enabled;
+        sorted_upsert(&mut self.colliders, entity_bits, snap);
     }
 
     /// Inserts a live dynamic joint record `(owner_bits, slot_token)` while keeping sort order.
@@ -239,10 +312,16 @@ impl Physics2DReadCache {
         sorted_get(&self.bodies, &entity_bits)
     }
 
+    /// Returns cached full collider snapshot for `entity_bits`, if tracked.
+    #[must_use]
+    pub fn collider(&self, entity_bits: u64) -> Option<Physics2DColliderSnapshot> {
+        sorted_get(&self.colliders, &entity_bits)
+    }
+
     /// Returns cached `Collider2D.enabled` value for `entity_bits`, if tracked.
     #[must_use]
     pub fn collider_enabled(&self, entity_bits: u64) -> Option<bool> {
-        sorted_get(&self.colliders_enabled, &entity_bits)
+        self.collider(entity_bits).map(|c| c.enabled)
     }
 
     /// Returns `true` when `(owner_bits, slot_token)` is present in authoritative live joints.

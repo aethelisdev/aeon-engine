@@ -445,3 +445,146 @@ fn on_fixed_update(e, dt) {
         w_scale.y
     );
 }
+
+#[test]
+fn test_rhai_and_wasm_collider_size_offset_and_gravity_scale_parity() {
+    let mut core = CoreWorld::new();
+    core.resources.insert(Physics2DSettings {
+        gravity: [0.0, -10.0],
+        ..Default::default()
+    });
+
+    let rhai_ent = spawn_box_body(
+        &mut core.world,
+        [-10.0, 0.0],
+        RigidBodyType2D::Dynamic,
+        [0.5, 0.5],
+        false,
+        false,
+    );
+    let mut r_stack = ScriptStack::new();
+    r_stack.push(ScriptAttachment::new(
+        1,
+        "Scripts/col_ctrl.rhai",
+        ScriptLanguageKind::Rhai,
+    ));
+    let _ = core.world.insert_one(rhai_ent, r_stack);
+
+    let wasm_ent = spawn_box_body(
+        &mut core.world,
+        [10.0, 0.0],
+        RigidBodyType2D::Dynamic,
+        [0.5, 0.5],
+        false,
+        false,
+    );
+    let mut w_stack = ScriptStack::new();
+    w_stack.push(ScriptAttachment::new(
+        1,
+        "Scripts/col_ctrl.wasm",
+        ScriptLanguageKind::Wasm,
+    ));
+    let _ = core.world.insert_one(wasm_ent, w_stack);
+
+    let rhai_src = br#"
+fn on_start(e) {
+    set_collider_2d_size(e, 3.0, 4.0);
+    set_collider_2d_offset(e, 1.5, -0.5);
+    set_gravity_scale_2d(e, -2.5);
+    // Negative rejection: invalid size must not overwrite shadow.
+    set_collider_2d_size(e, -1.0, 2.0);
+    let sz = get_collider_2d_size(e);
+    let off = get_collider_2d_offset(e);
+    let gs = get_gravity_scale_2d(e);
+    set_scale(e, sz.x + off.x, sz.y + off.y, gs);
+}
+"#;
+    let wasm_wat = wat::parse_str(
+        r#"
+        (module
+            (import "aeon" "ae_p2d_set_collider_size" (func $set_sz (param i64 f32 f32)))
+            (import "aeon" "ae_p2d_get_collider_size" (func $get_sz (param i64 i32) (result i32)))
+            (import "aeon" "ae_p2d_set_collider_offset" (func $set_off (param i64 f32 f32)))
+            (import "aeon" "ae_p2d_get_collider_offset" (func $get_off (param i64 i32) (result i32)))
+            (import "aeon" "ae_p2d_set_gravity_scale" (func $set_gs (param i64 f32)))
+            (import "aeon" "ae_p2d_get_gravity_scale" (func $get_gs (param i64 i32) (result i32)))
+            (import "aeon" "ae_set_scale" (func $set_scale (param i64 f32 f32 f32)))
+            (memory (export "memory") 1)
+            (func (export "ae_on_start") (param $e i64)
+                (call $set_sz (local.get $e) (f32.const 3.0) (f32.const 4.0))
+                (call $set_off (local.get $e) (f32.const 1.5) (f32.const -0.5))
+                (call $set_gs (local.get $e) (f32.const -2.5))
+                ;; Negative rejection: zero width must not pollute shadow.
+                (call $set_sz (local.get $e) (f32.const 0.0) (f32.const 9.0))
+                (drop (call $get_sz (local.get $e) (i32.const 64)))
+                (drop (call $get_off (local.get $e) (i32.const 96)))
+                (drop (call $get_gs (local.get $e) (i32.const 128)))
+                (call $set_scale
+                    (local.get $e)
+                    (f32.add (f32.load (i32.const 64)) (f32.load (i32.const 96)))
+                    (f32.add (f32.load (i32.const 68)) (f32.load (i32.const 100)))
+                    (f32.load (i32.const 128))
+                )
+            )
+        )
+        "#,
+    )
+    .expect("valid col_ctrl wat");
+
+    let mut p2d = Physics2DRuntimeState::new();
+    let settings = p2d.settings_from_core(&core);
+    p2d.sync_dirty_edit(&mut core.world);
+    let mut mgr = ScriptManager::new();
+    mgr.register_backend(Box::new(RhaiBackend::new()));
+    mgr.register_backend(Box::new(WasmiBackend::new()));
+    let mut loader = |path: &str, _: ScriptLanguageKind| -> Option<Vec<u8>> {
+        match path {
+            "Scripts/col_ctrl.rhai" => Some(rhai_src.to_vec()),
+            "Scripts/col_ctrl.wasm" => Some(wasm_wat.clone()),
+            _ => None,
+        }
+    };
+    let mut state = StateManager::new();
+    let mut kcc_buf = EntityCommandBuffer::new();
+
+    p2d.begin_script_scope(&core.world, &settings, &mut mgr);
+    mgr.step_variable_frame(
+        &mut ScriptTickInputs {
+            world: &mut core.world,
+            physics: None,
+            input: Some(&core.input),
+            event_bus: &mut core.event_bus,
+            platform: None,
+        },
+        &mut loader,
+        core.time.fixed_time_step,
+    );
+    p2d.end_script_scope(
+        &mut core.world,
+        &settings,
+        &mut core.event_bus,
+        core.time.fixed_time_step,
+        &mut mgr,
+    );
+    for _ in 0..3 {
+        p2d.step_single_fixed_2d(&mut core, &settings, &mut mgr, &mut state, &mut kcc_buf);
+    }
+    p2d.worlds
+        .main_mut()
+        .sync_physics_to_ecs(&mut core.world, 1.0, 0.0);
+
+    let logs: Vec<String> = mgr.drain_logs().into_iter().map(|l| l.message).collect();
+    for ent in [rhai_ent, wasm_ent] {
+        let sc = core.world.get_copied::<Scale>(ent).unwrap();
+        assert_eq!(sc.x, 4.5, "logs={logs:?}");
+        assert_eq!(sc.y, 3.5);
+        assert_eq!(sc.z, -2.5);
+        let pos = core.world.get_copied::<Position>(ent).unwrap();
+        assert!(pos.y > 0.0, "negative gravity_scale accelerates upward");
+        let col = core.world.get_cloned::<Collider2D>(ent).unwrap();
+        assert_eq!(col.shape.planar_size(), Some([3.0, 4.0]));
+        assert_eq!(col.offset, [1.5, -0.5]);
+        let rb = core.world.get_copied::<RigidBody2D>(ent).unwrap();
+        assert_eq!(rb.gravity_scale, -2.5);
+    }
+}

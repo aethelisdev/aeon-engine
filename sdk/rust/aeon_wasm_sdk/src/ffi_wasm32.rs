@@ -227,6 +227,12 @@ unsafe extern "C" {
     pub(crate) safe fn ae_p2d_set_target_joint_slot(entity: u64, slot_token: u64, x: f32, y: f32);
     pub(crate) safe fn ae_p2d_set_collider_enabled(entity: u64, enabled: i32);
     pub(crate) safe fn ae_p2d_get_collider_enabled(entity: u64) -> i32;
+    pub(crate) safe fn ae_p2d_set_collider_size(entity: u64, w: f32, h: f32);
+    unsafe fn ae_p2d_get_collider_size(entity: u64, out_ptr: i32) -> i32;
+    pub(crate) safe fn ae_p2d_set_collider_offset(entity: u64, x: f32, y: f32);
+    unsafe fn ae_p2d_get_collider_offset(entity: u64, out_ptr: i32) -> i32;
+    pub(crate) safe fn ae_p2d_set_gravity_scale(entity: u64, scale: f32);
+    unsafe fn ae_p2d_get_gravity_scale(entity: u64, out_ptr: i32) -> i32;
     unsafe fn ae_p2d_attach_joint(owner: u64, target: u64, desc_ptr: i32, desc_len: i32) -> i64;
     pub(crate) safe fn ae_p2d_detach_joint(owner: u64, slot_token: u64);
     pub(crate) safe fn ae_p2d_is_joint_alive(owner: u64, slot_token: u64) -> i32;
@@ -762,4 +768,16 @@ pub(crate) fn p2d_closest_point_raw(entity: u64, point: [f32; 2], out: &mut [f32
 
 pub(crate) fn p2d_distance_raw(entity_a: u64, entity_b: u64, out: &mut f32) -> bool {
     unsafe { ae_p2d_distance(entity_a, entity_b, (&raw mut *out) as usize as i32) == 1 }
+}
+
+pub(crate) fn p2d_get_collider_size_raw(entity: u64, out: &mut [f32; 2]) -> bool {
+    unsafe { ae_p2d_get_collider_size(entity, out.as_mut_ptr() as usize as i32) == 1 }
+}
+
+pub(crate) fn p2d_get_collider_offset_raw(entity: u64, out: &mut [f32; 2]) -> bool {
+    unsafe { ae_p2d_get_collider_offset(entity, out.as_mut_ptr() as usize as i32) == 1 }
+}
+
+pub(crate) fn p2d_get_gravity_scale_raw(entity: u64, out: &mut f32) -> bool {
+    unsafe { ae_p2d_get_gravity_scale(entity, (&raw mut *out) as usize as i32) == 1 }
 }

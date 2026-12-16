@@ -655,6 +655,42 @@ pub fn is_touching_2d(entity_a: impl Into<Entity>, entity_b: impl Into<Entity>) 
     ffi::ae_p2d_is_touching(entity_a.into().to_bits(), entity_b.into().to_bits()) == 1
 }
 
+/// Resizes a parametric 2D collider (`Cuboid`, `Circle`, `Capsule`) to full `[width, height]`.
+pub fn set_collider_2d_size(entity: impl Into<Entity>, width: f32, height: f32) {
+    ffi::ae_p2d_set_collider_size(entity.into().to_bits(), width, height);
+}
+
+/// Reads effective parametric 2D collider `[width, height]` extents honoring intra-tick writes.
+#[must_use]
+pub fn get_collider_2d_size(entity: impl Into<Entity>) -> Option<[f32; 2]> {
+    let mut out = [0.0f32; 2];
+    ffi::p2d_get_collider_size_raw(entity.into().to_bits(), &mut out).then_some(out)
+}
+
+/// Updates `Collider2D.offset` `[x, y]` relative to entity transform.
+pub fn set_collider_2d_offset(entity: impl Into<Entity>, x: f32, y: f32) {
+    ffi::ae_p2d_set_collider_offset(entity.into().to_bits(), x, y);
+}
+
+/// Reads effective `Collider2D.offset` `[x, y]` honoring intra-tick writes.
+#[must_use]
+pub fn get_collider_2d_offset(entity: impl Into<Entity>) -> Option<[f32; 2]> {
+    let mut out = [0.0f32; 2];
+    ffi::p2d_get_collider_offset_raw(entity.into().to_bits(), &mut out).then_some(out)
+}
+
+/// Updates `RigidBody2D.gravity_scale` multiplier at runtime and wakes the body.
+pub fn set_gravity_scale_2d(entity: impl Into<Entity>, gravity_scale: f32) {
+    ffi::ae_p2d_set_gravity_scale(entity.into().to_bits(), gravity_scale);
+}
+
+/// Reads effective `RigidBody2D.gravity_scale` honoring intra-tick writes.
+#[must_use]
+pub fn get_gravity_scale_2d(entity: impl Into<Entity>) -> Option<f32> {
+    let mut out = 0.0f32;
+    ffi::p2d_get_gravity_scale_raw(entity.into().to_bits(), &mut out).then_some(out)
+}
+
 fn collect_overlap_unbounded<F>(mut query: F) -> Vec<Entity>
 where
     F: FnMut(*mut u64, i32) -> i32,

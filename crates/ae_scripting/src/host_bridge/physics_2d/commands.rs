@@ -106,6 +106,27 @@ pub enum Physics2DScriptCommand {
         /// Target enabled flag.
         enabled: bool,
     },
+    /// Resizes parametric `Collider2D.shape` (`Cuboid`, `Circle`, `Capsule`) to full `[width, height]`.
+    SetColliderSize2D {
+        /// Collider entity packed bits.
+        entity_bits: u64,
+        /// Target planar `[width, height]` extents.
+        size: [f32; 2],
+    },
+    /// Updates `Collider2D.offset` `[x, y]` relative to entity transform immediately.
+    SetColliderOffset2D {
+        /// Collider entity packed bits.
+        entity_bits: u64,
+        /// Target local `[x, y]` positional offset.
+        offset: [f32; 2],
+    },
+    /// Updates `RigidBody2D.gravity_scale` at runtime and wakes the body.
+    SetGravityScale2D {
+        /// Target rigid body entity packed bits.
+        entity_bits: u64,
+        /// Signed gravity multiplier (`1.0` default, `0.0` weightless, `< 0.0` inverted).
+        gravity_scale: f32,
+    },
     /// Attaches a pre-validated multi-slot dynamic joint with deterministic 60-bit `slot_token`.
     AttachDynamicJoint2D {
         /// Owning rigid-body entity packed bits.

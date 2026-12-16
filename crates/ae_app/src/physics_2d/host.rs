@@ -4,11 +4,11 @@
 //! `Mode2D` runtime physics state, fixed-timestep + `max_steps_per_frame` orchestration, render
 //! interpolation synchronization, and script `ExtensionReadRegistry` / `ExtensionCommandQueue` bridges.
 
+use super::command_map::sync_ecs_and_map_command;
 use super::queries::Physics2DQueryContainer;
 use crate::core_world::CoreWorld;
 use ae_2d::physics::{
-    Physics2DWorld, PhysicsCommand2D, PhysicsWorld2DId, PhysicsWorld2DSet,
-    StepAccumulationOutcome2D,
+    Physics2DWorld, PhysicsWorld2DId, PhysicsWorld2DSet, StepAccumulationOutcome2D,
 };
 use ae_core::events::DynamicEventBus;
 use ae_core::modules::EngineModule;
@@ -17,11 +17,11 @@ use ae_physics::glam::Vec2;
 use ae_plugin_api::{
     CharacterController2D, Collider2D, CollisionEnter2D, CollisionExit2D, CollisionStay2D,
     ContactForce2D, Joint2D, JointBroken2D, JointKind2D, Physics2DSettings,
-    PhysicsSimulationMode2D, RigidBody2D, TriggerEnter2D, TriggerExit2D, TriggerStay2D,
+    PhysicsSimulationMode2D, TriggerEnter2D, TriggerExit2D, TriggerStay2D,
 };
 use ae_scripting::{
-    DynamicJointKind2D, DynamicJointScriptSpec2D, ExtensionReadRegistry, Physics2DBodySnapshot,
-    Physics2DReadCache, Physics2DScriptCommand, ScriptManager,
+    ExtensionReadRegistry, Physics2DBodySnapshot, Physics2DColliderSnapshot, Physics2DReadCache,
+    Physics2DScriptCommand, ScriptManager,
 };
 use std::sync::Arc;
 
@@ -129,6 +129,7 @@ impl Physics2DRuntimeState {
                 angular_velocity: rb.angvel(),
                 is_sleeping: rb.is_sleeping(),
                 simulated: rb.is_enabled(),
+                gravity_scale: rb.gravity_scale(),
                 ..Physics2DBodySnapshot::default()
             };
             if let Some(ent) = Entity::from_bits(entity_bits) {
@@ -155,7 +156,14 @@ impl Physics2DRuntimeState {
         }
 
         for (ent, col) in world.query::<(Entity, &Collider2D)>().iter() {
-            cache.push_collider_enabled_unsorted(ent.to_bits().get(), col.enabled);
+            cache.push_collider_unsorted(
+                ent.to_bits().get(),
+                Physics2DColliderSnapshot {
+                    enabled: col.enabled,
+                    size: col.shape.planar_size(),
+                    offset: col.offset,
+                },
+            );
         }
 
         cache.set_dynamic_joint_epoch(
@@ -282,8 +290,9 @@ impl Physics2DRuntimeState {
                     }
                 }
                 other => {
-                    sync_ecs_side_effects(world, &other);
-                    if let Some(mapped) = map_script_cmd_to_physics_2d(&other) {
+                    if let Some(mapped) =
+                        sync_ecs_and_map_command(world, self.worlds.main(), &other)
+                    {
                         self.worlds
                             .main_mut()
                             .ecs_sync
@@ -496,269 +505,5 @@ fn enrich_snapshot_from_ecs(
         snap.target_joint_anchor = joint.0;
         snap.reaction_force = joint.1;
         snap.reaction_torque = joint.2;
-    }
-}
-
-fn sync_ecs_side_effects(world: &mut ae_ecs::World, cmd: &Physics2DScriptCommand) {
-    match *cmd {
-        Physics2DScriptCommand::SetTargetJoint2D {
-            entity_bits,
-            slot_token: 0,
-            target,
-        } => {
-            if let Some(ent) = Entity::from_bits(entity_bits)
-                && let Ok(joint) = world.get_mut::<Joint2D>(ent)
-                && let JointKind2D::Target {
-                    target: ref mut t, ..
-                } = joint.kind
-            {
-                *t = target;
-            }
-        }
-        Physics2DScriptCommand::SetColliderEnabled2D {
-            entity_bits,
-            enabled,
-        } => {
-            if let Some(ent) = Entity::from_bits(entity_bits)
-                && let Ok(col) = world.get_mut::<Collider2D>(ent)
-            {
-                col.enabled = enabled;
-            }
-        }
-        Physics2DScriptCommand::SetSimulated2D {
-            entity_bits,
-            simulated,
-        } => {
-            if let Some(ent) = Entity::from_bits(entity_bits)
-                && let Ok(rb) = world.get_mut::<RigidBody2D>(ent)
-            {
-                rb.simulated = simulated;
-            }
-        }
-        Physics2DScriptCommand::BreakJoint2D { entity_bits } => {
-            if let Some(ent) = Entity::from_bits(entity_bits)
-                && let Ok(joint) = world.get_mut::<Joint2D>(ent)
-            {
-                joint.broken = true;
-            }
-        }
-        _ => {}
-    }
-}
-
-fn map_dynamic_joint_kind(spec: DynamicJointScriptSpec2D) -> JointKind2D {
-    match spec.kind {
-        DynamicJointKind2D::Fixed => JointKind2D::Fixed {
-            local_anchor_a: spec.local_anchor_a,
-            local_anchor_b: spec.local_anchor_b,
-            reference_angle_rad: 0.0,
-        },
-        DynamicJointKind2D::Revolute => JointKind2D::Revolute {
-            local_anchor_a: spec.local_anchor_a,
-            local_anchor_b: spec.local_anchor_b,
-            reference_angle_rad: 0.0,
-            enable_limits: spec.enable_limits,
-            lower_angle_rad: spec.lower_rad,
-            upper_angle_rad: spec.upper_rad,
-            enable_motor: spec.enable_motor,
-            motor_speed_rad_s: spec.motor_speed,
-            max_motor_torque: spec.max_motor_torque,
-        },
-        DynamicJointKind2D::Distance => {
-            let auto_configure_distance =
-                spec.auto_anchor && spec.min_distance.is_none() && spec.max_distance.is_none();
-            let min_distance = spec.min_distance.unwrap_or(0.0);
-            let max_distance = spec.max_distance.unwrap_or(min_distance.max(1.0));
-            JointKind2D::Distance {
-                local_anchor_a: spec.local_anchor_a,
-                local_anchor_b: spec.local_anchor_b,
-                min_distance,
-                max_distance,
-                is_rope: spec.max_distance.is_some() && spec.min_distance.is_none(),
-                auto_configure_distance,
-            }
-        }
-        DynamicJointKind2D::Spring => JointKind2D::Spring {
-            local_anchor_a: spec.local_anchor_a,
-            local_anchor_b: spec.local_anchor_b,
-            rest_length: spec.rest_length,
-            frequency_hz: spec.frequency,
-            damping_ratio: spec.damping_ratio,
-            auto_configure_distance: false,
-        },
-        DynamicJointKind2D::Target => JointKind2D::Target {
-            local_anchor: spec.local_anchor_a,
-            target: spec.target_point,
-            max_force: spec.max_force,
-            frequency_hz: spec.frequency,
-            damping_ratio: spec.damping_ratio,
-        },
-    }
-}
-
-fn map_script_cmd_to_physics_2d(cmd: &Physics2DScriptCommand) -> Option<PhysicsCommand2D> {
-    match *cmd {
-        Physics2DScriptCommand::SetVelocity2D {
-            entity_bits,
-            linear,
-            angular,
-        } => Some(PhysicsCommand2D::SetVelocity {
-            entity_bits,
-            linear: Vec2::new(linear[0], linear[1]),
-            angular,
-        }),
-        Physics2DScriptCommand::MovePosition2D {
-            entity_bits,
-            position,
-        } => Some(PhysicsCommand2D::MovePosition {
-            entity_bits,
-            position: Vec2::new(position[0], position[1]),
-        }),
-        Physics2DScriptCommand::MoveRotation2D {
-            entity_bits,
-            angle_rad,
-        } => Some(PhysicsCommand2D::MoveRotation {
-            entity_bits,
-            angle_rad,
-        }),
-        Physics2DScriptCommand::MovePose2D {
-            entity_bits,
-            position,
-            angle_rad,
-        } => Some(PhysicsCommand2D::MovePose {
-            entity_bits,
-            position: Vec2::new(position[0], position[1]),
-            angle_rad,
-        }),
-        Physics2DScriptCommand::AddForce2D { entity_bits, force } => {
-            Some(PhysicsCommand2D::AddForce {
-                entity_bits,
-                force: Vec2::new(force[0], force[1]),
-            })
-        }
-        Physics2DScriptCommand::AddForceAtPoint2D {
-            entity_bits,
-            force,
-            point,
-        } => Some(PhysicsCommand2D::AddForceAtPoint {
-            entity_bits,
-            force: Vec2::new(force[0], force[1]),
-            point: Vec2::new(point[0], point[1]),
-        }),
-        Physics2DScriptCommand::ApplyImpulse2D {
-            entity_bits,
-            impulse,
-        } => Some(PhysicsCommand2D::ApplyImpulse {
-            entity_bits,
-            impulse: Vec2::new(impulse[0], impulse[1]),
-        }),
-        Physics2DScriptCommand::ApplyImpulseAtPoint2D {
-            entity_bits,
-            impulse,
-            point,
-        } => Some(PhysicsCommand2D::ApplyImpulseAtPoint {
-            entity_bits,
-            impulse: Vec2::new(impulse[0], impulse[1]),
-            point: Vec2::new(point[0], point[1]),
-        }),
-        Physics2DScriptCommand::AddTorque2D {
-            entity_bits,
-            torque,
-        } => Some(PhysicsCommand2D::AddTorque {
-            entity_bits,
-            torque,
-        }),
-        Physics2DScriptCommand::ApplyAngularImpulse2D {
-            entity_bits,
-            impulse,
-        } => Some(PhysicsCommand2D::ApplyAngularImpulse {
-            entity_bits,
-            impulse,
-        }),
-        Physics2DScriptCommand::SetTargetJoint2D {
-            entity_bits,
-            slot_token,
-            target,
-        } => Some(PhysicsCommand2D::SetTargetJoint {
-            entity_bits,
-            slot_token,
-            target: Vec2::new(target[0], target[1]),
-        }),
-        Physics2DScriptCommand::SetColliderEnabled2D {
-            entity_bits,
-            enabled,
-        } => Some(PhysicsCommand2D::SetColliderEnabled {
-            entity_bits,
-            enabled,
-        }),
-        Physics2DScriptCommand::AttachDynamicJoint2D {
-            owner_bits,
-            target_bits,
-            slot_token,
-            spec,
-        } => Some(PhysicsCommand2D::AttachDynamicJoint {
-            owner_bits,
-            slot_token,
-            target_bits,
-            auto_configure_connected_anchor: spec.auto_anchor,
-            collide_connected: spec.collide_connected,
-            break_force: spec.break_force,
-            break_torque: spec.break_torque,
-            kind: map_dynamic_joint_kind(spec),
-        }),
-        Physics2DScriptCommand::DetachDynamicJoint2D {
-            owner_bits,
-            slot_token,
-        } => Some(PhysicsCommand2D::DetachDynamicJoint {
-            owner_bits,
-            slot_token,
-        }),
-        Physics2DScriptCommand::SetJointMotor2D {
-            owner_bits,
-            slot_token,
-            enabled,
-            speed,
-            max_force_or_torque,
-        } => Some(PhysicsCommand2D::SetJointMotor {
-            entity_bits: owner_bits,
-            slot_token,
-            enable_motor: enabled,
-            motor_speed: speed,
-            max_force_or_torque,
-        }),
-        Physics2DScriptCommand::IgnoreCollision2D {
-            entity_a_bits,
-            entity_b_bits,
-            ignore,
-        } => Some(PhysicsCommand2D::IgnoreCollision {
-            entity_a_bits,
-            entity_b_bits,
-            ignore,
-        }),
-        Physics2DScriptCommand::SetDropThrough2D {
-            entity_bits,
-            duration_secs,
-        } => Some(PhysicsCommand2D::SetDropThrough {
-            entity_bits,
-            duration_secs,
-        }),
-        Physics2DScriptCommand::BreakJoint2D { entity_bits } => {
-            Some(PhysicsCommand2D::BreakJoint { entity_bits })
-        }
-        Physics2DScriptCommand::Sleep2D { entity_bits } => {
-            Some(PhysicsCommand2D::Sleep { entity_bits })
-        }
-        Physics2DScriptCommand::WakeUp2D { entity_bits } => {
-            Some(PhysicsCommand2D::WakeUp { entity_bits })
-        }
-        Physics2DScriptCommand::SetSimulated2D {
-            entity_bits,
-            simulated,
-        } => Some(PhysicsCommand2D::SetSimulated {
-            entity_bits,
-            simulated,
-        }),
-        Physics2DScriptCommand::MoveCharacter2D { .. }
-        | Physics2DScriptCommand::StepManual2D { .. } => None,
     }
 }

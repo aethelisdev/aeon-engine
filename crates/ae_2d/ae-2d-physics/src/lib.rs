@@ -67,7 +67,8 @@ pub use snapshot::{
 pub use sync::{
     ColliderMeta2D, EcsSyncState2D, InterpBodyPose2D, MaterialBinding2D, PendingJointEntry2D,
     PhysicsCommand2D, PlanarTransform2D, Pose2Bits, ResolvedJointLink2D, VisualPoseTracker2D,
-    collision_groups_for_collider, decompose_planar_matrix, resolve_entity_planar_transform,
+    collision_groups_for_collider, compute_collider_pose_for_entity, decompose_planar_matrix,
+    resolve_entity_planar_transform,
 };
 pub use trajectory::{TrajectoryPoint2D, TrajectoryPredictConfig2D, TrajectoryResult2D};
 pub use world::Physics2DWorld;

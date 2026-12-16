@@ -274,6 +274,18 @@ pub(crate) fn ae_p2d_set_collider_enabled(_entity: u64, _enabled: i32) {}
 pub(crate) fn ae_p2d_get_collider_enabled(_entity: u64) -> i32 {
     -1
 }
+pub(crate) fn ae_p2d_set_collider_size(_entity: u64, _w: f32, _h: f32) {}
+pub(crate) fn p2d_get_collider_size_raw(_entity: u64, _out: &mut [f32; 2]) -> bool {
+    false
+}
+pub(crate) fn ae_p2d_set_collider_offset(_entity: u64, _x: f32, _y: f32) {}
+pub(crate) fn p2d_get_collider_offset_raw(_entity: u64, _out: &mut [f32; 2]) -> bool {
+    false
+}
+pub(crate) fn ae_p2d_set_gravity_scale(_entity: u64, _scale: f32) {}
+pub(crate) fn p2d_get_gravity_scale_raw(_entity: u64, _out: &mut f32) -> bool {
+    false
+}
 pub(crate) fn p2d_attach_joint_raw(_owner: u64, _target: u64, _desc_bytes: &[u8]) -> u64 {
     0
 }

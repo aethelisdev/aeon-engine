@@ -38,6 +38,12 @@ pub enum RhaiPhysics2DQuery {
     GetJointReaction(u64),
     /// Reads effective `Collider2D.enabled` honoring write-through shadow (`None` if missing).
     GetColliderEnabled(u64),
+    /// Reads effective parametric collider full planar `[width, height]` extents (`None` if non-parametric/missing).
+    GetColliderSize(u64),
+    /// Reads effective `Collider2D.offset` `[x, y]` honoring write-through shadow (`None` if missing).
+    GetColliderOffset(u64),
+    /// Reads effective `RigidBody2D.gravity_scale` honoring write-through shadow (`None` if missing).
+    GetGravityScale(u64),
     /// Returns `true` when dynamic joint `(owner_bits, slot_token)` is alive honoring shadow.
     IsJointAlive {
         /// Owner entity packed bits.
@@ -267,6 +273,15 @@ pub(super) fn resolve_p2d_query(
         }
         RhaiPhysics2DQuery::GetColliderEnabled(bits) => {
             RhaiHostQueryResult::OptBool(ctx.p2d_get_collider_enabled(bits, sh))
+        }
+        RhaiPhysics2DQuery::GetColliderSize(bits) => {
+            RhaiHostQueryResult::OptVec2(ctx.p2d_get_collider_size(bits, sh))
+        }
+        RhaiPhysics2DQuery::GetColliderOffset(bits) => {
+            RhaiHostQueryResult::OptVec2(ctx.p2d_get_collider_offset(bits, sh))
+        }
+        RhaiPhysics2DQuery::GetGravityScale(bits) => {
+            RhaiHostQueryResult::OptFloat(ctx.p2d_get_gravity_scale(bits, sh))
         }
         RhaiPhysics2DQuery::IsJointAlive {
             owner_bits,

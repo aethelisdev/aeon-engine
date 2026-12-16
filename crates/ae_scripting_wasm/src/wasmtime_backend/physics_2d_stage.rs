@@ -168,6 +168,33 @@ pub(super) fn prepare_physics_2d_query(
                 out_ptr: p,
             }
         }),
+        HostPhysics2DQuery::GetColliderSize {
+            entity_bits,
+            out_ptr,
+        } => stage_out_pod(guest_mem, staged_bytes, out_ptr, 8, |p| {
+            HostPhysics2DQuery::GetColliderSize {
+                entity_bits,
+                out_ptr: p,
+            }
+        }),
+        HostPhysics2DQuery::GetColliderOffset {
+            entity_bits,
+            out_ptr,
+        } => stage_out_pod(guest_mem, staged_bytes, out_ptr, 8, |p| {
+            HostPhysics2DQuery::GetColliderOffset {
+                entity_bits,
+                out_ptr: p,
+            }
+        }),
+        HostPhysics2DQuery::GetGravityScale {
+            entity_bits,
+            out_ptr,
+        } => stage_out_pod(guest_mem, staged_bytes, out_ptr, 4, |p| {
+            HostPhysics2DQuery::GetGravityScale {
+                entity_bits,
+                out_ptr: p,
+            }
+        }),
         HostPhysics2DQuery::Raycast {
             origin,
             direction,

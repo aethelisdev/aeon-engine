@@ -490,6 +490,22 @@ fn sync_collider_hooks(
     }
 }
 
+/// Computes Rapier collider pose (`wrt_parent` if attached to a rigid body, else world),
+/// entity world planar scale, and whether a rigid-body owner exists.
+#[must_use]
+pub fn compute_collider_pose_for_entity(
+    ecs: &World,
+    entity: Entity,
+    collider: &Collider2D,
+    entity_to_body: &BTreeMap<u64, RigidBodyHandle>,
+) -> Option<(Pose, Vec2, bool)> {
+    let tf = resolve_entity_planar_transform(ecs, entity)?;
+    let parent = find_owning_body_ancestor(ecs, entity, entity_to_body);
+    let parent_bits = parent.map(|(bits, _)| bits);
+    let pose = compute_collider_pose(ecs, collider, &tf, parent_bits);
+    Some((pose, tf.scale, parent.is_some()))
+}
+
 fn find_owning_body_ancestor(
     ecs: &World,
     collider_entity: Entity,
@@ -607,7 +623,7 @@ fn hash_points(hash: &mut u64, pts: &[[f32; 2]]) {
     }
 }
 
-fn compute_shape_digest(shape: &ColliderShape2D) -> u64 {
+pub(crate) fn compute_shape_digest(shape: &ColliderShape2D) -> u64 {
     let mut hash = FNV_OFFSET;
     hash_shape_into(&mut hash, shape);
     hash

@@ -4,13 +4,98 @@
 //! Runtime collider enable/disable controller preserving dynamic body mass without doubling,
 //! waking overlapping sleepers on reactivation, and invalidating passive pairs on teleports.
 
-use rapier2d::prelude::{ColliderHandle, MassProperties, QueryFilter, RigidBodyHandle};
+use ae_plugin_api::ColliderShape2D;
+use glam::Vec2;
+use rapier2d::prelude::{ColliderHandle, MassProperties, Pose, QueryFilter, RigidBodyHandle};
 
+use crate::geometry::shapes::build_rapier_shape;
+use crate::sync::colliders::compute_shape_digest;
+use crate::sync::pose_tracker::Pose2Bits;
 use crate::sync::state::{
     SavedMassGuard2D, sorted_map_get, sorted_map_remove, sorted_map_upsert, sorted_vec_contains,
     sorted_vec_insert_key,
 };
 use crate::world::Physics2DWorld;
+
+/// Updates a registered entity's primary Rapier collider shape in place, synchronizes `shape_digest`,
+/// wakes affected bodies, and records the handle for immediate BVH update.
+pub fn apply_collider_shape_update(
+    world: &mut Physics2DWorld,
+    entity_bits: u64,
+    shape: &ColliderShape2D,
+    world_scale: Vec2,
+    moved_colliders: &mut Vec<ColliderHandle>,
+) -> bool {
+    if !world_scale.x.is_finite() || !world_scale.y.is_finite() {
+        return false;
+    }
+    let Some(handle) = world.ecs_sync.collider_handle(entity_bits) else {
+        return false;
+    };
+    let Ok(new_shape) = build_rapier_shape(shape, world_scale) else {
+        return false;
+    };
+    let Some(parent_handle) = world.collider_set.get_mut(handle).map(|col| {
+        col.set_shape(new_shape);
+        col.parent()
+    }) else {
+        return false;
+    };
+    if let Some(meta) = world.ecs_sync.entity_to_collider.get_mut(&entity_bits) {
+        meta.shape_digest = compute_shape_digest(shape);
+    }
+    if let Some(rb_h) = parent_handle
+        && let Some(rb) = world.rigid_body_set.get_mut(rb_h)
+    {
+        rb.wake_up(true);
+    }
+    wake_bodies_paired_with_collider(world, handle);
+    moved_colliders.push(handle);
+    true
+}
+
+/// Updates a registered entity's primary Rapier collider pose (relative or world) in place,
+/// synchronizes `last_local_pose`, wakes affected bodies, and records it for immediate BVH update.
+pub fn apply_collider_pose_update(
+    world: &mut Physics2DWorld,
+    entity_bits: u64,
+    pose: Pose,
+    has_parent_body: bool,
+    moved_colliders: &mut Vec<ColliderHandle>,
+) -> bool {
+    if !pose.translation.x.is_finite()
+        || !pose.translation.y.is_finite()
+        || !pose.rotation.angle().is_finite()
+    {
+        return false;
+    }
+    let Some(handle) = world.ecs_sync.collider_handle(entity_bits) else {
+        return false;
+    };
+    let Some(parent_handle) = world.collider_set.get_mut(handle).map(|col| {
+        if has_parent_body && col.parent().is_some() {
+            col.set_position_wrt_parent(pose);
+        } else {
+            col.set_position(pose);
+        }
+        col.parent()
+    }) else {
+        return false;
+    };
+    if let Some(meta) = world.ecs_sync.entity_to_collider.get_mut(&entity_bits) {
+        meta.last_local_pose = Pose2Bits::from_pose(pose.translation, pose.rotation.angle());
+    }
+    if parent_handle.is_none() {
+        mark_passive_contacts_invalidated(world, entity_bits);
+    } else if let Some(rb_h) = parent_handle
+        && let Some(rb) = world.rigid_body_set.get_mut(rb_h)
+    {
+        rb.wake_up(true);
+    }
+    wake_bodies_paired_with_collider(world, handle);
+    moved_colliders.push(handle);
+    true
+}
 
 /// Enables or disables all Rapier colliders owned by `entity_bits` (single or `CompositeGrid`),
 /// guarding dynamic body mass against zeroing/doubling and waking sleepers cleanly.

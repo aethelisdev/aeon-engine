@@ -45,6 +45,7 @@ fn test_write_through_shadow_same_frame_consistency() {
             angular_velocity: 0.0,
             is_sleeping: true,
             simulated: true,
+            gravity_scale: 1.0,
             is_grounded: true,
             ceiling_blocked: false,
             time_since_grounded: 0.0,
@@ -285,5 +286,108 @@ fn test_dynamic_joint_token_allocation_wraparound_and_validation() {
     assert_eq!(
         allocate_dynamic_joint_token(owner, 0, 3, Some(&cache), &mut shadow),
         0
+    );
+}
+
+#[test]
+fn test_collider_size_offset_and_gravity_scale_write_through_resolution() {
+    use super::cache::{resolve_collider_offset, resolve_collider_size, resolve_gravity_scale};
+    use super::types::Physics2DColliderSnapshot;
+
+    let mut world = World::new();
+    let owner = world.spawn(()).to_bits().get();
+    let poly_ent = world.spawn(()).to_bits().get();
+    let static_col = world.spawn(()).to_bits().get();
+
+    let mut cache = Physics2DReadCache::new();
+    cache.push_snapshot_unsorted(
+        owner,
+        Physics2DBodySnapshot {
+            has_rigid_body: true,
+            gravity_scale: 1.5,
+            ..Physics2DBodySnapshot::default()
+        },
+    );
+    cache.push_collider_unsorted(
+        owner,
+        Physics2DColliderSnapshot {
+            enabled: true,
+            size: Some([1.0, 2.0]),
+            offset: [0.25, -0.5],
+        },
+    );
+    cache.push_collider_unsorted(
+        poly_ent,
+        Physics2DColliderSnapshot {
+            enabled: true,
+            size: None,
+            offset: [0.0, 0.0],
+        },
+    );
+    cache.push_collider_unsorted(
+        static_col,
+        Physics2DColliderSnapshot {
+            enabled: true,
+            size: Some([4.0, 1.0]),
+            offset: [0.0, 0.0],
+        },
+    );
+    cache.finish_populate();
+
+    let mut shadow = Physics2DWriteShadow::default();
+    assert_eq!(
+        resolve_collider_size(owner, Some(&cache), Some(&shadow)),
+        Some([1.0, 2.0])
+    );
+    assert_eq!(
+        resolve_collider_offset(owner, Some(&cache), Some(&shadow)),
+        Some([0.25, -0.5])
+    );
+    assert_eq!(
+        resolve_gravity_scale(owner, Some(&cache), Some(&shadow)),
+        Some(1.5)
+    );
+    assert_eq!(
+        resolve_collider_size(poly_ent, Some(&cache), Some(&shadow)),
+        None
+    );
+    assert_eq!(
+        resolve_gravity_scale(static_col, Some(&cache), Some(&shadow)),
+        None
+    );
+
+    shadow.record_command(&Physics2DScriptCommand::SetColliderSize2D {
+        entity_bits: owner,
+        size: [3.0, 5.0],
+    });
+    shadow.record_command(&Physics2DScriptCommand::SetColliderOffset2D {
+        entity_bits: owner,
+        offset: [1.0, 0.5],
+    });
+    shadow.record_command(&Physics2DScriptCommand::SetGravityScale2D {
+        entity_bits: owner,
+        gravity_scale: -0.75,
+    });
+    // Even if a SetColliderSize2D hits a Polygon shadow manually, merge refuses size on `None`.
+    shadow.record_command(&Physics2DScriptCommand::SetColliderSize2D {
+        entity_bits: poly_ent,
+        size: [9.0, 9.0],
+    });
+
+    assert_eq!(
+        resolve_collider_size(owner, Some(&cache), Some(&shadow)),
+        Some([3.0, 5.0])
+    );
+    assert_eq!(
+        resolve_collider_offset(owner, Some(&cache), Some(&shadow)),
+        Some([1.0, 0.5])
+    );
+    assert_eq!(
+        resolve_gravity_scale(owner, Some(&cache), Some(&shadow)),
+        Some(-0.75)
+    );
+    assert_eq!(
+        resolve_collider_size(poly_ent, Some(&cache), Some(&shadow)),
+        None
     );
 }

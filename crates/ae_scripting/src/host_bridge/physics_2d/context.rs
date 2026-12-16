@@ -6,7 +6,8 @@
 
 use super::cache::{
     Physics2DReadCache, allocate_dynamic_joint_token, resolve_body_snapshot,
-    resolve_collider_enabled, resolve_joint_alive,
+    resolve_collider_enabled, resolve_collider_offset, resolve_collider_size,
+    resolve_gravity_scale, resolve_joint_alive,
 };
 use super::commands::Physics2DScriptCommand;
 use super::shadow::Physics2DWriteShadow;
@@ -169,6 +170,98 @@ impl<'a> ScriptHostContext<'a> {
     ) -> Option<bool> {
         entity_from_bits(entity_bits)?;
         resolve_collider_enabled(entity_bits, self.extension::<Physics2DReadCache>(), shadow)
+    }
+
+    /// Queues resizing a parametric `Collider2D.shape` (`Cuboid`, `Circle`, `Capsule`) to full `[width, height]`.
+    pub fn p2d_set_collider_size(&mut self, entity_bits: u64, size: [f32; 2]) -> bool {
+        if entity_from_bits(entity_bits).is_none()
+            || !is_finite2(size)
+            || size[0] < ae_plugin_api::MIN_COLLIDER_EXTENT_2D
+            || size[1] < ae_plugin_api::MIN_COLLIDER_EXTENT_2D
+        {
+            return false;
+        }
+        if let Some(cache) = self.extension::<Physics2DReadCache>()
+            && !cache
+                .collider(entity_bits)
+                .is_some_and(|c| c.size.is_some())
+        {
+            return false;
+        }
+        self.push_extension_command(Physics2DScriptCommand::SetColliderSize2D {
+            entity_bits,
+            size,
+        });
+        true
+    }
+
+    /// Reads effective parametric collider full `[width, height]` extents honoring `shadow`.
+    #[must_use]
+    pub fn p2d_get_collider_size(
+        &self,
+        entity_bits: u64,
+        shadow: Option<&Physics2DWriteShadow>,
+    ) -> Option<[f32; 2]> {
+        entity_from_bits(entity_bits)?;
+        resolve_collider_size(entity_bits, self.extension::<Physics2DReadCache>(), shadow)
+    }
+
+    /// Queues updating `Collider2D.offset` `[x, y]` for `entity_bits`.
+    pub fn p2d_set_collider_offset(&mut self, entity_bits: u64, offset: [f32; 2]) -> bool {
+        if entity_from_bits(entity_bits).is_none() || !is_finite2(offset) {
+            return false;
+        }
+        if let Some(cache) = self.extension::<Physics2DReadCache>()
+            && cache.collider(entity_bits).is_none()
+        {
+            return false;
+        }
+        self.push_extension_command(Physics2DScriptCommand::SetColliderOffset2D {
+            entity_bits,
+            offset,
+        });
+        true
+    }
+
+    /// Reads effective `Collider2D.offset` `[x, y]` honoring `shadow`.
+    #[must_use]
+    pub fn p2d_get_collider_offset(
+        &self,
+        entity_bits: u64,
+        shadow: Option<&Physics2DWriteShadow>,
+    ) -> Option<[f32; 2]> {
+        entity_from_bits(entity_bits)?;
+        resolve_collider_offset(entity_bits, self.extension::<Physics2DReadCache>(), shadow)
+    }
+
+    /// Queues updating `RigidBody2D.gravity_scale` on `entity_bits` when finite.
+    pub fn p2d_set_gravity_scale(&mut self, entity_bits: u64, gravity_scale: f32) -> bool {
+        if entity_from_bits(entity_bits).is_none() || !gravity_scale.is_finite() {
+            return false;
+        }
+        if let Some(cache) = self.extension::<Physics2DReadCache>()
+            && !cache
+                .snapshot(entity_bits)
+                .is_some_and(|b| b.has_rigid_body)
+        {
+            return false;
+        }
+        self.push_extension_command(Physics2DScriptCommand::SetGravityScale2D {
+            entity_bits,
+            gravity_scale,
+        });
+        true
+    }
+
+    /// Reads effective `RigidBody2D.gravity_scale` honoring intra-tick `shadow`.
+    #[must_use]
+    pub fn p2d_get_gravity_scale(
+        &self,
+        entity_bits: u64,
+        shadow: Option<&Physics2DWriteShadow>,
+    ) -> Option<f32> {
+        entity_from_bits(entity_bits)?;
+        resolve_gravity_scale(entity_bits, self.extension::<Physics2DReadCache>(), shadow)
     }
 
     /// Allocates a collision-free deterministic 60-bit `slot_token` and queues `AttachDynamicJoint2D`.

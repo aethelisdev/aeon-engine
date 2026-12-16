@@ -42,6 +42,7 @@ fn test_rhai_physics_2d_fifo_write_through_shadow_and_negative_rejection() {
             angular_velocity: 0.0,
             is_sleeping: true,
             simulated: true,
+            gravity_scale: 1.0,
             has_rigid_body: true,
             is_grounded: true,
             ceiling_blocked: false,

@@ -192,6 +192,42 @@ macro_rules! bind_aeon_sync_physics_2d {
 
         l.func_wrap(
             $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_p2d_set_collider_size",
+            |mut caller: $caller_ty<'_, $state_ty>, entity_bits: u64, w: f32, h: f32| {
+                caller
+                    .data_mut()
+                    .host
+                    .queue_p2d_set_collider_size(entity_bits, [w, h]);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_p2d_set_collider_offset",
+            |mut caller: $caller_ty<'_, $state_ty>, entity_bits: u64, x: f32, y: f32| {
+                caller
+                    .data_mut()
+                    .host
+                    .queue_p2d_set_collider_offset(entity_bits, [x, y]);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_p2d_set_gravity_scale",
+            |mut caller: $caller_ty<'_, $state_ty>, entity_bits: u64, scale: f32| {
+                caller
+                    .data_mut()
+                    .host
+                    .queue_p2d_set_gravity_scale(entity_bits, scale);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
             "ae_p2d_detach_joint",
             |mut caller: $caller_ty<'_, $state_ty>, owner_bits: u64, slot_token: u64| {
                 caller

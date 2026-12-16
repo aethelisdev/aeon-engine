@@ -8,6 +8,7 @@ pub mod animator;
 pub mod buffers;
 pub mod physics_2d;
 pub mod physics_2d_joint_abi;
+pub mod physics_2d_queries;
 pub mod queries;
 pub mod sprite;
 

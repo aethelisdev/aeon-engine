@@ -212,6 +212,9 @@ macro_rules! aeon_query_catalog {
                     })
                 ),
                 (i32, "ae_p2d_get_collider_enabled", (entity_bits: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetColliderEnabled { entity_bits })),
+                (i32, "ae_p2d_get_collider_size", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetColliderSize { entity_bits, out_ptr })),
+                (i32, "ae_p2d_get_collider_offset", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetColliderOffset { entity_bits, out_ptr })),
+                (i32, "ae_p2d_get_gravity_scale", (entity_bits: u64, out_ptr: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::GetGravityScale { entity_bits, out_ptr })),
                 (i64, "ae_p2d_attach_joint", (owner_bits: u64, target_bits: u64, desc_ptr: i32, desc_len: i32), HostWorldQuery::Physics2D(HostPhysics2DQuery::AttachDynamicJoint { owner_bits, target_bits, desc_ptr, desc_len })),
                 (i32, "ae_p2d_is_joint_alive", (owner_bits: u64, slot_token: u64), HostWorldQuery::Physics2D(HostPhysics2DQuery::IsJointAlive { owner_bits, slot_token })),
                 (

@@ -298,6 +298,27 @@ pub trait Physics2DQueryBackend: Send + Sync {
     fn is_touching_2d(&self, entity_a_bits: u64, entity_b_bits: u64) -> bool;
 }
 
+/// Authoritative per-entity 2D collider snapshot published into [`crate::Physics2DReadCache`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Physics2DColliderSnapshot {
+    /// Active collider enabled flag.
+    pub enabled: bool,
+    /// Full planar `[width, height]` extents for parametric shapes (`None` for polygons/grids).
+    pub size: Option<[f32; 2]>,
+    /// Local positional `[x, y]` offset relative to entity transform.
+    pub offset: [f32; 2],
+}
+
+impl Default for Physics2DColliderSnapshot {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            size: None,
+            offset: [0.0, 0.0],
+        }
+    }
+}
+
 /// Authoritative per-entity 2D physics snapshot published into [`crate::Physics2DReadCache`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Physics2DBodySnapshot {
@@ -315,6 +336,8 @@ pub struct Physics2DBodySnapshot {
     pub is_sleeping: bool,
     /// `true` when rigid body simulation participation is enabled.
     pub simulated: bool,
+    /// Signed gravity multiplier (`1.0` default, `0.0` zero-gravity, `< 0.0` inverted).
+    pub gravity_scale: f32,
     /// KCC grounded predicate (`false` if entity has no `CharacterController2D`).
     pub is_grounded: bool,
     /// KCC ceiling-blocked predicate.
@@ -339,6 +362,7 @@ impl Default for Physics2DBodySnapshot {
             angular_velocity: 0.0,
             is_sleeping: false,
             simulated: true,
+            gravity_scale: 1.0,
             is_grounded: false,
             ceiling_blocked: false,
             time_since_grounded: 0.0,

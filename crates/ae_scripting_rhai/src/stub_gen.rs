@@ -202,6 +202,61 @@ fn montage_stop(entity, montage_name, blend_out) {}
 fn anim_set_warp_target(entity, target_name, pos_vec3, qx, qy, qz, qw) {}
 fn anim_clear_warp_target(entity, target_name) {}
 
+// --- 2D Physics, Joints, Character Controller & Spatial Queries ---
+fn set_velocity_2d(entity, vx, vy, angular_rad_per_sec) {}
+fn move_position_2d(entity, x, y) {}
+fn move_rotation_2d(entity, angle_rad) {}
+fn move_pose_2d(entity, x, y, angle_rad) {}
+fn add_force_2d(entity, fx, fy) {}
+fn add_force_at_point_2d(entity, fx, fy, px, py) {}
+fn apply_impulse_2d(entity, ix, iy) {}
+fn apply_impulse_at_point_2d(entity, ix, iy, px, py) {}
+fn add_torque_2d(entity, torque) {}
+fn apply_angular_impulse_2d(entity, impulse) {}
+fn set_target_joint_2d(entity, x, y) {}
+fn ignore_collision_2d(entity_a, entity_b, ignore) {}
+fn set_drop_through_2d(entity, duration_secs) {}
+fn break_joint_2d(entity) {}
+fn sleep_2d(entity) {}
+fn wake_up_2d(entity) {}
+fn set_simulated_2d(entity, simulated) {}
+fn set_gravity_scale_2d(entity, gravity_scale) {}
+fn get_gravity_scale_2d(entity) {}
+fn set_collider_2d_enabled(entity, enabled) {}
+fn get_collider_2d_enabled(entity) {}
+fn set_collider_2d_size(entity, width, height) {}
+fn get_collider_2d_size(entity) {}
+fn set_collider_2d_offset(entity, x, y) {}
+fn get_collider_2d_offset(entity) {}
+fn attach_joint_2d(owner, target, opts_map) {}
+fn detach_joint_2d(owner, slot_id) {}
+fn is_joint_2d_alive(owner, slot_id) {}
+fn set_joint_motor_2d(owner, slot_id, enabled, speed, max_force_or_torque) {}
+fn move_character_2d(entity, dx, dy) {}
+fn physics_2d_step(dt) {}
+fn get_position_2d(entity) {}
+fn get_rotation_2d(entity) {}
+fn get_velocity_2d(entity) {}
+fn get_angular_velocity_2d(entity) {}
+fn is_sleeping_2d(entity) {}
+fn is_grounded_2d(entity) {}
+fn time_since_grounded_2d(entity) {}
+fn get_target_joint_2d(entity) {}
+fn get_joint_reaction_2d(entity) {}
+fn raycast_2d(ox, oy, dx, dy, max_dist, layer_mask, exclude_entity, exclude_sensors) {}
+fn linecast_2d(sx, sy, ex, ey, layer_mask, exclude_entity, exclude_sensors) {}
+fn circle_cast_2d(ox, oy, radius, dx, dy, max_dist, layer_mask, exclude_entity, exclude_sensors) {}
+fn box_cast_2d(ox, oy, hx, hy, angle_rad, dx, dy, max_dist, layer_mask, exclude_entity, exclude_sensors) {}
+fn overlap_point_2d(px, py, layer_mask, sensor_mode, exclude_entity) {}
+fn overlap_circle_2d(cx, cy, radius, layer_mask, sensor_mode, exclude_entity) {}
+fn overlap_box_2d(cx, cy, hx, hy, angle_rad, layer_mask, sensor_mode, exclude_entity) {}
+fn overlap_capsule_2d(x0, y0, x1, y1, radius, layer_mask, sensor_mode, exclude_entity) {}
+fn overlap_last_total_count() {}
+fn overlap_last_truncated() {}
+fn closest_point_2d(entity, px, py) {}
+fn distance_2d(entity_a, entity_b) {}
+fn is_touching_2d(entity_a, entity_b) {}
+
 // --- 2D Sprite Renderer Controls ---
 fn sprite_set_enabled(entity, enabled) {}
 fn sprite_get_enabled(entity) {}

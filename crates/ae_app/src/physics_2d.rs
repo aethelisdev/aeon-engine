@@ -4,6 +4,7 @@
 //! Isolated `Mode2D` Rapier2D runtime state, zero-clone script spatial query adapter,
 //! FIFO command drain, and fixed-step simulation orchestration for [`crate::SimulationHost`].
 
+pub mod command_map;
 pub mod host;
 pub mod queries;
 

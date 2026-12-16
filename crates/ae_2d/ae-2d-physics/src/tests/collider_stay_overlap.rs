@@ -468,3 +468,95 @@ fn test_overlap_capsule_unbounded_deterministic_order_and_sensor_modes() {
         0
     );
 }
+
+#[test]
+fn test_runtime_collider_resize_offset_and_gravity_scale_commands() {
+    let mut ecs = World::new();
+    let settings = Physics2DSettings::default();
+    let mut phys = Physics2DWorld::new(Vec2::new(0.0, -9.81));
+
+    let body = ecs.spawn((
+        Position::new(0.0, 5.0, 0.0),
+        Rotation::identity(),
+        Scale::one(),
+        RigidBody2D {
+            body_type: RigidBodyType2D::Dynamic,
+            gravity_scale: 1.0,
+            ..Default::default()
+        },
+        Collider2D {
+            shape: ColliderShape2D::Cuboid {
+                half_extents: [0.5, 0.5],
+                edge_radius: 0.0,
+            },
+            offset: [0.0, 0.0],
+            enabled: true,
+            ..Default::default()
+        },
+    ));
+    let bits = body.to_bits().get();
+    update_hierarchy_transforms(&mut ecs);
+    phys.sync_ecs(&mut ecs, &settings);
+
+    // Resize shape and offset collider in place, invert gravity scale, and verify immediate BVH query + simulation.
+    let mut resized_shape = ColliderShape2D::Cuboid {
+        half_extents: [0.5, 0.5],
+        edge_radius: 0.0,
+    };
+    assert!(resized_shape.resize_planar([4.0, 2.0]));
+    phys.ecs_sync
+        .enqueue_command(PhysicsCommand2D::SetColliderShape {
+            entity_bits: bits,
+            shape: resized_shape,
+            world_scale: Vec2::ONE,
+        });
+    phys.ecs_sync
+        .enqueue_command(PhysicsCommand2D::SetColliderPose {
+            entity_bits: bits,
+            pose: rapier2d::prelude::Pose::from_translation(Vec2::new(2.0, 0.0)),
+            has_parent_body: true,
+        });
+    phys.ecs_sync
+        .enqueue_command(PhysicsCommand2D::SetGravityScale {
+            entity_bits: bits,
+            gravity_scale: -2.0,
+        });
+    phys.sync_ecs(&mut ecs, &settings);
+
+    // Collider is now centered at world x=2.0 with half_width=2.0 -> covers x in [0.0, 4.0], y in [4.0, 6.0].
+    let mut out = Vec::new();
+    let hits = phys.overlap_point_all_2d_into(
+        Vec2::new(3.5, 5.0),
+        &ContactFilter2D::default(),
+        &settings,
+        &mut out,
+    );
+    assert_eq!(hits, 1);
+
+    // Step world and confirm upward acceleration due to negative gravity_scale.
+    let rb_h = phys.ecs_sync.body_handle(bits).unwrap();
+    let start_y = phys.rigid_body_set.get(rb_h).unwrap().translation().y;
+    for _ in 0..10 {
+        phys.step_ecs(&mut ecs, &settings, 1.0 / 60.0);
+    }
+    let end_y = phys.rigid_body_set.get(rb_h).unwrap().translation().y;
+    assert!(
+        end_y > start_y + 0.1,
+        "negative gravity_scale (-2.0) must accelerate body upward: start={start_y}, end={end_y}"
+    );
+
+    // Negative cases: NaN gravity_scale, NaN pose, and non-finite scale must safely no-op.
+    phys.ecs_sync
+        .enqueue_command(PhysicsCommand2D::SetGravityScale {
+            entity_bits: bits,
+            gravity_scale: f32::NAN,
+        });
+    phys.ecs_sync
+        .enqueue_command(PhysicsCommand2D::SetColliderPose {
+            entity_bits: bits,
+            pose: rapier2d::prelude::Pose::from_translation(Vec2::new(f32::NAN, 0.0)),
+            has_parent_body: true,
+        });
+    phys.flush_commands(settings.auto_sync_transforms);
+    assert_eq!(phys.rigid_body_set.get(rb_h).unwrap().gravity_scale(), -2.0);
+}

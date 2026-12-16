@@ -6,14 +6,15 @@
 //! per-lane overlap truncation telemetry.
 
 use super::helpers::{
-    dyn_to_f32, dyn_to_vec2, expect_i64, expect_opt_bool, expect_overlap_array, push_deferred,
-    reset_overlap_telemetry, with_tag_ctx,
+    dyn_to_f32, dyn_to_vec2, expect_i64, expect_opt_bool, expect_opt_f64, expect_opt_vec2,
+    expect_overlap_array, push_deferred, reset_overlap_telemetry, with_tag_ctx,
 };
 use super::physics_2d::{clamp_u32, p2d_query, push_p2d};
 use crate::bridge::{RHAI_OVERLAP_CAP, RhaiDeferredOp, RhaiPhysics2DQuery};
-use crate::types::EntityHandle;
+use crate::types::{EntityHandle, RhaiVec2};
 use ae_scripting::{
-    DynamicJointKind2D, DynamicJointScriptSpec2D, Physics2DScriptCommand, ScriptLogLevel,
+    DynamicJointKind2D, DynamicJointScriptSpec2D, MIN_COLLIDER_EXTENT_2D, Physics2DScriptCommand,
+    ScriptLogLevel,
 };
 use rhai::{Dynamic, Engine, Map, NativeCallContext};
 
@@ -283,6 +284,129 @@ fn register_collider_and_joint_controls(engine: &mut Engine) {
             expect_opt_bool(p2d_query(
                 &ctx,
                 RhaiPhysics2DQuery::GetColliderEnabled(e.bits),
+            )?)
+        },
+    );
+    engine.register_fn(
+        "set_collider_2d_size",
+        |ctx: NativeCallContext, e: EntityHandle, w: Dynamic, h: Dynamic| {
+            let size = dyn_to_vec2(w, h)?;
+            if size[0] < MIN_COLLIDER_EXTENT_2D || size[1] < MIN_COLLIDER_EXTENT_2D {
+                push_err_log(
+                    &ctx,
+                    format!(
+                        "set_collider_2d_size rejected non-positive dimensions [{}, {}]",
+                        size[0], size[1]
+                    ),
+                );
+                return Ok(());
+            }
+            push_p2d(
+                &ctx,
+                Physics2DScriptCommand::SetColliderSize2D {
+                    entity_bits: e.bits,
+                    size,
+                },
+            )
+        },
+    );
+    engine.register_fn(
+        "set_collider_2d_size",
+        |ctx: NativeCallContext, e: EntityHandle, size: RhaiVec2| {
+            let arr = size.to_array();
+            if !arr[0].is_finite()
+                || !arr[1].is_finite()
+                || arr[0] < MIN_COLLIDER_EXTENT_2D
+                || arr[1] < MIN_COLLIDER_EXTENT_2D
+            {
+                push_err_log(
+                    &ctx,
+                    format!(
+                        "set_collider_2d_size rejected invalid Vec2 [{}, {}]",
+                        arr[0], arr[1]
+                    ),
+                );
+                return Ok(());
+            }
+            push_p2d(
+                &ctx,
+                Physics2DScriptCommand::SetColliderSize2D {
+                    entity_bits: e.bits,
+                    size: arr,
+                },
+            )
+        },
+    );
+    engine.register_fn(
+        "get_collider_2d_size",
+        |ctx: NativeCallContext, e: EntityHandle| {
+            expect_opt_vec2(p2d_query(
+                &ctx,
+                RhaiPhysics2DQuery::GetColliderSize(e.bits),
+            )?)
+        },
+    );
+    engine.register_fn(
+        "set_collider_2d_offset",
+        |ctx: NativeCallContext, e: EntityHandle, x: Dynamic, y: Dynamic| {
+            let offset = dyn_to_vec2(x, y)?;
+            push_p2d(
+                &ctx,
+                Physics2DScriptCommand::SetColliderOffset2D {
+                    entity_bits: e.bits,
+                    offset,
+                },
+            )
+        },
+    );
+    engine.register_fn(
+        "set_collider_2d_offset",
+        |ctx: NativeCallContext, e: EntityHandle, offset: RhaiVec2| {
+            let arr = offset.to_array();
+            if !arr[0].is_finite() || !arr[1].is_finite() {
+                push_err_log(
+                    &ctx,
+                    "Non-finite Vec2 offset rejected by set_collider_2d_offset".to_owned(),
+                );
+                return Ok(());
+            }
+            push_p2d(
+                &ctx,
+                Physics2DScriptCommand::SetColliderOffset2D {
+                    entity_bits: e.bits,
+                    offset: arr,
+                },
+            )
+        },
+    );
+    engine.register_fn(
+        "get_collider_2d_offset",
+        |ctx: NativeCallContext, e: EntityHandle| {
+            expect_opt_vec2(p2d_query(
+                &ctx,
+                RhaiPhysics2DQuery::GetColliderOffset(e.bits),
+            )?)
+        },
+    );
+    engine.register_fn(
+        "set_gravity_scale_2d",
+        |ctx: NativeCallContext, e: EntityHandle, scale: Dynamic| {
+            let gravity_scale = dyn_to_f32(scale)?;
+            push_p2d(
+                &ctx,
+                Physics2DScriptCommand::SetGravityScale2D {
+                    entity_bits: e.bits,
+                    gravity_scale,
+                },
+            )
+        },
+    );
+    engine.register_fn(
+        "get_gravity_scale_2d",
+        |ctx: NativeCallContext, e: EntityHandle| {
+            expect_opt_f64(p2d_query(
+                &ctx,
+                RhaiPhysics2DQuery::GetGravityScale(e.bits),
             )?)
         },
     );

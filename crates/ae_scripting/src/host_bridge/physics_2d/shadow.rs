@@ -8,12 +8,12 @@
 //! upon tick flush + cache refresh, snapshot restore, despawn, or mode transitions.
 
 use super::commands::Physics2DScriptCommand;
-use super::types::{DynamicJointKind2D, Physics2DBodySnapshot};
+use super::types::{DynamicJointKind2D, Physics2DBodySnapshot, Physics2DColliderSnapshot};
 use crate::host_bridge::sorted_table::{
-    sorted_entry_or_default, sorted_get, sorted_get_ref, sorted_remove, sorted_upsert,
+    sorted_entry_or_default, sorted_get_ref, sorted_remove, sorted_upsert,
 };
 
-/// Partial intra-tick write-through shadow overrides for one entity within a single script lane.
+/// Partial intra-tick write-through shadow overrides for one entity's rigid body within a lane.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Physics2DBodyShadow {
     /// Overridden planar world position `[x, y]`.
@@ -28,8 +28,40 @@ pub struct Physics2DBodyShadow {
     pub is_sleeping: Option<bool>,
     /// Overridden `simulated` toggle.
     pub simulated: Option<bool>,
+    /// Overridden `gravity_scale` multiplier.
+    pub gravity_scale: Option<f32>,
     /// Overridden `Joint2D::Target` anchor coordinate.
     pub target_joint_anchor: Option<[f32; 2]>,
+}
+
+/// Partial intra-tick write-through shadow overrides for one entity's collider within a lane.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Physics2DColliderShadow {
+    /// Overridden `Collider2D.enabled` flag.
+    pub enabled: Option<bool>,
+    /// Overridden parametric full planar `[width, height]` extents.
+    pub size: Option<[f32; 2]>,
+    /// Overridden `Collider2D.offset` `[x, y]`.
+    pub offset: Option<[f32; 2]>,
+}
+
+impl Physics2DColliderShadow {
+    /// Merges shadowed collider overrides onto a base [`Physics2DColliderSnapshot`].
+    #[must_use]
+    pub fn merge_into(&self, mut snap: Physics2DColliderSnapshot) -> Physics2DColliderSnapshot {
+        if let Some(enabled) = self.enabled {
+            snap.enabled = enabled;
+        }
+        if let Some(size) = self.size
+            && snap.size.is_some()
+        {
+            snap.size = Some(size);
+        }
+        if let Some(offset) = self.offset {
+            snap.offset = offset;
+        }
+        snap
+    }
 }
 
 impl Physics2DBodyShadow {
@@ -54,6 +86,9 @@ impl Physics2DBodyShadow {
         if let Some(sim) = self.simulated {
             snap.simulated = sim;
         }
+        if let Some(gs) = self.gravity_scale {
+            snap.gravity_scale = gs;
+        }
         if let Some(anchor) = self.target_joint_anchor {
             snap.target_joint_anchor = Some(anchor);
         }
@@ -68,7 +103,7 @@ type DynamicTargetAnchor = Option<[f32; 2]>;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Physics2DWriteShadow {
     by_entity: Vec<(u64, Physics2DBodyShadow)>,
-    collider_enabled: Vec<(u64, bool)>,
+    collider_shadows: Vec<(u64, Physics2DColliderShadow)>,
     attached_joints: Vec<(DynamicJointKey, DynamicTargetAnchor)>,
     detached_joints: Vec<(DynamicJointKey, ())>,
     next_dynamic_joint_seq: u32,
@@ -78,7 +113,7 @@ impl Physics2DWriteShadow {
     /// Clears all per-tick overrides and resets `next_dynamic_joint_seq = 0`, preserving `Vec` capacity.
     pub fn clear(&mut self) {
         self.by_entity.clear();
-        self.collider_enabled.clear();
+        self.collider_shadows.clear();
         self.attached_joints.clear();
         self.detached_joints.clear();
         self.next_dynamic_joint_seq = 0;
@@ -88,7 +123,7 @@ impl Physics2DWriteShadow {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.by_entity.is_empty()
-            && self.collider_enabled.is_empty()
+            && self.collider_shadows.is_empty()
             && self.attached_joints.is_empty()
             && self.detached_joints.is_empty()
     }
@@ -180,7 +215,26 @@ impl Physics2DWriteShadow {
                 entity_bits,
                 enabled,
             } => {
-                sorted_upsert(&mut self.collider_enabled, entity_bits, enabled);
+                sorted_entry_or_default(&mut self.collider_shadows, entity_bits).enabled =
+                    Some(enabled);
+            }
+            Physics2DScriptCommand::SetColliderSize2D { entity_bits, size } => {
+                sorted_entry_or_default(&mut self.collider_shadows, entity_bits).size = Some(size);
+            }
+            Physics2DScriptCommand::SetColliderOffset2D {
+                entity_bits,
+                offset,
+            } => {
+                sorted_entry_or_default(&mut self.collider_shadows, entity_bits).offset =
+                    Some(offset);
+            }
+            Physics2DScriptCommand::SetGravityScale2D {
+                entity_bits,
+                gravity_scale,
+            } => {
+                let entry = sorted_entry_or_default(&mut self.by_entity, entity_bits);
+                entry.gravity_scale = Some(gravity_scale);
+                entry.is_sleeping = Some(false);
             }
             Physics2DScriptCommand::AttachDynamicJoint2D {
                 owner_bits,
@@ -233,7 +287,13 @@ impl Physics2DWriteShadow {
     /// Returns shadowed collider `enabled` override for `entity_bits`, if toggled this tick.
     #[must_use]
     pub fn collider_enabled(&self, entity_bits: u64) -> Option<bool> {
-        sorted_get(&self.collider_enabled, &entity_bits)
+        self.collider(entity_bits).and_then(|c| c.enabled)
+    }
+
+    /// Returns shadowed collider [`Physics2DColliderShadow`] for `entity_bits`, if written this tick.
+    #[must_use]
+    pub fn collider(&self, entity_bits: u64) -> Option<&Physics2DColliderShadow> {
+        sorted_get_ref(&self.collider_shadows, &entity_bits)
     }
 
     /// Returns `Some(true)` if attached in this lane, `Some(false)` if detached in this lane,
