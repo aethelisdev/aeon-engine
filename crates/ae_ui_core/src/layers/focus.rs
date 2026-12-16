@@ -8,8 +8,8 @@ use super::layer_stack::UiLayerStack;
 use crate::layout_solver::SolvedCanvasLayout;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    Parent, UiButton, UiCanvasGroup, UiCheckbox, UiElement, UiRadioOption, UiSlider, UiSpinBox,
-    UiTextInput,
+    Parent, UiButton, UiCanvasGroup, UiCheckbox, UiDropdown, UiElement, UiRadioOption, UiScrollBar,
+    UiSlider, UiSpinBox, UiTextInput,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -265,6 +265,16 @@ pub fn is_node_focusable(world: &World, entity: Entity) -> bool {
     {
         return false;
     }
+    if let Ok(dd_enabled) = world.inspect::<UiDropdown, _>(entity, |d| d.is_enabled)
+        && !dd_enabled
+    {
+        return false;
+    }
+    if let Ok(sb_enabled) = world.inspect::<UiScrollBar, _>(entity, |s| s.is_enabled)
+        && !sb_enabled
+    {
+        return false;
+    }
 
     let interactive_widget = elem.tab_index.is_some()
         || world.has::<UiButton>(entity)
@@ -272,6 +282,8 @@ pub fn is_node_focusable(world: &World, entity: Entity) -> bool {
         || world.has::<UiCheckbox>(entity)
         || world.has::<UiSpinBox>(entity)
         || world.has::<UiRadioOption>(entity)
+        || world.has::<UiDropdown>(entity)
+        || world.has::<UiScrollBar>(entity)
         || world.has::<UiTextInput>(entity);
     if !interactive_widget {
         return false;

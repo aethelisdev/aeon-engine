@@ -166,11 +166,18 @@ pub use virtual_list::{
 pub use widget::{
     ATOMIC_WIDGET_SCHEMA_VERSION, AtomicWidgetCommand, AtomicWidgetInteractionContext,
     AtomicWidgetInteractionOutcome, TextInputDispatchContext, UiColorPickerSubtree,
-    UiResolvedWidgetStyle, UiSemanticChecked, UiSemanticRole, UiSemantics, UiWidget,
-    UiWidgetContext, build_color_picker_template, dispatch_atomic_widget_command,
-    dispatch_text_input_command, format_text_input_display, register_atomic_widgets,
-    resolve_option_group_entity, spawn_color_picker_subtree, sync_color_picker_from_child,
-    sync_color_picker_to_subtree, text_edit_config_from_input,
+    UiContextMenuSubtree, UiDropdownSubtree, UiRadialMenuSubtree, UiResolvedWidgetStyle,
+    UiScrollBarSubtree, UiScrollViewSubtree, UiSemanticChecked, UiSemanticRole, UiSemantics,
+    UiSplitterSubtree, UiTabsSubtree, UiToastSubtree, UiTooltipSubtree, UiWidget, UiWidgetContext,
+    build_color_picker_template, dismiss_popups_on_outside_click, dispatch_atomic_widget_command,
+    dispatch_text_input_command, format_text_input_display, open_context_menu, open_radial_menu,
+    register_atomic_widgets, resolve_option_group_entity, select_dropdown_option, select_tab_index,
+    set_dropdown_open, spawn_color_picker_subtree, spawn_context_menu_subtree,
+    spawn_dropdown_subtree, spawn_radial_menu_subtree, spawn_scrollbar_subtree,
+    spawn_scrollview_subtree, spawn_splitter_subtree, spawn_tabs_subtree, spawn_toast_subtree,
+    spawn_tooltip_subtree, step_toast_lifetime, step_tooltip_hover, sync_color_picker_from_child,
+    sync_color_picker_to_subtree, sync_scrollbar_subtree, sync_scrollview_subtree,
+    sync_splitter_subtree, text_edit_config_from_input,
 };
 pub use world_anchor::{
     UiWorldAnchorOutput, UiWorldAnchorProjectionInput, project_world_anchor,

@@ -12,8 +12,14 @@ pub mod atomic_interaction;
 pub mod atomic_interactive;
 pub mod atomic_text_input;
 pub mod composite_color_picker;
+pub mod composite_container_subtrees;
+pub mod composite_containers;
+pub mod composite_menu_subtrees;
+pub mod composite_menus;
 #[cfg(test)]
 mod composite_tests;
+#[cfg(test)]
+mod menu_container_tests;
 pub mod registry_builtin;
 pub mod semantics;
 pub mod style_resolved;
@@ -33,6 +39,17 @@ pub use atomic_text_input::{
 pub use composite_color_picker::{
     UiColorPickerSubtree, build_color_picker_template, spawn_color_picker_subtree,
     sync_color_picker_from_child, sync_color_picker_to_subtree,
+};
+pub use composite_container_subtrees::{
+    UiScrollBarSubtree, UiScrollViewSubtree, UiSplitterSubtree, UiToastSubtree,
+    spawn_scrollbar_subtree, spawn_scrollview_subtree, spawn_splitter_subtree, spawn_toast_subtree,
+    step_toast_lifetime, sync_scrollbar_subtree, sync_scrollview_subtree, sync_splitter_subtree,
+};
+pub use composite_menu_subtrees::{
+    UiContextMenuSubtree, UiDropdownSubtree, UiRadialMenuSubtree, UiTabsSubtree, UiTooltipSubtree,
+    dismiss_popups_on_outside_click, open_context_menu, open_radial_menu, select_dropdown_option,
+    select_tab_index, set_dropdown_open, spawn_context_menu_subtree, spawn_dropdown_subtree,
+    spawn_radial_menu_subtree, spawn_tabs_subtree, spawn_tooltip_subtree, step_tooltip_hover,
 };
 pub use registry_builtin::{ATOMIC_WIDGET_SCHEMA_VERSION, register_atomic_widgets};
 pub use semantics::{UiSemanticChecked, UiSemanticRole, UiSemantics, UiWidgetContext};
