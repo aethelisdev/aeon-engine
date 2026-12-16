@@ -10,6 +10,7 @@ pub mod physics_2d;
 pub mod read_queries;
 pub(crate) mod sorted_table;
 pub mod sprite;
+pub mod ui;
 pub mod write_context;
 
 pub use animator::{
@@ -40,5 +41,12 @@ pub use sprite::{
     SpriteReadCache, SpriteScriptCommand, SpriteSnapshot, SpriteTextureResolver, SpriteWriteShadow,
     decode_asset_handle_u64, encode_asset_handle_u64, resolve_sprite_snapshot,
     sanitize_sprite_tint, validate_sprite_draw_mode, validate_sprite_size, validate_sprite_uv_rect,
+};
+pub use ui::{
+    MAX_UI_FOCUS_PLAYERS, UiReadCache, UiScriptCommand, UiScriptDragKind, UiScriptEvent,
+    UiScriptLayerKind, UiScriptPropKind, UiScriptValue, UiVirtualListSnapshot, UiWriteShadow,
+    resolve_ui_collection_len, resolve_ui_focus, resolve_ui_is_screen_open, resolve_ui_locale,
+    resolve_ui_screen_depth, resolve_ui_theme, resolve_ui_top_screen,
+    resolve_ui_virtual_list_count, resolve_ui_vm_prop, resolve_ui_widget_prop, sanitize_ui_color,
 };
 pub use write_context::{ScriptDirectOutput, ScriptHostContext, ScriptHostOutput};
