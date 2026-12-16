@@ -260,6 +260,11 @@ pub fn is_node_focusable(world: &World, entity: Entity) -> bool {
     {
         return false;
     }
+    if let Ok(input_enabled) = world.inspect::<UiTextInput, _>(entity, |i| i.is_enabled)
+        && !input_enabled
+    {
+        return false;
+    }
 
     let interactive_widget = elem.tab_index.is_some()
         || world.has::<UiButton>(entity)

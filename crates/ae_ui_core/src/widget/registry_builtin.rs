@@ -6,16 +6,15 @@
 
 use crate::reflection::UiWidgetRegistry;
 use ae_plugin_api::{
-    UiButton, UiCheckbox, UiImage, UiPanel, UiProgressBar, UiRadioOption, UiSlider, UiSpinBox,
-    UiText, UiToggleGroup,
+    UiButton, UiCheckbox, UiColorPicker, UiImage, UiPanel, UiProgressBar, UiRadioOption, UiSlider,
+    UiSpinBox, UiText, UiTextInput, UiToggleGroup,
 };
 
 /// Canonical schema revision stamped for built-in atomic widgets (`v1`).
 pub const ATOMIC_WIDGET_SCHEMA_VERSION: u32 = 1;
 
-/// Registers all 10 built-in atomic UI widgets (`UiPanel`, `UiImage`, `UiText`, `UiProgressBar`,
-/// `UiButton`, `UiCheckbox`, `UiSlider`, `UiSpinBox`, `UiToggleGroup`, `UiRadioOption`) inside
-/// `registry` for unified MVVM reflection, keyframe animation, and stylesheet cascades.
+/// Registers all built-in atomic and composite `U3.3a–b` UI widgets inside `registry` for unified
+/// MVVM reflection, keyframe animation, and stylesheet cascades.
 pub fn register_atomic_widgets(registry: &mut UiWidgetRegistry) {
     registry.register::<UiPanel>(ATOMIC_WIDGET_SCHEMA_VERSION);
     registry.register::<UiImage>(ATOMIC_WIDGET_SCHEMA_VERSION);
@@ -27,4 +26,6 @@ pub fn register_atomic_widgets(registry: &mut UiWidgetRegistry) {
     registry.register::<UiSpinBox>(ATOMIC_WIDGET_SCHEMA_VERSION);
     registry.register::<UiToggleGroup>(ATOMIC_WIDGET_SCHEMA_VERSION);
     registry.register::<UiRadioOption>(ATOMIC_WIDGET_SCHEMA_VERSION);
+    registry.register::<UiTextInput>(ATOMIC_WIDGET_SCHEMA_VERSION);
+    registry.register::<UiColorPicker>(ATOMIC_WIDGET_SCHEMA_VERSION);
 }

@@ -14,10 +14,12 @@ use super::types::{
     SolvedCanvasLayout, SolvedNodeLayout, UiLayoutFlow, UiLayoutFlowKind, UiLayoutSolveContext,
 };
 use crate::rich_text::{UiTextOptions, measure_and_fit_rich_text};
+use crate::traits::UiTextMeasureRequest;
+use crate::widget::atomic_text_input::format_text_input_display;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
     Parent, UiAspectRatio, UiCanvas, UiCanvasGroup, UiElement, UiLayoutDirection, UiLayoutGroup,
-    UiPadding, UiRect, UiRenderTransform, UiSafeArea, UiSizeConstraint, UiText,
+    UiPadding, UiRect, UiRenderTransform, UiSafeArea, UiSizeConstraint, UiText, UiTextInput,
 };
 use std::collections::BTreeMap;
 use taffy::prelude as tf;
@@ -438,18 +440,54 @@ impl UiLayoutSolver {
                         let text_opts = world
                             .get_copied::<UiTextOptions>(entity)
                             .unwrap_or_default();
-                        let fitted = world.inspect::<UiText, _>(entity, |txt| {
-                            measure_and_fit_rich_text(
-                                &txt.text,
-                                txt.font_size,
-                                direction,
-                                max_width,
-                                max_height,
-                                &text_opts,
-                                text_measurer,
-                            )
-                        });
-                        let measured = fitted.map(|f| f.measured).unwrap_or_default();
+                        let measured = if world.has::<UiText>(entity) {
+                            world
+                                .inspect::<UiText, _>(entity, |txt| {
+                                    measure_and_fit_rich_text(
+                                        &txt.text,
+                                        txt.font_size,
+                                        direction,
+                                        max_width,
+                                        max_height,
+                                        &text_opts,
+                                        text_measurer,
+                                    )
+                                    .measured
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            world
+                                .inspect::<UiTextInput, _>(entity, |input| {
+                                    let edit = world
+                                        .inspect::<crate::text_edit::UiTextEditState, _>(
+                                            entity,
+                                            Clone::clone,
+                                        )
+                                        .ok();
+                                    let display = format_text_input_display(input, edit.as_ref());
+                                    let font_size =
+                                        if input.font_size.is_finite() && input.font_size > 0.0 {
+                                            input.font_size
+                                        } else {
+                                            14.0
+                                        };
+                                    let wrap_width = if input.word_wrap || input.multiline {
+                                        max_width
+                                    } else {
+                                        None
+                                    };
+                                    let req = UiTextMeasureRequest {
+                                        text: &display,
+                                        font_size,
+                                        max_width: wrap_width,
+                                        line_height_scale: 1.2,
+                                        direction,
+                                        font_id: 0,
+                                    };
+                                    text_measurer.measure_text(&req)
+                                })
+                                .unwrap_or_default()
+                        };
                         tf::Size {
                             width: known_dims.width.unwrap_or(measured.width),
                             height: known_dims.height.unwrap_or(measured.height),
@@ -480,7 +518,7 @@ impl UiLayoutSolver {
         let padding = world.get_copied::<UiPadding>(entity).ok();
         let constraint = world.get_copied::<UiSizeConstraint>(entity).ok();
         let aspect = world.get_copied::<UiAspectRatio>(entity).ok();
-        let has_text = world.has::<UiText>(entity);
+        let has_text = world.has::<UiText>(entity) || world.has::<UiTextInput>(entity);
         let is_rtl = inherited.direction == UiLayoutDirection::Rtl;
 
         let style = build_taffy_style(&TaffyStyleInput {

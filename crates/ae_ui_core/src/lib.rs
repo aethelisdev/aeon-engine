@@ -165,9 +165,12 @@ pub use virtual_list::{
 };
 pub use widget::{
     ATOMIC_WIDGET_SCHEMA_VERSION, AtomicWidgetCommand, AtomicWidgetInteractionContext,
-    AtomicWidgetInteractionOutcome, UiResolvedWidgetStyle, UiSemanticChecked, UiSemanticRole,
-    UiSemantics, UiWidget, UiWidgetContext, dispatch_atomic_widget_command,
-    register_atomic_widgets, resolve_option_group_entity,
+    AtomicWidgetInteractionOutcome, TextInputDispatchContext, UiColorPickerSubtree,
+    UiResolvedWidgetStyle, UiSemanticChecked, UiSemanticRole, UiSemantics, UiWidget,
+    UiWidgetContext, build_color_picker_template, dispatch_atomic_widget_command,
+    dispatch_text_input_command, format_text_input_display, register_atomic_widgets,
+    resolve_option_group_entity, spawn_color_picker_subtree, sync_color_picker_from_child,
+    sync_color_picker_to_subtree, text_edit_config_from_input,
 };
 pub use world_anchor::{
     UiWorldAnchorOutput, UiWorldAnchorProjectionInput, project_world_anchor,

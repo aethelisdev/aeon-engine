@@ -185,6 +185,13 @@ pub enum UiReflectionError {
         /// Rejected variant name.
         variant: String,
     },
+    /// Formatted string property failed domain syntax parsing (e.g. malformed hex color).
+    InvalidValueFormat {
+        /// Target property key.
+        property: String,
+        /// Human-readable parse error explanation.
+        detail: String,
+    },
     /// Target ECS entity lacked the requested widget component.
     EntityMissingWidget {
         /// Target entity ID.
@@ -247,6 +254,12 @@ impl fmt::Display for UiReflectionError {
                 write!(
                     f,
                     "invalid enum variant '{variant}' for property '{property}'"
+                )
+            }
+            Self::InvalidValueFormat { property, detail } => {
+                write!(
+                    f,
+                    "invalid value format for property '{property}': {detail}"
                 )
             }
             Self::EntityMissingWidget { entity, widget } => write!(
