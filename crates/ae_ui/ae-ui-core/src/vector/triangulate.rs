@@ -7,7 +7,7 @@
 use ae_plugin_api::{UiVectorCanvas, UiVectorShape};
 
 use super::flatten::{UiSubpath, flatten_vector_commands};
-use super::svg_parse::parse_svg_path;
+use super::svg_parse::{UiVectorParseError, parse_svg_path};
 
 const MAX_MITER_RATIO: f32 = 4.0;
 
@@ -27,27 +27,41 @@ pub struct UiVectorMesh {
     pub triangles: Vec<UiVectorTriangle>,
 }
 
-/// Tessellates all typed Bezier shapes and optional inline SVG path inside `canvas`.
-///
-/// Invalid SVG strings are safely ignored without panicking so partial canvases still render.
+/// Tessellates all typed Bezier shapes and optional inline SVG path inside `canvas`,
+/// returning any SVG syntax error without discarding valid typed shapes.
 #[must_use]
-pub fn tessellate_vector_canvas(canvas: &UiVectorCanvas) -> UiVectorMesh {
+pub fn tessellate_vector_canvas_checked(
+    canvas: &UiVectorCanvas,
+) -> (UiVectorMesh, Option<UiVectorParseError>) {
     let mut mesh = UiVectorMesh::default();
+    let mut svg_error = None;
     for shape in &canvas.shapes {
         tessellate_vector_shape(shape, canvas.tolerance_px, &mut mesh);
     }
-    if let Some(svg) = canvas.svg_path.as_deref()
-        && let Ok(cmds) = parse_svg_path(svg)
-    {
-        let svg_shape = UiVectorShape {
-            commands: cmds,
-            fill_color: canvas.svg_fill,
-            stroke_color: canvas.svg_stroke,
-            stroke_width: canvas.svg_stroke_width,
-        };
-        tessellate_vector_shape(&svg_shape, canvas.tolerance_px, &mut mesh);
+    if let Some(svg) = canvas.svg_path.as_deref() {
+        match parse_svg_path(svg) {
+            Ok(cmds) => {
+                let svg_shape = UiVectorShape {
+                    commands: cmds,
+                    fill_color: canvas.svg_fill,
+                    stroke_color: canvas.svg_stroke,
+                    stroke_width: canvas.svg_stroke_width,
+                };
+                tessellate_vector_shape(&svg_shape, canvas.tolerance_px, &mut mesh);
+            }
+            Err(err) => svg_error = Some(err),
+        }
     }
-    mesh
+    (mesh, svg_error)
+}
+
+/// Tessellates all typed Bezier shapes and optional inline SVG path inside `canvas`.
+///
+/// Invalid SVG strings are skipped without panicking; call [`tessellate_vector_canvas_checked`]
+/// to inspect parse diagnostics.
+#[must_use]
+pub fn tessellate_vector_canvas(canvas: &UiVectorCanvas) -> UiVectorMesh {
+    tessellate_vector_canvas_checked(canvas).0
 }
 
 /// Tessellates a single [`UiVectorShape`]'s closed fills and strokes into `out_mesh`.
@@ -112,7 +126,7 @@ pub fn triangulate_closed_subpath(
                 j != (i + len - 1) % len
                     && j != i
                     && j != (i + 1) % len
-                    && point_in_triangle_inclusive(ring[j], prev, curr, next)
+                    && point_blocks_ear(ring[j], prev, curr, next)
             });
             if any_inside {
                 continue;
@@ -151,9 +165,10 @@ pub fn expand_subpath_stroke(
     let half = stroke_width * 0.5;
     let seg_count = if subpath.closed { n } else { n - 1 };
 
+    let mut emit_miter = vec![true; n];
     let mut left_pts = Vec::with_capacity(n);
     let mut right_pts = Vec::with_capacity(n);
-    for i in 0..n {
+    for (i, miter_flag) in emit_miter.iter_mut().enumerate() {
         let p = subpath.points[i];
         let prev = if i > 0 {
             Some(subpath.points[i - 1])
@@ -169,7 +184,8 @@ pub fn expand_subpath_stroke(
         } else {
             None
         };
-        let offset = compute_miter_offset(prev, p, next, half);
+        let (offset, is_reversal) = compute_miter_offset(prev, p, next, half);
+        *miter_flag = !is_reversal;
         left_pts.push([p[0] + offset[0], p[1] + offset[1]]);
         right_pts.push([p[0] - offset[0], p[1] - offset[1]]);
     }
@@ -177,10 +193,25 @@ pub fn expand_subpath_stroke(
     for s in 0..seg_count {
         let a = s;
         let b = (s + 1) % n;
-        let la = left_pts[a];
-        let ra = right_pts[a];
-        let lb = left_pts[b];
-        let rb = right_pts[b];
+        let pa = subpath.points[a];
+        let pb = subpath.points[b];
+        let seg_n = unit_normal(pa, pb).unwrap_or([0.0, 0.0]);
+        let (la, ra) = if emit_miter[a] {
+            (left_pts[a], right_pts[a])
+        } else {
+            (
+                [pa[0] + seg_n[0] * half, pa[1] + seg_n[1] * half],
+                [pa[0] - seg_n[0] * half, pa[1] - seg_n[1] * half],
+            )
+        };
+        let (lb, rb) = if emit_miter[b] {
+            (left_pts[b], right_pts[b])
+        } else {
+            (
+                [pb[0] + seg_n[0] * half, pb[1] + seg_n[1] * half],
+                [pb[0] - seg_n[0] * half, pb[1] - seg_n[1] * half],
+            )
+        };
         out_mesh.triangles.push(UiVectorTriangle {
             positions: [la, lb, rb],
             color,
@@ -197,25 +228,29 @@ fn compute_miter_offset(
     curr: [f32; 2],
     next: Option<[f32; 2]>,
     half: f32,
-) -> [f32; 2] {
+) -> ([f32; 2], bool) {
     let n_prev = prev.and_then(|p| unit_normal(p, curr));
     let n_next = next.and_then(|q| unit_normal(curr, q));
     match (n_prev, n_next) {
         (Some(a), Some(b)) => {
+            if a[0] * b[0] + a[1] * b[1] < -0.95 {
+                // Sharp 180-degree reversal: split segments cleanly instead of twisting into a bowtie.
+                return ([0.0, 0.0], true);
+            }
             let bx = a[0] + b[0];
             let by = a[1] + b[1];
             let blen = (bx * bx + by * by).sqrt();
             if blen <= 1e-4 {
-                return [b[0] * half, b[1] * half];
+                return ([0.0, 0.0], true);
             }
             let mx = bx / blen;
             let my = by / blen;
             let denom = (mx * b[0] + my * b[1]).max(1.0 / MAX_MITER_RATIO);
             let scale = (half / denom).min(half * MAX_MITER_RATIO);
-            [mx * scale, my * scale]
+            ([mx * scale, my * scale], false)
         }
-        (Some(n), None) | (None, Some(n)) => [n[0] * half, n[1] * half],
-        (None, None) => [0.0, 0.0],
+        (Some(n), None) | (None, Some(n)) => ([n[0] * half, n[1] * half], false),
+        (None, None) => ([0.0, 0.0], false),
     }
 }
 
@@ -246,9 +281,24 @@ fn cross(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
-fn point_in_triangle_inclusive(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
+fn point_blocks_ear(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
+    if pts_near(p, a) || pts_near(p, b) || pts_near(p, c) {
+        return false;
+    }
     let d1 = cross(a, b, p);
     let d2 = cross(b, c, p);
     let d3 = cross(c, a, p);
-    d1 >= -1e-6 && d2 >= -1e-6 && d3 >= -1e-6
+    // Ignore points collinear with outer edges (a,b) or (b,c); only interior points or
+    // points strictly intersecting the diagonal (c,a) invalidate the ear candidate.
+    if d1 < -1e-6 || d2 < -1e-6 || d3 < -1e-6 {
+        return false;
+    }
+    d1 > 1e-6 && d2 > 1e-6
+}
+
+#[inline]
+fn pts_near(a: [f32; 2], b: [f32; 2]) -> bool {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    dx * dx + dy * dy <= 1e-8
 }

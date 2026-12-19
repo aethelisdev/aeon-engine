@@ -4,7 +4,8 @@
 use ae_plugin_api::{UiVectorCanvas, UiVectorPathCmd, UiVectorShape};
 
 use super::{
-    UiVectorParseError, flatten_vector_commands, parse_svg_path, tessellate_vector_canvas,
+    UiSubpath, UiVectorMesh, UiVectorParseError, expand_subpath_stroke, flatten_vector_commands,
+    parse_svg_path, tessellate_vector_canvas, tessellate_vector_canvas_checked,
     triangulate_closed_subpath,
 };
 
@@ -96,4 +97,54 @@ fn svg_parser_and_flattener_reject_invalid_commands_missing_coords_and_nan() {
         -5.0,
     );
     assert!(nan_subpaths.is_empty());
+}
+
+#[test]
+fn ear_clipping_handles_collinear_vertices_reversal_stroke_and_checked_svg_error() {
+    // Concave L-shape with collinear midpoints along top and left edges (exact area = 1200.0).
+    let pts = [
+        [0.0, 0.0],
+        [20.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 20.0],
+        [20.0, 20.0],
+        [20.0, 40.0],
+        [0.0, 40.0],
+        [0.0, 20.0],
+    ];
+    let mut mesh = UiVectorMesh::default();
+    triangulate_closed_subpath(&pts, [1.0, 1.0, 1.0, 1.0], &mut mesh);
+    let area: f32 = mesh
+        .triangles
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.positions;
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5
+        })
+        .sum();
+    assert!((area - 1200.0).abs() <= 1e-3, "unexpected area {area}");
+
+    // 180-degree reversal must emit split segment quads with non-twisted positive area.
+    let reversal = UiSubpath {
+        points: vec![[0.0, 0.0], [20.0, 0.0], [0.0, 0.0]],
+        closed: false,
+    };
+    let mut stroke_mesh = UiVectorMesh::default();
+    expand_subpath_stroke(&reversal, 4.0, [1.0, 0.0, 0.0, 1.0], &mut stroke_mesh);
+    assert_eq!(stroke_mesh.triangles.len(), 4);
+    for tri in &stroke_mesh.triangles {
+        let [a, b, c] = tri.positions;
+        let tri_area = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5;
+        assert!(tri_area > 1.0, "degenerate or twisted triangle: {tri_area}");
+    }
+
+    let (bad_mesh, err) = tessellate_vector_canvas_checked(&UiVectorCanvas {
+        svg_path: Some("M 0 0 Q 10 10".to_string()),
+        ..Default::default()
+    });
+    assert!(bad_mesh.triangles.is_empty());
+    assert!(matches!(
+        err,
+        Some(UiVectorParseError::MissingCoordinate { .. })
+    ));
 }

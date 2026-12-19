@@ -67,7 +67,7 @@ pub use traits::{
 pub use vector::{
     MAX_SVG_PATH_COMMANDS, UiSubpath, UiVectorMesh, UiVectorParseError, UiVectorTriangle,
     expand_subpath_stroke, flatten_vector_commands, parse_svg_path, tessellate_vector_canvas,
-    tessellate_vector_shape, triangulate_closed_subpath,
+    tessellate_vector_canvas_checked, tessellate_vector_shape, triangulate_closed_subpath,
 };
 pub use virtual_list::{
     FenwickExtentTree, UiVirtualListController, VirtualListItemSizeMode, VirtualListOrientation,

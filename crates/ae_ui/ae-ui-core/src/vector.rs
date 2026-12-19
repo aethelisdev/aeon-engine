@@ -14,5 +14,5 @@ pub use flatten::{UiSubpath, flatten_vector_commands};
 pub use svg_parse::{MAX_SVG_PATH_COMMANDS, UiVectorParseError, parse_svg_path};
 pub use triangulate::{
     UiVectorMesh, UiVectorTriangle, expand_subpath_stroke, tessellate_vector_canvas,
-    tessellate_vector_shape, triangulate_closed_subpath,
+    tessellate_vector_canvas_checked, tessellate_vector_shape, triangulate_closed_subpath,
 };

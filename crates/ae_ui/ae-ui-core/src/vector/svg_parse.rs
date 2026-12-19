@@ -51,16 +51,27 @@ impl fmt::Display for UiVectorParseError {
 
 impl std::error::Error for UiVectorParseError {}
 
+struct SvgBuildState {
+    active_cmd: Option<char>,
+    cur: [f32; 2],
+    subpath_start: [f32; 2],
+}
+
 /// Parses an SVG path `d` string into absolute [`UiVectorPathCmd`] instructions.
+///
+/// Note: `Z`/`z` resets the cursor to the subpath start and clears `active_cmd` so the next
+/// subpath must begin with an explicit command letter rather than bare coordinates.
 pub fn parse_svg_path(d: &str) -> Result<Vec<UiVectorPathCmd>, UiVectorParseError> {
     let mut parser = SvgCursor {
         bytes: d.as_bytes(),
         pos: 0,
     };
     let mut out = Vec::new();
-    let mut active_cmd: Option<char> = None;
-    let mut cur = [0.0_f32, 0.0_f32];
-    let mut subpath_start = [0.0_f32, 0.0_f32];
+    let mut state = SvgBuildState {
+        active_cmd: None,
+        cur: [0.0_f32, 0.0_f32],
+        subpath_start: [0.0_f32, 0.0_f32],
+    };
 
     while parser.skip_separators() {
         if out.len() >= MAX_SVG_PATH_COMMANDS {
@@ -68,90 +79,102 @@ pub fn parse_svg_path(d: &str) -> Result<Vec<UiVectorPathCmd>, UiVectorParseErro
                 limit: MAX_SVG_PATH_COMMANDS,
             });
         }
-        let next = parser.peek_byte();
-        let cmd = if let Some(b) = next
-            && b.is_ascii_alphabetic()
-        {
-            parser.pos += 1;
-            let c = b as char;
-            active_cmd = Some(c);
-            c
-        } else if let Some(prev) = active_cmd {
-            match prev {
-                'M' => 'L',
-                'm' => 'l',
-                other => other,
-            }
-        } else {
-            return Err(UiVectorParseError::InvalidNumber { offset: parser.pos });
-        };
-
-        match cmd {
-            'M' | 'm' => {
-                let pt = parser.read_pair()?;
-                let abs = if cmd == 'm' { add(cur, pt) } else { pt };
-                out.push(UiVectorPathCmd::MoveTo(abs));
-                cur = abs;
-                subpath_start = abs;
-                active_cmd = Some(if cmd == 'm' { 'l' } else { 'L' });
-            }
-            'L' | 'l' => {
-                let pt = parser.read_pair()?;
-                let abs = if cmd == 'l' { add(cur, pt) } else { pt };
-                out.push(UiVectorPathCmd::LineTo(abs));
-                cur = abs;
-            }
-            'H' | 'h' => {
-                let x = parser.read_f32()?;
-                let abs_x = if cmd == 'h' { cur[0] + x } else { x };
-                cur = [abs_x, cur[1]];
-                out.push(UiVectorPathCmd::LineTo(cur));
-            }
-            'V' | 'v' => {
-                let y = parser.read_f32()?;
-                let abs_y = if cmd == 'v' { cur[1] + y } else { y };
-                cur = [cur[0], abs_y];
-                out.push(UiVectorPathCmd::LineTo(cur));
-            }
-            'Q' | 'q' => {
-                let c = parser.read_pair()?;
-                let to = parser.read_pair()?;
-                let (abs_c, abs_to) = if cmd == 'q' {
-                    (add(cur, c), add(cur, to))
-                } else {
-                    (c, to)
-                };
-                out.push(UiVectorPathCmd::QuadTo {
-                    ctrl: abs_c,
-                    to: abs_to,
-                });
-                cur = abs_to;
-            }
-            'C' | 'c' => {
-                let c1 = parser.read_pair()?;
-                let c2 = parser.read_pair()?;
-                let to = parser.read_pair()?;
-                let (abs_c1, abs_c2, abs_to) = if cmd == 'c' {
-                    (add(cur, c1), add(cur, c2), add(cur, to))
-                } else {
-                    (c1, c2, to)
-                };
-                out.push(UiVectorPathCmd::CubicTo {
-                    ctrl1: abs_c1,
-                    ctrl2: abs_c2,
-                    to: abs_to,
-                });
-                cur = abs_to;
-            }
-            'Z' | 'z' => {
-                out.push(UiVectorPathCmd::Close);
-                cur = subpath_start;
-                active_cmd = None;
-            }
-            unsupported => return Err(UiVectorParseError::UnsupportedCommand(unsupported)),
-        }
+        let cmd = next_svg_command(&mut parser, &mut state)?;
+        dispatch_svg_command(cmd, &mut parser, &mut state, &mut out)?;
     }
     Ok(out)
+}
+
+fn next_svg_command(
+    parser: &mut SvgCursor<'_>,
+    state: &mut SvgBuildState,
+) -> Result<char, UiVectorParseError> {
+    if let Some(b) = parser.peek_byte()
+        && b.is_ascii_alphabetic()
+    {
+        parser.pos += 1;
+        let c = b as char;
+        state.active_cmd = Some(c);
+        return Ok(c);
+    }
+    if let Some(prev) = state.active_cmd {
+        return Ok(match prev {
+            'M' => 'L',
+            'm' => 'l',
+            other => other,
+        });
+    }
+    Err(UiVectorParseError::InvalidNumber { offset: parser.pos })
+}
+
+fn dispatch_svg_command(
+    cmd: char,
+    parser: &mut SvgCursor<'_>,
+    state: &mut SvgBuildState,
+    out: &mut Vec<UiVectorPathCmd>,
+) -> Result<(), UiVectorParseError> {
+    match cmd {
+        'M' | 'm' => {
+            let pt = parser.read_pair()?;
+            let abs = if cmd == 'm' { add(state.cur, pt) } else { pt };
+            out.push(UiVectorPathCmd::MoveTo(abs));
+            state.cur = abs;
+            state.subpath_start = abs;
+            state.active_cmd = Some(if cmd == 'm' { 'l' } else { 'L' });
+        }
+        'L' | 'l' => {
+            let pt = parser.read_pair()?;
+            let abs = if cmd == 'l' { add(state.cur, pt) } else { pt };
+            out.push(UiVectorPathCmd::LineTo(abs));
+            state.cur = abs;
+        }
+        'H' | 'h' => {
+            let x = parser.read_f32()?;
+            let abs_x = if cmd == 'h' { state.cur[0] + x } else { x };
+            state.cur = [abs_x, state.cur[1]];
+            out.push(UiVectorPathCmd::LineTo(state.cur));
+        }
+        'V' | 'v' => {
+            let y = parser.read_f32()?;
+            let abs_y = if cmd == 'v' { state.cur[1] + y } else { y };
+            state.cur = [state.cur[0], abs_y];
+            out.push(UiVectorPathCmd::LineTo(state.cur));
+        }
+        'Q' | 'q' => {
+            let c = parser.read_pair()?;
+            let to = parser.read_pair()?;
+            let (ctrl, end) = if cmd == 'q' {
+                (add(state.cur, c), add(state.cur, to))
+            } else {
+                (c, to)
+            };
+            out.push(UiVectorPathCmd::QuadTo { ctrl, to: end });
+            state.cur = end;
+        }
+        'C' | 'c' => {
+            let c1 = parser.read_pair()?;
+            let c2 = parser.read_pair()?;
+            let to = parser.read_pair()?;
+            let (ctrl1, ctrl2, end) = if cmd == 'c' {
+                (add(state.cur, c1), add(state.cur, c2), add(state.cur, to))
+            } else {
+                (c1, c2, to)
+            };
+            out.push(UiVectorPathCmd::CubicTo {
+                ctrl1,
+                ctrl2,
+                to: end,
+            });
+            state.cur = end;
+        }
+        'Z' | 'z' => {
+            out.push(UiVectorPathCmd::Close);
+            state.cur = state.subpath_start;
+            state.active_cmd = None;
+        }
+        unsupported => return Err(UiVectorParseError::UnsupportedCommand(unsupported)),
+    }
+    Ok(())
 }
 
 #[inline]
