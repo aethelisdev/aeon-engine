@@ -5,7 +5,8 @@
 //! `ResolvedUiTriangle`, `ResolvedUiTextRun`) and canonical float normalization utilities.
 
 use ae_plugin_api::{
-    EntityGuid, UiLayoutDirection, UiRect, UiRenderTransform, UiTextAlignment, UiTextEffects,
+    EntityGuid, UiFilterOp, UiLayoutDirection, UiMask, UiMaskShape, UiRect, UiRenderTransform,
+    UiTextAlignment, UiTextEffects,
 };
 use ae_ui_core::geometry::{UiQuadGeometry, UiTriangleGeometry};
 use serde::{Deserialize, Serialize};
@@ -75,12 +76,61 @@ pub const fn canonicalize_render_transform(transform: UiRenderTransform) -> UiRe
 }
 
 /// Scissor clip rectangle pushed onto the unified draw stream clip stack.
+///
+/// Axis-aligned or SDF/mask-shaped clipping descriptor (`UiMask`, `UiTextOverflowMode::Clip`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedUiClipRect {
     /// Target screen-space clipping rectangle in logical pixels.
     pub rect: UiRect,
     /// Optional rounded-rectangle corner radius when SDF clipping is active (`0.0` = sharp rect).
     pub corner_radius: f32,
+    /// Geometric or alpha-texture mask shape evaluated by GPU SDF/stencil/feather paths.
+    #[serde(default)]
+    pub shape: UiMaskShape,
+}
+
+impl ResolvedUiClipRect {
+    /// Constructs a plain axis-aligned rectangular clip region.
+    #[inline]
+    #[must_use]
+    pub const fn rect_only(rect: UiRect) -> Self {
+        Self {
+            rect,
+            corner_radius: 0.0,
+            shape: UiMaskShape::Rect,
+        }
+    }
+
+    /// Constructs a resolved clip region from an ECS [`UiMask`] expanded by its `padding`.
+    #[must_use]
+    pub fn from_mask(rect: UiRect, mask: &UiMask) -> Self {
+        let pad = canonicalize_f32(mask.padding);
+        let padded = UiRect::new(
+            canonicalize_f32(rect.min_x - pad),
+            canonicalize_f32(rect.min_y - pad),
+            canonicalize_f32(rect.max_x + pad),
+            canonicalize_f32(rect.max_y + pad),
+        );
+        let shape = match mask.shape {
+            UiMaskShape::AlphaTexture {
+                texture_id,
+                threshold,
+                inverted,
+                feather_px,
+            } => UiMaskShape::AlphaTexture {
+                texture_id,
+                threshold: threshold.map(|t| canonicalize_f32(t).clamp(0.0, 1.0)),
+                inverted,
+                feather_px: canonicalize_f32(feather_px).max(0.0),
+            },
+            other => other,
+        };
+        Self {
+            rect: padded,
+            corner_radius: canonicalize_f32(mask.corner_radius).max(0.0),
+            shape,
+        }
+    }
 }
 
 /// Backend-agnostic textured/rounded UI quad primitive emitted by panel, image, and control builders.
@@ -242,6 +292,9 @@ pub enum ResolvedUiDrawItem {
         bounds: UiRect,
         /// Post-layout sub-pixel affine transform applied around the node pivot.
         transform: UiRenderTransform,
+        /// Ordered post-process filter operations evaluated when compositing this layer.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        filters: Vec<UiFilterOp>,
     },
     /// Pops the matching [`Self::PushLayer`] scope.
     PopLayer,

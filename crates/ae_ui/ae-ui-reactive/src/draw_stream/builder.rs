@@ -9,13 +9,16 @@ use super::emitters::{
     emit_progress_bar, emit_slider, emit_text_or_input,
 };
 use super::types::{
-    CURRENT_DRAW_STREAM_VERSION, ResolvedUiDrawItem, ResolvedUiDrawStream, canonicalize_f32,
-    canonicalize_rect, canonicalize_render_transform,
+    CURRENT_DRAW_STREAM_VERSION, ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream,
+    canonicalize_f32, canonicalize_rect, canonicalize_render_transform,
 };
 use crate::animation::UiTextAnimator;
 use crate::style::UiInteractionState;
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{EntityGuid, UiCanvas, UiCanvasGroup, UiElement, UiRenderTransform};
+use ae_plugin_api::{
+    EntityGuid, UiCanvas, UiCanvasGroup, UiElement, UiFilterOp, UiFilterStack, UiMask, UiMaskShape,
+    UiRenderTransform,
+};
 use ae_ui_core::contract::UiResolvedWidgetStyle;
 use ae_ui_core::layout_solver::{SolvedCanvasLayout, SolvedNodeLayout};
 use ae_ui_core::traits::UiTextMeasurer;
@@ -57,10 +60,11 @@ impl<'a> UiDrawStreamContext<'a> {
 
 /// Builds a deterministic, backend-agnostic [`ResolvedUiDrawStream`] from `world` and `layout`.
 ///
-/// Emits draw commands in back-to-front painter order (`z_index` ascending, breaking ties by
-/// pre-order tree traversal index) with unified `PushClip`/`PopClip` and `PushLayer`/`PopLayer`
-/// scoping so geometry and text remain strictly aligned for golden snapshot diffs (`U2.4`) and
-/// pass-splitting GPU rendering (`U4.1a`).
+/// Emits draw commands in hierarchical painter order (parent stacking contexts with per-sibling
+/// `z_index` ascending, breaking ties by pre-order tree traversal index) with unified
+/// `PushClip`/`PopClip` and `PushLayer`/`PopLayer` scoping so geometry, text, masks, and
+/// isolated layers stay aligned for golden snapshot diffs and pass-splitting GPU
+/// rendering
 #[must_use]
 pub fn build_resolved_draw_stream(
     world: &World,
@@ -89,41 +93,54 @@ pub fn build_resolved_draw_stream(
         glyph_count: 0,
     };
 
-    let mut ordered_nodes = collect_painter_order_nodes(world, layout);
-    let mut scratch = EmitScratch::default();
+    let mut children_map: BTreeMap<Option<u64>, Vec<(i32, usize, &SolvedNodeLayout)>> =
+        BTreeMap::new();
+    for (order_idx, &entity) in layout.ordered_entities().iter().enumerate() {
+        let Some(node) = layout.get(entity) else {
+            continue;
+        };
+        let z_index = world
+            .get_copied::<UiElement>(entity)
+            .map_or(0, |e| e.z_index);
+        let parent_key = node
+            .parent
+            .filter(|p| layout.get(*p).is_some())
+            .map(|p| p.to_bits().get());
+        children_map
+            .entry(parent_key)
+            .or_default()
+            .push((z_index, order_idx, node));
+    }
+    for list in children_map.values_mut() {
+        list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    }
 
-    for (z_index, _pre_order, node) in ordered_nodes.drain(..) {
-        emit_node_draw_items(world, node, z_index, ctx, &mut stream, &mut scratch);
+    let env = SubtreeEmitEnv {
+        world,
+        children_map: &children_map,
+        ctx,
+    };
+    let mut scratch = EmitScratch::default();
+    if let Some(roots) = children_map.get(&None) {
+        for &(z_index, _, node) in roots {
+            emit_node_subtree(&env, node, z_index, 1.0, &mut stream, &mut scratch);
+        }
     }
 
     stream
 }
 
-fn collect_painter_order_nodes<'a>(
-    world: &World,
-    layout: &'a SolvedCanvasLayout,
-) -> Vec<(i32, usize, &'a SolvedNodeLayout)> {
-    let mut nodes: Vec<(i32, usize, &SolvedNodeLayout)> = layout
-        .ordered_entities()
-        .iter()
-        .enumerate()
-        .filter_map(|(order_idx, &entity)| {
-            let node = layout.get(entity)?;
-            let z_index = world
-                .get_copied::<UiElement>(entity)
-                .map_or(0, |e| e.z_index);
-            Some((z_index, order_idx, node))
-        })
-        .collect();
-    nodes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    nodes
+struct SubtreeEmitEnv<'a, 'b> {
+    world: &'a World,
+    children_map: &'b BTreeMap<Option<u64>, Vec<(i32, usize, &'a SolvedNodeLayout)>>,
+    ctx: &'b UiDrawStreamContext<'a>,
 }
 
-fn emit_node_draw_items(
-    world: &World,
+fn emit_node_subtree(
+    env: &SubtreeEmitEnv<'_, '_>,
     node: &SolvedNodeLayout,
     z_index: i32,
-    ctx: &UiDrawStreamContext<'_>,
+    isolated_alpha_scale: f32,
     stream: &mut ResolvedUiDrawStream,
     scratch: &mut EmitScratch,
 ) {
@@ -131,38 +148,79 @@ fn emit_node_draw_items(
         return;
     }
 
-    let style = ctx.resolved_styles.and_then(|map| map.get(&node.entity));
+    let world = env.world;
+    let style = env
+        .ctx
+        .resolved_styles
+        .and_then(|map| map.get(&node.entity));
     let style_opacity = style.and_then(|s| s.opacity).unwrap_or(1.0);
-    let alpha = canonicalize_f32(node.resolved_alpha * style_opacity).clamp(0.0, 1.0);
-    if alpha <= 0.0 {
+    let total_alpha = canonicalize_f32(node.resolved_alpha * style_opacity).clamp(0.0, 1.0);
+    if total_alpha <= 0.0 {
         return;
     }
 
+    let relative_alpha = if isolated_alpha_scale > 0.0 {
+        canonicalize_f32(total_alpha / isolated_alpha_scale).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let guid = world.get_copied::<EntityGuid>(node.entity).ok();
     let node_bits = node.entity.to_bits().get();
     let isolated_group = world
         .get_copied::<UiCanvasGroup>(node.entity)
         .is_ok_and(|g| g.isolated_layer);
-    let pushed_layer = isolated_group || !is_identity_render_transform(node.render_transform);
+    let filters = canonicalized_filters(world, node.entity);
+    let mask = world.get_copied::<UiMask>(node.entity).ok();
+    let soft_mask = mask.is_some_and(|m| {
+        matches!(
+            m.shape,
+            UiMaskShape::AlphaTexture {
+                threshold: None,
+                ..
+            }
+        )
+    });
+    let isolated = isolated_group || !filters.is_empty() || soft_mask;
+    let pushed_layer = isolated || !is_identity_render_transform(node.render_transform);
+    let emitted_layer_alpha = if isolated { relative_alpha } else { 1.0 };
     if pushed_layer {
         stream.items.push(ResolvedUiDrawItem::PushLayer {
             node_bits,
             guid,
-            alpha,
-            isolated: isolated_group,
+            alpha: emitted_layer_alpha,
+            isolated,
             bounds: canonicalize_rect(node.rect),
             transform: canonicalize_render_transform(node.render_transform),
+            filters,
         });
     }
+
+    if let Some(mask_comp) = mask {
+        stream.items.push(ResolvedUiDrawItem::PushClip {
+            node_bits,
+            clip: ResolvedUiClipRect::from_mask(node.rect, &mask_comp),
+        });
+    }
+
+    let next_isolated_scale = if isolated {
+        total_alpha
+    } else {
+        isolated_alpha_scale
+    };
+    let local_emit_alpha = if next_isolated_scale > 0.0 {
+        canonicalize_f32(total_alpha / next_isolated_scale).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
 
     let target = NodeEmitTarget {
         world,
         node,
         z_index,
         guid,
-        alpha,
+        alpha: local_emit_alpha,
         style,
-        ctx,
+        ctx: env.ctx,
     };
 
     emit_panel(&target, stream);
@@ -173,9 +231,69 @@ fn emit_node_draw_items(
     emit_button(&target, stream);
     emit_text_or_input(&target, stream, &mut scratch.glyphs);
 
+    if let Some(children) = env.children_map.get(&Some(node_bits)) {
+        for &(child_z, _, child_node) in children {
+            emit_node_subtree(
+                env,
+                child_node,
+                child_z,
+                next_isolated_scale,
+                stream,
+                scratch,
+            );
+        }
+    }
+
+    if mask.is_some() {
+        stream.items.push(ResolvedUiDrawItem::PopClip);
+    }
     if pushed_layer {
         stream.items.push(ResolvedUiDrawItem::PopLayer);
     }
+}
+
+fn canonicalized_filters(world: &World, entity: Entity) -> Vec<UiFilterOp> {
+    world
+        .inspect::<UiFilterStack, _>(entity, |stack| {
+            stack
+                .ops
+                .iter()
+                .map(|op| match *op {
+                    UiFilterOp::Blur(r) => UiFilterOp::Blur(canonicalize_f32(r).max(0.0)),
+                    UiFilterOp::Brightness(v) => {
+                        UiFilterOp::Brightness(canonicalize_f32(v).max(0.0))
+                    }
+                    UiFilterOp::Contrast(v) => UiFilterOp::Contrast(canonicalize_f32(v).max(0.0)),
+                    UiFilterOp::Saturate(v) => UiFilterOp::Saturate(canonicalize_f32(v).max(0.0)),
+                    UiFilterOp::DropShadow {
+                        offset,
+                        blur_radius,
+                        color,
+                    } => UiFilterOp::DropShadow {
+                        offset: [canonicalize_f32(offset[0]), canonicalize_f32(offset[1])],
+                        blur_radius: canonicalize_f32(blur_radius).max(0.0),
+                        color: [
+                            canonicalize_f32(color[0]).clamp(0.0, 1.0),
+                            canonicalize_f32(color[1]).clamp(0.0, 1.0),
+                            canonicalize_f32(color[2]).clamp(0.0, 1.0),
+                            canonicalize_f32(color[3]).clamp(0.0, 1.0),
+                        ],
+                    },
+                    UiFilterOp::BackdropFilter {
+                        blur_radius,
+                        brightness,
+                        contrast,
+                        saturate,
+                    } => UiFilterOp::BackdropFilter {
+                        blur_radius: canonicalize_f32(blur_radius).max(0.0),
+                        brightness: canonicalize_f32(brightness).max(0.0),
+                        contrast: canonicalize_f32(contrast).max(0.0),
+                        saturate: canonicalize_f32(saturate).max(0.0),
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[inline]

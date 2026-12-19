@@ -7,6 +7,7 @@
 //! Zero GPU or windowing dependencies; offscreen WGPU pixel golden comparison plugs into the
 //! same snapshot contracts at `U4.1a`.
 
+mod diff;
 pub mod replay;
 pub mod snapshot;
 #[cfg(test)]

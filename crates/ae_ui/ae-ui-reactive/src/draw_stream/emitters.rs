@@ -554,10 +554,7 @@ pub(crate) fn emit_text_or_input(
     if clip_active {
         stream.items.push(ResolvedUiDrawItem::PushClip {
             node_bits,
-            clip: ResolvedUiClipRect {
-                rect: bounds,
-                corner_radius: 0.0,
-            },
+            clip: ResolvedUiClipRect::rect_only(bounds),
         });
     }
 

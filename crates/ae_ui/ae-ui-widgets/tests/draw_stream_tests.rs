@@ -4,7 +4,8 @@
 use ae_ecs::Entity;
 use ae_plugin_api::{
     EntityGuid, Parent, UiAnchor, UiButton, UiCanvas, UiCanvasGroup, UiCheckbox, UiElement,
-    UiImage, UiPanel, UiProgressBar, UiRenderTransform, UiSliceMode, UiSlider, UiText,
+    UiFilterOp, UiFilterStack, UiImage, UiMask, UiMaskShape, UiPanel, UiProgressBar,
+    UiRenderTransform, UiSliceMode, UiSlider, UiText,
 };
 use ae_ui_core::rich_text::{UiTextOptions, UiTextOverflowMode};
 use ae_ui_core::traits::MonospaceMockTextMeasurer;
@@ -254,4 +255,83 @@ fn draw_stream_sanitizes_negative_zero_and_non_finite_colors() {
     assert_eq!(quad.color[0].to_bits(), 0.0_f32.to_bits());
     assert_eq!(quad.border_width, 0.0);
     assert_eq!(quad.corner_radius, 0.0);
+}
+
+#[test]
+fn draw_stream_scopes_mask_filters_and_isolated_layer_children_preserving_unit_child_alpha() {
+    let mut driver = UiTestDriver::new(400.0, 300.0);
+    let measurer = MonospaceMockTextMeasurer::default();
+    let canvas = driver.spawn_canvas(UiCanvas::default());
+
+    let group = driver.spawn_element(
+        canvas,
+        UiElement::from_anchor(UiAnchor::TopLeft, [10.0, 10.0], [160.0, 120.0]),
+    );
+    let _ = driver.world_mut().insert(
+        group,
+        (
+            UiCanvasGroup {
+                alpha: 0.5,
+                isolated_layer: true,
+                ..Default::default()
+            },
+            UiMask {
+                shape: UiMaskShape::RoundedRect,
+                corner_radius: 12.0,
+                padding: 4.0,
+            },
+            UiFilterStack {
+                ops: vec![UiFilterOp::Brightness(1.2), UiFilterOp::Blur(f32::NAN)],
+            },
+        ),
+    );
+    let child = driver.spawn_element(
+        group,
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [80.0, 60.0]),
+    );
+    let _ = driver.world_mut().insert_one(
+        child,
+        UiPanel {
+            background_color: [1.0, 0.2, 0.2, 1.0],
+            ..Default::default()
+        },
+    );
+
+    let solved = driver.step_layout(canvas, &measurer).clone();
+    let stream = build_resolved_draw_stream(
+        driver.world(),
+        &solved,
+        &UiDrawStreamContext::new(&measurer),
+    );
+    assert_eq!(stream.items.len(), 5);
+    let ResolvedUiDrawItem::PushLayer {
+        alpha,
+        isolated,
+        filters,
+        ..
+    } = &stream.items[0]
+    else {
+        panic!("expected PushLayer first");
+    };
+    assert!((*alpha - 0.5).abs() <= 1e-6);
+    assert!(*isolated);
+    assert_eq!(
+        filters,
+        &[UiFilterOp::Brightness(1.2), UiFilterOp::Blur(0.0)]
+    );
+
+    let ResolvedUiDrawItem::PushClip { clip, .. } = &stream.items[1] else {
+        panic!("expected PushClip second");
+    };
+    let group_rect = solved.get(group).expect("group solved").rect;
+    assert_eq!(clip.shape, UiMaskShape::RoundedRect);
+    assert_eq!(clip.corner_radius, 12.0);
+    assert_eq!(clip.rect.min_x, group_rect.min_x - 4.0);
+
+    let ResolvedUiDrawItem::Quad { quad, .. } = &stream.items[2] else {
+        panic!("expected child Quad inside mask + isolated layer");
+    };
+    assert_eq!(quad.color, [1.0, 0.2, 0.2, 1.0]);
+    assert_eq!(stream.items[3], ResolvedUiDrawItem::PopClip);
+    assert_eq!(stream.items[4], ResolvedUiDrawItem::PopLayer);
 }
