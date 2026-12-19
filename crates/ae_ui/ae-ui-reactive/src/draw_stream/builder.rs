@@ -226,7 +226,6 @@ fn emit_node_subtree(
         style,
         ctx: env.ctx,
     };
-
     let shader_effect = fetch_shader_effect(world, node.entity);
     if let Some(effect) = shader_effect {
         stream.items.push(ResolvedUiDrawItem::PushShaderEffect {
@@ -235,61 +234,7 @@ fn emit_node_subtree(
             effect,
         });
     }
-
-    let node_gradient = world
-        .get_cloned::<UiGradient>(node.entity)
-        .ok()
-        .map(|g| scaled_gradient(&g, local_emit_alpha));
-
-    emit_box_shadows(
-        world,
-        BoxShadowEmitSpec {
-            entity: node.entity,
-            guid,
-            z_index,
-            rect: node.rect,
-            alpha: local_emit_alpha,
-            inset_pass: false,
-        },
-        stream,
-    );
-
-    let panel_start = stream.items.len();
-    emit_panel(&target, stream);
-    if let Some(grad) = node_gradient.as_ref() {
-        promote_panel_quad_to_gradient(panel_start, grad, stream);
-    }
-    emit_image(&target, stream, &mut scratch.quads);
-    emit_vector_canvas(
-        world,
-        node.entity,
-        guid,
-        z_index,
-        node.rect,
-        local_emit_alpha,
-        stream,
-    );
-    emit_progress_bar(&target, stream);
-    emit_slider(&target, stream);
-    emit_checkbox(&target, stream);
-    emit_button(&target, stream);
-    let text_start = stream.items.len();
-    emit_text_or_input(&target, stream, &mut scratch.glyphs);
-    if let Some(grad) = node_gradient.as_ref() {
-        promote_text_runs_to_gradient(text_start, grad, stream);
-    }
-    emit_box_shadows(
-        world,
-        BoxShadowEmitSpec {
-            entity: node.entity,
-            guid,
-            z_index,
-            rect: node.rect,
-            alpha: local_emit_alpha,
-            inset_pass: true,
-        },
-        stream,
-    );
+    emit_node_body(&target, stream, scratch);
 
     if let Some(children) = env.children_map.get(&Some(node_bits)) {
         for &(child_z, _, child_node) in children {
@@ -313,6 +258,75 @@ fn emit_node_subtree(
     if pushed_layer {
         stream.items.push(ResolvedUiDrawItem::PopLayer);
     }
+}
+
+fn emit_node_body(
+    target: &NodeEmitTarget<'_>,
+    stream: &mut ResolvedUiDrawStream,
+    scratch: &mut EmitScratch,
+) {
+    let world = target.world;
+    let entity = target.node.entity;
+    let node_gradient = world
+        .get_cloned::<UiGradient>(entity)
+        .ok()
+        .map(|g| scaled_gradient(&g, target.alpha));
+
+    emit_box_shadows(
+        world,
+        BoxShadowEmitSpec {
+            entity,
+            guid: target.guid,
+            z_index: target.z_index,
+            rect: target.node.rect,
+            alpha: target.alpha,
+            style: target.style,
+            inset_pass: false,
+        },
+        stream,
+    );
+
+    let panel_start = stream.items.len();
+    emit_panel(target, stream);
+    if let Some(grad) = node_gradient.as_ref() {
+        promote_panel_quad_to_gradient(panel_start, grad, stream);
+    }
+    emit_image(target, stream, &mut scratch.quads);
+    emit_vector_canvas(
+        world,
+        entity,
+        target.guid,
+        target.z_index,
+        target.node.rect,
+        target.alpha,
+        stream,
+    );
+    emit_progress_bar(target, stream);
+    emit_slider(target, stream);
+    emit_checkbox(target, stream);
+    let button_start = stream.items.len();
+    emit_button(target, stream);
+    if let Some(grad) = node_gradient.as_ref() {
+        promote_panel_quad_to_gradient(button_start, grad, stream);
+    }
+    let text_start = stream.items.len();
+    emit_text_or_input(target, stream, &mut scratch.glyphs);
+    if let Some(grad) = node_gradient.as_ref() {
+        promote_text_runs_to_gradient(text_start, grad, stream);
+    }
+    emit_box_shadows(
+        world,
+        BoxShadowEmitSpec {
+            entity,
+            guid: target.guid,
+            z_index: target.z_index,
+            rect: target.node.rect,
+            alpha: target.alpha,
+            style: target.style,
+            inset_pass: true,
+        },
+        stream,
+    );
 }
 
 fn canonicalized_filters(world: &World, entity: Entity) -> Vec<UiFilterOp> {

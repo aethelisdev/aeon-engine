@@ -454,9 +454,67 @@ fn draw_stream_emits_gradients_shadows_vector_and_shader_effect_in_order() {
     assert!(grad_quad_idx < vector_idx);
     assert!(vector_idx < grad_text_idx);
     assert!(grad_text_idx < inset_idx);
+    // Promoted panel quad and text run must not remain double-counted as plain Quad/TextRun.
+    assert_eq!(stream.quad_count, 0);
+    assert_eq!(stream.text_run_count, 0);
 
     let json = serde_json::to_string(&stream).expect("serialize paint stream");
     let decoded: ResolvedUiDrawStream =
         serde_json::from_str(&json).expect("deserialize paint stream");
     assert_eq!(stream, decoded);
+}
+
+#[test]
+fn draw_stream_sanitizes_vector_rgb_and_promotes_button_bg_with_rounded_shadow() {
+    let mut driver = UiTestDriver::new(400.0, 200.0);
+    let measurer = MonospaceMockTextMeasurer::default();
+    let canvas = driver.spawn_canvas(UiCanvas::default());
+
+    let btn = driver.spawn_element(
+        canvas,
+        UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 20.0], [120.0, 40.0]),
+    );
+    let _ = driver.world_mut().insert(
+        btn,
+        (
+            UiButton::new("Go"),
+            UiGradient::default(),
+            UiBoxShadow {
+                shadows: vec![UiShadowLayer::default()],
+            },
+            UiVectorCanvas {
+                svg_path: Some("M 0 0 L 10 0 L 10 10 Z".to_string()),
+                svg_fill: Some([f32::NAN, f32::NEG_INFINITY, 2.5, 1.0]),
+                svg_stroke: Some([-0.2, 0.5, f32::INFINITY, 1.0]),
+                ..Default::default()
+            },
+        ),
+    );
+
+    let solved = driver.step_layout(canvas, &measurer).clone();
+    let stream = build_resolved_draw_stream(
+        driver.world(),
+        &solved,
+        &UiDrawStreamContext::new(&measurer),
+    );
+    assert_eq!(stream.quad_count, 0);
+    assert_eq!(stream.text_run_count, 1);
+    let shadow_radius = stream
+        .items
+        .iter()
+        .find_map(|i| match i {
+            ResolvedUiDrawItem::BoxShadow { corner_radius, .. } => Some(*corner_radius),
+            _ => None,
+        })
+        .expect("button shadow missing");
+    assert_eq!(shadow_radius, 4.0);
+    let vec_fill = stream
+        .items
+        .iter()
+        .find_map(|i| match i {
+            ResolvedUiDrawItem::VectorPath { vector, .. } => vector.svg_fill,
+            _ => None,
+        })
+        .expect("vector path missing");
+    assert_eq!(vec_fill, [0.0, 0.0, 1.0, 1.0]);
 }

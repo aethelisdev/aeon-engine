@@ -6,31 +6,51 @@
 
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    EntityGuid, UiBoxShadow, UiGradient, UiGradientStop, UiPanel, UiRect, UiShaderEffect,
+    EntityGuid, UiBoxShadow, UiButton, UiGradient, UiGradientStop, UiPanel, UiRect, UiShaderEffect,
     UiShadowLayer, UiVectorCanvas,
 };
+use ae_ui_core::contract::UiResolvedWidgetStyle;
 
-use super::types::{ResolvedUiDrawItem, ResolvedUiDrawStream, canonicalize_f32, canonicalize_rect};
+use super::types::{
+    ResolvedUiDrawItem, ResolvedUiDrawStream, canonicalize_f32, canonicalize_rect,
+    canonicalize_rgba,
+};
 
 /// Parameters forwarded to [`emit_box_shadows`].
-pub(super) struct BoxShadowEmitSpec {
+pub(super) struct BoxShadowEmitSpec<'a> {
     pub entity: Entity,
     pub guid: Option<EntityGuid>,
     pub z_index: i32,
     pub rect: UiRect,
     pub alpha: f32,
+    pub style: Option<&'a UiResolvedWidgetStyle>,
     pub inset_pass: bool,
+}
+
+fn resolve_shadow_corner_radius(
+    world: &World,
+    entity: Entity,
+    style: Option<&UiResolvedWidgetStyle>,
+) -> f32 {
+    if let Ok(panel) = world.get_copied::<UiPanel>(entity) {
+        return canonicalize_f32(panel.corner_radius).max(0.0);
+    }
+    if let Some(r) = style.and_then(|s| s.corner_radius) {
+        return canonicalize_f32(r).max(0.0);
+    }
+    if world.inspect::<UiButton, _>(entity, |_| ()).is_ok() {
+        return 4.0;
+    }
+    0.0
 }
 
 /// Emits outer (`inset == false`) or inner (`inset == true`) shadow layers attached to `entity`.
 pub(super) fn emit_box_shadows(
     world: &World,
-    spec: BoxShadowEmitSpec,
+    spec: BoxShadowEmitSpec<'_>,
     stream: &mut ResolvedUiDrawStream,
 ) {
-    let corner_radius = world
-        .get_copied::<UiPanel>(spec.entity)
-        .map_or(0.0, |p| canonicalize_f32(p.corner_radius).max(0.0));
+    let corner_radius = resolve_shadow_corner_radius(world, spec.entity, spec.style);
     let node_bits = spec.entity.to_bits().get();
     let _ = world.inspect::<UiBoxShadow, _>(spec.entity, |stack| {
         for raw in &stack.shadows {
@@ -79,7 +99,8 @@ pub(super) fn scaled_gradient(raw: &UiGradient, alpha: f32) -> UiGradient {
     grad
 }
 
-/// Upgrades a newly emitted panel [`ResolvedUiDrawItem::Quad`] to [`ResolvedUiDrawItem::GradientQuad`].
+/// Upgrades a newly emitted panel/button [`ResolvedUiDrawItem::Quad`] to
+/// [`ResolvedUiDrawItem::GradientQuad`] and decrements `stream.quad_count`.
 pub(super) fn promote_panel_quad_to_gradient(
     start_len: usize,
     gradient: &UiGradient,
@@ -95,7 +116,7 @@ pub(super) fn promote_panel_quad_to_gradient(
         quad,
     } = item
     {
-        let replacement = ResolvedUiDrawItem::GradientQuad {
+        *item = ResolvedUiDrawItem::GradientQuad {
             node_bits: *node_bits,
             guid: *guid,
             z_index: *z_index,
@@ -105,37 +126,51 @@ pub(super) fn promote_panel_quad_to_gradient(
             border_color: quad.border_color,
             gradient: gradient.clone(),
         };
-        *item = replacement;
+        stream.quad_count = stream.quad_count.saturating_sub(1);
     }
 }
 
-/// Upgrades a newly emitted [`ResolvedUiDrawItem::TextRun`] to [`ResolvedUiDrawItem::GradientTextRun`].
+/// Upgrades newly emitted [`ResolvedUiDrawItem::TextRun`] entries to
+/// [`ResolvedUiDrawItem::GradientTextRun`] without dummy placeholders or cloning `run`,
+/// keeping `stream.text_run_count` accurate for plain `TextRun` items.
 pub(super) fn promote_text_runs_to_gradient(
     start_len: usize,
     gradient: &UiGradient,
     stream: &mut ResolvedUiDrawStream,
 ) {
-    for item in &mut stream.items[start_len..] {
-        if !matches!(item, ResolvedUiDrawItem::TextRun { .. }) {
-            continue;
-        }
-        let prev = std::mem::replace(item, ResolvedUiDrawItem::PopLayer);
-        if let ResolvedUiDrawItem::TextRun {
-            node_bits,
-            guid,
-            z_index,
-            run,
-        } = prev
-        {
-            *item = ResolvedUiDrawItem::GradientTextRun {
+    if start_len >= stream.items.len() {
+        return;
+    }
+    let tail = stream.items.split_off(start_len);
+    for item in tail {
+        match item {
+            ResolvedUiDrawItem::TextRun {
                 node_bits,
                 guid,
                 z_index,
                 run,
-                gradient: gradient.clone(),
-            };
+            } => {
+                stream.text_run_count = stream.text_run_count.saturating_sub(1);
+                stream.items.push(ResolvedUiDrawItem::GradientTextRun {
+                    node_bits,
+                    guid,
+                    z_index,
+                    run,
+                    gradient: gradient.clone(),
+                });
+            }
+            other => stream.items.push(other),
         }
     }
+}
+
+fn sanitize_vector_rgba(rgba: [f32; 4], alpha: f32) -> [f32; 4] {
+    let mut c = canonicalize_rgba(rgba);
+    c[0] = c[0].clamp(0.0, 1.0);
+    c[1] = c[1].clamp(0.0, 1.0);
+    c[2] = c[2].clamp(0.0, 1.0);
+    c[3] = canonicalize_f32(c[3] * alpha).clamp(0.0, 1.0);
+    c
 }
 
 /// Emits a [`ResolvedUiDrawItem::VectorPath`] instruction when `entity` carries [`UiVectorCanvas`].
@@ -148,23 +183,23 @@ pub(super) fn emit_vector_canvas(
     alpha: f32,
     stream: &mut ResolvedUiDrawStream,
 ) {
-    let Some(mut vector) = world.get_cloned::<UiVectorCanvas>(entity).ok() else {
+    let Ok(mut vector) = world.get_cloned::<UiVectorCanvas>(entity) else {
         return;
     };
     for shape in &mut vector.shapes {
         if let Some(fill) = &mut shape.fill_color {
-            fill[3] = canonicalize_f32(fill[3] * alpha).clamp(0.0, 1.0);
+            *fill = sanitize_vector_rgba(*fill, alpha);
         }
         if let Some(stroke) = &mut shape.stroke_color {
-            stroke[3] = canonicalize_f32(stroke[3] * alpha).clamp(0.0, 1.0);
+            *stroke = sanitize_vector_rgba(*stroke, alpha);
         }
         shape.stroke_width = canonicalize_f32(shape.stroke_width).max(0.0);
     }
     if let Some(fill) = &mut vector.svg_fill {
-        fill[3] = canonicalize_f32(fill[3] * alpha).clamp(0.0, 1.0);
+        *fill = sanitize_vector_rgba(*fill, alpha);
     }
     if let Some(stroke) = &mut vector.svg_stroke {
-        stroke[3] = canonicalize_f32(stroke[3] * alpha).clamp(0.0, 1.0);
+        *stroke = sanitize_vector_rgba(*stroke, alpha);
     }
     vector.svg_stroke_width = canonicalize_f32(vector.svg_stroke_width).max(0.0);
     vector.tolerance_px = canonicalize_f32(vector.tolerance_px).max(0.1);

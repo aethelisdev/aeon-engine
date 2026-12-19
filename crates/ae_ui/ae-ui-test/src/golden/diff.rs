@@ -29,6 +29,10 @@ pub(super) fn layout_node_matches(
 }
 
 pub(super) fn draw_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f32) -> bool {
+    draw_core_item_matches(a, b, eps) || draw_paint_item_matches(a, b, eps)
+}
+
+fn draw_core_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f32) -> bool {
     match (a, b) {
         (
             ResolvedUiDrawItem::PushLayer {
@@ -136,6 +140,31 @@ pub(super) fn draw_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, 
                 run: rb,
             },
         ) => na == nb && ga == gb && za == zb && text_run_matches(ra, rb, eps),
+        (
+            ResolvedUiDrawItem::BackdropFilter {
+                node_bits: na,
+                rect: ra,
+                corner_radius: ca,
+                blur_radius: ba,
+            },
+            ResolvedUiDrawItem::BackdropFilter {
+                node_bits: nb,
+                rect: rb,
+                corner_radius: cb,
+                blur_radius: bb,
+            },
+        ) => {
+            na == nb
+                && rect_approx_eq(*ra, *rb, eps)
+                && approx_eq(*ca, *cb, eps)
+                && approx_eq(*ba, *bb, eps)
+        }
+        _ => false,
+    }
+}
+
+fn draw_paint_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f32) -> bool {
+    match (a, b) {
         (
             ResolvedUiDrawItem::BoxShadow {
                 node_bits: na,
@@ -249,25 +278,6 @@ pub(super) fn draw_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, 
             },
         ) => na == nb && rect_approx_eq(*ba, *bb, eps) && shader_effect_matches(*ea, *eb, eps),
         (ResolvedUiDrawItem::PopShaderEffect, ResolvedUiDrawItem::PopShaderEffect) => true,
-        (
-            ResolvedUiDrawItem::BackdropFilter {
-                node_bits: na,
-                rect: ra,
-                corner_radius: ca,
-                blur_radius: ba,
-            },
-            ResolvedUiDrawItem::BackdropFilter {
-                node_bits: nb,
-                rect: rb,
-                corner_radius: cb,
-                blur_radius: bb,
-            },
-        ) => {
-            na == nb
-                && rect_approx_eq(*ra, *rb, eps)
-                && approx_eq(*ca, *cb, eps)
-                && approx_eq(*ba, *bb, eps)
-        }
         _ => false,
     }
 }
