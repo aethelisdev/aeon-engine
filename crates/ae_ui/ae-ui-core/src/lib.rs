@@ -19,6 +19,7 @@ pub mod stats;
 pub mod text_edit;
 pub mod trace;
 pub mod traits;
+pub mod vector;
 pub mod virtual_list;
 pub mod world_anchor;
 
@@ -62,6 +63,11 @@ pub use trace::{UiHitTestProbe, UiHitTestRejectReason, UiInspectorTrace};
 pub use traits::{
     MemoryClipboard, MonospaceMockTextMeasurer, UiClipboard, UiFeedbackEvent, UiFeedbackQueue,
     UiMeasuredText, UiTextMeasureRequest, UiTextMeasurer,
+};
+pub use vector::{
+    MAX_SVG_PATH_COMMANDS, UiSubpath, UiVectorMesh, UiVectorParseError, UiVectorTriangle,
+    expand_subpath_stroke, flatten_vector_commands, parse_svg_path, tessellate_vector_canvas,
+    tessellate_vector_shape, triangulate_closed_subpath,
 };
 pub use virtual_list::{
     FenwickExtentTree, UiVirtualListController, VirtualListItemSizeMode, VirtualListOrientation,
