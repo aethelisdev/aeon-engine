@@ -10,6 +10,7 @@ pub mod composite_controls;
 pub mod composite_data;
 pub mod composite_device;
 pub mod composite_menus;
+pub mod effects;
 pub mod element;
 pub mod prefab_link;
 pub mod schema;
@@ -33,6 +34,7 @@ pub use composite_device::{UiActionBar, UiActionBarSlot, UiKeybindWidget, UiVirt
 pub use composite_menus::{
     UiContextMenu, UiContextMenuItem, UiDropdown, UiRadialMenu, UiRadialMenuItem, UiTabs, UiTooltip,
 };
+pub use effects::{UiFilterOp, UiFilterStack, UiMask, UiMaskShape};
 
 pub use canvas::{
     UiCanvas, UiCanvasGroup, UiCanvasRenderMode, UiCanvasScaleMode, UiLayoutDirection, UiSafeArea,

@@ -143,6 +143,8 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
         UiRenderTransform::default,
     );
     registry.register_with_default::<UiCanvasGroup>("UiCanvasGroup", UiCanvasGroup::default);
+    registry.register_with_default::<UiMask>("UiMask", UiMask::default);
+    registry.register_with_default::<UiFilterStack>("UiFilterStack", UiFilterStack::default);
     registry.register_with_default::<UiSafeArea>("UiSafeArea", UiSafeArea::default);
     registry.register_with_default::<UiWorldAnchor>("UiWorldAnchor", UiWorldAnchor::default);
     registry.register_with_default::<UiDirtyFlags>("UiDirtyFlags", UiDirtyFlags::default);
