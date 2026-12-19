@@ -11,6 +11,7 @@ pub mod composite_data;
 pub mod composite_device;
 pub mod composite_menus;
 pub mod effects;
+pub mod effects_paint;
 pub mod element;
 pub mod prefab_link;
 pub mod schema;
@@ -35,6 +36,10 @@ pub use composite_menus::{
     UiContextMenu, UiContextMenuItem, UiDropdown, UiRadialMenu, UiRadialMenuItem, UiTabs, UiTooltip,
 };
 pub use effects::{UiFilterOp, UiFilterStack, UiMask, UiMaskShape};
+pub use effects_paint::{
+    MAX_GRADIENT_STOPS, UiBoxShadow, UiGradient, UiGradientKind, UiGradientStop, UiShaderEffect,
+    UiShaderEffectKind, UiShadowLayer, UiVectorCanvas, UiVectorPathCmd, UiVectorShape,
+};
 
 pub use canvas::{
     UiCanvas, UiCanvasGroup, UiCanvasRenderMode, UiCanvasScaleMode, UiLayoutDirection, UiSafeArea,
