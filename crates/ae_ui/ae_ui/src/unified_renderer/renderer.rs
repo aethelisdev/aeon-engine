@@ -14,15 +14,18 @@ use super::backdrop_blur::UiBackdropBlurHost;
 use super::frame_snapshot::UiFrameSnapshot;
 use super::glyph_cache::{UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats};
 use super::layer_composite::{LayerCompositeExec, LayerCompositeHost, LayerCompositePrepareSpec};
-use super::mask_stack::UiStencilBatchOp;
+use super::paint_effects::{PaintBatchExec, PaintEffectsHost, PaintPrepareSpec};
 use super::pass_plan::{
-    PassSplitError, PassSplitValidator, UiPassPlan, UiPassSlice, UiPlanStep, UiRenderReport,
-    UiVertex,
+    PassSplitError, PassSplitValidator, UiPassPlan, UiPlanStep, UiRenderReport, UiVertex,
 };
 use super::pass_splitter::{PassPlanConfig, UiPlanScratch, build_pass_plan};
 use super::pipeline::{
     StencilSurface, UiPassUniforms, UiPipelineVariant, UiShaderPipelines, align_up,
     create_gpu_buffer, create_stencil_surface, create_uniform_bind_group,
+};
+use super::shader_effect::{ShaderEffectExec, ShaderEffectHost};
+use super::slice_encoder::{
+    SliceEncodeContext, SliceExecTarget, encode_single_slice, resolve_step_target,
 };
 use super::texture_registry::{UiTextureFrameSnapshot, UiTextureRegistry};
 
@@ -57,6 +60,8 @@ pub struct UnifiedUiRenderer {
     glyph_cache: UiGlyphAtlasCache,
     backdrop_blur: UiBackdropBlurHost,
     layer_composite: LayerCompositeHost,
+    paint_effects: PaintEffectsHost,
+    shader_effect: ShaderEffectHost,
     quality_table: UiQualityFallbackTable,
     scratch: UiPlanScratch,
     plan: UiPassPlan,
@@ -134,6 +139,8 @@ impl UnifiedUiRenderer {
         let backdrop_blur = UiBackdropBlurHost::new(device, pipelines.texture_bind_group_layout());
         let layer_composite =
             LayerCompositeHost::new(device, pipelines.texture_bind_group_layout());
+        let paint_effects = PaintEffectsHost::new(device, pipelines.texture_bind_group_layout());
+        let shader_effect = ShaderEffectHost::new(device, pipelines.texture_bind_group_layout());
 
         Self {
             pipelines,
@@ -141,6 +148,8 @@ impl UnifiedUiRenderer {
             glyph_cache,
             backdrop_blur,
             layer_composite,
+            paint_effects,
+            shader_effect,
             quality_table: UiQualityFallbackTable::default(),
             scratch: UiPlanScratch::default(),
             plan: UiPassPlan::default(),
@@ -259,6 +268,16 @@ impl UnifiedUiRenderer {
                 .plan
                 .composite_jobs
                 .iter()
+                .any(|j| j.dst_stencil_ref.is_some())
+            || self
+                .plan
+                .paint_draws
+                .iter()
+                .any(|d| d.dst_stencil_ref.is_some())
+            || self
+                .plan
+                .shader_effect_jobs
+                .iter()
                 .any(|j| j.dst_stencil_ref.is_some());
         if any_stencil {
             self.ensure_stencil_pipelines_and_surface(device, target.color_format);
@@ -273,6 +292,25 @@ impl UnifiedUiRenderer {
                 layer_count: self.plan.isolated_layer_count,
                 jobs: &self.plan.composite_jobs,
             },
+        );
+        self.paint_effects.prepare(
+            device,
+            queue,
+            PaintPrepareSpec {
+                color_format: target.color_format,
+                vertices: &self.plan.paint_vertices,
+                indices: &self.plan.paint_indices,
+                uniforms: &self.plan.paint_uniforms,
+                draws: &self.plan.paint_draws,
+            },
+        );
+        self.shader_effect.prepare(
+            device,
+            queue,
+            target.color_format,
+            self.plan.target_size,
+            self.plan.scale_factor,
+            &self.plan.shader_effect_jobs,
         );
         let kawase_passes = if target.color_texture.is_some() || self.plan.isolated_layer_count > 0
         {
@@ -439,44 +477,37 @@ impl UnifiedUiRenderer {
                         }
                     }
 
-                    let (dst_view, color_load) = match slice.target_layer_id {
-                        Some(id) => {
-                            let Some(view) = self.layer_composite.layer_view(id) else {
-                                continue;
-                            };
-                            let first = !self.layer_cleared.get(id).copied().unwrap_or(true);
-                            if let Some(flag) = self.layer_cleared.get_mut(id) {
-                                *flag = true;
-                            }
-                            let load = if first {
-                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                            } else {
-                                wgpu::LoadOp::Load
-                            };
-                            (view, load)
-                        }
-                        None => {
-                            let load = if !main_cleared {
-                                main_cleared = true;
-                                target
-                                    .clear_color
-                                    .map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear)
-                            } else {
-                                wgpu::LoadOp::Load
-                            };
-                            (target.color_view, load)
-                        }
+                    let Some((dst_view, dst_clear)) = resolve_step_target(
+                        slice.target_layer_id,
+                        &self.layer_composite,
+                        &mut self.layer_cleared,
+                        target.color_view,
+                        target.clear_color,
+                        &mut main_cleared,
+                    ) else {
+                        continue;
                     };
-
+                    let color_load = dst_clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
                     let clear_stencil = if slice.uses_stencil && !stencil_cleared {
                         stencil_cleared = true;
                         true
                     } else {
                         false
                     };
-
-                    self.encode_single_slice(
+                    let slice_ctx = SliceEncodeContext {
+                        pipelines: &self.pipelines,
+                        textures: &self.textures,
+                        backdrop_blur: &self.backdrop_blur,
+                        stencil_surface: self.stencil_surface.as_ref(),
+                        vertex_buffer: &self.vertex_buffer,
+                        index_buffer: &self.index_buffer,
+                        uniform_bind_group: &self.uniform_bind_group,
+                        uniform_stride: self.uniform_stride,
+                        plan: &self.plan,
+                    };
+                    encode_single_slice(
                         encoder,
+                        &slice_ctx,
                         SliceExecTarget {
                             dst_view,
                             color_load,
@@ -531,26 +562,15 @@ impl UnifiedUiRenderer {
                             );
                         }
                     }
-                    let (dst_view, dst_clear) = match job.dst_layer_id {
-                        Some(id) => {
-                            let Some(view) = self.layer_composite.layer_view(id) else {
-                                continue;
-                            };
-                            let first = !self.layer_cleared.get(id).copied().unwrap_or(true);
-                            if let Some(flag) = self.layer_cleared.get_mut(id) {
-                                *flag = true;
-                            }
-                            (view, first.then_some(wgpu::Color::TRANSPARENT))
-                        }
-                        None => {
-                            let clear = if !main_cleared {
-                                main_cleared = true;
-                                target.clear_color
-                            } else {
-                                None
-                            };
-                            (target.color_view, clear)
-                        }
+                    let Some((dst_view, dst_clear)) = resolve_step_target(
+                        job.dst_layer_id,
+                        &self.layer_composite,
+                        &mut self.layer_cleared,
+                        target.color_view,
+                        target.clear_color,
+                        &mut main_cleared,
+                    ) else {
+                        continue;
                     };
                     self.layer_composite.execute_job(
                         encoder,
@@ -566,158 +586,66 @@ impl UnifiedUiRenderer {
                         },
                     );
                 }
-            }
-        }
-    }
-
-    fn encode_single_slice(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        exec: SliceExecTarget<'_>,
-        slice: &UiPassSlice,
-    ) {
-        let use_stencil = slice.uses_stencil && self.stencil_surface.is_some();
-        let use_depth = !use_stencil && slice.depth_test && exec.depth_view.is_some();
-
-        let depth_stencil_attachment = if use_stencil {
-            self.stencil_surface
-                .as_ref()
-                .map(|s| wgpu::RenderPassDepthStencilAttachment {
-                    view: &s.view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: if exec.clear_stencil {
-                            wgpu::LoadOp::Clear(1.0)
-                        } else {
-                            wgpu::LoadOp::Load
+                UiPlanStep::PaintBatch { start, end } => {
+                    let Some(first) = self.plan.paint_draws.get(start) else {
+                        continue;
+                    };
+                    let Some((dst_view, dst_clear)) = resolve_step_target(
+                        first.target_layer_id,
+                        &self.layer_composite,
+                        &mut self.layer_cleared,
+                        target.color_view,
+                        target.clear_color,
+                        &mut main_cleared,
+                    ) else {
+                        continue;
+                    };
+                    let color_load = dst_clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
+                    let resolve_bg = |tex_idx: u32| self.textures.bind_group(tex_idx);
+                    self.paint_effects.execute_batch(
+                        encoder,
+                        &PaintBatchExec {
+                            color_format: target.color_format,
+                            dst_view,
+                            color_load,
+                            depth_view: target.depth_view,
+                            stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
+                            full_extent,
+                            draws: &self.plan.paint_draws[start..end],
+                            resolve_texture_bg: &resolve_bg,
                         },
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: Some(wgpu::Operations {
-                        load: if exec.clear_stencil {
-                            wgpu::LoadOp::Clear(0)
-                        } else {
-                            wgpu::LoadOp::Load
-                        },
-                        store: wgpu::StoreOp::Store,
-                    }),
-                })
-        } else if use_depth {
-            exec.depth_view
-                .map(|view| wgpu::RenderPassDepthStencilAttachment {
-                    view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                })
-        } else {
-            None
-        };
-
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(if slice.after_backdrop_filter {
-                "ae_ui_unified_post_backdrop_pass"
-            } else if slice.target_layer_id.is_some() {
-                "ae_ui_unified_isolated_layer_pass"
-            } else {
-                "ae_ui_unified_pass"
-            }),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: exec.dst_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: exec.color_load,
-                    store: wgpu::StoreOp::Store,
-                },
-                depth_slice: None,
-            })],
-            depth_stencil_attachment,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-
-        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-
-        let mut active_variant: Option<UiPipelineVariant> = None;
-        let mut active_stencil_ref: u32 = u32::MAX;
-        let mut active_uniform: u32 = u32::MAX;
-        let mut active_scissor = [u32::MAX; 4];
-        let mut active_binding: (Option<usize>, u32) = (None, u32::MAX);
-
-        for batch in &self.plan.batches[slice.batch_range.clone()] {
-            let (variant, needed_ref) = if use_stencil {
-                match batch.stencil_op {
-                    UiStencilBatchOp::Push { ref_before, .. } => {
-                        (UiPipelineVariant::OverlayStencilPush, Some(ref_before))
-                    }
-                    UiStencilBatchOp::Pop { ref_after, .. } => {
-                        (UiPipelineVariant::OverlayStencilPop, Some(ref_after))
-                    }
-                    UiStencilBatchOp::Draw { reference: 0 } | UiStencilBatchOp::None => {
-                        (UiPipelineVariant::OverlayStencilDrawUnmasked, Some(0))
-                    }
-                    UiStencilBatchOp::Draw { reference } => {
-                        (UiPipelineVariant::OverlayStencilDraw, Some(reference))
-                    }
+                    );
                 }
-            } else if use_depth {
-                (UiPipelineVariant::WorldDepth, None)
-            } else {
-                (UiPipelineVariant::Overlay, None)
-            };
-
-            if active_variant != Some(variant) {
-                let Some(pipeline) = self.pipelines.get_variant(exec.color_format, variant) else {
-                    continue;
-                };
-                pass.set_pipeline(pipeline);
-                active_variant = Some(variant);
+                UiPlanStep::ShaderEffect(job_idx) => {
+                    let job = self.plan.shader_effect_jobs[job_idx];
+                    let Some(src_bg) = self.layer_composite.layer_bind_group(job.source_layer_id)
+                    else {
+                        continue;
+                    };
+                    let Some((dst_view, dst_clear)) = resolve_step_target(
+                        job.dst_layer_id,
+                        &self.layer_composite,
+                        &mut self.layer_cleared,
+                        target.color_view,
+                        target.clear_color,
+                        &mut main_cleared,
+                    ) else {
+                        continue;
+                    };
+                    self.shader_effect.execute_job(
+                        encoder,
+                        &ShaderEffectExec {
+                            color_format: target.color_format,
+                            job_index: job_idx,
+                            job: &job,
+                            src_bg,
+                            dst_view,
+                            dst_clear,
+                            stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
+                        },
+                    );
+                }
             }
-            if let Some(ref_val) = needed_ref
-                && active_stencil_ref != ref_val
-            {
-                pass.set_stencil_reference(ref_val);
-                active_stencil_ref = ref_val;
-            }
-            if active_uniform != batch.uniform_index {
-                let dyn_offset = batch.uniform_index.saturating_mul(self.uniform_stride);
-                pass.set_bind_group(0, &self.uniform_bind_group, &[dyn_offset]);
-                active_uniform = batch.uniform_index;
-            }
-            let scissor =
-                batch
-                    .scissor_rect
-                    .unwrap_or([0, 0, exec.full_extent[0], exec.full_extent[1]]);
-            if scissor != active_scissor {
-                pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
-                active_scissor = scissor;
-            }
-            let bind_key = (batch.backdrop_capture_id, batch.texture_index);
-            if bind_key != active_binding {
-                let bg = match batch.backdrop_capture_id {
-                    Some(cap_id) => self
-                        .backdrop_blur
-                        .capture_bind_group(cap_id)
-                        .unwrap_or_else(|| self.textures.bind_group(batch.texture_index)),
-                    None => self.textures.bind_group(batch.texture_index),
-                };
-                pass.set_bind_group(1, bg, &[]);
-                active_binding = bind_key;
-            }
-            let end = batch.index_start.saturating_add(batch.index_count);
-            pass.draw_indexed(batch.index_start..end, 0, 0..1);
         }
     }
-}
-
-struct SliceExecTarget<'a> {
-    dst_view: &'a wgpu::TextureView,
-    color_load: wgpu::LoadOp<wgpu::Color>,
-    color_format: wgpu::TextureFormat,
-    depth_view: Option<&'a wgpu::TextureView>,
-    clear_stencil: bool,
-    full_extent: [u32; 2],
 }

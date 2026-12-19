@@ -156,6 +156,7 @@ fn push_soft_alpha_mask(
         dst_scissor,
         dst_stencil_ref,
         soft_mask: Some(spec),
+        shader_effect: None,
     });
     ctx.scratch.clip_stack.push((
         scissor_state,

@@ -16,12 +16,16 @@ mod layer_plan_ops;
 mod mask_layer_planner;
 pub mod mask_stack;
 pub mod msdf_generator;
+pub mod paint_effects;
+mod paint_plan_ops;
 pub mod pass_plan;
 pub mod pass_splitter;
 #[cfg(test)]
 mod pass_splitter_tests;
 pub mod pipeline;
 pub mod renderer;
+pub mod shader_effect;
+mod slice_encoder;
 pub mod text_layout_cache;
 pub mod texture_registry;
 
@@ -39,6 +43,9 @@ pub use layer_composite::{
 };
 pub use mask_stack::{MAX_NESTED_SDF_MASKS, UiStencilBatchOp};
 pub use msdf_generator::{MSDF_PX_RANGE, MSDF_REFERENCE_FONT_SIZE, generate_msdf_glyph};
+pub use paint_effects::{
+    PaintEffectsHost, PaintPipelineVariant, PaintVertex, UiPaintDraw, UiPaintUniforms,
+};
 pub use pass_plan::{
     PassSplitError, PassSplitValidator, UiDrawBatch, UiPassPlan, UiPassSlice, UiPlanStep,
     UiRenderReport, UiVertex,
@@ -46,6 +53,7 @@ pub use pass_plan::{
 pub use pass_splitter::{PassPlanConfig, UiPlanScratch, build_pass_plan};
 pub use pipeline::{UiPassUniforms, UiPipelineVariant, UiShaderPipelines};
 pub use renderer::{UiRenderTargetSpec, UnifiedUiRenderer};
+pub use shader_effect::{ShaderEffectHost, UiShaderEffectJob};
 pub use text_layout_cache::{
     DEFAULT_SHAPED_TEXT_CACHE_CAPACITY, ShapedTextCache, ShapedTextCacheStats,
 };

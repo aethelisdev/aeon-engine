@@ -314,6 +314,12 @@ impl LayerCompositeHost {
         self.layer_surfaces.get(layer_id).map(|s| &s.texture)
     }
 
+    /// Returns the sampled texture bind group for `layer_id` (for shader effect post-processing).
+    #[must_use]
+    pub fn layer_bind_group(&self, layer_id: usize) -> Option<&wgpu::BindGroup> {
+        self.layer_surfaces.get(layer_id).map(|s| &s.bind_group)
+    }
+
     /// Executes Gaussian blur / DropShadow pre-passes and composites the layer onto `exec.dst_view`.
     pub fn execute_job(
         &self,

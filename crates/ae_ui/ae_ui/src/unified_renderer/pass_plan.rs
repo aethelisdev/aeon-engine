@@ -11,7 +11,9 @@ use std::ops::Range;
 use super::backdrop_blur::UiBackdropCapturePlan;
 use super::layer_composite::{UiCompositeSource, UiLayerCompositeJob};
 use super::mask_stack::UiStencilBatchOp;
+use super::paint_effects::{PaintVertex, UiPaintDraw, UiPaintUniforms};
 use super::pipeline::UiPassUniforms;
+use super::shader_effect::UiShaderEffectJob;
 use ae_plugin_api::UiRect;
 use bytemuck::{Pod, Zeroable};
 
@@ -82,6 +84,15 @@ pub enum UiPlanStep {
     DrawSlice(usize),
     /// Execute intermediate blur/filter/mask composition [`UiPassPlan::composite_jobs`]`[index]`.
     CompositeLayer(usize),
+    /// Execute analytical gradient/shadow/glow draws [`UiPassPlan::paint_draws`]`[start..end]`.
+    PaintBatch {
+        /// Starting index inside [`UiPassPlan::paint_draws`].
+        start: usize,
+        /// Exclusive ending index inside [`UiPassPlan::paint_draws`].
+        end: usize,
+    },
+    /// Execute parametric shader effect pass [`UiPassPlan::shader_effect_jobs`]`[index]`.
+    ShaderEffect(usize),
 }
 
 /// Single `wgpu::RenderPass` slice delimited by canvas boundaries, isolated layers, or `BackdropFilter` splits.
@@ -150,6 +161,14 @@ pub struct UiRenderReport {
     pub layer_composite_count: usize,
     /// Number of items skipped cleanly due to degenerate/zero-area scissor intersections.
     pub culled_empty_clip_items: usize,
+    /// Number of analytical `Linear`/`Radial`/`Conic` gradient draw items (panels + text runs).
+    pub gradient_draw_count: usize,
+    /// Number of analytical SDF outer shadow, glow, and inner inset shadow draws.
+    pub shadow_draw_count: usize,
+    /// Number of CPU-tessellated triangles emitted by `UiVectorCanvas` shapes and SVG paths.
+    pub vector_triangle_count: usize,
+    /// Number of isolated `UiShaderEffect` post-process passes scheduled.
+    pub shader_effect_count: usize,
 }
 
 /// Reusable planned GPU frame containing vertices, indices, uniforms, slices, and composite jobs.
@@ -167,6 +186,16 @@ pub struct UiPassPlan {
     pub slices: Vec<UiPassSlice>,
     /// Ordered deferred isolated-layer / soft-mask / filter composite jobs.
     pub composite_jobs: Vec<UiLayerCompositeJob>,
+    /// Analytical gradient/shadow/glow vertex stream consumed by `PaintEffectsHost`.
+    pub paint_vertices: Vec<PaintVertex>,
+    /// Analytical gradient/shadow/glow triangle list index buffer.
+    pub paint_indices: Vec<u32>,
+    /// Dynamic-offset uniform snapshots consumed by `paint_effects.wgsl`.
+    pub paint_uniforms: Vec<UiPaintUniforms>,
+    /// Ordered analytical gradient/shadow/glow draw commands.
+    pub paint_draws: Vec<UiPaintDraw>,
+    /// Ordered parametric GPU shader effect jobs.
+    pub shader_effect_jobs: Vec<UiShaderEffectJob>,
     /// Interleaved frame execution schedule of render slices and layer composites.
     pub steps: Vec<UiPlanStep>,
     /// Number of pooled isolated offscreen surfaces referenced by slices and composite jobs.
@@ -192,6 +221,11 @@ impl UiPassPlan {
         self.batches.clear();
         self.slices.clear();
         self.composite_jobs.clear();
+        self.paint_vertices.clear();
+        self.paint_indices.clear();
+        self.paint_uniforms.clear();
+        self.paint_draws.clear();
+        self.shader_effect_jobs.clear();
         self.steps.clear();
         self.isolated_layer_count = 0;
         self.backdrop_captures.clear();
@@ -372,7 +406,31 @@ impl PassSplitValidator {
                 UiPlanStep::CompositeLayer(id) if id >= plan.composite_jobs.len() => {
                     return Err(PassSplitError::StepReferenceOutOfBounds { step_index });
                 }
+                UiPlanStep::PaintBatch { start, end }
+                    if start > end || end > plan.paint_draws.len() =>
+                {
+                    return Err(PassSplitError::StepReferenceOutOfBounds { step_index });
+                }
+                UiPlanStep::ShaderEffect(id) if id >= plan.shader_effect_jobs.len() => {
+                    return Err(PassSplitError::StepReferenceOutOfBounds { step_index });
+                }
                 _ => {}
+            }
+        }
+        for job in &plan.shader_effect_jobs {
+            if job.source_layer_id >= plan.isolated_layer_count {
+                return Err(PassSplitError::IsolatedLayerOutOfBounds {
+                    layer_index: job.source_layer_id,
+                    layer_count: plan.isolated_layer_count,
+                });
+            }
+            if let Some(dst) = job.dst_layer_id
+                && dst >= plan.isolated_layer_count
+            {
+                return Err(PassSplitError::IsolatedLayerOutOfBounds {
+                    layer_index: dst,
+                    layer_count: plan.isolated_layer_count,
+                });
             }
         }
         let mut stencil_depth: i32 = 0;

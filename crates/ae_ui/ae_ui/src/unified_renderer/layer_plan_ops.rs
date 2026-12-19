@@ -4,7 +4,7 @@
 //! Isolated-layer state management, filter folding, backdrop grading, and affine transform
 //! helpers used by [`super::pass_splitter`] and [`super::mask_layer_planner`].
 
-use ae_plugin_api::{UiFilterOp, UiRect, UiRenderTransform};
+use ae_plugin_api::{UiFilterOp, UiRect, UiRenderTransform, UiShaderEffect};
 use glam::{Affine2, Mat2, Vec2};
 
 use super::backdrop_blur::UiBackdropCapturePlan;
@@ -30,6 +30,7 @@ pub(crate) struct LayerFrameState {
     pub dst_scissor: Option<[u32; 4]>,
     pub dst_stencil_ref: Option<u32>,
     pub soft_mask: Option<SoftAlphaMaskSpec>,
+    pub shader_effect: Option<(UiRect, UiShaderEffect)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -53,6 +54,7 @@ impl Default for LayerFrameState {
             dst_scissor: None,
             dst_stencil_ref: None,
             soft_mask: None,
+            shader_effect: None,
         }
     }
 }
@@ -188,6 +190,7 @@ pub(crate) fn push_layer_frame(
             dst_scissor,
             dst_stencil_ref,
             soft_mask: None,
+            shader_effect: None,
         });
     } else {
         ctx.scratch.layer_stack.push(LayerFrameState {
@@ -200,6 +203,7 @@ pub(crate) fn push_layer_frame(
             dst_scissor: None,
             dst_stencil_ref: None,
             soft_mask: None,
+            shader_effect: None,
         });
     }
 }
@@ -212,7 +216,11 @@ pub(crate) fn pop_layer_frame(ctx: &mut StreamBuildContext<'_, '_>) {
         return;
     };
     if let Some(layer_id) = frame.isolated_id {
-        close_isolated_layer(layer_id, &frame, ctx);
+        if let Some((bounds, effect)) = frame.shader_effect {
+            super::paint_plan_ops::close_shader_effect_layer(layer_id, &frame, bounds, effect, ctx);
+        } else {
+            close_isolated_layer(layer_id, &frame, ctx);
+        }
     }
 }
 
@@ -222,11 +230,7 @@ fn close_isolated_layer(
     ctx: &mut StreamBuildContext<'_, '_>,
 ) {
     flush_pass_slice(ctx);
-    let rendered_any_slice = ctx
-        .out_plan
-        .slices
-        .iter()
-        .any(|s| s.target_layer_id == Some(layer_id));
+    let rendered_any_slice = super::paint_plan_ops::any_step_targets_layer(layer_id, ctx.out_plan);
     if rendered_any_slice {
         let mask_slot = frame.soft_mask.map_or(WHITE_TEXTURE_INDEX, |m| {
             ctx.textures.resolve_index(Some(m.texture_id))
