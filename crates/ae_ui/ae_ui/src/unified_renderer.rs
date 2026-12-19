@@ -10,6 +10,11 @@ pub mod backdrop_blur;
 pub mod frame_snapshot;
 mod glyph_atlas_host;
 pub mod glyph_cache;
+pub mod layer_composite;
+mod layer_composite_gpu;
+mod layer_plan_ops;
+mod mask_layer_planner;
+pub mod mask_stack;
 pub mod msdf_generator;
 pub mod pass_plan;
 pub mod pass_splitter;
@@ -28,13 +33,18 @@ pub use glyph_cache::{
     UiGlyphCacheConfig, UiGlyphCacheStats, UiGlyphQuad, UiGlyphRenderMode, UiInlineIconPlacement,
     select_glyph_render_mode,
 };
+pub use layer_composite::{
+    LayerCompositeHost, UiCompositeSource, UiLayerCompositeJob, UiLayerDropShadow,
+    UiLayerFilterState,
+};
+pub use mask_stack::{MAX_NESTED_SDF_MASKS, UiStencilBatchOp};
 pub use msdf_generator::{MSDF_PX_RANGE, MSDF_REFERENCE_FONT_SIZE, generate_msdf_glyph};
 pub use pass_plan::{
-    PassSplitError, PassSplitValidator, UiDrawBatch, UiPassPlan, UiPassSlice, UiRenderReport,
-    UiVertex,
+    PassSplitError, PassSplitValidator, UiDrawBatch, UiPassPlan, UiPassSlice, UiPlanStep,
+    UiRenderReport, UiVertex,
 };
 pub use pass_splitter::{PassPlanConfig, UiPlanScratch, build_pass_plan};
-pub use pipeline::{UiPassUniforms, UiShaderPipelines};
+pub use pipeline::{UiPassUniforms, UiPipelineVariant, UiShaderPipelines};
 pub use renderer::{UiRenderTargetSpec, UnifiedUiRenderer};
 pub use text_layout_cache::{
     DEFAULT_SHAPED_TEXT_CACHE_CAPACITY, ShapedTextCache, ShapedTextCacheStats,

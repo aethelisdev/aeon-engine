@@ -4,7 +4,7 @@
 //! WGPU render pipeline cache and bind-group layouts for [`super::renderer::UnifiedUiRenderer`].
 //!
 //! Compiles the unified premultiplied-alpha SDF and textured/glyph WGSL shader once and caches
-//! target-format / depth-test pipeline variants cleanly without runtime lock contention.
+//! target-format / depth-test / stencil-role pipeline variants cleanly without runtime lock contention.
 
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -13,24 +13,49 @@ use bytemuck::{Pod, Zeroable};
 
 use super::pass_plan::UiVertex;
 
-/// Uniform payload bound at `@group(0) @binding(0)` for each render pass slice.
+/// Pipeline rasterizer and depth/stencil attachment configuration variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiPipelineVariant {
+    /// Standard screen-space overlay without hardware depth/stencil attachment.
+    Overlay,
+    /// 3D `WorldSpace` pass using read-only `Depth32Float` depth testing.
+    WorldDepth,
+    /// Stencil-backed overlay color draw comparing `stencil == stencil_ref` (`Keep`).
+    OverlayStencilDraw,
+    /// Stencil-backed overlay color draw passing everywhere (`Always`, used when `stencil_ref == 0`).
+    OverlayStencilDrawUnmasked,
+    /// Stencil mask push pass (`ColorWrites::empty()`, `CompareFunction::Equal`, `IncrementClamp`).
+    OverlayStencilPush,
+    /// Stencil mask pop pass (`ColorWrites::empty()`, `CompareFunction::Equal`, `DecrementClamp`).
+    OverlayStencilPop,
+}
+
+/// Uniform payload bound at `@group(0) @binding(0)` via dynamic offsets for each draw batch.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct UiPassUniforms {
     /// Column-major 4x4 projection/world matrix transforming UI vertices to clip space.
     pub view_proj: [[f32; 4]; 4],
+    /// Inverse 2D affine rows `(a, b, tx, 0)` mapping logical positions into mask-local coords.
+    pub mask_inv_row0: [[f32; 4]; 4],
+    /// Inverse 2D affine rows `(c, d, ty, 0)` mapping logical positions into mask-local coords.
+    pub mask_inv_row1: [[f32; 4]; 4],
+    /// Per-mask `[half_w, half_h, corner_radius, kind]` (`0` Rect, `1` RoundedRect, `2` Circle).
+    pub mask_shape: [[f32; 4]; 4],
+    /// `[active_sdf_count, alpha_threshold, inverted_flag, mode_flag]` (`0` Color, `1` StencilSdf, `2` StencilAlphaTex).
+    pub mask_meta: [f32; 4],
 }
 
-/// Caches compiled `wgpu::RenderPipeline` variants per `(TextureFormat, depth_test)` pair.
+/// Caches compiled `wgpu::RenderPipeline` variants per `(TextureFormat, UiPipelineVariant)` pair.
 ///
-/// Owns both bind-group layouts (dynamic-offset slice uniforms at group 0 and sampled texture
+/// Owns both bind-group layouts (dynamic-offset batch uniforms at group 0 and sampled texture
 /// slots at group 1) so texture registries and renderers share matching layout contracts.
 pub struct UiShaderPipelines {
     uniform_bind_group_layout: wgpu::BindGroupLayout,
     texture_bind_group_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     shader_module: wgpu::ShaderModule,
-    pipelines: HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>,
+    pipelines: HashMap<(wgpu::TextureFormat, UiPipelineVariant), wgpu::RenderPipeline>,
 }
 
 impl UiShaderPipelines {
@@ -43,7 +68,7 @@ impl UiShaderPipelines {
                 label: Some("ae_ui_pass_uniform_bgl"),
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: true,
@@ -95,7 +120,7 @@ impl UiShaderPipelines {
             texture_bind_group_layout,
             pipeline_layout,
             shader_module,
-            pipelines: HashMap::with_capacity(4),
+            pipelines: HashMap::with_capacity(8),
         }
     }
 
@@ -111,14 +136,14 @@ impl UiShaderPipelines {
         &self.texture_bind_group_layout
     }
 
-    /// Ensures a pipeline exists for `(color_format, depth_test)` prior to opening render passes.
-    pub fn ensure_pipeline(
+    /// Ensures a specific [`UiPipelineVariant`] exists for `color_format` prior to encoding.
+    pub fn ensure_variant(
         &mut self,
         device: &wgpu::Device,
         color_format: wgpu::TextureFormat,
-        depth_test: bool,
+        variant: UiPipelineVariant,
     ) {
-        let key = (color_format, depth_test);
+        let key = (color_format, variant);
         if self.pipelines.contains_key(&key) {
             return;
         }
@@ -127,19 +152,54 @@ impl UiShaderPipelines {
             &self.pipeline_layout,
             &self.shader_module,
             color_format,
-            depth_test,
+            variant,
         );
         self.pipelines.insert(key, pipeline);
     }
 
-    /// Retrieves a previously compiled pipeline matching `(color_format, depth_test)`.
+    /// Ensures overlay or world-depth pipeline compatibility (delegates to [`Self::ensure_variant`]).
+    pub fn ensure_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_test: bool,
+    ) {
+        self.ensure_variant(
+            device,
+            color_format,
+            if depth_test {
+                UiPipelineVariant::WorldDepth
+            } else {
+                UiPipelineVariant::Overlay
+            },
+        );
+    }
+
+    /// Retrieves a compiled pipeline matching `(color_format, variant)`.
+    #[must_use]
+    pub fn get_variant(
+        &self,
+        color_format: wgpu::TextureFormat,
+        variant: UiPipelineVariant,
+    ) -> Option<&wgpu::RenderPipeline> {
+        self.pipelines.get(&(color_format, variant))
+    }
+
+    /// Retrieves overlay or world-depth pipeline for legacy callers.
     #[must_use]
     pub fn get(
         &self,
         color_format: wgpu::TextureFormat,
         depth_test: bool,
     ) -> Option<&wgpu::RenderPipeline> {
-        self.pipelines.get(&(color_format, depth_test))
+        self.get_variant(
+            color_format,
+            if depth_test {
+                UiPipelineVariant::WorldDepth
+            } else {
+                UiPipelineVariant::Overlay
+            },
+        )
     }
 }
 
@@ -148,14 +208,25 @@ fn build_pipeline(
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     color_format: wgpu::TextureFormat,
-    depth_test: bool,
+    variant: UiPipelineVariant,
 ) -> wgpu::RenderPipeline {
+    let write_mask = match variant {
+        UiPipelineVariant::OverlayStencilPush | UiPipelineVariant::OverlayStencilPop => {
+            wgpu::ColorWrites::empty()
+        }
+        _ => wgpu::ColorWrites::ALL,
+    };
+    let label = match variant {
+        UiPipelineVariant::Overlay => "ae_ui_unified_overlay_pipeline",
+        UiPipelineVariant::WorldDepth => "ae_ui_unified_world_pipeline",
+        UiPipelineVariant::OverlayStencilDraw => "ae_ui_unified_stencil_draw_pipeline",
+        UiPipelineVariant::OverlayStencilDrawUnmasked => "ae_ui_unified_stencil_always_pipeline",
+        UiPipelineVariant::OverlayStencilPush => "ae_ui_unified_stencil_push_pipeline",
+        UiPipelineVariant::OverlayStencilPop => "ae_ui_unified_stencil_pop_pipeline",
+    };
+
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(if depth_test {
-            "ae_ui_unified_world_pipeline"
-        } else {
-            "ae_ui_unified_overlay_pipeline"
-        }),
+        label: Some(label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
@@ -169,7 +240,7 @@ fn build_pipeline(
             targets: &[Some(wgpu::ColorTargetState {
                 format: color_format,
                 blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
+                write_mask,
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         }),
@@ -182,13 +253,7 @@ fn build_pipeline(
             polygon_mode: wgpu::PolygonMode::Fill,
             conservative: false,
         },
-        depth_stencil: depth_test.then_some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        depth_stencil: depth_stencil_state(variant),
         multisample: wgpu::MultisampleState {
             count: 1,
             mask: !0,
@@ -196,5 +261,131 @@ fn build_pipeline(
         },
         multiview_mask: None,
         cache: None,
+    })
+}
+
+fn depth_stencil_state(variant: UiPipelineVariant) -> Option<wgpu::DepthStencilState> {
+    match variant {
+        UiPipelineVariant::Overlay => None,
+        UiPipelineVariant::WorldDepth => Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        UiPipelineVariant::OverlayStencilDraw
+        | UiPipelineVariant::OverlayStencilDrawUnmasked
+        | UiPipelineVariant::OverlayStencilPush
+        | UiPipelineVariant::OverlayStencilPop => {
+            let (compare, pass_op) = match variant {
+                UiPipelineVariant::OverlayStencilDraw => {
+                    (wgpu::CompareFunction::Equal, wgpu::StencilOperation::Keep)
+                }
+                UiPipelineVariant::OverlayStencilDrawUnmasked => {
+                    (wgpu::CompareFunction::Always, wgpu::StencilOperation::Keep)
+                }
+                UiPipelineVariant::OverlayStencilPush => (
+                    wgpu::CompareFunction::Equal,
+                    wgpu::StencilOperation::IncrementClamp,
+                ),
+                UiPipelineVariant::OverlayStencilPop => (
+                    wgpu::CompareFunction::Equal,
+                    wgpu::StencilOperation::DecrementClamp,
+                ),
+                _ => (wgpu::CompareFunction::Always, wgpu::StencilOperation::Keep),
+            };
+            let face = wgpu::StencilFaceState {
+                compare,
+                fail_op: wgpu::StencilOperation::Keep,
+                depth_fail_op: wgpu::StencilOperation::Keep,
+                pass_op,
+            };
+            Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth24PlusStencil8,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState {
+                    front: face,
+                    back: face,
+                    read_mask: 0xff,
+                    write_mask: 0xff,
+                },
+                bias: wgpu::DepthBiasState::default(),
+            })
+        }
+    }
+}
+
+pub(crate) struct StencilSurface {
+    pub _texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+}
+
+pub(crate) fn create_stencil_surface(device: &wgpu::Device, extent: [u32; 2]) -> StencilSurface {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ae_ui_depth24_stencil8"),
+        size: wgpu::Extent3d {
+            width: extent[0].max(1),
+            height: extent[1].max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth24PlusStencil8,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    StencilSurface {
+        _texture: texture,
+        view,
+    }
+}
+
+pub(crate) const fn align_up(value: u32, align: u32) -> u32 {
+    if align == 0 {
+        return value;
+    }
+    let rem = value % align;
+    if rem == 0 {
+        value
+    } else {
+        value.saturating_add(align - rem)
+    }
+}
+
+pub(crate) fn create_gpu_buffer(
+    device: &wgpu::Device,
+    label: &str,
+    size: u64,
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: size.max(64),
+        usage,
+        mapped_at_creation: false,
+    })
+}
+
+pub(crate) fn create_uniform_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    let min_size = NonZeroU64::new(std::mem::size_of::<UiPassUniforms>() as u64);
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("ae_ui_pass_uniform_bg"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: min_size,
+            }),
+        }],
     })
 }

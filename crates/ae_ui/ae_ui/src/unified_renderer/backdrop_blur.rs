@@ -45,6 +45,8 @@ struct BlurCaptureSlot {
     down_levels: [MipLevelSurface; 3],
     up_mid: MipLevelSurface,
     up_final: MipLevelSurface,
+    has_blur: bool,
+    step_range: std::ops::Range<usize>,
 }
 
 struct CaptureStep {
@@ -152,12 +154,16 @@ impl UiBackdropBlurHost {
         }
     }
 
-    /// Returns the `@group(1)` bind group of the final half-res blurred output for `capture_index`.
+    /// Returns the `@group(1)` bind group of the blurred (or unblurred copy when radius is 0) output.
     #[must_use]
     pub fn capture_bind_group(&self, capture_index: usize) -> Option<&wgpu::BindGroup> {
-        self.captures
-            .get(capture_index)
-            .map(|c| &c.up_final.src_bind_group)
+        self.captures.get(capture_index).map(|c| {
+            if c.has_blur {
+                &c.up_final.src_bind_group
+            } else {
+                &c.full_copy_bind_group
+            }
+        })
     }
 
     /// Ensures pipelines and pyramid textures exist for all planned captures matching `(format, extent)`.
@@ -173,7 +179,7 @@ impl UiBackdropBlurHost {
         iterations: u32,
     ) -> usize {
         self.step_plan.clear();
-        if captures.is_empty() || iterations == 0 {
+        if captures.is_empty() {
             return 0;
         }
         let safe_extent = [extent[0].max(2), extent[1].max(2)];
@@ -202,9 +208,16 @@ impl UiBackdropBlurHost {
 
         let clamped_iters = iterations.clamp(1, 3) as usize;
         for cap in captures {
-            let slot = &self.captures[cap.capture_index];
-            let radius_norm = (cap.max_effective_radius / 12.0).clamp(0.5, 4.0);
-            append_capture_steps(slot, clamped_iters, radius_norm, &mut self.step_plan);
+            let slot = &mut self.captures[cap.capture_index];
+            let step_start = self.step_plan.len();
+            if cap.max_effective_radius > 0.0 && iterations > 0 {
+                let radius_norm = (cap.max_effective_radius / 12.0).clamp(0.5, 4.0);
+                append_capture_steps(slot, clamped_iters, radius_norm, &mut self.step_plan);
+                slot.has_blur = true;
+            } else {
+                slot.has_blur = false;
+            }
+            slot.step_range = step_start..self.step_plan.len();
         }
 
         self.upload_uniform_steps(device, queue);
@@ -218,7 +231,7 @@ impl UiBackdropBlurHost {
         src_texture: &wgpu::Texture,
         format: wgpu::TextureFormat,
         capture_index: usize,
-        iterations: u32,
+        _iterations: u32,
     ) {
         let Some(slot) = self.captures.get(capture_index) else {
             return;
@@ -250,9 +263,8 @@ impl UiBackdropBlurHost {
             },
         );
 
-        let per_cap = steps_per_capture(iterations.clamp(1, 3) as usize);
-        let start = capture_index * per_cap;
-        let end = (start + per_cap).min(self.step_plan.len());
+        let start = slot.step_range.start;
+        let end = slot.step_range.end.min(self.step_plan.len());
         for (step_idx, step) in self.step_plan[start..end].iter().enumerate() {
             let global_step = start + step_idx;
             let dyn_offset = (global_step as u32).saturating_mul(self.uniform_stride);
@@ -345,14 +357,6 @@ impl UiBackdropBlurHost {
                 create_uniform_bg(device, &self.uniform_bgl, &self.uniform_buffer);
         }
         queue.write_buffer(&self.uniform_buffer, 0, &self.uniform_staging);
-    }
-}
-
-const fn steps_per_capture(iters: usize) -> usize {
-    match iters {
-        1 => 2,
-        2 => 4,
-        _ => 5,
     }
 }
 
@@ -473,6 +477,8 @@ fn create_capture_slot(
             e1,
             "ae_ui_blur_u_final",
         ),
+        has_blur: false,
+        step_range: 0..0,
     }
 }
 

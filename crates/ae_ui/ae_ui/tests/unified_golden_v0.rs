@@ -401,10 +401,7 @@ fn golden_v0_unified_z_order_text_inline_icon_clip_and_overlap() {
     // Clipped red stripe extending past right clip edge (must be scissored out after x >= 150).
     stream.items.push(ResolvedUiDrawItem::PushClip {
         node_bits: 4,
-        clip: ResolvedUiClipRect {
-            rect: UiRect::new(20.0, 104.0, 150.0, 120.0),
-            corner_radius: 0.0,
-        },
+        clip: ResolvedUiClipRect::rect_only(UiRect::new(20.0, 104.0, 150.0, 120.0)),
     });
     stream.items.push(solid_quad_item(
         5,
@@ -632,6 +629,7 @@ fn golden_v0_world_space_depth_culling_and_negative_nan_resilience() {
             shear: [0.0, 0.0],
             pivot: [0.5, 0.5],
         },
+        filters: Vec::new(),
     });
     occluded_stream.items.push(solid_quad_item(
         2,

@@ -4,36 +4,43 @@
 //! Unified draw-stream compiler translating per-canvas items into [`UiPassPlan`] slices.
 //!
 //! Performs single-pass Z-ordered vertex generation, affine transform stack propagation around
-//! each layer's local pivot, physical scissor stack intersection, batch merging across shared
-//! textures and scissor rectangles, and `LoadOp::Load` pass splitting on `BackdropFilter`.
+//! each layer's local pivot, nested SDF (`MAX_NESTED_SDF_MASKS = 4`) + hardware `stencil_ref`
+//! clipping, isolated intermediate layer planning, and `LoadOp::Load` pass splitting.
 
-use ae_plugin_api::{UiRect, UiRenderTransform};
+use ae_plugin_api::UiRect;
+use ae_ui_core::UiQualityProfile;
 use ae_ui_reactive::{
     ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle,
 };
-use glam::{Affine2, Mat2, Vec2};
+use glam::{Affine2, Vec2};
 
-use super::backdrop_blur::UiBackdropCapturePlan;
 use super::frame_snapshot::UiFrameSnapshot;
 use super::glyph_cache::{TextRunShapeSpec, UiGlyphAtlasCache, UiGlyphQuad, UiInlineIconPlacement};
-use super::pass_plan::{UiDrawBatch, UiPassPlan, UiPassSlice, UiVertex};
+use super::layer_plan_ops::{
+    LayerFrameState, current_layer_xform_alpha, pop_layer_frame, push_layer_frame,
+    transformed_aabb, trigger_backdrop_filter,
+};
+use super::mask_layer_planner::{
+    active_scissor_or_culled, active_stencil_draw_op, ensure_active_color_uniform,
+    flush_pass_slice, pop_clip_mask, push_clip_mask,
+};
+use super::mask_stack::{
+    ClipFrameAction, ScissorClipState, SdfMaskSlot, StencilMaskFrame, UiStencilBatchOp,
+    matrix_has_rotation_or_skew,
+};
+use super::pass_plan::{UiDrawBatch, UiPassPlan, UiVertex};
 use super::texture_registry::{UiTextureFrameSnapshot, WHITE_TEXTURE_INDEX};
-use ae_ui_core::UiQualityProfile;
 
 /// Scratch vectors reused across pass-plan builds to avoid per-frame allocations.
 #[derive(Debug, Default)]
 pub struct UiPlanScratch {
-    glyphs: Vec<UiGlyphQuad>,
-    icons: Vec<UiInlineIconPlacement>,
-    layer_stack: Vec<(Affine2, f32)>,
-    clip_stack: Vec<ClipState>,
-    opaque_rects_since_capture: Vec<UiRect>,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum ClipState {
-    Active([u32; 4]),
-    Empty,
+    pub(crate) glyphs: Vec<UiGlyphQuad>,
+    pub(crate) icons: Vec<UiInlineIconPlacement>,
+    pub(crate) layer_stack: Vec<LayerFrameState>,
+    pub(crate) clip_stack: Vec<(ScissorClipState, ClipFrameAction)>,
+    pub(crate) sdf_masks: Vec<SdfMaskSlot>,
+    pub(crate) stencil_stack: Vec<StencilMaskFrame>,
+    pub(crate) opaque_rects_since_capture: Vec<UiRect>,
 }
 
 /// Configuration controlling pass-plan compilation over a [`UiFrameSnapshot`].
@@ -45,15 +52,15 @@ pub struct PassPlanConfig {
     pub scale_factor: f32,
     /// When `true`, the first pass slice uses `LoadOp::Clear`; all split slices use `LoadOp::Load`.
     pub clear_first_pass: bool,
-    /// Active UI quality profile governing `BackdropBlur` downsample depth and shadow tiers.
+    /// Active UI quality profile governing `BackdropBlur`, filters, shadows, and isolated layers.
     pub quality_profile: UiQualityProfile,
 }
 
 /// Compiles all canvases in `snapshot` into a unified, Z-ordered [`UiPassPlan`].
 ///
-/// Shapes text runs through `glyph_cache`, intersects nested `PushClip`/`PopClip` regions against
-/// the physical target extent, accumulates affine transforms + opacity across `PushLayer`/`PopLayer`,
-/// and splits render passes cleanly across `BackdropFilter` items.
+/// Shapes text runs through `glyph_cache`, tracks analytical SDF + hardware stencil masks,
+/// routes isolated/filtered subtrees into pooled intermediate layers, and splits render passes
+/// cleanly across `BackdropFilter` and composite boundaries.
 pub fn build_pass_plan(
     snapshot: &UiFrameSnapshot,
     textures: &UiTextureFrameSnapshot,
@@ -98,23 +105,26 @@ struct CanvasCompileSpec<'a> {
     first_slice_clears: bool,
 }
 
-struct StreamBuildContext<'a, 'g> {
-    canvas_index: usize,
-    view_proj_cols: [[f32; 4]; 4],
-    depth_test: bool,
-    use_scissor: bool,
-    textures: &'a UiTextureFrameSnapshot,
-    glyph_cache: Option<&'g mut UiGlyphAtlasCache>,
-    scratch: &'a mut UiPlanScratch,
-    out_plan: &'a mut UiPassPlan,
-    quality_profile: UiQualityProfile,
-    active_slice_start: usize,
-    active_backdrop_capture: Option<usize>,
-    next_clear_on_load: bool,
-    next_after_backdrop: bool,
-    next_backdrop_rect: Option<UiRect>,
-    next_backdrop_blur: f32,
-    next_trigger_backdrop_capture: Option<usize>,
+pub(crate) struct StreamBuildContext<'a, 'g> {
+    pub canvas_index: usize,
+    pub view_proj_cols: [[f32; 4]; 4],
+    pub depth_test: bool,
+    pub use_scissor: bool,
+    pub textures: &'a UiTextureFrameSnapshot,
+    pub glyph_cache: Option<&'g mut UiGlyphAtlasCache>,
+    pub scratch: &'a mut UiPlanScratch,
+    pub out_plan: &'a mut UiPassPlan,
+    pub quality_profile: UiQualityProfile,
+    pub active_slice_start: usize,
+    pub active_layer_id: Option<usize>,
+    pub active_slice_uses_stencil: bool,
+    pub cached_color_uniform: Option<(u32, usize)>,
+    pub active_backdrop_capture: Option<usize>,
+    pub next_clear_on_load: bool,
+    pub next_after_backdrop: bool,
+    pub next_backdrop_rect: Option<UiRect>,
+    pub next_backdrop_blur: f32,
+    pub next_trigger_backdrop_capture: Option<usize>,
 }
 
 fn compile_canvas_stream(
@@ -129,8 +139,10 @@ fn compile_canvas_stream(
         return;
     }
     scratch.layer_stack.clear();
-    scratch.layer_stack.push((Affine2::IDENTITY, 1.0));
+    scratch.layer_stack.push(LayerFrameState::default());
     scratch.clip_stack.clear();
+    scratch.sdf_masks.clear();
+    scratch.stencil_stack.clear();
     scratch.opaque_rects_since_capture.clear();
 
     let active_slice_start = out_plan.batches.len();
@@ -145,6 +157,9 @@ fn compile_canvas_stream(
         out_plan,
         quality_profile,
         active_slice_start,
+        active_layer_id: None,
+        active_slice_uses_stencil: false,
+        cached_color_uniform: None,
         active_backdrop_capture: None,
         next_clear_on_load: spec.first_slice_clears,
         next_after_backdrop: false,
@@ -156,234 +171,86 @@ fn compile_canvas_stream(
     for item in &spec.stream.items {
         process_draw_item(item, &mut ctx);
     }
+    while !ctx.scratch.clip_stack.is_empty() {
+        pop_clip_mask(&mut ctx);
+    }
+    while ctx.scratch.layer_stack.len() > 1 {
+        pop_layer_frame(&mut ctx);
+    }
     flush_pass_slice(&mut ctx);
 }
 
 fn process_draw_item(item: &ResolvedUiDrawItem, ctx: &mut StreamBuildContext<'_, '_>) {
     match item {
-        ResolvedUiDrawItem::PushClip { clip, .. } => push_clip(clip.rect, ctx),
-        ResolvedUiDrawItem::PopClip => {
-            let _ = ctx.scratch.clip_stack.pop();
-        }
+        ResolvedUiDrawItem::PushClip { clip, .. } => push_clip_mask(*clip, ctx),
+        ResolvedUiDrawItem::PopClip => pop_clip_mask(ctx),
         ResolvedUiDrawItem::PushLayer {
             transform,
             alpha,
             bounds,
+            isolated,
+            filters,
             ..
-        } => push_layer(transform, *alpha, *bounds, ctx),
-        ResolvedUiDrawItem::PopLayer => {
-            if ctx.scratch.layer_stack.len() > 1 {
-                ctx.scratch.layer_stack.pop();
-            }
-        }
+        } => push_layer_frame(transform, *alpha, *bounds, *isolated, filters, ctx),
+        ResolvedUiDrawItem::PopLayer => pop_layer_frame(ctx),
         ResolvedUiDrawItem::BackdropFilter {
             rect,
             corner_radius,
             blur_radius,
             ..
-        } => process_backdrop_filter(*rect, *corner_radius, *blur_radius, ctx),
+        } => trigger_backdrop_filter(*rect, *corner_radius, *blur_radius, ctx),
         ResolvedUiDrawItem::Quad { quad, .. } => emit_quad_item(quad, ctx),
         ResolvedUiDrawItem::Triangle { triangle, .. } => emit_triangle_item(triangle, ctx),
         ResolvedUiDrawItem::TextRun { run, .. } => emit_text_run_item(run, ctx),
     }
 }
 
-fn process_backdrop_filter(
-    rect: UiRect,
-    corner_radius: f32,
-    blur_radius: f32,
-    ctx: &mut StreamBuildContext<'_, '_>,
-) {
-    let effective_blur = ctx.quality_profile.resolve_blur_radius(blur_radius);
-    if effective_blur <= 0.0 {
-        ctx.out_plan.report.culled_low_tier_blurs += 1;
-        return;
-    }
-    let Ok(scissor) = active_scissor_or_culled(ctx) else {
-        return;
-    };
-    let (xform, layer_alpha) = current_layer(ctx);
-    let filter_aabb = transformed_aabb(xform, rect);
-    let filter_rect = UiRect::new(
-        filter_aabb[0],
-        filter_aabb[1],
-        filter_aabb[2],
-        filter_aabb[3],
-    );
+pub(crate) struct BackdropQuadSpec {
+    pub rect: UiRect,
+    pub corner_radius: f32,
+    pub layer_alpha: f32,
+    pub logical_extent: [f32; 2],
+    pub xform: Affine2,
+    pub capture_id: usize,
+    pub scissor: Option<[u32; 4]>,
+}
 
-    let reusable_cap = ctx.active_backdrop_capture.filter(|_| {
-        !ctx.scratch
-            .opaque_rects_since_capture
-            .iter()
-            .any(|opaque| rects_overlap(*opaque, filter_rect))
-    });
-
-    let capture_id = if let Some(existing_id) = reusable_cap {
-        ctx.out_plan.report.shared_backdrop_reuses += 1;
-        if let Some(cap) = ctx.out_plan.backdrop_captures.get_mut(existing_id) {
-            cap.max_effective_radius = cap.max_effective_radius.max(effective_blur);
-        }
-        existing_id
-    } else {
-        flush_pass_slice(ctx);
-        let new_id = ctx.out_plan.backdrop_captures.len();
-        ctx.out_plan.backdrop_captures.push(UiBackdropCapturePlan {
-            capture_index: new_id,
-            max_effective_radius: effective_blur,
-        });
-        ctx.scratch.opaque_rects_since_capture.clear();
-        ctx.active_backdrop_capture = Some(new_id);
-        ctx.out_plan.report.backdrop_split_count += 1;
-        ctx.out_plan.report.backdrop_capture_count += 1;
-        ctx.next_clear_on_load = false;
-        ctx.next_after_backdrop = true;
-        ctx.next_backdrop_rect = Some(rect);
-        ctx.next_backdrop_blur = effective_blur;
-        ctx.next_trigger_backdrop_capture = Some(new_id);
-        new_id
-    };
-
-    if rect.width() <= 0.0 || rect.height() <= 0.0 || layer_alpha <= 0.0005 {
-        return;
-    }
-    let scale = ctx.out_plan.scale_factor;
-    let logical_extent = [
-        (ctx.out_plan.target_size[0] as f32 / scale).max(1.0),
-        (ctx.out_plan.target_size[1] as f32 / scale).max(1.0),
-    ];
+pub(crate) fn emit_backdrop_quad(spec: BackdropQuadSpec, ctx: &mut StreamBuildContext<'_, '_>) {
+    let uniform_index = ensure_active_color_uniform(ctx);
+    let stencil_op = active_stencil_draw_op(ctx);
+    let sdf_active = !ctx.scratch.sdf_masks.is_empty();
     push_textured_rect_verts(
         RectEmitSpec {
-            rect,
+            rect: spec.rect,
             uv: [0.0, 0.0, 1.0, 1.0],
-            color: [1.0, 1.0, 1.0, layer_alpha],
+            color: [1.0, 1.0, 1.0, spec.layer_alpha],
             border_color: [0.0; 4],
             mode: RectSdfMode::Panel {
-                corner_radius: corner_radius.max(0.0),
+                corner_radius: spec.corner_radius.max(0.0),
                 border_width: 0.0,
             },
-            screen_space_uv_extent: Some(logical_extent),
+            screen_space_uv_extent: Some(spec.logical_extent),
         },
-        xform,
+        spec.xform,
         RectTarget {
             canvas_index: ctx.canvas_index,
             texture_index: WHITE_TEXTURE_INDEX,
-            backdrop_capture_id: Some(capture_id),
-            scissor,
+            uniform_index,
+            stencil_op,
+            sdf_active,
+            backdrop_capture_id: Some(spec.capture_id),
+            scissor: spec.scissor,
             slice_start: ctx.active_slice_start,
         },
         ctx.out_plan,
     );
 }
 
-fn rects_overlap(a: UiRect, b: UiRect) -> bool {
-    a.min_x < b.max_x && a.max_x > b.min_x && a.min_y < b.max_y && a.max_y > b.min_y
-}
-
-fn flush_pass_slice(ctx: &mut StreamBuildContext<'_, '_>) {
-    let end = ctx.out_plan.batches.len();
-    if end > ctx.active_slice_start {
-        ctx.out_plan.slices.push(UiPassSlice {
-            canvas_index: ctx.canvas_index,
-            view_proj_cols: ctx.view_proj_cols,
-            depth_test: ctx.depth_test,
-            clear_on_load: ctx.next_clear_on_load,
-            after_backdrop_filter: ctx.next_after_backdrop,
-            backdrop_rect: ctx.next_backdrop_rect,
-            backdrop_blur_radius: ctx.next_backdrop_blur,
-            trigger_backdrop_capture: ctx.next_trigger_backdrop_capture,
-            batch_range: ctx.active_slice_start..end,
-        });
-        ctx.active_slice_start = end;
-        ctx.next_clear_on_load = false;
-        ctx.next_after_backdrop = false;
-        ctx.next_trigger_backdrop_capture = None;
-    }
-}
-
-fn current_layer(ctx: &StreamBuildContext<'_, '_>) -> (Affine2, f32) {
-    ctx.scratch
-        .layer_stack
-        .last()
-        .copied()
-        .unwrap_or((Affine2::IDENTITY, 1.0))
-}
-
-fn push_layer(
-    transform: &UiRenderTransform,
-    opacity: f32,
-    bounds: UiRect,
-    ctx: &mut StreamBuildContext<'_, '_>,
-) {
-    let (parent_xform, parent_alpha) = current_layer(ctx);
-    let safe_alpha = if opacity.is_finite() {
-        opacity.clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    let local = affine_from_render_transform(transform, bounds);
-    ctx.scratch
-        .layer_stack
-        .push((parent_xform * local, parent_alpha * safe_alpha));
-}
-
-fn push_clip(rect: UiRect, ctx: &mut StreamBuildContext<'_, '_>) {
-    if !ctx.use_scissor {
-        return;
-    }
-    let parent_clip = ctx.scratch.clip_stack.last().copied();
-    if matches!(parent_clip, Some(ClipState::Empty)) {
-        ctx.scratch.clip_stack.push(ClipState::Empty);
-        return;
-    }
-    let (xform, _) = current_layer(ctx);
-    let [tw, th] = ctx.out_plan.target_size;
-    let scale = ctx.out_plan.scale_factor;
-    let aabb = transformed_aabb(xform, rect);
-    let min_x = (aabb[0] * scale).floor().max(0.0) as u32;
-    let min_y = (aabb[1] * scale).floor().max(0.0) as u32;
-    let max_x = (aabb[2] * scale).ceil().clamp(0.0, tw as f32) as u32;
-    let max_y = (aabb[3] * scale).ceil().clamp(0.0, th as f32) as u32;
-    let (p_left, p_top, p_right, p_bottom) = match parent_clip {
-        Some(ClipState::Active([px, py, pw, ph])) => (px, py, px + pw, py + ph),
-        _ => (0, 0, tw, th),
-    };
-    let left = min_x.max(p_left);
-    let top = min_y.max(p_top);
-    let right = max_x.min(p_right);
-    let bottom = max_y.min(p_bottom);
-    if right <= left || bottom <= top {
-        ctx.scratch.clip_stack.push(ClipState::Empty);
-    } else {
-        ctx.scratch
-            .clip_stack
-            .push(ClipState::Active([left, top, right - left, bottom - top]));
-    }
-}
-
-fn active_scissor_or_culled(ctx: &mut StreamBuildContext<'_, '_>) -> Result<Option<[u32; 4]>, ()> {
-    if !ctx.use_scissor {
-        return Ok(None);
-    }
-    match ctx.scratch.clip_stack.last().copied() {
-        Some(ClipState::Empty) => {
-            ctx.out_plan.report.culled_empty_clip_items += 1;
-            Err(())
-        }
-        Some(ClipState::Active(rect)) => Ok(Some(rect)),
-        None => Ok(Some([
-            0,
-            0,
-            ctx.out_plan.target_size[0],
-            ctx.out_plan.target_size[1],
-        ])),
-    }
-}
-
 fn emit_quad_item(quad: &ResolvedUiQuad, ctx: &mut StreamBuildContext<'_, '_>) {
     let Ok(scissor) = active_scissor_or_culled(ctx) else {
         return;
     };
-    let (xform, layer_alpha) = current_layer(ctx);
+    let (xform, layer_alpha) = current_layer_xform_alpha(ctx);
     let alpha = layer_alpha * quad.color[3].clamp(0.0, 1.0);
     let border_alpha = layer_alpha * quad.border_color[3].clamp(0.0, 1.0);
     if alpha <= 0.0005 && (quad.border_width <= 0.0 || border_alpha <= 0.0005) {
@@ -402,6 +269,9 @@ fn emit_quad_item(quad: &ResolvedUiQuad, ctx: &mut StreamBuildContext<'_, '_>) {
             box_bounds[3],
         ));
     }
+    let uniform_index = ensure_active_color_uniform(ctx);
+    let stencil_op = active_stencil_draw_op(ctx);
+    let sdf_active = !ctx.scratch.sdf_masks.is_empty();
     push_textured_rect_verts(
         RectEmitSpec {
             rect: quad.rect,
@@ -423,6 +293,9 @@ fn emit_quad_item(quad: &ResolvedUiQuad, ctx: &mut StreamBuildContext<'_, '_>) {
         RectTarget {
             canvas_index: ctx.canvas_index,
             texture_index,
+            uniform_index,
+            stencil_op,
+            sdf_active,
             backdrop_capture_id: None,
             scissor,
             slice_start: ctx.active_slice_start,
@@ -436,13 +309,16 @@ fn emit_triangle_item(tri: &ResolvedUiTriangle, ctx: &mut StreamBuildContext<'_,
     let Ok(scissor) = active_scissor_or_culled(ctx) else {
         return;
     };
-    let (xform, layer_alpha) = current_layer(ctx);
+    let (xform, layer_alpha) = current_layer_xform_alpha(ctx);
     let alpha = layer_alpha * tri.color[3].clamp(0.0, 1.0);
     if alpha <= 0.0005 {
         return;
     }
     let color = [tri.color[0], tri.color[1], tri.color[2], alpha];
     let texture_index = ctx.textures.resolve_index(tri.texture_id);
+    let uniform_index = ensure_active_color_uniform(ctx);
+    let stencil_op = active_stencil_draw_op(ctx);
+    let sdf_active = !ctx.scratch.sdf_masks.is_empty();
     let base_vertex = ctx.out_plan.vertices.len() as u32;
     let index_start = ctx.out_plan.indices.len() as u32;
     for (p, uv) in tri.positions.iter().zip(tri.uvs.iter()) {
@@ -466,6 +342,9 @@ fn emit_triangle_item(tri: &ResolvedUiTriangle, ctx: &mut StreamBuildContext<'_,
             slice_start: ctx.active_slice_start,
             canvas_index: ctx.canvas_index,
             texture_index,
+            uniform_index,
+            stencil_op,
+            sdf_active,
             backdrop_capture_id: None,
             scissor_rect: scissor,
             index_start,
@@ -479,7 +358,7 @@ fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, 
     let Ok(scissor) = active_scissor_or_culled(ctx) else {
         return;
     };
-    let (xform, layer_alpha) = current_layer(ctx);
+    let (xform, layer_alpha) = current_layer_xform_alpha(ctx);
     ctx.out_plan.report.text_run_count += 1;
     let Some(cache) = ctx.glyph_cache.as_deref_mut() else {
         return;
@@ -498,6 +377,9 @@ fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, 
         &mut ctx.scratch.glyphs,
         &mut ctx.scratch.icons,
     );
+    let uniform_index = ensure_active_color_uniform(ctx);
+    let stencil_op = active_stencil_draw_op(ctx);
+    let sdf_active = !ctx.scratch.sdf_masks.is_empty();
     for glyph in &ctx.scratch.glyphs {
         push_textured_rect_verts(
             RectEmitSpec {
@@ -520,6 +402,9 @@ fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, 
             RectTarget {
                 canvas_index: ctx.canvas_index,
                 texture_index: glyph.texture_slot,
+                uniform_index,
+                stencil_op,
+                sdf_active,
                 backdrop_capture_id: None,
                 scissor,
                 slice_start: ctx.active_slice_start,
@@ -548,6 +433,9 @@ fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, 
             RectTarget {
                 canvas_index: ctx.canvas_index,
                 texture_index: tex_slot,
+                uniform_index,
+                stencil_op,
+                sdf_active,
                 backdrop_capture_id: None,
                 scissor,
                 slice_start: ctx.active_slice_start,
@@ -582,6 +470,9 @@ struct RectEmitSpec {
 struct RectTarget {
     canvas_index: usize,
     texture_index: u32,
+    uniform_index: u32,
+    stencil_op: UiStencilBatchOp,
+    sdf_active: bool,
     backdrop_capture_id: Option<usize>,
     scissor: Option<[u32; 4]>,
     slice_start: usize,
@@ -651,6 +542,9 @@ fn push_textured_rect_verts(
             slice_start: target.slice_start,
             canvas_index: target.canvas_index,
             texture_index: target.texture_index,
+            uniform_index: target.uniform_index,
+            stencil_op: target.stencil_op,
+            sdf_active: target.sdf_active,
             backdrop_capture_id: target.backdrop_capture_id,
             scissor_rect: target.scissor,
             index_start,
@@ -663,6 +557,9 @@ struct BatchAppendSpec {
     slice_start: usize,
     canvas_index: usize,
     texture_index: u32,
+    uniform_index: u32,
+    stencil_op: UiStencilBatchOp,
+    sdf_active: bool,
     backdrop_capture_id: Option<usize>,
     scissor_rect: Option<[u32; 4]>,
     index_start: u32,
@@ -674,81 +571,27 @@ fn append_or_merge_batch(out_plan: &mut UiPassPlan, spec: BatchAppendSpec) {
         && let Some(last) = out_plan.batches.last_mut()
         && last.canvas_index == spec.canvas_index
         && last.texture_index == spec.texture_index
+        && last.uniform_index == spec.uniform_index
+        && last.stencil_op == spec.stencil_op
         && last.backdrop_capture_id == spec.backdrop_capture_id
         && last.scissor_rect == spec.scissor_rect
     {
         last.index_count += spec.index_count;
         return;
     }
+    if spec.sdf_active {
+        out_plan.report.analytical_sdf_mask_batches += 1;
+    }
     out_plan.batches.push(UiDrawBatch {
         canvas_index: spec.canvas_index,
         texture_index: spec.texture_index,
+        uniform_index: spec.uniform_index,
+        stencil_op: spec.stencil_op,
         backdrop_capture_id: spec.backdrop_capture_id,
         scissor_rect: spec.scissor_rect,
         index_start: spec.index_start,
         index_count: spec.index_count,
     });
-}
-
-fn matrix_has_rotation_or_skew(mat: Mat2) -> bool {
-    mat.x_axis.y.abs() > 1e-4
-        || mat.y_axis.x.abs() > 1e-4
-        || mat.x_axis.x < 0.0
-        || mat.y_axis.y < 0.0
-}
-
-fn affine_from_render_transform(transform: &UiRenderTransform, bounds: UiRect) -> Affine2 {
-    let pivot = Vec2::new(
-        bounds.min_x + bounds.width() * sanitize_finite(transform.pivot[0], 0.5),
-        bounds.min_y + bounds.height() * sanitize_finite(transform.pivot[1], 0.5),
-    );
-    let translation = Vec2::new(
-        sanitize_finite(transform.translation[0], 0.0),
-        sanitize_finite(transform.translation[1], 0.0),
-    );
-    let rot_rad = sanitize_finite(transform.rotation_deg, 0.0).to_radians();
-    let sx = sanitize_finite(transform.scale[0], 1.0);
-    let sy = sanitize_finite(transform.scale[1], 1.0);
-    let kx = sanitize_finite(transform.shear[0], 0.0)
-        .clamp(-89.0, 89.0)
-        .to_radians()
-        .tan();
-    let ky = sanitize_finite(transform.shear[1], 0.0)
-        .clamp(-89.0, 89.0)
-        .to_radians()
-        .tan();
-
-    let linear = Mat2::from_angle(rot_rad)
-        * Mat2::from_cols(Vec2::new(1.0, ky), Vec2::new(kx, 1.0))
-        * Mat2::from_diagonal(Vec2::new(sx, sy));
-    Affine2::from_translation(pivot + translation)
-        * Affine2::from_mat2(linear)
-        * Affine2::from_translation(-pivot)
-}
-
-fn transformed_aabb(xform: Affine2, rect: UiRect) -> [f32; 4] {
-    let corners = [
-        Vec2::new(rect.min_x, rect.min_y),
-        Vec2::new(rect.max_x, rect.min_y),
-        Vec2::new(rect.max_x, rect.max_y),
-        Vec2::new(rect.min_x, rect.max_y),
-    ];
-    let mut min_x = f32::INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut max_y = f32::NEG_INFINITY;
-    for corner in corners {
-        let p = xform.transform_point2(corner);
-        min_x = min_x.min(p.x);
-        min_y = min_y.min(p.y);
-        max_x = max_x.max(p.x);
-        max_y = max_y.max(p.y);
-    }
-    [min_x, min_y, max_x, max_y]
-}
-
-const fn sanitize_finite(value: f32, fallback: f32) -> f32 {
-    if value.is_finite() { value } else { fallback }
 }
 
 const fn sanitize_scale(scale: f32) -> f32 {

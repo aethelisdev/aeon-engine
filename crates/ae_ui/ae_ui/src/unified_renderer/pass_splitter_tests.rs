@@ -31,17 +31,11 @@ fn pass_splitter_isolates_backdrop_filter_with_load_op_load_and_clips_nested_rec
     let mut stream = ResolvedUiDrawStream::default();
     stream.items.push(ResolvedUiDrawItem::PushClip {
         node_bits: 1,
-        clip: ResolvedUiClipRect {
-            rect: UiRect::new(10.0, 20.0, 110.0, 120.0),
-            corner_radius: 0.0,
-        },
+        clip: ResolvedUiClipRect::rect_only(UiRect::new(10.0, 20.0, 110.0, 120.0)),
     });
     stream.items.push(ResolvedUiDrawItem::PushClip {
         node_bits: 2,
-        clip: ResolvedUiClipRect {
-            rect: UiRect::new(50.0, 60.0, 170.0, 180.0),
-            corner_radius: 0.0,
-        },
+        clip: ResolvedUiClipRect::rect_only(UiRect::new(50.0, 60.0, 170.0, 180.0)),
     });
     stream.items.push(ResolvedUiDrawItem::Quad {
         node_bits: 3,
@@ -231,17 +225,11 @@ fn pass_splitter_culls_zero_area_clip_and_validator_rejects_malformed_plan() {
     let mut stream = ResolvedUiDrawStream::default();
     stream.items.push(ResolvedUiDrawItem::PushClip {
         node_bits: 10,
-        clip: ResolvedUiClipRect {
-            rect: UiRect::new(0.0, 0.0, 20.0, 20.0),
-            corner_radius: 0.0,
-        },
+        clip: ResolvedUiClipRect::rect_only(UiRect::new(0.0, 0.0, 20.0, 20.0)),
     });
     stream.items.push(ResolvedUiDrawItem::PushClip {
         node_bits: 11,
-        clip: ResolvedUiClipRect {
-            rect: UiRect::new(100.0, 100.0, 120.0, 120.0),
-            corner_radius: 0.0,
-        },
+        clip: ResolvedUiClipRect::rect_only(UiRect::new(100.0, 100.0, 120.0, 120.0)),
     });
     stream.items.push(ResolvedUiDrawItem::PushLayer {
         node_bits: 13,
@@ -250,6 +238,7 @@ fn pass_splitter_culls_zero_area_clip_and_validator_rejects_malformed_plan() {
         isolated: false,
         bounds: UiRect::new(0.0, 0.0, 150.0, 150.0),
         transform: UiRenderTransform::default(),
+        filters: Vec::new(),
     });
     stream.items.push(ResolvedUiDrawItem::Quad {
         node_bits: 12,
@@ -289,10 +278,19 @@ fn pass_splitter_culls_zero_area_clip_and_validator_rejects_malformed_plan() {
     assert!(plan.batches.is_empty());
 
     plan.texture_slot_count = 3;
+    plan.uniforms.push(crate::unified_renderer::UiPassUniforms {
+        view_proj: [[0.0; 4]; 4],
+        mask_inv_row0: [[0.0; 4]; 4],
+        mask_inv_row1: [[0.0; 4]; 4],
+        mask_shape: [[0.0; 4]; 4],
+        mask_meta: [0.0; 4],
+    });
     plan.indices.extend_from_slice(&[0, 1, 2]);
     plan.batches.push(UiDrawBatch {
         canvas_index: 0,
         texture_index: 0,
+        uniform_index: 0,
+        stencil_op: crate::unified_renderer::UiStencilBatchOp::None,
         backdrop_capture_id: None,
         scissor_rect: Some([180, 180, 30, 30]),
         index_start: 0,

@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! GPU buffer, texture surface pool, and fullscreen pipeline builders for
+//! [`super::layer_composite::LayerCompositeHost`].
+
+use std::num::NonZeroU64;
+
+use bytemuck::{Pod, Zeroable};
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub(super) struct LayerCompositeUniforms {
+    pub mask_inv_row0: [f32; 4],
+    pub mask_inv_row1: [f32; 4],
+    pub mask_rect_info: [f32; 4],
+    pub color_filter: [f32; 4],
+    pub shadow_color: [f32; 4],
+    pub uv_and_blur: [f32; 4],
+}
+
+pub(super) struct PooledSurface {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub bind_group: wgpu::BindGroup,
+}
+
+pub(super) struct FullscreenPipelineSpec<'a> {
+    pub layout: &'a wgpu::PipelineLayout,
+    pub shader: &'a wgpu::ShaderModule,
+    pub color_format: wgpu::TextureFormat,
+    pub fs_entry: &'a str,
+    pub blend_alpha: bool,
+    pub stencil_test: bool,
+}
+
+pub(super) const fn blur_uniform(step_uv: [f32; 2]) -> LayerCompositeUniforms {
+    LayerCompositeUniforms {
+        mask_inv_row0: [0.0; 4],
+        mask_inv_row1: [0.0; 4],
+        mask_rect_info: [0.0; 4],
+        color_filter: [1.0; 4],
+        shadow_color: [0.0; 4],
+        uv_and_blur: [step_uv[0], step_uv[1], 0.0, 0.0],
+    }
+}
+
+pub(super) fn build_fs_pipeline(
+    device: &wgpu::Device,
+    spec: FullscreenPipelineSpec<'_>,
+) -> wgpu::RenderPipeline {
+    let label = if spec.stencil_test {
+        "ae_ui_layer_composite_stencil"
+    } else {
+        spec.fs_entry
+    };
+    let depth_stencil = spec.stencil_test.then(|| {
+        let face = wgpu::StencilFaceState {
+            compare: wgpu::CompareFunction::Equal,
+            fail_op: wgpu::StencilOperation::Keep,
+            depth_fail_op: wgpu::StencilOperation::Keep,
+            pass_op: wgpu::StencilOperation::Keep,
+        };
+        wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth24PlusStencil8,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState {
+                front: face,
+                back: face,
+                read_mask: 0xff,
+                write_mask: 0x00,
+            },
+            bias: wgpu::DepthBiasState::default(),
+        }
+    });
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(spec.layout),
+        vertex: wgpu::VertexState {
+            module: spec.shader,
+            entry_point: Some("vs_fullscreen"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: spec.shader,
+            entry_point: Some(spec.fs_entry),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: spec.color_format,
+                blend: if spec.blend_alpha {
+                    Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+                } else {
+                    Some(wgpu::BlendState::REPLACE)
+                },
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+pub(super) fn create_pooled_surface(
+    device: &wgpu::Device,
+    texture_bgl: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    format: wgpu::TextureFormat,
+    extent: [u32; 2],
+    label: &str,
+) -> PooledSurface {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: extent[0].max(1),
+            height: extent[1].max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout: texture_bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    });
+    PooledSurface {
+        texture,
+        view,
+        bind_group,
+    }
+}
+
+pub(super) fn create_uniform_buf(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("ae_ui_layer_composite_uniforms"),
+        size: capacity,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+pub(super) fn create_uniform_bg(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    let binding_size = NonZeroU64::new(std::mem::size_of::<LayerCompositeUniforms>() as u64);
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("ae_ui_layer_composite_uniform_bg"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: binding_size,
+            }),
+        }],
+    })
+}

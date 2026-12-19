@@ -9,6 +9,9 @@
 use std::ops::Range;
 
 use super::backdrop_blur::UiBackdropCapturePlan;
+use super::layer_composite::{UiCompositeSource, UiLayerCompositeJob};
+use super::mask_stack::UiStencilBatchOp;
+use super::pipeline::UiPassUniforms;
 use ae_plugin_api::UiRect;
 use bytemuck::{Pod, Zeroable};
 
@@ -51,13 +54,17 @@ impl UiVertex {
     };
 }
 
-/// Contiguous indexed draw call sharing texture binding and physical scissor state.
+/// Contiguous indexed draw call sharing texture binding, uniform masks, stencil role, and scissor state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UiDrawBatch {
     /// Index of the owning canvas packet inside [`super::frame_snapshot::UiFrameSnapshot`].
     pub canvas_index: usize,
     /// Dense slot index inside [`super::texture_registry::UiTextureRegistry`].
     pub texture_index: u32,
+    /// Index into [`UiPassPlan::uniforms`] selecting active projection + up to 4 SDF masks.
+    pub uniform_index: u32,
+    /// Hardware stencil mode executed for this batch.
+    pub stencil_op: UiStencilBatchOp,
     /// Optional shared downsampled blur capture slot overriding `texture_index` when binding `@group(1)`.
     pub backdrop_capture_id: Option<usize>,
     /// Physical framebuffer scissor rectangle `[x, y, width, height]`, or `None` for 3D world canvases.
@@ -68,7 +75,16 @@ pub struct UiDrawBatch {
     pub index_count: u32,
 }
 
-/// Single `wgpu::RenderPass` slice delimited by canvas boundaries or `BackdropFilter` splits.
+/// Ordered execution step scheduled by [`super::pass_splitter::build_pass_plan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiPlanStep {
+    /// Execute render pass slice [`UiPassPlan::slices`]`[index]`.
+    DrawSlice(usize),
+    /// Execute intermediate blur/filter/mask composition [`UiPassPlan::composite_jobs`]`[index]`.
+    CompositeLayer(usize),
+}
+
+/// Single `wgpu::RenderPass` slice delimited by canvas boundaries, isolated layers, or `BackdropFilter` splits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiPassSlice {
     /// Owning canvas index whose view-projection matrix binds to `@group(0)`.
@@ -77,7 +93,11 @@ pub struct UiPassSlice {
     pub view_proj_cols: [[f32; 4]; 4],
     /// Enables hardware depth comparison (`LessEqual`, write disabled) for occluded world-space UI.
     pub depth_test: bool,
-    /// Whether the pass begins with `LoadOp::Clear`; subsequent slices strictly use `LoadOp::Load`.
+    /// When `Some(id)`, targets pooled isolated RGBA surface `id`; `None` targets main framebuffer.
+    pub target_layer_id: Option<usize>,
+    /// `true` when any batch inside this slice binds a `Depth24PlusStencil8` stencil pipeline.
+    pub uses_stencil: bool,
+    /// Whether the pass begins with `LoadOp::Clear`; subsequent main slices strictly use `LoadOp::Load`.
     pub clear_on_load: bool,
     /// True when this slice opens immediately after a `BackdropFilter` pass-split boundary.
     pub after_backdrop_filter: bool,
@@ -118,21 +138,39 @@ pub struct UiRenderReport {
     pub backdrop_kawase_passes: usize,
     /// Number of `BackdropFilter` items culled under `UiQualityTier::Low` fallback.
     pub culled_low_tier_blurs: usize,
+    /// Number of filter-stack or isolated-layer operations culled under `UiQualityTier::Low`.
+    pub culled_low_tier_filters: usize,
+    /// Number of batches utilizing analytical `MAX_NESTED_SDF_MASKS = 4` fragment masks.
+    pub analytical_sdf_mask_batches: usize,
+    /// Number of nested masks or hard alpha textures that spilled to hardware `stencil_ref`.
+    pub stencil_mask_overflows: usize,
+    /// Number of pooled offscreen isolated layers allocated for the frame.
+    pub isolated_layer_count: usize,
+    /// Number of deferred layer compositing passes executed.
+    pub layer_composite_count: usize,
     /// Number of items skipped cleanly due to degenerate/zero-area scissor intersections.
     pub culled_empty_clip_items: usize,
 }
 
-/// Reusable planned GPU frame containing vertices, indices, draw batches, and validated pass slices.
+/// Reusable planned GPU frame containing vertices, indices, uniforms, slices, and composite jobs.
 #[derive(Debug, Clone, Default)]
 pub struct UiPassPlan {
     /// Unified interleaved vertex stream for all UI canvases in this frame.
     pub vertices: Vec<UiVertex>,
     /// Unified `u32` triangle list index buffer.
     pub indices: Vec<u32>,
+    /// Dynamic-offset uniform snapshots uploaded sequentially to GPU `@group(0)`.
+    pub uniforms: Vec<UiPassUniforms>,
     /// Merged draw batches ordered strictly in painter Z-order.
     pub batches: Vec<UiDrawBatch>,
     /// Ordered render pass slices preserving `LoadOp::Load` continuity across splits.
     pub slices: Vec<UiPassSlice>,
+    /// Ordered deferred isolated-layer / soft-mask / filter composite jobs.
+    pub composite_jobs: Vec<UiLayerCompositeJob>,
+    /// Interleaved frame execution schedule of render slices and layer composites.
+    pub steps: Vec<UiPlanStep>,
+    /// Number of pooled isolated offscreen surfaces referenced by slices and composite jobs.
+    pub isolated_layer_count: usize,
     /// Shared Dual-Kawase backdrop blur captures triggered during this frame.
     pub backdrop_captures: Vec<UiBackdropCapturePlan>,
     /// Target physical surface extent `[width, height]` used for scissor clamping.
@@ -150,8 +188,12 @@ impl UiPassPlan {
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.indices.clear();
+        self.uniforms.clear();
         self.batches.clear();
         self.slices.clear();
+        self.composite_jobs.clear();
+        self.steps.clear();
+        self.isolated_layer_count = 0;
         self.backdrop_captures.clear();
         self.report = UiRenderReport::default();
     }
@@ -219,6 +261,32 @@ pub enum PassSplitError {
         /// Number of allocated captures in `plan.backdrop_captures`.
         capture_len: usize,
     },
+    /// A batch references a uniform snapshot beyond `plan.uniforms.len()`.
+    UniformIndexOutOfBounds {
+        /// Offending batch index.
+        batch_index: usize,
+        /// Requested uniform snapshot index.
+        uniform_index: u32,
+        /// Available uniform snapshots in `plan.uniforms`.
+        uniform_len: usize,
+    },
+    /// A slice or composite job references an isolated layer slot beyond `plan.isolated_layer_count`.
+    IsolatedLayerOutOfBounds {
+        /// Requested isolated layer slot index.
+        layer_index: usize,
+        /// Allocated pooled isolated layer count.
+        layer_count: usize,
+    },
+    /// A [`UiPlanStep`] references a slice or composite job beyond its collection length.
+    StepReferenceOutOfBounds {
+        /// Offending step index.
+        step_index: usize,
+    },
+    /// Hardware stencil push/pop counts did not return cleanly to `stencil_ref == 0`.
+    StencilStackImbalance {
+        /// Resulting depth (`!= 0` indicates missing pop or underflowing pop).
+        final_depth: i32,
+    },
 }
 
 /// Contract verifier ensuring every planned pass slice and scissor batch is safe for GPU execution.
@@ -228,13 +296,15 @@ pub struct PassSplitValidator;
 impl PassSplitValidator {
     /// Validates structural invariants of [`UiPassPlan`] before GPU encoding begins.
     ///
-    /// Rejects invalid target extents, out-of-bounds slice/index spans, unregistered texture
-    /// slots, degenerate or overflowing scissor rects, and non-`Load` post-split passes.
+    /// Rejects invalid target extents, out-of-bounds slice/index/uniform/layer spans,
+    /// unbalanced hardware stencil pushes/pops, unregistered texture slots, degenerate or
+    /// overflowing scissor rects, and non-`Load` post-split passes on the main surface.
     pub fn validate(plan: &UiPassPlan) -> Result<(), PassSplitError> {
         let [tw, th] = plan.target_size;
         if tw == 0 || th == 0 {
             return Err(PassSplitError::NonPositiveTargetSize(plan.target_size));
         }
+        let mut seen_main_slice = false;
         for (slice_index, slice) in plan.slices.iter().enumerate() {
             if slice.batch_range.start > slice.batch_range.end
                 || slice.batch_range.end > plan.batches.len()
@@ -246,8 +316,19 @@ impl PassSplitValidator {
                     batch_len: plan.batches.len(),
                 });
             }
-            if (slice_index > 0 || slice.after_backdrop_filter) && slice.clear_on_load {
-                return Err(PassSplitError::SplitSliceRequestsClear { slice_index });
+            if let Some(layer_id) = slice.target_layer_id
+                && layer_id >= plan.isolated_layer_count
+            {
+                return Err(PassSplitError::IsolatedLayerOutOfBounds {
+                    layer_index: layer_id,
+                    layer_count: plan.isolated_layer_count,
+                });
+            }
+            if slice.target_layer_id.is_none() {
+                if (seen_main_slice || slice.after_backdrop_filter) && slice.clear_on_load {
+                    return Err(PassSplitError::SplitSliceRequestsClear { slice_index });
+                }
+                seen_main_slice = true;
             }
             if let Some(cap_id) = slice.trigger_backdrop_capture
                 && cap_id >= plan.backdrop_captures.len()
@@ -258,8 +339,62 @@ impl PassSplitValidator {
                 });
             }
         }
+        for job in &plan.composite_jobs {
+            match job.source {
+                UiCompositeSource::IsolatedLayer(id) if id >= plan.isolated_layer_count => {
+                    return Err(PassSplitError::IsolatedLayerOutOfBounds {
+                        layer_index: id,
+                        layer_count: plan.isolated_layer_count,
+                    });
+                }
+                UiCompositeSource::BackdropCapture(id) if id >= plan.backdrop_captures.len() => {
+                    return Err(PassSplitError::BackdropCaptureOutOfBounds {
+                        capture_index: id,
+                        capture_len: plan.backdrop_captures.len(),
+                    });
+                }
+                _ => {}
+            }
+            if let Some(dst) = job.dst_layer_id
+                && dst >= plan.isolated_layer_count
+            {
+                return Err(PassSplitError::IsolatedLayerOutOfBounds {
+                    layer_index: dst,
+                    layer_count: plan.isolated_layer_count,
+                });
+            }
+        }
+        for (step_index, step) in plan.steps.iter().enumerate() {
+            match *step {
+                UiPlanStep::DrawSlice(id) if id >= plan.slices.len() => {
+                    return Err(PassSplitError::StepReferenceOutOfBounds { step_index });
+                }
+                UiPlanStep::CompositeLayer(id) if id >= plan.composite_jobs.len() => {
+                    return Err(PassSplitError::StepReferenceOutOfBounds { step_index });
+                }
+                _ => {}
+            }
+        }
+        let mut stencil_depth: i32 = 0;
         for (batch_index, batch) in plan.batches.iter().enumerate() {
             validate_batch(batch_index, batch, plan, tw, th)?;
+            match batch.stencil_op {
+                UiStencilBatchOp::Push { .. } => stencil_depth += 1,
+                UiStencilBatchOp::Pop { .. } => {
+                    stencil_depth -= 1;
+                    if stencil_depth < 0 {
+                        return Err(PassSplitError::StencilStackImbalance {
+                            final_depth: stencil_depth,
+                        });
+                    }
+                }
+                UiStencilBatchOp::None | UiStencilBatchOp::Draw { .. } => {}
+            }
+        }
+        if stencil_depth != 0 {
+            return Err(PassSplitError::StencilStackImbalance {
+                final_depth: stencil_depth,
+            });
         }
         Ok(())
     }
@@ -272,6 +407,13 @@ fn validate_batch(
     tw: u32,
     th: u32,
 ) -> Result<(), PassSplitError> {
+    if (batch.uniform_index as usize) >= plan.uniforms.len() {
+        return Err(PassSplitError::UniformIndexOutOfBounds {
+            batch_index,
+            uniform_index: batch.uniform_index,
+            uniform_len: plan.uniforms.len(),
+        });
+    }
     if let Some(cap_id) = batch.backdrop_capture_id
         && cap_id >= plan.backdrop_captures.len()
     {
@@ -324,10 +466,19 @@ mod tests {
         let mut plan = UiPassPlan {
             target_size: [100, 100],
             texture_slot_count: 2,
+            uniforms: vec![UiPassUniforms {
+                view_proj: [[0.0; 4]; 4],
+                mask_inv_row0: [[0.0; 4]; 4],
+                mask_inv_row1: [[0.0; 4]; 4],
+                mask_shape: [[0.0; 4]; 4],
+                mask_meta: [0.0; 4],
+            }],
             indices: vec![0, 1, 2],
             batches: vec![UiDrawBatch {
                 canvas_index: 0,
                 texture_index: 5,
+                uniform_index: 0,
+                stencil_op: UiStencilBatchOp::None,
                 backdrop_capture_id: None,
                 scissor_rect: Some([0, 0, 50, 50]),
                 index_start: 0,
@@ -337,6 +488,8 @@ mod tests {
                 canvas_index: 0,
                 view_proj_cols: [[0.0; 4]; 4],
                 depth_test: false,
+                target_layer_id: None,
+                uses_stencil: false,
                 clear_on_load: true,
                 after_backdrop_filter: true,
                 backdrop_rect: None,
@@ -344,6 +497,7 @@ mod tests {
                 trigger_backdrop_capture: None,
                 batch_range: 0..1,
             }],
+            steps: vec![UiPlanStep::DrawSlice(0)],
             ..Default::default()
         };
         assert_eq!(

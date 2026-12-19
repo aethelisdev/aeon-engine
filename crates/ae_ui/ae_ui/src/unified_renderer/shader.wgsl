@@ -3,6 +3,10 @@
 
 struct UiPassUniforms {
     view_proj: mat4x4<f32>,
+    mask_inv_row0: array<vec4<f32>, 4>,
+    mask_inv_row1: array<vec4<f32>, 4>,
+    mask_shape: array<vec4<f32>, 4>,
+    mask_meta: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -32,6 +36,7 @@ struct VertexOut {
     @location(3) color: vec4<f32>,
     @location(4) border_color: vec4<f32>,
     @location(5) sdf_params: vec4<f32>,
+    @location(6) logical_pos: vec2<f32>,
 };
 
 const EDGE_THRESHOLD: f32 = 127.0 / 255.0;
@@ -46,6 +51,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.color = v.color;
     out.border_color = v.border_color;
     out.sdf_params = v.sdf_params;
+    out.logical_pos = v.pos;
     return out;
 }
 
@@ -53,6 +59,37 @@ fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     let clamped_r = min(r, min(b.x, b.y));
     let q = abs(p) - b + vec2<f32>(clamped_r, clamped_r);
     return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - clamped_r;
+}
+
+fn sd_mask_slot(logical_pos: vec2<f32>, idx: u32) -> f32 {
+    let r0 = u_pass.mask_inv_row0[idx];
+    let r1 = u_pass.mask_inv_row1[idx];
+    let p = vec2<f32>(
+        r0.x * logical_pos.x + r0.y * logical_pos.y + r0.z,
+        r1.x * logical_pos.x + r1.y * logical_pos.y + r1.z,
+    );
+    let shape = u_pass.mask_shape[idx];
+    let half_ext = shape.xy;
+    if (shape.w > 1.5) {
+        let radius = min(half_ext.x, half_ext.y);
+        return length(p) - radius;
+    }
+    let corner_radius = select(0.0, shape.z, shape.w > 0.5);
+    return sd_rounded_box(p, half_ext, corner_radius);
+}
+
+fn eval_sdf_mask_coverage(logical_pos: vec2<f32>) -> f32 {
+    let count = min(u32(max(u_pass.mask_meta.x, 0.0) + 0.5), 4u);
+    if (count == 0u) {
+        return 1.0;
+    }
+    var cov = 1.0;
+    for (var i: u32 = 0u; i < count; i = i + 1u) {
+        let d = sd_mask_slot(logical_pos, i);
+        let aa = max(fwidth(d), 0.75);
+        cov = cov * (1.0 - smoothstep(-aa * 0.5, aa * 0.5, d));
+    }
+    return cov;
 }
 
 fn median3(r: f32, g: f32, b: f32) -> f32 {
@@ -65,10 +102,7 @@ fn compute_msdf_screen_px_range(uv: vec2<f32>, unit_range: vec2<f32>) -> f32 {
     return max(0.5 * dot(unit_range, screen_tex_size), 1.0);
 }
 
-@fragment
-fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-    let tex_sample = textureSample(t_diffuse, s_diffuse, in.uv);
-
+fn shade_ui_fragment(in: VertexOut, tex_sample: vec4<f32>) -> vec4<f32> {
     // 1. Rounded SDF panel / quad mode
     if (in.rect_half_ext.x > 0.0 && in.rect_half_ext.y > 0.0) {
         let fill_rgba = in.color * tex_sample;
@@ -114,4 +148,36 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     // 4. Standard hinted bitmap glyph / textured quad / triangle mode
     let fill_rgba = in.color * tex_sample;
     return vec4<f32>(fill_rgba.rgb * fill_rgba.a, fill_rgba.a);
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+    let tex_sample = textureSample(t_diffuse, s_diffuse, in.uv);
+    let mask_mode = u_pass.mask_meta.w;
+
+    // Stencil pass A: hard AlphaTexture threshold mask write / pop
+    if (mask_mode > 1.5) {
+        let thresh = u_pass.mask_meta.y;
+        let inverted = u_pass.mask_meta.z > 0.5;
+        let inside = select(tex_sample.a >= thresh, tex_sample.a < thresh, inverted);
+        if (!inside) {
+            discard;
+        }
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+
+    // Stencil pass B: overflow (>4) geometric SDF mask write / pop
+    if (mask_mode > 0.5) {
+        let d = sd_mask_slot(in.logical_pos, 0u);
+        if (d > 0.0) {
+            discard;
+        }
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+
+    let mask_cov = eval_sdf_mask_coverage(in.logical_pos);
+    if (mask_cov <= 0.001) {
+        discard;
+    }
+    return shade_ui_fragment(in, tex_sample) * mask_cov;
 }
