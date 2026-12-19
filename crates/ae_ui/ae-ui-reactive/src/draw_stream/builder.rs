@@ -4,6 +4,10 @@
 //! Headless draw stream builder converting a [`SolvedCanvasLayout`] and ECS UI components into a
 //! canonical [`ResolvedUiDrawStream`] in deterministic back-to-front painter order.
 
+use super::effects_emit::{
+    BoxShadowEmitSpec, emit_box_shadows, emit_vector_canvas, fetch_shader_effect,
+    promote_panel_quad_to_gradient, promote_text_runs_to_gradient, scaled_gradient,
+};
 use super::emitters::{
     EmitScratch, NodeEmitTarget, emit_button, emit_checkbox, emit_image, emit_panel,
     emit_progress_bar, emit_slider, emit_text_or_input,
@@ -16,8 +20,8 @@ use crate::animation::UiTextAnimator;
 use crate::style::UiInteractionState;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    EntityGuid, UiCanvas, UiCanvasGroup, UiElement, UiFilterOp, UiFilterStack, UiMask, UiMaskShape,
-    UiRenderTransform,
+    EntityGuid, UiCanvas, UiCanvasGroup, UiElement, UiFilterOp, UiFilterStack, UiGradient, UiMask,
+    UiMaskShape, UiRenderTransform,
 };
 use ae_ui_core::contract::UiResolvedWidgetStyle;
 use ae_ui_core::layout_solver::{SolvedCanvasLayout, SolvedNodeLayout};
@@ -223,13 +227,69 @@ fn emit_node_subtree(
         ctx: env.ctx,
     };
 
+    let shader_effect = fetch_shader_effect(world, node.entity);
+    if let Some(effect) = shader_effect {
+        stream.items.push(ResolvedUiDrawItem::PushShaderEffect {
+            node_bits,
+            bounds: canonicalize_rect(node.rect),
+            effect,
+        });
+    }
+
+    let node_gradient = world
+        .get_cloned::<UiGradient>(node.entity)
+        .ok()
+        .map(|g| scaled_gradient(&g, local_emit_alpha));
+
+    emit_box_shadows(
+        world,
+        BoxShadowEmitSpec {
+            entity: node.entity,
+            guid,
+            z_index,
+            rect: node.rect,
+            alpha: local_emit_alpha,
+            inset_pass: false,
+        },
+        stream,
+    );
+
+    let panel_start = stream.items.len();
     emit_panel(&target, stream);
+    if let Some(grad) = node_gradient.as_ref() {
+        promote_panel_quad_to_gradient(panel_start, grad, stream);
+    }
     emit_image(&target, stream, &mut scratch.quads);
+    emit_vector_canvas(
+        world,
+        node.entity,
+        guid,
+        z_index,
+        node.rect,
+        local_emit_alpha,
+        stream,
+    );
     emit_progress_bar(&target, stream);
     emit_slider(&target, stream);
     emit_checkbox(&target, stream);
     emit_button(&target, stream);
+    let text_start = stream.items.len();
     emit_text_or_input(&target, stream, &mut scratch.glyphs);
+    if let Some(grad) = node_gradient.as_ref() {
+        promote_text_runs_to_gradient(text_start, grad, stream);
+    }
+    emit_box_shadows(
+        world,
+        BoxShadowEmitSpec {
+            entity: node.entity,
+            guid,
+            z_index,
+            rect: node.rect,
+            alpha: local_emit_alpha,
+            inset_pass: true,
+        },
+        stream,
+    );
 
     if let Some(children) = env.children_map.get(&Some(node_bits)) {
         for &(child_z, _, child_node) in children {
@@ -244,6 +304,9 @@ fn emit_node_subtree(
         }
     }
 
+    if shader_effect.is_some() {
+        stream.items.push(ResolvedUiDrawItem::PopShaderEffect);
+    }
     if mask.is_some() {
         stream.items.push(ResolvedUiDrawItem::PopClip);
     }

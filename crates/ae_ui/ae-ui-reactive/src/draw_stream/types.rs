@@ -5,8 +5,9 @@
 //! `ResolvedUiTriangle`, `ResolvedUiTextRun`) and canonical float normalization utilities.
 
 use ae_plugin_api::{
-    EntityGuid, UiFilterOp, UiLayoutDirection, UiMask, UiMaskShape, UiRect, UiRenderTransform,
-    UiTextAlignment, UiTextEffects,
+    EntityGuid, UiFilterOp, UiGradient, UiLayoutDirection, UiMask, UiMaskShape, UiRect,
+    UiRenderTransform, UiShaderEffect, UiShadowLayer, UiTextAlignment, UiTextEffects,
+    UiVectorCanvas,
 };
 use ae_ui_core::geometry::{UiQuadGeometry, UiTriangleGeometry};
 use serde::{Deserialize, Serialize};
@@ -351,6 +352,77 @@ pub enum ResolvedUiDrawItem {
         /// Resolved text run payload.
         run: ResolvedUiTextRun,
     },
+    /// Emits an analytical SDF outer box shadow, glow, or inner inset shadow layer.
+    BoxShadow {
+        /// Owning ECS entity raw bits.
+        node_bits: u64,
+        /// Optional persistent [`EntityGuid`] attached to the entity.
+        guid: Option<EntityGuid>,
+        /// Effective local painter `z_index`.
+        z_index: i32,
+        /// Host element logical bounds in canvas coordinates.
+        rect: UiRect,
+        /// Host rounded-rectangle corner radius in logical pixels.
+        corner_radius: f32,
+        /// Shadow, glow, or inset shadow descriptor.
+        shadow: UiShadowLayer,
+    },
+    /// Emits an analytical multi-stop `Linear`, `Radial`, or `Conic` gradient rounded quad.
+    GradientQuad {
+        /// Owning ECS entity raw bits.
+        node_bits: u64,
+        /// Optional persistent [`EntityGuid`] attached to the entity.
+        guid: Option<EntityGuid>,
+        /// Effective local painter `z_index`.
+        z_index: i32,
+        /// Target logical bounds in canvas coordinates.
+        rect: UiRect,
+        /// Rounded-rectangle corner radius in logical pixels.
+        corner_radius: f32,
+        /// Optional stroke border width in logical pixels.
+        border_width: f32,
+        /// Linear RGBA border stroke color.
+        border_color: [f32; 4],
+        /// Multi-stop gradient fill definition.
+        gradient: UiGradient,
+    },
+    /// Emits a shaped text run colored by an analytical multi-stop [`UiGradient`].
+    GradientTextRun {
+        /// Owning ECS entity raw bits.
+        node_bits: u64,
+        /// Optional persistent [`EntityGuid`] attached to the entity.
+        guid: Option<EntityGuid>,
+        /// Effective local painter `z_index`.
+        z_index: i32,
+        /// Resolved text run payload.
+        run: ResolvedUiTextRun,
+        /// Multi-stop gradient sampled across the text bounds.
+        gradient: UiGradient,
+    },
+    /// Emits a 2D Bezier/SVG vector canvas tessellated deterministically on CPU.
+    VectorPath {
+        /// Owning ECS entity raw bits.
+        node_bits: u64,
+        /// Optional persistent [`EntityGuid`] attached to the entity.
+        guid: Option<EntityGuid>,
+        /// Effective local painter `z_index`.
+        z_index: i32,
+        /// Element logical bounds serving as origin for vector coordinates.
+        bounds: UiRect,
+        /// Structured Bezier shapes and/or inline SVG path descriptor.
+        vector: UiVectorCanvas,
+    },
+    /// Opens an isolated subtree scope post-processed by a parametric GPU [`UiShaderEffect`].
+    PushShaderEffect {
+        /// Owning ECS entity raw bits.
+        node_bits: u64,
+        /// Element logical bounds used for normalized UV coordinates.
+        bounds: UiRect,
+        /// Parametric GPU shader effect descriptor.
+        effect: UiShaderEffect,
+    },
+    /// Closes the matching [`Self::PushShaderEffect`] scope and composites its output.
+    PopShaderEffect,
 }
 
 /// Complete, canonical, deterministic draw command stream emitted for a single `UiCanvas`.

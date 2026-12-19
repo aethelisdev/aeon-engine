@@ -3,9 +3,10 @@
 
 use ae_ecs::Entity;
 use ae_plugin_api::{
-    EntityGuid, Parent, UiAnchor, UiButton, UiCanvas, UiCanvasGroup, UiCheckbox, UiElement,
-    UiFilterOp, UiFilterStack, UiImage, UiMask, UiMaskShape, UiPanel, UiProgressBar,
-    UiRenderTransform, UiSliceMode, UiSlider, UiText,
+    EntityGuid, Parent, UiAnchor, UiBoxShadow, UiButton, UiCanvas, UiCanvasGroup, UiCheckbox,
+    UiElement, UiFilterOp, UiFilterStack, UiGradient, UiGradientKind, UiGradientStop, UiImage,
+    UiMask, UiMaskShape, UiPanel, UiProgressBar, UiRenderTransform, UiShaderEffect,
+    UiShaderEffectKind, UiShadowLayer, UiSliceMode, UiSlider, UiText, UiVectorCanvas,
 };
 use ae_ui_core::rich_text::{UiTextOptions, UiTextOverflowMode};
 use ae_ui_core::traits::MonospaceMockTextMeasurer;
@@ -334,4 +335,128 @@ fn draw_stream_scopes_mask_filters_and_isolated_layer_children_preserving_unit_c
     assert_eq!(quad.color, [1.0, 0.2, 0.2, 1.0]);
     assert_eq!(stream.items[3], ResolvedUiDrawItem::PopClip);
     assert_eq!(stream.items[4], ResolvedUiDrawItem::PopLayer);
+}
+
+#[test]
+fn draw_stream_emits_gradients_shadows_vector_and_shader_effect_in_order() {
+    let mut driver = UiTestDriver::new(640.0, 480.0);
+    let measurer = MonospaceMockTextMeasurer::default();
+    let canvas = driver.spawn_canvas(UiCanvas::default());
+
+    let card = driver.spawn_element(
+        canvas,
+        UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 20.0], [200.0, 100.0]),
+    );
+    let gradient = UiGradient {
+        kind: UiGradientKind::Linear { angle_deg: 90.0 },
+        stops: vec![
+            UiGradientStop {
+                offset: 0.0,
+                color: [1.0, 0.2, 0.1, 1.0],
+            },
+            UiGradientStop {
+                offset: 1.0,
+                color: [0.1, 0.4, 1.0, 1.0],
+            },
+        ],
+    };
+    let _ = driver.world_mut().insert(
+        card,
+        (
+            UiPanel {
+                corner_radius: 10.0,
+                ..Default::default()
+            },
+            gradient,
+            UiBoxShadow {
+                shadows: vec![
+                    UiShadowLayer {
+                        offset: [0.0, 6.0],
+                        blur_radius: 12.0,
+                        spread: 2.0,
+                        color: [0.0, 0.0, 0.0, 0.6],
+                        inset: false,
+                    },
+                    UiShadowLayer {
+                        offset: [0.0, 2.0],
+                        blur_radius: 6.0,
+                        spread: 0.0,
+                        color: [1.0, 1.0, 1.0, 0.4],
+                        inset: true,
+                    },
+                ],
+            },
+            UiText::new("Grad", 18.0),
+            UiVectorCanvas {
+                svg_path: Some("M 0 0 L 40 0 L 40 40 Z".to_string()),
+                svg_fill: Some([0.2, 0.9, 0.3, 1.0]),
+                ..Default::default()
+            },
+            UiShaderEffect {
+                kind: UiShaderEffectKind::Dissolve,
+                amount: 0.35,
+                ..Default::default()
+            },
+        ),
+    );
+
+    let solved = driver.step_layout(canvas, &measurer).clone();
+    let stream = build_resolved_draw_stream(
+        driver.world(),
+        &solved,
+        &UiDrawStreamContext::new(&measurer),
+    );
+
+    assert!(matches!(
+        stream.items.first(),
+        Some(ResolvedUiDrawItem::PushShaderEffect { .. })
+    ));
+    assert!(matches!(
+        stream.items.last(),
+        Some(ResolvedUiDrawItem::PopShaderEffect)
+    ));
+    let outer_idx = stream
+        .items
+        .iter()
+        .position(|i| {
+            matches!(
+                i,
+                ResolvedUiDrawItem::BoxShadow { shadow, .. } if !shadow.inset
+            )
+        })
+        .expect("outer shadow missing");
+    let grad_quad_idx = stream
+        .items
+        .iter()
+        .position(|i| matches!(i, ResolvedUiDrawItem::GradientQuad { .. }))
+        .expect("gradient quad missing");
+    let vector_idx = stream
+        .items
+        .iter()
+        .position(|i| matches!(i, ResolvedUiDrawItem::VectorPath { .. }))
+        .expect("vector path missing");
+    let grad_text_idx = stream
+        .items
+        .iter()
+        .position(|i| matches!(i, ResolvedUiDrawItem::GradientTextRun { .. }))
+        .expect("gradient text missing");
+    let inset_idx = stream
+        .items
+        .iter()
+        .position(|i| {
+            matches!(
+                i,
+                ResolvedUiDrawItem::BoxShadow { shadow, .. } if shadow.inset
+            )
+        })
+        .expect("inset shadow missing");
+    assert!(outer_idx < grad_quad_idx);
+    assert!(grad_quad_idx < vector_idx);
+    assert!(vector_idx < grad_text_idx);
+    assert!(grad_text_idx < inset_idx);
+
+    let json = serde_json::to_string(&stream).expect("serialize paint stream");
+    let decoded: ResolvedUiDrawStream =
+        serde_json::from_str(&json).expect("deserialize paint stream");
+    assert_eq!(stream, decoded);
 }

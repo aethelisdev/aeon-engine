@@ -8,6 +8,7 @@
 //! (`U4.1a`), and per-canvas parallel paint recording (`U8.3`).
 
 pub mod builder;
+mod effects_emit;
 pub mod emitters;
 pub mod types;
 
