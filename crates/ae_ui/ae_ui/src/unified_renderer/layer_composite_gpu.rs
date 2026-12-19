@@ -4,8 +4,6 @@
 //! GPU buffer, texture surface pool, and fullscreen pipeline builders for
 //! [`super::layer_composite::LayerCompositeHost`].
 
-use std::num::NonZeroU64;
-
 use bytemuck::{Pod, Zeroable};
 
 #[repr(C)]
@@ -166,17 +164,11 @@ pub(super) fn create_uniform_bg(
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
-    let binding_size = NonZeroU64::new(std::mem::size_of::<LayerCompositeUniforms>() as u64);
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("ae_ui_layer_composite_uniform_bg"),
+    super::gpu_helpers::create_sized_uniform_bind_group(
+        device,
         layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer,
-                offset: 0,
-                size: binding_size,
-            }),
-        }],
-    })
+        buffer,
+        std::mem::size_of::<LayerCompositeUniforms>(),
+        "ae_ui_layer_composite_uniform_bg",
+    )
 }

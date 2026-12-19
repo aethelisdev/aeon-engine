@@ -8,8 +8,12 @@ use std::collections::HashMap;
 use std::num::NonZeroU64;
 
 use ae_plugin_api::{MAX_GRADIENT_STOPS, UiGradient, UiGradientKind};
-use bytemuck::{Pod, Zeroable, cast_slice};
+use bytemuck::{Pod, Zeroable};
 
+use super::gpu_helpers::{
+    UniformTableTarget, build_depth_stencil_attachment, create_sized_uniform_bind_group,
+    upload_dynamic_slice, upload_uniform_table,
+};
 use super::pipeline::{UiPassUniforms, align_up, create_gpu_buffer};
 
 const INITIAL_VERTEX_BYTES: u64 = 16 * 1024;
@@ -250,7 +254,13 @@ impl PaintEffectsHost {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ae_ui_paint_effects_shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("paint_effects.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("common_sdf.wgsl"),
+                    include_str!("paint_effects.wgsl")
+                )
+                .into(),
+            ),
         });
         let vertex_buffer = create_gpu_buffer(
             device,
@@ -270,7 +280,13 @@ impl PaintEffectsHost {
             INITIAL_UNIFORM_BYTES,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
-        let uniform_bind_group = create_paint_uniform_bg(device, &uniform_bgl, &uniform_buffer);
+        let uniform_bind_group = create_sized_uniform_bind_group(
+            device,
+            &uniform_bgl,
+            &uniform_buffer,
+            std::mem::size_of::<UiPaintUniforms>(),
+            "ae_ui_paint_uniform_bg",
+        );
 
         Self {
             uniform_bgl,
@@ -323,34 +339,13 @@ impl PaintEffectsHost {
         };
         let use_stencil = first.dst_stencil_ref.is_some() && exec.stencil_view.is_some();
         let use_depth = !use_stencil && first.depth_test && exec.depth_view.is_some();
-
-        let depth_stencil_attachment = if use_stencil {
-            exec.stencil_view
-                .map(|view| wgpu::RenderPassDepthStencilAttachment {
-                    view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                })
-        } else if use_depth {
-            exec.depth_view
-                .map(|view| wgpu::RenderPassDepthStencilAttachment {
-                    view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                })
-        } else {
-            None
-        };
-
+        let depth_stencil_attachment = build_depth_stencil_attachment(
+            use_stencil,
+            false,
+            exec.stencil_view,
+            use_depth,
+            exec.depth_view,
+        );
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ae_ui_paint_effects_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -367,59 +362,73 @@ impl PaintEffectsHost {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-
-        let mut active_variant: Option<PaintPipelineVariant> = None;
-        let mut active_stencil: u32 = u32::MAX;
-        let mut active_uniform: u32 = u32::MAX;
-        let mut active_tex: u32 = u32::MAX;
-        let mut active_scissor = [u32::MAX; 4];
-
+        let mut state = PaintBindState::default();
         for draw in exec.draws {
-            let (variant, needed_ref) = if use_stencil {
-                (
-                    PaintPipelineVariant::OverlayStencilDraw,
-                    draw.dst_stencil_ref,
-                )
-            } else if use_depth {
-                (PaintPipelineVariant::WorldDepth, None)
-            } else {
-                (PaintPipelineVariant::Overlay, None)
-            };
-            if active_variant != Some(variant) {
-                let Some(pipeline) = self.pipelines.get(&(exec.color_format, variant)) else {
-                    continue;
-                };
-                pass.set_pipeline(pipeline);
-                active_variant = Some(variant);
-            }
-            if let Some(ref_val) = needed_ref
-                && active_stencil != ref_val
-            {
-                pass.set_stencil_reference(ref_val);
-                active_stencil = ref_val;
-            }
-            if active_uniform != draw.uniform_index {
-                let dyn_offset = draw.uniform_index.saturating_mul(self.uniform_stride);
-                pass.set_bind_group(0, &self.uniform_bind_group, &[dyn_offset]);
-                active_uniform = draw.uniform_index;
-            }
-            if active_tex != draw.texture_index {
-                pass.set_bind_group(1, (exec.resolve_texture_bg)(draw.texture_index), &[]);
-                active_tex = draw.texture_index;
-            }
-            let scissor =
-                draw.scissor_rect
-                    .unwrap_or([0, 0, exec.full_extent[0], exec.full_extent[1]]);
-            if scissor != active_scissor {
-                pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
-                active_scissor = scissor;
-            }
-            let end = draw.index_start.saturating_add(draw.index_count);
-            pass.draw_indexed(draw.index_start..end, 0, 0..1);
+            self.encode_single_paint_draw(
+                &mut pass,
+                exec,
+                draw,
+                use_stencil,
+                use_depth,
+                &mut state,
+            );
         }
+    }
+
+    fn encode_single_paint_draw<'p, 'e>(
+        &'p self,
+        pass: &mut wgpu::RenderPass<'p>,
+        exec: &PaintBatchExec<'e>,
+        draw: &UiPaintDraw,
+        use_stencil: bool,
+        use_depth: bool,
+        state: &mut PaintBindState,
+    ) where
+        'e: 'p,
+    {
+        let (variant, needed_ref) = if use_stencil {
+            (
+                PaintPipelineVariant::OverlayStencilDraw,
+                draw.dst_stencil_ref,
+            )
+        } else if use_depth {
+            (PaintPipelineVariant::WorldDepth, None)
+        } else {
+            (PaintPipelineVariant::Overlay, None)
+        };
+        if state.variant != Some(variant) {
+            let Some(pipeline) = self.pipelines.get(&(exec.color_format, variant)) else {
+                return;
+            };
+            pass.set_pipeline(pipeline);
+            state.variant = Some(variant);
+        }
+        if let Some(ref_val) = needed_ref
+            && state.stencil != Some(ref_val)
+        {
+            pass.set_stencil_reference(ref_val);
+            state.stencil = Some(ref_val);
+        }
+        if state.uniform != Some(draw.uniform_index) {
+            let dyn_offset = draw.uniform_index.saturating_mul(self.uniform_stride);
+            pass.set_bind_group(0, &self.uniform_bind_group, &[dyn_offset]);
+            state.uniform = Some(draw.uniform_index);
+        }
+        if state.tex != Some(draw.texture_index) {
+            pass.set_bind_group(1, (exec.resolve_texture_bg)(draw.texture_index), &[]);
+            state.tex = Some(draw.texture_index);
+        }
+        let scissor = draw
+            .scissor_rect
+            .unwrap_or([0, 0, exec.full_extent[0], exec.full_extent[1]]);
+        if state.scissor != Some(scissor) {
+            pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
+            state.scissor = Some(scissor);
+        }
+        let end = draw.index_start.saturating_add(draw.index_count);
+        pass.draw_indexed(draw.index_start..end, 0, 0..1);
     }
 
     fn ensure_variant(
@@ -499,77 +508,47 @@ impl PaintEffectsHost {
         indices: &[u32],
         uniforms: &[UiPaintUniforms],
     ) {
-        if !vertices.is_empty() {
-            let vbytes = cast_slice::<PaintVertex, u8>(vertices);
-            let req = vbytes.len() as u64;
-            if req > self.vertex_capacity_bytes {
-                self.vertex_capacity_bytes = req.next_power_of_two();
-                self.vertex_buffer = create_gpu_buffer(
-                    device,
-                    "ae_ui_paint_vertices",
-                    self.vertex_capacity_bytes,
-                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                );
-            }
-            queue.write_buffer(&self.vertex_buffer, 0, vbytes);
-        }
-        if !indices.is_empty() {
-            let ibytes = cast_slice::<u32, u8>(indices);
-            let req = ibytes.len() as u64;
-            if req > self.index_capacity_bytes {
-                self.index_capacity_bytes = req.next_power_of_two();
-                self.index_buffer = create_gpu_buffer(
-                    device,
-                    "ae_ui_paint_indices",
-                    self.index_capacity_bytes,
-                    wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                );
-            }
-            queue.write_buffer(&self.index_buffer, 0, ibytes);
-        }
-        if !uniforms.is_empty() {
-            let stride = self.uniform_stride as usize;
-            let total_bytes = uniforms.len() * stride;
-            self.uniform_staging.resize(total_bytes, 0);
-            for (idx, u) in uniforms.iter().enumerate() {
-                let src = bytemuck::bytes_of(u);
-                let start = idx * stride;
-                if let Some(slot) = self.uniform_staging.get_mut(start..start + src.len()) {
-                    slot.copy_from_slice(src);
-                }
-            }
-            let req = total_bytes as u64;
-            if req > self.uniform_capacity_bytes {
-                self.uniform_capacity_bytes = req.next_power_of_two();
-                self.uniform_buffer = create_gpu_buffer(
-                    device,
-                    "ae_ui_paint_uniforms",
-                    self.uniform_capacity_bytes,
-                    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                );
-                self.uniform_bind_group =
-                    create_paint_uniform_bg(device, &self.uniform_bgl, &self.uniform_buffer);
-            }
-            queue.write_buffer(&self.uniform_buffer, 0, &self.uniform_staging);
-        }
+        upload_dynamic_slice(
+            device,
+            queue,
+            &mut self.vertex_buffer,
+            &mut self.vertex_capacity_bytes,
+            vertices,
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            "ae_ui_paint_vertices",
+        );
+        upload_dynamic_slice(
+            device,
+            queue,
+            &mut self.index_buffer,
+            &mut self.index_capacity_bytes,
+            indices,
+            wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            "ae_ui_paint_indices",
+        );
+        upload_uniform_table(
+            UniformTableTarget {
+                device,
+                queue,
+                layout: &self.uniform_bgl,
+                buffer: &mut self.uniform_buffer,
+                capacity_bytes: &mut self.uniform_capacity_bytes,
+                bind_group: &mut self.uniform_bind_group,
+                staging: &mut self.uniform_staging,
+                stride: self.uniform_stride,
+                buf_label: "ae_ui_paint_uniforms",
+                bg_label: "ae_ui_paint_uniform_bg",
+            },
+            uniforms,
+        );
     }
 }
 
-fn create_paint_uniform_bg(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    buffer: &wgpu::Buffer,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("ae_ui_paint_uniform_bg"),
-        layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer,
-                offset: 0,
-                size: NonZeroU64::new(std::mem::size_of::<UiPaintUniforms>() as u64),
-            }),
-        }],
-    })
+#[derive(Default)]
+struct PaintBindState {
+    variant: Option<PaintPipelineVariant>,
+    stencil: Option<u32>,
+    uniform: Option<u32>,
+    tex: Option<u32>,
+    scissor: Option<[u32; 4]>,
 }

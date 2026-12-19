@@ -112,7 +112,9 @@ impl UiShaderPipelines {
 
         let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ae_ui_unified_shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("common_sdf.wgsl"), include_str!("shader.wgsl")).into(),
+            ),
         });
 
         Self {
@@ -375,17 +377,11 @@ pub(crate) fn create_uniform_bind_group(
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
-    let min_size = NonZeroU64::new(std::mem::size_of::<UiPassUniforms>() as u64);
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("ae_ui_pass_uniform_bg"),
+    super::gpu_helpers::create_sized_uniform_bind_group(
+        device,
         layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer,
-                offset: 0,
-                size: min_size,
-            }),
-        }],
-    })
+        buffer,
+        std::mem::size_of::<UiPassUniforms>(),
+        "ae_ui_pass_uniform_bg",
+    )
 }

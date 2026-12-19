@@ -127,7 +127,13 @@ impl UiBackdropBlurHost {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ae_ui_kawase_shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("kawase_blur.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("common_fullscreen.wgsl"),
+                    include_str!("kawase_blur.wgsl")
+                )
+                .into(),
+            ),
         });
 
         let align = device.limits().min_uniform_buffer_offset_alignment.max(32);
@@ -592,17 +598,11 @@ fn create_uniform_bg(
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
-    let min_size = NonZeroU64::new(std::mem::size_of::<KawaseUniforms>() as u64);
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("ae_ui_kawase_uniform_bg"),
+    super::gpu_helpers::create_sized_uniform_bind_group(
+        device,
         layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer,
-                offset: 0,
-                size: min_size,
-            }),
-        }],
-    })
+        buffer,
+        std::mem::size_of::<KawaseUniforms>(),
+        "ae_ui_kawase_uniform_bg",
+    )
 }

@@ -202,7 +202,13 @@ impl LayerCompositeHost {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ae_ui_layer_composite_shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("layer_composite.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("common_fullscreen.wgsl"),
+                    include_str!("layer_composite.wgsl")
+                )
+                .into(),
+            ),
         });
 
         let uniform_capacity_bytes = 4096;

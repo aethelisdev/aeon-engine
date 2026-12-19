@@ -55,7 +55,6 @@ struct PaintVertexOut {
     @location(6) logical_pos: vec2<f32>,
 };
 
-const EDGE_THRESHOLD: f32 = 127.0 / 255.0;
 const TAU: f32 = 6.283185307179586;
 
 @vertex
@@ -72,27 +71,13 @@ fn vs_main(v: PaintVertexIn) -> PaintVertexOut {
     return out;
 }
 
-fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
-    let clamped_b = max(b, vec2<f32>(0.0, 0.0));
-    let clamped_r = min(max(r, 0.0), min(clamped_b.x, clamped_b.y));
-    let q = abs(p) - clamped_b + vec2<f32>(clamped_r, clamped_r);
-    return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - clamped_r;
-}
-
 fn sd_mask_slot(logical_pos: vec2<f32>, idx: u32) -> f32 {
-    let r0 = u_paint.mask_inv_row0[idx];
-    let r1 = u_paint.mask_inv_row1[idx];
-    let p = vec2<f32>(
-        r0.x * logical_pos.x + r0.y * logical_pos.y + r0.z,
-        r1.x * logical_pos.x + r1.y * logical_pos.y + r1.z,
+    return sd_mask_shape_from_params(
+        logical_pos,
+        u_paint.mask_inv_row0[idx],
+        u_paint.mask_inv_row1[idx],
+        u_paint.mask_shape[idx],
     );
-    let shape = u_paint.mask_shape[idx];
-    let half_ext = shape.xy;
-    if (shape.w > 1.5) {
-        return length(p) - min(half_ext.x, half_ext.y);
-    }
-    let corner_radius = select(0.0, shape.z, shape.w > 0.5);
-    return sd_rounded_box(p, half_ext, corner_radius);
 }
 
 fn eval_sdf_mask_coverage(logical_pos: vec2<f32>) -> f32 {
@@ -165,25 +150,15 @@ fn sample_gradient(grad_uv: vec2<f32>) -> vec4<f32> {
     return u_paint.stop_colors[count - 1u];
 }
 
-// Smooth approximation of error-function Gaussian box shadow falloff (zero banding).
+// Smooth approximation of error-function Gaussian box shadow falloff (zero overflow/banding).
 fn shadow_falloff(d: f32, blur_radius: f32) -> f32 {
     if (blur_radius <= 0.25) {
         return 1.0 - smoothstep(-0.5, 0.5, d);
     }
     let sigma = blur_radius * 0.5;
     let x = d / (sigma * 1.41421356);
-    // Logistic-scaled erfc approximation accurate for UI box shadows.
-    return 1.0 / (1.0 + exp(2.3 * x));
-}
-
-fn median3(r: f32, g: f32, b: f32) -> f32 {
-    return max(min(r, g), min(max(r, g), b));
-}
-
-fn compute_msdf_screen_px_range(uv: vec2<f32>, unit_range: vec2<f32>) -> f32 {
-    let uv_deriv = max(fwidth(uv), vec2<f32>(1e-5, 1e-5));
-    let screen_tex_size = vec2<f32>(1.0, 1.0) / uv_deriv;
-    return max(0.5 * dot(unit_range, screen_tex_size), 1.0);
+    let exponent = clamp(2.3 * x, -40.0, 40.0);
+    return 1.0 / (1.0 + exp(exponent));
 }
 
 @fragment
@@ -284,6 +259,12 @@ fn fs_main(in: PaintVertexOut) -> @location(0) vec4<f32> {
             return mix(stroke_pm, fill_pm, fill_cov) * outer_cov * mask_cov;
         }
         return fill_pm * fill_cov * mask_cov;
+    }
+
+    // Hinted bitmap drop shadow preserves explicit shadow tint instead of sampling gradient.
+    if (glyph_mode > 0.5) {
+        let a = in.outline_color.a * tex_sample.a * mask_cov;
+        return vec4<f32>(in.outline_color.rgb * a, a);
     }
 
     // Hinted bitmap alpha mask colored by analytical gradient.

@@ -39,8 +39,6 @@ struct VertexOut {
     @location(6) logical_pos: vec2<f32>,
 };
 
-const EDGE_THRESHOLD: f32 = 127.0 / 255.0;
-
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
     var out: VertexOut;
@@ -55,27 +53,13 @@ fn vs_main(v: VertexIn) -> VertexOut {
     return out;
 }
 
-fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
-    let clamped_r = min(r, min(b.x, b.y));
-    let q = abs(p) - b + vec2<f32>(clamped_r, clamped_r);
-    return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - clamped_r;
-}
-
 fn sd_mask_slot(logical_pos: vec2<f32>, idx: u32) -> f32 {
-    let r0 = u_pass.mask_inv_row0[idx];
-    let r1 = u_pass.mask_inv_row1[idx];
-    let p = vec2<f32>(
-        r0.x * logical_pos.x + r0.y * logical_pos.y + r0.z,
-        r1.x * logical_pos.x + r1.y * logical_pos.y + r1.z,
+    return sd_mask_shape_from_params(
+        logical_pos,
+        u_pass.mask_inv_row0[idx],
+        u_pass.mask_inv_row1[idx],
+        u_pass.mask_shape[idx],
     );
-    let shape = u_pass.mask_shape[idx];
-    let half_ext = shape.xy;
-    if (shape.w > 1.5) {
-        let radius = min(half_ext.x, half_ext.y);
-        return length(p) - radius;
-    }
-    let corner_radius = select(0.0, shape.z, shape.w > 0.5);
-    return sd_rounded_box(p, half_ext, corner_radius);
 }
 
 fn eval_sdf_mask_coverage(logical_pos: vec2<f32>) -> f32 {
@@ -90,16 +74,6 @@ fn eval_sdf_mask_coverage(logical_pos: vec2<f32>) -> f32 {
         cov = cov * (1.0 - smoothstep(-aa * 0.5, aa * 0.5, d));
     }
     return cov;
-}
-
-fn median3(r: f32, g: f32, b: f32) -> f32 {
-    return max(min(r, g), min(max(r, g), b));
-}
-
-fn compute_msdf_screen_px_range(uv: vec2<f32>, unit_range: vec2<f32>) -> f32 {
-    let uv_deriv = max(fwidth(uv), vec2<f32>(1e-5, 1e-5));
-    let screen_tex_size = vec2<f32>(1.0, 1.0) / uv_deriv;
-    return max(0.5 * dot(unit_range, screen_tex_size), 1.0);
 }
 
 fn shade_ui_fragment(in: VertexOut, tex_sample: vec4<f32>) -> vec4<f32> {

@@ -24,28 +24,7 @@ var t_layer: texture_2d<f32>;
 @group(1) @binding(1)
 var s_linear: sampler;
 
-struct FullscreenOut {
-    @builtin(position) clip_pos: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-
 const TAU: f32 = 6.283185307179586;
-
-@vertex
-fn vs_fullscreen(@builtin(vertex_index) idx: u32) -> FullscreenOut {
-    var out: FullscreenOut;
-    if (idx == 0u) {
-        out.clip_pos = vec4<f32>(-1.0, -1.0, 0.0, 1.0);
-        out.uv = vec2<f32>(0.0, 1.0);
-    } else if (idx == 1u) {
-        out.clip_pos = vec4<f32>(3.0, -1.0, 0.0, 1.0);
-        out.uv = vec2<f32>(2.0, 1.0);
-    } else {
-        out.clip_pos = vec4<f32>(-1.0, 3.0, 0.0, 1.0);
-        out.uv = vec2<f32>(0.0, -1.0);
-    }
-    return out;
-}
 
 fn hash21(p: vec2<f32>) -> f32 {
     let h = dot(p, vec2<f32>(127.1, 311.7));
@@ -174,30 +153,26 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         if (max_a <= 0.0005) {
             discard;
         }
-        let r = cr.r / max(cr.a, 1e-5) * cr.a;
-        let g = cg.g / max(cg.a, 1e-5) * cg.a;
-        let b = cb.b / max(cb.a, 1e-5) * cb.a;
-        return vec4<f32>(vec3<f32>(r, g, b) * comp_a, max_a);
+        return vec4<f32>(vec3<f32>(cr.r, cg.g, cb.b) * comp_a, max_a);
     }
 
-    // 5: OutlinePulse (pulsing silhouette alpha ring).
+    // 5: OutlinePulse (smooth anti-aliased pulsing silhouette alpha ring).
     if (kind == 5u) {
         let tex_pm = sample_clamped(in.uv);
-        if (tex_pm.a > 0.05) {
-            let a = tex_pm.a * comp_a;
-            let rgb = tex_pm.rgb / max(tex_pm.a, 1e-5);
-            return vec4<f32>(rgb * a, a);
-        }
         let pulse = 0.5 + 0.5 * sin(time * speed * TAU);
         let edge_a = neighbor_max_alpha(in.uv, max(scale * 2.0, 1.0));
         let oa = edge_a * clamp(amount * (0.35 + 0.65 * pulse), 0.0, 1.0) * u_fx.color.a * comp_a;
-        if (oa <= 0.0005) {
+        let outline_pm = vec4<f32>(u_fx.color.rgb * oa, oa);
+        let fg_a = tex_pm.a * comp_a;
+        let fg_pm = vec4<f32>(tex_pm.rgb * comp_a, fg_a);
+        let out_pm = mix(outline_pm, fg_pm, smoothstep(0.0, 0.2, tex_pm.a));
+        if (out_pm.a <= 0.0005) {
             discard;
         }
-        return vec4<f32>(u_fx.color.rgb * oa, oa);
+        return out_pm;
     }
 
-    // 6: ColorRamp (luminance remap from color [dark] to params [bright], blended by amount).
+    // 6: ColorRamp (luminance remap from color [dark] to clamped params [bright], blended by amount).
     let tex_pm = sample_clamped(in.uv);
     let a = tex_pm.a * comp_a;
     if (a <= 0.0005) {
@@ -205,7 +180,8 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     }
     let rgb = tex_pm.rgb / max(tex_pm.a, 1e-5);
     let luma = clamp(dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-    let ramp_rgb = mix(u_fx.color.rgb, u_fx.params.rgb, luma);
+    let bright_stop = clamp(u_fx.params.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let ramp_rgb = mix(u_fx.color.rgb, bright_stop, luma);
     let out_rgb = mix(rgb, ramp_rgb, clamp(amount, 0.0, 1.0));
     return vec4<f32>(out_rgb * a, a);
 }

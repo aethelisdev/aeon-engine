@@ -10,6 +10,7 @@ pub mod backdrop_blur;
 pub mod frame_snapshot;
 mod glyph_atlas_host;
 pub mod glyph_cache;
+mod gpu_helpers;
 pub mod layer_composite;
 mod layer_composite_gpu;
 mod layer_plan_ops;

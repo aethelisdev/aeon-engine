@@ -407,7 +407,7 @@ impl PassSplitValidator {
                     return Err(PassSplitError::StepReferenceOutOfBounds { step_index });
                 }
                 UiPlanStep::PaintBatch { start, end }
-                    if start > end || end > plan.paint_draws.len() =>
+                    if start >= end || end > plan.paint_draws.len() =>
                 {
                     return Err(PassSplitError::StepReferenceOutOfBounds { step_index });
                 }
@@ -416,6 +416,9 @@ impl PassSplitValidator {
                 }
                 _ => {}
             }
+        }
+        for (draw_index, draw) in plan.paint_draws.iter().enumerate() {
+            validate_paint_draw(draw_index, draw, plan, tw, th)?;
         }
         for job in &plan.shader_effect_jobs {
             if job.source_layer_id >= plan.isolated_layer_count {
@@ -456,6 +459,63 @@ impl PassSplitValidator {
         }
         Ok(())
     }
+}
+
+fn validate_paint_draw(
+    draw_index: usize,
+    draw: &super::paint_effects::UiPaintDraw,
+    plan: &UiPassPlan,
+    tw: u32,
+    th: u32,
+) -> Result<(), PassSplitError> {
+    if (draw.uniform_index as usize) >= plan.paint_uniforms.len() {
+        return Err(PassSplitError::UniformIndexOutOfBounds {
+            batch_index: draw_index,
+            uniform_index: draw.uniform_index,
+            uniform_len: plan.paint_uniforms.len(),
+        });
+    }
+    if (draw.texture_index as usize) >= plan.texture_slot_count {
+        return Err(PassSplitError::TextureSlotOutOfBounds {
+            batch_index: draw_index,
+            texture_index: draw.texture_index,
+            slot_count: plan.texture_slot_count,
+        });
+    }
+    if let Some(layer_id) = draw.target_layer_id
+        && layer_id >= plan.isolated_layer_count
+    {
+        return Err(PassSplitError::IsolatedLayerOutOfBounds {
+            layer_index: layer_id,
+            layer_count: plan.isolated_layer_count,
+        });
+    }
+    let end = (draw.index_start as usize).saturating_add(draw.index_count as usize);
+    if end > plan.paint_indices.len() {
+        return Err(PassSplitError::IndexRangeOutOfBounds {
+            batch_index: draw_index,
+            end,
+            indices_len: plan.paint_indices.len(),
+        });
+    }
+    if let Some(scissor) = draw.scissor_rect {
+        if scissor[2] == 0 || scissor[3] == 0 {
+            return Err(PassSplitError::EmptyScissorRect {
+                batch_index: draw_index,
+                scissor,
+            });
+        }
+        let right = scissor[0].saturating_add(scissor[2]);
+        let bottom = scissor[1].saturating_add(scissor[3]);
+        if right > tw || bottom > th {
+            return Err(PassSplitError::ScissorOutOfBounds {
+                batch_index: draw_index,
+                scissor,
+                target_size: plan.target_size,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn validate_batch(
@@ -569,6 +629,75 @@ mod tests {
                 batch_index: 0,
                 texture_index: 5,
                 slot_count: 2
+            })
+        );
+    }
+
+    #[test]
+    fn validator_rejects_empty_paint_batch_and_oob_paint_draw() {
+        let mut plan = UiPassPlan {
+            target_size: [100, 100],
+            texture_slot_count: 3,
+            paint_uniforms: vec![super::super::paint_effects::UiPaintUniforms {
+                view_proj: [[0.0; 4]; 4],
+                mask_inv_row0: [[0.0; 4]; 4],
+                mask_inv_row1: [[0.0; 4]; 4],
+                mask_shape: [[0.0; 4]; 4],
+                mask_meta: [0.0; 4],
+                mode_params: [0.0; 4],
+                box_params: [0.0; 4],
+                grad_params: [0.0; 4],
+                grad_center: [0.0; 4],
+                stop_offsets_0: [0.0; 4],
+                stop_offsets_1: [0.0; 4],
+                stop_colors: [[0.0; 4]; 8],
+                border_color: [0.0; 4],
+                shadow_color: [0.0; 4],
+            }],
+            paint_indices: vec![0, 1, 2],
+            paint_draws: vec![super::super::paint_effects::UiPaintDraw {
+                target_layer_id: None,
+                depth_test: false,
+                dst_stencil_ref: None,
+                texture_index: 9,
+                uniform_index: 0,
+                scissor_rect: Some([0, 0, 50, 50]),
+                index_start: 0,
+                index_count: 3,
+            }],
+            steps: vec![UiPlanStep::PaintBatch { start: 0, end: 0 }],
+            ..Default::default()
+        };
+        assert_eq!(
+            PassSplitValidator::validate(&plan),
+            Err(PassSplitError::StepReferenceOutOfBounds { step_index: 0 })
+        );
+        plan.steps[0] = UiPlanStep::PaintBatch { start: 0, end: 1 };
+        assert_eq!(
+            PassSplitValidator::validate(&plan),
+            Err(PassSplitError::TextureSlotOutOfBounds {
+                batch_index: 0,
+                texture_index: 9,
+                slot_count: 3
+            })
+        );
+        plan.paint_draws[0].texture_index = 0;
+        plan.paint_draws[0].scissor_rect = Some([0, 0, 0, 10]);
+        assert_eq!(
+            PassSplitValidator::validate(&plan),
+            Err(PassSplitError::EmptyScissorRect {
+                batch_index: 0,
+                scissor: [0, 0, 0, 10]
+            })
+        );
+        plan.paint_draws[0].scissor_rect = Some([0, 0, 20, 20]);
+        plan.paint_draws[0].index_count = 6;
+        assert_eq!(
+            PassSplitValidator::validate(&plan),
+            Err(PassSplitError::IndexRangeOutOfBounds {
+                batch_index: 0,
+                end: 6,
+                indices_len: 3
             })
         );
     }

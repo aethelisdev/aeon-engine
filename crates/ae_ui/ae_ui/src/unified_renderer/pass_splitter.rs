@@ -234,7 +234,7 @@ fn process_draw_item(item: &ResolvedUiDrawItem, ctx: &mut StreamBuildContext<'_,
         ResolvedUiDrawItem::PushShaderEffect { bounds, effect, .. } => {
             super::paint_plan_ops::push_shader_effect_frame(*bounds, *effect, ctx)
         }
-        ResolvedUiDrawItem::PopShaderEffect => pop_layer_frame(ctx),
+        ResolvedUiDrawItem::PopShaderEffect => super::paint_plan_ops::pop_shader_effect_frame(ctx),
     }
 }
 

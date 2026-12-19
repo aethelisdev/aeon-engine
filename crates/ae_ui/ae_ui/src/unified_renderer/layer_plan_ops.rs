@@ -212,15 +212,19 @@ pub(crate) fn pop_layer_frame(ctx: &mut StreamBuildContext<'_, '_>) {
     if ctx.scratch.layer_stack.len() <= 1 {
         return;
     }
+    if ctx
+        .scratch
+        .layer_stack
+        .last()
+        .is_some_and(|f| f.shader_effect.is_some())
+    {
+        return;
+    }
     let Some(frame) = ctx.scratch.layer_stack.pop() else {
         return;
     };
     if let Some(layer_id) = frame.isolated_id {
-        if let Some((bounds, effect)) = frame.shader_effect {
-            super::paint_plan_ops::close_shader_effect_layer(layer_id, &frame, bounds, effect, ctx);
-        } else {
-            close_isolated_layer(layer_id, &frame, ctx);
-        }
+        close_isolated_layer(layer_id, &frame, ctx);
     }
 }
 

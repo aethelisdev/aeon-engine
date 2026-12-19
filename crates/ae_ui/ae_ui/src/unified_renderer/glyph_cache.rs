@@ -441,7 +441,9 @@ fn emit_bitmap_glyph(
                 uv_rect: entry.uv_rect,
                 color: [sc[0], sc[1], sc[2], sa],
                 outline_color: [0.0; 4],
-                mode_flag: [0.0, 0.0],
+                // [1.0, 0.0] keeps shader.wgsl in bitmap branch (y == 0) while letting
+                // paint_effects.wgsl preserve shadow tint instead of replacing it with gradient.
+                mode_flag: [1.0, 0.0],
                 sdf_params: [0.0; 4],
             });
         }

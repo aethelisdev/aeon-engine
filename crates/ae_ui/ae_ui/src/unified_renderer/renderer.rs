@@ -8,15 +8,17 @@
 //! `BackdropFilter` UI streams execute in validated `LoadOp::Load` passes.
 
 use ae_ui_core::{UiQualityFallbackTable, UiQualityProfile, UiQualityTier};
-use bytemuck::cast_slice;
 
 use super::backdrop_blur::UiBackdropBlurHost;
 use super::frame_snapshot::UiFrameSnapshot;
 use super::glyph_cache::{UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats};
-use super::layer_composite::{LayerCompositeExec, LayerCompositeHost, LayerCompositePrepareSpec};
+use super::gpu_helpers::{UniformTableTarget, upload_dynamic_slice, upload_uniform_table};
+use super::layer_composite::{
+    LayerCompositeExec, LayerCompositeHost, LayerCompositePrepareSpec, UiCompositeSource,
+};
 use super::paint_effects::{PaintBatchExec, PaintEffectsHost, PaintPrepareSpec};
 use super::pass_plan::{
-    PassSplitError, PassSplitValidator, UiPassPlan, UiPlanStep, UiRenderReport, UiVertex,
+    PassSplitError, PassSplitValidator, UiPassPlan, UiPlanStep, UiRenderReport,
 };
 use super::pass_splitter::{PassPlanConfig, UiPlanScratch, build_pass_plan};
 use super::pipeline::{
@@ -263,6 +265,23 @@ impl UnifiedUiRenderer {
             &mut self.plan,
         );
         self.glyph_cache.flush_atlas_if_dirty(queue);
+        self.prepare_sub_hosts(device, queue, &target, quality_profile);
+        PassSplitValidator::validate(&self.plan)?;
+        self.upload_buffers(device, queue);
+        self.layer_cleared.clear();
+        self.layer_cleared
+            .resize(self.plan.isolated_layer_count, false);
+        self.encode_render_passes(encoder, &target, quality_profile);
+        Ok(self.plan.report)
+    }
+
+    fn prepare_sub_hosts(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &UiRenderTargetSpec<'_>,
+        quality_profile: UiQualityProfile,
+    ) {
         let any_stencil = self.plan.slices.iter().any(|s| s.uses_stencil)
             || self
                 .plan
@@ -312,27 +331,19 @@ impl UnifiedUiRenderer {
             self.plan.scale_factor,
             &self.plan.shader_effect_jobs,
         );
-        let kawase_passes = if target.color_texture.is_some() || self.plan.isolated_layer_count > 0
-        {
-            self.backdrop_blur.prepare_captures(
-                device,
-                queue,
-                target.color_format,
-                target.target_size,
-                &self.plan.backdrop_captures,
-                quality_profile.backdrop_downsample_iterations,
-            )
-        } else {
-            0
-        };
-        self.plan.report.backdrop_kawase_passes = kawase_passes;
-        PassSplitValidator::validate(&self.plan)?;
-        self.upload_buffers(device, queue);
-        self.layer_cleared.clear();
-        self.layer_cleared
-            .resize(self.plan.isolated_layer_count, false);
-        self.encode_render_passes(encoder, &target, quality_profile);
-        Ok(self.plan.report)
+        self.plan.report.backdrop_kawase_passes =
+            if target.color_texture.is_some() || self.plan.isolated_layer_count > 0 {
+                self.backdrop_blur.prepare_captures(
+                    device,
+                    queue,
+                    target.color_format,
+                    target.target_size,
+                    &self.plan.backdrop_captures,
+                    quality_profile.backdrop_downsample_iterations,
+                )
+            } else {
+                0
+            };
     }
 
     fn ensure_stencil_pipelines_and_surface(
@@ -360,67 +371,39 @@ impl UnifiedUiRenderer {
     }
 
     fn upload_buffers(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        if !self.plan.vertices.is_empty() {
-            let vbytes: &[u8] = cast_slice::<UiVertex, u8>(&self.plan.vertices);
-            let required = vbytes.len() as u64;
-            if required > self.vertex_capacity_bytes {
-                self.vertex_capacity_bytes = required.next_power_of_two();
-                self.vertex_buffer = create_gpu_buffer(
-                    device,
-                    "ae_ui_unified_vertices",
-                    self.vertex_capacity_bytes,
-                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                );
-            }
-            queue.write_buffer(&self.vertex_buffer, 0, vbytes);
-        }
-
-        if !self.plan.indices.is_empty() {
-            let ibytes: &[u8] = cast_slice::<u32, u8>(&self.plan.indices);
-            let required = ibytes.len() as u64;
-            if required > self.index_capacity_bytes {
-                self.index_capacity_bytes = required.next_power_of_two();
-                self.index_buffer = create_gpu_buffer(
-                    device,
-                    "ae_ui_unified_indices",
-                    self.index_capacity_bytes,
-                    wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                );
-            }
-            queue.write_buffer(&self.index_buffer, 0, ibytes);
-        }
-
-        if !self.plan.uniforms.is_empty() {
-            let stride = self.uniform_stride as usize;
-            let total_bytes = self.plan.uniforms.len() * stride;
-            self.uniform_staging.resize(total_bytes, 0);
-            for (idx, uniform) in self.plan.uniforms.iter().enumerate() {
-                let src = bytemuck::bytes_of(uniform);
-                let dst_start = idx * stride;
-                if let Some(slot) = self
-                    .uniform_staging
-                    .get_mut(dst_start..dst_start + src.len())
-                {
-                    slot.copy_from_slice(src);
-                }
-            }
-            let required = total_bytes as u64;
-            if required > self.uniform_capacity_bytes {
-                self.uniform_capacity_bytes = required.next_power_of_two();
-                self.uniform_buffer = create_gpu_buffer(
-                    device,
-                    "ae_ui_unified_uniforms",
-                    self.uniform_capacity_bytes,
-                    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                );
-                self.uniform_bind_group = create_uniform_bind_group(
-                    device,
-                    self.pipelines.uniform_bind_group_layout(),
-                    &self.uniform_buffer,
-                );
-            }
-            queue.write_buffer(&self.uniform_buffer, 0, &self.uniform_staging);
-        }
+        upload_dynamic_slice(
+            device,
+            queue,
+            &mut self.vertex_buffer,
+            &mut self.vertex_capacity_bytes,
+            &self.plan.vertices,
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            "ae_ui_unified_vertices",
+        );
+        upload_dynamic_slice(
+            device,
+            queue,
+            &mut self.index_buffer,
+            &mut self.index_capacity_bytes,
+            &self.plan.indices,
+            wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            "ae_ui_unified_indices",
+        );
+        upload_uniform_table(
+            UniformTableTarget {
+                device,
+                queue,
+                layout: self.pipelines.uniform_bind_group_layout(),
+                buffer: &mut self.uniform_buffer,
+                capacity_bytes: &mut self.uniform_capacity_bytes,
+                bind_group: &mut self.uniform_bind_group,
+                staging: &mut self.uniform_staging,
+                stride: self.uniform_stride,
+                buf_label: "ae_ui_unified_uniforms",
+                bg_label: "ae_ui_pass_uniform_bg",
+            },
+            &self.plan.uniforms,
+        );
     }
 
     fn encode_render_passes(
@@ -431,221 +414,281 @@ impl UnifiedUiRenderer {
     ) {
         if self.plan.steps.is_empty() {
             if let Some(clear) = target.clear_color {
-                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("ae_ui_unified_empty_clear"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.color_view,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(clear),
-                            store: wgpu::StoreOp::Store,
-                        },
-                        depth_slice: None,
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
+                clear_target_only(
+                    encoder,
+                    target.color_view,
+                    clear,
+                    "ae_ui_unified_empty_clear",
+                );
             }
             return;
         }
-
-        let full_extent = self.plan.target_size;
         let mut main_cleared = false;
         let mut stencil_cleared = false;
-
         for step_idx in 0..self.plan.steps.len() {
             match self.plan.steps[step_idx] {
-                UiPlanStep::DrawSlice(slice_idx) => {
-                    let slice = self.plan.slices[slice_idx].clone();
-                    if let Some(cap_id) = slice.trigger_backdrop_capture
-                        && quality_profile.backdrop_blur_enabled
-                    {
-                        let src_tex = slice
-                            .target_layer_id
-                            .and_then(|id| self.layer_composite.layer_texture(id))
-                            .or(target.color_texture);
-                        if let Some(src_tex) = src_tex {
-                            self.backdrop_blur.encode_capture_passes(
-                                encoder,
-                                src_tex,
-                                target.color_format,
-                                cap_id,
-                                quality_profile.backdrop_downsample_iterations,
-                            );
-                        }
-                    }
-
-                    let Some((dst_view, dst_clear)) = resolve_step_target(
-                        slice.target_layer_id,
-                        &self.layer_composite,
-                        &mut self.layer_cleared,
-                        target.color_view,
-                        target.clear_color,
-                        &mut main_cleared,
-                    ) else {
-                        continue;
-                    };
-                    let color_load = dst_clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
-                    let clear_stencil = if slice.uses_stencil && !stencil_cleared {
-                        stencil_cleared = true;
-                        true
-                    } else {
-                        false
-                    };
-                    let slice_ctx = SliceEncodeContext {
-                        pipelines: &self.pipelines,
-                        textures: &self.textures,
-                        backdrop_blur: &self.backdrop_blur,
-                        stencil_surface: self.stencil_surface.as_ref(),
-                        vertex_buffer: &self.vertex_buffer,
-                        index_buffer: &self.index_buffer,
-                        uniform_bind_group: &self.uniform_bind_group,
-                        uniform_stride: self.uniform_stride,
-                        plan: &self.plan,
-                    };
-                    encode_single_slice(
-                        encoder,
-                        &slice_ctx,
-                        SliceExecTarget {
-                            dst_view,
-                            color_load,
-                            color_format: target.color_format,
-                            depth_view: target.depth_view,
-                            clear_stencil,
-                            full_extent,
-                        },
-                        &slice,
-                    );
-                }
-                UiPlanStep::CompositeLayer(job_idx) => {
-                    let job = self.plan.composite_jobs[job_idx];
-                    if let crate::unified_renderer::UiCompositeSource::BackdropCapture(cap_id) =
-                        job.source
-                        && job.trigger_backdrop_capture
-                    {
-                        if job.dst_layer_id.is_none()
-                            && !main_cleared
-                            && let Some(clear) = target.clear_color
-                        {
-                            main_cleared = true;
-                            let _clear_pass =
-                                encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                                    label: Some("ae_ui_pre_backdrop_clear"),
-                                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                        view: target.color_view,
-                                        resolve_target: None,
-                                        ops: wgpu::Operations {
-                                            load: wgpu::LoadOp::Clear(clear),
-                                            store: wgpu::StoreOp::Store,
-                                        },
-                                        depth_slice: None,
-                                    })],
-                                    depth_stencil_attachment: None,
-                                    timestamp_writes: None,
-                                    occlusion_query_set: None,
-                                    multiview_mask: None,
-                                });
-                        }
-                        let src_tex = job
-                            .dst_layer_id
-                            .and_then(|id| self.layer_composite.layer_texture(id))
-                            .or(target.color_texture);
-                        if let Some(src_tex) = src_tex {
-                            self.backdrop_blur.encode_capture_passes(
-                                encoder,
-                                src_tex,
-                                target.color_format,
-                                cap_id,
-                                quality_profile.backdrop_downsample_iterations,
-                            );
-                        }
-                    }
-                    let Some((dst_view, dst_clear)) = resolve_step_target(
-                        job.dst_layer_id,
-                        &self.layer_composite,
-                        &mut self.layer_cleared,
-                        target.color_view,
-                        target.clear_color,
-                        &mut main_cleared,
-                    ) else {
-                        continue;
-                    };
-                    self.layer_composite.execute_job(
-                        encoder,
-                        job_idx,
-                        &LayerCompositeExec {
-                            color_format: target.color_format,
-                            job: &job,
-                            dst_view,
-                            dst_clear,
-                            backdrop_blur: &self.backdrop_blur,
-                            mask_bg: self.textures.bind_group(job.mask_texture_slot),
-                            stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
-                        },
-                    );
-                }
+                UiPlanStep::DrawSlice(slice_idx) => self.encode_slice_step(
+                    encoder,
+                    target,
+                    quality_profile,
+                    slice_idx,
+                    &mut main_cleared,
+                    &mut stencil_cleared,
+                ),
+                UiPlanStep::CompositeLayer(job_idx) => self.encode_composite_step(
+                    encoder,
+                    target,
+                    quality_profile,
+                    job_idx,
+                    &mut main_cleared,
+                ),
                 UiPlanStep::PaintBatch { start, end } => {
-                    let Some(first) = self.plan.paint_draws.get(start) else {
-                        continue;
-                    };
-                    let Some((dst_view, dst_clear)) = resolve_step_target(
-                        first.target_layer_id,
-                        &self.layer_composite,
-                        &mut self.layer_cleared,
-                        target.color_view,
-                        target.clear_color,
-                        &mut main_cleared,
-                    ) else {
-                        continue;
-                    };
-                    let color_load = dst_clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
-                    let resolve_bg = |tex_idx: u32| self.textures.bind_group(tex_idx);
-                    self.paint_effects.execute_batch(
-                        encoder,
-                        &PaintBatchExec {
-                            color_format: target.color_format,
-                            dst_view,
-                            color_load,
-                            depth_view: target.depth_view,
-                            stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
-                            full_extent,
-                            draws: &self.plan.paint_draws[start..end],
-                            resolve_texture_bg: &resolve_bg,
-                        },
-                    );
+                    self.encode_paint_batch_step(encoder, target, start, end, &mut main_cleared);
                 }
                 UiPlanStep::ShaderEffect(job_idx) => {
-                    let job = self.plan.shader_effect_jobs[job_idx];
-                    let Some(src_bg) = self.layer_composite.layer_bind_group(job.source_layer_id)
-                    else {
-                        continue;
-                    };
-                    let Some((dst_view, dst_clear)) = resolve_step_target(
-                        job.dst_layer_id,
-                        &self.layer_composite,
-                        &mut self.layer_cleared,
-                        target.color_view,
-                        target.clear_color,
-                        &mut main_cleared,
-                    ) else {
-                        continue;
-                    };
-                    self.shader_effect.execute_job(
-                        encoder,
-                        &ShaderEffectExec {
-                            color_format: target.color_format,
-                            job_index: job_idx,
-                            job: &job,
-                            src_bg,
-                            dst_view,
-                            dst_clear,
-                            stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
-                        },
-                    );
+                    self.encode_shader_effect_step(encoder, target, job_idx, &mut main_cleared);
                 }
             }
         }
     }
+
+    fn encode_slice_step(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &UiRenderTargetSpec<'_>,
+        quality_profile: UiQualityProfile,
+        slice_idx: usize,
+        main_cleared: &mut bool,
+        stencil_cleared: &mut bool,
+    ) {
+        let slice = self.plan.slices[slice_idx].clone();
+        if let Some(cap_id) = slice.trigger_backdrop_capture
+            && quality_profile.backdrop_blur_enabled
+        {
+            self.encode_backdrop_capture(
+                encoder,
+                target,
+                slice.target_layer_id,
+                cap_id,
+                quality_profile,
+            );
+        }
+        let Some((dst_view, dst_clear)) = resolve_step_target(
+            slice.target_layer_id,
+            &self.layer_composite,
+            &mut self.layer_cleared,
+            target.color_view,
+            target.clear_color,
+            main_cleared,
+        ) else {
+            return;
+        };
+        let color_load = dst_clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
+        let clear_stencil = if slice.uses_stencil && !*stencil_cleared {
+            *stencil_cleared = true;
+            true
+        } else {
+            false
+        };
+        let slice_ctx = SliceEncodeContext {
+            pipelines: &self.pipelines,
+            textures: &self.textures,
+            backdrop_blur: &self.backdrop_blur,
+            stencil_surface: self.stencil_surface.as_ref(),
+            vertex_buffer: &self.vertex_buffer,
+            index_buffer: &self.index_buffer,
+            uniform_bind_group: &self.uniform_bind_group,
+            uniform_stride: self.uniform_stride,
+            plan: &self.plan,
+        };
+        encode_single_slice(
+            encoder,
+            &slice_ctx,
+            SliceExecTarget {
+                dst_view,
+                color_load,
+                color_format: target.color_format,
+                depth_view: target.depth_view,
+                clear_stencil,
+                full_extent: self.plan.target_size,
+            },
+            &slice,
+        );
+    }
+
+    fn encode_composite_step(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &UiRenderTargetSpec<'_>,
+        quality_profile: UiQualityProfile,
+        job_idx: usize,
+        main_cleared: &mut bool,
+    ) {
+        let job = self.plan.composite_jobs[job_idx];
+        if let UiCompositeSource::BackdropCapture(cap_id) = job.source
+            && job.trigger_backdrop_capture
+        {
+            if job.dst_layer_id.is_none()
+                && !*main_cleared
+                && let Some(clear) = target.clear_color
+            {
+                *main_cleared = true;
+                clear_target_only(
+                    encoder,
+                    target.color_view,
+                    clear,
+                    "ae_ui_pre_backdrop_clear",
+                );
+            }
+            self.encode_backdrop_capture(
+                encoder,
+                target,
+                job.dst_layer_id,
+                cap_id,
+                quality_profile,
+            );
+        }
+        let Some((dst_view, dst_clear)) = resolve_step_target(
+            job.dst_layer_id,
+            &self.layer_composite,
+            &mut self.layer_cleared,
+            target.color_view,
+            target.clear_color,
+            main_cleared,
+        ) else {
+            return;
+        };
+        self.layer_composite.execute_job(
+            encoder,
+            job_idx,
+            &LayerCompositeExec {
+                color_format: target.color_format,
+                job: &job,
+                dst_view,
+                dst_clear,
+                backdrop_blur: &self.backdrop_blur,
+                mask_bg: self.textures.bind_group(job.mask_texture_slot),
+                stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
+            },
+        );
+    }
+
+    fn encode_paint_batch_step(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &UiRenderTargetSpec<'_>,
+        start: usize,
+        end: usize,
+        main_cleared: &mut bool,
+    ) {
+        let Some(first) = self.plan.paint_draws.get(start) else {
+            return;
+        };
+        let Some((dst_view, dst_clear)) = resolve_step_target(
+            first.target_layer_id,
+            &self.layer_composite,
+            &mut self.layer_cleared,
+            target.color_view,
+            target.clear_color,
+            main_cleared,
+        ) else {
+            return;
+        };
+        let color_load = dst_clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
+        let resolve_bg = |tex_idx: u32| self.textures.bind_group(tex_idx);
+        self.paint_effects.execute_batch(
+            encoder,
+            &PaintBatchExec {
+                color_format: target.color_format,
+                dst_view,
+                color_load,
+                depth_view: target.depth_view,
+                stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
+                full_extent: self.plan.target_size,
+                draws: &self.plan.paint_draws[start..end],
+                resolve_texture_bg: &resolve_bg,
+            },
+        );
+    }
+
+    fn encode_shader_effect_step(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &UiRenderTargetSpec<'_>,
+        job_idx: usize,
+        main_cleared: &mut bool,
+    ) {
+        let job = self.plan.shader_effect_jobs[job_idx];
+        let Some(src_bg) = self.layer_composite.layer_bind_group(job.source_layer_id) else {
+            return;
+        };
+        let Some((dst_view, dst_clear)) = resolve_step_target(
+            job.dst_layer_id,
+            &self.layer_composite,
+            &mut self.layer_cleared,
+            target.color_view,
+            target.clear_color,
+            main_cleared,
+        ) else {
+            return;
+        };
+        self.shader_effect.execute_job(
+            encoder,
+            &ShaderEffectExec {
+                color_format: target.color_format,
+                job_index: job_idx,
+                job: &job,
+                src_bg,
+                dst_view,
+                dst_clear,
+                stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
+            },
+        );
+    }
+
+    fn encode_backdrop_capture(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &UiRenderTargetSpec<'_>,
+        layer_id: Option<usize>,
+        cap_id: usize,
+        quality_profile: UiQualityProfile,
+    ) {
+        let src_tex = layer_id
+            .and_then(|id| self.layer_composite.layer_texture(id))
+            .or(target.color_texture);
+        if let Some(src_tex) = src_tex {
+            self.backdrop_blur.encode_capture_passes(
+                encoder,
+                src_tex,
+                target.color_format,
+                cap_id,
+                quality_profile.backdrop_downsample_iterations,
+            );
+        }
+    }
+}
+
+fn clear_target_only(
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    clear: wgpu::Color,
+    label: &str,
+) {
+    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
 }

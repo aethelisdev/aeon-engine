@@ -16,27 +16,6 @@ var t_src: texture_2d<f32>;
 @group(1) @binding(1)
 var s_linear: sampler;
 
-struct FullscreenOut {
-    @builtin(position) clip_pos: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-
-@vertex
-fn vs_fullscreen(@builtin(vertex_index) idx: u32) -> FullscreenOut {
-    var out: FullscreenOut;
-    if (idx == 0u) {
-        out.clip_pos = vec4<f32>(-1.0, -1.0, 0.0, 1.0);
-        out.uv = vec2<f32>(0.0, 1.0);
-    } else if (idx == 1u) {
-        out.clip_pos = vec4<f32>(3.0, -1.0, 0.0, 1.0);
-        out.uv = vec2<f32>(2.0, 1.0);
-    } else {
-        out.clip_pos = vec4<f32>(-1.0, 3.0, 0.0, 1.0);
-        out.uv = vec2<f32>(0.0, -1.0);
-    }
-    return out;
-}
-
 @fragment
 fn fs_downsample(in: FullscreenOut) -> @location(0) vec4<f32> {
     let half_px = u_blur.texel_size * (0.5 + u_blur.offset);

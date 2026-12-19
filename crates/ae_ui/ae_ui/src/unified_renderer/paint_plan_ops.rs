@@ -10,7 +10,7 @@ use ae_ui_reactive::ResolvedUiTextRun;
 use glam::{Affine2, Vec2};
 
 use super::glyph_cache::{TextRunShapeSpec, UiGlyphQuad};
-use super::layer_plan_ops::{LayerFrameState, current_layer_xform_alpha};
+use super::layer_plan_ops::{LayerFrameState, current_layer_xform_alpha, transformed_aabb};
 use super::mask_layer_planner::{
     active_scissor_for_composite, active_scissor_or_culled, ensure_active_color_uniform,
     flush_pass_slice,
@@ -258,7 +258,7 @@ fn emit_gradient_glyphs(
         ];
         let base_vertex = ctx.out_plan.paint_vertices.len() as u32;
         let index_start = ctx.out_plan.paint_indices.len() as u32;
-        let outline_color = if glyph.mode_flag[0] < -1.5 {
+        let outline_color = if glyph.mode_flag[0] < -1.5 || glyph.mode_flag[0] > 0.5 {
             glyph.color
         } else {
             glyph.outline_color
@@ -382,6 +382,8 @@ pub(crate) fn push_shader_effect_frame(
     ctx.active_backdrop_capture = None;
     ctx.scratch.opaque_rects_since_capture.clear();
 
+    let aabb = transformed_aabb(xform, bounds);
+    let world_bounds = UiRect::new(aabb[0], aabb[1], aabb[2], aabb[3]);
     ctx.scratch.layer_stack.push(LayerFrameState {
         xform,
         alpha: 1.0,
@@ -392,8 +394,29 @@ pub(crate) fn push_shader_effect_frame(
         dst_scissor,
         dst_stencil_ref,
         soft_mask: None,
-        shader_effect: Some((bounds, effect.sanitized())),
+        shader_effect: Some((world_bounds, effect.sanitized())),
     });
+}
+
+/// Pops a [`UiShaderEffect`] scope only when the top frame matches `PushShaderEffect`.
+pub(crate) fn pop_shader_effect_frame(ctx: &mut StreamBuildContext<'_, '_>) {
+    if ctx.scratch.layer_stack.len() <= 1 {
+        return;
+    }
+    if !ctx
+        .scratch
+        .layer_stack
+        .last()
+        .is_some_and(|f| f.shader_effect.is_some())
+    {
+        return;
+    }
+    let Some(frame) = ctx.scratch.layer_stack.pop() else {
+        return;
+    };
+    if let (Some(layer_id), Some((bounds, effect))) = (frame.isolated_id, frame.shader_effect) {
+        close_shader_effect_layer(layer_id, &frame, bounds, effect, ctx);
+    }
 }
 
 /// Closes a [`UiShaderEffect`] isolated surface and appends its composite step.
@@ -503,6 +526,21 @@ fn push_paint_quad(spec: PaintQuadEmitSpec, ctx: &mut StreamBuildContext<'_, '_>
 }
 
 fn append_paint_draw(draw: UiPaintDraw, plan: &mut UiPassPlan) {
+    let cur_len = plan.paint_draws.len();
+    if let Some(UiPlanStep::PaintBatch { end, .. }) = plan.steps.last()
+        && *end == cur_len
+        && let Some(last_draw) = plan.paint_draws.last_mut()
+        && last_draw.target_layer_id == draw.target_layer_id
+        && last_draw.depth_test == draw.depth_test
+        && last_draw.dst_stencil_ref == draw.dst_stencil_ref
+        && last_draw.texture_index == draw.texture_index
+        && last_draw.uniform_index == draw.uniform_index
+        && last_draw.scissor_rect == draw.scissor_rect
+        && last_draw.index_start.saturating_add(last_draw.index_count) == draw.index_start
+    {
+        last_draw.index_count = last_draw.index_count.saturating_add(draw.index_count);
+        return;
+    }
     let draw_idx = plan.paint_draws.len();
     plan.paint_draws.push(draw);
     if let Some(UiPlanStep::PaintBatch { start, end }) = plan.steps.last_mut()

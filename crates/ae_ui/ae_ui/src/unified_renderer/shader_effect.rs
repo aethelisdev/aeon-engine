@@ -11,6 +11,10 @@ use std::num::NonZeroU64;
 use ae_plugin_api::{UiRect, UiShaderEffect, UiShaderEffectKind};
 use bytemuck::{Pod, Zeroable};
 
+use super::gpu_helpers::{
+    UniformTableTarget, build_depth_stencil_attachment, create_sized_uniform_bind_group,
+    upload_uniform_table,
+};
 use super::pipeline::{align_up, create_gpu_buffer};
 
 const INITIAL_EFFECT_UNIFORM_BYTES: u64 = 4096;
@@ -96,7 +100,13 @@ impl ShaderEffectHost {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ae_ui_shader_effect_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader_effect.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("common_fullscreen.wgsl"),
+                    include_str!("shader_effect.wgsl")
+                )
+                .into(),
+            ),
         });
         let uniform_buffer = create_gpu_buffer(
             device,
@@ -104,7 +114,13 @@ impl ShaderEffectHost {
             INITIAL_EFFECT_UNIFORM_BYTES,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
-        let uniform_bind_group = create_effect_uniform_bg(device, &uniform_bgl, &uniform_buffer);
+        let uniform_bind_group = create_sized_uniform_bind_group(
+            device,
+            &uniform_bgl,
+            &uniform_buffer,
+            std::mem::size_of::<ShaderEffectUniforms>(),
+            "ae_ui_shader_effect_uniform_bg",
+        );
 
         Self {
             uniform_bgl,
@@ -140,49 +156,44 @@ impl ShaderEffectHost {
 
         let inv_w = (scale_factor / target_size[0].max(1) as f32).max(1e-6);
         let inv_h = (scale_factor / target_size[1].max(1) as f32).max(1e-6);
-        let stride = self.uniform_stride as usize;
-        let total_bytes = jobs.len() * stride;
-        self.uniform_staging.resize(total_bytes, 0);
-
-        for (idx, job) in jobs.iter().enumerate() {
-            let fx = job.effect.sanitized();
-            let uniform = ShaderEffectUniforms {
-                header: [effect_kind_id(fx.kind), fx.amount, fx.speed, fx.time],
-                metrics: [
-                    fx.scale,
-                    target_size[0].max(1) as f32,
-                    target_size[1].max(1) as f32,
-                    job.composite_alpha.clamp(0.0, 1.0),
-                ],
-                bounds_uv: [
-                    job.bounds.min_x * inv_w,
-                    job.bounds.min_y * inv_h,
-                    job.bounds.max_x * inv_w,
-                    job.bounds.max_y * inv_h,
-                ],
-                color: fx.color,
-                params: fx.params,
-            };
-            let src = bytemuck::bytes_of(&uniform);
-            let start = idx * stride;
-            if let Some(slot) = self.uniform_staging.get_mut(start..start + src.len()) {
-                slot.copy_from_slice(src);
-            }
-        }
-
-        let req = total_bytes as u64;
-        if req > self.uniform_capacity_bytes {
-            self.uniform_capacity_bytes = req.next_power_of_two();
-            self.uniform_buffer = create_gpu_buffer(
+        let packed: Vec<ShaderEffectUniforms> = jobs
+            .iter()
+            .map(|job| {
+                let fx = job.effect.sanitized();
+                ShaderEffectUniforms {
+                    header: [effect_kind_id(fx.kind), fx.amount, fx.speed, fx.time],
+                    metrics: [
+                        fx.scale,
+                        target_size[0].max(1) as f32,
+                        target_size[1].max(1) as f32,
+                        job.composite_alpha.clamp(0.0, 1.0),
+                    ],
+                    bounds_uv: [
+                        job.bounds.min_x * inv_w,
+                        job.bounds.min_y * inv_h,
+                        job.bounds.max_x * inv_w,
+                        job.bounds.max_y * inv_h,
+                    ],
+                    color: fx.color,
+                    params: fx.params,
+                }
+            })
+            .collect();
+        upload_uniform_table(
+            UniformTableTarget {
                 device,
-                "ae_ui_shader_effect_uniforms",
-                self.uniform_capacity_bytes,
-                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            );
-            self.uniform_bind_group =
-                create_effect_uniform_bg(device, &self.uniform_bgl, &self.uniform_buffer);
-        }
-        queue.write_buffer(&self.uniform_buffer, 0, &self.uniform_staging);
+                queue,
+                layout: &self.uniform_bgl,
+                buffer: &mut self.uniform_buffer,
+                capacity_bytes: &mut self.uniform_capacity_bytes,
+                bind_group: &mut self.uniform_bind_group,
+                staging: &mut self.uniform_staging,
+                stride: self.uniform_stride,
+                buf_label: "ae_ui_shader_effect_uniforms",
+                bg_label: "ae_ui_shader_effect_uniform_bg",
+            },
+            &packed,
+        );
     }
 
     /// Executes a single fullscreen shader effect composite pass.
@@ -200,22 +211,8 @@ impl ShaderEffectHost {
         let Some(pipeline) = pipeline else {
             return;
         };
-        let depth_stencil_attachment = if use_stencil {
-            exec.stencil_view
-                .map(|view| wgpu::RenderPassDepthStencilAttachment {
-                    view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                })
-        } else {
-            None
-        };
+        let depth_stencil_attachment =
+            build_depth_stencil_attachment(use_stencil, false, exec.stencil_view, false, None);
         let load = exec
             .dst_clear
             .map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
@@ -327,23 +324,4 @@ const fn effect_kind_id(kind: UiShaderEffectKind) -> f32 {
         UiShaderEffectKind::OutlinePulse => 5.0,
         UiShaderEffectKind::ColorRamp => 6.0,
     }
-}
-
-fn create_effect_uniform_bg(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    buffer: &wgpu::Buffer,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("ae_ui_shader_effect_uniform_bg"),
-        layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer,
-                offset: 0,
-                size: NonZeroU64::new(std::mem::size_of::<ShaderEffectUniforms>() as u64),
-            }),
-        }],
-    })
 }
