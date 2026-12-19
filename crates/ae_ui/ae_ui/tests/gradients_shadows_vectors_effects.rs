@@ -2,159 +2,34 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Offscreen `wgpu` pixel verification exit gate for `U4.2b`:
-//! - Multi-stop `Linear`, `Radial`, and `Conic` gradients + rounded borders + gradient text runs
+//! - Multi-stop `Linear`, `Radial`, and `Conic` gradients + rounded borders
+//! - MTSDF & hinted bitmap (`<= 28px`) gradient text runs, shadow tint preservation & draw batching
 //! - Analytical SDF outer box shadow, centered glow, and inset inner shadow clipping
-//! - Concave closed SVG/Bezier `UiVectorCanvas` ear-clipping fill and miter stroke
-//! - All 7 parametric `UiShaderEffectKind` post-process passes, `UiQualityTier::Low` fallback,
-//!   and non-finite/`NaN` safety with zero `wgpu` validation errors.
+//! - Concave SVG/Bezier `UiVectorCanvas` ear-clipping fill (with collinear vertices) and miter stroke
+//! - All 7 parametric `UiShaderEffectKind` post-process passes, transformed `bounds_uv`,
+//!   nested mask clipping, `UiQualityTier::Low` fallback, and malformed/NaN safety.
 
-use std::sync::mpsc;
+#[path = "support/gpu.rs"]
+mod gpu;
 
 use ae_ecs::World;
 use ae_plugin_api::{
     Parent, UiAnchor, UiBoxShadow, UiCanvas, UiElement, UiGradient, UiGradientKind, UiGradientStop,
-    UiLayoutDirection, UiPanel, UiRect, UiShaderEffect, UiShaderEffectKind, UiShadowLayer, UiText,
-    UiVectorCanvas,
+    UiLayoutDirection, UiMask, UiMaskShape, UiPanel, UiRect, UiRenderTransform, UiShaderEffect,
+    UiShaderEffectKind, UiShadowLayer, UiText, UiTextEffects, UiVectorCanvas, UiVectorPathCmd,
+    UiVectorShape,
 };
 use ae_ui::UnifiedUiRenderer;
 use ae_ui::core::UiQualityTier;
 use ae_ui::core::layout_solver::{SafeAreaInsets, UiLayoutSolveContext, UiLayoutSolver};
 use ae_ui::core::traits::MonospaceMockTextMeasurer;
-use ae_ui::reactive::{UiDrawStreamContext, build_resolved_draw_stream};
+use ae_ui::reactive::{
+    ResolvedUiDrawItem, ResolvedUiDrawStream, UiDrawStreamContext, build_resolved_draw_stream,
+};
 use ae_ui::unified_renderer::{
     UiCanvasProjection, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderReport, UiRenderTargetSpec,
 };
-
-struct HeadlessGpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-}
-
-fn try_create_headless_gpu() -> Option<HeadlessGpu> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        flags: wgpu::InstanceFlags::from_build_config(),
-        backend_options: wgpu::BackendOptions::default(),
-        display: Default::default(),
-        memory_budget_thresholds: Default::default(),
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        ..Default::default()
-    }))
-    .or_else(|_| {
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            force_fallback_adapter: true,
-            ..Default::default()
-        }))
-    })
-    .ok()?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("ae_ui_paint_effects_test_device"),
-        required_features: wgpu::Features::empty(),
-        required_limits: adapter.limits(),
-        memory_hints: wgpu::MemoryHints::Performance,
-        trace: wgpu::Trace::Off,
-        experimental_features: Default::default(),
-    }))
-    .ok()?;
-    Some(HeadlessGpu { device, queue })
-}
-
-struct OffscreenTarget {
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-    width: u32,
-    height: u32,
-}
-
-impl OffscreenTarget {
-    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("ae_ui_paint_effects_target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        Self {
-            texture,
-            view,
-            width,
-            height,
-        }
-    }
-
-    fn readback(&self, gpu: &HeadlessGpu) -> Vec<u8> {
-        let bpp = 4u32;
-        let row_bytes = self.width * bpp;
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let padded_row = row_bytes.div_ceil(align) * align;
-        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ae_ui_paint_effects_readback"),
-            size: (padded_row * self.height) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded_row),
-                    rows_per_image: Some(self.height),
-                },
-            },
-            wgpu::Extent3d {
-                width: self.width,
-                height: self.height,
-                depth_or_array_layers: 1,
-            },
-        );
-        gpu.queue.submit(Some(encoder.finish()));
-
-        let slice = staging.slice(..);
-        let (tx, rx) = mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().expect("map recv").expect("map ok");
-
-        let mapped = slice.get_mapped_range().expect("mapped range");
-        let mut out = vec![0u8; (self.width * self.height * 4) as usize];
-        for y in 0..self.height {
-            let src_start = (y * padded_row) as usize;
-            let dst_start = (y * row_bytes) as usize;
-            out[dst_start..dst_start + row_bytes as usize]
-                .copy_from_slice(&mapped[src_start..src_start + row_bytes as usize]);
-        }
-        drop(mapped);
-        staging.unmap();
-        out
-    }
-}
+use gpu::{HeadlessGpu, OffscreenTarget, pixel_at as px, try_create_headless_gpu};
 
 fn top_left(pos: [f32; 2], size: [f32; 2]) -> UiElement {
     UiElement {
@@ -163,33 +38,13 @@ fn top_left(pos: [f32; 2], size: [f32; 2]) -> UiElement {
     }
 }
 
-fn px(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
-    let i = ((y * width + x) * 4) as usize;
-    [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
-}
-
-fn render_world(
+fn render_stream(
     gpu: &HeadlessGpu,
     renderer: &mut UnifiedUiRenderer,
-    world: &mut World,
-    canvas: ae_ecs::Entity,
+    stream: ResolvedUiDrawStream,
     size: [u32; 2],
     tier: UiQualityTier,
 ) -> (Vec<u8>, UiRenderReport) {
-    let measurer = MonospaceMockTextMeasurer::default();
-    let mut solver = UiLayoutSolver::new();
-    let solved = solver.solve_canvas(
-        world,
-        canvas,
-        &UiLayoutSolveContext {
-            viewport_rect: UiRect::new(0.0, 0.0, size[0] as f32, size[1] as f32),
-            dpi_scale: 1.0,
-            safe_area: SafeAreaInsets::default(),
-            default_direction: UiLayoutDirection::Ltr,
-            text_measurer: &measurer,
-        },
-    );
-    let stream = build_resolved_draw_stream(world, &solved, &UiDrawStreamContext::new(&measurer));
     let mut snapshot = UiFrameSnapshot::default();
     snapshot.push_canvas(UiFrameCanvasPacket {
         stream,
@@ -220,8 +75,33 @@ fn render_world(
         )
         .expect("prepare_and_render succeeded");
     gpu.queue.submit(Some(encoder.finish()));
-    let pixels = target.readback(gpu);
+    let pixels = target.read_pixels(&gpu.device, &gpu.queue);
     (pixels, report)
+}
+
+fn render_world(
+    gpu: &HeadlessGpu,
+    renderer: &mut UnifiedUiRenderer,
+    world: &mut World,
+    canvas: ae_ecs::Entity,
+    size: [u32; 2],
+    tier: UiQualityTier,
+) -> (Vec<u8>, UiRenderReport) {
+    let measurer = MonospaceMockTextMeasurer::default();
+    let mut solver = UiLayoutSolver::new();
+    let solved = solver.solve_canvas(
+        world,
+        canvas,
+        &UiLayoutSolveContext {
+            viewport_rect: UiRect::new(0.0, 0.0, size[0] as f32, size[1] as f32),
+            dpi_scale: 1.0,
+            safe_area: SafeAreaInsets::default(),
+            default_direction: UiLayoutDirection::Ltr,
+            text_measurer: &measurer,
+        },
+    );
+    let stream = build_resolved_draw_stream(world, &solved, &UiDrawStreamContext::new(&measurer));
+    render_stream(gpu, renderer, stream, size, tier)
 }
 
 #[test]
@@ -233,7 +113,6 @@ fn exit_gate_linear_radial_conic_gradients_and_border_pixels() {
     let mut world = World::new();
     let canvas = world.spawn((UiCanvas::default(),));
 
-    // Linear left-red -> right-blue with rounded corners + green border.
     let _lin = world.spawn((
         Parent(canvas),
         top_left([10.0, 10.0], [100.0, 60.0]),
@@ -257,8 +136,6 @@ fn exit_gate_linear_radial_conic_gradients_and_border_pixels() {
             ],
         },
     ));
-
-    // Radial center-green -> outer-red.
     let _rad = world.spawn((
         Parent(canvas),
         top_left([130.0, 10.0], [80.0, 80.0]),
@@ -280,8 +157,6 @@ fn exit_gate_linear_radial_conic_gradients_and_border_pixels() {
             ],
         },
     ));
-
-    // Conic starting at +X right = red, halfway (-X left) = blue.
     let _con = world.spawn((
         Parent(canvas),
         top_left([10.0, 100.0], [80.0, 80.0]),
@@ -318,12 +193,9 @@ fn exit_gate_linear_radial_conic_gradients_and_border_pixels() {
     );
     assert_eq!(report.gradient_draw_count, 3);
 
-    // Linear assertions
     let lin_left = px(&pixels, 240, 18, 40);
     let lin_mid = px(&pixels, 240, 60, 40);
     let lin_right = px(&pixels, 240, 102, 40);
-    let lin_outer_corner = px(&pixels, 240, 11, 11);
-    let lin_border = px(&pixels, 240, 60, 11);
     assert!(
         lin_left[0] > 180 && lin_left[2] < 60,
         "lin_left={lin_left:?}"
@@ -333,62 +205,59 @@ fn exit_gate_linear_radial_conic_gradients_and_border_pixels() {
         lin_right[2] > 180 && lin_right[0] < 60,
         "lin_right={lin_right:?}"
     );
-    assert_eq!(lin_outer_corner[3], 0, "rounded corner should clip outside");
-    assert!(
-        lin_border[1] > 180,
-        "border should be green, got {lin_border:?}"
-    );
+    assert_eq!(px(&pixels, 240, 11, 11)[3], 0);
+    assert!(px(&pixels, 240, 60, 11)[1] > 180);
 
-    // Radial assertions
     let rad_center = px(&pixels, 240, 170, 50);
     let rad_edge = px(&pixels, 240, 134, 50);
-    assert!(
-        rad_center[1] > 200 && rad_center[0] < 60,
-        "rad_center={rad_center:?}"
-    );
-    assert!(
-        rad_edge[0] > 180 && rad_edge[1] < 80,
-        "rad_edge={rad_edge:?}"
-    );
+    assert!(rad_center[1] > 200 && rad_center[0] < 60);
+    assert!(rad_edge[0] > 180 && rad_edge[1] < 80);
 
-    // Conic assertions (+X right near start=0 should be red, -X left near t=0.5 should be blue)
     let con_right = px(&pixels, 240, 80, 140);
     let con_left = px(&pixels, 240, 20, 140);
-    assert!(
-        con_right[0] > 180 && con_right[2] < 60,
-        "con_right={con_right:?}"
-    );
-    assert!(
-        con_left[2] > 180 && con_left[0] < 60,
-        "con_left={con_left:?}"
-    );
+    assert!(con_right[0] > 180 && con_right[2] < 60);
+    assert!(con_left[2] > 180 && con_left[0] < 60);
 }
 
 #[test]
-fn exit_gate_gradient_text_run_sweeps_across_glyph_bounds() {
+fn exit_gate_gradient_text_mtsdf_bitmap_shadow_and_batching() {
     let Some(gpu) = try_create_headless_gpu() else {
         return;
     };
     let mut renderer = UnifiedUiRenderer::new(&gpu.device, &gpu.queue);
     let mut world = World::new();
     let canvas = world.spawn((UiCanvas::default(),));
-    let _txt = world.spawn((
+    let grad = UiGradient {
+        kind: UiGradientKind::Linear { angle_deg: 0.0 },
+        stops: vec![
+            UiGradientStop {
+                offset: 0.0,
+                color: [1.0, 0.0, 0.0, 1.0],
+            },
+            UiGradientStop {
+                offset: 1.0,
+                color: [0.0, 0.0, 1.0, 1.0],
+            },
+        ],
+    };
+    let _mtsdf = world.spawn((
         Parent(canvas),
-        top_left([10.0, 20.0], [220.0, 60.0]),
+        top_left([10.0, 10.0], [220.0, 60.0]),
         UiText::new("MMMMMM", 40.0),
-        UiGradient {
-            kind: UiGradientKind::Linear { angle_deg: 0.0 },
-            stops: vec![
-                UiGradientStop {
-                    offset: 0.0,
-                    color: [1.0, 0.0, 0.0, 1.0],
-                },
-                UiGradientStop {
-                    offset: 1.0,
-                    color: [0.0, 0.0, 1.0, 1.0],
-                },
-            ],
+        grad.clone(),
+    ));
+    let _bitmap_shadow = world.spawn((
+        Parent(canvas),
+        top_left([10.0, 80.0], [160.0, 40.0]),
+        UiText {
+            shadow_color: Some([0.0, 0.0, 0.0, 1.0]),
+            ..UiText::new("HHHHHH", 18.0)
         },
+        UiTextEffects {
+            shadow_offset: [4.0, 4.0],
+            ..Default::default()
+        },
+        grad,
     ));
 
     let (pixels, report) = render_world(
@@ -396,16 +265,22 @@ fn exit_gate_gradient_text_run_sweeps_across_glyph_bounds() {
         &mut renderer,
         &mut world,
         canvas,
-        [240, 100],
+        [240, 140],
         UiQualityTier::High,
     );
-    assert!(report.gradient_draw_count >= 1);
-    assert!(report.glyph_count >= 6);
+    assert_eq!(report.gradient_draw_count, 2);
+    assert!(report.glyph_count >= 12);
+    // Consecutive glyphs sharing the same atlas slot must merge into <= 2 paint draws total
+    // (1 for MTSDF run + 1 for bitmap run with shadows) instead of 1 draw per glyph.
+    assert!(
+        renderer.last_plan().paint_draws.len() <= 2,
+        "expected batched gradient glyphs, got {} draws",
+        renderer.last_plan().paint_draws.len()
+    );
 
-    // Find strongest opaque pixel on left edge (x < 55) vs right edge (x >= 165).
     let mut left_sample = [0u8; 4];
     let mut right_sample = [0u8; 4];
-    for y in 20..80 {
+    for y in 10..70 {
         for x in 10..55 {
             let p = px(&pixels, 240, x, y);
             if p[3] > left_sample[3] {
@@ -419,23 +294,30 @@ fn exit_gate_gradient_text_run_sweeps_across_glyph_bounds() {
             }
         }
     }
-    assert!(left_sample[3] > 100, "left glyph missing: {left_sample:?}");
-    assert!(
-        right_sample[3] > 100,
-        "right glyph missing: {right_sample:?}"
-    );
-    assert!(
-        left_sample[0] > left_sample[2] + 60,
-        "left glyph should be red-dominant, got {left_sample:?}"
-    );
+    assert!(left_sample[0] > left_sample[2] + 60, "left={left_sample:?}");
     assert!(
         right_sample[2] > right_sample[0] + 60,
-        "right glyph should be blue-dominant, got {right_sample:?}"
+        "right={right_sample:?}"
+    );
+
+    // Verify hinted bitmap shadow pixels remain dark (not overwritten with red/blue gradient).
+    let mut saw_dark_shadow = false;
+    for y in 84..120 {
+        for x in 12..160 {
+            let p = px(&pixels, 240, x, y);
+            if p[3] > 100 && p[0] < 35 && p[1] < 35 && p[2] < 35 {
+                saw_dark_shadow = true;
+            }
+        }
+    }
+    assert!(
+        saw_dark_shadow,
+        "hinted bitmap gradient text shadow lost dark tint"
     );
 }
 
 #[test]
-fn exit_gate_outer_box_shadow_glow_and_inset_shadow_clipping() {
+fn exit_gate_outer_box_shadow_glow_inset_and_mask_clipping() {
     let Some(gpu) = try_create_headless_gpu() else {
         return;
     };
@@ -443,7 +325,6 @@ fn exit_gate_outer_box_shadow_glow_and_inset_shadow_clipping() {
     let mut world = World::new();
     let canvas = world.spawn((UiCanvas::default(),));
 
-    // Panel A: outer offset drop shadow + glow.
     let _outer = world.spawn((
         Parent(canvas),
         top_left([30.0, 30.0], [80.0, 60.0]),
@@ -465,11 +346,18 @@ fn exit_gate_outer_box_shadow_glow_and_inset_shadow_clipping() {
             ],
         },
     ));
-
-    // Panel B: inset inner shadow strictly clipped inside rounded host rect.
-    let _inset = world.spawn((
+    let mask_parent = world.spawn((
         Parent(canvas),
         top_left([150.0, 30.0], [80.0, 60.0]),
+        UiMask {
+            shape: UiMaskShape::RoundedRect,
+            corner_radius: 10.0,
+            padding: 0.0,
+        },
+    ));
+    let _inset = world.spawn((
+        Parent(mask_parent),
+        top_left([0.0, 0.0], [80.0, 60.0]),
         UiPanel {
             background_color: [1.0, 1.0, 1.0, 1.0],
             corner_radius: 10.0,
@@ -495,42 +383,21 @@ fn exit_gate_outer_box_shadow_glow_and_inset_shadow_clipping() {
         UiQualityTier::High,
     );
     assert_eq!(report.shadow_draw_count, 3);
-
-    // Below panel A should have non-transparent shadow pixels.
-    let below_a = px(&pixels, 260, 70, 102);
-    assert!(
-        below_a[3] > 20,
-        "outer shadow missing below panel A: {below_a:?}"
-    );
-    // Above panel A should carry cyan glow halo.
-    let above_a = px(&pixels, 260, 70, 25);
-    assert!(
-        above_a[3] > 10 && above_a[1] > above_a[0],
-        "glow missing above A: {above_a:?}"
-    );
-    // Far away pixel remains transparent.
+    assert!(px(&pixels, 260, 70, 102)[3] > 20);
+    let glow = px(&pixels, 260, 70, 25);
+    assert!(glow[3] > 10 && glow[1] > glow[0]);
     assert_eq!(px(&pixels, 260, 2, 2)[3], 0);
 
-    // Panel B center stays bright white; top inner edge carries red inset tint; outside stays clear.
     let b_center = px(&pixels, 260, 190, 60);
     let b_top_inner = px(&pixels, 260, 190, 32);
-    let b_outside = px(&pixels, 260, 190, 26);
-    assert!(
-        b_center[0] > 240 && b_center[1] > 240 && b_center[2] > 240,
-        "b_center={b_center:?}"
-    );
-    assert!(
-        b_top_inner[0] > 180 && b_top_inner[1] < 180,
-        "inset missing at top edge: {b_top_inner:?}"
-    );
-    assert_eq!(
-        b_outside[3], 0,
-        "inset shadow leaked outside host rect: {b_outside:?}"
-    );
+    assert!(b_center[0] > 240 && b_center[1] > 240 && b_center[2] > 240);
+    assert!(b_top_inner[0] > 180 && b_top_inner[1] < 180);
+    assert_eq!(px(&pixels, 260, 190, 26)[3], 0);
+    assert_eq!(px(&pixels, 260, 151, 31)[3], 0);
 }
 
 #[test]
-fn exit_gate_concave_svg_vector_canvas_fill_and_stroke_pixels() {
+fn exit_gate_concave_svg_bezier_vector_fill_and_stroke_pixels() {
     let Some(gpu) = try_create_headless_gpu() else {
         return;
     };
@@ -539,10 +406,24 @@ fn exit_gate_concave_svg_vector_canvas_fill_and_stroke_pixels() {
     let canvas = world.spawn((UiCanvas::default(),));
     let _vec = world.spawn((
         Parent(canvas),
-        top_left([20.0, 20.0], [100.0, 100.0]),
+        top_left([20.0, 20.0], [120.0, 100.0]),
         UiVectorCanvas {
-            shapes: Vec::new(),
-            svg_path: Some("M 0 0 L 80 0 L 80 30 L 30 30 L 30 80 L 0 80 Z".to_string()),
+            shapes: vec![UiVectorShape {
+                commands: vec![
+                    UiVectorPathCmd::MoveTo([0.0, 88.0]),
+                    UiVectorPathCmd::CubicTo {
+                        ctrl1: [20.0, 60.0],
+                        ctrl2: [60.0, 60.0],
+                        to: [80.0, 88.0],
+                    },
+                ],
+                fill_color: None,
+                stroke_color: Some([0.0, 0.5, 1.0, 1.0]),
+                stroke_width: 4.0,
+            }],
+            svg_path: Some(
+                "M 0 0 L 40 0 L 80 0 L 80 30 L 30 30 L 30 80 L 0 80 L 0 40 Z".to_string(),
+            ),
             svg_fill: Some([0.0, 1.0, 0.0, 1.0]),
             svg_stroke: Some([1.0, 0.0, 0.0, 1.0]),
             svg_stroke_width: 4.0,
@@ -559,48 +440,45 @@ fn exit_gate_concave_svg_vector_canvas_fill_and_stroke_pixels() {
         UiQualityTier::High,
     );
     assert!(report.vector_triangle_count > 0);
-
-    // Interior of horizontal arm (20+50, 20+15) = (70, 35) -> bright green.
     let h_arm = px(&pixels, 140, 70, 35);
-    assert!(h_arm[1] > 220 && h_arm[0] < 30, "h_arm={h_arm:?}");
-    // Interior of vertical arm (20+15, 20+60) = (35, 80) -> bright green.
     let v_arm = px(&pixels, 140, 35, 80);
+    assert!(h_arm[1] > 220 && h_arm[0] < 30, "h_arm={h_arm:?}");
     assert!(v_arm[1] > 220 && v_arm[0] < 30, "v_arm={v_arm:?}");
-    // Concave notch (20+60, 20+60) = (80, 80) -> strictly clear!
-    let notch = px(&pixels, 140, 80, 80);
-    assert_eq!(
-        notch[3], 0,
-        "concave notch must remain transparent: {notch:?}"
-    );
-    // Top stroke edge (20+40, 20+0) = (60, 20) -> red stroke.
+    assert_eq!(px(&pixels, 140, 80, 80)[3], 0);
     let stroke = px(&pixels, 140, 60, 20);
     assert!(stroke[0] > 220 && stroke[1] < 30, "stroke={stroke:?}");
+    // Cubic Bezier curve midpoint passes near (20+40, 20+67) = (60, 87).
+    let bezier_px = (82..95).any(|y| px(&pixels, 140, 60, y)[2] > 180);
+    assert!(bezier_px, "cubic Bezier stroke missing near curve apex");
 }
 
 #[test]
-fn exit_gate_all_seven_parametric_shader_effects_and_low_tier_fallback() {
+fn exit_gate_all_seven_shader_effects_transformed_bounds_and_low_tier() {
     let Some(gpu) = try_create_headless_gpu() else {
         return;
     };
     let mut renderer = UnifiedUiRenderer::new(&gpu.device, &gpu.queue);
-    let size = [120, 120];
-    let run_effect =
-        |renderer: &mut UnifiedUiRenderer, effect: UiShaderEffect, tier: UiQualityTier| {
-            let mut world = World::new();
-            let canvas = world.spawn((UiCanvas::default(),));
-            let _card = world.spawn((
-                Parent(canvas),
-                top_left([20.0, 20.0], [80.0, 80.0]),
-                UiPanel {
-                    background_color: [1.0, 0.0, 0.0, 1.0],
-                    ..Default::default()
-                },
-                effect,
-            ));
-            render_world(&gpu, renderer, &mut world, canvas, size, tier)
-        };
+    let size = [140, 140];
+    let run_effect = |r: &mut UnifiedUiRenderer,
+                      fx: UiShaderEffect,
+                      xform: UiRenderTransform,
+                      tier: UiQualityTier| {
+        let mut world = World::new();
+        let canvas = world.spawn((UiCanvas::default(),));
+        let _card = world.spawn((
+            Parent(canvas),
+            top_left([20.0, 20.0], [80.0, 80.0]),
+            UiPanel {
+                background_color: [1.0, 0.0, 0.0, 1.0],
+                ..Default::default()
+            },
+            xform,
+            fx,
+        ));
+        render_world(&gpu, r, &mut world, canvas, size, tier)
+    };
 
-    // 0. Grayscale
+    let id = UiRenderTransform::default();
     let (gray, rep) = run_effect(
         &mut renderer,
         UiShaderEffect {
@@ -608,16 +486,13 @@ fn exit_gate_all_seven_parametric_shader_effects_and_low_tier_fallback() {
             amount: 1.0,
             ..Default::default()
         },
+        id,
         UiQualityTier::High,
     );
     assert_eq!(rep.shader_effect_count, 1);
-    let gc = px(&gray, 120, 60, 60);
-    assert!(
-        (gc[0] as i32 - gc[1] as i32).abs() <= 4 && (gc[1] as i32 - gc[2] as i32).abs() <= 4,
-        "gc={gc:?}"
-    );
+    let gc = px(&gray, 140, 60, 60);
+    assert!((gc[0] as i32 - gc[1] as i32).abs() <= 4 && (gc[1] as i32 - gc[2] as i32).abs() <= 4);
 
-    // 1. Dissolve
     let (dis, _) = run_effect(
         &mut renderer,
         UiShaderEffect {
@@ -627,25 +502,47 @@ fn exit_gate_all_seven_parametric_shader_effects_and_low_tier_fallback() {
             color: [1.0, 0.8, 0.0, 1.0],
             ..Default::default()
         },
+        id,
         UiQualityTier::High,
     );
-    let mut kept = 0u32;
-    let mut cut = 0u32;
-    for y in 25..95 {
-        for x in 25..95 {
-            if px(&dis, 120, x, y)[3] > 200 {
-                kept += 1;
-            } else if px(&dis, 120, x, y)[3] == 0 {
-                cut += 1;
-            }
-        }
-    }
+    let kept = (25..95)
+        .flat_map(|y| (25..95).map(move |x| (x, y)))
+        .filter(|&(x, y)| px(&dis, 140, x, y)[3] > 200)
+        .count();
+    let cut = (25..95)
+        .flat_map(|y| (25..95).map(move |x| (x, y)))
+        .filter(|&(x, y)| px(&dis, 140, x, y)[3] == 0)
+        .count();
+    assert!(kept > 50 && cut > 50);
+
+    // Transformed Dissolve shifted by (+20, +20) must preserve exact pixel pattern relative to shift.
+    let shifted_xform = UiRenderTransform {
+        translation: [20.0, 20.0],
+        ..Default::default()
+    };
+    let (dis_shifted, _) = run_effect(
+        &mut renderer,
+        UiShaderEffect {
+            kind: UiShaderEffectKind::Dissolve,
+            amount: 0.5,
+            scale: 2.0,
+            color: [1.0, 0.8, 0.0, 1.0],
+            ..Default::default()
+        },
+        shifted_xform,
+        UiQualityTier::High,
+    );
+    let matches = (30..90)
+        .flat_map(|y| (30..90).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            (px(&dis, 140, x, y)[3] > 128) == (px(&dis_shifted, 140, x + 20, y + 20)[3] > 128)
+        })
+        .count();
     assert!(
-        kept > 50 && cut > 50,
-        "dissolve should split kept={kept} cut={cut}"
+        matches > 3400,
+        "transformed bounds_uv drifted: matches={matches}/3600"
     );
 
-    // 2. GlowPulse (emits halo outside bounds)
     let (glow, _) = run_effect(
         &mut renderer,
         UiShaderEffect {
@@ -657,14 +554,11 @@ fn exit_gate_all_seven_parametric_shader_effects_and_low_tier_fallback() {
             color: [0.0, 1.0, 1.0, 1.0],
             ..Default::default()
         },
+        id,
         UiQualityTier::High,
     );
-    assert!(
-        px(&glow, 120, 60, 16)[3] > 10,
-        "glow halo missing outside panel"
-    );
+    assert!(px(&glow, 140, 60, 16)[3] > 10);
 
-    // 3. WaveDistort (displaces pixels along border)
     let (wave, _) = run_effect(
         &mut renderer,
         UiShaderEffect {
@@ -676,15 +570,11 @@ fn exit_gate_all_seven_parametric_shader_effects_and_low_tier_fallback() {
             params: [1.0, 0.0, 0.0, 1.0],
             ..Default::default()
         },
+        id,
         UiQualityTier::High,
     );
-    let wave_has_outside_shift = (25..95).any(|y| px(&wave, 120, 19, y)[3] > 10);
-    assert!(
-        wave_has_outside_shift,
-        "wave distort produced no edge shift"
-    );
+    assert!((25..95).any(|y| px(&wave, 140, 19, y)[3] > 10));
 
-    // 4. ChromaticAberration (splits red horizontally beyond edge)
     let (ca, _) = run_effect(
         &mut renderer,
         UiShaderEffect {
@@ -693,12 +583,11 @@ fn exit_gate_all_seven_parametric_shader_effects_and_low_tier_fallback() {
             scale: 2.0,
             ..Default::default()
         },
+        id,
         UiQualityTier::High,
     );
-    let ca_edge = px(&ca, 120, 18, 60);
-    assert!(ca_edge[0] > 100, "chromatic red edge missing: {ca_edge:?}");
+    assert!(px(&ca, 140, 18, 60)[0] > 100);
 
-    // 5. OutlinePulse (colored halo ring outside panel)
     let (outl, _) = run_effect(
         &mut renderer,
         UiShaderEffect {
@@ -710,30 +599,33 @@ fn exit_gate_all_seven_parametric_shader_effects_and_low_tier_fallback() {
             color: [0.0, 1.0, 0.0, 1.0],
             ..Default::default()
         },
+        id,
         UiQualityTier::High,
     );
-    let ring = px(&outl, 120, 60, 17);
-    assert!(
-        ring[3] > 50 && ring[1] > 150,
-        "outline pulse missing: {ring:?}"
-    );
+    let ring = px(&outl, 140, 60, 17);
+    assert!(ring[3] > 50 && ring[1] > 150);
 
-    // 6. ColorRamp (remaps red luma 0.2126 between dark blue and bright yellow)
+    // Exact Rec.709 luminance of pure red = 0.2126 -> mix([0,0,1], [1,1,0], 0.2126) ≈ [54, 54, 201].
     let (ramp, _) = run_effect(
         &mut renderer,
         UiShaderEffect {
             kind: UiShaderEffectKind::ColorRamp,
             amount: 1.0,
             color: [0.0, 0.0, 1.0, 1.0],
-            params: [1.0, 1.0, 0.0, 1.0],
+            params: [1.5, 1.0, -0.5, 1.0],
             ..Default::default()
         },
+        id,
         UiQualityTier::High,
     );
-    let rc = px(&ramp, 120, 60, 60);
-    assert!(rc[2] > 150 && rc[0] > 20, "color ramp unexpected: {rc:?}");
+    let rc = px(&ramp, 140, 60, 60);
+    assert!(
+        (rc[0] as i32 - 54).abs() <= 4
+            && (rc[1] as i32 - 54).abs() <= 4
+            && (rc[2] as i32 - 201).abs() <= 4,
+        "unexpected color ramp pixel: {rc:?}"
+    );
 
-    // 7. Low tier safely bypasses effect and preserves raw red panel + NaN safety.
     let (low_px, low_rep) = run_effect(
         &mut renderer,
         UiShaderEffect {
@@ -743,13 +635,17 @@ fn exit_gate_all_seven_parametric_shader_effects_and_low_tier_fallback() {
             time: f32::INFINITY,
             ..Default::default()
         },
+        id,
         UiQualityTier::Low,
     );
     assert_eq!(low_rep.shader_effect_count, 0);
     assert!(low_rep.culled_low_tier_filters >= 1);
-    let lc = px(&low_px, 120, 60, 60);
-    assert!(
-        lc[0] > 240 && lc[1] < 10 && lc[2] < 10,
-        "low tier fallback failed: {lc:?}"
-    );
+    let lc = px(&low_px, 140, 60, 60);
+    assert!(lc[0] > 240 && lc[1] < 10 && lc[2] < 10);
+
+    // Mismatched PopShaderEffect without PushShaderEffect must not panic or corrupt frames.
+    let mut bad_stream = ResolvedUiDrawStream::default();
+    bad_stream.items.push(ResolvedUiDrawItem::PopShaderEffect);
+    let (_, bad_rep) = render_stream(&gpu, &mut renderer, bad_stream, size, UiQualityTier::High);
+    assert_eq!(bad_rep.shader_effect_count, 0);
 }

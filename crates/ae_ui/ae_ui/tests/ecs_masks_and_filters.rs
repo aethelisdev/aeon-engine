@@ -6,7 +6,10 @@
 //! into `UnifiedUiRenderer`, plus explicit 45-degree rotated SDF mask and `BackdropFilter` color
 //! grading pixel assertions (`U4.2a`).
 
-use std::sync::mpsc;
+#[path = "support/gpu.rs"]
+mod gpu;
+
+use gpu::{HeadlessGpu, OffscreenTarget, pixel_at, try_create_headless_gpu};
 
 use ae_ecs::World;
 use ae_plugin_api::{
@@ -24,145 +27,6 @@ use ae_ui::reactive::{
 use ae_ui::unified_renderer::{
     UiCanvasProjection, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderTargetSpec,
 };
-
-struct HeadlessGpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-}
-
-fn try_create_headless_gpu() -> Option<HeadlessGpu> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        flags: wgpu::InstanceFlags::from_build_config(),
-        backend_options: wgpu::BackendOptions::default(),
-        display: Default::default(),
-        memory_budget_thresholds: Default::default(),
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        ..Default::default()
-    }))
-    .or_else(|_| {
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: None,
-            force_fallback_adapter: true,
-            ..Default::default()
-        }))
-    })
-    .ok()?;
-
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("ae_ui_ecs_masks_device"),
-        required_features: wgpu::Features::empty(),
-        required_limits: adapter.limits(),
-        memory_hints: wgpu::MemoryHints::Performance,
-        trace: wgpu::Trace::Off,
-        experimental_features: Default::default(),
-    }))
-    .ok()?;
-
-    Some(HeadlessGpu { device, queue })
-}
-
-struct OffscreenTarget {
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-    width: u32,
-    height: u32,
-}
-
-impl OffscreenTarget {
-    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("ae_ui_ecs_masks_target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        Self {
-            texture,
-            view,
-            width,
-            height,
-        }
-    }
-
-    fn read_rgba8(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<u8> {
-        let unpadded = self.width * 4;
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let padded = unpadded.div_ceil(align) * align;
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ae_ui_ecs_masks_readback"),
-            size: u64::from(padded) * u64::from(self.height),
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded),
-                    rows_per_image: Some(self.height),
-                },
-            },
-            wgpu::Extent3d {
-                width: self.width,
-                height: self.height,
-                depth_or_array_layers: 1,
-            },
-        );
-        queue.submit(Some(encoder.finish()));
-
-        let slice = staging.slice(..);
-        let (tx, rx) = mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        assert!(rx.recv().is_ok_and(|r| r.is_ok()));
-
-        let mapped = slice.get_mapped_range().expect("mapped staging buffer");
-        let mut pixels = vec![0_u8; (self.width * self.height * 4) as usize];
-        for row in 0..self.height as usize {
-            let s = row * (padded as usize);
-            let d = row * (unpadded as usize);
-            pixels[d..d + (unpadded as usize)].copy_from_slice(&mapped[s..s + (unpadded as usize)]);
-        }
-        drop(mapped);
-        staging.unmap();
-        pixels
-    }
-}
-
-fn pixel_at(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
-    let idx = ((y * width + x) * 4) as usize;
-    [
-        pixels[idx],
-        pixels[idx + 1],
-        pixels[idx + 2],
-        pixels[idx + 3],
-    ]
-}
 
 fn render_stream(
     gpu: &HeadlessGpu,
@@ -262,7 +126,7 @@ fn rotated_mask_clips_at_45_degree_diamond_tip_and_cuts_axis_corner() {
     stream.items.push(ResolvedUiDrawItem::PopClip);
 
     render_stream(&gpu, &mut renderer, &target, stream);
-    let pixels = target.read_rgba8(&gpu.device, &gpu.queue);
+    let pixels = target.read_pixels(&gpu.device, &gpu.queue);
 
     // Inside upper 45-degree diamond tip (outside unrotated [40..120]) -> MUST be white!
     let diamond_tip = pixel_at(&pixels, 160, 80, 30);
@@ -332,7 +196,7 @@ fn contrast_and_graded_backdrop_filter_produce_expected_pixels() {
     stream.items.push(ResolvedUiDrawItem::PopLayer);
 
     render_stream(&gpu, &mut renderer, &target, stream);
-    let pixels = target.read_rgba8(&gpu.device, &gpu.queue);
+    let pixels = target.read_pixels(&gpu.device, &gpu.queue);
 
     // Pure red (1,0,0) * brightness 0.5 desaturated via Rec.709 (0.2126 * 0.5 * 255 = ~27) -> neutral gray!
     let graded = pixel_at(&pixels, 160, 40, 64);
@@ -451,7 +315,7 @@ fn ecs_end_to_end_isolated_group_and_rotated_non_isolated_alpha_do_not_double_mu
     );
     let stream = build_resolved_draw_stream(&world, &solved, &UiDrawStreamContext::new(&measurer));
     render_stream(&gpu, &mut renderer, &target, stream);
-    let pixels = target.read_rgba8(&gpu.device, &gpu.queue);
+    let pixels = target.read_pixels(&gpu.device, &gpu.queue);
 
     // Left overlapping isolated group: uniform [128, 128, 128] across seam
     let single_px = pixel_at(&pixels, 240, 22, 60);
@@ -555,7 +419,7 @@ fn outer_hard_stencil_clips_isolated_layer_blur_and_drop_shadow_without_leak() {
     assert_eq!(report.isolated_layer_count, 1);
     assert_eq!(report.layer_composite_count, 1);
 
-    let pixels = target.read_rgba8(&gpu.device, &gpu.queue);
+    let pixels = target.read_pixels(&gpu.device, &gpu.queue);
     let center = pixel_at(&pixels, 160, 80, 80);
     assert!(
         center[0] > 200 && center[1] > 200 && center[2] > 200,
