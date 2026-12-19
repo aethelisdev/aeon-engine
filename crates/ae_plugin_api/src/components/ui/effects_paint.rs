@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::element::sanitize_finite;
+
 /// Maximum number of color stops retained by GPU analytical gradient shaders.
 pub const MAX_GRADIENT_STOPS: usize = 8;
 
@@ -90,35 +92,41 @@ impl UiGradient {
     pub fn sanitized(&self) -> Self {
         let kind = match self.kind {
             UiGradientKind::Linear { angle_deg } => UiGradientKind::Linear {
-                angle_deg: clean_f32(angle_deg, 0.0),
+                angle_deg: sanitize_finite(angle_deg, 0.0),
             },
             UiGradientKind::Radial { center, radius } => UiGradientKind::Radial {
-                center: [clean_f32(center[0], 0.5), clean_f32(center[1], 0.5)],
-                radius: clean_f32(radius, 1.0).max(0.001),
+                center: [
+                    sanitize_finite(center[0], 0.5),
+                    sanitize_finite(center[1], 0.5),
+                ],
+                radius: sanitize_finite(radius, 1.0).max(0.001),
             },
             UiGradientKind::Conic {
                 center,
                 start_angle_deg,
             } => UiGradientKind::Conic {
-                center: [clean_f32(center[0], 0.5), clean_f32(center[1], 0.5)],
-                start_angle_deg: clean_f32(start_angle_deg, 0.0),
+                center: [
+                    sanitize_finite(center[0], 0.5),
+                    sanitize_finite(center[1], 0.5),
+                ],
+                start_angle_deg: sanitize_finite(start_angle_deg, 0.0),
             },
         };
         let mut stops: Vec<UiGradientStop> = self
             .stops
             .iter()
-            .take(MAX_GRADIENT_STOPS)
             .map(|s| UiGradientStop {
-                offset: clean_f32(s.offset, 0.0).clamp(0.0, 1.0),
+                offset: sanitize_finite(s.offset, 0.0).clamp(0.0, 1.0),
                 color: [
-                    clean_f32(s.color[0], 0.0).clamp(0.0, 1.0),
-                    clean_f32(s.color[1], 0.0).clamp(0.0, 1.0),
-                    clean_f32(s.color[2], 0.0).clamp(0.0, 1.0),
-                    clean_f32(s.color[3], 1.0).clamp(0.0, 1.0),
+                    sanitize_finite(s.color[0], 0.0).clamp(0.0, 1.0),
+                    sanitize_finite(s.color[1], 0.0).clamp(0.0, 1.0),
+                    sanitize_finite(s.color[2], 0.0).clamp(0.0, 1.0),
+                    sanitize_finite(s.color[3], 1.0).clamp(0.0, 1.0),
                 ],
             })
             .collect();
         stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+        stops.truncate(MAX_GRADIENT_STOPS);
         Self { kind, stops }
     }
 }
@@ -170,16 +178,16 @@ impl UiShadowLayer {
     pub fn sanitized(self) -> Self {
         Self {
             offset: [
-                clean_f32(self.offset[0], 0.0),
-                clean_f32(self.offset[1], 0.0),
+                sanitize_finite(self.offset[0], 0.0),
+                sanitize_finite(self.offset[1], 0.0),
             ],
-            blur_radius: clean_f32(self.blur_radius, 0.0).max(0.0),
-            spread: clean_f32(self.spread, 0.0),
+            blur_radius: sanitize_finite(self.blur_radius, 0.0).max(0.0),
+            spread: sanitize_finite(self.spread, 0.0),
             color: [
-                clean_f32(self.color[0], 0.0).clamp(0.0, 1.0),
-                clean_f32(self.color[1], 0.0).clamp(0.0, 1.0),
-                clean_f32(self.color[2], 0.0).clamp(0.0, 1.0),
-                clean_f32(self.color[3], 0.0).clamp(0.0, 1.0),
+                sanitize_finite(self.color[0], 0.0).clamp(0.0, 1.0),
+                sanitize_finite(self.color[1], 0.0).clamp(0.0, 1.0),
+                sanitize_finite(self.color[2], 0.0).clamp(0.0, 1.0),
+                sanitize_finite(self.color[3], 0.0).clamp(0.0, 1.0),
             ],
             inset: self.inset,
         }
@@ -331,31 +339,36 @@ impl UiShaderEffect {
     /// Returns a finite sanitized copy with clamped intensity/scale fields.
     #[must_use]
     pub fn sanitized(self) -> Self {
+        let params = if self.kind == UiShaderEffectKind::ColorRamp {
+            [
+                sanitize_finite(self.params[0], 1.0).clamp(0.0, 1.0),
+                sanitize_finite(self.params[1], 1.0).clamp(0.0, 1.0),
+                sanitize_finite(self.params[2], 1.0).clamp(0.0, 1.0),
+                sanitize_finite(self.params[3], 1.0).clamp(0.0, 1.0),
+            ]
+        } else {
+            [
+                sanitize_finite(self.params[0], 1.0),
+                sanitize_finite(self.params[1], 1.0),
+                sanitize_finite(self.params[2], 1.0),
+                sanitize_finite(self.params[3], 1.0),
+            ]
+        };
         Self {
             kind: self.kind,
-            amount: clean_f32(self.amount, 0.0).max(0.0),
-            speed: clean_f32(self.speed, 1.0),
-            time: clean_f32(self.time, 0.0),
-            scale: clean_f32(self.scale, 1.0).max(0.01),
+            amount: sanitize_finite(self.amount, 0.0).max(0.0),
+            speed: sanitize_finite(self.speed, 1.0),
+            time: sanitize_finite(self.time, 0.0),
+            scale: sanitize_finite(self.scale, 1.0).max(0.01),
             color: [
-                clean_f32(self.color[0], 1.0).clamp(0.0, 1.0),
-                clean_f32(self.color[1], 1.0).clamp(0.0, 1.0),
-                clean_f32(self.color[2], 1.0).clamp(0.0, 1.0),
-                clean_f32(self.color[3], 1.0).clamp(0.0, 1.0),
+                sanitize_finite(self.color[0], 1.0).clamp(0.0, 1.0),
+                sanitize_finite(self.color[1], 1.0).clamp(0.0, 1.0),
+                sanitize_finite(self.color[2], 1.0).clamp(0.0, 1.0),
+                sanitize_finite(self.color[3], 1.0).clamp(0.0, 1.0),
             ],
-            params: [
-                clean_f32(self.params[0], 1.0),
-                clean_f32(self.params[1], 1.0),
-                clean_f32(self.params[2], 1.0),
-                clean_f32(self.params[3], 1.0),
-            ],
+            params,
         }
     }
-}
-
-#[inline]
-const fn clean_f32(value: f32, fallback: f32) -> f32 {
-    if value.is_finite() { value } else { fallback }
 }
 
 #[cfg(test)]
@@ -391,5 +404,31 @@ mod tests {
         assert_eq!(s.stops[0].offset, 0.0);
         assert_eq!(s.stops[1].offset, 1.0);
         assert_eq!(s.stops[1].color, [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn gradient_sanitization_sorts_before_truncating_and_clamps_color_ramp_params() {
+        let stops: Vec<UiGradientStop> = (0..10)
+            .rev()
+            .map(|i| UiGradientStop {
+                offset: i as f32 / 9.0,
+                color: [0.1, 0.2, 0.3, 1.0],
+            })
+            .collect();
+        let g = UiGradient {
+            kind: UiGradientKind::Linear { angle_deg: 0.0 },
+            stops,
+        }
+        .sanitized();
+        assert_eq!(g.stops.len(), MAX_GRADIENT_STOPS);
+        assert_eq!(g.stops[0].offset, 0.0);
+
+        let fx = UiShaderEffect {
+            kind: UiShaderEffectKind::ColorRamp,
+            params: [-0.5, 2.5, f32::NAN, -1.0],
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(fx.params, [0.0, 1.0, 1.0, 0.0]);
     }
 }

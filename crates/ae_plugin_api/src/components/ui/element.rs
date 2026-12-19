@@ -23,7 +23,7 @@ const fn default_size_delta() -> [f32; 2] {
 }
 
 #[inline]
-fn sanitize_finite(v: f32, fallback: f32) -> f32 {
+pub(crate) const fn sanitize_finite(v: f32, fallback: f32) -> f32 {
     if v.is_finite() { v } else { fallback }
 }
 
