@@ -19,10 +19,11 @@ pub const fn compute_mip_level_count(tile_size: u32) -> u32 {
     }
 }
 
-/// Downsamples an uncompressed RGBA8 buffer by 2x using 2x2 box averaging into `dst`.
+/// Downsamples an uncompressed RGBA8 buffer by 2x using alpha-weighted 2x2 box averaging into `dst`.
 ///
-/// Odd dimensions clamp at the trailing texel edge so non-power-of-two intermediate levels never
-/// panic or sample out of bounds. Returns the resulting `(next_width, next_height)`.
+/// RGB channels are weighted by each source texel's alpha so fully transparent neighbors (such as
+/// white RGB padding emitted by vector exporters) never bleed into semi-transparent edges. Odd
+/// dimensions clamp at the trailing texel edge so non-power-of-two levels stay in bounds.
 pub(crate) fn downsample_rgba_2x2(
     src: &[u8],
     src_w: u32,
@@ -45,17 +46,30 @@ pub(crate) fn downsample_rgba_2x2(
             let x0 = nx * 2;
             let x1 = (x0 + 1).min(src_w - 1);
 
-            let p00 = ((y0 * src_w + x0) * 4) as usize;
-            let p10 = ((y0 * src_w + x1) * 4) as usize;
-            let p01 = ((y1 * src_w + x0) * 4) as usize;
-            let p11 = ((y1 * src_w + x1) * 4) as usize;
+            let offsets = [
+                ((y0 * src_w + x0) * 4) as usize,
+                ((y0 * src_w + x1) * 4) as usize,
+                ((y1 * src_w + x0) * 4) as usize,
+                ((y1 * src_w + x1) * 4) as usize,
+            ];
 
-            for c in 0..4 {
-                let sum = u32::from(src[p00 + c])
-                    + u32::from(src[p10 + c])
-                    + u32::from(src[p01 + c])
-                    + u32::from(src[p11 + c]);
-                dst.push((sum / 4) as u8);
+            let mut rgb_sum = [0u32; 3];
+            let mut alpha_sum = 0u32;
+            for off in offsets {
+                let a = u32::from(src[off + 3]);
+                alpha_sum += a;
+                rgb_sum[0] += u32::from(src[off]) * a;
+                rgb_sum[1] += u32::from(src[off + 1]) * a;
+                rgb_sum[2] += u32::from(src[off + 2]) * a;
+            }
+            if let Some(div) = std::num::NonZeroU32::new(alpha_sum) {
+                let d = div.get();
+                dst.push((rgb_sum[0] / d) as u8);
+                dst.push((rgb_sum[1] / d) as u8);
+                dst.push((rgb_sum[2] / d) as u8);
+                dst.push((alpha_sum / 4) as u8);
+            } else {
+                dst.extend_from_slice(&[0, 0, 0, 0]);
             }
         }
     }
@@ -135,21 +149,30 @@ pub(crate) fn resample_cropped_rgba_box(
                 .max(sx0 + 1)
                 .min(cx + crop_w);
 
-            let mut accum = [0u64; 4];
+            let mut rgb_sum = [0u64; 3];
+            let mut alpha_sum = 0u64;
             let mut count = 0u64;
             for sy in sy0..sy1 {
                 let row_off = (sy as usize) * (src_w as usize) * 4;
                 for sx in sx0..sx1 {
                     let px = row_off + (sx as usize) * 4;
-                    for (acc, &chan) in accum.iter_mut().zip(&src_rgba[px..px + 4]) {
-                        *acc += u64::from(chan);
-                    }
+                    let a = u64::from(src_rgba[px + 3]);
+                    alpha_sum += a;
+                    rgb_sum[0] += u64::from(src_rgba[px]) * a;
+                    rgb_sum[1] += u64::from(src_rgba[px + 1]) * a;
+                    rgb_sum[2] += u64::from(src_rgba[px + 2]) * a;
                     count += 1;
                 }
             }
             let out_idx = ((dy as usize) * (dst_size as usize) + (dx as usize)) * 4;
-            for (dst_chan, &acc) in out[out_idx..out_idx + 4].iter_mut().zip(&accum) {
-                *dst_chan = (acc / count.max(1)) as u8;
+            if let Some(div) = std::num::NonZeroU64::new(alpha_sum) {
+                let d = div.get();
+                out[out_idx] = (rgb_sum[0] / d) as u8;
+                out[out_idx + 1] = (rgb_sum[1] / d) as u8;
+                out[out_idx + 2] = (rgb_sum[2] / d) as u8;
+                out[out_idx + 3] = (alpha_sum / count.max(1)) as u8;
+            } else {
+                out[out_idx..out_idx + 4].copy_from_slice(&[0, 0, 0, 0]);
             }
         }
     }
@@ -458,7 +481,8 @@ mod tests {
         let mut dst = Vec::new();
         let (nw, nh) = downsample_rgba_2x2(&src, 2, 2, &mut dst);
         assert_eq!((nw, nh), (1, 1));
-        assert_eq!(dst, [40, 50, 60, 70]);
+        // Alpha-weighted RGB: (10*40+30*60+50*80+70*100)/280=47, G=16000/280=57, B=18800/280=67.
+        assert_eq!(dst, [47, 57, 67, 70]);
 
         let (ew, eh) = downsample_rgba_2x2(&[], 0, 0, &mut dst);
         assert_eq!((ew, eh), (0, 0));
@@ -511,5 +535,32 @@ mod tests {
         assert_eq!(tile, [10, 20, 30, 255]);
         assert!(resample_cropped_rgba_box(&img, 4, 4, [4, 0, 1, 1], 1).is_none());
         assert!(resample_cropped_rgba_box(&img, 0, 4, [0, 0, 1, 1], 1).is_none());
+    }
+
+    #[test]
+    fn test_alpha_weighted_resample_and_mip_prevent_white_halo_bleed() {
+        // Two dark-purple opaque pixels beside two transparent pixels carrying white RGB padding.
+        #[rustfmt::skip]
+        let src = [
+            40, 0, 88, 255,     255, 255, 255, 0,
+            255, 255, 255, 0,   40, 0, 88, 255,
+        ];
+        let mut mip = Vec::new();
+        let (nw, nh) = downsample_rgba_2x2(&src, 2, 2, &mut mip);
+        assert_eq!((nw, nh), (1, 1));
+        assert_eq!(mip, [40, 0, 88, 127]);
+
+        let cropped =
+            resample_cropped_rgba_box(&src, 2, 2, [0, 0, 2, 2], 1).expect("crop 2x2->1x1");
+        assert_eq!(cropped, [40, 0, 88, 127]);
+
+        // Fully transparent input must collapse cleanly to zero RGBA without dividing by zero.
+        let transparent = [255u8, 255, 255, 0].repeat(4);
+        downsample_rgba_2x2(&transparent, 2, 2, &mut mip);
+        assert_eq!(mip, [0, 0, 0, 0]);
+        assert_eq!(
+            resample_cropped_rgba_box(&transparent, 2, 2, [0, 0, 2, 2], 1),
+            Some(vec![0, 0, 0, 0])
+        );
     }
 }

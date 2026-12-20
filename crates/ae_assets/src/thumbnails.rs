@@ -35,8 +35,65 @@ pub fn generate_thumbnail_rgba_64(path: &Path, category: AssetCategory) -> Optio
 /// Decodes an image from disk and downscales it to `width x height` raw RGBA bytes.
 fn rasterize_image_thumbnail(path: &Path, width: u32, height: u32) -> Option<Vec<u8>> {
     let img = image::open(path).ok()?;
-    let thumbnail = img.thumbnail_exact(width, height);
-    Some(thumbnail.to_rgba8().into_raw())
+    let rgba = img.to_rgba8();
+    Some(resample_rgba_alpha_weighted(
+        rgba.as_raw(),
+        rgba.width(),
+        rgba.height(),
+        width,
+        height,
+    ))
+}
+
+/// Resizes an RGBA8 image into `dst_w x dst_h` using alpha-weighted area averaging so fully
+/// transparent pixels carrying white RGB padding never bleed white fringes onto edges.
+fn resample_rgba_alpha_weighted(
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> Vec<u8> {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return Vec::new();
+    }
+    let mut out = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
+    for dy in 0..dst_h {
+        let sy0 = (u64::from(dy) * u64::from(src_h) / u64::from(dst_h)) as u32;
+        let sy1 = ((u64::from(dy + 1) * u64::from(src_h) / u64::from(dst_h)) as u32)
+            .max(sy0 + 1)
+            .min(src_h);
+        for dx in 0..dst_w {
+            let sx0 = (u64::from(dx) * u64::from(src_w) / u64::from(dst_w)) as u32;
+            let sx1 = ((u64::from(dx + 1) * u64::from(src_w) / u64::from(dst_w)) as u32)
+                .max(sx0 + 1)
+                .min(src_w);
+            let mut rgb_sum = [0u64; 3];
+            let mut alpha_sum = 0u64;
+            let mut count = 0u64;
+            for sy in sy0..sy1 {
+                let row = (sy as usize) * (src_w as usize) * 4;
+                for sx in sx0..sx1 {
+                    let i = row + (sx as usize) * 4;
+                    let a = u64::from(src[i + 3]);
+                    alpha_sum += a;
+                    rgb_sum[0] += u64::from(src[i]) * a;
+                    rgb_sum[1] += u64::from(src[i + 1]) * a;
+                    rgb_sum[2] += u64::from(src[i + 2]) * a;
+                    count += 1;
+                }
+            }
+            let out_i = ((dy as usize) * (dst_w as usize) + (dx as usize)) * 4;
+            if let Some(div) = std::num::NonZeroU64::new(alpha_sum) {
+                let d = div.get();
+                out[out_i] = (rgb_sum[0] / d) as u8;
+                out[out_i + 1] = (rgb_sum[1] / d) as u8;
+                out[out_i + 2] = (rgb_sum[2] / d) as u8;
+                out[out_i + 3] = (alpha_sum / count.max(1)) as u8;
+            }
+        }
+    }
+    out
 }
 
 /// Software depth-buffered rasterizer for 3D model thumbnails.
@@ -593,4 +650,24 @@ fn rasterize_data_thumbnail(width: usize, height: usize) -> Vec<u8> {
         canvas.fill_rect([val_x, y, val_x + val_w, y + row_h], [95, 220, 180]);
     }
     canvas.pixels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resample_rgba_alpha_weighted;
+
+    #[test]
+    fn alpha_weighted_thumbnail_resample_blocks_white_transparent_bleed() {
+        #[rustfmt::skip]
+        let src = [
+            30, 10, 90, 255,    255, 255, 255, 0,
+            255, 255, 255, 0,   30, 10, 90, 255,
+        ];
+        let out = resample_rgba_alpha_weighted(&src, 2, 2, 1, 1);
+        assert_eq!(out, [30, 10, 90, 127]);
+
+        let empty = resample_rgba_alpha_weighted(&[255, 255, 255, 0], 1, 1, 1, 1);
+        assert_eq!(empty, [0, 0, 0, 0]);
+        assert!(resample_rgba_alpha_weighted(&[], 0, 0, 4, 4).is_empty());
+    }
 }

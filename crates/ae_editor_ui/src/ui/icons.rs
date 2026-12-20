@@ -118,7 +118,7 @@ fn stage_logo_rgba(surface: &mut irisui::IrisSurfaceHost, rgba: image::RgbaImage
         EDITOR_LOGO_LAYER,
         rgba.width(),
         rgba.height(),
-        [45, 65, 930, 900],
+        [56, 52, 936, 936],
         rgba.into_raw(),
     );
 }
