@@ -16,6 +16,7 @@ pub mod accesskit_bridge;
 pub mod iris_builder;
 pub mod iris_pass;
 pub mod layout;
+pub mod live_debugger;
 pub mod pause_menu;
 pub mod play_digest;
 pub mod runtime_overlay;
@@ -35,12 +36,17 @@ pub use ae_plugin_api::{
     UiProgressBar, UiRect, UiSliceMode, UiSlider, UiText, UiTextAlignment, UiTextEffects,
     UiTextInput,
 };
+pub use ae_ui_core::trace::{UiHitTestProbe, UiWidgetCpuCost};
 pub use iris_builder::{
     TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu, build_ingame_ecs_ui,
     refresh_ingame_ecs_ui_live_texts,
 };
 pub use iris_pass::{IrisRenderPassParams, iris_render_pass};
 pub use layout::{PauseMenuUiTag, UiDrawCommand, UiLayoutResolver};
+pub use live_debugger::{
+    MAX_EVENT_TRACE_HISTORY, UiDebuggerState, UiEventStepSummary, UiNodeDebugReport,
+    format_dirty_reason, format_event_phase, format_reject_reason, format_style_origin_summary,
+};
 pub use pause_menu::InGamePauseState;
 pub use play_digest::{compute_play_hud_digest, hud_text_tag};
 pub use runtime_overlay::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
