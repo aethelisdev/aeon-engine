@@ -148,6 +148,20 @@ pub enum UiHeadingLevel {
 }
 
 impl UiHeadingLevel {
+    /// Converts a raw numeric heading rank in `1..=6` into a typed [`UiHeadingLevel`].
+    #[must_use]
+    pub const fn from_u8(level: u8) -> Option<Self> {
+        match level {
+            1 => Some(Self::H1),
+            2 => Some(Self::H2),
+            3 => Some(Self::H3),
+            4 => Some(Self::H4),
+            5 => Some(Self::H5),
+            6 => Some(Self::H6),
+            _ => None,
+        }
+    }
+
     /// Returns the numeric heading level in `1..=6`.
     #[must_use]
     pub const fn level(self) -> u8 {
