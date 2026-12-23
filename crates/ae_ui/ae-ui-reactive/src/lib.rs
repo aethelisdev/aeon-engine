@@ -18,7 +18,8 @@ pub use animation::{
     UiKeyframe, UiMotionPathPose, UiMotionPathSampler, UiPerGlyphEffectKind, UiPerGlyphSample,
     UiPlaybackWrapMode, UiSharedElementMorph, UiSpring, UiSpring2D, UiSpringConfig,
     UiStaggerConfig, UiStateMachine, UiStateSnapshot, UiStateTransitionSpec, UiTextAnimator,
-    UiTween, UiVisualState, compose_additive_scalar, compose_additive_vec4, eval_easing,
+    UiTween, UiVisualState, apply_tracks_to_world, compose_additive_scalar, compose_additive_vec4,
+    eval_easing,
 };
 pub use binding::{
     BindingDiagnostic, BindingDiagnosticKind, BindingDiagnosticSeverity, MAX_PROPAGATION_PASSES,

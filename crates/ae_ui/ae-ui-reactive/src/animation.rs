@@ -26,5 +26,5 @@ pub use text_fx::{UiPerGlyphEffectKind, UiPerGlyphSample, UiTextAnimator};
 pub use timeline::{
     UiAnimClipAsset, UiAnimError, UiAnimEventMarker, UiAnimFiredEvent, UiAnimPlayer,
     UiAnimPropertyTarget, UiAnimStepReport, UiAnimTrack, UiAnimValue, UiKeyframe,
-    UiPlaybackWrapMode,
+    UiPlaybackWrapMode, apply_tracks_to_world,
 };

@@ -508,7 +508,9 @@ fn collect_events_forward(
     }
 }
 
-fn apply_tracks_to_world(
+/// Resolves persistent [`EntityGuid`] targets inside `world` and applies sampled values from
+/// `tracks` at `time_sec`, returning the number of mutated target tracks.
+pub fn apply_tracks_to_world(
     tracks: &[UiAnimTrack],
     time_sec: f32,
     world: &mut World,
