@@ -57,3 +57,6 @@ jobs:
 
     - name: Workspace Tests
       run: cargo test --workspace --verbose
+
+    - name: UI Zero-Alloc & Determinism Gate
+      run: cargo test -p ae_ui --test parallel_paint_and_zero_alloc --test automation_matrix_and_determinism
