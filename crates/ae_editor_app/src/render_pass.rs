@@ -316,6 +316,9 @@ impl EditorSession {
             runtime_ui_pass.set_accessibility(a11y);
         }
         runtime_ui_pass.sync_layer_stack(&self.sim.ui_runtime.layers);
+        self.sim
+            .ui_runtime
+            .sync_text_animators_to_pass(runtime_ui_pass);
         let gizmos_2d = self.gizmos.as_2d();
         let ui_style_engine = &self.sim.ui_runtime.style_engine;
         let ui_binding_diags = self.sim.ui_runtime.bindings.diagnostics();

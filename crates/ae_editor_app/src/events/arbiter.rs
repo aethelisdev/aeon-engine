@@ -284,6 +284,15 @@ impl InputArbiter {
                 || !session.ui.wants_keyboard_input())
         {
             session.core.input.process_key_event(key, state);
+            if session.window.mode == EngineMode::Play && state == ElementState::Pressed {
+                let _ = session.sim.ui_runtime.dispatch_shortcut_key(
+                    &mut session.core.world,
+                    &session.runtime_ui_pass,
+                    &session.core.input,
+                    0,
+                    key as u32,
+                );
+            }
         }
     }
 

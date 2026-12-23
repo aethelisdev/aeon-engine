@@ -60,6 +60,11 @@ impl EditorSession {
         self.window.profiler.begin_ecs();
         if is_play {
             self.step_editor_play_mode();
+            self.sim.ui_runtime.sync_device_and_focus(
+                &mut self.core.world,
+                self.core.input.active_device(),
+                self.runtime_ui_pass.focused_entity(),
+            );
             let sz = self.window.window.inner_size();
             let sc = self.window.window.scale_factor().max(1e-4) as f32;
             let _ = self.sim.ui_runtime.sync_pass_layer_and_anchors(
