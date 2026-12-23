@@ -147,3 +147,35 @@ fn test_localization_formatting_and_negative_validation_safety() {
         Err(UiLocaleError::InvalidHeader(_))
     ));
 }
+
+#[test]
+fn test_localization_manager_icu_plural_currency_date_and_fallbacks() {
+    use super::icu::{IcuArg, PluralCategory};
+    use std::collections::BTreeMap;
+
+    let mut manager = UiLocalizationManager::new("en-US");
+    let mut en = UiLocaleAsset::new("en-US");
+    en.insert("bag.items", "{count, plural, one {# item} other {# items}}");
+    manager.upsert_table(en).unwrap();
+
+    let mut args = BTreeMap::new();
+    args.insert("count", IcuArg::Number(1.0));
+    assert_eq!(manager.resolve_icu_text("bag.items", &args, ""), "1 item");
+    args.insert("count", IcuArg::Number(4.0));
+    assert_eq!(manager.resolve_icu_text("bag.items", &args, ""), "4 items");
+    assert_eq!(manager.select_plural(1.0), PluralCategory::One);
+    assert_eq!(manager.select_plural(3.0), PluralCategory::Other);
+    assert_eq!(manager.format_currency(12.5, "USD"), "$12.50");
+    assert_eq!(manager.format_date(2026, 12, 23, "short"), "12/23/2026");
+
+    // Missing key falls back to fallback_text when provided, or key when empty.
+    assert_eq!(
+        manager.resolve_icu_text("missing.key", &BTreeMap::new(), "Fallback"),
+        "Fallback"
+    );
+    assert_eq!(
+        manager.resolve_icu_text("missing.key", &BTreeMap::new(), ""),
+        "missing.key"
+    );
+    assert_eq!(manager.select_plural(f64::NAN), PluralCategory::Other);
+}

@@ -4,6 +4,10 @@
 //! Reactive localization manager ([`UiLocalizationManager`]) resolving active/fallback `.aeuiloc`
 //! tables and propagating single-frame hot reloads onto [`UiLocalizedText`] ECS entities.
 
+use super::icu::{
+    IcuArg, PluralCategory, format_icu_message, format_locale_currency, format_locale_date,
+    select_plural_category,
+};
 use super::table::{UiLocaleAsset, UiLocaleError, UiLocalizedText, format_localized_template};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{UiDirtyFlags, UiText};
@@ -108,6 +112,43 @@ impl UiLocalizationManager {
             }
         });
         format_localized_template(pattern, args)
+    }
+
+    /// Resolves `key` and evaluates ICU `plural`/`select`/`number`/`currency`/`date` syntax
+    /// against the active locale.
+    #[must_use]
+    pub fn resolve_icu_text(
+        &self,
+        key: &str,
+        args: &BTreeMap<&str, IcuArg>,
+        fallback_text: &str,
+    ) -> String {
+        let pattern = self.lookup_pattern(key).unwrap_or({
+            if fallback_text.is_empty() {
+                key
+            } else {
+                fallback_text
+            }
+        });
+        format_icu_message(&self.active_locale, pattern, args)
+    }
+
+    /// Returns the CLDR cardinal plural category for `count` under [`Self::active_locale`].
+    #[must_use]
+    pub fn select_plural(&self, count: f64) -> PluralCategory {
+        select_plural_category(&self.active_locale, count)
+    }
+
+    /// Formats a monetary amount using [`Self::active_locale`] conventions.
+    #[must_use]
+    pub fn format_currency(&self, value: f64, currency_code: &str) -> String {
+        format_locale_currency(&self.active_locale, value, currency_code)
+    }
+
+    /// Formats a calendar date using [`Self::active_locale`] conventions.
+    #[must_use]
+    pub fn format_date(&self, year: i32, month: u8, day: u8, style: &str) -> String {
+        format_locale_date(&self.active_locale, year, month, day, style)
     }
 
     /// Evaluates every [`UiLocalizedText`] entity in `world` and updates attached [`UiText`] or
