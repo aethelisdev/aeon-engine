@@ -54,7 +54,7 @@ pub struct UiLayerEntry {
 
 /// Priority-ordered stack managing UI presentation tiers, modal focus traps, input occlusion,
 /// and outside-click popup/modal dismissal.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UiLayerStack {
     entries: Vec<UiLayerEntry>,
     next_id: u64,
