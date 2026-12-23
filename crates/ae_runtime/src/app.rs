@@ -13,7 +13,7 @@ use ae_app::{
 };
 use ae_audio::AudioManager;
 use ae_camera::ViewportRect;
-use ae_input::{ActionMap, InputManager, KeyCode};
+use ae_input::{ActionMap, InputManager};
 use ae_physics::PhysicsWorld;
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::{OverlayRenderer, RenderFrameParams, RenderOptions, RenderState};
@@ -22,25 +22,26 @@ use ae_ui::{RuntimeHudOverlay, RuntimePauseAction};
 use std::collections::HashSet;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
-use winit::event::{DeviceEvent, ElementState, WindowEvent};
+use winit::event::{DeviceEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
 /// Complete editor-free runtime game session composed from [`ae_app`] modular hosts.
 pub struct RuntimeSession {
-    core: CoreWorld,
-    render: RenderHost,
-    sim: SimulationHost,
-    window: Arc<Window>,
-    hud_overlay: RuntimeHudOverlay,
+    pub(crate) core: CoreWorld,
+    pub(crate) render: RenderHost,
+    pub(crate) sim: SimulationHost,
+    pub(crate) window: Arc<Window>,
+    pub(crate) hud_overlay: RuntimeHudOverlay,
     ui_platform: ae_app::UiPlatformServices,
     platform_state: crate::platform_bridge::RuntimePlatformState,
-    world_info: LoadedRuntimeWorld,
+    pub(crate) world_info: LoadedRuntimeWorld,
     mouse_sensitivity: f32,
     start_instant: std::time::Instant,
     script_cursor_lock_override: Option<bool>,
-    is_cursor_grabbed: bool,
-    last_cursor_pos: (f64, f64),
+    pub(crate) is_cursor_grabbed: bool,
+    pub(crate) last_cursor_pos: (f64, f64),
+    pub(crate) active_custom_cursor_slot: Option<u64>,
     should_exit: bool,
 }
 
@@ -173,6 +174,7 @@ impl RuntimeSession {
             script_cursor_lock_override: None,
             is_cursor_grabbed: false,
             last_cursor_pos: (0.0, 0.0),
+            active_custom_cursor_slot: None,
             should_exit: false,
         })
     }
@@ -183,7 +185,7 @@ impl RuntimeSession {
             .set_safe_area(self.platform_state.display.effective_safe_area());
     }
 
-    fn set_cursor_grab(&mut self, grabbed: bool) {
+    pub(crate) fn set_cursor_grab(&mut self, grabbed: bool) {
         if self.is_cursor_grabbed == grabbed {
             return;
         }
@@ -245,6 +247,11 @@ impl RuntimeSession {
         }
 
         self.render_frame();
+        self.sim.ui_runtime.sync_device_and_focus(
+            &mut self.core.world,
+            self.core.input.active_device(),
+            self.hud_overlay.unified_ui_mut().focused_entity(),
+        );
         let _ = self.sim.ui_runtime.interaction.drain_ime_events(
             &mut self.core.world,
             &mut self.sim.ui_runtime.pending_ime_events,
@@ -334,6 +341,9 @@ impl RuntimeSession {
 
         let sz = self.window.inner_size();
         let sc = self.window.scale_factor().max(1e-4) as f32;
+        self.sim
+            .ui_runtime
+            .sync_text_animators_to_pass(self.hud_overlay.unified_ui_mut());
         let _ = self.sim.ui_runtime.sync_pass_layer_and_anchors(
             &mut self.core.world,
             self.hud_overlay.unified_ui_mut(),
@@ -574,103 +584,19 @@ impl ApplicationHandler for DesktopPlayerApp {
                 session.core.input.clear_pressed_keys();
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key {
-                    if code == KeyCode::Escape && event.state == ElementState::Pressed {
-                        session.set_cursor_grab(false);
-                    }
-                    session.core.input.process_key_event(code, event.state);
-                }
+                session.handle_keyboard_event(&event);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                session.last_cursor_pos = (position.x, position.y);
-                let _hovered = session.hud_overlay.handle_runtime_pointer_moved(
-                    &session.core.world,
-                    position.x,
-                    position.y,
-                    is_paused,
-                );
-                session
-                    .window
-                    .set_cursor(crate::platform_bridge::map_ui_cursor_icon(
-                        session.hud_overlay.unified_ui_mut().active_cursor().shape,
-                    ));
-                session
-                    .core
-                    .input
-                    .process_cursor_moved(position.x, position.y);
+                session.handle_cursor_moved_event(position.x, position.y, is_paused);
             }
             WindowEvent::Touch(touch) => {
-                let size = session.window.inner_size();
-                let scale = session.window.scale_factor();
-                session
-                    .core
-                    .input
-                    .set_touch_viewport(size.width, size.height, scale);
-                session.sim.ui_runtime.interaction.process_touch(
-                    crate::platform_bridge::to_gesture_touch_phase(touch.phase),
-                    touch.id,
-                    [touch.location.x as f32, touch.location.y as f32],
-                );
-                let consumed_ui = session
-                    .hud_overlay
-                    .handle_runtime_touch_event(
-                        &session.core.world,
-                        crate::platform_bridge::to_overlay_touch_phase(touch.phase),
-                        touch.id,
-                        touch.location.x,
-                        touch.location.y,
-                        is_paused,
-                    )
-                    .is_some();
-                if !is_paused && !consumed_ui {
-                    session.core.input.process_touch_event(touch);
-                }
+                session.handle_touch_event(touch, is_paused);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let (dx, dy) = match delta {
-                    winit::event::MouseScrollDelta::LineDelta(x, y) => (x, y),
-                    winit::event::MouseScrollDelta::PixelDelta(pos) => {
-                        (pos.x as f32 * 0.02, pos.y as f32 * 0.02)
-                    }
-                };
-                session.core.input.process_mouse_wheel(dx, dy);
+                session.handle_mouse_wheel_event(delta);
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let button_idx = match button {
-                    winit::event::MouseButton::Left => Some(0_u8),
-                    winit::event::MouseButton::Right => Some(1_u8),
-                    winit::event::MouseButton::Middle => Some(2_u8),
-                    _ => None,
-                };
-                let ui_hit = if let Some(idx) = button_idx {
-                    session
-                        .hud_overlay
-                        .handle_runtime_mouse_button(
-                            &session.core.world,
-                            session.last_cursor_pos.0,
-                            session.last_cursor_pos.1,
-                            idx,
-                            state == ElementState::Pressed,
-                            is_paused,
-                        )
-                        .is_some()
-                } else {
-                    false
-                };
-                if button == winit::event::MouseButton::Left
-                    && state == ElementState::Pressed
-                    && !ui_hit
-                    && !session.is_cursor_grabbed
-                    && session
-                        .sim
-                        .camera_wants_cursor_lock(&session.core.world, session.world_info.is_2d)
-                    && !is_paused
-                {
-                    session.set_cursor_grab(true);
-                }
-                if !ui_hit {
-                    session.core.input.process_mouse_button_event(button, state);
-                }
+                session.handle_mouse_input_event(state, button, is_paused);
             }
             WindowEvent::RedrawRequested => {
                 session.step_frame();

@@ -170,6 +170,50 @@ pub const fn to_gesture_touch_phase(phase: winit::event::TouchPhase) -> ae_ui::f
     }
 }
 
+/// Converts a `winit::event::Touch` sample (including normalized or calibrated stylus force)
+/// into a sanitized [`ae_ui::core::StylusInputState`].
+///
+/// When hardware force metadata is present, classifies the contact as
+/// [`ae_ui::core::StylusPointerKind::PenTip`]; otherwise reports `Touch` with full contact
+/// pressure (`1.0` for `Started`/`Moved`, `0.0` for `Ended`/`Cancelled`).
+#[must_use]
+pub fn to_stylus_input_state(touch: &winit::event::Touch) -> ae_ui::core::StylusInputState {
+    use ae_ui::core::{StylusInputState, StylusPointerKind};
+    let (kind, pressure) = match touch.force {
+        Some(winit::event::Force::Normalized(v)) => (StylusPointerKind::PenTip, v as f32),
+        Some(winit::event::Force::Calibrated {
+            force,
+            max_possible_force,
+            ..
+        }) if max_possible_force.is_finite() && max_possible_force > 0.0 => (
+            StylusPointerKind::PenTip,
+            (force / max_possible_force) as f32,
+        ),
+        _ => {
+            let p = match touch.phase {
+                winit::event::TouchPhase::Started | winit::event::TouchPhase::Moved => 1.0,
+                winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => 0.0,
+            };
+            (StylusPointerKind::Touch, p)
+        }
+    };
+    StylusInputState::sanitized(kind, pressure, 0.0, 0.0, 0.0)
+}
+
+/// Resolves a [`ae_ui::core::UiCustomCursorSpec`] into a native OS [`winit::window::CursorIcon`]
+/// plus an optional custom texture cursor slot ID when `shape` is [`ae_ui::core::UiCursorShape::Custom`].
+#[must_use]
+pub const fn resolve_runtime_cursor_icon(
+    spec: &ae_ui::core::UiCustomCursorSpec,
+) -> (winit::window::CursorIcon, Option<u64>) {
+    let icon = map_ui_cursor_icon(spec.shape);
+    let custom_slot = match spec.shape {
+        ae_ui::core::UiCursorShape::Custom(slot_id) => Some(slot_id),
+        _ => None,
+    };
+    (icon, custom_slot)
+}
+
 /// Maps a [`ae_ui::core::UiCursorShape`] descriptor onto a native `winit::window::CursorIcon`.
 #[inline]
 #[must_use]
@@ -264,5 +308,43 @@ mod tests {
                 })
                 .is_none()
         );
+    }
+
+    #[test]
+    fn stylus_force_and_custom_cursor_resolution() {
+        let touch_norm = winit::event::Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase: winit::event::TouchPhase::Moved,
+            location: winit::dpi::PhysicalPosition::new(10.0, 20.0),
+            force: Some(winit::event::Force::Normalized(0.65)),
+            id: 1,
+        };
+        let s = to_stylus_input_state(&touch_norm);
+        assert_eq!(s.kind, ae_ui::core::StylusPointerKind::PenTip);
+        assert!((s.pressure - 0.65).abs() < 1e-4);
+
+        // Zero max_possible_force degrades cleanly to Touch contact pressure without NaN/Inf.
+        let touch_bad_cal = winit::event::Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase: winit::event::TouchPhase::Ended,
+            location: winit::dpi::PhysicalPosition::new(10.0, 20.0),
+            force: Some(winit::event::Force::Calibrated {
+                force: 1.0,
+                max_possible_force: 0.0,
+                altitude_angle: None,
+            }),
+            id: 2,
+        };
+        let sb = to_stylus_input_state(&touch_bad_cal);
+        assert_eq!(sb.kind, ae_ui::core::StylusPointerKind::Touch);
+        assert_eq!(sb.pressure, 0.0);
+
+        let custom = ae_ui::core::UiCustomCursorSpec::new(
+            ae_ui::core::UiCursorShape::Custom(99),
+            [4.0, 4.0],
+        );
+        let (icon, slot) = resolve_runtime_cursor_icon(&custom);
+        assert_eq!(icon, winit::window::CursorIcon::Default);
+        assert_eq!(slot, Some(99));
     }
 }

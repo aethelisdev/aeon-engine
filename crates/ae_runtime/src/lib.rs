@@ -5,6 +5,7 @@
 //! and `.aepak` / partitioned VFS world loading.
 
 pub mod app;
+mod input_events;
 pub mod live_push;
 pub mod platform_bridge;
 pub mod world_loader;
