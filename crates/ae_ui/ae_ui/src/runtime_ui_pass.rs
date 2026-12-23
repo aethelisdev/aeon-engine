@@ -7,18 +7,21 @@
 //! standalone `ae_runtime` and editor Play viewport (`ae_editor_app`).
 
 use crate::accesskit_bridge::{AccessKitSyncSpec, UiAccessKitBridge};
+use crate::runtime_ui_input::RuntimeUiInputState;
 use crate::unified_renderer::{
-    PassSplitError, UiCanvasProjection, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderReport,
-    UiRenderTargetSpec, UnifiedUiRenderer,
+    PassSplitError, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderReport, UiRenderTargetSpec,
+    UnifiedUiRenderer,
 };
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{UiCanvas, UiLayoutDirection, UiParticleEmitter, UiRect};
+use ae_plugin_api::{AssetGuid, UiCanvas, UiLayoutDirection, UiParticleEmitter};
 use ae_ui_core::{
-    MonospaceMockTextMeasurer, SafeAreaInsets, SolvedCanvasLayout, UiAccessibilitySettings,
-    UiDyslexiaFontProfile, UiHdrConfig, UiLayoutSolveContext, UiLayoutSolver,
-    UiLiveRegionPoliteness, UiLiveRegionQueue, UiParticlePool, UiQualityFallbackTable,
-    UiQualityTier, UiSwitchScanMode, UiSwitchScanner, UiTtsBackend, UiWidgetRegistry,
+    CpuAlphaHitMaskRegistry, MonospaceMockTextMeasurer, SafeAreaInsets, SolvedCanvasLayout,
+    UiAccessibilitySettings, UiDyslexiaFontProfile, UiHdrConfig, UiLayoutSolveContext,
+    UiLayoutSolver, UiLiveRegionPoliteness, UiLiveRegionQueue, UiParticlePool, UiPlayerViewport,
+    UiQualityFallbackTable, UiQualityTier, UiSplitScreenLayout, UiSwitchScanMode, UiSwitchScanner,
+    UiTtsBackend, UiWidgetRegistry,
 };
+use ae_ui_flow::{UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter};
 use ae_ui_reactive::{UiDrawStreamContext, build_resolved_draw_stream};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -66,6 +69,7 @@ pub struct UnifiedRuntimeUiPass {
     dyslexia_profile: UiDyslexiaFontProfile,
     focused_entity: Option<Entity>,
     last_a11y_update: Option<accesskit::TreeUpdate>,
+    input_state: RuntimeUiInputState,
     snapshot: UiFrameSnapshot,
     canvas_order: Vec<(i32, u64, Entity, UiCanvas)>,
     particle_pools: BTreeMap<Entity, UiParticlePool>,
@@ -92,6 +96,7 @@ impl UnifiedRuntimeUiPass {
             dyslexia_profile: UiDyslexiaFontProfile::default(),
             focused_entity: None,
             last_a11y_update: None,
+            input_state: RuntimeUiInputState::new(),
             snapshot: UiFrameSnapshot::new(),
             canvas_order: Vec::new(),
             particle_pools: BTreeMap::new(),
@@ -178,6 +183,61 @@ impl UnifiedRuntimeUiPass {
         self.dyslexia_profile
     }
 
+    /// Configures split-screen partitioning for per-player `UiCanvas` viewports and pointer routing.
+    pub fn set_split_layout(&mut self, layout: UiSplitScreenLayout) {
+        self.input_state.set_split_layout(layout);
+    }
+
+    /// Sets outer display [`SafeAreaInsets`] clipped along outer split-screen viewport seams.
+    pub fn set_safe_area(&mut self, safe_area: SafeAreaInsets) {
+        self.input_state.set_safe_area(safe_area);
+    }
+
+    /// Returns the most recently computed per-player [`UiPlayerViewport`] slice.
+    #[must_use]
+    pub fn last_viewports(&self) -> &[UiPlayerViewport] {
+        self.input_state.last_viewports()
+    }
+
+    /// Mutably borrows the split-screen device ownership router ([`UiPlayerInputRouter`]).
+    pub fn player_router_mut(&mut self) -> &mut UiPlayerInputRouter {
+        self.input_state.player_router_mut()
+    }
+
+    /// Mutably borrows the modal/menu blocking [`UiLayerStack`].
+    pub fn layer_stack_mut(&mut self) -> &mut UiLayerStack {
+        self.input_state.layer_stack_mut()
+    }
+
+    /// Mutably borrows the CPU 1-bit [`CpuAlphaHitMaskRegistry`] loaded from VFS `.hitmask` blobs.
+    pub fn alpha_masks_mut(&mut self) -> &mut CpuAlphaHitMaskRegistry {
+        self.input_state.alpha_masks_mut()
+    }
+
+    /// Associates a runtime `UiImage::sprite_id` with its texture [`AssetGuid`] for alpha hit-testing.
+    pub fn register_sprite_asset_guid(&mut self, sprite_id: u64, asset_guid: AssetGuid) {
+        self.input_state
+            .register_sprite_asset_guid(sprite_id, asset_guid);
+    }
+
+    /// Dispatches a full-screen logical pointer coordinate from `device` through split-screen
+    /// ownership routing and [`ae_ui_flow::hit_test_advanced`] against retained frame layouts.
+    pub fn hit_test_pointer(
+        &mut self,
+        world: &World,
+        device: UiInputDeviceId,
+        screen_pos: [f32; 2],
+    ) -> Option<(Entity, UiAdvancedHitOutcome)> {
+        self.input_state
+            .hit_test_pointer(world, &self.canvas_order, device, screen_pos)
+    }
+
+    /// Returns the winning entity from the most recent [`Self::hit_test_pointer`] call.
+    #[must_use]
+    pub const fn last_hit_entity(&self) -> Option<Entity> {
+        self.input_state.last_hit_entity()
+    }
+
     /// Solves all [`UiCanvas`] entities in `world`, steps active [`UiParticleEmitter`] pools,
     /// updates `AccessKit` and Switch-Access state, and submits GPU draw commands.
     pub fn render_world(
@@ -233,21 +293,24 @@ impl UnifiedRuntimeUiPass {
         self.canvas_order
             .sort_by_key(|(order, bits, _, _)| (*order, *bits));
 
-        let viewport_rect = UiRect::new(0.0, 0.0, target.logical_size[0], target.logical_size[1]);
         let dpi_scale = if target.scale_factor.is_finite() && target.scale_factor > 0.0 {
             target.scale_factor
         } else {
             1.0
         };
         let quality_profile = self.quality_table.profile_for(target.quality_tier);
+        self.input_state.update_viewports(target.logical_size);
 
         self.snapshot.clear();
         self.last_a11y_update = None;
         for idx in 0..self.canvas_order.len() {
             let (_, _, entity, canvas) = self.canvas_order[idx];
+            let (viewport_rect, vp_safe_area, projection) = self
+                .input_state
+                .resolve_canvas_projection(canvas.player_index, target.logical_size);
             let solve_ctx = UiLayoutSolveContext {
                 viewport_rect,
-                safe_area: SafeAreaInsets::default(),
+                safe_area: vp_safe_area,
                 dpi_scale,
                 default_direction: if canvas.direction == UiLayoutDirection::Inherit {
                     UiLayoutDirection::Ltr
@@ -278,16 +341,14 @@ impl UnifiedRuntimeUiPass {
                 stream_ctx.particle_pools = Some(&pool_refs);
             }
             let stream = build_resolved_draw_stream(world, &layout, &stream_ctx);
+            self.input_state.store_layout(entity, layout);
             if stream.items.is_empty() {
                 continue;
             }
-            self.snapshot.push_canvas(UiFrameCanvasPacket {
-                stream,
-                projection: UiCanvasProjection::ScreenSpaceOverlay {
-                    logical_size: target.logical_size,
-                },
-            });
+            self.snapshot
+                .push_canvas(UiFrameCanvasPacket { stream, projection });
         }
+        self.input_state.retain_layouts(&self.canvas_order);
         self.particle_pools
             .retain(|ent, _| world.contains(*ent) && world.has::<UiParticleEmitter>(*ent));
         self.live_region_nodes.retain(|ent, _| world.contains(*ent));

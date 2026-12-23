@@ -77,12 +77,50 @@ impl RuntimeHudOverlay {
         self.host.resize(physical_size, scale_factor);
     }
 
+    /// Borrows the underlying [`UnifiedRuntimeUiPass`] for read-only inspection.
+    #[must_use]
+    pub const fn unified_ui(&self) -> &UnifiedRuntimeUiPass {
+        &self.unified_ui
+    }
+
+    /// Mutably borrows the underlying [`UnifiedRuntimeUiPass`] to configure split-screen layout,
+    /// safe-area insets, VFS `.hitmask` registries, accessibility, or pointer ownership.
+    pub fn unified_ui_mut(&mut self) -> &mut UnifiedRuntimeUiPass {
+        &mut self.unified_ui
+    }
+
     /// Updates logical pointer coordinates and dispatches hover motion while paused.
     #[inline]
     pub fn handle_pointer_moved(&mut self, physical_x: f64, physical_y: f64, is_paused: bool) {
         let _ = self
             .host
             .handle_pointer_moved(physical_x, physical_y, is_paused);
+    }
+
+    /// Forwards pointer motion to the pause menu while paused and to live [`UnifiedRuntimeUiPass`]
+    /// `hit_test_advanced` routing (split-screen + alpha hit-masks) during active play.
+    ///
+    /// Returns the frontmost hit entity during active play, or `None` when paused/non-finite/miss.
+    pub fn handle_runtime_pointer_moved(
+        &mut self,
+        world: &ae_ecs::World,
+        physical_x: f64,
+        physical_y: f64,
+        is_paused: bool,
+    ) -> Option<ae_ecs::Entity> {
+        self.handle_pointer_moved(physical_x, physical_y, is_paused);
+        if is_paused || !physical_x.is_finite() || !physical_y.is_finite() {
+            return None;
+        }
+        let scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
+            self.scale_factor
+        } else {
+            1.0
+        };
+        let logical = [(physical_x as f32) / scale, (physical_y as f32) / scale];
+        self.unified_ui
+            .hit_test_pointer(world, ae_ui_flow::UiInputDeviceId::KeyboardMouse, logical)
+            .and_then(|(_, outcome)| outcome.hit_entity)
     }
 
     /// Forwards primary left mouse press/release state to the pause overlay while paused.
