@@ -10,12 +10,14 @@ use crate::unified_renderer::{
     UiRenderTargetSpec, UnifiedUiRenderer,
 };
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{UiCanvas, UiLayoutDirection, UiRect};
+use ae_plugin_api::{UiCanvas, UiLayoutDirection, UiParticleEmitter, UiRect};
 use ae_ui_core::{
-    MonospaceMockTextMeasurer, SafeAreaInsets, UiHdrConfig, UiLayoutSolveContext, UiLayoutSolver,
-    UiQualityTier,
+    MonospaceMockTextMeasurer, SafeAreaInsets, SolvedCanvasLayout, UiHdrConfig,
+    UiLayoutSolveContext, UiLayoutSolver, UiParticlePool, UiQualityFallbackTable, UiQualityTier,
 };
 use ae_ui_reactive::{UiDrawStreamContext, build_resolved_draw_stream};
+use std::collections::BTreeMap;
+use std::time::Instant;
 
 /// Returns `true` when `world` contains at least one [`UiCanvas`] root entity owned by the
 /// unified GPU UI pipeline (preventing duplicate rendering via legacy `iris_builder`).
@@ -42,17 +44,21 @@ pub struct RuntimeUiRenderTarget<'a> {
     pub quality_tier: UiQualityTier,
 }
 
-/// Persistent host uniting layout solving, draw-stream building, and [`UnifiedUiRenderer`].
+/// Persistent host uniting layout solving, UI particle stepping, draw-stream building, and
+/// [`UnifiedUiRenderer`].
 ///
-/// Reuses internal snapshot and canvas-order buffers across frames to keep steady-state overhead
-/// minimal. Returns `Ok(None)` immediately when `world` contains zero [`UiCanvas`] roots or when
-/// target dimensions are collapsed (`0x0`).
+/// Reuses internal snapshot, particle pool, and canvas-order buffers across frames to keep
+/// steady-state overhead minimal. Returns `Ok(None)` immediately when `world` contains zero
+/// [`UiCanvas`] roots or when target dimensions are collapsed (`0x0`).
 pub struct UnifiedRuntimeUiPass {
     renderer: UnifiedUiRenderer,
     layout_solver: UiLayoutSolver,
     text_measurer: MonospaceMockTextMeasurer,
+    quality_table: UiQualityFallbackTable,
     snapshot: UiFrameSnapshot,
     canvas_order: Vec<(i32, u64, Entity, UiCanvas)>,
+    particle_pools: BTreeMap<Entity, UiParticlePool>,
+    last_step_instant: Option<Instant>,
     last_report: Option<UiRenderReport>,
 }
 
@@ -64,8 +70,11 @@ impl UnifiedRuntimeUiPass {
             renderer: UnifiedUiRenderer::new(device, queue),
             layout_solver: UiLayoutSolver::new(),
             text_measurer: MonospaceMockTextMeasurer::default(),
+            quality_table: UiQualityFallbackTable::default(),
             snapshot: UiFrameSnapshot::new(),
             canvas_order: Vec::new(),
+            particle_pools: BTreeMap::new(),
+            last_step_instant: None,
             last_report: None,
         }
     }
@@ -76,14 +85,20 @@ impl UnifiedRuntimeUiPass {
         &mut self.renderer
     }
 
+    /// Borrows the underlying [`UnifiedUiRenderer`] for read-only profiler/budget inspection.
+    #[must_use]
+    pub const fn renderer(&self) -> &UnifiedUiRenderer {
+        &self.renderer
+    }
+
     /// Returns the most recent [`UiRenderReport`] emitted by a non-empty frame submission.
     #[must_use]
     pub const fn last_report(&self) -> Option<&UiRenderReport> {
         self.last_report.as_ref()
     }
 
-    /// Solves all [`UiCanvas`] entities in `world`, builds their draw streams, and submits them
-    /// through [`UnifiedUiRenderer::prepare_and_render`] on top of `target.color_view`.
+    /// Solves all [`UiCanvas`] entities in `world`, steps active [`UiParticleEmitter`] pools,
+    /// builds draw streams, and submits them through [`UnifiedUiRenderer::prepare_and_render`].
     ///
     /// Returns `Ok(None)` when no [`UiCanvas`] exists or target extents are non-positive.
     pub fn render_world(
@@ -93,6 +108,26 @@ impl UnifiedRuntimeUiPass {
         encoder: &mut wgpu::CommandEncoder,
         world: &World,
         target: RuntimeUiRenderTarget<'_>,
+    ) -> Result<Option<UiRenderReport>, PassSplitError> {
+        let now = Instant::now();
+        let dt_secs = self
+            .last_step_instant
+            .map_or(1.0 / 60.0, |prev| now.duration_since(prev).as_secs_f32())
+            .clamp(0.0, 0.1);
+        self.last_step_instant = Some(now);
+        self.render_world_with_dt(device, queue, encoder, world, target, dt_secs)
+    }
+
+    /// Deterministic variant of [`Self::render_world`] accepting an explicit timestep `dt_secs`
+    /// for stepping active [`UiParticleEmitter`] pools.
+    pub fn render_world_with_dt(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        world: &World,
+        target: RuntimeUiRenderTarget<'_>,
+        dt_secs: f32,
     ) -> Result<Option<UiRenderReport>, PassSplitError> {
         if target.target_size[0] == 0
             || target.target_size[1] == 0
@@ -125,10 +160,11 @@ impl UnifiedRuntimeUiPass {
         } else {
             1.0
         };
+        let quality_profile = self.quality_table.profile_for(target.quality_tier);
 
         self.snapshot.clear();
-        let stream_ctx = UiDrawStreamContext::new(&self.text_measurer);
-        for &(_, _, entity, canvas) in &self.canvas_order {
+        for idx in 0..self.canvas_order.len() {
+            let (_, _, entity, canvas) = self.canvas_order[idx];
             let solve_ctx = UiLayoutSolveContext {
                 viewport_rect,
                 safe_area: SafeAreaInsets::default(),
@@ -141,6 +177,22 @@ impl UnifiedRuntimeUiPass {
                 text_measurer: &self.text_measurer,
             };
             let layout = self.layout_solver.solve_canvas(world, entity, &solve_ctx);
+            self.step_canvas_particles(
+                world,
+                &layout,
+                dt_secs,
+                quality_profile.ui_particles_max_count,
+            );
+            let pool_refs: BTreeMap<Entity, &UiParticlePool> = self
+                .particle_pools
+                .iter()
+                .map(|(&ent, pool)| (ent, pool))
+                .collect();
+            let mut stream_ctx = UiDrawStreamContext::new(&self.text_measurer);
+            stream_ctx.max_particles_budget = quality_profile.ui_particles_max_count;
+            if !pool_refs.is_empty() {
+                stream_ctx.particle_pools = Some(&pool_refs);
+            }
             let stream = build_resolved_draw_stream(world, &layout, &stream_ctx);
             if stream.items.is_empty() {
                 continue;
@@ -152,6 +204,8 @@ impl UnifiedRuntimeUiPass {
                 },
             });
         }
+        self.particle_pools
+            .retain(|ent, _| world.contains(*ent) && world.has::<UiParticleEmitter>(*ent));
 
         if self.snapshot.canvases().is_empty() {
             return Ok(None);
@@ -176,5 +230,31 @@ impl UnifiedRuntimeUiPass {
         )?;
         self.last_report = Some(report);
         Ok(Some(report))
+    }
+
+    fn step_canvas_particles(
+        &mut self,
+        world: &World,
+        layout: &SolvedCanvasLayout,
+        dt_secs: f32,
+        budget_limit: u32,
+    ) {
+        if budget_limit == 0 {
+            return;
+        }
+        for &entity in layout.ordered_entities() {
+            let Ok(emitter) = world.get_copied::<UiParticleEmitter>(entity) else {
+                continue;
+            };
+            let Some(node) = layout.get(entity) else {
+                continue;
+            };
+            let origin = [
+                (node.rect.min_x + node.rect.max_x) * 0.5,
+                (node.rect.min_y + node.rect.max_y) * 0.5,
+            ];
+            let pool = self.particle_pools.entry(entity).or_default();
+            let _ = pool.step(dt_secs, &emitter, origin, budget_limit);
+        }
     }
 }
