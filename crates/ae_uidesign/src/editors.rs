@@ -7,7 +7,7 @@
 pub mod action_graph_editor;
 pub mod anim_editor;
 pub mod binding_editor;
-mod io;
+pub(crate) mod io;
 pub mod state_machine_editor;
 pub mod theme_loc_editor;
 

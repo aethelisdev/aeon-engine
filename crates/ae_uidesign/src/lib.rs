@@ -33,6 +33,7 @@ pub use ae_ui_reactive::animation::{
 };
 pub use ae_ui_reactive::binding::{UiBinding, UiBindingMode, UiBindingTarget};
 pub use ae_ui_reactive::style::{UiStyleSheetAsset, UiThemeAsset, UiThemeMode, UiTokenValue};
+pub use ae_ui_reactive::template::UiExposedPropValue;
 pub use anchors::{
     anchors_to_corners, anchors_to_corners_at, corners_to_anchors, set_pivot_keep_rect,
     translate_element_by,
@@ -76,7 +77,7 @@ pub use snapping::{
 pub use spawning::spawn_ui_element;
 pub use state::{
     UiDesignerContext, UiDesignerState, UiLogicEditorTab, UiResizeDragState, UiRotateDragState,
-    capture_drag_start,
+    UiUsageScanSummary, capture_drag_start,
 };
 pub use types::{CanvasAspectRatio, UiDesignerAction, UiDragState, UiElementType};
 pub use wcag::{

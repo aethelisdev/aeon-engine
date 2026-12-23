@@ -56,6 +56,17 @@ pub enum UiLogicEditorTab {
     DataAndTokens,
 }
 
+/// Compact cross-asset UI dependency report surfaced in the UI Designer Prototype pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UiUsageScanSummary {
+    /// Total UI text asset documents scanned.
+    pub doc_count: usize,
+    /// Total resolved dependency edges detected across documents.
+    pub edge_count: usize,
+    /// Number of assets not referenced by any other scanned document.
+    pub orphan_count: usize,
+}
+
 /// Persistent editor state for the UI Designer canvas panel.
 ///
 /// Selection itself remains owned exclusively by `EditorState` (single source of truth).
@@ -87,6 +98,8 @@ pub struct UiDesignerState {
     pub template_catalog: UiTemplateCatalogState,
     /// Persistent in-editor clickable `.aeuiflow` live prototype runner state.
     pub flow_prototype: UiFlowPrototypeState,
+    /// Latest cross-asset UI dependency scan summary (`docs`, `edges`, `orphans`).
+    pub usage_scan_summary: Option<UiUsageScanSummary>,
     /// Whether the right-hand Template Catalog & Flow Prototype side pane is visible.
     pub show_prototype_pane: bool,
     /// Whether the right-hand text UI asset diff preview pane is visible.
@@ -153,6 +166,7 @@ impl Default for UiDesignerState {
             theme_loc_editor: UiThemeLocEditorState::default(),
             template_catalog: UiTemplateCatalogState::default(),
             flow_prototype: UiFlowPrototypeState::default(),
+            usage_scan_summary: None,
             show_prototype_pane: false,
             show_diff_pane: false,
             asset_diff_preview: UiTextDiffReport::default(),

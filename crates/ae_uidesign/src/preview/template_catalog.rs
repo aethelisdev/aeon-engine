@@ -231,6 +231,24 @@ impl UiTemplateCatalogState {
                 })?;
         entry.select_variant(axis_name, option)
     }
+
+    /// Saves the active `.aeuitemplate` catalog entry as pretty JSON to `path`.
+    pub fn save_selected_to_path(&self, path: &std::path::Path) -> Result<(), String> {
+        let entry = self
+            .selected()
+            .ok_or_else(|| "No template selected in catalog".to_string())?;
+        let json = entry.asset.to_pretty_json().map_err(|e| e.to_string())?;
+        crate::editors::io::write_text_file(path, &json)
+    }
+
+    /// Loads and validates a `.aeuitemplate` JSON asset from `path`, appending and selecting it.
+    pub fn load_from_path(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let raw = crate::editors::io::read_text_file(path)?;
+        let asset = UiTemplateAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
+        self.add_template(asset);
+        self.selected_index = Some(self.entries.len() - 1);
+        Ok(())
+    }
 }
 
 fn build_demo_button_template() -> UiTemplateAsset {

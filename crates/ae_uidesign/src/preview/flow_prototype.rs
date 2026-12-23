@@ -76,6 +76,31 @@ impl UiFlowPrototypeState {
         self.enter()
     }
 
+    /// Validates and replaces [`Self::flow`], restarting the live stack if preview mode is active.
+    pub fn set_flow_asset(&mut self, asset: UiFlowAsset) -> Result<(), UiFlowError> {
+        let ctrl = UiScreenFlowController::from_asset(asset.clone())?;
+        self.flow = asset;
+        if self.active {
+            self.controller = Some(ctrl);
+            self.recent_events.clear();
+            self.last_outcome = Some(UiFlowOpOutcome::Executed);
+        }
+        Ok(())
+    }
+
+    /// Serializes and writes [`Self::flow`] as `.aeuiflow` JSON to `path`.
+    pub fn save_to_path(&self, path: &std::path::Path) -> Result<(), String> {
+        let json = self.flow.to_json().map_err(|e| e.to_string())?;
+        crate::editors::io::write_text_file(path, &json)
+    }
+
+    /// Reads, validates, and loads a `.aeuiflow` JSON asset from `path` without clobbering state on failure.
+    pub fn load_from_path(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let raw = crate::editors::io::read_text_file(path)?;
+        let asset = UiFlowAsset::from_json(&raw).map_err(|e| e.to_string())?;
+        self.set_flow_asset(asset).map_err(|e| e.to_string())
+    }
+
     /// Returns the active topmost screen ID while prototype mode is running.
     #[must_use]
     pub fn current_screen(&self) -> Option<&str> {
