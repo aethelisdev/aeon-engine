@@ -72,21 +72,77 @@ impl EditorSession {
                 physics_2d_handles,
             },
         );
+        if self.window.mode == EngineMode::Play
+            && !self.sim.is_simulation_paused()
+            && !self.window.is_cursor_grabbed
+            && let Some(local) = self.play_viewport_logical_pos()
+        {
+            let _hovered = self.runtime_ui_pass.dispatch_pointer_event(
+                &self.core.world,
+                ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+                local,
+                ae_ui::flow::UiEventKind::PointerMove,
+            );
+        }
         if is_2d_handle_drag && self.window.mode == EngineMode::Edit {
             self.sim.physics_sync_dirty = true;
         }
     }
 
-    /// Routes mouse button events into Play cursor grab or Edit gizmo/picking handlers.
+    fn play_viewport_logical_pos(&self) -> Option<[f32; 2]> {
+        let (phys_x, phys_y) = self.core.input.cursor_pos();
+        if !phys_x.is_finite() || !phys_y.is_finite() {
+            return None;
+        }
+        let scale = self.ui.scale_factor().max(1e-4);
+        let vp = self.render.render_state.last_viewport_rect;
+        let lx = phys_x as f32 / scale;
+        let ly = phys_y as f32 / scale;
+        if lx < vp.min_x || ly < vp.min_y || lx >= vp.max_x || ly >= vp.max_y {
+            return None;
+        }
+        Some([lx - vp.min_x, ly - vp.min_y])
+    }
+
+    /// Routes mouse button events into Play UI / cursor grab or Edit gizmo/picking handlers.
     pub fn handle_mouse_click(
         &mut self,
         button: winit::event::MouseButton,
         state: winit::event::ElementState,
     ) {
-        self.core.input.process_mouse_button_event(button, state);
+        let ui_hit = if self.window.mode == EngineMode::Play
+            && !self.sim.is_simulation_paused()
+            && !self.window.is_cursor_grabbed
+            && let Some(local) = self.play_viewport_logical_pos()
+            && let Some(btn_idx) = match button {
+                winit::event::MouseButton::Left => Some(0_u8),
+                winit::event::MouseButton::Right => Some(1_u8),
+                winit::event::MouseButton::Middle => Some(2_u8),
+                _ => None,
+            } {
+            let kind = if state == winit::event::ElementState::Pressed {
+                ae_ui::flow::UiEventKind::PointerDown { button: btn_idx }
+            } else {
+                ae_ui::flow::UiEventKind::PointerUp { button: btn_idx }
+            };
+            self.runtime_ui_pass
+                .dispatch_pointer_event(
+                    &self.core.world,
+                    ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+                    local,
+                    kind,
+                )
+                .is_some()
+        } else {
+            false
+        };
+        if !ui_hit {
+            self.core.input.process_mouse_button_event(button, state);
+        }
 
         if self.window.mode == EngineMode::Play
             && !self.sim.is_simulation_paused()
+            && !ui_hit
             && state == winit::event::ElementState::Pressed
             && self.scripting.effective_cursor_lock(
                 &self.sim,
