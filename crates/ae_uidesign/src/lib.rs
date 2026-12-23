@@ -9,6 +9,7 @@
 
 pub mod anchors;
 pub mod layout_ops;
+pub mod nine_slice;
 pub mod outliner;
 pub mod snapping;
 pub mod spawning;
@@ -26,6 +27,10 @@ pub use anchors::{
 pub use layout_ops::{
     UiAlignOp, UiDistributeOp, UiResizeHandle, apply_resize_handle_delta, compute_align_updates,
     compute_distribute_updates, rotate_deg_delta,
+};
+pub use nine_slice::{
+    NineSliceDragState, NineSliceEdge, apply_nine_slice_edge_drag, clamp_nine_slice_border,
+    nine_slice_line_positions,
 };
 pub use outliner::{
     UiOutlinerRow, collect_ui_outliner_rows, detect_ui_element_kind, matches_outliner_query,

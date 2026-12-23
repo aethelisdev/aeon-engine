@@ -29,10 +29,18 @@ pub struct UiDesignerState {
     pub show_outliner: bool,
     /// Whether graduated canvas ruler bars are displayed.
     pub show_rulers: bool,
-    /// Whether magnetic smart edge/center snapping guides are active while dragging.
+    /// Whether smart edge/center snapping guides are active while dragging.
     pub smart_snap_enabled: bool,
     /// Snap attraction threshold in virtual canvas pixels.
     pub smart_snap_threshold: f32,
+    /// Active 9-slice border line drag state (captures pre-drag `UiImage` for Undo/Redo).
+    pub nine_slice_drag: Option<crate::nine_slice::NineSliceDragState>,
+    /// Preview zoom factor used inside the 9-slice border editor.
+    pub nine_slice_zoom: f32,
+    /// Preview pan offset used inside the 9-slice border editor.
+    pub nine_slice_pan: [f32; 2],
+    /// Reference texture dimensions `[width, height]` backing the 9-slice border editor.
+    pub nine_slice_texture_size: [f32; 2],
     /// Case-insensitive filter string applied inside the UI Outliner.
     pub outliner_search: String,
     /// Entities locked against canvas selection dragging in the UI Designer.
@@ -54,6 +62,10 @@ impl Default for UiDesignerState {
             show_rulers: true,
             smart_snap_enabled: true,
             smart_snap_threshold: 6.0,
+            nine_slice_drag: None,
+            nine_slice_zoom: 1.0,
+            nine_slice_pan: [0.0, 0.0],
+            nine_slice_texture_size: [64.0, 64.0],
             outliner_search: String::new(),
             locked_entities: BTreeSet::new(),
             drag_state: None,
