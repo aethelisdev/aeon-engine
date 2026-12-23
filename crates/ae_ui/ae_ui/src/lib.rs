@@ -29,7 +29,7 @@ pub use ae_ui_widgets as widgets;
 
 pub use accesskit_bridge::{
     AccessKitSyncSpec, ROOT_NODE_ID, UiA11yActionEvent, UiAccessKitBridge, entity_to_node_id,
-    map_checked_state, map_semantic_role,
+    map_checked_state, map_live_politeness, map_semantic_role,
 };
 pub use ae_plugin_api::{
     UiAnchor, UiButton, UiCheckbox, UiElement, UiImage, UiLayoutGroup, UiLayoutType, UiPanel,
@@ -68,12 +68,14 @@ pub mod prelude {
         MemoryClipboard, MonospaceMockTextMeasurer, RubyAnnotation, SafeAreaInsets,
         ScrollAxisState, ScrollFeelConfig, ScrollRefreshState, ScrollStepOutcome, StylusInputState,
         StylusPointerKind, UiClipboard, UiCursorShape, UiCustomCursorSpec, UiDirtyTracker,
-        UiFeedbackEvent, UiFeedbackQueue, UiInputDeviceFamily, UiInputGlyphSet, UiLayoutSolver,
-        UiOpenTypeFeatureSet, UiOpenTypeFeatureTag, UiPropertyValue, UiQualityFallbackTable,
-        UiQualityProfile, UiQualityTier, UiResolvedWidgetStyle, UiSemanticRole, UiSemantics,
-        UiShortcutBinding, UiShortcutChord, UiShortcutConflict, UiShortcutManager,
-        UiShortcutModifiers, UiTextEditState, UiTextMeasurer, UiVirtualListController, UiWidget,
-        UiWidgetContext, UiWidgetRegistry, UiWritingMode, classify_emoji_runs,
+        UiDyslexiaFontProfile, UiFeedbackEvent, UiFeedbackQueue, UiHeadingLevel,
+        UiInputDeviceFamily, UiInputGlyphSet, UiLayoutSolver, UiLiveAnnouncement,
+        UiLiveRegionPoliteness, UiLiveRegionQueue, UiOpenTypeFeatureSet, UiOpenTypeFeatureTag,
+        UiPropertyValue, UiQualityFallbackTable, UiQualityProfile, UiQualityTier,
+        UiResolvedWidgetStyle, UiSemanticRole, UiSemantics, UiShortcutBinding, UiShortcutChord,
+        UiShortcutConflict, UiShortcutManager, UiShortcutModifiers, UiSwitchScanMode,
+        UiSwitchScanner, UiTextEditState, UiTextMeasurer, UiTtsBackend, UiVirtualListController,
+        UiWidget, UiWidgetContext, UiWidgetRegistry, UiWritingMode, classify_emoji_runs,
         compute_break_opportunities, layout_ruby_pair, layout_vertical_text, wrap_text_uax14,
     };
     pub use ae_ui_flow::{

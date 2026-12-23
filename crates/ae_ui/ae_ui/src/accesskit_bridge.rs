@@ -8,15 +8,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use accesskit::{
-    Action, ActionRequest, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate,
+    Action, ActionRequest, Live, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate,
 };
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
     UiButton, UiCheckbox, UiElement, UiPanel, UiProgressBar, UiSlider, UiText, UiTextInput,
 };
 use ae_ui_core::{
-    SolvedCanvasLayout, UiAccessibilitySettings, UiSemanticChecked, UiSemanticRole, UiSemantics,
-    UiWidgetContext, UiWidgetRegistry,
+    SolvedCanvasLayout, UiAccessibilitySettings, UiLiveRegionPoliteness, UiSemanticChecked,
+    UiSemanticRole, UiSemantics, UiWidgetContext, UiWidgetRegistry,
 };
 
 /// Reserved `AccessKit` node identifier representing the root UI canvas window/area.
@@ -76,6 +76,17 @@ pub const fn map_checked_state(checked: UiSemanticChecked) -> Toggled {
         UiSemanticChecked::False => Toggled::False,
         UiSemanticChecked::True => Toggled::True,
         UiSemanticChecked::Mixed => Toggled::Mixed,
+    }
+}
+
+/// Maps an engine [`UiLiveRegionPoliteness`] level onto [`accesskit::Live`].
+#[inline]
+#[must_use]
+pub const fn map_live_politeness(politeness: UiLiveRegionPoliteness) -> Live {
+    match politeness {
+        UiLiveRegionPoliteness::Off => Live::Off,
+        UiLiveRegionPoliteness::Polite => Live::Polite,
+        UiLiveRegionPoliteness::Assertive => Live::Assertive,
     }
 }
 
