@@ -11,6 +11,7 @@ use super::anim_timeline::build_anim_timeline_pane;
 use super::canvas::build_designer_canvas;
 use super::designer_audit::build_designer_audit_pane;
 use super::layout_actions::build_layout_action_strip;
+use super::logic_editors::build_logic_editors_pane;
 use super::nine_slice_editor::build_nine_slice_editor_panel;
 use super::outliner::build_ui_outliner_panel;
 use super::popups::build_add_element_popup;
@@ -62,6 +63,7 @@ pub fn build_ui_designer_panel(
         },
     );
     build_anim_timeline_pane(scope, world, selected, state, notifier);
+    build_logic_editors_pane(scope, world, selected, state, notifier);
     build_ui_designer_overlays(scope, action_bus, notifier);
     designer.last_transform
 }

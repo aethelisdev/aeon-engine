@@ -9,6 +9,7 @@
 
 use super::anim_timeline::UI_DESIGNER_TAG_ANIM_TOGGLE_BTN;
 use super::designer_audit::UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN;
+use super::logic_editors::UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN;
 use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_index};
 use super::types::{
     UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
@@ -191,6 +192,17 @@ pub fn build_designer_toolbar(
             )
             .on_click(|| {
                 state.anim_editor.show_panel = !state.anim_editor.show_panel;
+                notifier.tag_redraw(PanelId::UiDesigner);
+            });
+
+            tb.add(
+                ToolbarButton::new("Logic")
+                    .active(state.show_logic_pane)
+                    .tag(UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN)
+                    .tooltip("Toggle visual state machine and .aeuiaction rule graph editors"),
+            )
+            .on_click(|| {
+                state.show_logic_pane = !state.show_logic_pane;
                 notifier.tag_redraw(PanelId::UiDesigner);
             });
 

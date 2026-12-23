@@ -10,12 +10,15 @@ pub mod anim_timeline;
 pub mod canvas;
 pub mod designer_audit;
 pub mod layout_actions;
+pub mod logic_editors;
 pub mod nine_slice_editor;
 pub mod outliner;
 pub mod panel;
 pub mod popups;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_logic_editors;
 #[cfg(test)]
 mod tests_timeline;
 pub mod toolbar;
@@ -32,6 +35,13 @@ pub use designer_audit::{
     UI_DESIGNER_TAG_AUDIT_PANEL, UI_DESIGNER_TAG_AUDIT_SCROLL, UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN,
     UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN, UI_DESIGNER_TAG_BREAKPOINT_BTN,
     UI_DESIGNER_TAG_MOCK_VM_BTN, UI_DESIGNER_TAG_SAFE_AREA_BTN, make_audit_issue_tag,
+};
+pub use logic_editors::{
+    UI_DESIGNER_TAG_AG_ADD_ACTION, UI_DESIGNER_TAG_AG_ADD_RULE, UI_DESIGNER_TAG_AG_CYCLE_TRIGGER,
+    UI_DESIGNER_TAG_AG_DEL_RULE, UI_DESIGNER_TAG_AG_TOGGLE_RULE, UI_DESIGNER_TAG_LOGIC_PANEL,
+    UI_DESIGNER_TAG_LOGIC_TAB_ACTIONS, UI_DESIGNER_TAG_LOGIC_TAB_STATES,
+    UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN, UI_DESIGNER_TAG_SM_ADD_EDGE, UI_DESIGNER_TAG_SM_ADD_NODE,
+    UI_DESIGNER_TAG_SM_DEL_EDGE, UI_DESIGNER_TAG_SM_DEL_NODE, make_ag_rule_tag, make_sm_node_tag,
 };
 pub use panel::build_ui_designer_panel;
 pub use types::{

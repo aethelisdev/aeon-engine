@@ -11,17 +11,17 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-struct Harness {
-    tree: UiTree,
-    root: WidgetId,
-    state: UiDesignerState,
-    designer: UiDesignerPanelState,
-    bus: ActionBus<crate::ui::types::EngineUiAction>,
-    notifier: DeferredNotifier<PanelId>,
+pub(super) struct DesignerTestHarness {
+    pub(super) tree: UiTree,
+    pub(super) root: WidgetId,
+    pub(super) state: UiDesignerState,
+    pub(super) designer: UiDesignerPanelState,
+    pub(super) bus: ActionBus<crate::ui::types::EngineUiAction>,
+    pub(super) notifier: DeferredNotifier<PanelId>,
 }
 
-impl Harness {
-    fn new() -> Self {
+impl DesignerTestHarness {
+    pub(super) fn new() -> Self {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("Root node creation must succeed");
         Self {
@@ -34,7 +34,12 @@ impl Harness {
         }
     }
 
-    fn click_and_render(&mut self, tag: u64, world: &ae_ecs::World, selected: &[ae_ecs::Entity]) {
+    pub(super) fn click_and_render(
+        &mut self,
+        tag: u64,
+        world: &ae_ecs::World,
+        selected: &[ae_ecs::Entity],
+    ) {
         self.tree.event_state.frame_clicked_tag = Some(tag);
         let _ = self.tree.clear_children(self.root);
         UiScope::new(&mut self.tree, self.root)
@@ -58,7 +63,7 @@ impl Harness {
 fn test_anim_timeline_bind_track_add_key_easing_and_scrub() {
     let mut world = ae_ecs::World::new();
     let ent = world.spawn((UiElement::default(), EntityGuid(0xCAFE_1234)));
-    let mut h = Harness::new();
+    let mut h = DesignerTestHarness::new();
 
     // Toggle timeline pane open via toolbar button.
     h.click_and_render(UI_DESIGNER_TAG_ANIM_TOGGLE_BTN, &world, &[ent]);
