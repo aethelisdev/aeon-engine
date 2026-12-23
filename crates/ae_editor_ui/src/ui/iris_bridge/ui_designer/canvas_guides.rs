@@ -11,8 +11,8 @@
 
 use ae_plugin_api::{UiElement, UiRect};
 use ae_uidesign::{
-    MeasureArrow, RulerTick, SnapAxis, SnapGuideLine, compute_alt_measure_arrows,
-    compute_ruler_ticks,
+    MeasureArrow, OverdrawHeatBucket, RulerTick, SnapAxis, SnapGuideLine,
+    compute_alt_measure_arrows, compute_overdraw_heatmap, compute_ruler_ticks,
 };
 use irisui::prelude::*;
 
@@ -200,4 +200,76 @@ pub fn draw_alt_measure_arrows(
         .and_then(|ent| world.get_copied::<UiElement>(ent).ok().map(|el| (ent, el)))
         .into_iter()
         .for_each(|(ent, elem)| draw_measure_for_selected(pz, world, ent, elem, virtual_size));
+}
+
+fn draw_heatmap_cell(pz: &mut PanZoomScope<'_, '_>, cell: [f32; 4], depth: u16) {
+    if depth == 0 {
+        return;
+    }
+    draw_heatmap_rgba(pz, cell, OverdrawHeatBucket::from_depth(depth).color_rgba());
+}
+
+fn draw_heatmap_rgba(pz: &mut PanZoomScope<'_, '_>, cell: [f32; 4], rgba: [f32; 4]) {
+    pz.draw_filled_rect_virtual(
+        cell,
+        Color::rgba(rgba[0], rgba[1], rgba[2], rgba[3]),
+        None,
+        0.0,
+        0.0,
+    );
+}
+
+fn emit_heatmap_row(
+    pz: &mut PanZoomScope<'_, '_>,
+    virtual_size: Size,
+    map: &ae_uidesign::OverdrawHeatmap,
+    row: usize,
+) {
+    for col in 0..map.cols {
+        draw_heatmap_cell(
+            pz,
+            [
+                (col as f32) * virtual_size.width / (map.cols as f32),
+                (row as f32) * virtual_size.height / (map.rows as f32),
+                ((col + 1) as f32) * virtual_size.width / (map.cols as f32),
+                ((row + 1) as f32) * virtual_size.height / (map.rows as f32),
+            ],
+            map.counts[row * map.cols + col],
+        );
+    }
+}
+
+fn emit_heatmap_grid(
+    pz: &mut PanZoomScope<'_, '_>,
+    virtual_size: Size,
+    map: &ae_uidesign::OverdrawHeatmap,
+) {
+    for row in 0..map.rows {
+        emit_heatmap_row(pz, virtual_size, map, row);
+    }
+}
+
+/// Renders a coarse CPU overdraw depth heatmap over visible [`UiElement`] rectangles.
+pub fn draw_overdraw_heatmap_overlay(
+    pz: &mut PanZoomScope<'_, '_>,
+    world: &ae_ecs::World,
+    virtual_size: Size,
+    enabled: bool,
+) {
+    if !enabled {
+        return;
+    }
+    compute_overdraw_heatmap(
+        [virtual_size.width, virtual_size.height],
+        24,
+        14,
+        &world
+            .query::<&UiElement>()
+            .iter()
+            .filter(|el| el.visible)
+            .map(|el| el.compute_rect(virtual_size.width, virtual_size.height))
+            .collect::<Vec<_>>(),
+    )
+    .into_iter()
+    .for_each(|map| emit_heatmap_grid(pz, virtual_size, &map));
 }

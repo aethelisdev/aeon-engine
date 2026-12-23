@@ -18,9 +18,10 @@ use super::panes::{
 use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_index};
 use super::types::{
     UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
-    UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN, UI_DESIGNER_TAG_RULERS_BTN,
-    UI_DESIGNER_TAG_SMART_SNAP_BTN, UI_DESIGNER_TAG_SNAP_BTN, UI_DESIGNER_TAG_TOOLBAR,
-    UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT, UI_DESIGNER_TAG_ZOOM_RESET, UiDesignerState,
+    UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_HEATMAP_BTN, UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN,
+    UI_DESIGNER_TAG_RULERS_BTN, UI_DESIGNER_TAG_SMART_SNAP_BTN, UI_DESIGNER_TAG_SNAP_BTN,
+    UI_DESIGNER_TAG_TOOLBAR, UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT,
+    UI_DESIGNER_TAG_ZOOM_RESET, UiDesignerState,
 };
 use crate::ui::iris_bridge::icons::ICON_SNAP_GRID;
 use crate::ui::panel_layout::PanelId;
@@ -185,6 +186,16 @@ fn emit_view_toggles(
     )
     .on_click(|| {
         state.show_rulers = !state.show_rulers;
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
+        ToolbarButton::new("Heat")
+            .active(state.show_overdraw_heatmap)
+            .tag(UI_DESIGNER_TAG_HEATMAP_BTN)
+            .tooltip("Toggle CPU overdraw depth heatmap overlay"),
+    )
+    .on_click(|| {
+        state.show_overdraw_heatmap = !state.show_overdraw_heatmap;
         notifier.tag_redraw(PanelId::UiDesigner);
     });
 }

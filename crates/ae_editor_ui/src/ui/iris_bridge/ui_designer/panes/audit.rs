@@ -13,10 +13,11 @@ use super::super::types::{UiDesignerDraftInputs, UiDesignerState};
 use super::audit_mock_tpl::{emit_mock_vm_editor, emit_template_override_section};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
-use ae_plugin_api::UiRect;
+use ae_plugin_api::{UiElement, UiRect, UiText};
 use ae_uidesign::{
     DEFAULT_CANVAS_BACKDROP_RGB, UiA11yIssue, UiA11yIssueKind, UiBreakpointPreset,
-    audit_ui_accessibility,
+    UiLocaleOverflowBadge, UiPseudoStateLock, UiSizingMode, audit_ui_accessibility,
+    evaluate_locale_overflow,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -362,6 +363,151 @@ fn emit_wcag_section(
     );
 }
 
+fn sizing_mode_index(mode: UiSizingMode) -> usize {
+    match mode {
+        UiSizingMode::Fixed(_) => 0,
+        UiSizingMode::Hug => 1,
+        UiSizingMode::Fill { .. } => 2,
+    }
+}
+
+fn index_to_sizing_mode(idx: usize) -> UiSizingMode {
+    match idx {
+        1 => UiSizingMode::Hug,
+        2 => UiSizingMode::Fill { weight: 1.0 },
+        _ => UiSizingMode::Fixed(160.0),
+    }
+}
+
+const fn pseudo_lock_index(lock: UiPseudoStateLock) -> usize {
+    match lock {
+        UiPseudoStateLock::None => 0,
+        UiPseudoStateLock::Hover => 1,
+        UiPseudoStateLock::Pressed => 2,
+        UiPseudoStateLock::Focused => 3,
+        UiPseudoStateLock::Disabled => 4,
+    }
+}
+
+const fn index_to_pseudo_lock(idx: usize) -> UiPseudoStateLock {
+    match idx {
+        1 => UiPseudoStateLock::Hover,
+        2 => UiPseudoStateLock::Pressed,
+        3 => UiPseudoStateLock::Focused,
+        4 => UiPseudoStateLock::Disabled,
+        _ => UiPseudoStateLock::None,
+    }
+}
+
+const SIZING_MODE_LABELS: [&str; 3] = ["Fixed", "Hug", "Fill"];
+const PSEUDO_LOCK_LABELS: [&str; 5] = ["None", ":hover", ":pressed", ":focused", ":disabled"];
+
+fn emit_locale_badge_readout(pane: &mut UiScope<'_>, badge: UiLocaleOverflowBadge) {
+    pane.status_pill(
+        "UiLocaleOverflowPill",
+        "UiLocaleOverflowText",
+        StackString::<48>::from_args(format_args!(
+            "{:?} {}",
+            badge.direction,
+            if badge.overflows {
+                StackString::<24>::from_args(format_args!("+{:.0}px", badge.overflow_px))
+            } else {
+                StackString::<24>::from_args(format_args!("OK"))
+            }
+        ))
+        .as_str(),
+        if badge.overflows {
+            Color::rgba(0.95, 0.35, 0.30, 0.95)
+        } else {
+            Color::rgba(0.35, 0.85, 0.55, 0.95)
+        },
+    );
+}
+
+fn entity_locale_badge(
+    world: &ae_ecs::World,
+    ent: ae_ecs::Entity,
+    txt: &UiText,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> UiLocaleOverflowBadge {
+    evaluate_locale_overflow(
+        &txt.text,
+        (txt.text.chars().count() as f32) * txt.font_size * 0.55,
+        world
+            .get_copied::<UiElement>(ent)
+            .map_or(canvas_w, |el| el.compute_rect(canvas_w, canvas_h).width()),
+    )
+}
+
+fn eval_selected_locale_badge(
+    world: &ae_ecs::World,
+    selected: &[ae_ecs::Entity],
+    canvas_w: f32,
+    canvas_h: f32,
+) -> UiLocaleOverflowBadge {
+    selected
+        .first()
+        .copied()
+        .and_then(|ent| {
+            world
+                .get_cloned::<UiText>(ent)
+                .ok()
+                .map(|txt| entity_locale_badge(world, ent, &txt, canvas_w, canvas_h))
+        })
+        .unwrap_or_else(|| evaluate_locale_overflow("OK", 16.0, canvas_w))
+}
+
+fn emit_productivity_section(
+    pane: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    selected: &[ae_ecs::Entity],
+    state: &mut UiDesignerState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    pane.prop_combobox_select_from(
+        "Sizing",
+        sizing_mode_index(state.sizing_mode_preview),
+        &SIZING_MODE_LABELS,
+        &[0, 1, 2],
+        |idx| {
+            state.sizing_mode_preview = index_to_sizing_mode(idx);
+            notifier.tag_redraw(PanelId::UiDesigner);
+        },
+    );
+    pane.prop_combobox_select_from(
+        "State Lock",
+        pseudo_lock_index(state.pseudo_state_lock),
+        &PSEUDO_LOCK_LABELS,
+        &[0, 1, 2, 3, 4],
+        |idx| {
+            state.pseudo_state_lock = index_to_pseudo_lock(idx);
+            notifier.tag_redraw(PanelId::UiDesigner);
+        },
+    );
+    label_text(
+        pane,
+        "UiDpiScaleReadout",
+        StackString::<48>::from_args(format_args!(
+            "DPI Scale ({:.0}w): {:.2}x",
+            state.canvas_resolution()[0],
+            state.dpi_scale_curve.evaluate(state.canvas_resolution()[0])
+        ))
+        .as_str(),
+        10.0,
+        Color::rgba(0.64, 0.78, 0.94, 0.95),
+    );
+    emit_locale_badge_readout(
+        pane,
+        eval_selected_locale_badge(
+            world,
+            selected,
+            state.canvas_resolution()[0],
+            state.canvas_resolution()[1],
+        ),
+    );
+}
+
 fn emit_audit_pane_body(
     pane: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -372,6 +518,8 @@ fn emit_audit_pane_body(
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     emit_breakpoint_controls(pane, state, notifier);
+    pane.divider_themed();
+    emit_productivity_section(pane, world, selected, state, notifier);
     pane.divider_themed();
     emit_preview_toggles(pane, state, notifier);
     emit_mock_vm_editor(pane, &mut state.mock_vm, drafts, notifier);

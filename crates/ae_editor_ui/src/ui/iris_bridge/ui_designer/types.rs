@@ -37,6 +37,8 @@ pub const UI_DESIGNER_TAG_SMART_SNAP_BTN: u64 =
     UiTag::from_str("ui_designer.toolbar.smart_snap").raw();
 /// Tag for Canvas Rulers toggle button.
 pub const UI_DESIGNER_TAG_RULERS_BTN: u64 = UiTag::from_str("ui_designer.toolbar.rulers").raw();
+/// Tag for Overdraw Heatmap overlay toggle button.
+pub const UI_DESIGNER_TAG_HEATMAP_BTN: u64 = UiTag::from_str("ui_designer.toolbar.heatmap").raw();
 /// Tag for Add Element palette button.
 pub const UI_DESIGNER_TAG_ADD_ELEMENT_BTN: u64 =
     UiTag::from_str("ui_designer.toolbar.add_element").raw();

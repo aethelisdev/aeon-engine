@@ -5,7 +5,7 @@
 //! statements using [`UiScope::modal_tagged`] and two-way property bindings.
 
 use crate::ui::EngineUiAction;
-use ae_export::{CookCompressionProfile, ExportRequest, ExportTarget};
+use ae_export::{BuildSizeBudget, CookCompressionProfile, ExportRequest, ExportTarget};
 use irisui::prelude::*;
 use irisui::widgets::declarative::ActionBarButton;
 use irisui::widgets::declarative::scope::ComboRowLayout;
@@ -23,6 +23,14 @@ pub struct ExportDialogState {
     pub output_dir: String,
     /// Whether to compile `ae_runtime --release` alongside `game.aepak`.
     pub build_binary: bool,
+    /// Optional total `.aepak` ceiling in bytes (blank disables limit).
+    pub max_total_pak_bytes: String,
+    /// Optional cooked texture payload ceiling in bytes (blank disables limit).
+    pub max_texture_bytes: String,
+    /// Optional static UI atlas payload ceiling in bytes (blank disables limit).
+    pub max_ui_atlas_bytes: String,
+    /// Optional `.hitmask` payload ceiling in bytes (blank disables limit).
+    pub max_hit_mask_bytes: String,
     /// `true` while background export worker is active.
     pub is_running: bool,
     /// Normalized progress `[0.0, 1.0]` displayed by the live progress bar.
@@ -38,6 +46,10 @@ impl Default for ExportDialogState {
             compression: CookCompressionProfile::FastLz4,
             output_dir: "dist_export/standalone".to_string(),
             build_binary: true,
+            max_total_pak_bytes: String::new(),
+            max_texture_bytes: String::new(),
+            max_ui_atlas_bytes: String::new(),
+            max_hit_mask_bytes: String::new(),
             is_running: false,
             progress: 0.0,
             status_message: "Ready to package game.aepak and standalone runtime.".to_string(),
@@ -46,6 +58,18 @@ impl Default for ExportDialogState {
 }
 
 impl ExportDialogState {
+    /// Parses optional byte ceilings entered in the modal into a [`BuildSizeBudget`].
+    ///
+    /// Returns `None` when every ceiling input is empty; rejects invalid non-integer entries.
+    pub fn parse_budget(&self) -> Result<Option<BuildSizeBudget>, String> {
+        parse_export_budget_fields(
+            &self.max_total_pak_bytes,
+            &self.max_texture_bytes,
+            &self.max_ui_atlas_bytes,
+            &self.max_hit_mask_bytes,
+        )
+    }
+
     /// Marks project export active for `output_dir` and resets normalized progress.
     pub fn begin(&mut self, output_dir: &std::path::Path) {
         self.is_running = true;
@@ -132,7 +156,7 @@ pub fn render_export_project_modal(
 ) {
     scope.modal_tagged(
         EXPORT_MODAL_TAG.raw(),
-        ("Export Project", 500.0, 340.0),
+        ("Export Project", 500.0, 460.0),
         |card| {
             card.prop_combobox_mapped_styled(
                 "Target Platform",
@@ -152,6 +176,10 @@ pub fn render_export_project_modal(
             );
             card.prop_text("Output Directory", &mut state.output_dir);
             card.prop_checkbox("Compile Standalone Binary", &mut state.build_binary);
+            card.prop_text("Max Pak Bytes", &mut state.max_total_pak_bytes);
+            card.prop_text("Max Texture Bytes", &mut state.max_texture_bytes);
+            card.prop_text("Max UI Atlas Bytes", &mut state.max_ui_atlas_bytes);
+            card.prop_text("Max Hit Mask Bytes", &mut state.max_hit_mask_bytes);
             card.divider(card.theme().card_border);
             card.progress_bar_named(
                 "ExportProgressTrack",
@@ -175,25 +203,67 @@ pub fn render_export_project_modal(
                 ),
                 ActionBarButton::new("ExportCloseButton", "Close"),
             )
-            .on_primary_click(|| {
-                if !state.is_running {
-                    action_bus.emit(EngineUiAction::StartProjectExport(ExportRequest {
-                        project_root: PathBuf::from("."),
-                        selected_worlds: Vec::new(),
-                        target: state.target,
-                        compression: state.compression,
-                        output_dir: PathBuf::from(state.output_dir.trim()),
-                        build_binary: state.build_binary,
-                        workspace_root: None,
-                        budget: None,
-                    }));
-                }
-            })
+            .on_primary_click(|| emit_start_export_if_valid(state, action_bus))
             .on_secondary_click(|| {
                 card.close_modal(EXPORT_MODAL_TAG.raw());
             });
         },
     );
+}
+
+fn parse_optional_budget_field(label: &str, raw: &str) -> Result<Option<u64>, String> {
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    raw.trim()
+        .parse::<u64>()
+        .map(Some)
+        .map_err(|_| format!("Invalid byte ceiling for {label}: '{}'", raw.trim()))
+}
+
+fn wrap_non_empty_budget(budget: BuildSizeBudget) -> Option<BuildSizeBudget> {
+    (budget.max_total_pak_bytes.is_some()
+        || budget.max_texture_bytes.is_some()
+        || budget.max_ui_atlas_bytes.is_some()
+        || budget.max_hit_mask_bytes.is_some())
+    .then_some(budget)
+}
+
+fn parse_export_budget_fields(
+    pak: &str,
+    tex: &str,
+    atlas: &str,
+    mask: &str,
+) -> Result<Option<BuildSizeBudget>, String> {
+    Ok(wrap_non_empty_budget(BuildSizeBudget {
+        max_total_pak_bytes: parse_optional_budget_field("Max Pak Bytes", pak)?,
+        max_texture_bytes: parse_optional_budget_field("Max Texture Bytes", tex)?,
+        max_ui_atlas_bytes: parse_optional_budget_field("Max UI Atlas Bytes", atlas)?,
+        max_hit_mask_bytes: parse_optional_budget_field("Max Hit Mask Bytes", mask)?,
+        ..BuildSizeBudget::default()
+    }))
+}
+
+fn emit_start_export_if_valid(
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    if state.is_running {
+        return;
+    }
+    match state.parse_budget() {
+        Ok(budget) => action_bus.emit(EngineUiAction::StartProjectExport(ExportRequest {
+            project_root: PathBuf::from("."),
+            selected_worlds: Vec::new(),
+            target: state.target,
+            compression: state.compression,
+            output_dir: PathBuf::from(state.output_dir.trim()),
+            build_binary: state.build_binary,
+            workspace_root: None,
+            budget,
+        })),
+        Err(err) => state.finish_error(&err),
+    }
 }
 
 #[cfg(test)]

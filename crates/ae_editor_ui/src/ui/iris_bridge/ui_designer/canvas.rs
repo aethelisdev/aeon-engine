@@ -7,7 +7,10 @@
 //! multi-selection drag boxes, lock guards, atomic Undo/Redo commits, and anchor pin guides cleanly
 //! to [`irisui::prelude::UiScope::pan_zoom_viewport`] with zero `let` statements and flat helpers.
 
-use super::canvas_guides::{draw_alt_measure_arrows, draw_canvas_rulers, draw_smart_snap_guides};
+use super::canvas_guides::{
+    draw_alt_measure_arrows, draw_canvas_rulers, draw_overdraw_heatmap_overlay,
+    draw_smart_snap_guides,
+};
 use super::canvas_handles::{TransformHandleCtx, emit_selection_transform_handles};
 use super::panes::{draw_hit_test_overlay, draw_safe_area_guides};
 use super::types::{
@@ -66,6 +69,7 @@ struct DragEmitCtx<'a> {
     smart_snap_threshold: f32,
     show_rulers: bool,
     show_anchor_guides: bool,
+    show_overdraw_heatmap: bool,
     active_breakpoint: Option<ae_uidesign::UiBreakpointPreset>,
     show_safe_area_guides: bool,
     mock_vm: &'a MockViewModelPreview,
@@ -506,6 +510,12 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
         ctx.show_rulers,
     );
     draw_safe_area_guides(pz, ctx.active_breakpoint, ctx.show_safe_area_guides);
+    draw_overdraw_heatmap_overlay(
+        pz,
+        ctx.world,
+        pz.transform().virtual_size,
+        ctx.show_overdraw_heatmap,
+    );
     draw_hit_test_overlay(pz, ctx.debugger);
 }
 
@@ -592,6 +602,7 @@ pub fn build_designer_canvas(
             smart_snap_threshold: state.smart_snap_threshold,
             show_rulers: state.show_rulers,
             show_anchor_guides: state.show_anchor_guides,
+            show_overdraw_heatmap: state.show_overdraw_heatmap,
             active_breakpoint: state.active_breakpoint,
             show_safe_area_guides: state.show_safe_area_guides,
             mock_vm: &state.mock_vm,
