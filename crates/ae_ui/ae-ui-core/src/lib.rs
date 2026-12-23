@@ -30,7 +30,10 @@ pub mod virtual_list;
 pub mod world_anchor;
 
 pub use accessibility::{
-    MAX_TEXT_SCALE, MIN_TEXT_SCALE, UiAccessibilitySettings, UiColorBlindMode, mul_mat3_mat3_rows,
+    MAX_LIVE_ANNOUNCEMENTS, MAX_TEXT_SCALE, MIN_TEXT_SCALE, NullTtsBackend, RecordingTtsBackend,
+    UiAccessibilitySettings, UiColorBlindMode, UiDyslexiaFontProfile, UiHeadingLevel,
+    UiLiveAnnouncement, UiLiveRegionPoliteness, UiLiveRegionQueue, UiSwitchScanMode,
+    UiSwitchScanner, UiTtsBackend, mul_mat3_mat3_rows,
 };
 pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
 pub use color_management::{
