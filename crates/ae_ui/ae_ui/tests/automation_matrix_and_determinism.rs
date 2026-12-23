@@ -307,6 +307,7 @@ fn test_end_to_end_ui_scenario_matrix() {
         settings: &a11y,
         root_label: "Aeon UI Test",
         root_bounds: [0.0, 0.0, 1280.0, 720.0],
+        live_regions: None,
     });
     assert!(
         update

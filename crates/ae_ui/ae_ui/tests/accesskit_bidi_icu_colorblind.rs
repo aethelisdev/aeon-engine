@@ -108,6 +108,8 @@ fn exit_gate_accesskit_initial_incremental_focus_fallback_and_actions() {
     let mut bridge = UiAccessKitBridge::new();
 
     // 1. Initial update emits full tree metadata + all visible nodes.
+    let mut live_regions = std::collections::BTreeMap::new();
+    live_regions.insert(btn, ae_ui::core::UiLiveRegionPoliteness::Assertive);
     let u1 = bridge.build_tree_update(AccessKitSyncSpec {
         world: &world,
         layout: &solved,
@@ -116,6 +118,7 @@ fn exit_gate_accesskit_initial_incremental_focus_fallback_and_actions() {
         settings: &settings,
         root_label: "Main Menu",
         root_bounds: [0.0, 0.0, 320.0, 240.0],
+        live_regions: Some(&live_regions),
     });
     assert!(u1.tree.is_some());
     assert_eq!(u1.focus, entity_to_node_id(btn));
@@ -126,6 +129,7 @@ fn exit_gate_accesskit_initial_incremental_focus_fallback_and_actions() {
         .map(|(_, n)| n)
         .expect("button must exist");
     assert_eq!(btn_node.role(), Role::Button);
+    assert_eq!(btn_node.live(), Some(accesskit::Live::Assertive));
     assert_eq!(btn_node.label(), Some("Play"));
     let chk_node = u1
         .nodes
@@ -156,6 +160,7 @@ fn exit_gate_accesskit_initial_incremental_focus_fallback_and_actions() {
         settings: &settings,
         root_label: "Main Menu",
         root_bounds: [0.0, 0.0, 320.0, 240.0],
+        live_regions: Some(&live_regions),
     });
     assert!(u2.tree.is_none());
     assert!(u2.nodes.is_empty());
@@ -169,6 +174,7 @@ fn exit_gate_accesskit_initial_incremental_focus_fallback_and_actions() {
         settings: &settings,
         root_label: "Main Menu",
         root_bounds: [0.0, 0.0, 320.0, 240.0],
+        live_regions: Some(&live_regions),
     });
     assert_eq!(u3.focus, ROOT_NODE_ID);
 
