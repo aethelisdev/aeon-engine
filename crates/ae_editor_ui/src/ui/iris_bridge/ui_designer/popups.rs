@@ -56,6 +56,26 @@ pub const UI_ELEMENT_TYPES: [UiElementType; 8] = [
     UiElementType::TextInput,
 ];
 
+fn emit_add_element_item(
+    menu: &mut UiScope<'_>,
+    idx: usize,
+    elem_type: UiElementType,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    menu.dropdown_item_autoclose(
+        make_add_item_tag(idx),
+        elem_type.icon(),
+        elem_type.label(),
+        None,
+        true,
+    )
+    .on_click(|| {
+        action_bus.emit(EngineUiAction::SpawnUiElement(elem_type));
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+}
+
 /// Builds the anchored `Add Element` palette popup when active in [`UiTree`](irisui_core::UiTree).
 ///
 /// Clicking an item emits [`EngineUiAction::SpawnUiElement`] directly onto `action_bus` and marks
@@ -71,19 +91,10 @@ pub fn build_add_element_popup(
         200.0,
         PopupPlacement::Below,
         |menu| {
-            for (idx, &elem_type) in UI_ELEMENT_TYPES.iter().enumerate() {
-                menu.dropdown_item_autoclose(
-                    make_add_item_tag(idx),
-                    elem_type.icon(),
-                    elem_type.label(),
-                    None,
-                    true,
-                )
-                .on_click(|| {
-                    action_bus.emit(EngineUiAction::SpawnUiElement(elem_type));
-                    notifier.tag_redraw(PanelId::UiDesigner);
-                });
-            }
+            UI_ELEMENT_TYPES
+                .iter()
+                .enumerate()
+                .for_each(|(idx, &t)| emit_add_element_item(menu, idx, t, action_bus, notifier));
         },
     );
 }

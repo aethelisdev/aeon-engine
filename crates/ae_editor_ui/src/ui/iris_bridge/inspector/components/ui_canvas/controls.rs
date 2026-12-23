@@ -132,6 +132,28 @@ pub fn draw_ui_text_input_card(
     );
 }
 
+fn draw_layout_group_fields(card: &mut UiScope<'_>, lg: &mut ae_plugin_api::UiLayoutGroup) {
+    card.label_number_desc(
+        "UiLayoutProps",
+        NumberLabelDescriptor::new(
+            layout_props_prefix(lg.layout_type),
+            lg.spacing as f64,
+            " px",
+        )
+        .precision(1)
+        .color(card.theme().text_primary),
+    );
+    fields::prop_combobox(
+        card,
+        "Layout Type",
+        layout_type_to_index(lg.layout_type),
+        &["Horizontal", "Vertical", "Grid"],
+        &mut lg.layout_type,
+        index_to_layout_type,
+    );
+    fields::prop_f32(card, "Spacing", &mut lg.spacing, 0.0..=500.0, 0.5);
+}
+
 /// Renders the declarative UI Layout Group auto-layout container component card into [`UiScope`] if present on [`ae_ecs::Entity`].
 ///
 /// Emits [`EngineUiAction::ModifyComponent`] when layout type or spacing changes.
@@ -153,27 +175,7 @@ pub fn draw_ui_layout_group_card(
             Color::rgba(0.20, 0.85, 1.0, 1.0),
         ),
         action_bus,
-        |card, lg| {
-            card.label_number_desc(
-                "UiLayoutProps",
-                NumberLabelDescriptor::new(
-                    layout_props_prefix(lg.layout_type),
-                    lg.spacing as f64,
-                    " px",
-                )
-                .precision(1)
-                .color(card.theme().text_primary),
-            );
-            fields::prop_combobox(
-                card,
-                "Layout Type",
-                layout_type_to_index(lg.layout_type),
-                &["Horizontal", "Vertical", "Grid"],
-                &mut lg.layout_type,
-                index_to_layout_type,
-            );
-            fields::prop_f32(card, "Spacing", &mut lg.spacing, 0.0..=500.0, 0.5);
-        },
+        draw_layout_group_fields,
     );
 }
 
