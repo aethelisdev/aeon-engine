@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use ae_plugin_api::{UiLayoutDirection, UiTextAlignment};
 use ae_ui_core::UiDyslexiaFontProfile;
 use ae_ui_core::rich_text::parser::INLINE_SLOT_CHAR;
-use ae_ui_reactive::{ResolvedUiTextRun, UiTextDirection, resolve_paragraph_direction};
+use ae_ui_reactive::{BidiVisualRun, ResolvedUiTextRun, UiTextDirection, resolve_bidi_visual_runs};
 use cosmic_text::{
     Align, Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap, fontdb,
 };
@@ -63,6 +63,8 @@ pub struct CachedShapedText {
     pub empty_lines: bool,
     /// `true` when any emoji run was detected via [`ae_ui_core::classify_emoji_runs`].
     pub has_color_emoji: bool,
+    /// Visual-order UAX #9 directional runs resolved via [`resolve_bidi_visual_runs`].
+    pub bidi_runs: Vec<BidiVisualRun>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -79,6 +81,8 @@ struct ShapedTextKey {
     dyslexia_enabled: bool,
     letter_spacing_bits: u32,
     word_spacing_bits: u32,
+    weight: u16,
+    fallback_count: u8,
 }
 
 struct StoredShapedText {
@@ -110,6 +114,8 @@ pub struct ShapedTextCache {
     scratch_buffer: Buffer,
     dyslexia_profile: UiDyslexiaFontProfile,
     font_families: BTreeMap<u64, String>,
+    fallback_families: Vec<String>,
+    default_weight: Weight,
     stats: ShapedTextCacheStats,
 }
 
@@ -127,8 +133,40 @@ impl ShapedTextCache {
             scratch_buffer,
             dyslexia_profile: UiDyslexiaFontProfile::default(),
             font_families: BTreeMap::new(),
+            fallback_families: Vec::new(),
+            default_weight: Weight::NORMAL,
             stats: ShapedTextCacheStats::default(),
         }
+    }
+
+    /// Configures ordered fallback typeface family names tried when a requested primary font
+    /// lacks glyphs for a script.
+    pub fn set_fallback_families(&mut self, families: Vec<String>) {
+        if self.fallback_families != families {
+            self.fallback_families = families;
+            self.clear();
+        }
+    }
+
+    /// Sets default variable-font weight axis (`100..=900`, mapped onto `cosmic_text::Weight`).
+    pub fn set_default_weight(&mut self, weight: u16) {
+        let clamped = weight.clamp(100, 900);
+        if self.default_weight.0 != clamped {
+            self.default_weight = Weight(clamped);
+            self.clear();
+        }
+    }
+
+    /// Returns the currently configured fallback family chain.
+    #[must_use]
+    pub fn fallback_families(&self) -> &[String] {
+        &self.fallback_families
+    }
+
+    /// Returns the active variable-font weight axis (`100..=900`).
+    #[must_use]
+    pub const fn default_weight(&self) -> u16 {
+        self.default_weight.0
     }
 
     /// Associates a numeric UI `font_id` with a loaded `fontdb` family name so
@@ -202,7 +240,7 @@ impl ShapedTextCache {
         };
         let max_width = run.bounds.width().max(1.0);
         let max_height = run.bounds.height().max(line_height);
-        let effective_rtl = resolve_is_rtl(run);
+        let (effective_rtl, bidi_runs) = resolve_bidi_visual_runs_for_run(run);
         let key = ShapedTextKey {
             text: run.text.clone(),
             font_id: effective_font_id,
@@ -216,6 +254,8 @@ impl ShapedTextCache {
             dyslexia_enabled: self.dyslexia_profile.enabled,
             letter_spacing_bits: letter_spacing_em.to_bits(),
             word_spacing_bits: word_spacing_em.to_bits(),
+            weight: self.default_weight.0,
+            fallback_count: self.fallback_families.len().min(u8::MAX as usize) as u8,
         };
 
         if self.entries.contains_key(&key) {
@@ -245,14 +285,12 @@ impl ShapedTextCache {
             .set_size(Some(max_width), Some(max_height));
         let family = effective_font_id
             .and_then(|id| self.font_families.get(&id))
+            .or_else(|| self.fallback_families.first())
             .map_or(Family::SansSerif, |name| Family::Name(name.as_str()));
-        let attrs = if letter_spacing_em > 0.0 {
-            Attrs::new()
-                .family(family)
-                .letter_spacing(letter_spacing_em)
-        } else {
-            Attrs::new().family(family)
-        };
+        let mut attrs = Attrs::new().family(family).weight(self.default_weight);
+        if letter_spacing_em > 0.0 {
+            attrs = attrs.letter_spacing(letter_spacing_em);
+        }
         self.scratch_buffer
             .set_text(&run.text, &attrs, Shaping::Advanced, Some(cosmic_align));
         self.scratch_buffer.shape_until_scroll(font_system, false);
@@ -325,6 +363,7 @@ impl ShapedTextCache {
                     block_height,
                     empty_lines,
                     has_color_emoji,
+                    bidi_runs,
                 },
                 last_used_frame: self.current_frame,
                 lru_seq: seq,
@@ -356,13 +395,19 @@ const fn alignment_tag(align: UiTextAlignment) -> u8 {
     }
 }
 
-fn resolve_is_rtl(run: &ResolvedUiTextRun) -> bool {
+fn resolve_bidi_visual_runs_for_run(run: &ResolvedUiTextRun) -> (bool, Vec<BidiVisualRun>) {
     let base_hint = match run.direction {
         UiLayoutDirection::Rtl => UiTextDirection::Rtl,
         UiLayoutDirection::Ltr => UiTextDirection::Ltr,
         UiLayoutDirection::Inherit => UiTextDirection::Auto,
     };
-    resolve_paragraph_direction(&run.text, base_hint) == UiTextDirection::Rtl
+    let (dir, runs) = resolve_bidi_visual_runs(&run.text, base_hint);
+    (dir == UiTextDirection::Rtl, runs)
+}
+
+#[cfg(test)]
+fn resolve_is_rtl(run: &ResolvedUiTextRun) -> bool {
+    resolve_bidi_visual_runs_for_run(run).0
 }
 
 const fn map_alignment_rtl(align: UiTextAlignment, is_rtl: bool) -> Align {
@@ -517,5 +562,30 @@ mod tests {
             spaced_last_x >= base_last_x + 9.5,
             "expected >= +10px word spacing shift, got {base_last_x} -> {spaced_last_x}"
         );
+    }
+
+    #[test]
+    fn bidi_visual_runs_fallback_chain_and_variable_weight_are_applied() {
+        let mut fs = super::super::text_measurer::create_bundled_font_system();
+        let mut cache = ShapedTextCache::new(&mut fs, 8);
+        cache.set_fallback_families(vec!["Noto Sans".to_string()]);
+        assert_eq!(cache.fallback_families(), &["Noto Sans".to_string()]);
+
+        // Variable weight axis clamps cleanly to [100, 900].
+        cache.set_default_weight(50);
+        assert_eq!(cache.default_weight(), 100);
+        cache.set_default_weight(1200);
+        assert_eq!(cache.default_weight(), 900);
+        cache.set_default_weight(700);
+
+        let mixed = sample_run("مرحبا Hello 42", 18.0);
+        let shaped = cache.get_or_shape(&mut fs, &mixed);
+        assert!(
+            shaped.bidi_runs.len() >= 2,
+            "expected mixed RTL/LTR visual runs, got {:?}",
+            shaped.bidi_runs
+        );
+        assert!(shaped.bidi_runs.iter().any(|r| r.is_rtl));
+        assert!(shaped.bidi_runs.iter().any(|r| !r.is_rtl));
     }
 }

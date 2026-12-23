@@ -5,10 +5,8 @@
 //! (`> 28px`, rotated, `WorldSpace`, or outline/underlay effects), dynamic LRU shelf eviction,
 //! and a bounded [`ShapedTextCache`].
 
-use std::sync::Arc;
-
 use ae_ui_reactive::ResolvedUiTextRun;
-use cosmic_text::{CacheKey, FontSystem, SwashCache, fontdb};
+use cosmic_text::{CacheKey, SwashCache};
 
 use super::atlas_allocator::AtlasAllocatorStats;
 use super::glyph_atlas_host::{AtlasPlane, GlyphRasterizerHost};
@@ -16,10 +14,8 @@ use super::msdf_generator::MSDF_REFERENCE_FONT_SIZE;
 use super::text_layout_cache::{
     CachedShapedGlyph, DEFAULT_SHAPED_TEXT_CACHE_CAPACITY, ShapedTextCache, ShapedTextCacheStats,
 };
+use super::text_measurer::create_bundled_font_system;
 use super::texture_registry::{GLYPH_ATLAS_TEXTURE_INDEX, GLYPH_MSDF_ATLAS_INDEX};
-
-const BUNDLED_SANS_FONT: &[u8] =
-    include_bytes!("../../../../irisui/irisui-text/assets/fonts/NotoSans-Regular.ttf");
 
 /// Default square dimension in texels for each dynamic GPU glyph atlas.
 pub const DEFAULT_GLYPH_ATLAS_SIZE: u32 = 1024;
@@ -183,9 +179,7 @@ impl UiGlyphAtlasCache {
         queue: &wgpu::Queue,
         config: UiGlyphCacheConfig,
     ) -> Self {
-        let mut db = fontdb::Database::new();
-        db.load_font_source(fontdb::Source::Binary(Arc::new(BUNDLED_SANS_FONT)));
-        let mut font_system = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+        let mut font_system = create_bundled_font_system();
         let layout_cache = ShapedTextCache::new(&mut font_system, config.shaped_cache_capacity);
         let bitmap_plane = AtlasPlane::new(
             device,

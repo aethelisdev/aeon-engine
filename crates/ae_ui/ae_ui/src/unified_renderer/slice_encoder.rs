@@ -307,6 +307,68 @@ pub(crate) fn encode_shader_effect_on_env(
     );
 }
 
+/// Encodes a single layer composite job (including optional pre-backdrop capture).
+pub(crate) fn encode_composite_step_on_env(
+    encoder: &mut wgpu::CommandEncoder,
+    backdrop_blur: &UiBackdropBlurHost,
+    color_texture: Option<&wgpu::Texture>,
+    downsample_iters: u32,
+    job_idx: usize,
+    job: &super::layer_composite::UiLayerCompositeJob,
+    env: &mut StepEncodeEnv<'_>,
+) {
+    if let super::layer_composite::UiCompositeSource::BackdropCapture(cap_id) = job.source
+        && job.trigger_backdrop_capture
+    {
+        if job.dst_layer_id.is_none()
+            && !*env.main_cleared
+            && let Some(clear) = env.main_clear
+        {
+            *env.main_cleared = true;
+            clear_target_only(encoder, env.main_view, clear, "ae_ui_pre_backdrop_clear");
+        }
+        let args = BackdropCaptureArgs {
+            color_texture,
+            color_format: env.color_format,
+            layer_id: job.dst_layer_id,
+            cap_id,
+            downsample_iters,
+        };
+        encode_backdrop_capture_helper(encoder, backdrop_blur, env.layer_composite, args);
+    }
+    let Some((dst_view, dst_clear)) = resolve_step_target(
+        job.dst_layer_id,
+        env.layer_composite,
+        env.retained_cache,
+        env.layer_cleared,
+        env.main_view,
+        env.main_clear,
+        env.main_cleared,
+    ) else {
+        return;
+    };
+    let override_src_bg = match job.source {
+        super::layer_composite::UiCompositeSource::IsolatedLayer(id) => {
+            env.retained_cache.bind_group_for_layer(id)
+        }
+        super::layer_composite::UiCompositeSource::BackdropCapture(_) => None,
+    };
+    env.layer_composite.execute_job(
+        encoder,
+        job_idx,
+        &super::layer_composite::LayerCompositeExec {
+            color_format: env.color_format,
+            job,
+            dst_view,
+            dst_clear,
+            backdrop_blur,
+            mask_bg: env.textures.bind_group(job.mask_texture_slot),
+            stencil_view: env.stencil_view,
+            override_src_bg,
+        },
+    );
+}
+
 /// Parameters for encoding shared Dual-Kawase backdrop capture passes.
 pub(crate) struct BackdropCaptureArgs<'a> {
     pub(crate) color_texture: Option<&'a wgpu::Texture>,

@@ -78,6 +78,23 @@ pub struct UiTextureRegistry {
 }
 
 impl UiTextureRegistry {
+    /// Estimates RGBA8 GPU memory consumed by all owned textures registered under slots `2..`.
+    ///
+    /// External borrowed views (`_texture.is_none()`) are excluded to avoid double-counting scene
+    /// render targets owned by the 3D/2D renderer.
+    #[must_use]
+    pub fn estimated_vram_bytes(&self) -> u64 {
+        self.slots
+            .iter()
+            .skip(2)
+            .filter(|slot| slot._texture.is_some())
+            .fold(0_u64, |acc, slot| {
+                let bytes = u64::from(slot.extent[0])
+                    .saturating_mul(u64::from(slot.extent[1]))
+                    .saturating_mul(4);
+                acc.saturating_add(bytes)
+            })
+    }
     /// Creates an initialized registry containing slot `0` (1x1 white fallback) and a temporary
     /// slot `1` placeholder replaced immediately when `glyph_atlas` binds its GPU view.
     #[must_use]

@@ -37,6 +37,7 @@ fn runtime_ui_pass_renders_ecs_canvas_and_skips_empty_or_collapsed_targets() {
                 color_view: &target.view,
                 color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
                 target_size: [128, 128],
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
@@ -75,6 +76,7 @@ fn runtime_ui_pass_renders_ecs_canvas_and_skips_empty_or_collapsed_targets() {
                 color_view: &target.view,
                 color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
                 target_size: [0, 0],
                 logical_size: [0.0, 0.0],
                 scale_factor: 1.0,
@@ -100,6 +102,7 @@ fn runtime_ui_pass_renders_ecs_canvas_and_skips_empty_or_collapsed_targets() {
                 color_view: &target.view,
                 color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
                 target_size: [128, 128],
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
@@ -165,6 +168,7 @@ fn runtime_ui_pass_coalesces_adjacent_batches_and_steps_particles() {
                 color_view: &target.view,
                 color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
                 target_size: [128, 128],
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
@@ -234,6 +238,7 @@ fn runtime_ui_pass_emits_accesskit_live_regions_and_steps_switch_access() {
                 color_view: &target.view,
                 color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
                 target_size: [128, 128],
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
@@ -324,6 +329,7 @@ fn runtime_ui_pass_split_screen_subviewport_isolation_and_pointer_routing() {
                 color_view: &target.view,
                 color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
                 target_size: [256, 128],
                 logical_size: [256.0, 128.0],
                 scale_factor: 1.0,
@@ -442,6 +448,7 @@ fn runtime_ui_pass_alpha_hit_mask_passes_through_transparent_pixels() {
                 color_view: &target.view,
                 color_texture: Some(&target.texture),
                 color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
                 target_size: [128, 128],
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
@@ -526,5 +533,91 @@ fn runtime_ui_pass_alpha_hit_mask_passes_through_transparent_pixels() {
     assert_eq!(
         up_after_cancel.as_ref().map(|(_, t)| t.kind),
         Some(ae_ui::flow::UiEventKind::PointerUp { button: 0 })
+    );
+}
+
+#[test]
+fn preload_vram_and_registered_texture_bytes_feed_budget_warnings() {
+    let Some(gpu) = try_create_headless_gpu() else {
+        return;
+    };
+    let mut pass = UnifiedRuntimeUiPass::new(&gpu.device, &gpu.queue);
+    let target = OffscreenTarget::new(&gpu.device, 64, 64);
+
+    let mut world = World::new();
+    let full = UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]);
+    let canvas_ent = world.spawn((UiCanvas::default(), full));
+    world.spawn((
+        Parent(canvas_ent),
+        full,
+        UiPanel {
+            background_color: [0.2, 0.6, 0.9, 1.0],
+            ..UiPanel::default()
+        },
+    ));
+
+    let rgba = vec![255_u8; 64 * 64 * 4];
+    let _slot = pass
+        .renderer_mut()
+        .register_rgba8_texture(&gpu.device, &gpu.queue, 777, 64, 64, &rgba)
+        .expect("register rgba8 texture");
+
+    // First render baseline VRAM including registered 64x64 RGBA8 texture (16 KiB).
+    let mut enc0 = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let _ = pass
+        .render_world(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc0,
+            &world,
+            RuntimeUiRenderTarget {
+                color_view: &target.view,
+                color_texture: Some(&target.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
+                target_size: [64, 64],
+                logical_size: [64.0, 64.0],
+                scale_factor: 1.0,
+                quality_tier: UiQualityTier::Low,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
+            },
+        )
+        .expect("baseline render ok");
+    gpu.queue.submit(Some(enc0.finish()));
+    let base_vram = pass.renderer().last_vram_bytes();
+
+    // Reporting active screen preload assets pushes VRAM cleanly past Low tier 16 MiB budget.
+    let preload = 20 * 1024 * 1024_u64;
+    pass.set_preload_vram_bytes(preload);
+    let mut enc1 = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let _ = pass
+        .render_world(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc1,
+            &world,
+            RuntimeUiRenderTarget {
+                color_view: &target.view,
+                color_texture: Some(&target.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
+                target_size: [64, 64],
+                logical_size: [64.0, 64.0],
+                scale_factor: 1.0,
+                quality_tier: UiQualityTier::Low,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
+            },
+        )
+        .expect("preload render ok");
+    gpu.queue.submit(Some(enc1.finish()));
+    assert_eq!(pass.renderer().last_vram_bytes(), base_vram + preload);
+    assert!(
+        pass.renderer().last_budget_warnings().iter().any(|w| {
+            w.kind == ae_ui::unified_renderer::UiBudgetWarningKind::VramBudgetExceeded
+        })
     );
 }

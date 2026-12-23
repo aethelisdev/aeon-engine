@@ -33,6 +33,7 @@ pub mod shader_effect;
 mod slice_encoder;
 pub mod text_advanced_shape;
 pub mod text_layout_cache;
+pub mod text_measurer;
 mod text_plan_ops;
 pub mod texture_registry;
 
@@ -79,6 +80,7 @@ pub use shader_effect::{ShaderEffectHost, UiShaderEffectJob};
 pub use text_layout_cache::{
     DEFAULT_SHAPED_TEXT_CACHE_CAPACITY, ShapedTextCache, ShapedTextCacheStats,
 };
+pub use text_measurer::CosmicTextMeasurer;
 pub use texture_registry::{
     GLYPH_ATLAS_TEXTURE_INDEX, GLYPH_MSDF_ATLAS_INDEX, UiTextureEntry, UiTextureFrameSnapshot,
     UiTextureRegistry, WHITE_TEXTURE_INDEX,

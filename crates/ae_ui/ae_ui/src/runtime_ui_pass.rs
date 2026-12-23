@@ -10,17 +10,17 @@ use crate::accesskit_bridge::{AccessKitSyncSpec, UiAccessKitBridge};
 use crate::live_debugger::UiDebuggerState;
 use crate::runtime_ui_input::RuntimeUiInputState;
 use crate::unified_renderer::{
-    PassSplitError, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderReport, UiRenderTargetSpec,
-    UnifiedUiRenderer,
+    CosmicTextMeasurer, PassSplitError, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderReport,
+    UiRenderTargetSpec, UnifiedUiRenderer,
 };
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{AssetGuid, UiCanvas, UiLayoutDirection, UiParticleEmitter};
 use ae_ui_core::{
-    CpuAlphaHitMaskRegistry, MonospaceMockTextMeasurer, SafeAreaInsets, SolvedCanvasLayout,
-    UiAccessibilitySettings, UiDirtyTracker, UiDyslexiaFontProfile, UiFrameStats, UiHdrConfig,
-    UiLayoutSolveContext, UiLayoutSolver, UiLiveRegionPoliteness, UiLiveRegionQueue,
-    UiParticlePool, UiPlayerViewport, UiQualityFallbackTable, UiQualityTier, UiSplitScreenLayout,
-    UiSwitchScanMode, UiSwitchScanner, UiTtsBackend, UiWidgetCostPhase, UiWidgetRegistry,
+    CpuAlphaHitMaskRegistry, SafeAreaInsets, SolvedCanvasLayout, UiAccessibilitySettings,
+    UiDirtyTracker, UiDyslexiaFontProfile, UiFrameStats, UiHdrConfig, UiLayoutSolveContext,
+    UiLayoutSolver, UiLiveRegionPoliteness, UiLiveRegionQueue, UiParticlePool, UiPlayerViewport,
+    UiQualityFallbackTable, UiQualityTier, UiSplitScreenLayout, UiSwitchScanMode, UiSwitchScanner,
+    UiTtsBackend, UiWidgetCostPhase, UiWidgetRegistry,
 };
 use ae_ui_flow::{UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter};
 use ae_ui_reactive::{
@@ -85,6 +85,8 @@ pub struct RuntimeUiRenderTarget<'a> {
     pub color_texture: Option<&'a wgpu::Texture>,
     /// Texture format matching `color_view`.
     pub color_format: wgpu::TextureFormat,
+    /// Optional single-sample `Depth32Float` attachment enabling `WorldSpace` depth testing.
+    pub depth_view: Option<&'a wgpu::TextureView>,
     /// Physical framebuffer size `[width, height]` in pixels.
     pub target_size: [u32; 2],
     /// Active viewport logical extent `[width, height]` inside `target_size`.
@@ -103,7 +105,7 @@ pub struct RuntimeUiRenderTarget<'a> {
 pub struct UnifiedRuntimeUiPass {
     renderer: UnifiedUiRenderer,
     layout_solver: UiLayoutSolver,
-    text_measurer: MonospaceMockTextMeasurer,
+    text_measurer: CosmicTextMeasurer,
     quality_table: UiQualityFallbackTable,
     widget_registry: UiWidgetRegistry,
     accesskit_bridge: UiAccessKitBridge,
@@ -138,7 +140,7 @@ impl UnifiedRuntimeUiPass {
         Self {
             renderer: UnifiedUiRenderer::new(device, queue),
             layout_solver: UiLayoutSolver::new(),
-            text_measurer: MonospaceMockTextMeasurer::default(),
+            text_measurer: CosmicTextMeasurer::new(),
             quality_table: UiQualityFallbackTable::default(),
             widget_registry,
             accesskit_bridge: UiAccessKitBridge::new(),
@@ -338,10 +340,17 @@ impl UnifiedRuntimeUiPass {
         self.renderer.set_accessibility(self.accessibility);
     }
 
-    /// Updates the dyslexia-friendly font profile applied to `cosmic-text` shaping metrics.
+    /// Updates the dyslexia-friendly font profile applied to layout measurement and `cosmic-text` shaping.
     pub fn set_dyslexia_profile(&mut self, profile: UiDyslexiaFontProfile) {
         self.dyslexia_profile = profile.sanitized();
+        self.text_measurer
+            .set_dyslexia_profile(self.dyslexia_profile);
         self.renderer.set_dyslexia_profile(self.dyslexia_profile);
+    }
+
+    /// Reports active screen-preloaded UI asset bytes toward `screen_preload_vram_budget_bytes`.
+    pub fn set_preload_vram_bytes(&mut self, bytes: u64) {
+        self.renderer.set_preload_vram_bytes(bytes);
     }
 
     /// Triggers async GPU timestamp readback immediately after `queue.submit`.
@@ -659,7 +668,7 @@ impl UnifiedRuntimeUiPass {
                 color_view: target.color_view,
                 color_texture: target.color_texture,
                 color_format: target.color_format,
-                depth_view: None,
+                depth_view: target.depth_view,
                 target_size: target.target_size,
                 scale_factor: dpi_scale,
                 clear_color: None,

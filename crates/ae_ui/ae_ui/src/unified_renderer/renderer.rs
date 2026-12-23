@@ -17,9 +17,7 @@ use super::frame_snapshot::UiFrameSnapshot;
 use super::glyph_cache::{UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats};
 use super::gpu_helpers::{UniformTableTarget, upload_dynamic_slice, upload_uniform_table};
 use super::gpu_profiler::{UiBudgetWarning, UiFrameBudgetTracker, UiGpuTimestampProfiler};
-use super::layer_composite::{
-    LayerCompositeExec, LayerCompositeHost, LayerCompositePrepareSpec, UiCompositeSource,
-};
+use super::layer_composite::{LayerCompositeHost, LayerCompositePrepareSpec};
 use super::paint_effects::{PaintEffectsHost, PaintPrepareSpec};
 use super::pass_plan::{
     PassSplitError, PassSplitValidator, UiPassPlan, UiPlanStep, UiRenderReport,
@@ -77,6 +75,7 @@ pub struct UnifiedUiRenderer {
     quality_table: UiQualityFallbackTable,
     accessibility: UiAccessibilitySettings,
     budget_tracker: UiFrameBudgetTracker,
+    preload_vram_bytes: u64,
     scratch: UiPlanScratch,
     plan: UiPassPlan,
     layer_cleared: Vec<bool>,
@@ -172,6 +171,7 @@ impl UnifiedUiRenderer {
             quality_table: UiQualityFallbackTable::default(),
             accessibility: UiAccessibilitySettings::DEFAULT,
             budget_tracker,
+            preload_vram_bytes: 0,
             scratch: UiPlanScratch::default(),
             plan: UiPassPlan::default(),
             layer_cleared: Vec::with_capacity(8),
@@ -379,7 +379,9 @@ impl UnifiedUiRenderer {
             self.uniform_capacity_bytes,
             self.glyph_cache.atlas_extent(),
             self.glyph_cache.msdf_atlas_extent(),
-        );
+        )
+        .saturating_add(self.textures.estimated_vram_bytes())
+        .saturating_add(self.preload_vram_bytes);
         self.budget_tracker.evaluate_frame(
             target.quality_tier,
             self.plan.report.batch_count as u32,
@@ -401,7 +403,14 @@ impl UnifiedUiRenderer {
         &self.budget_tracker.warnings
     }
 
-    /// Returns estimated live GPU VRAM footprint in bytes for buffers and glyph atlases.
+    /// Records estimated VRAM bytes for active screen-preloaded UI assets not yet uploaded into
+    /// [`UiTextureRegistry`], included in `screen_preload_vram_budget_bytes` enforcement.
+    pub fn set_preload_vram_bytes(&mut self, bytes: u64) {
+        self.preload_vram_bytes = bytes;
+    }
+
+    /// Returns estimated live GPU VRAM footprint in bytes for buffers, glyph atlases, owned
+    /// registered UI textures, and reported screen preload assets.
     #[must_use]
     pub const fn last_vram_bytes(&self) -> u64 {
         self.budget_tracker.last_vram_bytes
@@ -669,63 +678,29 @@ impl UnifiedUiRenderer {
         main_cleared: &mut bool,
     ) {
         let job = self.plan.composite_jobs[job_idx];
-        if let UiCompositeSource::BackdropCapture(cap_id) = job.source
-            && job.trigger_backdrop_capture
-        {
-            if job.dst_layer_id.is_none()
-                && !*main_cleared
-                && let Some(clear) = target.clear_color
-            {
-                *main_cleared = true;
-                clear_target_only(
-                    encoder,
-                    target.color_view,
-                    clear,
-                    "ae_ui_pre_backdrop_clear",
-                );
-            }
-            let args = BackdropCaptureArgs {
-                color_texture: target.color_texture,
-                color_format: target.color_format,
-                layer_id: job.dst_layer_id,
-                cap_id,
-                downsample_iters: quality_profile.backdrop_downsample_iterations,
-            };
-            encode_backdrop_capture_helper(
-                encoder,
-                &self.backdrop_blur,
-                &self.layer_composite,
-                args,
-            );
-        }
-        let Some((dst_view, dst_clear)) = resolve_step_target(
-            job.dst_layer_id,
-            &self.layer_composite,
-            &self.retained_cache,
-            &mut self.layer_cleared,
-            target.color_view,
-            target.clear_color,
+        let mut env = StepEncodeEnv {
+            color_format: target.color_format,
+            target_size: self.plan.target_size,
+            main_view: target.color_view,
+            main_clear: target.clear_color,
+            depth_view: target.depth_view,
+            stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
+            layer_composite: &self.layer_composite,
+            retained_cache: &self.retained_cache,
+            textures: &self.textures,
+            paint_effects: &self.paint_effects,
+            shader_effect: &self.shader_effect,
+            layer_cleared: &mut self.layer_cleared,
             main_cleared,
-        ) else {
-            return;
         };
-        let override_src_bg = match job.source {
-            UiCompositeSource::IsolatedLayer(id) => self.retained_cache.bind_group_for_layer(id),
-            UiCompositeSource::BackdropCapture(_) => None,
-        };
-        self.layer_composite.execute_job(
+        super::slice_encoder::encode_composite_step_on_env(
             encoder,
+            &self.backdrop_blur,
+            target.color_texture,
+            quality_profile.backdrop_downsample_iterations,
             job_idx,
-            &LayerCompositeExec {
-                color_format: target.color_format,
-                job: &job,
-                dst_view,
-                dst_clear,
-                backdrop_blur: &self.backdrop_blur,
-                mask_bg: self.textures.bind_group(job.mask_texture_slot),
-                stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
-                override_src_bg,
-            },
+            &job,
+            &mut env,
         );
     }
 
