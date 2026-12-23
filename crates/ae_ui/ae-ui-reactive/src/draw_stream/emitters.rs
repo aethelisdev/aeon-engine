@@ -8,7 +8,8 @@
 use super::builder::UiDrawStreamContext;
 use super::types::{
     ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
-    ResolvedUiQuad, ResolvedUiTextRun, canonicalize_f32, canonicalize_rect, canonicalize_rgba,
+    ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle, canonicalize_f32, canonicalize_rect,
+    canonicalize_rgba,
 };
 use crate::animation::UiPerGlyphSample;
 use ae_ecs::World;
@@ -18,7 +19,8 @@ use ae_plugin_api::{
 };
 use ae_ui_core::contract::UiResolvedWidgetStyle;
 use ae_ui_core::geometry::{
-    UiQuadGeometry, generate_nine_slice_quads, generate_preserve_aspect_quad, generate_tiled_quads,
+    UiQuadGeometry, UiRadialFillDirection, UiRadialOrigin, generate_nine_slice_quads,
+    generate_preserve_aspect_quad, generate_radial_360_triangles, generate_tiled_quads,
 };
 use ae_ui_core::layout_solver::SolvedNodeLayout;
 use ae_ui_core::rich_text::{
@@ -198,6 +200,40 @@ pub(crate) fn emit_image(
                     target,
                     ResolvedUiQuad::from_geometry(geom, image.sprite_id),
                 );
+            }
+        }
+        UiSliceMode::Radial360 => {
+            let fill = if image.slice_border[0].is_finite() && image.slice_border[0] > 0.0 {
+                image.slice_border[0].clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let origin = match image.slice_border[1].round() as i32 {
+                1 => UiRadialOrigin::Right,
+                2 => UiRadialOrigin::Bottom,
+                3 => UiRadialOrigin::Left,
+                _ => UiRadialOrigin::Top,
+            };
+            let dir = if image.slice_border[2] > 0.5 {
+                UiRadialFillDirection::CounterClockwise
+            } else {
+                UiRadialFillDirection::Clockwise
+            };
+            let mut tris = Vec::new();
+            generate_radial_360_triangles(bounds, fill, origin, dir, uv_rect, color, &mut tris);
+            for tri in tris {
+                stream.triangle_count = stream.triangle_count.saturating_add(1);
+                stream.items.push(ResolvedUiDrawItem::Triangle {
+                    node_bits: target.node.entity.to_bits().get(),
+                    guid: target.guid,
+                    z_index: target.z_index,
+                    triangle: ResolvedUiTriangle {
+                        positions: tri.positions,
+                        uvs: tri.uvs,
+                        color: tri.color,
+                        texture_id: image.sprite_id,
+                    },
+                });
             }
         }
     }
@@ -481,13 +517,17 @@ pub(crate) fn emit_text_or_input(
                 .style
                 .and_then(|s| s.font_size)
                 .unwrap_or(txt.font_size);
+            let mut text_opts = options;
+            if txt.pseudo_localization {
+                text_opts.pseudo_localization = true;
+            }
             let fitted = measure_and_fit_rich_text(
                 &txt.text,
                 font_size,
                 target.node.resolved_direction,
                 Some(bounds.width()),
                 Some(bounds.height()),
-                &options,
+                &text_opts,
                 target.ctx.text_measurer,
             );
             (
