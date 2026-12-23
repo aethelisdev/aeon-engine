@@ -254,6 +254,25 @@ fn emit_locale_stats(col: &mut UiScope<'_>, theme_loc: &UiThemeLocEditorState) {
     );
 }
 
+const MAX_LOCALE_PREVIEW_ROWS: usize = 4;
+
+fn emit_locale_preview(col: &mut UiScope<'_>, theme_loc: &UiThemeLocEditorState) {
+    theme_loc
+        .locale
+        .entries
+        .iter()
+        .take(MAX_LOCALE_PREVIEW_ROWS)
+        .for_each(|(key, val)| {
+            label_text(
+                col,
+                "UiLocaleEntry",
+                StackString::<96>::from_args(format_args!("{key} = {val}")).as_str(),
+                10.0,
+                Color::rgba(0.66, 0.74, 0.80, 0.90),
+            );
+        });
+}
+
 fn emit_tokens_loc_column(row: &mut UiScope<'_>, theme_loc: &UiThemeLocEditorState) {
     row.container_named(
         "UiTokensLocCol",
@@ -274,6 +293,7 @@ fn emit_tokens_loc_column(row: &mut UiScope<'_>, theme_loc: &UiThemeLocEditorSta
             );
             emit_theme_stats(col, theme_loc);
             emit_locale_stats(col, theme_loc);
+            emit_locale_preview(col, theme_loc);
         },
     );
 }
