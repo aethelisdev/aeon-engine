@@ -6,16 +6,12 @@
 //! and checksummed framed Live Device Push transport contracts.
 
 use ae_plugin_api::UiRect;
+pub use ae_ui_core::live_push::{
+    LIVE_PUSH_MAGIC, LIVE_PUSH_VERSION, UiLivePushPayload, decode_live_push_frame,
+    encode_live_push_frame,
+};
 use ae_ui_reactive::localization::{UiTextDirection, detect_base_direction};
 use serde::{Deserialize, Serialize};
-
-/// Magic prefix identifying framed Live Device Push packets (`AETP`).
-pub const LIVE_PUSH_MAGIC: [u8; 4] = *b"AETP";
-
-/// Current wire version for [`encode_live_push_frame`].
-pub const LIVE_PUSH_VERSION: u32 = 1;
-
-const LIVE_PUSH_HEADER_BYTES: usize = 16;
 
 /// Single-axis responsive sizing constraint matching authoring inspectors (`Fixed`/`Hug`/`Fill`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -271,57 +267,6 @@ pub fn evaluate_locale_overflow(
     }
 }
 
-/// Framed Live Device Push packet sent over host-provided USB or TCP/LAN transports.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UiLivePushPayload {
-    /// Monotonic hot-reload revision number.
-    pub revision: u64,
-    /// Target virtual UI asset path (e.g. `"Content/ui/hud.aeuitree"`).
-    pub virtual_path: String,
-    /// UTF-8 JSON/text asset payload body.
-    pub body_json: String,
-}
-
-/// Encodes `payload` into a checksummed `AETP` binary wire frame (`16B` header + UTF-8 JSON).
-pub fn encode_live_push_frame(payload: &UiLivePushPayload) -> Result<Vec<u8>, String> {
-    let json = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
-    let len = u32::try_from(json.len()).map_err(|_| "Live push payload exceeds u32 max")?;
-    let hash = fnv1a_32(&json);
-    let mut out = Vec::with_capacity(LIVE_PUSH_HEADER_BYTES + json.len());
-    out.extend_from_slice(&LIVE_PUSH_MAGIC);
-    out.extend_from_slice(&LIVE_PUSH_VERSION.to_le_bytes());
-    out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(&hash.to_le_bytes());
-    out.extend_from_slice(&json);
-    Ok(out)
-}
-
-/// Validates and decodes an `AETP` binary wire frame back into [`UiLivePushPayload`].
-pub fn decode_live_push_frame(bytes: &[u8]) -> Result<UiLivePushPayload, String> {
-    if bytes.len() < LIVE_PUSH_HEADER_BYTES {
-        return Err("Live push frame shorter than 16-byte header".to_string());
-    }
-    if bytes[0..4] != LIVE_PUSH_MAGIC {
-        return Err("Invalid live push frame magic".to_string());
-    }
-    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-    if version != LIVE_PUSH_VERSION {
-        return Err(format!("Unsupported live push frame version {version}"));
-    }
-    let len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
-    let expected_hash = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
-    let body = bytes
-        .get(LIVE_PUSH_HEADER_BYTES..LIVE_PUSH_HEADER_BYTES + len)
-        .ok_or_else(|| "Truncated live push frame payload".to_string())?;
-    if bytes.len() != LIVE_PUSH_HEADER_BYTES + len {
-        return Err("Trailing bytes in live push frame".to_string());
-    }
-    if fnv1a_32(body) != expected_hash {
-        return Err("Live push frame checksum mismatch".to_string());
-    }
-    serde_json::from_slice(body).map_err(|e| e.to_string())
-}
-
 /// Transport-agnostic sink injected by `ae_editor_app` for LAN/USB live UI preview pushes.
 pub trait LivePushTransport {
     /// Sends one encoded `AETP` frame to the connected device target.
@@ -341,13 +286,4 @@ impl LivePushTransport for LoopbackLivePushTransport {
         self.received_frames.push(frame.to_vec());
         Ok(())
     }
-}
-
-fn fnv1a_32(bytes: &[u8]) -> u32 {
-    let mut hash = 0x811c_9dc5u32;
-    for &b in bytes {
-        hash ^= b as u32;
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    hash
 }

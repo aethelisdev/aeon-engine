@@ -10,7 +10,8 @@ use crate::editors::{
 };
 use crate::layout_ops::UiResizeHandle;
 use crate::preview::{
-    MockViewModelPreview, UiFlowPrototypeState, UiTemplateCatalogState, UiTextDiffReport,
+    MockViewModelPreview, UiDpiScaleCurve, UiDpiScalePoint, UiFlowPrototypeState,
+    UiPseudoStateLock, UiSizingMode, UiTemplateCatalogState, UiTextDiffReport,
 };
 use crate::snapping::SnapGuideLine;
 use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
@@ -148,6 +149,14 @@ pub struct UiDesignerState {
     pub rotate_drag: Option<UiRotateDragState>,
     /// Live magnetic alignment guide lines emitted while dragging with smart snap enabled.
     pub active_snap_guides: Vec<SnapGuideLine>,
+    /// Whether the CPU overdraw heatmap grid overlay is drawn on the virtual canvas.
+    pub show_overdraw_heatmap: bool,
+    /// Active single-axis sizing mode preview (`Fixed` / `Hug` / `Fill`).
+    pub sizing_mode_preview: UiSizingMode,
+    /// Forced widget pseudo-state preview lock (`None` / `Hover` / `Pressed` / `Focused` / `Disabled`).
+    pub pseudo_state_lock: UiPseudoStateLock,
+    /// Piecewise-linear DPI scale curve evaluated against the active canvas width.
+    pub dpi_scale_curve: UiDpiScaleCurve,
 }
 
 impl Default for UiDesignerState {
@@ -191,6 +200,23 @@ impl Default for UiDesignerState {
             resize_drag: None,
             rotate_drag: None,
             active_snap_guides: Vec::new(),
+            show_overdraw_heatmap: false,
+            sizing_mode_preview: UiSizingMode::Fixed(160.0),
+            pseudo_state_lock: UiPseudoStateLock::None,
+            dpi_scale_curve: UiDpiScaleCurve::from_points(&[
+                UiDpiScalePoint {
+                    width_px: 1280.0,
+                    scale: 0.75,
+                },
+                UiDpiScalePoint {
+                    width_px: 1920.0,
+                    scale: 1.0,
+                },
+                UiDpiScalePoint {
+                    width_px: 3840.0,
+                    scale: 1.5,
+                },
+            ]),
         }
     }
 }
