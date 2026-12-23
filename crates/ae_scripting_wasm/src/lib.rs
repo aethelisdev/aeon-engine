@@ -17,6 +17,8 @@ pub mod toolchain;
 pub mod types;
 pub mod wasm_sections;
 #[cfg(feature = "backend-wasmi")]
+pub mod wasm_widget;
+#[cfg(feature = "backend-wasmi")]
 pub mod wasmi_backend;
 #[cfg(feature = "backend-wasmtime")]
 pub mod wasmtime_backend;
@@ -34,6 +36,8 @@ mod tests;
 mod ui_parity_edge_tests;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(all(test, feature = "backend-wasmi"))]
+mod wasm_widget_tests;
 
 pub use abi_contract::{
     AEON_IMPORT_MODULE, EXPORT_APPLY_PROPERTY, EXPORT_DESCRIBE_PROPERTIES,
@@ -68,6 +72,11 @@ pub use types::{
     WasmTrapReport, WasmVmPreference,
 };
 pub use wasm_sections::WasmDebugNames;
+#[cfg(feature = "backend-wasmi")]
+pub use wasm_widget::{
+    EXPORT_UI_WIDGET_ON_EVENT, EXPORT_UI_WIDGET_RENDER_PATCH, EXPORT_UI_WIDGET_RESTORE_STATE,
+    EXPORT_UI_WIDGET_SAVE_STATE, WasmWidgetError, WasmWidgetHost,
+};
 #[cfg(feature = "backend-wasmi")]
 pub use wasmi_backend::WasmiBackend;
 #[cfg(feature = "backend-wasmtime")]
