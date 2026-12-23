@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! End-to-end verification for [`UnifiedRuntimeUiPass`] driving [`UnifiedUiRenderer`] directly
+//! from ECS [`UiCanvas`] trees across empty, collapsed, and populated worlds.
+
+#[path = "support/gpu.rs"]
+mod gpu;
+
+use ae_ecs::World;
+use ae_plugin_api::{Parent, UiCanvas, UiElement, UiPanel};
+use ae_ui::core::UiQualityTier;
+use ae_ui::{RuntimeUiRenderTarget, UnifiedRuntimeUiPass, world_has_ui_canvas};
+use gpu::{OffscreenTarget, pixel_at, try_create_headless_gpu};
+
+#[test]
+fn runtime_ui_pass_renders_ecs_canvas_and_skips_empty_or_collapsed_targets() {
+    let Some(gpu) = try_create_headless_gpu() else {
+        return;
+    };
+    let mut pass = UnifiedRuntimeUiPass::new(&gpu.device, &gpu.queue);
+    let target = OffscreenTarget::new(&gpu.device, 128, 128);
+
+    // 1. Empty world without UiCanvas returns Ok(None) cleanly.
+    let mut world = World::new();
+    assert!(!world_has_ui_canvas(&world));
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let empty_res = pass
+        .render_world(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc,
+            &world,
+            RuntimeUiRenderTarget {
+                color_view: &target.view,
+                color_texture: Some(&target.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                target_size: [128, 128],
+                logical_size: [128.0, 128.0],
+                scale_factor: 1.0,
+                quality_tier: UiQualityTier::High,
+            },
+        )
+        .expect("empty world ok");
+    assert!(empty_res.is_none());
+    gpu.queue.submit(Some(enc.finish()));
+
+    // 2. Spawn a UiCanvas root with a red full-coverage UiPanel child.
+    let full = UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]);
+    let canvas_ent = world.spawn((UiCanvas::default(), full));
+    let _panel_ent = world.spawn((
+        Parent(canvas_ent),
+        full,
+        UiPanel {
+            background_color: [1.0, 0.0, 0.0, 1.0],
+            ..UiPanel::default()
+        },
+    ));
+    assert!(world_has_ui_canvas(&world));
+
+    // Collapsed 0x0 target returns Ok(None) safely.
+    let mut enc0 = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let zero_res = pass
+        .render_world(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc0,
+            &world,
+            RuntimeUiRenderTarget {
+                color_view: &target.view,
+                color_texture: Some(&target.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                target_size: [0, 0],
+                logical_size: [0.0, 0.0],
+                scale_factor: 1.0,
+                quality_tier: UiQualityTier::High,
+            },
+        )
+        .expect("zero target ok");
+    assert!(zero_res.is_none());
+    gpu.queue.submit(Some(enc0.finish()));
+
+    // Full render draws the red panel onto the offscreen target via UnifiedUiRenderer.
+    let mut enc1 = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let report = pass
+        .render_world(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc1,
+            &world,
+            RuntimeUiRenderTarget {
+                color_view: &target.view,
+                color_texture: Some(&target.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                target_size: [128, 128],
+                logical_size: [128.0, 128.0],
+                scale_factor: 1.0,
+                quality_tier: UiQualityTier::High,
+            },
+        )
+        .expect("render ok")
+        .expect("non-empty report");
+    gpu.queue.submit(Some(enc1.finish()));
+    assert!(report.batch_count > 0);
+    assert!(pass.last_report().is_some());
+
+    let pixels = target.read_pixels(&gpu.device, &gpu.queue);
+    let center = pixel_at(&pixels, 128, 64, 64);
+    assert!(center[0] > 220 && center[1] < 20 && center[2] < 20);
+}
