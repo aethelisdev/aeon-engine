@@ -194,6 +194,8 @@ fn draw_stream_evaluates_button_states_controls_and_glyph_reduce_motion() {
             reduce_motion: true,
             image_extents: None,
             icon_textures: None,
+            particle_pools: None,
+            max_particles_budget: 1024,
         },
     );
 

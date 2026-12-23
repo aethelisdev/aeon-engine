@@ -12,6 +12,9 @@ use super::emitters::{
     EmitScratch, NodeEmitTarget, emit_button, emit_checkbox, emit_image, emit_panel,
     emit_progress_bar, emit_slider, emit_text_or_input,
 };
+use super::surface_emit::{
+    ParticleEmitSpec, emit_particle_pool, emit_render_target_surface, fetch_retained_layer,
+};
 use super::types::{
     CURRENT_DRAW_STREAM_VERSION, ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream,
     canonicalize_f32, canonicalize_rect, canonicalize_render_transform,
@@ -25,6 +28,7 @@ use ae_plugin_api::{
 };
 use ae_ui_core::contract::UiResolvedWidgetStyle;
 use ae_ui_core::layout_solver::{SolvedCanvasLayout, SolvedNodeLayout};
+use ae_ui_core::particles::UiParticlePool;
 use ae_ui_core::traits::UiTextMeasurer;
 use std::collections::BTreeMap;
 
@@ -44,6 +48,10 @@ pub struct UiDrawStreamContext<'a> {
     pub image_extents: Option<&'a BTreeMap<u64, [f32; 2]>>,
     /// Optional inline icon texture handle IDs keyed by `[icon:asset_key]` identifiers.
     pub icon_textures: Option<&'a BTreeMap<String, u64>>,
+    /// Optional pre-stepped deterministic UI particle pools keyed by emitter entity.
+    pub particle_pools: Option<&'a BTreeMap<Entity, &'a UiParticlePool>>,
+    /// Maximum total UI particles emitted across this canvas (`UiQualityProfile::ui_particles_max_count`).
+    pub max_particles_budget: u32,
 }
 
 impl<'a> UiDrawStreamContext<'a> {
@@ -58,6 +66,8 @@ impl<'a> UiDrawStreamContext<'a> {
             reduce_motion: false,
             image_extents: None,
             icon_textures: None,
+            particle_pools: None,
+            max_particles_budget: 1024,
         }
     }
 }
@@ -125,9 +135,18 @@ pub fn build_resolved_draw_stream(
         ctx,
     };
     let mut scratch = EmitScratch::default();
+    let mut remaining_particles = ctx.max_particles_budget;
     if let Some(roots) = children_map.get(&None) {
         for &(z_index, _, node) in roots {
-            emit_node_subtree(&env, node, z_index, 1.0, &mut stream, &mut scratch);
+            emit_node_subtree(
+                &env,
+                node,
+                z_index,
+                1.0,
+                &mut remaining_particles,
+                &mut stream,
+                &mut scratch,
+            );
         }
     }
 
@@ -145,6 +164,7 @@ fn emit_node_subtree(
     node: &SolvedNodeLayout,
     z_index: i32,
     isolated_alpha_scale: f32,
+    remaining_particles: &mut u32,
     stream: &mut ResolvedUiDrawStream,
     scratch: &mut EmitScratch,
 ) {
@@ -226,6 +246,16 @@ fn emit_node_subtree(
         style,
         ctx: env.ctx,
     };
+    let retained = fetch_retained_layer(world, node.entity);
+    if let Some(layer) = retained {
+        stream.items.push(ResolvedUiDrawItem::PushRetainedLayer {
+            node_bits,
+            cache_key: layer.cache_key,
+            bounds: canonicalize_rect(node.rect),
+            force_dirty: layer.dirty,
+            render_every_n_frames: layer.render_every_n_frames,
+        });
+    }
     let shader_effect = fetch_shader_effect(world, node.entity);
     if let Some(effect) = shader_effect {
         stream.items.push(ResolvedUiDrawItem::PushShaderEffect {
@@ -234,7 +264,7 @@ fn emit_node_subtree(
             effect,
         });
     }
-    emit_node_body(&target, stream, scratch);
+    emit_node_body(&target, remaining_particles, stream, scratch);
 
     if let Some(children) = env.children_map.get(&Some(node_bits)) {
         for &(child_z, _, child_node) in children {
@@ -243,6 +273,7 @@ fn emit_node_subtree(
                 child_node,
                 child_z,
                 next_isolated_scale,
+                remaining_particles,
                 stream,
                 scratch,
             );
@@ -251,6 +282,9 @@ fn emit_node_subtree(
 
     if shader_effect.is_some() {
         stream.items.push(ResolvedUiDrawItem::PopShaderEffect);
+    }
+    if retained.is_some() {
+        stream.items.push(ResolvedUiDrawItem::PopRetainedLayer);
     }
     if mask.is_some() {
         stream.items.push(ResolvedUiDrawItem::PopClip);
@@ -262,6 +296,7 @@ fn emit_node_subtree(
 
 fn emit_node_body(
     target: &NodeEmitTarget<'_>,
+    remaining_particles: &mut u32,
     stream: &mut ResolvedUiDrawStream,
     scratch: &mut EmitScratch,
 ) {
@@ -292,6 +327,15 @@ fn emit_node_body(
         promote_panel_quad_to_gradient(panel_start, grad, stream);
     }
     emit_image(target, stream, &mut scratch.quads);
+    emit_render_target_surface(
+        world,
+        entity,
+        target.guid,
+        target.z_index,
+        target.node.rect,
+        target.alpha,
+        stream,
+    );
     emit_vector_canvas(
         world,
         entity,
@@ -314,6 +358,18 @@ fn emit_node_body(
     if let Some(grad) = node_gradient.as_ref() {
         promote_text_runs_to_gradient(text_start, grad, stream);
     }
+    emit_particle_pool(
+        ParticleEmitSpec {
+            world,
+            entity,
+            guid: target.guid,
+            z_index: target.z_index,
+            alpha: target.alpha,
+            pools: target.ctx.particle_pools,
+        },
+        remaining_particles,
+        stream,
+    );
     emit_box_shadows(
         world,
         BoxShadowEmitSpec {

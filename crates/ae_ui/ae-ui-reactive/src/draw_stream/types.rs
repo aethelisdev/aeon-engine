@@ -423,6 +423,40 @@ pub enum ResolvedUiDrawItem {
     },
     /// Closes the matching [`Self::PushShaderEffect`] scope and composites its output.
     PopShaderEffect,
+    /// Displays an externally owned GPU texture (`3D` preview render target or decoded video).
+    RenderTargetSurface {
+        /// Owning ECS entity raw bits.
+        node_bits: u64,
+        /// Optional persistent [`EntityGuid`] attached to the entity.
+        guid: Option<EntityGuid>,
+        /// Effective local painter `z_index`.
+        z_index: i32,
+        /// Aspect-fitted destination bounds in canvas logical coordinates.
+        rect: UiRect,
+        /// Aspect-fitted (and optionally Y-flipped) normalized UV coordinates.
+        uv: UiRect,
+        /// External texture handle registered in `UiTextureRegistry`.
+        texture_id: u64,
+        /// Linear RGBA tint modulated by ancestor opacity.
+        tint: [f32; 4],
+        /// Optional rounded-rectangle corner radius in logical pixels.
+        corner_radius: f32,
+    },
+    /// Opens an offscreen cached retained-layer subtree (`U4.2c`).
+    PushRetainedLayer {
+        /// Owning ECS entity raw bits keying the GPU cache entry.
+        node_bits: u64,
+        /// Optional domain salt folded into cache fingerprinting.
+        cache_key: u64,
+        /// Element logical bounds defining cached surface framing.
+        bounds: UiRect,
+        /// Explicitly invalidates the cached surface for this frame.
+        force_dirty: bool,
+        /// Throttle interval in frames (`0` = only when dirty/changed, `1` = every frame).
+        render_every_n_frames: u32,
+    },
+    /// Closes the matching [`Self::PushRetainedLayer`] scope and composites the cached surface.
+    PopRetainedLayer,
 }
 
 /// Complete, canonical, deterministic draw command stream emitted for a single `UiCanvas`.

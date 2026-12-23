@@ -278,6 +278,54 @@ fn draw_paint_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: 
             },
         ) => na == nb && rect_approx_eq(*ba, *bb, eps) && shader_effect_matches(*ea, *eb, eps),
         (ResolvedUiDrawItem::PopShaderEffect, ResolvedUiDrawItem::PopShaderEffect) => true,
+        (
+            ResolvedUiDrawItem::RenderTargetSurface {
+                node_bits: na,
+                guid: ga,
+                z_index: za,
+                rect: ra,
+                uv: ua,
+                texture_id: ta,
+                tint: tca,
+                corner_radius: ca,
+            },
+            ResolvedUiDrawItem::RenderTargetSurface {
+                node_bits: nb,
+                guid: gb,
+                z_index: zb,
+                rect: rb,
+                uv: ub,
+                texture_id: tb,
+                tint: tcb,
+                corner_radius: cb,
+            },
+        ) => {
+            na == nb
+                && ga == gb
+                && za == zb
+                && rect_approx_eq(*ra, *rb, eps)
+                && rect_approx_eq(*ua, *ub, eps)
+                && ta == tb
+                && rgba_approx_eq(*tca, *tcb, eps)
+                && approx_eq(*ca, *cb, eps)
+        }
+        (
+            ResolvedUiDrawItem::PushRetainedLayer {
+                node_bits: na,
+                cache_key: ka,
+                bounds: ba,
+                force_dirty: da,
+                render_every_n_frames: fa,
+            },
+            ResolvedUiDrawItem::PushRetainedLayer {
+                node_bits: nb,
+                cache_key: kb,
+                bounds: bb,
+                force_dirty: db,
+                render_every_n_frames: fb,
+            },
+        ) => na == nb && ka == kb && rect_approx_eq(*ba, *bb, eps) && da == db && fa == fb,
+        (ResolvedUiDrawItem::PopRetainedLayer, ResolvedUiDrawItem::PopRetainedLayer) => true,
         _ => false,
     }
 }

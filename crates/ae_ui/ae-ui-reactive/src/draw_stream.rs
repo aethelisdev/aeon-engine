@@ -10,6 +10,7 @@
 pub mod builder;
 mod effects_emit;
 pub mod emitters;
+mod surface_emit;
 pub mod types;
 
 pub use builder::{UiDrawStreamContext, build_resolved_draw_stream};
