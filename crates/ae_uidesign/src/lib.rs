@@ -8,9 +8,11 @@
 //! visual anchor guides, grid snapping, and interactive drag-and-drop.
 
 pub mod anchors;
+pub mod breakpoints;
 pub mod layout_ops;
 pub mod nine_slice;
 pub mod outliner;
+pub mod preview_overrides;
 pub mod snapping;
 pub mod spawning;
 pub mod state;
@@ -18,12 +20,16 @@ pub mod state;
 mod tests;
 #[cfg(test)]
 mod tests_layout_tools;
+#[cfg(test)]
+mod tests_u52;
 pub mod types;
+pub mod wcag;
 
 pub use anchors::{
     anchors_to_corners, anchors_to_corners_at, corners_to_anchors, set_pivot_keep_rect,
     translate_element_by,
 };
+pub use breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
 pub use layout_ops::{
     UiAlignOp, UiDistributeOp, UiResizeHandle, apply_resize_handle_delta, compute_align_updates,
     compute_distribute_updates, rotate_deg_delta,
@@ -35,6 +41,10 @@ pub use nine_slice::{
 pub use outliner::{
     UiOutlinerRow, collect_ui_outliner_rows, detect_ui_element_kind, matches_outliner_query,
 };
+pub use preview_overrides::{
+    MockViewModelPreview, TemplatePreviewSnapshot, apply_instance_override_and_preserve,
+    inspect_template_instance_preview,
+};
 pub use snapping::{
     MeasureArrow, RulerTick, SnapAxis, SnapGuideLine, SnapResult, compute_alt_measure_arrows,
     compute_ruler_ticks, compute_smart_snap,
@@ -42,3 +52,8 @@ pub use snapping::{
 pub use spawning::spawn_ui_element;
 pub use state::{UiDesignerContext, UiDesignerState, capture_drag_start};
 pub use types::{CanvasAspectRatio, UiDesignerAction, UiDragState, UiElementType};
+pub use wcag::{
+    DEFAULT_CANVAS_BACKDROP_RGB, DEFAULT_MIN_TOUCH_TARGET_PX, UiA11yIssue, UiA11yIssueKind,
+    WCAG_AA_LARGE_RATIO, WCAG_AA_NORMAL_RATIO, WCAG_AAA_RATIO, WcagLevel, audit_ui_accessibility,
+    blend_over_rgb, classify_contrast, contrast_ratio, relative_luminance,
+};

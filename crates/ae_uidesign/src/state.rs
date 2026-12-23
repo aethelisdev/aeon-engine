@@ -3,6 +3,8 @@
 
 //! Persistent Editor State and Session Context for the UI Designer.
 
+use crate::breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
+use crate::preview_overrides::MockViewModelPreview;
 use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::UiElement;
@@ -15,6 +17,14 @@ use std::collections::BTreeSet;
 pub struct UiDesignerState {
     /// Active target resolution aspect ratio preset.
     pub aspect_ratio: CanvasAspectRatio,
+    /// Optional responsive device breakpoint overriding [`Self::aspect_ratio`] dimensions.
+    pub active_breakpoint: Option<UiBreakpointPreset>,
+    /// Whether SafeArea insets and foldable hinge exclusion overlays are rendered.
+    pub show_safe_area_guides: bool,
+    /// Whether the right-hand WCAG accessibility & contrast auditor pane is visible.
+    pub show_audit_pane: bool,
+    /// Design-time Mock ViewModel override state for binding previews.
+    pub mock_vm: MockViewModelPreview,
     /// Viewport zoom scale factor (default = 1.0).
     pub zoom: f32,
     /// 2D pan offset in pixels.
@@ -53,6 +63,10 @@ impl Default for UiDesignerState {
     fn default() -> Self {
         Self {
             aspect_ratio: CanvasAspectRatio::Ratio16x9,
+            active_breakpoint: None,
+            show_safe_area_guides: true,
+            show_audit_pane: false,
+            mock_vm: MockViewModelPreview::default(),
             zoom: 1.0,
             pan_offset: [0.0, 0.0],
             snap_grid: Some(8.0),
@@ -153,6 +167,13 @@ impl UiDesignerState {
     /// Clears the active drag state and returns its pre-drag snapshots if one was active.
     pub fn take_drag_state(&mut self) -> Option<UiDragState> {
         self.drag_state.take()
+    }
+
+    /// Returns the authoritative logical canvas dimensions `[width, height]` accounting for any
+    /// active responsive [`UiBreakpointPreset`] override.
+    #[must_use]
+    pub fn canvas_resolution(&self) -> [f32; 2] {
+        resolve_active_canvas_size(self.aspect_ratio, self.active_breakpoint)
     }
 }
 
