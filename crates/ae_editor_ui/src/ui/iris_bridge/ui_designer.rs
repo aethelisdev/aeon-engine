@@ -8,6 +8,7 @@
 
 pub mod canvas;
 pub mod layout_actions;
+pub mod nine_slice_editor;
 pub mod outliner;
 pub mod panel;
 pub mod popups;

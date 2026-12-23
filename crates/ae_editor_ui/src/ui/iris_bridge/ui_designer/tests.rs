@@ -563,3 +563,81 @@ fn test_ui_outliner_lock_visibility_and_multi_drag_undo_commit() {
         [60.0, 40.0]
     );
 }
+
+#[test]
+fn test_nine_slice_editor_renders_four_edges_and_resets_with_undo_commit() {
+    use super::nine_slice_editor::make_nine_slice_edge_tag;
+    use ae_uidesign::NineSliceEdge;
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let mut world = ae_ecs::World::new();
+    let img_ent = world.spawn((
+        UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 20.0], [160.0, 80.0]),
+        ae_plugin_api::UiImage {
+            slice_mode: ae_plugin_api::UiSliceMode::NineSlice,
+            slice_border: [12.0, 10.0, 14.0, 8.0],
+            ..Default::default()
+        },
+    ));
+    let mut state = UiDesignerState::default();
+    let mut designer = UiDesignerPanelState::default();
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+    let panel_rect = Rect::new(0.0, 0.0, 1200.0, 800.0);
+
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[img_ent],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    for edge in NineSliceEdge::ALL {
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.tag == make_nine_slice_edge_tag(edge)),
+            "Expected draggable handle for edge {edge:?}"
+        );
+    }
+
+    // Clicking Reset Borders emits an undoable CommitComponentModify("UiImage") diff.
+    let _ = tree.clear_children(root);
+    tree.event_state.frame_clicked_tag =
+        Some(UiTag::from_str("ui_designer.nine_slice.reset").raw());
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[img_ent],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    let actions: Vec<EngineUiAction> = bus.drain().collect();
+    let commit = actions.iter().find_map(|a| match a {
+        EngineUiAction::CommitComponentModify(e, "UiImage", old_b, new_b) if *e == img_ent => {
+            Some((
+                postcard::from_bytes::<ae_plugin_api::UiImage>(old_b).ok()?,
+                postcard::from_bytes::<ae_plugin_api::UiImage>(new_b).ok()?,
+            ))
+        }
+        _ => None,
+    });
+    let (old_img, new_img) =
+        commit.expect("Reset Borders must emit CommitComponentModify(UiImage)");
+    assert_eq!(old_img.slice_border, [12.0, 10.0, 14.0, 8.0]);
+    assert_eq!(new_img.slice_border, [0.0; 4]);
+}

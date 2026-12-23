@@ -446,6 +446,7 @@ mod tests {
         let mut world = ae_ecs::World::new();
         let entity = world.spawn((ae_plugin_api::UiImage {
             slice_mode: ae_ui::UiSliceMode::NineSlice,
+            slice_border: [0.0; 4],
             ..Default::default()
         },));
 

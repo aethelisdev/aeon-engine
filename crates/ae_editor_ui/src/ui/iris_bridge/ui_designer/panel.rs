@@ -9,6 +9,7 @@
 
 use super::canvas::build_designer_canvas;
 use super::layout_actions::build_layout_action_strip;
+use super::nine_slice_editor::build_nine_slice_editor_panel;
 use super::outliner::build_ui_outliner_panel;
 use super::popups::build_add_element_popup;
 use super::toolbar::build_designer_toolbar;
@@ -54,6 +55,7 @@ pub fn build_ui_designer_panel(
             build_ui_outliner_panel(body, world, selected, state, designer, action_bus, notifier);
             designer.last_transform =
                 build_designer_canvas(body, world, selected, state, action_bus, notifier);
+            build_nine_slice_editor_panel(body, world, selected, state, action_bus, notifier);
         },
     );
     build_ui_designer_overlays(scope, action_bus, notifier);
