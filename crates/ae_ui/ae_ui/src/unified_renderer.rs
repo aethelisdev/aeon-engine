@@ -11,6 +11,8 @@ pub mod frame_snapshot;
 mod glyph_atlas_host;
 pub mod glyph_cache;
 mod gpu_helpers;
+pub mod gpu_profiler;
+pub mod image_compare;
 pub mod layer_composite;
 mod layer_composite_gpu;
 mod layer_plan_ops;
@@ -40,6 +42,11 @@ pub use glyph_cache::{
     UiGlyphCacheConfig, UiGlyphCacheStats, UiGlyphQuad, UiGlyphRenderMode, UiInlineIconPlacement,
     select_glyph_render_mode,
 };
+pub use gpu_profiler::{
+    DEFAULT_MAX_PROFILED_PASSES, UiBudgetFrameSample, UiBudgetThresholds, UiBudgetWarning,
+    UiBudgetWarningKind, UiGpuTimestampProfiler, compute_elapsed_ms, evaluate_ui_budget,
+};
+pub use image_compare::{ImageCompareError, ImageDiffReport, compare_rgba8_images};
 pub use layer_composite::{
     LayerCompositeHost, UiCompositeSource, UiLayerCompositeJob, UiLayerDropShadow,
     UiLayerFilterState,

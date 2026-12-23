@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Optional `wgpu::QuerySet` GPU timestamp profiler and `UiQualityTier`-aware frame budget
+//! warning evaluator for runtime UI rendering.
+//!
+//! Gracefully becomes a no-op when the active GPU adapter does not advertise
+//! [`wgpu::Features::TIMESTAMP_QUERY`], ensuring headless software renderers and mobile drivers
+//! never panic.
+
+use ae_ui_core::{UiQualityProfile, UiQualityTier};
+
+/// Default maximum timestamped render passes tracked within one UI frame.
+pub const DEFAULT_MAX_PROFILED_PASSES: u32 = 32;
+
+/// Converts two GPU timestamp ticks and `timestamp_period_ns` into elapsed milliseconds.
+///
+/// Returns `0.0` safely when `end_tick < start_tick` or `timestamp_period_ns` is non-finite /
+/// non-positive.
+#[must_use]
+pub fn compute_elapsed_ms(start_tick: u64, end_tick: u64, timestamp_period_ns: f32) -> f64 {
+    if !timestamp_period_ns.is_finite() || timestamp_period_ns <= 0.0 || end_tick < start_tick {
+        return 0.0;
+    }
+    let delta_ticks = end_tick - start_tick;
+    (delta_ticks as f64) * f64::from(timestamp_period_ns) * 1e-6
+}
+
+/// Optional GPU pass timestamp query host backed by `wgpu::QuerySet` when supported.
+pub struct UiGpuTimestampProfiler {
+    query_set: Option<wgpu::QuerySet>,
+    resolve_buffer: Option<wgpu::Buffer>,
+    timestamp_period_ns: f32,
+    max_passes: u32,
+    used_passes: u32,
+    pass_labels: Vec<&'static str>,
+}
+
+impl UiGpuTimestampProfiler {
+    /// Initializes a timestamp profiler matching `device` feature support.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, max_passes: u32) -> Self {
+        let clamped_passes = max_passes.max(1);
+        let supported = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        if !supported {
+            return Self {
+                query_set: None,
+                resolve_buffer: None,
+                timestamp_period_ns: 0.0,
+                max_passes: clamped_passes,
+                used_passes: 0,
+                pass_labels: Vec::new(),
+            };
+        }
+        let query_count = clamped_passes.saturating_mul(2);
+        let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("ae_ui_timestamp_query_set"),
+            ty: wgpu::QueryType::Timestamp,
+            count: query_count,
+        });
+        let resolve_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ae_ui_timestamp_resolve"),
+            size: u64::from(query_count) * 8,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        Self {
+            query_set: Some(query_set),
+            resolve_buffer: Some(resolve_buffer),
+            timestamp_period_ns: queue.get_timestamp_period(),
+            max_passes: clamped_passes,
+            used_passes: 0,
+            pass_labels: Vec::with_capacity(clamped_passes as usize),
+        }
+    }
+
+    /// Returns `true` when hardware timestamp queries are active on the bound device.
+    #[must_use]
+    pub const fn is_supported(&self) -> bool {
+        self.query_set.is_some()
+    }
+
+    /// Returns the adapter's nanosecond duration per timestamp tick.
+    #[must_use]
+    pub const fn timestamp_period_ns(&self) -> f32 {
+        self.timestamp_period_ns
+    }
+
+    /// Returns labels recorded during the active frame.
+    #[must_use]
+    pub fn pass_labels(&self) -> &[&'static str] {
+        &self.pass_labels
+    }
+
+    /// Clears per-frame pass counters and labels without reallocating GPU resources.
+    pub fn reset_frame(&mut self) {
+        self.used_passes = 0;
+        self.pass_labels.clear();
+    }
+
+    /// Writes a pass-start timestamp into the next query slot if supported and within capacity.
+    ///
+    /// Returns the pass slot index to pass into [`Self::end_pass`], or `None` when disabled/full.
+    pub fn begin_pass(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        label: &'static str,
+    ) -> Option<u32> {
+        let query_set = self.query_set.as_ref()?;
+        if self.used_passes >= self.max_passes {
+            return None;
+        }
+        let slot = self.used_passes;
+        self.used_passes += 1;
+        self.pass_labels.push(label);
+        encoder.write_timestamp(query_set, slot * 2);
+        Some(slot)
+    }
+
+    /// Writes the matching pass-end timestamp for `slot`.
+    pub fn end_pass(&self, encoder: &mut wgpu::CommandEncoder, slot: u32) {
+        if let Some(query_set) = self.query_set.as_ref()
+            && slot < self.used_passes
+        {
+            encoder.write_timestamp(query_set, slot * 2 + 1);
+        }
+    }
+
+    /// Resolves all recorded timestamp pairs into the internal resolve buffer.
+    pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
+        if let (Some(query_set), Some(resolve_buffer)) =
+            (self.query_set.as_ref(), self.resolve_buffer.as_ref())
+            && self.used_passes > 0
+        {
+            encoder.resolve_query_set(query_set, 0..self.used_passes * 2, resolve_buffer, 0);
+        }
+    }
+}
+
+/// Frame budget ceilings enforced for one [`UiQualityTier`].
+///
+/// Reuses [`UiQualityProfile::screen_preload_vram_budget_bytes`] so VRAM limits live in one
+/// authoritative definition.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiBudgetThresholds {
+    /// Quality tier associated with these ceilings.
+    pub tier: UiQualityTier,
+    /// Maximum allowed GPU UI frame duration in milliseconds.
+    pub max_gpu_frame_ms: f64,
+    /// Maximum allowed UI draw calls per frame.
+    pub max_draw_calls: u32,
+    /// Maximum tolerated glyph atlas evictions within a single frame.
+    pub max_atlas_evictions_per_frame: u32,
+    /// Maximum allowed UI VRAM budget in bytes.
+    pub max_vram_bytes: u64,
+}
+
+impl UiBudgetThresholds {
+    /// Returns deterministic built-in budget thresholds for `tier`.
+    #[must_use]
+    pub const fn default_for(tier: UiQualityTier) -> Self {
+        let vram = UiQualityProfile::default_for(tier).screen_preload_vram_budget_bytes;
+        match tier {
+            UiQualityTier::Low => Self {
+                tier,
+                max_gpu_frame_ms: 2.5,
+                max_draw_calls: 24,
+                max_atlas_evictions_per_frame: 4,
+                max_vram_bytes: vram,
+            },
+            UiQualityTier::Medium => Self {
+                tier,
+                max_gpu_frame_ms: 4.0,
+                max_draw_calls: 64,
+                max_atlas_evictions_per_frame: 8,
+                max_vram_bytes: vram,
+            },
+            UiQualityTier::High => Self {
+                tier,
+                max_gpu_frame_ms: 6.0,
+                max_draw_calls: 128,
+                max_atlas_evictions_per_frame: 16,
+                max_vram_bytes: vram,
+            },
+            UiQualityTier::Ultra => Self {
+                tier,
+                max_gpu_frame_ms: 8.0,
+                max_draw_calls: 256,
+                max_atlas_evictions_per_frame: 32,
+                max_vram_bytes: vram,
+            },
+        }
+    }
+}
+
+/// Measured per-frame UI performance counters fed into [`evaluate_ui_budget`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiBudgetFrameSample {
+    /// Active quality tier during measurement.
+    pub tier: UiQualityTier,
+    /// Measured GPU execution time in milliseconds.
+    pub gpu_frame_ms: f64,
+    /// Total UI draw calls emitted during the frame.
+    pub draw_calls: u32,
+    /// Number of glyph atlas evictions performed during the frame.
+    pub atlas_evictions: u32,
+    /// Total live UI VRAM footprint in bytes.
+    pub vram_bytes: u64,
+}
+
+/// Category of performance budget violation reported by [`evaluate_ui_budget`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiBudgetWarningKind {
+    /// GPU frame time exceeded [`UiBudgetThresholds::max_gpu_frame_ms`].
+    GpuTimeExceeded,
+    /// Draw call count exceeded [`UiBudgetThresholds::max_draw_calls`].
+    DrawCallExceeded,
+    /// Atlas eviction rate exceeded [`UiBudgetThresholds::max_atlas_evictions_per_frame`].
+    AtlasEvictionSpike,
+    /// VRAM consumption exceeded [`UiBudgetThresholds::max_vram_bytes`].
+    VramBudgetExceeded,
+}
+
+/// Actionable warning emitted whenever a UI frame breaches its tier budget.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiBudgetWarning {
+    /// Specific metric category that breached budget.
+    pub kind: UiBudgetWarningKind,
+    /// Active quality tier evaluated.
+    pub tier: UiQualityTier,
+    /// Observed measured value.
+    pub observed: f64,
+    /// Configured budget limit.
+    pub limit: f64,
+    /// Human-readable summary message.
+    pub message: String,
+}
+
+/// Evaluates `sample` against `thresholds`, returning one [`UiBudgetWarning`] per violated metric.
+#[must_use]
+pub fn evaluate_ui_budget(
+    sample: &UiBudgetFrameSample,
+    thresholds: &UiBudgetThresholds,
+) -> Vec<UiBudgetWarning> {
+    let mut warnings = Vec::new();
+    if sample.gpu_frame_ms.is_finite()
+        && thresholds.max_gpu_frame_ms.is_finite()
+        && sample.gpu_frame_ms > thresholds.max_gpu_frame_ms
+    {
+        warnings.push(UiBudgetWarning {
+            kind: UiBudgetWarningKind::GpuTimeExceeded,
+            tier: sample.tier,
+            observed: sample.gpu_frame_ms,
+            limit: thresholds.max_gpu_frame_ms,
+            message: format!(
+                "UI GPU time {:.2}ms exceeded {:?} budget {:.2}ms",
+                sample.gpu_frame_ms, sample.tier, thresholds.max_gpu_frame_ms
+            ),
+        });
+    }
+    if sample.draw_calls > thresholds.max_draw_calls {
+        warnings.push(UiBudgetWarning {
+            kind: UiBudgetWarningKind::DrawCallExceeded,
+            tier: sample.tier,
+            observed: f64::from(sample.draw_calls),
+            limit: f64::from(thresholds.max_draw_calls),
+            message: format!(
+                "UI draw calls {} exceeded {:?} budget {}",
+                sample.draw_calls, sample.tier, thresholds.max_draw_calls
+            ),
+        });
+    }
+    if sample.atlas_evictions > thresholds.max_atlas_evictions_per_frame {
+        warnings.push(UiBudgetWarning {
+            kind: UiBudgetWarningKind::AtlasEvictionSpike,
+            tier: sample.tier,
+            observed: f64::from(sample.atlas_evictions),
+            limit: f64::from(thresholds.max_atlas_evictions_per_frame),
+            message: format!(
+                "UI atlas evictions {} exceeded {:?} budget {}",
+                sample.atlas_evictions, sample.tier, thresholds.max_atlas_evictions_per_frame
+            ),
+        });
+    }
+    if sample.vram_bytes > thresholds.max_vram_bytes {
+        warnings.push(UiBudgetWarning {
+            kind: UiBudgetWarningKind::VramBudgetExceeded,
+            tier: sample.tier,
+            observed: sample.vram_bytes as f64,
+            limit: thresholds.max_vram_bytes as f64,
+            message: format!(
+                "UI VRAM {} bytes exceeded {:?} budget {} bytes",
+                sample.vram_bytes, sample.tier, thresholds.max_vram_bytes
+            ),
+        });
+    }
+    warnings
+}
