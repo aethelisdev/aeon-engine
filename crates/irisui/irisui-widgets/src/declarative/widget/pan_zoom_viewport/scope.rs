@@ -266,6 +266,31 @@ impl<'a, 's> PanZoomScope<'a, 's> {
         self.scope.empty_box_passive(style);
     }
 
+    /// Emits a passive textured quad bound to `texture_id` inside transformed virtual bounds.
+    pub fn draw_external_texture_rect_virtual(
+        &mut self,
+        virtual_bounds: [f32; 4],
+        texture_id: irisui_core::ExternalTextureId,
+        tint: Color,
+    ) {
+        let local = self.transform.virtual_bounds_to_local(virtual_bounds);
+        let style = Style::new()
+            .position_absolute()
+            .left(local.x)
+            .top(local.y)
+            .width(local.width)
+            .height(local.height)
+            .background(tint);
+        let node_id = self.scope.tree.create_node();
+        if let Some(node) = self.scope.tree.get_mut(node_id) {
+            node.interactive = false;
+            node.set_name("PanZoomTextureQuad");
+            node.set_external_texture(Some(texture_id));
+            node.set_style(style);
+        }
+        let _ = self.scope.tree.add_child(self.scope.parent, node_id);
+    }
+
     /// Emits a passive aligned text label positioned in virtual canvas coordinates.
     pub fn draw_text_virtual(
         &mut self,
