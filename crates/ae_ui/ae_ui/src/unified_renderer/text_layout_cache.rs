@@ -288,7 +288,9 @@ impl ShapedTextCache {
                 let tail = run.text.get(glyph.start..).unwrap_or("");
                 let is_inline_slot = tail.starts_with(INLINE_SLOT_CHAR);
                 let is_color_emoji = has_color_emoji
-                    && emoji_ranges.iter().any(|range| range.contains(&glyph.start));
+                    && emoji_ranges
+                        .iter()
+                        .any(|range| range.contains(&glyph.start));
                 glyphs.push(CachedShapedGlyph {
                     font_id: glyph.font_id,
                     font_weight: glyph.font_weight,
