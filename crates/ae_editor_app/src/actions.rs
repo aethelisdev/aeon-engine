@@ -15,5 +15,6 @@ pub mod scene_io;
 pub mod scripting;
 pub mod spawning;
 pub mod ui_designer;
+pub mod ui_import_export;
 
 pub use dispatcher::process_ui_actions;

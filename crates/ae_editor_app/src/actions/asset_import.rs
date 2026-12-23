@@ -128,6 +128,64 @@ pub fn import_and_spawn_path(engine: &mut EditorSession, path: PathBuf, spawn_po
         ImportAssetKind::WgslShader => load_wgsl_shader_asset(engine, &path, &raw_label),
         ImportAssetKind::Prefab => scene_io::handle_instantiate_prefab(engine, path),
         ImportAssetKind::WorldScene => scene_io::handle_load_scene_from_path(engine, path),
+        ImportAssetKind::UiDesignJson => {
+            super::ui_import_export::handle_import_path(
+                engine,
+                ae_editor_ui::ui::UiAssetImportKind::DesignJson,
+                &path,
+            );
+        }
+        ImportAssetKind::UiPsd => {
+            super::ui_import_export::handle_import_path(
+                engine,
+                ae_editor_ui::ui::UiAssetImportKind::Psd,
+                &path,
+            );
+        }
+        ImportAssetKind::UiSvg => {
+            super::ui_import_export::handle_import_path(
+                engine,
+                ae_editor_ui::ui::UiAssetImportKind::Svg,
+                &path,
+            );
+        }
+        ImportAssetKind::UiVectorStateMachine => {
+            super::ui_import_export::handle_import_path(
+                engine,
+                ae_editor_ui::ui::UiAssetImportKind::VectorStateMachine,
+                &path,
+            );
+        }
+        ImportAssetKind::UiTemplate
+        | ImportAssetKind::UiFlow
+        | ImportAssetKind::UiAnim
+        | ImportAssetKind::UiActionGraph
+        | ImportAssetKind::UiTheme
+        | ImportAssetKind::UiStyle
+        | ImportAssetKind::UiLocale => {
+            if let Some(asset_kind) = match kind {
+                ImportAssetKind::UiTemplate => {
+                    Some(ae_editor_ui::ui::UiDesignerAssetKind::Template)
+                }
+                ImportAssetKind::UiFlow => Some(ae_editor_ui::ui::UiDesignerAssetKind::Flow),
+                ImportAssetKind::UiAnim => Some(ae_editor_ui::ui::UiDesignerAssetKind::Anim),
+                ImportAssetKind::UiActionGraph => {
+                    Some(ae_editor_ui::ui::UiDesignerAssetKind::ActionGraph)
+                }
+                ImportAssetKind::UiTheme => Some(ae_editor_ui::ui::UiDesignerAssetKind::Theme),
+                ImportAssetKind::UiStyle => Some(ae_editor_ui::ui::UiDesignerAssetKind::Style),
+                ImportAssetKind::UiLocale => Some(ae_editor_ui::ui::UiDesignerAssetKind::Locale),
+                _ => None,
+            } {
+                super::ui_designer::handle_ui_designer_action(
+                    engine,
+                    ae_editor_ui::ui::UiDesignerHostAction::LoadFromPath {
+                        kind: asset_kind,
+                        path,
+                    },
+                );
+            }
+        }
     }
 }
 

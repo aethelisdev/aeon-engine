@@ -131,6 +131,8 @@ pub(crate) fn save_designer_asset(
         UiDesignerAssetKind::Theme => state.theme_loc_editor.save_theme_to_path(path),
         UiDesignerAssetKind::Style => state.theme_loc_editor.save_style_to_path(path),
         UiDesignerAssetKind::Locale => state.theme_loc_editor.save_locale_to_path(path),
+        UiDesignerAssetKind::Template => state.template_catalog.save_selected_to_path(path),
+        UiDesignerAssetKind::Flow => state.flow_prototype.save_to_path(path),
     };
     if res.is_ok()
         && let Some(before) = prev
@@ -152,6 +154,8 @@ pub(crate) fn load_designer_asset(
         UiDesignerAssetKind::Theme => state.theme_loc_editor.reload_theme_from_path(path),
         UiDesignerAssetKind::Style => state.theme_loc_editor.reload_style_from_path(path),
         UiDesignerAssetKind::Locale => state.theme_loc_editor.reload_locale_from_path(path),
+        UiDesignerAssetKind::Template => state.template_catalog.load_from_path(path),
+        UiDesignerAssetKind::Flow => state.flow_prototype.load_from_path(path),
     }
 }
 
@@ -360,6 +364,21 @@ pub(crate) fn handle_ui_designer_action(
             engine.ui.tag_panel_redraw(PanelId::UiDesigner);
             (false, ok)
         }
+        UiDesignerHostAction::ImportUiAssetDialog(kind) => {
+            super::ui_import_export::handle_import_dialog(engine, kind)
+        }
+        UiDesignerHostAction::ImportUiAssetPath { kind, path } => {
+            super::ui_import_export::handle_import_path(engine, kind, &path)
+        }
+        UiDesignerHostAction::LocaleExchangeExportDialog(format) => {
+            super::ui_import_export::handle_locale_export_dialog(engine, format)
+        }
+        UiDesignerHostAction::LocaleExchangeImportDialog(format) => {
+            super::ui_import_export::handle_locale_import_dialog(engine, format)
+        }
+        UiDesignerHostAction::ScanUiAssetUsage => {
+            super::ui_import_export::handle_scan_ui_asset_usage(engine)
+        }
     }
 }
 
@@ -393,6 +412,8 @@ mod tests {
             UiDesignerAssetKind::Theme,
             UiDesignerAssetKind::Style,
             UiDesignerAssetKind::Locale,
+            UiDesignerAssetKind::Template,
+            UiDesignerAssetKind::Flow,
         ];
         for kind in kinds {
             let path = dir.join(format!("sample.{}", kind.extension()));
