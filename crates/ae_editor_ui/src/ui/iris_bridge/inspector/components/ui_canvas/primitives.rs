@@ -57,6 +57,7 @@ const fn slice_mode_text(slice_mode: ae_plugin_api::UiSliceMode) -> &'static str
         ae_plugin_api::UiSliceMode::Fit => "Slice Mode: Fit",
         ae_plugin_api::UiSliceMode::NineSlice => "Slice Mode: NineSlice",
         ae_plugin_api::UiSliceMode::Tile => "Slice Mode: Tile",
+        ae_plugin_api::UiSliceMode::Radial360 => "Slice Mode: Radial360",
     }
 }
 
