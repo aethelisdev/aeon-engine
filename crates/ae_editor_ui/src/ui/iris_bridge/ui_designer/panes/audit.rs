@@ -9,7 +9,8 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::super::types::UiDesignerState;
+use super::super::types::{UiDesignerDraftInputs, UiDesignerState};
+use super::audit_mock_tpl::{emit_mock_vm_editor, emit_template_override_section};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::UiRect;
@@ -364,13 +365,18 @@ fn emit_wcag_section(
 fn emit_audit_pane_body(
     pane: &mut UiScope<'_>,
     world: &ae_ecs::World,
+    selected: &[ae_ecs::Entity],
     state: &mut UiDesignerState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     emit_breakpoint_controls(pane, state, notifier);
     pane.divider_themed();
     emit_preview_toggles(pane, state, notifier);
+    emit_mock_vm_editor(pane, &mut state.mock_vm, drafts, notifier);
+    pane.divider_themed();
+    emit_template_override_section(pane, world, selected, state, drafts, action_bus, notifier);
     pane.divider_themed();
     emit_wcag_section(
         pane,
@@ -394,7 +400,9 @@ fn emit_audit_pane_body(
 pub fn build_designer_audit_pane(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
+    selected: &[ae_ecs::Entity],
     state: &mut UiDesignerState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -406,6 +414,6 @@ pub fn build_designer_audit_pane(
         side_pane_style(AUDIT_PANE_WIDTH),
         WidgetRole::Default,
         UI_DESIGNER_TAG_AUDIT_PANEL,
-        |pane| emit_audit_pane_body(pane, world, state, action_bus, notifier),
+        |pane| emit_audit_pane_body(pane, world, selected, state, drafts, action_bus, notifier),
     );
 }

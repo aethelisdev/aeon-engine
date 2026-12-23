@@ -74,14 +74,30 @@ pub fn build_ui_designer_panel(
                 notifier,
             );
             build_nine_slice_editor_panel(body, world, selected, state, action_bus, notifier);
-            build_designer_audit_pane(body, world, state, action_bus, notifier);
+            build_designer_audit_pane(
+                body,
+                world,
+                selected,
+                state,
+                &mut designer.drafts,
+                action_bus,
+                notifier,
+            );
             build_prototype_pane(body, state, notifier);
             build_diff_preview_pane(body, state, notifier);
             build_live_debugger_pane(body, selected, &mut designer.debugger, action_bus, notifier);
         },
     );
-    build_anim_timeline_pane(scope, world, selected, state, notifier);
-    build_logic_editors_pane(scope, world, selected, state, notifier);
+    build_anim_timeline_pane(scope, world, selected, state, action_bus, notifier);
+    build_logic_editors_pane(
+        scope,
+        world,
+        selected,
+        state,
+        &mut designer.drafts,
+        action_bus,
+        notifier,
+    );
     build_ui_designer_overlays(scope, action_bus, notifier);
     designer.last_transform
 }

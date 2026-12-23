@@ -15,7 +15,7 @@ pub mod physics_2d_types;
 pub mod scripting_types;
 pub mod types;
 
-// Re-exports for  engine consumption
+// Re-exports for engine consumption
 pub use editor_ui::EngineUi;
 pub use iris_bridge::hierarchy::HierarchyRow;
 pub use panel_layout::PanelId;
@@ -26,5 +26,5 @@ pub use scripting_types::{
 };
 pub use types::{
     AnimatorUiAction, ConsoleEntry, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction,
-    UiElementType,
+    UiDesignerAssetKind, UiDesignerHostAction, UiElementType,
 };

@@ -213,10 +213,13 @@ pub enum EngineUiAction {
     Animator(crate::ui::iris_bridge::animator::AnimatorUiAction),
     /// Dispatches a 2D physics settings, material library, debug overlay, or authoring tool action.
     Physics2D(crate::ui::physics_2d_types::Physics2DUiAction),
+    /// Dispatches a UI Designer disk I/O, state-machine compile, or undoable world preview action.
+    UiDesigner(crate::ui::iris_bridge::ui_designer::types::UiDesignerHostAction),
 }
 
 pub use crate::ui::iris_bridge::animator::AnimatorUiAction;
 pub use crate::ui::iris_bridge::export_modal::ExportDialogState;
+pub use crate::ui::iris_bridge::ui_designer::types::{UiDesignerAssetKind, UiDesignerHostAction};
 pub use crate::ui::scripting_types::{
     CreateScriptLanguage, EditorScriptingContext, EditorScriptingStatus, ScriptDataInspectorEntry,
     ScriptInspectorAction,

@@ -10,13 +10,16 @@
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use super::super::panes::audit::label_text;
+use super::super::types::{UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction};
 use crate::ui::panel_layout::PanelId;
+use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
     UiBindingEditorState, UiBindingMode, UiBindingTarget, UiConverterPreset, UiThemeLocEditorState,
     binding_mode_label, theme_mode_label,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Tag switching the Logic dock to the Data Binding / Theme Tokens / Locale tab.
 pub const UI_DESIGNER_TAG_LOGIC_TAB_DATA: u64 = UiTag::from_str("ui_designer.logic.tab_data").raw();
@@ -30,16 +33,48 @@ pub const UI_DESIGNER_TAG_BIND_MODE: u64 = UiTag::from_str("ui_designer.bind.mod
 pub const UI_DESIGNER_TAG_BIND_CONV: u64 = UiTag::from_str("ui_designer.bind.conv").raw();
 /// Tag cycling the active built-in theme mode (`Dark` / `Light` / `HighContrast`).
 pub const UI_DESIGNER_TAG_THEME_CYCLE: u64 = UiTag::from_str("ui_designer.theme.cycle").raw();
-/// Tag adding a starter localization entry (`"menu.title"`) for quick table authoring.
-pub const UI_DESIGNER_TAG_LOC_ADD_SAMPLE: u64 = UiTag::from_str("ui_designer.loc.add_sample").raw();
+/// Tag inserting or updating a localization entry from editable key/value draft fields.
+pub const UI_DESIGNER_TAG_LOC_SET: u64 = UiTag::from_str("ui_designer.loc.set").raw();
+/// Tag saving the active `.aeuitheme` asset via OS save dialog.
+pub const UI_DESIGNER_TAG_THEME_SAVE: u64 = UiTag::from_str("ui_designer.theme.save").raw();
+/// Tag reloading a `.aeuitheme` asset via OS open dialog.
+pub const UI_DESIGNER_TAG_THEME_LOAD: u64 = UiTag::from_str("ui_designer.theme.load").raw();
+/// Tag saving the active `.aeuistyle` asset via OS save dialog.
+pub const UI_DESIGNER_TAG_STYLE_SAVE: u64 = UiTag::from_str("ui_designer.style.save").raw();
+/// Tag reloading a `.aeuistyle` asset via OS open dialog.
+pub const UI_DESIGNER_TAG_STYLE_LOAD: u64 = UiTag::from_str("ui_designer.style.load").raw();
+/// Tag saving the active `.aeuiloc` asset via OS save dialog.
+pub const UI_DESIGNER_TAG_LOC_SAVE: u64 = UiTag::from_str("ui_designer.loc.save").raw();
+/// Tag reloading a `.aeuiloc` asset via OS open dialog.
+pub const UI_DESIGNER_TAG_LOC_LOAD: u64 = UiTag::from_str("ui_designer.loc.load").raw();
+/// Tag applying active theme tokens and locale entries onto visible ECS UI entities with Undo.
+pub const UI_DESIGNER_TAG_TOKENS_APPLY_WORLD: u64 =
+    UiTag::from_str("ui_designer.tokens.apply_world").raw();
+/// Tag for the editable ViewModel name input field.
+pub const UI_DESIGNER_TAG_BIND_VM_INPUT: u64 = UiTag::from_str("ui_designer.bind.vm_input").raw();
+/// Tag for the editable source property path input field.
+pub const UI_DESIGNER_TAG_BIND_PATH_INPUT: u64 =
+    UiTag::from_str("ui_designer.bind.path_input").raw();
+/// Tag for the editable localization key input field.
+pub const UI_DESIGNER_TAG_LOC_KEY_INPUT: u64 = UiTag::from_str("ui_designer.loc.key_input").raw();
+/// Tag for the editable localization template value input field.
+pub const UI_DESIGNER_TAG_LOC_VAL_INPUT: u64 = UiTag::from_str("ui_designer.loc.val_input").raw();
 
 const UI_DESIGNER_TAG_BIND_ROW_BASE: UiTag = UiTag::from_str("ui_designer.bind.row");
+const UI_DESIGNER_TAG_LOC_DEL_BASE: UiTag = UiTag::from_str("ui_designer.loc.del");
 
 /// Deterministic semantic tag for binding row `idx`.
 #[inline]
 #[must_use]
 pub const fn make_bind_row_tag(idx: usize) -> u64 {
     UI_DESIGNER_TAG_BIND_ROW_BASE.indexed(idx as u64).raw()
+}
+
+/// Deterministic semantic tag for deleting localization preview row `idx`.
+#[inline]
+#[must_use]
+pub const fn make_loc_del_tag(idx: usize) -> u64 {
+    UI_DESIGNER_TAG_LOC_DEL_BASE.indexed(idx as u64).raw()
 }
 
 fn default_text_binding_target(entity: ae_ecs::Entity) -> UiBindingTarget {
@@ -53,13 +88,19 @@ fn default_text_binding_target(entity: ae_ecs::Entity) -> UiBindingTarget {
 fn add_binding_for_selection(
     selected: &[ae_ecs::Entity],
     bindings: &mut UiBindingEditorState,
+    drafts: &UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
+    if drafts.bind_view_model.text().trim().is_empty()
+        || drafts.bind_source_path.text().trim().is_empty()
+    {
+        return;
+    }
     selected.first().copied().into_iter().for_each(|entity| {
         bindings
             .add_binding(
-                "HudVM",
-                "player.value",
+                drafts.bind_view_model.text().trim(),
+                drafts.bind_source_path.text().trim(),
                 UiBindingMode::OneWay,
                 default_text_binding_target(entity),
                 UiConverterPreset::None,
@@ -68,6 +109,16 @@ fn add_binding_for_selection(
             .into_iter()
             .for_each(|_| notifier.tag_redraw(PanelId::UiDesigner));
     });
+}
+
+fn insert_locale_from_drafts(
+    theme_loc: &mut UiThemeLocEditorState,
+    drafts: &UiDesignerDraftInputs,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    if theme_loc.set_locale_entry(drafts.locale_key.text().trim(), drafts.locale_value.text()) {
+        notifier.tag_redraw(PanelId::UiDesigner);
+    }
 }
 
 fn remove_selected_binding(
@@ -106,14 +157,16 @@ pub(super) fn emit_data_tokens_controls(
     selected: &[ae_ecs::Entity],
     bindings: &mut UiBindingEditorState,
     theme_loc: &mut UiThemeLocEditorState,
+    drafts: &UiDesignerDraftInputs,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     bar.add(
         ToolbarButton::new("+ Bind")
             .tag(UI_DESIGNER_TAG_BIND_ADD)
-            .tooltip("Bind selected entity property to HudVM player.value"),
+            .tooltip("Bind selected entity property using the ViewModel and Path fields below"),
     )
-    .on_click(|| add_binding_for_selection(selected, bindings, notifier));
+    .on_click(|| add_binding_for_selection(selected, bindings, drafts, notifier));
     bar.add(
         ToolbarButton::new("- Bind")
             .tag(UI_DESIGNER_TAG_BIND_DEL)
@@ -146,14 +199,81 @@ pub(super) fn emit_data_tokens_controls(
         notifier.tag_redraw(PanelId::UiDesigner);
     });
     bar.add(
-        ToolbarButton::new("+ Loc")
-            .tag(UI_DESIGNER_TAG_LOC_ADD_SAMPLE)
-            .tooltip("Insert sample localization key into active .aeuiloc table"),
+        ToolbarButton::new("Apply World")
+            .tag(UI_DESIGNER_TAG_TOKENS_APPLY_WORLD)
+            .tooltip("Apply active theme tokens and locale entries onto visible ECS UI entities"),
     )
     .on_click(|| {
-        theme_loc.set_locale_entry("menu.title", "Title");
+        action_bus.emit(EngineUiAction::UiDesigner(
+            UiDesignerHostAction::ApplyTokensToWorld,
+        ));
         notifier.tag_redraw(PanelId::UiDesigner);
     });
+    emit_data_tokens_io_buttons(bar, action_bus, notifier);
+}
+
+struct AssetIoPairSpec {
+    save_label: &'static str,
+    save_tag: u64,
+    load_label: &'static str,
+    load_tag: u64,
+    kind: UiDesignerAssetKind,
+}
+
+const ASSET_IO_PAIRS: &[AssetIoPairSpec] = &[
+    AssetIoPairSpec {
+        save_label: "S.Thm",
+        save_tag: UI_DESIGNER_TAG_THEME_SAVE,
+        load_label: "L.Thm",
+        load_tag: UI_DESIGNER_TAG_THEME_LOAD,
+        kind: UiDesignerAssetKind::Theme,
+    },
+    AssetIoPairSpec {
+        save_label: "S.Sty",
+        save_tag: UI_DESIGNER_TAG_STYLE_SAVE,
+        load_label: "L.Sty",
+        load_tag: UI_DESIGNER_TAG_STYLE_LOAD,
+        kind: UiDesignerAssetKind::Style,
+    },
+    AssetIoPairSpec {
+        save_label: "S.Loc",
+        save_tag: UI_DESIGNER_TAG_LOC_SAVE,
+        load_label: "L.Loc",
+        load_tag: UI_DESIGNER_TAG_LOC_LOAD,
+        kind: UiDesignerAssetKind::Locale,
+    },
+];
+
+fn emit_asset_io_pair(
+    bar: &mut UiScope<'_>,
+    spec: &AssetIoPairSpec,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    bar.add(ToolbarButton::new(spec.save_label).tag(spec.save_tag))
+        .on_click(|| {
+            action_bus.emit(EngineUiAction::UiDesigner(
+                UiDesignerHostAction::OpenSaveDialog(spec.kind),
+            ));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+    bar.add(ToolbarButton::new(spec.load_label).tag(spec.load_tag))
+        .on_click(|| {
+            action_bus.emit(EngineUiAction::UiDesigner(
+                UiDesignerHostAction::OpenLoadDialog(spec.kind),
+            ));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+}
+
+fn emit_data_tokens_io_buttons(
+    bar: &mut UiScope<'_>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    ASSET_IO_PAIRS
+        .iter()
+        .for_each(|spec| emit_asset_io_pair(bar, spec, action_bus, notifier));
 }
 
 fn emit_binding_row(
@@ -194,9 +314,27 @@ fn emit_bindings_empty(col: &mut UiScope<'_>) {
     );
 }
 
+fn emit_bindings_draft_row(col: &mut UiScope<'_>, drafts: &mut UiDesignerDraftInputs) {
+    col.row(|r| {
+        r.add(
+            TextInputField::new(&mut drafts.bind_view_model)
+                .placeholder("ViewModel")
+                .width(120.0)
+                .tag(UI_DESIGNER_TAG_BIND_VM_INPUT),
+        );
+        r.add(
+            TextInputField::new(&mut drafts.bind_source_path)
+                .placeholder("source.path")
+                .width(160.0)
+                .tag(UI_DESIGNER_TAG_BIND_PATH_INPUT),
+        );
+    });
+}
+
 fn emit_bindings_column(
     row: &mut UiScope<'_>,
     bindings: &mut UiBindingEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     row.container_named(
@@ -215,6 +353,7 @@ fn emit_bindings_column(
                 10.0,
                 Color::rgba(0.68, 0.74, 0.86, 0.95),
             );
+            emit_bindings_draft_row(col, drafts);
             col.when(bindings.bindings.is_empty(), emit_bindings_empty);
             (0..bindings.bindings.len())
                 .for_each(|idx| emit_binding_row(col, idx, bindings, notifier));
@@ -256,28 +395,85 @@ fn emit_locale_stats(col: &mut UiScope<'_>, theme_loc: &UiThemeLocEditorState) {
 
 const MAX_LOCALE_PREVIEW_ROWS: usize = 4;
 
-fn emit_locale_preview(col: &mut UiScope<'_>, theme_loc: &UiThemeLocEditorState) {
+fn emit_locale_draft_row(
+    col: &mut UiScope<'_>,
+    theme_loc: &mut UiThemeLocEditorState,
+    drafts: &mut UiDesignerDraftInputs,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    col.row(|r| {
+        r.add(
+            TextInputField::new(&mut drafts.locale_key)
+                .placeholder("loc.key")
+                .width(105.0)
+                .tag(UI_DESIGNER_TAG_LOC_KEY_INPUT),
+        );
+        r.add(
+            TextInputField::new(&mut drafts.locale_value)
+                .placeholder("Text")
+                .width(105.0)
+                .tag(UI_DESIGNER_TAG_LOC_VAL_INPUT),
+        );
+        r.add(
+            ToolbarButton::new("Set")
+                .tag(UI_DESIGNER_TAG_LOC_SET)
+                .tooltip("Insert or update localization key/value in .aeuiloc table"),
+        )
+        .on_click(|| insert_locale_from_drafts(theme_loc, drafts, notifier));
+    });
+}
+
+fn emit_locale_row(
+    col: &mut UiScope<'_>,
+    idx: usize,
+    key: String,
+    val: String,
+    theme_loc: &mut UiThemeLocEditorState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    col.row(|r| {
+        label_text(
+            r,
+            "UiLocaleEntry",
+            StackString::<96>::from_args(format_args!("{key} = {val}")).as_str(),
+            10.0,
+            Color::rgba(0.66, 0.74, 0.80, 0.90),
+        );
+        r.add(ToolbarButton::new("×").tag(make_loc_del_tag(idx)))
+            .on_click(|| {
+                theme_loc.remove_locale_entry(&key);
+                notifier.tag_redraw(PanelId::UiDesigner);
+            });
+    });
+}
+
+fn emit_locale_preview(
+    col: &mut UiScope<'_>,
+    theme_loc: &mut UiThemeLocEditorState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
     theme_loc
         .locale
         .entries
         .iter()
         .take(MAX_LOCALE_PREVIEW_ROWS)
-        .for_each(|(key, val)| {
-            label_text(
-                col,
-                "UiLocaleEntry",
-                StackString::<96>::from_args(format_args!("{key} = {val}")).as_str(),
-                10.0,
-                Color::rgba(0.66, 0.74, 0.80, 0.90),
-            );
-        });
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .enumerate()
+        .for_each(|(idx, (k, v))| emit_locale_row(col, idx, k, v, theme_loc, notifier));
 }
 
-fn emit_tokens_loc_column(row: &mut UiScope<'_>, theme_loc: &UiThemeLocEditorState) {
+fn emit_tokens_loc_column(
+    row: &mut UiScope<'_>,
+    theme_loc: &mut UiThemeLocEditorState,
+    drafts: &mut UiDesignerDraftInputs,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
     row.container_named(
         "UiTokensLocCol",
         Style::new()
-            .width(260.0)
+            .width(292.0)
             .flex_shrink(0.0)
             .flex_col()
             .gap(4.0)
@@ -293,7 +489,8 @@ fn emit_tokens_loc_column(row: &mut UiScope<'_>, theme_loc: &UiThemeLocEditorSta
             );
             emit_theme_stats(col, theme_loc);
             emit_locale_stats(col, theme_loc);
-            emit_locale_preview(col, theme_loc);
+            emit_locale_draft_row(col, theme_loc, drafts, notifier);
+            emit_locale_preview(col, theme_loc, notifier);
         },
     );
 }
@@ -303,14 +500,16 @@ pub(super) fn emit_data_tokens_body(
     panel: &mut UiScope<'_>,
     bindings: &mut UiBindingEditorState,
     theme_loc: &mut UiThemeLocEditorState,
+    drafts: &mut UiDesignerDraftInputs,
+    _action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     panel.container_named(
         "UiDataTokensRow",
         Style::new().flex_row().flex_grow(1.0).min_height(0.0),
         |row| {
-            emit_bindings_column(row, bindings, notifier);
-            emit_tokens_loc_column(row, theme_loc);
+            emit_bindings_column(row, bindings, drafts, notifier);
+            emit_tokens_loc_column(row, theme_loc, drafts, notifier);
         },
     );
 }

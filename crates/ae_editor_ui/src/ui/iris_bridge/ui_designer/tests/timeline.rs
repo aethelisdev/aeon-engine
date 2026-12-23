@@ -89,8 +89,56 @@ fn test_anim_timeline_bind_track_add_key_easing_and_scrub() {
         Some(UiEasing::CubicInOut)
     );
 
-    // Clicking Stop rewinds scrub cursor cleanly back to 0.0.
+    // Clicking Stop rewinds scrub cursor cleanly back to 0.0 and emits ApplyAnimPreview.
     h.click_and_render(UI_DESIGNER_TAG_ANIM_STOP, &world, &[ent]);
     assert_eq!(h.state.anim_editor.scrub_time_sec, 0.0);
     assert!(!h.state.anim_editor.playing);
+
+    // Save/Open/Apply buttons emit typed UiDesignerHostAction commands.
+    h.bus.drain();
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_APPLY, &world, &[ent]);
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_SAVE, &world, &[ent]);
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_OPEN, &world, &[ent]);
+    let actions: Vec<_> = h.bus.drain().collect();
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::ApplyAnimPreview)
+    )));
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::OpenSaveDialog(
+            UiDesignerAssetKind::Anim
+        ))
+    )));
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::OpenLoadDialog(
+            UiDesignerAssetKind::Anim
+        ))
+    )));
+
+    // Live preview advances on step_preview() and writes sampled alpha onto ECS World.
+    h.state.anim_editor.clip.tracks[0].keyframes.clear();
+    h.state.anim_editor.set_scrub_time(0.0);
+    h.state.anim_editor.upsert_keyframe(
+        0,
+        0.0,
+        ae_uidesign::UiAnimValue::Float(1.0),
+        UiEasing::Linear,
+    );
+    h.state.anim_editor.upsert_keyframe(
+        0,
+        1.0,
+        ae_uidesign::UiAnimValue::Float(0.2),
+        UiEasing::Linear,
+    );
+    h.state.anim_editor.playing = true;
+    h.state.anim_editor.step_preview(0.5);
+    let applied = h.state.anim_editor.apply_preview_to_world(&mut world);
+    assert_eq!(applied, 1);
+    let alpha = world.get_copied::<UiElement>(ent).expect("elem").alpha;
+    assert!(
+        (alpha - 0.6).abs() < 1e-3,
+        "expected ~0.6 alpha, got {alpha}"
+    );
 }

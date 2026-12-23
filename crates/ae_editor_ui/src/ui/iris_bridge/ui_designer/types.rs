@@ -112,6 +112,101 @@ pub const fn make_outliner_lock_tag(entity: ae_ecs::Entity) -> u64 {
         .raw()
 }
 
+/// Disk-backed UI Designer asset categories routed through native save/open dialogs and loaders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiDesignerAssetKind {
+    /// `.aeuianim` keyframe animation clip.
+    Anim,
+    /// `.aeuiaction` no-code trigger/action rule graph.
+    ActionGraph,
+    /// `.aeuitheme` design token palette.
+    Theme,
+    /// `.aeuistyle` stylesheet asset.
+    Style,
+    /// `.aeuiloc` localization string table.
+    Locale,
+}
+
+impl UiDesignerAssetKind {
+    /// File extension (without leading dot) associated with this asset category.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Anim => "aeuianim",
+            Self::ActionGraph => "aeuiaction",
+            Self::Theme => "aeuitheme",
+            Self::Style => "aeuistyle",
+            Self::Locale => "aeuiloc",
+        }
+    }
+
+    /// Human-readable OS file dialog filter label.
+    #[must_use]
+    pub const fn filter_label(self) -> &'static str {
+        match self {
+            Self::Anim => "Aeon UI Animation (*.aeuianim)",
+            Self::ActionGraph => "Aeon UI Action Graph (*.aeuiaction)",
+            Self::Theme => "Aeon UI Theme (*.aeuitheme)",
+            Self::Style => "Aeon UI Style (*.aeuistyle)",
+            Self::Locale => "Aeon UI Locale (*.aeuiloc)",
+        }
+    }
+}
+
+/// Host-executed commands emitted by UI Designer authoring editors for disk I/O, compilation,
+/// and undoable ECS preview application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UiDesignerHostAction {
+    /// Opens a native OS save dialog for the specified UI Designer asset category.
+    OpenSaveDialog(UiDesignerAssetKind),
+    /// Opens a native OS open dialog for the specified UI Designer asset category.
+    OpenLoadDialog(UiDesignerAssetKind),
+    /// Saves the active in-memory asset of `kind` directly to `path`.
+    SaveToPath {
+        /// Target UI Designer asset category.
+        kind: UiDesignerAssetKind,
+        /// Destination file path on disk.
+        path: std::path::PathBuf,
+    },
+    /// Loads and validates `path` into the active in-memory editor of `kind`.
+    LoadFromPath {
+        /// Target UI Designer asset category.
+        kind: UiDesignerAssetKind,
+        /// Source file path on disk.
+        path: std::path::PathBuf,
+    },
+    /// Evaluates the active `.aeuianim` clip at the current scrub time onto matching ECS entities.
+    ApplyAnimPreview,
+    /// Compiles [`UiDesignerState::state_machine_editor`] and stores the runtime machine on state.
+    CompileStateMachine,
+    /// Applies active `.aeuitheme` tokens and `.aeuiloc` entries onto visible ECS UI entities with Undo.
+    ApplyTokensToWorld,
+}
+
+/// Editable text input buffers backing UI Designer binding, locale, mock VM, and override forms.
+///
+/// Kept on [`UiDesignerPanelState`] because [`TextInputState`] belongs to `irisui` and must not
+/// leak into the headless `ae_uidesign` crate.
+#[derive(Debug, Default, Clone)]
+pub struct UiDesignerDraftInputs {
+    /// Editable ViewModel name input used when inserting a new MVVM binding.
+    pub bind_view_model: TextInputState,
+    /// Editable dotted source property path input used when inserting a new MVVM binding.
+    pub bind_source_path: TextInputState,
+    /// Editable localization table key input.
+    pub locale_key: TextInputState,
+    /// Editable localization template pattern value input.
+    pub locale_value: TextInputState,
+    /// Editable Mock ViewModel key input.
+    pub mock_key: TextInputState,
+    /// Editable Mock ViewModel replacement value input.
+    pub mock_value: TextInputState,
+    /// Editable template exposed/node property name input for override authoring.
+    pub override_prop_name: TextInputState,
+    /// Editable template property override value input.
+    pub override_prop_value: TextInputState,
+}
+
 /// Persistent panel cache storing the most recently resolved pan/zoom transformation and search input.
 #[derive(Debug, Default, Clone)]
 pub struct UiDesignerPanelState {
@@ -119,6 +214,8 @@ pub struct UiDesignerPanelState {
     pub last_transform: PanZoomTransform,
     /// Stateful text input buffer backing the UI Outliner filter field.
     pub outliner_search_input: TextInputState,
+    /// Editable draft text inputs backing binding, locale, mock VM, and template override editors.
+    pub drafts: UiDesignerDraftInputs,
     /// Live UI debugger snapshot, hit-test trace, and per-widget CPU profiler state.
     pub debugger: ae_ui::UiDebuggerState,
 }

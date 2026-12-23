@@ -11,14 +11,16 @@
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use super::super::panes::audit::label_text;
-use super::super::types::UiDesignerState;
+use super::super::types::{UiDesignerAssetKind, UiDesignerHostAction, UiDesignerState};
 use crate::ui::panel_layout::PanelId;
+use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
     UiAnimCurvePreset, UiAnimEditorState, UiEasing, bezier_handles, format_target_label,
     next_wrap_mode, resolve_entity_guid, wrap_mode_label,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 const TIMELINE_PANEL_HEIGHT: f32 = 186.0;
 const TRACK_LIST_WIDTH: f32 = 196.0;
@@ -49,6 +51,12 @@ pub const UI_DESIGNER_TAG_ANIM_EASING: u64 = UiTag::from_str("ui_designer.anim.e
 pub const UI_DESIGNER_TAG_ANIM_RULER: u64 = UiTag::from_str("ui_designer.anim.ruler").raw();
 /// Tag for the interactive scrubber track.
 pub const UI_DESIGNER_TAG_ANIM_SCRUBBER: u64 = UiTag::from_str("ui_designer.anim.scrubber").raw();
+/// Tag for applying sampled `.aeuianim` values immediately onto matching ECS entities.
+pub const UI_DESIGNER_TAG_ANIM_APPLY: u64 = UiTag::from_str("ui_designer.anim.apply").raw();
+/// Tag for saving the active `.aeuianim` clip via OS save dialog.
+pub const UI_DESIGNER_TAG_ANIM_SAVE: u64 = UiTag::from_str("ui_designer.anim.save").raw();
+/// Tag for loading a `.aeuianim` clip via OS open dialog.
+pub const UI_DESIGNER_TAG_ANIM_OPEN: u64 = UiTag::from_str("ui_designer.anim.open").raw();
 
 const UI_DESIGNER_TAG_TRACK_BASE: UiTag = UiTag::from_str("ui_designer.anim.track");
 const UI_DESIGNER_TAG_KEY_BASE: UiTag = UiTag::from_str("ui_designer.anim.key");
@@ -187,6 +195,7 @@ fn emit_transport_buttons(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     editor: &mut UiAnimEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     tb.add(
@@ -206,6 +215,9 @@ fn emit_transport_buttons(
     )
     .on_click(|| {
         editor.stop_and_rewind();
+        action_bus.emit(EngineUiAction::UiDesigner(
+            UiDesignerHostAction::ApplyAnimPreview,
+        ));
         notifier.tag_redraw(PanelId::UiDesigner);
     });
     tb.add(
@@ -218,6 +230,48 @@ fn emit_transport_buttons(
         notifier.tag_redraw(PanelId::UiDesigner);
     });
     emit_transport_authoring(tb, world, selected, editor, notifier);
+    emit_transport_io(tb, action_bus, notifier);
+}
+
+fn emit_transport_io(
+    tb: &mut UiScope<'_>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    tb.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
+    tb.add(
+        ToolbarButton::new("Apply")
+            .tag(UI_DESIGNER_TAG_ANIM_APPLY)
+            .tooltip("Apply current scrub-time animation values onto matching ECS entities"),
+    )
+    .on_click(|| {
+        action_bus.emit(EngineUiAction::UiDesigner(
+            UiDesignerHostAction::ApplyAnimPreview,
+        ));
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
+        ToolbarButton::new("Save")
+            .tag(UI_DESIGNER_TAG_ANIM_SAVE)
+            .tooltip("Save active timeline clip as .aeuianim JSON"),
+    )
+    .on_click(|| {
+        action_bus.emit(EngineUiAction::UiDesigner(
+            UiDesignerHostAction::OpenSaveDialog(UiDesignerAssetKind::Anim),
+        ));
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
+        ToolbarButton::new("Open")
+            .tag(UI_DESIGNER_TAG_ANIM_OPEN)
+            .tooltip("Open an existing .aeuianim JSON clip"),
+    )
+    .on_click(|| {
+        action_bus.emit(EngineUiAction::UiDesigner(
+            UiDesignerHostAction::OpenLoadDialog(UiDesignerAssetKind::Anim),
+        ));
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
 }
 
 fn emit_transport_authoring(
@@ -331,6 +385,7 @@ fn emit_key_pill(
     idx: usize,
     time_sec: f32,
     editor: &mut UiAnimEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     row.add(
@@ -341,6 +396,9 @@ fn emit_key_pill(
     .on_click(|| {
         editor.selected_key_idx = Some(idx);
         editor.set_scrub_time(time_sec);
+        action_bus.emit(EngineUiAction::UiDesigner(
+            UiDesignerHostAction::ApplyAnimPreview,
+        ));
         notifier.tag_redraw(PanelId::UiDesigner);
     });
 }
@@ -348,6 +406,7 @@ fn emit_key_pill(
 fn emit_ruler_and_scrubber(
     center: &mut UiScope<'_>,
     editor: &mut UiAnimEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     center.time_ruler(
@@ -371,25 +430,32 @@ fn emit_ruler_and_scrubber(
         )
         .scrubbed_time
         .into_iter()
-        .for_each(|_| notifier.tag_redraw(PanelId::UiDesigner));
-    emit_keyframe_strip(center, editor, notifier);
+        .for_each(|_| {
+            action_bus.emit(EngineUiAction::UiDesigner(
+                UiDesignerHostAction::ApplyAnimPreview,
+            ));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+    emit_keyframe_strip(center, editor, action_bus, notifier);
 }
 
 fn emit_timeline_center(
     body: &mut UiScope<'_>,
     editor: &mut UiAnimEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     body.container_named(
         "UiAnimTimelineCenter",
         Style::new().flex_col().flex_grow(1.0).min_width(0.0),
-        |center| emit_ruler_and_scrubber(center, editor, notifier),
+        |center| emit_ruler_and_scrubber(center, editor, action_bus, notifier),
     );
 }
 
 fn emit_keyframe_strip(
     center: &mut UiScope<'_>,
     editor: &mut UiAnimEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     center.container_named(
@@ -407,7 +473,7 @@ fn emit_keyframe_strip(
                 10.0,
                 Color::rgba(0.60, 0.68, 0.80, 0.90),
             );
-            emit_keyframe_buttons(row, editor, notifier);
+            emit_keyframe_buttons(row, editor, action_bus, notifier);
         },
     );
 }
@@ -415,6 +481,7 @@ fn emit_keyframe_strip(
 fn emit_keyframe_buttons(
     row: &mut UiScope<'_>,
     editor: &mut UiAnimEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     editor
@@ -430,7 +497,7 @@ fn emit_keyframe_buttons(
         .into_iter()
         .flatten()
         .enumerate()
-        .for_each(|(idx, t)| emit_key_pill(row, idx, t, editor, notifier));
+        .for_each(|(idx, t)| emit_key_pill(row, idx, t, editor, action_bus, notifier));
 }
 
 fn draw_curve_polyline(pz: &mut PanZoomScope<'_, '_>, pts: &[[f32; 2]]) {
@@ -525,10 +592,11 @@ fn emit_curve_preview(
 fn emit_timeline_body(
     body: &mut UiScope<'_>,
     editor: &mut UiAnimEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     emit_track_sidebar(body, editor, notifier);
-    emit_timeline_center(body, editor, notifier);
+    emit_timeline_center(body, editor, action_bus, notifier);
     emit_curve_preview(body, editor, notifier);
 }
 
@@ -539,6 +607,7 @@ pub fn build_anim_timeline_pane(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     state: &mut UiDesignerState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     if !state.anim_editor.show_panel {
@@ -549,7 +618,16 @@ pub fn build_anim_timeline_pane(
         timeline_panel_style(),
         WidgetRole::Default,
         UI_DESIGNER_TAG_ANIM_PANEL,
-        |panel| emit_anim_panel_inner(panel, world, selected, &mut state.anim_editor, notifier),
+        |panel| {
+            emit_anim_panel_inner(
+                panel,
+                world,
+                selected,
+                &mut state.anim_editor,
+                action_bus,
+                notifier,
+            )
+        },
     );
 }
 
@@ -558,14 +636,15 @@ fn emit_anim_panel_inner(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     editor: &mut UiAnimEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     panel.container_named("UiAnimTransport", transport_style(), |tb| {
-        emit_transport_buttons(tb, world, selected, editor, notifier)
+        emit_transport_buttons(tb, world, selected, editor, action_bus, notifier)
     });
     panel.container_named(
         "UiAnimBodyRow",
         Style::new().flex_row().flex_grow(1.0).min_height(0.0),
-        |body| emit_timeline_body(body, editor, notifier),
+        |body| emit_timeline_body(body, editor, action_bus, notifier),
     );
 }

@@ -5,6 +5,7 @@
 //! live UI debugging, and clickable Screen Flow prototyping.
 
 pub mod audit;
+pub mod audit_mock_tpl;
 pub mod diff_preview;
 pub mod live_debug;
 pub mod prototype;
@@ -14,6 +15,11 @@ pub use audit::{
     UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN, UI_DESIGNER_TAG_BREAKPOINT_BTN,
     UI_DESIGNER_TAG_MOCK_VM_BTN, UI_DESIGNER_TAG_SAFE_AREA_BTN, build_designer_audit_pane,
     draw_safe_area_guides, make_audit_issue_tag,
+};
+pub use audit_mock_tpl::{
+    UI_DESIGNER_TAG_MOCK_KEY_INPUT, UI_DESIGNER_TAG_MOCK_SET_BTN, UI_DESIGNER_TAG_MOCK_VAL_INPUT,
+    UI_DESIGNER_TAG_OV_APPLY_BTN, UI_DESIGNER_TAG_OV_PROP_INPUT, UI_DESIGNER_TAG_OV_VAL_INPUT,
+    make_mock_del_tag, make_mock_edit_tag,
 };
 pub use diff_preview::{
     UI_DESIGNER_TAG_DIFF_CLEAR_BTN, UI_DESIGNER_TAG_DIFF_PANEL, UI_DESIGNER_TAG_DIFF_SCROLL,

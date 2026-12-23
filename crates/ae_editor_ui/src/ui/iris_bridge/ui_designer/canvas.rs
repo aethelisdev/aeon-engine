@@ -16,9 +16,12 @@ use super::types::{
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
-use ae_plugin_api::{UiAnchor, UiElement, UiRect};
+use ae_plugin_api::{UiAnchor, UiElement, UiRect, UiText};
 use ae_ui::{UiDrawCommand, UiLayoutResolver, UiTextAlignment};
-use ae_uidesign::{SnapGuideLine, UiResizeDragState, UiRotateDragState, compute_smart_snap};
+use ae_uidesign::{
+    MockViewModelPreview, SnapGuideLine, UiBindingEditorState, UiBindingTarget, UiResizeDragState,
+    UiRotateDragState, compute_smart_snap,
+};
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -65,6 +68,8 @@ struct DragEmitCtx<'a> {
     show_anchor_guides: bool,
     active_breakpoint: Option<ae_uidesign::UiBreakpointPreset>,
     show_safe_area_guides: bool,
+    mock_vm: &'a MockViewModelPreview,
+    binding_editor: &'a UiBindingEditorState,
     debugger: &'a ae_ui::UiDebuggerState,
     action_bus: &'a mut ActionBus<EngineUiAction>,
     notifier: &'a mut DeferredNotifier<PanelId>,
@@ -288,7 +293,40 @@ const fn border_color_if_visible(rgba: [f32; 4], width: f32) -> Option<Color> {
     }
 }
 
-fn emit_draw_command(pz: &mut PanZoomScope<'_, '_>, cmd: &UiDrawCommand) {
+fn binding_targets_entity(target: &UiBindingTarget, entity: ae_ecs::Entity) -> bool {
+    matches!(target, UiBindingTarget::WidgetProperty { entity: t, .. } if *t == entity)
+}
+
+fn resolve_mock_bound_text<'a>(
+    entity: ae_ecs::Entity,
+    fallback: &'a str,
+    mock_vm: &'a MockViewModelPreview,
+    bindings: &UiBindingEditorState,
+) -> &'a str {
+    bindings
+        .bindings
+        .iter()
+        .find(|b| b.enabled && binding_targets_entity(&b.target, entity))
+        .and_then(|b| mock_vm.values.get(&b.source_path.to_string()))
+        .map_or_else(|| mock_vm.resolve_text(fallback, fallback), String::as_str)
+}
+
+fn text_anchor_pos(rect: UiRect, alignment: UiTextAlignment) -> Point {
+    match alignment {
+        UiTextAlignment::Left => Point::new(rect.min_x, rect.min_y + rect.height() * 0.5),
+        UiTextAlignment::Center => Point::new(
+            rect.min_x + rect.width() * 0.5,
+            rect.min_y + rect.height() * 0.5,
+        ),
+        UiTextAlignment::Right => Point::new(rect.max_x, rect.min_y + rect.height() * 0.5),
+    }
+}
+
+fn emit_draw_command_with_mock(
+    pz: &mut PanZoomScope<'_, '_>,
+    cmd: &UiDrawCommand,
+    mock_vm: &MockViewModelPreview,
+) {
     match cmd {
         UiDrawCommand::Rect {
             rect,
@@ -313,7 +351,7 @@ fn emit_draw_command(pz: &mut PanZoomScope<'_, '_>, cmd: &UiDrawCommand) {
             ..
         } => pz.draw_text_virtual(
             Point::new(pos[0], pos[1]),
-            text.as_str(),
+            mock_vm.resolve_text(text.as_str(), text.as_str()),
             *font_size,
             Color::rgba(color[0], color[1], color[2], color[3]),
             map_text_align(*alignment),
@@ -322,6 +360,40 @@ fn emit_draw_command(pz: &mut PanZoomScope<'_, '_>, cmd: &UiDrawCommand) {
             [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
             Color::rgba(tint[0], tint[1], tint[2], tint[3]),
         ),
+    }
+}
+
+fn emit_single_mock_text(
+    pz: &mut PanZoomScope<'_, '_>,
+    ent: ae_ecs::Entity,
+    elem: &UiElement,
+    text: &UiText,
+    ctx: &DragEmitCtx<'_>,
+) {
+    pz.draw_text_virtual(
+        text_anchor_pos(
+            elem.compute_rect(
+                pz.transform().virtual_size.width,
+                pz.transform().virtual_size.height,
+            ),
+            text.alignment,
+        ),
+        resolve_mock_bound_text(ent, text.text.as_str(), ctx.mock_vm, ctx.binding_editor),
+        text.font_size,
+        Color::rgba(text.color[0], text.color[1], text.color[2], text.color[3]),
+        map_text_align(text.alignment),
+    );
+}
+
+fn emit_standalone_mock_texts(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'_>) {
+    for (ent, elem, text) in ctx
+        .world
+        .query::<(ae_ecs::Entity, &UiElement, &UiText)>()
+        .iter()
+    {
+        if elem.visible {
+            emit_single_mock_text(pz, ent, elem, text, ctx);
+        }
     }
 }
 
@@ -381,7 +453,21 @@ fn emit_single_element_box(
     .on_drag_end(|| commit_active_drag(ctx));
 }
 
-fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
+fn emit_canvas_draw_commands(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'_>) {
+    if ctx.mock_vm.enabled {
+        for cmd in UiLayoutResolver::resolve_non_text_entity_draw_commands(
+            ctx.world,
+            pz.transform().virtual_size.width,
+            pz.transform().virtual_size.height,
+            pz.pointer_virtual_pos().map(|p| [p.x, p.y]),
+        )
+        .iter()
+        {
+            emit_draw_command_with_mock(pz, cmd, ctx.mock_vm);
+        }
+        emit_standalone_mock_texts(pz, ctx);
+        return;
+    }
     for cmd in UiLayoutResolver::resolve_draw_commands(
         ctx.world,
         pz.transform().virtual_size.width,
@@ -391,8 +477,12 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
     )
     .iter()
     {
-        emit_draw_command(pz, cmd);
+        emit_draw_command_with_mock(pz, cmd, ctx.mock_vm);
     }
+}
+
+fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
+    emit_canvas_draw_commands(pz, ctx);
     emit_canvas_elements(pz, pz.modifiers().ctrl || pz.modifiers().shift, ctx);
     emit_selection_transform_handles(
         pz,
@@ -504,6 +594,8 @@ pub fn build_designer_canvas(
             show_anchor_guides: state.show_anchor_guides,
             active_breakpoint: state.active_breakpoint,
             show_safe_area_guides: state.show_safe_area_guides,
+            mock_vm: &state.mock_vm,
+            binding_editor: &state.binding_editor,
             debugger,
             action_bus,
             notifier,
