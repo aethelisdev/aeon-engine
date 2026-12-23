@@ -287,6 +287,18 @@ impl EditorSession {
             budget: script_budget,
             inspected_script_data: self.scripting.inspected_script_data.as_ref(),
         };
+        ui.ui_designer_state.show_alt_measure_arrows = self.core.input.is_alt_pressed();
+        if let Some(ent) = selected_ent
+            && let Ok(img) = self.core.world.get_copied::<ae_plugin_api::UiImage>(ent)
+            && let Some(sprite_id) = img.sprite_id
+        {
+            let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
+            if let Some(size) =
+                ae_app::resolve_sprite_texture_size(sprite_id, &self.render.asset_manager, vfs_ref)
+            {
+                ui.ui_designer_state.nine_slice_texture_size = size;
+            }
+        }
         let last_tex_count = self.render.asset_manager.texture_path_map.len();
         if last_tex_count > 0 && self.window.mode == EngineMode::Play {
             let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
