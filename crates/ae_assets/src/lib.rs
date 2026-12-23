@@ -19,6 +19,8 @@ pub mod thumbnails;
 pub mod types;
 pub mod ui_assets;
 pub mod ui_design_import;
+pub mod ui_psd_import;
+pub mod ui_svg_import;
 
 pub use clip_import::{
     GltfClipImportOptions, ImportedClipResult, ImportedGltfAnimationBundle,
@@ -53,4 +55,8 @@ pub use ui_design_import::{
     DesignVariableValue, ImportedUiDesignBundle, MAX_DESIGN_NODE_DEPTH,
     import_vector_design_document, import_vector_design_file, import_vector_design_json,
     stable_design_id, write_imported_design_bundle,
+};
+pub use ui_psd_import::{ImportedPsdTree, import_psd_bytes, import_psd_file};
+pub use ui_svg_import::{
+    ImportedSvgCanvas, MAX_SVG_IMPORT_SHAPES, import_svg_file, import_svg_to_vector_canvas,
 };
