@@ -149,6 +149,15 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<UiBoxShadow>("UiBoxShadow", UiBoxShadow::default);
     registry.register_with_default::<UiVectorCanvas>("UiVectorCanvas", UiVectorCanvas::default);
     registry.register_with_default::<UiShaderEffect>("UiShaderEffect", UiShaderEffect::default);
+    registry.register_with_default::<UiRenderTargetSurface>(
+        "UiRenderTargetSurface",
+        UiRenderTargetSurface::default,
+    );
+    registry.register_with_default::<UiRetainedLayer>("UiRetainedLayer", UiRetainedLayer::default);
+    registry.register_with_default::<UiParticleEmitter>(
+        "UiParticleEmitter",
+        UiParticleEmitter::default,
+    );
     registry.register_with_default::<UiSafeArea>("UiSafeArea", UiSafeArea::default);
     registry.register_with_default::<UiWorldAnchor>("UiWorldAnchor", UiWorldAnchor::default);
     registry.register_with_default::<UiDirtyFlags>("UiDirtyFlags", UiDirtyFlags::default);

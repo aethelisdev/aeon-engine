@@ -12,6 +12,7 @@ pub mod composite_device;
 pub mod composite_menus;
 pub mod effects;
 pub mod effects_paint;
+pub mod effects_surface;
 pub mod element;
 pub mod prefab_link;
 pub mod schema;
@@ -39,6 +40,9 @@ pub use effects::{UiFilterOp, UiFilterStack, UiMask, UiMaskShape};
 pub use effects_paint::{
     MAX_GRADIENT_STOPS, UiBoxShadow, UiGradient, UiGradientKind, UiGradientStop, UiShaderEffect,
     UiShaderEffectKind, UiShadowLayer, UiVectorCanvas, UiVectorPathCmd, UiVectorShape,
+};
+pub use effects_surface::{
+    ExternalTextureId, UiParticleEmitter, UiRenderTargetSurface, UiRetainedLayer, UiSurfaceFitMode,
 };
 
 pub use canvas::{
