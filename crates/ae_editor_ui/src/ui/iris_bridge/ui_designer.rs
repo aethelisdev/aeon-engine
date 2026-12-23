@@ -7,6 +7,7 @@
 //! `irisui_widgets::PanZoomViewport` and direct `ActionBus<EngineUiAction>` dispatch.
 
 pub mod canvas;
+pub mod outliner;
 pub mod panel;
 pub mod popups;
 #[cfg(test)]
@@ -18,8 +19,10 @@ pub use panel::build_ui_designer_panel;
 pub use types::{
     CanvasAspectRatio, UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN,
     UI_DESIGNER_TAG_ASPECT_BTN, UI_DESIGNER_TAG_CANVAS_BOARD, UI_DESIGNER_TAG_GRID_BTN,
-    UI_DESIGNER_TAG_LETTERBOX, UI_DESIGNER_TAG_PANEL_ROOT, UI_DESIGNER_TAG_SNAP_BTN,
+    UI_DESIGNER_TAG_LETTERBOX, UI_DESIGNER_TAG_OUTLINER_PANEL, UI_DESIGNER_TAG_OUTLINER_SCROLL,
+    UI_DESIGNER_TAG_OUTLINER_SEARCH, UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR,
+    UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN, UI_DESIGNER_TAG_PANEL_ROOT, UI_DESIGNER_TAG_SNAP_BTN,
     UI_DESIGNER_TAG_TOOLBAR, UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT,
     UI_DESIGNER_TAG_ZOOM_RESET, UiDesignerPanelState, UiDesignerState, UiDragState, UiElementType,
-    encode_element_tag,
+    encode_element_tag, make_outliner_eye_tag, make_outliner_lock_tag, make_outliner_row_tag,
 };

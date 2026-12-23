@@ -98,6 +98,10 @@ pub enum EngineUiAction {
     /// Updates the workspace color elevation theme preset cleanly via the workbench action bus.
     SetThemePreset(crate::ui::iris_bridge::theme::ThemePreset),
     SelectEntity(Option<ae_ecs::Entity>),
+    /// Toggles membership of an entity inside multi-selection (Ctrl/Shift click).
+    ToggleSelectEntity(ae_ecs::Entity),
+    /// Commits an atomic multi-entity component modification batch onto Undo/Redo history.
+    CommitComponentModifyBatch(Vec<(ae_ecs::Entity, &'static str, Vec<u8>, Vec<u8>)>),
     SetWireframe(bool),
     /// Selects a viewport PBR shader diagnostic channel and exits wireframe overlay mode.
     SetPbrDebugView(ae_renderer::graphics_settings::PbrDebugView),
@@ -229,6 +233,22 @@ impl EngineUiAction {
             entity,
             type_name,
             postcard::to_stdvec(component).unwrap_or_default(),
+        )
+    }
+
+    /// Creates an undoable component modification action serializing `old` and `new` snapshots.
+    #[must_use]
+    pub fn commit_component_modify<T: serde::Serialize>(
+        entity: ae_ecs::Entity,
+        type_name: &'static str,
+        old: &T,
+        new: &T,
+    ) -> Self {
+        Self::CommitComponentModify(
+            entity,
+            type_name,
+            postcard::to_stdvec(old).unwrap_or_default(),
+            postcard::to_stdvec(new).unwrap_or_default(),
         )
     }
 }

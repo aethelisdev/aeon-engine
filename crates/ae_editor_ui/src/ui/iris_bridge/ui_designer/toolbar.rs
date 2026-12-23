@@ -10,8 +10,9 @@
 use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_index};
 use super::types::{
     UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
-    UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_SNAP_BTN, UI_DESIGNER_TAG_TOOLBAR,
-    UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT, UI_DESIGNER_TAG_ZOOM_RESET, UiDesignerState,
+    UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN, UI_DESIGNER_TAG_SNAP_BTN,
+    UI_DESIGNER_TAG_TOOLBAR, UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT,
+    UI_DESIGNER_TAG_ZOOM_RESET, UiDesignerState,
 };
 use crate::ui::iris_bridge::icons::ICON_SNAP_GRID;
 use crate::ui::panel_layout::PanelId;
@@ -39,6 +40,7 @@ const fn cycle_snap_grid(current: Option<f32>) -> Option<f32> {
 /// on `notifier` with zero intermediate `let` statements or heap string formatting.
 pub fn build_designer_toolbar(
     scope: &mut UiScope<'_>,
+    selected_count: usize,
     state: &mut UiDesignerState,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -155,6 +157,27 @@ pub fn build_designer_toolbar(
             .on_click(|| {
                 state.show_grid = !state.show_grid;
                 notifier.tag_redraw(PanelId::UiDesigner);
+            });
+
+            tb.add(
+                ToolbarButton::new("Outliner")
+                    .active(state.show_outliner)
+                    .tag(UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN)
+                    .tooltip("Toggle UI Outliner hierarchy side panel"),
+            )
+            .on_click(|| {
+                state.show_outliner = !state.show_outliner;
+                notifier.tag_redraw(PanelId::UiDesigner);
+            });
+
+            tb.when(selected_count > 1, |row| {
+                row.status_pill(
+                    "SelectedCountPill",
+                    "SelectedCountText",
+                    StackString::<24>::from_args(format_args!("{selected_count} selected"))
+                        .as_str(),
+                    Color::rgba(0.28, 0.72, 0.96, 0.95),
+                );
             });
 
             tb.vertical_divider(20.0, Color::rgba(0.22, 0.25, 0.32, 0.80));

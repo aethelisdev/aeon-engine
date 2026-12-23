@@ -4,8 +4,8 @@
 //! # 2D Visual UI Designer Virtual Canvas (`PanZoomViewport`-Backed)
 //!
 //! Delegates letterbox aspect-fitting, zoom/pan navigation, coordinate transforms, grid drawing,
-//! draggable element boxes, and anchor pin guide overlays cleanly to
-//! [`irisui::prelude::UiScope::pan_zoom_viewport`] without local layout arithmetic or `let` plumbing.
+//! multi-selection drag boxes, lock guards, atomic Undo/Redo commits, and anchor pin guides cleanly
+//! to [`irisui::prelude::UiScope::pan_zoom_viewport`] with zero `let` statements and flat helpers.
 
 use super::types::{
     UI_DESIGNER_TAG_CANVAS_BOARD, UI_DESIGNER_TAG_LETTERBOX, UiDesignerState, UiDragState,
@@ -18,8 +18,8 @@ use ae_ui::{UiDrawCommand, UiLayoutResolver, UiTextAlignment};
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
+use std::collections::BTreeSet;
 
-/// Maps an in-game [`UiTextAlignment`] into an Iris UI [`TextAlign`] token.
 #[inline]
 #[must_use]
 const fn map_text_align(align: UiTextAlignment) -> TextAlign {
@@ -30,7 +30,6 @@ const fn map_text_align(align: UiTextAlignment) -> TextAlign {
     }
 }
 
-/// Returns the human-readable anchor name shown next to active anchor pins.
 #[inline]
 #[must_use]
 const fn anchor_label(anchor: UiAnchor) -> &'static str {
@@ -48,54 +47,82 @@ const fn anchor_label(anchor: UiAnchor) -> &'static str {
 }
 
 struct DragEmitCtx<'a> {
+    world: &'a ae_ecs::World,
+    selected: &'a [ae_ecs::Entity],
     drag_state: &'a mut Option<UiDragState>,
+    locked_entities: &'a BTreeSet<ae_ecs::Entity>,
     snap_grid: Option<f32>,
+    show_anchor_guides: bool,
     action_bus: &'a mut ActionBus<EngineUiAction>,
     notifier: &'a mut DeferredNotifier<PanelId>,
 }
 
-/// Translates an active drag gesture on `elem` into an ECS [`EngineUiAction::modify_component`] mutation.
-fn apply_element_drag(
-    entity: ae_ecs::Entity,
-    elem: &UiElement,
-    total_virtual_delta: Point,
-    virtual_size: Size,
-    ctx: &mut DragEmitCtx<'_>,
-) {
-    ctx.action_bus.emit(EngineUiAction::modify_component(
-        entity,
-        "UiElement",
-        &UiElement {
-            anchored_position: [
-                snap_scalar(
-                    ctx.drag_state
-                        .get_or_insert_with(|| UiDragState {
-                            entity,
-                            anchor_origin: elem
-                                .anchor_preset()
-                                .compute_origin(virtual_size.width, virtual_size.height),
-                            drag_start_mouse_canvas: [0.0, 0.0],
-                            initial_offset: elem.anchored_position,
-                        })
-                        .initial_offset[0]
-                        + total_virtual_delta.x,
-                    ctx.snap_grid,
-                ),
-                snap_scalar(
-                    ctx.drag_state
-                        .filter(|d| d.entity == entity)
-                        .map_or(elem.anchored_position[1], |d| d.initial_offset[1])
-                        + total_virtual_delta.y,
-                    ctx.snap_grid,
-                ),
-            ],
-            ..*elem
-        },
-    ));
+fn shifted_element(elem: &UiElement, delta: Point, snap_grid: Option<f32>) -> UiElement {
+    UiElement {
+        anchored_position: [
+            snap_scalar(elem.anchored_position[0] + delta.x, snap_grid),
+            snap_scalar(elem.anchored_position[1] + delta.y, snap_grid),
+        ],
+        ..*elem
+    }
+}
+
+fn emit_multi_drag_update(total_delta: Point, ctx: &mut DragEmitCtx<'_>) {
+    if ctx.drag_state.is_none() {
+        return;
+    }
+    ctx.drag_state
+        .iter()
+        .flat_map(|drag| drag.initial_elements.iter())
+        .for_each(|(ent, init_elem)| {
+            ctx.action_bus.emit(EngineUiAction::modify_component(
+                *ent,
+                "UiElement",
+                &shifted_element(init_elem, total_delta, ctx.snap_grid),
+            ));
+        });
     ctx.notifier.tag_redraw(PanelId::UiDesigner);
 }
 
-/// Helper building the configured [`PanZoomBoxSpec`] for `elem` cleanly without local `let` bindings.
+fn serialize_ui_diff(
+    world: &ae_ecs::World,
+    ent: ae_ecs::Entity,
+    old_elem: UiElement,
+) -> Option<(ae_ecs::Entity, &'static str, Vec<u8>, Vec<u8>)> {
+    world
+        .get_copied::<UiElement>(ent)
+        .ok()
+        .filter(|new_elem| *new_elem != old_elem)
+        .map(|new_elem| {
+            (
+                ent,
+                "UiElement",
+                postcard::to_stdvec(&old_elem).unwrap_or_default(),
+                postcard::to_stdvec(&new_elem).unwrap_or_default(),
+            )
+        })
+}
+
+fn collect_drag_batch(
+    world: &ae_ecs::World,
+    drag: UiDragState,
+) -> Vec<(ae_ecs::Entity, &'static str, Vec<u8>, Vec<u8>)> {
+    drag.initial_elements
+        .into_iter()
+        .filter_map(|(ent, old_elem)| serialize_ui_diff(world, ent, old_elem))
+        .collect()
+}
+
+fn commit_active_drag(ctx: &mut DragEmitCtx<'_>) {
+    ctx.drag_state.take().into_iter().for_each(|drag| {
+        ctx.action_bus
+            .emit(EngineUiAction::CommitComponentModifyBatch(
+                collect_drag_batch(ctx.world, drag),
+            ));
+        ctx.notifier.tag_redraw(PanelId::UiDesigner);
+    });
+}
+
 fn build_element_box_spec(
     elem: &UiElement,
     ent: ae_ecs::Entity,
@@ -130,7 +157,15 @@ fn build_element_box_spec(
     )
 }
 
-/// Renders one resolved in-game [`UiDrawCommand`] inside `pz` without intermediate bindings.
+#[must_use]
+const fn border_color_if_visible(rgba: [f32; 4], width: f32) -> Option<Color> {
+    if rgba[3] > 0.01 && width > 0.0 {
+        Some(Color::rgba(rgba[0], rgba[1], rgba[2], rgba[3]))
+    } else {
+        None
+    }
+}
+
 fn emit_draw_command(pz: &mut PanZoomScope<'_, '_>, cmd: &UiDrawCommand) {
     match cmd {
         UiDrawCommand::Rect {
@@ -140,20 +175,13 @@ fn emit_draw_command(pz: &mut PanZoomScope<'_, '_>, cmd: &UiDrawCommand) {
             border_width,
             border_radius,
             ..
-        } => {
-            pz.draw_filled_rect_virtual(
-                [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
-                Color::rgba(fill_color[0], fill_color[1], fill_color[2], fill_color[3]),
-                (border_color[3] > 0.01 && *border_width > 0.0).then_some(Color::rgba(
-                    border_color[0],
-                    border_color[1],
-                    border_color[2],
-                    border_color[3],
-                )),
-                *border_width,
-                *border_radius,
-            );
-        }
+        } => pz.draw_filled_rect_virtual(
+            [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
+            Color::rgba(fill_color[0], fill_color[1], fill_color[2], fill_color[3]),
+            border_color_if_visible(*border_color, *border_width),
+            *border_width,
+            *border_radius,
+        ),
         UiDrawCommand::Text {
             pos,
             text,
@@ -161,125 +189,167 @@ fn emit_draw_command(pz: &mut PanZoomScope<'_, '_>, cmd: &UiDrawCommand) {
             color,
             alignment,
             ..
-        } => {
-            pz.draw_text_virtual(
-                Point::new(pos[0], pos[1]),
-                text.as_str(),
-                *font_size,
-                Color::rgba(color[0], color[1], color[2], color[3]),
-                map_text_align(*alignment),
-            );
-        }
-        UiDrawCommand::Image { rect, tint, .. } => {
-            pz.draw_image_rect_virtual(
-                [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
-                Color::rgba(tint[0], tint[1], tint[2], tint[3]),
-            );
-        }
+        } => pz.draw_text_virtual(
+            Point::new(pos[0], pos[1]),
+            text.as_str(),
+            *font_size,
+            Color::rgba(color[0], color[1], color[2], color[3]),
+            map_text_align(*alignment),
+        ),
+        UiDrawCommand::Image { rect, tint, .. } => pz.draw_image_rect_virtual(
+            [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
+            Color::rgba(tint[0], tint[1], tint[2], tint[3]),
+        ),
     }
 }
 
-/// Emits interactive hitboxes, drag handlers, selection outlines, and anchor guides for all visible [`UiElement`]s.
-fn emit_canvas_elements(
-    pz: &mut PanZoomScope<'_, '_>,
-    world: &ae_ecs::World,
-    selected_entity: Option<ae_ecs::Entity>,
-    show_anchor_guides: bool,
+fn handle_element_click(ent: ae_ecs::Entity, multi_select: bool, ctx: &mut DragEmitCtx<'_>) {
+    *ctx.drag_state = None;
+    ctx.action_bus.emit(if multi_select {
+        EngineUiAction::ToggleSelectEntity(ent)
+    } else {
+        EngineUiAction::SelectEntity(Some(ent))
+    });
+    ctx.notifier.tag_redraw(PanelId::UiDesigner);
+}
+
+fn handle_element_drag(
+    ent: ae_ecs::Entity,
+    elem: &UiElement,
+    total_delta: Point,
+    virtual_size: Size,
     ctx: &mut DragEmitCtx<'_>,
 ) {
-    for (ent, elem) in world.query::<(ae_ecs::Entity, &UiElement)>().iter() {
-        if !elem.visible {
-            continue;
-        }
-        pz.draggable_box(build_element_box_spec(
-            elem,
+    if ctx.locked_entities.contains(&ent) {
+        return;
+    }
+    if ctx.drag_state.as_ref().is_none_or(|d| d.entity != ent) {
+        *ctx.drag_state = ae_uidesign::capture_drag_start(
+            ctx.world,
             ent,
-            pz.transform().virtual_size,
-            selected_entity == Some(ent),
-            show_anchor_guides,
-        ))
-        .on_click(|| {
-            *ctx.drag_state = None;
+            ctx.selected,
+            ctx.locked_entities,
+            elem.anchor_preset()
+                .compute_origin(virtual_size.width, virtual_size.height),
+        );
+        if !ctx.selected.contains(&ent) {
             ctx.action_bus.emit(EngineUiAction::SelectEntity(Some(ent)));
-            ctx.notifier.tag_redraw(PanelId::UiDesigner);
-        })
-        .on_drag_total_virtual(|total_v_delta| {
-            if ctx.drag_state.is_none_or(|d| d.entity != ent) {
-                *ctx.drag_state = Some(UiDragState {
-                    entity: ent,
-                    anchor_origin: elem.anchor_preset().compute_origin(
-                        pz.transform().virtual_size.width,
-                        pz.transform().virtual_size.height,
-                    ),
-                    drag_start_mouse_canvas: [0.0, 0.0],
-                    initial_offset: elem.anchored_position,
-                });
-                ctx.action_bus.emit(EngineUiAction::SelectEntity(Some(ent)));
-            }
-            apply_element_drag(ent, elem, total_v_delta, pz.transform().virtual_size, ctx);
-        })
-        .on_drag_end(|| {
-            *ctx.drag_state = None;
-        });
+        }
+    }
+    emit_multi_drag_update(total_delta, ctx);
+}
+
+fn emit_single_element_box(
+    pz: &mut PanZoomScope<'_, '_>,
+    ent: ae_ecs::Entity,
+    elem: &UiElement,
+    multi_select: bool,
+    ctx: &mut DragEmitCtx<'_>,
+) {
+    pz.draggable_box(build_element_box_spec(
+        elem,
+        ent,
+        pz.transform().virtual_size,
+        ctx.selected.contains(&ent),
+        ctx.show_anchor_guides,
+    ))
+    .on_click(|| handle_element_click(ent, multi_select, ctx))
+    .on_drag_total_virtual(|d| handle_element_drag(ent, elem, d, pz.transform().virtual_size, ctx))
+    .on_drag_end(|| commit_active_drag(ctx));
+}
+
+fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
+    for cmd in UiLayoutResolver::resolve_draw_commands(
+        ctx.world,
+        pz.transform().virtual_size.width,
+        pz.transform().virtual_size.height,
+        pz.pointer_virtual_pos().map(|p| [p.x, p.y]),
+        false,
+    )
+    .iter()
+    {
+        emit_draw_command(pz, cmd);
+    }
+    emit_canvas_elements(pz, pz.modifiers().ctrl || pz.modifiers().shift, ctx);
+}
+
+fn emit_canvas_elements(
+    pz: &mut PanZoomScope<'_, '_>,
+    multi_select: bool,
+    ctx: &mut DragEmitCtx<'_>,
+) {
+    for (ent, elem) in ctx.world.query::<(ae_ecs::Entity, &UiElement)>().iter() {
+        if elem.visible {
+            emit_single_element_box(pz, ent, elem, multi_select, ctx);
+        }
     }
 }
 
-/// Builds the [`PanZoomViewport`](irisui::prelude::UiScope::pan_zoom_viewport)-backed virtual
-/// canvas surface, element hierarchy projection, and interactive drag/selection handlers.
-pub fn build_designer_canvas(
+fn canvas_virtual_size(ratio: ae_uidesign::CanvasAspectRatio) -> Size {
+    Size::new(ratio.resolution()[0], ratio.resolution()[1])
+}
+
+struct ViewportViewRef<'a> {
+    aspect_ratio: ae_uidesign::CanvasAspectRatio,
+    zoom: &'a mut f32,
+    pan_offset: &'a mut [f32; 2],
+    show_grid: bool,
+}
+
+fn render_canvas_viewport(
     scope: &mut UiScope<'_>,
-    world: &ae_ecs::World,
-    selected_entity: Option<ae_ecs::Entity>,
-    state: &mut UiDesignerState,
-    action_bus: &mut ActionBus<EngineUiAction>,
-    notifier: &mut DeferredNotifier<PanelId>,
+    view: ViewportViewRef<'_>,
+    mut ctx: DragEmitCtx<'_>,
 ) -> PanZoomTransform {
     scope
         .pan_zoom_viewport(
             PanZoomSpec::new(
                 UI_DESIGNER_TAG_LETTERBOX,
                 UI_DESIGNER_TAG_CANVAS_BOARD,
-                Size::new(
-                    state.aspect_ratio.resolution()[0],
-                    state.aspect_ratio.resolution()[1],
-                ),
-                &mut state.zoom,
-                &mut state.pan_offset,
+                canvas_virtual_size(view.aspect_ratio),
+                view.zoom,
+                view.pan_offset,
             )
             .with_names("UiDesignerLetterbox", "UiDesignerCanvasSurface")
-            .grid(state.show_grid, 64.0),
-            |pz| {
-                for cmd in UiLayoutResolver::resolve_draw_commands(
-                    world,
-                    pz.transform().virtual_size.width,
-                    pz.transform().virtual_size.height,
-                    pz.pointer_virtual_pos().map(|p| [p.x, p.y]),
-                    false,
-                )
-                .iter()
-                {
-                    emit_draw_command(pz, cmd);
-                }
-
-                emit_canvas_elements(
-                    pz,
-                    world,
-                    selected_entity,
-                    state.show_anchor_guides,
-                    &mut DragEmitCtx {
-                        drag_state: &mut state.drag_state,
-                        snap_grid: state.snap_grid,
-                        action_bus,
-                        notifier,
-                    },
-                );
-            },
+            .grid(view.show_grid, 64.0),
+            |pz| emit_canvas_body(pz, &mut ctx),
         )
-        .on_view_changed(|| notifier.tag_redraw(PanelId::UiDesigner))
+        .on_view_changed(|| ctx.notifier.tag_redraw(PanelId::UiDesigner))
         .on_background_click(|| {
-            state.drag_state = None;
-            action_bus.emit(EngineUiAction::SelectEntity(None));
-            notifier.tag_redraw(PanelId::UiDesigner);
+            *ctx.drag_state = None;
+            ctx.action_bus.emit(EngineUiAction::SelectEntity(None));
+            ctx.notifier.tag_redraw(PanelId::UiDesigner);
         })
         .transform
+}
+
+/// Builds the [`PanZoomViewport`](irisui::prelude::UiScope::pan_zoom_viewport)-backed virtual
+/// canvas surface, element hierarchy projection, and multi-selection drag/undo handlers.
+pub fn build_designer_canvas(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    selected: &[ae_ecs::Entity],
+    state: &mut UiDesignerState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) -> PanZoomTransform {
+    render_canvas_viewport(
+        scope,
+        ViewportViewRef {
+            aspect_ratio: state.aspect_ratio,
+            zoom: &mut state.zoom,
+            pan_offset: &mut state.pan_offset,
+            show_grid: state.show_grid,
+        },
+        DragEmitCtx {
+            world,
+            selected,
+            drag_state: &mut state.drag_state,
+            locked_entities: &state.locked_entities,
+            snap_grid: state.snap_grid,
+            show_anchor_guides: state.show_anchor_guides,
+            action_bus,
+            notifier,
+        },
+    )
 }

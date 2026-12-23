@@ -8,6 +8,7 @@
 //! popups purely using declarative [`UiScope`] containers and 64-bit semantic tags.
 
 use super::canvas::build_designer_canvas;
+use super::outliner::build_ui_outliner_panel;
 use super::popups::build_add_element_popup;
 use super::toolbar::build_designer_toolbar;
 use super::types::{UiDesignerPanelState, UiDesignerState};
@@ -24,7 +25,7 @@ impl UiDesignerPanelState {
         self.last_transform = build_ui_designer_panel(
             scope,
             ctx.data.world,
-            ctx.data.editor_state.primary_selected(),
+            ctx.data.editor_state.selected_entities.as_slice(),
             ctx.data.ui_designer_state,
             self,
             ctx.action_bus,
@@ -33,20 +34,26 @@ impl UiDesignerPanelState {
     }
 }
 
-/// Assembles the complete 2D Visual UI Designer panel tree in native Iris UI.
+/// Assembles the complete 2D Visual UI Designer panel tree (toolbar, outliner, canvas, popups).
 pub fn build_ui_designer_panel(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
-    selected_entity: Option<ae_ecs::Entity>,
+    selected: &[ae_ecs::Entity],
     state: &mut UiDesignerState,
     designer: &mut UiDesignerPanelState,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) -> PanZoomTransform {
-    build_designer_toolbar(scope, state, notifier);
-    designer.last_transform =
-        build_designer_canvas(scope, world, selected_entity, state, action_bus, notifier);
-
+    build_designer_toolbar(scope, selected.len(), state, notifier);
+    scope.container_named(
+        "UiDesignerBodyRow",
+        Style::new().flex_row().flex_grow(1.0).min_height(0.0),
+        |body| {
+            build_ui_outliner_panel(body, world, selected, state, designer, action_bus, notifier);
+            designer.last_transform =
+                build_designer_canvas(body, world, selected, state, action_bus, notifier);
+        },
+    );
     build_ui_designer_overlays(scope, action_bus, notifier);
     designer.last_transform
 }

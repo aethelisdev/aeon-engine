@@ -35,10 +35,27 @@ pub const UI_DESIGNER_TAG_GRID_BTN: u64 = UiTag::from_str("ui_designer.toolbar.g
 /// Tag for Add Element palette button.
 pub const UI_DESIGNER_TAG_ADD_ELEMENT_BTN: u64 =
     UiTag::from_str("ui_designer.toolbar.add_element").raw();
+/// Tag for Outliner pane visibility toggle button.
+pub const UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN: u64 =
+    UiTag::from_str("ui_designer.toolbar.outliner").raw();
+/// Tag for the UI Outliner root side panel container.
+pub const UI_DESIGNER_TAG_OUTLINER_PANEL: u64 = UiTag::from_str("ui_designer.outliner.panel").raw();
+/// Tag for the UI Outliner search input box.
+pub const UI_DESIGNER_TAG_OUTLINER_SEARCH: u64 =
+    UiTag::from_str("ui_designer.outliner.search").raw();
+/// Tag for the UI Outliner search clear button.
+pub const UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR: u64 =
+    UiTag::from_str("ui_designer.outliner.search_clear").raw();
+/// Tag for the UI Outliner scrollable rows area.
+pub const UI_DESIGNER_TAG_OUTLINER_SCROLL: u64 =
+    UiTag::from_str("ui_designer.outliner.scroll").raw();
 
 const UI_DESIGNER_TAG_ASPECT_ITEM_BASE: UiTag = UiTag::from_str("ui_designer.aspect_item");
 const UI_DESIGNER_TAG_ADD_ITEM_BASE: UiTag = UiTag::from_str("ui_designer.add_item");
 const UI_DESIGNER_TAG_ELEMENT_BASE: UiTag = UiTag::from_str("ui_designer.elem");
+const UI_DESIGNER_TAG_OUTLINER_ROW_BASE: UiTag = UiTag::from_str("ui_designer.outliner.row");
+const UI_DESIGNER_TAG_OUTLINER_EYE_BASE: UiTag = UiTag::from_str("ui_designer.outliner.eye");
+const UI_DESIGNER_TAG_OUTLINER_LOCK_BASE: UiTag = UiTag::from_str("ui_designer.outliner.lock");
 
 /// Constructs a semantic tag for an aspect ratio preset item.
 #[inline]
@@ -63,9 +80,38 @@ pub const fn encode_element_tag(entity: ae_ecs::Entity) -> u64 {
         .raw()
 }
 
-/// Persistent panel cache storing the most recently resolved pan/zoom transformation.
+/// Encodes an ECS entity handle into its UI Outliner row tag.
+#[inline]
+#[must_use]
+pub const fn make_outliner_row_tag(entity: ae_ecs::Entity) -> u64 {
+    UI_DESIGNER_TAG_OUTLINER_ROW_BASE
+        .indexed(entity.to_bits().get())
+        .raw()
+}
+
+/// Encodes an ECS entity handle into its UI Outliner visibility toggle tag.
+#[inline]
+#[must_use]
+pub const fn make_outliner_eye_tag(entity: ae_ecs::Entity) -> u64 {
+    UI_DESIGNER_TAG_OUTLINER_EYE_BASE
+        .indexed(entity.to_bits().get())
+        .raw()
+}
+
+/// Encodes an ECS entity handle into its UI Outliner lock toggle tag.
+#[inline]
+#[must_use]
+pub const fn make_outliner_lock_tag(entity: ae_ecs::Entity) -> u64 {
+    UI_DESIGNER_TAG_OUTLINER_LOCK_BASE
+        .indexed(entity.to_bits().get())
+        .raw()
+}
+
+/// Persistent panel cache storing the most recently resolved pan/zoom transformation and search input.
 #[derive(Debug, Default, Clone)]
 pub struct UiDesignerPanelState {
     /// Latest geometric transform computed by [`PanZoomViewport`](irisui::prelude::PanZoomTransform).
     pub last_transform: PanZoomTransform,
+    /// Stateful text input buffer backing the UI Outliner filter field.
+    pub outliner_search_input: TextInputState,
 }

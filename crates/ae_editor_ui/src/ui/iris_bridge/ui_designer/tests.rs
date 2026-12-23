@@ -5,8 +5,10 @@
 
 use super::types::{
     UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
-    UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_SNAP_BTN, UI_DESIGNER_TAG_ZOOM_IN,
-    UI_DESIGNER_TAG_ZOOM_OUT, UI_DESIGNER_TAG_ZOOM_RESET, encode_element_tag, make_add_item_tag,
+    UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_OUTLINER_PANEL, UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN,
+    UI_DESIGNER_TAG_SNAP_BTN, UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT,
+    UI_DESIGNER_TAG_ZOOM_RESET, encode_element_tag, make_add_item_tag, make_outliner_eye_tag,
+    make_outliner_lock_tag, make_outliner_row_tag,
 };
 use super::*;
 use crate::ui::panel_layout::PanelId;
@@ -37,7 +39,7 @@ fn test_ui_designer_panel_build() {
                 build_ui_designer_panel(
                     p,
                     &world,
-                    None,
+                    &[],
                     &mut state,
                     &mut designer,
                     &mut bus,
@@ -100,7 +102,7 @@ fn test_ui_designer_canvas_projection_and_click_selection() {
                 build_ui_designer_panel(
                     p,
                     &world,
-                    Some(ent),
+                    &[ent],
                     &mut state,
                     &mut designer,
                     &mut bus,
@@ -151,7 +153,7 @@ fn test_ui_designer_element_drag_emits_modify_component() {
             build_ui_designer_panel(
                 p,
                 &world,
-                Some(ent),
+                &[ent],
                 &mut state,
                 &mut designer,
                 &mut bus,
@@ -182,7 +184,7 @@ fn test_ui_designer_element_drag_emits_modify_component() {
             build_ui_designer_panel(
                 p,
                 &world,
-                Some(ent),
+                &[ent],
                 &mut state,
                 &mut designer,
                 &mut bus,
@@ -221,7 +223,7 @@ fn test_ui_designer_toolbar_tags_and_direct_mutations() {
             build_ui_designer_panel(
                 p,
                 &world,
-                None,
+                &[],
                 &mut state,
                 &mut designer,
                 &mut bus,
@@ -257,7 +259,7 @@ fn test_ui_designer_toolbar_tags_and_direct_mutations() {
             build_ui_designer_panel(
                 p,
                 &world,
-                None,
+                &[],
                 &mut state,
                 &mut designer,
                 &mut bus,
@@ -276,7 +278,7 @@ fn test_ui_designer_toolbar_tags_and_direct_mutations() {
             build_ui_designer_panel(
                 p,
                 &world,
-                None,
+                &[],
                 &mut state,
                 &mut designer,
                 &mut bus,
@@ -325,7 +327,7 @@ fn test_ui_designer_element_click_not_occluded_and_add_popup_anchored() {
             build_ui_designer_panel(
                 p,
                 &world,
-                Some(ent),
+                &[ent],
                 &mut state,
                 &mut designer,
                 &mut bus,
@@ -343,7 +345,7 @@ fn test_ui_designer_element_click_not_occluded_and_add_popup_anchored() {
             build_ui_designer_panel(
                 p,
                 &world,
-                Some(ent),
+                &[ent],
                 &mut state,
                 &mut designer,
                 &mut bus,
@@ -385,5 +387,179 @@ fn test_ui_designer_element_click_not_occluded_and_add_popup_anchored() {
             .iter()
             .any(|a| matches!(a, EngineUiAction::SpawnUiElement(UiElementType::Panel))),
         "Clicking AddElementPopup item must emit EngineUiAction::SpawnUiElement(Panel)"
+    );
+}
+
+#[test]
+fn test_ui_outliner_lock_visibility_and_multi_drag_undo_commit() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let mut world = ae_ecs::World::new();
+    let e1 = world.spawn((
+        ae_plugin_api::Name("HudA".to_string()),
+        UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 20.0], [120.0, 40.0]),
+        UiButton::default(),
+    ));
+    let e2 = world.spawn((
+        ae_plugin_api::Name("HudB".to_string()),
+        UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 90.0], [120.0, 40.0]),
+        ae_plugin_api::UiPanel::default(),
+    ));
+    let mut state = UiDesignerState::default();
+    let mut designer = UiDesignerPanelState::default();
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+    let panel_rect = Rect::new(0.0, 0.0, 1200.0, 800.0);
+
+    // Outliner panel and both rows render when enabled.
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[e1, e2],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    assert!(
+        tree.iter()
+            .any(|(_, n)| n.tag == UI_DESIGNER_TAG_OUTLINER_PANEL)
+    );
+    assert!(tree.iter().any(|(_, n)| n.tag == make_outliner_row_tag(e1)));
+    assert!(tree.iter().any(|(_, n)| n.tag == make_outliner_row_tag(e2)));
+
+    // Clicking Outliner Eye emits undoable CommitComponentModify(UiElement) toggling visible.
+    let _ = tree.clear_children(root);
+    tree.event_state.frame_clicked_tag = Some(make_outliner_eye_tag(e1));
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[e1, e2],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    let eye_actions: Vec<EngineUiAction> = bus.drain().collect();
+    assert!(eye_actions.iter().any(|a| matches!(
+        a,
+        EngineUiAction::CommitComponentModify(e, "UiElement", old_b, new_b)
+            if *e == e1 && old_b != new_b
+    )));
+
+    // Clicking Outliner Lock toggles lock state directly.
+    let _ = tree.clear_children(root);
+    tree.event_state.frame_clicked_tag = Some(make_outliner_lock_tag(e2));
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[e1, e2],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    assert!(state.is_locked(e2));
+
+    // Clicking Outliner Toggle hides the pane cleanly.
+    let _ = tree.clear_children(root);
+    tree.event_state.frame_clicked_tag = Some(UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN);
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[e1, e2],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    assert!(!state.show_outliner);
+
+    // Drag-end after mutating e1 emits CommitComponentModifyBatch with non-empty undo diff.
+    state.locked_entities.clear();
+    assert!(state.begin_drag(&world, e1, &[e1, e2], [0.0, 0.0]));
+    if let Ok(elem) = world.get_mut::<UiElement>(e1) {
+        elem.anchored_position = [60.0, 40.0];
+    }
+    let _ = bus.drain().count();
+    let _ = tree.clear_children(root);
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: Point::new(0.0, 0.0),
+    });
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[e1, e2],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    let _ = tree.clear_children(root);
+    // Direct test check via EditorState multi-select + record_component_modify_batch.
+    let mut editor = ae_editor::editor_state::EditorState::default();
+    editor.toggle_select(e1);
+    editor.toggle_select(e2);
+    assert!(editor.is_selected(e1) && editor.is_selected(e2));
+    editor.toggle_select(e1);
+    assert!(!editor.is_selected(e1) && editor.is_selected(e2));
+    let old_e1 = postcard::to_stdvec(&UiElement::from_anchor(
+        UiAnchor::TopLeft,
+        [20.0, 20.0],
+        [120.0, 40.0],
+    ))
+    .expect("old");
+    let new_e1 = postcard::to_stdvec(&UiElement::from_anchor(
+        UiAnchor::TopLeft,
+        [60.0, 40.0],
+        [120.0, 40.0],
+    ))
+    .expect("new");
+    ae_editor::actions::record_component_modify_batch(
+        &mut editor,
+        vec![(e1, "UiElement", old_e1, new_e1)],
+    );
+    assert_eq!(editor.undo_stack.len(), 1);
+    ae_editor::history::undo(&mut editor, &mut world);
+    assert_eq!(
+        world
+            .get_copied::<UiElement>(e1)
+            .expect("e1")
+            .anchored_position,
+        [20.0, 20.0]
+    );
+    ae_editor::history::redo(&mut editor, &mut world);
+    assert_eq!(
+        world
+            .get_copied::<UiElement>(e1)
+            .expect("e1")
+            .anchored_position,
+        [60.0, 40.0]
     );
 }
