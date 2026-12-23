@@ -62,6 +62,8 @@ pub struct InputModifiers {
     pub ctrl: bool,
     /// Whether the Shift modifier key is currently held.
     pub shift: bool,
+    /// Whether the Alt (or Option on macOS) modifier key is currently held.
+    pub alt: bool,
 }
 
 impl InputModifiers {
@@ -72,14 +74,26 @@ impl InputModifiers {
         Self {
             ctrl: false,
             shift: false,
+            alt: false,
         }
     }
 
-    /// Creates a modifier snapshot from explicit `ctrl` and `shift` booleans.
+    /// Creates a modifier snapshot from explicit `ctrl` and `shift` booleans (`alt = false`).
     #[inline]
     #[must_use]
     pub const fn from_ctrl_shift(ctrl: bool, shift: bool) -> Self {
-        Self { ctrl, shift }
+        Self {
+            ctrl,
+            shift,
+            alt: false,
+        }
+    }
+
+    /// Creates a modifier snapshot from explicit `ctrl`, `shift`, and `alt` booleans.
+    #[inline]
+    #[must_use]
+    pub const fn from_ctrl_shift_alt(ctrl: bool, shift: bool, alt: bool) -> Self {
+        Self { ctrl, shift, alt }
     }
 
     /// Returns `true` if Control (or Command on macOS) is currently held.
@@ -94,6 +108,13 @@ impl InputModifiers {
     #[must_use]
     pub const fn shift(&self) -> bool {
         self.shift
+    }
+
+    /// Returns `true` if Alt (or Option on macOS) is currently held.
+    #[inline]
+    #[must_use]
+    pub const fn alt(&self) -> bool {
+        self.alt
     }
 }
 
@@ -157,12 +178,14 @@ pub enum UiEvent {
         /// Whether the Shift modifier key was held.
         shift_held: bool,
     },
-    /// Keyboard modifier flags changed (Ctrl / Shift press or release).
+    /// Keyboard modifier flags changed (Ctrl / Shift / Alt press or release).
     ModifiersChanged {
         /// Whether the Control (or Command on macOS) modifier key is currently held.
         ctrl_held: bool,
         /// Whether the Shift modifier key is currently held.
         shift_held: bool,
+        /// Whether the Alt (or Option on macOS) modifier key is currently held.
+        alt_held: bool,
     },
     /// Operating system IME input composition or commit.
     Ime(ImeEvent),

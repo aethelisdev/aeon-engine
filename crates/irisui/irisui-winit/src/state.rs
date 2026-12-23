@@ -150,6 +150,7 @@ impl WinitState {
                 Some(UiEvent::ModifiersChanged {
                     ctrl_held: self.modifiers.ctrl(),
                     shift_held: self.modifiers.shift(),
+                    alt_held: self.modifiers.alt(),
                 })
             }
             WindowEvent::Focused(focused) => {

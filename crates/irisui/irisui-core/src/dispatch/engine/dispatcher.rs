@@ -64,8 +64,12 @@ pub fn dispatch_ui_event(tree: &mut UiTree, event: &UiEvent) -> DispatchResult {
             ctrl_held,
             shift_held,
         } => {
-            tree.event_state.modifiers =
-                crate::event::InputModifiers::from_ctrl_shift(*ctrl_held, *shift_held);
+            let alt_held = tree.event_state.modifiers.alt;
+            tree.event_state.modifiers = crate::event::InputModifiers::from_ctrl_shift_alt(
+                *ctrl_held,
+                *shift_held,
+                alt_held,
+            );
             handle_keyboard(
                 tree,
                 *key,
@@ -78,9 +82,13 @@ pub fn dispatch_ui_event(tree: &mut UiTree, event: &UiEvent) -> DispatchResult {
         UiEvent::ModifiersChanged {
             ctrl_held,
             shift_held,
+            alt_held,
         } => {
-            tree.event_state.modifiers =
-                crate::event::InputModifiers::from_ctrl_shift(*ctrl_held, *shift_held);
+            tree.event_state.modifiers = crate::event::InputModifiers::from_ctrl_shift_alt(
+                *ctrl_held,
+                *shift_held,
+                *alt_held,
+            );
             DispatchResult::default()
         }
         UiEvent::Ime(ime_event) => handle_ime(tree, ime_event.clone()),

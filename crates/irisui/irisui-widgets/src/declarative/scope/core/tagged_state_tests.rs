@@ -142,6 +142,7 @@ fn test_ui_scope_modifiers_persist_across_pointer_events() {
     tree.dispatch_event(&UiEvent::ModifiersChanged {
         ctrl_held: true,
         shift_held: true,
+        alt_held: true,
     });
     tree.dispatch_event(&UiEvent::MouseDown {
         button: MouseButton::Left,
@@ -149,8 +150,10 @@ fn test_ui_scope_modifiers_persist_across_pointer_events() {
     });
     assert!(UiScope::new(&mut tree, root).modifiers().ctrl());
     assert!(UiScope::new(&mut tree, root).modifiers().shift());
+    assert!(UiScope::new(&mut tree, root).modifiers().alt());
 
     tree.event_state.clear_frame_clicks();
     assert!(UiScope::new(&mut tree, root).modifiers().ctrl());
     assert!(UiScope::new(&mut tree, root).modifiers().shift());
+    assert!(UiScope::new(&mut tree, root).modifiers().alt());
 }

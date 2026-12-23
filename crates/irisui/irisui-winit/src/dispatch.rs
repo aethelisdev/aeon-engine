@@ -90,7 +90,9 @@ mod tests {
         assert!(!tree.modifiers().shift());
 
         let ctrl_shift = winit::event::Modifiers::from(
-            winit::keyboard::ModifiersState::CONTROL | winit::keyboard::ModifiersState::SHIFT,
+            winit::keyboard::ModifiersState::CONTROL
+                | winit::keyboard::ModifiersState::SHIFT
+                | winit::keyboard::ModifiersState::ALT,
         );
         let res_mod = dispatch_winit_event(
             &mut tree,
@@ -100,6 +102,7 @@ mod tests {
         assert!(!res_mod.is_consumed());
         assert!(tree.modifiers().ctrl());
         assert!(tree.modifiers().shift());
+        assert!(tree.modifiers().alt());
     }
 
     #[test]
