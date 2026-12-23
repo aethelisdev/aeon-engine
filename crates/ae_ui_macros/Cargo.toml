@@ -1,0 +1,24 @@
+[package]
+name = "ae_ui_macros"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Zero-unsafe procedural derive macro crate generating UiWidget reflection, semantics, and explicit registry registration for static Rust UI widgets"
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true
+
+[dependencies]
+proc-macro2 = "1.0"
+quote = "1.0"
+syn = { version = "2.0", features = ["full"] }
+
+[dev-dependencies]
+ae-ui-core = { workspace = true }
+ae_ecs = { workspace = true }
+ae_plugin_api = { path = "../ae_plugin_api" }
+serde = { workspace = true }
+serde_json = { workspace = true }
