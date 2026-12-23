@@ -47,6 +47,37 @@ impl From<UiAssetHeaderError> for UiAssetMigrationError {
 pub struct UiAssetMigrator;
 
 impl UiAssetMigrator {
+    /// Reads a JSON UI asset from `path`, validates its [`UiAssetHeader`] when present, and
+    /// upgrades v1 payloads in place on disk to [`CURRENT_UI_ASSET_FORMAT_VERSION`].
+    ///
+    /// # Errors
+    /// Returns [`UiAssetMigrationError`] on I/O, JSON, header, or v1 payload failures.
+    pub fn validate_and_upgrade_file_if_header_present(
+        path: &std::path::Path,
+        expected_kind: Option<UiAssetKind>,
+    ) -> Result<bool, UiAssetMigrationError> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|err| UiAssetMigrationError::InvalidJson(err.to_string()))?;
+        let val: Value = serde_json::from_str(&raw)
+            .map_err(|err| UiAssetMigrationError::InvalidJson(err.to_string()))?;
+        if val.get("header").is_none() {
+            return Ok(false);
+        }
+        let was_v1 = val
+            .get("header")
+            .and_then(|h| h.get("format_version"))
+            .and_then(Value::as_u64)
+            == Some(1);
+        let migrated = Self::migrate_json_str(&raw, expected_kind)?;
+        if was_v1 {
+            let text = serde_json::to_string_pretty(&migrated)
+                .map_err(|err| UiAssetMigrationError::InvalidJson(err.to_string()))?;
+            std::fs::write(path, text)
+                .map_err(|err| UiAssetMigrationError::InvalidJson(err.to_string()))?;
+        }
+        Ok(was_v1)
+    }
+
     /// Parses `raw_json`, validates its [`UiAssetHeader`] (optionally enforcing `expected_kind`),
     /// upgrades `v1` payloads (`UiElementV1` -> `UiElement` v2) and stamps `format_version = 2`.
     ///
