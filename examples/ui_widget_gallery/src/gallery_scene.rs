@@ -7,8 +7,10 @@
 use crate::floating_damage::FloatingDamagePool;
 use crate::minimap::{MinimapBlip, MinimapConfig, project_minimap_blips};
 use crate::nameplate::{NameplateInput, build_nameplate_placement};
-use ae_plugin_api::UiRect;
-use ae_ui::reactive::{ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad};
+use ae_plugin_api::{UiLayoutDirection, UiRect, UiTextAlignment, UiTextEffects};
+use ae_ui::reactive::{
+    ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad, ResolvedUiTextRun,
+};
 use glam::Mat4;
 
 /// Canonical logical canvas size `[width, height]` used by the gallery showcase.
@@ -43,6 +45,41 @@ fn push_quad(
     });
 }
 
+struct TextRunSpec<'a> {
+    node_bits: u64,
+    z_index: i32,
+    bounds: UiRect,
+    text: &'a str,
+    font_size: f32,
+    color: [f32; 4],
+    shadow_color: Option<[f32; 4]>,
+}
+
+fn push_text_run(stream: &mut ResolvedUiDrawStream, spec: TextRunSpec<'_>) {
+    stream.items.push(ResolvedUiDrawItem::TextRun {
+        node_bits: spec.node_bits,
+        guid: None,
+        z_index: spec.z_index,
+        run: ResolvedUiTextRun {
+            bounds: spec.bounds,
+            text: spec.text.to_string(),
+            font_size: spec.font_size,
+            font_id: None,
+            measured_size: [spec.bounds.width(), spec.bounds.height()],
+            line_count: 1,
+            color: spec.color,
+            shadow_color: spec.shadow_color,
+            alignment: UiTextAlignment::Center,
+            direction: UiLayoutDirection::Ltr,
+            truncated_with_ellipsis: false,
+            glyph_offsets: Vec::new(),
+            glyph_alphas: Vec::new(),
+            inline_icons: Vec::new(),
+            effects: UiTextEffects::default(),
+        },
+    });
+}
+
 /// Builds a deterministic showcase [`ResolvedUiDrawStream`] containing all three gallery widgets.
 #[must_use]
 pub fn build_gallery_draw_stream() -> ResolvedUiDrawStream {
@@ -69,6 +106,18 @@ pub fn build_gallery_draw_stream() -> ResolvedUiDrawStream {
         [0.10, 0.16, 0.22, 0.95],
         48.0,
         2.0,
+    );
+    push_text_run(
+        &mut stream,
+        TextRunSpec {
+            node_bits: 3,
+            z_index: 6,
+            bounds: UiRect::new(16.0, 118.0, 112.0, 134.0),
+            text: "RADAR",
+            font_size: 11.0,
+            color: [0.85, 0.92, 1.0, 1.0],
+            shadow_color: Some([0.0, 0.0, 0.0, 0.75]),
+        },
     );
     let projected = project_minimap_blips(
         &MinimapConfig {
@@ -139,6 +188,23 @@ pub fn build_gallery_draw_stream() -> ResolvedUiDrawStream {
             2.0,
             0.0,
         );
+        push_text_run(
+            &mut stream,
+            TextRunSpec {
+                node_bits: 32,
+                z_index: 6,
+                bounds: UiRect::new(
+                    nameplate.plate_rect.min_x,
+                    nameplate.plate_rect.min_y - 16.0,
+                    nameplate.plate_rect.max_x,
+                    nameplate.plate_rect.min_y - 2.0,
+                ),
+                text: "GUARD",
+                font_size: 11.0,
+                color: [0.95, 0.96, 1.0, 1.0],
+                shadow_color: Some([0.0, 0.0, 0.0, 0.75]),
+            },
+        );
     }
 
     // 3. Pooled Floating Damage Number badges.
@@ -174,6 +240,23 @@ pub fn build_gallery_draw_stream() -> ResolvedUiDrawStream {
             c,
             3.0,
             0.0,
+        );
+        push_text_run(
+            &mut stream,
+            TextRunSpec {
+                node_bits: 70 + i as u64,
+                z_index: 6,
+                bounds: UiRect::new(
+                    entry.position[0] - 16.0,
+                    entry.position[1] - 8.0,
+                    entry.position[0] + 16.0,
+                    entry.position[1] + 8.0,
+                ),
+                text: &format!("{:.0}", entry.value),
+                font_size: 10.0,
+                color: [0.08, 0.08, 0.10, entry.alpha()],
+                shadow_color: None,
+            },
         );
     }
 

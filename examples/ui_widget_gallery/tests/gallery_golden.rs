@@ -125,4 +125,30 @@ fn gallery_showcase_renders_deterministically_through_unified_ui_renderer() {
     // Minimap center pixel should reflect the bright green player blip.
     let center = pixel_at(&frame_a, w, 64, 64);
     assert!(center[1] > 180 && center[1] > center[0]);
+
+    // Compare against the disk-stored reference Golden PNG (run with UPDATE_GOLDEN=1 to refresh).
+    let golden_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden/gallery_showcase.png");
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        if let Some(parent) = golden_path.parent() {
+            std::fs::create_dir_all(parent).expect("create golden dir");
+        }
+        let img = image::RgbaImage::from_raw(w, h, frame_a).expect("rgba buffer");
+        img.save(&golden_path).expect("save golden png");
+        return;
+    }
+    let expected = image::open(&golden_path)
+        .expect("golden reference png missing; generate with UPDATE_GOLDEN=1")
+        .to_rgba8();
+    assert_eq!(expected.width(), w);
+    assert_eq!(expected.height(), h);
+    let golden_diff =
+        compare_rgba8_images(&frame_a, expected.as_raw(), w, h, 2).expect("compare golden png");
+    assert!(
+        golden_diff.ssim >= 0.99,
+        "golden SSIM regression: {} (differing: {})",
+        golden_diff.ssim,
+        golden_diff.differing_pixels
+    );
+    assert_eq!(golden_diff.differing_pixels, 0);
 }

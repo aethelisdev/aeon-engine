@@ -5536,6 +5536,7 @@ dependencies = [
  "ae_plugin_api",
  "ae_ui",
  "glam 0.33.12",
+ "image",
  "log",
  "pollster 1.0.1",
  "wgpu",

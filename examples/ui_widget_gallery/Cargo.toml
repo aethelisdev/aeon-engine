@@ -16,5 +16,6 @@ glam = { workspace = true }
 log = { workspace = true }
 
 [dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 pollster = { workspace = true }
 wgpu = "30.0.2"
