@@ -331,6 +331,15 @@ impl RuntimeSession {
         {
             self.hud_overlay.unified_ui_mut().set_accessibility(a11y);
         }
+        if !self.render.asset_manager.texture_path_map.is_empty() {
+            let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
+            let _ = ae_app::sync_ui_textures_and_sprite_guids(
+                &self.render.render_state.device,
+                &self.render.asset_manager,
+                vfs_ref,
+                self.hud_overlay.unified_ui_mut(),
+            );
+        }
         let gs = self.render.render_state.graphics_settings;
         let ui_quality = ae_ui::ui_quality_tier_from_render_flags(
             gs.msaa_samples,
@@ -345,7 +354,7 @@ impl RuntimeSession {
                          queue: &wgpu::Queue,
                          encoder: &mut wgpu::CommandEncoder,
                          surface_view: &wgpu::TextureView,
-                         _viewport_view: Option<&wgpu::TextureView>,
+                         viewport_target: Option<&ae_renderer::render::ViewportTexture>,
                          _surface_size: (u32, u32)| {
             hud_overlay.render(
                 device,
@@ -356,6 +365,7 @@ impl RuntimeSession {
                 ae_ui::OverlayRenderConfig {
                     quality_tier: ui_quality,
                     hdr: ui_hdr,
+                    color_texture: viewport_target.map(|vt| &vt.texture),
                 },
             );
             // Zero rect keeps rendering directly onto surface_view without offscreen viewport allocation
@@ -375,6 +385,20 @@ impl RuntimeSession {
         });
         if render_res.is_ok() {
             self.hud_overlay.unified_ui_mut().notify_submitted();
+        }
+        for (ent, kind, _player) in self.hud_overlay.drain_pending_events() {
+            let name = match kind {
+                ae_ui::flow::UiEventKind::Click { .. } => "click",
+                ae_ui::flow::UiEventKind::PointerDown { .. } => "pointer_down",
+                ae_ui::flow::UiEventKind::PointerUp { .. } => "pointer_up",
+                _ => continue,
+            };
+            ae_app::simulation_host::ui::dispatch_ui_pointer_action(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                ent.to_bits().get(),
+                name.to_owned(),
+            );
         }
         drop(overlays);
 
@@ -408,6 +432,8 @@ impl RuntimeSession {
 struct DesktopPlayerApp {
     args: RuntimeLaunchArgs,
     embedded_pak: Option<&'static [u8]>,
+    #[cfg(target_os = "android")]
+    android_app: Option<android_activity::AndroidApp>,
     session: Option<RuntimeSession>,
     frame_pacer: FramePacer,
 }
@@ -491,6 +517,10 @@ impl ApplicationHandler for DesktopPlayerApp {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 let scale = session.window.scale_factor();
+                #[cfg(target_os = "android")]
+                if let Some(ref android_app) = self.android_app {
+                    session.platform_state.sync_from_android_app(android_app);
+                }
                 session.platform_state.handle_window_resize(
                     u64::from(session.window.id()),
                     [size.width, size.height],
@@ -672,6 +702,8 @@ pub fn run_desktop_player(
     let mut app = DesktopPlayerApp {
         args,
         embedded_pak,
+        #[cfg(target_os = "android")]
+        android_app: None,
         session: None,
         frame_pacer: FramePacer::new(),
     };
@@ -694,13 +726,14 @@ pub fn run_android_player(
 
     let args = crate::world_loader::launch_args_from_android_app(&android_app)?;
     let event_loop = EventLoop::builder()
-        .with_android_app(android_app)
+        .with_android_app(android_app.clone())
         .build()
         .map_err(|e| format!("Android EventLoop init failed: {e}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = DesktopPlayerApp {
         args,
         embedded_pak,
+        android_app: Some(android_app),
         session: None,
         frame_pacer: FramePacer::new(),
     };

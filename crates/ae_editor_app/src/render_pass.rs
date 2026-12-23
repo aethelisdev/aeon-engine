@@ -287,6 +287,23 @@ impl EditorSession {
             budget: script_budget,
             inspected_script_data: self.scripting.inspected_script_data.as_ref(),
         };
+        let last_tex_count = self.render.asset_manager.texture_path_map.len();
+        if last_tex_count > 0 && self.window.mode == EngineMode::Play {
+            let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
+            let _ = ae_app::sync_ui_textures_and_sprite_guids(
+                &self.render.render_state.device,
+                &self.render.asset_manager,
+                vfs_ref,
+                runtime_ui_pass,
+            );
+        }
+        if let Some(&a11y) = self
+            .core
+            .resources
+            .get::<ae_ui::core::UiAccessibilitySettings>()
+        {
+            runtime_ui_pass.set_accessibility(a11y);
+        }
         let gizmos_2d = self.gizmos.as_2d();
         let physics_2d = ae_editor_ui::ui::EditorPhysics2DContext {
             settings: self
@@ -304,12 +321,12 @@ impl EditorSession {
              queue: &wgpu::Queue,
              encoder: &mut wgpu::CommandEncoder,
              surface_view: &wgpu::TextureView,
-             viewport_texture_view: Option<&wgpu::TextureView>,
+             viewport_target: Option<&ae_renderer::render::ViewportTexture>,
              surface_size: (u32, u32)| {
                 let prev_scale = ui.scale_factor();
                 ui.on_window_resized(surface_size.0, surface_size.1);
                 if *mode == EngineMode::Play
-                    && let Some(vp_view) = viewport_texture_view
+                    && let Some(vt) = viewport_target
                     && let Some(vp_px) = vp_logical_size
                 {
                     let scale = ui.scale_factor().max(1e-4);
@@ -325,8 +342,8 @@ impl EditorSession {
                         encoder,
                         world,
                         ae_ui::RuntimeUiRenderTarget {
-                            color_view: vp_view,
-                            color_texture: None,
+                            color_view: &vt.view,
+                            color_texture: Some(&vt.texture),
                             color_format: vp_format,
                             target_size: vp_px,
                             logical_size: [vp_px[0] as f32 / scale, vp_px[1] as f32 / scale],
@@ -345,7 +362,7 @@ impl EditorSession {
                     window: window_ref,
                     window_surface_view: surface_view,
                     surface_size,
-                    viewport_texture_view,
+                    viewport_texture_view: viewport_target.map(|vt| &vt.view),
                     fps,
                     world,
                     mode,
@@ -398,6 +415,20 @@ impl EditorSession {
         drop(overlays);
         if res.is_ok() {
             self.runtime_ui_pass.notify_submitted();
+        }
+        for (ent, kind, _player) in self.runtime_ui_pass.drain_pending_events() {
+            let name = match kind {
+                ae_ui::flow::UiEventKind::Click { .. } => "click",
+                ae_ui::flow::UiEventKind::PointerDown { .. } => "pointer_down",
+                ae_ui::flow::UiEventKind::PointerUp { .. } => "pointer_up",
+                _ => continue,
+            };
+            ae_app::simulation_host::ui::dispatch_ui_pointer_action(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                ent.to_bits().get(),
+                name.to_owned(),
+            );
         }
         self.render.sync_camera_aspect_to_viewport();
 
