@@ -182,9 +182,34 @@ impl RuntimeSession {
     }
 
     fn sync_platform_safe_area(&mut self) {
+        self.sim.ui_runtime.display = self.platform_state.display;
+        self.sim
+            .ui_runtime
+            .sync_split_and_safe_area_to_pass(self.hud_overlay.unified_ui_mut());
+    }
+
+    /// Projects a 3D XR controller or hand ray against [`RuntimePlatformState::active_xr_plane`]
+    /// and forwards the resulting canvas hit as a DOM pointer event on `hud_overlay`.
+    pub fn dispatch_xr_ray(
+        &mut self,
+        ray: &ae_ui::flow::events::WorldSpaceRay,
+        pressed: Option<bool>,
+    ) -> Option<ae_ecs::Entity> {
+        let hit = self.platform_state.project_xr_ray(ray)?;
+        let kind = match pressed {
+            Some(true) => ae_ui::flow::UiEventKind::PointerDown { button: 0 },
+            Some(false) => ae_ui::flow::UiEventKind::PointerUp { button: 0 },
+            None => ae_ui::flow::UiEventKind::PointerMove,
+        };
         self.hud_overlay
             .unified_ui_mut()
-            .set_safe_area(self.platform_state.display.effective_safe_area());
+            .dispatch_pointer_event(
+                &self.core.world,
+                ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+                hit.canvas_px,
+                kind,
+            )
+            .map(|(ent, _)| ent)
     }
 
     pub(crate) fn set_cursor_grab(&mut self, grabbed: bool) {
@@ -343,6 +368,9 @@ impl RuntimeSession {
 
         let sz = self.window.inner_size();
         let sc = self.window.scale_factor().max(1e-4) as f32;
+        self.sim
+            .ui_runtime
+            .sync_split_and_safe_area_to_pass(self.hud_overlay.unified_ui_mut());
         self.sim
             .ui_runtime
             .sync_text_animators_to_pass(self.hud_overlay.unified_ui_mut());
