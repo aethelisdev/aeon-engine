@@ -555,8 +555,9 @@ fn test_irisui_scope_api_ratchet_guard() {
 #[test]
 fn test_editor_ui_max_nesting_depth_guard() {
     // Enforces flat helper decomposition across `ae_editor_ui/src/ui/**`.
-    // Modular 2D Physics UI is strictly capped at 4 indentation levels (16 spaces under rustfmt);
-    // legacy UI modules are ratcheted at their historical ceiling (12 levels / 48 spaces) to block regression.
+    // Modular 2D Physics, UI Designer, and UI Canvas Inspector modules are strictly capped at
+    // 4 indentation levels (16 spaces under rustfmt); legacy UI modules are ratcheted at their
+    // historical ceiling (12 levels / 48 spaces) to block regression.
     const MAX_MODERN_SPACES: usize = 16;
     const MAX_LEGACY_SPACES: usize = 48;
 
@@ -568,7 +569,10 @@ fn test_editor_ui_max_nesting_depth_guard() {
         }
         let spaces = line.bytes().take_while(|&b| b == b' ').count();
         let path_str = file.to_string_lossy();
-        let cap = if path_str.contains("physics_2d") {
+        let cap = if path_str.contains("physics_2d")
+            || path_str.contains("ui_designer")
+            || path_str.contains("inspector/components/ui_canvas")
+        {
             MAX_MODERN_SPACES
         } else {
             MAX_LEGACY_SPACES
@@ -586,7 +590,7 @@ fn test_editor_ui_max_nesting_depth_guard() {
     assert!(
         violations.is_empty(),
         "Rule 5.3 Nesting Guard Violation: UI code exceeded maximum indentation ceiling \
-        (physics_2d <= {MAX_MODERN_SPACES} spaces / 4 levels; legacy <= {MAX_LEGACY_SPACES} spaces / 12 levels). \
+        (physics_2d / ui_designer / ui_canvas <= {MAX_MODERN_SPACES} spaces / 4 levels; legacy <= {MAX_LEGACY_SPACES} spaces / 12 levels). \
         Extract small module-level helper fns and pure Style builders instead of nesting closures:\n{:#?}",
         violations
     );
