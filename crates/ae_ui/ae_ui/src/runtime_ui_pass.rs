@@ -263,6 +263,13 @@ impl UnifiedRuntimeUiPass {
             .register_sprite_asset_guid(sprite_id, asset_guid);
     }
 
+    /// Returns `true` and records `(sprite_id, revision)` when the GPU bind group for `sprite_id`
+    /// must be created or refreshed (preventing redundant per-frame `BindGroup` allocation).
+    pub fn mark_texture_revision_if_changed(&mut self, sprite_id: u64, revision: u64) -> bool {
+        self.input_state
+            .mark_texture_revision_if_changed(sprite_id, revision)
+    }
+
     /// Dispatches a full-screen logical pointer coordinate from `device` through split-screen
     /// ownership routing and [`ae_ui_flow::hit_test_advanced`] against retained frame layouts.
     pub fn hit_test_pointer(
@@ -303,6 +310,12 @@ impl UnifiedRuntimeUiPass {
     #[must_use]
     pub const fn last_hit_entity(&self) -> Option<Entity> {
         self.input_state.last_hit_entity()
+    }
+
+    /// Drains queued DOM interaction events `(entity, kind, player_index)` produced during
+    /// active-play pointer/touch dispatching.
+    pub fn drain_pending_events(&mut self) -> Vec<(Entity, ae_ui_flow::UiEventKind, u8)> {
+        self.input_state.drain_pending_events()
     }
 
     /// Solves all [`UiCanvas`] entities in `world`, steps active [`UiParticleEmitter`] pools,

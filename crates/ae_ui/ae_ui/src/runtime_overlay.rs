@@ -15,12 +15,14 @@ use irisui_core::MouseButton;
 use irisui_widgets::SimpleUiHost;
 
 /// Active render fidelity and HDR output parameters for [`RuntimeHudOverlay::render`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OverlayRenderConfig {
+#[derive(Clone, Copy)]
+pub struct OverlayRenderConfig<'a> {
     /// Active UI rendering fidelity tier controlling blur, shadows, and particle budgets.
     pub quality_tier: UiQualityTier,
     /// Color-space / paper-white HDR output configuration.
     pub hdr: UiHdrConfig,
+    /// Optional underlying `COPY_SRC` scene texture enabling root-level `BackdropBlur`.
+    pub color_texture: Option<&'a wgpu::Texture>,
 }
 
 /// Action returned by [`RuntimeHudOverlay::prepare_and_poll_action`] when a pause menu button is clicked.
@@ -96,6 +98,12 @@ impl RuntimeHudOverlay {
     /// safe-area insets, VFS `.hitmask` registries, accessibility, or pointer ownership.
     pub fn unified_ui_mut(&mut self) -> &mut UnifiedRuntimeUiPass {
         &mut self.unified_ui
+    }
+
+    /// Drains queued DOM interaction events `(entity, kind, player_index)` emitted by active-play
+    /// pointer/touch dispatches.
+    pub fn drain_pending_events(&mut self) -> Vec<(ae_ecs::Entity, ae_ui_flow::UiEventKind, u8)> {
+        self.unified_ui.drain_pending_events()
     }
 
     /// Updates logical pointer coordinates and dispatches hover motion while paused.
@@ -310,7 +318,7 @@ impl RuntimeHudOverlay {
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         world: &ae_ecs::World,
-        config: OverlayRenderConfig,
+        config: OverlayRenderConfig<'_>,
     ) {
         let scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
             self.scale_factor
@@ -328,7 +336,7 @@ impl RuntimeHudOverlay {
             world,
             RuntimeUiRenderTarget {
                 color_view: target_view,
-                color_texture: None,
+                color_texture: config.color_texture,
                 color_format: self.target_format,
                 target_size: [self.physical_size.0, self.physical_size.1],
                 logical_size,

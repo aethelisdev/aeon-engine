@@ -29,12 +29,14 @@ pub struct RuntimeUiInputState {
     layer_stack: UiLayerStack,
     alpha_masks: CpuAlphaHitMaskRegistry,
     sprite_asset_guids: BTreeMap<u64, AssetGuid>,
+    synced_texture_revisions: BTreeMap<u64, u64>,
     last_viewports: Vec<UiPlayerViewport>,
     last_layouts: BTreeMap<Entity, SolvedCanvasLayout>,
     last_hit_entity: Option<Entity>,
     hovered_entity: Option<Entity>,
     pressed_entity: Option<Entity>,
     last_event_trace: Option<UiEventTrace>,
+    pending_events: Vec<(Entity, UiEventKind, u8)>,
 }
 
 impl Default for RuntimeUiInputState {
@@ -54,12 +56,14 @@ impl RuntimeUiInputState {
             layer_stack: UiLayerStack::new(),
             alpha_masks: CpuAlphaHitMaskRegistry::new(),
             sprite_asset_guids: BTreeMap::new(),
+            synced_texture_revisions: BTreeMap::new(),
             last_viewports: Vec::new(),
             last_layouts: BTreeMap::new(),
             last_hit_entity: None,
             hovered_entity: None,
             pressed_entity: None,
             last_event_trace: None,
+            pending_events: Vec::new(),
         }
     }
 
@@ -112,6 +116,20 @@ impl RuntimeUiInputState {
         self.sprite_asset_guids.insert(sprite_id, asset_guid);
     }
 
+    /// Returns `true` and records `(sprite_id, revision)` when the texture needs GPU bind-group
+    /// registration or hot-reload refresh.
+    pub(crate) fn mark_texture_revision_if_changed(
+        &mut self,
+        sprite_id: u64,
+        revision: u64,
+    ) -> bool {
+        if self.synced_texture_revisions.get(&sprite_id) == Some(&revision) {
+            return false;
+        }
+        self.synced_texture_revisions.insert(sprite_id, revision);
+        true
+    }
+
     /// Returns the winning entity from the most recent [`Self::hit_test_pointer`] invocation.
     #[must_use]
     pub const fn last_hit_entity(&self) -> Option<Entity> {
@@ -133,6 +151,12 @@ impl RuntimeUiInputState {
     /// Clears any active pointer press without emitting a [`UiEventKind::Click`] (e.g. cancelled touch).
     pub fn cancel_active_press(&mut self) {
         self.pressed_entity = None;
+    }
+
+    /// Drains queued DOM interaction events `(entity, kind, player_index)` produced by
+    /// [`Self::dispatch_pointer_event`] so runtime/editor hosts can forward clicks to action graphs.
+    pub fn drain_pending_events(&mut self) -> Vec<(Entity, UiEventKind, u8)> {
+        std::mem::take(&mut self.pending_events)
     }
 
     /// Returns the most recent DOM propagation audit trail emitted by [`Self::dispatch_pointer_event`].
@@ -193,6 +217,12 @@ impl RuntimeUiInputState {
                 }
             }
             _ => {}
+        }
+        if !trace.default_prevented
+            && !matches!(kind, UiEventKind::PointerMove)
+            && self.pending_events.len() < 256
+        {
+            self.pending_events.push((target, trace.kind, player.0));
         }
         self.last_event_trace = Some(trace.clone());
         Some((target, trace))
