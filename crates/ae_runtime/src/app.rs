@@ -62,6 +62,7 @@ impl RuntimeSession {
             ae_renderer::graphics_settings::FpsLimit::Limit60;
         let hud_overlay = RuntimeHudOverlay::new(
             &render_state.device,
+            &render_state.queue,
             render_state.config.format,
             (win_size.width, win_size.height),
             scale,
@@ -298,13 +299,14 @@ impl RuntimeSession {
         };
 
         let hud_overlay = &mut self.hud_overlay;
+        let world_ref = &self.core.world;
         let mut ui_cb = |device: &wgpu::Device,
                          queue: &wgpu::Queue,
                          encoder: &mut wgpu::CommandEncoder,
                          surface_view: &wgpu::TextureView,
                          _viewport_view: Option<&wgpu::TextureView>,
                          _surface_size: (u32, u32)| {
-            hud_overlay.render(device, queue, encoder, surface_view);
+            hud_overlay.render(device, queue, encoder, surface_view, world_ref);
             // Zero rect keeps rendering directly onto surface_view without offscreen viewport allocation
             ViewportRect::default()
         };
