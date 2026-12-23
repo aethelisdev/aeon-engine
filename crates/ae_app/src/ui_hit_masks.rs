@@ -66,6 +66,35 @@ pub fn load_single_hit_mask_from_vfs(
     load_mask_pair(vfs, texture_virtual_path, &mask_path, registry)
 }
 
+#[cfg(feature = "rendering")]
+fn texture_guid_for_path(path: &std::path::Path, vfs: Option<&dyn VfsProvider>) -> AssetGuid {
+    let norm = path.to_string_lossy().replace('\\', "/");
+    vfs.and_then(|v| v.entry_guid(&norm))
+        .unwrap_or_else(|| asset_guid_from_virtual_path(&norm))
+}
+
+/// Resolves live GPU texture dimensions `[width, height]` backing `sprite_id` inside
+/// `asset_manager`, reusing [`texture_guid_for_path`] so IDs match
+/// [`sync_ui_textures_and_sprite_guids`].
+#[cfg(feature = "rendering")]
+#[must_use]
+pub fn resolve_sprite_texture_size(
+    sprite_id: u64,
+    asset_manager: &ae_renderer::asset::AssetManager,
+    vfs: Option<&dyn VfsProvider>,
+) -> Option<[f32; 2]> {
+    for (path, &handle) in &asset_manager.texture_path_map {
+        let Some(tex) = asset_manager.textures.get(handle) else {
+            continue;
+        };
+        let guid = texture_guid_for_path(path, vfs);
+        if guid.as_u128() as u64 == sprite_id {
+            return Some([tex.width.max(1) as f32, tex.height.max(1) as f32]);
+        }
+    }
+    None
+}
+
 /// Registers loaded `AssetManager` textures onto `ui_pass` (`register_texture_view` +
 /// `register_sprite_asset_guid`) so `UiImage::sprite_id` values derived from texture [`AssetGuid`]
 /// render directly and match preloaded offline `.hitmask` blobs.
@@ -81,10 +110,7 @@ pub fn sync_ui_textures_and_sprite_guids(
         let Some(tex) = asset_manager.textures.get(handle) else {
             continue;
         };
-        let norm = path.to_string_lossy().replace('\\', "/");
-        let guid = vfs
-            .and_then(|v| v.entry_guid(&norm))
-            .unwrap_or_else(|| asset_guid_from_virtual_path(&norm));
+        let guid = texture_guid_for_path(path, vfs);
         let sprite_id = guid.as_u128() as u64;
         if !ui_pass.mark_texture_revision_if_changed(sprite_id, tex.revision) {
             continue;
