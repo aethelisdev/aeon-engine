@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Multi-selection alignment/distribution, 8-point resize handle geometry, and rotation snapping
-//! math for the Aeon UI Designer (`U5.1b`).
+//! math for the Aeon UI Designer.
 
 use crate::anchors::{compute_anchor_box, sanitize_finite, sanitize_non_neg, translate_element_by};
 use ae_ecs::Entity;

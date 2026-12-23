@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Pure headless 9-slice border clamping, edge-drag solving, and preview line projection
-//! for [`UiImage`] assets (`U5.1c`).
+//! for [`UiImage`] assets.
 
 use crate::anchors::{sanitize_finite, sanitize_non_neg};
 use ae_ecs::Entity;

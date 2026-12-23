@@ -5,7 +5,7 @@
 //!
 //! Displays a zoomed texture preview for the selected [`UiImage`] with 4 draggable border lines
 //! (`Left`, `Top`, `Right`, `Bottom`) clamping inside texture bounds and committing atomic
-//! [`EngineUiAction::commit_component_modify`] Undo/Redo diffs on drag release (`U5.1c`).
+//! [`EngineUiAction::commit_component_modify`] Undo/Redo diffs on drag release.
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 

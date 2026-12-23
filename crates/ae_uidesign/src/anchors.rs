@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Exact lossless `Anchors ↔ Corners` conversion math for [`UiElement`] (`U5.1b`).
+//! Exact lossless `Anchors ↔ Corners` conversion math for [`UiElement`].
 //!
 //! All conversions preserve [`UiElement::compute_rect_in_parent`] within `< 1e-4` logical pixels
 //! and clamp malformed/zero/non-finite parent dimensions cleanly without `NaN` propagation.

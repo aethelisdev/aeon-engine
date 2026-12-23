@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Responsive target device breakpoint presets, SafeArea guide rectangles, and dual-screen
-//! foldable hinge geometry for the 2D UI Designer preview surface (`U5.2`).
+//! foldable hinge geometry for the 2D UI Designer preview surface.
 //!
 //! Reuses [`SafeAreaInsets`] directly from `ae_ui_core` so runtime layout and editor preview
 //! guides share one canonical inset representation.

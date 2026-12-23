@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Headless `.aeuianim` timeline, keyframe curve, and persistent [`EntityGuid`] track editor
-//! model for the 2D UI Designer (`U5.3a`).
+//! model for the 2D UI Designer.
 //!
 //! Reuses [`UiAnimClipAsset`], [`UiAnimTrack`], [`UiKeyframe`], [`UiEasing`], and
 //! [`eval_easing`] directly from `ae_ui_reactive::animation` with zero duplicate schemas or
@@ -243,7 +243,7 @@ pub const fn wrap_mode_label(mode: UiPlaybackWrapMode) -> &'static str {
     }
 }
 
-/// Persistent editor session state backing the `.aeuianim` Timeline & Curve Editor (`U5.3a`).
+/// Persistent editor session state backing the `.aeuianim` Timeline & Curve Editor.
 #[derive(Debug, Clone)]
 pub struct UiAnimEditorState {
     /// Active `.aeuianim` clip asset edited directly by Designer controls.

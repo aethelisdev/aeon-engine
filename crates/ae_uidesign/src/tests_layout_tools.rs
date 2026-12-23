@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Exit-gate unit tests for `U5.1b`: `Anchors↔Corners` (`< 1e-4`), smart snapping guides,
+//! Unit tests for layout tooling: `Anchors↔Corners` (`< 1e-4`), smart snapping guides,
 //! zoom-adaptive rulers, `Alt` measure arrows, align/distribute, 8-point resize, and pivot ops.
 
 use crate::anchors::{anchors_to_corners, corners_to_anchors, set_pivot_keep_rect};

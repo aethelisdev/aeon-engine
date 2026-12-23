@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! UI integration tests for the declarative `.aeuianim` timeline & curve editor pane (`U5.3a`).
+//! UI integration tests for the declarative `.aeuianim` timeline & curve editor pane.
 
 use super::*;
 use crate::ui::panel_layout::PanelId;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Pure WCAG 2.1 contrast and basic UI accessibility auditor for the UI Designer (`U5.2`).
+//! Pure WCAG 2.1 contrast and basic UI accessibility auditor for the UI Designer.
 //!
 //! Reuses [`srgb_to_linear_channel`] from `ae_ui_core` to keep color linearization math
 //! defined in a single authoritative location.

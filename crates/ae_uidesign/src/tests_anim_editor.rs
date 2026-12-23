@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Headless unit tests verifying `U5.3a` exit gates: `.aeuianim` track `EntityGuid` binding,
+//! Headless unit tests for `.aeuianim` track `EntityGuid` binding,
 //! keyframe upsert/sort/rejection, `Step` and `CubicBezier` curve editing, scrubbing across wrap
 //! modes, and validated JSON round-trip serialization.
 

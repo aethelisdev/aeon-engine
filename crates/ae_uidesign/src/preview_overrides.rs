@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Design-time `<Slot>` + `ExposedProp` + Variant template preview helpers and Mock ViewModel
-//! substitution (`U5.2`).
+//! substitution.
 //!
 //! Delegates template resolution and override diff computation strictly to
 //! `ae_ui_reactive::template` and stores preview values inside [`UiViewModel`] so zero schema

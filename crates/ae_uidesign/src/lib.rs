@@ -20,11 +20,11 @@ pub mod state;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_anim_editor;
+#[cfg(test)]
+mod tests_breakpoints_wcag;
+#[cfg(test)]
 mod tests_layout_tools;
-#[cfg(test)]
-mod tests_u52;
-#[cfg(test)]
-mod tests_u53a;
 pub mod types;
 pub mod wcag;
 

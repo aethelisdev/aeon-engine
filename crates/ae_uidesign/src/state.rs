@@ -26,7 +26,7 @@ pub struct UiDesignerState {
     pub show_audit_pane: bool,
     /// Design-time Mock ViewModel override state for binding previews.
     pub mock_vm: MockViewModelPreview,
-    /// Persistent `.aeuianim` timeline & keyframe curve editor session state (`U5.3a`).
+    /// Persistent `.aeuianim` timeline & keyframe curve editor session state.
     pub anim_editor: UiAnimEditorState,
     /// Viewport zoom scale factor (default = 1.0).
     pub zoom: f32,

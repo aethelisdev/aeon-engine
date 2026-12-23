@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Zoom-adaptive ruler ticks, magnetic smart snapping guides, and `Alt` distance measurement
-//! arrows for the Aeon UI Designer (`U5.1b`).
+//! arrows for the Aeon UI Designer.
 
 use crate::anchors::sanitize_finite;
 use ae_plugin_api::UiRect;

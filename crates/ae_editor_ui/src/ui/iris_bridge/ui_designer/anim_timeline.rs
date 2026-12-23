@@ -6,7 +6,7 @@
 //! Renders the bottom dock strip for authoring persistent [`EntityGuid`](ae_plugin_api::EntityGuid)-bound
 //! `.aeuianim` animation tracks, scrubbing time via [`UiScope::time_ruler`] +
 //! [`UiScope::scrubber_track`], jumping to keyframes, and previewing normalized easing /
-//! `CubicBezier` / `Step` curves inside [`UiScope::pan_zoom_viewport`] (`U5.3a`).
+//! `CubicBezier` / `Step` curves inside [`UiScope::pan_zoom_viewport`].
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 

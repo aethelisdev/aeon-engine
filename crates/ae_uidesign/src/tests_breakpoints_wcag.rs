@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Headless unit tests verifying `U5.2` exit gates: responsive breakpoint presets + SafeArea /
+//! Headless unit tests for responsive breakpoint presets, SafeArea / hinge geometry,
 //! hinge geometry, `<Slot>` + `ExposedProp` + Variant override preservation, Mock ViewModel
 //! substitution, and WCAG 2.1 contrast / touch-target auditing.
 

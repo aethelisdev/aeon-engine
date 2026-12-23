@@ -5,7 +5,7 @@
 //!
 //! Renders the right-hand declarative pane controlling responsive [`UiBreakpointPreset`]
 //! selection, SafeArea / foldable hinge overlay toggles, Mock ViewModel preview substitution,
-//! and clickable WCAG 2.1 contrast/touch-target warnings (`U5.2`).
+//! and clickable WCAG 2.1 contrast/touch-target warnings.
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 

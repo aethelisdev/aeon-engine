@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Pure headless UI Outliner model, component-driven kind detection, cycle-safe DFS hierarchy
-//! traversal, and search filtering for the Aeon UI Designer (`U5.1a`).
+//! traversal, and search filtering for the Aeon UI Designer.
 
 use crate::state::UiDesignerState;
 use ae_ecs::{Entity, World};
