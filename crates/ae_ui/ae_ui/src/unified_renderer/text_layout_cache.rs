@@ -9,8 +9,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use ae_plugin_api::{UiLayoutDirection, UiTextAlignment};
+use ae_ui_core::UiDyslexiaFontProfile;
 use ae_ui_core::rich_text::parser::INLINE_SLOT_CHAR;
-use ae_ui_reactive::{ResolvedUiTextRun, UiTextDirection, resolve_bidi_visual_runs};
+use ae_ui_reactive::{ResolvedUiTextRun, UiTextDirection, resolve_paragraph_direction};
 use cosmic_text::{
     Align, Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap, fontdb,
 };
@@ -71,6 +72,8 @@ struct ShapedTextKey {
     align: u8,
     dir: u8,
     wrap: bool,
+    dyslexia_enabled: bool,
+    letter_spacing_bits: u32,
 }
 
 struct StoredShapedText {
@@ -100,6 +103,7 @@ pub struct ShapedTextCache {
     entries: HashMap<ShapedTextKey, StoredShapedText>,
     lru_order: BTreeMap<(u64, u64), ShapedTextKey>,
     scratch_buffer: Buffer,
+    dyslexia_profile: UiDyslexiaFontProfile,
     stats: ShapedTextCacheStats,
 }
 
@@ -115,8 +119,25 @@ impl ShapedTextCache {
             entries: HashMap::with_capacity(max_entries.min(256)),
             lru_order: BTreeMap::new(),
             scratch_buffer,
+            dyslexia_profile: UiDyslexiaFontProfile::default(),
             stats: ShapedTextCacheStats::default(),
         }
+    }
+
+    /// Updates the readability [`UiDyslexiaFontProfile`] applied to line height, font choice,
+    /// and cache invalidation during paragraph shaping.
+    pub fn set_dyslexia_profile(&mut self, profile: UiDyslexiaFontProfile) {
+        let sanitized = profile.sanitized();
+        if self.dyslexia_profile != sanitized {
+            self.dyslexia_profile = sanitized;
+            self.clear();
+        }
+    }
+
+    /// Returns the active [`UiDyslexiaFontProfile`].
+    #[must_use]
+    pub const fn dyslexia_profile(&self) -> UiDyslexiaFontProfile {
+        self.dyslexia_profile
     }
 
     /// Advances the logical frame stamp used for LRU aging.
@@ -144,13 +165,28 @@ impl ShapedTextCache {
         run: &ResolvedUiTextRun,
     ) -> &CachedShapedText {
         let font_size = run.font_size.max(1.0);
-        let line_height = (font_size * 1.25).max(font_size + 2.0);
+        let base_line_height = (font_size * 1.25).max(font_size + 2.0);
+        let line_height = if self.dyslexia_profile.enabled {
+            (base_line_height * self.dyslexia_profile.line_height_multiplier).max(font_size + 2.0)
+        } else {
+            base_line_height
+        };
+        let letter_spacing_em = if self.dyslexia_profile.enabled {
+            self.dyslexia_profile.letter_spacing_em
+        } else {
+            0.0
+        };
+        let effective_font_id = if self.dyslexia_profile.enabled {
+            self.dyslexia_profile.preferred_font_id.or(run.font_id)
+        } else {
+            run.font_id
+        };
         let max_width = run.bounds.width().max(1.0);
         let max_height = run.bounds.height().max(line_height);
         let effective_rtl = resolve_is_rtl(run);
         let key = ShapedTextKey {
             text: run.text.clone(),
-            font_id: run.font_id,
+            font_id: effective_font_id,
             font_size_bits: font_size.to_bits(),
             line_height_bits: line_height.to_bits(),
             max_width_bits: max_width.to_bits(),
@@ -158,6 +194,8 @@ impl ShapedTextCache {
             align: alignment_tag(run.alignment),
             dir: u8::from(effective_rtl),
             wrap: true,
+            dyslexia_enabled: self.dyslexia_profile.enabled,
+            letter_spacing_bits: letter_spacing_em.to_bits(),
         };
 
         if self.entries.contains_key(&key) {
@@ -185,7 +223,13 @@ impl ShapedTextCache {
         self.scratch_buffer.set_wrap(Wrap::Word);
         self.scratch_buffer
             .set_size(Some(max_width), Some(max_height));
-        let attrs = Attrs::new().family(Family::SansSerif);
+        let attrs = if letter_spacing_em > 0.0 {
+            Attrs::new()
+                .family(Family::SansSerif)
+                .letter_spacing(letter_spacing_em)
+        } else {
+            Attrs::new().family(Family::SansSerif)
+        };
         self.scratch_buffer
             .set_text(&run.text, &attrs, Shaping::Advanced, Some(cosmic_align));
         self.scratch_buffer.shape_until_scroll(font_system, false);
@@ -268,8 +312,7 @@ fn resolve_is_rtl(run: &ResolvedUiTextRun) -> bool {
         UiLayoutDirection::Ltr => UiTextDirection::Ltr,
         UiLayoutDirection::Inherit => UiTextDirection::Auto,
     };
-    let (resolved_dir, _visual_runs) = resolve_bidi_visual_runs(&run.text, base_hint);
-    resolved_dir == UiTextDirection::Rtl
+    resolve_paragraph_direction(&run.text, base_hint) == UiTextDirection::Rtl
 }
 
 const fn map_alignment_rtl(align: UiTextAlignment, is_rtl: bool) -> Align {
@@ -368,5 +411,27 @@ mod tests {
         let mut empty_ltr = sample_run("", 16.0);
         empty_ltr.direction = UiLayoutDirection::Inherit;
         assert!(!resolve_is_rtl(&empty_ltr));
+    }
+
+    #[test]
+    fn dyslexia_profile_increases_shaped_line_height_and_invalidates_cache() {
+        let font_bytes: &[u8] =
+            include_bytes!("../../../../irisui/irisui-text/assets/fonts/NotoSans-Regular.ttf");
+        let mut db = fontdb::Database::new();
+        db.load_font_source(fontdb::Source::Binary(Arc::new(font_bytes)));
+        let mut fs = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+        let mut cache = ShapedTextCache::new(&mut fs, 8);
+        let run = sample_run("Readability check", 16.0);
+
+        let base_height = cache.get_or_shape(&mut fs, &run).block_height;
+        cache.set_dyslexia_profile(UiDyslexiaFontProfile {
+            enabled: true,
+            letter_spacing_em: 0.15,
+            word_spacing_em: 0.2,
+            line_height_multiplier: 2.0,
+            preferred_font_id: None,
+        });
+        let expanded_height = cache.get_or_shape(&mut fs, &run).block_height;
+        assert!(expanded_height > base_height * 1.8);
     }
 }

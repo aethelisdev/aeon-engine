@@ -15,8 +15,9 @@ use ae_ui_core::{
     UiSplitScreenLayout, compute_split_screen_viewports, resolve_canvas_viewport,
 };
 use ae_ui_flow::{
-    LocalPlayerId, UiAdvancedHitContext, UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack,
-    UiPlayerInputRouter, compute_hierarchy_transforms_2d, hit_test_advanced,
+    LocalPlayerId, UiAdvancedHitContext, UiAdvancedHitOutcome, UiEventControl, UiEventKind,
+    UiEventTrace, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter,
+    compute_hierarchy_transforms_2d, dispatch_dom_event, hit_test_advanced,
 };
 
 /// Persistent split-screen layout, layer gating, CPU alpha hit-mask registry, and live pointer
@@ -31,6 +32,9 @@ pub struct RuntimeUiInputState {
     last_viewports: Vec<UiPlayerViewport>,
     last_layouts: BTreeMap<Entity, SolvedCanvasLayout>,
     last_hit_entity: Option<Entity>,
+    hovered_entity: Option<Entity>,
+    pressed_entity: Option<Entity>,
+    last_event_trace: Option<UiEventTrace>,
 }
 
 impl Default for RuntimeUiInputState {
@@ -53,6 +57,9 @@ impl RuntimeUiInputState {
             last_viewports: Vec::new(),
             last_layouts: BTreeMap::new(),
             last_hit_entity: None,
+            hovered_entity: None,
+            pressed_entity: None,
+            last_event_trace: None,
         }
     }
 
@@ -109,6 +116,86 @@ impl RuntimeUiInputState {
     #[must_use]
     pub const fn last_hit_entity(&self) -> Option<Entity> {
         self.last_hit_entity
+    }
+
+    /// Returns the most recently hovered entity updated by [`Self::dispatch_pointer_event`].
+    #[must_use]
+    pub const fn hovered_entity(&self) -> Option<Entity> {
+        self.hovered_entity
+    }
+
+    /// Returns the currently pressed entity awaiting pointer release.
+    #[must_use]
+    pub const fn pressed_entity(&self) -> Option<Entity> {
+        self.pressed_entity
+    }
+
+    /// Clears any active pointer press without emitting a [`UiEventKind::Click`] (e.g. cancelled touch).
+    pub fn cancel_active_press(&mut self) {
+        self.pressed_entity = None;
+    }
+
+    /// Returns the most recent DOM propagation audit trail emitted by [`Self::dispatch_pointer_event`].
+    #[must_use]
+    pub const fn last_event_trace(&self) -> Option<&UiEventTrace> {
+        self.last_event_trace.as_ref()
+    }
+
+    /// Resolves `screen_pos` via [`Self::hit_test_pointer`] and dispatches DOM `Capture -> Target
+    /// -> Bubble` events through [`dispatch_dom_event`], updating hover/press/click state.
+    ///
+    /// Returns `(hit_entity, trace)` when a UI entity absorbs the pointer event.
+    pub fn dispatch_pointer_event(
+        &mut self,
+        world: &World,
+        canvas_order: &[(i32, u64, Entity, UiCanvas)],
+        device: UiInputDeviceId,
+        screen_pos: [f32; 2],
+        kind: UiEventKind,
+    ) -> Option<(Entity, UiEventTrace)> {
+        let hit = self.hit_test_pointer(world, canvas_order, device, screen_pos);
+        let player = self
+            .player_router
+            .owner_of(device)
+            .unwrap_or(LocalPlayerId(0));
+        let Some((_, outcome)) = hit else {
+            if matches!(kind, UiEventKind::PointerMove) {
+                self.hovered_entity = None;
+            }
+            if matches!(kind, UiEventKind::PointerUp { .. }) {
+                self.pressed_entity = None;
+            }
+            return None;
+        };
+        let target = outcome.hit_entity?;
+        let local_ptr = outcome.local_pointer.unwrap_or(screen_pos);
+        let mut trace = dispatch_dom_event(world, target, kind, player, local_ptr, |_| {
+            UiEventControl::Continue
+        });
+        match kind {
+            UiEventKind::PointerMove => self.hovered_entity = Some(target),
+            UiEventKind::PointerDown { .. } => {
+                self.hovered_entity = Some(target);
+                self.pressed_entity = Some(target);
+            }
+            UiEventKind::PointerUp { button } => {
+                let clicked = self.pressed_entity == Some(target);
+                self.pressed_entity = None;
+                if clicked {
+                    trace = dispatch_dom_event(
+                        world,
+                        target,
+                        UiEventKind::Click { button },
+                        player,
+                        local_ptr,
+                        |_| UiEventControl::Continue,
+                    );
+                }
+            }
+            _ => {}
+        }
+        self.last_event_trace = Some(trace.clone());
+        Some((target, trace))
     }
 
     /// Recomputes per-player sub-viewports for the active logical target dimensions.

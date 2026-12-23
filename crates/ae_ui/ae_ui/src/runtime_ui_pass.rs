@@ -26,6 +26,36 @@ use ae_ui_reactive::{UiDrawStreamContext, build_resolved_draw_stream};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+/// Maps basic render quality flags into a deterministic [`UiQualityTier`].
+#[must_use]
+pub const fn ui_quality_tier_from_render_flags(
+    msaa_samples: u32,
+    shadow_enabled: bool,
+    bloom_enabled: bool,
+) -> UiQualityTier {
+    if msaa_samples >= 4 && shadow_enabled {
+        UiQualityTier::Ultra
+    } else if shadow_enabled && bloom_enabled {
+        UiQualityTier::High
+    } else if shadow_enabled {
+        UiQualityTier::Medium
+    } else {
+        UiQualityTier::Low
+    }
+}
+
+/// Returns a [`UiHdrConfig`] matching the swapchain or viewport texture format.
+#[must_use]
+pub const fn ui_hdr_for_format(format: wgpu::TextureFormat) -> UiHdrConfig {
+    match format {
+        wgpu::TextureFormat::Rgba16Float => UiHdrConfig {
+            color_space: ae_ui_core::UiColorSpace::HdrScrgb,
+            ..UiHdrConfig::SDR_IDENTITY
+        },
+        _ => UiHdrConfig::SDR_IDENTITY,
+    }
+}
+
 /// Returns `true` when `world` contains at least one [`UiCanvas`] root entity owned by the
 /// unified GPU UI pipeline (preventing duplicate rendering via legacy `iris_builder`).
 #[must_use]
@@ -49,6 +79,8 @@ pub struct RuntimeUiRenderTarget<'a> {
     pub scale_factor: f32,
     /// Active fidelity tier governing blur, shadows, and effect fallbacks.
     pub quality_tier: UiQualityTier,
+    /// Color-space and paper-white HDR output configuration.
+    pub hdr: UiHdrConfig,
 }
 
 /// Persistent host uniting layout solving, UI particle stepping, draw-stream building,
@@ -172,9 +204,20 @@ impl UnifiedRuntimeUiPass {
         self.renderer.set_accessibility(self.accessibility);
     }
 
-    /// Updates the dyslexia-friendly font profile retained for shaping and diagnostics.
+    /// Updates the dyslexia-friendly font profile applied to `cosmic-text` shaping metrics.
     pub fn set_dyslexia_profile(&mut self, profile: UiDyslexiaFontProfile) {
         self.dyslexia_profile = profile.sanitized();
+        self.renderer.set_dyslexia_profile(self.dyslexia_profile);
+    }
+
+    /// Triggers async GPU timestamp readback immediately after `queue.submit`.
+    pub fn notify_submitted(&mut self) {
+        self.renderer.notify_submitted();
+    }
+
+    /// Clears any active pressed entity without firing a click (used on cancelled touch sequences).
+    pub fn cancel_active_press(&mut self) {
+        self.input_state.cancel_active_press();
     }
 
     /// Returns the currently configured [`UiDyslexiaFontProfile`].
@@ -230,6 +273,30 @@ impl UnifiedRuntimeUiPass {
     ) -> Option<(Entity, UiAdvancedHitOutcome)> {
         self.input_state
             .hit_test_pointer(world, &self.canvas_order, device, screen_pos)
+    }
+
+    /// Dispatches a full-screen logical pointer event through split-screen routing,
+    /// [`ae_ui_flow::hit_test_advanced`], and DOM `Capture -> Target -> Bubble` propagation.
+    pub fn dispatch_pointer_event(
+        &mut self,
+        world: &World,
+        device: UiInputDeviceId,
+        screen_pos: [f32; 2],
+        kind: ae_ui_flow::UiEventKind,
+    ) -> Option<(Entity, ae_ui_flow::UiEventTrace)> {
+        let res = self.input_state.dispatch_pointer_event(
+            world,
+            &self.canvas_order,
+            device,
+            screen_pos,
+            kind,
+        );
+        if matches!(kind, ae_ui_flow::UiEventKind::PointerDown { .. })
+            && let Some((ent, _)) = &res
+        {
+            self.focused_entity = Some(*ent);
+        }
+        res
     }
 
     /// Returns the winning entity from the most recent [`Self::hit_test_pointer`] call.
@@ -371,7 +438,7 @@ impl UnifiedRuntimeUiPass {
                 scale_factor: dpi_scale,
                 clear_color: None,
                 quality_tier: target.quality_tier,
-                hdr: UiHdrConfig::SDR_IDENTITY,
+                hdr: target.hdr.sanitized(),
             },
         )?;
         self.last_report = Some(report);

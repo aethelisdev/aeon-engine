@@ -244,6 +244,16 @@ impl UnifiedUiRenderer {
         self.accessibility = settings.sanitized();
     }
 
+    /// Updates the readability [`ae_ui_core::UiDyslexiaFontProfile`] on the text shaper cache.
+    pub fn set_dyslexia_profile(&mut self, profile: ae_ui_core::UiDyslexiaFontProfile) {
+        self.glyph_cache.set_dyslexia_profile(profile);
+    }
+
+    /// Starts async GPU timestamp staging readback immediately after `queue.submit`.
+    pub fn notify_submitted(&mut self) {
+        self.budget_tracker.profiler.begin_async_readback();
+    }
+
     /// Returns active sanitized accessibility settings.
     #[must_use]
     pub const fn accessibility(&self) -> UiAccessibilitySettings {
@@ -342,6 +352,7 @@ impl UnifiedUiRenderer {
         self.layer_cleared.clear();
         self.layer_cleared
             .resize(self.plan.isolated_layer_count, false);
+        let _ = device.poll(wgpu::PollType::Poll);
         self.budget_tracker.profiler.reset_frame();
         let ts_slot = self
             .budget_tracker
@@ -357,11 +368,18 @@ impl UnifiedUiRenderer {
             .bitmap_atlas
             .eviction_count
             .saturating_add(stats.msdf_atlas.eviction_count);
+        let vram = super::gpu_profiler::estimate_renderer_vram_bytes(
+            self.vertex_capacity_bytes,
+            self.index_capacity_bytes,
+            self.uniform_capacity_bytes,
+            self.glyph_cache.atlas_extent(),
+            self.glyph_cache.msdf_atlas_extent(),
+        );
         self.budget_tracker.evaluate_frame(
             target.quality_tier,
             self.plan.report.batch_count as u32,
             total_evictions,
-            self.estimate_ui_vram_bytes(),
+            vram,
         );
         Ok(self.plan.report)
     }
@@ -382,16 +400,6 @@ impl UnifiedUiRenderer {
     #[must_use]
     pub const fn last_vram_bytes(&self) -> u64 {
         self.budget_tracker.last_vram_bytes
-    }
-
-    fn estimate_ui_vram_bytes(&self) -> u64 {
-        let bm = self.glyph_cache.atlas_extent();
-        let msdf = self.glyph_cache.msdf_atlas_extent();
-        self.vertex_capacity_bytes
-            .saturating_add(self.index_capacity_bytes)
-            .saturating_add(self.uniform_capacity_bytes)
-            .saturating_add(u64::from(bm[0]) * u64::from(bm[1]) * 4)
-            .saturating_add(u64::from(msdf[0]) * u64::from(msdf[1]) * 4)
     }
 
     fn prepare_sub_hosts(
@@ -565,10 +573,12 @@ impl UnifiedUiRenderer {
                     &mut main_cleared,
                 ),
                 UiPlanStep::PaintBatch { start, end } => {
-                    self.encode_paint_batch_step(encoder, target, start, end, &mut main_cleared);
+                    let (mut env, draws, _) = self.make_step_env(target, &mut main_cleared);
+                    encode_paint_batch_on_env(encoder, &draws[start..end], &mut env);
                 }
                 UiPlanStep::ShaderEffect(job_idx) => {
-                    self.encode_shader_effect_step(encoder, target, job_idx, &mut main_cleared);
+                    let (mut env, _, jobs) = self.make_step_env(target, &mut main_cleared);
+                    encode_shader_effect_on_env(encoder, job_idx, &jobs[job_idx], &mut env);
                 }
             }
         }
@@ -742,28 +752,5 @@ impl UnifiedUiRenderer {
             &self.plan.paint_draws,
             &self.plan.shader_effect_jobs,
         )
-    }
-
-    fn encode_paint_batch_step(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &UiRenderTargetSpec<'_>,
-        start: usize,
-        end: usize,
-        main_cleared: &mut bool,
-    ) {
-        let (mut env, paint_draws, _) = self.make_step_env(target, main_cleared);
-        encode_paint_batch_on_env(encoder, &paint_draws[start..end], &mut env);
-    }
-
-    fn encode_shader_effect_step(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &UiRenderTargetSpec<'_>,
-        job_idx: usize,
-        main_cleared: &mut bool,
-    ) {
-        let (mut env, _, shader_jobs) = self.make_step_env(target, main_cleared);
-        encode_shader_effect_on_env(encoder, job_idx, &shader_jobs[job_idx], &mut env);
     }
 }

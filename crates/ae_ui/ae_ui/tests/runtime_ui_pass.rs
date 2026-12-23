@@ -41,6 +41,7 @@ fn runtime_ui_pass_renders_ecs_canvas_and_skips_empty_or_collapsed_targets() {
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
                 quality_tier: UiQualityTier::High,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("empty world ok");
@@ -78,6 +79,7 @@ fn runtime_ui_pass_renders_ecs_canvas_and_skips_empty_or_collapsed_targets() {
                 logical_size: [0.0, 0.0],
                 scale_factor: 1.0,
                 quality_tier: UiQualityTier::High,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("zero target ok");
@@ -102,6 +104,7 @@ fn runtime_ui_pass_renders_ecs_canvas_and_skips_empty_or_collapsed_targets() {
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
                 quality_tier: UiQualityTier::High,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("render ok")
@@ -166,6 +169,7 @@ fn runtime_ui_pass_coalesces_adjacent_batches_and_steps_particles() {
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
                 quality_tier: UiQualityTier::High,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
             },
             0.25,
         )
@@ -234,6 +238,7 @@ fn runtime_ui_pass_emits_accesskit_live_regions_and_steps_switch_access() {
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
                 quality_tier: UiQualityTier::High,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
             },
             0.6,
         )
@@ -323,6 +328,7 @@ fn runtime_ui_pass_split_screen_subviewport_isolation_and_pointer_routing() {
                 logical_size: [256.0, 128.0],
                 scale_factor: 1.0,
                 quality_tier: UiQualityTier::High,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
             },
             1.0 / 60.0,
         )
@@ -440,6 +446,7 @@ fn runtime_ui_pass_alpha_hit_mask_passes_through_transparent_pixels() {
                 logical_size: [128.0, 128.0],
                 scale_factor: 1.0,
                 quality_tier: UiQualityTier::High,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
             },
             1.0 / 60.0,
         )
@@ -481,5 +488,43 @@ fn runtime_ui_pass_alpha_hit_mask_passes_through_transparent_pixels() {
             [f32::NAN, 25.0],
         )
         .is_none()
+    );
+
+    // Full DOM PointerDown -> PointerUp -> Click propagation updates focus & click trace.
+    let down = pass.dispatch_pointer_event(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [75.0, 25.0],
+        ae_ui::flow::UiEventKind::PointerDown { button: 0 },
+    );
+    assert_eq!(down.as_ref().map(|(e, _)| *e), Some(fg_image));
+    let up = pass.dispatch_pointer_event(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [75.0, 25.0],
+        ae_ui::flow::UiEventKind::PointerUp { button: 0 },
+    );
+    assert_eq!(
+        up.as_ref().map(|(_, t)| t.kind),
+        Some(ae_ui::flow::UiEventKind::Click { button: 0 })
+    );
+
+    // Cancelled press clears active press without firing a spurious Click.
+    let _ = pass.dispatch_pointer_event(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [75.0, 25.0],
+        ae_ui::flow::UiEventKind::PointerDown { button: 0 },
+    );
+    pass.cancel_active_press();
+    let up_after_cancel = pass.dispatch_pointer_event(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [75.0, 25.0],
+        ae_ui::flow::UiEventKind::PointerUp { button: 0 },
+    );
+    assert_eq!(
+        up_after_cancel.as_ref().map(|(_, t)| t.kind),
+        Some(ae_ui::flow::UiEventKind::PointerUp { button: 0 })
     );
 }

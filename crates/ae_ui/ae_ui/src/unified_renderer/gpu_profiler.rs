@@ -9,9 +9,17 @@
 //! never panic.
 
 use ae_ui_core::{UiQualityProfile, UiQualityTier};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Default maximum timestamped render passes tracked within one UI frame.
 pub const DEFAULT_MAX_PROFILED_PASSES: u32 = 32;
+
+const READBACK_SLOTS: usize = 2;
+const SLOT_IDLE: u8 = 0;
+const SLOT_MAPPING: u8 = 1;
+const SLOT_READY_OK: u8 = 2;
+const SLOT_READY_ERR: u8 = 3;
 
 /// Converts two GPU timestamp ticks and `timestamp_period_ns` into elapsed milliseconds.
 ///
@@ -27,9 +35,17 @@ pub fn compute_elapsed_ms(start_tick: u64, end_tick: u64, timestamp_period_ns: f
 }
 
 /// Optional GPU pass timestamp query host backed by `wgpu::QuerySet` when supported.
+///
+/// Uses a 2-slot ring-buffered staging readback (`MAP_READ | COPY_DST`) so GPU frame durations
+/// are measured asynchronously via [`compute_elapsed_ms`] without stalling the GPU pipeline.
 pub struct UiGpuTimestampProfiler {
     query_set: Option<wgpu::QuerySet>,
     resolve_buffer: Option<wgpu::Buffer>,
+    readback_buffers: [Option<wgpu::Buffer>; READBACK_SLOTS],
+    readback_states: [Arc<AtomicU8>; READBACK_SLOTS],
+    readback_cursor: usize,
+    pending_copy_slot: Option<usize>,
+    last_elapsed_ms: f64,
     timestamp_period_ns: f32,
     max_passes: u32,
     used_passes: u32,
@@ -42,10 +58,19 @@ impl UiGpuTimestampProfiler {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, max_passes: u32) -> Self {
         let clamped_passes = max_passes.max(1);
         let supported = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let readback_states = [
+            Arc::new(AtomicU8::new(SLOT_IDLE)),
+            Arc::new(AtomicU8::new(SLOT_IDLE)),
+        ];
         if !supported {
             return Self {
                 query_set: None,
                 resolve_buffer: None,
+                readback_buffers: [None, None],
+                readback_states,
+                readback_cursor: 0,
+                pending_copy_slot: None,
+                last_elapsed_ms: 0.0,
                 timestamp_period_ns: 0.0,
                 max_passes: clamped_passes,
                 used_passes: 0,
@@ -53,6 +78,7 @@ impl UiGpuTimestampProfiler {
             };
         }
         let query_count = clamped_passes.saturating_mul(2);
+        let buf_bytes = u64::from(query_count) * 8;
         let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
             label: Some("ae_ui_timestamp_query_set"),
             ty: wgpu::QueryType::Timestamp,
@@ -60,13 +86,29 @@ impl UiGpuTimestampProfiler {
         });
         let resolve_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ae_ui_timestamp_resolve"),
-            size: u64::from(query_count) * 8,
+            size: buf_bytes,
             usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
+        let make_readback = |label| {
+            Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: buf_bytes,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }))
+        };
         Self {
             query_set: Some(query_set),
             resolve_buffer: Some(resolve_buffer),
+            readback_buffers: [
+                make_readback("ae_ui_timestamp_readback_0"),
+                make_readback("ae_ui_timestamp_readback_1"),
+            ],
+            readback_states,
+            readback_cursor: 0,
+            pending_copy_slot: None,
+            last_elapsed_ms: 0.0,
             timestamp_period_ns: queue.get_timestamp_period(),
             max_passes: clamped_passes,
             used_passes: 0,
@@ -78,6 +120,12 @@ impl UiGpuTimestampProfiler {
     #[must_use]
     pub const fn is_supported(&self) -> bool {
         self.query_set.is_some()
+    }
+
+    /// Returns the most recently read-back GPU duration in milliseconds (`0.0` until ready).
+    #[must_use]
+    pub const fn last_elapsed_ms(&self) -> f64 {
+        self.last_elapsed_ms
     }
 
     /// Returns the adapter's nanosecond duration per timestamp tick.
@@ -92,10 +140,37 @@ impl UiGpuTimestampProfiler {
         &self.pass_labels
     }
 
-    /// Clears per-frame pass counters and labels without reallocating GPU resources.
+    /// Polls completed async staging buffers, updating [`Self::last_elapsed_ms`], and resets
+    /// per-frame query counters without reallocating GPU resources.
     pub fn reset_frame(&mut self) {
+        self.poll_readbacks();
         self.used_passes = 0;
         self.pass_labels.clear();
+        self.pending_copy_slot = None;
+    }
+
+    /// Reads completed timestamp staging slots without blocking the GPU queue.
+    pub fn poll_readbacks(&mut self) {
+        for idx in 0..READBACK_SLOTS {
+            let state = self.readback_states[idx].load(Ordering::Acquire);
+            if state == SLOT_READY_OK {
+                if let Some(buf) = self.readback_buffers[idx].as_ref() {
+                    if let Ok(view) = buf.slice(0..16).get_mapped_range()
+                        && view.len() >= 16
+                        && let (Ok(s), Ok(e)) = (view[0..8].try_into(), view[8..16].try_into())
+                    {
+                        let start_tick = u64::from_le_bytes(s);
+                        let end_tick = u64::from_le_bytes(e);
+                        self.last_elapsed_ms =
+                            compute_elapsed_ms(start_tick, end_tick, self.timestamp_period_ns);
+                    }
+                    buf.unmap();
+                }
+                self.readback_states[idx].store(SLOT_IDLE, Ordering::Release);
+            } else if state == SLOT_READY_ERR {
+                self.readback_states[idx].store(SLOT_IDLE, Ordering::Release);
+            }
+        }
     }
 
     /// Writes a pass-start timestamp into the next query slot if supported and within capacity.
@@ -126,15 +201,67 @@ impl UiGpuTimestampProfiler {
         }
     }
 
-    /// Resolves all recorded timestamp pairs into the internal resolve buffer.
-    pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
-        if let (Some(query_set), Some(resolve_buffer)) =
+    /// Resolves recorded timestamp pairs and copies the leading span into the next idle readback
+    /// buffer when available.
+    pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let (Some(query_set), Some(resolve_buffer)) =
             (self.query_set.as_ref(), self.resolve_buffer.as_ref())
-            && self.used_passes > 0
+        else {
+            return;
+        };
+        if self.used_passes == 0 {
+            return;
+        }
+        encoder.resolve_query_set(query_set, 0..self.used_passes * 2, resolve_buffer, 0);
+        let slot_idx = self.readback_cursor % READBACK_SLOTS;
+        if self.readback_states[slot_idx].load(Ordering::Acquire) == SLOT_IDLE
+            && let Some(readback) = self.readback_buffers[slot_idx].as_ref()
         {
-            encoder.resolve_query_set(query_set, 0..self.used_passes * 2, resolve_buffer, 0);
+            encoder.copy_buffer_to_buffer(resolve_buffer, 0, readback, 0, 16);
+            self.pending_copy_slot = Some(slot_idx);
+            self.readback_cursor = self.readback_cursor.wrapping_add(1);
         }
     }
+
+    /// Starts non-blocking `map_async(Read)` for the staging buffer copied in [`Self::resolve`].
+    ///
+    /// Must be invoked after the enclosing command buffer is submitted to the GPU queue.
+    pub fn begin_async_readback(&mut self) {
+        let Some(slot_idx) = self.pending_copy_slot.take() else {
+            return;
+        };
+        let Some(readback) = self.readback_buffers[slot_idx].as_ref() else {
+            return;
+        };
+        self.readback_states[slot_idx].store(SLOT_MAPPING, Ordering::Release);
+        let state_ref = Arc::clone(&self.readback_states[slot_idx]);
+        readback
+            .slice(0..16)
+            .map_async(wgpu::MapMode::Read, move |res| {
+                let next = if res.is_ok() {
+                    SLOT_READY_OK
+                } else {
+                    SLOT_READY_ERR
+                };
+                state_ref.store(next, Ordering::Release);
+            });
+    }
+}
+
+/// Computes total live UI VRAM footprint across dynamic vertex/index/uniform buffers and both
+/// RGBA8 glyph atlases.
+pub(crate) fn estimate_renderer_vram_bytes(
+    vertex_bytes: u64,
+    index_bytes: u64,
+    uniform_bytes: u64,
+    bitmap_extent: [u32; 2],
+    msdf_extent: [u32; 2],
+) -> u64 {
+    vertex_bytes
+        .saturating_add(index_bytes)
+        .saturating_add(uniform_bytes)
+        .saturating_add(u64::from(bitmap_extent[0]) * u64::from(bitmap_extent[1]) * 4)
+        .saturating_add(u64::from(msdf_extent[0]) * u64::from(msdf_extent[1]) * 4)
 }
 
 /// Cohesive per-renderer state tracking GPU timestamps, per-frame atlas eviction deltas,
@@ -168,7 +295,7 @@ impl UiFrameBudgetTracker {
         self.last_vram_bytes = vram_bytes;
         let sample = UiBudgetFrameSample {
             tier,
-            gpu_frame_ms: 0.0,
+            gpu_frame_ms: self.profiler.last_elapsed_ms(),
             draw_calls,
             atlas_evictions: delta_evictions.min(u64::from(u32::MAX)) as u32,
             vram_bytes,

@@ -253,9 +253,86 @@ fn compile_item_range(
             idx = pop_idx.saturating_add(1);
             continue;
         }
+        if let Some(consumed) = try_emit_parallel_flat_quad_run(items, idx, end, ctx) {
+            idx += consumed;
+            continue;
+        }
         process_draw_item(item, ctx);
         idx += 1;
     }
+}
+
+fn try_emit_parallel_flat_quad_run(
+    items: &[ResolvedUiDrawItem],
+    start: usize,
+    end: usize,
+    ctx: &mut StreamBuildContext<'_, '_>,
+) -> Option<usize> {
+    let ResolvedUiDrawItem::Quad { quad: first, .. } = &items[start] else {
+        return None;
+    };
+    let (xform, layer_alpha) = current_layer_xform_alpha(ctx);
+    if xform != Affine2::IDENTITY
+        || (layer_alpha - 1.0).abs() > f32::EPSILON
+        || !ctx.scratch.sdf_masks.is_empty()
+        || ctx.active_backdrop_capture.is_some()
+    {
+        return None;
+    }
+    let first_tex = first.texture_id;
+    let mut run_len = 1_usize;
+    while start + run_len < end {
+        let ResolvedUiDrawItem::Quad { quad, .. } = &items[start + run_len] else {
+            break;
+        };
+        if quad.texture_id != first_tex {
+            break;
+        }
+        run_len += 1;
+    }
+    if run_len < super::parallel_paint::DEFAULT_PARALLEL_QUAD_THRESHOLD {
+        return None;
+    }
+    let Ok(scissor) = active_scissor_or_culled(ctx) else {
+        return Some(run_len);
+    };
+    let mut batch_quads = Vec::with_capacity(run_len);
+    for item in &items[start..start + run_len] {
+        if let ResolvedUiDrawItem::Quad { quad, .. } = item
+            && quad.rect.width() > 0.0
+            && quad.rect.height() > 0.0
+            && (quad.color[3].clamp(0.0, 1.0) > 0.0005
+                || (quad.border_width > 0.0 && quad.border_color[3].clamp(0.0, 1.0) > 0.0005))
+        {
+            batch_quads.push(*quad);
+        }
+    }
+    if batch_quads.is_empty() {
+        return Some(run_len);
+    }
+    let texture_index = ctx.textures.resolve_index(first_tex);
+    let uniform_index = ensure_active_color_uniform(ctx);
+    let stencil_op = active_stencil_draw_op(ctx);
+    let (verts, indices) = super::parallel_paint::record_canvas_quads_parallel(&batch_quads, true);
+    let base_vert = ctx.out_plan.vertices.len() as u32;
+    let index_start = ctx.out_plan.indices.len() as u32;
+    let index_count = indices.len() as u32;
+    ctx.out_plan.vertices.extend_from_slice(&verts);
+    ctx.out_plan
+        .indices
+        .extend(indices.into_iter().map(|i| i.saturating_add(base_vert)));
+    ctx.out_plan.batches.push(super::pass_plan::UiDrawBatch {
+        canvas_index: ctx.canvas_index,
+        texture_index,
+        uniform_index,
+        stencil_op,
+        backdrop_capture_id: None,
+        scissor_rect: scissor,
+        index_start,
+        index_count,
+    });
+    ctx.out_plan.report.quad_count += batch_quads.len();
+    Some(run_len)
 }
 
 fn process_draw_item(item: &ResolvedUiDrawItem, ctx: &mut StreamBuildContext<'_, '_>) {

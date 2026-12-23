@@ -10,9 +10,18 @@ use crate::iris_builder::{
     TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu, build_ingame_ecs_ui,
 };
 use crate::runtime_ui_pass::{RuntimeUiRenderTarget, UnifiedRuntimeUiPass, world_has_ui_canvas};
-use ae_ui_core::UiQualityTier;
+use ae_ui_core::{UiHdrConfig, UiQualityTier};
 use irisui_core::MouseButton;
 use irisui_widgets::SimpleUiHost;
+
+/// Active render fidelity and HDR output parameters for [`RuntimeHudOverlay::render`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OverlayRenderConfig {
+    /// Active UI rendering fidelity tier controlling blur, shadows, and particle budgets.
+    pub quality_tier: UiQualityTier,
+    /// Color-space / paper-white HDR output configuration.
+    pub hdr: UiHdrConfig,
+}
 
 /// Action returned by [`RuntimeHudOverlay::prepare_and_poll_action`] when a pause menu button is clicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +107,7 @@ impl RuntimeHudOverlay {
     }
 
     /// Forwards pointer motion to the pause menu while paused and to live [`UnifiedRuntimeUiPass`]
-    /// `hit_test_advanced` routing (split-screen + alpha hit-masks) during active play.
+    /// `hit_test_advanced` + DOM `PointerMove` dispatch during active play.
     ///
     /// Returns the frontmost hit entity during active play, or `None` when paused/non-finite/miss.
     pub fn handle_runtime_pointer_moved(
@@ -112,15 +121,106 @@ impl RuntimeHudOverlay {
         if is_paused || !physical_x.is_finite() || !physical_y.is_finite() {
             return None;
         }
+        let logical = self.physical_to_logical(physical_x, physical_y);
+        self.unified_ui
+            .dispatch_pointer_event(
+                world,
+                ae_ui_flow::UiInputDeviceId::KeyboardMouse,
+                logical,
+                ae_ui_flow::UiEventKind::PointerMove,
+            )
+            .map(|(ent, _)| ent)
+    }
+
+    /// Dispatches primary/secondary/middle mouse press/release events through
+    /// [`UnifiedRuntimeUiPass`] DOM propagation during active play.
+    ///
+    /// Returns the hit entity when an in-game UI element absorbed the button event.
+    pub fn handle_runtime_mouse_button(
+        &mut self,
+        world: &ae_ecs::World,
+        physical_x: f64,
+        physical_y: f64,
+        button_index: u8,
+        pressed: bool,
+        is_paused: bool,
+    ) -> Option<ae_ecs::Entity> {
+        if button_index == 0 {
+            self.handle_left_mouse_input(pressed, is_paused);
+        }
+        if is_paused || !physical_x.is_finite() || !physical_y.is_finite() {
+            return None;
+        }
+        let logical = self.physical_to_logical(physical_x, physical_y);
+        let kind = if pressed {
+            ae_ui_flow::UiEventKind::PointerDown {
+                button: button_index,
+            }
+        } else {
+            ae_ui_flow::UiEventKind::PointerUp {
+                button: button_index,
+            }
+        };
+        self.unified_ui
+            .dispatch_pointer_event(
+                world,
+                ae_ui_flow::UiInputDeviceId::KeyboardMouse,
+                logical,
+                kind,
+            )
+            .map(|(ent, _)| ent)
+    }
+
+    /// Forwards touch events to pause controls when paused and through live
+    /// [`UnifiedRuntimeUiPass`] split-screen + DOM dispatch during active play.
+    ///
+    /// Returns the hit UI entity when an active-play touch event is absorbed.
+    pub fn handle_runtime_touch_event(
+        &mut self,
+        world: &ae_ecs::World,
+        phase: OverlayTouchPhase,
+        finger_id: u64,
+        physical_x: f64,
+        physical_y: f64,
+        is_paused: bool,
+    ) -> Option<ae_ecs::Entity> {
+        self.handle_touch_event(phase, finger_id, physical_x, physical_y, is_paused);
+        if is_paused || !physical_x.is_finite() || !physical_y.is_finite() {
+            return None;
+        }
+        let logical = self.physical_to_logical(physical_x, physical_y);
+        let device = ae_ui_flow::UiInputDeviceId::Touch(finger_id);
+        let kind = match phase {
+            OverlayTouchPhase::Started => ae_ui_flow::UiEventKind::PointerDown { button: 0 },
+            OverlayTouchPhase::Moved => ae_ui_flow::UiEventKind::PointerMove,
+            OverlayTouchPhase::Ended => ae_ui_flow::UiEventKind::PointerUp { button: 0 },
+            OverlayTouchPhase::Cancelled => {
+                self.unified_ui.cancel_active_press();
+                return None;
+            }
+        };
+        if self
+            .unified_ui
+            .player_router_mut()
+            .owner_of(device)
+            .is_none()
+        {
+            self.unified_ui
+                .player_router_mut()
+                .bind_device(device, ae_ui_flow::LocalPlayerId(0));
+        }
+        self.unified_ui
+            .dispatch_pointer_event(world, device, logical, kind)
+            .map(|(ent, _)| ent)
+    }
+
+    fn physical_to_logical(&self, physical_x: f64, physical_y: f64) -> [f32; 2] {
         let scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
             self.scale_factor
         } else {
             1.0
         };
-        let logical = [(physical_x as f32) / scale, (physical_y as f32) / scale];
-        self.unified_ui
-            .hit_test_pointer(world, ae_ui_flow::UiInputDeviceId::KeyboardMouse, logical)
-            .and_then(|(_, outcome)| outcome.hit_entity)
+        [(physical_x as f32) / scale, (physical_y as f32) / scale]
     }
 
     /// Forwards primary left mouse press/release state to the pause overlay while paused.
@@ -210,6 +310,7 @@ impl RuntimeHudOverlay {
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         world: &ae_ecs::World,
+        config: OverlayRenderConfig,
     ) {
         let scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
             self.scale_factor
@@ -232,7 +333,8 @@ impl RuntimeHudOverlay {
                 target_size: [self.physical_size.0, self.physical_size.1],
                 logical_size,
                 scale_factor: scale,
-                quality_tier: UiQualityTier::High,
+                quality_tier: config.quality_tier,
+                hdr: config.hdr,
             },
         ) {
             log::warn!("UnifiedRuntimeUiPass render error: {err:?}");

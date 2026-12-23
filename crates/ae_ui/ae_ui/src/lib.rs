@@ -51,9 +51,14 @@ pub use live_debugger::{
 };
 pub use pause_menu::InGamePauseState;
 pub use play_digest::{compute_play_hud_digest, hud_text_tag};
-pub use runtime_overlay::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
+pub use runtime_overlay::{
+    OverlayRenderConfig, OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction,
+};
 pub use runtime_ui_input::RuntimeUiInputState;
-pub use runtime_ui_pass::{RuntimeUiRenderTarget, UnifiedRuntimeUiPass, world_has_ui_canvas};
+pub use runtime_ui_pass::{
+    RuntimeUiRenderTarget, UnifiedRuntimeUiPass, ui_hdr_for_format,
+    ui_quality_tier_from_render_flags, world_has_ui_canvas,
+};
 pub use unified_renderer::{
     AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator, MAX_RETAINED_SURFACES,
     PassPlanConfig, PassSplitError, PassSplitValidator, RetainedLayerCache, ShapedTextCache,

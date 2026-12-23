@@ -265,6 +265,11 @@ impl UiGlyphAtlasCache {
         b || m
     }
 
+    /// Updates the readability [`ae_ui_core::UiDyslexiaFontProfile`] on the shaped text cache.
+    pub fn set_dyslexia_profile(&mut self, profile: ae_ui_core::UiDyslexiaFontProfile) {
+        self.layout_cache.set_dyslexia_profile(profile);
+    }
+
     /// Shapes `run` via [`ShapedTextCache`], chooses HintedBitmap vs MSDF mode, and emits
     /// back-to-front underlays, drop shadows, main/outlined glyphs, and inline icon placements.
     pub fn shape_text_run(

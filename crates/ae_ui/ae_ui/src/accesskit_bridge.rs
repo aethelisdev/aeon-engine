@@ -352,8 +352,11 @@ fn node_from_semantics(sem: &UiSemantics, rect: ae_plugin_api::UiRect) -> Node {
     } else {
         attach_default_actions(&mut node, sem.role);
     }
-    if let Some(level) = sem.heading_level {
-        node.set_level(usize::from(level.clamp(1, 6)));
+    if let Some(level) = sem
+        .heading_level
+        .and_then(|raw| ae_ui_core::UiHeadingLevel::from_u8(raw.clamp(1, 6)))
+    {
+        node.set_level(usize::from(level.level()));
     }
     if let Some([min, max, current]) = sem.value_range {
         node.set_min_numeric_value(f64::from(min));
