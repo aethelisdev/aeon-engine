@@ -113,4 +113,68 @@ fn runtime_ui_pass_renders_ecs_canvas_and_skips_empty_or_collapsed_targets() {
     let pixels = target.read_pixels(&gpu.device, &gpu.queue);
     let center = pixel_at(&pixels, 128, 64, 64);
     assert!(center[0] > 220 && center[1] < 20 && center[2] < 20);
+    assert!(pass.renderer().last_vram_bytes() > 0);
+}
+
+#[test]
+fn runtime_ui_pass_coalesces_adjacent_batches_and_steps_particles() {
+    let Some(gpu) = try_create_headless_gpu() else {
+        return;
+    };
+    let mut pass = UnifiedRuntimeUiPass::new(&gpu.device, &gpu.queue);
+    let target = OffscreenTarget::new(&gpu.device, 128, 128);
+    let mut world = World::new();
+
+    let full = UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]);
+    let canvas_ent = world.spawn((UiCanvas::default(), full));
+    for i in 0..8 {
+        let x = i as f32 * 10.0;
+        world.spawn((
+            Parent(canvas_ent),
+            UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [x, 8.0], [8.0, 8.0]),
+            UiPanel {
+                background_color: [0.2, 0.6, 0.9, 1.0],
+                ..UiPanel::default()
+            },
+        ));
+    }
+    world.spawn((
+        Parent(canvas_ent),
+        UiElement::new(ae_plugin_api::UiAnchor::Center, [0.0, 0.0], [16.0, 16.0]),
+        ae_plugin_api::UiParticleEmitter {
+            enabled: true,
+            emission_rate: 120.0,
+            max_particles: 16,
+            ..ae_plugin_api::UiParticleEmitter::default()
+        },
+    ));
+
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let report = pass
+        .render_world_with_dt(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc,
+            &world,
+            RuntimeUiRenderTarget {
+                color_view: &target.view,
+                color_texture: Some(&target.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                target_size: [128, 128],
+                logical_size: [128.0, 128.0],
+                scale_factor: 1.0,
+                quality_tier: UiQualityTier::High,
+            },
+            0.25,
+        )
+        .expect("render ok")
+        .expect("report");
+    gpu.queue.submit(Some(enc.finish()));
+
+    // All 8 solid panels + emitted particle quads coalesce into a single draw batch.
+    assert_eq!(report.batch_count, 1);
+    assert!(report.quad_count > 8);
+    assert!(pass.renderer().last_vram_bytes() > 0);
 }
