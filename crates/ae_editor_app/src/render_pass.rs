@@ -316,6 +316,10 @@ impl EditorSession {
             runtime_ui_pass.set_accessibility(a11y);
         }
         let gizmos_2d = self.gizmos.as_2d();
+        let ui_style_engine = &self.sim.ui_runtime.style_engine;
+        let ui_binding_diags = self.sim.ui_runtime.bindings.diagnostics();
+        let dbg_enabled = ui.ui_designer_debugger_mut().is_some_and(|dbg| dbg.enabled);
+        runtime_ui_pass.set_debugger_capture_enabled(dbg_enabled);
         let physics_2d = ae_editor_ui::ui::EditorPhysics2DContext {
             settings: self
                 .core
@@ -364,6 +368,15 @@ impl EditorSession {
                         },
                     ) {
                         log::warn!("Play viewport UnifiedRuntimeUiPass error: {err:?}");
+                    } else if dbg_enabled {
+                        runtime_ui_pass.sync_runtime_diagnostics(
+                            world,
+                            ui_style_engine,
+                            ui_binding_diags,
+                        );
+                        if let Some(dbg) = ui.ui_designer_debugger_mut() {
+                            runtime_ui_pass.sync_debugger_into(dbg);
+                        }
                     }
                 }
                 let viewport_rect = ui.render(ae_editor_ui::ui::EditorUiRenderParams {

@@ -57,18 +57,88 @@ fn report_result(engine: &mut EditorSession, ok_msg: String, res: Result<(), Str
     }
 }
 
+fn pick_diff_file_path() -> Option<PathBuf> {
+    #[cfg(all(feature = "editor-dialogs", not(target_os = "android")))]
+    {
+        rfd::FileDialog::new()
+            .add_filter(
+                "Aeon UI Text Assets",
+                &[
+                    "aeuitree",
+                    "aeuitemplate",
+                    "aeuistyle",
+                    "aeuitheme",
+                    "aeuiloc",
+                    "aeuianim",
+                    "aeuiaction",
+                    "aeuiflow",
+                ],
+            )
+            .pick_file()
+    }
+    #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
+    {
+        None
+    }
+}
+
+fn read_git_head_content(path: &Path) -> String {
+    let Ok(output) = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+    else {
+        return String::new();
+    };
+    if !output.status.success() {
+        return String::new();
+    }
+    let root = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let Ok(rel) = abs.strip_prefix(&root) else {
+        return String::new();
+    };
+    let spec = format!("HEAD:{}", rel.to_string_lossy().replace('\\', "/"));
+    std::process::Command::new("git")
+        .args(["show", &spec])
+        .current_dir(&root)
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+pub(crate) fn compute_and_store_file_diff(
+    state: &mut ae_uidesign::UiDesignerState,
+    path: &Path,
+) -> Result<(), String> {
+    let after = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let before = read_git_head_content(path);
+    state.asset_diff_preview = ae_uidesign::compute_text_diff_summary(&before, &after);
+    state.show_diff_pane = true;
+    Ok(())
+}
+
 pub(crate) fn save_designer_asset(
     state: &mut ae_uidesign::UiDesignerState,
     kind: UiDesignerAssetKind,
     path: &Path,
 ) -> Result<(), String> {
-    match kind {
+    let prev = std::fs::read_to_string(path).ok();
+    let res = match kind {
         UiDesignerAssetKind::Anim => state.anim_editor.save_to_path(path),
         UiDesignerAssetKind::ActionGraph => state.action_graph_editor.save_to_path(path),
         UiDesignerAssetKind::Theme => state.theme_loc_editor.save_theme_to_path(path),
         UiDesignerAssetKind::Style => state.theme_loc_editor.save_style_to_path(path),
         UiDesignerAssetKind::Locale => state.theme_loc_editor.save_locale_to_path(path),
+    };
+    if res.is_ok()
+        && let Some(before) = prev
+        && let Ok(after) = std::fs::read_to_string(path)
+    {
+        state.asset_diff_preview = ae_uidesign::compute_text_diff_summary(&before, &after);
     }
+    res
 }
 
 pub(crate) fn load_designer_asset(
@@ -238,6 +308,58 @@ pub(crate) fn handle_ui_designer_action(
             engine.ui.tag_panel_redraw(PanelId::UiDesigner);
             (count > 0, count > 0)
         }
+        UiDesignerHostAction::SetReflectedWidgetProp {
+            entity,
+            widget_type,
+            property_name,
+            value,
+        } => {
+            let res = ae_ui::default_ui_widget_registry().set_prop(
+                &mut engine.core.world,
+                entity,
+                widget_type,
+                property_name,
+                value,
+            );
+            match res {
+                Ok(ae_ui::core::reflection::UiPropWriteOutcome::Changed {
+                    dirty_flags,
+                    dirty_reason,
+                }) => {
+                    let _ = engine.runtime_ui_pass.dirty_tracker_mut().mark_dirty(
+                        &mut engine.core.world,
+                        entity,
+                        dirty_flags,
+                        dirty_reason,
+                    );
+                    engine.ui.tag_panel_redraw(PanelId::Inspector);
+                    engine.ui.tag_panel_redraw(PanelId::UiDesigner);
+                    (true, true)
+                }
+                Ok(ae_ui::core::reflection::UiPropWriteOutcome::Unchanged) => (false, false),
+                Err(err) => {
+                    engine
+                        .ui
+                        .set_status_message(format!("Reflected property error: {err}"), STATUS_ERR);
+                    (false, false)
+                }
+            }
+        }
+        UiDesignerHostAction::OpenGitDiffDialog => {
+            if let Some(path) = pick_diff_file_path() {
+                let res = compute_and_store_file_diff(&mut engine.ui.ui_designer_state, &path);
+                let ok = report_result(engine, format!("Diff loaded: {}", path.display()), res);
+                engine.ui.tag_panel_redraw(PanelId::UiDesigner);
+                return (false, ok);
+            }
+            (false, false)
+        }
+        UiDesignerHostAction::ComputeFileGitDiff(path) => {
+            let res = compute_and_store_file_diff(&mut engine.ui.ui_designer_state, &path);
+            let ok = report_result(engine, format!("Diff loaded: {}", path.display()), res);
+            engine.ui.tag_panel_redraw(PanelId::UiDesigner);
+            (false, ok)
+        }
     }
 }
 
@@ -298,6 +420,17 @@ mod tests {
         let bad = dir.join("missing.aeuianim");
         assert!(load_designer_asset(&mut dst, UiDesignerAssetKind::Anim, &bad).is_err());
         assert_eq!(dst.anim_editor.clip.tracks.len(), 1);
+
+        // Overwriting an existing asset populates asset_diff_preview automatically.
+        let theme_path = dir.join("sample.aeuitheme");
+        dst.theme_loc_editor.cycle_builtin_theme();
+        assert!(save_designer_asset(&mut dst, UiDesignerAssetKind::Theme, &theme_path).is_ok());
+        assert!(dst.asset_diff_preview.added_count > 0 || dst.asset_diff_preview.removed_count > 0);
+
+        // Untracked file diff computes added lines without failing.
+        assert!(compute_and_store_file_diff(&mut dst, &theme_path).is_ok());
+        assert!(dst.show_diff_pane);
+        assert!(dst.asset_diff_preview.added_count > 0);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
