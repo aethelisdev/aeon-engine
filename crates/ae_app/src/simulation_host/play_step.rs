@@ -128,6 +128,7 @@ impl SimulationHost {
         }
 
         self.update_audio(&core.world, &core.event_bus, &render.camera);
+        let _active_subs = self.audio_manager.step_subtitles(core.time.delta_time);
         let alpha = if core.time.fixed_time_step.is_finite() && core.time.fixed_time_step > 0.0 {
             (core.time.accumulator / core.time.fixed_time_step).clamp(0.0, 1.0)
         } else {
