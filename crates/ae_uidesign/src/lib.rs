@@ -12,6 +12,7 @@ pub mod anchors;
 pub mod anim_editor;
 pub mod binding_editor;
 pub mod breakpoints;
+pub mod flow_prototype;
 pub mod layout_ops;
 pub mod nine_slice;
 pub mod outliner;
@@ -20,12 +21,15 @@ pub mod snapping;
 pub mod spawning;
 pub mod state;
 pub mod state_machine_editor;
+pub mod template_catalog;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_anim_editor;
 #[cfg(test)]
 mod tests_breakpoints_wcag;
+#[cfg(test)]
+mod tests_catalog_prototype;
 #[cfg(test)]
 mod tests_data_style_loc;
 #[cfg(test)]
@@ -63,6 +67,10 @@ pub use binding_editor::{
     UiBindingEditorState, UiConverterPreset, binding_mode_label, next_binding_mode,
 };
 pub use breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
+pub use flow_prototype::{
+    MAX_PROTOTYPE_EVENTS, UiFlowPrototypeState, default_demo_flow, flow_outcome_label,
+    nav_mode_label,
+};
 pub use layout_ops::{
     UiAlignOp, UiDistributeOp, UiResizeHandle, apply_resize_handle_delta, compute_align_updates,
     compute_distribute_updates, rotate_deg_delta,
@@ -87,6 +95,9 @@ pub use state::{UiDesignerContext, UiDesignerState, UiLogicEditorTab, capture_dr
 pub use state_machine_editor::{
     STATE_NODE_SIZE, UiStateMachineError, UiStateMachineGraph, UiStateNode, next_standard_state,
     visual_state_label,
+};
+pub use template_catalog::{
+    MAX_VARIANT_MATRIX_CELLS, UiTemplateCatalogEntry, UiTemplateCatalogState,
 };
 pub use theme_loc_editor::{
     UiThemeLocEditorState, default_stylesheet, next_builtin_theme_mode, theme_mode_label,

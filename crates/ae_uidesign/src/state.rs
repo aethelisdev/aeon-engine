@@ -7,8 +7,10 @@ use crate::action_graph_editor::UiActionGraphEditorState;
 use crate::anim_editor::UiAnimEditorState;
 use crate::binding_editor::UiBindingEditorState;
 use crate::breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
+use crate::flow_prototype::UiFlowPrototypeState;
 use crate::preview_overrides::MockViewModelPreview;
 use crate::state_machine_editor::UiStateMachineGraph;
+use crate::template_catalog::UiTemplateCatalogState;
 use crate::theme_loc_editor::UiThemeLocEditorState;
 use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
 use ae_ecs::{Entity, World};
@@ -52,6 +54,12 @@ pub struct UiDesignerState {
     pub binding_editor: UiBindingEditorState,
     /// Persistent `.aeuitheme` / `.aeuistyle` / `.aeuiloc` live editor state.
     pub theme_loc_editor: UiThemeLocEditorState,
+    /// Persistent typed `.aeuitemplate` and `Size x State` variant catalog state.
+    pub template_catalog: UiTemplateCatalogState,
+    /// Persistent in-editor clickable `.aeuiflow` live prototype runner state.
+    pub flow_prototype: UiFlowPrototypeState,
+    /// Whether the right-hand Template Catalog & Flow Prototype side pane is visible.
+    pub show_prototype_pane: bool,
     /// Whether the bottom logic editors dock (`StateMachine` / `ActionGraph` / `DataAndTokens`) is visible.
     pub show_logic_pane: bool,
     /// Active tab inside the bottom logic editors dock.
@@ -103,6 +111,9 @@ impl Default for UiDesignerState {
             action_graph_editor: UiActionGraphEditorState::default(),
             binding_editor: UiBindingEditorState::default(),
             theme_loc_editor: UiThemeLocEditorState::default(),
+            template_catalog: UiTemplateCatalogState::default(),
+            flow_prototype: UiFlowPrototypeState::default(),
+            show_prototype_pane: false,
             show_logic_pane: false,
             active_logic_tab: UiLogicEditorTab::StateMachine,
             zoom: 1.0,

@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! In-editor clickable `.aeuiflow` live prototype runner executing `Push`, `Pop`, and `Replace`
+//! transitions directly inside the UI Designer without entering Play mode.
+//!
+//! Delegates all stack transitions, transition input gating, and lifecycle notifications strictly
+//! to [`UiScreenFlowController`].
+
+use ae_ui_flow::layers::UiLayerKind;
+use ae_ui_flow::screen_flow::{
+    TransitionInputPolicy, UiFlowAsset, UiFlowError, UiFlowNavMode, UiFlowOpOutcome, UiFlowRoute,
+    UiFlowTransitionSpec, UiScreenDescriptor, UiScreenFlowController, UiScreenLifecycleEvent,
+};
+
+/// Maximum lifecycle events retained inside [`UiFlowPrototypeState::recent_events`].
+pub const MAX_PROTOTYPE_EVENTS: usize = 16;
+
+/// Persistent in-editor live Screen Flow prototype session state.
+#[derive(Debug, Clone)]
+pub struct UiFlowPrototypeState {
+    /// Whether clickable prototype preview mode is currently active.
+    pub active: bool,
+    /// Flow asset graph driving prototype screens and clickable routes.
+    pub flow: UiFlowAsset,
+    controller: Option<UiScreenFlowController>,
+    /// Result of the latest navigation action executed in prototype mode.
+    pub last_outcome: Option<UiFlowOpOutcome>,
+    /// Bounded recent lifecycle events emitted during prototyping.
+    pub recent_events: Vec<UiScreenLifecycleEvent>,
+}
+
+impl Default for UiFlowPrototypeState {
+    fn default() -> Self {
+        Self::new(default_demo_flow())
+    }
+}
+
+impl UiFlowPrototypeState {
+    /// Constructs an inactive prototype state backed by `flow`.
+    #[must_use]
+    pub const fn new(flow: UiFlowAsset) -> Self {
+        Self {
+            active: false,
+            flow,
+            controller: None,
+            last_outcome: None,
+            recent_events: Vec::new(),
+        }
+    }
+
+    /// Initializes the live flow controller and activates clickable preview mode.
+    ///
+    /// # Errors
+    /// Returns [`UiFlowError`] when [`Self::flow`] fails validation.
+    pub fn enter(&mut self) -> Result<(), UiFlowError> {
+        let mut controller = UiScreenFlowController::from_asset(self.flow.clone())?;
+        self.recent_events.clear();
+        self.record_events(controller.drain_events());
+        self.controller = Some(controller);
+        self.active = true;
+        self.last_outcome = Some(UiFlowOpOutcome::Executed);
+        Ok(())
+    }
+
+    /// Stops prototype preview mode and drops the transient screen stack controller.
+    pub fn exit(&mut self) {
+        self.active = false;
+        self.controller = None;
+        self.last_outcome = None;
+        self.recent_events.clear();
+    }
+
+    /// Rebuilds the active prototype stack back to `flow.initial_screen`.
+    pub fn reset(&mut self) -> Result<(), UiFlowError> {
+        self.enter()
+    }
+
+    /// Returns the active topmost screen ID while prototype mode is running.
+    #[must_use]
+    pub fn current_screen(&self) -> Option<&str> {
+        self.controller.as_ref()?.current_screen()
+    }
+
+    /// Returns the ordered bottom-to-top screen stack IDs during preview mode.
+    #[must_use]
+    pub fn stack_screen_ids(&self) -> Vec<String> {
+        self.controller.as_ref().map_or_else(Vec::new, |ctrl| {
+            ctrl.stack().iter().map(|e| e.screen_id.clone()).collect()
+        })
+    }
+
+    /// Returns routes originating from the active top screen for clickable button generation.
+    #[must_use]
+    pub fn available_routes(&self) -> Vec<UiFlowRoute> {
+        let Some(current) = self.current_screen() else {
+            return Vec::new();
+        };
+        self.flow
+            .routes
+            .iter()
+            .filter(|route| route.from_screen == current)
+            .cloned()
+            .collect()
+    }
+
+    /// Fires a named route trigger on the active prototype stack without entering Play mode.
+    ///
+    /// Instant preview mode steps transitions to completion immediately when `instant_step` is
+    /// `true`, keeping editor button clicks crisp.
+    pub fn trigger_route(&mut self, trigger: &str, instant_step: bool) -> UiFlowOpOutcome {
+        let Some(controller) = self.controller.as_mut() else {
+            self.last_outcome = Some(UiFlowOpOutcome::RejectedUnknownScreen);
+            return UiFlowOpOutcome::RejectedUnknownScreen;
+        };
+        let outcome = controller.trigger_route(trigger);
+        let mut events = controller.drain_events();
+        if instant_step {
+            events.extend(controller.step(0.0, true));
+        }
+        self.record_events(events);
+        self.last_outcome = Some(outcome);
+        outcome
+    }
+
+    /// Pops the topmost prototype screen respecting `allow_back`.
+    pub fn back(&mut self, instant_step: bool) -> UiFlowOpOutcome {
+        let Some(controller) = self.controller.as_mut() else {
+            self.last_outcome = Some(UiFlowOpOutcome::RejectedRootPop);
+            return UiFlowOpOutcome::RejectedRootPop;
+        };
+        let outcome = controller.back(None);
+        let mut events = controller.drain_events();
+        if instant_step {
+            events.extend(controller.step(0.0, true));
+        }
+        self.record_events(events);
+        self.last_outcome = Some(outcome);
+        outcome
+    }
+
+    /// Advances an in-flight prototype transition by `dt_sec`.
+    pub fn advance(&mut self, dt_sec: f32) {
+        let Some(controller) = self.controller.as_mut() else {
+            return;
+        };
+        let events = controller.step(dt_sec, false);
+        self.record_events(events);
+    }
+
+    fn record_events(&mut self, events: Vec<UiScreenLifecycleEvent>) {
+        self.recent_events.extend(events);
+        if self.recent_events.len() > MAX_PROTOTYPE_EVENTS {
+            let drop_count = self.recent_events.len() - MAX_PROTOTYPE_EVENTS;
+            self.recent_events.drain(..drop_count);
+        }
+    }
+}
+
+/// Returns a human-readable static label for a [`UiFlowNavMode`].
+#[must_use]
+pub const fn nav_mode_label(mode: UiFlowNavMode) -> &'static str {
+    match mode {
+        UiFlowNavMode::Push => "Push",
+        UiFlowNavMode::Replace => "Replace",
+        UiFlowNavMode::Pop => "Pop",
+    }
+}
+
+/// Returns a human-readable static label for a [`UiFlowOpOutcome`].
+#[must_use]
+pub const fn flow_outcome_label(outcome: UiFlowOpOutcome) -> &'static str {
+    match outcome {
+        UiFlowOpOutcome::Executed => "Executed",
+        UiFlowOpOutcome::ReversedMidTransition => "Reversed",
+        UiFlowOpOutcome::Queued => "Queued",
+        UiFlowOpOutcome::RejectedBlockedByTransition => "Blocked (Transitioning)",
+        UiFlowOpOutcome::RejectedQueueFull => "Rejected (Queue Full)",
+        UiFlowOpOutcome::RejectedUnknownScreen => "Rejected (Unknown Screen)",
+        UiFlowOpOutcome::RejectedRootPop => "Rejected (Root Screen)",
+        UiFlowOpOutcome::RejectedBackDisallowed => "Rejected (Back Disallowed)",
+    }
+}
+
+/// Builds a concise 3-screen demo `.aeuiflow` demonstrating `Push`, `Replace`, and `Pop`.
+#[must_use]
+pub fn default_demo_flow() -> UiFlowAsset {
+    let mut main_menu = UiScreenDescriptor::new("main_menu", UiLayerKind::Menu);
+    main_menu.allow_back = false;
+    let settings = UiScreenDescriptor::new("settings", UiLayerKind::Menu);
+    let confirm = UiScreenDescriptor::new("confirm_reset", UiLayerKind::Modal);
+    let mut flow = UiFlowAsset::new(
+        "main_menu",
+        vec![main_menu, settings, confirm],
+        vec![
+            UiFlowRoute {
+                from_screen: "main_menu".to_string(),
+                trigger: "open_settings".to_string(),
+                to_screen: "settings".to_string(),
+                mode: UiFlowNavMode::Push,
+                transition: None,
+            },
+            UiFlowRoute {
+                from_screen: "settings".to_string(),
+                trigger: "open_confirm".to_string(),
+                to_screen: "confirm_reset".to_string(),
+                mode: UiFlowNavMode::Push,
+                transition: None,
+            },
+            UiFlowRoute {
+                from_screen: "settings".to_string(),
+                trigger: "switch_to_confirm".to_string(),
+                to_screen: "confirm_reset".to_string(),
+                mode: UiFlowNavMode::Replace,
+                transition: None,
+            },
+            UiFlowRoute {
+                from_screen: "confirm_reset".to_string(),
+                trigger: "close".to_string(),
+                to_screen: "settings".to_string(),
+                mode: UiFlowNavMode::Pop,
+                transition: None,
+            },
+        ],
+    );
+    flow.default_transition = UiFlowTransitionSpec {
+        duration_sec: 0.2,
+        input_policy: TransitionInputPolicy::BlockDuringTransition,
+        ..UiFlowTransitionSpec::default()
+    };
+    flow
+}
