@@ -573,6 +573,9 @@ impl ApplicationHandler for DesktopPlayerApp {
                     position.y,
                     is_paused,
                 );
+                session.window.set_cursor(map_ui_cursor_icon(
+                    session.hud_overlay.unified_ui_mut().active_cursor().shape,
+                ));
                 session
                     .core
                     .input
@@ -749,5 +752,23 @@ const fn to_overlay_touch_phase(phase: TouchPhase) -> OverlayTouchPhase {
         TouchPhase::Moved => OverlayTouchPhase::Moved,
         TouchPhase::Ended => OverlayTouchPhase::Ended,
         TouchPhase::Cancelled => OverlayTouchPhase::Cancelled,
+    }
+}
+
+#[inline]
+const fn map_ui_cursor_icon(shape: ae_ui::core::UiCursorShape) -> winit::window::CursorIcon {
+    use ae_ui::core::UiCursorShape;
+    use winit::window::CursorIcon;
+    match shape {
+        UiCursorShape::Default | UiCursorShape::Custom(_) => CursorIcon::Default,
+        UiCursorShape::Pointer => CursorIcon::Pointer,
+        UiCursorShape::Text => CursorIcon::Text,
+        UiCursorShape::ResizeHorizontal => CursorIcon::EwResize,
+        UiCursorShape::ResizeVertical => CursorIcon::NsResize,
+        UiCursorShape::ResizeDiagonal => CursorIcon::NwseResize,
+        UiCursorShape::Grab => CursorIcon::Grab,
+        UiCursorShape::Grabbing => CursorIcon::Grabbing,
+        UiCursorShape::Crosshair => CursorIcon::Crosshair,
+        UiCursorShape::NotAllowed => CursorIcon::NotAllowed,
     }
 }
