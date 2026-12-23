@@ -5,6 +5,10 @@
 //! [`EntityGuid`]-targeted tracks ([`UiAnimTrack`]), animation event markers, and
 //! `ReduceMotion`-compliant runtime playback ([`UiAnimPlayer`]).
 
+use super::advanced::{
+    ScrollDrivenAnimTrack, UiMotionPathPose, UiMotionPathSampler, compose_additive_scalar,
+    compose_additive_vec4,
+};
 use super::easing::{UiEasing, eval_easing};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
@@ -368,6 +372,76 @@ impl UiAnimPlayer {
         if speed.is_finite() && speed >= 0.0 {
             self.speed = speed;
         }
+    }
+
+    /// Evaluates a [`ScrollDrivenAnimTrack`] and applies its `x` channel onto `UiElement::alpha`.
+    pub fn apply_scroll_driven_alpha(
+        world: &mut World,
+        entity: Entity,
+        track: &ScrollDrivenAnimTrack,
+        scroll_offset: f32,
+        reduce_motion: bool,
+    ) -> bool {
+        let alpha = track.sample_vec4(scroll_offset, reduce_motion)[0].clamp(0.0, 1.0);
+        world
+            .mutate::<UiElement, _>(entity, |el| {
+                let changed = (el.alpha - alpha).abs() > 1e-4;
+                el.alpha = alpha;
+                changed
+            })
+            .unwrap_or(false)
+    }
+
+    /// Samples a [`UiMotionPathSampler`] and applies translation/rotation onto `UiRenderTransform`.
+    pub fn apply_motion_path_transform(
+        world: &mut World,
+        entity: Entity,
+        sampler: &UiMotionPathSampler,
+        progress: f32,
+        reduce_motion: bool,
+    ) -> Option<UiMotionPathPose> {
+        let pose = sampler.sample(progress, reduce_motion)?;
+        let _ = world.mutate::<UiRenderTransform, _>(entity, |rt| {
+            rt.translation = pose.position;
+            rt.rotation_deg = pose.rotation_rad.to_degrees();
+        });
+        Some(pose)
+    }
+
+    /// Composes an additive opacity offset onto `UiElement::alpha` honoring `reduce_motion`.
+    pub fn apply_additive_alpha(
+        world: &mut World,
+        entity: Entity,
+        delta_alpha: f32,
+        weight: f32,
+        reduce_motion: bool,
+    ) -> bool {
+        world
+            .mutate::<UiElement, _>(entity, |el| {
+                let next = compose_additive_scalar(el.alpha, delta_alpha, weight, reduce_motion)
+                    .clamp(0.0, 1.0);
+                let changed = (el.alpha - next).abs() > 1e-4;
+                el.alpha = next;
+                changed
+            })
+            .unwrap_or(false)
+    }
+
+    /// Composes an additive RGBA tint offset onto `UiRenderTransform` / color slice.
+    #[must_use]
+    pub fn eval_additive_color(
+        base: [f32; 4],
+        delta: [f32; 4],
+        weight: f32,
+        reduce_motion: bool,
+    ) -> [f32; 4] {
+        let out = compose_additive_vec4(base, delta, weight, reduce_motion);
+        [
+            out[0].clamp(0.0, 1.0),
+            out[1].clamp(0.0, 1.0),
+            out[2].clamp(0.0, 1.0),
+            out[3].clamp(0.0, 1.0),
+        ]
     }
 
     /// Advances playback by `dt_sec`, collects crossed events, resolves `EntityGuid -> Entity`

@@ -167,3 +167,73 @@ fn lerp_clean(a: f32, b: f32, t: f32) -> f32 {
     let cb = if b.is_finite() { b } else { 0.0 };
     ca + (cb - ca) * t
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animation::timeline::UiAnimPlayer;
+    use ae_ecs::World;
+    use ae_plugin_api::{UiElement, UiRenderTransform};
+
+    #[test]
+    fn test_player_scroll_motion_path_and_additive_helpers() {
+        let mut world = World::new();
+        let ent = world.spawn((UiElement::default(), UiRenderTransform::default()));
+        let scroll = ScrollDrivenAnimTrack {
+            start_offset: 0.0,
+            end_offset: 100.0,
+            easing: UiEasing::Linear,
+            from_value: [0.2, 0.0, 0.0, 0.0],
+            to_value: [1.0, 0.0, 0.0, 0.0],
+        };
+        assert!(UiAnimPlayer::apply_scroll_driven_alpha(
+            &mut world, ent, &scroll, 50.0, false
+        ));
+        assert!((world.get_copied::<UiElement>(ent).expect("el").alpha - 0.6).abs() < 1e-4);
+        assert!(UiAnimPlayer::apply_scroll_driven_alpha(
+            &mut world, ent, &scroll, 60.0, true
+        ));
+        assert!((world.get_copied::<UiElement>(ent).expect("el").alpha - 1.0).abs() < 1e-4);
+        assert!(UiAnimPlayer::apply_scroll_driven_alpha(
+            &mut world,
+            ent,
+            &scroll,
+            f32::NAN,
+            false
+        ));
+        assert!((world.get_copied::<UiElement>(ent).expect("el").alpha - 0.2).abs() < 1e-4);
+
+        let sampler = UiMotionPathSampler::new(
+            ArcLengthPath::from_polyline(&[[0.0, 0.0], [100.0, 0.0]]),
+            UiEasing::Linear,
+            true,
+        );
+        let pose = UiAnimPlayer::apply_motion_path_transform(&mut world, ent, &sampler, 0.5, false)
+            .expect("pose");
+        assert!((pose.position[0] - 50.0).abs() < 1e-3);
+        let rt = world.get_copied::<UiRenderTransform>(ent).expect("rt");
+        assert!((rt.translation[0] - 50.0).abs() < 1e-3);
+        assert!(UiAnimPlayer::apply_additive_alpha(
+            &mut world, ent, 0.5, 1.0, false
+        ));
+        assert!((world.get_copied::<UiElement>(ent).expect("el").alpha - 0.7).abs() < 1e-4);
+        assert_eq!(
+            UiAnimPlayer::eval_additive_color(
+                [0.8, 0.1, 0.0, 1.0],
+                [0.5, -0.5, 0.2, 0.0],
+                1.0,
+                true
+            ),
+            [0.8, 0.1, 0.0, 1.0]
+        );
+        assert_eq!(
+            UiAnimPlayer::eval_additive_color(
+                [0.8, 0.1, 0.0, 1.0],
+                [0.5, -0.5, 0.2, 0.0],
+                1.0,
+                false
+            ),
+            [1.0, 0.0, 0.2, 1.0]
+        );
+    }
+}
