@@ -10,6 +10,7 @@
 pub mod action_graph_editor;
 pub mod anchors;
 pub mod anim_editor;
+pub mod asset_diff;
 pub mod binding_editor;
 pub mod breakpoints;
 pub mod flow_prototype;
@@ -26,6 +27,8 @@ pub mod template_catalog;
 mod tests;
 #[cfg(test)]
 mod tests_anim_editor;
+#[cfg(test)]
+mod tests_asset_diff;
 #[cfg(test)]
 mod tests_breakpoints_wcag;
 #[cfg(test)]
@@ -62,6 +65,9 @@ pub use anchors::{
 pub use anim_editor::{
     DEFAULT_ANIM_DURATION_SEC, UiAnimCurvePreset, UiAnimEditorState, UiAnimTargetPreset,
     bezier_handles, format_target_label, next_wrap_mode, resolve_entity_guid, wrap_mode_label,
+};
+pub use asset_diff::{
+    MAX_LCS_DIFF_LINES, UiDiffLine, UiDiffLineKind, UiTextDiffReport, compute_text_diff_summary,
 };
 pub use binding_editor::{
     UiBindingEditorState, UiConverterPreset, binding_mode_label, next_binding_mode,

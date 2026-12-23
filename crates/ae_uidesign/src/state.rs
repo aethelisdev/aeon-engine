@@ -60,6 +60,10 @@ pub struct UiDesignerState {
     pub flow_prototype: UiFlowPrototypeState,
     /// Whether the right-hand Template Catalog & Flow Prototype side pane is visible.
     pub show_prototype_pane: bool,
+    /// Whether the right-hand text UI asset diff preview pane is visible.
+    pub show_diff_pane: bool,
+    /// Active diff preview summary displayed in the Designer diff pane.
+    pub asset_diff_preview: crate::asset_diff::UiTextDiffReport,
     /// Whether the bottom logic editors dock (`StateMachine` / `ActionGraph` / `DataAndTokens`) is visible.
     pub show_logic_pane: bool,
     /// Active tab inside the bottom logic editors dock.
@@ -114,6 +118,8 @@ impl Default for UiDesignerState {
             template_catalog: UiTemplateCatalogState::default(),
             flow_prototype: UiFlowPrototypeState::default(),
             show_prototype_pane: false,
+            show_diff_pane: false,
+            asset_diff_preview: crate::asset_diff::UiTextDiffReport::default(),
             show_logic_pane: false,
             active_logic_tab: UiLogicEditorTab::StateMachine,
             zoom: 1.0,
