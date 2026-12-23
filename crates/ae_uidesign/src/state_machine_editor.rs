@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Headless visual graph editor model compiling into [`UiStateMachine`] runtime instances.
+//!
+//! Stores node layout coordinates alongside authoritative [`UiVisualState`], [`UiStateSnapshot`],
+//! and [`UiStateTransitionSpec`] values directly from `ae_ui_reactive::animation`.
+
+use ae_ui_reactive::animation::{
+    UiEasing, UiStateMachine, UiStateSnapshot, UiStateTransitionSpec, UiVisualState,
+};
+use std::collections::BTreeSet;
+use std::fmt;
+
+/// Default node dimensions used when rendering state boxes inside the visual graph canvas.
+pub const STATE_NODE_SIZE: [f32; 2] = [110.0, 42.0];
+
+/// Validation errors emitted while mutating or compiling a [`UiStateMachineGraph`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UiStateMachineError {
+    /// Two graph nodes targeted the exact same [`UiVisualState`].
+    DuplicateState(String),
+    /// A transition referenced a source or target state absent from the graph.
+    MissingState(String),
+    /// Graph lacked the mandatory [`UiVisualState::Normal`] resting node.
+    MissingNormalState,
+    /// Transition duration was non-finite or negative.
+    InvalidDuration,
+    /// Snapshot transform/alpha/color channel contained `NaN` or infinity.
+    NonFiniteSnapshot,
+}
+
+impl fmt::Display for UiStateMachineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateState(s) => write!(f, "duplicate state node '{s}'"),
+            Self::MissingState(s) => write!(f, "transition references missing state '{s}'"),
+            Self::MissingNormalState => f.write_str("state machine graph requires a Normal state"),
+            Self::InvalidDuration => f.write_str("transition duration must be finite >= 0"),
+            Self::NonFiniteSnapshot => f.write_str("state snapshot contains non-finite values"),
+        }
+    }
+}
+
+impl std::error::Error for UiStateMachineError {}
+
+/// Single positioned state node inside a [`UiStateMachineGraph`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiStateNode {
+    /// Visual interaction state represented by this node.
+    pub state: UiVisualState,
+    /// Target transform/opacity/tint snapshot blended into when active.
+    pub snapshot: UiStateSnapshot,
+    /// Virtual graph canvas position `[x, y]` of the node's top-left corner.
+    pub position: [f32; 2],
+}
+
+/// Returns a concise display label for a [`UiVisualState`].
+#[must_use]
+pub fn visual_state_label(state: &UiVisualState) -> &str {
+    match state {
+        UiVisualState::Normal => "Normal",
+        UiVisualState::Hover => "Hover",
+        UiVisualState::Pressed => "Pressed",
+        UiVisualState::Focused => "Focused",
+        UiVisualState::Disabled => "Disabled",
+        UiVisualState::Selected => "Selected",
+        UiVisualState::Custom(name) => name.as_str(),
+    }
+}
+
+/// Returns the next standard [`UiVisualState`] preset for quick node insertion.
+#[must_use]
+pub fn next_standard_state(state: &UiVisualState) -> UiVisualState {
+    match state {
+        UiVisualState::Normal => UiVisualState::Hover,
+        UiVisualState::Hover => UiVisualState::Pressed,
+        UiVisualState::Pressed => UiVisualState::Focused,
+        UiVisualState::Focused => UiVisualState::Disabled,
+        UiVisualState::Disabled => UiVisualState::Selected,
+        UiVisualState::Selected | UiVisualState::Custom(_) => UiVisualState::Normal,
+    }
+}
+
+fn is_snapshot_finite(snap: &UiStateSnapshot) -> bool {
+    snap.translation.iter().all(|v| v.is_finite())
+        && snap.scale.iter().all(|v| v.is_finite())
+        && snap.rotation_deg.is_finite()
+        && snap.alpha.is_finite()
+        && snap.color.iter().all(|v| v.is_finite())
+}
+
+/// Editable visual graph backing a widget's [`UiStateMachine`] transition rules.
+#[derive(Debug, Clone)]
+pub struct UiStateMachineGraph {
+    /// Positioned state nodes.
+    pub nodes: Vec<UiStateNode>,
+    /// Directed transition specs (`from: None` matches any prior state).
+    pub transitions: Vec<UiStateTransitionSpec>,
+    /// Currently selected node index, if any.
+    pub selected_node_idx: Option<usize>,
+    /// Currently selected transition index, if any.
+    pub selected_transition_idx: Option<usize>,
+    /// Next state candidate cycled when adding nodes quickly.
+    pub next_state_kind: UiVisualState,
+    /// Graph viewport zoom factor.
+    pub zoom: f32,
+    /// Graph viewport pan offset.
+    pub pan: [f32; 2],
+}
+
+impl Default for UiStateMachineGraph {
+    fn default() -> Self {
+        Self {
+            nodes: vec![
+                UiStateNode {
+                    state: UiVisualState::Normal,
+                    snapshot: UiStateSnapshot::default(),
+                    position: [40.0, 60.0],
+                },
+                UiStateNode {
+                    state: UiVisualState::Hover,
+                    snapshot: UiStateSnapshot {
+                        scale: [1.04, 1.04],
+                        ..UiStateSnapshot::default()
+                    },
+                    position: [200.0, 20.0],
+                },
+                UiStateNode {
+                    state: UiVisualState::Pressed,
+                    snapshot: UiStateSnapshot {
+                        scale: [0.96, 0.96],
+                        ..UiStateSnapshot::default()
+                    },
+                    position: [200.0, 100.0],
+                },
+                UiStateNode {
+                    state: UiVisualState::Disabled,
+                    snapshot: UiStateSnapshot {
+                        alpha: 0.45,
+                        ..UiStateSnapshot::default()
+                    },
+                    position: [360.0, 60.0],
+                },
+            ],
+            transitions: vec![
+                UiStateTransitionSpec {
+                    from: None,
+                    to: UiVisualState::Hover,
+                    duration_sec: 0.12,
+                    easing: UiEasing::CubicOut,
+                },
+                UiStateTransitionSpec {
+                    from: None,
+                    to: UiVisualState::Pressed,
+                    duration_sec: 0.08,
+                    easing: UiEasing::QuadOut,
+                },
+                UiStateTransitionSpec {
+                    from: None,
+                    to: UiVisualState::Normal,
+                    duration_sec: 0.16,
+                    easing: UiEasing::CubicOut,
+                },
+            ],
+            selected_node_idx: Some(0),
+            selected_transition_idx: Some(0),
+            next_state_kind: UiVisualState::Focused,
+            zoom: 1.0,
+            pan: [0.0, 0.0],
+        }
+    }
+}
+
+impl UiStateMachineGraph {
+    /// Adds a new state node, rejecting duplicate states or non-finite snapshot values.
+    pub fn add_node(
+        &mut self,
+        state: UiVisualState,
+        snapshot: UiStateSnapshot,
+        position: [f32; 2],
+    ) -> Result<usize, UiStateMachineError> {
+        if !is_snapshot_finite(&snapshot) {
+            return Err(UiStateMachineError::NonFiniteSnapshot);
+        }
+        if self.nodes.iter().any(|n| n.state == state) {
+            return Err(UiStateMachineError::DuplicateState(
+                visual_state_label(&state).to_string(),
+            ));
+        }
+        let clean_pos = [
+            if position[0].is_finite() {
+                position[0]
+            } else {
+                0.0
+            },
+            if position[1].is_finite() {
+                position[1]
+            } else {
+                0.0
+            },
+        ];
+        self.nodes.push(UiStateNode {
+            state,
+            snapshot,
+            position: clean_pos,
+        });
+        let idx = self.nodes.len() - 1;
+        self.selected_node_idx = Some(idx);
+        Ok(idx)
+    }
+
+    /// Removes the node at `idx` and prunes any transitions referencing that state.
+    pub fn remove_node(&mut self, idx: usize) -> bool {
+        if idx >= self.nodes.len() {
+            return false;
+        }
+        let removed_state = self.nodes.remove(idx).state;
+        self.transitions
+            .retain(|tr| tr.to != removed_state && tr.from.as_ref() != Some(&removed_state));
+        self.selected_node_idx = (!self.nodes.is_empty()).then_some(idx.min(self.nodes.len() - 1));
+        self.selected_transition_idx = (!self.transitions.is_empty()).then_some(0);
+        true
+    }
+
+    /// Moves node `idx` to a finite canvas position `[x, y]`.
+    pub fn move_node(&mut self, idx: usize, position: [f32; 2]) -> bool {
+        if !position[0].is_finite() || !position[1].is_finite() {
+            return false;
+        }
+        let Some(node) = self.nodes.get_mut(idx) else {
+            return false;
+        };
+        node.position = position;
+        true
+    }
+
+    /// Updates node `idx`'s target snapshot, rejecting non-finite fields.
+    pub fn set_node_snapshot(
+        &mut self,
+        idx: usize,
+        snapshot: UiStateSnapshot,
+    ) -> Result<(), UiStateMachineError> {
+        if !is_snapshot_finite(&snapshot) {
+            return Err(UiStateMachineError::NonFiniteSnapshot);
+        }
+        let Some(node) = self.nodes.get_mut(idx) else {
+            return Err(UiStateMachineError::MissingState(idx.to_string()));
+        };
+        node.snapshot = snapshot;
+        Ok(())
+    }
+
+    /// Appends a transition edge after verifying endpoint presence and finite duration.
+    pub fn add_transition(
+        &mut self,
+        from: Option<UiVisualState>,
+        to: UiVisualState,
+        duration_sec: f32,
+        easing: UiEasing,
+    ) -> Result<usize, UiStateMachineError> {
+        if !duration_sec.is_finite() || duration_sec < 0.0 {
+            return Err(UiStateMachineError::InvalidDuration);
+        }
+        if let Some(src) = &from
+            && !self.nodes.iter().any(|n| &n.state == src)
+        {
+            return Err(UiStateMachineError::MissingState(
+                visual_state_label(src).to_string(),
+            ));
+        }
+        if !self.nodes.iter().any(|n| n.state == to) {
+            return Err(UiStateMachineError::MissingState(
+                visual_state_label(&to).to_string(),
+            ));
+        }
+        self.transitions.push(UiStateTransitionSpec {
+            from,
+            to,
+            duration_sec,
+            easing,
+        });
+        let idx = self.transitions.len() - 1;
+        self.selected_transition_idx = Some(idx);
+        Ok(idx)
+    }
+
+    /// Removes the transition edge at `idx`.
+    pub fn remove_transition(&mut self, idx: usize) -> bool {
+        if idx >= self.transitions.len() {
+            return false;
+        }
+        self.transitions.remove(idx);
+        self.selected_transition_idx =
+            (!self.transitions.is_empty()).then_some(idx.min(self.transitions.len() - 1));
+        true
+    }
+
+    /// Updates transition duration after rejecting non-finite or negative values.
+    pub fn set_transition_duration(
+        &mut self,
+        idx: usize,
+        duration_sec: f32,
+    ) -> Result<(), UiStateMachineError> {
+        if !duration_sec.is_finite() || duration_sec < 0.0 {
+            return Err(UiStateMachineError::InvalidDuration);
+        }
+        let Some(tr) = self.transitions.get_mut(idx) else {
+            return Err(UiStateMachineError::MissingState(idx.to_string()));
+        };
+        tr.duration_sec = duration_sec;
+        Ok(())
+    }
+
+    /// Updates the easing curve of transition `idx`.
+    pub fn set_transition_easing(&mut self, idx: usize, easing: UiEasing) -> bool {
+        let Some(tr) = self.transitions.get_mut(idx) else {
+            return false;
+        };
+        tr.easing = easing;
+        true
+    }
+
+    /// Validates graph invariants and compiles nodes/transitions into a runtime [`UiStateMachine`].
+    pub fn compile(&self) -> Result<UiStateMachine, UiStateMachineError> {
+        let mut seen = BTreeSet::new();
+        let mut normal_snapshot = None;
+        for node in &self.nodes {
+            if !is_snapshot_finite(&node.snapshot) {
+                return Err(UiStateMachineError::NonFiniteSnapshot);
+            }
+            if !seen.insert(&node.state) {
+                return Err(UiStateMachineError::DuplicateState(
+                    visual_state_label(&node.state).to_string(),
+                ));
+            }
+            if node.state == UiVisualState::Normal {
+                normal_snapshot = Some(node.snapshot);
+            }
+        }
+        let Some(normal) = normal_snapshot else {
+            return Err(UiStateMachineError::MissingNormalState);
+        };
+        let mut machine = UiStateMachine::new(normal);
+        for node in &self.nodes {
+            if node.state != UiVisualState::Normal {
+                machine.define_state(node.state.clone(), node.snapshot);
+            }
+        }
+        for tr in &self.transitions {
+            if !tr.duration_sec.is_finite() || tr.duration_sec < 0.0 {
+                return Err(UiStateMachineError::InvalidDuration);
+            }
+            if let Some(src) = &tr.from
+                && !seen.contains(src)
+            {
+                return Err(UiStateMachineError::MissingState(
+                    visual_state_label(src).to_string(),
+                ));
+            }
+            if !seen.contains(&tr.to) {
+                return Err(UiStateMachineError::MissingState(
+                    visual_state_label(&tr.to).to_string(),
+                ));
+            }
+            machine.add_transition(tr.clone());
+        }
+        Ok(machine)
+    }
+
+    /// Borrows viewport camera fields disjointly alongside graph nodes and transitions for
+    /// declarative canvas rendering.
+    pub fn with_graph_viewport<R>(
+        &mut self,
+        f: impl FnOnce(
+            &mut f32,
+            &mut [f32; 2],
+            &[UiStateNode],
+            &[UiStateTransitionSpec],
+            Option<usize>,
+        ) -> R,
+    ) -> R {
+        f(
+            &mut self.zoom,
+            &mut self.pan,
+            &self.nodes,
+            &self.transitions,
+            self.selected_node_idx,
+        )
+    }
+}

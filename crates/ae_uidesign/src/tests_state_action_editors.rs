@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Headless unit tests for [`UiStateMachineGraph`] compilation and [`UiActionGraphEditorState`]
+//! rule authoring, validation, and `.aeuiaction` JSON round-trip serialization.
+
+use crate::action_graph_editor::{
+    UiActionGraphEditorState, UiActionTriggerPreset, default_toggle_visible_action,
+};
+use crate::state_machine_editor::{UiStateMachineError, UiStateMachineGraph};
+use ae_plugin_api::EntityGuid;
+use ae_ui_flow::action_graph::{UiActionTrigger, UiNoCodeAction};
+use ae_ui_reactive::animation::{UiEasing, UiStateSnapshot, UiVisualState};
+
+#[test]
+fn test_state_machine_graph_edits_prune_dangling_edges_and_compile_to_runtime() {
+    let mut graph = UiStateMachineGraph::default();
+    let focused_idx = graph
+        .add_node(
+            UiVisualState::Focused,
+            UiStateSnapshot {
+                scale: [1.08, 1.08],
+                ..UiStateSnapshot::default()
+            },
+            [360.0, 140.0],
+        )
+        .expect("add Focused node");
+    assert_eq!(focused_idx, 4);
+
+    // Duplicate state and non-finite snapshot must be rejected safely.
+    assert!(matches!(
+        graph.add_node(
+            UiVisualState::Focused,
+            UiStateSnapshot::default(),
+            [0.0, 0.0]
+        ),
+        Err(UiStateMachineError::DuplicateState(_))
+    ));
+    assert!(matches!(
+        graph.add_node(
+            UiVisualState::Selected,
+            UiStateSnapshot {
+                alpha: f32::NAN,
+                ..UiStateSnapshot::default()
+            },
+            [0.0, 0.0]
+        ),
+        Err(UiStateMachineError::NonFiniteSnapshot)
+    ));
+
+    // Add valid transition edge and verify negative/NaN durations are rejected.
+    let tr_idx = graph
+        .add_transition(
+            Some(UiVisualState::Normal),
+            UiVisualState::Focused,
+            0.2,
+            UiEasing::Linear,
+        )
+        .expect("add transition");
+    assert!(matches!(
+        graph.set_transition_duration(tr_idx, -0.5),
+        Err(UiStateMachineError::InvalidDuration)
+    ));
+    assert!(matches!(
+        graph.set_transition_duration(tr_idx, f32::INFINITY),
+        Err(UiStateMachineError::InvalidDuration)
+    ));
+
+    // Compile live runtime UiStateMachine and verify transition converges cleanly.
+    let mut machine = graph.compile().expect("compile valid state machine");
+    assert!(machine.transition_to(UiVisualState::Focused, false));
+    let settled = machine.step(0.25, false);
+    assert!((settled.scale[0] - 1.08).abs() < 1e-4);
+
+    // Removing a node prunes all dangling transitions targeting or leaving it.
+    assert!(graph.remove_node(focused_idx));
+    assert!(
+        graph
+            .transitions
+            .iter()
+            .all(|t| t.to != UiVisualState::Focused && t.from != Some(UiVisualState::Focused))
+    );
+    assert!(graph.compile().is_ok());
+
+    // Removing Normal must fail compile with MissingNormalState.
+    let normal_idx = graph
+        .nodes
+        .iter()
+        .position(|n| n.state == UiVisualState::Normal)
+        .expect("normal exists");
+    assert!(graph.remove_node(normal_idx));
+    assert!(matches!(
+        graph.compile(),
+        Err(UiStateMachineError::MissingNormalState)
+    ));
+}
+
+#[test]
+fn test_action_graph_editor_round_trips_and_rejects_invalid_rules() {
+    let mut editor = UiActionGraphEditorState::default();
+    let guid = EntityGuid(0xABCD_1234);
+
+    let r0 = editor.add_rule(
+        Some(guid),
+        UiActionTriggerPreset::Click.to_trigger(),
+        UiNoCodeAction::PlayAudio {
+            asset_guid: None,
+            cue: "ui.confirm".to_string(),
+            volume: 0.8,
+        },
+    );
+    assert_eq!(r0, 0);
+    assert!(editor.add_action_to_rule(r0, default_toggle_visible_action(Some(guid))));
+    assert!(editor.cycle_rule_trigger(r0) == Some(UiActionTrigger::HoverEnter));
+
+    // Valid rule graph compiles cleanly into .aeuiaction JSON and reloads losslessly.
+    let json = editor.compile_json().expect("compile valid .aeuiaction");
+    let mut reloaded = UiActionGraphEditorState::default();
+    reloaded.load_json(&json).expect("reload valid .aeuiaction");
+    assert_eq!(reloaded.asset.rules.len(), 1);
+    assert_eq!(reloaded.asset.rules[0].source_guid, Some(guid));
+    assert_eq!(reloaded.asset.rules[0].trigger, UiActionTrigger::HoverEnter);
+    assert_eq!(reloaded.asset.rules[0].actions.len(), 2);
+
+    // Invalid scalar (NaN volume) fails validation and blocks compilation.
+    assert!(editor.add_action_to_rule(
+        r0,
+        UiNoCodeAction::PlayAudio {
+            asset_guid: None,
+            cue: "ui.bad".to_string(),
+            volume: f32::NAN,
+        }
+    ));
+    assert!(editor.validate().is_err());
+    assert!(editor.compile_json().is_err());
+
+    // Malformed JSON fails without overwriting existing valid reloaded state.
+    assert!(reloaded.load_json("{ broken").is_err());
+    assert_eq!(reloaded.asset.rules.len(), 1);
+}

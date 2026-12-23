@@ -3,13 +3,25 @@
 
 //! Persistent Editor State and Session Context for the UI Designer.
 
+use crate::action_graph_editor::UiActionGraphEditorState;
 use crate::anim_editor::UiAnimEditorState;
 use crate::breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
 use crate::preview_overrides::MockViewModelPreview;
+use crate::state_machine_editor::UiStateMachineGraph;
 use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::UiElement;
 use std::collections::BTreeSet;
+
+/// Active sub-tab selected inside the visual logic editors bottom dock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiLogicEditorTab {
+    /// Visual [`UiStateMachineGraph`] state/transition editor.
+    #[default]
+    StateMachine,
+    /// No-code `.aeuiaction` `Trigger -> Action` rule graph editor.
+    ActionGraph,
+}
 
 /// Persistent editor state for the UI Designer canvas panel.
 ///
@@ -28,6 +40,14 @@ pub struct UiDesignerState {
     pub mock_vm: MockViewModelPreview,
     /// Persistent `.aeuianim` timeline & keyframe curve editor session state.
     pub anim_editor: UiAnimEditorState,
+    /// Persistent visual state machine transition graph editor state.
+    pub state_machine_editor: UiStateMachineGraph,
+    /// Persistent no-code `.aeuiaction` interaction rule graph editor state.
+    pub action_graph_editor: UiActionGraphEditorState,
+    /// Whether the bottom logic editors dock (`StateMachine` / `ActionGraph`) is visible.
+    pub show_logic_pane: bool,
+    /// Active tab inside the bottom logic editors dock.
+    pub active_logic_tab: UiLogicEditorTab,
     /// Viewport zoom scale factor (default = 1.0).
     pub zoom: f32,
     /// 2D pan offset in pixels.
@@ -71,6 +91,10 @@ impl Default for UiDesignerState {
             show_audit_pane: false,
             mock_vm: MockViewModelPreview::default(),
             anim_editor: UiAnimEditorState::default(),
+            state_machine_editor: UiStateMachineGraph::default(),
+            action_graph_editor: UiActionGraphEditorState::default(),
+            show_logic_pane: false,
+            active_logic_tab: UiLogicEditorTab::StateMachine,
             zoom: 1.0,
             pan_offset: [0.0, 0.0],
             snap_grid: Some(8.0),

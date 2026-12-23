@@ -7,6 +7,7 @@
 //! in-game HUDs, health bars, interactive buttons, menus, and typography layouts with
 //! visual anchor guides, grid snapping, and interactive drag-and-drop.
 
+pub mod action_graph_editor;
 pub mod anchors;
 pub mod anim_editor;
 pub mod breakpoints;
@@ -17,6 +18,7 @@ pub mod preview_overrides;
 pub mod snapping;
 pub mod spawning;
 pub mod state;
+pub mod state_machine_editor;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -25,12 +27,25 @@ mod tests_anim_editor;
 mod tests_breakpoints_wcag;
 #[cfg(test)]
 mod tests_layout_tools;
+#[cfg(test)]
+mod tests_state_action_editors;
 pub mod types;
 pub mod wcag;
 
+pub use action_graph_editor::{
+    UiActionGraphEditorState, UiActionTriggerPreset, action_summary, default_toggle_visible_action,
+    trigger_label,
+};
+pub use ae_ui_flow::action_graph::{
+    UiActionGraphAsset, UiActionGraphError, UiActionRule, UiActionTrigger, UiNoCodeAction,
+    UiVisibilityActionMode,
+};
 pub use ae_ui_reactive::animation::{
     UiAnimClipAsset, UiAnimError, UiAnimPropertyTarget, UiAnimTrack, UiAnimValue, UiEasing,
     UiKeyframe, UiPlaybackWrapMode,
+};
+pub use ae_ui_reactive::animation::{
+    UiStateMachine, UiStateSnapshot, UiStateTransitionSpec, UiVisualState,
 };
 pub use anchors::{
     anchors_to_corners, anchors_to_corners_at, corners_to_anchors, set_pivot_keep_rect,
@@ -61,7 +76,11 @@ pub use snapping::{
     compute_ruler_ticks, compute_smart_snap,
 };
 pub use spawning::spawn_ui_element;
-pub use state::{UiDesignerContext, UiDesignerState, capture_drag_start};
+pub use state::{UiDesignerContext, UiDesignerState, UiLogicEditorTab, capture_drag_start};
+pub use state_machine_editor::{
+    STATE_NODE_SIZE, UiStateMachineError, UiStateMachineGraph, UiStateNode, next_standard_state,
+    visual_state_label,
+};
 pub use types::{CanvasAspectRatio, UiDesignerAction, UiDragState, UiElementType};
 pub use wcag::{
     DEFAULT_CANVAS_BACKDROP_RGB, DEFAULT_MIN_TOUCH_TARGET_PX, UiA11yIssue, UiA11yIssueKind,

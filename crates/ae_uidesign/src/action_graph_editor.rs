@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Headless no-code `Trigger -> Action` rule graph editor state backed directly by
+//! [`UiActionGraphAsset`] from `ae_ui_flow::action_graph`.
+
+use ae_plugin_api::EntityGuid;
+use ae_ui_flow::action_graph::{
+    UiActionGraphAsset, UiActionGraphError, UiActionRule, UiActionTrigger, UiNoCodeAction,
+    UiVisibilityActionMode,
+};
+
+/// Compact preset cycle for standard parameterless [`UiActionTrigger`] events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum UiActionTriggerPreset {
+    /// Pointer click, tap activation, or Submit release.
+    #[default]
+    Click,
+    /// Pointer entered widget bounds.
+    HoverEnter,
+    /// Pointer exited widget bounds.
+    HoverExit,
+    /// Navigation focus arrived.
+    FocusEnter,
+    /// Navigation focus left.
+    FocusExit,
+    /// Explicit Submit/Confirm input.
+    Submit,
+    /// Explicit Back/Cancel input.
+    Cancel,
+    /// Hold-to-confirm gesture completed.
+    HoldCompleted,
+    /// Drag payload dropped onto element.
+    DragDropped,
+}
+
+impl UiActionTriggerPreset {
+    /// Display label for rule rows and trigger cycle buttons.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Click => "Click",
+            Self::HoverEnter => "HoverEnter",
+            Self::HoverExit => "HoverExit",
+            Self::FocusEnter => "FocusEnter",
+            Self::FocusExit => "FocusExit",
+            Self::Submit => "Submit",
+            Self::Cancel => "Cancel",
+            Self::HoldCompleted => "HoldCompleted",
+            Self::DragDropped => "DragDropped",
+        }
+    }
+
+    /// Converts this preset into its runtime [`UiActionTrigger`].
+    #[must_use]
+    pub const fn to_trigger(self) -> UiActionTrigger {
+        match self {
+            Self::Click => UiActionTrigger::Click,
+            Self::HoverEnter => UiActionTrigger::HoverEnter,
+            Self::HoverExit => UiActionTrigger::HoverExit,
+            Self::FocusEnter => UiActionTrigger::FocusEnter,
+            Self::FocusExit => UiActionTrigger::FocusExit,
+            Self::Submit => UiActionTrigger::Submit,
+            Self::Cancel => UiActionTrigger::Cancel,
+            Self::HoldCompleted => UiActionTrigger::HoldCompleted,
+            Self::DragDropped => UiActionTrigger::DragDropped,
+        }
+    }
+
+    /// Returns the next trigger preset wrapping cleanly back to `Click`.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Click => Self::HoverEnter,
+            Self::HoverEnter => Self::HoverExit,
+            Self::HoverExit => Self::FocusEnter,
+            Self::FocusEnter => Self::FocusExit,
+            Self::FocusExit => Self::Submit,
+            Self::Submit => Self::Cancel,
+            Self::Cancel => Self::HoldCompleted,
+            Self::HoldCompleted => Self::DragDropped,
+            Self::DragDropped => Self::Click,
+        }
+    }
+
+    /// Maps an existing [`UiActionTrigger`] onto its matching preset when parameterless.
+    #[must_use]
+    pub const fn from_trigger(trigger: &UiActionTrigger) -> Self {
+        match trigger {
+            UiActionTrigger::Click => Self::Click,
+            UiActionTrigger::HoverEnter => Self::HoverEnter,
+            UiActionTrigger::HoverExit => Self::HoverExit,
+            UiActionTrigger::FocusEnter => Self::FocusEnter,
+            UiActionTrigger::FocusExit => Self::FocusExit,
+            UiActionTrigger::Submit => Self::Submit,
+            UiActionTrigger::Cancel => Self::Cancel,
+            UiActionTrigger::HoldCompleted => Self::HoldCompleted,
+            UiActionTrigger::DragDropped => Self::DragDropped,
+            UiActionTrigger::ValueChanged { .. }
+            | UiActionTrigger::ScreenEntered { .. }
+            | UiActionTrigger::Custom { .. } => Self::Click,
+        }
+    }
+}
+
+/// Concise label for any [`UiActionTrigger`].
+#[must_use]
+pub fn trigger_label(trigger: &UiActionTrigger) -> &'static str {
+    match trigger {
+        UiActionTrigger::Click => "Click",
+        UiActionTrigger::HoverEnter => "HoverEnter",
+        UiActionTrigger::HoverExit => "HoverExit",
+        UiActionTrigger::FocusEnter => "FocusEnter",
+        UiActionTrigger::FocusExit => "FocusExit",
+        UiActionTrigger::Submit => "Submit",
+        UiActionTrigger::Cancel => "Cancel",
+        UiActionTrigger::HoldCompleted => "HoldCompleted",
+        UiActionTrigger::DragDropped => "DragDropped",
+        UiActionTrigger::ValueChanged { .. } => "ValueChanged",
+        UiActionTrigger::ScreenEntered { .. } => "ScreenEntered",
+        UiActionTrigger::Custom { .. } => "Custom",
+    }
+}
+
+/// Concise summary label for any [`UiNoCodeAction`].
+#[must_use]
+pub fn action_summary(action: &UiNoCodeAction) -> &'static str {
+    match action {
+        UiNoCodeAction::PushScreen { .. } => "PushScreen",
+        UiNoCodeAction::PopScreen { .. } => "PopScreen",
+        UiNoCodeAction::PlayUiAnim { .. } => "PlayUiAnim",
+        UiNoCodeAction::SetViewModelProp { .. } => "SetViewModelProp",
+        UiNoCodeAction::SetFocus { .. } => "SetFocus",
+        UiNoCodeAction::PlayAudio { .. } => "PlayAudio",
+        UiNoCodeAction::ToggleVisible { .. } => "ToggleVisible",
+    }
+}
+
+/// Returns a safe default [`UiNoCodeAction`] toggling visibility on `target_guid`.
+#[must_use]
+pub const fn default_toggle_visible_action(target_guid: Option<EntityGuid>) -> UiNoCodeAction {
+    UiNoCodeAction::ToggleVisible {
+        target_guid,
+        mode: UiVisibilityActionMode::Toggle,
+    }
+}
+
+/// Persistent editor session state authoring a validated `.aeuiaction` [`UiActionGraphAsset`].
+#[derive(Debug, Clone)]
+pub struct UiActionGraphEditorState {
+    /// Underlying `.aeuiaction` asset compiled and serialized directly via `ae_ui_flow`.
+    pub asset: UiActionGraphAsset,
+    /// Currently selected rule index inside [`Self::asset`].
+    pub selected_rule_idx: Option<usize>,
+    /// Monotonic counter generating deterministic unique rule identifiers.
+    next_rule_seq: u64,
+}
+
+impl Default for UiActionGraphEditorState {
+    fn default() -> Self {
+        Self {
+            asset: UiActionGraphAsset::new("NewUiActions"),
+            selected_rule_idx: None,
+            next_rule_seq: 1,
+        }
+    }
+}
+
+impl UiActionGraphEditorState {
+    /// Appends a new unique `Trigger -> Action` rule, selects it, and returns its index.
+    pub fn add_rule(
+        &mut self,
+        source_guid: Option<EntityGuid>,
+        trigger: UiActionTrigger,
+        initial_action: UiNoCodeAction,
+    ) -> usize {
+        let mut id = format!("rule_{}", self.next_rule_seq);
+        while self.asset.rules.iter().any(|r| r.id == id) {
+            self.next_rule_seq = self.next_rule_seq.saturating_add(1);
+            id = format!("rule_{}", self.next_rule_seq);
+        }
+        self.next_rule_seq = self.next_rule_seq.saturating_add(1);
+        self.asset.add_rule(UiActionRule {
+            id,
+            enabled: true,
+            source_guid,
+            trigger,
+            actions: vec![initial_action],
+        });
+        let idx = self.asset.rules.len() - 1;
+        self.selected_rule_idx = Some(idx);
+        idx
+    }
+
+    /// Removes the rule at `idx` and keeps selection within bounds.
+    pub fn remove_rule(&mut self, idx: usize) -> bool {
+        if idx >= self.asset.rules.len() {
+            return false;
+        }
+        self.asset.rules.remove(idx);
+        self.selected_rule_idx =
+            (!self.asset.rules.is_empty()).then_some(idx.min(self.asset.rules.len() - 1));
+        true
+    }
+
+    /// Flips [`UiActionRule::enabled`] for rule `idx`, returning the new flag when valid.
+    pub fn toggle_rule_enabled(&mut self, idx: usize) -> Option<bool> {
+        let rule = self.asset.rules.get_mut(idx)?;
+        rule.enabled = !rule.enabled;
+        Some(rule.enabled)
+    }
+
+    /// Replaces the trigger condition on rule `idx`.
+    pub fn set_rule_trigger(&mut self, idx: usize, trigger: UiActionTrigger) -> bool {
+        let Some(rule) = self.asset.rules.get_mut(idx) else {
+            return false;
+        };
+        rule.trigger = trigger;
+        true
+    }
+
+    /// Cycles rule `idx`'s trigger through [`UiActionTriggerPreset`].
+    pub fn cycle_rule_trigger(&mut self, idx: usize) -> Option<UiActionTrigger> {
+        let current = self.asset.rules.get(idx)?.trigger.clone();
+        let next = UiActionTriggerPreset::from_trigger(&current)
+            .next()
+            .to_trigger();
+        self.set_rule_trigger(idx, next.clone()).then_some(next)
+    }
+
+    /// Binds or clears rule `idx`'s optional widget [`EntityGuid`] filter.
+    pub fn bind_rule_source_guid(&mut self, idx: usize, source_guid: Option<EntityGuid>) -> bool {
+        let Some(rule) = self.asset.rules.get_mut(idx) else {
+            return false;
+        };
+        rule.source_guid = source_guid;
+        true
+    }
+
+    /// Appends a [`UiNoCodeAction`] node to rule `idx`.
+    pub fn add_action_to_rule(&mut self, idx: usize, action: UiNoCodeAction) -> bool {
+        let Some(rule) = self.asset.rules.get_mut(idx) else {
+            return false;
+        };
+        rule.actions.push(action);
+        true
+    }
+
+    /// Removes action `action_idx` from rule `rule_idx`.
+    pub fn remove_action_from_rule(&mut self, rule_idx: usize, action_idx: usize) -> bool {
+        let Some(rule) = self.asset.rules.get_mut(rule_idx) else {
+            return false;
+        };
+        if action_idx >= rule.actions.len() {
+            return false;
+        }
+        rule.actions.remove(action_idx);
+        true
+    }
+
+    /// Validates all rule IDs, triggers, and actions via [`UiActionGraphAsset::validate`].
+    pub fn validate(&self) -> Result<(), UiActionGraphError> {
+        self.asset.validate()
+    }
+
+    /// Validates and serializes the active graph directly into `.aeuiaction` JSON.
+    pub fn compile_json(&self) -> Result<String, UiActionGraphError> {
+        self.asset.to_json()
+    }
+
+    /// Parses and validates a `.aeuiaction` JSON document without clobbering state on error.
+    pub fn load_json(&mut self, json: &str) -> Result<(), UiActionGraphError> {
+        let loaded = UiActionGraphAsset::from_json(json)?;
+        self.selected_rule_idx = (!loaded.rules.is_empty()).then_some(0);
+        self.asset = loaded;
+        Ok(())
+    }
+}

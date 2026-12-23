@@ -804,6 +804,7 @@ name = "ae_uidesign"
 version = "0.9.0"
 dependencies = [
  "ae-ui-core",
+ "ae-ui-flow",
  "ae-ui-reactive",
  "ae_ecs",
  "ae_plugin_api",

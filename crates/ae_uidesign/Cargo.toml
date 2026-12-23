@@ -7,6 +7,7 @@ description = "Aeon Engine - 2D Visual UI Designer, Canvas Editor, and In-Game H
 [dependencies]
 ae_ecs = { workspace = true }
 ae-ui-core = { workspace = true }
+ae-ui-flow = { workspace = true }
 ae-ui-reactive = { workspace = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
