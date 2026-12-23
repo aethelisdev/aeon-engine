@@ -7,6 +7,7 @@
 //! themes, modal dialogs, and the [`EngineUi`] consumer facade.
 
 pub mod editor_ui;
+mod editor_ui_inspect;
 pub mod icons;
 pub mod iris_bridge;
 pub mod panel_layout;

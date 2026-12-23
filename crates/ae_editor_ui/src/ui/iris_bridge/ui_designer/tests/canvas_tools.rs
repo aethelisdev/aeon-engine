@@ -4,7 +4,9 @@
 //! Tests verifying UI Designer canvas rulers, smart snap toggles, 8-point resize/rotation
 //! handles, lock suppression, and pivot-preserving Undo/Redo batch commits.
 
-use super::super::canvas_handles::{UI_DESIGNER_TAG_ROTATE_HANDLE, make_resize_handle_tag};
+use super::super::canvas_handles::{
+    UI_DESIGNER_TAG_PIVOT_HANDLE, UI_DESIGNER_TAG_ROTATE_HANDLE, make_resize_handle_tag,
+};
 use super::super::panel::build_ui_designer_panel;
 use super::super::types::{
     UI_DESIGNER_TAG_RULERS_BTN, UI_DESIGNER_TAG_SMART_SNAP_BTN, UiDesignerPanelState,
@@ -57,6 +59,33 @@ fn test_canvas_transform_handles_respect_lock_and_pivot_keeps_rect() {
         tree.iter()
             .any(|(_, n)| n.tag == UI_DESIGNER_TAG_ROTATE_HANDLE)
     );
+    // Without Alt, the pivot marker does not occlude center element clicks.
+    assert!(
+        !tree
+            .iter()
+            .any(|(_, n)| n.tag == UI_DESIGNER_TAG_PIVOT_HANDLE)
+    );
+    let _ = tree.clear_children(root);
+    tree.event_state.modifiers.alt = true;
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[ent],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    assert!(
+        tree.iter()
+            .any(|(_, n)| n.tag == UI_DESIGNER_TAG_PIVOT_HANDLE)
+    );
+    tree.event_state.modifiers.alt = false;
     assert!(
         tree.iter()
             .any(|(_, n)| n.tag == UI_DESIGNER_TAG_SMART_SNAP_BTN)

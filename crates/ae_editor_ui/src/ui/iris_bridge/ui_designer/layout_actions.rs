@@ -52,19 +52,32 @@ fn map_element_pair_diff(
         .and_then(|old_el| serialize_ui_diff_pair(ent, old_el, new_el))
 }
 
+fn emit_non_empty_batch(
+    batch: Vec<(ae_ecs::Entity, &'static str, Vec<u8>, Vec<u8>)>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    if batch.is_empty() {
+        return;
+    }
+    action_bus.emit(EngineUiAction::CommitComponentModifyBatch(batch));
+    notifier.tag_redraw(PanelId::UiDesigner);
+}
+
 fn emit_batch_updates(
     world: &ae_ecs::World,
     updates: Vec<(ae_ecs::Entity, UiElement)>,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    action_bus.emit(EngineUiAction::CommitComponentModifyBatch(
+    emit_non_empty_batch(
         updates
             .into_iter()
             .filter_map(|(ent, new_el)| map_element_pair_diff(world, ent, new_el))
             .collect(),
-    ));
-    notifier.tag_redraw(PanelId::UiDesigner);
+        action_bus,
+        notifier,
+    );
 }
 
 fn convert_one_anchor(
@@ -85,14 +98,14 @@ fn convert_one_anchor(
 }
 
 fn emit_anchor_conversion(to_anchors: bool, ctx: &mut LayoutActionCtx<'_>) {
-    ctx.action_bus
-        .emit(EngineUiAction::CommitComponentModifyBatch(
-            collect_selected_elements(ctx.world, ctx.selected)
-                .into_iter()
-                .filter_map(|(e, old)| convert_one_anchor(e, old, ctx.parent_rect, to_anchors))
-                .collect(),
-        ));
-    ctx.notifier.tag_redraw(PanelId::UiDesigner);
+    emit_non_empty_batch(
+        collect_selected_elements(ctx.world, ctx.selected)
+            .into_iter()
+            .filter_map(|(e, old)| convert_one_anchor(e, old, ctx.parent_rect, to_anchors))
+            .collect(),
+        ctx.action_bus,
+        ctx.notifier,
+    );
 }
 
 fn emit_align(op: UiAlignOp, ctx: &mut LayoutActionCtx<'_>) {
@@ -153,14 +166,14 @@ fn pivot_diff_one(
 }
 
 fn emit_pivot_keep_rect(new_pivot: [f32; 2], ctx: &mut LayoutActionCtx<'_>) {
-    ctx.action_bus
-        .emit(EngineUiAction::CommitComponentModifyBatch(
-            collect_selected_elements(ctx.world, ctx.selected)
-                .into_iter()
-                .filter_map(|(e, old)| pivot_diff_one(e, old, new_pivot, ctx.parent_rect))
-                .collect(),
-        ));
-    ctx.notifier.tag_redraw(PanelId::UiDesigner);
+    emit_non_empty_batch(
+        collect_selected_elements(ctx.world, ctx.selected)
+            .into_iter()
+            .filter_map(|(e, old)| pivot_diff_one(e, old, new_pivot, ctx.parent_rect))
+            .collect(),
+        ctx.action_bus,
+        ctx.notifier,
+    );
 }
 
 fn emit_strip_controls(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {

@@ -27,6 +27,8 @@ const NINE_SLICE_TAG_LETTERBOX: u64 = UiTag::from_str("ui_designer.nine_slice.le
 const NINE_SLICE_TAG_BOARD: u64 = UiTag::from_str("ui_designer.nine_slice.board").raw();
 const NINE_SLICE_TAG_EDGE_BASE: UiTag = UiTag::from_str("ui_designer.nine_slice.edge");
 const NINE_SLICE_TAG_RESET: u64 = UiTag::from_str("ui_designer.nine_slice.reset").raw();
+/// External texture slot reserved for the live 9-slice sprite preview image.
+pub const NINE_SLICE_PREVIEW_TEXTURE_ID: u64 = 9_100;
 
 /// Stable semantic tag identifying one of the four draggable 9-slice border handles.
 #[inline]
@@ -39,6 +41,7 @@ struct NineSliceEmitCtx<'a> {
     entity: ae_ecs::Entity,
     current_image: UiImage,
     texture_size: [f32; 2],
+    texture_id: Option<u64>,
     drag_state: &'a mut Option<NineSliceDragState>,
     action_bus: &'a mut ActionBus<EngineUiAction>,
     notifier: &'a mut DeferredNotifier<PanelId>,
@@ -139,10 +142,17 @@ fn emit_border_line(
 }
 
 fn emit_preview_contents(pz: &mut PanZoomScope<'_, '_>, ctx: &mut NineSliceEmitCtx<'_>) {
-    pz.draw_image_rect_virtual(
-        [0.0, 0.0, ctx.texture_size[0], ctx.texture_size[1]],
-        Color::rgba(0.26, 0.30, 0.38, 0.92),
-    );
+    match ctx.texture_id {
+        Some(tex_id) => pz.draw_external_texture_rect_virtual(
+            [0.0, 0.0, ctx.texture_size[0], ctx.texture_size[1]],
+            ExternalTextureId(tex_id),
+            Color::WHITE,
+        ),
+        None => pz.draw_image_rect_virtual(
+            [0.0, 0.0, ctx.texture_size[0], ctx.texture_size[1]],
+            Color::rgba(0.26, 0.30, 0.38, 0.92),
+        ),
+    }
     for (edge, start, end) in nine_slice_line_positions(
         UiRect::new(0.0, 0.0, ctx.texture_size[0], ctx.texture_size[1]),
         ctx.current_image.slice_border,
@@ -248,6 +258,7 @@ fn emit_container_inner(
             entity,
             current_image,
             texture_size: state.nine_slice_texture_size,
+            texture_id: state.nine_slice_texture_id,
             drag_state: &mut state.nine_slice_drag,
             action_bus,
             notifier,

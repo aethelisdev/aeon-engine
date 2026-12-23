@@ -424,6 +424,20 @@ fn emit_locale_badge_readout(pane: &mut UiScope<'_>, badge: UiLocaleOverflowBadg
     );
 }
 
+/// Measures single-line logical text width via a lazily initialized shared `CosmicTextMeasurer`.
+pub(in crate::ui::iris_bridge::ui_designer) fn measure_ui_text_width(
+    text: &str,
+    font_size: f32,
+) -> f32 {
+    static MEASURER: std::sync::OnceLock<ae_ui::unified_renderer::CosmicTextMeasurer> =
+        std::sync::OnceLock::new();
+    ae_ui::core::traits::UiTextMeasurer::measure_text(
+        MEASURER.get_or_init(ae_ui::unified_renderer::CosmicTextMeasurer::new),
+        &ae_ui::core::traits::UiTextMeasureRequest::new(text, font_size, None),
+    )
+    .width
+}
+
 fn entity_locale_badge(
     world: &ae_ecs::World,
     ent: ae_ecs::Entity,
@@ -433,7 +447,7 @@ fn entity_locale_badge(
 ) -> UiLocaleOverflowBadge {
     evaluate_locale_overflow(
         &txt.text,
-        (txt.text.chars().count() as f32) * txt.font_size * 0.55,
+        measure_ui_text_width(&txt.text, txt.font_size),
         world
             .get_copied::<UiElement>(ent)
             .map_or(canvas_w, |el| el.compute_rect(canvas_w, canvas_h).width()),

@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! # 2D Visual UI Designer 8-Point Resize & Rotation Handles
+//! # 2D Visual UI Designer 8-Point Resize, Rotation & Pivot Handles
 //!
-//! Renders interactive perimeter resize handles ([`UiResizeHandle`]) and a top rotation knob
-//! around the primary unlocked selected element, committing atomic Undo/Redo diffs via
-//! [`EngineUiAction::CommitComponentModifyBatch`] on drag release.
+//! Renders interactive perimeter resize handles ([`UiResizeHandle`]), a top rotation knob, and a
+//! visual-rect-preserving pivot handle around the primary unlocked selected element, committing
+//! atomic Undo/Redo diffs via [`EngineUiAction::CommitComponentModifyBatch`] on drag release.
+//!
+//! Architectural boundary note: `ae_gizmos::Gizmo2D` / `Gizmo2DRenderer` operates in world-space
+//! camera meters for the scene viewport, whereas UI Designer handles operate directly in virtual
+//! logical canvas pixels inside [`PanZoomViewport`] without a scene camera projection.
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
@@ -14,8 +18,8 @@ use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{UiElement, UiRect, UiRenderTransform};
 use ae_uidesign::{
-    UiResizeDragState, UiResizeHandle, UiRotateDragState, apply_resize_handle_delta,
-    rotate_deg_delta,
+    UiPivotDragState, UiResizeDragState, UiResizeHandle, UiRotateDragState,
+    apply_resize_handle_delta, rotate_deg_delta, set_pivot_keep_rect,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -28,6 +32,8 @@ const MIN_RESIZE_PX: [f32; 2] = [12.0, 12.0];
 const UI_DESIGNER_TAG_RESIZE_BASE: UiTag = UiTag::from_str("ui_designer.resize_handle");
 /// Semantic tag identifying the selected element's rotation handle knob.
 pub const UI_DESIGNER_TAG_ROTATE_HANDLE: u64 = UiTag::from_str("ui_designer.rotate_handle").raw();
+/// Semantic tag identifying the selected element's draggable pivot crosshair handle.
+pub const UI_DESIGNER_TAG_PIVOT_HANDLE: u64 = UiTag::from_str("ui_designer.pivot_handle").raw();
 
 /// Builds the stable semantic tag identifying one of the eight perimeter resize handles.
 #[inline]
@@ -43,6 +49,7 @@ pub(super) struct TransformHandleCtx<'a> {
     pub locked_entities: &'a BTreeSet<ae_ecs::Entity>,
     pub resize_drag: &'a mut Option<UiResizeDragState>,
     pub rotate_drag: &'a mut Option<UiRotateDragState>,
+    pub pivot_drag: &'a mut Option<UiPivotDragState>,
     pub action_bus: &'a mut ActionBus<EngineUiAction>,
     pub notifier: &'a mut DeferredNotifier<PanelId>,
 }
@@ -266,6 +273,120 @@ fn emit_rotate_handle(
     .on_drag_end(|| commit_rotate_drag(ctx));
 }
 
+fn commit_pivot_drag(ctx: &mut TransformHandleCtx<'_>) {
+    ctx.pivot_drag.take().into_iter().for_each(|drag| {
+        ctx.world
+            .get_copied::<UiElement>(drag.entity)
+            .ok()
+            .and_then(|new_el| serialize_ui_diff_pair(drag.entity, drag.initial_element, new_el))
+            .into_iter()
+            .for_each(|diff| emit_single_diff_batch(ctx.action_bus, diff));
+        ctx.notifier.tag_redraw(PanelId::UiDesigner);
+    });
+}
+
+fn snap_pivot_axis(val: f32, shift_snap: bool) -> f32 {
+    if shift_snap {
+        (val.clamp(0.0, 1.0) * 2.0).round() * 0.5
+    } else {
+        val.clamp(0.0, 1.0)
+    }
+}
+
+fn updated_pivot_element(
+    drag: &UiPivotDragState,
+    total_delta: Point,
+    shift_snap: bool,
+) -> UiElement {
+    set_pivot_keep_rect(
+        &drag.initial_element,
+        [
+            snap_pivot_axis(
+                drag.initial_element.pivot[0] + total_delta.x / drag.visual_rect.width().max(1.0),
+                shift_snap,
+            ),
+            snap_pivot_axis(
+                drag.initial_element.pivot[1] + total_delta.y / drag.visual_rect.height().max(1.0),
+                shift_snap,
+            ),
+        ],
+        drag.parent_rect,
+    )
+}
+
+fn handle_pivot_drag(
+    ent: ae_ecs::Entity,
+    elem: UiElement,
+    parent_rect: UiRect,
+    visual_rect: UiRect,
+    total_delta: Point,
+    shift_snap: bool,
+    ctx: &mut TransformHandleCtx<'_>,
+) {
+    if ctx.pivot_drag.is_none_or(|d| d.entity != ent) {
+        *ctx.pivot_drag = Some(UiPivotDragState {
+            entity: ent,
+            initial_element: elem,
+            parent_rect,
+            visual_rect,
+        });
+    }
+    ctx.pivot_drag.iter().for_each(|drag| {
+        ctx.action_bus.emit(EngineUiAction::modify_component(
+            drag.entity,
+            "UiElement",
+            &updated_pivot_element(drag, total_delta, shift_snap),
+        ));
+    });
+    ctx.notifier.tag_redraw(PanelId::UiDesigner);
+}
+
+fn pivot_screen_pos(elem: UiElement, rect: UiRect) -> [f32; 2] {
+    [
+        rect.min_x + rect.width() * elem.pivot[0].clamp(0.0, 1.0),
+        rect.min_y + rect.height() * elem.pivot[1].clamp(0.0, 1.0),
+    ]
+}
+
+fn emit_pivot_handle(
+    pz: &mut PanZoomScope<'_, '_>,
+    ent: ae_ecs::Entity,
+    elem: UiElement,
+    parent_rect: UiRect,
+    rect: UiRect,
+    shift_snap: bool,
+    ctx: &mut TransformHandleCtx<'_>,
+) {
+    pz.draw_filled_rect_virtual(
+        [
+            pivot_screen_pos(elem, rect)[0] - HANDLE_HALF_PX,
+            pivot_screen_pos(elem, rect)[1] - HANDLE_HALF_PX,
+            pivot_screen_pos(elem, rect)[0] + HANDLE_HALF_PX,
+            pivot_screen_pos(elem, rect)[1] + HANDLE_HALF_PX,
+        ],
+        Color::rgba(1.0, 0.78, 0.20, 0.96),
+        Some(Color::rgba(0.10, 0.12, 0.16, 0.96)),
+        1.25,
+        HANDLE_HALF_PX,
+    );
+    if ctx.pivot_drag.is_none() && !pz.modifiers().alt {
+        return;
+    }
+    pz.draggable_box(PanZoomBoxSpec::new(
+        "UiPivotHandle",
+        UI_DESIGNER_TAG_PIVOT_HANDLE,
+        [
+            pivot_screen_pos(elem, rect)[0] - HANDLE_HALF_PX - 2.0,
+            pivot_screen_pos(elem, rect)[1] - HANDLE_HALF_PX - 2.0,
+            pivot_screen_pos(elem, rect)[0] + HANDLE_HALF_PX + 2.0,
+            pivot_screen_pos(elem, rect)[1] + HANDLE_HALF_PX + 2.0,
+        ],
+        ctx.pivot_drag.is_some_and(|d| d.entity == ent),
+    ))
+    .on_drag_total_virtual(|d| handle_pivot_drag(ent, elem, parent_rect, rect, d, shift_snap, ctx))
+    .on_drag_end(|| commit_pivot_drag(ctx));
+}
+
 fn emit_handles_for_element(
     pz: &mut PanZoomScope<'_, '_>,
     ent: ae_ecs::Entity,
@@ -279,6 +400,15 @@ fn emit_handles_for_element(
     emit_rotate_handle(
         pz,
         ent,
+        elem.compute_rect_in_parent(parent_rect),
+        pz.modifiers().shift,
+        ctx,
+    );
+    emit_pivot_handle(
+        pz,
+        ent,
+        elem,
+        parent_rect,
         elem.compute_rect_in_parent(parent_rect),
         pz.modifiers().shift,
         ctx,
