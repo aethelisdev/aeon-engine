@@ -60,6 +60,7 @@ members = [
     "crates/irisui/irisui-winit",
     "crates/irisui/irisui-workbench",
     "crates/irisui/irisui",
+    "examples/ui_widget_gallery",
 ]
 default-members = ["crates/ae_launcher"]
 resolver = "2"
