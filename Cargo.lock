@@ -782,6 +782,7 @@ dependencies = [
  "ae-ui-core",
  "ae-ui-flow",
  "ae-ui-reactive",
+ "ae-ui-test",
  "ae-ui-widgets",
  "ae_ecs",
  "ae_plugin_api",
