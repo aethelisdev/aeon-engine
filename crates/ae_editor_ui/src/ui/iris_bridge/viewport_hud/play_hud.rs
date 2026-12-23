@@ -112,7 +112,9 @@ pub fn build_play_hud(
         return;
     }
 
-    ae_ui::build_ingame_ecs_ui(scope, world, viewport_rect, cursor_pos);
+    scope.when(!ae_ui::world_has_ui_canvas(world), |s| {
+        ae_ui::build_ingame_ecs_ui(s, world, viewport_rect, cursor_pos);
+    });
 
     scope.when(world_has_character_action(world, selected_entity), |s| {
         s.immediate_canvas_with(

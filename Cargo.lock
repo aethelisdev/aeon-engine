@@ -373,6 +373,7 @@ dependencies = [
  "ae_texture",
  "ae_time",
  "ae_transform",
+ "ae_ui",
  "ae_uidesign",
  "ae_world",
  "cgmath",

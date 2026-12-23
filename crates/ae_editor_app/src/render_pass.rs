@@ -259,6 +259,14 @@ impl EditorSession {
 
         let mut ui_actions = Vec::new();
         let ui = &mut self.ui;
+        let runtime_ui_pass = &mut self.runtime_ui_pass;
+        let vp_format = self.render.render_state.config.format;
+        let vp_logical_size = self
+            .render
+            .render_state
+            .viewport_texture
+            .as_ref()
+            .map(|vt| [vt.logical_width, vt.logical_height]);
         let window_ref = &self.window.window;
         let world = &self.core.world;
         let mode = &self.window.mode;
@@ -300,6 +308,29 @@ impl EditorSession {
              surface_size: (u32, u32)| {
                 let prev_scale = ui.scale_factor();
                 ui.on_window_resized(surface_size.0, surface_size.1);
+                if *mode == EngineMode::Play
+                    && let Some(vp_view) = viewport_texture_view
+                    && let Some(vp_px) = vp_logical_size
+                {
+                    let scale = ui.scale_factor().max(1e-4);
+                    if let Err(err) = runtime_ui_pass.render_world(
+                        device,
+                        queue,
+                        encoder,
+                        world,
+                        ae_ui::RuntimeUiRenderTarget {
+                            color_view: vp_view,
+                            color_texture: None,
+                            color_format: vp_format,
+                            target_size: vp_px,
+                            logical_size: [vp_px[0] as f32 / scale, vp_px[1] as f32 / scale],
+                            scale_factor: scale,
+                            quality_tier: ae_ui::core::UiQualityTier::High,
+                        },
+                    ) {
+                        log::warn!("Play viewport UnifiedRuntimeUiPass error: {err:?}");
+                    }
+                }
                 let viewport_rect = ui.render(ae_editor_ui::ui::EditorUiRenderParams {
                     device,
                     queue,

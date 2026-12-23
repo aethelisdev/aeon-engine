@@ -91,6 +91,8 @@ pub struct EditorSession {
     pub editor: EditorState,
     /// Declarative Iris UI editor workbench coordinator.
     pub ui: ae_editor_ui::ui::EngineUi,
+    /// Shared unified runtime UI pass rendering ECS [`UiCanvas`] trees inside the Play viewport.
+    pub runtime_ui_pass: ae_ui::UnifiedRuntimeUiPass,
     /// Viewport gizmo, entity icon billboard, and debug collider wireframe overlays.
     pub gizmos: EditorGizmos,
     /// Async I/O queues, differential world tracking, VFS, and hot-reload file watchers.
@@ -141,6 +143,8 @@ impl EditorSession {
         let mut ui =
             ae_editor_ui::ui::EngineUi::new(&render_state.device, render_state.config.format);
         ui.on_window_resized(init_size.width, init_size.height);
+        let runtime_ui_pass =
+            ae_ui::UnifiedRuntimeUiPass::new(&render_state.device, &render_state.queue);
 
         let debug_format = if cli_args.mode.is_2d() {
             render_state.config.format
@@ -222,6 +226,7 @@ impl EditorSession {
             sim,
             editor,
             ui,
+            runtime_ui_pass,
             gizmos,
             host_io: EditorHostIo {
                 import_receivers: Vec::new(),
