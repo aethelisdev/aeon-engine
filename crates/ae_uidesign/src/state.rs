@@ -5,9 +5,11 @@
 
 use crate::action_graph_editor::UiActionGraphEditorState;
 use crate::anim_editor::UiAnimEditorState;
+use crate::binding_editor::UiBindingEditorState;
 use crate::breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
 use crate::preview_overrides::MockViewModelPreview;
 use crate::state_machine_editor::UiStateMachineGraph;
+use crate::theme_loc_editor::UiThemeLocEditorState;
 use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::UiElement;
@@ -21,6 +23,8 @@ pub enum UiLogicEditorTab {
     StateMachine,
     /// No-code `.aeuiaction` `Trigger -> Action` rule graph editor.
     ActionGraph,
+    /// Visual MVVM binding, converter, `.aeuitheme`/`.aeuistyle` token, and `.aeuiloc` editors.
+    DataAndTokens,
 }
 
 /// Persistent editor state for the UI Designer canvas panel.
@@ -44,7 +48,11 @@ pub struct UiDesignerState {
     pub state_machine_editor: UiStateMachineGraph,
     /// Persistent no-code `.aeuiaction` interaction rule graph editor state.
     pub action_graph_editor: UiActionGraphEditorState,
-    /// Whether the bottom logic editors dock (`StateMachine` / `ActionGraph`) is visible.
+    /// Persistent visual MVVM binding & converter editor state.
+    pub binding_editor: UiBindingEditorState,
+    /// Persistent `.aeuitheme` / `.aeuistyle` / `.aeuiloc` live editor state.
+    pub theme_loc_editor: UiThemeLocEditorState,
+    /// Whether the bottom logic editors dock (`StateMachine` / `ActionGraph` / `DataAndTokens`) is visible.
     pub show_logic_pane: bool,
     /// Active tab inside the bottom logic editors dock.
     pub active_logic_tab: UiLogicEditorTab,
@@ -93,6 +101,8 @@ impl Default for UiDesignerState {
             anim_editor: UiAnimEditorState::default(),
             state_machine_editor: UiStateMachineGraph::default(),
             action_graph_editor: UiActionGraphEditorState::default(),
+            binding_editor: UiBindingEditorState::default(),
+            theme_loc_editor: UiThemeLocEditorState::default(),
             show_logic_pane: false,
             active_logic_tab: UiLogicEditorTab::StateMachine,
             zoom: 1.0,

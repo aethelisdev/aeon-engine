@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Headless unit tests for MVVM binding/converter editing, live `.aeuitheme` / `.aeuistyle` /
+//! `.aeuiloc` preview propagation, and disk save/hot-reload round-trips.
+
+use crate::binding_editor::{UiBindingEditorState, UiConverterPreset};
+use crate::theme_loc_editor::UiThemeLocEditorState;
+use ae_ecs::World;
+use ae_plugin_api::{UiElement, UiPanel, UiText};
+use ae_ui_core::reflection::UiPropertyValue;
+use ae_ui_reactive::binding::{UiBindingMode, UiBindingTarget};
+use ae_ui_reactive::localization::UiLocalizedText;
+use ae_ui_reactive::style::UiTokenValue;
+use std::fs;
+use std::path::PathBuf;
+
+fn unique_temp_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("aeon_uidesign_{label}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn test_binding_editor_modes_converters_and_invalid_paths() {
+    let mut world = World::new();
+    let ent = world.spawn((UiElement::default(),));
+    let mut editor = UiBindingEditorState::default();
+
+    // Invalid empty path must fail cleanly.
+    assert!(
+        editor
+            .add_binding(
+                "HudVM",
+                "   ",
+                UiBindingMode::OneWay,
+                UiBindingTarget::WidgetProperty {
+                    entity: ent,
+                    widget_type: "UiText".to_string(),
+                    property: "text".to_string(),
+                },
+                UiConverterPreset::None,
+            )
+            .is_err()
+    );
+
+    let idx = editor
+        .add_binding(
+            "HudVM",
+            "player.stamina",
+            UiBindingMode::OneWay,
+            UiBindingTarget::WidgetProperty {
+                entity: ent,
+                widget_type: "UiText".to_string(),
+                property: "text".to_string(),
+            },
+            UiConverterPreset::FloatToPercentText,
+        )
+        .expect("valid binding");
+
+    assert_eq!(
+        editor.preview_forward(idx, &UiPropertyValue::Float(0.75)),
+        Ok(UiPropertyValue::Text("75%".to_string()))
+    );
+    assert_eq!(editor.cycle_mode(idx), Some(UiBindingMode::TwoWay));
+    assert_eq!(
+        editor.cycle_converter(idx),
+        Some(UiConverterPreset::ClampZeroOne)
+    );
+    assert_eq!(
+        editor.cycle_converter(idx),
+        Some(UiConverterPreset::Scale100)
+    );
+    assert_eq!(
+        editor.preview_forward(idx, &UiPropertyValue::Float(0.42)),
+        Ok(UiPropertyValue::Float(42.0))
+    );
+    assert_eq!(editor.toggle_enabled(idx), Some(false));
+    assert!(editor.remove_binding(idx));
+    assert!(editor.bindings.is_empty());
+}
+
+#[test]
+fn test_theme_style_and_locale_live_preview_and_disk_round_trip() {
+    let mut world = World::new();
+    let card = world.spawn((UiElement::default(), UiPanel::default()));
+    let label = world.spawn((
+        UiElement::default(),
+        UiText::new("Fallback", 14.0),
+        UiLocalizedText::new("menu.play").with_fallback("Fallback"),
+    ));
+
+    let mut editor = UiThemeLocEditorState::default();
+    let custom_bg = [0.25, 0.35, 0.55, 1.0];
+    let custom_fg = [0.98, 0.96, 0.88, 1.0];
+
+    // Reject non-finite token and empty keys.
+    assert!(
+        editor
+            .set_token("radius.md", UiTokenValue::Float(f32::NAN))
+            .is_err()
+    );
+    assert!(!editor.set_locale_entry("   ", "ignored"));
+
+    editor
+        .set_token("color.surface", UiTokenValue::Color(custom_bg))
+        .expect("valid surface token");
+    editor
+        .set_token("color.text", UiTokenValue::Color(custom_fg))
+        .expect("valid text token");
+    assert!(editor.set_locale_entry("menu.play", "Start Game"));
+
+    // Live canvas preview updates immediately in ECS World.
+    let updated = editor.apply_preview_to_world(&mut world);
+    assert_eq!(updated, 2);
+    assert_eq!(
+        world
+            .get_copied::<UiPanel>(card)
+            .expect("panel")
+            .background_color,
+        custom_bg
+    );
+    assert_eq!(
+        world
+            .inspect::<UiText, _>(label, |t| (t.text.clone(), t.color))
+            .expect("text"),
+        ("Start Game".to_string(), custom_fg)
+    );
+
+    // Save .aeuitheme, .aeuistyle, and .aeuiloc to disk and reload cleanly.
+    let dir = unique_temp_dir("theme_loc");
+    let theme_path = dir.join("custom.aeuitheme");
+    let style_path = dir.join("custom.aeuistyle");
+    let loc_path = dir.join("en-US.aeuiloc");
+    editor.save_theme_to_path(&theme_path).expect("save theme");
+    editor.save_style_to_path(&style_path).expect("save style");
+    editor.save_locale_to_path(&loc_path).expect("save locale");
+
+    let mut reloaded = UiThemeLocEditorState::default();
+    reloaded
+        .reload_theme_from_path(&theme_path)
+        .expect("reload theme");
+    reloaded
+        .reload_style_from_path(&style_path)
+        .expect("reload style");
+    reloaded
+        .reload_locale_from_path(&loc_path)
+        .expect("reload locale");
+    assert_eq!(
+        reloaded.theme.get_token("$color.surface"),
+        Some(&UiTokenValue::Color(custom_bg))
+    );
+    assert_eq!(
+        reloaded.resolve_locale_pattern("menu.play", ""),
+        "Start Game"
+    );
+
+    // Malformed reload must not overwrite valid state.
+    let bad_path = dir.join("broken.aeuitheme");
+    fs::write(&bad_path, "{ not json").expect("write broken");
+    assert!(reloaded.reload_theme_from_path(&bad_path).is_err());
+    assert_eq!(
+        reloaded.theme.get_token("$color.surface"),
+        Some(&UiTokenValue::Color(custom_bg))
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
