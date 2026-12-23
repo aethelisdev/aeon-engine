@@ -20,6 +20,7 @@ pub mod composite_data_subtrees;
 pub mod composite_data_widgets;
 pub mod composite_device_subtrees;
 pub mod composite_device_widgets;
+pub mod composite_lifecycle;
 pub mod composite_menu_subtrees;
 pub mod composite_menus;
 #[cfg(test)]
@@ -64,6 +65,9 @@ pub use composite_device_subtrees::{
     KeybindCapture, UiActionBarSubtree, UiKeybindSubtree, UiVirtualJoystickSubtree,
     begin_keybind_listen, commit_keybind_capture, spawn_action_bar_subtree, spawn_joystick_subtree,
     spawn_keybind_subtree, sync_action_bar_with_glyphs, sync_joystick_subtree,
+};
+pub use composite_lifecycle::{
+    UiScrollInertiaState, step_all_scrollviews_inertia, sync_composite_subtrees,
 };
 pub use composite_menu_subtrees::{
     UiContextMenuSubtree, UiDropdownSubtree, UiRadialMenuSubtree, UiTabsSubtree, UiTooltipSubtree,
