@@ -10,6 +10,7 @@ pub mod anim_timeline;
 pub mod canvas;
 pub mod data_tokens_tab;
 pub mod designer_audit;
+pub mod diff_preview_pane;
 pub mod layout_actions;
 pub mod live_debug_pane;
 pub mod logic_editors;
@@ -20,6 +21,8 @@ pub mod popups;
 pub mod prototype_pane;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_diff_pane;
 #[cfg(test)]
 mod tests_live_debugger;
 #[cfg(test)]
@@ -47,6 +50,10 @@ pub use designer_audit::{
     UI_DESIGNER_TAG_AUDIT_PANEL, UI_DESIGNER_TAG_AUDIT_SCROLL, UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN,
     UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN, UI_DESIGNER_TAG_BREAKPOINT_BTN,
     UI_DESIGNER_TAG_MOCK_VM_BTN, UI_DESIGNER_TAG_SAFE_AREA_BTN, make_audit_issue_tag,
+};
+pub use diff_preview_pane::{
+    UI_DESIGNER_TAG_DIFF_CLEAR_BTN, UI_DESIGNER_TAG_DIFF_PANEL, UI_DESIGNER_TAG_DIFF_SCROLL,
+    UI_DESIGNER_TAG_DIFF_TOGGLE_BTN,
 };
 pub use live_debug_pane::{
     UI_DESIGNER_TAG_DEBUG_CLEAR_BTN, UI_DESIGNER_TAG_DEBUG_HIT_OVERLAY_BTN,

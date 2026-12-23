@@ -12,6 +12,7 @@
 
 use super::anim_timeline::UI_DESIGNER_TAG_ANIM_TOGGLE_BTN;
 use super::designer_audit::UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN;
+use super::diff_preview_pane::UI_DESIGNER_TAG_DIFF_TOGGLE_BTN;
 use super::live_debug_pane::UI_DESIGNER_TAG_DEBUG_TOGGLE_BTN;
 use super::logic_editors::UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN;
 use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_index};
@@ -223,6 +224,16 @@ fn emit_pane_toggles(
     )
     .on_click(|| {
         state.show_prototype_pane = !state.show_prototype_pane;
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
+        ToolbarButton::new("Diff")
+            .active(state.show_diff_pane)
+            .tag(UI_DESIGNER_TAG_DIFF_TOGGLE_BTN)
+            .tooltip("Toggle text UI asset visual git diff preview"),
+    )
+    .on_click(|| {
+        state.show_diff_pane = !state.show_diff_pane;
         notifier.tag_redraw(PanelId::UiDesigner);
     });
     tb.add(

@@ -10,6 +10,7 @@
 use super::anim_timeline::build_anim_timeline_pane;
 use super::canvas::build_designer_canvas;
 use super::designer_audit::build_designer_audit_pane;
+use super::diff_preview_pane::build_diff_preview_pane;
 use super::layout_actions::build_layout_action_strip;
 use super::live_debug_pane::build_live_debugger_pane;
 use super::logic_editors::build_logic_editors_pane;
@@ -76,6 +77,7 @@ pub fn build_ui_designer_panel(
             build_nine_slice_editor_panel(body, world, selected, state, action_bus, notifier);
             build_designer_audit_pane(body, world, state, action_bus, notifier);
             build_prototype_pane(body, state, notifier);
+            build_diff_preview_pane(body, state, notifier);
             build_live_debugger_pane(body, selected, &mut designer.debugger, action_bus, notifier);
         },
     );
