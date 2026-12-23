@@ -10,7 +10,7 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::designer_audit::{label_text, side_pane_style};
+use super::audit::{label_text, side_pane_style};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_ui::{
@@ -108,7 +108,11 @@ fn cost_row_style() -> Style {
         .hover_background(Color::rgba(0.18, 0.22, 0.29, 0.95))
 }
 
-pub(super) fn section_title(s: &mut UiScope<'_>, name: &str, title: &str) {
+pub(in crate::ui::iris_bridge::ui_designer) fn section_title(
+    s: &mut UiScope<'_>,
+    name: &str,
+    title: &str,
+) {
     label_text(s, name, title, 10.0, Color::rgba(0.68, 0.74, 0.86, 0.95));
 }
 

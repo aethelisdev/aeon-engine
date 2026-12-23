@@ -8,9 +8,9 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::designer_audit::{label_text, side_pane_style};
-use super::live_debug_pane::section_title;
-use super::types::UiDesignerState;
+use super::super::types::UiDesignerState;
+use super::audit::{label_text, side_pane_style};
+use super::live_debug::section_title;
 use crate::ui::panel_layout::PanelId;
 use ae_uidesign::{UiDiffLine, UiDiffLineKind, UiTextDiffReport};
 use irisui::dock::DeferredNotifier;

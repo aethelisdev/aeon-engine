@@ -73,11 +73,7 @@ fn test_workbench_no_raw_node_manipulation() {
 
     for dir in &guarded_dirs {
         for file in collect_rs_files(dir) {
-            let file_name = file
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            if file_name.starts_with("tests") || file_name.ends_with("_tests.rs") {
+            if is_test_source_file(&file) {
                 continue;
             }
             if let Ok(content) = fs::read_to_string(&file) {
@@ -363,6 +359,16 @@ fn contains_rust_let_keyword(line: &str) -> bool {
     false
 }
 
+fn is_test_source_file(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    name.starts_with("tests")
+        || name.ends_with("_tests.rs")
+        || path.components().any(|c| c.as_os_str() == "tests")
+}
+
 fn visit_non_test_ui_lines(mut on_line: impl FnMut(&Path, usize, &str)) {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let ui_dir = Path::new(manifest_dir).join("src/ui");
@@ -371,11 +377,7 @@ fn visit_non_test_ui_lines(mut on_line: impl FnMut(&Path, usize, &str)) {
     }
 
     for file in collect_rs_files(&ui_dir) {
-        let name = file
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        if name.starts_with("tests") || name.ends_with("_tests.rs") {
+        if is_test_source_file(&file) {
             continue;
         }
         let Ok(content) = fs::read_to_string(&file) else {
@@ -446,11 +448,7 @@ fn test_editor_ui_zero_production_world_mutate() {
 
     let mut violations = Vec::new();
     for file in collect_rs_files(&ui_dir) {
-        let name = file
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        if name.starts_with("tests") || name.ends_with("_tests.rs") {
+        if is_test_source_file(&file) {
             continue;
         }
         let Ok(content) = fs::read_to_string(&file) else {

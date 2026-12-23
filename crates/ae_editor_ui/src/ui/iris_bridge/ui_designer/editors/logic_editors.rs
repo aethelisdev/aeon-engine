@@ -9,11 +9,11 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
+use super::super::panes::audit::label_text;
+use super::super::types::UiDesignerState;
 use super::data_tokens_tab::{
     UI_DESIGNER_TAG_LOGIC_TAB_DATA, emit_data_tokens_body, emit_data_tokens_controls,
 };
-use super::designer_audit::label_text;
-use super::types::UiDesignerState;
 use crate::ui::panel_layout::PanelId;
 use ae_uidesign::{
     STATE_NODE_SIZE, UiActionGraphEditorState, UiActionTriggerPreset, UiEasing, UiLogicEditorTab,

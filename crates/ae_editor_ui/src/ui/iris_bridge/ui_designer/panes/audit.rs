@@ -9,7 +9,7 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::types::UiDesignerState;
+use super::super::types::UiDesignerState;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::UiRect;
@@ -130,7 +130,7 @@ fn draw_hinge_band(pz: &mut PanZoomScope<'_, '_>, hinge: UiRect) {
 }
 
 #[must_use]
-pub(super) fn side_pane_style(width: f32) -> Style {
+pub(in crate::ui::iris_bridge::ui_designer) fn side_pane_style(width: f32) -> Style {
     Style::new()
         .width(width)
         .flex_shrink(0.0)
@@ -182,7 +182,13 @@ const fn count_badge_color(count: usize) -> Color {
     }
 }
 
-pub(super) fn label_text(scope: &mut UiScope<'_>, name: &str, text: &str, size: f32, color: Color) {
+pub(in crate::ui::iris_bridge::ui_designer) fn label_text(
+    scope: &mut UiScope<'_>,
+    name: &str,
+    text: &str,
+    size: f32,
+    color: Color,
+) {
     scope.label_styled_passive(name, text, size, color, TextAlign::Left, Style::new());
 }
 

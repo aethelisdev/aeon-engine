@@ -3,7 +3,7 @@
 
 //! UI integration tests for the declarative `.aeuianim` timeline & curve editor pane.
 
-use super::*;
+use super::super::*;
 use crate::ui::panel_layout::PanelId;
 use ae_plugin_api::{EntityGuid, UiElement};
 use ae_uidesign::UiEasing;

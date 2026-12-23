@@ -4,8 +4,8 @@
 //! UI integration tests for the declarative Template Variant Catalog and clickable
 //! Screen Flow Prototype pane (no Play mode required).
 
-use super::tests_timeline::DesignerTestHarness;
-use super::*;
+use super::super::*;
+use super::timeline::DesignerTestHarness;
 
 #[test]
 fn test_prototype_pane_drives_screen_flow_and_variant_matrix_without_play() {

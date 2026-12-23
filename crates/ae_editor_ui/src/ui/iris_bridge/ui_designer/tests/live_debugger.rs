@@ -3,8 +3,8 @@
 
 //! UI integration tests for the declarative Live UI Debugger side pane and toolbar toggle.
 
-use super::tests_timeline::DesignerTestHarness;
-use super::*;
+use super::super::*;
+use super::timeline::DesignerTestHarness;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{
     Parent, UiAnchor, UiCanvas, UiDirtyFlags, UiElement, UiLayoutDirection, UiRect,

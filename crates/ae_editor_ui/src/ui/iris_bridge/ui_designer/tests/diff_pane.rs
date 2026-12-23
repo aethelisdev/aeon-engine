@@ -3,8 +3,8 @@
 
 //! UI integration tests for the declarative Visual Git Diff preview pane.
 
-use super::tests_timeline::DesignerTestHarness;
-use super::*;
+use super::super::*;
+use super::timeline::DesignerTestHarness;
 use ae_uidesign::compute_text_diff_summary;
 
 #[test]

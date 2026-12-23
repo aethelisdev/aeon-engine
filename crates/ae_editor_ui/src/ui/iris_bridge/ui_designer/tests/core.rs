@@ -3,14 +3,14 @@
 
 //! 2D Visual UI Designer panel unit tests.
 
-use super::types::{
+use super::super::types::{
     UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
     UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_OUTLINER_PANEL, UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN,
     UI_DESIGNER_TAG_SNAP_BTN, UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT,
     UI_DESIGNER_TAG_ZOOM_RESET, encode_element_tag, make_add_item_tag, make_outliner_eye_tag,
     make_outliner_lock_tag, make_outliner_row_tag,
 };
-use super::*;
+use super::super::*;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{UiAnchor, UiButton, UiElement};
@@ -566,7 +566,7 @@ fn test_ui_outliner_lock_visibility_and_multi_drag_undo_commit() {
 
 #[test]
 fn test_nine_slice_editor_renders_four_edges_and_resets_with_undo_commit() {
-    use super::nine_slice_editor::make_nine_slice_edge_tag;
+    use super::super::nine_slice_editor::make_nine_slice_edge_tag;
     use ae_uidesign::NineSliceEdge;
 
     let mut tree = UiTree::new();

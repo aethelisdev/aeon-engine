@@ -7,8 +7,7 @@
 //! multi-selection drag boxes, lock guards, atomic Undo/Redo commits, and anchor pin guides cleanly
 //! to [`irisui::prelude::UiScope::pan_zoom_viewport`] with zero `let` statements and flat helpers.
 
-use super::designer_audit::draw_safe_area_guides;
-use super::live_debug_pane::draw_hit_test_overlay;
+use super::panes::{draw_hit_test_overlay, draw_safe_area_guides};
 use super::types::{
     UI_DESIGNER_TAG_CANVAS_BOARD, UI_DESIGNER_TAG_LETTERBOX, UiDesignerState, UiDragState,
     encode_element_tag,

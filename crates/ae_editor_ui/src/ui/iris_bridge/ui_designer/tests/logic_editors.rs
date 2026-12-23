@@ -3,8 +3,8 @@
 
 //! UI integration tests for the declarative State Machine and `.aeuiaction` rule graph editors.
 
-use super::tests_timeline::DesignerTestHarness;
-use super::*;
+use super::super::*;
+use super::timeline::DesignerTestHarness;
 use ae_plugin_api::{EntityGuid, UiElement};
 use ae_uidesign::{
     UiActionTrigger, UiBindingMode, UiConverterPreset, UiLogicEditorTab, UiThemeMode,

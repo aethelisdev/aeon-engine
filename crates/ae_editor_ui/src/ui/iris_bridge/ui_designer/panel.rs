@@ -7,17 +7,16 @@
 //! including the 34px elevated toolbar, virtual pan/zoom canvas, and anchored dropdown
 //! popups purely using declarative [`UiScope`] containers and 64-bit semantic tags.
 
-use super::anim_timeline::build_anim_timeline_pane;
 use super::canvas::build_designer_canvas;
-use super::designer_audit::build_designer_audit_pane;
-use super::diff_preview_pane::build_diff_preview_pane;
+use super::editors::{build_anim_timeline_pane, build_logic_editors_pane};
 use super::layout_actions::build_layout_action_strip;
-use super::live_debug_pane::build_live_debugger_pane;
-use super::logic_editors::build_logic_editors_pane;
 use super::nine_slice_editor::build_nine_slice_editor_panel;
 use super::outliner::build_ui_outliner_panel;
+use super::panes::{
+    build_designer_audit_pane, build_diff_preview_pane, build_live_debugger_pane,
+    build_prototype_pane,
+};
 use super::popups::build_add_element_popup;
-use super::prototype_pane::build_prototype_pane;
 use super::toolbar::build_designer_toolbar;
 use super::types::{UiDesignerPanelState, UiDesignerState};
 use crate::ui::panel_layout::PanelId;

@@ -9,7 +9,7 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::designer_audit::label_text;
+use super::super::panes::audit::label_text;
 use crate::ui::panel_layout::PanelId;
 use ae_uidesign::{
     UiBindingEditorState, UiBindingMode, UiBindingTarget, UiConverterPreset, UiThemeLocEditorState,
