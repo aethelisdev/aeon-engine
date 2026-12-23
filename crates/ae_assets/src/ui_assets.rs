@@ -5,9 +5,90 @@
 //! `.aeuiloc`, `.aeuitemplate`) with path-traversal protection and schema validation via
 //! [`ae_ui_reactive`].
 
-use ae_plugin_api::UiAssetKind;
+use ae_plugin_api::{AssetGuid, EntityGuid, UiAssetHeader, UiAssetKind};
+use ae_ui_reactive::template::UiTemplateNodeSnapshot;
 use ae_ui_reactive::{UiLocaleAsset, UiStyleSheetAsset, UiTemplateAsset, UiThemeAsset};
+use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
+
+/// Versioned `.aeuitree` UI screen or world-space hierarchy document persisted as JSON.
+///
+/// Reuses [`UiTemplateNodeSnapshot`] directly so screen trees and reusable templates share
+/// one node serialization schema.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiTreeAsset {
+    /// Canonical asset version header (`UiAssetKind::Tree`).
+    pub header: UiAssetHeader,
+    /// Persistent asset identifier for cross-asset references.
+    pub asset_guid: AssetGuid,
+    /// Display name of this UI tree document.
+    pub name: String,
+    /// Persistent GUID identifying the root entry inside [`Self::nodes`].
+    pub root_node_guid: EntityGuid,
+    /// Ordered hierarchy node snapshots composing the UI tree.
+    pub nodes: Vec<UiTemplateNodeSnapshot>,
+}
+
+impl UiTreeAsset {
+    /// Creates a new version-current `.aeuitree` document.
+    #[must_use]
+    pub fn new(
+        asset_guid: AssetGuid,
+        name: impl Into<String>,
+        root_node_guid: EntityGuid,
+        nodes: Vec<UiTemplateNodeSnapshot>,
+    ) -> Self {
+        Self {
+            header: UiAssetHeader::new(UiAssetKind::Tree),
+            asset_guid,
+            name: name.into(),
+            root_node_guid,
+            nodes,
+        }
+    }
+
+    /// Validates header version/kind and root node presence.
+    pub fn validate(&self) -> Result<(), String> {
+        self.header
+            .validate(Some(UiAssetKind::Tree))
+            .map_err(|err| format!("Invalid .aeuitree header: {err}"))?;
+        if !self.nodes.iter().any(|n| n.guid == self.root_node_guid) {
+            return Err(format!(
+                "Missing root_node_guid {} in .aeuitree '{}'",
+                self.root_node_guid.0, self.name
+            ));
+        }
+        Ok(())
+    }
+
+    /// Encodes this tree document into pretty canonical JSON.
+    pub fn to_pretty_json(&self) -> Result<String, String> {
+        self.validate()?;
+        serde_json::to_string_pretty(self).map_err(|err| err.to_string())
+    }
+
+    /// Parses and validates a `.aeuitree` JSON payload.
+    pub fn from_json_str(raw: &str) -> Result<Self, String> {
+        let parsed: Self = serde_json::from_str(raw).map_err(|err| err.to_string())?;
+        parsed.validate()?;
+        Ok(parsed)
+    }
+}
+
+/// Loads and validates a `.aeuitree` hierarchy asset from `path`.
+pub fn load_ui_tree(path: &Path) -> Result<UiTreeAsset, String> {
+    let raw = read_text_asset(path, UiAssetKind::Tree)?;
+    UiTreeAsset::from_json_str(&raw)
+        .map_err(|err| format!("Invalid .aeuitree '{}': {err}", path.display()))
+}
+
+/// Validates and saves a `.aeuitree` hierarchy asset to `path` in canonical JSON format.
+pub fn save_ui_tree(path: &Path, asset: &UiTreeAsset) -> Result<(), String> {
+    let json = asset
+        .to_pretty_json()
+        .map_err(|err| format!("Invalid .aeuitree '{}': {err}", path.display()))?;
+    write_text_asset(path, UiAssetKind::Tree, &json)
+}
 
 fn ensure_safe_asset_path(path: &Path, expected_kind: UiAssetKind) -> Result<(), String> {
     if path.components().any(|c| matches!(c, Component::ParentDir)) {

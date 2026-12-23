@@ -246,6 +246,7 @@ dependencies = [
 name = "ae_assets"
 version = "0.9.0"
 dependencies = [
+ "ae-ui-core",
  "ae-ui-reactive",
  "ae_animation",
  "ae_animator",
@@ -258,6 +259,8 @@ dependencies = [
  "image",
  "log",
  "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

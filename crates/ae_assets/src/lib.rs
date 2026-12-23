@@ -18,6 +18,7 @@ pub mod sprite_outline;
 pub mod thumbnails;
 pub mod types;
 pub mod ui_assets;
+pub mod ui_design_import;
 
 pub use clip_import::{
     GltfClipImportOptions, ImportedClipResult, ImportedGltfAnimationBundle,
@@ -42,6 +43,14 @@ pub use types::{
     RenamingState,
 };
 pub use ui_assets::{
-    discover_ui_assets, load_ui_locale_table, load_ui_style_sheet, load_ui_template, load_ui_theme,
-    save_ui_locale_table, save_ui_style_sheet, save_ui_template, save_ui_theme,
+    UiTreeAsset, discover_ui_assets, load_ui_locale_table, load_ui_style_sheet, load_ui_template,
+    load_ui_theme, load_ui_tree, save_ui_locale_table, save_ui_style_sheet, save_ui_template,
+    save_ui_theme, save_ui_tree,
+};
+pub use ui_design_import::{
+    DesignAutoLayout, DesignComponentSet, DesignComponentVariant, DesignConstraintAxis,
+    DesignConstraints, DesignDocument, DesignFrameNode, DesignLayoutDirection, DesignVariable,
+    DesignVariableValue, ImportedUiDesignBundle, MAX_DESIGN_NODE_DEPTH,
+    import_vector_design_document, import_vector_design_file, import_vector_design_json,
+    stable_design_id, write_imported_design_bundle,
 };
