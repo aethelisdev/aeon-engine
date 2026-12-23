@@ -251,3 +251,235 @@ fn runtime_ui_pass_emits_accesskit_live_regions_and_steps_switch_access() {
     );
     assert_eq!(pass.switch_scanner_mut().target_count(), 3);
 }
+
+#[test]
+fn runtime_ui_pass_split_screen_subviewport_isolation_and_pointer_routing() {
+    let Some(gpu) = try_create_headless_gpu() else {
+        return;
+    };
+    let target = OffscreenTarget::new(&gpu.device, 256, 128);
+    let mut pass = UnifiedRuntimeUiPass::new(&gpu.device, &gpu.queue);
+    pass.set_split_layout(ae_ui::core::UiSplitScreenLayout::Horizontal2);
+    pass.set_safe_area(ae_ui::core::SafeAreaInsets {
+        left: 10.0,
+        top: 6.0,
+        right: 12.0,
+        bottom: 8.0,
+    });
+    pass.player_router_mut()
+        .bind_keyboard_mouse(ae_ui::flow::LocalPlayerId(0));
+    pass.player_router_mut()
+        .bind_gamepad(1, ae_ui::flow::LocalPlayerId(1));
+
+    let mut world = World::new();
+    let full = UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]);
+    let c0 = world.spawn((
+        UiCanvas {
+            player_index: Some(0),
+            sorting_order: 0,
+            ..UiCanvas::default()
+        },
+        full,
+    ));
+    let btn_p0 = world.spawn((
+        Parent(c0),
+        UiElement {
+            pivot: [0.0, 0.0],
+            ..UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [10.0, 10.0], [60.0, 30.0])
+        },
+        ae_plugin_api::UiButton::new("P0"),
+    ));
+    let c1 = world.spawn((
+        UiCanvas {
+            player_index: Some(1),
+            sorting_order: 1,
+            ..UiCanvas::default()
+        },
+        full,
+    ));
+    let btn_p1 = world.spawn((
+        Parent(c1),
+        UiElement {
+            pivot: [0.0, 0.0],
+            ..UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [10.0, 10.0], [60.0, 30.0])
+        },
+        ae_plugin_api::UiButton::new("P1"),
+    ));
+
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let report = pass
+        .render_world_with_dt(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc,
+            &world,
+            RuntimeUiRenderTarget {
+                color_view: &target.view,
+                color_texture: Some(&target.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                target_size: [256, 128],
+                logical_size: [256.0, 128.0],
+                scale_factor: 1.0,
+                quality_tier: UiQualityTier::High,
+            },
+            1.0 / 60.0,
+        )
+        .expect("split-screen render ok")
+        .expect("non-empty split report");
+    gpu.queue.submit(Some(enc.finish()));
+    assert!(report.pass_slice_count >= 2);
+
+    let vps = pass.last_viewports();
+    assert_eq!(vps.len(), 2);
+    assert_eq!(vps[0].safe_area.right, 0.0);
+    assert_eq!(vps[1].safe_area.left, 0.0);
+    assert_eq!(vps[0].safe_area.left, 10.0);
+    assert_eq!(vps[1].safe_area.right, 12.0);
+
+    // Player 0 hits own button inside left half, but cannot click across into Player 1.
+    let hit0 = pass.hit_test_pointer(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [25.0, 20.0],
+    );
+    assert_eq!(hit0.as_ref().and_then(|(_, o)| o.hit_entity), Some(btn_p0));
+    assert!(
+        pass.hit_test_pointer(
+            &world,
+            ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+            [150.0, 20.0]
+        )
+        .is_none()
+    );
+
+    // Player 1 hits own button via local transformed coordinates [22.0, 20.0].
+    let hit1 = pass.hit_test_pointer(
+        &world,
+        ae_ui::flow::UiInputDeviceId::Gamepad(1),
+        [150.0, 20.0],
+    );
+    assert_eq!(hit1.as_ref().and_then(|(_, o)| o.hit_entity), Some(btn_p1));
+    assert_eq!(hit1.and_then(|(_, o)| o.local_pointer), Some([22.0, 20.0]));
+
+    // Unbound device is cleanly rejected during split-screen play.
+    assert!(
+        pass.hit_test_pointer(
+            &world,
+            ae_ui::flow::UiInputDeviceId::Touch(99),
+            [25.0, 20.0]
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn runtime_ui_pass_alpha_hit_mask_passes_through_transparent_pixels() {
+    let Some(gpu) = try_create_headless_gpu() else {
+        return;
+    };
+    let target = OffscreenTarget::new(&gpu.device, 128, 128);
+    let mut pass = UnifiedRuntimeUiPass::new(&gpu.device, &gpu.queue);
+
+    // 2x2 RGBA mask: top-left transparent, top-right opaque.
+    let rgba = [
+        0, 0, 0, 0, // (0,0) transparent
+        255, 0, 0, 255, // (1,0) opaque
+        0, 255, 0, 0, // (0,1) transparent
+        0, 0, 255, 255, // (1,1) opaque
+    ];
+    let encoded = ae_ui::core::CpuAlphaHitMask::from_rgba8(2, 2, &rgba, 0.5)
+        .expect("build mask")
+        .encode_binary();
+    let decoded = ae_ui::core::CpuAlphaHitMask::decode_binary(&encoded).expect("decode AEHM");
+    let guid = ae_plugin_api::AssetGuid::from_raw(0xA1FA_0001);
+    pass.alpha_masks_mut().insert(guid, decoded);
+    pass.register_sprite_asset_guid(77, guid);
+
+    let mut world = World::new();
+    let full = UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]);
+    let canvas_ent = world.spawn((UiCanvas::default(), full));
+    let bg_panel = world.spawn((
+        Parent(canvas_ent),
+        UiElement {
+            pivot: [0.0, 0.0],
+            z_index: 0,
+            ..UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [0.0, 0.0], [100.0, 100.0])
+        },
+        UiPanel::default(),
+    ));
+    let fg_image = world.spawn((
+        Parent(canvas_ent),
+        UiElement {
+            pivot: [0.0, 0.0],
+            z_index: 5,
+            alpha_hit_test_threshold: Some(0.5),
+            ..UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [0.0, 0.0], [100.0, 100.0])
+        },
+        ae_plugin_api::UiImage {
+            sprite_id: Some(77),
+            ..ae_plugin_api::UiImage::default()
+        },
+    ));
+
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let _ = pass
+        .render_world_with_dt(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc,
+            &world,
+            RuntimeUiRenderTarget {
+                color_view: &target.view,
+                color_texture: Some(&target.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                target_size: [128, 128],
+                logical_size: [128.0, 128.0],
+                scale_factor: 1.0,
+                quality_tier: UiQualityTier::High,
+            },
+            1.0 / 60.0,
+        )
+        .expect("render ok");
+    gpu.queue.submit(Some(enc.finish()));
+
+    // Transparent left half passes through to background panel; opaque right half hits image.
+    let miss_fg_tl = pass.hit_test_pointer(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [25.0, 25.0],
+    );
+    assert_eq!(miss_fg_tl.and_then(|(_, o)| o.hit_entity), Some(bg_panel));
+    let miss_fg_bl = pass.hit_test_pointer(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [25.0, 75.0],
+    );
+    assert_eq!(miss_fg_bl.and_then(|(_, o)| o.hit_entity), Some(bg_panel));
+
+    let hit_fg_tr = pass.hit_test_pointer(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [75.0, 25.0],
+    );
+    assert_eq!(hit_fg_tr.and_then(|(_, o)| o.hit_entity), Some(fg_image));
+    let hit_fg_br = pass.hit_test_pointer(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [75.0, 75.0],
+    );
+    assert_eq!(hit_fg_br.and_then(|(_, o)| o.hit_entity), Some(fg_image));
+
+    // Non-finite pointer coordinate cleanly rejected.
+    assert!(
+        pass.hit_test_pointer(
+            &world,
+            ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+            [f32::NAN, 25.0],
+        )
+        .is_none()
+    );
+}
