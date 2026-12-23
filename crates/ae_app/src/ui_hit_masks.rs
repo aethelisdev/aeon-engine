@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Runtime loader connecting VFS / `.aepak` offline `.hitmask` companions directly to
+//! [`CpuAlphaHitMaskRegistry`] with zero runtime GPU readbacks.
+//!
+//! Shared across standalone desktop/Android runtimes and editor Play hosts so every target reads
+//! identical bit-packed alpha hit masks produced by `ae_export`.
+
+use ae_plugin_api::AssetGuid;
+use ae_ui_core::alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
+use ae_world::{VfsProvider, asset_guid_from_virtual_path};
+
+/// Suffix identifying offline baked 1-bit alpha hit-mask companions inside VFS / `.aepak`.
+const HIT_MASK_SUFFIX: &str = ".hitmask";
+
+/// Telemetry returned by [`load_hit_masks_from_vfs`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HitMaskLoadReport {
+    /// Number of valid `.hitmask` entries decoded and inserted into the registry.
+    pub loaded: usize,
+    /// Number of `.hitmask` entries skipped due to I/O errors or corrupt `AEHM` payloads.
+    pub failed: usize,
+}
+
+/// Scans `vfs` for offline baked companion `*.hitmask` entries and loads them into `registry`
+/// keyed by the owning texture's authoritative [`AssetGuid`].
+///
+/// Prefers [`VfsProvider::entry_guid`] for the stripped texture virtual path so custom `.aemeta`
+/// GUIDs inside `.aepak` archives remain exact, falling back to
+/// [`asset_guid_from_virtual_path`] for unindexed disk providers. Corrupt entries are logged and
+/// counted in [`HitMaskLoadReport::failed`] without aborting startup.
+pub fn load_hit_masks_from_vfs(
+    vfs: &dyn VfsProvider,
+    registry: &mut CpuAlphaHitMaskRegistry,
+) -> HitMaskLoadReport {
+    let mut report = HitMaskLoadReport::default();
+    for entry in vfs.list_entries() {
+        let Some(tex_path) = entry.strip_suffix(HIT_MASK_SUFFIX) else {
+            continue;
+        };
+        if tex_path.is_empty() {
+            report.failed += 1;
+            continue;
+        }
+        if load_mask_pair(vfs, tex_path, &entry, registry).is_some() {
+            report.loaded += 1;
+        } else {
+            report.failed += 1;
+        }
+    }
+    report
+}
+
+/// Loads a single texture's companion `<texture_virtual_path>.hitmask` from `vfs` into `registry`,
+/// returning the owning texture [`AssetGuid`] when decoded successfully.
+pub fn load_single_hit_mask_from_vfs(
+    vfs: &dyn VfsProvider,
+    texture_virtual_path: &str,
+    registry: &mut CpuAlphaHitMaskRegistry,
+) -> Option<AssetGuid> {
+    if texture_virtual_path.trim().is_empty() {
+        return None;
+    }
+    let mask_path = CpuAlphaHitMask::companion_virtual_path(texture_virtual_path);
+    load_mask_pair(vfs, texture_virtual_path, &mask_path, registry)
+}
+
+fn load_mask_pair(
+    vfs: &dyn VfsProvider,
+    texture_virtual_path: &str,
+    mask_virtual_path: &str,
+    registry: &mut CpuAlphaHitMaskRegistry,
+) -> Option<AssetGuid> {
+    let bytes = match vfs.read_bytes(mask_virtual_path) {
+        Ok(b) => b,
+        Err(err) => {
+            log::warn!("Failed to read hit mask '{mask_virtual_path}': {err}");
+            return None;
+        }
+    };
+    let Some(mask) = CpuAlphaHitMask::decode_binary(&bytes) else {
+        log::warn!("Ignoring corrupt hit mask payload '{mask_virtual_path}'");
+        return None;
+    };
+    let guid = vfs
+        .entry_guid(texture_virtual_path)
+        .unwrap_or_else(|| asset_guid_from_virtual_path(texture_virtual_path));
+    registry.insert(guid, mask);
+    Some(guid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_world::{AssetKind, PakBuilder, PakCodec, PakMemoryVfsProvider};
+
+    #[test]
+    fn loads_hit_masks_preserving_custom_pak_guid_and_rejecting_corrupt_entries() {
+        let tex_path = "Content/UI/badge.png";
+        let custom_guid = AssetGuid::from_raw(0xCAFE_BABE_1234_5678);
+        let rgba = [
+            0, 0, 0, 0, // (0,0) transparent
+            255, 0, 0, 255, // (1,0) opaque
+            0, 255, 0, 255, // (0,1) opaque
+            0, 0, 255, 16, // (1,1) transparent
+        ];
+        let valid_mask = CpuAlphaHitMask::from_rgba8(2, 2, &rgba, 0.5).expect("valid mask");
+        let mask_path = CpuAlphaHitMask::companion_virtual_path(tex_path);
+
+        let mut builder = PakBuilder::new();
+        builder.add_asset_with_guid(
+            custom_guid,
+            tex_path,
+            AssetKind::Texture,
+            PakCodec::Raw,
+            rgba.to_vec(),
+        );
+        builder.add_asset(
+            &mask_path,
+            AssetKind::Unknown,
+            PakCodec::Lz4Block,
+            valid_mask.encode_binary(),
+        );
+        builder.add_asset(
+            "Content/UI/corrupt.png.hitmask",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            b"BAD!".to_vec(),
+        );
+        let pak_bytes = builder.build_to_vec().expect("build pak");
+        let vfs = PakMemoryVfsProvider::from_bytes(pak_bytes).expect("mount pak");
+
+        let mut registry = CpuAlphaHitMaskRegistry::new();
+        let report = load_hit_masks_from_vfs(&vfs, &mut registry);
+        assert_eq!(
+            report,
+            HitMaskLoadReport {
+                loaded: 1,
+                failed: 1,
+            }
+        );
+        assert!(!registry.test_hit_or_default(custom_guid, 0.25, 0.25));
+        assert!(registry.test_hit_or_default(custom_guid, 0.75, 0.25));
+        assert!(registry.test_hit_or_default(custom_guid, 0.25, 0.75));
+        assert!(!registry.test_hit_or_default(custom_guid, 0.75, 0.75));
+
+        assert_eq!(load_single_hit_mask_from_vfs(&vfs, "", &mut registry), None);
+        assert_eq!(
+            load_single_hit_mask_from_vfs(&vfs, "Content/UI/missing.png", &mut registry),
+            None
+        );
+    }
+}
