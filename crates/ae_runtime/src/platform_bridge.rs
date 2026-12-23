@@ -146,6 +146,50 @@ impl RuntimePlatformState {
     }
 }
 
+/// Converts a `winit` touch phase into an overlay touch phase for HUD dispatching.
+#[inline]
+#[must_use]
+pub const fn to_overlay_touch_phase(phase: winit::event::TouchPhase) -> ae_ui::OverlayTouchPhase {
+    match phase {
+        winit::event::TouchPhase::Started => ae_ui::OverlayTouchPhase::Started,
+        winit::event::TouchPhase::Moved => ae_ui::OverlayTouchPhase::Moved,
+        winit::event::TouchPhase::Ended => ae_ui::OverlayTouchPhase::Ended,
+        winit::event::TouchPhase::Cancelled => ae_ui::OverlayTouchPhase::Cancelled,
+    }
+}
+
+/// Converts a `winit` touch phase into a `MultiTouchGestureRecognizer` contact phase.
+#[inline]
+#[must_use]
+pub const fn to_gesture_touch_phase(phase: winit::event::TouchPhase) -> ae_ui::flow::UiTouchPhase {
+    match phase {
+        winit::event::TouchPhase::Started => ae_ui::flow::UiTouchPhase::Down,
+        winit::event::TouchPhase::Moved => ae_ui::flow::UiTouchPhase::Move,
+        winit::event::TouchPhase::Ended => ae_ui::flow::UiTouchPhase::Up,
+        winit::event::TouchPhase::Cancelled => ae_ui::flow::UiTouchPhase::Cancel,
+    }
+}
+
+/// Maps a [`ae_ui::core::UiCursorShape`] descriptor onto a native `winit::window::CursorIcon`.
+#[inline]
+#[must_use]
+pub const fn map_ui_cursor_icon(shape: ae_ui::core::UiCursorShape) -> winit::window::CursorIcon {
+    use ae_ui::core::UiCursorShape;
+    use winit::window::CursorIcon;
+    match shape {
+        UiCursorShape::Default | UiCursorShape::Custom(_) => CursorIcon::Default,
+        UiCursorShape::Pointer => CursorIcon::Pointer,
+        UiCursorShape::Text => CursorIcon::Text,
+        UiCursorShape::ResizeHorizontal => CursorIcon::EwResize,
+        UiCursorShape::ResizeVertical => CursorIcon::NsResize,
+        UiCursorShape::ResizeDiagonal => CursorIcon::NwseResize,
+        UiCursorShape::Grab => CursorIcon::Grab,
+        UiCursorShape::Grabbing => CursorIcon::Grabbing,
+        UiCursorShape::Crosshair => CursorIcon::Crosshair,
+        UiCursorShape::NotAllowed => CursorIcon::NotAllowed,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

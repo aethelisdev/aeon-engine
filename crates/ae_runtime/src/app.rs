@@ -18,11 +18,11 @@ use ae_physics::PhysicsWorld;
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::{OverlayRenderer, RenderFrameParams, RenderOptions, RenderState};
 use ae_time::FramePacer;
-use ae_ui::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
+use ae_ui::{RuntimeHudOverlay, RuntimePauseAction};
 use std::collections::HashSet;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
-use winit::event::{DeviceEvent, ElementState, TouchPhase, WindowEvent};
+use winit::event::{DeviceEvent, ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
@@ -245,6 +245,14 @@ impl RuntimeSession {
         }
 
         self.render_frame();
+        let _ = self.sim.ui_runtime.interaction.drain_ime_events(
+            &mut self.core.world,
+            &mut self.sim.ui_runtime.pending_ime_events,
+            &mut self.ui_platform.clipboard,
+            &mut self.sim.ui_runtime.feedback_queue,
+        );
+        self.window
+            .set_cursor_visible(self.sim.ui_runtime.interaction.cursor_visible());
         let _ = self.ui_platform.flush(&mut self.sim.audio_manager);
         self.sim.flush_script_logs_to_log();
         self.core.input.end_frame();
@@ -581,9 +589,11 @@ impl ApplicationHandler for DesktopPlayerApp {
                     position.y,
                     is_paused,
                 );
-                session.window.set_cursor(map_ui_cursor_icon(
-                    session.hud_overlay.unified_ui_mut().active_cursor().shape,
-                ));
+                session
+                    .window
+                    .set_cursor(crate::platform_bridge::map_ui_cursor_icon(
+                        session.hud_overlay.unified_ui_mut().active_cursor().shape,
+                    ));
                 session
                     .core
                     .input
@@ -596,11 +606,16 @@ impl ApplicationHandler for DesktopPlayerApp {
                     .core
                     .input
                     .set_touch_viewport(size.width, size.height, scale);
+                session.sim.ui_runtime.interaction.process_touch(
+                    crate::platform_bridge::to_gesture_touch_phase(touch.phase),
+                    touch.id,
+                    [touch.location.x as f32, touch.location.y as f32],
+                );
                 let consumed_ui = session
                     .hud_overlay
                     .handle_runtime_touch_event(
                         &session.core.world,
-                        to_overlay_touch_phase(touch.phase),
+                        crate::platform_bridge::to_overlay_touch_phase(touch.phase),
                         touch.id,
                         touch.location.x,
                         touch.location.y,
@@ -751,32 +766,4 @@ pub fn run_android_player(
     event_loop
         .run_app(&mut app)
         .map_err(|e| format!("Android EventLoop error: {e}"))
-}
-
-#[inline]
-const fn to_overlay_touch_phase(phase: TouchPhase) -> OverlayTouchPhase {
-    match phase {
-        TouchPhase::Started => OverlayTouchPhase::Started,
-        TouchPhase::Moved => OverlayTouchPhase::Moved,
-        TouchPhase::Ended => OverlayTouchPhase::Ended,
-        TouchPhase::Cancelled => OverlayTouchPhase::Cancelled,
-    }
-}
-
-#[inline]
-const fn map_ui_cursor_icon(shape: ae_ui::core::UiCursorShape) -> winit::window::CursorIcon {
-    use ae_ui::core::UiCursorShape;
-    use winit::window::CursorIcon;
-    match shape {
-        UiCursorShape::Default | UiCursorShape::Custom(_) => CursorIcon::Default,
-        UiCursorShape::Pointer => CursorIcon::Pointer,
-        UiCursorShape::Text => CursorIcon::Text,
-        UiCursorShape::ResizeHorizontal => CursorIcon::EwResize,
-        UiCursorShape::ResizeVertical => CursorIcon::NsResize,
-        UiCursorShape::ResizeDiagonal => CursorIcon::NwseResize,
-        UiCursorShape::Grab => CursorIcon::Grab,
-        UiCursorShape::Grabbing => CursorIcon::Grabbing,
-        UiCursorShape::Crosshair => CursorIcon::Crosshair,
-        UiCursorShape::NotAllowed => CursorIcon::NotAllowed,
-    }
 }
