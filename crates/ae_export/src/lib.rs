@@ -5,12 +5,14 @@
 //! `Intermediate/` asset cooking, `16`-byte aligned `.aepak` packaging, and Linux/Windows
 //! `ae_runtime` bundle generation.
 
+pub mod budget;
 pub mod cooker;
 pub mod dependency_graph;
 pub mod error;
 pub mod pipeline;
 pub mod targets;
 
+pub use budget::{BuildSizeBudget, BuildSizeReport, PakEntryBudgetRole};
 pub use cooker::{CookCompressionProfile, CookSummary, cook_and_pack_project};
 pub use dependency_graph::{
     DependencyGraph, DiscoveredAsset, DiscoveredWorld, ExportProjectManifest,

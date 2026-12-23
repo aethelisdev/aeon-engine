@@ -80,6 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         output_dir,
         build_binary,
         workspace_root: None,
+        budget: None,
     };
 
     let outcome = run_export_pipeline(&req, |prog| {

@@ -14,6 +14,7 @@ ae_world = { workspace = true }
 ae_texture = { path = "../ae_texture" }
 ae_audio = { path = "../ae_audio" }
 ae_mesh = { workspace = true }
+ae-ui-core = { workspace = true }
 bytemuck = { workspace = true }
 rayon = "1.12.0"
 serde = { workspace = true }

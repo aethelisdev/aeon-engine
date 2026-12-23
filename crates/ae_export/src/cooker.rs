@@ -4,18 +4,20 @@
 //! Parallel asset cooking (`CookedMesh`, `CookedTexture`, `CookedAudio`), platform-keyed
 //! `Intermediate/<target>/` caching, and `16`-byte aligned `.aepak` archive construction.
 
+use crate::budget::{BuildSizeBudget, BuildSizeReport, PakEntryBudgetRole};
 use crate::dependency_graph::{DependencyGraph, DiscoveredAsset};
 use crate::error::{ExportError, ExportResult};
 use ae_audio::audio_manager::decode_audio_bytes_to_cooked;
 use ae_mesh::{ParsedModelData, SubmeshAlphaMode, Vertex, parse_gltf_bytes};
 use ae_texture::loader::{cpu_texture_to_cooked, parse_texture_bytes};
 use ae_texture::{ColorSpace, CpuTextureData, find_astcenc_executable, try_encode_astc4x4_via_cli};
+use ae_ui_core::alpha_mask::CpuAlphaHitMask;
 use ae_world::{
     AlignedBuffer, AssetGuid, AssetKind, CookedAlphaMode, CookedMesh, CookedMipLevel,
     CookedSubmesh, CookedTexture, CookedTextureFormat, PakBuilder, PakCodec,
-    ProjectWorkspaceLayout, TargetTextureProfile, compute_asset_content_hash,
-    decode_script_data_auto, encode_script_data_binary, read_cached_cook_bytes,
-    write_cached_cook_bytes,
+    ProjectWorkspaceLayout, TargetTextureProfile, asset_guid_from_virtual_path,
+    compute_asset_content_hash, decode_script_data_auto, encode_script_data_binary,
+    read_cached_cook_bytes, write_cached_cook_bytes,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -43,6 +45,9 @@ impl CookCompressionProfile {
     }
 }
 
+/// Default normalized alpha threshold used when baking opt-in `.hitmask` blobs offline.
+const DEFAULT_ALPHA_HIT_MASK_THRESHOLD: f32 = 0.5;
+
 /// Quantitative metrics summarizing an incremental cook and pack execution.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CookSummary {
@@ -54,58 +59,88 @@ pub struct CookSummary {
     pub cooked_fresh: usize,
     /// Non-cooked assets (shaders, prefabs, world files) packed directly.
     pub raw_copied: usize,
+    /// Number of opt-in 1-bit `.hitmask` companions baked or reused from cache.
+    pub hit_masks_baked: usize,
     /// Final written `game.aepak` archive size in bytes.
     pub pak_bytes: u64,
+    /// Measured byte breakdown across budget categories.
+    pub size_report: BuildSizeReport,
 }
 
+struct CookCounters {
+    cache_hits: AtomicUsize,
+    cooked_fresh: AtomicUsize,
+    raw_copied: AtomicUsize,
+    hit_masks_baked: AtomicUsize,
+}
+
+impl CookCounters {
+    const fn new() -> Self {
+        Self {
+            cache_hits: AtomicUsize::new(0),
+            cooked_fresh: AtomicUsize::new(0),
+            raw_copied: AtomicUsize::new(0),
+            hit_masks_baked: AtomicUsize::new(0),
+        }
+    }
+}
+
+struct CookContext<'a> {
+    intermediate_dir: &'a Path,
+    profile: TargetTextureProfile,
+    codec: PakCodec,
+    counters: &'a CookCounters,
+}
 struct PreparedPakEntry {
     guid: AssetGuid,
     virtual_path: String,
     kind: AssetKind,
+    role: PakEntryBudgetRole,
     codec: PakCodec,
     bytes: Vec<u8>,
 }
 
 /// Incrementally cooks all discovered assets in parallel via `rayon`, reusing valid
-/// `Intermediate/<target>/` cache blobs, and packs worlds, chunks, and project manifest into
-/// a `16`-byte aligned `game.aepak` archive at `pak_output_path`.
+/// `Intermediate/<target>/` cache blobs, baking opt-in `.hitmask` companions for textures marked
+/// with `generate_alpha_hit_mask`, enforcing optional [`BuildSizeBudget`] ceilings, and packing
+/// everything into a `16`-byte aligned `game.aepak` archive at `pak_output_path`.
 ///
 /// # Errors
-/// Returns [`ExportError`] if any asset fails to read/decode or archive writing fails.
+/// Returns [`ExportError`] if any asset fails to read/decode, archive writing fails, or any
+/// configured [`BuildSizeBudget`] limit is exceeded (without overwriting `pak_output_path`).
 pub fn cook_and_pack_project(
     graph: &DependencyGraph,
     pak_output_path: &Path,
     profile: TargetTextureProfile,
     compression: CookCompressionProfile,
+    budget: Option<&BuildSizeBudget>,
     progress: &mut dyn FnMut(f32, &str),
 ) -> ExportResult<CookSummary> {
     let layout = ProjectWorkspaceLayout::new(&graph.project_root);
     let intermediate_dir = layout.intermediate_dir();
-    let cache_hits = AtomicUsize::new(0);
-    let cooked_fresh = AtomicUsize::new(0);
-    let raw_copied = AtomicUsize::new(0);
+    let counters = CookCounters::new();
     let codec = compression.to_pak_codec();
+    let ctx = CookContext {
+        intermediate_dir: &intermediate_dir,
+        profile,
+        codec,
+        counters: &counters,
+    };
 
     progress(0.15, "Cooking project assets in parallel...");
 
     let prepared_assets: Vec<PreparedPakEntry> = graph
         .assets
         .par_iter()
-        .map(|asset| {
-            cook_single_asset(
-                asset,
-                &intermediate_dir,
-                profile,
-                codec,
-                &cache_hits,
-                &cooked_fresh,
-                &raw_copied,
-            )
-        })
-        .collect::<ExportResult<Vec<_>>>()?;
+        .map(|asset| cook_single_asset(asset, &ctx))
+        .collect::<ExportResult<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
 
     progress(0.75, "Packing 16-byte aligned game.aepak...");
 
+    let mut size_report = BuildSizeReport::default();
     let mut builder = PakBuilder::new();
     builder.add_asset(
         "aeon_project.json",
@@ -124,6 +159,7 @@ pub fn cook_and_pack_project(
     }
 
     for entry in prepared_assets {
+        size_report.record_entry(entry.kind, entry.role, entry.bytes.len() as u64);
         builder.add_asset_with_guid(
             entry.guid,
             &entry.virtual_path,
@@ -141,66 +177,136 @@ pub fn cook_and_pack_project(
 
     let tmp_pak = pak_output_path.with_extension("aepak.tmp");
     builder.write_to_file(&tmp_pak)?;
-    std::fs::rename(&tmp_pak, pak_output_path)?;
-    let pak_bytes = std::fs::metadata(pak_output_path)?.len();
+    let pak_bytes = std::fs::metadata(&tmp_pak)?.len();
+    size_report.total_pak_bytes = pak_bytes;
 
+    if let Some(policy) = budget
+        && let Err(err) = policy.validate(&size_report)
+    {
+        let _ = std::fs::remove_file(&tmp_pak);
+        return Err(err);
+    }
+
+    std::fs::rename(&tmp_pak, pak_output_path)?;
     progress(1.0, "Packed game.aepak successfully.");
 
     Ok(CookSummary {
         total_assets: graph.assets.len(),
-        cache_hits: cache_hits.load(Ordering::Relaxed),
-        cooked_fresh: cooked_fresh.load(Ordering::Relaxed),
-        raw_copied: raw_copied.load(Ordering::Relaxed),
+        cache_hits: counters.cache_hits.load(Ordering::Relaxed),
+        cooked_fresh: counters.cooked_fresh.load(Ordering::Relaxed),
+        raw_copied: counters.raw_copied.load(Ordering::Relaxed),
+        hit_masks_baked: counters.hit_masks_baked.load(Ordering::Relaxed),
         pak_bytes,
+        size_report,
     })
 }
 
 fn cook_single_asset(
     asset: &DiscoveredAsset,
-    intermediate_dir: &Path,
-    profile: TargetTextureProfile,
-    codec: PakCodec,
-    cache_hits: &AtomicUsize,
-    cooked_fresh: &AtomicUsize,
-    raw_copied: &AtomicUsize,
-) -> ExportResult<PreparedPakEntry> {
+    ctx: &CookContext<'_>,
+) -> ExportResult<Vec<PreparedPakEntry>> {
     let raw_bytes = std::fs::read(&asset.disk_path)?;
     let content_hash = compute_asset_content_hash(&raw_bytes);
+
+    let hit_mask_bytes = if asset.kind == AssetKind::Texture && asset.generate_alpha_hit_mask {
+        Some(load_or_bake_hit_mask(
+            asset,
+            &raw_bytes,
+            content_hash,
+            ctx.intermediate_dir,
+            ctx.profile,
+        )?)
+    } else {
+        None
+    };
 
     let (final_bytes, entry_codec) = match cook_ext_for_kind(asset.kind) {
         Some(ext) => {
             let pak_codec = match asset.kind {
                 // Binary ScriptData envelopes do not pre-compress sections; allow .aepak block LZ4.
-                AssetKind::ScriptData => codec,
+                AssetKind::ScriptData => ctx.codec,
                 // Mesh/texture/audio cooked blobs already use internal LZ4 compression.
                 _ => PakCodec::Raw,
             };
             if let Some(cached) =
-                read_cached_cook_bytes(intermediate_dir, profile, content_hash, ext)
+                read_cached_cook_bytes(ctx.intermediate_dir, ctx.profile, content_hash, ext)
             {
-                cache_hits.fetch_add(1, Ordering::Relaxed);
+                ctx.counters.cache_hits.fetch_add(1, Ordering::Relaxed);
                 (cached, pak_codec)
             } else {
-                let cooked = encode_cooked_asset(asset, &raw_bytes, profile)?;
-                let _ =
-                    write_cached_cook_bytes(intermediate_dir, profile, content_hash, ext, &cooked)?;
-                cooked_fresh.fetch_add(1, Ordering::Relaxed);
+                let cooked = encode_cooked_asset(asset, &raw_bytes, ctx.profile)?;
+                let _ = write_cached_cook_bytes(
+                    ctx.intermediate_dir,
+                    ctx.profile,
+                    content_hash,
+                    ext,
+                    &cooked,
+                )?;
+                ctx.counters.cooked_fresh.fetch_add(1, Ordering::Relaxed);
                 (cooked, pak_codec)
             }
         }
         None => {
-            raw_copied.fetch_add(1, Ordering::Relaxed);
-            (raw_bytes, codec)
+            ctx.counters.raw_copied.fetch_add(1, Ordering::Relaxed);
+            (raw_bytes, ctx.codec)
         }
     };
 
-    Ok(PreparedPakEntry {
+    let mut entries = vec![PreparedPakEntry {
         guid: asset.guid,
         virtual_path: asset.virtual_path.clone(),
         kind: asset.kind,
+        role: PakEntryBudgetRole::Standard,
         codec: entry_codec,
         bytes: final_bytes,
-    })
+    }];
+
+    if let Some(mask_bytes) = hit_mask_bytes {
+        ctx.counters.hit_masks_baked.fetch_add(1, Ordering::Relaxed);
+        let mask_path = CpuAlphaHitMask::companion_virtual_path(&asset.virtual_path);
+        entries.push(PreparedPakEntry {
+            guid: asset_guid_from_virtual_path(&mask_path),
+            virtual_path: mask_path,
+            kind: AssetKind::Unknown,
+            role: PakEntryBudgetRole::HitMask,
+            codec: PakCodec::Lz4Block,
+            bytes: mask_bytes,
+        });
+    }
+
+    Ok(entries)
+}
+
+fn load_or_bake_hit_mask(
+    asset: &DiscoveredAsset,
+    raw_bytes: &[u8],
+    content_hash: u64,
+    intermediate_dir: &Path,
+    profile: TargetTextureProfile,
+) -> ExportResult<Vec<u8>> {
+    if let Some(cached) = read_cached_cook_bytes(intermediate_dir, profile, content_hash, "hitmask")
+    {
+        return Ok(cached);
+    }
+    let cpu = parse_texture_bytes(raw_bytes, &asset.virtual_path, ColorSpace::Srgb).map_err(
+        |reason| ExportError::AssetCookFailed {
+            asset: asset.virtual_path.clone(),
+            reason,
+        },
+    )?;
+    let mask = CpuAlphaHitMask::from_rgba8(
+        cpu.width,
+        cpu.height,
+        &cpu.bytes,
+        DEFAULT_ALPHA_HIT_MASK_THRESHOLD,
+    )
+    .ok_or_else(|| ExportError::AssetCookFailed {
+        asset: asset.virtual_path.clone(),
+        reason: "Failed to build 1-bit CPU alpha hit mask from texture".to_string(),
+    })?;
+    let encoded = mask.encode_binary();
+    let _ = write_cached_cook_bytes(intermediate_dir, profile, content_hash, "hitmask", &encoded)?;
+    Ok(encoded)
 }
 
 const fn cook_ext_for_kind(kind: AssetKind) -> Option<&'static str> {
@@ -420,6 +526,7 @@ mod tests {
             &pak_path,
             TargetTextureProfile::Desktop,
             CookCompressionProfile::FastLz4,
+            None,
             &mut |_, _| {},
         )
         .expect("first cook");
@@ -433,6 +540,7 @@ mod tests {
             &pak_path,
             TargetTextureProfile::Desktop,
             CookCompressionProfile::FastLz4,
+            None,
             &mut |_, _| {},
         )
         .expect("second cook");

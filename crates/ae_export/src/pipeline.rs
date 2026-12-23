@@ -4,6 +4,7 @@
 //! High-level export orchestrator coordinating preflight checks, dependency scanning,
 //! parallel cooking/packing, standalone runtime compilation, and live progress streaming.
 
+use crate::budget::BuildSizeBudget;
 use crate::cooker::{CookCompressionProfile, CookSummary, cook_and_pack_project};
 use crate::dependency_graph::collect_project_dependencies;
 use crate::error::{ExportError, ExportResult};
@@ -73,6 +74,8 @@ pub struct ExportRequest {
     pub build_binary: bool,
     /// Optional workspace root containing `Cargo.toml` (defaults to current working directory).
     pub workspace_root: Option<PathBuf>,
+    /// Optional build size budget policy failing the export if `game.aepak` exceeds limits.
+    pub budget: Option<BuildSizeBudget>,
 }
 
 /// Final artifact summary produced by a successful [`run_export_pipeline`] execution.
@@ -130,6 +133,7 @@ pub fn run_export_pipeline(
         &pak_path,
         req.target.texture_profile(),
         req.compression,
+        req.budget.as_ref(),
         &mut |cook_frac, msg| {
             progress_cb(ExportProgress {
                 stage: ExportStage::CookingAndPacking,
@@ -290,6 +294,7 @@ mod tests {
             output_dir: linux_out.clone(),
             build_binary: false,
             workspace_root: None,
+            budget: None,
         };
         let mut stages = Vec::new();
         let outcome = run_export_pipeline(&linux_req, |p| stages.push(p.stage))
@@ -422,6 +427,7 @@ mod tests {
                 output_dir: out_dir,
                 build_binary: false,
                 workspace_root: None,
+                budget: None,
             },
             |_| {},
         )

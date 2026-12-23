@@ -62,6 +62,8 @@ pub struct DiscoveredAsset {
     pub disk_path: PathBuf,
     /// Semantic asset kind driving the cooker pipeline.
     pub kind: AssetKind,
+    /// Opt-in flag copied from `.aemeta` instructing texture cooking to emit a 1-bit `.hitmask`.
+    pub generate_alpha_hit_mask: bool,
 }
 
 /// Complete dependency closure discovered for a project export run.
@@ -192,9 +194,13 @@ pub fn collect_project_dependencies(
             if !seen_paths.insert(canonical_virt.clone()) {
                 continue;
             }
-            let guid = read_companion_guid(&disk_path)
+            let meta = read_companion_meta(&disk_path);
+            let guid = meta
+                .as_ref()
+                .map(|m| m.guid)
                 .or(hinted_guid)
                 .unwrap_or_else(|| asset_guid_from_virtual_path(&canonical_virt));
+            let generate_alpha_hit_mask = meta.is_some_and(|m| m.generate_alpha_hit_mask);
             let resolved_kind = if kind == AssetKind::Unknown {
                 classify_asset_extension(&disk_path)
             } else {
@@ -205,6 +211,7 @@ pub fn collect_project_dependencies(
                 virtual_path: canonical_virt,
                 disk_path,
                 kind: resolved_kind,
+                generate_alpha_hit_mask,
             });
         } else {
             warnings.push(format!(
@@ -220,6 +227,7 @@ pub fn collect_project_dependencies(
             virtual_path: "Config/input.json".to_string(),
             disk_path: input_config_path,
             kind: AssetKind::Unknown,
+            generate_alpha_hit_mask: false,
         });
     }
 
@@ -472,10 +480,10 @@ fn resolve_asset_disk_path(
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn read_companion_guid(asset_disk_path: &Path) -> Option<AssetGuid> {
+fn read_companion_meta(asset_disk_path: &Path) -> Option<AssetMeta> {
     let meta_path = AssetMeta::companion_path(asset_disk_path);
     let bytes = std::fs::read(meta_path).ok()?;
-    AssetMeta::decode(&bytes).ok().map(|m| m.guid)
+    AssetMeta::decode(&bytes).ok()
 }
 
 /// Infers semantic [`AssetKind`] from file extension when world metadata omitted the kind.

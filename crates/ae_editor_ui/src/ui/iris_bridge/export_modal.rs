@@ -185,6 +185,7 @@ pub fn render_export_project_modal(
                         output_dir: PathBuf::from(state.output_dir.trim()),
                         build_binary: state.build_binary,
                         workspace_root: None,
+                        budget: None,
                     }));
                 }
             })

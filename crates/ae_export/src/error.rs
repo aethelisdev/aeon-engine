@@ -37,6 +37,19 @@ pub enum ExportError {
         /// Underlying decoder or encoder diagnostic.
         reason: String,
     },
+
+    /// Cooked `.aepak` archive or asset category exceeded its configured [`crate::BuildSizeBudget`].
+    #[error(
+        "Build size budget exceeded for '{category}': {actual_bytes} bytes > limit {limit_bytes} bytes"
+    )]
+    BudgetExceeded {
+        /// Budget category name (e.g. `"total_pak"`, `"textures"`, `"hit_masks"`).
+        category: String,
+        /// Measured byte count in the cooked archive.
+        actual_bytes: u64,
+        /// Configured maximum allowed byte count.
+        limit_bytes: u64,
+    },
 }
 
 /// Convenience `Result` alias for `ae_export` operations.

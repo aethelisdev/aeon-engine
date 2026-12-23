@@ -518,6 +518,7 @@ pub fn run_project_export(
         output_dir: PathBuf::from(&spec.output_dir),
         build_binary: spec.build_binary,
         workspace_root: None,
+        budget: None,
     };
 
     let outcome =

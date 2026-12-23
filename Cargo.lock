@@ -434,6 +434,7 @@ dependencies = [
 name = "ae_export"
 version = "0.1.0"
 dependencies = [
+ "ae-ui-core",
  "ae_audio",
  "ae_mesh",
  "ae_plugin_api",
