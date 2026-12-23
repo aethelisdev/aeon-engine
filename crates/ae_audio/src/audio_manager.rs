@@ -7,6 +7,7 @@ use crate::channels::{
 };
 use crate::components::{AudioListener, AudioSource};
 use crate::spatial::SpatialAudioMath;
+use crate::subtitle_player::SubtitleSyncPlayer;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::Position;
 use ae_world::{COOKED_AUDIO_MAGIC, CookedAudio, VfsProvider};
@@ -32,6 +33,8 @@ pub struct AudioManager {
     vfs: Option<Arc<dyn VfsProvider>>,
     master_volume: f32,
     is_muted: bool,
+    /// Real-time subtitle/closed-caption playback clock synced with [`Self::update`].
+    pub subtitles: SubtitleSyncPlayer,
 }
 
 const MAX_CONCURRENT_ONE_SHOTS: usize = 32;
@@ -59,6 +62,7 @@ impl AudioManager {
             vfs: None,
             master_volume: 1.0,
             is_muted: false,
+            subtitles: SubtitleSyncPlayer::new(),
         }
     }
 
@@ -105,6 +109,7 @@ impl AudioManager {
             vfs: None,
             master_volume: 1.0,
             is_muted: false,
+            subtitles: SubtitleSyncPlayer::new(),
         }
     }
 
@@ -452,6 +457,16 @@ impl AudioManager {
         }
     }
 
+    /// Advances the active [`SubtitleSyncPlayer`] clock by `dt_sec` and returns active cue count.
+    pub fn step_subtitles(&mut self, dt_sec: f32) -> usize {
+        self.subtitles.step(dt_sec)
+    }
+
+    /// Iterates currently active subtitle cues synchronized with audio playback time.
+    pub fn active_subtitle_cues(&self) -> impl Iterator<Item = &crate::subtitles::SubtitleCue> {
+        self.subtitles.active_cues()
+    }
+
     /// Per-frame 3D Spatial Audio and ECS update loop.
     ///
     /// Iterates active `AudioSource` entities, queries `AudioListener` ear position,
@@ -466,6 +481,7 @@ impl AudioManager {
     ) {
         // --- MODULE ISOLATION: Pause all hardware audio sinks if disabled ---
         if !is_audio_enabled || self.is_muted {
+            self.subtitles.set_paused(true);
             for (sink, _) in self.sinks.values() {
                 sink.pause();
             }
@@ -476,6 +492,7 @@ impl AudioManager {
             self.one_shot_sinks.retain(|sink| !sink.empty());
             return;
         }
+        self.subtitles.set_paused(false);
 
         // Unpause any paused sinks when re-enabled
         for (sink, _) in self.sinks.values() {

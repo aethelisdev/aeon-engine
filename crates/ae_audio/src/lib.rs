@@ -11,6 +11,7 @@ pub mod audio_manager;
 pub mod channels;
 pub mod components;
 pub mod spatial;
+pub mod subtitle_player;
 pub mod subtitles;
 
 pub use audio_manager::AudioManager;
@@ -18,6 +19,7 @@ pub use channels::audio_channel_id;
 pub use components::{AudioListener, AudioSource};
 pub use glam::Vec3;
 pub use spatial::SpatialAudioMath;
+pub use subtitle_player::SubtitleSyncPlayer;
 pub use subtitles::{SubtitleCue, SubtitleTrack};
 
 #[cfg(test)]
