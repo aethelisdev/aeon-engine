@@ -371,8 +371,17 @@ pub(crate) fn active_stencil_draw_op(ctx: &StreamBuildContext<'_, '_>) -> UiSten
 }
 
 pub(crate) fn flush_pass_slice(ctx: &mut StreamBuildContext<'_, '_>) {
-    let end = ctx.out_plan.batches.len();
-    if end > ctx.active_slice_start {
+    let raw_end = ctx.out_plan.batches.len();
+    if raw_end > ctx.active_slice_start {
+        super::parallel_paint::coalesce_draw_batches_into(
+            &ctx.out_plan.batches[ctx.active_slice_start..raw_end],
+            &mut ctx.scratch.coalesce_buf,
+        );
+        ctx.out_plan.batches.truncate(ctx.active_slice_start);
+        ctx.out_plan
+            .batches
+            .extend_from_slice(&ctx.scratch.coalesce_buf);
+        let end = ctx.out_plan.batches.len();
         let slice_uses_stencil = ctx.active_slice_uses_stencil
             || ctx.out_plan.batches[ctx.active_slice_start..end]
                 .iter()

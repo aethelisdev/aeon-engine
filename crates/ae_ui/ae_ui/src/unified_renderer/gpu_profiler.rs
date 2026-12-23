@@ -137,6 +137,50 @@ impl UiGpuTimestampProfiler {
     }
 }
 
+/// Cohesive per-renderer state tracking GPU timestamps, per-frame atlas eviction deltas,
+/// VRAM footprint estimates, and [`UiBudgetWarning`] diagnostics.
+pub(crate) struct UiFrameBudgetTracker {
+    pub(crate) profiler: UiGpuTimestampProfiler,
+    pub(crate) warnings: Vec<UiBudgetWarning>,
+    pub(crate) last_vram_bytes: u64,
+    prev_atlas_evictions: u64,
+}
+
+impl UiFrameBudgetTracker {
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self {
+            profiler: UiGpuTimestampProfiler::new(device, queue, DEFAULT_MAX_PROFILED_PASSES),
+            warnings: Vec::new(),
+            last_vram_bytes: 0,
+            prev_atlas_evictions: 0,
+        }
+    }
+
+    pub(crate) fn evaluate_frame(
+        &mut self,
+        tier: UiQualityTier,
+        draw_calls: u32,
+        total_atlas_evictions: u64,
+        vram_bytes: u64,
+    ) {
+        let delta_evictions = total_atlas_evictions.saturating_sub(self.prev_atlas_evictions);
+        self.prev_atlas_evictions = total_atlas_evictions;
+        self.last_vram_bytes = vram_bytes;
+        let sample = UiBudgetFrameSample {
+            tier,
+            gpu_frame_ms: 0.0,
+            draw_calls,
+            atlas_evictions: delta_evictions.min(u64::from(u32::MAX)) as u32,
+            vram_bytes,
+        };
+        let thresholds = UiBudgetThresholds::default_for(tier);
+        self.warnings = evaluate_ui_budget(&sample, &thresholds);
+        for warning in &self.warnings {
+            log::warn!("UI budget warning: {}", warning.message);
+        }
+    }
+}
+
 /// Frame budget ceilings enforced for one [`UiQualityTier`].
 ///
 /// Reuses [`UiQualityProfile::screen_preload_vram_budget_bytes`] so VRAM limits live in one

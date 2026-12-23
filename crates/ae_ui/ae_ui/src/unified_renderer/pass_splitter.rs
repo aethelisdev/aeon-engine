@@ -45,6 +45,7 @@ pub struct UiPlanScratch {
     pub(crate) sdf_masks: Vec<SdfMaskSlot>,
     pub(crate) stencil_stack: Vec<StencilMaskFrame>,
     pub(crate) opaque_rects_since_capture: Vec<UiRect>,
+    pub(crate) coalesce_buf: Vec<UiDrawBatch>,
 }
 
 /// Configuration controlling pass-plan compilation over a [`UiFrameSnapshot`].

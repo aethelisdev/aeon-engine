@@ -8,9 +8,11 @@ use super::backdrop_blur::UiBackdropBlurHost;
 use super::gpu_helpers::build_depth_stencil_attachment;
 use super::layer_composite::LayerCompositeHost;
 use super::mask_stack::UiStencilBatchOp;
+use super::paint_effects::{PaintBatchExec, PaintEffectsHost, UiPaintDraw};
 use super::pass_plan::{UiDrawBatch, UiPassPlan, UiPassSlice};
 use super::pipeline::{StencilSurface, UiPipelineVariant, UiShaderPipelines};
 use super::retained_layer::RetainedLayerCache;
+use super::shader_effect::{ShaderEffectExec, ShaderEffectHost, UiShaderEffectJob};
 use super::texture_registry::UiTextureRegistry;
 
 /// Borrowed GPU resources used while encoding a single [`UiPassSlice`].
@@ -210,4 +212,153 @@ const fn select_batch_variant(
     } else {
         (UiPipelineVariant::Overlay, None)
     }
+}
+
+/// Shared framebuffer and layer targets passed to step encoding helpers.
+pub(crate) struct StepEncodeEnv<'a> {
+    pub(crate) color_format: wgpu::TextureFormat,
+    pub(crate) target_size: [u32; 2],
+    pub(crate) main_view: &'a wgpu::TextureView,
+    pub(crate) main_clear: Option<wgpu::Color>,
+    pub(crate) depth_view: Option<&'a wgpu::TextureView>,
+    pub(crate) stencil_view: Option<&'a wgpu::TextureView>,
+    pub(crate) layer_composite: &'a LayerCompositeHost,
+    pub(crate) retained_cache: &'a RetainedLayerCache,
+    pub(crate) textures: &'a UiTextureRegistry,
+    pub(crate) paint_effects: &'a PaintEffectsHost,
+    pub(crate) shader_effect: &'a ShaderEffectHost,
+    pub(crate) layer_cleared: &'a mut [bool],
+    pub(crate) main_cleared: &'a mut bool,
+}
+
+/// Encodes one contiguous analytical gradient/shadow/glow `PaintBatch` step.
+pub(crate) fn encode_paint_batch_on_env(
+    encoder: &mut wgpu::CommandEncoder,
+    draws: &[UiPaintDraw],
+    env: &mut StepEncodeEnv<'_>,
+) {
+    let Some(first) = draws.first() else {
+        return;
+    };
+    let Some((dst_view, dst_clear)) = resolve_step_target(
+        first.target_layer_id,
+        env.layer_composite,
+        env.retained_cache,
+        env.layer_cleared,
+        env.main_view,
+        env.main_clear,
+        env.main_cleared,
+    ) else {
+        return;
+    };
+    let color_load = dst_clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
+    let resolve_bg = |tex_idx: u32| env.textures.bind_group(tex_idx);
+    env.paint_effects.execute_batch(
+        encoder,
+        &PaintBatchExec {
+            color_format: env.color_format,
+            dst_view,
+            color_load,
+            depth_view: env.depth_view,
+            stencil_view: env.stencil_view,
+            full_extent: env.target_size,
+            draws,
+            resolve_texture_bg: &resolve_bg,
+        },
+    );
+}
+
+/// Encodes one parametric isolated `ShaderEffect` post-processing step.
+pub(crate) fn encode_shader_effect_on_env(
+    encoder: &mut wgpu::CommandEncoder,
+    job_index: usize,
+    job: &UiShaderEffectJob,
+    env: &mut StepEncodeEnv<'_>,
+) {
+    let Some(src_bg) = env
+        .retained_cache
+        .bind_group_for_layer(job.source_layer_id)
+        .or_else(|| env.layer_composite.layer_bind_group(job.source_layer_id))
+    else {
+        return;
+    };
+    let Some((dst_view, dst_clear)) = resolve_step_target(
+        job.dst_layer_id,
+        env.layer_composite,
+        env.retained_cache,
+        env.layer_cleared,
+        env.main_view,
+        env.main_clear,
+        env.main_cleared,
+    ) else {
+        return;
+    };
+    env.shader_effect.execute_job(
+        encoder,
+        &ShaderEffectExec {
+            color_format: env.color_format,
+            job_index,
+            job,
+            src_bg,
+            dst_view,
+            dst_clear,
+            stencil_view: env.stencil_view,
+        },
+    );
+}
+
+/// Parameters for encoding shared Dual-Kawase backdrop capture passes.
+pub(crate) struct BackdropCaptureArgs<'a> {
+    pub(crate) color_texture: Option<&'a wgpu::Texture>,
+    pub(crate) color_format: wgpu::TextureFormat,
+    pub(crate) layer_id: Option<usize>,
+    pub(crate) cap_id: usize,
+    pub(crate) downsample_iters: u32,
+}
+
+/// Encodes shared Dual-Kawase backdrop capture passes for an active layer or main color texture.
+pub(crate) fn encode_backdrop_capture_helper(
+    encoder: &mut wgpu::CommandEncoder,
+    backdrop_blur: &UiBackdropBlurHost,
+    layer_composite: &LayerCompositeHost,
+    args: BackdropCaptureArgs<'_>,
+) {
+    let src_tex = args
+        .layer_id
+        .and_then(|id| layer_composite.layer_texture(id))
+        .or(args.color_texture);
+    if let Some(src_tex) = src_tex {
+        backdrop_blur.encode_capture_passes(
+            encoder,
+            src_tex,
+            args.color_format,
+            args.cap_id,
+            args.downsample_iters,
+        );
+    }
+}
+
+/// Clears a render-pass color attachment without drawing geometry.
+pub(crate) fn clear_target_only(
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    clear: wgpu::Color,
+    label: &str,
+) {
+    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
 }

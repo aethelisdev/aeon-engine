@@ -16,10 +16,11 @@ use super::backdrop_blur::UiBackdropBlurHost;
 use super::frame_snapshot::UiFrameSnapshot;
 use super::glyph_cache::{UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats};
 use super::gpu_helpers::{UniformTableTarget, upload_dynamic_slice, upload_uniform_table};
+use super::gpu_profiler::{UiBudgetWarning, UiFrameBudgetTracker, UiGpuTimestampProfiler};
 use super::layer_composite::{
     LayerCompositeExec, LayerCompositeHost, LayerCompositePrepareSpec, UiCompositeSource,
 };
-use super::paint_effects::{PaintBatchExec, PaintEffectsHost, PaintPrepareSpec};
+use super::paint_effects::{PaintEffectsHost, PaintPrepareSpec};
 use super::pass_plan::{
     PassSplitError, PassSplitValidator, UiPassPlan, UiPlanStep, UiRenderReport,
 };
@@ -29,9 +30,11 @@ use super::pipeline::{
     create_gpu_buffer, create_stencil_surface, create_uniform_bind_group,
 };
 use super::retained_layer::{RetainedEvalSpec, RetainedLayerCache};
-use super::shader_effect::{ShaderEffectExec, ShaderEffectHost};
+use super::shader_effect::ShaderEffectHost;
 use super::slice_encoder::{
-    SliceEncodeContext, SliceExecTarget, encode_single_slice, resolve_step_target,
+    BackdropCaptureArgs, SliceEncodeContext, SliceExecTarget, StepEncodeEnv, clear_target_only,
+    encode_backdrop_capture_helper, encode_paint_batch_on_env, encode_shader_effect_on_env,
+    encode_single_slice, resolve_step_target,
 };
 use super::texture_registry::{UiTextureFrameSnapshot, UiTextureRegistry};
 
@@ -73,6 +76,7 @@ pub struct UnifiedUiRenderer {
     shader_effect: ShaderEffectHost,
     quality_table: UiQualityFallbackTable,
     accessibility: UiAccessibilitySettings,
+    budget_tracker: UiFrameBudgetTracker,
     scratch: UiPlanScratch,
     plan: UiPassPlan,
     layer_cleared: Vec<bool>,
@@ -154,6 +158,7 @@ impl UnifiedUiRenderer {
             RetainedLayerCache::new(device, pipelines.texture_bind_group_layout().clone());
         let paint_effects = PaintEffectsHost::new(device, pipelines.texture_bind_group_layout());
         let shader_effect = ShaderEffectHost::new(device, pipelines.texture_bind_group_layout());
+        let budget_tracker = UiFrameBudgetTracker::new(device, queue);
 
         Self {
             pipelines,
@@ -166,6 +171,7 @@ impl UnifiedUiRenderer {
             shader_effect,
             quality_table: UiQualityFallbackTable::default(),
             accessibility: UiAccessibilitySettings::DEFAULT,
+            budget_tracker,
             scratch: UiPlanScratch::default(),
             plan: UiPassPlan::default(),
             layer_cleared: Vec::with_capacity(8),
@@ -336,8 +342,56 @@ impl UnifiedUiRenderer {
         self.layer_cleared.clear();
         self.layer_cleared
             .resize(self.plan.isolated_layer_count, false);
+        self.budget_tracker.profiler.reset_frame();
+        let ts_slot = self
+            .budget_tracker
+            .profiler
+            .begin_pass(encoder, "ae_ui_frame");
         self.encode_render_passes(encoder, &target, quality_profile);
+        if let Some(slot) = ts_slot {
+            self.budget_tracker.profiler.end_pass(encoder, slot);
+        }
+        self.budget_tracker.profiler.resolve(encoder);
+        let stats = self.glyph_cache.stats();
+        let total_evictions = stats
+            .bitmap_atlas
+            .eviction_count
+            .saturating_add(stats.msdf_atlas.eviction_count);
+        self.budget_tracker.evaluate_frame(
+            target.quality_tier,
+            self.plan.report.batch_count as u32,
+            total_evictions,
+            self.estimate_ui_vram_bytes(),
+        );
         Ok(self.plan.report)
+    }
+
+    /// Borrows the optional `wgpu::QuerySet` GPU timestamp profiler.
+    #[must_use]
+    pub const fn gpu_profiler(&self) -> &UiGpuTimestampProfiler {
+        &self.budget_tracker.profiler
+    }
+
+    /// Returns budget warnings emitted during the most recent frame submission.
+    #[must_use]
+    pub fn last_budget_warnings(&self) -> &[UiBudgetWarning] {
+        &self.budget_tracker.warnings
+    }
+
+    /// Returns estimated live GPU VRAM footprint in bytes for buffers and glyph atlases.
+    #[must_use]
+    pub const fn last_vram_bytes(&self) -> u64 {
+        self.budget_tracker.last_vram_bytes
+    }
+
+    fn estimate_ui_vram_bytes(&self) -> u64 {
+        let bm = self.glyph_cache.atlas_extent();
+        let msdf = self.glyph_cache.msdf_atlas_extent();
+        self.vertex_capacity_bytes
+            .saturating_add(self.index_capacity_bytes)
+            .saturating_add(self.uniform_capacity_bytes)
+            .saturating_add(u64::from(bm[0]) * u64::from(bm[1]) * 4)
+            .saturating_add(u64::from(msdf[0]) * u64::from(msdf[1]) * 4)
     }
 
     fn prepare_sub_hosts(
@@ -533,12 +587,18 @@ impl UnifiedUiRenderer {
         if let Some(cap_id) = slice.trigger_backdrop_capture
             && quality_profile.backdrop_blur_enabled
         {
-            self.encode_backdrop_capture(
-                encoder,
-                target,
-                slice.target_layer_id,
+            let args = BackdropCaptureArgs {
+                color_texture: target.color_texture,
+                color_format: target.color_format,
+                layer_id: slice.target_layer_id,
                 cap_id,
-                quality_profile,
+                downsample_iters: quality_profile.backdrop_downsample_iterations,
+            };
+            encode_backdrop_capture_helper(
+                encoder,
+                &self.backdrop_blur,
+                &self.layer_composite,
+                args,
             );
         }
         let Some((dst_view, dst_clear)) = resolve_step_target(
@@ -609,12 +669,18 @@ impl UnifiedUiRenderer {
                     "ae_ui_pre_backdrop_clear",
                 );
             }
-            self.encode_backdrop_capture(
-                encoder,
-                target,
-                job.dst_layer_id,
+            let args = BackdropCaptureArgs {
+                color_texture: target.color_texture,
+                color_format: target.color_format,
+                layer_id: job.dst_layer_id,
                 cap_id,
-                quality_profile,
+                downsample_iters: quality_profile.backdrop_downsample_iterations,
+            };
+            encode_backdrop_capture_helper(
+                encoder,
+                &self.backdrop_blur,
+                &self.layer_composite,
+                args,
             );
         }
         let Some((dst_view, dst_clear)) = resolve_step_target(
@@ -648,6 +714,36 @@ impl UnifiedUiRenderer {
         );
     }
 
+    fn make_step_env<'a>(
+        &'a mut self,
+        target: &'a UiRenderTargetSpec<'a>,
+        main_cleared: &'a mut bool,
+    ) -> (
+        StepEncodeEnv<'a>,
+        &'a [super::paint_effects::UiPaintDraw],
+        &'a [super::shader_effect::UiShaderEffectJob],
+    ) {
+        (
+            StepEncodeEnv {
+                color_format: target.color_format,
+                target_size: self.plan.target_size,
+                main_view: target.color_view,
+                main_clear: target.clear_color,
+                depth_view: target.depth_view,
+                stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
+                layer_composite: &self.layer_composite,
+                retained_cache: &self.retained_cache,
+                textures: &self.textures,
+                paint_effects: &self.paint_effects,
+                shader_effect: &self.shader_effect,
+                layer_cleared: &mut self.layer_cleared,
+                main_cleared,
+            },
+            &self.plan.paint_draws,
+            &self.plan.shader_effect_jobs,
+        )
+    }
+
     fn encode_paint_batch_step(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -656,35 +752,8 @@ impl UnifiedUiRenderer {
         end: usize,
         main_cleared: &mut bool,
     ) {
-        let Some(first) = self.plan.paint_draws.get(start) else {
-            return;
-        };
-        let Some((dst_view, dst_clear)) = resolve_step_target(
-            first.target_layer_id,
-            &self.layer_composite,
-            &self.retained_cache,
-            &mut self.layer_cleared,
-            target.color_view,
-            target.clear_color,
-            main_cleared,
-        ) else {
-            return;
-        };
-        let color_load = dst_clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
-        let resolve_bg = |tex_idx: u32| self.textures.bind_group(tex_idx);
-        self.paint_effects.execute_batch(
-            encoder,
-            &PaintBatchExec {
-                color_format: target.color_format,
-                dst_view,
-                color_load,
-                depth_view: target.depth_view,
-                stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
-                full_extent: self.plan.target_size,
-                draws: &self.plan.paint_draws[start..end],
-                resolve_texture_bg: &resolve_bg,
-            },
-        );
+        let (mut env, paint_draws, _) = self.make_step_env(target, main_cleared);
+        encode_paint_batch_on_env(encoder, &paint_draws[start..end], &mut env);
     }
 
     fn encode_shader_effect_step(
@@ -694,82 +763,7 @@ impl UnifiedUiRenderer {
         job_idx: usize,
         main_cleared: &mut bool,
     ) {
-        let job = self.plan.shader_effect_jobs[job_idx];
-        let Some(src_bg) = self
-            .retained_cache
-            .bind_group_for_layer(job.source_layer_id)
-            .or_else(|| self.layer_composite.layer_bind_group(job.source_layer_id))
-        else {
-            return;
-        };
-        let Some((dst_view, dst_clear)) = resolve_step_target(
-            job.dst_layer_id,
-            &self.layer_composite,
-            &self.retained_cache,
-            &mut self.layer_cleared,
-            target.color_view,
-            target.clear_color,
-            main_cleared,
-        ) else {
-            return;
-        };
-        self.shader_effect.execute_job(
-            encoder,
-            &ShaderEffectExec {
-                color_format: target.color_format,
-                job_index: job_idx,
-                job: &job,
-                src_bg,
-                dst_view,
-                dst_clear,
-                stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
-            },
-        );
+        let (mut env, _, shader_jobs) = self.make_step_env(target, main_cleared);
+        encode_shader_effect_on_env(encoder, job_idx, &shader_jobs[job_idx], &mut env);
     }
-
-    fn encode_backdrop_capture(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &UiRenderTargetSpec<'_>,
-        layer_id: Option<usize>,
-        cap_id: usize,
-        quality_profile: UiQualityProfile,
-    ) {
-        let src_tex = layer_id
-            .and_then(|id| self.layer_composite.layer_texture(id))
-            .or(target.color_texture);
-        if let Some(src_tex) = src_tex {
-            self.backdrop_blur.encode_capture_passes(
-                encoder,
-                src_tex,
-                target.color_format,
-                cap_id,
-                quality_profile.backdrop_downsample_iterations,
-            );
-        }
-    }
-}
-
-fn clear_target_only(
-    encoder: &mut wgpu::CommandEncoder,
-    view: &wgpu::TextureView,
-    clear: wgpu::Color,
-    label: &str,
-) {
-    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some(label),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(clear),
-                store: wgpu::StoreOp::Store,
-            },
-            depth_slice: None,
-        })],
-        depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
 }
