@@ -209,7 +209,39 @@ impl UiRuntimeState {
         }
     }
 
-    /// Advances ScreenFlow transitions, active timelines, and lifecycle events for one frame.
+    /// Synchronizes authoritative `self.layers` and camera-projected `UiWorldAnchor` transforms
+    /// into `pass` without per-frame heap allocations for matrix flattening.
+    pub fn sync_pass_layer_and_anchors(
+        &self,
+        world: &mut World,
+        pass: &mut ae_ui::UnifiedRuntimeUiPass,
+        view_proj_cols: [[f32; 4]; 4],
+        viewport_rect: ae_plugin_api::UiRect,
+    ) -> usize {
+        pass.sync_layer_stack(&self.layers);
+        let flat = [
+            view_proj_cols[0][0],
+            view_proj_cols[0][1],
+            view_proj_cols[0][2],
+            view_proj_cols[0][3],
+            view_proj_cols[1][0],
+            view_proj_cols[1][1],
+            view_proj_cols[1][2],
+            view_proj_cols[1][3],
+            view_proj_cols[2][0],
+            view_proj_cols[2][1],
+            view_proj_cols[2][2],
+            view_proj_cols[2][3],
+            view_proj_cols[3][0],
+            view_proj_cols[3][1],
+            view_proj_cols[3][2],
+            view_proj_cols[3][3],
+        ];
+        ae_ui::UnifiedRuntimeUiPass::sync_world_anchors(world, flat, viewport_rect)
+    }
+
+    /// Advances ScreenFlow transitions, active timelines, equality-guarded MVVM bindings,
+    /// and lifecycle events for one frame.
     pub fn step_frame(&mut self, world: &mut World, dt_sec: f32) {
         let flow_events = self
             .screen_flow
@@ -218,6 +250,9 @@ impl UiRuntimeState {
             .unwrap_or_default();
         self.push_screen_lifecycle_events(world, flow_events);
         self.step_animations(world, dt_sec);
+        let _ = self
+            .bindings
+            .evaluate(world, &self.widget_registry, Some(&mut self.dirty_tracker));
     }
 
     /// Translates ScreenFlow lifecycle transitions into queued script events when scripting is active.
