@@ -356,6 +356,22 @@ fn emit_debug_scroll_body(
         );
     });
     scroll.divider_themed();
+    section_title(scroll, "UiDbgStatsHdr", "FRAME STATS");
+    label_text(
+        scroll,
+        "UiDbgFrameStats",
+        StackString::<64>::from_args(format_args!(
+            "Q:{} T:{} G:{} L:{}",
+            debugger.frame_stats.quad_count,
+            debugger.frame_stats.triangle_count,
+            debugger.frame_stats.glyph_count,
+            debugger.frame_stats.layout_rebuilds,
+        ))
+        .as_str(),
+        9.5,
+        Color::rgba(0.68, 0.82, 0.96, 0.95),
+    );
+    scroll.divider_themed();
     section_title(scroll, "UiDbgTopHdr", "TOP WIDGET CPU");
     debugger
         .cpu_profiler
