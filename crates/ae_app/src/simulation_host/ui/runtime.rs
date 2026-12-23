@@ -63,6 +63,12 @@ pub struct UiRuntimeState {
     pub default_viewport_rect: UiRect,
     /// Platform display metrics driving safe-area insets, fractional DPI, and keyboard shifts.
     pub display: crate::platform_display::PlatformDisplayState,
+    /// Per-window HUD surface registry isolating secondary windows and monitor DPI factors.
+    pub window_surfaces: crate::platform_display::UiMultiWindowSurfaceRegistry,
+    /// Active split-screen viewport topology (`Single`, `Horizontal2`, `Vertical2`, `Grid4`).
+    pub split_layout: ae_ui::core::UiSplitScreenLayout,
+    /// Audio-synchronized runtime closed-caption overlay host.
+    pub subtitles: crate::ui_subtitles::SubtitleOverlayHost,
     /// Whether an OS IME composition session is currently active in Play UI.
     pub ime_active: bool,
     /// Pending platform-independent IME events drained by Play-mode text inputs.
@@ -140,6 +146,9 @@ impl UiRuntimeState {
             feedback_queue: UiFeedbackQueue::default(),
             default_viewport_rect: UiRect::new(0.0, 0.0, 1280.0, 720.0),
             display: crate::platform_display::PlatformDisplayState::default(),
+            window_surfaces: crate::platform_display::UiMultiWindowSurfaceRegistry::new(),
+            split_layout: ae_ui::core::UiSplitScreenLayout::Single,
+            subtitles: crate::ui_subtitles::SubtitleOverlayHost::new(),
             ime_active: false,
             pending_ime_events: Vec::new(),
             anim_clips: BTreeMap::new(),
@@ -235,9 +244,43 @@ impl UiRuntimeState {
         pass.sync_text_animators(&self.motion_fx.text_animators, self.motion_fx.elapsed_sec);
     }
 
+    /// Configures the active multi-player [`ae_ui::core::UiSplitScreenLayout`] topology.
+    pub fn set_split_layout(&mut self, layout: ae_ui::core::UiSplitScreenLayout) {
+        self.split_layout = layout;
+    }
+
+    /// Binds an input device to a valid local player slot (`0..=3`) on `pass`.
+    ///
+    /// Returns `false` cleanly if `player.0 > 3`.
+    pub fn bind_player_device(
+        pass: &mut ae_ui::UnifiedRuntimeUiPass,
+        device: ae_ui::flow::UiInputDeviceId,
+        player: ae_ui::flow::LocalPlayerId,
+    ) -> bool {
+        if player.0 > 3 {
+            return false;
+        }
+        pass.player_router_mut().bind_device(device, player);
+        true
+    }
+
+    /// Synchronizes active split-screen topology (including automatic `Foldable` hinge splits)
+    /// and effective safe-area insets (`ConsoleSafeZone`, `Tv10Foot`, OS insets, soft keyboard)
+    /// into `pass`.
+    pub fn sync_split_and_safe_area_to_pass(&self, pass: &mut ae_ui::UnifiedRuntimeUiPass) {
+        let effective_split = if self.split_layout == ae_ui::core::UiSplitScreenLayout::Single {
+            self.display
+                .recommended_foldable_split()
+                .unwrap_or(self.split_layout)
+        } else {
+            self.split_layout
+        };
+        pass.set_split_layout(effective_split);
+        pass.set_safe_area(self.display.effective_safe_area());
+    }
+
     /// Synchronizes active hardware [`ae_input::InputDeviceKind`], `[action:...]` rich text
-    /// prompts, and focused entity transitions (loading `UiTextInput` buffers and firing
-    /// `FocusExit`/`FocusEnter` action triggers) in one shared host call.
+    /// prompts, and focused entity transitions for `LocalPlayerId(0)`.
     pub fn sync_device_and_focus(
         &mut self,
         world: &mut World,
@@ -245,21 +288,42 @@ impl UiRuntimeState {
         focus_target: Option<ae_ecs::Entity>,
     ) {
         let _ = self.interaction.update_device_from_kind(world, device_kind);
-        let prev = self.focus.focused_entity(ae_ui::flow::LocalPlayerId(0));
+        self.sync_focus_for_player(world, ae_ui::flow::LocalPlayerId(0), focus_target);
+    }
+
+    /// Synchronizes focused entity transitions for an individual local player (`0..=3`) without
+    /// clobbering sibling players' focus in split-screen sessions.
+    pub fn sync_focus_for_player(
+        &mut self,
+        world: &mut World,
+        player: ae_ui::flow::LocalPlayerId,
+        focus_target: Option<ae_ecs::Entity>,
+    ) {
+        if player.0 > 3 {
+            return;
+        }
+        let prev = self.focus.focused_entity(player);
         if prev == focus_target {
             return;
         }
-        let triggers = self.interaction.sync_focus(world, prev, focus_target);
-        if let Some(target) = focus_target {
-            let _ = self.focus.set_focus(
-                ae_ui::flow::LocalPlayerId(0),
-                Some(target),
-                world,
-                &self.layout,
-                &self.layers,
-            );
+        let triggers = if player.0 == 0 {
+            self.interaction.sync_focus(world, prev, focus_target)
         } else {
-            self.focus.clear_focus(ae_ui::flow::LocalPlayerId(0));
+            let mut list = Vec::new();
+            if let Some(p) = prev {
+                list.push((p, ae_ui::flow::UiActionTrigger::FocusExit));
+            }
+            if let Some(n) = focus_target {
+                list.push((n, ae_ui::flow::UiActionTrigger::FocusEnter));
+            }
+            list
+        };
+        if let Some(target) = focus_target {
+            let _ = self
+                .focus
+                .set_focus(player, Some(target), world, &self.layout, &self.layers);
+        } else {
+            self.focus.clear_focus(player);
         }
         #[cfg(feature = "scripting")]
         for (ent, trigger) in triggers {
@@ -531,6 +595,7 @@ impl UiRuntimeState {
         self.layout_dirty = true;
         self.reduce_motion = false;
         self.display.clear_soft_keyboard();
+        self.subtitles.reset();
         self.ime_active = false;
         self.pending_ime_events.clear();
         self.feedback_queue = UiFeedbackQueue::default();
@@ -592,5 +657,67 @@ mod tests {
         assert!(!rt.display.soft_keyboard_open);
         assert_eq!(rt.display.soft_keyboard_height_px, 0.0);
         assert!(rt.layout_dirty);
+    }
+
+    #[test]
+    fn split_screen_two_player_focus_isolation_and_foldable_profile() {
+        use crate::platform_display::{FoldableHingeRegion, PlatformUiProfile};
+        use ae_ui::core::UiSplitScreenLayout;
+        use ae_ui::flow::LocalPlayerId;
+
+        let mut world = World::new();
+        let canvas = world.spawn((UiCanvas::default(),));
+        let p0_btn = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 20.0], [100.0, 40.0]),
+            ae_plugin_api::UiButton::default(),
+        ));
+        let p1_btn = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::from_anchor(UiAnchor::TopRight, [-20.0, 20.0], [100.0, 40.0]),
+            ae_plugin_api::UiButton::default(),
+        ));
+
+        let mut rt = UiRuntimeState::new();
+        rt.set_split_layout(UiSplitScreenLayout::Horizontal2);
+        rt.solve_primary_canvas(&world);
+        rt.sync_focus_for_player(&mut world, LocalPlayerId(0), Some(p0_btn));
+        rt.sync_focus_for_player(&mut world, LocalPlayerId(1), Some(p1_btn));
+        assert_eq!(rt.focus.focused_entity(LocalPlayerId(0)), Some(p0_btn));
+        assert_eq!(rt.focus.focused_entity(LocalPlayerId(1)), Some(p1_btn));
+
+        // Clearing player 0 focus never touches player 1, and out-of-range player 4 is ignored.
+        rt.sync_focus_for_player(&mut world, LocalPlayerId(0), None);
+        assert_eq!(rt.focus.focused_entity(LocalPlayerId(0)), None);
+        assert_eq!(rt.focus.focused_entity(LocalPlayerId(1)), Some(p1_btn));
+        rt.sync_focus_for_player(&mut world, LocalPlayerId(4), Some(p0_btn));
+        assert_eq!(rt.focus.focused_entity(LocalPlayerId(4)), None);
+
+        // Foldable vertical hinge maps to Horizontal2; horizontal maps to Vertical2; Desktop -> None.
+        let mut display = crate::platform_display::PlatformDisplayState::new(
+            PlatformUiProfile::Foldable,
+            [1800, 1200],
+            1.0,
+        );
+        display.foldable_hinge = Some(FoldableHingeRegion {
+            rect: UiRect::new(880.0, 0.0, 920.0, 1200.0),
+            vertical: true,
+            occluding: true,
+        });
+        assert_eq!(
+            display.recommended_foldable_split(),
+            Some(UiSplitScreenLayout::Horizontal2)
+        );
+        display.foldable_hinge = Some(FoldableHingeRegion {
+            rect: UiRect::new(0.0, 580.0, 1800.0, 620.0),
+            vertical: false,
+            occluding: true,
+        });
+        assert_eq!(
+            display.recommended_foldable_split(),
+            Some(UiSplitScreenLayout::Vertical2)
+        );
+        display.profile = PlatformUiProfile::Desktop;
+        assert_eq!(display.recommended_foldable_split(), None);
     }
 }

@@ -295,6 +295,21 @@ impl PlatformDisplayState {
             None => [Some(full), None],
         }
     }
+
+    /// Maps an active [`PlatformUiProfile::Foldable`] hinge orientation onto the matching
+    /// [`ae_ui_core::UiSplitScreenLayout`] (`Horizontal2` for vertical book folds, `Vertical2`
+    /// for horizontal clamshell folds), returning `None` for non-foldable profiles.
+    #[must_use]
+    pub const fn recommended_foldable_split(&self) -> Option<ae_ui_core::UiSplitScreenLayout> {
+        if !matches!(self.profile, PlatformUiProfile::Foldable) {
+            return None;
+        }
+        match self.foldable_hinge {
+            Some(hinge) if hinge.vertical => Some(ae_ui_core::UiSplitScreenLayout::Horizontal2),
+            Some(_) => Some(ae_ui_core::UiSplitScreenLayout::Vertical2),
+            None => None,
+        }
+    }
 }
 
 /// Per-window surface descriptor isolating multi-window HUD extents and fractional DPI factors.

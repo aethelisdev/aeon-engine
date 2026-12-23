@@ -32,6 +32,8 @@ pub mod ui_a11y;
 pub mod ui_hit_masks;
 #[cfg(feature = "ui")]
 pub mod ui_platform;
+#[cfg(feature = "ui")]
+pub mod ui_subtitles;
 
 #[cfg(feature = "scripting")]
 pub use ae_scripting::{
@@ -104,3 +106,5 @@ pub use ui_hit_masks::{resolve_sprite_texture_size, sync_ui_textures_and_sprite_
 pub use ui_platform::{
     HostUiClipboard, UiHapticRecord, UiHostFeedbackDispatcher, UiPlatformServices,
 };
+#[cfg(feature = "ui")]
+pub use ui_subtitles::{SUBTITLE_CANVAS_SORTING_ORDER, SubtitleOverlayHost};
