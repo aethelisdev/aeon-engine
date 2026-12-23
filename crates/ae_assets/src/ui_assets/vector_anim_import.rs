@@ -6,7 +6,7 @@
 //! `(`[`UiStateMachine`]`, `[`UiAnimClipAsset`]`)`, plus a deterministic cross-asset usage /
 //! reference dependency scanner ([`UiAssetUsageGraph`]).
 
-use crate::ui_design_import::stable_design_id;
+use super::design_import::stable_design_id;
 use ae_plugin_api::{EntityGuid, UiAssetHeader, UiAssetKind};
 use ae_ui_reactive::animation::{
     UiAnimClipAsset, UiAnimPropertyTarget, UiAnimTrack, UiAnimValue, UiEasing, UiKeyframe,

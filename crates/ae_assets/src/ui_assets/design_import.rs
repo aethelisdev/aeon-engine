@@ -10,9 +10,7 @@
 //! - Design variables -> `.aeuitheme` tokens (`UiThemeAsset`) and `.aeuistyle` token-ref rules.
 //! - Component sets -> `.aeuitemplate` multi-axis variant matrices (`UiVariantSet`).
 
-use crate::ui_assets::{
-    UiTreeAsset, save_ui_style_sheet, save_ui_template, save_ui_theme, save_ui_tree,
-};
+use super::io::{UiTreeAsset, save_ui_style_sheet, save_ui_template, save_ui_theme, save_ui_tree};
 use ae_plugin_api::{AssetGuid, EntityGuid, UiAssetHeader, UiAssetKind};
 use ae_ui_core::reflection::UiPropertyValue;
 use ae_ui_reactive::style::{

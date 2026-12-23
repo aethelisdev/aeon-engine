@@ -7,8 +7,8 @@
 //! Uses strictly checked slice reads (zero `unsafe`, zero panics) and emits non-fatal warnings
 //! whenever trailing layer records are truncated or malformed.
 
-use crate::ui_assets::UiTreeAsset;
-use crate::ui_design_import::stable_design_id;
+use super::design_import::stable_design_id;
+use super::io::UiTreeAsset;
 use ae_plugin_api::{AssetGuid, EntityGuid};
 use ae_ui_core::reflection::UiPropertyValue;
 use ae_ui_reactive::template::UiTemplateNodeSnapshot;

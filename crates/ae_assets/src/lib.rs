@@ -18,10 +18,6 @@ pub mod sprite_outline;
 pub mod thumbnails;
 pub mod types;
 pub mod ui_assets;
-pub mod ui_design_import;
-pub mod ui_psd_import;
-pub mod ui_svg_import;
-pub mod ui_vector_anim_import;
 
 pub use clip_import::{
     GltfClipImportOptions, ImportedClipResult, ImportedGltfAnimationBundle,
@@ -46,23 +42,15 @@ pub use types::{
     RenamingState,
 };
 pub use ui_assets::{
-    UiTreeAsset, discover_ui_assets, load_ui_locale_table, load_ui_style_sheet, load_ui_template,
-    load_ui_theme, load_ui_tree, save_ui_locale_table, save_ui_style_sheet, save_ui_template,
-    save_ui_theme, save_ui_tree,
-};
-pub use ui_design_import::{
     DesignAutoLayout, DesignComponentSet, DesignComponentVariant, DesignConstraintAxis,
     DesignConstraints, DesignDocument, DesignFrameNode, DesignLayoutDirection, DesignVariable,
-    DesignVariableValue, ImportedUiDesignBundle, MAX_DESIGN_NODE_DEPTH,
-    import_vector_design_document, import_vector_design_file, import_vector_design_json,
-    stable_design_id, write_imported_design_bundle,
-};
-pub use ui_psd_import::{ImportedPsdTree, import_psd_bytes, import_psd_file};
-pub use ui_svg_import::{
-    ImportedSvgCanvas, MAX_SVG_IMPORT_SHAPES, import_svg_file, import_svg_to_vector_canvas,
-};
-pub use ui_vector_anim_import::{
-    UiAssetUsageGraph, VectorKeyframeDocument, VectorKeyframeJson, VectorTrackJson,
-    encode_vector_state_machine_bytes, import_vector_keyframes_json,
-    import_vector_state_machine_bytes, scan_ui_asset_usage_graph,
+    DesignVariableValue, ImportedPsdTree, ImportedSvgCanvas, ImportedUiDesignBundle,
+    MAX_DESIGN_NODE_DEPTH, MAX_SVG_IMPORT_SHAPES, UiAssetUsageGraph, UiTreeAsset,
+    VectorKeyframeDocument, VectorKeyframeJson, VectorTrackJson, discover_ui_assets,
+    encode_vector_state_machine_bytes, import_psd_bytes, import_psd_file, import_svg_file,
+    import_svg_to_vector_canvas, import_vector_design_document, import_vector_design_file,
+    import_vector_design_json, import_vector_keyframes_json, import_vector_state_machine_bytes,
+    load_ui_locale_table, load_ui_style_sheet, load_ui_template, load_ui_theme, load_ui_tree,
+    save_ui_locale_table, save_ui_style_sheet, save_ui_template, save_ui_theme, save_ui_tree,
+    scan_ui_asset_usage_graph, stable_design_id, write_imported_design_bundle,
 };
