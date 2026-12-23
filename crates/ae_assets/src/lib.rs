@@ -21,6 +21,7 @@ pub mod ui_assets;
 pub mod ui_design_import;
 pub mod ui_psd_import;
 pub mod ui_svg_import;
+pub mod ui_vector_anim_import;
 
 pub use clip_import::{
     GltfClipImportOptions, ImportedClipResult, ImportedGltfAnimationBundle,
@@ -59,4 +60,9 @@ pub use ui_design_import::{
 pub use ui_psd_import::{ImportedPsdTree, import_psd_bytes, import_psd_file};
 pub use ui_svg_import::{
     ImportedSvgCanvas, MAX_SVG_IMPORT_SHAPES, import_svg_file, import_svg_to_vector_canvas,
+};
+pub use ui_vector_anim_import::{
+    UiAssetUsageGraph, VectorKeyframeDocument, VectorKeyframeJson, VectorTrackJson,
+    encode_vector_state_machine_bytes, import_vector_keyframes_json,
+    import_vector_state_machine_bytes, scan_ui_asset_usage_graph,
 };
