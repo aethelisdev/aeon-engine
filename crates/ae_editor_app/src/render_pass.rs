@@ -287,16 +287,40 @@ impl EditorSession {
             budget: script_budget,
             inspected_script_data: self.scripting.inspected_script_data.as_ref(),
         };
-        if let Some(ent) = selected_ent
-            && let Ok(img) = self.core.world.get_copied::<ae_plugin_api::UiImage>(ent)
-            && let Some(sprite_id) = img.sprite_id
-        {
-            let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
-            if let Some(size) =
-                ae_app::resolve_sprite_texture_size(sprite_id, &self.render.asset_manager, vfs_ref)
-            {
-                ui.ui_designer_state.nine_slice_texture_size = size;
-            }
+        let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
+        let resolved_nine_slice = selected_ent
+            .and_then(|ent| {
+                self.core
+                    .world
+                    .get_copied::<ae_plugin_api::UiImage>(ent)
+                    .ok()
+            })
+            .and_then(|img| img.sprite_id)
+            .and_then(|sprite_id| {
+                ae_app::resolve_sprite_texture_view_and_size(
+                    sprite_id,
+                    &self.render.asset_manager,
+                    vfs_ref,
+                )
+            });
+        if let Some((view, size)) = resolved_nine_slice {
+            ui.ui_designer_state.nine_slice_texture_size = size;
+            ui.ui_designer_state.nine_slice_texture_id = Some(
+                ae_editor_ui::ui::iris_bridge::ui_designer::nine_slice_editor::NINE_SLICE_PREVIEW_TEXTURE_ID,
+            );
+            ui.set_external_texture(
+                &self.render.render_state.device,
+                ae_editor_ui::ui::iris_bridge::ui_designer::nine_slice_editor::NINE_SLICE_PREVIEW_TEXTURE_ID,
+                Some(view),
+            );
+        } else {
+            ui.ui_designer_state.nine_slice_texture_size = [64.0, 64.0];
+            ui.ui_designer_state.nine_slice_texture_id = None;
+            ui.set_external_texture(
+                &self.render.render_state.device,
+                ae_editor_ui::ui::iris_bridge::ui_designer::nine_slice_editor::NINE_SLICE_PREVIEW_TEXTURE_ID,
+                None,
+            );
         }
         let last_tex_count = self.render.asset_manager.texture_path_map.len();
         if last_tex_count > 0 && self.window.mode == EngineMode::Play {
