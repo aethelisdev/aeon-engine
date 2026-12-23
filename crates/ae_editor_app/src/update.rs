@@ -84,6 +84,12 @@ impl EditorSession {
 
         self.poll_async_export();
         crate::actions::ui_designer::step_ui_anim_preview(self, self.core.time.delta_time);
+        let _ = self.sim.ui_runtime.interaction.drain_ime_events(
+            &mut self.core.world,
+            &mut self.sim.ui_runtime.pending_ime_events,
+            &mut self.ui_platform.clipboard,
+            &mut self.sim.ui_runtime.feedback_queue,
+        );
         let _ = self.ui_platform.flush(&mut self.sim.audio_manager);
         self.window
             .profiler
