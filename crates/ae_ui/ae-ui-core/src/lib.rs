@@ -7,11 +7,13 @@
 //! implementation dependencies.
 
 pub mod alpha_mask;
+pub mod color_management;
 pub mod contract;
 pub mod dirty;
 pub mod geometry;
 pub mod input_glyphs;
 pub mod layout_solver;
+pub mod particles;
 pub mod quality;
 pub mod reflection;
 pub mod rich_text;
@@ -24,6 +26,11 @@ pub mod virtual_list;
 pub mod world_anchor;
 
 pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
+pub use color_management::{
+    DEFAULT_HDR_PAPER_WHITE_NITS, PQ_MAX_NITS, SCRGB_REF_WHITE_NITS, UiColorGamut, UiColorSpace,
+    UiHdrConfig, apply_hdr_transfer, linear_to_pq_channel, linear_to_srgb_channel, mul_mat3_rows,
+    srgb_to_gamut_rows, srgb_to_linear_channel,
+};
 pub use contract::{
     UiResolvedWidgetStyle, UiSemanticChecked, UiSemanticRole, UiSemantics, UiWidget,
     UiWidgetAdapter, UiWidgetContext,
@@ -42,6 +49,7 @@ pub use layout_solver::{
     SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutAlign, UiLayoutFlow,
     UiLayoutFlowKind, UiLayoutJustify, UiLayoutSolveContext, UiLayoutSolver,
 };
+pub use particles::{UiParticleInstance, UiParticlePool};
 pub use quality::{UiQualityFallbackTable, UiQualityProfile, UiQualityTier};
 pub use reflection::{
     UiPropWriteOutcome, UiPropertyAccessor, UiPropertyDescriptor, UiPropertyKind,
