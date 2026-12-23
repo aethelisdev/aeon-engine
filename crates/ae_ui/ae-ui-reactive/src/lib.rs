@@ -36,7 +36,8 @@ pub use localization::{
     BidiVisualRun, IcuArg, PluralCategory, UiLocaleApplyReport, UiLocaleAsset, UiLocaleError,
     UiLocalizationManager, UiLocalizedText, UiTextDirection, detect_base_direction,
     format_icu_message, format_locale_currency, format_locale_date, format_locale_number,
-    format_localized_template, resolve_bidi_visual_runs, select_plural_category,
+    format_localized_template, resolve_bidi_visual_runs, resolve_paragraph_direction,
+    select_plural_category,
 };
 pub use style::{
     StyleRuleOrigin, StyleSourceTrace, UiCombinator, UiCompoundSelector, UiInteractionState,

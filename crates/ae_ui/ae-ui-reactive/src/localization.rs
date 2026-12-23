@@ -12,7 +12,10 @@ pub mod table;
 #[cfg(test)]
 mod tests;
 
-pub use bidi::{BidiVisualRun, UiTextDirection, detect_base_direction, resolve_bidi_visual_runs};
+pub use bidi::{
+    BidiVisualRun, UiTextDirection, detect_base_direction, resolve_bidi_visual_runs,
+    resolve_paragraph_direction,
+};
 pub use icu::{
     IcuArg, PluralCategory, format_icu_message, format_locale_currency, format_locale_date,
     format_locale_number, select_plural_category,

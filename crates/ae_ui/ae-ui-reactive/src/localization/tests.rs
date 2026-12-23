@@ -179,3 +179,34 @@ fn test_localization_manager_icu_plural_currency_date_and_fallbacks() {
     );
     assert_eq!(manager.select_plural(f64::NAN), PluralCategory::Other);
 }
+
+#[test]
+fn test_apply_to_world_evaluates_icu_plural_patterns() {
+    let mut world = World::new();
+    let registry = UiWidgetRegistry::new();
+    let ent = world.spawn((
+        UiText::new("", 16.0),
+        UiLocalizedText::new("loot.count").with_args(vec!["1".to_string()]),
+    ));
+    let mut en = UiLocaleAsset::new("en-US");
+    en.insert("loot.count", "{0, plural, one {# coin} other {# coins}}");
+
+    let mut manager = UiLocalizationManager::new("en-US");
+    manager.upsert_table(en).unwrap();
+    let r1 = manager.apply_to_world(&mut world, &registry, None);
+    assert_eq!(r1.entities_updated, 1);
+    assert_eq!(
+        world.inspect::<UiText, _>(ent, |t| t.text.clone()).unwrap(),
+        "1 coin"
+    );
+
+    world
+        .mutate::<UiLocalizedText, _>(ent, |l| l.args = vec!["5".to_string()])
+        .unwrap();
+    let r2 = manager.apply_to_world(&mut world, &registry, None);
+    assert_eq!(r2.entities_updated, 1);
+    assert_eq!(
+        world.inspect::<UiText, _>(ent, |t| t.text.clone()).unwrap(),
+        "5 coins"
+    );
+}

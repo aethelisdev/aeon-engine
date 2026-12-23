@@ -176,7 +176,21 @@ impl UiLocalizationManager {
             let Ok(loc) = world.get_cloned::<UiLocalizedText>(entity) else {
                 continue;
             };
-            let formatted = self.resolve_text(&loc.table_key, &loc.args, &loc.fallback_text);
+            let formatted = if self.pattern_uses_icu(&loc.table_key, &loc.fallback_text) {
+                let mut icu_args: BTreeMap<&str, IcuArg> = BTreeMap::new();
+                let owned_keys: Vec<String> =
+                    (0..loc.args.len()).map(|idx| idx.to_string()).collect();
+                for (key, raw) in owned_keys.iter().zip(loc.args.iter()) {
+                    let arg = match raw.trim().parse::<f64>() {
+                        Ok(num) if num.is_finite() => IcuArg::Number(num),
+                        _ => IcuArg::Text(raw.clone()),
+                    };
+                    icu_args.insert(key.as_str(), arg);
+                }
+                self.resolve_icu_text(&loc.table_key, &icu_args, &loc.fallback_text)
+            } else {
+                self.resolve_text(&loc.table_key, &loc.args, &loc.fallback_text)
+            };
             let mut changed = false;
 
             if world.has::<UiText>(entity) {
@@ -239,6 +253,26 @@ impl UiLocalizationManager {
         }
 
         report
+    }
+
+    fn pattern_uses_icu(&self, key: &str, fallback_text: &str) -> bool {
+        let pattern = self.lookup_pattern(key).unwrap_or(fallback_text);
+        let mut rest = pattern;
+        while let Some(open) = rest.find('{') {
+            let after_open = &rest[open + 1..];
+            let Some(close) = after_open.find('}') else {
+                break;
+            };
+            let head = after_open[..close].split(',').nth(1).map(str::trim);
+            if matches!(
+                head,
+                Some("plural" | "select" | "number" | "currency" | "date")
+            ) {
+                return true;
+            }
+            rest = &after_open[close + 1..];
+        }
+        false
     }
 
     fn lookup_pattern(&self, key: &str) -> Option<&str> {

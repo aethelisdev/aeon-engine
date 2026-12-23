@@ -48,6 +48,17 @@ pub fn detect_base_direction(text: &str) -> UiTextDirection {
     }
 }
 
+/// Resolves the effective UAX #9 paragraph base direction (`Ltr` or `Rtl`) respecting explicit
+/// `base_dir` hints without allocating directional run vectors or per-run strings.
+#[must_use]
+pub fn resolve_paragraph_direction(text: &str, base_dir: UiTextDirection) -> UiTextDirection {
+    match base_dir {
+        UiTextDirection::Ltr => UiTextDirection::Ltr,
+        UiTextDirection::Rtl => UiTextDirection::Rtl,
+        UiTextDirection::Auto => detect_base_direction(text),
+    }
+}
+
 /// Splits `text` into UAX #9 visual-order directional runs using `base_dir`.
 ///
 /// Returns `(resolved_base_direction, visual_runs)`. Empty strings return `(Ltr|Rtl, vec![])`.
