@@ -722,6 +722,7 @@ dependencies = [
 name = "ae_scripting_wasm"
 version = "0.1.0"
 dependencies = [
+ "ae-ui-core",
  "ae_core",
  "ae_ecs",
  "ae_input",
@@ -798,6 +799,20 @@ dependencies = [
  "log",
  "pollster 1.0.1",
  "wgpu",
+]
+
+[[package]]
+name = "ae_ui_macros"
+version = "0.1.0"
+dependencies = [
+ "ae-ui-core",
+ "ae_ecs",
+ "ae_plugin_api",
+ "proc-macro2",
+ "quote",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
 ]
 
 [[package]]

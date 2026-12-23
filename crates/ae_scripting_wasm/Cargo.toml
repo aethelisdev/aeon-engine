@@ -19,6 +19,7 @@ ae_ecs = { workspace = true }
 ae_input = { workspace = true }
 ae_plugin_api = { path = "../ae_plugin_api" }
 ae_scripting = { workspace = true }
+ae-ui-core = { workspace = true }
 bytemuck = { workspace = true }
 crc32fast = { workspace = true }
 glam = { workspace = true }
