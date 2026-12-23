@@ -219,6 +219,13 @@ impl EditorState {
         self.selected_entities.first().copied()
     }
 
+    /// Returns `true` when `entity` is currently selected in O(1) time.
+    #[inline]
+    #[must_use]
+    pub fn is_selected(&self, entity: Entity) -> bool {
+        self.selected_entities_set.contains(&entity)
+    }
+
     /// Replaces the active editor selection with a single optional entity.
     pub fn select_single(&mut self, entity: Option<Entity>) {
         self.selected_entities.clear();
@@ -226,6 +233,39 @@ impl EditorState {
         if let Some(ent) = entity {
             self.selected_entities.push(ent);
             self.selected_entities_set.insert(ent);
+        }
+    }
+
+    /// Toggles `entity` membership inside the multi-selection list and O(1) lookup set.
+    pub fn toggle_select(&mut self, entity: Entity) {
+        if self.selected_entities_set.remove(&entity) {
+            self.selected_entities.retain(|&e| e != entity);
+        } else {
+            self.selected_entities_set.insert(entity);
+            self.selected_entities.push(entity);
+        }
+    }
+
+    /// Replaces the active selection with a deduplicated slice of entities.
+    pub fn set_selection(&mut self, entities: &[Entity]) {
+        self.selected_entities.clear();
+        self.selected_entities_set.clear();
+        for &ent in entities {
+            if self.selected_entities_set.insert(ent) {
+                self.selected_entities.push(ent);
+            }
+        }
+    }
+
+    /// Remaps an entity handle inside both `selected_entities` and `selected_entities_set`.
+    pub fn remap_selection_entity(&mut self, old_id: Entity, new_id: Entity) {
+        if self.selected_entities_set.remove(&old_id) {
+            self.selected_entities_set.insert(new_id);
+        }
+        for ent in &mut self.selected_entities {
+            if *ent == old_id {
+                *ent = new_id;
+            }
         }
     }
     /// Backs up all entity snapshots in the ECS World before entering Play Mode.

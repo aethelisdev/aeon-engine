@@ -146,6 +146,40 @@ pub fn record_spawn(world: &ae_ecs::World, editor: &mut EditorState, entity: ae_
     editor.select_single(Some(entity));
 }
 
+/// Records an atomic batch of serialized component modifications onto the undo stack.
+///
+/// Entries where `old_data == new_data` are skipped; an empty filtered batch leaves history
+/// untouched.
+pub fn record_component_modify_batch(
+    editor: &mut EditorState,
+    entries: Vec<(ae_ecs::Entity, &'static str, Vec<u8>, Vec<u8>)>,
+) {
+    let mut batch: Vec<Command> = entries
+        .into_iter()
+        .filter(|(_, _, old_data, new_data)| old_data != new_data)
+        .map(|(entity, type_name, old_data, new_data)| {
+            Command::Modify(
+                entity,
+                crate::undo_redo::Property::Component {
+                    type_name: type_name.to_string(),
+                    old_data,
+                    new_data,
+                },
+            )
+        })
+        .collect();
+    if batch.is_empty() {
+        return;
+    }
+    let cmd = if batch.len() == 1 {
+        batch.remove(0)
+    } else {
+        Command::Batch(batch)
+    };
+    crate::history::push_undo(editor, cmd);
+    editor.redo_stack.clear();
+}
+
 /// Pushes an atomic command batch and immediately undoes it against `world`.
 pub fn undo_batch(editor: &mut EditorState, world: &mut ae_ecs::World, batch: Vec<Command>) {
     crate::history::push_undo(editor, Command::Batch(batch));

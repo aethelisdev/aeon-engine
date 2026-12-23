@@ -14,6 +14,26 @@ pub fn push_undo(editor: &mut EditorState, cmd: Command) {
     }
 }
 
+fn remap_history_and_selection(
+    editor: &mut EditorState,
+    old_id: ae_ecs::Entity,
+    new_id: ae_ecs::Entity,
+    direction: &str,
+) {
+    for cmd in &mut editor.undo_stack {
+        cmd.remap_entity(old_id, new_id);
+    }
+    for cmd in &mut editor.redo_stack {
+        cmd.remap_entity(old_id, new_id);
+    }
+    editor.remap_selection_entity(old_id, new_id);
+    log::debug!(
+        "Entity ID remapped in {direction}: {:?} → {:?}",
+        old_id,
+        new_id
+    );
+}
+
 /// Pops the most recent command from the undo stack and reverses it.
 ///
 /// After undoing, the command is moved to the redo stack for potential re-application.
@@ -25,20 +45,8 @@ pub fn undo(editor: &mut EditorState, world: &mut ae_ecs::World) {
         let remap = cmd.undo(world, editor.component_registry);
         editor.redo_stack.push(cmd);
 
-        // If an Entity ID change occurred, update all stacks and the selection state.
         if let Some((old_id, new_id)) = remap {
-            for cmd in &mut editor.undo_stack {
-                cmd.remap_entity(old_id, new_id);
-            }
-            for cmd in &mut editor.redo_stack {
-                cmd.remap_entity(old_id, new_id);
-            }
-            for ent in &mut editor.selected_entities {
-                if *ent == old_id {
-                    *ent = new_id;
-                }
-            }
-            log::debug!("Entity ID remapped in undo: {:?} → {:?}", old_id, new_id);
+            remap_history_and_selection(editor, old_id, new_id, "undo");
         }
     }
 }
@@ -54,18 +62,7 @@ pub fn redo(editor: &mut EditorState, world: &mut ae_ecs::World) {
         push_undo(editor, cmd);
 
         if let Some((old_id, new_id)) = remap {
-            for cmd in &mut editor.undo_stack {
-                cmd.remap_entity(old_id, new_id);
-            }
-            for cmd in &mut editor.redo_stack {
-                cmd.remap_entity(old_id, new_id);
-            }
-            for ent in &mut editor.selected_entities {
-                if *ent == old_id {
-                    *ent = new_id;
-                }
-            }
-            log::debug!("Entity ID remapped in redo: {:?} → {:?}", old_id, new_id);
+            remap_history_and_selection(editor, old_id, new_id, "redo");
         }
     }
 }
