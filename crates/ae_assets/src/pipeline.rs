@@ -30,6 +30,28 @@ pub enum ImportAssetKind {
     Prefab,
     /// Partitioned or binary `.aeworld` scene archive (`aeworld`).
     WorldScene,
+    /// External vector UI design document (`*.uidesign.json`).
+    UiDesignJson,
+    /// Layered Adobe-format PSD raster/group hierarchy (`psd`).
+    UiPsd,
+    /// Scalable vector graphics document imported into `UiVectorCanvas` (`svg`).
+    UiSvg,
+    /// Binary `"AEVS"` vector state-machine definition (`aevs`).
+    UiVectorStateMachine,
+    /// Versioned `.aeuitemplate` prefab template asset (`aeuitemplate`).
+    UiTemplate,
+    /// Versioned `.aeuiflow` screen-flow graph asset (`aeuiflow`).
+    UiFlow,
+    /// Versioned `.aeuianim` keyframe timeline clip (`aeuianim`).
+    UiAnim,
+    /// Versioned `.aeuiaction` no-code rule graph (`aeuiaction`).
+    UiActionGraph,
+    /// Versioned `.aeuitheme` design token palette (`aeuitheme`).
+    UiTheme,
+    /// Versioned `.aeuistyle` stylesheet asset (`aeuistyle`).
+    UiStyle,
+    /// Versioned `.aeuiloc` localization string table (`aeuiloc`).
+    UiLocale,
 }
 
 impl ImportAssetKind {
@@ -37,6 +59,13 @@ impl ImportAssetKind {
     #[inline]
     #[must_use]
     pub fn from_path(path: &Path) -> Option<Self> {
+        if let Some(file_name) = path.file_name().and_then(|n| n.to_str())
+            && file_name.len() > ".uidesign.json".len()
+            && file_name[file_name.len() - ".uidesign.json".len()..]
+                .eq_ignore_ascii_case(".uidesign.json")
+        {
+            return Some(Self::UiDesignJson);
+        }
         path.extension()
             .and_then(|e| e.to_str())
             .and_then(Self::from_extension)
@@ -63,6 +92,26 @@ impl ImportAssetKind {
             Some(Self::Prefab)
         } else if ext.eq_ignore_ascii_case("aeworld") {
             Some(Self::WorldScene)
+        } else if ext.eq_ignore_ascii_case("psd") {
+            Some(Self::UiPsd)
+        } else if ext.eq_ignore_ascii_case("svg") {
+            Some(Self::UiSvg)
+        } else if ext.eq_ignore_ascii_case("aevs") {
+            Some(Self::UiVectorStateMachine)
+        } else if ext.eq_ignore_ascii_case("aeuitemplate") {
+            Some(Self::UiTemplate)
+        } else if ext.eq_ignore_ascii_case("aeuiflow") {
+            Some(Self::UiFlow)
+        } else if ext.eq_ignore_ascii_case("aeuianim") {
+            Some(Self::UiAnim)
+        } else if ext.eq_ignore_ascii_case("aeuiaction") {
+            Some(Self::UiActionGraph)
+        } else if ext.eq_ignore_ascii_case("aeuitheme") {
+            Some(Self::UiTheme)
+        } else if ext.eq_ignore_ascii_case("aeuistyle") {
+            Some(Self::UiStyle)
+        } else if ext.eq_ignore_ascii_case("aeuiloc") {
+            Some(Self::UiLocale)
         } else {
             None
         }
@@ -302,6 +351,31 @@ mod tests {
             ImportAssetKind::from_path(Path::new("worlds/Main.aeworld")),
             Some(ImportAssetKind::WorldScene)
         );
+        assert_eq!(
+            ImportAssetKind::from_path(Path::new("ui/hud.uidesign.json")),
+            Some(ImportAssetKind::UiDesignJson)
+        );
+        assert_eq!(
+            ImportAssetKind::from_path(Path::new("ui/screen.PSD")),
+            Some(ImportAssetKind::UiPsd)
+        );
+        assert_eq!(
+            ImportAssetKind::from_path(Path::new("ui/icon.svg")),
+            Some(ImportAssetKind::UiSvg)
+        );
+        assert_eq!(
+            ImportAssetKind::from_path(Path::new("ui/btn.aevs")),
+            Some(ImportAssetKind::UiVectorStateMachine)
+        );
+        assert_eq!(
+            ImportAssetKind::from_path(Path::new("ui/btn.aeuitemplate")),
+            Some(ImportAssetKind::UiTemplate)
+        );
+        assert_eq!(
+            ImportAssetKind::from_path(Path::new("ui/main.aeuiflow")),
+            Some(ImportAssetKind::UiFlow)
+        );
+        assert_eq!(ImportAssetKind::from_path(Path::new("config.json")), None);
         assert_eq!(ImportAssetKind::from_path(Path::new("README.txt")), None);
         assert_eq!(ImportAssetKind::from_path(Path::new("")), None);
     }
