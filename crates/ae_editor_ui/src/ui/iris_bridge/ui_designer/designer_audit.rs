@@ -182,7 +182,7 @@ const fn count_badge_color(count: usize) -> Color {
     }
 }
 
-fn label_text(scope: &mut UiScope<'_>, name: &str, text: &str, size: f32, color: Color) {
+pub(super) fn label_text(scope: &mut UiScope<'_>, name: &str, text: &str, size: f32, color: Color) {
     scope.label_styled_passive(name, text, size, color, TextAlign::Left, Style::new());
 }
 

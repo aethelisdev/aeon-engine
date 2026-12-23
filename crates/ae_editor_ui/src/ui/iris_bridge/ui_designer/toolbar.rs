@@ -7,6 +7,7 @@
 //! canvas aspect ratio selection, stack-formatted zoom controls, snap cycling, anchor/grid
 //! toggles, and the `Add Element` palette trigger without imperative bindings or heap allocations.
 
+use super::anim_timeline::UI_DESIGNER_TAG_ANIM_TOGGLE_BTN;
 use super::designer_audit::UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN;
 use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_index};
 use super::types::{
@@ -179,6 +180,17 @@ pub fn build_designer_toolbar(
             )
             .on_click(|| {
                 state.show_audit_pane = !state.show_audit_pane;
+                notifier.tag_redraw(PanelId::UiDesigner);
+            });
+
+            tb.add(
+                ToolbarButton::new("Anim")
+                    .active(state.anim_editor.show_panel)
+                    .tag(UI_DESIGNER_TAG_ANIM_TOGGLE_BTN)
+                    .tooltip("Toggle .aeuianim timeline and keyframe curve editor"),
+            )
+            .on_click(|| {
+                state.anim_editor.show_panel = !state.anim_editor.show_panel;
                 notifier.tag_redraw(PanelId::UiDesigner);
             });
 

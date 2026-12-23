@@ -6,6 +6,7 @@
 //! Renders the interactive virtual canvas HUD & UI Designer studio using
 //! `irisui_widgets::PanZoomViewport` and direct `ActionBus<EngineUiAction>` dispatch.
 
+pub mod anim_timeline;
 pub mod canvas;
 pub mod designer_audit;
 pub mod layout_actions;
@@ -15,9 +16,18 @@ pub mod panel;
 pub mod popups;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_timeline;
 pub mod toolbar;
 pub mod types;
 
+pub use anim_timeline::{
+    UI_DESIGNER_TAG_ANIM_ADD_KEY, UI_DESIGNER_TAG_ANIM_ADD_TRACK, UI_DESIGNER_TAG_ANIM_BIND_GUID,
+    UI_DESIGNER_TAG_ANIM_DEL_KEY, UI_DESIGNER_TAG_ANIM_EASING, UI_DESIGNER_TAG_ANIM_PANEL,
+    UI_DESIGNER_TAG_ANIM_PLAY, UI_DESIGNER_TAG_ANIM_RULER, UI_DESIGNER_TAG_ANIM_SCRUBBER,
+    UI_DESIGNER_TAG_ANIM_STOP, UI_DESIGNER_TAG_ANIM_TOGGLE_BTN, UI_DESIGNER_TAG_ANIM_WRAP,
+    make_anim_key_tag, make_anim_track_tag,
+};
 pub use designer_audit::{
     UI_DESIGNER_TAG_AUDIT_PANEL, UI_DESIGNER_TAG_AUDIT_SCROLL, UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN,
     UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN, UI_DESIGNER_TAG_BREAKPOINT_BTN,

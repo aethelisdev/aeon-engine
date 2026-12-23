@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! UI integration tests for the declarative `.aeuianim` timeline & curve editor pane (`U5.3a`).
+
+use super::*;
+use crate::ui::panel_layout::PanelId;
+use ae_plugin_api::{EntityGuid, UiElement};
+use ae_uidesign::UiEasing;
+use irisui::dock::DeferredNotifier;
+use irisui::prelude::*;
+use irisui::workbench::ActionBus;
+
+struct Harness {
+    tree: UiTree,
+    root: WidgetId,
+    state: UiDesignerState,
+    designer: UiDesignerPanelState,
+    bus: ActionBus<crate::ui::types::EngineUiAction>,
+    notifier: DeferredNotifier<PanelId>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("Root node creation must succeed");
+        Self {
+            tree,
+            root,
+            state: UiDesignerState::default(),
+            designer: UiDesignerPanelState::default(),
+            bus: ActionBus::new(),
+            notifier: DeferredNotifier::new(),
+        }
+    }
+
+    fn click_and_render(&mut self, tag: u64, world: &ae_ecs::World, selected: &[ae_ecs::Entity]) {
+        self.tree.event_state.frame_clicked_tag = Some(tag);
+        let _ = self.tree.clear_children(self.root);
+        UiScope::new(&mut self.tree, self.root)
+            .panel("UiDesignerHost")
+            .bounds(Rect::new(0.0, 0.0, 1280.0, 800.0))
+            .show(|p| {
+                build_ui_designer_panel(
+                    p,
+                    world,
+                    selected,
+                    &mut self.state,
+                    &mut self.designer,
+                    &mut self.bus,
+                    &mut self.notifier,
+                );
+            });
+    }
+}
+
+#[test]
+fn test_anim_timeline_bind_track_add_key_easing_and_scrub() {
+    let mut world = ae_ecs::World::new();
+    let ent = world.spawn((UiElement::default(), EntityGuid(0xCAFE_1234)));
+    let mut h = Harness::new();
+
+    // Toggle timeline pane open via toolbar button.
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_TOGGLE_BTN, &world, &[ent]);
+    assert!(h.state.anim_editor.show_panel);
+
+    // + Track binds the selected entity's persistent EntityGuid.
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_ADD_TRACK, &world, &[ent]);
+    assert_eq!(h.state.anim_editor.clip.tracks.len(), 1);
+    assert_eq!(
+        h.state.anim_editor.clip.tracks[0].target_guid,
+        EntityGuid(0xCAFE_1234)
+    );
+
+    // Scrub to 0.6s and insert a keyframe via + Key.
+    h.state.anim_editor.set_scrub_time(0.6);
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_ADD_KEY, &world, &[ent]);
+    assert_eq!(h.state.anim_editor.clip.tracks[0].keyframes.len(), 2);
+
+    // Cycle active keyframe easing (CubicOut -> CubicInOut).
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_EASING, &world, &[ent]);
+    assert_eq!(
+        h.state.anim_editor.selected_keyframe().map(|k| k.easing),
+        Some(UiEasing::CubicInOut)
+    );
+
+    // Clicking Stop rewinds scrub cursor cleanly back to 0.0.
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_STOP, &world, &[ent]);
+    assert_eq!(h.state.anim_editor.scrub_time_sec, 0.0);
+    assert!(!h.state.anim_editor.playing);
+}

@@ -7,6 +7,7 @@
 //! including the 34px elevated toolbar, virtual pan/zoom canvas, and anchored dropdown
 //! popups purely using declarative [`UiScope`] containers and 64-bit semantic tags.
 
+use super::anim_timeline::build_anim_timeline_pane;
 use super::canvas::build_designer_canvas;
 use super::designer_audit::build_designer_audit_pane;
 use super::layout_actions::build_layout_action_strip;
@@ -60,6 +61,7 @@ pub fn build_ui_designer_panel(
             build_designer_audit_pane(body, world, state, action_bus, notifier);
         },
     );
+    build_anim_timeline_pane(scope, world, selected, state, notifier);
     build_ui_designer_overlays(scope, action_bus, notifier);
     designer.last_transform
 }
