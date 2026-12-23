@@ -313,6 +313,12 @@ impl EditorSession {
                     && let Some(vp_px) = vp_logical_size
                 {
                     let scale = ui.scale_factor().max(1e-4);
+                    let ui_quality = ae_ui::ui_quality_tier_from_render_flags(
+                        graphics_settings.msaa_samples,
+                        graphics_settings.shadow_enabled,
+                        graphics_settings.bloom_enabled,
+                    );
+                    let ui_hdr = ae_ui::ui_hdr_for_format(vp_format);
                     if let Err(err) = runtime_ui_pass.render_world(
                         device,
                         queue,
@@ -325,7 +331,8 @@ impl EditorSession {
                             target_size: vp_px,
                             logical_size: [vp_px[0] as f32 / scale, vp_px[1] as f32 / scale],
                             scale_factor: scale,
-                            quality_tier: ae_ui::core::UiQualityTier::High,
+                            quality_tier: ui_quality,
+                            hdr: ui_hdr,
                         },
                     ) {
                         log::warn!("Play viewport UnifiedRuntimeUiPass error: {err:?}");
@@ -389,6 +396,9 @@ impl EditorSession {
 
         let res = self.render.render_state.render(params);
         drop(overlays);
+        if res.is_ok() {
+            self.runtime_ui_pass.notify_submitted();
+        }
         self.render.sync_camera_aspect_to_viewport();
 
         if let Err(e) = res {

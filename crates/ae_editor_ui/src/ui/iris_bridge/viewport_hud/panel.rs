@@ -81,7 +81,9 @@ impl ViewportHudState {
             ctx.data.camera.position.z,
         );
         if !ctx.data.is_editing {
-            ae_ui::refresh_ingame_ecs_ui_live_texts(scope, ctx.data.world);
+            if !ae_ui::world_has_ui_canvas(ctx.data.world) {
+                ae_ui::refresh_ingame_ecs_ui_live_texts(scope, ctx.data.world);
+            }
             return;
         }
         if ctx.data.is_2d_mode {

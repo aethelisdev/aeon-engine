@@ -40,6 +40,7 @@ pub struct RuntimeSession {
     start_instant: std::time::Instant,
     script_cursor_lock_override: Option<bool>,
     is_cursor_grabbed: bool,
+    last_cursor_pos: (f64, f64),
     should_exit: bool,
 }
 
@@ -152,6 +153,9 @@ impl RuntimeSession {
             [win_size.width, win_size.height],
             f64::from(scale),
         );
+        hud_overlay
+            .unified_ui_mut()
+            .set_safe_area(platform_state.display.effective_safe_area());
 
         let core = CoreWorld::with_loaded(world, input, world_info.world_guid);
 
@@ -168,8 +172,15 @@ impl RuntimeSession {
             start_instant: std::time::Instant::now(),
             script_cursor_lock_override: None,
             is_cursor_grabbed: false,
+            last_cursor_pos: (0.0, 0.0),
             should_exit: false,
         })
+    }
+
+    fn sync_platform_safe_area(&mut self) {
+        self.hud_overlay
+            .unified_ui_mut()
+            .set_safe_area(self.platform_state.display.effective_safe_area());
     }
 
     fn set_cursor_grab(&mut self, grabbed: bool) {
@@ -313,6 +324,21 @@ impl RuntimeSession {
             is_2d_mode: prepared.is_2d,
         };
 
+        if let Some(&a11y) = self
+            .core
+            .resources
+            .get::<ae_ui::core::UiAccessibilitySettings>()
+        {
+            self.hud_overlay.unified_ui_mut().set_accessibility(a11y);
+        }
+        let gs = self.render.render_state.graphics_settings;
+        let ui_quality = ae_ui::ui_quality_tier_from_render_flags(
+            gs.msaa_samples,
+            gs.shadow_enabled,
+            gs.bloom_enabled,
+        );
+        let ui_hdr = ae_ui::ui_hdr_for_format(self.render.render_state.config.format);
+
         let hud_overlay = &mut self.hud_overlay;
         let world_ref = &self.core.world;
         let mut ui_cb = |device: &wgpu::Device,
@@ -321,12 +347,22 @@ impl RuntimeSession {
                          surface_view: &wgpu::TextureView,
                          _viewport_view: Option<&wgpu::TextureView>,
                          _surface_size: (u32, u32)| {
-            hud_overlay.render(device, queue, encoder, surface_view, world_ref);
+            hud_overlay.render(
+                device,
+                queue,
+                encoder,
+                surface_view,
+                world_ref,
+                ae_ui::OverlayRenderConfig {
+                    quality_tier: ui_quality,
+                    hdr: ui_hdr,
+                },
+            );
             // Zero rect keeps rendering directly onto surface_view without offscreen viewport allocation
             ViewportRect::default()
         };
 
-        let _ = self.render.render_state.render(RenderFrameParams {
+        let render_res = self.render.render_state.render(RenderFrameParams {
             scene: &mut self.render.reusable_scene,
             camera: &self.render.camera,
             overlays: &overlays,
@@ -337,6 +373,9 @@ impl RuntimeSession {
             options: &options,
             ui_renderer: Some(&mut ui_cb),
         });
+        if render_res.is_ok() {
+            self.hud_overlay.unified_ui_mut().notify_submitted();
+        }
         drop(overlays);
 
         match pause_action {
@@ -457,6 +496,7 @@ impl ApplicationHandler for DesktopPlayerApp {
                     [size.width, size.height],
                     scale,
                 );
+                session.sync_platform_safe_area();
                 session.render.resize_dimensions(size.width, size.height);
                 session
                     .hud_overlay
@@ -471,6 +511,7 @@ impl ApplicationHandler for DesktopPlayerApp {
                 session
                     .platform_state
                     .handle_scale_factor_changed(u64::from(session.window.id()), scale_factor);
+                session.sync_platform_safe_area();
                 session
                     .hud_overlay
                     .resize((size.width, size.height), scale_factor as f32);
@@ -495,7 +536,8 @@ impl ApplicationHandler for DesktopPlayerApp {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let _ = session.hud_overlay.handle_runtime_pointer_moved(
+                session.last_cursor_pos = (position.x, position.y);
+                let _hovered = session.hud_overlay.handle_runtime_pointer_moved(
                     &session.core.world,
                     position.x,
                     position.y,
@@ -513,14 +555,18 @@ impl ApplicationHandler for DesktopPlayerApp {
                     .core
                     .input
                     .set_touch_viewport(size.width, size.height, scale);
-                session.hud_overlay.handle_touch_event(
-                    to_overlay_touch_phase(touch.phase),
-                    touch.id,
-                    touch.location.x,
-                    touch.location.y,
-                    is_paused,
-                );
-                if !is_paused {
+                let consumed_ui = session
+                    .hud_overlay
+                    .handle_runtime_touch_event(
+                        &session.core.world,
+                        to_overlay_touch_phase(touch.phase),
+                        touch.id,
+                        touch.location.x,
+                        touch.location.y,
+                        is_paused,
+                    )
+                    .is_some();
+                if !is_paused && !consumed_ui {
                     session.core.input.process_touch_event(touch);
                 }
             }
@@ -534,13 +580,30 @@ impl ApplicationHandler for DesktopPlayerApp {
                 session.core.input.process_mouse_wheel(dx, dy);
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if button == winit::event::MouseButton::Left {
+                let button_idx = match button {
+                    winit::event::MouseButton::Left => Some(0_u8),
+                    winit::event::MouseButton::Right => Some(1_u8),
+                    winit::event::MouseButton::Middle => Some(2_u8),
+                    _ => None,
+                };
+                let ui_hit = if let Some(idx) = button_idx {
                     session
                         .hud_overlay
-                        .handle_left_mouse_input(state == ElementState::Pressed, is_paused);
-                }
+                        .handle_runtime_mouse_button(
+                            &session.core.world,
+                            session.last_cursor_pos.0,
+                            session.last_cursor_pos.1,
+                            idx,
+                            state == ElementState::Pressed,
+                            is_paused,
+                        )
+                        .is_some()
+                } else {
+                    false
+                };
                 if button == winit::event::MouseButton::Left
                     && state == ElementState::Pressed
+                    && !ui_hit
                     && !session.is_cursor_grabbed
                     && session
                         .sim
@@ -549,7 +612,9 @@ impl ApplicationHandler for DesktopPlayerApp {
                 {
                     session.set_cursor_grab(true);
                 }
-                session.core.input.process_mouse_button_event(button, state);
+                if !ui_hit {
+                    session.core.input.process_mouse_button_event(button, state);
+                }
             }
             WindowEvent::RedrawRequested => {
                 session.step_frame();
