@@ -602,10 +602,15 @@ impl SimulationHost {
 
     #[cfg(feature = "ui")]
     fn drain_ui_feedback_to_audio(&mut self) {
-        for ev in self.ui_runtime.feedback_queue.drain() {
-            if let ae_ui::core::traits::UiFeedbackEvent::PlaySound { cue, volume, .. } = ev {
-                let _ = self.audio_manager.play_one_shot(&cue, volume, 1.0);
-            }
-        }
+        #[cfg(feature = "audio")]
+        let _ = self.ui_runtime.feedback_dispatcher.drain_feedback(
+            &mut self.ui_runtime.feedback_queue,
+            Some(&mut self.audio_manager),
+        );
+        #[cfg(not(feature = "audio"))]
+        let _ = self
+            .ui_runtime
+            .feedback_dispatcher
+            .drain_feedback(&mut self.ui_runtime.feedback_queue);
     }
 }

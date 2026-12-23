@@ -559,29 +559,43 @@ pub fn dispatch_ui_pointer_action(
     entity_bits: u64,
     action_name: String,
 ) {
-    apply_trigger_action(world, runtime, entity_bits, action_name);
-}
-
-fn apply_trigger_action(
-    world: &mut World,
-    runtime: &mut UiRuntimeState,
-    entity_bits: u64,
-    action_name: String,
-) {
-    runtime
-        .recorded_action_triggers
-        .push((entity_bits, action_name.clone()));
-
-    let source_guid =
-        Entity::from_bits(entity_bits).and_then(|ent| world.get_copied::<EntityGuid>(ent).ok());
-    let prev_focus = runtime.focus.focused_entity(LocalPlayerId(0));
-
-    let events = [UiActionEvent::new(
-        source_guid,
-        UiActionTrigger::Custom {
+    let source_entity = Entity::from_bits(entity_bits);
+    let trigger = match action_name.as_str() {
+        "click" => UiActionTrigger::Click,
+        "hover_enter" => UiActionTrigger::HoverEnter,
+        "hover_exit" => UiActionTrigger::HoverExit,
+        "focus_enter" => UiActionTrigger::FocusEnter,
+        "focus_exit" => UiActionTrigger::FocusExit,
+        "submit" => UiActionTrigger::Submit,
+        "cancel" => UiActionTrigger::Cancel,
+        "hold_completed" => UiActionTrigger::HoldCompleted,
+        "drag_dropped" => UiActionTrigger::DragDropped,
+        _ => UiActionTrigger::Custom {
             name: action_name.clone(),
         },
-    )];
+    };
+    dispatch_ui_trigger_event(world, runtime, source_entity, trigger, Some(action_name));
+}
+
+/// Dispatches any typed [`UiActionTrigger`] variant through [`UiActionGraphExecutor`],
+/// draining ScreenFlow transitions, focus notifications, and clip playback requests.
+pub fn dispatch_ui_trigger_event(
+    world: &mut World,
+    runtime: &mut UiRuntimeState,
+    source_entity: Option<Entity>,
+    trigger: UiActionTrigger,
+    custom_label: Option<String>,
+) {
+    let entity_bits = source_entity.map_or(0, |e| e.to_bits().get());
+    let label = custom_label.unwrap_or_else(|| format!("{trigger:?}"));
+    runtime
+        .recorded_action_triggers
+        .push((entity_bits, label.clone()));
+
+    let source_guid = source_entity.and_then(|ent| world.get_copied::<EntityGuid>(ent).ok());
+    let prev_focus = runtime.focus.focused_entity(LocalPlayerId(0));
+
+    let events = [UiActionEvent::new(source_guid, trigger)];
     let mut flow_opt = runtime.screen_flow.take();
     let rep = {
         let mut ctx = UiActionExecutionContext {
@@ -625,7 +639,16 @@ fn apply_trigger_action(
             .pending_script_events
             .push(UiScriptEvent::ActionTriggered {
                 entity_bits,
-                action_name,
+                action_name: label,
             });
     }
+}
+
+fn apply_trigger_action(
+    world: &mut World,
+    runtime: &mut UiRuntimeState,
+    entity_bits: u64,
+    action_name: String,
+) {
+    dispatch_ui_pointer_action(world, runtime, entity_bits, action_name);
 }

@@ -12,6 +12,10 @@ pub mod apply;
 /// Stateful per-frame UI scripting coordinator bridging ECS runtime state and `ScriptManager`.
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub mod bridge;
+/// Cohesive runtime interaction host (action router, hold, virtual cursor, gestures, drag-drop,
+/// device glyphs/cursor policy, IME, and clipboard).
+#[cfg(feature = "ui")]
+pub mod interaction;
 /// Runtime motion FX state (`UiStateMachine`, springs, morphs, stagger, text animators) and
 /// `.aeuitemplate` instance resolution helpers.
 #[cfg(feature = "ui")]
@@ -38,10 +42,12 @@ pub mod widgets;
 ))]
 mod parity_tests;
 
-#[cfg(all(feature = "scripting", feature = "ui"))]
-pub use apply::{apply_ui_commands, dispatch_ui_pointer_action};
+#[cfg(feature = "scripting")]
+pub use apply::{apply_ui_commands, dispatch_ui_pointer_action, dispatch_ui_trigger_event};
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use bridge::UiScriptBridge;
+#[cfg(feature = "ui")]
+pub use interaction::UiInteractionHost;
 #[cfg(feature = "ui")]
 pub use lifecycle::{
     UiMotionFxState, record_template_override_diff, resolve_world_template_instances,

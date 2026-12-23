@@ -89,6 +89,11 @@ pub struct UiRuntimeState {
     pub scroll_inertia: ae_ui::widgets::UiScrollInertiaState,
     /// Registered `.aeuitemplate` assets resolved against runtime `UiPrefabInstanceLink` nodes.
     pub templates: BTreeMap<ae_plugin_api::AssetGuid, ae_ui::reactive::template::UiTemplateAsset>,
+    /// Cohesive interaction host (action router, hold, virtual cursor, gestures, drag-drop,
+    /// device glyph/cursor policy, IME, and clipboard editing).
+    pub interaction: super::interaction::UiInteractionHost,
+    /// Shared feedback dispatcher resolving sound GUID/cue maps and retaining haptic pulses.
+    pub feedback_dispatcher: crate::ui_platform::UiHostFeedbackDispatcher,
 }
 
 impl Default for UiRuntimeState {
@@ -146,6 +151,8 @@ impl UiRuntimeState {
             motion_fx: super::lifecycle::UiMotionFxState::new(),
             scroll_inertia: ae_ui::widgets::UiScrollInertiaState::new(),
             templates: BTreeMap::new(),
+            interaction: super::interaction::UiInteractionHost::new(),
+            feedback_dispatcher: crate::ui_platform::UiHostFeedbackDispatcher::new(),
         }
     }
 
@@ -286,6 +293,9 @@ impl UiRuntimeState {
             self.reduce_motion,
             Some(&mut self.dirty_tracker),
         );
+        self.interaction
+            .gestures
+            .advance_time(dt_sec, &mut self.interaction.gesture_events);
         let _ = self
             .bindings
             .evaluate(world, &self.widget_registry, Some(&mut self.dirty_tracker));
@@ -404,6 +414,7 @@ impl UiRuntimeState {
         self.wasm_widgets.clear();
         self.motion_fx.clear();
         self.scroll_inertia.clear();
+        self.interaction.clear();
     }
 }
 
