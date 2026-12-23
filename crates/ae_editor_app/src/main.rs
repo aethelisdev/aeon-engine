@@ -11,6 +11,7 @@ pub mod cli;
 pub mod events;
 pub mod gizmos_host;
 pub mod icon;
+pub mod live_push_tcp;
 #[cfg(feature = "mcp")]
 pub mod mcp_host;
 #[cfg(feature = "mcp")]
