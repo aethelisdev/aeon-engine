@@ -10,4 +10,5 @@ mod catalog_prototype;
 mod core;
 mod data_style_loc;
 mod layout_tools;
+mod productivity;
 mod state_action_editors;
