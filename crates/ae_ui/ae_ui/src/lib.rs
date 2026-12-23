@@ -63,11 +63,14 @@ pub use unified_renderer::{
 /// Convenient common imports for headless and GPU runtime UI development with Aeon Engine.
 pub mod prelude {
     pub use ae_ui_core::{
-        DirtyReason, MemoryClipboard, MonospaceMockTextMeasurer, SafeAreaInsets, UiClipboard,
+        ArcLengthPath, BreakOpportunity, ColorEmojiFormat, DirtyReason, InlineWidgetSpan,
+        MemoryClipboard, MonospaceMockTextMeasurer, RubyAnnotation, SafeAreaInsets, UiClipboard,
         UiDirtyTracker, UiFeedbackEvent, UiFeedbackQueue, UiInputDeviceFamily, UiInputGlyphSet,
-        UiLayoutSolver, UiPropertyValue, UiQualityFallbackTable, UiQualityProfile, UiQualityTier,
-        UiResolvedWidgetStyle, UiSemanticRole, UiSemantics, UiTextEditState, UiTextMeasurer,
-        UiVirtualListController, UiWidget, UiWidgetContext, UiWidgetRegistry,
+        UiLayoutSolver, UiOpenTypeFeatureSet, UiOpenTypeFeatureTag, UiPropertyValue,
+        UiQualityFallbackTable, UiQualityProfile, UiQualityTier, UiResolvedWidgetStyle,
+        UiSemanticRole, UiSemantics, UiTextEditState, UiTextMeasurer, UiVirtualListController,
+        UiWidget, UiWidgetContext, UiWidgetRegistry, UiWritingMode, classify_emoji_runs,
+        compute_break_opportunities, layout_ruby_pair, layout_vertical_text, wrap_text_uax14,
     };
     pub use ae_ui_flow::{
         LocalPlayerId, UiActionEvent, UiActionGraphAsset, UiActionGraphExecutor, UiActionRouter,
