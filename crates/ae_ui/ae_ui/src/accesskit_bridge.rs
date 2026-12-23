@@ -148,6 +148,8 @@ pub struct AccessKitSyncSpec<'a> {
     pub root_label: &'a str,
     /// Root canvas logical bounds `[min_x, min_y, max_x, max_y]`.
     pub root_bounds: [f64; 4],
+    /// Optional per-entity Live Region politeness overrides projected via [`map_live_politeness`].
+    pub live_regions: Option<&'a BTreeMap<Entity, UiLiveRegionPoliteness>>,
 }
 
 /// Stateful incremental `AccessKit` tree synchronizer retaining the previous snapshot for diffs.
@@ -214,6 +216,9 @@ impl UiAccessKitBridge {
                 .with_interactable(solved.resolved_alpha > 0.0);
             let semantics = resolve_entity_semantics(spec.world, entity, &ctx, spec.registry);
             let mut node = node_from_semantics(&semantics, solved.rect);
+            if let Some(politeness) = spec.live_regions.and_then(|map| map.get(&entity)).copied() {
+                node.set_live(map_live_politeness(politeness));
+            }
             if let Some(child_entities) = children_map.get(&Some(entity)) {
                 let ids: Vec<NodeId> = child_entities
                     .iter()

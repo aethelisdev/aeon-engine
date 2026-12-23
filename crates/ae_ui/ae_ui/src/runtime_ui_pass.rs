@@ -2,9 +2,11 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Shared production runtime host connecting ECS [`UiCanvas`] trees (`UiLayoutSolver` +
-//! `build_resolved_draw_stream`) directly to [`UnifiedUiRenderer::prepare_and_render`] across
-//! both standalone `ae_runtime` and editor Play viewport (`ae_editor_app`).
+//! `build_resolved_draw_stream`) directly to [`UnifiedUiRenderer::prepare_and_render`],
+//! `AccessKit` incremental updates, Live Regions/TTS, and Switch-Access scanning across
+//! standalone `ae_runtime` and editor Play viewport (`ae_editor_app`).
 
+use crate::accesskit_bridge::{AccessKitSyncSpec, UiAccessKitBridge};
 use crate::unified_renderer::{
     PassSplitError, UiCanvasProjection, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderReport,
     UiRenderTargetSpec, UnifiedUiRenderer,
@@ -12,8 +14,10 @@ use crate::unified_renderer::{
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{UiCanvas, UiLayoutDirection, UiParticleEmitter, UiRect};
 use ae_ui_core::{
-    MonospaceMockTextMeasurer, SafeAreaInsets, SolvedCanvasLayout, UiHdrConfig,
-    UiLayoutSolveContext, UiLayoutSolver, UiParticlePool, UiQualityFallbackTable, UiQualityTier,
+    MonospaceMockTextMeasurer, SafeAreaInsets, SolvedCanvasLayout, UiAccessibilitySettings,
+    UiDyslexiaFontProfile, UiHdrConfig, UiLayoutSolveContext, UiLayoutSolver,
+    UiLiveRegionPoliteness, UiLiveRegionQueue, UiParticlePool, UiQualityFallbackTable,
+    UiQualityTier, UiSwitchScanMode, UiSwitchScanner, UiTtsBackend, UiWidgetRegistry,
 };
 use ae_ui_reactive::{UiDrawStreamContext, build_resolved_draw_stream};
 use std::collections::BTreeMap;
@@ -44,17 +48,24 @@ pub struct RuntimeUiRenderTarget<'a> {
     pub quality_tier: UiQualityTier,
 }
 
-/// Persistent host uniting layout solving, UI particle stepping, draw-stream building, and
-/// [`UnifiedUiRenderer`].
-///
-/// Reuses internal snapshot, particle pool, and canvas-order buffers across frames to keep
-/// steady-state overhead minimal. Returns `Ok(None)` immediately when `world` contains zero
-/// [`UiCanvas`] roots or when target dimensions are collapsed (`0x0`).
+/// Persistent host uniting layout solving, UI particle stepping, draw-stream building,
+/// [`UnifiedUiRenderer`], incremental `AccessKit` projection, Live Regions/TTS, and
+/// Switch-Access focus scanning.
 pub struct UnifiedRuntimeUiPass {
     renderer: UnifiedUiRenderer,
     layout_solver: UiLayoutSolver,
     text_measurer: MonospaceMockTextMeasurer,
     quality_table: UiQualityFallbackTable,
+    widget_registry: UiWidgetRegistry,
+    accesskit_bridge: UiAccessKitBridge,
+    live_regions: UiLiveRegionQueue,
+    live_region_nodes: BTreeMap<Entity, UiLiveRegionPoliteness>,
+    switch_scanner: UiSwitchScanner,
+    switch_access_enabled: bool,
+    accessibility: UiAccessibilitySettings,
+    dyslexia_profile: UiDyslexiaFontProfile,
+    focused_entity: Option<Entity>,
+    last_a11y_update: Option<accesskit::TreeUpdate>,
     snapshot: UiFrameSnapshot,
     canvas_order: Vec<(i32, u64, Entity, UiCanvas)>,
     particle_pools: BTreeMap<Entity, UiParticlePool>,
@@ -63,7 +74,7 @@ pub struct UnifiedRuntimeUiPass {
 }
 
 impl UnifiedRuntimeUiPass {
-    /// Allocates persistent GPU pipelines, glyph atlases, and reusable layout/snapshot state.
+    /// Allocates persistent GPU pipelines, glyph atlases, and reusable layout/a11y state.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         Self {
@@ -71,6 +82,16 @@ impl UnifiedRuntimeUiPass {
             layout_solver: UiLayoutSolver::new(),
             text_measurer: MonospaceMockTextMeasurer::default(),
             quality_table: UiQualityFallbackTable::default(),
+            widget_registry: UiWidgetRegistry::new(),
+            accesskit_bridge: UiAccessKitBridge::new(),
+            live_regions: UiLiveRegionQueue::new(),
+            live_region_nodes: BTreeMap::new(),
+            switch_scanner: UiSwitchScanner::new(UiSwitchScanMode::default()),
+            switch_access_enabled: false,
+            accessibility: UiAccessibilitySettings::DEFAULT,
+            dyslexia_profile: UiDyslexiaFontProfile::default(),
+            focused_entity: None,
+            last_a11y_update: None,
             snapshot: UiFrameSnapshot::new(),
             canvas_order: Vec::new(),
             particle_pools: BTreeMap::new(),
@@ -97,10 +118,68 @@ impl UnifiedRuntimeUiPass {
         self.last_report.as_ref()
     }
 
+    /// Takes the latest incremental `AccessKit` [`TreeUpdate`] emitted by [`Self::render_world`].
+    pub fn take_last_a11y_update(&mut self) -> Option<accesskit::TreeUpdate> {
+        self.last_a11y_update.take()
+    }
+
+    /// Mutably borrows the Live Region announcement queue.
+    pub fn live_regions_mut(&mut self) -> &mut UiLiveRegionQueue {
+        &mut self.live_regions
+    }
+
+    /// Registers or removes an entity's Live Region politeness override for `AccessKit`.
+    pub fn set_entity_live_region(
+        &mut self,
+        entity: Entity,
+        politeness: Option<UiLiveRegionPoliteness>,
+    ) {
+        if let Some(level) = politeness {
+            self.live_region_nodes.insert(entity, level);
+        } else {
+            self.live_region_nodes.remove(&entity);
+        }
+    }
+
+    /// Flushes queued Live Region announcements to the host-injected [`UiTtsBackend`].
+    pub fn flush_live_regions_to_tts(&mut self, backend: &mut dyn UiTtsBackend) -> usize {
+        self.live_regions.flush_to_tts(backend)
+    }
+
+    /// Enables or disables Switch-Access target scanning over rendered UI entities.
+    pub fn set_switch_access_enabled(&mut self, enabled: bool) {
+        self.switch_access_enabled = enabled;
+    }
+
+    /// Mutably borrows the Switch-Access scanner for manual stepping or mode changes.
+    pub fn switch_scanner_mut(&mut self) -> &mut UiSwitchScanner {
+        &mut self.switch_scanner
+    }
+
+    /// Sets the active focused UI entity reflected in `AccessKit` tree updates.
+    pub fn set_focused_entity(&mut self, entity: Option<Entity>) {
+        self.focused_entity = entity;
+    }
+
+    /// Applies global accessibility settings onto both `AccessKit` sync and GPU rendering.
+    pub fn set_accessibility(&mut self, settings: UiAccessibilitySettings) {
+        self.accessibility = settings.sanitized();
+        self.renderer.set_accessibility(self.accessibility);
+    }
+
+    /// Updates the dyslexia-friendly font profile retained for shaping and diagnostics.
+    pub fn set_dyslexia_profile(&mut self, profile: UiDyslexiaFontProfile) {
+        self.dyslexia_profile = profile.sanitized();
+    }
+
+    /// Returns the currently configured [`UiDyslexiaFontProfile`].
+    #[must_use]
+    pub const fn dyslexia_profile(&self) -> UiDyslexiaFontProfile {
+        self.dyslexia_profile
+    }
+
     /// Solves all [`UiCanvas`] entities in `world`, steps active [`UiParticleEmitter`] pools,
-    /// builds draw streams, and submits them through [`UnifiedUiRenderer::prepare_and_render`].
-    ///
-    /// Returns `Ok(None)` when no [`UiCanvas`] exists or target extents are non-positive.
+    /// updates `AccessKit` and Switch-Access state, and submits GPU draw commands.
     pub fn render_world(
         &mut self,
         device: &wgpu::Device,
@@ -119,7 +198,7 @@ impl UnifiedRuntimeUiPass {
     }
 
     /// Deterministic variant of [`Self::render_world`] accepting an explicit timestep `dt_secs`
-    /// for stepping active [`UiParticleEmitter`] pools.
+    /// for stepping active [`UiParticleEmitter`] pools and Switch-Access auto-scan timers.
     pub fn render_world_with_dt(
         &mut self,
         device: &wgpu::Device,
@@ -163,6 +242,7 @@ impl UnifiedRuntimeUiPass {
         let quality_profile = self.quality_table.profile_for(target.quality_tier);
 
         self.snapshot.clear();
+        self.last_a11y_update = None;
         for idx in 0..self.canvas_order.len() {
             let (_, _, entity, canvas) = self.canvas_order[idx];
             let solve_ctx = UiLayoutSolveContext {
@@ -183,6 +263,9 @@ impl UnifiedRuntimeUiPass {
                 dt_secs,
                 quality_profile.ui_particles_max_count,
             );
+            if idx == 0 {
+                self.sync_accessibility_and_switch(world, &layout, target.logical_size, dt_secs);
+            }
             let pool_refs: BTreeMap<Entity, &UiParticlePool> = self
                 .particle_pools
                 .iter()
@@ -190,6 +273,7 @@ impl UnifiedRuntimeUiPass {
                 .collect();
             let mut stream_ctx = UiDrawStreamContext::new(&self.text_measurer);
             stream_ctx.max_particles_budget = quality_profile.ui_particles_max_count;
+            stream_ctx.reduce_motion = self.accessibility.reduce_motion;
             if !pool_refs.is_empty() {
                 stream_ctx.particle_pools = Some(&pool_refs);
             }
@@ -206,6 +290,7 @@ impl UnifiedRuntimeUiPass {
         }
         self.particle_pools
             .retain(|ent, _| world.contains(*ent) && world.has::<UiParticleEmitter>(*ent));
+        self.live_region_nodes.retain(|ent, _| world.contains(*ent));
 
         if self.snapshot.canvases().is_empty() {
             return Ok(None);
@@ -230,6 +315,50 @@ impl UnifiedRuntimeUiPass {
         )?;
         self.last_report = Some(report);
         Ok(Some(report))
+    }
+
+    fn sync_accessibility_and_switch(
+        &mut self,
+        world: &World,
+        layout: &SolvedCanvasLayout,
+        logical_size: [f32; 2],
+        dt_secs: f32,
+    ) {
+        if self.switch_access_enabled {
+            let visible_ids: Vec<u64> = layout
+                .ordered_entities()
+                .iter()
+                .copied()
+                .filter(|&ent| layout.get(ent).is_some_and(|n| n.visible))
+                .map(|ent| ent.to_bits().get())
+                .collect();
+            self.switch_scanner.set_targets(visible_ids);
+            if let Some(next_bits) = self.switch_scanner.advance_time(dt_secs) {
+                self.focused_entity = layout
+                    .ordered_entities()
+                    .iter()
+                    .copied()
+                    .find(|ent| ent.to_bits().get() == next_bits);
+            }
+        }
+        if self.accessibility.screen_reader_enabled {
+            let update = self.accesskit_bridge.build_tree_update(AccessKitSyncSpec {
+                world,
+                layout,
+                registry: &self.widget_registry,
+                focused_entity: self.focused_entity,
+                settings: &self.accessibility,
+                root_label: "Aeon Runtime UI",
+                root_bounds: [
+                    0.0,
+                    0.0,
+                    f64::from(logical_size[0]),
+                    f64::from(logical_size[1]),
+                ],
+                live_regions: Some(&self.live_region_nodes),
+            });
+            self.last_a11y_update = Some(update);
+        }
     }
 
     fn step_canvas_particles(

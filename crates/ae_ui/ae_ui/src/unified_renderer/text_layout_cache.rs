@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use ae_plugin_api::{UiLayoutDirection, UiTextAlignment};
 use ae_ui_core::rich_text::parser::INLINE_SLOT_CHAR;
-use ae_ui_reactive::{ResolvedUiTextRun, UiTextDirection, detect_base_direction};
+use ae_ui_reactive::{ResolvedUiTextRun, UiTextDirection, resolve_bidi_visual_runs};
 use cosmic_text::{
     Align, Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap, fontdb,
 };
@@ -263,8 +263,13 @@ const fn alignment_tag(align: UiTextAlignment) -> u8 {
 }
 
 fn resolve_is_rtl(run: &ResolvedUiTextRun) -> bool {
-    matches!(run.direction, UiLayoutDirection::Rtl)
-        || detect_base_direction(&run.text) == UiTextDirection::Rtl
+    let base_hint = match run.direction {
+        UiLayoutDirection::Rtl => UiTextDirection::Rtl,
+        UiLayoutDirection::Ltr => UiTextDirection::Ltr,
+        UiLayoutDirection::Inherit => UiTextDirection::Auto,
+    };
+    let (resolved_dir, _visual_runs) = resolve_bidi_visual_runs(&run.text, base_hint);
+    resolved_dir == UiTextDirection::Rtl
 }
 
 const fn map_alignment_rtl(align: UiTextAlignment, is_rtl: bool) -> Align {
@@ -340,5 +345,28 @@ mod tests {
         let _ = cache.get_or_shape(&mut fs, &c);
         assert_eq!(cache.stats().evictions, 1);
         assert_eq!(cache.stats().len, 2);
+    }
+
+    #[test]
+    fn resolve_is_rtl_respects_base_direction_on_mixed_bidi_runs() {
+        let mut mixed_ltr = sample_run("Score: مرحبا", 16.0);
+        mixed_ltr.direction = UiLayoutDirection::Ltr;
+        assert!(!resolve_is_rtl(&mixed_ltr));
+
+        let mut mixed_auto_rtl = sample_run("مرحبا Score", 16.0);
+        mixed_auto_rtl.direction = UiLayoutDirection::Inherit;
+        assert!(resolve_is_rtl(&mixed_auto_rtl));
+
+        let mut mixed_auto_ltr = sample_run("Score: مرحبا", 16.0);
+        mixed_auto_ltr.direction = UiLayoutDirection::Inherit;
+        assert!(!resolve_is_rtl(&mixed_auto_ltr));
+
+        let mut explicit_rtl = sample_run("Hello", 16.0);
+        explicit_rtl.direction = UiLayoutDirection::Rtl;
+        assert!(resolve_is_rtl(&explicit_rtl));
+
+        let mut empty_ltr = sample_run("", 16.0);
+        empty_ltr.direction = UiLayoutDirection::Inherit;
+        assert!(!resolve_is_rtl(&empty_ltr));
     }
 }
