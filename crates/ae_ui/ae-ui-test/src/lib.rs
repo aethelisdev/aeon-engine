@@ -16,5 +16,5 @@ pub use golden::{
 };
 pub use test_driver::{
     DeterministicPrng, UiFuzzConfig, UiFuzzReport, UiLayoutInvariantViolation, UiTestDriver,
-    run_layout_fuzz_suite, run_primitives_fuzz_suite, run_rich_text_fuzz_suite,
+    is_rtl_mirrored, run_layout_fuzz_suite, run_primitives_fuzz_suite, run_rich_text_fuzz_suite,
 };
