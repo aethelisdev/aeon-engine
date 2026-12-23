@@ -60,6 +60,14 @@ impl EditorSession {
         self.window.profiler.begin_ecs();
         if is_play {
             self.step_editor_play_mode();
+            let sz = self.window.window.inner_size();
+            let sc = self.window.window.scale_factor().max(1e-4) as f32;
+            let _ = self.sim.ui_runtime.sync_pass_layer_and_anchors(
+                &mut self.core.world,
+                &mut self.runtime_ui_pass,
+                self.render.camera.build_view_projection_matrix().into(),
+                ae_plugin_api::UiRect::new(0.0, 0.0, sz.width as f32 / sc, sz.height as f32 / sc),
+            );
         } else {
             self.update_edit_mode();
             self.sim

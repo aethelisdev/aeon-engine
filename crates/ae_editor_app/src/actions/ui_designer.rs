@@ -143,11 +143,24 @@ pub(crate) fn save_designer_asset(
     res
 }
 
-pub(crate) fn load_designer_asset(
+pub(crate) fn expected_asset_kind(kind: UiDesignerAssetKind) -> Option<ae_plugin_api::UiAssetKind> {
+    match kind {
+        UiDesignerAssetKind::Template => Some(ae_plugin_api::UiAssetKind::Template),
+        UiDesignerAssetKind::Flow => Some(ae_plugin_api::UiAssetKind::Flow),
+        _ => None,
+    }
+}
+
+fn load_designer_asset(
     state: &mut ae_uidesign::UiDesignerState,
     kind: UiDesignerAssetKind,
     path: &Path,
 ) -> Result<(), String> {
+    let _upgraded = ae_scene::UiAssetMigrator::validate_and_upgrade_file_if_header_present(
+        path,
+        expected_asset_kind(kind),
+    )
+    .map_err(|e| e.to_string())?;
     match kind {
         UiDesignerAssetKind::Anim => state.anim_editor.load_from_path(path),
         UiDesignerAssetKind::ActionGraph => state.action_graph_editor.load_from_path(path),
