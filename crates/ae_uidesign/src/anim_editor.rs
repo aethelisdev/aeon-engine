@@ -483,7 +483,7 @@ impl UiAnimEditorState {
         }
         track.keyframes.remove(ki);
         self.selected_key_idx =
-            (!track.keyframes.is_empty()).then_some(ki.min(track.keyframes.len() - 1));
+            (!track.keyframes.is_empty()).then(|| ki.min(track.keyframes.len() - 1));
         true
     }
 

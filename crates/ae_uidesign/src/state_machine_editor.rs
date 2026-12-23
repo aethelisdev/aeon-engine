@@ -218,7 +218,7 @@ impl UiStateMachineGraph {
         let removed_state = self.nodes.remove(idx).state;
         self.transitions
             .retain(|tr| tr.to != removed_state && tr.from.as_ref() != Some(&removed_state));
-        self.selected_node_idx = (!self.nodes.is_empty()).then_some(idx.min(self.nodes.len() - 1));
+        self.selected_node_idx = (!self.nodes.is_empty()).then(|| idx.min(self.nodes.len() - 1));
         self.selected_transition_idx = (!self.transitions.is_empty()).then_some(0);
         true
     }
@@ -292,7 +292,7 @@ impl UiStateMachineGraph {
         }
         self.transitions.remove(idx);
         self.selected_transition_idx =
-            (!self.transitions.is_empty()).then_some(idx.min(self.transitions.len() - 1));
+            (!self.transitions.is_empty()).then(|| idx.min(self.transitions.len() - 1));
         true
     }
 

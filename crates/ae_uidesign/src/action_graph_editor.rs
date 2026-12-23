@@ -199,7 +199,7 @@ impl UiActionGraphEditorState {
         }
         self.asset.rules.remove(idx);
         self.selected_rule_idx =
-            (!self.asset.rules.is_empty()).then_some(idx.min(self.asset.rules.len() - 1));
+            (!self.asset.rules.is_empty()).then(|| idx.min(self.asset.rules.len() - 1));
         true
     }
 
