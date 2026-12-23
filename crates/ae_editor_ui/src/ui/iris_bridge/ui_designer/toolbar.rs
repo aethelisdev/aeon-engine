@@ -18,9 +18,9 @@ use super::panes::{
 use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_index};
 use super::types::{
     UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
-    UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN, UI_DESIGNER_TAG_SNAP_BTN,
-    UI_DESIGNER_TAG_TOOLBAR, UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT,
-    UI_DESIGNER_TAG_ZOOM_RESET, UiDesignerState,
+    UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN, UI_DESIGNER_TAG_RULERS_BTN,
+    UI_DESIGNER_TAG_SMART_SNAP_BTN, UI_DESIGNER_TAG_SNAP_BTN, UI_DESIGNER_TAG_TOOLBAR,
+    UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT, UI_DESIGNER_TAG_ZOOM_RESET, UiDesignerState,
 };
 use crate::ui::iris_bridge::icons::ICON_SNAP_GRID;
 use crate::ui::panel_layout::PanelId;
@@ -165,6 +165,26 @@ fn emit_view_toggles(
     )
     .on_click(|| {
         state.show_grid = !state.show_grid;
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
+        ToolbarButton::new("Smart")
+            .active(state.smart_snap_enabled)
+            .tag(UI_DESIGNER_TAG_SMART_SNAP_BTN)
+            .tooltip("Toggle magnetic edge/center smart snapping guides"),
+    )
+    .on_click(|| {
+        state.smart_snap_enabled = !state.smart_snap_enabled;
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
+        ToolbarButton::new("Rulers")
+            .active(state.show_rulers)
+            .tag(UI_DESIGNER_TAG_RULERS_BTN)
+            .tooltip("Toggle graduated horizontal and vertical canvas rulers"),
+    )
+    .on_click(|| {
+        state.show_rulers = !state.show_rulers;
         notifier.tag_redraw(PanelId::UiDesigner);
     });
 }

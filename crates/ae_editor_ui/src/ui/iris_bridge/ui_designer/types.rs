@@ -32,6 +32,11 @@ pub const UI_DESIGNER_TAG_SNAP_BTN: u64 = UiTag::from_str("ui_designer.toolbar.s
 pub const UI_DESIGNER_TAG_ANCHORS_BTN: u64 = UiTag::from_str("ui_designer.toolbar.anchors").raw();
 /// Tag for visual Grid toggle button.
 pub const UI_DESIGNER_TAG_GRID_BTN: u64 = UiTag::from_str("ui_designer.toolbar.grid").raw();
+/// Tag for Smart Snap toggle button.
+pub const UI_DESIGNER_TAG_SMART_SNAP_BTN: u64 =
+    UiTag::from_str("ui_designer.toolbar.smart_snap").raw();
+/// Tag for Canvas Rulers toggle button.
+pub const UI_DESIGNER_TAG_RULERS_BTN: u64 = UiTag::from_str("ui_designer.toolbar.rulers").raw();
 /// Tag for Add Element palette button.
 pub const UI_DESIGNER_TAG_ADD_ELEMENT_BTN: u64 =
     UiTag::from_str("ui_designer.toolbar.add_element").raw();

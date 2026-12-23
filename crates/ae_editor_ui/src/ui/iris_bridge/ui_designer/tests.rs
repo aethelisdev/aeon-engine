@@ -3,6 +3,7 @@
 
 //! UI integration test suite for the declarative UI Designer studio.
 
+mod canvas_tools;
 mod core;
 mod diff_pane;
 mod live_debugger;

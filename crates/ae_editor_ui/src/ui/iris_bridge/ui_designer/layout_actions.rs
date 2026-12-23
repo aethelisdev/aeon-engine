@@ -14,7 +14,7 @@ use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{UiElement, UiRect};
 use ae_uidesign::{
     UiAlignOp, UiDistributeOp, anchors_to_corners, compute_align_updates,
-    compute_distribute_updates, corners_to_anchors,
+    compute_distribute_updates, corners_to_anchors, set_pivot_keep_rect,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -143,6 +143,26 @@ fn layout_btn(tb: &mut UiScope<'_>, label: &str, tag_key: &str, tip: &str, on_ta
     .on_click(on_tap);
 }
 
+fn pivot_diff_one(
+    ent: ae_ecs::Entity,
+    old: UiElement,
+    new_pivot: [f32; 2],
+    parent: UiRect,
+) -> Option<(ae_ecs::Entity, &'static str, Vec<u8>, Vec<u8>)> {
+    serialize_ui_diff_pair(ent, old, set_pivot_keep_rect(&old, new_pivot, parent))
+}
+
+fn emit_pivot_keep_rect(new_pivot: [f32; 2], ctx: &mut LayoutActionCtx<'_>) {
+    ctx.action_bus
+        .emit(EngineUiAction::CommitComponentModifyBatch(
+            collect_selected_elements(ctx.world, ctx.selected)
+                .into_iter()
+                .filter_map(|(e, old)| pivot_diff_one(e, old, new_pivot, ctx.parent_rect))
+                .collect(),
+        ));
+    ctx.notifier.tag_redraw(PanelId::UiDesigner);
+}
+
 fn emit_strip_controls(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
     layout_btn(
         tb,
@@ -159,7 +179,33 @@ fn emit_strip_controls(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
         || emit_anchor_conversion(true, ctx),
     );
     tb.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
+    emit_pivot_buttons(tb, ctx);
+    tb.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
     emit_align_buttons(tb, ctx);
+}
+
+fn emit_pivot_buttons(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
+    layout_btn(
+        tb,
+        "P↖",
+        "ui_designer.pivot.tl",
+        "Set pivot to top-left keeping visual rect",
+        || emit_pivot_keep_rect([0.0, 0.0], ctx),
+    );
+    layout_btn(
+        tb,
+        "P•",
+        "ui_designer.pivot.center",
+        "Set pivot to center keeping visual rect",
+        || emit_pivot_keep_rect([0.5, 0.5], ctx),
+    );
+    layout_btn(
+        tb,
+        "P↘",
+        "ui_designer.pivot.br",
+        "Set pivot to bottom-right keeping visual rect",
+        || emit_pivot_keep_rect([1.0, 1.0], ctx),
+    );
 }
 
 fn emit_align_buttons(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
