@@ -34,6 +34,7 @@ pub struct RuntimeSession {
     pub(crate) window: Arc<Window>,
     pub(crate) hud_overlay: RuntimeHudOverlay,
     ui_platform: ae_app::UiPlatformServices,
+    ui_a11y: ae_app::UiAccessibilityHost,
     platform_state: crate::platform_bridge::RuntimePlatformState,
     pub(crate) world_info: LoadedRuntimeWorld,
     mouse_sensitivity: f32,
@@ -167,6 +168,7 @@ impl RuntimeSession {
             window,
             hud_overlay,
             ui_platform: ae_app::UiPlatformServices::new(),
+            ui_a11y: ae_app::UiAccessibilityHost::new(),
             platform_state,
             world_info,
             mouse_sensitivity: 0.005,
@@ -350,13 +352,15 @@ impl RuntimeSession {
             self.render.camera.build_view_projection_matrix().into(),
             ae_plugin_api::UiRect::new(0.0, 0.0, sz.width as f32 / sc, sz.height as f32 / sc),
         );
-        if let Some(&a11y) = self
+        let a11y_settings = self
             .core
             .resources
             .get::<ae_ui::core::UiAccessibilitySettings>()
-        {
-            self.hud_overlay.unified_ui_mut().set_accessibility(a11y);
-        }
+            .copied()
+            .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
+        let _ = self
+            .ui_a11y
+            .sync_into_pass(a11y_settings, self.hud_overlay.unified_ui_mut());
         if !self.render.asset_manager.texture_path_map.is_empty() {
             let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
             let _ = ae_app::sync_ui_textures_and_sprite_guids(
@@ -392,6 +396,7 @@ impl RuntimeSession {
                     quality_tier: ui_quality,
                     hdr: ui_hdr,
                     color_texture: viewport_target.map(|vt| &vt.texture),
+                    depth_view: None,
                 },
             );
             // Zero rect keeps rendering directly onto surface_view without offscreen viewport allocation
