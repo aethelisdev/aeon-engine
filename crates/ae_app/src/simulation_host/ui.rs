@@ -18,6 +18,12 @@ pub mod runtime;
 /// Headless read-cache extraction syncing runtime UI state into [`ae_scripting::UiReadCache`].
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub mod snapshot;
+/// Sandboxed composable WASM widget registry host with atomic hot-reload.
+#[cfg(all(feature = "ui", feature = "script-wasmi"))]
+pub mod wasm_widgets;
+/// Application-level `#[derive(UiWidget)]` widget registrations.
+#[cfg(feature = "ui")]
+pub mod widgets;
 
 #[cfg(all(
     test,
@@ -36,3 +42,7 @@ pub use bridge::UiScriptBridge;
 pub use runtime::UiRuntimeState;
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use snapshot::populate_ui_read_cache;
+#[cfg(all(feature = "ui", feature = "script-wasmi"))]
+pub use wasm_widgets::WasmWidgetRegistryHost;
+#[cfg(feature = "ui")]
+pub use widgets::{HudBadgeWidget, register_app_widgets};

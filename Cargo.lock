@@ -233,11 +233,13 @@ dependencies = [
  "ae_time",
  "ae_transform",
  "ae_ui",
+ "ae_ui_macros",
  "ae_world",
  "arboard",
  "cgmath",
  "log",
  "rayon",
+ "serde",
  "wat",
  "wgpu",
 ]

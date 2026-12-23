@@ -80,6 +80,9 @@ pub struct UiRuntimeState {
     /// Buffered [`UiScriptEvent`] callbacks dispatched to attached UI scripts cleanly.
     #[cfg(feature = "scripting")]
     pub pending_script_events: Vec<UiScriptEvent>,
+    /// Named registry host owning sandboxed hot-reloadable WASM UI widgets.
+    #[cfg(feature = "script-wasmi")]
+    pub wasm_widgets: super::wasm_widgets::WasmWidgetRegistryHost,
 }
 
 impl Default for UiRuntimeState {
@@ -94,6 +97,7 @@ impl UiRuntimeState {
     pub fn new() -> Self {
         let mut widget_registry = UiWidgetRegistry::new();
         register_atomic_widgets(&mut widget_registry);
+        super::widgets::register_app_widgets(&mut widget_registry);
 
         let mut themes = BTreeMap::new();
         for theme in [
@@ -131,7 +135,43 @@ impl UiRuntimeState {
             recorded_action_triggers: Vec::new(),
             #[cfg(feature = "scripting")]
             pending_script_events: Vec::new(),
+            #[cfg(feature = "script-wasmi")]
+            wasm_widgets: super::wasm_widgets::WasmWidgetRegistryHost::new(),
         }
+    }
+
+    /// Evaluates and applies a scroll-driven opacity animation track onto `entity`.
+    pub fn apply_scroll_driven_anim(
+        &self,
+        world: &mut World,
+        entity: ae_ecs::Entity,
+        track: &ae_ui::reactive::ScrollDrivenAnimTrack,
+        scroll_offset: f32,
+    ) -> bool {
+        UiAnimPlayer::apply_scroll_driven_alpha(
+            world,
+            entity,
+            track,
+            scroll_offset,
+            self.reduce_motion,
+        )
+    }
+
+    /// Evaluates and applies a motion-path pose onto `entity`'s `UiRenderTransform`.
+    pub fn apply_motion_path_anim(
+        &self,
+        world: &mut World,
+        entity: ae_ecs::Entity,
+        sampler: &ae_ui::reactive::UiMotionPathSampler,
+        progress: f32,
+    ) -> Option<ae_ui::reactive::UiMotionPathPose> {
+        UiAnimPlayer::apply_motion_path_transform(
+            world,
+            entity,
+            sampler,
+            progress,
+            self.reduce_motion,
+        )
     }
 
     /// Registers or replaces a theme preset available to `ui_theme_set`.
@@ -289,6 +329,8 @@ impl UiRuntimeState {
         self.recorded_action_triggers.clear();
         #[cfg(feature = "scripting")]
         self.pending_script_events.clear();
+        #[cfg(feature = "script-wasmi")]
+        self.wasm_widgets.clear();
     }
 }
 
