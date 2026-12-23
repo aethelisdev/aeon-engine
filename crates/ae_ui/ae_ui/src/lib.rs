@@ -53,23 +53,27 @@ pub use runtime_overlay::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseActi
 pub use unified_renderer::{
     AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator, MAX_RETAINED_SURFACES,
     PassPlanConfig, PassSplitError, PassSplitValidator, RetainedLayerCache, ShapedTextCache,
-    ShapedTextCacheStats, TextRunShapeSpec, UiCanvasProjection, UiDrawBatch, UiFrameCanvasPacket,
-    UiFrameSnapshot, UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats, UiGlyphRenderMode,
-    UiPassPlan, UiPassSlice, UiRenderReport, UiRenderTargetSpec, UiRetainedLayerPlan,
-    UiTextureEntry, UiTextureFrameSnapshot, UiTextureRegistry, UiVertex, UnifiedUiRenderer,
-    build_pass_plan, select_glyph_render_mode,
+    ShapedTextCacheStats, TextRunShapeSpec, UiBindlessBatchKey, UiCanvasProjection, UiDrawBatch,
+    UiFrameCanvasPacket, UiFrameSnapshot, UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats,
+    UiGlyphRenderMode, UiPassPlan, UiPassSlice, UiRenderReport, UiRenderTargetSpec,
+    UiRetainedLayerPlan, UiTextureEntry, UiTextureFrameSnapshot, UiTextureRegistry, UiVertex,
+    UnifiedUiRenderer, build_pass_plan, coalesce_draw_batches_into, record_canvas_quads_parallel,
+    select_glyph_render_mode,
 };
 
 /// Convenient common imports for headless and GPU runtime UI development with Aeon Engine.
 pub mod prelude {
     pub use ae_ui_core::{
         ArcLengthPath, BreakOpportunity, ColorEmojiFormat, DirtyReason, InlineWidgetSpan,
-        MemoryClipboard, MonospaceMockTextMeasurer, RubyAnnotation, SafeAreaInsets, UiClipboard,
-        UiDirtyTracker, UiFeedbackEvent, UiFeedbackQueue, UiInputDeviceFamily, UiInputGlyphSet,
-        UiLayoutSolver, UiOpenTypeFeatureSet, UiOpenTypeFeatureTag, UiPropertyValue,
-        UiQualityFallbackTable, UiQualityProfile, UiQualityTier, UiResolvedWidgetStyle,
-        UiSemanticRole, UiSemantics, UiTextEditState, UiTextMeasurer, UiVirtualListController,
-        UiWidget, UiWidgetContext, UiWidgetRegistry, UiWritingMode, classify_emoji_runs,
+        MemoryClipboard, MonospaceMockTextMeasurer, RubyAnnotation, SafeAreaInsets,
+        ScrollAxisState, ScrollFeelConfig, ScrollRefreshState, ScrollStepOutcome, StylusInputState,
+        StylusPointerKind, UiClipboard, UiCursorShape, UiCustomCursorSpec, UiDirtyTracker,
+        UiFeedbackEvent, UiFeedbackQueue, UiInputDeviceFamily, UiInputGlyphSet, UiLayoutSolver,
+        UiOpenTypeFeatureSet, UiOpenTypeFeatureTag, UiPropertyValue, UiQualityFallbackTable,
+        UiQualityProfile, UiQualityTier, UiResolvedWidgetStyle, UiSemanticRole, UiSemantics,
+        UiShortcutBinding, UiShortcutChord, UiShortcutConflict, UiShortcutManager,
+        UiShortcutModifiers, UiTextEditState, UiTextMeasurer, UiVirtualListController, UiWidget,
+        UiWidgetContext, UiWidgetRegistry, UiWritingMode, classify_emoji_runs,
         compute_break_opportunities, layout_ruby_pair, layout_vertical_text, wrap_text_uax14,
     };
     pub use ae_ui_flow::{
@@ -78,9 +82,11 @@ pub mod prelude {
         dispatch_dom_event, hit_test_advanced, step_directional_navigation,
     };
     pub use ae_ui_reactive::{
-        ResolvedUiDrawStream, UiAnimClipAsset, UiAnimPlayer, UiBindingEngine, UiDrawStreamContext,
-        UiLocaleAsset, UiLocalizationManager, UiStyleEngine, UiStyleSheetAsset, UiTemplateAsset,
-        UiThemeAsset, UiViewModel, build_resolved_draw_stream,
+        ResolvedUiDrawStream, ScrollDrivenAnimTrack, UiAnimClipAsset, UiAnimPlayer,
+        UiBindingEngine, UiDrawStreamContext, UiLocaleAsset, UiLocalizationManager,
+        UiMotionPathPose, UiMotionPathSampler, UiStyleEngine, UiStyleSheetAsset, UiTemplateAsset,
+        UiThemeAsset, UiViewModel, build_resolved_draw_stream, compose_additive_scalar,
+        compose_additive_vec4,
     };
     pub use ae_ui_widgets::register_atomic_widgets;
 }

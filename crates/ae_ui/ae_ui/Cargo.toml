@@ -23,6 +23,7 @@ irisui-text = { workspace = true }
 irisui-wgpu = { workspace = true }
 irisui-widgets = { workspace = true, default-features = false }
 log = { workspace = true }
+rayon = { workspace = true }
 wgpu = "30.0.2"
 
 [dev-dependencies]

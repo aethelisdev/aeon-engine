@@ -27,7 +27,7 @@ pub(crate) const MASK_MODE_STENCIL_SDF: f32 = 1.0;
 pub(crate) const MASK_MODE_STENCIL_ALPHA_TEX: f32 = 2.0;
 
 /// Hardware stencil pipeline behavior bound for an emitted [`super::pass_plan::UiDrawBatch`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum UiStencilBatchOp {
     /// Stencil attachment unused (`Overlay` or `WorldDepth` pipeline).
     #[default]

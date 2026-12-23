@@ -21,6 +21,7 @@ pub mod mask_stack;
 pub mod msdf_generator;
 pub mod paint_effects;
 mod paint_plan_ops;
+pub mod parallel_paint;
 pub mod pass_plan;
 pub mod pass_splitter;
 #[cfg(test)]
@@ -55,6 +56,10 @@ pub use mask_stack::{MAX_NESTED_SDF_MASKS, UiStencilBatchOp};
 pub use msdf_generator::{MSDF_PX_RANGE, MSDF_REFERENCE_FONT_SIZE, generate_msdf_glyph};
 pub use paint_effects::{
     PaintEffectsHost, PaintPipelineVariant, PaintVertex, UiPaintDraw, UiPaintUniforms,
+};
+pub use parallel_paint::{
+    DEFAULT_PARALLEL_QUAD_THRESHOLD, UiBindlessBatchKey, coalesce_draw_batches_into,
+    record_canvas_quads_parallel,
 };
 pub use pass_plan::{
     PassSplitError, PassSplitValidator, UiDrawBatch, UiPassPlan, UiPassSlice, UiPlanStep,
