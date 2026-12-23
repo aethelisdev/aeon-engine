@@ -5,12 +5,17 @@
 //! interruptible `UiStateMachine` tweens, `ReduceMotion`-aware `UiSpring` physics, stagger/morph
 //! transitions, and per-glyph text effects (`Typewriter`, `Wave`, `Shake`).
 
+pub mod advanced;
 pub mod easing;
 pub mod spring;
 pub mod state_machine;
 pub mod text_fx;
 pub mod timeline;
 
+pub use advanced::{
+    ScrollDrivenAnimTrack, UiMotionPathPose, UiMotionPathSampler, compose_additive_scalar,
+    compose_additive_vec4,
+};
 pub use easing::{UiEasing, eval_easing};
 pub use spring::{UiSpring, UiSpring2D, UiSpringConfig};
 pub use state_machine::{
