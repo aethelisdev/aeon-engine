@@ -25,4 +25,4 @@ pub use types::{FixedStepTimings, PauseTransition, PlayFrameParams};
 #[cfg(feature = "ui")]
 pub use ui::UiRuntimeState;
 #[cfg(all(feature = "scripting", feature = "ui"))]
-pub use ui::UiScriptBridge;
+pub use ui::{UiScriptBridge, dispatch_ui_pointer_action};

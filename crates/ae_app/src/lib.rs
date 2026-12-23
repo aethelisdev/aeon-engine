@@ -92,6 +92,8 @@ pub use simulation_host::{
     FixedStepTimings, PauseTransition, PlayFrameParams, SimulationHost, SpriteScriptBridge,
     sync_world_transforms_and_physics,
 };
+#[cfg(all(feature = "ui", feature = "rendering"))]
+pub use ui_hit_masks::sync_ui_textures_and_sprite_guids;
 #[cfg(feature = "ui")]
 pub use ui_hit_masks::{HitMaskLoadReport, load_hit_masks_from_vfs, load_single_hit_mask_from_vfs};
 #[cfg(feature = "ui")]

@@ -551,6 +551,17 @@ fn apply_virtual_list_scroll(
     }
 }
 
+/// Dispatches a live UI interaction action (`Click`, `PointerDown`, `PointerUp`, etc.) from a
+/// runtime/Play host straight through `UiActionGraphExecutor` and script event channels.
+pub fn dispatch_ui_pointer_action(
+    world: &mut World,
+    runtime: &mut UiRuntimeState,
+    entity_bits: u64,
+    action_name: String,
+) {
+    apply_trigger_action(world, runtime, entity_bits, action_name);
+}
+
 fn apply_trigger_action(
     world: &mut World,
     runtime: &mut UiRuntimeState,

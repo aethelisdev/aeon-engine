@@ -66,6 +66,41 @@ pub fn load_single_hit_mask_from_vfs(
     load_mask_pair(vfs, texture_virtual_path, &mask_path, registry)
 }
 
+/// Registers loaded `AssetManager` textures onto `ui_pass` (`register_texture_view` +
+/// `register_sprite_asset_guid`) so `UiImage::sprite_id` values derived from texture [`AssetGuid`]
+/// render directly and match preloaded offline `.hitmask` blobs.
+#[cfg(feature = "rendering")]
+pub fn sync_ui_textures_and_sprite_guids(
+    device: &wgpu::Device,
+    asset_manager: &ae_renderer::asset::AssetManager,
+    vfs: Option<&dyn VfsProvider>,
+    ui_pass: &mut ae_ui::UnifiedRuntimeUiPass,
+) -> usize {
+    let mut registered = 0_usize;
+    for (path, &handle) in &asset_manager.texture_path_map {
+        let Some(tex) = asset_manager.textures.get(handle) else {
+            continue;
+        };
+        let norm = path.to_string_lossy().replace('\\', "/");
+        let guid = vfs
+            .and_then(|v| v.entry_guid(&norm))
+            .unwrap_or_else(|| asset_guid_from_virtual_path(&norm));
+        let sprite_id = guid.as_u128() as u64;
+        if !ui_pass.mark_texture_revision_if_changed(sprite_id, tex.revision) {
+            continue;
+        }
+        let _ = ui_pass.renderer_mut().register_texture_view(
+            device,
+            sprite_id,
+            &tex.view,
+            [tex.width, tex.height],
+        );
+        ui_pass.register_sprite_asset_guid(sprite_id, guid);
+        registered += 1;
+    }
+    registered
+}
+
 fn load_mask_pair(
     vfs: &dyn VfsProvider,
     texture_virtual_path: &str,

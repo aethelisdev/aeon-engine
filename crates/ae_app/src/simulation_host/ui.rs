@@ -29,7 +29,7 @@ pub mod snapshot;
 mod parity_tests;
 
 #[cfg(all(feature = "scripting", feature = "ui"))]
-pub use apply::apply_ui_commands;
+pub use apply::{apply_ui_commands, dispatch_ui_pointer_action};
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use bridge::UiScriptBridge;
 #[cfg(feature = "ui")]
