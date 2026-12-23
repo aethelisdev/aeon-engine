@@ -19,8 +19,9 @@ use ae_plugin_api::{
 };
 use ae_ui_core::contract::UiResolvedWidgetStyle;
 use ae_ui_core::geometry::{
-    UiQuadGeometry, UiRadialFillDirection, UiRadialOrigin, generate_nine_slice_quads,
-    generate_preserve_aspect_quad, generate_radial_360_triangles, generate_tiled_quads,
+    UiQuadGeometry, UiRadialFillDirection, UiRadialOrigin, UiTriangleGeometry,
+    generate_nine_slice_quads, generate_preserve_aspect_quad, generate_radial_360_triangles,
+    generate_tiled_quads,
 };
 use ae_ui_core::layout_solver::SolvedNodeLayout;
 use ae_ui_core::rich_text::{
@@ -46,9 +47,10 @@ pub(crate) struct NodeEmitTarget<'a> {
     pub ctx: &'a UiDrawStreamContext<'a>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct EmitScratch {
     pub quads: Vec<UiQuadGeometry>,
+    pub triangles: Vec<UiTriangleGeometry>,
     pub glyphs: Vec<UiPerGlyphSample>,
 }
 
@@ -130,6 +132,7 @@ pub(crate) fn emit_image(
     target: &NodeEmitTarget<'_>,
     stream: &mut ResolvedUiDrawStream,
     quad_scratch: &mut Vec<UiQuadGeometry>,
+    tri_scratch: &mut Vec<UiTriangleGeometry>,
 ) {
     let Ok(image) = target.world.get_copied::<UiImage>(target.node.entity) else {
         return;
@@ -219,9 +222,8 @@ pub(crate) fn emit_image(
             } else {
                 UiRadialFillDirection::Clockwise
             };
-            let mut tris = Vec::new();
-            generate_radial_360_triangles(bounds, fill, origin, dir, uv_rect, color, &mut tris);
-            for tri in tris {
+            generate_radial_360_triangles(bounds, fill, origin, dir, uv_rect, color, tri_scratch);
+            for tri in tri_scratch.drain(..) {
                 stream.triangle_count = stream.triangle_count.saturating_add(1);
                 stream.items.push(ResolvedUiDrawItem::Triangle {
                     node_bits: target.node.entity.to_bits().get(),

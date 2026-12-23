@@ -326,7 +326,7 @@ fn emit_node_body(
     if let Some(grad) = node_gradient.as_ref() {
         promote_panel_quad_to_gradient(panel_start, grad, stream);
     }
-    emit_image(target, stream, &mut scratch.quads);
+    emit_image(target, stream, &mut scratch.quads, &mut scratch.triangles);
     emit_render_target_surface(
         world,
         entity,
