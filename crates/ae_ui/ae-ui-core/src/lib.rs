@@ -8,6 +8,7 @@
 
 pub mod accessibility;
 pub mod alpha_mask;
+pub mod atlas_manifest;
 pub mod color_management;
 pub mod contract;
 pub mod dirty;
@@ -15,6 +16,7 @@ pub mod geometry;
 pub mod input_feel;
 pub mod input_glyphs;
 pub mod layout_solver;
+pub mod live_push;
 pub mod particles;
 pub mod quality;
 pub mod reflection;
@@ -36,6 +38,7 @@ pub use accessibility::{
     UiSwitchScanner, UiTtsBackend, mul_mat3_mat3_rows,
 };
 pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
+pub use atlas_manifest::{UI_ATLAS_MANIFEST_EXTENSION, UiAtlasManifest, UiAtlasRegion};
 pub use color_management::{
     DEFAULT_HDR_PAPER_WHITE_NITS, PQ_MAX_NITS, SCRGB_REF_WHITE_NITS, UiColorGamut, UiColorSpace,
     UiHdrConfig, apply_hdr_transfer, linear_to_pq_channel, linear_to_srgb_channel, mul_mat3_rows,
@@ -63,6 +66,11 @@ pub use input_glyphs::{
 pub use layout_solver::{
     SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutAlign, UiLayoutFlow,
     UiLayoutFlowKind, UiLayoutJustify, UiLayoutSolveContext, UiLayoutSolver,
+};
+pub use live_push::{
+    DEFAULT_LIVE_PUSH_PORT, LIVE_PUSH_HEADER_BYTES, LIVE_PUSH_MAGIC, LIVE_PUSH_VERSION,
+    MAX_LIVE_PUSH_PAYLOAD_BYTES, UiLivePushPayload, decode_live_push_frame, encode_live_push_frame,
+    read_live_push_frame_from, write_live_push_frame_to,
 };
 pub use particles::{UiParticleInstance, UiParticlePool};
 pub use quality::{UiQualityFallbackTable, UiQualityProfile, UiQualityTier};
