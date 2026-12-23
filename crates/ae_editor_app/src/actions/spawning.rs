@@ -94,10 +94,10 @@ pub fn handle_spawn_phase1_test_sandbox(engine: &mut EditorSession) {
     log::info!("🎮 Spawned Phase 1 Interactive Test Sandbox into editor!");
 }
 
-/// Spawns a UI design canvas element and selects it.
+/// Spawns a UI design canvas element, records an undo entry, and selects it.
 pub fn handle_spawn_ui_element(engine: &mut EditorSession, ui_type: ae_uidesign::UiElementType) {
     let ent = ae_uidesign::spawn_ui_element(&mut engine.core.world, ui_type);
-    engine.editor.select_single(Some(ent));
+    record_spawn(&engine.core.world, &mut engine.editor, ent);
 }
 
 /// Spawns a default untextured 2D sprite entity and registers an undo entry.

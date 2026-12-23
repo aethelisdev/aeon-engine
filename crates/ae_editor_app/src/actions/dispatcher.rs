@@ -413,6 +413,13 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             engine.ui.refresh_selection_panels();
             (false, false)
         }
+        EngineUiAction::ToggleSelectEntity(ent) => {
+            engine.scripting.close_script_data_inspector();
+            engine.scripting.invalidate_inspector_cache();
+            engine.editor.toggle_select(ent);
+            engine.ui.refresh_selection_panels();
+            (false, false)
+        }
         EngineUiAction::DeleteSelected => {
             ae_editor::actions::delete_selected(&mut engine.core.world, &mut engine.editor);
             (true, true)
@@ -525,6 +532,14 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
                     new_data,
                 }
             });
+            (true, true)
+        }
+        EngineUiAction::CommitComponentModifyBatch(entries) => {
+            for (ent, type_name, _, new_data) in &entries {
+                scene_comp::modify_component(&mut engine.core.world, *ent, type_name, new_data);
+            }
+            engine.scripting.invalidate_inspector_cache();
+            ae_editor::actions::record_component_modify_batch(&mut engine.editor, entries);
             (true, true)
         }
         EngineUiAction::ModifyLodThresholds(ent, t1, t2) => {
