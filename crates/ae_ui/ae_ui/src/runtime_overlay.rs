@@ -9,6 +9,8 @@
 use crate::iris_builder::{
     TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu, build_ingame_ecs_ui,
 };
+use crate::runtime_ui_pass::{RuntimeUiRenderTarget, UnifiedRuntimeUiPass, world_has_ui_canvas};
+use ae_ui_core::UiQualityTier;
 use irisui_core::MouseButton;
 use irisui_widgets::SimpleUiHost;
 
@@ -36,10 +38,15 @@ pub enum OverlayTouchPhase {
     Cancelled,
 }
 
-/// Standalone Iris UI overlay renderer for exported / standalone runtime players.
+/// Standalone runtime HUD overlay uniting [`UnifiedRuntimeUiPass`] for ECS [`UiCanvas`] trees
+/// with an Iris UI pause menu host for exported / standalone runtime players.
 pub struct RuntimeHudOverlay {
     host: SimpleUiHost,
+    unified_ui: UnifiedRuntimeUiPass,
     active_touch_id: Option<u64>,
+    target_format: wgpu::TextureFormat,
+    physical_size: (u32, u32),
+    scale_factor: f32,
 }
 
 impl RuntimeHudOverlay {
@@ -47,19 +54,26 @@ impl RuntimeHudOverlay {
     #[must_use]
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         target_format: wgpu::TextureFormat,
         physical_size: (u32, u32),
         scale_factor: f32,
     ) -> Self {
         Self {
             host: SimpleUiHost::new(device, target_format, physical_size, scale_factor),
+            unified_ui: UnifiedRuntimeUiPass::new(device, queue),
             active_touch_id: None,
+            target_format,
+            physical_size,
+            scale_factor,
         }
     }
 
     /// Updates target surface dimensions and DPI scale factor after window resize.
     #[inline]
     pub fn resize(&mut self, physical_size: (u32, u32), scale_factor: f32) {
+        self.physical_size = physical_size;
+        self.scale_factor = scale_factor;
         self.host.resize(physical_size, scale_factor);
     }
 
@@ -136,8 +150,11 @@ impl RuntimeHudOverlay {
             RuntimePauseAction::None
         };
 
+        let has_canvas = world_has_ui_canvas(world);
         self.host.prepare_frame(|scope, ctx| {
-            build_ingame_ecs_ui(scope, world, ctx.viewport_rect, ctx.cursor_pos);
+            if !has_canvas {
+                build_ingame_ecs_ui(scope, world, ctx.viewport_rect, ctx.cursor_pos);
+            }
             if is_paused {
                 build_in_game_pause_menu(scope, ctx.viewport_rect, "Exit Game");
             }
@@ -146,15 +163,42 @@ impl RuntimeHudOverlay {
         action
     }
 
-    /// Uploads text/quad resources and encodes the Iris UI HUD and Pause Menu pass onto `target_view`.
-    #[inline]
+    /// Encodes the unified ECS [`UiCanvas`] render pass followed by the Iris UI Pause Menu
+    /// (and legacy non-canvas fallback HUD when present) onto `target_view`.
     pub fn render(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
+        world: &ae_ecs::World,
     ) {
+        let scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
+            self.scale_factor
+        } else {
+            1.0
+        };
+        let logical_size = [
+            self.physical_size.0 as f32 / scale,
+            self.physical_size.1 as f32 / scale,
+        ];
+        if let Err(err) = self.unified_ui.render_world(
+            device,
+            queue,
+            encoder,
+            world,
+            RuntimeUiRenderTarget {
+                color_view: target_view,
+                color_texture: None,
+                color_format: self.target_format,
+                target_size: [self.physical_size.0, self.physical_size.1],
+                logical_size,
+                scale_factor: scale,
+                quality_tier: UiQualityTier::High,
+            },
+        ) {
+            log::warn!("UnifiedRuntimeUiPass render error: {err:?}");
+        }
         self.host
             .render_to_view(device, queue, encoder, target_view);
     }

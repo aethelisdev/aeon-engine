@@ -20,6 +20,7 @@ pub mod live_debugger;
 pub mod pause_menu;
 pub mod play_digest;
 pub mod runtime_overlay;
+pub mod runtime_ui_pass;
 pub mod unified_renderer;
 
 pub use ae_ui_core as core;
@@ -50,6 +51,7 @@ pub use live_debugger::{
 pub use pause_menu::InGamePauseState;
 pub use play_digest::{compute_play_hud_digest, hud_text_tag};
 pub use runtime_overlay::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
+pub use runtime_ui_pass::{RuntimeUiRenderTarget, UnifiedRuntimeUiPass, world_has_ui_canvas};
 pub use unified_renderer::{
     AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator, MAX_RETAINED_SURFACES,
     PassPlanConfig, PassSplitError, PassSplitValidator, RetainedLayerCache, ShapedTextCache,
