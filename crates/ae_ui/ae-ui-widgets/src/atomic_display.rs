@@ -449,6 +449,7 @@ fn slice_mode_to_prop(mode: UiSliceMode) -> UiPropertyValue {
         UiSliceMode::Fit => (1, "Fit"),
         UiSliceMode::NineSlice => (2, "NineSlice"),
         UiSliceMode::Tile => (3, "Tile"),
+        UiSliceMode::Radial360 => (4, "Radial360"),
     };
     UiPropertyValue::Enum {
         index,
@@ -465,6 +466,7 @@ fn prop_to_slice_mode(val: &UiPropertyValue) -> Option<UiSliceMode> {
         "Fit" => Some(UiSliceMode::Fit),
         "NineSlice" => Some(UiSliceMode::NineSlice),
         "Tile" => Some(UiSliceMode::Tile),
+        "Radial360" => Some(UiSliceMode::Radial360),
         _ => None,
     }
 }
