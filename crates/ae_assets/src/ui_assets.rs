@@ -5,6 +5,7 @@
 //! `.aeuitemplate`), external vector design/PSD/SVG/animation importers, and cross-asset
 //! usage dependency scanning.
 
+pub mod bake;
 pub mod design_import;
 pub mod io;
 pub mod loc_pipeline;
@@ -13,6 +14,11 @@ pub mod psd_import;
 pub mod svg_import;
 pub mod vector_anim_import;
 
+pub use bake::{
+    FontSubsetSpec, PackedUiAtlas, UiAtlasInput, UiAtlasManifest, UiAtlasRegion,
+    bake_alpha_hit_mask_bytes, collect_font_subset_from_locales, collect_font_subset_from_texts,
+    pack_static_ui_atlas,
+};
 pub use design_import::{
     DesignAutoLayout, DesignComponentSet, DesignComponentVariant, DesignConstraintAxis,
     DesignConstraints, DesignDocument, DesignFrameNode, DesignLayoutDirection, DesignVariable,
