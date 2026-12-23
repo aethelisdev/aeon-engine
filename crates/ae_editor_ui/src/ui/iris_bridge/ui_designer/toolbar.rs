@@ -12,6 +12,7 @@
 
 use super::anim_timeline::UI_DESIGNER_TAG_ANIM_TOGGLE_BTN;
 use super::designer_audit::UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN;
+use super::live_debug_pane::UI_DESIGNER_TAG_DEBUG_TOGGLE_BTN;
 use super::logic_editors::UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN;
 use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_index};
 use super::types::{
@@ -170,6 +171,7 @@ fn emit_view_toggles(
 fn emit_pane_toggles(
     tb: &mut UiScope<'_>,
     state: &mut UiDesignerState,
+    debug_enabled: &mut bool,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     tb.add(
@@ -212,6 +214,16 @@ fn emit_pane_toggles(
         state.show_logic_pane = !state.show_logic_pane;
         notifier.tag_redraw(PanelId::UiDesigner);
     });
+    tb.add(
+        ToolbarButton::new("Debug")
+            .active(*debug_enabled)
+            .tag(UI_DESIGNER_TAG_DEBUG_TOGGLE_BTN)
+            .tooltip("Toggle Live UI Debugger, hit-test overlays, and CPU profiler"),
+    )
+    .on_click(|| {
+        *debug_enabled = !*debug_enabled;
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
 }
 
 fn emit_selection_pill(row: &mut UiScope<'_>, selected_count: usize) {
@@ -239,6 +251,7 @@ fn emit_toolbar_inner(
     tb: &mut UiScope<'_>,
     selected_count: usize,
     state: &mut UiDesignerState,
+    debug_enabled: &mut bool,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     emit_aspect_picker(tb, state, notifier);
@@ -246,7 +259,7 @@ fn emit_toolbar_inner(
     emit_zoom_controls(tb, state, notifier);
     toolbar_divider(tb);
     emit_view_toggles(tb, state, notifier);
-    emit_pane_toggles(tb, state, notifier);
+    emit_pane_toggles(tb, state, debug_enabled, notifier);
     tb.when(selected_count > 1, |row| {
         emit_selection_pill(row, selected_count)
     });
@@ -262,6 +275,7 @@ pub fn build_designer_toolbar(
     scope: &mut UiScope<'_>,
     selected_count: usize,
     state: &mut UiDesignerState,
+    debug_enabled: &mut bool,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     scope.container_tagged(
@@ -269,6 +283,6 @@ pub fn build_designer_toolbar(
         toolbar_style(),
         WidgetRole::Default,
         UI_DESIGNER_TAG_TOOLBAR,
-        |tb| emit_toolbar_inner(tb, selected_count, state, notifier),
+        |tb| emit_toolbar_inner(tb, selected_count, state, debug_enabled, notifier),
     );
 }

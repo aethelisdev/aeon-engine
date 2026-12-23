@@ -8,6 +8,7 @@
 //! to [`irisui::prelude::UiScope::pan_zoom_viewport`] with zero `let` statements and flat helpers.
 
 use super::designer_audit::draw_safe_area_guides;
+use super::live_debug_pane::draw_hit_test_overlay;
 use super::types::{
     UI_DESIGNER_TAG_CANVAS_BOARD, UI_DESIGNER_TAG_LETTERBOX, UiDesignerState, UiDragState,
     encode_element_tag,
@@ -56,6 +57,7 @@ struct DragEmitCtx<'a> {
     show_anchor_guides: bool,
     active_breakpoint: Option<ae_uidesign::UiBreakpointPreset>,
     show_safe_area_guides: bool,
+    debugger: &'a ae_ui::UiDebuggerState,
     action_bus: &'a mut ActionBus<EngineUiAction>,
     notifier: &'a mut DeferredNotifier<PanelId>,
 }
@@ -282,6 +284,7 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
     }
     emit_canvas_elements(pz, pz.modifiers().ctrl || pz.modifiers().shift, ctx);
     draw_safe_area_guides(pz, ctx.active_breakpoint, ctx.show_safe_area_guides);
+    draw_hit_test_overlay(pz, ctx.debugger);
 }
 
 fn emit_canvas_elements(
@@ -341,6 +344,7 @@ pub fn build_designer_canvas(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     state: &mut UiDesignerState,
+    debugger: &ae_ui::UiDebuggerState,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) -> PanZoomTransform {
@@ -361,6 +365,7 @@ pub fn build_designer_canvas(
             show_anchor_guides: state.show_anchor_guides,
             active_breakpoint: state.active_breakpoint,
             show_safe_area_guides: state.show_safe_area_guides,
+            debugger,
             action_bus,
             notifier,
         },

@@ -11,6 +11,7 @@ use super::anim_timeline::build_anim_timeline_pane;
 use super::canvas::build_designer_canvas;
 use super::designer_audit::build_designer_audit_pane;
 use super::layout_actions::build_layout_action_strip;
+use super::live_debug_pane::build_live_debugger_pane;
 use super::logic_editors::build_logic_editors_pane;
 use super::nine_slice_editor::build_nine_slice_editor_panel;
 use super::outliner::build_ui_outliner_panel;
@@ -49,17 +50,31 @@ pub fn build_ui_designer_panel(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) -> PanZoomTransform {
-    build_designer_toolbar(scope, selected.len(), state, notifier);
+    build_designer_toolbar(
+        scope,
+        selected.len(),
+        state,
+        &mut designer.debugger.enabled,
+        notifier,
+    );
     build_layout_action_strip(scope, world, selected, state, action_bus, notifier);
     scope.container_named(
         "UiDesignerBodyRow",
         Style::new().flex_row().flex_grow(1.0).min_height(0.0),
         |body| {
             build_ui_outliner_panel(body, world, selected, state, designer, action_bus, notifier);
-            designer.last_transform =
-                build_designer_canvas(body, world, selected, state, action_bus, notifier);
+            designer.last_transform = build_designer_canvas(
+                body,
+                world,
+                selected,
+                state,
+                &designer.debugger,
+                action_bus,
+                notifier,
+            );
             build_nine_slice_editor_panel(body, world, selected, state, action_bus, notifier);
             build_designer_audit_pane(body, world, state, action_bus, notifier);
+            build_live_debugger_pane(body, selected, &mut designer.debugger, action_bus, notifier);
         },
     );
     build_anim_timeline_pane(scope, world, selected, state, notifier);

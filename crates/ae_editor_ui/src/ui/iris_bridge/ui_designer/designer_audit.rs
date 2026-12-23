@@ -130,9 +130,9 @@ fn draw_hinge_band(pz: &mut PanZoomScope<'_, '_>, hinge: UiRect) {
 }
 
 #[must_use]
-fn pane_style() -> Style {
+pub(super) fn side_pane_style(width: f32) -> Style {
     Style::new()
-        .width(AUDIT_PANE_WIDTH)
+        .width(width)
         .flex_shrink(0.0)
         .flex_col()
         .gap(6.0)
@@ -397,7 +397,7 @@ pub fn build_designer_audit_pane(
     }
     scope.container_tagged(
         "UiDesignerAuditPane",
-        pane_style(),
+        side_pane_style(AUDIT_PANE_WIDTH),
         WidgetRole::Default,
         UI_DESIGNER_TAG_AUDIT_PANEL,
         |pane| emit_audit_pane_body(pane, world, state, action_bus, notifier),

@@ -114,4 +114,6 @@ pub struct UiDesignerPanelState {
     pub last_transform: PanZoomTransform,
     /// Stateful text input buffer backing the UI Outliner filter field.
     pub outliner_search_input: TextInputState,
+    /// Live UI debugger snapshot, hit-test trace, and per-widget CPU profiler state.
+    pub debugger: ae_ui::UiDebuggerState,
 }
