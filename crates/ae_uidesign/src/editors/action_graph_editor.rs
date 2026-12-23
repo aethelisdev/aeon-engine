@@ -4,11 +4,15 @@
 //! Headless no-code `Trigger -> Action` rule graph editor state backed directly by
 //! [`UiActionGraphAsset`] from `ae_ui_flow::action_graph`.
 
+use super::io::{read_text_file, write_text_file};
 use ae_plugin_api::EntityGuid;
+use ae_ui_core::reflection::UiPropertyValue;
 use ae_ui_flow::action_graph::{
-    UiActionGraphAsset, UiActionGraphError, UiActionRule, UiActionTrigger, UiNoCodeAction,
-    UiVisibilityActionMode,
+    UiActionGraphAsset, UiActionGraphError, UiActionRule, UiActionTrigger, UiActionValueSource,
+    UiNoCodeAction, UiVisibilityActionMode,
 };
+use ae_ui_reactive::binding::UiPropertyPath;
+use std::path::Path;
 
 /// Compact preset cycle for standard parameterless [`UiActionTrigger`] events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -145,6 +149,92 @@ pub const fn default_toggle_visible_action(target_guid: Option<EntityGuid>) -> U
     }
 }
 
+/// Preset cycle exposing all 7 [`UiNoCodeAction`] kinds inside the no-code Action Graph editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum UiNoCodeActionPreset {
+    /// Toggles `UiElement::visible` on the target or triggering entity.
+    #[default]
+    ToggleVisible,
+    /// Pushes a screen onto the active screen-flow stack.
+    PushScreen,
+    /// Pops the topmost screen from the active screen-flow stack.
+    PopScreen,
+    /// Starts playback of a named `.aeuianim` clip.
+    PlayUiAnim,
+    /// Writes a literal boolean value to a ViewModel property path.
+    SetViewModelProp,
+    /// Moves navigation focus onto the target entity.
+    SetFocus,
+    /// Emits a sound cue feedback event.
+    PlayAudio,
+}
+
+impl UiNoCodeActionPreset {
+    /// Short display caption for action-kind selector buttons.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ToggleVisible => "ToggleVisible",
+            Self::PushScreen => "PushScreen",
+            Self::PopScreen => "PopScreen",
+            Self::PlayUiAnim => "PlayUiAnim",
+            Self::SetViewModelProp => "SetViewModelProp",
+            Self::SetFocus => "SetFocus",
+            Self::PlayAudio => "PlayAudio",
+        }
+    }
+
+    /// Advances to the next action kind wrapping cleanly back to `ToggleVisible`.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::ToggleVisible => Self::PushScreen,
+            Self::PushScreen => Self::PopScreen,
+            Self::PopScreen => Self::PlayUiAnim,
+            Self::PlayUiAnim => Self::SetViewModelProp,
+            Self::SetViewModelProp => Self::SetFocus,
+            Self::SetFocus => Self::PlayAudio,
+            Self::PlayAudio => Self::ToggleVisible,
+        }
+    }
+
+    /// Builds a valid starter [`UiNoCodeAction`] matching this preset and optional target GUID.
+    #[must_use]
+    pub fn build_default(self, target_guid: Option<EntityGuid>) -> UiNoCodeAction {
+        match self {
+            Self::ToggleVisible => default_toggle_visible_action(target_guid),
+            Self::PushScreen => UiNoCodeAction::PushScreen {
+                screen_id: "menu".to_string(),
+                transition: None,
+            },
+            Self::PopScreen => UiNoCodeAction::PopScreen { transition: None },
+            Self::PlayUiAnim => UiNoCodeAction::PlayUiAnim {
+                clip_name: "intro".to_string(),
+                clip_guid: None,
+                speed: 1.0,
+                restart_if_playing: true,
+            },
+            Self::SetViewModelProp => match UiPropertyPath::parse("state.flag") {
+                Ok(property_path) => UiNoCodeAction::SetViewModelProp {
+                    view_model: "HudVM".to_string(),
+                    property_path,
+                    value: UiActionValueSource::Literal(UiPropertyValue::Bool(true)),
+                },
+                Err(_) => default_toggle_visible_action(target_guid),
+            },
+            Self::SetFocus => UiNoCodeAction::SetFocus {
+                target_guid,
+                player_index: 0,
+            },
+            Self::PlayAudio => UiNoCodeAction::PlayAudio {
+                asset_guid: None,
+                cue: "ui.click".to_string(),
+                volume: 1.0,
+            },
+        }
+    }
+}
+
 /// Persistent editor session state authoring a validated `.aeuiaction` [`UiActionGraphAsset`].
 #[derive(Debug, Clone)]
 pub struct UiActionGraphEditorState {
@@ -152,6 +242,8 @@ pub struct UiActionGraphEditorState {
     pub asset: UiActionGraphAsset,
     /// Currently selected rule index inside [`Self::asset`].
     pub selected_rule_idx: Option<usize>,
+    /// Active action preset appended when clicking `+ Action` or `+ Rule`.
+    pub next_action_preset: UiNoCodeActionPreset,
     /// Monotonic counter generating deterministic unique rule identifiers.
     next_rule_seq: u64,
 }
@@ -161,6 +253,7 @@ impl Default for UiActionGraphEditorState {
         Self {
             asset: UiActionGraphAsset::new("NewUiActions"),
             selected_rule_idx: None,
+            next_action_preset: UiNoCodeActionPreset::ToggleVisible,
             next_rule_seq: 1,
         }
     }
@@ -256,6 +349,25 @@ impl UiActionGraphEditorState {
         }
         rule.actions.remove(action_idx);
         true
+    }
+
+    /// Cycles [`Self::next_action_preset`] across all 7 [`UiNoCodeAction`] kinds.
+    pub fn cycle_next_action_preset(&mut self) -> UiNoCodeActionPreset {
+        self.next_action_preset = self.next_action_preset.next();
+        self.next_action_preset
+    }
+
+    /// Validates and writes the active `.aeuiaction` graph to `path`.
+    pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        let json = self.compile_json().map_err(|e| e.to_string())?;
+        write_text_file(path, &json)
+    }
+
+    /// Reads, validates, and loads a `.aeuiaction` graph from `path` without clobbering state on
+    /// error.
+    pub fn load_from_path(&mut self, path: &Path) -> Result<(), String> {
+        let raw = read_text_file(path)?;
+        self.load_json(&raw).map_err(|e| e.to_string())
     }
 
     /// Validates all rule IDs, triggers, and actions via [`UiActionGraphAsset::validate`].

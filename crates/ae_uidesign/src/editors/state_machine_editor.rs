@@ -6,6 +6,7 @@
 //! Stores node layout coordinates alongside authoritative [`UiVisualState`], [`UiStateSnapshot`],
 //! and [`UiStateTransitionSpec`] values directly from `ae_ui_reactive::animation`.
 
+use super::anim_editor::UiAnimCurvePreset;
 use ae_ui_reactive::animation::{
     UiEasing, UiStateMachine, UiStateSnapshot, UiStateTransitionSpec, UiVisualState,
 };
@@ -107,6 +108,53 @@ pub struct UiStateMachineGraph {
     pub zoom: f32,
     /// Graph viewport pan offset.
     pub pan: [f32; 2],
+    /// Captured `(node_idx, origin_pos)` during interactive node dragging.
+    pub node_drag_origin: Option<(usize, [f32; 2])>,
+}
+
+/// Disjoint mutable view of graph nodes, transitions, selection, and drag anchor used by the
+/// interactive state-machine viewport.
+pub struct UiStateGraphBody<'a> {
+    /// Positioned state nodes.
+    pub nodes: &'a mut [UiStateNode],
+    /// Directed transition specifications.
+    pub transitions: &'a [UiStateTransitionSpec],
+    /// Currently selected node index.
+    pub selected_node_idx: &'a mut Option<usize>,
+    /// Currently selected transition index.
+    pub selected_transition_idx: &'a mut Option<usize>,
+    /// Captured `(node_idx, origin_pos)` during interactive node dragging.
+    pub node_drag_origin: &'a mut Option<(usize, [f32; 2])>,
+}
+
+impl UiStateGraphBody<'_> {
+    /// Moves node `idx` by `total_delta` relative to its captured drag-start origin.
+    pub fn drag_node(&mut self, idx: usize, total_delta: [f32; 2]) -> bool {
+        if !total_delta[0].is_finite() || !total_delta[1].is_finite() {
+            return false;
+        }
+        let origin = match *self.node_drag_origin {
+            Some((drag_idx, pos)) if drag_idx == idx => pos,
+            _ => {
+                let Some(node) = self.nodes.get(idx) else {
+                    return false;
+                };
+                *self.node_drag_origin = Some((idx, node.position));
+                *self.selected_node_idx = Some(idx);
+                node.position
+            }
+        };
+        if let Some(node) = self.nodes.get_mut(idx) {
+            node.position = [origin[0] + total_delta[0], origin[1] + total_delta[1]];
+            return true;
+        }
+        false
+    }
+
+    /// Clears the active node drag anchor when the pointer releases.
+    pub fn end_drag(&mut self) {
+        *self.node_drag_origin = None;
+    }
 }
 
 impl Default for UiStateMachineGraph {
@@ -168,6 +216,7 @@ impl Default for UiStateMachineGraph {
             next_state_kind: UiVisualState::Focused,
             zoom: 1.0,
             pan: [0.0, 0.0],
+            node_drag_origin: None,
         }
     }
 }
@@ -321,6 +370,46 @@ impl UiStateMachineGraph {
         true
     }
 
+    /// Cycles the currently selected transition's easing curve through [`UiAnimCurvePreset::ALL`].
+    pub fn cycle_selected_transition_easing(&mut self) -> Option<UiEasing> {
+        let idx = self.selected_transition_idx?;
+        let current = self.transitions.get(idx)?.easing;
+        let next = UiAnimCurvePreset::from_easing(current).next().to_easing();
+        self.set_transition_easing(idx, next).then_some(next)
+    }
+
+    /// Updates a single axis (`0` = X, `1` = Y) of the selected node's snapshot scale safely.
+    pub fn set_selected_node_scale(&mut self, scale: [f32; 2]) -> Result<(), UiStateMachineError> {
+        let idx = self
+            .selected_node_idx
+            .ok_or_else(|| UiStateMachineError::MissingState("none".to_string()))?;
+        let mut snap = self
+            .nodes
+            .get(idx)
+            .ok_or_else(|| UiStateMachineError::MissingState(idx.to_string()))?
+            .snapshot;
+        snap.scale = [scale[0].clamp(0.05, 8.0), scale[1].clamp(0.05, 8.0)];
+        self.set_node_snapshot(idx, snap)
+    }
+
+    /// Updates the selected node's snapshot opacity safely within `[0.0, 1.0]`.
+    pub fn set_selected_node_alpha(&mut self, alpha: f32) -> Result<(), UiStateMachineError> {
+        let idx = self
+            .selected_node_idx
+            .ok_or_else(|| UiStateMachineError::MissingState("none".to_string()))?;
+        let mut snap = self
+            .nodes
+            .get(idx)
+            .ok_or_else(|| UiStateMachineError::MissingState(idx.to_string()))?
+            .snapshot;
+        snap.alpha = if alpha.is_finite() {
+            alpha.clamp(0.0, 1.0)
+        } else {
+            return Err(UiStateMachineError::NonFiniteSnapshot);
+        };
+        self.set_node_snapshot(idx, snap)
+    }
+
     /// Validates graph invariants and compiles nodes/transitions into a runtime [`UiStateMachine`].
     pub fn compile(&self) -> Result<UiStateMachine, UiStateMachineError> {
         let mut seen = BTreeSet::new();
@@ -386,6 +475,25 @@ impl UiStateMachineGraph {
             &self.nodes,
             &self.transitions,
             self.selected_node_idx,
+        )
+    }
+
+    /// Borrows viewport camera fields disjointly alongside mutable node/selection/drag state for
+    /// interactive pan-zoom node selection and dragging.
+    pub fn with_graph_viewport_mut<R>(
+        &mut self,
+        f: impl FnOnce(&mut f32, &mut [f32; 2], UiStateGraphBody<'_>) -> R,
+    ) -> R {
+        f(
+            &mut self.zoom,
+            &mut self.pan,
+            UiStateGraphBody {
+                nodes: &mut self.nodes,
+                transitions: &self.transitions,
+                selected_node_idx: &mut self.selected_node_idx,
+                selected_transition_idx: &mut self.selected_transition_idx,
+                node_drag_origin: &mut self.node_drag_origin,
+            },
         )
     }
 }

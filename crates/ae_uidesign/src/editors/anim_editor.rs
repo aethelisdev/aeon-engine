@@ -8,12 +8,15 @@
 //! [`eval_easing`] directly from `ae_ui_reactive::animation` with zero duplicate schemas or
 //! serializers.
 
+use super::io::{read_text_file, write_text_file};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::EntityGuid;
+use ae_ui_core::reflection::UiWidgetRegistry;
 use ae_ui_reactive::animation::{
     UiAnimClipAsset, UiAnimError, UiAnimPropertyTarget, UiAnimTrack, UiAnimValue, UiEasing,
-    UiKeyframe, UiPlaybackWrapMode, eval_easing,
+    UiKeyframe, UiPlaybackWrapMode, apply_tracks_to_world, eval_easing,
 };
+use std::path::Path;
 
 /// Minimum timestamp separation (seconds) below which an upsert updates the existing keyframe.
 const KEY_TIME_EPSILON_SEC: f32 = 1e-4;
@@ -574,6 +577,19 @@ impl UiAnimEditorState {
         f(&mut self.curve_zoom, &mut self.curve_pan, easing, &pts)
     }
 
+    /// Evaluates active `.aeuianim` tracks at [`Self::scrub_time_sec`] and applies sampled values
+    /// onto matching persistent [`EntityGuid`] targets inside `world`.
+    pub fn apply_preview_to_world(&self, world: &mut World) -> usize {
+        let registry = UiWidgetRegistry::new();
+        apply_tracks_to_world(
+            &self.clip.tracks,
+            self.scrub_time_sec,
+            world,
+            &registry,
+            None,
+        )
+    }
+
     /// Serializes the active clip into canonical `.aeuianim` pretty JSON.
     pub fn to_aeuianim_json(&mut self) -> Result<String, UiAnimError> {
         self.clip.to_pretty_json()
@@ -592,5 +608,17 @@ impl UiAnimEditorState {
             .and_then(|t| (!t.keyframes.is_empty()).then_some(0));
         self.clip = clip;
         Ok(())
+    }
+
+    /// Serializes and writes the active `.aeuianim` clip to `path`.
+    pub fn save_to_path(&mut self, path: &Path) -> Result<(), String> {
+        let json = self.to_aeuianim_json().map_err(|e| e.to_string())?;
+        write_text_file(path, &json)
+    }
+
+    /// Reads, validates, and loads a `.aeuianim` clip from `path` without clobbering state on error.
+    pub fn load_from_path(&mut self, path: &Path) -> Result<(), String> {
+        let raw = read_text_file(path)?;
+        self.load_aeuianim_json(&raw).map_err(|e| e.to_string())
     }
 }

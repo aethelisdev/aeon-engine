@@ -75,6 +75,8 @@ pub struct UiDesignerState {
     pub anim_editor: UiAnimEditorState,
     /// Persistent visual state machine transition graph editor state.
     pub state_machine_editor: UiStateMachineGraph,
+    /// Last validated runtime state machine compiled from [`Self::state_machine_editor`].
+    pub compiled_state_machine: Option<ae_ui_reactive::animation::UiStateMachine>,
     /// Persistent no-code `.aeuiaction` interaction rule graph editor state.
     pub action_graph_editor: UiActionGraphEditorState,
     /// Persistent visual MVVM binding & converter editor state.
@@ -145,6 +147,7 @@ impl Default for UiDesignerState {
             mock_vm: MockViewModelPreview::default(),
             anim_editor: UiAnimEditorState::default(),
             state_machine_editor: UiStateMachineGraph::default(),
+            compiled_state_machine: None,
             action_graph_editor: UiActionGraphEditorState::default(),
             binding_editor: UiBindingEditorState::default(),
             theme_loc_editor: UiThemeLocEditorState::default(),

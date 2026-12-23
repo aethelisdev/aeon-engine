@@ -4,13 +4,13 @@
 //! Live `.aeuitheme` / `.aeuistyle` design-token editor and `.aeuiloc` String Table editor with
 //! disk persistence, hot-reload, and instant ECS canvas preview updates.
 
+use super::io::{read_text_file, write_text_file};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{UiElement, UiPanel, UiText};
 use ae_ui_reactive::localization::{UiLocaleAsset, UiLocalizedText, format_localized_template};
 use ae_ui_reactive::style::{
     UiStyleSheetAsset, UiThemeAsset, UiThemeError, UiThemeMode, UiTokenValue,
 };
-use std::fs;
 use std::path::Path;
 
 /// Returns a concise display label for a [`UiThemeMode`].
@@ -138,12 +138,12 @@ impl UiThemeLocEditorState {
     /// Validates and writes [`Self::theme`] as pretty `.aeuitheme` JSON to `path`.
     pub fn save_theme_to_path(&self, path: &Path) -> Result<(), String> {
         let json = self.theme.to_pretty_json().map_err(|e| e.to_string())?;
-        write_text_atomic(path, &json)
+        write_text_file(path, &json)
     }
 
     /// Reloads and validates a `.aeuitheme` file from `path`, keeping existing state on failure.
     pub fn reload_theme_from_path(&mut self, path: &Path) -> Result<(), String> {
-        let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let raw = read_text_file(path)?;
         let parsed = UiThemeAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
         self.theme = parsed;
         self.bump_dirty();
@@ -156,12 +156,12 @@ impl UiThemeLocEditorState {
             .stylesheet
             .to_pretty_json()
             .map_err(|e| e.to_string())?;
-        write_text_atomic(path, &json)
+        write_text_file(path, &json)
     }
 
     /// Reloads and validates a `.aeuistyle` file from `path`, keeping existing state on failure.
     pub fn reload_style_from_path(&mut self, path: &Path) -> Result<(), String> {
-        let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let raw = read_text_file(path)?;
         let parsed = UiStyleSheetAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
         self.stylesheet = parsed;
         self.bump_dirty();
@@ -171,12 +171,12 @@ impl UiThemeLocEditorState {
     /// Validates and writes [`Self::locale`] as pretty `.aeuiloc` JSON to `path`.
     pub fn save_locale_to_path(&self, path: &Path) -> Result<(), String> {
         let json = self.locale.to_pretty_json().map_err(|e| e.to_string())?;
-        write_text_atomic(path, &json)
+        write_text_file(path, &json)
     }
 
     /// Reloads and validates a `.aeuiloc` file from `path`, keeping existing state on failure.
     pub fn reload_locale_from_path(&mut self, path: &Path) -> Result<(), String> {
-        let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let raw = read_text_file(path)?;
         let parsed = UiLocaleAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
         self.locale = parsed;
         self.bump_dirty();
@@ -270,13 +270,4 @@ fn token_float(theme: &UiThemeAsset, key: &str) -> Option<f32> {
         Some(UiTokenValue::Float(v)) if v.is_finite() => Some(*v),
         _ => None,
     }
-}
-
-fn write_text_atomic(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::write(path, content).map_err(|e| e.to_string())
 }
