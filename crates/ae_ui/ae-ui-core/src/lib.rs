@@ -18,6 +18,7 @@ pub mod particles;
 pub mod quality;
 pub mod reflection;
 pub mod rich_text;
+pub mod split_screen;
 pub mod stats;
 pub mod text_edit;
 pub mod trace;
@@ -64,6 +65,9 @@ pub use rich_text::{
     FittedRichTextResult, ParsedRichText, RichTextLinkSpan, RichTextSegment, RichTextStyleState,
     UiTextOptions, UiTextOverflowMode, apply_pseudo_localization, measure_and_fit_rich_text,
     parse_rich_text,
+};
+pub use split_screen::{
+    UiPlayerViewport, UiSplitScreenLayout, compute_split_screen_viewports, resolve_canvas_viewport,
 };
 pub use stats::UiFrameStats;
 pub use text_edit::{
