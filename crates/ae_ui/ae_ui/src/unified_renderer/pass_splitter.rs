@@ -10,12 +10,12 @@
 use ae_plugin_api::{UiRect, UiRenderTransform};
 use ae_ui_core::{UiAccessibilitySettings, UiHdrConfig, UiQualityProfile};
 use ae_ui_reactive::{
-    ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle,
+    ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad, ResolvedUiTriangle,
 };
 use glam::{Affine2, Vec2};
 
 use super::frame_snapshot::UiFrameSnapshot;
-use super::glyph_cache::{TextRunShapeSpec, UiGlyphAtlasCache, UiGlyphQuad, UiInlineIconPlacement};
+use super::glyph_cache::{UiGlyphAtlasCache, UiGlyphQuad, UiInlineIconPlacement};
 use super::layer_plan_ops::{
     LayerFrameState, current_layer_xform_alpha, pop_layer_frame, push_layer_frame,
     transformed_aabb, trigger_backdrop_filter,
@@ -26,12 +26,13 @@ use super::mask_layer_planner::{
 };
 use super::mask_stack::{
     ClipFrameAction, ScissorClipState, SdfMaskSlot, StencilMaskFrame, UiStencilBatchOp,
-    matrix_has_rotation_or_skew,
 };
 use super::pass_plan::{UiDrawBatch, UiPassPlan, UiVertex};
 use super::retained_layer::{
     UiRetainedLayerPlan, find_matching_retained_pop, fingerprint_retained_scope,
 };
+use super::text_plan_ops::emit_text_run_item;
+pub(crate) use super::text_plan_ops::push_inline_icon_quad;
 use super::texture_registry::{UiTextureFrameSnapshot, WHITE_TEXTURE_INDEX};
 
 /// Scratch vectors reused across pass-plan builds to avoid per-frame allocations.
@@ -90,6 +91,10 @@ pub fn build_pass_plan(
                 view_proj_cols: canvas.projection.to_view_proj_cols(),
                 depth_test: canvas.projection.depth_test(),
                 use_scissor: canvas.projection.uses_screen_scissor(),
+                viewport_origin: canvas.projection.viewport_origin(),
+                canvas_screen_scissor: canvas
+                    .projection
+                    .screen_scissor_rect(out_plan.scale_factor, out_plan.target_size),
                 first_slice_clears: config.clear_first_pass && canvas_index == 0,
             },
             textures,
@@ -109,6 +114,8 @@ struct CanvasCompileSpec<'a> {
     view_proj_cols: [[f32; 4]; 4],
     depth_test: bool,
     use_scissor: bool,
+    viewport_origin: [f32; 2],
+    canvas_screen_scissor: Option<[u32; 4]>,
     first_slice_clears: bool,
 }
 
@@ -117,6 +124,8 @@ pub(crate) struct StreamBuildContext<'a, 'g> {
     pub view_proj_cols: [[f32; 4]; 4],
     pub depth_test: bool,
     pub use_scissor: bool,
+    pub viewport_origin: [f32; 2],
+    pub canvas_screen_scissor: Option<[u32; 4]>,
     pub textures: &'a UiTextureFrameSnapshot,
     pub glyph_cache: Option<&'g mut UiGlyphAtlasCache>,
     pub scratch: &'a mut UiPlanScratch,
@@ -160,6 +169,8 @@ fn compile_canvas_stream(
         view_proj_cols: spec.view_proj_cols,
         depth_test: spec.depth_test,
         use_scissor: spec.use_scissor,
+        viewport_origin: spec.viewport_origin,
+        canvas_screen_scissor: spec.canvas_screen_scissor,
         textures,
         glyph_cache,
         scratch,
@@ -349,6 +360,7 @@ pub(crate) fn emit_backdrop_quad(spec: BackdropQuadSpec, ctx: &mut StreamBuildCo
                 border_width: 0.0,
             },
             screen_space_uv_extent: Some(spec.logical_extent),
+            screen_space_uv_origin: ctx.viewport_origin,
         },
         spec.xform,
         RectTarget {
@@ -407,6 +419,7 @@ fn emit_quad_item(quad: &ResolvedUiQuad, ctx: &mut StreamBuildContext<'_, '_>) {
                 border_width: quad.border_width.max(0.0),
             },
             screen_space_uv_extent: None,
+            screen_space_uv_origin: [0.0, 0.0],
         },
         xform,
         RectTarget {
@@ -473,81 +486,6 @@ fn emit_triangle_item(tri: &ResolvedUiTriangle, ctx: &mut StreamBuildContext<'_,
     ctx.out_plan.report.triangle_count += 1;
 }
 
-fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, '_>) {
-    let Ok(scissor) = active_scissor_or_culled(ctx) else {
-        return;
-    };
-    let (xform, layer_alpha) = current_layer_xform_alpha(ctx);
-    ctx.out_plan.report.text_run_count += 1;
-    let Some(cache) = ctx.glyph_cache.as_deref_mut() else {
-        return;
-    };
-    ctx.scratch.glyphs.clear();
-    ctx.scratch.icons.clear();
-    let scaled_run;
-    let effective_run = if (ctx.accessibility.text_scale - 1.0).abs() > 1e-4 {
-        let mut copy = run.clone();
-        copy.font_size = ctx.accessibility.effective_font_size(run.font_size);
-        scaled_run = copy;
-        &scaled_run
-    } else {
-        run
-    };
-    cache.shape_text_run(
-        effective_run,
-        TextRunShapeSpec {
-            alpha: layer_alpha,
-            raster_scale: ctx.out_plan.scale_factor,
-            is_rotated_or_skewed: matrix_has_rotation_or_skew(xform.matrix2),
-            is_world_space: ctx.depth_test || !ctx.use_scissor,
-            enable_shadows: ctx.quality_profile.text_shadows_enabled,
-        },
-        &mut ctx.scratch.glyphs,
-        &mut ctx.scratch.icons,
-    );
-    let uniform_index = ensure_active_color_uniform(ctx);
-    let stencil_op = active_stencil_draw_op(ctx);
-    let sdf_active = !ctx.scratch.sdf_masks.is_empty();
-    for glyph in &ctx.scratch.glyphs {
-        push_textured_rect_verts(
-            RectEmitSpec {
-                rect: UiRect::new(
-                    glyph.bounds[0],
-                    glyph.bounds[1],
-                    glyph.bounds[0] + glyph.bounds[2],
-                    glyph.bounds[1] + glyph.bounds[3],
-                ),
-                uv: glyph.uv_rect,
-                color: glyph.color,
-                border_color: glyph.outline_color,
-                mode: RectSdfMode::Glyph {
-                    mode_flag: glyph.mode_flag,
-                    sdf_params: glyph.sdf_params,
-                },
-                screen_space_uv_extent: None,
-            },
-            xform,
-            RectTarget {
-                canvas_index: ctx.canvas_index,
-                texture_index: glyph.texture_slot,
-                uniform_index,
-                stencil_op,
-                sdf_active,
-                backdrop_capture_id: None,
-                scissor,
-                slice_start: ctx.active_slice_start,
-            },
-            ctx.out_plan,
-        );
-        ctx.out_plan.report.glyph_count += 1;
-    }
-    let icons = std::mem::take(&mut ctx.scratch.icons);
-    for icon in &icons {
-        push_inline_icon_quad(icon, uniform_index, xform, scissor, ctx);
-    }
-    ctx.scratch.icons = icons;
-}
-
 pub(crate) fn push_flat_triangle_verts(
     positions: [[f32; 2]; 3],
     color: [f32; 4],
@@ -592,47 +530,7 @@ pub(crate) fn push_flat_triangle_verts(
     );
 }
 
-pub(crate) fn push_inline_icon_quad(
-    icon: &UiInlineIconPlacement,
-    uniform_index: u32,
-    xform: Affine2,
-    scissor: Option<[u32; 4]>,
-    ctx: &mut StreamBuildContext<'_, '_>,
-) {
-    let stencil_op = active_stencil_draw_op(ctx);
-    let sdf_active = !ctx.scratch.sdf_masks.is_empty();
-    let tex_slot = ctx.textures.resolve_index(Some(icon.texture_id));
-    push_textured_rect_verts(
-        RectEmitSpec {
-            rect: UiRect::new(
-                icon.bounds[0],
-                icon.bounds[1],
-                icon.bounds[0] + icon.bounds[2],
-                icon.bounds[1] + icon.bounds[3],
-            ),
-            uv: [0.0, 0.0, 1.0, 1.0],
-            color: icon.tint,
-            border_color: [0.0; 4],
-            mode: RectSdfMode::Flat,
-            screen_space_uv_extent: None,
-        },
-        xform,
-        RectTarget {
-            canvas_index: ctx.canvas_index,
-            texture_index: tex_slot,
-            uniform_index,
-            stencil_op,
-            sdf_active,
-            backdrop_capture_id: None,
-            scissor,
-            slice_start: ctx.active_slice_start,
-        },
-        ctx.out_plan,
-    );
-    ctx.out_plan.report.inline_icon_count += 1;
-}
-
-enum RectSdfMode {
+pub(crate) enum RectSdfMode {
     Panel {
         corner_radius: f32,
         border_width: f32,
@@ -644,27 +542,28 @@ enum RectSdfMode {
     Flat,
 }
 
-struct RectEmitSpec {
-    rect: UiRect,
-    uv: [f32; 4],
-    color: [f32; 4],
-    border_color: [f32; 4],
-    mode: RectSdfMode,
-    screen_space_uv_extent: Option<[f32; 2]>,
+pub(crate) struct RectEmitSpec {
+    pub rect: UiRect,
+    pub uv: [f32; 4],
+    pub color: [f32; 4],
+    pub border_color: [f32; 4],
+    pub mode: RectSdfMode,
+    pub screen_space_uv_extent: Option<[f32; 2]>,
+    pub screen_space_uv_origin: [f32; 2],
 }
 
-struct RectTarget {
-    canvas_index: usize,
-    texture_index: u32,
-    uniform_index: u32,
-    stencil_op: UiStencilBatchOp,
-    sdf_active: bool,
-    backdrop_capture_id: Option<usize>,
-    scissor: Option<[u32; 4]>,
-    slice_start: usize,
+pub(crate) struct RectTarget {
+    pub canvas_index: usize,
+    pub texture_index: u32,
+    pub uniform_index: u32,
+    pub stencil_op: UiStencilBatchOp,
+    pub sdf_active: bool,
+    pub backdrop_capture_id: Option<usize>,
+    pub scissor: Option<[u32; 4]>,
+    pub slice_start: usize,
 }
 
-fn push_textured_rect_verts(
+pub(crate) fn push_textured_rect_verts(
     spec: RectEmitSpec,
     xform: Affine2,
     target: RectTarget,
@@ -701,7 +600,10 @@ fn push_textured_rect_verts(
     for idx in 0..4 {
         let p = xform.transform_point2(Vec2::new(corners[idx][0], corners[idx][1]));
         let uv = match spec.screen_space_uv_extent {
-            Some([lw, lh]) => [p.x / lw, p.y / lh],
+            Some([lw, lh]) => [
+                (p.x + spec.screen_space_uv_origin[0]) / lw,
+                (p.y + spec.screen_space_uv_origin[1]) / lh,
+            ],
             None => uvs[idx],
         };
         out_plan.vertices.push(UiVertex {

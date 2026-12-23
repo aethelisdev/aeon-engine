@@ -8,6 +8,7 @@ use ae_plugin_api::{UiMaskShape, UiRect};
 use ae_ui_reactive::ResolvedUiClipRect;
 use glam::{Affine2, Vec2};
 
+use super::frame_snapshot::{intersect_scissor_rects, local_aabb_to_scissor};
 use super::layer_composite::UiLayerFilterState;
 use super::layer_plan_ops::{
     LayerFrameState, current_layer_xform_alpha, pop_layer_frame, sanitize_finite, transformed_aabb,
@@ -405,18 +406,22 @@ pub(crate) fn active_scissor_or_culled(
     if !ctx.use_scissor {
         return Ok(None);
     }
-    match ctx.scratch.clip_stack.last().map(|(s, _)| *s) {
-        Some(ScissorClipState::Empty) => {
-            ctx.out_plan.report.culled_empty_clip_items += 1;
-            Err(())
-        }
-        Some(ScissorClipState::Active(rect)) => Ok(Some(rect)),
-        Some(ScissorClipState::Unbounded) | None => Ok(Some([
+    let resolved = match ctx.scratch.clip_stack.last().map(|(s, _)| *s) {
+        Some(ScissorClipState::Empty) => None,
+        Some(ScissorClipState::Active(rect)) => Some(rect),
+        Some(ScissorClipState::Unbounded) | None => ctx.canvas_screen_scissor.or(Some([
             0,
             0,
             ctx.out_plan.target_size[0],
             ctx.out_plan.target_size[1],
         ])),
+    };
+    match resolved {
+        Some([_, _, w, h]) if w > 0 && h > 0 => Ok(resolved),
+        _ => {
+            ctx.out_plan.report.culled_empty_clip_items += 1;
+            Err(())
+        }
     }
 }
 
@@ -426,7 +431,8 @@ pub(crate) fn active_scissor_for_composite(ctx: &StreamBuildContext<'_, '_>) -> 
     }
     match ctx.scratch.clip_stack.last().map(|(s, _)| *s) {
         Some(ScissorClipState::Active(rect)) => Some(rect),
-        _ => None,
+        Some(ScissorClipState::Empty) => Some([0, 0, 0, 0]),
+        Some(ScissorClipState::Unbounded) | None => ctx.canvas_screen_scissor,
     }
 }
 
@@ -439,24 +445,26 @@ fn compute_next_scissor(rect: UiRect, ctx: &StreamBuildContext<'_, '_>) -> Sciss
         return ScissorClipState::Empty;
     }
     let (xform, _) = current_layer_xform_alpha(ctx);
-    let [tw, th] = ctx.out_plan.target_size;
-    let scale = ctx.out_plan.scale_factor;
-    let aabb = transformed_aabb(xform, rect);
-    let min_x = (aabb[0] * scale).floor().max(0.0) as u32;
-    let min_y = (aabb[1] * scale).floor().max(0.0) as u32;
-    let max_x = (aabb[2] * scale).ceil().clamp(0.0, tw as f32) as u32;
-    let max_y = (aabb[3] * scale).ceil().clamp(0.0, th as f32) as u32;
-    let (p_left, p_top, p_right, p_bottom) = match parent_clip {
-        Some(ScissorClipState::Active([px, py, pw, ph])) => (px, py, px + pw, py + ph),
-        _ => (0, 0, tw, th),
+    let local_aabb = transformed_aabb(xform, rect);
+    let Some(next_sc) = local_aabb_to_scissor(
+        local_aabb,
+        ctx.viewport_origin,
+        ctx.out_plan.scale_factor,
+        ctx.out_plan.target_size,
+    ) else {
+        return ScissorClipState::Empty;
     };
-    let left = min_x.max(p_left);
-    let top = min_y.max(p_top);
-    let right = max_x.min(p_right);
-    let bottom = max_y.min(p_bottom);
-    if right <= left || bottom <= top {
-        ScissorClipState::Empty
-    } else {
-        ScissorClipState::Active([left, top, right - left, bottom - top])
+    let parent_rect = match parent_clip {
+        Some(ScissorClipState::Active(rect)) => rect,
+        _ => ctx.canvas_screen_scissor.unwrap_or([
+            0,
+            0,
+            ctx.out_plan.target_size[0],
+            ctx.out_plan.target_size[1],
+        ]),
+    };
+    match intersect_scissor_rects(next_sc, parent_rect) {
+        Some(rect) => ScissorClipState::Active(rect),
+        None => ScissorClipState::Empty,
     }
 }

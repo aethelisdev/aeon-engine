@@ -383,7 +383,8 @@ pub(crate) fn push_shader_effect_frame(
     ctx.scratch.opaque_rects_since_capture.clear();
 
     let aabb = transformed_aabb(xform, bounds);
-    let world_bounds = UiRect::new(aabb[0], aabb[1], aabb[2], aabb[3]);
+    let [ox, oy] = ctx.viewport_origin;
+    let world_bounds = UiRect::new(aabb[0] + ox, aabb[1] + oy, aabb[2] + ox, aabb[3] + oy);
     ctx.scratch.layer_stack.push(LayerFrameState {
         xform,
         alpha: 1.0,

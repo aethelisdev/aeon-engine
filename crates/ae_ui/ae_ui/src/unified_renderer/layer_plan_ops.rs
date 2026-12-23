@@ -335,25 +335,19 @@ fn emit_graded_backdrop(
     }
     flush_pass_slice(ctx);
     let rect_aabb = transformed_aabb(xform, adj.rect);
-    let [tw, th] = ctx.out_plan.target_size;
-    let s = ctx.out_plan.scale_factor;
-    let min_x = (rect_aabb[0] * s).floor().max(0.0) as u32;
-    let min_y = (rect_aabb[1] * s).floor().max(0.0) as u32;
-    let max_x = (rect_aabb[2] * s).ceil().clamp(0.0, tw as f32) as u32;
-    let max_y = (rect_aabb[3] * s).ceil().clamp(0.0, th as f32) as u32;
-    if max_x <= min_x || max_y <= min_y {
+    let Some(mut sc) = super::frame_snapshot::local_aabb_to_scissor(
+        rect_aabb,
+        ctx.viewport_origin,
+        ctx.out_plan.scale_factor,
+        ctx.out_plan.target_size,
+    ) else {
         return;
-    }
-    let mut sc = [min_x, min_y, max_x - min_x, max_y - min_y];
-    if let Some([ox, oy, ow, oh]) = active_scissor_or_culled(ctx).ok().flatten() {
-        let l = sc[0].max(ox);
-        let t = sc[1].max(oy);
-        let r = (sc[0] + sc[2]).min(ox + ow);
-        let b = (sc[1] + sc[3]).min(oy + oh);
-        if r <= l || b <= t {
+    };
+    if let Some(clip) = active_scissor_or_culled(ctx).ok().flatten() {
+        let Some(clipped) = super::frame_snapshot::intersect_scissor_rects(sc, clip) else {
             return;
-        }
-        sc = [l, t, r - l, b - t];
+        };
+        sc = clipped;
     }
     let dst_stencil_ref =
         (!ctx.scratch.stencil_stack.is_empty()).then_some(ctx.scratch.stencil_stack.len() as u32);

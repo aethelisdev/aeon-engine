@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Text-run shaping and inline-icon emission helpers delegated by [`super::pass_splitter`].
+
+use ae_plugin_api::UiRect;
+use ae_ui_reactive::ResolvedUiTextRun;
+use glam::Affine2;
+
+use super::glyph_cache::{TextRunShapeSpec, UiInlineIconPlacement};
+use super::layer_plan_ops::current_layer_xform_alpha;
+use super::mask_layer_planner::{
+    active_scissor_or_culled, active_stencil_draw_op, ensure_active_color_uniform,
+};
+use super::mask_stack::matrix_has_rotation_or_skew;
+use super::pass_splitter::{
+    RectEmitSpec, RectSdfMode, RectTarget, StreamBuildContext, push_textured_rect_verts,
+};
+
+/// Shapes one [`ResolvedUiTextRun`] and appends its glyph and inline-icon quads to the active slice.
+pub(crate) fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, '_>) {
+    let Ok(scissor) = active_scissor_or_culled(ctx) else {
+        return;
+    };
+    let (xform, layer_alpha) = current_layer_xform_alpha(ctx);
+    ctx.out_plan.report.text_run_count += 1;
+    let Some(cache) = ctx.glyph_cache.as_deref_mut() else {
+        return;
+    };
+    ctx.scratch.glyphs.clear();
+    ctx.scratch.icons.clear();
+    let scaled_run;
+    let effective_run = if (ctx.accessibility.text_scale - 1.0).abs() > 1e-4 {
+        let mut copy = run.clone();
+        copy.font_size = ctx.accessibility.effective_font_size(run.font_size);
+        scaled_run = copy;
+        &scaled_run
+    } else {
+        run
+    };
+    cache.shape_text_run(
+        effective_run,
+        TextRunShapeSpec {
+            alpha: layer_alpha,
+            raster_scale: ctx.out_plan.scale_factor,
+            is_rotated_or_skewed: matrix_has_rotation_or_skew(xform.matrix2),
+            is_world_space: ctx.depth_test || !ctx.use_scissor,
+            enable_shadows: ctx.quality_profile.text_shadows_enabled,
+        },
+        &mut ctx.scratch.glyphs,
+        &mut ctx.scratch.icons,
+    );
+    let uniform_index = ensure_active_color_uniform(ctx);
+    let stencil_op = active_stencil_draw_op(ctx);
+    let sdf_active = !ctx.scratch.sdf_masks.is_empty();
+    for glyph in &ctx.scratch.glyphs {
+        push_textured_rect_verts(
+            RectEmitSpec {
+                rect: UiRect::new(
+                    glyph.bounds[0],
+                    glyph.bounds[1],
+                    glyph.bounds[0] + glyph.bounds[2],
+                    glyph.bounds[1] + glyph.bounds[3],
+                ),
+                uv: glyph.uv_rect,
+                color: glyph.color,
+                border_color: glyph.outline_color,
+                mode: RectSdfMode::Glyph {
+                    mode_flag: glyph.mode_flag,
+                    sdf_params: glyph.sdf_params,
+                },
+                screen_space_uv_extent: None,
+                screen_space_uv_origin: [0.0, 0.0],
+            },
+            xform,
+            RectTarget {
+                canvas_index: ctx.canvas_index,
+                texture_index: glyph.texture_slot,
+                uniform_index,
+                stencil_op,
+                sdf_active,
+                backdrop_capture_id: None,
+                scissor,
+                slice_start: ctx.active_slice_start,
+            },
+            ctx.out_plan,
+        );
+        ctx.out_plan.report.glyph_count += 1;
+    }
+    let icons = std::mem::take(&mut ctx.scratch.icons);
+    for icon in &icons {
+        push_inline_icon_quad(icon, uniform_index, xform, scissor, ctx);
+    }
+    ctx.scratch.icons = icons;
+}
+
+/// Emits one resolved inline Rich Text icon quad into the active pass slice.
+pub(crate) fn push_inline_icon_quad(
+    icon: &UiInlineIconPlacement,
+    uniform_index: u32,
+    xform: Affine2,
+    scissor: Option<[u32; 4]>,
+    ctx: &mut StreamBuildContext<'_, '_>,
+) {
+    let stencil_op = active_stencil_draw_op(ctx);
+    let sdf_active = !ctx.scratch.sdf_masks.is_empty();
+    let tex_slot = ctx.textures.resolve_index(Some(icon.texture_id));
+    push_textured_rect_verts(
+        RectEmitSpec {
+            rect: UiRect::new(
+                icon.bounds[0],
+                icon.bounds[1],
+                icon.bounds[0] + icon.bounds[2],
+                icon.bounds[1] + icon.bounds[3],
+            ),
+            uv: [0.0, 0.0, 1.0, 1.0],
+            color: icon.tint,
+            border_color: [0.0; 4],
+            mode: RectSdfMode::Flat,
+            screen_space_uv_extent: None,
+            screen_space_uv_origin: [0.0, 0.0],
+        },
+        xform,
+        RectTarget {
+            canvas_index: ctx.canvas_index,
+            texture_index: tex_slot,
+            uniform_index,
+            stencil_op,
+            sdf_active,
+            backdrop_capture_id: None,
+            scissor,
+            slice_start: ctx.active_slice_start,
+        },
+        ctx.out_plan,
+    );
+    ctx.out_plan.report.inline_icon_count += 1;
+}
