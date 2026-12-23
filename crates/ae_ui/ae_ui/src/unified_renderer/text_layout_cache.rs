@@ -48,6 +48,8 @@ pub struct CachedShapedGlyph {
     pub line_y: f32,
     /// Whether this glyph occupies an inline icon slot (`INLINE_SLOT_CHAR`).
     pub is_inline_slot: bool,
+    /// Whether this glyph falls inside a color-emoji span detected by `classify_emoji_runs`.
+    pub is_color_emoji: bool,
 }
 
 /// Cached shaped run output returned by [`ShapedTextCache::get_or_shape`].
@@ -59,6 +61,8 @@ pub struct CachedShapedText {
     pub block_height: f32,
     /// `true` when zero shaped lines were emitted (e.g., empty or invisible whitespace-only run).
     pub empty_lines: bool,
+    /// `true` when any emoji run was detected via [`ae_ui_core::classify_emoji_runs`].
+    pub has_color_emoji: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -254,6 +258,24 @@ impl ShapedTextCache {
         self.scratch_buffer.shape_until_scroll(font_system, false);
 
         let extra_space_px = word_spacing_em * font_size;
+        let emoji_runs = if super::text_advanced_shape::text_needs_emoji_or_cjk_analysis(&run.text)
+        {
+            ae_ui_core::classify_emoji_runs(&run.text)
+        } else {
+            Vec::new()
+        };
+        let has_color_emoji = emoji_runs.iter().any(|seg| seg.is_color_emoji);
+        let mut emoji_ranges = Vec::new();
+        if has_color_emoji {
+            let mut cursor = 0_usize;
+            for seg in &emoji_runs {
+                let end = cursor + seg.text.len();
+                if seg.is_color_emoji {
+                    emoji_ranges.push(cursor..end);
+                }
+                cursor = end;
+            }
+        }
         let mut glyphs = Vec::new();
         let mut line_count = 0_usize;
         let mut empty_lines = true;
@@ -265,6 +287,8 @@ impl ShapedTextCache {
                 let char_index = char_index_for_byte(&run.text, glyph.start);
                 let tail = run.text.get(glyph.start..).unwrap_or("");
                 let is_inline_slot = tail.starts_with(INLINE_SLOT_CHAR);
+                let is_color_emoji = has_color_emoji
+                    && emoji_ranges.iter().any(|range| range.contains(&glyph.start));
                 glyphs.push(CachedShapedGlyph {
                     font_id: glyph.font_id,
                     font_weight: glyph.font_weight,
@@ -279,6 +303,7 @@ impl ShapedTextCache {
                     y_offset: glyph.y_offset,
                     line_y: layout_run.line_y,
                     is_inline_slot,
+                    is_color_emoji,
                 });
                 if extra_space_px > 0.0 && tail.chars().next().is_some_and(char::is_whitespace) {
                     extra_word_x += extra_space_px;
@@ -297,6 +322,7 @@ impl ShapedTextCache {
                     glyphs,
                     block_height,
                     empty_lines,
+                    has_color_emoji,
                 },
                 last_used_frame: self.current_frame,
                 lru_seq: seq,

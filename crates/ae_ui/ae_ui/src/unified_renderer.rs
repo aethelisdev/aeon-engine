@@ -31,6 +31,7 @@ pub mod renderer;
 pub mod retained_layer;
 pub mod shader_effect;
 mod slice_encoder;
+pub mod text_advanced_shape;
 pub mod text_layout_cache;
 mod text_plan_ops;
 pub mod texture_registry;

@@ -300,6 +300,39 @@ impl UnifiedRuntimeUiPass {
         self.input_state.cancel_active_press();
     }
 
+    /// Records sanitized stylus/pen pressure telemetry onto the runtime UI input state.
+    pub fn record_stylus(&mut self, state: ae_ui_core::StylusInputState) {
+        self.input_state.record_stylus(state);
+    }
+
+    /// Returns the latest custom cursor descriptor requested by the active runtime UI.
+    #[must_use]
+    pub const fn active_cursor(&self) -> &ae_ui_core::UiCustomCursorSpec {
+        self.input_state.active_cursor()
+    }
+
+    /// Sets the active custom UI cursor descriptor for platform window forwarding.
+    pub fn set_custom_cursor(&mut self, spec: ae_ui_core::UiCustomCursorSpec) {
+        self.input_state.set_custom_cursor(spec);
+    }
+
+    /// Mutably borrows the conflict-checked [`ae_ui_core::UiShortcutManager`].
+    pub fn shortcuts_mut(&mut self) -> &mut ae_ui_core::UiShortcutManager {
+        self.input_state.shortcuts_mut()
+    }
+
+    /// Dispatches a keyboard chord through the runtime [`ae_ui_core::UiShortcutManager`].
+    #[must_use]
+    pub fn dispatch_shortcut_chord(
+        &self,
+        active_context: u32,
+        modifiers: ae_ui_core::UiShortcutModifiers,
+        key_code: u32,
+    ) -> Option<u32> {
+        self.input_state
+            .dispatch_shortcut_chord(active_context, modifiers, key_code)
+    }
+
     /// Returns the currently configured [`UiDyslexiaFontProfile`].
     #[must_use]
     pub const fn dyslexia_profile(&self) -> UiDyslexiaFontProfile {

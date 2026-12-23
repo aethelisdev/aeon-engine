@@ -11,7 +11,8 @@ use crate::unified_renderer::UiCanvasProjection;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{AssetGuid, UiCanvas, UiRect};
 use ae_ui_core::{
-    CpuAlphaHitMaskRegistry, SafeAreaInsets, SolvedCanvasLayout, UiPlayerViewport,
+    CpuAlphaHitMaskRegistry, SafeAreaInsets, SolvedCanvasLayout, StylusInputState, UiCursorShape,
+    UiCustomCursorSpec, UiPlayerViewport, UiShortcutManager, UiShortcutModifiers,
     UiSplitScreenLayout, compute_split_screen_viewports, resolve_canvas_viewport,
 };
 use ae_ui_flow::{
@@ -37,6 +38,9 @@ pub struct RuntimeUiInputState {
     pressed_entity: Option<Entity>,
     last_event_trace: Option<UiEventTrace>,
     pending_events: Vec<(Entity, UiEventKind, u8)>,
+    stylus: StylusInputState,
+    active_cursor: UiCustomCursorSpec,
+    shortcuts: UiShortcutManager,
 }
 
 impl Default for RuntimeUiInputState {
@@ -64,7 +68,48 @@ impl RuntimeUiInputState {
             pressed_entity: None,
             last_event_trace: None,
             pending_events: Vec::new(),
+            stylus: StylusInputState::default(),
+            active_cursor: UiCustomCursorSpec::new(UiCursorShape::Default, [0.0, 0.0]),
+            shortcuts: UiShortcutManager::new(),
         }
+    }
+
+    /// Updates sanitized stylus/pen pressure telemetry consumed by canvas/slider widgets.
+    pub fn record_stylus(&mut self, state: StylusInputState) {
+        self.stylus = state;
+    }
+
+    /// Returns the most recently recorded [`StylusInputState`].
+    #[must_use]
+    pub const fn stylus_state(&self) -> StylusInputState {
+        self.stylus
+    }
+
+    /// Sets the active custom UI cursor descriptor forwarded to platform `winit` hosts.
+    pub fn set_custom_cursor(&mut self, spec: UiCustomCursorSpec) {
+        self.active_cursor = spec;
+    }
+
+    /// Returns the currently requested [`UiCustomCursorSpec`].
+    #[must_use]
+    pub const fn active_cursor(&self) -> &UiCustomCursorSpec {
+        &self.active_cursor
+    }
+
+    /// Mutably borrows the conflict-checked [`UiShortcutManager`].
+    pub fn shortcuts_mut(&mut self) -> &mut UiShortcutManager {
+        &mut self.shortcuts
+    }
+
+    /// Dispatches a keyboard chord through [`UiShortcutManager`], returning the matched action ID.
+    #[must_use]
+    pub fn dispatch_shortcut_chord(
+        &self,
+        active_context: u32,
+        modifiers: UiShortcutModifiers,
+        key_code: u32,
+    ) -> Option<u32> {
+        self.shortcuts.dispatch(active_context, modifiers, key_code)
     }
 
     /// Configures the active local-multiplayer screen partitioning topology.
