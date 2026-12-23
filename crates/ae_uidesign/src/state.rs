@@ -27,6 +27,12 @@ pub struct UiDesignerState {
     pub show_grid: bool,
     /// Whether the left-hand UI Outliner pane is visible.
     pub show_outliner: bool,
+    /// Whether graduated canvas ruler bars are displayed.
+    pub show_rulers: bool,
+    /// Whether magnetic smart edge/center snapping guides are active while dragging.
+    pub smart_snap_enabled: bool,
+    /// Snap attraction threshold in virtual canvas pixels.
+    pub smart_snap_threshold: f32,
     /// Case-insensitive filter string applied inside the UI Outliner.
     pub outliner_search: String,
     /// Entities locked against canvas selection dragging in the UI Designer.
@@ -45,6 +51,9 @@ impl Default for UiDesignerState {
             show_anchor_guides: true,
             show_grid: true,
             show_outliner: true,
+            show_rulers: true,
+            smart_snap_enabled: true,
+            smart_snap_threshold: 6.0,
             outliner_search: String::new(),
             locked_entities: BTreeSet::new(),
             drag_state: None,
