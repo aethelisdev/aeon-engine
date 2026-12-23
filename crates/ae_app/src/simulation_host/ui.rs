@@ -47,10 +47,13 @@ pub use apply::{apply_ui_commands, dispatch_ui_pointer_action, dispatch_ui_trigg
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use bridge::UiScriptBridge;
 #[cfg(feature = "ui")]
-pub use interaction::UiInteractionHost;
+pub use interaction::{
+    UiInteractionHost, input_device_kind_to_ui_family, shortcut_modifiers_from_input,
+};
 #[cfg(feature = "ui")]
 pub use lifecycle::{
-    UiMotionFxState, record_template_override_diff, resolve_world_template_instances,
+    UiMotionFxState, apply_stale_world_template_instances, record_template_override_diff,
+    resolve_world_template_instances,
 };
 #[cfg(feature = "ui")]
 pub use runtime::UiRuntimeState;

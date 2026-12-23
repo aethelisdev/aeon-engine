@@ -8,17 +8,59 @@
 //! `UiInputGlyphSet`), and live IME + clipboard text editing (`UiTextEditState`).
 
 use ae_ecs::{Entity, World};
-use ae_plugin_api::UiTextInput;
-use ae_ui::core::input_glyphs::{UiDeviceCursorPolicy, UiInputDeviceFamily, UiInputGlyphSet};
+use ae_input::{InputDeviceKind, InputManager, KeyCode};
+use ae_plugin_api::{UiRect, UiText, UiTextInput};
+use ae_ui::core::input_feel::UiShortcutModifiers;
+use ae_ui::core::input_glyphs::{
+    UiDeviceCursorPolicy, UiInputDeviceFamily, UiInputGlyphSet,
+    render_rich_text_with_action_prompts,
+};
+use ae_ui::core::layout_solver::SolvedCanvasLayout;
+use ae_ui::core::rich_text::parse_rich_text;
 use ae_ui::core::text_edit::{
     UiImeEvent, UiTextEditConfig, UiTextEditOutcome, UiTextEditState, UiTextInputCommand,
 };
 use ae_ui::core::traits::{UiClipboard, UiFeedbackQueue};
 use ae_ui::flow::{
     HoldToConfirmConfig, HoldToConfirmPhase, HoldToConfirmTracker, LocalPlayerId,
-    MultiTouchGestureRecognizer, UiActionRouter, UiDragDropController, UiGestureEvent,
-    UiTouchPhase, UiTouchPointerSample, UiVirtualCursor,
+    MultiTouchGestureRecognizer, UiActionRouter, UiActionTrigger, UiDragCancelReason,
+    UiDragDropController, UiDragEvent, UiDragPayload, UiDropAcceptance, UiGestureEvent,
+    UiLayerStack, UiTouchPhase, UiTouchPointerSample, UiVirtualCursor,
 };
+use std::collections::BTreeMap;
+
+/// Builds platform-agnostic [`UiShortcutModifiers`] from held modifier keys in [`InputManager`].
+#[must_use]
+pub fn shortcut_modifiers_from_input(input: &InputManager) -> UiShortcutModifiers {
+    let mut mods = UiShortcutModifiers::default();
+    if input.is_ctrl_pressed() {
+        mods = mods.union(UiShortcutModifiers::CTRL);
+    }
+    if input.is_shift_pressed() {
+        mods = mods.union(UiShortcutModifiers::SHIFT);
+    }
+    if input.is_alt_pressed() {
+        mods = mods.union(UiShortcutModifiers::ALT);
+    }
+    if input.is_key_pressed(KeyCode::SuperLeft) || input.is_key_pressed(KeyCode::SuperRight) {
+        mods = mods.union(UiShortcutModifiers::META);
+    }
+    mods
+}
+
+/// Converts engine [`InputDeviceKind`] into the UI glyph/cursor [`UiInputDeviceFamily`].
+#[inline]
+#[must_use]
+pub const fn input_device_kind_to_ui_family(kind: InputDeviceKind) -> UiInputDeviceFamily {
+    match kind {
+        InputDeviceKind::KeyboardMouse => UiInputDeviceFamily::KeyboardMouse,
+        InputDeviceKind::Xbox => UiInputDeviceFamily::Xbox,
+        InputDeviceKind::PlayStation => UiInputDeviceFamily::PlayStation,
+        InputDeviceKind::Switch => UiInputDeviceFamily::Switch,
+        InputDeviceKind::SteamDeck => UiInputDeviceFamily::SteamDeck,
+        InputDeviceKind::Touch => UiInputDeviceFamily::Touch,
+    }
+}
 
 /// Persistent runtime interaction coordinator owned by [`UiRuntimeState`](super::UiRuntimeState).
 pub struct UiInteractionHost {
@@ -34,10 +76,15 @@ pub struct UiInteractionHost {
     pub gesture_events: Vec<UiGestureEvent>,
     /// Active drag-and-drop interaction controller.
     pub drag_drop: UiDragDropController,
+    /// Reusable drag-and-drop events emitted during pointer updates and drops.
+    pub drag_events: Vec<UiDragEvent>,
     /// Active hardware device family and gamepad cursor auto-hide policy.
     pub device_cursor_policy: UiDeviceCursorPolicy,
     /// Multi-layout `[action:...]` input glyph map synchronized with active device family.
     pub input_glyphs: UiInputGlyphSet,
+    /// Original unexpanded `[action:...]` rich text strings keyed by entity so device switches
+    /// always re-substitute prompts cleanly without losing placeholders.
+    pub prompt_templates: BTreeMap<Entity, String>,
     /// Focused text editing buffer receiving live IME preedit/commit and clipboard commands.
     pub text_edit: UiTextEditState,
     /// Currently focused `UiTextInput` entity synchronized with [`Self::text_edit`].
@@ -63,8 +110,10 @@ impl UiInteractionHost {
             gestures: MultiTouchGestureRecognizer::default(),
             gesture_events: Vec::new(),
             drag_drop: UiDragDropController::new(),
+            drag_events: Vec::new(),
             device_cursor_policy: UiDeviceCursorPolicy::default(),
-            input_glyphs: UiInputGlyphSet::new(),
+            input_glyphs: UiInputGlyphSet::with_standard_ui_defaults(),
+            prompt_templates: BTreeMap::new(),
             text_edit: UiTextEditState::with_text(String::new()),
             active_text_entity: None,
             prompts_dirty: false,
@@ -120,6 +169,174 @@ impl UiInteractionHost {
     #[must_use]
     pub const fn cursor_visible(&self) -> bool {
         self.device_cursor_policy.cursor_visible()
+    }
+
+    /// Synchronizes active [`InputDeviceKind`] into [`Self::device_cursor_policy`], refreshes
+    /// `[action:...]` rich text prompt labels when the device switches, and returns cursor
+    /// visibility.
+    pub fn update_device_from_kind(&mut self, world: &mut World, kind: InputDeviceKind) -> bool {
+        let visible = self.set_active_device(input_device_kind_to_ui_family(kind));
+        if self.prompts_dirty {
+            let _ = self.refresh_action_prompts(world);
+        }
+        visible
+    }
+
+    /// Re-evaluates all registered `[action:...]` [`UiText`] prompt labels against the active
+    /// device family and glyph map, auto-discovering new `[action:...]` nodes in `world`.
+    pub fn refresh_action_prompts(&mut self, world: &mut World) -> usize {
+        let discovered: Vec<(Entity, String)> = world
+            .query::<(Entity, &UiText)>()
+            .iter()
+            .filter(|&(ent, txt)| {
+                !self.prompt_templates.contains_key(&ent) && txt.text.contains("[action:")
+            })
+            .map(|(ent, txt)| (ent, txt.text.clone()))
+            .collect();
+        for (ent, raw) in discovered {
+            self.prompt_templates.insert(ent, raw);
+        }
+        self.prompt_templates.retain(|ent, _| world.contains(*ent));
+        let device = self.device_cursor_policy.active_device;
+        let mut updated = 0usize;
+        for (&ent, template) in &self.prompt_templates {
+            let parsed = parse_rich_text(template);
+            let rendered =
+                render_rich_text_with_action_prompts(&parsed, &self.input_glyphs, device);
+            if world
+                .mutate::<UiText, _>(ent, |txt| {
+                    let changed = txt.text != rendered;
+                    txt.text = rendered;
+                    changed
+                })
+                .unwrap_or(false)
+            {
+                updated += 1;
+            }
+        }
+        self.prompts_dirty = false;
+        updated
+    }
+
+    /// Synchronizes focused entity transitions into [`Self::active_text_entity`] /
+    /// [`Self::text_edit`] and returns typed `FocusExit`/`FocusEnter` triggers to dispatch.
+    pub fn sync_focus(
+        &mut self,
+        world: &World,
+        prev_focus: Option<Entity>,
+        next_focus: Option<Entity>,
+    ) -> Vec<(Entity, UiActionTrigger)> {
+        if prev_focus == next_focus {
+            return Vec::new();
+        }
+        let mut triggers = Vec::new();
+        if let Some(prev) = prev_focus {
+            triggers.push((prev, UiActionTrigger::FocusExit));
+        }
+        if let Some(next) = next_focus {
+            if let Ok(input) = world.get_cloned::<UiTextInput>(next) {
+                self.active_text_entity = Some(next);
+                self.text_edit = UiTextEditState::with_text(input.text);
+            } else {
+                self.active_text_entity = None;
+            }
+            triggers.push((next, UiActionTrigger::FocusEnter));
+        } else {
+            self.active_text_entity = None;
+        }
+        triggers
+    }
+
+    /// Advances the gamepad-driven [`UiVirtualCursor`] with optional hover magnetism.
+    pub fn step_virtual_cursor(
+        &mut self,
+        stick_xy: [f32; 2],
+        dt_sec: f32,
+        viewport: UiRect,
+        hover_ctx: Option<(&World, &SolvedCanvasLayout, &UiLayerStack, LocalPlayerId)>,
+    ) -> [f32; 2] {
+        self.virtual_cursor
+            .step(stick_xy, dt_sec, viewport, hover_ctx)
+    }
+
+    /// Drains buffered gesture events into typed action triggers (`Tap` -> `Click`,
+    /// `LongPress` -> `HoldCompleted`) without freeing vector capacity.
+    pub fn drain_gesture_triggers(&mut self) -> Vec<UiActionTrigger> {
+        let mut out = Vec::new();
+        for ev in self.gesture_events.drain(..) {
+            match ev {
+                UiGestureEvent::Tap { .. } => out.push(UiActionTrigger::Click),
+                UiGestureEvent::LongPress { .. } => out.push(UiActionTrigger::HoldCompleted),
+                UiGestureEvent::Swipe { .. }
+                | UiGestureEvent::PinchStart { .. }
+                | UiGestureEvent::PinchUpdate { .. }
+                | UiGestureEvent::PinchEnd { .. } => {}
+            }
+        }
+        out
+    }
+
+    /// Arms a pointer drag-and-drop session when `payload` originates from `player`.
+    pub fn begin_drag_press(
+        &mut self,
+        player: LocalPlayerId,
+        payload: UiDragPayload,
+        pos: [f32; 2],
+    ) {
+        self.drag_drop.begin_press(player, payload, pos, None);
+    }
+
+    /// Advances an armed/active drag-and-drop session against `UiDropAcceptance` components.
+    pub fn update_drag_pointer(
+        &mut self,
+        world: &World,
+        player: LocalPlayerId,
+        pos: [f32; 2],
+        hovered_target: Option<Entity>,
+        feedback: &mut UiFeedbackQueue,
+    ) {
+        self.drag_drop.update_pointer(
+            player,
+            pos,
+            hovered_target,
+            |target, payload| {
+                world
+                    .inspect::<UiDropAcceptance, _>(target, |acc| acc.accepts(target, payload))
+                    .unwrap_or(false)
+            },
+            &mut self.drag_events,
+            feedback,
+        );
+    }
+
+    /// Releases an active drag session, returning `(drop_target, payload)` when accepted.
+    pub fn release_drag_pointer(
+        &mut self,
+        world: &World,
+        player: LocalPlayerId,
+        feedback: &mut UiFeedbackQueue,
+    ) -> Option<(Entity, UiDragPayload)> {
+        self.drag_drop.release_pointer(
+            player,
+            |target, payload| {
+                world
+                    .inspect::<UiDropAcceptance, _>(target, |acc| acc.accepts(target, payload))
+                    .unwrap_or(false)
+            },
+            &mut self.drag_events,
+            feedback,
+        )
+    }
+
+    /// Cancels an active drag session explicitly (e.g., `Escape` or focus loss).
+    pub fn cancel_drag(
+        &mut self,
+        player: LocalPlayerId,
+        reason: UiDragCancelReason,
+        feedback: &mut UiFeedbackQueue,
+    ) {
+        self.drag_drop
+            .cancel(player, reason, &mut self.drag_events, feedback);
     }
 
     /// Drains queued [`UiImeEvent`]s into the active focused [`UiTextInput`] buffer via
@@ -178,6 +395,8 @@ impl UiInteractionHost {
         self.hold_tracker.reset(LocalPlayerId(0));
         self.gesture_events.clear();
         self.drag_drop = UiDragDropController::new();
+        self.drag_events.clear();
+        self.prompt_templates.clear();
         self.text_edit = UiTextEditState::with_text(String::new());
         self.active_text_entity = None;
         self.prompts_dirty = false;
@@ -257,5 +476,77 @@ mod tests {
         let before = host.gesture_events.len();
         host.process_touch(UiTouchPhase::Down, 9, [f32::NAN, 0.0]);
         assert_eq!(host.gesture_events.len(), before);
+
+        // Prompt re-substitution across Xbox -> PlayStation -> KeyboardMouse preserves template.
+        let prompt_ent = world.spawn((UiText::new("Press [action:UiConfirm]", 16.0),));
+        assert!(!host.update_device_from_kind(&mut world, InputDeviceKind::Xbox));
+        assert_eq!(
+            world.get_cloned::<UiText>(prompt_ent).expect("p").text,
+            "Press [A]"
+        );
+        let _ = host.update_device_from_kind(&mut world, InputDeviceKind::PlayStation);
+        assert_eq!(
+            world.get_cloned::<UiText>(prompt_ent).expect("p").text,
+            "Press [Cross]"
+        );
+        assert!(host.update_device_from_kind(&mut world, InputDeviceKind::KeyboardMouse));
+        assert_eq!(
+            world.get_cloned::<UiText>(prompt_ent).expect("p").text,
+            "Press [Enter]"
+        );
+
+        // Focus sync loads UiTextInput buffer and emits FocusEnter / FocusExit triggers.
+        let _ = world.mutate::<UiTextInput, _>(input_ent, |t| t.text = "seed".to_string());
+        let enter_triggers = host.sync_focus(&world, None, Some(input_ent));
+        assert_eq!(
+            enter_triggers,
+            vec![(input_ent, UiActionTrigger::FocusEnter)]
+        );
+        assert_eq!(host.text_edit.text, "seed");
+        let exit_triggers = host.sync_focus(&world, Some(input_ent), None);
+        assert_eq!(exit_triggers, vec![(input_ent, UiActionTrigger::FocusExit)]);
+        assert!(host.active_text_entity.is_none());
+
+        // Drag-and-drop rejects self-drop and accepts valid target drop.
+        let src = world.spawn((UiDropAcceptance {
+            accepted_tags: vec!["slot".to_string()],
+            reject_self: true,
+        },));
+        let dst = world.spawn((UiDropAcceptance {
+            accepted_tags: vec!["slot".to_string()],
+            reject_self: true,
+        },));
+        let payload = UiDragPayload {
+            source_entity: src,
+            kind: ae_ui::flow::UiDragPayloadKind::EntityRef {
+                entity_bits: src.to_bits().get(),
+            },
+            label: "item".to_string(),
+            tag: "slot".to_string(),
+        };
+        host.begin_drag_press(LocalPlayerId(0), payload, [0.0, 0.0]);
+        host.update_drag_pointer(&world, LocalPlayerId(0), [20.0, 0.0], Some(src), &mut fb);
+        assert!(
+            host.release_drag_pointer(&world, LocalPlayerId(0), &mut fb)
+                .is_none()
+        );
+        host.begin_drag_press(
+            LocalPlayerId(0),
+            UiDragPayload {
+                source_entity: src,
+                kind: ae_ui::flow::UiDragPayloadKind::EntityRef {
+                    entity_bits: src.to_bits().get(),
+                },
+                label: "item".to_string(),
+                tag: "slot".to_string(),
+            },
+            [0.0, 0.0],
+        );
+        host.update_drag_pointer(&world, LocalPlayerId(0), [20.0, 0.0], Some(dst), &mut fb);
+        assert_eq!(
+            host.release_drag_pointer(&world, LocalPlayerId(0), &mut fb)
+                .map(|(e, _)| e),
+            Some(dst)
+        );
     }
 }

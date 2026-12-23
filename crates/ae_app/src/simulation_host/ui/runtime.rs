@@ -89,6 +89,9 @@ pub struct UiRuntimeState {
     pub scroll_inertia: ae_ui::widgets::UiScrollInertiaState,
     /// Registered `.aeuitemplate` assets resolved against runtime `UiPrefabInstanceLink` nodes.
     pub templates: BTreeMap<ae_plugin_api::AssetGuid, ae_ui::reactive::template::UiTemplateAsset>,
+    /// Optional explicit `(template_node_guid -> live_entity)` maps per template instance root.
+    pub template_node_maps:
+        BTreeMap<ae_ecs::Entity, BTreeMap<ae_plugin_api::EntityGuid, ae_ecs::Entity>>,
     /// Cohesive interaction host (action router, hold, virtual cursor, gestures, drag-drop,
     /// device glyph/cursor policy, IME, and clipboard editing).
     pub interaction: super::interaction::UiInteractionHost,
@@ -151,6 +154,7 @@ impl UiRuntimeState {
             motion_fx: super::lifecycle::UiMotionFxState::new(),
             scroll_inertia: ae_ui::widgets::UiScrollInertiaState::new(),
             templates: BTreeMap::new(),
+            template_node_maps: BTreeMap::new(),
             interaction: super::interaction::UiInteractionHost::new(),
             feedback_dispatcher: crate::ui_platform::UiHostFeedbackDispatcher::new(),
         }
@@ -225,6 +229,74 @@ impl UiRuntimeState {
         }
     }
 
+    /// Synchronizes active per-entity [`ae_ui::reactive::UiTextAnimator`] stacks and clock from
+    /// [`Self::motion_fx`] into `pass` so `Typewriter`/`Wave`/`Shake` execute during rendering.
+    pub fn sync_text_animators_to_pass(&self, pass: &mut ae_ui::UnifiedRuntimeUiPass) {
+        pass.sync_text_animators(&self.motion_fx.text_animators, self.motion_fx.elapsed_sec);
+    }
+
+    /// Synchronizes active hardware [`ae_input::InputDeviceKind`], `[action:...]` rich text
+    /// prompts, and focused entity transitions (loading `UiTextInput` buffers and firing
+    /// `FocusExit`/`FocusEnter` action triggers) in one shared host call.
+    pub fn sync_device_and_focus(
+        &mut self,
+        world: &mut World,
+        device_kind: ae_input::InputDeviceKind,
+        focus_target: Option<ae_ecs::Entity>,
+    ) {
+        let _ = self.interaction.update_device_from_kind(world, device_kind);
+        let prev = self.focus.focused_entity(ae_ui::flow::LocalPlayerId(0));
+        if prev == focus_target {
+            return;
+        }
+        let triggers = self.interaction.sync_focus(world, prev, focus_target);
+        if let Some(target) = focus_target {
+            let _ = self.focus.set_focus(
+                ae_ui::flow::LocalPlayerId(0),
+                Some(target),
+                world,
+                &self.layout,
+                &self.layers,
+            );
+        } else {
+            self.focus.clear_focus(ae_ui::flow::LocalPlayerId(0));
+        }
+        #[cfg(feature = "scripting")]
+        for (ent, trigger) in triggers {
+            super::apply::dispatch_ui_trigger_event(world, self, Some(ent), trigger, None);
+        }
+        #[cfg(not(feature = "scripting"))]
+        let _ = triggers;
+    }
+
+    /// Checks a pressed physical key code + held modifiers against `pass`'s conflict-checked
+    /// shortcut registry and dispatches the matched action ID through `UiActionGraphExecutor`.
+    pub fn dispatch_shortcut_key(
+        &mut self,
+        world: &mut World,
+        pass: &ae_ui::UnifiedRuntimeUiPass,
+        input: &ae_input::InputManager,
+        active_context: u32,
+        key_code: u32,
+    ) -> Option<u32> {
+        let mods = super::interaction::shortcut_modifiers_from_input(input);
+        let action_id = pass.dispatch_shortcut_chord(active_context, mods, key_code)?;
+        #[cfg(feature = "scripting")]
+        {
+            let name = format!("shortcut:{action_id}");
+            super::apply::dispatch_ui_trigger_event(
+                world,
+                self,
+                self.focus.focused_entity(ae_ui::flow::LocalPlayerId(0)),
+                ae_ui::flow::UiActionTrigger::Custom { name: name.clone() },
+                Some(name),
+            );
+        }
+        #[cfg(not(feature = "scripting"))]
+        let _ = world;
+        Some(action_id)
+    }
+
     /// Synchronizes authoritative `self.layers` and camera-projected `UiWorldAnchor` transforms
     /// into `pass` without per-frame heap allocations for matrix flattening.
     pub fn sync_pass_layer_and_anchors(
@@ -273,19 +345,64 @@ impl UiRuntimeState {
         super::lifecycle::resolve_world_template_instances(world, &self.templates)
     }
 
-    /// Advances ScreenFlow transitions, active timelines, motion FX (state machines, springs,
-    /// morphs, stagger, text animators), composite subtrees, scroll inertia, equality-guarded
-    /// MVVM bindings, and lifecycle events for one frame.
+    /// Advances ScreenFlow transitions, stale template instances, active timelines, motion FX
+    /// (state machines, springs, morphs, scroll-driven tracks, motion paths, additive offsets,
+    /// stagger, text animators), all 16 composite subtrees, scroll inertia, drag-drop liveness,
+    /// multi-touch gestures, action prompt refreshes, equality-guarded MVVM bindings, and
+    /// lifecycle events for one frame.
     pub fn step_frame(&mut self, world: &mut World, dt_sec: f32) {
         let flow_events = self
             .screen_flow
             .as_mut()
             .map(|flow| flow.step(dt_sec, self.reduce_motion))
             .unwrap_or_default();
+        #[cfg(feature = "scripting")]
+        let entered_screens: Vec<String> = flow_events
+            .iter()
+            .filter_map(|ev| match ev {
+                UiScreenLifecycleEvent::Activated { screen_id } => Some(screen_id.clone()),
+                _ => None,
+            })
+            .collect();
         self.push_screen_lifecycle_events(world, flow_events);
+        #[cfg(feature = "scripting")]
+        for screen_id in entered_screens {
+            let label = format!("screen_entered:{screen_id}");
+            super::apply::dispatch_ui_trigger_event(
+                world,
+                self,
+                None,
+                ae_ui::flow::UiActionTrigger::ScreenEntered { screen_id },
+                Some(label),
+            );
+        }
+        if !self.templates.is_empty() {
+            let _ = super::lifecycle::apply_stale_world_template_instances(
+                world,
+                &self.templates,
+                &self.template_node_maps,
+                &self.widget_registry,
+                Some(&mut self.dirty_tracker),
+            );
+        }
         self.step_animations(world, dt_sec);
         self.motion_fx.step(world, dt_sec, self.reduce_motion);
-        let _ = ae_ui::widgets::sync_composite_subtrees(world, Some(&mut self.dirty_tracker));
+        let refresh_glyphs = self.interaction.prompts_dirty;
+        let active_device = self.interaction.device_cursor_policy.active_device;
+        let _ = {
+            let mut sync_ctx = ae_ui::widgets::CompositeSyncContext {
+                layers: &mut self.layers,
+                device: active_device,
+                glyph_set: &self.interaction.input_glyphs,
+                refresh_glyphs,
+                dt_sec,
+                dirty: Some(&mut self.dirty_tracker),
+            };
+            ae_ui::widgets::sync_all_composite_subtrees(world, &mut sync_ctx)
+        };
+        if refresh_glyphs {
+            let _ = self.interaction.refresh_action_prompts(world);
+        }
         let _ = ae_ui::widgets::step_all_scrollviews_inertia(
             world,
             &mut self.scroll_inertia,
@@ -293,9 +410,21 @@ impl UiRuntimeState {
             self.reduce_motion,
             Some(&mut self.dirty_tracker),
         );
+        self.interaction.drag_drop.reconcile_alive(
+            world,
+            &mut self.interaction.drag_events,
+            &mut self.feedback_queue,
+        );
         self.interaction
             .gestures
             .advance_time(dt_sec, &mut self.interaction.gesture_events);
+        #[cfg(feature = "scripting")]
+        {
+            let focus_ent = self.focus.focused_entity(ae_ui::flow::LocalPlayerId(0));
+            for trigger in self.interaction.drain_gesture_triggers() {
+                super::apply::dispatch_ui_trigger_event(world, self, focus_ent, trigger, None);
+            }
+        }
         let _ = self
             .bindings
             .evaluate(world, &self.widget_registry, Some(&mut self.dirty_tracker));
@@ -414,6 +543,7 @@ impl UiRuntimeState {
         self.wasm_widgets.clear();
         self.motion_fx.clear();
         self.scroll_inertia.clear();
+        self.template_node_maps.clear();
         self.interaction.clear();
     }
 }
