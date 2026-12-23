@@ -308,13 +308,13 @@ impl EditorSession {
                 runtime_ui_pass,
             );
         }
-        if let Some(&a11y) = self
+        let a11y_settings = self
             .core
             .resources
             .get::<ae_ui::core::UiAccessibilitySettings>()
-        {
-            runtime_ui_pass.set_accessibility(a11y);
-        }
+            .copied()
+            .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
+        let _ = self.ui_a11y.sync_into_pass(a11y_settings, runtime_ui_pass);
         runtime_ui_pass.sync_layer_stack(&self.sim.ui_runtime.layers);
         self.sim
             .ui_runtime
@@ -364,6 +364,7 @@ impl EditorSession {
                             color_view: &vt.view,
                             color_texture: Some(&vt.texture),
                             color_format: vp_format,
+                            depth_view: None,
                             target_size: vp_px,
                             logical_size: [vp_px[0] as f32 / scale, vp_px[1] as f32 / scale],
                             scale_factor: scale,

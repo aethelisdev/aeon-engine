@@ -101,6 +101,8 @@ pub struct EditorSession {
     pub scripting: crate::scripting::EditorScriptingHost,
     /// Shared OS clipboard (`arboard`) and UI audio/haptic feedback services (`U3.2b`).
     pub ui_platform: ae_app::UiPlatformServices,
+    /// Shared accessibility host (dyslexia profile, Switch-Access, TTS, AccessKit updates).
+    pub ui_a11y: ae_app::UiAccessibilityHost,
     /// Window input arbiter, profiling, active mode, cursor grab, and optional MCP server.
     pub window: EditorWindowState,
 }
@@ -240,6 +242,7 @@ impl EditorSession {
             },
             scripting,
             ui_platform: ae_app::UiPlatformServices::new(),
+            ui_a11y: ae_app::UiAccessibilityHost::new(),
             window: EditorWindowState {
                 winit_state: irisui::winit::WinitState::new(window.scale_factor()),
                 window,
