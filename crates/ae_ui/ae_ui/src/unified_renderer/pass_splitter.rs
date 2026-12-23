@@ -8,7 +8,7 @@
 //! clipping, isolated intermediate layer planning, and `LoadOp::Load` pass splitting.
 
 use ae_plugin_api::{UiRect, UiRenderTransform};
-use ae_ui_core::{UiHdrConfig, UiQualityProfile};
+use ae_ui_core::{UiAccessibilitySettings, UiHdrConfig, UiQualityProfile};
 use ae_ui_reactive::{
     ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle,
 };
@@ -59,6 +59,8 @@ pub struct PassPlanConfig {
     pub quality_profile: UiQualityProfile,
     /// HDR paper-white and wide-gamut configuration folded into draw uniforms and cache keys.
     pub hdr: UiHdrConfig,
+    /// Accessibility settings (`color_blind_mode`, `text_scale`, `high_contrast`, `reduce_motion`).
+    pub accessibility: UiAccessibilitySettings,
 }
 
 /// Compiles all canvases in `snapshot` into a unified, Z-ordered [`UiPassPlan`].
@@ -93,8 +95,7 @@ pub fn build_pass_plan(
             textures,
             glyph_cache.as_deref_mut(),
             scratch,
-            config.quality_profile,
-            config.hdr,
+            config,
             out_plan,
         );
     }
@@ -122,6 +123,7 @@ pub(crate) struct StreamBuildContext<'a, 'g> {
     pub out_plan: &'a mut UiPassPlan,
     pub quality_profile: UiQualityProfile,
     pub hdr: UiHdrConfig,
+    pub accessibility: UiAccessibilitySettings,
     pub active_slice_start: usize,
     pub active_layer_id: Option<usize>,
     pub active_slice_uses_stencil: bool,
@@ -139,8 +141,7 @@ fn compile_canvas_stream(
     textures: &UiTextureFrameSnapshot,
     glyph_cache: Option<&mut UiGlyphAtlasCache>,
     scratch: &mut UiPlanScratch,
-    quality_profile: UiQualityProfile,
-    hdr: UiHdrConfig,
+    config: PassPlanConfig,
     out_plan: &mut UiPassPlan,
 ) {
     if spec.stream.items.is_empty() {
@@ -163,8 +164,9 @@ fn compile_canvas_stream(
         glyph_cache,
         scratch,
         out_plan,
-        quality_profile,
-        hdr,
+        quality_profile: config.quality_profile,
+        hdr: config.hdr,
+        accessibility: config.accessibility.sanitized(),
         active_slice_start,
         active_layer_id: None,
         active_slice_uses_stencil: false,
@@ -208,7 +210,9 @@ fn compile_item_range(
             let inner_end = pop_idx;
             let (parent_xform, parent_alpha) = current_layer_xform_alpha(ctx);
             let digest = fingerprint_retained_scope(
-                *cache_key,
+                *cache_key
+                    ^ ((ctx.accessibility.color_blind_mode as u64) << 48)
+                    ^ u64::from(ctx.accessibility.text_scale.to_bits()),
                 *bounds,
                 parent_xform,
                 parent_alpha,
@@ -480,8 +484,17 @@ fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildContext<'_, 
     };
     ctx.scratch.glyphs.clear();
     ctx.scratch.icons.clear();
+    let scaled_run;
+    let effective_run = if (ctx.accessibility.text_scale - 1.0).abs() > 1e-4 {
+        let mut copy = run.clone();
+        copy.font_size = ctx.accessibility.effective_font_size(run.font_size);
+        scaled_run = copy;
+        &scaled_run
+    } else {
+        run
+    };
     cache.shape_text_run(
-        run,
+        effective_run,
         TextRunShapeSpec {
             alpha: layer_alpha,
             raster_scale: ctx.out_plan.scale_factor,

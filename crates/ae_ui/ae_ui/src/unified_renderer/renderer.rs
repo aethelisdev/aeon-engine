@@ -8,7 +8,9 @@
 //! `BackdropFilter` UI streams execute in validated `LoadOp::Load` passes.
 
 use ae_plugin_api::ExternalTextureId;
-use ae_ui_core::{UiHdrConfig, UiQualityFallbackTable, UiQualityProfile, UiQualityTier};
+use ae_ui_core::{
+    UiAccessibilitySettings, UiHdrConfig, UiQualityFallbackTable, UiQualityProfile, UiQualityTier,
+};
 
 use super::backdrop_blur::UiBackdropBlurHost;
 use super::frame_snapshot::UiFrameSnapshot;
@@ -70,6 +72,7 @@ pub struct UnifiedUiRenderer {
     paint_effects: PaintEffectsHost,
     shader_effect: ShaderEffectHost,
     quality_table: UiQualityFallbackTable,
+    accessibility: UiAccessibilitySettings,
     scratch: UiPlanScratch,
     plan: UiPassPlan,
     layer_cleared: Vec<bool>,
@@ -162,6 +165,7 @@ impl UnifiedUiRenderer {
             paint_effects,
             shader_effect,
             quality_table: UiQualityFallbackTable::default(),
+            accessibility: UiAccessibilitySettings::DEFAULT,
             scratch: UiPlanScratch::default(),
             plan: UiPassPlan::default(),
             layer_cleared: Vec::with_capacity(8),
@@ -227,6 +231,17 @@ impl UnifiedUiRenderer {
         id: ExternalTextureId,
     ) -> bool {
         self.textures.unregister_external_surface(device, id)
+    }
+
+    /// Updates accessibility settings (`color_blind_mode`, `text_scale`, `high_contrast`, `reduce_motion`).
+    pub fn set_accessibility(&mut self, settings: UiAccessibilitySettings) {
+        self.accessibility = settings.sanitized();
+    }
+
+    /// Returns active sanitized accessibility settings.
+    #[must_use]
+    pub const fn accessibility(&self) -> UiAccessibilitySettings {
+        self.accessibility
     }
 
     /// Returns the number of cached offscreen `UiRetainedLayer` surfaces currently retained.
@@ -299,6 +314,7 @@ impl UnifiedUiRenderer {
                 clear_first_pass: target.clear_color.is_some(),
                 quality_profile,
                 hdr: target.hdr.sanitized(),
+                accessibility: self.accessibility,
             },
             &mut self.plan,
         );

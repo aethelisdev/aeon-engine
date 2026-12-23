@@ -8,9 +8,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use ae_plugin_api::UiTextAlignment;
+use ae_plugin_api::{UiLayoutDirection, UiTextAlignment};
 use ae_ui_core::rich_text::parser::INLINE_SLOT_CHAR;
-use ae_ui_reactive::ResolvedUiTextRun;
+use ae_ui_reactive::{ResolvedUiTextRun, UiTextDirection, detect_base_direction};
 use cosmic_text::{
     Align, Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap, fontdb,
 };
@@ -69,6 +69,7 @@ struct ShapedTextKey {
     max_width_bits: u32,
     max_height_bits: u32,
     align: u8,
+    dir: u8,
     wrap: bool,
 }
 
@@ -146,6 +147,7 @@ impl ShapedTextCache {
         let line_height = (font_size * 1.25).max(font_size + 2.0);
         let max_width = run.bounds.width().max(1.0);
         let max_height = run.bounds.height().max(line_height);
+        let effective_rtl = resolve_is_rtl(run);
         let key = ShapedTextKey {
             text: run.text.clone(),
             font_id: run.font_id,
@@ -154,6 +156,7 @@ impl ShapedTextCache {
             max_width_bits: max_width.to_bits(),
             max_height_bits: max_height.to_bits(),
             align: alignment_tag(run.alignment),
+            dir: u8::from(effective_rtl),
             wrap: true,
         };
 
@@ -176,7 +179,7 @@ impl ShapedTextCache {
         self.stats.misses = self.stats.misses.saturating_add(1);
         self.evict_if_full();
 
-        let cosmic_align = map_alignment(run.alignment);
+        let cosmic_align = map_alignment_rtl(run.alignment, effective_rtl);
         self.scratch_buffer
             .set_metrics(Metrics::new(font_size, line_height));
         self.scratch_buffer.set_wrap(Wrap::Word);
@@ -259,8 +262,14 @@ const fn alignment_tag(align: UiTextAlignment) -> u8 {
     }
 }
 
-const fn map_alignment(align: UiTextAlignment) -> Align {
+fn resolve_is_rtl(run: &ResolvedUiTextRun) -> bool {
+    matches!(run.direction, UiLayoutDirection::Rtl)
+        || detect_base_direction(&run.text) == UiTextDirection::Rtl
+}
+
+const fn map_alignment_rtl(align: UiTextAlignment, is_rtl: bool) -> Align {
     match align {
+        UiTextAlignment::Left if is_rtl => Align::Right,
         UiTextAlignment::Left => Align::Left,
         UiTextAlignment::Center => Align::Center,
         UiTextAlignment::Right => Align::Right,

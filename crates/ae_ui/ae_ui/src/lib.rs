@@ -12,6 +12,7 @@
 //! - [`flow`]: Layer stacks, focus, ScreenFlow, DOM events, gamepad/touch navigation, action graph.
 //! - [`widgets`]: Built-in atomic and composite ECS widgets + pooled subtrees.
 
+pub mod accesskit_bridge;
 pub mod iris_builder;
 pub mod iris_pass;
 pub mod layout;
@@ -25,6 +26,10 @@ pub use ae_ui_flow as flow;
 pub use ae_ui_reactive as reactive;
 pub use ae_ui_widgets as widgets;
 
+pub use accesskit_bridge::{
+    AccessKitSyncSpec, ROOT_NODE_ID, UiA11yActionEvent, UiAccessKitBridge, entity_to_node_id,
+    map_checked_state, map_semantic_role,
+};
 pub use ae_plugin_api::{
     UiAnchor, UiButton, UiCheckbox, UiElement, UiImage, UiLayoutGroup, UiLayoutType, UiPanel,
     UiProgressBar, UiRect, UiSliceMode, UiSlider, UiText, UiTextAlignment, UiTextEffects,

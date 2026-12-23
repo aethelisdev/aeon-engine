@@ -79,6 +79,7 @@ fn pass_splitter_isolates_backdrop_filter_with_load_op_load_and_clips_nested_rec
             clear_first_pass: true,
             quality_profile: UiQualityProfile::default_for(UiQualityTier::Ultra),
             hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
+            accessibility: ae_ui_core::UiAccessibilitySettings::DEFAULT,
         },
         &mut plan,
     );
@@ -164,6 +165,7 @@ fn consecutive_unoccluded_blur_panels_share_single_capture_while_opaque_blocker_
             clear_first_pass: true,
             quality_profile: UiQualityProfile::default_for(UiQualityTier::High),
             hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
+            accessibility: ae_ui_core::UiAccessibilitySettings::DEFAULT,
         },
         &mut plan,
     );
@@ -213,6 +215,7 @@ fn low_quality_tier_disables_all_backdrop_blurs_and_keeps_single_pass() {
             clear_first_pass: true,
             quality_profile: UiQualityProfile::default_for(UiQualityTier::Low),
             hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
+            accessibility: ae_ui_core::UiAccessibilitySettings::DEFAULT,
         },
         &mut plan,
     );
@@ -274,6 +277,7 @@ fn pass_splitter_culls_zero_area_clip_and_validator_rejects_malformed_plan() {
             clear_first_pass: true,
             quality_profile: UiQualityProfile::default_for(UiQualityTier::Ultra),
             hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
+            accessibility: ae_ui_core::UiAccessibilitySettings::DEFAULT,
         },
         &mut plan,
     );

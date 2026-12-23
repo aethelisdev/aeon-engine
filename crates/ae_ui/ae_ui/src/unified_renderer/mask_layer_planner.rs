@@ -348,7 +348,12 @@ pub(crate) fn ensure_active_color_uniform(ctx: &mut StreamBuildContext<'_, '_>) 
         return idx;
     }
     let idx = ctx.out_plan.uniforms.len() as u32;
-    let uniform = build_color_pass_uniforms(ctx.view_proj_cols, &ctx.scratch.sdf_masks, ctx.hdr);
+    let uniform = build_color_pass_uniforms(
+        ctx.view_proj_cols,
+        &ctx.scratch.sdf_masks,
+        ctx.hdr,
+        ctx.accessibility,
+    );
     ctx.out_plan.uniforms.push(uniform);
     ctx.cached_color_uniform = Some((idx, ctx.scratch.sdf_masks.len()));
     idx

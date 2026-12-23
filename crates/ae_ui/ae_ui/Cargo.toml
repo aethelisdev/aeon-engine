@@ -6,6 +6,7 @@ license = "MPL-2.0"
 description = "Aeon Engine - Unified runtime UI facade, GPU render pass integration, gameplay HUD resolver, and standalone runtime overlay"
 
 [dependencies]
+accesskit = "0.25.2"
 ae-ui-core = { workspace = true }
 ae-ui-reactive = { workspace = true }
 ae-ui-flow = { workspace = true }
