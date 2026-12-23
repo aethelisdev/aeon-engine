@@ -59,6 +59,7 @@ fn draw_stream_respects_painter_z_order_clip_and_isolated_layer() {
         back_group,
         UiImage {
             slice_mode: UiSliceMode::NineSlice,
+            slice_border: [0.0; 4],
             sprite_id: Some(7),
             ..Default::default()
         },

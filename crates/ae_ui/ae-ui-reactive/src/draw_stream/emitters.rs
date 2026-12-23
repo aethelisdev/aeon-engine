@@ -176,14 +176,12 @@ pub(crate) fn emit_image(
             }
         }
         UiSliceMode::NineSlice => {
-            generate_nine_slice_quads(
-                bounds,
-                tex_size,
-                DEFAULT_NINE_SLICE_BORDERS_PX,
-                uv_rect,
-                color,
-                quad_scratch,
-            );
+            let borders = if image.slice_border.iter().any(|&b| b.is_finite() && b > 0.0) {
+                image.slice_border
+            } else {
+                DEFAULT_NINE_SLICE_BORDERS_PX
+            };
+            generate_nine_slice_quads(bounds, tex_size, borders, uv_rect, color, quad_scratch);
             for geom in quad_scratch.drain(..) {
                 push_quad(
                     stream,
