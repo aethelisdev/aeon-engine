@@ -78,21 +78,36 @@ fn texture_guid_for_path(path: &std::path::Path, vfs: Option<&dyn VfsProvider>) 
 /// [`sync_ui_textures_and_sprite_guids`].
 #[cfg(feature = "rendering")]
 #[must_use]
-pub fn resolve_sprite_texture_size(
+/// Resolves a sprite's GPU [`wgpu::TextureView`] and pixel extent `[width, height]` from
+/// `asset_manager` using the same VFS GUID derivation as [`sync_ui_textures_and_sprite_guids`].
+#[cfg(feature = "rendering")]
+pub fn resolve_sprite_texture_view_and_size<'a>(
     sprite_id: u64,
-    asset_manager: &ae_renderer::asset::AssetManager,
+    asset_manager: &'a ae_renderer::asset::AssetManager,
     vfs: Option<&dyn VfsProvider>,
-) -> Option<[f32; 2]> {
+) -> Option<(&'a wgpu::TextureView, [f32; 2])> {
     for (path, &handle) in &asset_manager.texture_path_map {
         let Some(tex) = asset_manager.textures.get(handle) else {
             continue;
         };
         let guid = texture_guid_for_path(path, vfs);
         if guid.as_u128() as u64 == sprite_id {
-            return Some([tex.width.max(1) as f32, tex.height.max(1) as f32]);
+            return Some((
+                &tex.view,
+                [tex.width.max(1) as f32, tex.height.max(1) as f32],
+            ));
         }
     }
     None
+}
+
+#[cfg(feature = "rendering")]
+pub fn resolve_sprite_texture_size(
+    sprite_id: u64,
+    asset_manager: &ae_renderer::asset::AssetManager,
+    vfs: Option<&dyn VfsProvider>,
+) -> Option<[f32; 2]> {
+    resolve_sprite_texture_view_and_size(sprite_id, asset_manager, vfs).map(|(_, size)| size)
 }
 
 /// Registers loaded `AssetManager` textures onto `ui_pass` (`register_texture_view` +

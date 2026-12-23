@@ -101,7 +101,10 @@ pub use ui_a11y::{HIGH_CONTRAST_THEME_ID, UiAccessibilityHost, resolve_theme_for
 #[cfg(feature = "ui")]
 pub use ui_hit_masks::{HitMaskLoadReport, load_hit_masks_from_vfs, load_single_hit_mask_from_vfs};
 #[cfg(all(feature = "ui", feature = "rendering"))]
-pub use ui_hit_masks::{resolve_sprite_texture_size, sync_ui_textures_and_sprite_guids};
+pub use ui_hit_masks::{
+    resolve_sprite_texture_size, resolve_sprite_texture_view_and_size,
+    sync_ui_textures_and_sprite_guids,
+};
 #[cfg(feature = "ui")]
 pub use ui_platform::{
     HostUiClipboard, UiHapticRecord, UiHostFeedbackDispatcher, UiPlatformServices,
