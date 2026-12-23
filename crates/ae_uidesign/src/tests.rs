@@ -83,3 +83,65 @@ fn test_spawn_ui_element_all_types() {
     let ent = spawn_ui_element(&mut world, UiElementType::TextInput);
     assert!(world.has::<UiTextInput>(ent));
 }
+
+#[test]
+fn test_outliner_hierarchy_search_locks_and_multi_drag() {
+    use crate::outliner::{collect_ui_outliner_rows, detect_ui_element_kind};
+
+    let mut world = World::new();
+    let root = world.spawn((
+        Name("RootHud".to_string()),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [400.0, 300.0]).with_z_index(1),
+        UiPanel::default(),
+    ));
+    let child_btn = world.spawn((
+        Name("OkLabel".to_string()),
+        Parent(root),
+        UiElement::from_anchor(UiAnchor::TopLeft, [10.0, 10.0], [100.0, 32.0]).with_z_index(5),
+        UiButton::default(),
+    ));
+    let sibling_txt = world.spawn((
+        Name("ScoreText".to_string()),
+        Parent(root),
+        UiElement::from_anchor(UiAnchor::TopLeft, [10.0, 50.0], [100.0, 24.0]).with_z_index(2),
+        UiText::new("0", 16.0),
+    ));
+
+    // Kind detection relies strictly on components, never names.
+    assert_eq!(detect_ui_element_kind(&world, child_btn), "Button");
+    assert_eq!(detect_ui_element_kind(&world, sibling_txt), "Text");
+
+    let mut state = UiDesignerState::default();
+    let rows = collect_ui_outliner_rows(&world, &state);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].entity, root);
+    assert_eq!(rows[0].depth, 0);
+    assert!(rows[0].has_children);
+    // Siblings sort deterministically by z_index (2 before 5).
+    assert_eq!(rows[1].entity, sibling_txt);
+    assert_eq!(rows[2].entity, child_btn);
+
+    // Search filter keeps matching child and its ancestor while dropping non-matching sibling.
+    state.outliner_search = "button".to_string();
+    let filtered = collect_ui_outliner_rows(&world, &state);
+    assert_eq!(filtered.len(), 2);
+    assert_eq!(filtered[0].entity, root);
+    assert_eq!(filtered[1].entity, child_btn);
+    state.outliner_search.clear();
+
+    // Negative case: cyclic Parent links terminate cleanly without vanishing or stack overflow.
+    let cyc_a = world.spawn((UiElement::default(), UiPanel::default()));
+    let cyc_b = world.spawn((Parent(cyc_a), UiElement::default(), UiPanel::default()));
+    let _ = world.insert_one(cyc_a, Parent(cyc_b));
+    let with_cycle = collect_ui_outliner_rows(&world, &state);
+    assert_eq!(with_cycle.len(), 5);
+
+    // Lock prevents primary drag and excludes locked peers from multi-element drag snapshots.
+    assert!(state.toggle_lock(child_btn));
+    assert!(state.is_locked(child_btn));
+    assert!(!state.begin_drag(&world, child_btn, &[root, child_btn], [0.0, 0.0]));
+    assert!(state.begin_drag(&world, root, &[root, child_btn, sibling_txt], [0.0, 0.0]));
+    let drag = state.take_drag_state().expect("drag state captured");
+    assert_eq!(drag.initial_elements.len(), 2);
+    assert!(drag.initial_elements.iter().all(|(e, _)| *e != child_btn));
+}

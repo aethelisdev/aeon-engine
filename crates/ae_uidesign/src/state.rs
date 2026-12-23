@@ -4,8 +4,13 @@
 //! Persistent Editor State and Session Context for the UI Designer.
 
 use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
+use ae_ecs::{Entity, World};
+use ae_plugin_api::UiElement;
+use std::collections::BTreeSet;
 
 /// Persistent editor state for the UI Designer canvas panel.
+///
+/// Selection itself remains owned exclusively by `EditorState` (single source of truth).
 #[derive(Debug, Clone)]
 pub struct UiDesignerState {
     /// Active target resolution aspect ratio preset.
@@ -20,7 +25,13 @@ pub struct UiDesignerState {
     pub show_anchor_guides: bool,
     /// Whether the background pixel grid is drawn on the virtual canvas.
     pub show_grid: bool,
-    /// Active element dragging state.
+    /// Whether the left-hand UI Outliner pane is visible.
+    pub show_outliner: bool,
+    /// Case-insensitive filter string applied inside the UI Outliner.
+    pub outliner_search: String,
+    /// Entities locked against canvas selection dragging in the UI Designer.
+    pub locked_entities: BTreeSet<Entity>,
+    /// Active single- or multi-element dragging state.
     pub drag_state: Option<UiDragState>,
 }
 
@@ -33,8 +44,94 @@ impl Default for UiDesignerState {
             snap_grid: Some(8.0),
             show_anchor_guides: true,
             show_grid: true,
+            show_outliner: true,
+            outliner_search: String::new(),
+            locked_entities: BTreeSet::new(),
             drag_state: None,
         }
+    }
+}
+
+/// Captures pre-drag [`UiElement`] snapshots for `primary` and all unlocked `selected` peers.
+#[must_use]
+pub fn capture_drag_start(
+    world: &World,
+    primary: Entity,
+    selected: &[Entity],
+    locked_entities: &BTreeSet<Entity>,
+    anchor_origin: [f32; 2],
+) -> Option<UiDragState> {
+    if locked_entities.contains(&primary) {
+        return None;
+    }
+    let primary_elem = world.get_copied::<UiElement>(primary).ok()?;
+    let initial_elements = if selected.contains(&primary) {
+        selected
+            .iter()
+            .copied()
+            .filter(|ent| !locked_entities.contains(ent))
+            .filter_map(|ent| world.get_copied::<UiElement>(ent).ok().map(|el| (ent, el)))
+            .collect()
+    } else {
+        vec![(primary, primary_elem)]
+    };
+    Some(UiDragState {
+        entity: primary,
+        anchor_origin,
+        drag_start_mouse_canvas: [0.0, 0.0],
+        initial_offset: primary_elem.anchored_position,
+        initial_elements,
+    })
+}
+
+impl UiDesignerState {
+    /// Returns `true` when `entity` is currently locked in the UI Designer outliner.
+    #[must_use]
+    pub fn is_locked(&self, entity: Entity) -> bool {
+        self.locked_entities.contains(&entity)
+    }
+
+    /// Toggles the lock state for `entity` and returns the new locked flag (`true` = locked).
+    pub fn toggle_lock(&mut self, entity: Entity) -> bool {
+        if self.locked_entities.remove(&entity) {
+            false
+        } else {
+            self.locked_entities.insert(entity);
+            true
+        }
+    }
+
+    /// Removes stale entity handles no longer present in `world`.
+    pub fn prune_missing_locks(&mut self, world: &World) {
+        self.locked_entities.retain(|&ent| world.contains(ent));
+    }
+
+    /// Captures pre-drag [`UiElement`] snapshots for `primary` and all unlocked `selected` peers.
+    ///
+    /// Returns `false` and starts no drag when `primary` is locked or lacks a [`UiElement`].
+    pub fn begin_drag(
+        &mut self,
+        world: &World,
+        primary: Entity,
+        selected: &[Entity],
+        anchor_origin: [f32; 2],
+    ) -> bool {
+        let Some(drag) = capture_drag_start(
+            world,
+            primary,
+            selected,
+            &self.locked_entities,
+            anchor_origin,
+        ) else {
+            return false;
+        };
+        self.drag_state = Some(drag);
+        true
+    }
+
+    /// Clears the active drag state and returns its pre-drag snapshots if one was active.
+    pub fn take_drag_state(&mut self) -> Option<UiDragState> {
+        self.drag_state.take()
     }
 }
 

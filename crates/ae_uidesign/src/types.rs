@@ -92,17 +92,19 @@ impl CanvasAspectRatio {
     }
 }
 
-/// Active drag interaction state for moving UI elements in the 2D canvas.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Active drag interaction state for moving one or more selected UI elements in the 2D canvas.
+#[derive(Debug, Clone, PartialEq)]
 pub struct UiDragState {
-    /// The entity being dragged.
+    /// Primary entity initiating the drag gesture.
     pub entity: ae_ecs::Entity,
-    /// Cached canvas origin of the element's anchor point at drag start.
+    /// Cached canvas origin of the primary element's anchor point at drag start.
     pub anchor_origin: [f32; 2],
     /// Mouse position in virtual canvas coordinates at drag start.
     pub drag_start_mouse_canvas: [f32; 2],
-    /// Offset of the UI element at drag start.
+    /// Offset of the primary UI element at drag start.
     pub initial_offset: [f32; 2],
+    /// Pre-drag snapshots of every selected unlocked element participating in this drag.
+    pub initial_elements: Vec<(ae_ecs::Entity, ae_plugin_api::UiElement)>,
 }
 
 /// Event actions emitted by the UI Designer panel to be consumed by the editor/engine.

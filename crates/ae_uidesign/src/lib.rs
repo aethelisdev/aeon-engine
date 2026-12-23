@@ -7,12 +7,16 @@
 //! in-game HUDs, health bars, interactive buttons, menus, and typography layouts with
 //! visual anchor guides, grid snapping, and interactive drag-and-drop.
 
+pub mod outliner;
 pub mod spawning;
 pub mod state;
 #[cfg(test)]
 mod tests;
 pub mod types;
 
+pub use outliner::{
+    UiOutlinerRow, collect_ui_outliner_rows, detect_ui_element_kind, matches_outliner_query,
+};
 pub use spawning::spawn_ui_element;
-pub use state::{UiDesignerContext, UiDesignerState};
+pub use state::{UiDesignerContext, UiDesignerState, capture_drag_start};
 pub use types::{CanvasAspectRatio, UiDesignerAction, UiDragState, UiElementType};
