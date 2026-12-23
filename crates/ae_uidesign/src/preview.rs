@@ -7,6 +7,7 @@
 pub mod asset_diff;
 pub mod flow_prototype;
 pub mod preview_overrides;
+pub mod productivity;
 pub mod template_catalog;
 
 pub use asset_diff::{
@@ -19,6 +20,12 @@ pub use flow_prototype::{
 pub use preview_overrides::{
     MockViewModelPreview, TemplatePreviewSnapshot, apply_instance_override_and_preserve,
     inspect_template_instance_preview,
+};
+pub use productivity::{
+    LIVE_PUSH_MAGIC, LIVE_PUSH_VERSION, LivePushTransport, LoopbackLivePushTransport,
+    OverdrawHeatBucket, OverdrawHeatmap, UiDpiScaleCurve, UiDpiScalePoint, UiLivePushPayload,
+    UiLocaleOverflowBadge, UiPseudoStateLock, UiSizingMode, compute_overdraw_heatmap,
+    decode_live_push_frame, encode_live_push_frame, evaluate_locale_overflow, resolve_axis_extent,
 };
 pub use template_catalog::{
     MAX_VARIANT_MATRIX_CELLS, UiTemplateCatalogEntry, UiTemplateCatalogState,
