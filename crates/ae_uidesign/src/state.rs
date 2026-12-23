@@ -3,6 +3,7 @@
 
 //! Persistent Editor State and Session Context for the UI Designer.
 
+use crate::anim_editor::UiAnimEditorState;
 use crate::breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
 use crate::preview_overrides::MockViewModelPreview;
 use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
@@ -25,6 +26,8 @@ pub struct UiDesignerState {
     pub show_audit_pane: bool,
     /// Design-time Mock ViewModel override state for binding previews.
     pub mock_vm: MockViewModelPreview,
+    /// Persistent `.aeuianim` timeline & keyframe curve editor session state (`U5.3a`).
+    pub anim_editor: UiAnimEditorState,
     /// Viewport zoom scale factor (default = 1.0).
     pub zoom: f32,
     /// 2D pan offset in pixels.
@@ -67,6 +70,7 @@ impl Default for UiDesignerState {
             show_safe_area_guides: true,
             show_audit_pane: false,
             mock_vm: MockViewModelPreview::default(),
+            anim_editor: UiAnimEditorState::default(),
             zoom: 1.0,
             pan_offset: [0.0, 0.0],
             snap_grid: Some(8.0),

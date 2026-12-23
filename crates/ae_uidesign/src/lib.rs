@@ -8,6 +8,7 @@
 //! visual anchor guides, grid snapping, and interactive drag-and-drop.
 
 pub mod anchors;
+pub mod anim_editor;
 pub mod breakpoints;
 pub mod layout_ops;
 pub mod nine_slice;
@@ -22,12 +23,22 @@ mod tests;
 mod tests_layout_tools;
 #[cfg(test)]
 mod tests_u52;
+#[cfg(test)]
+mod tests_u53a;
 pub mod types;
 pub mod wcag;
 
+pub use ae_ui_reactive::animation::{
+    UiAnimClipAsset, UiAnimError, UiAnimPropertyTarget, UiAnimTrack, UiAnimValue, UiEasing,
+    UiKeyframe, UiPlaybackWrapMode,
+};
 pub use anchors::{
     anchors_to_corners, anchors_to_corners_at, corners_to_anchors, set_pivot_keep_rect,
     translate_element_by,
+};
+pub use anim_editor::{
+    DEFAULT_ANIM_DURATION_SEC, UiAnimCurvePreset, UiAnimEditorState, UiAnimTargetPreset,
+    bezier_handles, format_target_label, next_wrap_mode, resolve_entity_guid, wrap_mode_label,
 };
 pub use breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
 pub use layout_ops::{
