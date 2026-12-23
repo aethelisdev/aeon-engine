@@ -8,6 +8,7 @@
 //! `.aepak` archives during `ae_export` cooking and load directly on CPU at runtime.
 
 use ae_ui_core::alpha_mask::CpuAlphaHitMask;
+pub use ae_ui_core::{UiAtlasManifest, UiAtlasRegion};
 use ae_ui_reactive::localization::UiLocaleAsset;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -25,58 +26,6 @@ pub struct UiAtlasInput {
     pub height: u32,
     /// Tightly packed row-major `RGBA8` pixels (`width * height * 4` bytes).
     pub rgba: Vec<u8>,
-}
-
-/// Packed pixel rectangle and normalized UV bounds for one sprite inside a static UI atlas.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UiAtlasRegion {
-    /// Unique identifier matching [`UiAtlasInput::id`].
-    pub id: String,
-    /// Left pixel offset inside the atlas sheet.
-    pub x: u32,
-    /// Top pixel offset inside the atlas sheet.
-    pub y: u32,
-    /// Region width in pixels.
-    pub width: u32,
-    /// Region height in pixels.
-    pub height: u32,
-    /// Normalized `(u_min, v_min)` texture coordinates.
-    pub uv_min: [f32; 2],
-    /// Normalized `(u_max, v_max)` texture coordinates.
-    pub uv_max: [f32; 2],
-}
-
-/// Pixel-free JSON manifest describing regions inside a cooked static UI atlas texture.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UiAtlasManifest {
-    /// Atlas sheet width in pixels.
-    pub width: u32,
-    /// Atlas sheet height in pixels.
-    pub height: u32,
-    /// Deterministically ordered sprite region records.
-    pub regions: Vec<UiAtlasRegion>,
-}
-
-impl UiAtlasManifest {
-    /// Looks up a region descriptor by identifier.
-    #[must_use]
-    pub fn find_region(&self, id: &str) -> Option<&UiAtlasRegion> {
-        self.regions.iter().find(|r| r.id == id)
-    }
-
-    /// Serializes this atlas manifest into pretty JSON.
-    pub fn to_pretty_json(&self) -> Result<String, String> {
-        serde_json::to_string_pretty(self).map_err(|err| err.to_string())
-    }
-
-    /// Parses a JSON payload back into a [`UiAtlasManifest`].
-    pub fn from_json_str(raw: &str) -> Result<Self, String> {
-        let parsed: Self = serde_json::from_str(raw).map_err(|err| err.to_string())?;
-        if parsed.width == 0 || parsed.height == 0 {
-            return Err("UI atlas manifest dimensions must be non-zero".to_string());
-        }
-        Ok(parsed)
-    }
 }
 
 /// Result of [`pack_static_ui_atlas`]: combined `RGBA8` pixels plus [`UiAtlasManifest`].
