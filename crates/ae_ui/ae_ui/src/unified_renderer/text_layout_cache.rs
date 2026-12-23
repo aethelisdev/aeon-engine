@@ -74,6 +74,7 @@ struct ShapedTextKey {
     wrap: bool,
     dyslexia_enabled: bool,
     letter_spacing_bits: u32,
+    word_spacing_bits: u32,
 }
 
 struct StoredShapedText {
@@ -104,6 +105,7 @@ pub struct ShapedTextCache {
     lru_order: BTreeMap<(u64, u64), ShapedTextKey>,
     scratch_buffer: Buffer,
     dyslexia_profile: UiDyslexiaFontProfile,
+    font_families: BTreeMap<u64, String>,
     stats: ShapedTextCacheStats,
 }
 
@@ -120,8 +122,16 @@ impl ShapedTextCache {
             lru_order: BTreeMap::new(),
             scratch_buffer,
             dyslexia_profile: UiDyslexiaFontProfile::default(),
+            font_families: BTreeMap::new(),
             stats: ShapedTextCacheStats::default(),
         }
+    }
+
+    /// Associates a numeric UI `font_id` with a loaded `fontdb` family name so
+    /// [`UiDyslexiaFontProfile::preferred_font_id`] and `UiText::font_id` select that typeface.
+    pub fn register_font_family(&mut self, font_id: u64, family_name: impl Into<String>) {
+        self.font_families.insert(font_id, family_name.into());
+        self.clear();
     }
 
     /// Updates the readability [`UiDyslexiaFontProfile`] applied to line height, font choice,
@@ -176,6 +186,11 @@ impl ShapedTextCache {
         } else {
             0.0
         };
+        let word_spacing_em = if self.dyslexia_profile.enabled {
+            self.dyslexia_profile.word_spacing_em
+        } else {
+            0.0
+        };
         let effective_font_id = if self.dyslexia_profile.enabled {
             self.dyslexia_profile.preferred_font_id.or(run.font_id)
         } else {
@@ -196,6 +211,7 @@ impl ShapedTextCache {
             wrap: true,
             dyslexia_enabled: self.dyslexia_profile.enabled,
             letter_spacing_bits: letter_spacing_em.to_bits(),
+            word_spacing_bits: word_spacing_em.to_bits(),
         };
 
         if self.entries.contains_key(&key) {
@@ -223,29 +239,32 @@ impl ShapedTextCache {
         self.scratch_buffer.set_wrap(Wrap::Word);
         self.scratch_buffer
             .set_size(Some(max_width), Some(max_height));
+        let family = effective_font_id
+            .and_then(|id| self.font_families.get(&id))
+            .map_or(Family::SansSerif, |name| Family::Name(name.as_str()));
         let attrs = if letter_spacing_em > 0.0 {
             Attrs::new()
-                .family(Family::SansSerif)
+                .family(family)
                 .letter_spacing(letter_spacing_em)
         } else {
-            Attrs::new().family(Family::SansSerif)
+            Attrs::new().family(family)
         };
         self.scratch_buffer
             .set_text(&run.text, &attrs, Shaping::Advanced, Some(cosmic_align));
         self.scratch_buffer.shape_until_scroll(font_system, false);
 
+        let extra_space_px = word_spacing_em * font_size;
         let mut glyphs = Vec::new();
         let mut line_count = 0_usize;
         let mut empty_lines = true;
         for layout_run in self.scratch_buffer.layout_runs() {
             empty_lines = false;
             line_count += 1;
+            let mut extra_word_x = 0.0_f32;
             for glyph in layout_run.glyphs {
                 let char_index = char_index_for_byte(&run.text, glyph.start);
-                let is_inline_slot = run
-                    .text
-                    .get(glyph.start..)
-                    .is_some_and(|tail| tail.starts_with(INLINE_SLOT_CHAR));
+                let tail = run.text.get(glyph.start..).unwrap_or("");
+                let is_inline_slot = tail.starts_with(INLINE_SLOT_CHAR);
                 glyphs.push(CachedShapedGlyph {
                     font_id: glyph.font_id,
                     font_weight: glyph.font_weight,
@@ -254,13 +273,16 @@ impl ShapedTextCache {
                     cache_key_flags: glyph.cache_key_flags,
                     byte_start: glyph.start,
                     char_index,
-                    x: glyph.x,
+                    x: glyph.x + extra_word_x,
                     y: glyph.y,
                     x_offset: glyph.x_offset,
                     y_offset: glyph.y_offset,
                     line_y: layout_run.line_y,
                     is_inline_slot,
                 });
+                if extra_space_px > 0.0 && tail.chars().next().is_some_and(char::is_whitespace) {
+                    extra_word_x += extra_space_px;
+                }
             }
         }
         let block_height = (line_count as f32) * line_height;
@@ -433,5 +455,39 @@ mod tests {
         });
         let expanded_height = cache.get_or_shape(&mut fs, &run).block_height;
         assert!(expanded_height > base_height * 1.8);
+    }
+
+    #[test]
+    fn dyslexia_word_spacing_and_preferred_font_id_shift_glyph_positions() {
+        let font_bytes: &[u8] =
+            include_bytes!("../../../../irisui/irisui-text/assets/fonts/NotoSans-Regular.ttf");
+        let mut db = fontdb::Database::new();
+        db.load_font_source(fontdb::Source::Binary(Arc::new(font_bytes)));
+        let mut fs = FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+        let mut cache = ShapedTextCache::new(&mut fs, 8);
+        cache.register_font_family(42, "Noto Sans");
+        let run = sample_run("alpha beta", 20.0);
+
+        let base_last_x = cache
+            .get_or_shape(&mut fs, &run)
+            .glyphs
+            .last()
+            .map_or(0.0, |g| g.x);
+        cache.set_dyslexia_profile(UiDyslexiaFontProfile {
+            enabled: true,
+            letter_spacing_em: 0.0,
+            word_spacing_em: 0.5,
+            line_height_multiplier: 1.0,
+            preferred_font_id: Some(42),
+        });
+        let spaced_last_x = cache
+            .get_or_shape(&mut fs, &run)
+            .glyphs
+            .last()
+            .map_or(0.0, |g| g.x);
+        assert!(
+            spaced_last_x >= base_last_x + 9.5,
+            "expected >= +10px word spacing shift, got {base_last_x} -> {spaced_last_x}"
+        );
     }
 }

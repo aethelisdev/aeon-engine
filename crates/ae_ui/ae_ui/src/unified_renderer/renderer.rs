@@ -271,6 +271,11 @@ impl UnifiedUiRenderer {
         self.glyph_cache.load_font_bytes(bytes);
     }
 
+    /// Loads font bytes and binds the detected typeface family name to `font_id`.
+    pub fn load_font_bytes_with_id(&mut self, font_id: u64, bytes: Vec<u8>) -> Option<String> {
+        self.glyph_cache.load_font_bytes_with_id(font_id, bytes)
+    }
+
     /// Captures an immutable snapshot of all registered texture slots for pass planning.
     #[must_use]
     pub fn texture_snapshot(&self) -> UiTextureFrameSnapshot {

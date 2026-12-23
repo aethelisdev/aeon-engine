@@ -224,6 +224,24 @@ impl UiGlyphAtlasCache {
         self.layout_cache.clear();
     }
 
+    /// Loads TrueType/OpenType font bytes and binds the newly registered typeface family name to
+    /// `font_id` so `UiDyslexiaFontProfile::preferred_font_id` and `UiText::font_id` can select it.
+    pub fn load_font_bytes_with_id(&mut self, font_id: u64, bytes: Vec<u8>) -> Option<String> {
+        let db = self.raster.font_system.db_mut();
+        let before: std::collections::HashSet<_> = db.faces().map(|f| f.id).collect();
+        db.load_font_data(bytes);
+        let family_name = db
+            .faces()
+            .find(|f| !before.contains(&f.id))
+            .and_then(|f| f.families.first().map(|(name, _)| name.clone()));
+        if let Some(ref name) = family_name {
+            self.layout_cache.register_font_family(font_id, name);
+        } else {
+            self.layout_cache.clear();
+        }
+        family_name
+    }
+
     /// Returns hinted bitmap atlas dimensions `[width, height]`.
     #[must_use]
     pub const fn atlas_extent(&self) -> [u32; 2] {
