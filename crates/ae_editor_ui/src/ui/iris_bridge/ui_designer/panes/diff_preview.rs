@@ -8,13 +8,15 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::super::types::UiDesignerState;
+use super::super::types::{UiDesignerHostAction, UiDesignerState};
 use super::audit::{label_text, side_pane_style};
 use super::live_debug::section_title;
 use crate::ui::panel_layout::PanelId;
+use crate::ui::types::EngineUiAction;
 use ae_uidesign::{UiDiffLine, UiDiffLineKind, UiTextDiffReport};
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 const DIFF_PANE_WIDTH: f32 = 280.0;
 
@@ -24,6 +26,8 @@ pub const UI_DESIGNER_TAG_DIFF_TOGGLE_BTN: u64 = UiTag::from_str("ui_designer.to
 pub const UI_DESIGNER_TAG_DIFF_PANEL: u64 = UiTag::from_str("ui_designer.diff.panel").raw();
 /// Tag for clearing the active diff preview snapshot.
 pub const UI_DESIGNER_TAG_DIFF_CLEAR_BTN: u64 = UiTag::from_str("ui_designer.diff.clear").raw();
+/// Tag for opening a text UI asset file picker to compute its live `HEAD` git diff.
+pub const UI_DESIGNER_TAG_DIFF_OPEN_BTN: u64 = UiTag::from_str("ui_designer.diff.open").raw();
 /// Tag for the scrollable diff lines area.
 pub const UI_DESIGNER_TAG_DIFF_SCROLL: u64 = UiTag::from_str("ui_designer.diff.scroll").raw();
 
@@ -48,6 +52,7 @@ const fn diff_line_color(kind: UiDiffLineKind) -> Color {
 fn emit_diff_header(
     pane: &mut UiScope<'_>,
     report: &mut UiTextDiffReport,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     section_title(pane, "UiDiffHeader", "VISUAL GIT DIFF");
@@ -63,6 +68,17 @@ fn emit_diff_header(
             9.5,
             Color::rgba(0.84, 0.88, 0.94, 0.95),
         );
+        r.add(
+            ToolbarButton::new("Git Diff")
+                .tag(UI_DESIGNER_TAG_DIFF_OPEN_BTN)
+                .tooltip("Pick a text UI asset file and compare working tree against HEAD"),
+        )
+        .on_click(|| {
+            action_bus.emit(EngineUiAction::UiDesigner(
+                UiDesignerHostAction::OpenGitDiffDialog,
+            ));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
         r.add(
             ToolbarButton::new("Clear")
                 .tag(UI_DESIGNER_TAG_DIFF_CLEAR_BTN)
@@ -109,6 +125,7 @@ fn emit_diff_lines(scroll: &mut UiScope<'_>, report: &UiTextDiffReport) {
 pub fn build_diff_preview_pane(
     scope: &mut UiScope<'_>,
     state: &mut UiDesignerState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     if !state.show_diff_pane {
@@ -120,7 +137,7 @@ pub fn build_diff_preview_pane(
         WidgetRole::Default,
         UI_DESIGNER_TAG_DIFF_PANEL,
         |pane| {
-            emit_diff_header(pane, &mut state.asset_diff_preview, notifier);
+            emit_diff_header(pane, &mut state.asset_diff_preview, action_bus, notifier);
             pane.divider_themed();
             pane.scroll_area(
                 "UiDesignerDiffScroll",

@@ -26,6 +26,13 @@ fn test_diff_preview_pane_toggle_renders_and_clears() {
     assert!(h.state.asset_diff_preview.is_clean());
     assert!(h.state.asset_diff_preview.lines.is_empty());
 
+    h.bus.drain();
+    h.click_and_render(UI_DESIGNER_TAG_DIFF_OPEN_BTN, &world, &[]);
+    assert!(h.bus.drain().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::OpenGitDiffDialog)
+    )));
+
     h.click_and_render(UI_DESIGNER_TAG_DIFF_TOGGLE_BTN, &world, &[]);
     assert!(!h.state.show_diff_pane);
     assert!(

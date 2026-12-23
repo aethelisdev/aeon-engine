@@ -173,3 +173,12 @@ fn with_initial_theme(
         editor_dock_style_with_tokens(&tokens),
     )
 }
+
+impl crate::ui::EngineUi {
+    /// Mutably borrows the UI Designer Live Debugger panel state, if registered.
+    pub fn ui_designer_debugger_mut(&mut self) -> Option<&mut ae_ui::UiDebuggerState> {
+        self.host
+            .panel_state_mut::<UiDesignerPanelState>(&PanelId::UiDesigner)
+            .map(|p| &mut p.debugger)
+    }
+}

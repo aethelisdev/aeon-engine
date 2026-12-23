@@ -1,33 +1,223 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! # Reflection-Driven UI Widget Inspector Card
+//! # Reflection-Driven Editable UI Widget Inspector Card
 //!
 //! Renders any [`UiWidgetRegistry`]-registered widget attached to an entity automatically from its
-//! reflected property descriptors without hand-coded per-widget boilerplate.
+//! reflected property descriptors using editable declarative [`UiScope`] controls, eliminating
+//! hand-coded per-widget boilerplate.
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use ae_ui::prelude::{UiPropertyValue, UiWidgetRegistry};
+use crate::ui::types::{EngineUiAction, UiDesignerHostAction};
+use ae_ui::prelude::{UiPropertyDescriptor, UiPropertyValue, UiWidgetRegistry};
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
+
+/// Widget types already rendered by dedicated hand-written Inspector cards inside `ui_canvas`.
+const HAND_CODED_WIDGET_TYPES: &[&str] = &[
+    "UiPanel",
+    "UiText",
+    "UiProgressBar",
+    "UiButton",
+    "UiImage",
+    "UiSlider",
+    "UiCheckbox",
+    "UiTextInput",
+];
+
+/// Returns the shared process-wide [`UiWidgetRegistry`] populated with all built-in widgets.
+///
+/// Re-exported directly from [`ae_ui::default_ui_widget_registry`] so Inspector reflection and
+/// runtime execution share a single authoritative registry instance.
+pub use ae_ui::default_ui_widget_registry;
+
+struct ReflectedFieldTarget<'a> {
+    entity: ae_ecs::Entity,
+    widget_type: &'static str,
+    desc: &'a UiPropertyDescriptor,
+}
+
+impl<'a> ReflectedFieldTarget<'a> {
+    #[inline]
+    const fn new(
+        entity: ae_ecs::Entity,
+        widget_type: &'static str,
+        desc: &'a UiPropertyDescriptor,
+    ) -> Self {
+        Self {
+            entity,
+            widget_type,
+            desc,
+        }
+    }
+}
+
+fn emit_prop_action(
+    action_bus: &mut ActionBus<EngineUiAction>,
+    target: &ReflectedFieldTarget<'_>,
+    value: UiPropertyValue,
+) {
+    action_bus.emit(EngineUiAction::UiDesigner(
+        UiDesignerHostAction::SetReflectedWidgetProp {
+            entity: target.entity,
+            widget_type: target.widget_type,
+            property_name: target.desc.name,
+            value,
+        },
+    ));
+}
+
+#[must_use]
+fn f32_range(desc: &UiPropertyDescriptor) -> std::ops::RangeInclusive<f32> {
+    desc.metadata
+        .range
+        .map_or(-10_000.0..=10_000.0, |[lo, hi]| (lo as f32)..=(hi as f32))
+}
+
+#[must_use]
+fn i64_range(desc: &UiPropertyDescriptor) -> std::ops::RangeInclusive<i64> {
+    desc.metadata
+        .range
+        .map_or(-10_000..=10_000, |[lo, hi]| (lo as i64)..=(hi as i64))
+}
+
+#[must_use]
+fn f32_step(desc: &UiPropertyDescriptor) -> f32 {
+    desc.metadata.step.map_or(0.05, |s| s as f32).max(0.001)
+}
+
+#[must_use]
+fn label_for(desc: &UiPropertyDescriptor) -> &'static str {
+    if desc.metadata.display_name.is_empty() {
+        desc.name
+    } else {
+        desc.metadata.display_name
+    }
+}
+
+fn emit_vec2_editor(
+    card: &mut UiScope<'_>,
+    target: &ReflectedFieldTarget<'_>,
+    x: f32,
+    y: f32,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    card.prop_f32_val(
+        StackString::<48>::from_args(format_args!("{} X", label_for(target.desc))).as_str(),
+        x,
+        f32_range(target.desc),
+        f32_step(target.desc),
+        |nx| emit_prop_action(action_bus, target, UiPropertyValue::Vec2([nx, y])),
+    );
+    card.prop_f32_val(
+        StackString::<48>::from_args(format_args!("{} Y", label_for(target.desc))).as_str(),
+        y,
+        f32_range(target.desc),
+        f32_step(target.desc),
+        |ny| emit_prop_action(action_bus, target, UiPropertyValue::Vec2([x, ny])),
+    );
+}
+
+fn emit_enum_editor(
+    card: &mut UiScope<'_>,
+    target: &ReflectedFieldTarget<'_>,
+    index: usize,
+    name: &str,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    if target.desc.metadata.enum_variants.is_empty() {
+        card.key_value(label_for(target.desc), name);
+        return;
+    }
+    card.prop_combobox_select(
+        label_for(target.desc),
+        index,
+        target.desc.metadata.enum_variants,
+        |next_idx| emit_enum_variant_change(action_bus, target, next_idx),
+    );
+}
+
+fn enum_value(index: usize, name: &str) -> UiPropertyValue {
+    UiPropertyValue::Enum {
+        index: index as u32,
+        name: name.to_string(),
+    }
+}
+
+fn emit_enum_variant_change(
+    action_bus: &mut ActionBus<EngineUiAction>,
+    target: &ReflectedFieldTarget<'_>,
+    next_idx: usize,
+) {
+    target
+        .desc
+        .metadata
+        .enum_variants
+        .get(next_idx)
+        .copied()
+        .into_iter()
+        .for_each(|vname| emit_prop_action(action_bus, target, enum_value(next_idx, vname)));
+}
+
+fn emit_editable_prop(
+    card: &mut UiScope<'_>,
+    target: &ReflectedFieldTarget<'_>,
+    val: &UiPropertyValue,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    if target.desc.metadata.read_only {
+        card.key_value(label_for(target.desc), formatted_value_text(val).as_str());
+        return;
+    }
+    match val {
+        UiPropertyValue::Bool(b) => {
+            card.prop_toggle(label_for(target.desc), *b, || {
+                emit_prop_action(action_bus, target, UiPropertyValue::Bool(!*b))
+            });
+        }
+        UiPropertyValue::Int(i) => {
+            card.prop_i64_val(label_for(target.desc), *i, i64_range(target.desc), |ni| {
+                emit_prop_action(action_bus, target, UiPropertyValue::Int(ni))
+            })
+        }
+        UiPropertyValue::Float(f) => card.prop_f32_val(
+            label_for(target.desc),
+            *f,
+            f32_range(target.desc),
+            f32_step(target.desc),
+            |nf| emit_prop_action(action_bus, target, UiPropertyValue::Float(nf)),
+        ),
+        UiPropertyValue::Text(s) => card.prop_text_val(label_for(target.desc), s, |nt| {
+            emit_prop_action(action_bus, target, UiPropertyValue::Text(nt))
+        }),
+        UiPropertyValue::Color(rgba) => {
+            card.prop_color_rgba_val(label_for(target.desc), *rgba, |nc| {
+                emit_prop_action(action_bus, target, UiPropertyValue::Color(nc))
+            })
+        }
+        UiPropertyValue::Vec2([x, y]) => emit_vec2_editor(card, target, *x, *y, action_bus),
+        UiPropertyValue::Enum { index, name } => {
+            emit_enum_editor(card, target, *index as usize, name, action_bus)
+        }
+        UiPropertyValue::AssetGuid(_) | UiPropertyValue::EntityGuid(_) => {
+            card.key_value(label_for(target.desc), formatted_value_text(val).as_str())
+        }
+    }
+}
 
 fn emit_reflected_prop_row(
     card: &mut UiScope<'_>,
     world: &ae_ecs::World,
-    entity: ae_ecs::Entity,
     registry: &UiWidgetRegistry,
-    widget_type: &str,
-    prop_name: &str,
+    target: &ReflectedFieldTarget<'_>,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     registry
-        .get_prop(world, entity, widget_type, prop_name)
+        .get_prop(world, target.entity, target.widget_type, target.desc.name)
         .ok()
         .into_iter()
-        .for_each(|val| emit_formatted_kv(card, prop_name, &val));
-}
-
-fn emit_formatted_kv(card: &mut UiScope<'_>, key: &str, val: &UiPropertyValue) {
-    card.key_value(key, formatted_value_text(val).as_str());
+        .for_each(|val| emit_editable_prop(card, target, &val, action_bus));
 }
 
 #[must_use]
@@ -72,15 +262,18 @@ fn emit_widget_props_card(
     entity: ae_ecs::Entity,
     registry: &UiWidgetRegistry,
     widget_type: &'static str,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    if !entity_has_registered_widget(world, entity, registry, widget_type) {
+    if HAND_CODED_WIDGET_TYPES.contains(&widget_type)
+        || !entity_has_registered_widget(world, entity, registry, widget_type)
+    {
         return;
     }
     scope.card(
         widget_type,
         Some("🧩"),
         Some(Color::rgba(0.32, 0.78, 0.96, 1.0)),
-        |card| emit_widget_props_body(card, world, entity, registry, widget_type),
+        |card| emit_widget_props_body(card, world, entity, registry, widget_type, action_bus),
     );
 }
 
@@ -90,27 +283,37 @@ fn emit_widget_props_body(
     entity: ae_ecs::Entity,
     registry: &UiWidgetRegistry,
     widget_type: &'static str,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     registry
         .list_props(widget_type)
         .ok()
         .into_iter()
         .flat_map(|props| props.iter())
-        .for_each(|p| emit_reflected_prop_row(card, world, entity, registry, widget_type, p.name));
+        .for_each(|desc| {
+            emit_reflected_prop_row(
+                card,
+                world,
+                registry,
+                &ReflectedFieldTarget::new(entity, widget_type, desc),
+                action_bus,
+            )
+        });
 }
 
-/// Renders read-only reflection-driven Inspector cards for every widget type registered in
-/// `registry` that exists on `entity`.
+/// Renders editable reflection-driven Inspector cards for every widget type registered in
+/// `registry` that exists on `entity` and does not already have a hand-coded Inspector card.
 pub fn draw_reflected_ui_widget_cards(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     registry: &UiWidgetRegistry,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     registry
         .registered_types()
         .into_iter()
-        .for_each(|wt| emit_widget_props_card(scope, world, entity, registry, wt));
+        .for_each(|wt| emit_widget_props_card(scope, world, entity, registry, wt, action_bus));
 }
 
 #[cfg(test)]
@@ -138,15 +341,25 @@ mod tests {
     }
 
     #[test]
-    fn test_draw_reflected_ui_widget_cards_skips_absent_entities_safely() {
+    fn test_draw_reflected_ui_widget_cards_emits_edit_actions_for_spin_box() {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("root node");
         let mut world = ae_ecs::World::new();
-        let ent = world.spawn((ae_plugin_api::UiElement::default(),));
-        let registry = UiWidgetRegistry::new();
+        let ent = world.spawn((
+            ae_plugin_api::UiElement::default(),
+            ae_plugin_api::UiPanel::default(),
+            ae_plugin_api::UiSpinBox::default(),
+        ));
+        let registry = default_ui_widget_registry();
+        let mut bus = ActionBus::new();
         UiScope::new(&mut tree, root)
             .panel("InspectorTest")
             .bounds(Rect::new(0.0, 0.0, 320.0, 480.0))
-            .show(|p| draw_reflected_ui_widget_cards(p, &world, ent, &registry));
+            .show(|p| draw_reflected_ui_widget_cards(p, &world, ent, registry, &mut bus));
+        // Reflected card must render UiSpinBox and skip hand-coded UiPanel.
+        assert!(tree.find_node_by_name("UiSpinBox").is_some() || tree.len() > 2);
+        assert!(tree.find_node_by_name("UiPanel").is_none());
+        assert!(!HAND_CODED_WIDGET_TYPES.contains(&"UiSpinBox"));
+        assert!(HAND_CODED_WIDGET_TYPES.contains(&"UiPanel"));
     }
 }

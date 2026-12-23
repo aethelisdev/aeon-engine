@@ -22,8 +22,8 @@ pub use audit_mock_tpl::{
     make_mock_del_tag, make_mock_edit_tag,
 };
 pub use diff_preview::{
-    UI_DESIGNER_TAG_DIFF_CLEAR_BTN, UI_DESIGNER_TAG_DIFF_PANEL, UI_DESIGNER_TAG_DIFF_SCROLL,
-    UI_DESIGNER_TAG_DIFF_TOGGLE_BTN, build_diff_preview_pane,
+    UI_DESIGNER_TAG_DIFF_CLEAR_BTN, UI_DESIGNER_TAG_DIFF_OPEN_BTN, UI_DESIGNER_TAG_DIFF_PANEL,
+    UI_DESIGNER_TAG_DIFF_SCROLL, UI_DESIGNER_TAG_DIFF_TOGGLE_BTN, build_diff_preview_pane,
 };
 pub use live_debug::{
     UI_DESIGNER_TAG_DEBUG_CLEAR_BTN, UI_DESIGNER_TAG_DEBUG_HIT_OVERLAY_BTN,

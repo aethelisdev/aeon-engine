@@ -223,6 +223,13 @@ fn render_inspector_cards(
         script_ctx.is_some_and(|c| c.is_2d_mode),
         action_bus,
     );
+    super::components::draw_reflected_ui_widget_cards(
+        scope,
+        world,
+        entity,
+        ae_ui::default_ui_widget_registry(),
+        action_bus,
+    );
     emit_action_opt(
         action_bus,
         super::components::hierarchy::draw_parent_card_if_present(scope, world, entity),

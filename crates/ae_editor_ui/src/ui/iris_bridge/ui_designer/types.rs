@@ -155,7 +155,7 @@ impl UiDesignerAssetKind {
 
 /// Host-executed commands emitted by UI Designer authoring editors for disk I/O, compilation,
 /// and undoable ECS preview application.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum UiDesignerHostAction {
     /// Opens a native OS save dialog for the specified UI Designer asset category.
     OpenSaveDialog(UiDesignerAssetKind),
@@ -181,6 +181,21 @@ pub enum UiDesignerHostAction {
     CompileStateMachine,
     /// Applies active `.aeuitheme` tokens and `.aeuiloc` entries onto visible ECS UI entities with Undo.
     ApplyTokensToWorld,
+    /// Writes an edited reflected widget property via [`ae_ui::prelude::UiWidgetRegistry::set_prop`].
+    SetReflectedWidgetProp {
+        /// Target ECS entity hosting the widget component.
+        entity: ae_ecs::Entity,
+        /// Registered widget type identifier (e.g. `"UiSpinBox"` or custom widget name).
+        widget_type: &'static str,
+        /// Reflected property descriptor name.
+        property_name: &'static str,
+        /// Validated replacement value emitted by the Inspector control.
+        value: ae_ui::prelude::UiPropertyValue,
+    },
+    /// Opens a native OS file picker to compute a `git show HEAD:<file>` vs working-tree diff.
+    OpenGitDiffDialog,
+    /// Computes a text UI asset diff against `HEAD` for `path` and displays it in the Diff pane.
+    ComputeFileGitDiff(std::path::PathBuf),
 }
 
 /// Editable text input buffers backing UI Designer binding, locale, mock VM, and override forms.
