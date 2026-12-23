@@ -20,6 +20,7 @@ pub mod reflection;
 pub mod rich_text;
 pub mod split_screen;
 pub mod stats;
+pub mod template_patch;
 pub mod text_edit;
 pub mod trace;
 pub mod traits;
@@ -70,6 +71,10 @@ pub use split_screen::{
     UiPlayerViewport, UiSplitScreenLayout, compute_split_screen_viewports, resolve_canvas_viewport,
 };
 pub use stats::UiFrameStats;
+pub use template_patch::{
+    MAX_TEMPLATE_PATCH_OPS, UI_TEMPLATE_PATCH_SCHEMA_VERSION, UiTemplatePatch,
+    UiTemplatePatchError, UiTemplatePatchOp,
+};
 pub use text_edit::{
     UiCaretMotion, UiImeEvent, UiTextEditConfig, UiTextEditOutcome, UiTextEditState,
     UiTextInputCommand, UiTextSelection, clamp_to_char_boundary,
