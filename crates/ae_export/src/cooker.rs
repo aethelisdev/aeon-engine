@@ -12,6 +12,7 @@ use ae_mesh::{ParsedModelData, SubmeshAlphaMode, Vertex, parse_gltf_bytes};
 use ae_texture::loader::{cpu_texture_to_cooked, parse_texture_bytes};
 use ae_texture::{ColorSpace, CpuTextureData, find_astcenc_executable, try_encode_astc4x4_via_cli};
 use ae_ui_core::alpha_mask::CpuAlphaHitMask;
+use ae_ui_core::{UI_ATLAS_MANIFEST_EXTENSION, UiAtlasManifest};
 use ae_world::{
     AlignedBuffer, AssetGuid, AssetKind, CookedAlphaMode, CookedMesh, CookedMipLevel,
     CookedSubmesh, CookedTexture, CookedTextureFormat, PakBuilder, PakCodec,
@@ -252,11 +253,28 @@ fn cook_single_asset(
         }
     };
 
+    let role = if is_ui_atlas_manifest_path(&asset.disk_path) {
+        let raw_text =
+            std::str::from_utf8(&final_bytes).map_err(|e| ExportError::AssetCookFailed {
+                asset: asset.virtual_path.clone(),
+                reason: format!("Invalid UTF-8 in UI atlas manifest: {e}"),
+            })?;
+        UiAtlasManifest::from_json_str(raw_text).map_err(|reason| {
+            ExportError::AssetCookFailed {
+                asset: asset.virtual_path.clone(),
+                reason,
+            }
+        })?;
+        PakEntryBudgetRole::UiAtlas
+    } else {
+        PakEntryBudgetRole::Standard
+    };
+
     let mut entries = vec![PreparedPakEntry {
         guid: asset.guid,
         virtual_path: asset.virtual_path.clone(),
         kind: asset.kind,
-        role: PakEntryBudgetRole::Standard,
+        role,
         codec: entry_codec,
         bytes: final_bytes,
     }];
@@ -307,6 +325,12 @@ fn load_or_bake_hit_mask(
     let encoded = mask.encode_binary();
     let _ = write_cached_cook_bytes(intermediate_dir, profile, content_hash, "hitmask", &encoded)?;
     Ok(encoded)
+}
+
+fn is_ui_atlas_manifest_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(UI_ATLAS_MANIFEST_EXTENSION))
 }
 
 const fn cook_ext_for_kind(kind: AssetKind) -> Option<&'static str> {

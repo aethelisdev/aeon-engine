@@ -12,6 +12,7 @@ pub mod error;
 pub mod pipeline;
 pub mod targets;
 
+pub use ae_ui_core::{UI_ATLAS_MANIFEST_EXTENSION, UiAtlasManifest, UiAtlasRegion};
 pub use budget::{BuildSizeBudget, BuildSizeReport, PakEntryBudgetRole};
 pub use cooker::{CookCompressionProfile, CookSummary, cook_and_pack_project};
 pub use dependency_graph::{
