@@ -32,8 +32,10 @@ pub use draw_stream::{
     build_resolved_draw_stream, canonicalize_f32,
 };
 pub use localization::{
-    UiLocaleApplyReport, UiLocaleAsset, UiLocaleError, UiLocalizationManager, UiLocalizedText,
-    format_localized_template,
+    BidiVisualRun, IcuArg, PluralCategory, UiLocaleApplyReport, UiLocaleAsset, UiLocaleError,
+    UiLocalizationManager, UiLocalizedText, UiTextDirection, detect_base_direction,
+    format_icu_message, format_locale_currency, format_locale_date, format_locale_number,
+    format_localized_template, resolve_bidi_visual_runs, select_plural_category,
 };
 pub use style::{
     StyleRuleOrigin, StyleSourceTrace, UiCombinator, UiCompoundSelector, UiInteractionState,

@@ -14,3 +14,4 @@ ae_ecs = { workspace = true }
 ae_plugin_api = { path = "../../ae_plugin_api" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+unicode-bidi = "0.3.18"
