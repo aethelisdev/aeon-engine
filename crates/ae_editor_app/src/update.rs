@@ -67,6 +67,19 @@ impl EditorSession {
             );
             let sz = self.window.window.inner_size();
             let sc = self.window.window.scale_factor().max(1e-4) as f32;
+            self.sim
+                .ui_runtime
+                .display
+                .update_metrics([sz.width, sz.height], sc);
+            self.sim.ui_runtime.window_surfaces.upsert(
+                u64::from(self.window.window.id()),
+                [sz.width, sz.height],
+                sc,
+                self.sim.ui_runtime.display.effective_safe_area(),
+            );
+            self.sim
+                .ui_runtime
+                .sync_split_and_safe_area_to_pass(&mut self.runtime_ui_pass);
             let _ = self.sim.ui_runtime.sync_pass_layer_and_anchors(
                 &mut self.core.world,
                 &mut self.runtime_ui_pass,
