@@ -27,6 +27,8 @@ pub mod simulation;
 #[cfg(feature = "gameplay")]
 pub mod simulation_host;
 #[cfg(feature = "ui")]
+pub mod ui_a11y;
+#[cfg(feature = "ui")]
 pub mod ui_hit_masks;
 #[cfg(feature = "ui")]
 pub mod ui_platform;
@@ -92,6 +94,8 @@ pub use simulation_host::{
     FixedStepTimings, PauseTransition, PlayFrameParams, SimulationHost, SpriteScriptBridge,
     sync_world_transforms_and_physics,
 };
+#[cfg(feature = "ui")]
+pub use ui_a11y::{HIGH_CONTRAST_THEME_ID, UiAccessibilityHost, resolve_theme_for_accessibility};
 #[cfg(feature = "ui")]
 pub use ui_hit_masks::{HitMaskLoadReport, load_hit_masks_from_vfs, load_single_hit_mask_from_vfs};
 #[cfg(all(feature = "ui", feature = "rendering"))]
