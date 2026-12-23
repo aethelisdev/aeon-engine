@@ -33,7 +33,7 @@ pub type UiRenderCallback<'a> = &'a mut dyn FnMut(
     &wgpu::Queue,
     &mut wgpu::CommandEncoder,
     &wgpu::TextureView,
-    Option<&wgpu::TextureView>,
+    Option<&crate::render::ViewportTexture>,
     (u32, u32),
 ) -> ViewportRect;
 
@@ -281,13 +281,12 @@ impl RenderState {
             }
 
             if let Some(render_ui) = ui_renderer {
-                let vt_view = self.viewport_texture.as_ref().map(|vt| &vt.view);
                 self.last_viewport_rect = render_ui(
                     &self.device,
                     &self.queue,
                     &mut encoder,
                     &surface_view,
-                    vt_view,
+                    self.viewport_texture.as_ref(),
                     surface_size,
                 );
             }
@@ -691,13 +690,12 @@ impl RenderState {
         let ui_timer = std::time::Instant::now();
         if let Some(render_ui) = ui_renderer {
             GpuPassProfiler::begin_span_opt(&self.gpu_profiler, &mut encoder, gpu_slot, 4);
-            let vt_view = self.viewport_texture.as_ref().map(|vt| &vt.view);
             self.last_viewport_rect = render_ui(
                 &self.device,
                 &self.queue,
                 &mut encoder,
                 &surface_view,
-                vt_view,
+                self.viewport_texture.as_ref(),
                 surface_size,
             );
             GpuPassProfiler::end_span_opt(&mut self.gpu_profiler, &mut encoder, gpu_slot, 4);

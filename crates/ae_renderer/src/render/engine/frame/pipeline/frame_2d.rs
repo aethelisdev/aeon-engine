@@ -123,13 +123,12 @@ impl RenderState {
         // UI pass
         let ui_timer = std::time::Instant::now();
         if let Some(render_ui) = ui_renderer {
-            let vt_view = self.viewport_texture.as_ref().map(|vt| &vt.view);
             self.last_viewport_rect = render_ui(
                 &self.device,
                 &self.queue,
                 &mut encoder,
                 &surface_view,
-                vt_view,
+                self.viewport_texture.as_ref(),
                 surface_size,
             );
         }
