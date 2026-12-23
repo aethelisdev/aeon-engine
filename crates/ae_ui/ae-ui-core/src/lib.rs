@@ -75,7 +75,10 @@ pub use text_edit::{
     UiTextInputCommand, UiTextSelection, clamp_to_char_boundary,
     compute_soft_keyboard_viewport_shift, format_text_input_display, text_edit_config_from_input,
 };
-pub use trace::{UiHitTestProbe, UiHitTestRejectReason, UiInspectorTrace};
+pub use trace::{
+    UiCpuProfiler, UiHitTestProbe, UiHitTestRejectReason, UiInspectorTrace, UiWidgetCostPhase,
+    UiWidgetCpuCost,
+};
 pub use traits::{
     MemoryClipboard, MonospaceMockTextMeasurer, UiClipboard, UiFeedbackEvent, UiFeedbackQueue,
     UiMeasuredText, UiTextMeasureRequest, UiTextMeasurer,

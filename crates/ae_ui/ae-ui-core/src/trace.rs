@@ -4,9 +4,11 @@
 //! Diagnostic inspector trace types (`UiInspectorTrace`, `UiHitTestProbe`) recording
 //! node invalidation causes and pointer hit-test resolution paths.
 
+pub mod cpu_profiler;
 pub mod inspector;
 
 #[cfg(test)]
 mod tests;
 
+pub use cpu_profiler::{UiCpuProfiler, UiWidgetCostPhase, UiWidgetCpuCost};
 pub use inspector::{UiHitTestProbe, UiHitTestRejectReason, UiInspectorTrace};

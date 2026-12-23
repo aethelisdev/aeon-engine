@@ -161,3 +161,47 @@ fn test_inspector_trace_rejects_nan_pointer_and_collapsed_zero_nodes_safely() {
     assert!(trace.last_hit_test_path.is_empty());
     assert_eq!(trace.last_hit_entity, None);
 }
+
+#[test]
+fn test_cpu_profiler_accumulates_ranks_and_sanitizes_invalid_durations() {
+    use super::{UiCpuProfiler, UiWidgetCostPhase};
+    use std::time::Duration;
+
+    let mut world = World::new();
+    let e_a = world.spawn(());
+    let e_b = world.spawn(());
+    let e_c = world.spawn(());
+    let mut profiler = UiCpuProfiler::new();
+
+    profiler.record_phase_us(e_a, UiWidgetCostPhase::Layout, 12.5);
+    profiler.record_phase_us(e_a, UiWidgetCostPhase::StyleCascade, 7.5);
+    profiler.record_phase_duration(e_b, UiWidgetCostPhase::DrawEmit, Duration::from_micros(50));
+    // Equal total between e_a (20.0) and e_c (20.0) checks deterministic entity_bits tie-break.
+    profiler.record_phase_us(e_c, UiWidgetCostPhase::Binding, 20.0);
+
+    // Negative and non-finite inputs are clamped to 0.0 safely.
+    profiler.record_phase_us(e_a, UiWidgetCostPhase::EventDispatch, -99.0);
+    profiler.record_phase_us(e_a, UiWidgetCostPhase::DrawEmit, f64::NAN);
+    profiler.record_phase_us(e_a, UiWidgetCostPhase::Binding, f64::INFINITY);
+
+    let cost_a = profiler.cost_for(e_a).expect("cost_a exists");
+    assert!((cost_a.layout_us - 12.5).abs() < 1e-9);
+    assert!((cost_a.style_us - 7.5).abs() < 1e-9);
+    assert_eq!(cost_a.event_us, 0.0);
+    assert_eq!(cost_a.draw_emit_us, 0.0);
+    assert_eq!(cost_a.binding_us, 0.0);
+    assert!((cost_a.total_us() - 20.0).abs() < 1e-9);
+    assert_eq!(cost_a.sample_count, 5);
+    assert_eq!(profiler.recorded_entity_count(), 3);
+    assert!((profiler.total_frame_us() - 90.0).abs() < 1e-9);
+
+    let top = profiler.top_costliest(2);
+    assert_eq!(top.len(), 2);
+    assert_eq!(top[0].0, e_b.to_bits().get());
+    assert_eq!(top[1].0, e_a.to_bits().get().min(e_c.to_bits().get()));
+    assert!(profiler.top_costliest(0).is_empty());
+
+    profiler.reset_frame();
+    assert_eq!(profiler.recorded_entity_count(), 0);
+    assert_eq!(profiler.total_frame_us(), 0.0);
+}
