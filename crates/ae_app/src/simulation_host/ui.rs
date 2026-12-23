@@ -12,6 +12,10 @@ pub mod apply;
 /// Stateful per-frame UI scripting coordinator bridging ECS runtime state and `ScriptManager`.
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub mod bridge;
+/// Runtime motion FX state (`UiStateMachine`, springs, morphs, stagger, text animators) and
+/// `.aeuitemplate` instance resolution helpers.
+#[cfg(feature = "ui")]
+pub mod lifecycle;
 /// Authoritative Play-session runtime UI subsystem state (`UiRuntimeState`).
 #[cfg(feature = "ui")]
 pub mod runtime;
@@ -38,6 +42,10 @@ mod parity_tests;
 pub use apply::{apply_ui_commands, dispatch_ui_pointer_action};
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use bridge::UiScriptBridge;
+#[cfg(feature = "ui")]
+pub use lifecycle::{
+    UiMotionFxState, record_template_override_diff, resolve_world_template_instances,
+};
 #[cfg(feature = "ui")]
 pub use runtime::UiRuntimeState;
 #[cfg(all(feature = "scripting", feature = "ui"))]

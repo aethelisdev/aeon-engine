@@ -83,6 +83,12 @@ pub struct UiRuntimeState {
     /// Named registry host owning sandboxed hot-reloadable WASM UI widgets.
     #[cfg(feature = "script-wasmi")]
     pub wasm_widgets: super::wasm_widgets::WasmWidgetRegistryHost,
+    /// Per-frame state machines, springs, shared-element morphs, stagger, and text animators.
+    pub motion_fx: super::lifecycle::UiMotionFxState,
+    /// Per-entity inertial/rubber-band/snap `UiScrollView` axis state.
+    pub scroll_inertia: ae_ui::widgets::UiScrollInertiaState,
+    /// Registered `.aeuitemplate` assets resolved against runtime `UiPrefabInstanceLink` nodes.
+    pub templates: BTreeMap<ae_plugin_api::AssetGuid, ae_ui::reactive::template::UiTemplateAsset>,
 }
 
 impl Default for UiRuntimeState {
@@ -137,6 +143,9 @@ impl UiRuntimeState {
             pending_script_events: Vec::new(),
             #[cfg(feature = "script-wasmi")]
             wasm_widgets: super::wasm_widgets::WasmWidgetRegistryHost::new(),
+            motion_fx: super::lifecycle::UiMotionFxState::new(),
+            scroll_inertia: ae_ui::widgets::UiScrollInertiaState::new(),
+            templates: BTreeMap::new(),
         }
     }
 
@@ -240,8 +249,26 @@ impl UiRuntimeState {
         ae_ui::UnifiedRuntimeUiPass::sync_world_anchors(world, flat, viewport_rect)
     }
 
-    /// Advances ScreenFlow transitions, active timelines, equality-guarded MVVM bindings,
-    /// and lifecycle events for one frame.
+    /// Registers or replaces a runtime `.aeuitemplate` asset keyed by persistent [`ae_plugin_api::AssetGuid`].
+    pub fn register_template(&mut self, template: ae_ui::reactive::template::UiTemplateAsset) {
+        self.templates.insert(template.asset_guid, template);
+    }
+
+    /// Resolves every `UiPrefabInstanceLink` inside `world` against registered runtime templates.
+    #[must_use]
+    pub fn resolve_template_instances(
+        &self,
+        world: &World,
+    ) -> Vec<(
+        ae_ecs::Entity,
+        ae_ui::reactive::template::UiResolvedTemplateState,
+    )> {
+        super::lifecycle::resolve_world_template_instances(world, &self.templates)
+    }
+
+    /// Advances ScreenFlow transitions, active timelines, motion FX (state machines, springs,
+    /// morphs, stagger, text animators), composite subtrees, scroll inertia, equality-guarded
+    /// MVVM bindings, and lifecycle events for one frame.
     pub fn step_frame(&mut self, world: &mut World, dt_sec: f32) {
         let flow_events = self
             .screen_flow
@@ -250,6 +277,15 @@ impl UiRuntimeState {
             .unwrap_or_default();
         self.push_screen_lifecycle_events(world, flow_events);
         self.step_animations(world, dt_sec);
+        self.motion_fx.step(world, dt_sec, self.reduce_motion);
+        let _ = ae_ui::widgets::sync_composite_subtrees(world, Some(&mut self.dirty_tracker));
+        let _ = ae_ui::widgets::step_all_scrollviews_inertia(
+            world,
+            &mut self.scroll_inertia,
+            dt_sec,
+            self.reduce_motion,
+            Some(&mut self.dirty_tracker),
+        );
         let _ = self
             .bindings
             .evaluate(world, &self.widget_registry, Some(&mut self.dirty_tracker));
@@ -366,6 +402,8 @@ impl UiRuntimeState {
         self.pending_script_events.clear();
         #[cfg(feature = "script-wasmi")]
         self.wasm_widgets.clear();
+        self.motion_fx.clear();
+        self.scroll_inertia.clear();
     }
 }
 
