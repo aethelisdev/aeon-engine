@@ -181,11 +181,10 @@ impl UiLocalizationManager {
                 let owned_keys: Vec<String> =
                     (0..loc.args.len()).map(|idx| idx.to_string()).collect();
                 for (key, raw) in owned_keys.iter().zip(loc.args.iter()) {
-                    let arg = match raw.trim().parse::<f64>() {
-                        Ok(num) if num.is_finite() => IcuArg::Number(num),
-                        _ => IcuArg::Text(raw.clone()),
-                    };
-                    icu_args.insert(key.as_str(), arg);
+                    icu_args.insert(key.as_str(), parse_icu_arg_value(raw));
+                }
+                for (name, raw) in &loc.named_args {
+                    icu_args.insert(name.as_str(), parse_icu_arg_value(raw));
                 }
                 self.resolve_icu_text(&loc.table_key, &icu_args, &loc.fallback_text)
             } else {
@@ -291,4 +290,27 @@ impl UiLocalizationManager {
             .get(&self.default_fallback_locale)
             .and_then(|t| t.get(key))
     }
+}
+
+fn parse_icu_arg_value(raw: &str) -> IcuArg {
+    let trimmed = raw.trim();
+    if let Ok(num) = trimmed.parse::<f64>()
+        && num.is_finite()
+    {
+        return IcuArg::Number(num);
+    }
+    let mut parts = trimmed.split('-');
+    if let (Some(y_s), Some(m_s), Some(d_s), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+        && y_s.len() == 4
+        && m_s.len() == 2
+        && d_s.len() == 2
+        && let (Ok(year), Ok(month), Ok(day)) =
+            (y_s.parse::<i32>(), m_s.parse::<u8>(), d_s.parse::<u8>())
+        && (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+    {
+        return IcuArg::Date { year, month, day };
+    }
+    IcuArg::Text(raw.to_owned())
 }

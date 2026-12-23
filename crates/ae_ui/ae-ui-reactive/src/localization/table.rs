@@ -126,6 +126,9 @@ pub struct UiLocalizedText {
     /// Positional formatting arguments substituted for `{0}`, `{1}`, ...
     #[serde(default)]
     pub args: Vec<String>,
+    /// Optional named formatting arguments for ICU patterns (`{count, plural, ...}`, `{date, date, short}`).
+    #[serde(default)]
+    pub named_args: BTreeMap<String, String>,
     /// Literal fallback text displayed when key exists in neither active nor fallback tables.
     #[serde(default)]
     pub fallback_text: String,
@@ -141,9 +144,17 @@ impl UiLocalizedText {
         Self {
             table_key: table_key.into(),
             args: Vec::new(),
+            named_args: BTreeMap::new(),
             fallback_text: String::new(),
             target_widget_type: None,
         }
+    }
+
+    /// Attaches named ICU formatting arguments (`count`, `gender`, `when`, etc.).
+    #[must_use]
+    pub fn with_named_args(mut self, named_args: BTreeMap<String, String>) -> Self {
+        self.named_args = named_args;
+        self
     }
 
     /// Attaches positional `{0}`, `{1}`, ... replacement arguments.

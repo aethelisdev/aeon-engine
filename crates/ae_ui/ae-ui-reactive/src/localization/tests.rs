@@ -209,4 +209,26 @@ fn test_apply_to_world_evaluates_icu_plural_patterns() {
         world.inspect::<UiText, _>(ent, |t| t.text.clone()).unwrap(),
         "5 coins"
     );
+
+    // Named ICU arguments + ISO-8601 date parsing inside apply_to_world.
+    let mut named = std::collections::BTreeMap::new();
+    named.insert("count".to_string(), "3".to_string());
+    named.insert("when".to_string(), "2026-12-23".to_string());
+    let mut en_named = UiLocaleAsset::new("en-US");
+    en_named.insert(
+        "mail.summary",
+        "{count,plural,one{# note}other{# notes}} on {when,date,short}",
+    );
+    manager.upsert_table(en_named).unwrap();
+    let mail = world.spawn((
+        UiText::new("", 16.0),
+        UiLocalizedText::new("mail.summary").with_named_args(named),
+    ));
+    let _ = manager.apply_to_world(&mut world, &registry, None);
+    assert_eq!(
+        world
+            .inspect::<UiText, _>(mail, |t| t.text.clone())
+            .unwrap(),
+        "3 notes on 12/23/2026"
+    );
 }
