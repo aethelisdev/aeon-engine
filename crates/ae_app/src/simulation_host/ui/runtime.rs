@@ -13,12 +13,13 @@ use ae_scripting::UiScriptEvent;
 use ae_ui::core::dirty::UiDirtyTracker;
 use ae_ui::core::layout_solver::{SolvedCanvasLayout, UiLayoutSolveContext, UiLayoutSolver};
 use ae_ui::core::reflection::UiWidgetRegistry;
+use ae_ui::core::text_edit::UiImeEvent;
 use ae_ui::core::traits::{MonospaceMockTextMeasurer, UiFeedbackQueue};
 use ae_ui::flow::{
     UiActionGraphExecutor, UiFocusManager, UiLayerStack, UiScreenFlowController,
     UiScreenLifecycleEvent,
 };
-use ae_ui::prelude::{SafeAreaInsets, register_atomic_widgets};
+use ae_ui::prelude::register_atomic_widgets;
 use ae_ui::reactive::{
     UiAnimClipAsset, UiAnimPlayer, UiBindingEngine, UiLocalizationManager, UiStyleEngine,
     UiThemeAsset,
@@ -60,6 +61,12 @@ pub struct UiRuntimeState {
     pub feedback_queue: UiFeedbackQueue,
     /// Default logical viewport bounds used by headless layout solves when unconfigured.
     pub default_viewport_rect: UiRect,
+    /// Platform display metrics driving safe-area insets, fractional DPI, and keyboard shifts.
+    pub display: crate::platform_display::PlatformDisplayState,
+    /// Whether an OS IME composition session is currently active in Play UI.
+    pub ime_active: bool,
+    /// Pending platform-independent IME events drained by Play-mode text inputs.
+    pub pending_ime_events: Vec<UiImeEvent>,
     /// Registered `.aeuianim` clip assets keyed by clip name.
     pub anim_clips: BTreeMap<String, UiAnimClipAsset>,
     /// Playing animation timeline cursors keyed by `(entity_bits, clip_name)`.
@@ -114,6 +121,9 @@ impl UiRuntimeState {
             reduce_motion: false,
             feedback_queue: UiFeedbackQueue::default(),
             default_viewport_rect: UiRect::new(0.0, 0.0, 1280.0, 720.0),
+            display: crate::platform_display::PlatformDisplayState::default(),
+            ime_active: false,
+            pending_ime_events: Vec::new(),
             anim_clips: BTreeMap::new(),
             active_anims: BTreeMap::new(),
             recorded_anim_events: Vec::new(),
@@ -143,8 +153,8 @@ impl UiRuntimeState {
         };
         let ctx = UiLayoutSolveContext {
             viewport_rect: self.default_viewport_rect,
-            safe_area: SafeAreaInsets::default(),
-            dpi_scale: 1.0,
+            safe_area: self.display.effective_safe_area(),
+            dpi_scale: self.display.effective_scale_factor(),
             default_direction: UiLayoutDirection::Ltr,
             text_measurer: &self.text_measurer,
         };
@@ -230,7 +240,35 @@ impl UiRuntimeState {
         });
     }
 
-    /// Resets transient Play-session bindings, focus, layers, timelines, and pending script events.
+    /// Updates logical viewport bounds and fractional DPI factor from host Play viewport resize.
+    pub fn sync_viewport_and_dpi(&mut self, viewport_rect: UiRect, scale_factor: f32) {
+        if viewport_rect.min_x.is_finite()
+            && viewport_rect.min_y.is_finite()
+            && viewport_rect.max_x.is_finite()
+            && viewport_rect.max_y.is_finite()
+            && viewport_rect.width() > 0.0
+            && viewport_rect.height() > 0.0
+        {
+            let dpi = crate::platform_display::sanitize_dpi_scale(scale_factor);
+            let phys_w = (viewport_rect.width() * dpi).round().max(1.0) as u32;
+            let phys_h = (viewport_rect.height() * dpi).round().max(1.0) as u32;
+            self.default_viewport_rect = viewport_rect;
+            self.display.update_metrics([phys_w, phys_h], dpi);
+            self.layout_dirty = true;
+        }
+    }
+
+    /// Enqueues one platform-independent IME lifecycle event for focused Play UI inputs.
+    pub fn push_ime_event(&mut self, event: UiImeEvent) {
+        match event {
+            UiImeEvent::Enabled => self.ime_active = true,
+            UiImeEvent::Disabled => self.ime_active = false,
+            UiImeEvent::Preedit { .. } | UiImeEvent::Commit(_) => {}
+        }
+        self.pending_ime_events.push(event);
+    }
+
+    /// Resets transient Play-session bindings, focus, layers, timelines, IME, and script events.
     pub fn reset(&mut self) {
         self.bindings = UiBindingEngine::new();
         self.screen_flow = None;
@@ -242,11 +280,61 @@ impl UiRuntimeState {
         self.layout = SolvedCanvasLayout::default();
         self.layout_dirty = true;
         self.reduce_motion = false;
+        self.display.clear_soft_keyboard();
+        self.ime_active = false;
+        self.pending_ime_events.clear();
         self.feedback_queue = UiFeedbackQueue::default();
         self.active_anims.clear();
         self.recorded_anim_events.clear();
         self.recorded_action_triggers.clear();
         #[cfg(feature = "scripting")]
         self.pending_script_events.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_plugin_api::{UiAnchor, UiCanvas, UiElement};
+
+    #[test]
+    fn play_viewport_safe_area_dpi_and_ime_isolation_across_reset() {
+        let mut world = World::new();
+        let canvas = world.spawn((UiCanvas {
+            scale_mode: ae_plugin_api::UiCanvasScaleMode::ConstantPhysicalSize {
+                fallback_dpi: 96.0,
+            },
+            ..UiCanvas::default()
+        },));
+        let _child = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::from_anchor(UiAnchor::TopLeft, [10.0, 20.0], [100.0, 40.0]),
+        ));
+
+        let mut rt = UiRuntimeState::new();
+        rt.sync_viewport_and_dpi(UiRect::new(100.0, 50.0, 900.0, 550.0), 1.5);
+        rt.display.set_soft_keyboard(true, 180.0);
+        rt.push_ime_event(UiImeEvent::Enabled);
+        rt.push_ime_event(UiImeEvent::Commit("ok".to_string()));
+        assert!(rt.ime_active);
+        assert_eq!(rt.pending_ime_events.len(), 2);
+        assert!((rt.display.effective_scale_factor() - 1.5).abs() < 1e-5);
+        assert!((rt.display.effective_safe_area().bottom - 180.0).abs() < 1e-4);
+
+        rt.solve_primary_canvas(&world);
+        assert!((rt.layout.canvas_scale_factor - 1.5).abs() < 1e-5);
+        assert!(!rt.layout_dirty);
+
+        // Invalid/collapsed viewport is ignored safely without corrupting Play viewport state.
+        rt.sync_viewport_and_dpi(UiRect::new(10.0, 10.0, 10.0, 50.0), f32::NAN);
+        assert_eq!(rt.default_viewport_rect.width(), 800.0);
+
+        // Exiting Play mode resets IME, soft keyboard, and dirty layout cleanly.
+        rt.reset();
+        assert!(!rt.ime_active);
+        assert!(rt.pending_ime_events.is_empty());
+        assert!(!rt.display.soft_keyboard_open);
+        assert_eq!(rt.display.soft_keyboard_height_px, 0.0);
+        assert!(rt.layout_dirty);
     }
 }

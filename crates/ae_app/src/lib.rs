@@ -12,6 +12,8 @@ pub mod behavior_runner;
 pub mod core_world;
 #[cfg(all(feature = "gameplay", feature = "2d"))]
 pub mod physics_2d;
+#[cfg(feature = "ui")]
+pub mod platform_display;
 pub mod plugin;
 pub mod plugin_group;
 pub mod plugins;
@@ -32,6 +34,8 @@ pub use ae_scripting::{
     EntityScriptAttachmentSnapshot, ScriptBudgetSnapshot, ScriptLogEntry, ScriptLogLevel,
     ScriptPerFileTelemetry, ScriptPropertyDescriptor, ScriptPropertyKind, ScriptRuntimeStatus,
 };
+#[cfg(feature = "ui")]
+pub use ae_ui_core::UiImeEvent;
 #[cfg(feature = "gameplay")]
 pub use animator_pipeline::{
     AnimatorAssetStore, AnimatorPipeline, AnimatorStepMetrics, CachedGroundHit, EntityIkState,
@@ -46,6 +50,12 @@ pub use behavior_runner::{
 pub use core_world::{CoreWorld, NonSendResources};
 #[cfg(all(feature = "gameplay", feature = "2d"))]
 pub use physics_2d::Physics2DRuntimeState;
+#[cfg(feature = "ui")]
+pub use platform_display::{
+    DEFAULT_CONSOLE_SAFE_ZONE_RATIO, DEFAULT_TV_UI_SCALE, FoldableHingeRegion, MAX_DPI_SCALE,
+    MIN_DPI_SCALE, MultiWindowHudSurface, PlatformContentRect, PlatformDisplayState,
+    PlatformUiProfile, UiMultiWindowSurfaceRegistry, sanitize_dpi_scale,
+};
 pub use plugin::{AppPlugin, PluginRegistry};
 pub use plugin_group::{PluginGroup, PluginGroupBuilder};
 pub use plugins::DefaultCorePlugins;
