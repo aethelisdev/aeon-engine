@@ -17,6 +17,7 @@ pub mod iris_builder;
 pub mod iris_pass;
 pub mod layout;
 pub mod live_debugger;
+mod pause_canvas;
 pub mod pause_menu;
 pub mod play_digest;
 pub mod runtime_overlay;
@@ -25,6 +26,7 @@ pub mod runtime_ui_input;
 pub mod runtime_ui_pass;
 pub mod unified_renderer;
 
+pub use accesskit;
 pub use ae_ui_core as core;
 pub use ae_ui_flow as flow;
 pub use ae_ui_reactive as reactive;
@@ -40,10 +42,7 @@ pub use ae_plugin_api::{
     UiTextInput,
 };
 pub use ae_ui_core::trace::{UiHitTestProbe, UiWidgetCpuCost};
-pub use iris_builder::{
-    TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu, build_ingame_ecs_ui,
-    refresh_ingame_ecs_ui_live_texts,
-};
+pub use iris_builder::{TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu};
 pub use iris_pass::{IrisRenderPassParams, iris_render_pass};
 pub use layout::{PauseMenuUiTag, UiDrawCommand, UiLayoutResolver};
 pub use live_debugger::{
