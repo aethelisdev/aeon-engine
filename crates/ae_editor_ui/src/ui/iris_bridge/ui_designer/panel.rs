@@ -8,6 +8,7 @@
 //! popups purely using declarative [`UiScope`] containers and 64-bit semantic tags.
 
 use super::canvas::build_designer_canvas;
+use super::layout_actions::build_layout_action_strip;
 use super::outliner::build_ui_outliner_panel;
 use super::popups::build_add_element_popup;
 use super::toolbar::build_designer_toolbar;
@@ -45,6 +46,7 @@ pub fn build_ui_designer_panel(
     notifier: &mut DeferredNotifier<PanelId>,
 ) -> PanZoomTransform {
     build_designer_toolbar(scope, selected.len(), state, notifier);
+    build_layout_action_strip(scope, world, selected, state, action_bus, notifier);
     scope.container_named(
         "UiDesignerBodyRow",
         Style::new().flex_row().flex_grow(1.0).min_height(0.0),

@@ -7,6 +7,7 @@
 //! `irisui_widgets::PanZoomViewport` and direct `ActionBus<EngineUiAction>` dispatch.
 
 pub mod canvas;
+pub mod layout_actions;
 pub mod outliner;
 pub mod panel;
 pub mod popups;

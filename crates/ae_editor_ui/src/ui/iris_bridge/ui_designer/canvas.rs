@@ -84,6 +84,21 @@ fn emit_multi_drag_update(total_delta: Point, ctx: &mut DragEmitCtx<'_>) {
     ctx.notifier.tag_redraw(PanelId::UiDesigner);
 }
 
+pub(super) fn serialize_ui_diff_pair(
+    ent: ae_ecs::Entity,
+    old_elem: UiElement,
+    new_elem: UiElement,
+) -> Option<(ae_ecs::Entity, &'static str, Vec<u8>, Vec<u8>)> {
+    (new_elem != old_elem).then(|| {
+        (
+            ent,
+            "UiElement",
+            postcard::to_stdvec(&old_elem).unwrap_or_default(),
+            postcard::to_stdvec(&new_elem).unwrap_or_default(),
+        )
+    })
+}
+
 fn serialize_ui_diff(
     world: &ae_ecs::World,
     ent: ae_ecs::Entity,
@@ -92,15 +107,7 @@ fn serialize_ui_diff(
     world
         .get_copied::<UiElement>(ent)
         .ok()
-        .filter(|new_elem| *new_elem != old_elem)
-        .map(|new_elem| {
-            (
-                ent,
-                "UiElement",
-                postcard::to_stdvec(&old_elem).unwrap_or_default(),
-                postcard::to_stdvec(&new_elem).unwrap_or_default(),
-            )
-        })
+        .and_then(|new_elem| serialize_ui_diff_pair(ent, old_elem, new_elem))
 }
 
 fn collect_drag_batch(
