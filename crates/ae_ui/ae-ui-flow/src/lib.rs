@@ -13,6 +13,7 @@ pub mod input_routing;
 pub mod layers;
 pub mod navigation;
 pub mod screen_flow;
+pub mod split_input;
 
 pub use action_graph::{
     UiActionEvent, UiActionExecutionContext, UiActionExecutionReport, UiActionGraphAsset,
@@ -51,4 +52,7 @@ pub use screen_flow::{
     MAX_QUEUED_FLOW_TRANSITIONS, TransitionInputPolicy, UiActivatablePhase, UiFlowAsset,
     UiFlowError, UiFlowNavMode, UiFlowOpOutcome, UiFlowRoute, UiFlowTransitionSpec,
     UiScreenDescriptor, UiScreenFlowController, UiScreenLifecycleEvent, UiScreenStackEntry,
+};
+pub use split_input::{
+    UiInputDeviceId, UiPlayerInputRouter, UiPlayerNavContext, UiRoutedPlayerPointer,
 };
