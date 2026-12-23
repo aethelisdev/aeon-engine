@@ -300,6 +300,10 @@ pub struct UiImage {
     pub uv_rect: [f32; 4],
     /// Scaling / slicing behavior when rendered inside target bounds.
     pub slice_mode: UiSliceMode,
+    /// Texture-pixel 9-slice border thicknesses `[left, top, right, bottom]` used when
+    /// [`Self::slice_mode`] is [`UiSliceMode::NineSlice`].
+    #[serde(default)]
+    pub slice_border: [f32; 4],
 }
 
 impl Default for UiImage {
@@ -309,6 +313,7 @@ impl Default for UiImage {
             tint: [1.0, 1.0, 1.0, 1.0],
             uv_rect: [0.0, 0.0, 1.0, 1.0],
             slice_mode: UiSliceMode::Stretch,
+            slice_border: [0.0; 4],
         }
     }
 }
