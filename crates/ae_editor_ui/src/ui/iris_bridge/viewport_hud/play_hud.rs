@@ -25,6 +25,23 @@ fn world_is_paused(world: &World) -> bool {
 }
 
 #[inline]
+fn any_character_action(world: &World) -> bool {
+    world
+        .query::<(&ae_plugin_api::PlayerTag, &ae_plugin_api::CharacterAction)>()
+        .iter()
+        .next()
+        .is_some()
+        || world
+            .query::<(
+                &ae_plugin_api::CharacterController,
+                &ae_plugin_api::CharacterAction,
+            )>()
+            .iter()
+            .next()
+            .is_some()
+}
+
+#[inline]
 fn world_has_character_action(world: &World, selected_entity: Option<Entity>) -> bool {
     selected_entity
         .filter(|&sel| {
@@ -32,23 +49,19 @@ fn world_has_character_action(world: &World, selected_entity: Option<Entity>) ->
                 || world.has::<ae_plugin_api::CharacterController>(sel)
         })
         .map_or_else(
-            || {
-                world
-                    .query::<(&ae_plugin_api::PlayerTag, &ae_plugin_api::CharacterAction)>()
-                    .iter()
-                    .next()
-                    .is_some()
-                    || world
-                        .query::<(
-                            &ae_plugin_api::CharacterController,
-                            &ae_plugin_api::CharacterAction,
-                        )>()
-                        .iter()
-                        .next()
-                        .is_some()
-            },
+            || any_character_action(world),
             |sel| world.has::<ae_plugin_api::CharacterAction>(sel),
         )
+}
+
+#[inline]
+fn reticle_style(viewport_rect: Rect) -> Style {
+    Style::new()
+        .position_absolute()
+        .left((viewport_rect.width - 32.0) * 0.5)
+        .top((viewport_rect.height - 32.0) * 0.5)
+        .width(32.0)
+        .height(32.0)
 }
 
 #[inline]
@@ -97,7 +110,7 @@ pub fn build_play_hud(
     scope: &mut UiScope<'_>,
     world: &World,
     viewport_rect: Rect,
-    cursor_pos: Point,
+    _cursor_pos: Point,
     selected_entity: Option<Entity>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
@@ -112,21 +125,12 @@ pub fn build_play_hud(
         return;
     }
 
-    scope.when(!ae_ui::world_has_ui_canvas(world), |s| {
-        ae_ui::build_ingame_ecs_ui(s, world, viewport_rect, cursor_pos);
-    });
-
     scope.when(world_has_character_action(world, selected_entity), |s| {
         s.immediate_canvas_with(
             ImmediateCanvasSpec::new(
                 "PlayReticleCanvas",
                 TAG_PLAY_CROSSHAIR,
-                Style::new()
-                    .position_absolute()
-                    .left((viewport_rect.width - 32.0) * 0.5)
-                    .top((viewport_rect.height - 32.0) * 0.5)
-                    .width(32.0)
-                    .height(32.0),
+                reticle_style(viewport_rect),
             )
             .origin(CanvasOrigin::NodeCenter)
             .interactive(false),
