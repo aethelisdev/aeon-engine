@@ -60,13 +60,17 @@ impl RuntimeSession {
         let scale = window.scale_factor() as f32;
         render_state.graphics_settings.fps_limit =
             ae_renderer::graphics_settings::FpsLimit::Limit60;
-        let hud_overlay = RuntimeHudOverlay::new(
+        let mut hud_overlay = RuntimeHudOverlay::new(
             &render_state.device,
             &render_state.queue,
             render_state.config.format,
             (win_size.width, win_size.height),
             scale,
         );
+        hud_overlay
+            .unified_ui_mut()
+            .player_router_mut()
+            .bind_keyboard_mouse(ae_ui::flow::LocalPlayerId(0));
 
         let (vfs, entry_world, save_games_dir) = discover_vfs_and_entry(args, embedded_pak)?;
         let mut world = ae_ecs::World::new();
@@ -117,6 +121,17 @@ impl RuntimeSession {
 
         let mut audio_manager = AudioManager::new();
         audio_manager.set_vfs_provider(Some(Arc::clone(streaming.vfs())));
+        let mask_report = ae_app::load_hit_masks_from_vfs(
+            streaming.vfs().as_ref(),
+            hud_overlay.unified_ui_mut().alpha_masks_mut(),
+        );
+        if mask_report.loaded > 0 || mask_report.failed > 0 {
+            log::info!(
+                "Loaded {} CPU alpha hit mask(s) from VFS ({} failed)",
+                mask_report.loaded,
+                mask_report.failed
+            );
+        }
 
         let mut sim = SimulationHost::new(audio_manager, Some(streaming), !world_info.is_2d);
         ae_app::configure_script_backends(&mut sim, ae_app::WasmVmPreference::Wasmi);
@@ -480,9 +495,12 @@ impl ApplicationHandler for DesktopPlayerApp {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                session
-                    .hud_overlay
-                    .handle_pointer_moved(position.x, position.y, is_paused);
+                let _ = session.hud_overlay.handle_runtime_pointer_moved(
+                    &session.core.world,
+                    position.x,
+                    position.y,
+                    is_paused,
+                );
                 session
                     .core
                     .input
