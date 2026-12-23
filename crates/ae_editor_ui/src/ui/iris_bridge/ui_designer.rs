@@ -17,12 +17,15 @@ pub mod nine_slice_editor;
 pub mod outliner;
 pub mod panel;
 pub mod popups;
+pub mod prototype_pane;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_live_debugger;
 #[cfg(test)]
 mod tests_logic_editors;
+#[cfg(test)]
+mod tests_prototype_pane;
 #[cfg(test)]
 mod tests_timeline;
 pub mod toolbar;
@@ -58,6 +61,11 @@ pub use logic_editors::{
     UI_DESIGNER_TAG_SM_DEL_EDGE, UI_DESIGNER_TAG_SM_DEL_NODE, make_ag_rule_tag, make_sm_node_tag,
 };
 pub use panel::build_ui_designer_panel;
+pub use prototype_pane::{
+    UI_DESIGNER_TAG_PROTO_BACK_BTN, UI_DESIGNER_TAG_PROTO_PANEL, UI_DESIGNER_TAG_PROTO_RESET_BTN,
+    UI_DESIGNER_TAG_PROTO_RUN_BTN, UI_DESIGNER_TAG_PROTO_SCROLL, UI_DESIGNER_TAG_PROTO_TOGGLE_BTN,
+    make_proto_route_tag, make_proto_variant_tag,
+};
 pub use types::{
     CanvasAspectRatio, UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN,
     UI_DESIGNER_TAG_ASPECT_BTN, UI_DESIGNER_TAG_CANVAS_BOARD, UI_DESIGNER_TAG_GRID_BTN,

@@ -15,6 +15,7 @@ use super::designer_audit::UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN;
 use super::live_debug_pane::UI_DESIGNER_TAG_DEBUG_TOGGLE_BTN;
 use super::logic_editors::UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN;
 use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_index};
+use super::prototype_pane::UI_DESIGNER_TAG_PROTO_TOGGLE_BTN;
 use super::types::{
     UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
     UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN, UI_DESIGNER_TAG_SNAP_BTN,
@@ -212,6 +213,16 @@ fn emit_pane_toggles(
     )
     .on_click(|| {
         state.show_logic_pane = !state.show_logic_pane;
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
+        ToolbarButton::new("Proto")
+            .active(state.show_prototype_pane)
+            .tag(UI_DESIGNER_TAG_PROTO_TOGGLE_BTN)
+            .tooltip("Toggle Template Variant Catalog and clickable Screen Flow prototype"),
+    )
+    .on_click(|| {
+        state.show_prototype_pane = !state.show_prototype_pane;
         notifier.tag_redraw(PanelId::UiDesigner);
     });
     tb.add(

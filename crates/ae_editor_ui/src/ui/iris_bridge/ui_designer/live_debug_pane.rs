@@ -108,7 +108,7 @@ fn cost_row_style() -> Style {
         .hover_background(Color::rgba(0.18, 0.22, 0.29, 0.95))
 }
 
-fn section_title(s: &mut UiScope<'_>, name: &str, title: &str) {
+pub(super) fn section_title(s: &mut UiScope<'_>, name: &str, title: &str) {
     label_text(s, name, title, 10.0, Color::rgba(0.68, 0.74, 0.86, 0.95));
 }
 

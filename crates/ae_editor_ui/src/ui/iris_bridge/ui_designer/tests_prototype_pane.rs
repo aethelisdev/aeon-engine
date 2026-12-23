@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! UI integration tests for the declarative Template Variant Catalog and clickable
+//! Screen Flow Prototype pane (no Play mode required).
+
+use super::tests_timeline::DesignerTestHarness;
+use super::*;
+
+#[test]
+fn test_prototype_pane_drives_screen_flow_and_variant_matrix_without_play() {
+    let world = ae_ecs::World::new();
+    let mut h = DesignerTestHarness::new();
+    assert!(!h.state.show_prototype_pane);
+
+    // Open Prototype pane via toolbar toggle.
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_TOGGLE_BTN, &world, &[]);
+    assert!(h.state.show_prototype_pane);
+    assert!(
+        h.tree
+            .find_node_by_tag(UI_DESIGNER_TAG_PROTO_PANEL)
+            .is_some()
+    );
+
+    // Start live preview without emitting any Play-mode EngineUiAction.
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_RUN_BTN, &world, &[]);
+    assert!(h.state.flow_prototype.active);
+    assert_eq!(h.state.flow_prototype.current_screen(), Some("main_menu"));
+
+    // Click route 0 (open_settings -> Push settings).
+    h.click_and_render(make_proto_route_tag(0), &world, &[]);
+    assert_eq!(
+        h.state.flow_prototype.stack_screen_ids(),
+        vec!["main_menu", "settings"]
+    );
+
+    // Click Back to pop settings back to main_menu.
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_BACK_BTN, &world, &[]);
+    assert_eq!(h.state.flow_prototype.stack_screen_ids(), vec!["main_menu"]);
+
+    // Click variant option (axis 0 = Size, opt 2 = Large).
+    h.click_and_render(make_proto_variant_tag(0, 2), &world, &[]);
+    assert_eq!(
+        h.state
+            .template_catalog
+            .selected()
+            .and_then(|e| e.active_variants.get("Size"))
+            .map(String::as_str),
+        Some("Large")
+    );
+
+    // Stop preview and verify no Play/EngineUiAction was ever emitted.
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_RUN_BTN, &world, &[]);
+    assert!(!h.state.flow_prototype.active);
+    assert!(h.bus.drain().next().is_none());
+
+    // Close Prototype pane via toolbar toggle.
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_TOGGLE_BTN, &world, &[]);
+    assert!(!h.state.show_prototype_pane);
+    assert!(
+        h.tree
+            .find_node_by_tag(UI_DESIGNER_TAG_PROTO_PANEL)
+            .is_none()
+    );
+}

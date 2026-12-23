@@ -16,6 +16,7 @@ use super::logic_editors::build_logic_editors_pane;
 use super::nine_slice_editor::build_nine_slice_editor_panel;
 use super::outliner::build_ui_outliner_panel;
 use super::popups::build_add_element_popup;
+use super::prototype_pane::build_prototype_pane;
 use super::toolbar::build_designer_toolbar;
 use super::types::{UiDesignerPanelState, UiDesignerState};
 use crate::ui::panel_layout::PanelId;
@@ -74,6 +75,7 @@ pub fn build_ui_designer_panel(
             );
             build_nine_slice_editor_panel(body, world, selected, state, action_bus, notifier);
             build_designer_audit_pane(body, world, state, action_bus, notifier);
+            build_prototype_pane(body, state, notifier);
             build_live_debugger_pane(body, selected, &mut designer.debugger, action_bus, notifier);
         },
     );
