@@ -67,7 +67,9 @@ pub use pass_plan::{
     UiRenderReport, UiVertex,
 };
 pub use pass_splitter::{PassPlanConfig, UiPlanScratch, build_pass_plan};
-pub use pipeline::{UiPassUniforms, UiPipelineVariant, UiShaderPipelines};
+pub use pipeline::{
+    UiPassUniforms, UiPipelineVariant, UiShaderPipelines, supports_bindless_textures,
+};
 pub use renderer::{UiRenderTargetSpec, UnifiedUiRenderer};
 pub use retained_layer::{
     MAX_RETAINED_SURFACES, RetainedLayerCache, UiRetainedLayerPlan, cadence_expired,

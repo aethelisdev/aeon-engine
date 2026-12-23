@@ -74,6 +74,8 @@ pub struct UiDebuggerState {
     pub binding_diagnostics: Vec<BindingDiagnostic>,
     /// Bounded ring buffer of recent DOM event propagation traces.
     pub recent_events: VecDeque<UiEventTrace>,
+    /// Per-frame layout/primitive telemetry copied from `UnifiedRuntimeUiPass`.
+    pub frame_stats: ae_ui_core::UiFrameStats,
 }
 
 impl Default for UiDebuggerState {
@@ -95,6 +97,7 @@ impl UiDebuggerState {
             style_traces: BTreeMap::new(),
             binding_diagnostics: Vec::new(),
             recent_events: VecDeque::with_capacity(MAX_EVENT_TRACE_HISTORY),
+            frame_stats: ae_ui_core::UiFrameStats::default(),
         }
     }
 
@@ -105,6 +108,7 @@ impl UiDebuggerState {
         self.style_traces.clear();
         self.binding_diagnostics.clear();
         self.recent_events.clear();
+        self.frame_stats.reset_frame();
     }
 
     /// Picks the top-most visible raycast-enabled node at `pointer` and records the full

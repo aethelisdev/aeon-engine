@@ -393,3 +393,15 @@ pub(crate) fn create_uniform_bind_group(
         "ae_ui_pass_uniform_bg",
     )
 }
+
+/// Reports whether the active `wgpu::Device` exposes hardware bindless texture arrays
+/// (`wgpu::Features::TEXTURE_BINDING_ARRAY`).
+///
+/// Adapters returning `false` transparently fall back to the CPU-side
+/// `coalesce_draw_batches_into` state-sorted dynamic-offset batching path.
+#[must_use]
+pub fn supports_bindless_textures(device: &wgpu::Device) -> bool {
+    device
+        .features()
+        .contains(wgpu::Features::TEXTURE_BINDING_ARRAY)
+}

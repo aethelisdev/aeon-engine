@@ -76,10 +76,12 @@ impl RuntimeUiInputState {
         }
     }
 
-    /// Replaces the internal [`UiLayerStack`] snapshot with the authoritative runtime stack so
-    /// hit-testing, modal focus traps, and `UiRuntimeState::layers` share one source of truth.
+    /// Replaces the internal [`UiLayerStack`] snapshot with the authoritative runtime stack only
+    /// when changed (zero clone/allocation on steady frames).
     pub fn sync_layer_stack(&mut self, stack: &UiLayerStack) {
-        self.layer_stack = stack.clone();
+        if self.layer_stack != *stack {
+            self.layer_stack = stack.clone();
+        }
     }
 
     /// Borrows the active [`UiLayerStack`] used for hit-test gating and focus traps.

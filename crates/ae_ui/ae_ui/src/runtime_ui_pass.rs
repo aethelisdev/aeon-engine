@@ -21,7 +21,6 @@ use ae_ui_core::{
     UiLayoutSolveContext, UiLayoutSolver, UiLiveRegionPoliteness, UiLiveRegionQueue,
     UiParticlePool, UiPlayerViewport, UiQualityFallbackTable, UiQualityTier, UiSplitScreenLayout,
     UiSwitchScanMode, UiSwitchScanner, UiTtsBackend, UiWidgetCostPhase, UiWidgetRegistry,
-    UiWorldAnchorProjectionInput, project_world_anchor, resolve_world_anchor_world_pos,
 };
 use ae_ui_flow::{UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter};
 use ae_ui_reactive::{
@@ -126,6 +125,8 @@ pub struct UnifiedRuntimeUiPass {
     debugger: UiDebuggerState,
     debugger_capture_enabled: bool,
     frame_stats: UiFrameStats,
+    text_animators: BTreeMap<Entity, ae_ui_reactive::UiTextAnimator>,
+    text_anim_elapsed_sec: f32,
 }
 
 impl UnifiedRuntimeUiPass {
@@ -159,6 +160,25 @@ impl UnifiedRuntimeUiPass {
             debugger: UiDebuggerState::new(),
             debugger_capture_enabled: false,
             frame_stats: UiFrameStats::default(),
+            text_animators: BTreeMap::new(),
+            text_anim_elapsed_sec: 0.0,
+        }
+    }
+
+    /// Synchronizes live per-entity [`ae_ui_reactive::UiTextAnimator`] stacks and clock from
+    /// `UiRuntimeState::motion_fx` so `build_resolved_draw_stream` evaluates `Typewriter`/`Wave`/`Shake`.
+    pub fn sync_text_animators(
+        &mut self,
+        animators: &BTreeMap<Entity, ae_ui_reactive::UiTextAnimator>,
+        elapsed_sec: f32,
+    ) {
+        self.text_anim_elapsed_sec = if elapsed_sec.is_finite() {
+            elapsed_sec.max(0.0)
+        } else {
+            0.0
+        };
+        if self.text_animators != *animators {
+            self.text_animators = animators.clone();
         }
     }
 
@@ -183,33 +203,13 @@ impl UnifiedRuntimeUiPass {
         view_proj_col_major: [f32; 16],
         viewport_rect: ae_plugin_api::UiRect,
     ) -> usize {
-        let anchors: Vec<(Entity, ae_plugin_api::UiWorldAnchor)> = world
-            .query::<(Entity, &ae_plugin_api::UiWorldAnchor)>()
-            .iter()
-            .map(|(ent, anchor)| (ent, *anchor))
-            .collect();
-        let mut updated = 0usize;
-        for (ent, anchor) in anchors {
-            let Some(base_world_pos) = resolve_world_anchor_world_pos(world, &anchor) else {
-                continue;
-            };
-            let out = project_world_anchor(&UiWorldAnchorProjectionInput {
-                view_proj_col_major,
-                viewport_rect,
-                base_world_pos,
-                anchor,
-            });
-            if world
-                .mutate::<ae_plugin_api::UiElement, _>(ent, |el| {
-                    el.anchored_position = out.screen_pos;
-                    el.visible = out.visible;
-                })
-                .is_ok()
-            {
-                updated += 1;
-            }
-        }
-        updated
+        crate::runtime_ui_anchors::sync_world_anchors(world, view_proj_col_major, viewport_rect)
+    }
+
+    /// Returns the currently focused runtime UI entity, if any.
+    #[must_use]
+    pub const fn focused_entity(&self) -> Option<Entity> {
+        self.focused_entity
     }
 
     /// Borrows the registered [`UiWidgetRegistry`] populated with all built-in widgets.
@@ -263,6 +263,7 @@ impl UnifiedRuntimeUiPass {
         dst.binding_diagnostics = self.debugger.binding_diagnostics.clone();
         dst.recent_events = self.debugger.recent_events.clone();
         dst.selected_entity = self.debugger.selected_entity;
+        dst.frame_stats = self.frame_stats;
     }
 
     /// Mutably borrows the runtime dirty-invalidation tracker used by live debugger snapshots.
@@ -606,9 +607,17 @@ impl UnifiedRuntimeUiPass {
                 .iter()
                 .map(|(&ent, pool)| (ent, pool))
                 .collect();
+            let anim_refs: BTreeMap<Entity, (&ae_ui_reactive::UiTextAnimator, f32)> = self
+                .text_animators
+                .iter()
+                .map(|(&ent, anim)| (ent, (anim, self.text_anim_elapsed_sec)))
+                .collect();
             let mut stream_ctx = UiDrawStreamContext::new(&self.text_measurer);
             stream_ctx.max_particles_budget = quality_profile.ui_particles_max_count;
             stream_ctx.reduce_motion = self.accessibility.reduce_motion;
+            if !anim_refs.is_empty() {
+                stream_ctx.text_animators = Some(&anim_refs);
+            }
             if !pool_refs.is_empty() {
                 stream_ctx.particle_pools = Some(&pool_refs);
             }

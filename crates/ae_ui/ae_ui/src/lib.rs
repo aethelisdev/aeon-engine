@@ -20,6 +20,7 @@ pub mod live_debugger;
 pub mod pause_menu;
 pub mod play_digest;
 pub mod runtime_overlay;
+mod runtime_ui_anchors;
 pub mod runtime_ui_input;
 pub mod runtime_ui_pass;
 pub mod unified_renderer;
