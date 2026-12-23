@@ -67,7 +67,8 @@ pub use composite_device_subtrees::{
     spawn_keybind_subtree, sync_action_bar_with_glyphs, sync_joystick_subtree,
 };
 pub use composite_lifecycle::{
-    UiScrollInertiaState, step_all_scrollviews_inertia, sync_composite_subtrees,
+    CompositeSyncContext, UiScrollInertiaState, step_all_scrollviews_inertia,
+    sync_all_composite_subtrees, sync_composite_subtrees,
 };
 pub use composite_menu_subtrees::{
     UiContextMenuSubtree, UiDropdownSubtree, UiRadialMenuSubtree, UiTabsSubtree, UiTooltipSubtree,
