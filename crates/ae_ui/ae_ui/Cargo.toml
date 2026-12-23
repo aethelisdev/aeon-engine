@@ -26,6 +26,7 @@ log = { workspace = true }
 wgpu = "30.0.2"
 
 [dev-dependencies]
+ae-ui-test = { workspace = true }
 pollster = { workspace = true }
 
 [lints]
