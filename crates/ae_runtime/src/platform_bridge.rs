@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Standalone runtime platform bridge uniting `winit::event::Ime`, fractional DPI resize tracking,
+//! Android `content_rect()` / soft-keyboard shifting, multi-window HUD surface isolation, and
+//! XR `WorldSpace` ray-plane projection (`U4.4b`).
+
+use ae_app::{
+    PlatformContentRect, PlatformDisplayState, PlatformUiProfile, UiMultiWindowSurfaceRegistry,
+};
+use ae_plugin_api::UiRect;
+use ae_ui::core::UiImeEvent;
+use ae_ui::flow::events::{
+    WorldSpaceCanvasPlane, WorldSpaceRay, WorldSpaceRayHit, project_world_ray_to_canvas_px,
+};
+use winit::event::Ime;
+
+/// Converts a platform `winit::event::Ime` notification into headless [`UiImeEvent`].
+#[must_use]
+pub fn map_winit_ime(event: Ime) -> UiImeEvent {
+    match event {
+        Ime::Enabled => UiImeEvent::Enabled,
+        Ime::Preedit(text, cursor_bytes) => UiImeEvent::Preedit { text, cursor_bytes },
+        Ime::Commit(text) => UiImeEvent::Commit(text),
+        Ime::Disabled => UiImeEvent::Disabled,
+    }
+}
+
+/// Cohesive platform UI bridge owned by [`crate::app::RuntimeSession`].
+#[derive(Debug, Clone)]
+pub struct RuntimePlatformState {
+    /// Active display metrics, safe-area insets, hinge split, and soft-keyboard state.
+    pub display: PlatformDisplayState,
+    /// Per-window surface registry isolating secondary HUD windows and monitors.
+    pub windows: UiMultiWindowSurfaceRegistry,
+    /// Pending IME lifecycle events awaiting consumption by focused runtime text inputs.
+    pub pending_ime: Vec<UiImeEvent>,
+    /// Indicates whether the OS IME composition channel is currently active.
+    pub ime_enabled: bool,
+    /// Optional active XR `WorldSpace` canvas plane receiving controller/hand rays.
+    pub active_xr_plane: Option<WorldSpaceCanvasPlane>,
+}
+
+impl Default for RuntimePlatformState {
+    fn default() -> Self {
+        Self::new(PlatformUiProfile::Desktop, [1280, 720], 1.0)
+    }
+}
+
+impl RuntimePlatformState {
+    /// Constructs platform UI tracking state for `profile`, initial surface size, and DPI factor.
+    #[must_use]
+    pub fn new(profile: PlatformUiProfile, physical_size: [u32; 2], scale_factor: f32) -> Self {
+        Self {
+            display: PlatformDisplayState::new(profile, physical_size, scale_factor),
+            windows: UiMultiWindowSurfaceRegistry::new(),
+            pending_ime: Vec::new(),
+            ime_enabled: false,
+            active_xr_plane: None,
+        }
+    }
+
+    /// Updates primary display metrics and records the window inside [`Self::windows`].
+    pub fn handle_window_resize(
+        &mut self,
+        window_id: u64,
+        physical_size: [u32; 2],
+        scale_factor: f64,
+    ) {
+        let scale = scale_factor as f32;
+        self.display.update_metrics(physical_size, scale);
+        self.windows.upsert(
+            window_id,
+            physical_size,
+            scale,
+            self.display.effective_safe_area(),
+        );
+    }
+
+    /// Updates fractional DPI scaling after monitor migration and returns the new logical size.
+    pub fn handle_scale_factor_changed(&mut self, window_id: u64, scale_factor: f64) -> [f32; 2] {
+        let scale = scale_factor as f32;
+        self.display
+            .update_metrics(self.display.physical_size, scale);
+        self.windows.upsert(
+            window_id,
+            self.display.physical_size,
+            scale,
+            self.display.effective_safe_area(),
+        );
+        self.display.logical_size()
+    }
+
+    /// Applies OS usable bounds (such as Android `content_rect()`) in physical pixels.
+    pub fn apply_content_rect(&mut self, rect: PlatformContentRect) {
+        self.display.set_os_content_rect(Some(rect));
+    }
+
+    /// Translates and buffers a `winit::event::Ime` event while updating [`Self::ime_enabled`].
+    pub fn handle_winit_ime(&mut self, event: Ime) {
+        let mapped = map_winit_ime(event);
+        match mapped {
+            UiImeEvent::Enabled => self.ime_enabled = true,
+            UiImeEvent::Disabled => self.ime_enabled = false,
+            UiImeEvent::Preedit { .. } | UiImeEvent::Commit(_) => {}
+        }
+        self.pending_ime.push(mapped);
+    }
+
+    /// Drains buffered IME events in FIFO order.
+    pub fn drain_ime_events(&mut self) -> impl Iterator<Item = UiImeEvent> + '_ {
+        self.pending_ime.drain(..)
+    }
+
+    /// Updates soft-keyboard visibility and returns the vertical shift keeping `focused_rect` clear.
+    pub fn update_text_input_focus(
+        &mut self,
+        focused: bool,
+        focused_rect: UiRect,
+        keyboard_height_px: f32,
+        margin_px: f32,
+    ) -> f32 {
+        self.display.set_soft_keyboard(focused, keyboard_height_px);
+        self.display
+            .focused_input_viewport_shift(focused_rect, margin_px)
+    }
+
+    /// Projects a 3D XR controller or hand ray against [`Self::active_xr_plane`] by delegating
+    /// directly to [`project_world_ray_to_canvas_px`].
+    #[must_use]
+    pub fn project_xr_ray(&self, ray: &WorldSpaceRay) -> Option<WorldSpaceRayHit> {
+        let plane = self.active_xr_plane.as_ref()?;
+        project_world_ray_to_canvas_px(ray, plane)
+    }
+
+    /// Reads the live Android `content_rect()` bounds directly into [`Self::display`].
+    #[cfg(target_os = "android")]
+    pub fn sync_from_android_app(&mut self, android_app: &android_activity::AndroidApp) {
+        let r = android_app.content_rect();
+        self.apply_content_rect(PlatformContentRect {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simulated_android_content_rect_ime_keyboard_dpi_and_xr_bridge() {
+        let mut platform =
+            RuntimePlatformState::new(PlatformUiProfile::AndroidMobile, [1080, 2400], 1.5);
+        platform.handle_window_resize(42, [1080, 2400], 1.5);
+        platform.apply_content_rect(PlatformContentRect {
+            left: 0,
+            top: 90,
+            right: 1080,
+            bottom: 2340,
+        });
+        assert!((platform.display.effective_safe_area().top - 60.0).abs() < 1e-4);
+
+        // Simulate winit IME composition lifecycle.
+        platform.handle_winit_ime(Ime::Enabled);
+        assert!(platform.ime_enabled);
+        platform.handle_winit_ime(Ime::Preedit("にほ".to_string(), Some((0, 6))));
+        platform.handle_winit_ime(Ime::Commit("日本".to_string()));
+        platform.handle_winit_ime(Ime::Disabled);
+        assert!(!platform.ime_enabled);
+        let events: Vec<_> = platform.drain_ime_events().collect();
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[2], UiImeEvent::Commit("日本".to_string()));
+
+        // Focusing a low text input lifts viewport cleanly above the 500px keyboard.
+        let shift = platform.update_text_input_focus(
+            true,
+            UiRect::new(20.0, 1180.0, 700.0, 1240.0),
+            500.0,
+            16.0,
+        );
+        assert!((shift - 156.0).abs() < 1e-4);
+        assert_eq!(
+            platform.update_text_input_focus(false, UiRect::new(0.0, 0.0, 0.0, 0.0), 500.0, 16.0),
+            0.0
+        );
+
+        // Fractional DPI migration updates logical dimensions deterministically.
+        let logical = platform.handle_scale_factor_changed(42, 1.25);
+        assert!((logical[0] - 864.0).abs() < 1e-3);
+        assert!((logical[1] - 1920.0).abs() < 1e-3);
+        assert!(platform.windows.get(42).is_some());
+
+        // XR WorldSpace ray projection (normal = right x down = [0, 0, -1] faces camera at origin).
+        platform.active_xr_plane = Some(WorldSpaceCanvasPlane {
+            top_left_world: [-1.0, 1.0, 2.0],
+            right_axis: [1.0, 0.0, 0.0],
+            down_axis: [0.0, -1.0, 0.0],
+            canvas_size_px: [400.0, 400.0],
+            pixels_per_unit: 200.0,
+            double_sided: false,
+        });
+        let hit = platform
+            .project_xr_ray(&WorldSpaceRay {
+                origin: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                max_distance: 10.0,
+            })
+            .expect("center XR ray hits plane");
+        assert!((hit.canvas_px[0] - 200.0).abs() < 1e-3);
+        assert!((hit.canvas_px[1] - 200.0).abs() < 1e-3);
+        assert!(
+            platform
+                .project_xr_ray(&WorldSpaceRay {
+                    origin: [0.0, 0.0, 0.0],
+                    direction: [f32::NAN, 0.0, -1.0],
+                    max_distance: 10.0,
+                })
+                .is_none()
+        );
+    }
+}

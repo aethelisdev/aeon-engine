@@ -5,6 +5,7 @@
 //! and `.aepak` / partitioned VFS world loading.
 
 pub mod app;
+pub mod platform_bridge;
 pub mod world_loader;
 
 pub use ae_app::{
@@ -17,6 +18,7 @@ pub use ae_app::{
 #[cfg(target_os = "android")]
 pub use app::run_android_player;
 pub use app::{RuntimeSession, run_desktop_player};
+pub use platform_bridge::{RuntimePlatformState, map_winit_ime};
 #[cfg(target_os = "android")]
 pub use world_loader::launch_args_from_android_app;
 pub use world_loader::{

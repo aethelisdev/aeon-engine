@@ -34,6 +34,7 @@ pub struct RuntimeSession {
     window: Arc<Window>,
     hud_overlay: RuntimeHudOverlay,
     ui_platform: ae_app::UiPlatformServices,
+    platform_state: crate::platform_bridge::RuntimePlatformState,
     world_info: LoadedRuntimeWorld,
     mouse_sensitivity: f32,
     start_instant: std::time::Instant,
@@ -120,6 +121,22 @@ impl RuntimeSession {
         ae_app::configure_script_backends(&mut sim, ae_app::WasmVmPreference::Wasmi);
         sim.physics_world = physics_world;
 
+        let profile = if cfg!(target_os = "android") {
+            ae_app::PlatformUiProfile::AndroidMobile
+        } else {
+            ae_app::PlatformUiProfile::Desktop
+        };
+        let mut platform_state = crate::platform_bridge::RuntimePlatformState::new(
+            profile,
+            [win_size.width, win_size.height],
+            scale,
+        );
+        platform_state.handle_window_resize(
+            u64::from(window.id()),
+            [win_size.width, win_size.height],
+            f64::from(scale),
+        );
+
         let core = CoreWorld::with_loaded(world, input, world_info.world_guid);
 
         Ok(Self {
@@ -129,6 +146,7 @@ impl RuntimeSession {
             window,
             hud_overlay,
             ui_platform: ae_app::UiPlatformServices::new(),
+            platform_state,
             world_info,
             mouse_sensitivity: 0.005,
             start_instant: std::time::Instant::now(),
@@ -208,6 +226,16 @@ impl RuntimeSession {
     /// Borrows the injected desktop/Android clipboard driver for runtime UI text inputs.
     pub fn ui_clipboard_mut(&mut self) -> &mut dyn ae_ui_core::UiClipboard {
         &mut self.ui_platform.clipboard
+    }
+
+    /// Borrows platform display metrics, safe-area insets, IME buffer, and XR ray projection.
+    pub fn platform_state(&self) -> &crate::platform_bridge::RuntimePlatformState {
+        &self.platform_state
+    }
+
+    /// Mutably borrows platform display metrics, safe-area insets, IME buffer, and XR ray projection.
+    pub fn platform_state_mut(&mut self) -> &mut crate::platform_bridge::RuntimePlatformState {
+        &mut self.platform_state
     }
 
     fn render_frame(&mut self) {
@@ -407,6 +435,11 @@ impl ApplicationHandler for DesktopPlayerApp {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 let scale = session.window.scale_factor();
+                session.platform_state.handle_window_resize(
+                    u64::from(session.window.id()),
+                    [size.width, size.height],
+                    scale,
+                );
                 session.render.resize_dimensions(size.width, size.height);
                 session
                     .hud_overlay
@@ -416,7 +449,26 @@ impl ApplicationHandler for DesktopPlayerApp {
                     .input
                     .set_touch_viewport(size.width, size.height, scale);
             }
-            WindowEvent::Focused(false) => session.core.input.clear_pressed_keys(),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                let size = session.window.inner_size();
+                session
+                    .platform_state
+                    .handle_scale_factor_changed(u64::from(session.window.id()), scale_factor);
+                session
+                    .hud_overlay
+                    .resize((size.width, size.height), scale_factor as f32);
+                session
+                    .core
+                    .input
+                    .set_touch_viewport(size.width, size.height, scale_factor);
+            }
+            WindowEvent::Ime(ime) => {
+                session.platform_state.handle_winit_ime(ime);
+            }
+            WindowEvent::Focused(false) => {
+                session.platform_state.display.clear_soft_keyboard();
+                session.core.input.clear_pressed_keys();
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let winit::keyboard::PhysicalKey::Code(code) = event.physical_key {
                     if code == KeyCode::Escape && event.state == ElementState::Pressed {
