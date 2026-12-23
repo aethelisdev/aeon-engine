@@ -17,7 +17,7 @@ use ae_ui_core::{
 };
 use ae_ui_flow::{
     LocalPlayerId, UiAdvancedHitContext, UiAdvancedHitOutcome, UiEventControl, UiEventKind,
-    UiEventTrace, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter,
+    UiEventTrace, UiFocusManager, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter,
     compute_hierarchy_transforms_2d, dispatch_dom_event, hit_test_advanced,
 };
 
@@ -28,6 +28,7 @@ pub struct RuntimeUiInputState {
     safe_area: SafeAreaInsets,
     player_router: UiPlayerInputRouter,
     layer_stack: UiLayerStack,
+    focus_manager: UiFocusManager,
     alpha_masks: CpuAlphaHitMaskRegistry,
     sprite_asset_guids: BTreeMap<u64, AssetGuid>,
     synced_texture_revisions: BTreeMap<u64, u64>,
@@ -58,6 +59,7 @@ impl RuntimeUiInputState {
             safe_area: SafeAreaInsets::default(),
             player_router: UiPlayerInputRouter::new(),
             layer_stack: UiLayerStack::new(),
+            focus_manager: UiFocusManager::new(),
             alpha_masks: CpuAlphaHitMaskRegistry::new(),
             sprite_asset_guids: BTreeMap::new(),
             synced_texture_revisions: BTreeMap::new(),
@@ -72,6 +74,29 @@ impl RuntimeUiInputState {
             active_cursor: UiCustomCursorSpec::new(UiCursorShape::Default, [0.0, 0.0]),
             shortcuts: UiShortcutManager::new(),
         }
+    }
+
+    /// Replaces the internal [`UiLayerStack`] snapshot with the authoritative runtime stack so
+    /// hit-testing, modal focus traps, and `UiRuntimeState::layers` share one source of truth.
+    pub fn sync_layer_stack(&mut self, stack: &UiLayerStack) {
+        self.layer_stack = stack.clone();
+    }
+
+    /// Borrows the active [`UiLayerStack`] used for hit-test gating and focus traps.
+    #[must_use]
+    pub const fn layer_stack(&self) -> &UiLayerStack {
+        &self.layer_stack
+    }
+
+    /// Borrows the per-player [`UiFocusManager`] updated by pointer clicks and keyboard traversal.
+    #[must_use]
+    pub const fn focus_manager(&self) -> &UiFocusManager {
+        &self.focus_manager
+    }
+
+    /// Mutably borrows the per-player [`UiFocusManager`].
+    pub fn focus_manager_mut(&mut self) -> &mut UiFocusManager {
+        &mut self.focus_manager
     }
 
     /// Updates sanitized stylus/pen pressure telemetry consumed by canvas/slider widgets.
@@ -233,9 +258,12 @@ impl RuntimeUiInputState {
             .player_router
             .owner_of(device)
             .unwrap_or(LocalPlayerId(0));
-        let Some((_, outcome)) = hit else {
+        let Some((hit_canvas, outcome)) = hit else {
             if matches!(kind, UiEventKind::PointerMove) {
                 self.hovered_entity = None;
+            }
+            if matches!(kind, UiEventKind::PointerDown { .. }) {
+                self.focus_manager.clear_focus(player);
             }
             if matches!(kind, UiEventKind::PointerUp { .. }) {
                 self.pressed_entity = None;
@@ -252,6 +280,15 @@ impl RuntimeUiInputState {
             UiEventKind::PointerDown { .. } => {
                 self.hovered_entity = Some(target);
                 self.pressed_entity = Some(target);
+                if let Some(layout) = self.last_layouts.get(&hit_canvas) {
+                    let _ = self.focus_manager.set_focus(
+                        player,
+                        Some(target),
+                        world,
+                        layout,
+                        &self.layer_stack,
+                    );
+                }
             }
             UiEventKind::PointerUp { button } => {
                 let clicked = self.pressed_entity == Some(target);

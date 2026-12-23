@@ -17,10 +17,11 @@ use ae_ecs::{Entity, World};
 use ae_plugin_api::{AssetGuid, UiCanvas, UiLayoutDirection, UiParticleEmitter};
 use ae_ui_core::{
     CpuAlphaHitMaskRegistry, MonospaceMockTextMeasurer, SafeAreaInsets, SolvedCanvasLayout,
-    UiAccessibilitySettings, UiDirtyTracker, UiDyslexiaFontProfile, UiHdrConfig,
+    UiAccessibilitySettings, UiDirtyTracker, UiDyslexiaFontProfile, UiFrameStats, UiHdrConfig,
     UiLayoutSolveContext, UiLayoutSolver, UiLiveRegionPoliteness, UiLiveRegionQueue,
     UiParticlePool, UiPlayerViewport, UiQualityFallbackTable, UiQualityTier, UiSplitScreenLayout,
     UiSwitchScanMode, UiSwitchScanner, UiTtsBackend, UiWidgetCostPhase, UiWidgetRegistry,
+    UiWorldAnchorProjectionInput, project_world_anchor, resolve_world_anchor_world_pos,
 };
 use ae_ui_flow::{UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter};
 use ae_ui_reactive::{
@@ -124,6 +125,7 @@ pub struct UnifiedRuntimeUiPass {
     dirty_tracker: UiDirtyTracker,
     debugger: UiDebuggerState,
     debugger_capture_enabled: bool,
+    frame_stats: UiFrameStats,
 }
 
 impl UnifiedRuntimeUiPass {
@@ -156,7 +158,58 @@ impl UnifiedRuntimeUiPass {
             dirty_tracker: UiDirtyTracker::new(),
             debugger: UiDebuggerState::new(),
             debugger_capture_enabled: false,
+            frame_stats: UiFrameStats::default(),
         }
+    }
+
+    /// Borrows the per-frame [`UiFrameStats`] telemetry updated during [`Self::render_world_with_dt`].
+    #[must_use]
+    pub const fn frame_stats(&self) -> &UiFrameStats {
+        &self.frame_stats
+    }
+
+    /// Synchronizes the authoritative runtime [`UiLayerStack`] into hit-testing and modal
+    /// focus-trap gating so `UiRuntimeState::layers` and `RuntimeUiInputState` stay unified.
+    pub fn sync_layer_stack(&mut self, stack: &UiLayerStack) {
+        self.input_state.sync_layer_stack(stack);
+    }
+
+    /// Projects ECS [`ae_plugin_api::UiWorldAnchor`] components through `view_proj_col_major`
+    /// onto `viewport_rect`, updating element positions and behind-camera visibility.
+    ///
+    /// Returns the number of anchored entities updated.
+    pub fn sync_world_anchors(
+        world: &mut World,
+        view_proj_col_major: [f32; 16],
+        viewport_rect: ae_plugin_api::UiRect,
+    ) -> usize {
+        let anchors: Vec<(Entity, ae_plugin_api::UiWorldAnchor)> = world
+            .query::<(Entity, &ae_plugin_api::UiWorldAnchor)>()
+            .iter()
+            .map(|(ent, anchor)| (ent, *anchor))
+            .collect();
+        let mut updated = 0usize;
+        for (ent, anchor) in anchors {
+            let Some(base_world_pos) = resolve_world_anchor_world_pos(world, &anchor) else {
+                continue;
+            };
+            let out = project_world_anchor(&UiWorldAnchorProjectionInput {
+                view_proj_col_major,
+                viewport_rect,
+                base_world_pos,
+                anchor,
+            });
+            if world
+                .mutate::<ae_plugin_api::UiElement, _>(ent, |el| {
+                    el.anchored_position = out.screen_pos;
+                    el.visible = out.visible;
+                })
+                .is_ok()
+            {
+                updated += 1;
+            }
+        }
+        updated
     }
 
     /// Borrows the registered [`UiWidgetRegistry`] populated with all built-in widgets.
@@ -428,10 +481,13 @@ impl UnifiedRuntimeUiPass {
                 );
             }
         }
-        if matches!(kind, ae_ui_flow::UiEventKind::PointerDown { .. })
-            && let Some((ent, _)) = &res
-        {
-            self.focused_entity = Some(*ent);
+        if matches!(kind, ae_ui_flow::UiEventKind::PointerDown { .. }) {
+            let player = ae_ui_flow::LocalPlayerId(0);
+            self.focused_entity = self
+                .input_state
+                .focus_manager()
+                .focused_entity(player)
+                .or_else(|| res.as_ref().map(|(ent, _)| *ent));
         }
         res
     }
@@ -513,6 +569,7 @@ impl UnifiedRuntimeUiPass {
 
         self.snapshot.clear();
         self.last_a11y_update = None;
+        self.frame_stats.reset_frame();
         if self.debugger_capture_enabled {
             self.debugger.cpu_profiler.reset_frame();
         }
@@ -558,6 +615,13 @@ impl UnifiedRuntimeUiPass {
             let emit_t0 = Instant::now();
             let stream = build_resolved_draw_stream(world, &layout, &stream_ctx);
             let emit_elapsed = emit_t0.elapsed();
+            self.frame_stats
+                .record_layout_pass(layout.ordered_entities().len(), 1);
+            self.frame_stats.record_primitives(
+                stream.quad_count as u32,
+                stream.triangle_count as u32,
+                stream.text_run_count as u32,
+            );
             if self.debugger_capture_enabled {
                 self.record_canvas_debug_samples(&layout, layout_elapsed, emit_elapsed);
             }
