@@ -5,7 +5,7 @@
 //! keyframe upsert/sort/rejection, `Step` and `CubicBezier` curve editing, scrubbing across wrap
 //! modes, and validated JSON round-trip serialization.
 
-use crate::anim_editor::{
+use crate::editors::anim_editor::{
     UiAnimCurvePreset, UiAnimEditorState, UiAnimTargetPreset, resolve_entity_guid,
 };
 use ae_ecs::World;

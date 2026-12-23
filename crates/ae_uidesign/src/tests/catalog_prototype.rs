@@ -4,8 +4,8 @@
 //! Headless unit tests for [`UiTemplateCatalogState`] variant matrices and
 //! [`UiFlowPrototypeState`] in-editor Screen Flow prototyping.
 
-use crate::flow_prototype::{UiFlowPrototypeState, flow_outcome_label, nav_mode_label};
-use crate::template_catalog::UiTemplateCatalogState;
+use crate::preview::flow_prototype::{UiFlowPrototypeState, flow_outcome_label, nav_mode_label};
+use crate::preview::template_catalog::UiTemplateCatalogState;
 use ae_ui_core::reflection::UiPropertyValue;
 use ae_ui_flow::screen_flow::{UiFlowNavMode, UiFlowOpOutcome};
 use ae_ui_reactive::template::{UiExposedPropValue, UiTemplateError};

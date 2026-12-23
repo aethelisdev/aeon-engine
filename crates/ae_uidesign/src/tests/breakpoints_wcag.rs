@@ -6,7 +6,7 @@
 //! substitution, and WCAG 2.1 contrast / touch-target auditing.
 
 use crate::breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
-use crate::preview_overrides::{
+use crate::preview::preview_overrides::{
     MockViewModelPreview, apply_instance_override_and_preserve, inspect_template_instance_preview,
 };
 use crate::types::CanvasAspectRatio;

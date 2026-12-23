@@ -3,15 +3,14 @@
 
 //! Persistent Editor State and Session Context for the UI Designer.
 
-use crate::action_graph_editor::UiActionGraphEditorState;
-use crate::anim_editor::UiAnimEditorState;
-use crate::binding_editor::UiBindingEditorState;
 use crate::breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
-use crate::flow_prototype::UiFlowPrototypeState;
-use crate::preview_overrides::MockViewModelPreview;
-use crate::state_machine_editor::UiStateMachineGraph;
-use crate::template_catalog::UiTemplateCatalogState;
-use crate::theme_loc_editor::UiThemeLocEditorState;
+use crate::editors::{
+    UiActionGraphEditorState, UiAnimEditorState, UiBindingEditorState, UiStateMachineGraph,
+    UiThemeLocEditorState,
+};
+use crate::preview::{
+    MockViewModelPreview, UiFlowPrototypeState, UiTemplateCatalogState, UiTextDiffReport,
+};
 use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::UiElement;
@@ -63,7 +62,7 @@ pub struct UiDesignerState {
     /// Whether the right-hand text UI asset diff preview pane is visible.
     pub show_diff_pane: bool,
     /// Active diff preview summary displayed in the Designer diff pane.
-    pub asset_diff_preview: crate::asset_diff::UiTextDiffReport,
+    pub asset_diff_preview: UiTextDiffReport,
     /// Whether the bottom logic editors dock (`StateMachine` / `ActionGraph` / `DataAndTokens`) is visible.
     pub show_logic_pane: bool,
     /// Active tab inside the bottom logic editors dock.
@@ -119,7 +118,7 @@ impl Default for UiDesignerState {
             flow_prototype: UiFlowPrototypeState::default(),
             show_prototype_pane: false,
             show_diff_pane: false,
-            asset_diff_preview: crate::asset_diff::UiTextDiffReport::default(),
+            asset_diff_preview: UiTextDiffReport::default(),
             show_logic_pane: false,
             active_logic_tab: UiLogicEditorTab::StateMachine,
             zoom: 1.0,

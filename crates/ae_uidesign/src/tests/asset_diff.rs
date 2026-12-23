@@ -3,7 +3,7 @@
 
 //! Unit tests for deterministic text UI asset diff summarization.
 
-use crate::asset_diff::{MAX_LCS_DIFF_LINES, UiDiffLineKind, compute_text_diff_summary};
+use crate::preview::asset_diff::{MAX_LCS_DIFF_LINES, UiDiffLineKind, compute_text_diff_summary};
 
 #[test]
 fn test_text_diff_summary_exact_counts_identical_and_large_fallback() {

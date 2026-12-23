@@ -4,10 +4,10 @@
 //! Headless unit tests for [`UiStateMachineGraph`] compilation and [`UiActionGraphEditorState`]
 //! rule authoring, validation, and `.aeuiaction` JSON round-trip serialization.
 
-use crate::action_graph_editor::{
+use crate::editors::action_graph_editor::{
     UiActionGraphEditorState, UiActionTriggerPreset, default_toggle_visible_action,
 };
-use crate::state_machine_editor::{UiStateMachineError, UiStateMachineGraph};
+use crate::editors::state_machine_editor::{UiStateMachineError, UiStateMachineGraph};
 use ae_plugin_api::EntityGuid;
 use ae_ui_flow::action_graph::{UiActionTrigger, UiNoCodeAction};
 use ae_ui_reactive::animation::{UiEasing, UiStateSnapshot, UiVisualState};

@@ -4,8 +4,8 @@
 //! Headless unit tests for MVVM binding/converter editing, live `.aeuitheme` / `.aeuistyle` /
 //! `.aeuiloc` preview propagation, and disk save/hot-reload round-trips.
 
-use crate::binding_editor::{UiBindingEditorState, UiConverterPreset};
-use crate::theme_loc_editor::UiThemeLocEditorState;
+use crate::editors::binding_editor::{UiBindingEditorState, UiConverterPreset};
+use crate::editors::theme_loc_editor::UiThemeLocEditorState;
 use ae_ecs::World;
 use ae_plugin_api::{UiElement, UiPanel, UiText};
 use ae_ui_core::reflection::UiPropertyValue;
