@@ -7,6 +7,7 @@
 //! `irisui_widgets::PanZoomViewport` and direct `ActionBus<EngineUiAction>` dispatch.
 
 pub mod canvas;
+pub mod designer_audit;
 pub mod layout_actions;
 pub mod nine_slice_editor;
 pub mod outliner;
@@ -17,6 +18,11 @@ mod tests;
 pub mod toolbar;
 pub mod types;
 
+pub use designer_audit::{
+    UI_DESIGNER_TAG_AUDIT_PANEL, UI_DESIGNER_TAG_AUDIT_SCROLL, UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN,
+    UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN, UI_DESIGNER_TAG_BREAKPOINT_BTN,
+    UI_DESIGNER_TAG_MOCK_VM_BTN, UI_DESIGNER_TAG_SAFE_AREA_BTN, make_audit_issue_tag,
+};
 pub use panel::build_ui_designer_panel;
 pub use types::{
     CanvasAspectRatio, UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN,

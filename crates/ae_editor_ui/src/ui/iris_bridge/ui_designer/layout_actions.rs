@@ -221,8 +221,8 @@ fn parent_rect_for_state(state: &UiDesignerState) -> UiRect {
     UiRect::new(
         0.0,
         0.0,
-        state.aspect_ratio.resolution()[0],
-        state.aspect_ratio.resolution()[1],
+        state.canvas_resolution()[0],
+        state.canvas_resolution()[1],
     )
 }
 

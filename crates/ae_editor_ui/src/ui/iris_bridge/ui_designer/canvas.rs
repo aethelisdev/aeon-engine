@@ -7,6 +7,7 @@
 //! multi-selection drag boxes, lock guards, atomic Undo/Redo commits, and anchor pin guides cleanly
 //! to [`irisui::prelude::UiScope::pan_zoom_viewport`] with zero `let` statements and flat helpers.
 
+use super::designer_audit::draw_safe_area_guides;
 use super::types::{
     UI_DESIGNER_TAG_CANVAS_BOARD, UI_DESIGNER_TAG_LETTERBOX, UiDesignerState, UiDragState,
     encode_element_tag,
@@ -53,6 +54,8 @@ struct DragEmitCtx<'a> {
     locked_entities: &'a BTreeSet<ae_ecs::Entity>,
     snap_grid: Option<f32>,
     show_anchor_guides: bool,
+    active_breakpoint: Option<ae_uidesign::UiBreakpointPreset>,
+    show_safe_area_guides: bool,
     action_bus: &'a mut ActionBus<EngineUiAction>,
     notifier: &'a mut DeferredNotifier<PanelId>,
 }
@@ -278,6 +281,7 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
         emit_draw_command(pz, cmd);
     }
     emit_canvas_elements(pz, pz.modifiers().ctrl || pz.modifiers().shift, ctx);
+    draw_safe_area_guides(pz, ctx.active_breakpoint, ctx.show_safe_area_guides);
 }
 
 fn emit_canvas_elements(
@@ -292,12 +296,12 @@ fn emit_canvas_elements(
     }
 }
 
-fn canvas_virtual_size(ratio: ae_uidesign::CanvasAspectRatio) -> Size {
-    Size::new(ratio.resolution()[0], ratio.resolution()[1])
+fn canvas_virtual_size(resolution: [f32; 2]) -> Size {
+    Size::new(resolution[0], resolution[1])
 }
 
 struct ViewportViewRef<'a> {
-    aspect_ratio: ae_uidesign::CanvasAspectRatio,
+    resolution: [f32; 2],
     zoom: &'a mut f32,
     pan_offset: &'a mut [f32; 2],
     show_grid: bool,
@@ -313,7 +317,7 @@ fn render_canvas_viewport(
             PanZoomSpec::new(
                 UI_DESIGNER_TAG_LETTERBOX,
                 UI_DESIGNER_TAG_CANVAS_BOARD,
-                canvas_virtual_size(view.aspect_ratio),
+                canvas_virtual_size(view.resolution),
                 view.zoom,
                 view.pan_offset,
             )
@@ -343,7 +347,7 @@ pub fn build_designer_canvas(
     render_canvas_viewport(
         scope,
         ViewportViewRef {
-            aspect_ratio: state.aspect_ratio,
+            resolution: state.canvas_resolution(),
             zoom: &mut state.zoom,
             pan_offset: &mut state.pan_offset,
             show_grid: state.show_grid,
@@ -355,6 +359,8 @@ pub fn build_designer_canvas(
             locked_entities: &state.locked_entities,
             snap_grid: state.snap_grid,
             show_anchor_guides: state.show_anchor_guides,
+            active_breakpoint: state.active_breakpoint,
+            show_safe_area_guides: state.show_safe_area_guides,
             action_bus,
             notifier,
         },

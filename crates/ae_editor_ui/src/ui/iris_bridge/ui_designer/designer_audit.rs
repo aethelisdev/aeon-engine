@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! # UI Designer Responsive Breakpoints, SafeArea Guides, Mock VM & WCAG Audit Pane
+//!
+//! Renders the right-hand declarative pane controlling responsive [`UiBreakpointPreset`]
+//! selection, SafeArea / foldable hinge overlay toggles, Mock ViewModel preview substitution,
+//! and clickable WCAG 2.1 contrast/touch-target warnings (`U5.2`).
+//!
+//! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
+
+use super::types::UiDesignerState;
+use crate::ui::panel_layout::PanelId;
+use crate::ui::types::EngineUiAction;
+use ae_plugin_api::UiRect;
+use ae_uidesign::{
+    DEFAULT_CANVAS_BACKDROP_RGB, UiA11yIssue, UiA11yIssueKind, UiBreakpointPreset,
+    audit_ui_accessibility,
+};
+use irisui::dock::DeferredNotifier;
+use irisui::prelude::*;
+use irisui::workbench::ActionBus;
+
+const AUDIT_PANE_WIDTH: f32 = 240.0;
+
+/// Tag for the toolbar button toggling the Audit & Responsive Preview pane.
+pub const UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN: u64 =
+    UiTag::from_str("ui_designer.toolbar.audit").raw();
+/// Tag for the Audit & Responsive Preview side pane root container.
+pub const UI_DESIGNER_TAG_AUDIT_PANEL: u64 = UiTag::from_str("ui_designer.audit.panel").raw();
+/// Tag for the responsive breakpoint selector pill.
+pub const UI_DESIGNER_TAG_BREAKPOINT_BTN: u64 =
+    UiTag::from_str("ui_designer.audit.breakpoint").raw();
+/// Tag for clearing the breakpoint override back to the toolbar aspect ratio.
+pub const UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN: u64 =
+    UiTag::from_str("ui_designer.audit.breakpoint_auto").raw();
+/// Tag for the SafeArea guide overlay toggle button.
+pub const UI_DESIGNER_TAG_SAFE_AREA_BTN: u64 = UiTag::from_str("ui_designer.audit.safe_area").raw();
+/// Tag for the Mock ViewModel preview toggle button.
+pub const UI_DESIGNER_TAG_MOCK_VM_BTN: u64 = UiTag::from_str("ui_designer.audit.mock_vm").raw();
+/// Tag for the scrollable WCAG diagnostic list container.
+pub const UI_DESIGNER_TAG_AUDIT_SCROLL: u64 = UiTag::from_str("ui_designer.audit.scroll").raw();
+
+const UI_DESIGNER_TAG_BP_ITEM_BASE: UiTag = UiTag::from_str("ui_designer.audit.bp_item");
+const UI_DESIGNER_TAG_ISSUE_ROW_BASE: UiTag = UiTag::from_str("ui_designer.audit.issue");
+
+const BREAKPOINT_OPTIONS: &[AnchoredSelectOption<'_>] = &[
+    AnchoredSelectOption::new(
+        UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(0).raw(),
+        "📱",
+        "Phone Portrait (390×844)",
+    ),
+    AnchoredSelectOption::new(
+        UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(1).raw(),
+        "📱",
+        "Phone Landscape (844×390)",
+    ),
+    AnchoredSelectOption::new(
+        UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(2).raw(),
+        "📲",
+        "Tablet (1024×768)",
+    ),
+    AnchoredSelectOption::new(
+        UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(3).raw(),
+        "🖥️",
+        "Desktop 1080p (1920×1080)",
+    ),
+    AnchoredSelectOption::new(
+        UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(4).raw(),
+        "🖥️",
+        "Ultrawide (2560×1080)",
+    ),
+    AnchoredSelectOption::new(
+        UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(5).raw(),
+        "📺",
+        "TV 10-Foot (1920×1080)",
+    ),
+    AnchoredSelectOption::new(
+        UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(6).raw(),
+        "📖",
+        "Foldable Dual (2208×1840)",
+    ),
+];
+
+/// Constructs the deterministic semantic tag for a clickable WCAG issue row.
+#[inline]
+#[must_use]
+pub const fn make_audit_issue_tag(entity: ae_ecs::Entity, kind: UiA11yIssueKind) -> u64 {
+    UI_DESIGNER_TAG_ISSUE_ROW_BASE
+        .indexed(entity.to_bits().get().wrapping_mul(8) + (kind as u64))
+        .raw()
+}
+
+/// Draws SafeArea title-safe border lines and optional foldable hinge exclusion bands onto `pz`.
+pub fn draw_safe_area_guides(
+    pz: &mut PanZoomScope<'_, '_>,
+    active_breakpoint: Option<UiBreakpointPreset>,
+    show_safe_area_guides: bool,
+) {
+    if !show_safe_area_guides {
+        return;
+    }
+    active_breakpoint.into_iter().for_each(|preset| {
+        draw_safe_rect_outline(pz, preset.safe_area_rect());
+        preset
+            .hinge_rect()
+            .into_iter()
+            .for_each(|hinge| draw_hinge_band(pz, hinge));
+    });
+}
+
+fn draw_safe_rect_outline(pz: &mut PanZoomScope<'_, '_>, safe: UiRect) {
+    pz.draw_filled_rect_virtual(
+        [safe.min_x, safe.min_y, safe.max_x, safe.max_y],
+        Color::rgba(0.0, 0.0, 0.0, 0.0),
+        Some(Color::rgba(0.20, 0.85, 0.95, 0.72)),
+        1.5,
+        0.0,
+    );
+}
+
+fn draw_hinge_band(pz: &mut PanZoomScope<'_, '_>, hinge: UiRect) {
+    pz.draw_filled_rect_virtual(
+        [hinge.min_x, hinge.min_y, hinge.max_x, hinge.max_y],
+        Color::rgba(0.96, 0.66, 0.16, 0.22),
+        Some(Color::rgba(0.96, 0.66, 0.16, 0.75)),
+        1.0,
+        0.0,
+    );
+}
+
+#[must_use]
+fn pane_style() -> Style {
+    Style::new()
+        .width(AUDIT_PANE_WIDTH)
+        .flex_shrink(0.0)
+        .flex_col()
+        .gap(6.0)
+        .padding_insets(Insets::new(8.0, 8.0, 8.0, 8.0))
+        .background(Color::rgba(0.070, 0.076, 0.096, 0.98))
+        .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.85))
+}
+
+#[must_use]
+fn issue_row_style() -> Style {
+    Style::new()
+        .flex_col()
+        .gap(2.0)
+        .padding_insets(Insets::new(4.0, 6.0, 4.0, 6.0))
+        .border_radius(3.0)
+        .background(Color::rgba(0.16, 0.12, 0.08, 0.72))
+        .hover_background(Color::rgba(0.24, 0.18, 0.10, 0.92))
+}
+
+#[must_use]
+const fn issue_badge_color(kind: UiA11yIssueKind) -> Color {
+    match kind {
+        UiA11yIssueKind::LowContrastText | UiA11yIssueKind::LowContrastButton => {
+            Color::rgba(0.96, 0.62, 0.20, 1.0)
+        }
+        UiA11yIssueKind::MissingButtonLabel => Color::rgba(0.95, 0.36, 0.36, 1.0),
+        UiA11yIssueKind::SmallTouchTarget => Color::rgba(0.92, 0.80, 0.26, 1.0),
+    }
+}
+
+#[must_use]
+const fn issue_kind_label(kind: UiA11yIssueKind) -> &'static str {
+    match kind {
+        UiA11yIssueKind::LowContrastText => "Low Text Contrast",
+        UiA11yIssueKind::LowContrastButton => "Low Button Contrast",
+        UiA11yIssueKind::MissingButtonLabel => "Missing Button Label",
+        UiA11yIssueKind::SmallTouchTarget => "Small Touch Target",
+    }
+}
+
+#[must_use]
+const fn count_badge_color(count: usize) -> Color {
+    if count == 0 {
+        Color::rgba(0.26, 0.84, 0.56, 0.95)
+    } else {
+        Color::rgba(0.96, 0.62, 0.20, 0.95)
+    }
+}
+
+fn label_text(scope: &mut UiScope<'_>, name: &str, text: &str, size: f32, color: Color) {
+    scope.label_styled_passive(name, text, size, color, TextAlign::Left, Style::new());
+}
+
+fn emit_breakpoint_controls(
+    pane: &mut UiScope<'_>,
+    state: &mut UiDesignerState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    label_text(
+        pane,
+        "UiBpHeader",
+        "RESPONSIVE PREVIEW",
+        10.0,
+        Color::rgba(0.68, 0.74, 0.86, 0.95),
+    );
+    pane.anchored_select_pill(
+        AnchoredSelectPillSpec {
+            popup_name: "UiBreakpointPopup",
+            tag: UI_DESIGNER_TAG_BREAKPOINT_BTN,
+            label: match state.active_breakpoint {
+                Some(bp) => bp.short_label(),
+                None => "Auto (Aspect)",
+            },
+            trigger_style: SelectPillTriggerStyle::DropdownSized {
+                width: 220.0,
+                height: 24.0,
+            },
+            popup_width: 220.0,
+            placement: PopupPlacement::Below,
+            options: BREAKPOINT_OPTIONS,
+            selected_index: state.active_breakpoint.map(UiBreakpointPreset::index),
+        },
+        |idx| {
+            state.active_breakpoint = Some(UiBreakpointPreset::from_index(idx));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        },
+    );
+    pane.when(state.active_breakpoint.is_some(), |s| {
+        s.add(
+            ToolbarButton::new("Reset to Aspect")
+                .tag(UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN)
+                .tooltip("Clear device breakpoint override and follow toolbar aspect ratio"),
+        )
+        .on_click(|| {
+            state.active_breakpoint = None;
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+    });
+}
+
+fn emit_preview_toggles(
+    pane: &mut UiScope<'_>,
+    state: &mut UiDesignerState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    pane.add(
+        ToolbarButton::new("SafeArea Guides")
+            .active(state.show_safe_area_guides)
+            .tag(UI_DESIGNER_TAG_SAFE_AREA_BTN)
+            .tooltip("Toggle notch, overscan, and foldable hinge guide overlays"),
+    )
+    .on_click(|| {
+        state.show_safe_area_guides = !state.show_safe_area_guides;
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    pane.add(
+        ToolbarButton::new("Mock ViewModel")
+            .active(state.mock_vm.enabled)
+            .tag(UI_DESIGNER_TAG_MOCK_VM_BTN)
+            .tooltip("Toggle design-time Mock ViewModel preview overrides"),
+    )
+    .on_click(|| {
+        state.mock_vm.enabled = !state.mock_vm.enabled;
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    label_text(
+        pane,
+        "UiMockVmCount",
+        StackString::<32>::from_args(format_args!("Mock keys: {}", state.mock_vm.values.len()))
+            .as_str(),
+        10.0,
+        Color::rgba(0.58, 0.66, 0.78, 0.90),
+    );
+}
+
+fn emit_issue_row(
+    scroll: &mut UiScope<'_>,
+    issue: &UiA11yIssue,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scroll
+        .container_tagged(
+            "UiWcagIssueRow",
+            issue_row_style(),
+            WidgetRole::Button,
+            make_audit_issue_tag(issue.entity, issue.kind),
+            |row| emit_issue_row_body(row, issue),
+        )
+        .response
+        .on_click(|| {
+            action_bus.emit(EngineUiAction::SelectEntity(Some(issue.entity)));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+}
+
+fn emit_issue_row_body(row: &mut UiScope<'_>, issue: &UiA11yIssue) {
+    label_text(
+        row,
+        "UiWcagIssueKind",
+        issue_kind_label(issue.kind),
+        11.0,
+        issue_badge_color(issue.kind),
+    );
+    label_text(
+        row,
+        "UiWcagIssueMsg",
+        issue.message.as_str(),
+        10.0,
+        Color::rgba(0.84, 0.86, 0.90, 0.95),
+    );
+}
+
+fn emit_wcag_section(
+    pane: &mut UiScope<'_>,
+    issues: &[UiA11yIssue],
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    pane.container_named(
+        "UiWcagHeader",
+        Style::new()
+            .flex_row()
+            .align_items(AlignItems::Center)
+            .justify_content(JustifyContent::SpaceBetween),
+        |hdr| {
+            label_text(
+                hdr,
+                "UiWcagTitle",
+                "WCAG 2.1 AUDIT",
+                10.0,
+                Color::rgba(0.68, 0.74, 0.86, 0.95),
+            );
+            hdr.status_pill(
+                "UiWcagCountPill",
+                "UiWcagCountText",
+                StackString::<16>::from_args(format_args!("{}", issues.len())).as_str(),
+                count_badge_color(issues.len()),
+            );
+        },
+    );
+    pane.when(issues.is_empty(), |s| {
+        label_text(
+            s,
+            "UiWcagClean",
+            "No AA contrast or touch issues.",
+            10.0,
+            Color::rgba(0.45, 0.86, 0.62, 0.95),
+        );
+    });
+    pane.scroll_area(
+        "UiWcagScroll",
+        UI_DESIGNER_TAG_AUDIT_SCROLL,
+        None,
+        |scroll| {
+            for issue in issues {
+                emit_issue_row(scroll, issue, action_bus, notifier);
+            }
+        },
+    );
+}
+
+fn emit_audit_pane_body(
+    pane: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    state: &mut UiDesignerState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    emit_breakpoint_controls(pane, state, notifier);
+    pane.divider_themed();
+    emit_preview_toggles(pane, state, notifier);
+    pane.divider_themed();
+    emit_wcag_section(
+        pane,
+        &audit_ui_accessibility(
+            world,
+            UiRect::new(
+                0.0,
+                0.0,
+                state.canvas_resolution()[0],
+                state.canvas_resolution()[1],
+            ),
+            DEFAULT_CANVAS_BACKDROP_RGB,
+        ),
+        action_bus,
+        notifier,
+    );
+}
+
+/// Renders the right-hand responsive breakpoint, Mock ViewModel, and WCAG 2.1 audit pane when
+/// `state.show_audit_pane` is `true`.
+pub fn build_designer_audit_pane(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    state: &mut UiDesignerState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    if !state.show_audit_pane {
+        return;
+    }
+    scope.container_tagged(
+        "UiDesignerAuditPane",
+        pane_style(),
+        WidgetRole::Default,
+        UI_DESIGNER_TAG_AUDIT_PANEL,
+        |pane| emit_audit_pane_body(pane, world, state, action_bus, notifier),
+    );
+}

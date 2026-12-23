@@ -7,6 +7,7 @@
 //! canvas aspect ratio selection, stack-formatted zoom controls, snap cycling, anchor/grid
 //! toggles, and the `Add Element` palette trigger without imperative bindings or heap allocations.
 
+use super::designer_audit::UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN;
 use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_index};
 use super::types::{
     UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
@@ -167,6 +168,17 @@ pub fn build_designer_toolbar(
             )
             .on_click(|| {
                 state.show_outliner = !state.show_outliner;
+                notifier.tag_redraw(PanelId::UiDesigner);
+            });
+
+            tb.add(
+                ToolbarButton::new("Audit")
+                    .active(state.show_audit_pane)
+                    .tag(UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN)
+                    .tooltip("Toggle responsive breakpoints, Mock ViewModel, and WCAG audit pane"),
+            )
+            .on_click(|| {
+                state.show_audit_pane = !state.show_audit_pane;
                 notifier.tag_redraw(PanelId::UiDesigner);
             });
 

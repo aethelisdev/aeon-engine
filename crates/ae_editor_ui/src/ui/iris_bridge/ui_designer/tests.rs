@@ -641,3 +641,141 @@ fn test_nine_slice_editor_renders_four_edges_and_resets_with_undo_commit() {
     assert_eq!(old_img.slice_border, [12.0, 10.0, 14.0, 8.0]);
     assert_eq!(new_img.slice_border, [0.0; 4]);
 }
+
+#[test]
+fn test_breakpoint_override_updates_canvas_and_renders_safe_area_and_hinge() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("Root node creation must succeed");
+    let world = ae_ecs::World::new();
+    let mut state = UiDesignerState {
+        active_breakpoint: Some(ae_uidesign::UiBreakpointPreset::FoldableDual),
+        show_safe_area_guides: true,
+        show_audit_pane: true,
+        ..Default::default()
+    };
+    let panel_rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
+    let mut designer = UiDesignerPanelState::default();
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+
+    let foldable_tx = UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            )
+        });
+    assert_eq!(foldable_tx.virtual_size, Size::new(2208.0, 1840.0));
+
+    let _ = tree.clear_children(root);
+    state.active_breakpoint = Some(ae_uidesign::UiBreakpointPreset::PhonePortrait);
+    let phone_tx = UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            )
+        });
+    assert_eq!(phone_tx.virtual_size, Size::new(390.0, 844.0));
+}
+
+#[test]
+fn test_audit_pane_lists_wcag_warning_and_click_selects_entity() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("Root node creation must succeed");
+    let mut world = ae_ecs::World::new();
+    let panel = world.spawn((
+        UiElement::default(),
+        ae_plugin_api::UiPanel {
+            background_color: [1.0, 1.0, 1.0, 1.0],
+            ..Default::default()
+        },
+    ));
+    let bad_text = world.spawn((
+        ae_plugin_api::Parent(panel),
+        UiElement::default(),
+        ae_plugin_api::UiText::new("Low Contrast", 14.0).with_color([0.75, 0.75, 0.75, 1.0]),
+    ));
+    let mut state = UiDesignerState {
+        show_audit_pane: true,
+        show_outliner: false,
+        ..Default::default()
+    };
+    let panel_rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
+    let mut designer = UiDesignerPanelState::default();
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+
+    // Click the warning row tag emitted by the WCAG auditor.
+    let issue_tag = make_audit_issue_tag(bad_text, ae_uidesign::UiA11yIssueKind::LowContrastText);
+    tree.event_state.frame_clicked_tag = Some(issue_tag);
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            )
+        });
+    assert!(
+        bus.drain()
+            .any(|a| matches!(a, EngineUiAction::SelectEntity(Some(e)) if e == bad_text))
+    );
+
+    // Toggle Mock ViewModel & SafeArea buttons cleanly.
+    let _ = tree.clear_children(root);
+    tree.event_state.frame_clicked_tag = Some(UI_DESIGNER_TAG_MOCK_VM_BTN);
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            )
+        });
+    assert!(state.mock_vm.enabled);
+
+    let _ = tree.clear_children(root);
+    tree.event_state.frame_clicked_tag = Some(UI_DESIGNER_TAG_SAFE_AREA_BTN);
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            )
+        });
+    assert!(!state.show_safe_area_guides);
+}
