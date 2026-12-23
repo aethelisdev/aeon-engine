@@ -26,5 +26,5 @@ pub use scripting_types::{
 };
 pub use types::{
     AnimatorUiAction, ConsoleEntry, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction,
-    UiDesignerAssetKind, UiDesignerHostAction, UiElementType,
+    UiAssetImportKind, UiDesignerAssetKind, UiDesignerHostAction, UiElementType,
 };

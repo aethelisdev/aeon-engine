@@ -219,7 +219,9 @@ pub enum EngineUiAction {
 
 pub use crate::ui::iris_bridge::animator::AnimatorUiAction;
 pub use crate::ui::iris_bridge::export_modal::ExportDialogState;
-pub use crate::ui::iris_bridge::ui_designer::types::{UiDesignerAssetKind, UiDesignerHostAction};
+pub use crate::ui::iris_bridge::ui_designer::types::{
+    UiAssetImportKind, UiDesignerAssetKind, UiDesignerHostAction,
+};
 pub use crate::ui::scripting_types::{
     CreateScriptLanguage, EditorScriptingContext, EditorScriptingStatus, ScriptDataInspectorEntry,
     ScriptInspectorAction,

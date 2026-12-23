@@ -62,6 +62,50 @@ pub const UI_DESIGNER_TAG_LOC_VAL_INPUT: u64 = UiTag::from_str("ui_designer.loc.
 
 const UI_DESIGNER_TAG_BIND_ROW_BASE: UiTag = UiTag::from_str("ui_designer.bind.row");
 const UI_DESIGNER_TAG_LOC_DEL_BASE: UiTag = UiTag::from_str("ui_designer.loc.del");
+/// Tag exporting the active `.aeuiloc` table as RFC 4180 CSV.
+pub const UI_DESIGNER_TAG_LOC_EXP_CSV: u64 = UiTag::from_str("ui_designer.loc.exp_csv").raw();
+/// Tag importing a CSV translation table into `.aeuiloc`.
+pub const UI_DESIGNER_TAG_LOC_IMP_CSV: u64 = UiTag::from_str("ui_designer.loc.imp_csv").raw();
+/// Tag exporting the active `.aeuiloc` table as Gettext PO.
+pub const UI_DESIGNER_TAG_LOC_EXP_PO: u64 = UiTag::from_str("ui_designer.loc.exp_po").raw();
+/// Tag importing a Gettext PO translation table into `.aeuiloc`.
+pub const UI_DESIGNER_TAG_LOC_IMP_PO: u64 = UiTag::from_str("ui_designer.loc.imp_po").raw();
+/// Tag exporting the active `.aeuiloc` table as XLIFF 1.2.
+pub const UI_DESIGNER_TAG_LOC_EXP_XLIFF: u64 = UiTag::from_str("ui_designer.loc.exp_xliff").raw();
+/// Tag importing an XLIFF 1.2 translation table into `.aeuiloc`.
+pub const UI_DESIGNER_TAG_LOC_IMP_XLIFF: u64 = UiTag::from_str("ui_designer.loc.imp_xliff").raw();
+
+struct LocExchangeSpec {
+    exp_label: &'static str,
+    exp_tag: u64,
+    imp_label: &'static str,
+    imp_tag: u64,
+    format: ae_assets::LocaleExchangeFormat,
+}
+
+const LOC_EXCHANGE_SPECS: &[LocExchangeSpec] = &[
+    LocExchangeSpec {
+        exp_label: "E.CSV",
+        exp_tag: UI_DESIGNER_TAG_LOC_EXP_CSV,
+        imp_label: "I.CSV",
+        imp_tag: UI_DESIGNER_TAG_LOC_IMP_CSV,
+        format: ae_assets::LocaleExchangeFormat::Csv,
+    },
+    LocExchangeSpec {
+        exp_label: "E.PO",
+        exp_tag: UI_DESIGNER_TAG_LOC_EXP_PO,
+        imp_label: "I.PO",
+        imp_tag: UI_DESIGNER_TAG_LOC_IMP_PO,
+        format: ae_assets::LocaleExchangeFormat::Po,
+    },
+    LocExchangeSpec {
+        exp_label: "E.XLF",
+        exp_tag: UI_DESIGNER_TAG_LOC_EXP_XLIFF,
+        imp_label: "I.XLF",
+        imp_tag: UI_DESIGNER_TAG_LOC_IMP_XLIFF,
+        format: ae_assets::LocaleExchangeFormat::Xliff,
+    },
+];
 
 /// Deterministic semantic tag for binding row `idx`.
 #[inline]
@@ -464,10 +508,45 @@ fn emit_locale_preview(
         .for_each(|(idx, (k, v))| emit_locale_row(col, idx, k, v, theme_loc, notifier));
 }
 
+fn emit_loc_exchange_pair(
+    r: &mut UiScope<'_>,
+    spec: &LocExchangeSpec,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    r.add(ToolbarButton::new(spec.exp_label).tag(spec.exp_tag))
+        .on_click(|| {
+            action_bus.emit(EngineUiAction::UiDesigner(
+                UiDesignerHostAction::LocaleExchangeExportDialog(spec.format),
+            ));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+    r.add(ToolbarButton::new(spec.imp_label).tag(spec.imp_tag))
+        .on_click(|| {
+            action_bus.emit(EngineUiAction::UiDesigner(
+                UiDesignerHostAction::LocaleExchangeImportDialog(spec.format),
+            ));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+}
+
+fn emit_loc_exchange_row(
+    col: &mut UiScope<'_>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    col.row(|r| {
+        LOC_EXCHANGE_SPECS
+            .iter()
+            .for_each(|spec| emit_loc_exchange_pair(r, spec, action_bus, notifier));
+    });
+}
+
 fn emit_tokens_loc_column(
     row: &mut UiScope<'_>,
     theme_loc: &mut UiThemeLocEditorState,
     drafts: &mut UiDesignerDraftInputs,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     row.container_named(
@@ -489,6 +568,7 @@ fn emit_tokens_loc_column(
             );
             emit_theme_stats(col, theme_loc);
             emit_locale_stats(col, theme_loc);
+            emit_loc_exchange_row(col, action_bus, notifier);
             emit_locale_draft_row(col, theme_loc, drafts, notifier);
             emit_locale_preview(col, theme_loc, notifier);
         },
@@ -501,7 +581,7 @@ pub(super) fn emit_data_tokens_body(
     bindings: &mut UiBindingEditorState,
     theme_loc: &mut UiThemeLocEditorState,
     drafts: &mut UiDesignerDraftInputs,
-    _action_bus: &mut ActionBus<EngineUiAction>,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     panel.container_named(
@@ -509,7 +589,7 @@ pub(super) fn emit_data_tokens_body(
         Style::new().flex_row().flex_grow(1.0).min_height(0.0),
         |row| {
             emit_bindings_column(row, bindings, drafts, notifier);
-            emit_tokens_loc_column(row, theme_loc, drafts, notifier);
+            emit_tokens_loc_column(row, theme_loc, drafts, action_bus, notifier);
         },
     );
 }

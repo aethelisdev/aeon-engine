@@ -63,3 +63,50 @@ fn test_prototype_pane_drives_screen_flow_and_variant_matrix_without_play() {
             .is_none()
     );
 }
+
+#[test]
+fn test_prototype_pane_disk_import_and_usage_scan_actions() {
+    let world = ae_ecs::World::new();
+    let mut h = DesignerTestHarness::new();
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_TOGGLE_BTN, &world, &[]);
+
+    h.bus.drain();
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_FLOW_LOAD, &world, &[]);
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_FLOW_SAVE, &world, &[]);
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_TPL_LOAD, &world, &[]);
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_TPL_SAVE, &world, &[]);
+    for idx in 0..5 {
+        h.click_and_render(make_ui_import_tag(idx), &world, &[]);
+    }
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_SCAN_USAGE, &world, &[]);
+
+    let actions: Vec<_> = h.bus.drain().collect();
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::OpenLoadDialog(
+            UiDesignerAssetKind::Flow
+        ))
+    )));
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::OpenSaveDialog(
+            UiDesignerAssetKind::Template
+        ))
+    )));
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::ImportUiAssetDialog(
+            UiAssetImportKind::Psd
+        ))
+    )));
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::ImportUiAssetDialog(
+            UiAssetImportKind::Svg
+        ))
+    )));
+    assert!(actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::ScanUiAssetUsage)
+    )));
+}

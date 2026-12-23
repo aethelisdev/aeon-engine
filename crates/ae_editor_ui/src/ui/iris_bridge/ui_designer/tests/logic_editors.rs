@@ -155,6 +155,32 @@ fn test_data_tokens_tab_adds_binding_cycles_mode_converter_theme_and_locale() {
             UiDesignerAssetKind::Locale
         ))
     )));
+
+    // Locale exchange buttons emit typed CSV/PO/XLIFF dialog actions.
+    h.click_and_render(UI_DESIGNER_TAG_LOC_EXP_CSV, &world, &[ent]);
+    h.click_and_render(UI_DESIGNER_TAG_LOC_IMP_PO, &world, &[ent]);
+    h.click_and_render(UI_DESIGNER_TAG_LOC_EXP_XLIFF, &world, &[ent]);
+    let loc_actions: Vec<_> = h.bus.drain().collect();
+    assert!(loc_actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(
+            UiDesignerHostAction::LocaleExchangeExportDialog(ae_assets::LocaleExchangeFormat::Csv)
+        )
+    )));
+    assert!(loc_actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(
+            UiDesignerHostAction::LocaleExchangeImportDialog(ae_assets::LocaleExchangeFormat::Po)
+        )
+    )));
+    assert!(loc_actions.iter().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(
+            UiDesignerHostAction::LocaleExchangeExportDialog(
+                ae_assets::LocaleExchangeFormat::Xliff
+            )
+        )
+    )));
 }
 
 #[test]

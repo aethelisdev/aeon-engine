@@ -9,16 +9,20 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::super::types::UiDesignerState;
+use super::super::types::{
+    UiAssetImportKind, UiDesignerAssetKind, UiDesignerHostAction, UiDesignerState,
+};
 use super::audit::{label_text, side_pane_style};
 use super::live_debug::section_title;
 use crate::ui::panel_layout::PanelId;
+use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
-    UiFlowPrototypeState, UiTemplateCatalogEntry, UiTemplateCatalogState, flow_outcome_label,
-    nav_mode_label,
+    UiExposedPropValue, UiFlowPrototypeState, UiTemplateCatalogEntry, UiTemplateCatalogState,
+    UiUsageScanSummary, flow_outcome_label, nav_mode_label,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 const PROTO_PANE_WIDTH: f32 = 264.0;
 
@@ -35,6 +39,62 @@ pub const UI_DESIGNER_TAG_PROTO_BACK_BTN: u64 = UiTag::from_str("ui_designer.pro
 pub const UI_DESIGNER_TAG_PROTO_RESET_BTN: u64 = UiTag::from_str("ui_designer.proto.reset").raw();
 /// Tag for the scrollable content area inside the Prototype pane.
 pub const UI_DESIGNER_TAG_PROTO_SCROLL: u64 = UiTag::from_str("ui_designer.proto.scroll").raw();
+/// Tag opening a `.aeuiflow` asset from disk.
+pub const UI_DESIGNER_TAG_PROTO_FLOW_LOAD: u64 =
+    UiTag::from_str("ui_designer.proto.flow_load").raw();
+/// Tag saving the active `.aeuiflow` asset to disk.
+pub const UI_DESIGNER_TAG_PROTO_FLOW_SAVE: u64 =
+    UiTag::from_str("ui_designer.proto.flow_save").raw();
+/// Tag opening a `.aeuitemplate` asset from disk.
+pub const UI_DESIGNER_TAG_PROTO_TPL_LOAD: u64 = UiTag::from_str("ui_designer.proto.tpl_load").raw();
+/// Tag saving the active `.aeuitemplate` asset to disk.
+pub const UI_DESIGNER_TAG_PROTO_TPL_SAVE: u64 = UiTag::from_str("ui_designer.proto.tpl_save").raw();
+/// Tag triggering a cross-asset UI reference and orphan usage scan.
+pub const UI_DESIGNER_TAG_PROTO_SCAN_USAGE: u64 =
+    UiTag::from_str("ui_designer.proto.scan_usage").raw();
+
+const UI_DESIGNER_TAG_IMPORT_BASE: UiTag = UiTag::from_str("ui_designer.import");
+
+/// Deterministic semantic tag for an external UI importer button (`idx` in `0..5`).
+#[inline]
+#[must_use]
+pub const fn make_ui_import_tag(idx: usize) -> u64 {
+    UI_DESIGNER_TAG_IMPORT_BASE.indexed(idx as u64).raw()
+}
+
+struct ImportButtonSpec {
+    label: &'static str,
+    idx: usize,
+    kind: UiAssetImportKind,
+}
+
+const IMPORT_BUTTONS: &[ImportButtonSpec] = &[
+    ImportButtonSpec {
+        label: "Design",
+        idx: 0,
+        kind: UiAssetImportKind::DesignJson,
+    },
+    ImportButtonSpec {
+        label: "PSD",
+        idx: 1,
+        kind: UiAssetImportKind::Psd,
+    },
+    ImportButtonSpec {
+        label: "SVG",
+        idx: 2,
+        kind: UiAssetImportKind::Svg,
+    },
+    ImportButtonSpec {
+        label: "Anim",
+        idx: 3,
+        kind: UiAssetImportKind::VectorAnimJson,
+    },
+    ImportButtonSpec {
+        label: "AEVS",
+        idx: 4,
+        kind: UiAssetImportKind::VectorStateMachine,
+    },
+];
 
 const UI_DESIGNER_TAG_PROTO_ROUTE_BASE: UiTag = UiTag::from_str("ui_designer.proto.route");
 const UI_DESIGNER_TAG_PROTO_VARIANT_BASE: UiTag = UiTag::from_str("ui_designer.proto.variant");
@@ -63,6 +123,7 @@ const fn toggle_run_label(active: bool) -> &'static str {
 fn emit_flow_controls(
     s: &mut UiScope<'_>,
     flow: &mut UiFlowPrototypeState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     section_title(s, "UiProtoFlowHdr", "SCREEN FLOW PROTOTYPE");
@@ -95,6 +156,38 @@ fn emit_flow_controls(
             flow.reset().ok();
             notifier.tag_redraw(PanelId::UiDesigner);
         });
+    });
+    s.row(|r| {
+        emit_asset_btn(
+            r,
+            "Load Flow",
+            UI_DESIGNER_TAG_PROTO_FLOW_LOAD,
+            UiDesignerHostAction::OpenLoadDialog(UiDesignerAssetKind::Flow),
+            action_bus,
+            notifier,
+        );
+        emit_asset_btn(
+            r,
+            "Save Flow",
+            UI_DESIGNER_TAG_PROTO_FLOW_SAVE,
+            UiDesignerHostAction::OpenSaveDialog(UiDesignerAssetKind::Flow),
+            action_bus,
+            notifier,
+        );
+    });
+}
+
+fn emit_asset_btn(
+    r: &mut UiScope<'_>,
+    label: &'static str,
+    tag: u64,
+    action: UiDesignerHostAction,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    r.add(ToolbarButton::new(label).tag(tag)).on_click(|| {
+        action_bus.emit(EngineUiAction::UiDesigner(action));
+        notifier.tag_redraw(PanelId::UiDesigner);
     });
 }
 
@@ -217,9 +310,28 @@ fn emit_variant_axis_row(
 fn emit_catalog_section(
     s: &mut UiScope<'_>,
     catalog: &mut UiTemplateCatalogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     section_title(s, "UiProtoCatHdr", "TEMPLATE VARIANTS");
+    s.row(|r| {
+        emit_asset_btn(
+            r,
+            "Load Tpl",
+            UI_DESIGNER_TAG_PROTO_TPL_LOAD,
+            UiDesignerHostAction::OpenLoadDialog(UiDesignerAssetKind::Template),
+            action_bus,
+            notifier,
+        );
+        emit_asset_btn(
+            r,
+            "Save Tpl",
+            UI_DESIGNER_TAG_PROTO_TPL_SAVE,
+            UiDesignerHostAction::OpenSaveDialog(UiDesignerAssetKind::Template),
+            action_bus,
+            notifier,
+        );
+    });
     s.when(catalog.selected().is_none(), |inner| {
         label_text(
             inner,
@@ -232,6 +344,70 @@ fn emit_catalog_section(
     catalog.selected_mut().into_iter().for_each(|entry| {
         emit_catalog_entry(s, entry, notifier);
     });
+}
+
+fn apply_exposed(
+    entry: &mut UiTemplateCatalogEntry,
+    prop_name: &str,
+    val: UiExposedPropValue,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    entry.set_exposed_value(prop_name, val).ok();
+    notifier.tag_redraw(PanelId::UiDesigner);
+}
+
+fn emit_exposed_prop_editor(
+    s: &mut UiScope<'_>,
+    prop_name: &str,
+    val: &UiExposedPropValue,
+    entry: &mut UiTemplateCatalogEntry,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    match val {
+        UiExposedPropValue::Text(txt) => s.prop_text_val(prop_name, txt, |next| {
+            apply_exposed(entry, prop_name, UiExposedPropValue::Text(next), notifier)
+        }),
+        UiExposedPropValue::Bool(b) => {
+            s.prop_toggle(prop_name, *b, || {
+                apply_exposed(entry, prop_name, UiExposedPropValue::Bool(!*b), notifier)
+            });
+        }
+        UiExposedPropValue::Int(i) => s.prop_i64_val(prop_name, *i, -10_000..=10_000, |next| {
+            apply_exposed(entry, prop_name, UiExposedPropValue::Int(next), notifier)
+        }),
+        UiExposedPropValue::Float(f) => {
+            s.prop_f32_val(prop_name, *f, -10_000.0..=10_000.0, 0.05, |next| {
+                apply_exposed(entry, prop_name, UiExposedPropValue::Float(next), notifier)
+            })
+        }
+        UiExposedPropValue::Color(rgba) => s.prop_color_rgba_val(prop_name, *rgba, |next| {
+            apply_exposed(entry, prop_name, UiExposedPropValue::Color(next), notifier)
+        }),
+        UiExposedPropValue::Enum(cur) => {
+            label_text(
+                s,
+                "UiProtoPropEnum",
+                StackString::<64>::from_args(format_args!("{prop_name}: {cur}")).as_str(),
+                9.5,
+                Color::rgba(0.76, 0.84, 0.94, 0.90),
+            );
+        }
+        UiExposedPropValue::Asset(_) | UiExposedPropValue::Slot(_) => {}
+    }
+}
+
+fn emit_exposed_props(
+    s: &mut UiScope<'_>,
+    entry: &mut UiTemplateCatalogEntry,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    entry
+        .exposed_values
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .for_each(|(name, val)| emit_exposed_prop_editor(s, &name, &val, entry, notifier));
 }
 
 fn emit_catalog_entry(
@@ -262,18 +438,64 @@ fn emit_catalog_entry(
         .for_each(|(axis_idx, axis)| {
             emit_variant_axis_row(s, axis_idx, &axis.name, &axis.options, entry, notifier);
         });
+    emit_exposed_props(s, entry, notifier);
+}
+
+fn emit_import_and_usage_section(
+    scroll: &mut UiScope<'_>,
+    usage: Option<UiUsageScanSummary>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    section_title(scroll, "UiProtoImportHdr", "IMPORT & REFERENCES");
+    scroll.row(|r| {
+        IMPORT_BUTTONS.iter().for_each(|spec| {
+            emit_asset_btn(
+                r,
+                spec.label,
+                make_ui_import_tag(spec.idx),
+                UiDesignerHostAction::ImportUiAssetDialog(spec.kind),
+                action_bus,
+                notifier,
+            )
+        });
+    });
+    emit_asset_btn(
+        scroll,
+        "Scan Refs",
+        UI_DESIGNER_TAG_PROTO_SCAN_USAGE,
+        UiDesignerHostAction::ScanUiAssetUsage,
+        action_bus,
+        notifier,
+    );
+    usage.into_iter().for_each(|rep| {
+        label_text(
+            scroll,
+            "UiProtoUsageStats",
+            StackString::<64>::from_args(format_args!(
+                "Docs: {} · Refs: {} · Orphans: {}",
+                rep.doc_count, rep.edge_count, rep.orphan_count
+            ))
+            .as_str(),
+            9.5,
+            Color::rgba(0.68, 0.86, 0.96, 0.95),
+        );
+    });
 }
 
 fn emit_prototype_scroll_body(
     scroll: &mut UiScope<'_>,
     state: &mut UiDesignerState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    emit_flow_controls(scroll, &mut state.flow_prototype, notifier);
+    emit_flow_controls(scroll, &mut state.flow_prototype, action_bus, notifier);
     emit_flow_stack_status(scroll, &state.flow_prototype);
     emit_flow_routes(scroll, &mut state.flow_prototype, notifier);
     scroll.divider_themed();
-    emit_catalog_section(scroll, &mut state.template_catalog, notifier);
+    emit_catalog_section(scroll, &mut state.template_catalog, action_bus, notifier);
+    scroll.divider_themed();
+    emit_import_and_usage_section(scroll, state.usage_scan_summary, action_bus, notifier);
 }
 
 /// Renders the right-hand Template Catalog & Clickable Screen Flow Prototype pane when
@@ -281,6 +503,7 @@ fn emit_prototype_scroll_body(
 pub fn build_prototype_pane(
     scope: &mut UiScope<'_>,
     state: &mut UiDesignerState,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     if !state.show_prototype_pane {
@@ -296,7 +519,7 @@ pub fn build_prototype_pane(
                 "UiDesignerProtoScroll",
                 UI_DESIGNER_TAG_PROTO_SCROLL,
                 None,
-                |scroll| emit_prototype_scroll_body(scroll, state, notifier),
+                |scroll| emit_prototype_scroll_body(scroll, state, action_bus, notifier),
             );
         },
     );

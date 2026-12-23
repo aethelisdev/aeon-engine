@@ -125,6 +125,50 @@ pub enum UiDesignerAssetKind {
     Style,
     /// `.aeuiloc` localization string table.
     Locale,
+    /// `.aeuitemplate` typed UI prefab template.
+    Template,
+    /// `.aeuiflow` screen-flow navigation graph.
+    Flow,
+}
+
+/// External UI asset importers routed from the UI Designer menu and OS file dialogs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiAssetImportKind {
+    /// Vector design document JSON (`*.uidesign.json` / `*.json`).
+    DesignJson,
+    /// Layered PSD hierarchy imported as `.aeuitree` (`*.psd`).
+    Psd,
+    /// Scalable vector graphics document imported as `UiVectorCanvas` (`*.svg`).
+    Svg,
+    /// Vector keyframe timeline JSON imported into `.aeuianim` (`*.json`).
+    VectorAnimJson,
+    /// Binary `"AEVS"` vector state machine imported into `UiStateMachineGraph` (`*.aevs`).
+    VectorStateMachine,
+}
+
+impl UiAssetImportKind {
+    /// Human-readable OS dialog filter label for this importer.
+    #[must_use]
+    pub const fn filter_label(self) -> &'static str {
+        match self {
+            Self::DesignJson => "UI Design JSON (*.json)",
+            Self::Psd => "Layered PSD (*.psd)",
+            Self::Svg => "Vector SVG (*.svg)",
+            Self::VectorAnimJson => "Vector Keyframes JSON (*.json)",
+            Self::VectorStateMachine => "Binary State Machine (*.aevs)",
+        }
+    }
+
+    /// File extension list accepted by native OS file pickers.
+    #[must_use]
+    pub const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::DesignJson | Self::VectorAnimJson => &["json"],
+            Self::Psd => &["psd"],
+            Self::Svg => &["svg"],
+            Self::VectorStateMachine => &["aevs", "bin"],
+        }
+    }
 }
 
 impl UiDesignerAssetKind {
@@ -137,6 +181,8 @@ impl UiDesignerAssetKind {
             Self::Theme => "aeuitheme",
             Self::Style => "aeuistyle",
             Self::Locale => "aeuiloc",
+            Self::Template => "aeuitemplate",
+            Self::Flow => "aeuiflow",
         }
     }
 
@@ -149,6 +195,8 @@ impl UiDesignerAssetKind {
             Self::Theme => "Aeon UI Theme (*.aeuitheme)",
             Self::Style => "Aeon UI Style (*.aeuistyle)",
             Self::Locale => "Aeon UI Locale (*.aeuiloc)",
+            Self::Template => "Aeon UI Template (*.aeuitemplate)",
+            Self::Flow => "Aeon UI Screen Flow (*.aeuiflow)",
         }
     }
 }
@@ -196,6 +244,21 @@ pub enum UiDesignerHostAction {
     OpenGitDiffDialog,
     /// Computes a text UI asset diff against `HEAD` for `path` and displays it in the Diff pane.
     ComputeFileGitDiff(std::path::PathBuf),
+    /// Opens an OS file picker to import an external UI design, PSD, SVG, keyframe, or AEVS file.
+    ImportUiAssetDialog(UiAssetImportKind),
+    /// Directly imports `path` using the specified [`UiAssetImportKind`] importer.
+    ImportUiAssetPath {
+        /// Target importer category.
+        kind: UiAssetImportKind,
+        /// Source file path on disk.
+        path: std::path::PathBuf,
+    },
+    /// Opens an OS save dialog exporting the active `.aeuiloc` table as CSV/PO/XLIFF.
+    LocaleExchangeExportDialog(ae_assets::LocaleExchangeFormat),
+    /// Opens an OS file picker importing a CSV/PO/XLIFF translation table into `.aeuiloc`.
+    LocaleExchangeImportDialog(ae_assets::LocaleExchangeFormat),
+    /// Scans project UI assets for cross-file reference usage and orphan diagnostics.
+    ScanUiAssetUsage,
 }
 
 /// Editable text input buffers backing UI Designer binding, locale, mock VM, and override forms.
