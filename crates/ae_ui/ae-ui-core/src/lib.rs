@@ -6,6 +6,7 @@
 //! `layout_solver`, `trace`, `contract`, `reflection`) with zero GPU, windowing, or widget
 //! implementation dependencies.
 
+pub mod accessibility;
 pub mod alpha_mask;
 pub mod color_management;
 pub mod contract;
@@ -25,6 +26,9 @@ pub mod vector;
 pub mod virtual_list;
 pub mod world_anchor;
 
+pub use accessibility::{
+    MAX_TEXT_SCALE, MIN_TEXT_SCALE, UiAccessibilitySettings, UiColorBlindMode, mul_mat3_mat3_rows,
+};
 pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
 pub use color_management::{
     DEFAULT_HDR_PAPER_WHITE_NITS, PQ_MAX_NITS, SCRGB_REF_WHITE_NITS, UiColorGamut, UiColorSpace,
