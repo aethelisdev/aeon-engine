@@ -9,6 +9,9 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
+use super::data_tokens_tab::{
+    UI_DESIGNER_TAG_LOGIC_TAB_DATA, emit_data_tokens_body, emit_data_tokens_controls,
+};
 use super::designer_audit::label_text;
 use super::types::UiDesignerState;
 use crate::ui::panel_layout::PanelId;
@@ -95,6 +98,22 @@ fn logic_header_style() -> Style {
         .padding_insets(Insets::new(3.0, 8.0, 3.0, 8.0))
         .background(Color::rgba(0.082, 0.090, 0.114, 0.98))
         .border(1.0, Color::rgba(0.16, 0.19, 0.26, 0.85))
+}
+
+fn emit_validation_pill(
+    bar: &mut UiScope<'_>,
+    pill_name: &'static str,
+    text_name: &'static str,
+    ok: bool,
+    ok_label: &'static str,
+    err_label: &'static str,
+) {
+    bar.status_pill(
+        pill_name,
+        text_name,
+        if ok { ok_label } else { err_label },
+        status_color(ok),
+    );
 }
 
 #[must_use]
@@ -217,15 +236,13 @@ fn emit_sm_controls(
             .tooltip("Remove selected transition edge"),
     )
     .on_click(|| remove_selected_edge(graph, notifier));
-    bar.status_pill(
+    emit_validation_pill(
+        bar,
         "UiSmCompilePill",
         "UiSmCompileText",
-        if graph.compile().is_ok() {
-            "Compiled OK"
-        } else {
-            "Compile Err"
-        },
-        status_color(graph.compile().is_ok()),
+        graph.compile().is_ok(),
+        "Compiled OK",
+        "Compile Err",
     );
 }
 
@@ -370,15 +387,13 @@ fn emit_ag_controls(
             .tooltip("Append a ToggleVisible action onto selected rule"),
     )
     .on_click(|| append_toggle_action(world, selected, editor, notifier));
-    bar.status_pill(
+    emit_validation_pill(
+        bar,
         "UiAgValidPill",
         "UiAgValidText",
-        if editor.validate().is_ok() {
-            "Valid .aeuiaction"
-        } else {
-            "Invalid"
-        },
-        status_color(editor.validate().is_ok()),
+        editor.validate().is_ok(),
+        "Valid .aeuiaction",
+        "Invalid",
     );
 }
 
@@ -537,6 +552,15 @@ fn emit_logic_header(
         state.active_logic_tab = UiLogicEditorTab::ActionGraph;
         notifier.tag_redraw(PanelId::UiDesigner);
     });
+    bar.add(
+        ToolbarButton::new("Tokens")
+            .active(state.active_logic_tab == UiLogicEditorTab::DataAndTokens)
+            .tag(UI_DESIGNER_TAG_LOGIC_TAB_DATA),
+    )
+    .on_click(|| {
+        state.active_logic_tab = UiLogicEditorTab::DataAndTokens;
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
     bar.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
     match state.active_logic_tab {
         UiLogicEditorTab::StateMachine => {
@@ -547,6 +571,13 @@ fn emit_logic_header(
             world,
             selected,
             &mut state.action_graph_editor,
+            notifier,
+        ),
+        UiLogicEditorTab::DataAndTokens => emit_data_tokens_controls(
+            bar,
+            selected,
+            &mut state.binding_editor,
+            &mut state.theme_loc_editor,
             notifier,
         ),
     }
@@ -569,6 +600,12 @@ fn emit_logic_panel_inner(
         UiLogicEditorTab::ActionGraph => {
             emit_ag_tab_body(panel, &mut state.action_graph_editor, notifier)
         }
+        UiLogicEditorTab::DataAndTokens => emit_data_tokens_body(
+            panel,
+            &mut state.binding_editor,
+            &mut state.theme_loc_editor,
+            notifier,
+        ),
     }
 }
 

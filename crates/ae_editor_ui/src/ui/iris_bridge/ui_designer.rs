@@ -8,6 +8,7 @@
 
 pub mod anim_timeline;
 pub mod canvas;
+pub mod data_tokens_tab;
 pub mod designer_audit;
 pub mod layout_actions;
 pub mod logic_editors;
@@ -30,6 +31,11 @@ pub use anim_timeline::{
     UI_DESIGNER_TAG_ANIM_PLAY, UI_DESIGNER_TAG_ANIM_RULER, UI_DESIGNER_TAG_ANIM_SCRUBBER,
     UI_DESIGNER_TAG_ANIM_STOP, UI_DESIGNER_TAG_ANIM_TOGGLE_BTN, UI_DESIGNER_TAG_ANIM_WRAP,
     make_anim_key_tag, make_anim_track_tag,
+};
+pub use data_tokens_tab::{
+    UI_DESIGNER_TAG_BIND_ADD, UI_DESIGNER_TAG_BIND_CONV, UI_DESIGNER_TAG_BIND_DEL,
+    UI_DESIGNER_TAG_BIND_MODE, UI_DESIGNER_TAG_LOC_ADD_SAMPLE, UI_DESIGNER_TAG_LOGIC_TAB_DATA,
+    UI_DESIGNER_TAG_THEME_CYCLE, make_bind_row_tag,
 };
 pub use designer_audit::{
     UI_DESIGNER_TAG_AUDIT_PANEL, UI_DESIGNER_TAG_AUDIT_SCROLL, UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN,
