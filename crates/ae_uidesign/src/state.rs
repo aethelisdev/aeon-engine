@@ -8,13 +8,41 @@ use crate::editors::{
     UiActionGraphEditorState, UiAnimEditorState, UiBindingEditorState, UiStateMachineGraph,
     UiThemeLocEditorState,
 };
+use crate::layout_ops::UiResizeHandle;
 use crate::preview::{
     MockViewModelPreview, UiFlowPrototypeState, UiTemplateCatalogState, UiTextDiffReport,
 };
+use crate::snapping::SnapGuideLine;
 use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
 use ae_ecs::{Entity, World};
-use ae_plugin_api::UiElement;
+use ae_plugin_api::{UiElement, UiRect, UiRenderTransform};
 use std::collections::BTreeSet;
+
+/// Active perimeter resize handle drag session capturing the pre-drag [`UiElement`] for Undo/Redo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiResizeDragState {
+    /// Selected entity currently being resized.
+    pub entity: Entity,
+    /// Active perimeter resize handle being dragged.
+    pub handle: UiResizeHandle,
+    /// Snapshot of [`UiElement`] at drag start used for relative delta solving and Undo/Redo.
+    pub initial_element: UiElement,
+    /// Parent canvas bounds at drag start.
+    pub parent_rect: UiRect,
+}
+
+/// Active rotation handle drag session capturing the pre-drag [`UiRenderTransform`] for Undo/Redo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiRotateDragState {
+    /// Selected entity currently being rotated.
+    pub entity: Entity,
+    /// Snapshot of [`UiRenderTransform`] at drag start used for Undo/Redo diffs.
+    pub initial_transform: UiRenderTransform,
+    /// Selection bounding-box center in virtual canvas coordinates.
+    pub center: [f32; 2],
+    /// Initial handle angle in degrees relative to `center`.
+    pub start_angle_deg: f32,
+}
 
 /// Active sub-tab selected inside the visual logic editors bottom dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -81,6 +109,8 @@ pub struct UiDesignerState {
     pub show_outliner: bool,
     /// Whether graduated canvas ruler bars are displayed.
     pub show_rulers: bool,
+    /// Whether `Alt`-held distance measurement arrows are currently displayed.
+    pub show_alt_measure_arrows: bool,
     /// Whether smart edge/center snapping guides are active while dragging.
     pub smart_snap_enabled: bool,
     /// Snap attraction threshold in virtual canvas pixels.
@@ -99,6 +129,12 @@ pub struct UiDesignerState {
     pub locked_entities: BTreeSet<Entity>,
     /// Active single- or multi-element dragging state.
     pub drag_state: Option<UiDragState>,
+    /// Active 8-point perimeter resize handle drag session.
+    pub resize_drag: Option<UiResizeDragState>,
+    /// Active rotation handle drag session.
+    pub rotate_drag: Option<UiRotateDragState>,
+    /// Live magnetic alignment guide lines emitted while dragging with smart snap enabled.
+    pub active_snap_guides: Vec<SnapGuideLine>,
 }
 
 impl Default for UiDesignerState {
@@ -128,6 +164,7 @@ impl Default for UiDesignerState {
             show_grid: true,
             show_outliner: true,
             show_rulers: true,
+            show_alt_measure_arrows: false,
             smart_snap_enabled: true,
             smart_snap_threshold: 6.0,
             nine_slice_drag: None,
@@ -137,6 +174,9 @@ impl Default for UiDesignerState {
             outliner_search: String::new(),
             locked_entities: BTreeSet::new(),
             drag_state: None,
+            resize_drag: None,
+            rotate_drag: None,
+            active_snap_guides: Vec::new(),
         }
     }
 }

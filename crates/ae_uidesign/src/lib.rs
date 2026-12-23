@@ -74,7 +74,10 @@ pub use snapping::{
     compute_ruler_ticks, compute_smart_snap,
 };
 pub use spawning::spawn_ui_element;
-pub use state::{UiDesignerContext, UiDesignerState, UiLogicEditorTab, capture_drag_start};
+pub use state::{
+    UiDesignerContext, UiDesignerState, UiLogicEditorTab, UiResizeDragState, UiRotateDragState,
+    capture_drag_start,
+};
 pub use types::{CanvasAspectRatio, UiDesignerAction, UiDragState, UiElementType};
 pub use wcag::{
     DEFAULT_CANVAS_BACKDROP_RGB, DEFAULT_MIN_TOUCH_TARGET_PX, UiA11yIssue, UiA11yIssueKind,
