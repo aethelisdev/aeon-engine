@@ -63,9 +63,14 @@ pub use reflection::{
     UiWidgetStateEnvelope, get_prop_from_table, set_prop_in_table,
 };
 pub use rich_text::{
-    FittedRichTextResult, ParsedRichText, RichTextLinkSpan, RichTextSegment, RichTextStyleState,
-    UiTextOptions, UiTextOverflowMode, apply_pseudo_localization, measure_and_fit_rich_text,
-    parse_rich_text,
+    ArcLengthPath, BreakOpportunity, ColorEmojiFormat, EmojiTextSegment, FittedRichTextResult,
+    InlineWidgetSpan, ParsedRichText, PathSample, RichTextLinkSpan, RichTextSegment,
+    RichTextStyleState, RubyAnnotation, RubyPairLayout, TextOnPathPlacement, UiOpenTypeFeatureSet,
+    UiOpenTypeFeatureTag, UiTextOptions, UiTextOverflowMode, UiWritingMode, VerticalGlyphPlacement,
+    apply_pseudo_localization, classify_emoji_runs, compute_break_opportunities, is_cjk_ideograph,
+    is_color_emoji_codepoint, is_line_end_prohibited, is_line_start_prohibited, is_thai_char,
+    layout_ruby_pair, layout_vertical_text, measure_and_fit_rich_text, parse_rich_text,
+    wrap_text_uax14,
 };
 pub use split_screen::{
     UiPlayerViewport, UiSplitScreenLayout, compute_split_screen_viewports, resolve_canvas_viewport,
