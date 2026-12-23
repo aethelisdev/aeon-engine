@@ -7,6 +7,8 @@
 
 pub mod design_import;
 pub mod io;
+pub mod loc_pipeline;
+pub mod locale_override;
 pub mod psd_import;
 pub mod svg_import;
 pub mod vector_anim_import;
@@ -23,6 +25,11 @@ pub use io::{
     load_ui_theme, load_ui_tree, save_ui_locale_table, save_ui_style_sheet, save_ui_template,
     save_ui_theme, save_ui_tree,
 };
+pub use loc_pipeline::{
+    LocaleExchangeFormat, export_locale_csv, export_locale_po, export_locale_xliff,
+    import_locale_csv, import_locale_po, import_locale_xliff,
+};
+pub use locale_override::{LocaleAssetOverride, LocaleAssetOverrideTable};
 pub use psd_import::{ImportedPsdTree, import_psd_bytes, import_psd_file};
 pub use svg_import::{
     ImportedSvgCanvas, MAX_SVG_IMPORT_SHAPES, import_svg_file, import_svg_to_vector_canvas,
