@@ -45,6 +45,19 @@ pub struct UiRotateDragState {
     pub start_angle_deg: f32,
 }
 
+/// Active pivot handle drag session preserving visual bounds via `set_pivot_keep_rect`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiPivotDragState {
+    /// Selected entity whose pivot is being dragged.
+    pub entity: Entity,
+    /// Snapshot of [`UiElement`] at drag start used for Undo/Redo diffs.
+    pub initial_element: UiElement,
+    /// Parent canvas bounds at drag start.
+    pub parent_rect: UiRect,
+    /// Element visual rectangle at drag start in virtual canvas coordinates.
+    pub visual_rect: UiRect,
+}
+
 /// Active sub-tab selected inside the visual logic editors bottom dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UiLogicEditorTab {
@@ -137,6 +150,8 @@ pub struct UiDesignerState {
     pub nine_slice_pan: [f32; 2],
     /// Reference texture dimensions `[width, height]` backing the 9-slice border editor.
     pub nine_slice_texture_size: [f32; 2],
+    /// Registered Iris external texture slot backing the live 9-slice preview quad, if available.
+    pub nine_slice_texture_id: Option<u64>,
     /// Case-insensitive filter string applied inside the UI Outliner.
     pub outliner_search: String,
     /// Entities locked against canvas selection dragging in the UI Designer.
@@ -147,6 +162,8 @@ pub struct UiDesignerState {
     pub resize_drag: Option<UiResizeDragState>,
     /// Active rotation handle drag session.
     pub rotate_drag: Option<UiRotateDragState>,
+    /// Active pivot handle drag session.
+    pub pivot_drag: Option<UiPivotDragState>,
     /// Live magnetic alignment guide lines emitted while dragging with smart snap enabled.
     pub active_snap_guides: Vec<SnapGuideLine>,
     /// Whether the CPU overdraw heatmap grid overlay is drawn on the virtual canvas.
@@ -194,11 +211,13 @@ impl Default for UiDesignerState {
             nine_slice_zoom: 1.0,
             nine_slice_pan: [0.0, 0.0],
             nine_slice_texture_size: [64.0, 64.0],
+            nine_slice_texture_id: None,
             outliner_search: String::new(),
             locked_entities: BTreeSet::new(),
             drag_state: None,
             resize_drag: None,
             rotate_drag: None,
+            pivot_drag: None,
             active_snap_guides: Vec::new(),
             show_overdraw_heatmap: false,
             sizing_mode_preview: UiSizingMode::Fixed(160.0),
