@@ -78,6 +78,12 @@ impl VfsProvider for PrefixedWorldVfs {
         self.inner.read_aligned_by_guid(guid)
     }
 
+    fn entry_guid(&self, virtual_path: &str) -> Option<AssetGuid> {
+        self.inner
+            .entry_guid(&self.prefixed(virtual_path))
+            .or_else(|| self.inner.entry_guid(virtual_path))
+    }
+
     fn list_entries(&self) -> Vec<String> {
         self.inner.list_entries()
     }

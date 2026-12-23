@@ -52,6 +52,14 @@ pub trait VfsProvider: Send + Sync {
         Err(WorldIoError::EntryNotFound(format!("AssetGuid {guid}")))
     }
 
+    /// Optionally returns the archived [`AssetGuid`] associated with `virtual_path`.
+    ///
+    /// Indexed archive providers (`.aepak`) return the authoritative table GUID (preserving
+    /// custom `.aemeta` GUIDs); unindexed disk providers return `None`.
+    fn entry_guid(&self, _virtual_path: &str) -> Option<AssetGuid> {
+        None
+    }
+
     /// Lists normalized virtual paths exposed by this provider.
     fn list_entries(&self) -> Vec<String>;
 }
@@ -243,6 +251,10 @@ impl VfsProvider for PakMemoryVfsProvider {
         self.read_toc_entry_aligned(entry)
     }
 
+    fn entry_guid(&self, virtual_path: &str) -> Option<AssetGuid> {
+        self.index.get_by_path(virtual_path).map(|e| e.guid)
+    }
+
     fn list_entries(&self) -> Vec<String> {
         self.index
             .entries
@@ -326,6 +338,10 @@ impl VfsProvider for PakFileVfsProvider {
         self.read_toc_entry_aligned(entry)
     }
 
+    fn entry_guid(&self, virtual_path: &str) -> Option<AssetGuid> {
+        self.index.get_by_path(virtual_path).map(|e| e.guid)
+    }
+
     fn list_entries(&self) -> Vec<String> {
         self.index
             .entries
@@ -404,6 +420,10 @@ impl VfsProvider for CompositeVfs {
         Err(WorldIoError::EntryNotFound(format!("AssetGuid {guid}")))
     }
 
+    fn entry_guid(&self, virtual_path: &str) -> Option<AssetGuid> {
+        self.mounts.iter().find_map(|m| m.entry_guid(virtual_path))
+    }
+
     fn list_entries(&self) -> Vec<String> {
         let mut unique = BTreeSet::new();
         for mount in &self.mounts {
@@ -464,7 +484,7 @@ mod tests {
                 .expect("read override"),
             b"disk-override"
         );
-        // Missing on disk resolves  from pak by path and GUID
+        // Missing on disk resolves from pak by path and GUID
         assert_eq!(
             composite
                 .read_bytes("scenes/intro.aeworld")
