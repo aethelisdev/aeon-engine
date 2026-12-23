@@ -217,3 +217,14 @@ fn test_live_debugger_reports_dirty_style_cpu_hit_test_binding_and_events() {
     assert!(debugger.style_traces.is_empty());
     assert_eq!(debugger.cpu_profiler.recorded_entity_count(), 0);
 }
+
+#[test]
+fn test_default_ui_widget_registry_contains_builtin_atomic_and_composite_widgets() {
+    let reg = ae_ui::default_ui_widget_registry();
+    let types = reg.registered_types();
+    assert!(types.contains(&"UiPanel"));
+    assert!(types.contains(&"UiSpinBox"));
+    assert!(types.contains(&"UiColorPicker"));
+    assert!(types.contains(&"UiVirtualList"));
+    assert!(std::ptr::eq(reg, ae_ui::default_ui_widget_registry()));
+}

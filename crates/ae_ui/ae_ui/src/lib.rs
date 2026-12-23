@@ -56,7 +56,7 @@ pub use runtime_overlay::{
 };
 pub use runtime_ui_input::RuntimeUiInputState;
 pub use runtime_ui_pass::{
-    RuntimeUiRenderTarget, UnifiedRuntimeUiPass, ui_hdr_for_format,
+    RuntimeUiRenderTarget, UnifiedRuntimeUiPass, default_ui_widget_registry, ui_hdr_for_format,
     ui_quality_tier_from_render_flags, world_has_ui_canvas,
 };
 pub use unified_renderer::{
@@ -80,12 +80,13 @@ pub mod prelude {
         UiDyslexiaFontProfile, UiFeedbackEvent, UiFeedbackQueue, UiHeadingLevel,
         UiInputDeviceFamily, UiInputGlyphSet, UiLayoutSolver, UiLiveAnnouncement,
         UiLiveRegionPoliteness, UiLiveRegionQueue, UiOpenTypeFeatureSet, UiOpenTypeFeatureTag,
-        UiPropertyValue, UiQualityFallbackTable, UiQualityProfile, UiQualityTier,
-        UiResolvedWidgetStyle, UiSemanticRole, UiSemantics, UiShortcutBinding, UiShortcutChord,
-        UiShortcutConflict, UiShortcutManager, UiShortcutModifiers, UiSwitchScanMode,
-        UiSwitchScanner, UiTextEditState, UiTextMeasurer, UiTtsBackend, UiVirtualListController,
-        UiWidget, UiWidgetContext, UiWidgetRegistry, UiWritingMode, classify_emoji_runs,
-        compute_break_opportunities, layout_ruby_pair, layout_vertical_text, wrap_text_uax14,
+        UiPropertyDescriptor, UiPropertyValue, UiQualityFallbackTable, UiQualityProfile,
+        UiQualityTier, UiResolvedWidgetStyle, UiSemanticRole, UiSemantics, UiShortcutBinding,
+        UiShortcutChord, UiShortcutConflict, UiShortcutManager, UiShortcutModifiers,
+        UiSwitchScanMode, UiSwitchScanner, UiTextEditState, UiTextMeasurer, UiTtsBackend,
+        UiVirtualListController, UiWidget, UiWidgetContext, UiWidgetRegistry, UiWritingMode,
+        classify_emoji_runs, compute_break_opportunities, layout_ruby_pair, layout_vertical_text,
+        wrap_text_uax14,
     };
     pub use ae_ui_flow::{
         LocalPlayerId, UiActionEvent, UiActionGraphAsset, UiActionGraphExecutor, UiActionRouter,

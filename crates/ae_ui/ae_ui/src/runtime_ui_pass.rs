@@ -7,6 +7,7 @@
 //! standalone `ae_runtime` and editor Play viewport (`ae_editor_app`).
 
 use crate::accesskit_bridge::{AccessKitSyncSpec, UiAccessKitBridge};
+use crate::live_debugger::UiDebuggerState;
 use crate::runtime_ui_input::RuntimeUiInputState;
 use crate::unified_renderer::{
     PassSplitError, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderReport, UiRenderTargetSpec,
@@ -16,15 +17,28 @@ use ae_ecs::{Entity, World};
 use ae_plugin_api::{AssetGuid, UiCanvas, UiLayoutDirection, UiParticleEmitter};
 use ae_ui_core::{
     CpuAlphaHitMaskRegistry, MonospaceMockTextMeasurer, SafeAreaInsets, SolvedCanvasLayout,
-    UiAccessibilitySettings, UiDyslexiaFontProfile, UiHdrConfig, UiLayoutSolveContext,
-    UiLayoutSolver, UiLiveRegionPoliteness, UiLiveRegionQueue, UiParticlePool, UiPlayerViewport,
-    UiQualityFallbackTable, UiQualityTier, UiSplitScreenLayout, UiSwitchScanMode, UiSwitchScanner,
-    UiTtsBackend, UiWidgetRegistry,
+    UiAccessibilitySettings, UiDirtyTracker, UiDyslexiaFontProfile, UiHdrConfig,
+    UiLayoutSolveContext, UiLayoutSolver, UiLiveRegionPoliteness, UiLiveRegionQueue,
+    UiParticlePool, UiPlayerViewport, UiQualityFallbackTable, UiQualityTier, UiSplitScreenLayout,
+    UiSwitchScanMode, UiSwitchScanner, UiTtsBackend, UiWidgetCostPhase, UiWidgetRegistry,
 };
 use ae_ui_flow::{UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter};
-use ae_ui_reactive::{UiDrawStreamContext, build_resolved_draw_stream};
+use ae_ui_reactive::{
+    BindingDiagnostic, UiDrawStreamContext, UiStyleEngine, build_resolved_draw_stream,
+};
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::time::Instant;
+
+/// Returns the shared process-wide [`UiWidgetRegistry`] populated with all built-in widgets.
+pub fn default_ui_widget_registry() -> &'static UiWidgetRegistry {
+    static REGISTRY: OnceLock<UiWidgetRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut reg = UiWidgetRegistry::new();
+        ae_ui_widgets::register_atomic_widgets(&mut reg);
+        reg
+    })
+}
 
 /// Maps basic render quality flags into a deterministic [`UiQualityTier`].
 #[must_use]
@@ -107,18 +121,23 @@ pub struct UnifiedRuntimeUiPass {
     particle_pools: BTreeMap<Entity, UiParticlePool>,
     last_step_instant: Option<Instant>,
     last_report: Option<UiRenderReport>,
+    dirty_tracker: UiDirtyTracker,
+    debugger: UiDebuggerState,
+    debugger_capture_enabled: bool,
 }
 
 impl UnifiedRuntimeUiPass {
     /// Allocates persistent GPU pipelines, glyph atlases, and reusable layout/a11y state.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let mut widget_registry = UiWidgetRegistry::new();
+        ae_ui_widgets::register_atomic_widgets(&mut widget_registry);
         Self {
             renderer: UnifiedUiRenderer::new(device, queue),
             layout_solver: UiLayoutSolver::new(),
             text_measurer: MonospaceMockTextMeasurer::default(),
             quality_table: UiQualityFallbackTable::default(),
-            widget_registry: UiWidgetRegistry::new(),
+            widget_registry,
             accesskit_bridge: UiAccessKitBridge::new(),
             live_regions: UiLiveRegionQueue::new(),
             live_region_nodes: BTreeMap::new(),
@@ -134,7 +153,68 @@ impl UnifiedRuntimeUiPass {
             particle_pools: BTreeMap::new(),
             last_step_instant: None,
             last_report: None,
+            dirty_tracker: UiDirtyTracker::new(),
+            debugger: UiDebuggerState::new(),
+            debugger_capture_enabled: false,
         }
+    }
+
+    /// Borrows the registered [`UiWidgetRegistry`] populated with all built-in widgets.
+    #[must_use]
+    pub const fn widget_registry(&self) -> &UiWidgetRegistry {
+        &self.widget_registry
+    }
+
+    /// Enables or disables per-frame debugger telemetry capture (dirty, CPU phases, hit probes).
+    pub fn set_debugger_capture_enabled(&mut self, enabled: bool) {
+        self.debugger_capture_enabled = enabled;
+        self.debugger.enabled = enabled;
+    }
+
+    /// Borrows the live runtime [`UiDebuggerState`] snapshot.
+    #[must_use]
+    pub const fn debugger(&self) -> &UiDebuggerState {
+        &self.debugger
+    }
+
+    /// Streams stylesheet cascade provenance and reactive binding diagnostics from the host's
+    /// authoritative [`UiStyleEngine`] and [`UiBindingEngine`](ae_ui_reactive::UiBindingEngine).
+    pub fn sync_runtime_diagnostics(
+        &mut self,
+        world: &World,
+        style_engine: &UiStyleEngine,
+        binding_diagnostics: &[BindingDiagnostic],
+    ) {
+        if !self.debugger_capture_enabled {
+            return;
+        }
+        let mut all_entities = Vec::new();
+        for &(_, _, canvas_ent, _) in &self.canvas_order {
+            if let Some(layout) = self.input_state.layout_for(canvas_ent) {
+                all_entities.extend_from_slice(layout.ordered_entities());
+            }
+        }
+        let _ = world;
+        self.debugger
+            .record_style_traces(style_engine, &all_entities);
+        self.debugger
+            .set_binding_diagnostics(binding_diagnostics.to_vec());
+    }
+
+    /// Copies captured telemetry into an editor panel's [`UiDebuggerState`] while preserving
+    /// panel-owned user toggle flags (`enabled`, `show_hit_test_overlay`).
+    pub fn sync_debugger_into(&self, dst: &mut UiDebuggerState) {
+        dst.inspector_trace = self.debugger.inspector_trace.clone();
+        dst.cpu_profiler = self.debugger.cpu_profiler.clone();
+        dst.style_traces = self.debugger.style_traces.clone();
+        dst.binding_diagnostics = self.debugger.binding_diagnostics.clone();
+        dst.recent_events = self.debugger.recent_events.clone();
+        dst.selected_entity = self.debugger.selected_entity;
+    }
+
+    /// Mutably borrows the runtime dirty-invalidation tracker used by live debugger snapshots.
+    pub fn dirty_tracker_mut(&mut self) -> &mut UiDirtyTracker {
+        &mut self.dirty_tracker
     }
 
     /// Borrows the underlying [`UnifiedUiRenderer`] for texture registration or diagnostics.
@@ -291,6 +371,7 @@ impl UnifiedRuntimeUiPass {
         screen_pos: [f32; 2],
         kind: ae_ui_flow::UiEventKind,
     ) -> Option<(Entity, ae_ui_flow::UiEventTrace)> {
+        let t0 = Instant::now();
         let res = self.input_state.dispatch_pointer_event(
             world,
             &self.canvas_order,
@@ -298,6 +379,22 @@ impl UnifiedRuntimeUiPass {
             screen_pos,
             kind,
         );
+        let dispatch_elapsed = t0.elapsed();
+        if self.debugger_capture_enabled {
+            if let Some(&(_, _, canvas_ent, _)) = self.canvas_order.last()
+                && let Some(layout) = self.input_state.layout_for(canvas_ent)
+            {
+                let _ = self.debugger.pick_at(world, layout, screen_pos);
+            }
+            if let Some((ent, trace)) = &res {
+                self.debugger.push_event_trace(trace.clone());
+                self.debugger.cpu_profiler.record_phase_duration(
+                    *ent,
+                    UiWidgetCostPhase::EventDispatch,
+                    dispatch_elapsed,
+                );
+            }
+        }
         if matches!(kind, ae_ui_flow::UiEventKind::PointerDown { .. })
             && let Some((ent, _)) = &res
         {
@@ -383,6 +480,9 @@ impl UnifiedRuntimeUiPass {
 
         self.snapshot.clear();
         self.last_a11y_update = None;
+        if self.debugger_capture_enabled {
+            self.debugger.cpu_profiler.reset_frame();
+        }
         for idx in 0..self.canvas_order.len() {
             let (_, _, entity, canvas) = self.canvas_order[idx];
             let (viewport_rect, vp_safe_area, projection) = self
@@ -399,7 +499,9 @@ impl UnifiedRuntimeUiPass {
                 },
                 text_measurer: &self.text_measurer,
             };
+            let layout_t0 = Instant::now();
             let layout = self.layout_solver.solve_canvas(world, entity, &solve_ctx);
+            let layout_elapsed = layout_t0.elapsed();
             self.step_canvas_particles(
                 world,
                 &layout,
@@ -420,7 +522,12 @@ impl UnifiedRuntimeUiPass {
             if !pool_refs.is_empty() {
                 stream_ctx.particle_pools = Some(&pool_refs);
             }
+            let emit_t0 = Instant::now();
             let stream = build_resolved_draw_stream(world, &layout, &stream_ctx);
+            let emit_elapsed = emit_t0.elapsed();
+            if self.debugger_capture_enabled {
+                self.record_canvas_debug_samples(&layout, layout_elapsed, emit_elapsed);
+            }
             self.input_state.store_layout(entity, layout);
             if stream.items.is_empty() {
                 continue;
@@ -456,6 +563,26 @@ impl UnifiedRuntimeUiPass {
         )?;
         self.last_report = Some(report);
         Ok(Some(report))
+    }
+
+    fn record_canvas_debug_samples(
+        &mut self,
+        layout: &SolvedCanvasLayout,
+        layout_elapsed: std::time::Duration,
+        emit_elapsed: std::time::Duration,
+    ) {
+        let entities = layout.ordered_entities();
+        self.debugger
+            .record_dirty_snapshot(&self.dirty_tracker, entities);
+        let n = entities.len().max(1) as f64;
+        let per_node_layout_us = (layout_elapsed.as_secs_f64() * 1_000_000.0) / n;
+        let per_node_emit_us = (emit_elapsed.as_secs_f64() * 1_000_000.0) / n;
+        for &ent in entities {
+            self.debugger
+                .record_cpu_us(ent, UiWidgetCostPhase::Layout, per_node_layout_us);
+            self.debugger
+                .record_cpu_us(ent, UiWidgetCostPhase::DrawEmit, per_node_emit_us);
+        }
     }
 
     fn sync_accessibility_and_switch(

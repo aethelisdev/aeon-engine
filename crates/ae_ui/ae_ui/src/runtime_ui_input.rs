@@ -159,6 +159,12 @@ impl RuntimeUiInputState {
         std::mem::take(&mut self.pending_events)
     }
 
+    /// Returns the retained [`SolvedCanvasLayout`] for `canvas_entity`, if solved last frame.
+    #[must_use]
+    pub fn layout_for(&self, canvas_entity: Entity) -> Option<&SolvedCanvasLayout> {
+        self.last_layouts.get(&canvas_entity)
+    }
+
     /// Returns the most recent DOM propagation audit trail emitted by [`Self::dispatch_pointer_event`].
     #[must_use]
     pub const fn last_event_trace(&self) -> Option<&UiEventTrace> {
