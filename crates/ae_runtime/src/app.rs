@@ -324,6 +324,14 @@ impl RuntimeSession {
             is_2d_mode: prepared.is_2d,
         };
 
+        let sz = self.window.inner_size();
+        let sc = self.window.scale_factor().max(1e-4) as f32;
+        let _ = self.sim.ui_runtime.sync_pass_layer_and_anchors(
+            &mut self.core.world,
+            self.hud_overlay.unified_ui_mut(),
+            self.render.camera.build_view_projection_matrix().into(),
+            ae_plugin_api::UiRect::new(0.0, 0.0, sz.width as f32 / sc, sz.height as f32 / sc),
+        );
         if let Some(&a11y) = self
             .core
             .resources
