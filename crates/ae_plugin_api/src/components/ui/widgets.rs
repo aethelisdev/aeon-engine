@@ -18,6 +18,10 @@ pub enum UiSliceMode {
     NineSlice,
     /// Repeats texture tiles across the element bounds.
     Tile,
+    /// Analytical radial 360-degree wedge sweep using `slice_border[0]` as normalized fill fraction
+    /// (`[0.0, 1.0]`; `<= 0.0` defaults to `1.0`), `slice_border[1]` as origin (`0..=3` =
+    /// Top/Right/Bottom/Left), and `slice_border[2] > 0.5` for counter-clockwise sweep.
+    Radial360,
 }
 
 /// Horizontal text alignment options for typography labels.
@@ -152,6 +156,9 @@ pub struct UiText {
     /// Extended outline, shadow offset/softness, and MSDF underlay effects.
     #[serde(default)]
     pub effects: UiTextEffects,
+    /// Enables markup-safe 1.5x Pseudo-Localization expansion for overflow verification.
+    #[serde(default)]
+    pub pseudo_localization: bool,
 }
 
 impl Default for UiText {
@@ -163,6 +170,7 @@ impl Default for UiText {
             alignment: UiTextAlignment::Left,
             shadow_color: Some([0.0, 0.0, 0.0, 0.6]),
             effects: UiTextEffects::default(),
+            pseudo_localization: false,
         }
     }
 }
@@ -177,6 +185,7 @@ impl UiText {
             alignment: UiTextAlignment::Left,
             shadow_color: Some([0.0, 0.0, 0.0, 0.6]),
             effects: UiTextEffects::default(),
+            pseudo_localization: false,
         }
     }
 
