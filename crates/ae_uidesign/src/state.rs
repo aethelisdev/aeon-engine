@@ -109,8 +109,6 @@ pub struct UiDesignerState {
     pub show_outliner: bool,
     /// Whether graduated canvas ruler bars are displayed.
     pub show_rulers: bool,
-    /// Whether `Alt`-held distance measurement arrows are currently displayed.
-    pub show_alt_measure_arrows: bool,
     /// Whether smart edge/center snapping guides are active while dragging.
     pub smart_snap_enabled: bool,
     /// Snap attraction threshold in virtual canvas pixels.
@@ -164,7 +162,6 @@ impl Default for UiDesignerState {
             show_grid: true,
             show_outliner: true,
             show_rulers: true,
-            show_alt_measure_arrows: false,
             smart_snap_enabled: true,
             smart_snap_threshold: 6.0,
             nine_slice_drag: None,

@@ -287,7 +287,6 @@ impl EditorSession {
             budget: script_budget,
             inspected_script_data: self.scripting.inspected_script_data.as_ref(),
         };
-        ui.ui_designer_state.show_alt_measure_arrows = self.core.input.is_alt_pressed();
         if let Some(ent) = selected_ent
             && let Ok(img) = self.core.world.get_copied::<ae_plugin_api::UiImage>(ent)
             && let Some(sprite_id) = img.sprite_id

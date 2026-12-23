@@ -62,7 +62,6 @@ struct DragEmitCtx<'a> {
     smart_snap_enabled: bool,
     smart_snap_threshold: f32,
     show_rulers: bool,
-    show_alt_measure_arrows: bool,
     show_anchor_guides: bool,
     active_breakpoint: Option<ae_uidesign::UiBreakpointPreset>,
     show_safe_area_guides: bool,
@@ -409,13 +408,7 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
         },
     );
     draw_smart_snap_guides(pz, ctx.active_snap_guides);
-    draw_alt_measure_arrows(
-        pz,
-        ctx.world,
-        ctx.selected,
-        pz.transform().virtual_size,
-        ctx.show_alt_measure_arrows,
-    );
+    draw_alt_measure_arrows(pz, ctx.world, ctx.selected, pz.transform().virtual_size);
     draw_canvas_rulers(
         pz,
         pz.transform().virtual_size,
@@ -508,7 +501,6 @@ pub fn build_designer_canvas(
             smart_snap_enabled: state.smart_snap_enabled,
             smart_snap_threshold: state.smart_snap_threshold,
             show_rulers: state.show_rulers,
-            show_alt_measure_arrows: state.show_alt_measure_arrows,
             show_anchor_guides: state.show_anchor_guides,
             active_breakpoint: state.active_breakpoint,
             show_safe_area_guides: state.show_safe_area_guides,

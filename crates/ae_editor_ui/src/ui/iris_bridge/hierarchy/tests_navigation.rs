@@ -169,6 +169,7 @@ fn test_hierarchy_tree_multi_selection_ctrl_and_shift() {
     tree.dispatch_event(&UiEvent::ModifiersChanged {
         ctrl_held: true,
         shift_held: false,
+        alt_held: false,
     });
     tree.event_state.frame_clicked_tag = Some(make_row_tag(2));
     super::panel::build_hierarchy_panel(
@@ -193,6 +194,7 @@ fn test_hierarchy_tree_multi_selection_ctrl_and_shift() {
     tree.dispatch_event(&UiEvent::ModifiersChanged {
         ctrl_held: false,
         shift_held: false,
+        alt_held: false,
     });
     tree.event_state.frame_clicked_tag = Some(make_row_tag(0));
     super::panel::build_hierarchy_panel(
@@ -209,6 +211,7 @@ fn test_hierarchy_tree_multi_selection_ctrl_and_shift() {
     tree.dispatch_event(&UiEvent::ModifiersChanged {
         ctrl_held: false,
         shift_held: true,
+        alt_held: false,
     });
     tree.event_state.frame_clicked_tag = Some(make_row_tag(2));
     super::panel::build_hierarchy_panel(
@@ -291,6 +294,7 @@ fn test_hierarchy_declarative_row_selection_dispatch() {
     tree.dispatch_event(&UiEvent::ModifiersChanged {
         ctrl_held: true,
         shift_held: false,
+        alt_held: false,
     });
     tree.event_state.frame_clicked_tag = Some(make_row_tag(1));
 

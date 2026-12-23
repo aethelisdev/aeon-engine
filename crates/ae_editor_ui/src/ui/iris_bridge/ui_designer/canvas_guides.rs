@@ -190,9 +190,8 @@ pub fn draw_alt_measure_arrows(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     virtual_size: Size,
-    show_alt: bool,
 ) {
-    if !show_alt {
+    if !pz.modifiers().alt {
         return;
     }
     selected
