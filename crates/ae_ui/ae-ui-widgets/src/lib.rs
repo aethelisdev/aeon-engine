@@ -50,9 +50,10 @@ pub use composite_color_picker::{
     sync_color_picker_from_child, sync_color_picker_to_subtree,
 };
 pub use composite_container_subtrees::{
-    UiScrollBarSubtree, UiScrollViewSubtree, UiSplitterSubtree, UiToastSubtree,
+    ScrollInertiaStep, UiScrollBarSubtree, UiScrollViewSubtree, UiSplitterSubtree, UiToastSubtree,
     spawn_scrollbar_subtree, spawn_scrollview_subtree, spawn_splitter_subtree, spawn_toast_subtree,
-    step_toast_lifetime, sync_scrollbar_subtree, sync_scrollview_subtree, sync_splitter_subtree,
+    step_scrollview_inertia, step_toast_lifetime, sync_scrollbar_subtree, sync_scrollview_subtree,
+    sync_splitter_subtree,
 };
 pub use composite_data_subtrees::{
     UiTableSubtree, UiTreeViewSubtree, UiVirtualListSubtree, UiVirtualListSyncStats,

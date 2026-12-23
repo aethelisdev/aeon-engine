@@ -10,6 +10,7 @@ use ae_plugin_api::{
     UiScrollView, UiScrollVisibility, UiSplitter, UiSplitterOrientation, UiText, UiToast,
 };
 use ae_ui_core::dirty::{DirtyReason, UiDirtyTracker};
+use ae_ui_core::input_feel::{ScrollAxisState, ScrollFeelConfig, ScrollStepOutcome};
 use ae_ui_flow::layers::{LocalPlayerId, UiLayerKind, UiLayerStack};
 use ae_ui_reactive::style::UiStyleRef;
 use serde::{Deserialize, Serialize};
@@ -278,6 +279,54 @@ pub fn sync_scrollview_subtree(
         );
     }
     true
+}
+
+/// Descriptor bundling per-frame parameters for [`step_scrollview_inertia`].
+#[derive(Debug, Clone, Copy)]
+pub struct ScrollInertiaStep<'a> {
+    /// Inertial decay, rubber-band, snap, and pull-to-refresh parameters.
+    pub config: &'a ScrollFeelConfig,
+    /// Fixed or variable frame delta time in seconds.
+    pub dt_sec: f32,
+    /// Optional sorted snap anchor offsets in logical pixels.
+    pub snap_anchors: &'a [f32],
+    /// When `true`, suppresses inertial coasting and snaps immediately.
+    pub reduce_motion: bool,
+}
+
+/// Steps inertial, rubber-band, snap, and pull-to-refresh scrolling on a [`UiScrollView`] entity's
+/// vertical axis and synchronizes the clamped offset onto its subtree.
+pub fn step_scrollview_inertia(
+    world: &mut World,
+    entity: Entity,
+    scroll_state: &mut ScrollAxisState,
+    params: &ScrollInertiaStep<'_>,
+    dirty: Option<&mut UiDirtyTracker>,
+) -> ScrollStepOutcome {
+    if let Ok(sv) = world.get_mut::<UiScrollView>(entity) {
+        scroll_state.set_max_scroll(sv.max_scroll_offset()[1]);
+    }
+    let outcome = scroll_state.step(
+        params.dt_sec,
+        params.config,
+        params.snap_anchors,
+        params.reduce_motion,
+    );
+    if let Ok(sv) = world.get_mut::<UiScrollView>(entity) {
+        let max_y = sv.max_scroll_offset()[1];
+        sv.scroll_offset[1] = if scroll_state.offset.is_finite() {
+            scroll_state.offset.clamp(0.0, max_y)
+        } else {
+            0.0
+        };
+        sv.velocity[1] = if scroll_state.velocity.is_finite() {
+            scroll_state.velocity
+        } else {
+            0.0
+        };
+    }
+    let _ = sync_scrollview_subtree(world, entity, dirty);
+    outcome
 }
 
 /// Spawns `UiSplitter` first pane, handle bar, and second pane with selector classes.
