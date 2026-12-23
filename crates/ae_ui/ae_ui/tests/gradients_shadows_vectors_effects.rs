@@ -71,6 +71,7 @@ fn render_stream(
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::TRANSPARENT),
                 quality_tier: tier,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("prepare_and_render succeeded");

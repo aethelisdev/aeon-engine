@@ -23,6 +23,10 @@ struct PaintUniforms {
     stop_colors: array<vec4<f32>, 8>,
     border_color: vec4<f32>,
     shadow_color: vec4<f32>,
+    gamut_row0: vec4<f32>,
+    gamut_row1: vec4<f32>,
+    gamut_row2: vec4<f32>,
+    hdr_params: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -238,7 +242,7 @@ fn fs_main(in: PaintVertexOut) -> @location(0) vec4<f32> {
         let soft = max(in.sdf_params.w, 0.5);
         let cov = smoothstep(-soft, soft, screen_px_range * sd_true + 0.5);
         let a = in.outline_color.a * cov * mask_cov;
-        return vec4<f32>(in.outline_color.rgb * a, a);
+        return apply_hdr_output(vec4<f32>(in.outline_color.rgb * a, a), u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
     }
 
     // MTSDF crisp glyph fill colored by gradient + optional outline stroke.
@@ -256,18 +260,18 @@ fn fs_main(in: PaintVertexOut) -> @location(0) vec4<f32> {
                 in.outline_color.rgb * in.outline_color.a,
                 in.outline_color.a,
             );
-            return mix(stroke_pm, fill_pm, fill_cov) * outer_cov * mask_cov;
+            return apply_hdr_output(mix(stroke_pm, fill_pm, fill_cov) * outer_cov * mask_cov, u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
         }
-        return fill_pm * fill_cov * mask_cov;
+        return apply_hdr_output(fill_pm * fill_cov * mask_cov, u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
     }
 
     // Hinted bitmap drop shadow preserves explicit shadow tint instead of sampling gradient.
     if (glyph_mode > 0.5) {
         let a = in.outline_color.a * tex_sample.a * mask_cov;
-        return vec4<f32>(in.outline_color.rgb * a, a);
+        return apply_hdr_output(vec4<f32>(in.outline_color.rgb * a, a), u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
     }
 
     // Hinted bitmap alpha mask colored by analytical gradient.
     let a = grad_rgba.a * glyph_alpha * tex_sample.a * mask_cov;
-    return vec4<f32>(grad_rgba.rgb * a, a);
+    return apply_hdr_output(vec4<f32>(grad_rgba.rgb * a, a), u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
 }

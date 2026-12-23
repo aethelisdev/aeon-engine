@@ -25,6 +25,7 @@ pub mod pass_splitter;
 mod pass_splitter_tests;
 pub mod pipeline;
 pub mod renderer;
+pub mod retained_layer;
 pub mod shader_effect;
 mod slice_encoder;
 pub mod text_layout_cache;
@@ -54,6 +55,10 @@ pub use pass_plan::{
 pub use pass_splitter::{PassPlanConfig, UiPlanScratch, build_pass_plan};
 pub use pipeline::{UiPassUniforms, UiPipelineVariant, UiShaderPipelines};
 pub use renderer::{UiRenderTargetSpec, UnifiedUiRenderer};
+pub use retained_layer::{
+    MAX_RETAINED_SURFACES, RetainedLayerCache, UiRetainedLayerPlan, cadence_expired,
+    fingerprint_retained_scope,
+};
 pub use shader_effect::{ShaderEffectHost, UiShaderEffectJob};
 pub use text_layout_cache::{
     DEFAULT_SHAPED_TEXT_CACHE_CAPACITY, ShapedTextCache, ShapedTextCacheStats,

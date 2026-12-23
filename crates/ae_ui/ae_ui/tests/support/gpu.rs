@@ -55,6 +55,15 @@ pub struct OffscreenTarget {
 
 impl OffscreenTarget {
     pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        Self::new_with_format(device, width, height, wgpu::TextureFormat::Rgba8Unorm)
+    }
+
+    pub fn new_with_format(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ae_ui_shared_offscreen_target"),
             size: wgpu::Extent3d {
@@ -65,7 +74,7 @@ impl OffscreenTarget {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -79,7 +88,16 @@ impl OffscreenTarget {
     }
 
     pub fn read_pixels(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<u8> {
-        let unpadded = self.width * 4;
+        self.read_raw_bytes(device, queue, 4)
+    }
+
+    pub fn read_raw_bytes(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bytes_per_pixel: u32,
+    ) -> Vec<u8> {
+        let unpadded = self.width * bytes_per_pixel;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded = unpadded.div_ceil(align) * align;
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
@@ -121,7 +139,7 @@ impl OffscreenTarget {
         assert!(rx.recv().is_ok_and(|r| r.is_ok()));
 
         let mapped = slice.get_mapped_range().expect("mapped staging buffer");
-        let mut pixels = vec![0_u8; (self.width * self.height * 4) as usize];
+        let mut pixels = vec![0_u8; (self.width * self.height * bytes_per_pixel) as usize];
         for row in 0..self.height as usize {
             let s = row * (padded as usize);
             let d = row * (unpadded as usize);

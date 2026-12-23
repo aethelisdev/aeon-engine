@@ -9,6 +9,7 @@
 //! into `Depth24PlusStencil8` push/draw/pop batches.
 
 use ae_plugin_api::{UiMaskShape, UiRect};
+use ae_ui_core::UiHdrConfig;
 use ae_ui_reactive::ResolvedUiClipRect;
 use glam::{Affine2, Mat2, Vec2};
 
@@ -165,9 +166,25 @@ pub(crate) const fn sdf_kind_code(shape: UiMaskShape) -> Option<f32> {
 
 /// Builds a normal color-pass [`UiPassUniforms`] containing up to [`MAX_NESTED_SDF_MASKS`] slots.
 #[must_use]
+/// Packs [`UiHdrConfig`] into GPU uniform gamut rows and `[paper_white_scale, mode, 0, 0]`.
+pub(crate) fn pack_hdr_uniforms(hdr: UiHdrConfig) -> ([[f32; 4]; 3], [f32; 4]) {
+    let cfg = hdr.sanitized();
+    let rows = cfg.srgb_to_target_gamut_rows();
+    (
+        [
+            [rows[0][0], rows[0][1], rows[0][2], 0.0],
+            [rows[1][0], rows[1][1], rows[1][2], 0.0],
+            [rows[2][0], rows[2][1], rows[2][2], 0.0],
+        ],
+        [cfg.paper_white_scale(), cfg.shader_mode_flag(), 0.0, 0.0],
+    )
+}
+
+#[must_use]
 pub(crate) fn build_color_pass_uniforms(
     view_proj: [[f32; 4]; 4],
     sdf_slots: &[SdfMaskSlot],
+    hdr: UiHdrConfig,
 ) -> UiPassUniforms {
     let count = sdf_slots.len().min(MAX_NESTED_SDF_MASKS);
     let mut mask_inv_row0 = [[0.0; 4]; 4];
@@ -186,12 +203,17 @@ pub(crate) fn build_color_pass_uniforms(
         ];
     }
 
+    let (gamut_rows, hdr_params) = pack_hdr_uniforms(hdr);
     UiPassUniforms {
         view_proj,
         mask_inv_row0,
         mask_inv_row1,
         mask_shape,
         mask_meta: [count as f32, 0.0, 0.0, MASK_MODE_COLOR_PASS],
+        gamut_row0: gamut_rows[0],
+        gamut_row1: gamut_rows[1],
+        gamut_row2: gamut_rows[2],
+        hdr_params,
     }
 }
 
@@ -234,6 +256,10 @@ pub(crate) fn build_stencil_mask_uniforms(
         mask_inv_row1,
         mask_shape,
         mask_meta,
+        gamut_row0: [1.0, 0.0, 0.0, 0.0],
+        gamut_row1: [0.0, 1.0, 0.0, 0.0],
+        gamut_row2: [0.0, 0.0, 1.0, 0.0],
+        hdr_params: [1.0, 0.0, 0.0, 0.0],
     }
 }
 

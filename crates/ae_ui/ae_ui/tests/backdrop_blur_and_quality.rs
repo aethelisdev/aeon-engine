@@ -253,6 +253,7 @@ fn shared_downsampled_backdrop_blur_merges_multiple_cards_and_smooths_checkerboa
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
                 quality_tier: UiQualityTier::High,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("shared blur render succeeds");
@@ -342,6 +343,7 @@ fn opaque_panel_between_blur_cards_triggers_second_capture_with_updated_color() 
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
                 quality_tier: UiQualityTier::High,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("two-capture backdrop render succeeds");
@@ -420,6 +422,7 @@ fn low_quality_tier_disables_blur_and_shadows_and_verifies_preload_budgets() {
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
                 quality_tier: UiQualityTier::Low,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("low tier fallback render succeeds");

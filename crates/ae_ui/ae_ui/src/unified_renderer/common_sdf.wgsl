@@ -39,3 +39,47 @@ fn compute_msdf_screen_px_range(uv: vec2<f32>, unit_range: vec2<f32>) -> f32 {
     let screen_tex_size = vec2<f32>(1.0, 1.0) / uv_deriv;
     return max(0.5 * dot(unit_range, screen_tex_size), 1.0);
 }
+
+fn linear_to_pq_channel(normalized_nits: f32) -> f32 {
+    let y = clamp(normalized_nits, 0.0, 1.0);
+    let m1: f32 = 2610.0 / 16384.0;
+    let m2: f32 = (2523.0 / 4096.0) * 128.0;
+    let c1: f32 = 3424.0 / 4096.0;
+    let c2: f32 = (2413.0 / 4096.0) * 32.0;
+    let c3: f32 = (2392.0 / 4096.0) * 32.0;
+    let ym1 = pow(y, m1);
+    return pow((c1 + c2 * ym1) / (1.0 + c3 * ym1), m2);
+}
+
+// Applies wide-gamut primary conversion and HDR paper-white transfer to premultiplied RGBA.
+// Mode 0 = SDR passthrough (exact legacy output), 1 = Linear / scRGB, 2 = ST 2084 PQ.
+fn apply_hdr_output(
+    pm_rgba: vec4<f32>,
+    row0: vec4<f32>,
+    row1: vec4<f32>,
+    row2: vec4<f32>,
+    hdr_params: vec4<f32>,
+) -> vec4<f32> {
+    let mode = hdr_params.y;
+    if (mode < 0.5) {
+        return pm_rgba;
+    }
+    let scale = max(hdr_params.x, 0.0);
+    let rgb = max(pm_rgba.rgb, vec3<f32>(0.0));
+    let gamut_rgb = vec3<f32>(
+        dot(row0.xyz, rgb),
+        dot(row1.xyz, rgb),
+        dot(row2.xyz, rgb),
+    );
+    if (mode < 1.5) {
+        return vec4<f32>(max(gamut_rgb, vec3<f32>(0.0)) * scale, pm_rgba.a);
+    }
+    let a = max(pm_rgba.a, 1e-5);
+    let straight_nits = max(gamut_rgb / a, vec3<f32>(0.0)) * (scale / 10000.0);
+    let pq = vec3<f32>(
+        linear_to_pq_channel(straight_nits.r),
+        linear_to_pq_channel(straight_nits.g),
+        linear_to_pq_channel(straight_nits.b),
+    );
+    return vec4<f32>(pq * pm_rgba.a, pm_rgba.a);
+}

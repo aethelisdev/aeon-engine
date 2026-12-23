@@ -280,6 +280,7 @@ fn golden_v0_sdf_rounded_quad_border_and_registered_texture_pixels() {
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
                 quality_tier: UiQualityTier::Ultra,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("valid pass plan must render cleanly");
@@ -326,6 +327,7 @@ fn golden_v0_sdf_rounded_quad_border_and_registered_texture_pixels() {
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
                 quality_tier: UiQualityTier::Ultra,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("texture replacement re-render succeeds");
@@ -438,6 +440,7 @@ fn golden_v0_unified_z_order_text_inline_icon_clip_and_overlap() {
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
                 quality_tier: UiQualityTier::Ultra,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("text + inline icon + clip render succeeds");
@@ -540,6 +543,7 @@ fn golden_v0_backdrop_filter_pass_split_preserves_prior_pixels_with_load_op_load
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
                 quality_tier: UiQualityTier::Ultra,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("backdrop split pass plan executes cleanly");
@@ -682,6 +686,7 @@ fn golden_v0_world_space_depth_culling_and_negative_nan_resilience() {
                 scale_factor: 1.0,
                 clear_color: None,
                 quality_tier: UiQualityTier::Ultra,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("world-space depth-tested canvases execute cleanly");

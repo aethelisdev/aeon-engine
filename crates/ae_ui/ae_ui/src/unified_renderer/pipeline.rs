@@ -44,6 +44,14 @@ pub struct UiPassUniforms {
     pub mask_shape: [[f32; 4]; 4],
     /// `[active_sdf_count, alpha_threshold, inverted_flag, mode_flag]` (`0` Color, `1` StencilSdf, `2` StencilAlphaTex).
     pub mask_meta: [f32; 4],
+    /// Row 0 of sRGB-to-target gamut conversion matrix (padded to `vec4`).
+    pub gamut_row0: [f32; 4],
+    /// Row 1 of sRGB-to-target gamut conversion matrix (padded to `vec4`).
+    pub gamut_row1: [f32; 4],
+    /// Row 2 of sRGB-to-target gamut conversion matrix (padded to `vec4`).
+    pub gamut_row2: [f32; 4],
+    /// `[paper_white_scale, hdr_mode_flag, 0.0, 0.0]` (`0` SDR, `1` Linear/scRGB, `2` PQ).
+    pub hdr_params: [f32; 4],
 }
 
 /// Caches compiled `wgpu::RenderPipeline` variants per `(TextureFormat, UiPipelineVariant)` pair.

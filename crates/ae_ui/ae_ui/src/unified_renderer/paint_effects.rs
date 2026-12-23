@@ -102,6 +102,14 @@ pub struct UiPaintUniforms {
     pub border_color: [f32; 4],
     /// Shadow/glow tint RGBA for `BoxShadow` and inset shadows.
     pub shadow_color: [f32; 4],
+    /// Row 0 of sRGB-to-target gamut conversion matrix (padded to `vec4`).
+    pub gamut_row0: [f32; 4],
+    /// Row 1 of sRGB-to-target gamut conversion matrix (padded to `vec4`).
+    pub gamut_row1: [f32; 4],
+    /// Row 2 of sRGB-to-target gamut conversion matrix (padded to `vec4`).
+    pub gamut_row2: [f32; 4],
+    /// `[paper_white_scale, hdr_mode_flag, 0.0, 0.0]`.
+    pub hdr_params: [f32; 4],
 }
 
 /// Packed draw command scheduled via `UiPlanStep::PaintBatch`.
@@ -186,6 +194,10 @@ pub(crate) const fn paint_uniform_from_pass(pass: &UiPassUniforms, mode: f32) ->
         stop_colors: [[1.0; 4]; MAX_GRADIENT_STOPS],
         border_color: [0.0; 4],
         shadow_color: [0.0; 4],
+        gamut_row0: pass.gamut_row0,
+        gamut_row1: pass.gamut_row1,
+        gamut_row2: pass.gamut_row2,
+        hdr_params: pass.hdr_params,
     }
 }
 

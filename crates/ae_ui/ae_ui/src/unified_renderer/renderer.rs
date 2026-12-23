@@ -7,7 +7,8 @@
 //! [`build_pass_plan`], and dynamic-capacity GPU buffers so multi-canvas and
 //! `BackdropFilter` UI streams execute in validated `LoadOp::Load` passes.
 
-use ae_ui_core::{UiQualityFallbackTable, UiQualityProfile, UiQualityTier};
+use ae_plugin_api::ExternalTextureId;
+use ae_ui_core::{UiHdrConfig, UiQualityFallbackTable, UiQualityProfile, UiQualityTier};
 
 use super::backdrop_blur::UiBackdropBlurHost;
 use super::frame_snapshot::UiFrameSnapshot;
@@ -25,6 +26,7 @@ use super::pipeline::{
     StencilSurface, UiPassUniforms, UiPipelineVariant, UiShaderPipelines, align_up,
     create_gpu_buffer, create_stencil_surface, create_uniform_bind_group,
 };
+use super::retained_layer::{RetainedEvalSpec, RetainedLayerCache};
 use super::shader_effect::{ShaderEffectExec, ShaderEffectHost};
 use super::slice_encoder::{
     SliceEncodeContext, SliceExecTarget, encode_single_slice, resolve_step_target,
@@ -53,6 +55,8 @@ pub struct UiRenderTargetSpec<'a> {
     pub clear_color: Option<wgpu::Color>,
     /// Runtime fidelity tier governing backdrop blur, shadows, and effect fallbacks.
     pub quality_tier: UiQualityTier,
+    /// HDR paper-white nits and wide-gamut linear blending configuration.
+    pub hdr: UiHdrConfig,
 }
 
 /// Persistent GPU resources and CPU plan scratch buffers driving unified in-game UI rendering.
@@ -62,12 +66,14 @@ pub struct UnifiedUiRenderer {
     glyph_cache: UiGlyphAtlasCache,
     backdrop_blur: UiBackdropBlurHost,
     layer_composite: LayerCompositeHost,
+    retained_cache: RetainedLayerCache,
     paint_effects: PaintEffectsHost,
     shader_effect: ShaderEffectHost,
     quality_table: UiQualityFallbackTable,
     scratch: UiPlanScratch,
     plan: UiPassPlan,
     layer_cleared: Vec<bool>,
+    skip_steps: Vec<bool>,
     stencil_surface: Option<StencilSurface>,
     stencil_extent: [u32; 2],
     vertex_buffer: wgpu::Buffer,
@@ -141,6 +147,8 @@ impl UnifiedUiRenderer {
         let backdrop_blur = UiBackdropBlurHost::new(device, pipelines.texture_bind_group_layout());
         let layer_composite =
             LayerCompositeHost::new(device, pipelines.texture_bind_group_layout());
+        let retained_cache =
+            RetainedLayerCache::new(device, pipelines.texture_bind_group_layout().clone());
         let paint_effects = PaintEffectsHost::new(device, pipelines.texture_bind_group_layout());
         let shader_effect = ShaderEffectHost::new(device, pipelines.texture_bind_group_layout());
 
@@ -150,12 +158,14 @@ impl UnifiedUiRenderer {
             glyph_cache,
             backdrop_blur,
             layer_composite,
+            retained_cache,
             paint_effects,
             shader_effect,
             quality_table: UiQualityFallbackTable::default(),
             scratch: UiPlanScratch::default(),
             plan: UiPassPlan::default(),
             layer_cleared: Vec::with_capacity(8),
+            skip_steps: Vec::with_capacity(16),
             stencil_surface: None,
             stencil_extent: [0, 0],
             vertex_buffer,
@@ -196,6 +206,33 @@ impl UnifiedUiRenderer {
     ) -> u32 {
         self.textures
             .register_texture_view(device, external_id, view, extent)
+    }
+
+    /// Type-safe wrapper binding an external `3D` preview or video frame texture.
+    pub fn register_external_surface(
+        &mut self,
+        device: &wgpu::Device,
+        id: ExternalTextureId,
+        view: &wgpu::TextureView,
+        extent: [u32; 2],
+    ) -> u32 {
+        self.textures
+            .register_external_surface(device, id, view, extent)
+    }
+
+    /// Unregisters an external render-target handle and recycles its dense GPU slot.
+    pub fn unregister_external_surface(
+        &mut self,
+        device: &wgpu::Device,
+        id: ExternalTextureId,
+    ) -> bool {
+        self.textures.unregister_external_surface(device, id)
+    }
+
+    /// Returns the number of cached offscreen `UiRetainedLayer` surfaces currently retained.
+    #[must_use]
+    pub fn retained_cache_count(&self) -> usize {
+        self.retained_cache.cached_count()
     }
 
     /// Loads additional TrueType/OpenType font bytes into the embedded text shaper.
@@ -261,11 +298,23 @@ impl UnifiedUiRenderer {
                 scale_factor: target.scale_factor,
                 clear_first_pass: target.clear_color.is_some(),
                 quality_profile,
+                hdr: target.hdr.sanitized(),
             },
             &mut self.plan,
         );
         self.glyph_cache.flush_atlas_if_dirty(queue);
         self.prepare_sub_hosts(device, queue, &target, quality_profile);
+        self.retained_cache.evaluate_and_prepare(
+            device,
+            RetainedEvalSpec {
+                color_format: target.color_format,
+                target_size: self.plan.target_size,
+                plans: &self.plan.retained_layers,
+                total_steps: self.plan.steps.len(),
+            },
+            &mut self.skip_steps,
+            &mut self.plan.report,
+        );
         PassSplitValidator::validate(&self.plan)?;
         self.upload_buffers(device, queue);
         self.layer_cleared.clear();
@@ -426,6 +475,9 @@ impl UnifiedUiRenderer {
         let mut main_cleared = false;
         let mut stencil_cleared = false;
         for step_idx in 0..self.plan.steps.len() {
+            if self.skip_steps.get(step_idx).copied().unwrap_or(false) {
+                continue;
+            }
             match self.plan.steps[step_idx] {
                 UiPlanStep::DrawSlice(slice_idx) => self.encode_slice_step(
                     encoder,
@@ -476,6 +528,7 @@ impl UnifiedUiRenderer {
         let Some((dst_view, dst_clear)) = resolve_step_target(
             slice.target_layer_id,
             &self.layer_composite,
+            &self.retained_cache,
             &mut self.layer_cleared,
             target.color_view,
             target.clear_color,
@@ -551,12 +604,17 @@ impl UnifiedUiRenderer {
         let Some((dst_view, dst_clear)) = resolve_step_target(
             job.dst_layer_id,
             &self.layer_composite,
+            &self.retained_cache,
             &mut self.layer_cleared,
             target.color_view,
             target.clear_color,
             main_cleared,
         ) else {
             return;
+        };
+        let override_src_bg = match job.source {
+            UiCompositeSource::IsolatedLayer(id) => self.retained_cache.bind_group_for_layer(id),
+            UiCompositeSource::BackdropCapture(_) => None,
         };
         self.layer_composite.execute_job(
             encoder,
@@ -569,6 +627,7 @@ impl UnifiedUiRenderer {
                 backdrop_blur: &self.backdrop_blur,
                 mask_bg: self.textures.bind_group(job.mask_texture_slot),
                 stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
+                override_src_bg,
             },
         );
     }
@@ -587,6 +646,7 @@ impl UnifiedUiRenderer {
         let Some((dst_view, dst_clear)) = resolve_step_target(
             first.target_layer_id,
             &self.layer_composite,
+            &self.retained_cache,
             &mut self.layer_cleared,
             target.color_view,
             target.clear_color,
@@ -619,12 +679,17 @@ impl UnifiedUiRenderer {
         main_cleared: &mut bool,
     ) {
         let job = self.plan.shader_effect_jobs[job_idx];
-        let Some(src_bg) = self.layer_composite.layer_bind_group(job.source_layer_id) else {
+        let Some(src_bg) = self
+            .retained_cache
+            .bind_group_for_layer(job.source_layer_id)
+            .or_else(|| self.layer_composite.layer_bind_group(job.source_layer_id))
+        else {
             return;
         };
         let Some((dst_view, dst_clear)) = resolve_step_target(
             job.dst_layer_id,
             &self.layer_composite,
+            &self.retained_cache,
             &mut self.layer_cleared,
             target.color_view,
             target.clear_color,

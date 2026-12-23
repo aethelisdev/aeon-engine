@@ -7,8 +7,8 @@
 //! each layer's local pivot, nested SDF (`MAX_NESTED_SDF_MASKS = 4`) + hardware `stencil_ref`
 //! clipping, isolated intermediate layer planning, and `LoadOp::Load` pass splitting.
 
-use ae_plugin_api::UiRect;
-use ae_ui_core::UiQualityProfile;
+use ae_plugin_api::{UiRect, UiRenderTransform};
+use ae_ui_core::{UiHdrConfig, UiQualityProfile};
 use ae_ui_reactive::{
     ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle,
 };
@@ -29,6 +29,9 @@ use super::mask_stack::{
     matrix_has_rotation_or_skew,
 };
 use super::pass_plan::{UiDrawBatch, UiPassPlan, UiVertex};
+use super::retained_layer::{
+    UiRetainedLayerPlan, find_matching_retained_pop, fingerprint_retained_scope,
+};
 use super::texture_registry::{UiTextureFrameSnapshot, WHITE_TEXTURE_INDEX};
 
 /// Scratch vectors reused across pass-plan builds to avoid per-frame allocations.
@@ -54,6 +57,8 @@ pub struct PassPlanConfig {
     pub clear_first_pass: bool,
     /// Active UI quality profile governing `BackdropBlur`, filters, shadows, and isolated layers.
     pub quality_profile: UiQualityProfile,
+    /// HDR paper-white and wide-gamut configuration folded into draw uniforms and cache keys.
+    pub hdr: UiHdrConfig,
 }
 
 /// Compiles all canvases in `snapshot` into a unified, Z-ordered [`UiPassPlan`].
@@ -89,6 +94,7 @@ pub fn build_pass_plan(
             glyph_cache.as_deref_mut(),
             scratch,
             config.quality_profile,
+            config.hdr,
             out_plan,
         );
     }
@@ -115,6 +121,7 @@ pub(crate) struct StreamBuildContext<'a, 'g> {
     pub scratch: &'a mut UiPlanScratch,
     pub out_plan: &'a mut UiPassPlan,
     pub quality_profile: UiQualityProfile,
+    pub hdr: UiHdrConfig,
     pub active_slice_start: usize,
     pub active_layer_id: Option<usize>,
     pub active_slice_uses_stencil: bool,
@@ -133,6 +140,7 @@ fn compile_canvas_stream(
     glyph_cache: Option<&mut UiGlyphAtlasCache>,
     scratch: &mut UiPlanScratch,
     quality_profile: UiQualityProfile,
+    hdr: UiHdrConfig,
     out_plan: &mut UiPassPlan,
 ) {
     if spec.stream.items.is_empty() {
@@ -156,6 +164,7 @@ fn compile_canvas_stream(
         scratch,
         out_plan,
         quality_profile,
+        hdr,
         active_slice_start,
         active_layer_id: None,
         active_slice_uses_stencil: false,
@@ -168,9 +177,7 @@ fn compile_canvas_stream(
         next_trigger_backdrop_capture: None,
     };
 
-    for item in &spec.stream.items {
-        process_draw_item(item, &mut ctx);
-    }
+    compile_item_range(&spec.stream.items, 0, spec.stream.items.len(), &mut ctx);
     while !ctx.scratch.clip_stack.is_empty() {
         pop_clip_mask(&mut ctx);
     }
@@ -178,6 +185,61 @@ fn compile_canvas_stream(
         pop_layer_frame(&mut ctx);
     }
     flush_pass_slice(&mut ctx);
+}
+
+fn compile_item_range(
+    items: &[ResolvedUiDrawItem],
+    start: usize,
+    end: usize,
+    ctx: &mut StreamBuildContext<'_, '_>,
+) {
+    let mut idx = start;
+    while idx < end {
+        let item = &items[idx];
+        if let ResolvedUiDrawItem::PushRetainedLayer {
+            node_bits,
+            cache_key,
+            bounds,
+            force_dirty,
+            render_every_n_frames,
+        } = item
+        {
+            let pop_idx = find_matching_retained_pop(items, idx).min(end);
+            let inner_end = pop_idx;
+            let (parent_xform, parent_alpha) = current_layer_xform_alpha(ctx);
+            let digest = fingerprint_retained_scope(
+                *cache_key,
+                *bounds,
+                parent_xform,
+                parent_alpha,
+                ctx.out_plan.scale_factor,
+                ctx.hdr,
+                &items[idx + 1..inner_end],
+            );
+            flush_pass_slice(ctx);
+            let render_step_start = ctx.out_plan.steps.len();
+            push_layer_frame(&UiRenderTransform::default(), 1.0, *bounds, true, &[], ctx);
+            let layer_id = ctx.active_layer_id;
+            compile_item_range(items, idx + 1, inner_end, ctx);
+            flush_pass_slice(ctx);
+            let render_step_end = ctx.out_plan.steps.len();
+            pop_layer_frame(ctx);
+            if let Some(lid) = layer_id {
+                ctx.out_plan.retained_layers.push(UiRetainedLayerPlan {
+                    entity_bits: *node_bits,
+                    layer_id: lid,
+                    digest,
+                    force_dirty: *force_dirty,
+                    render_every_n_frames: *render_every_n_frames,
+                    render_step_range: render_step_start..render_step_end,
+                });
+            }
+            idx = pop_idx.saturating_add(1);
+            continue;
+        }
+        process_draw_item(item, ctx);
+        idx += 1;
+    }
 }
 
 fn process_draw_item(item: &ResolvedUiDrawItem, ctx: &mut StreamBuildContext<'_, '_>) {
@@ -235,6 +297,26 @@ fn process_draw_item(item: &ResolvedUiDrawItem, ctx: &mut StreamBuildContext<'_,
             super::paint_plan_ops::push_shader_effect_frame(*bounds, *effect, ctx)
         }
         ResolvedUiDrawItem::PopShaderEffect => super::paint_plan_ops::pop_shader_effect_frame(ctx),
+        ResolvedUiDrawItem::RenderTargetSurface {
+            rect,
+            uv,
+            texture_id,
+            tint,
+            corner_radius,
+            ..
+        } => emit_quad_item(
+            &ResolvedUiQuad {
+                rect: *rect,
+                uv: *uv,
+                color: *tint,
+                border_color: [0.0; 4],
+                border_width: 0.0,
+                corner_radius: *corner_radius,
+                texture_id: Some(*texture_id),
+            },
+            ctx,
+        ),
+        ResolvedUiDrawItem::PushRetainedLayer { .. } | ResolvedUiDrawItem::PopRetainedLayer => {}
     }
 }
 

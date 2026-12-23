@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use ae_plugin_api::ExternalTextureId;
+
 /// Dense texture slot reserved for solid/SDF untextured UI quads (`1x1` white RGBA8).
 pub const WHITE_TEXTURE_INDEX: u32 = 0;
 
@@ -71,6 +73,7 @@ pub struct UiTextureRegistry {
     sampler: wgpu::Sampler,
     bind_group_layout: wgpu::BindGroupLayout,
     slots: Vec<GpuTextureBinding>,
+    free_slots: Vec<u32>,
     id_to_entry: BTreeMap<u64, UiTextureEntry>,
 }
 
@@ -127,6 +130,7 @@ impl UiTextureRegistry {
             sampler,
             bind_group_layout,
             slots,
+            free_slots: Vec::new(),
             id_to_entry: BTreeMap::new(),
         }
     }
@@ -162,7 +166,7 @@ impl UiTextureRegistry {
     }
 
     /// Registers or replaces an external texture view keyed by `external_id`, returning its dense
-    /// `u32` GPU slot (`>= 2`).
+    /// `u32` GPU slot (`>= 3`), recycling previously unregistered slots when available.
     pub fn register_texture_view(
         &mut self,
         device: &wgpu::Device,
@@ -182,12 +186,22 @@ impl UiTextureRegistry {
             };
             return idx;
         }
-        let idx = u32::try_from(self.slots.len()).unwrap_or(WHITE_TEXTURE_INDEX);
-        self.slots.push(GpuTextureBinding {
-            _texture: None,
-            bind_group: bg,
-            extent: safe_extent,
-        });
+        let idx = if let Some(reused) = self.free_slots.pop() {
+            self.slots[reused as usize] = GpuTextureBinding {
+                _texture: None,
+                bind_group: bg,
+                extent: safe_extent,
+            };
+            reused
+        } else {
+            let next = u32::try_from(self.slots.len()).unwrap_or(WHITE_TEXTURE_INDEX);
+            self.slots.push(GpuTextureBinding {
+                _texture: None,
+                bind_group: bg,
+                extent: safe_extent,
+            });
+            next
+        };
         self.id_to_entry.insert(
             external_id,
             UiTextureEntry {
@@ -196,6 +210,50 @@ impl UiTextureRegistry {
             },
         );
         idx
+    }
+
+    /// Type-safe wrapper registering an externally owned render-target surface (`3D` preview/video).
+    pub fn register_external_surface(
+        &mut self,
+        device: &wgpu::Device,
+        id: ExternalTextureId,
+        view: &wgpu::TextureView,
+        extent: [u32; 2],
+    ) -> u32 {
+        self.register_texture_view(device, id.0, view, extent)
+    }
+
+    /// Unregisters an externally owned texture handle and returns its dense slot to the free list.
+    ///
+    /// Returns `true` if the handle was registered and released.
+    pub fn unregister_external_surface(
+        &mut self,
+        device: &wgpu::Device,
+        id: ExternalTextureId,
+    ) -> bool {
+        let Some(entry) = self.id_to_entry.remove(&id.0) else {
+            return false;
+        };
+        if (entry.index as usize) >= 3 && (entry.index as usize) < self.slots.len() {
+            let stub_view = self.slots[WHITE_TEXTURE_INDEX as usize]
+                ._texture
+                .as_ref()
+                .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+            if let Some(view) = stub_view {
+                self.slots[entry.index as usize] = GpuTextureBinding {
+                    _texture: None,
+                    bind_group: make_texture_bind_group(
+                        device,
+                        &self.bind_group_layout,
+                        &view,
+                        &self.sampler,
+                    ),
+                    extent: [1, 1],
+                };
+            }
+            self.free_slots.push(entry.index);
+        }
+        true
     }
 
     /// Creates and registers an owned RGBA8 GPU texture from raw pixel bytes (`4 * width * height`).

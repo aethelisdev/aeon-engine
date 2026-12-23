@@ -10,6 +10,7 @@ use super::layer_composite::LayerCompositeHost;
 use super::mask_stack::UiStencilBatchOp;
 use super::pass_plan::{UiDrawBatch, UiPassPlan, UiPassSlice};
 use super::pipeline::{StencilSurface, UiPipelineVariant, UiShaderPipelines};
+use super::retained_layer::RetainedLayerCache;
 use super::texture_registry::UiTextureRegistry;
 
 /// Borrowed GPU resources used while encoding a single [`UiPassSlice`].
@@ -44,10 +45,11 @@ struct BatchBindCache {
     binding: Option<(Option<usize>, u32)>,
 }
 
-/// Resolves destination view and first-use clear color for either a pooled layer or main target.
+/// Resolves destination view and first-use clear color for a retained layer, pooled layer, or main target.
 pub(super) fn resolve_step_target<'a>(
     layer_id: Option<usize>,
     layer_composite: &'a LayerCompositeHost,
+    retained_cache: &'a RetainedLayerCache,
     layer_cleared: &mut [bool],
     main_view: &'a wgpu::TextureView,
     main_clear: Option<wgpu::Color>,
@@ -59,8 +61,9 @@ pub(super) fn resolve_step_target<'a>(
             if let Some(flag) = layer_cleared.get_mut(id) {
                 *flag = true;
             }
-            layer_composite
-                .layer_view(id)
+            retained_cache
+                .view_for_layer(id)
+                .or_else(|| layer_composite.layer_view(id))
                 .map(|v| (v, first.then_some(wgpu::Color::TRANSPARENT)))
         }
         None => {

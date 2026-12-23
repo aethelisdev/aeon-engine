@@ -206,6 +206,7 @@ fn render_stream(
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
                 quality_tier,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("pass plan validates and renders");

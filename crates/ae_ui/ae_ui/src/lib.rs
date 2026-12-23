@@ -40,12 +40,13 @@ pub use pause_menu::InGamePauseState;
 pub use play_digest::{compute_play_hud_digest, hud_text_tag};
 pub use runtime_overlay::{OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
 pub use unified_renderer::{
-    AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator, PassPlanConfig, PassSplitError,
-    PassSplitValidator, ShapedTextCache, ShapedTextCacheStats, TextRunShapeSpec,
-    UiCanvasProjection, UiDrawBatch, UiFrameCanvasPacket, UiFrameSnapshot, UiGlyphAtlasCache,
-    UiGlyphCacheConfig, UiGlyphCacheStats, UiGlyphRenderMode, UiPassPlan, UiPassSlice,
-    UiRenderReport, UiRenderTargetSpec, UiTextureEntry, UiTextureFrameSnapshot, UiTextureRegistry,
-    UiVertex, UnifiedUiRenderer, build_pass_plan, select_glyph_render_mode,
+    AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator, MAX_RETAINED_SURFACES,
+    PassPlanConfig, PassSplitError, PassSplitValidator, RetainedLayerCache, ShapedTextCache,
+    ShapedTextCacheStats, TextRunShapeSpec, UiCanvasProjection, UiDrawBatch, UiFrameCanvasPacket,
+    UiFrameSnapshot, UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats, UiGlyphRenderMode,
+    UiPassPlan, UiPassSlice, UiRenderReport, UiRenderTargetSpec, UiRetainedLayerPlan,
+    UiTextureEntry, UiTextureFrameSnapshot, UiTextureRegistry, UiVertex, UnifiedUiRenderer,
+    build_pass_plan, select_glyph_render_mode,
 };
 
 /// Convenient common imports for headless and GPU runtime UI development with Aeon Engine.

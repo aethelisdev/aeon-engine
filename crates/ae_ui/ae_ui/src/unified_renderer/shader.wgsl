@@ -7,6 +7,10 @@ struct UiPassUniforms {
     mask_inv_row1: array<vec4<f32>, 4>,
     mask_shape: array<vec4<f32>, 4>,
     mask_meta: vec4<f32>,
+    gamut_row0: vec4<f32>,
+    gamut_row1: vec4<f32>,
+    gamut_row2: vec4<f32>,
+    hdr_params: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -153,5 +157,12 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     if (mask_cov <= 0.001) {
         discard;
     }
-    return shade_ui_fragment(in, tex_sample) * mask_cov;
+    let shaded = shade_ui_fragment(in, tex_sample) * mask_cov;
+    return apply_hdr_output(
+        shaded,
+        u_pass.gamut_row0,
+        u_pass.gamut_row1,
+        u_pass.gamut_row2,
+        u_pass.hdr_params,
+    );
 }

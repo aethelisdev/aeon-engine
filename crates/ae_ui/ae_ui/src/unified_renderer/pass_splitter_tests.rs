@@ -78,6 +78,7 @@ fn pass_splitter_isolates_backdrop_filter_with_load_op_load_and_clips_nested_rec
             scale_factor: 1.0,
             clear_first_pass: true,
             quality_profile: UiQualityProfile::default_for(UiQualityTier::Ultra),
+            hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
         },
         &mut plan,
     );
@@ -162,6 +163,7 @@ fn consecutive_unoccluded_blur_panels_share_single_capture_while_opaque_blocker_
             scale_factor: 1.0,
             clear_first_pass: true,
             quality_profile: UiQualityProfile::default_for(UiQualityTier::High),
+            hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
         },
         &mut plan,
     );
@@ -210,6 +212,7 @@ fn low_quality_tier_disables_all_backdrop_blurs_and_keeps_single_pass() {
             scale_factor: 1.0,
             clear_first_pass: true,
             quality_profile: UiQualityProfile::default_for(UiQualityTier::Low),
+            hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
         },
         &mut plan,
     );
@@ -270,6 +273,7 @@ fn pass_splitter_culls_zero_area_clip_and_validator_rejects_malformed_plan() {
             scale_factor: 1.0,
             clear_first_pass: true,
             quality_profile: UiQualityProfile::default_for(UiQualityTier::Ultra),
+            hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
         },
         &mut plan,
     );
@@ -284,6 +288,10 @@ fn pass_splitter_culls_zero_area_clip_and_validator_rejects_malformed_plan() {
         mask_inv_row1: [[0.0; 4]; 4],
         mask_shape: [[0.0; 4]; 4],
         mask_meta: [0.0; 4],
+        gamut_row0: [1.0, 0.0, 0.0, 0.0],
+        gamut_row1: [0.0, 1.0, 0.0, 0.0],
+        gamut_row2: [0.0, 0.0, 1.0, 0.0],
+        hdr_params: [1.0, 0.0, 0.0, 0.0],
     });
     plan.indices.extend_from_slice(&[0, 1, 2]);
     plan.batches.push(UiDrawBatch {

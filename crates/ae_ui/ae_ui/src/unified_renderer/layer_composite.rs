@@ -121,6 +121,8 @@ pub struct LayerCompositeExec<'a> {
     pub mask_bg: &'a wgpu::BindGroup,
     /// Optional `Depth24PlusStencil8` view used when `job.dst_stencil_ref` is `Some(_)`.
     pub stencil_view: Option<&'a wgpu::TextureView>,
+    /// Optional cached `UiRetainedLayer` bind group overriding `layer_surfaces[id]`.
+    pub override_src_bg: Option<&'a wgpu::BindGroup>,
 }
 
 struct CompositePassSpec<'a> {
@@ -352,10 +354,14 @@ impl LayerCompositeHost {
         let mask_bg = exec.mask_bg;
         let src_bg = match exec.job.source {
             UiCompositeSource::IsolatedLayer(id) => {
-                let Some(surface) = self.layer_surfaces.get(id) else {
-                    return;
-                };
-                &surface.bind_group
+                if let Some(ov) = exec.override_src_bg {
+                    ov
+                } else {
+                    let Some(surface) = self.layer_surfaces.get(id) else {
+                        return;
+                    };
+                    &surface.bind_group
+                }
             }
             UiCompositeSource::BackdropCapture(cap_id) => {
                 let Some(bg) = exec.backdrop_blur.capture_bind_group(cap_id) else {

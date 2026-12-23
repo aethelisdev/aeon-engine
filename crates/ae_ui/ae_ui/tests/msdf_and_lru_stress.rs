@@ -207,6 +207,7 @@ fn render_overlay(
                 scale_factor: 1.0,
                 clear_color: Some(wgpu::Color::BLACK),
                 quality_tier: UiQualityTier::Ultra,
+                hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
             },
         )
         .expect("render succeeds cleanly");
@@ -393,6 +394,7 @@ fn rotated_and_world_space_small_text_route_to_msdf_and_hit_layout_cache() {
                     scale_factor: 1.0,
                     clear_color: Some(wgpu::Color::BLACK),
                     quality_tier: UiQualityTier::Ultra,
+                    hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
                 },
             )
             .expect("rotated + world render succeeds");

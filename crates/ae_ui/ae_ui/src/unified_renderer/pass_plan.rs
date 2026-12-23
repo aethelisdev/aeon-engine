@@ -13,6 +13,7 @@ use super::layer_composite::{UiCompositeSource, UiLayerCompositeJob};
 use super::mask_stack::UiStencilBatchOp;
 use super::paint_effects::{PaintVertex, UiPaintDraw, UiPaintUniforms};
 use super::pipeline::UiPassUniforms;
+use super::retained_layer::UiRetainedLayerPlan;
 use super::shader_effect::UiShaderEffectJob;
 use ae_plugin_api::UiRect;
 use bytemuck::{Pod, Zeroable};
@@ -169,6 +170,10 @@ pub struct UiRenderReport {
     pub vector_triangle_count: usize,
     /// Number of isolated `UiShaderEffect` post-process passes scheduled.
     pub shader_effect_count: usize,
+    /// Number of `UiRetainedLayer` scopes served from cached offscreen surfaces.
+    pub retained_cache_hits: usize,
+    /// Number of `UiRetainedLayer` scopes re-rasterized into offscreen cache surfaces.
+    pub retained_cache_misses: usize,
 }
 
 /// Reusable planned GPU frame containing vertices, indices, uniforms, slices, and composite jobs.
@@ -196,6 +201,8 @@ pub struct UiPassPlan {
     pub paint_draws: Vec<UiPaintDraw>,
     /// Ordered parametric GPU shader effect jobs.
     pub shader_effect_jobs: Vec<UiShaderEffectJob>,
+    /// Retained offscreen layer plans evaluated against `RetainedLayerCache`.
+    pub retained_layers: Vec<UiRetainedLayerPlan>,
     /// Interleaved frame execution schedule of render slices and layer composites.
     pub steps: Vec<UiPlanStep>,
     /// Number of pooled isolated offscreen surfaces referenced by slices and composite jobs.
@@ -226,6 +233,7 @@ impl UiPassPlan {
         self.paint_uniforms.clear();
         self.paint_draws.clear();
         self.shader_effect_jobs.clear();
+        self.retained_layers.clear();
         self.steps.clear();
         self.isolated_layer_count = 0;
         self.backdrop_captures.clear();
@@ -398,6 +406,21 @@ impl PassSplitValidator {
                 });
             }
         }
+        for retained in &plan.retained_layers {
+            if retained.layer_id >= plan.isolated_layer_count {
+                return Err(PassSplitError::IsolatedLayerOutOfBounds {
+                    layer_index: retained.layer_id,
+                    layer_count: plan.isolated_layer_count,
+                });
+            }
+            if retained.render_step_range.start > retained.render_step_range.end
+                || retained.render_step_range.end > plan.steps.len()
+            {
+                return Err(PassSplitError::StepReferenceOutOfBounds {
+                    step_index: retained.render_step_range.start,
+                });
+            }
+        }
         for (step_index, step) in plan.steps.iter().enumerate() {
             match *step {
                 UiPlanStep::DrawSlice(id) if id >= plan.slices.len() => {
@@ -433,6 +456,21 @@ impl PassSplitValidator {
                 return Err(PassSplitError::IsolatedLayerOutOfBounds {
                     layer_index: dst,
                     layer_count: plan.isolated_layer_count,
+                });
+            }
+        }
+        for retained in &plan.retained_layers {
+            if retained.layer_id >= plan.isolated_layer_count {
+                return Err(PassSplitError::IsolatedLayerOutOfBounds {
+                    layer_index: retained.layer_id,
+                    layer_count: plan.isolated_layer_count,
+                });
+            }
+            if retained.render_step_range.start > retained.render_step_range.end
+                || retained.render_step_range.end > plan.steps.len()
+            {
+                return Err(PassSplitError::StepReferenceOutOfBounds {
+                    step_index: retained.render_step_range.start,
                 });
             }
         }
@@ -590,6 +628,10 @@ mod tests {
                 mask_inv_row1: [[0.0; 4]; 4],
                 mask_shape: [[0.0; 4]; 4],
                 mask_meta: [0.0; 4],
+                gamut_row0: [1.0, 0.0, 0.0, 0.0],
+                gamut_row1: [0.0, 1.0, 0.0, 0.0],
+                gamut_row2: [0.0, 0.0, 1.0, 0.0],
+                hdr_params: [1.0, 0.0, 0.0, 0.0],
             }],
             indices: vec![0, 1, 2],
             batches: vec![UiDrawBatch {
@@ -653,6 +695,10 @@ mod tests {
                 stop_colors: [[0.0; 4]; 8],
                 border_color: [0.0; 4],
                 shadow_color: [0.0; 4],
+                gamut_row0: [1.0, 0.0, 0.0, 0.0],
+                gamut_row1: [0.0, 1.0, 0.0, 0.0],
+                gamut_row2: [0.0, 0.0, 1.0, 0.0],
+                hdr_params: [1.0, 0.0, 0.0, 0.0],
             }],
             paint_indices: vec![0, 1, 2],
             paint_draws: vec![super::super::paint_effects::UiPaintDraw {
