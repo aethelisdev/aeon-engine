@@ -73,6 +73,31 @@ impl InputArbiter {
 
         match event {
             WindowEvent::Resized(physical_size) => session.resize(*physical_size),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if session.window.mode == EngineMode::Play {
+                    let vp = session.render.render_state.last_viewport_rect;
+                    session.sim.ui_runtime.sync_viewport_and_dpi(
+                        ae_plugin_api::UiRect::new(vp.min_x, vp.min_y, vp.max_x, vp.max_y),
+                        *scale_factor as f32,
+                    );
+                }
+            }
+            WindowEvent::Ime(ime) => {
+                if session.window.mode == EngineMode::Play {
+                    let mapped = match ime {
+                        winit::event::Ime::Enabled => ae_app::UiImeEvent::Enabled,
+                        winit::event::Ime::Preedit(text, cursor_bytes) => {
+                            ae_app::UiImeEvent::Preedit {
+                                text: text.clone(),
+                                cursor_bytes: *cursor_bytes,
+                            }
+                        }
+                        winit::event::Ime::Commit(text) => ae_app::UiImeEvent::Commit(text.clone()),
+                        winit::event::Ime::Disabled => ae_app::UiImeEvent::Disabled,
+                    };
+                    session.sim.ui_runtime.push_ime_event(mapped);
+                }
+            }
             WindowEvent::KeyboardInput {
                 event: key_event, ..
             } => {
