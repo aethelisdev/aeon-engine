@@ -75,6 +75,7 @@ impl EditorSession {
         }
 
         self.poll_async_export();
+        crate::actions::ui_designer::step_ui_anim_preview(self, self.core.time.delta_time);
         let _ = self.ui_platform.flush(&mut self.sim.audio_manager);
         self.window
             .profiler

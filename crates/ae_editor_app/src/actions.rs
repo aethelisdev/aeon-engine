@@ -14,5 +14,6 @@ pub mod physics_2d;
 pub mod scene_io;
 pub mod scripting;
 pub mod spawning;
+pub mod ui_designer;
 
 pub use dispatcher::process_ui_actions;

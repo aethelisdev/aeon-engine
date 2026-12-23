@@ -4,7 +4,9 @@
 //! UI-action dispatcher wiring [`EngineUiAction`] onto [`ae_scene`], [`ae_editor`],
 //! [`ae_camera`], [`ae_assets`], and OS dialog handlers.
 
-use super::{animator, asset_import, dialogs, physics_2d, scene_io, scripting, spawning};
+use super::{
+    animator, asset_import, dialogs, physics_2d, scene_io, scripting, spawning, ui_designer,
+};
 use crate::session::EditorSession;
 use ae_core::modules::EngineMode;
 use ae_editor_ui::ui::{EngineUiAction, PanelId};
@@ -709,6 +711,9 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         }
         EngineUiAction::Physics2D(physics_action) => {
             physics_2d::handle_physics_2d_action(engine, physics_action)
+        }
+        EngineUiAction::UiDesigner(designer_action) => {
+            ui_designer::handle_ui_designer_action(engine, designer_action)
         }
     }
 }
