@@ -135,6 +135,7 @@ impl UiWidgetAdapter<UiButton> for BuiltinWidget<UiButton> {
 
 const CHECKBOX_PROPS: &[UiPropertyDescriptor] = &[
     UiPropertyDescriptor::new("is_checked", UiPropertyKind::Bool).with_category("Value"),
+    UiPropertyDescriptor::new("is_enabled", UiPropertyKind::Bool).with_category("Behavior"),
     UiPropertyDescriptor::new("label", UiPropertyKind::Text)
         .with_category("Content")
         .with_dirty(LAYOUT_AND_PAINT_FLAGS, DirtyReason::TextChanged),
@@ -149,6 +150,15 @@ const CHECKBOX_ACCESSORS: &[UiPropertyAccessor<UiCheckbox>] = &[
         setter: |w, val| {
             if let UiPropertyValue::Bool(b) = val {
                 w.is_checked = *b;
+            }
+        },
+    },
+    UiPropertyAccessor {
+        name: "is_enabled",
+        getter: |w| UiPropertyValue::Bool(w.is_enabled),
+        setter: |w, val| {
+            if let UiPropertyValue::Bool(b) = val {
+                w.is_enabled = *b;
             }
         },
     },
@@ -190,7 +200,7 @@ impl UiWidgetAdapter<UiCheckbox> for BuiltinWidget<UiCheckbox> {
         UiSemantics::new(UiSemanticRole::CheckBox)
             .with_label(&widget.label)
             .with_checked(widget.is_checked)
-            .with_disabled(!ctx.interactable)
+            .with_disabled(!widget.is_enabled || !ctx.interactable)
     }
 
     fn apply_style(widget: &mut UiCheckbox, resolved: &UiResolvedWidgetStyle) {
@@ -199,6 +209,9 @@ impl UiWidgetAdapter<UiCheckbox> for BuiltinWidget<UiCheckbox> {
         }
         if let Some(fg) = resolved.foreground_color {
             widget.check_color = fg;
+        }
+        if let Some(disabled) = resolved.disabled {
+            widget.is_enabled = !disabled;
         }
     }
 
@@ -230,6 +243,7 @@ const SLIDER_PROPS: &[UiPropertyDescriptor] = &[
     UiPropertyDescriptor::new("min", UiPropertyKind::Float).with_category("Value"),
     UiPropertyDescriptor::new("max", UiPropertyKind::Float).with_category("Value"),
     UiPropertyDescriptor::new("value", UiPropertyKind::Float).with_category("Value"),
+    UiPropertyDescriptor::new("is_enabled", UiPropertyKind::Bool).with_category("Behavior"),
     UiPropertyDescriptor::new("track_color", UiPropertyKind::Color).with_category("Appearance"),
     UiPropertyDescriptor::new("thumb_color", UiPropertyKind::Color).with_category("Appearance"),
 ];
@@ -268,6 +282,15 @@ const SLIDER_ACCESSORS: &[UiPropertyAccessor<UiSlider>] = &[
         },
     },
     UiPropertyAccessor {
+        name: "is_enabled",
+        getter: |w| UiPropertyValue::Bool(w.is_enabled),
+        setter: |w, val| {
+            if let UiPropertyValue::Bool(b) = val {
+                w.is_enabled = *b;
+            }
+        },
+    },
+    UiPropertyAccessor {
         name: "track_color",
         getter: |w| UiPropertyValue::Color(w.track_color),
         setter: |w, val| {
@@ -296,7 +319,7 @@ impl UiWidgetAdapter<UiSlider> for BuiltinWidget<UiSlider> {
         UiSemantics::new(UiSemanticRole::Slider)
             .with_value(format!("{:.2}", widget.value))
             .with_value_range(widget.min, widget.max, widget.value)
-            .with_disabled(!ctx.interactable)
+            .with_disabled(!widget.is_enabled || !ctx.interactable)
     }
 
     fn apply_style(widget: &mut UiSlider, resolved: &UiResolvedWidgetStyle) {
@@ -305,6 +328,9 @@ impl UiWidgetAdapter<UiSlider> for BuiltinWidget<UiSlider> {
         }
         if let Some(fg) = resolved.foreground_color {
             widget.thumb_color = fg;
+        }
+        if let Some(disabled) = resolved.disabled {
+            widget.is_enabled = !disabled;
         }
     }
 

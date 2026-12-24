@@ -236,6 +236,65 @@ fn exit_gate_all_atomic_widgets_project_semantics_and_reflection_safely() {
             .expect("txt"),
         UiTextAlignment::Right
     );
+
+    // Checkbox & Slider `is_enabled`: reflection get/set, semantics disabled, style, negative type error.
+    let cb = world.spawn((UiElement::default(), UiCheckbox::default()));
+    let sl = world.spawn((UiElement::default(), UiSlider::default()));
+    for (ent, wtype) in [(cb, "UiCheckbox"), (sl, "UiSlider")] {
+        assert!(matches!(
+            registry.set_prop(
+                &mut world,
+                ent,
+                wtype,
+                "is_enabled",
+                UiPropertyValue::Bool(false)
+            ),
+            Ok(UiPropWriteOutcome::Changed { .. })
+        ));
+        assert_eq!(
+            registry
+                .get_prop(&world, ent, wtype, "is_enabled")
+                .expect("get"),
+            UiPropertyValue::Bool(false)
+        );
+        assert!(
+            registry
+                .semantics(&world, &UiWidgetContext::new(ent, &world), wtype)
+                .expect("sem")
+                .disabled
+        );
+        assert!(
+            registry
+                .set_prop(
+                    &mut world,
+                    ent,
+                    wtype,
+                    "is_enabled",
+                    UiPropertyValue::Int(1)
+                )
+                .is_err()
+        );
+    }
+    let disabled_style = ae_ui_core::UiResolvedWidgetStyle {
+        disabled: Some(false),
+        ..ae_ui_core::UiResolvedWidgetStyle::default()
+    };
+    registry
+        .apply_style(&mut world, cb, "UiCheckbox", &disabled_style)
+        .expect("style cb");
+    registry
+        .apply_style(&mut world, sl, "UiSlider", &disabled_style)
+        .expect("style sl");
+    assert!(
+        world
+            .inspect::<UiCheckbox, _>(cb, |c| c.is_enabled)
+            .expect("cb")
+    );
+    assert!(
+        world
+            .inspect::<UiSlider, _>(sl, |s| s.is_enabled)
+            .expect("sl")
+    );
 }
 
 #[test]
