@@ -56,6 +56,7 @@ pub(crate) fn decode_channel_plane(
     data: &[u8],
     width: u32,
     height: u32,
+    bit_depth: u16,
 ) -> Result<Vec<u8>, String> {
     let w = width as usize;
     let h = height as usize;
@@ -88,6 +89,11 @@ pub(crate) fn decode_channel_plane(
         1 => decode_packbits_planar(body, w, h),
         2 => super::zlib::decode_zlib_stream(body, expected),
         3 => {
+            if bit_depth != 8 {
+                return Err(format!(
+                    "PSD compression 3 requires 8-bit channels (got {bit_depth}-bit)"
+                ));
+            }
             let mut decoded = super::zlib::decode_zlib_stream(body, expected)?;
             for row in decoded.chunks_exact_mut(w) {
                 for x in 1..w {

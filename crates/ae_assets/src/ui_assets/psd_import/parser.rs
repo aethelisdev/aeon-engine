@@ -203,11 +203,25 @@ impl<'a> Cursor<'a> {
     }
 }
 
+struct PsdHeader<'a> {
+    width: u32,
+    height: u32,
+    depth: u16,
+    _mode: u16,
+    cursor: Cursor<'a>,
+}
+
 /// Parses a binary PSD version-1 document into an [`ImportedPsdTree`].
 pub fn import_psd_bytes(name: &str, bytes: &[u8]) -> Result<ImportedPsdTree, String> {
-    let (width, height, mut cursor) = read_psd_header(bytes)?;
+    let PsdHeader {
+        width,
+        height,
+        depth,
+        _mode: _,
+        mut cursor,
+    } = read_psd_header(bytes)?;
     let mut warnings = Vec::new();
-    let parsed_layers = parse_sections_for_layers(&mut cursor, &mut warnings);
+    let parsed_layers = parse_sections_for_layers(&mut cursor, depth, &mut warnings);
 
     let root_guid = EntityGuid(u128::from(stable_design_id("psd_root", name)));
     let asset_guid = AssetGuid(u128::from(stable_design_id("psd_tree", name)));
@@ -297,7 +311,7 @@ pub fn import_psd_file(path: &Path) -> Result<ImportedPsdTree, String> {
     import_psd_bytes(stem, &bytes)
 }
 
-fn read_psd_header(bytes: &[u8]) -> Result<(u32, u32, Cursor<'_>), String> {
+fn read_psd_header(bytes: &[u8]) -> Result<PsdHeader<'_>, String> {
     if bytes.len() < PSD_HEADER_BYTES {
         return Err("PSD buffer shorter than 26-byte header".to_owned());
     }
@@ -323,10 +337,22 @@ fn read_psd_header(bytes: &[u8]) -> Result<(u32, u32, Cursor<'_>), String> {
     let width = cursor
         .read_u32_be()
         .ok_or_else(|| "Truncated PSD width".to_owned())?;
-    cursor
-        .skip(4)
-        .ok_or_else(|| "Truncated PSD depth/mode".to_owned())?;
-    Ok((width, height, cursor))
+    let depth = cursor
+        .read_u16_be()
+        .ok_or_else(|| "Truncated PSD bit depth".to_owned())?;
+    if !matches!(depth, 1 | 8 | 16 | 32) {
+        return Err(format!("Unsupported PSD bit depth {depth}"));
+    }
+    let mode = cursor
+        .read_u16_be()
+        .ok_or_else(|| "Truncated PSD color mode".to_owned())?;
+    Ok(PsdHeader {
+        width,
+        height,
+        depth,
+        _mode: mode,
+        cursor,
+    })
 }
 
 fn extract_meta(layer: &ParsedPsdLayer) -> PsdLayerMeta {
@@ -340,6 +366,7 @@ fn extract_meta(layer: &ParsedPsdLayer) -> PsdLayerMeta {
 
 fn parse_sections_for_layers(
     cursor: &mut Cursor<'_>,
+    bit_depth: u16,
     warnings: &mut Vec<String>,
 ) -> Vec<ParsedPsdLayer> {
     let Some(color_len) = cursor.read_u32_be() else {
@@ -380,10 +407,14 @@ fn parse_sections_for_layers(
         warnings.push("Truncated PSD Layer Info section".to_owned());
         return Vec::new();
     };
-    parse_layer_info(li_slice, warnings)
+    parse_layer_info(li_slice, bit_depth, warnings)
 }
 
-fn parse_layer_info(slice: &[u8], warnings: &mut Vec<String>) -> Vec<ParsedPsdLayer> {
+fn parse_layer_info(
+    slice: &[u8],
+    bit_depth: u16,
+    warnings: &mut Vec<String>,
+) -> Vec<ParsedPsdLayer> {
     let mut cur = Cursor::new(slice);
     let Some(raw_count) = cur.read_i16_be() else {
         warnings.push("Missing PSD layer count".to_owned());
@@ -403,7 +434,7 @@ fn parse_layer_info(slice: &[u8], warnings: &mut Vec<String>) -> Vec<ParsedPsdLa
             }
         }
     }
-    decode_all_layer_channels(&mut cur, &mut layers, warnings);
+    decode_all_layer_channels(&mut cur, &mut layers, bit_depth, warnings);
     layers
 }
 
@@ -451,6 +482,7 @@ fn parse_single_layer_record(cur: &mut Cursor<'_>) -> Option<ParsedPsdLayer> {
 fn decode_all_layer_channels(
     cur: &mut Cursor<'_>,
     layers: &mut [ParsedPsdLayer],
+    bit_depth: u16,
     warnings: &mut Vec<String>,
 ) {
     for layer in layers.iter_mut() {
@@ -474,7 +506,7 @@ fn decode_all_layer_channels(
                 if let Some(mask) = layer.mask {
                     let mw = mask.rect[2].saturating_sub(mask.rect[0]).max(0) as u32;
                     let mh = mask.rect[3].saturating_sub(mask.rect[1]).max(0) as u32;
-                    match decode_channel_plane(raw, mw, mh) {
+                    match decode_channel_plane(raw, mw, mh, bit_depth) {
                         Ok(alpha) if !alpha.is_empty() => {
                             if ch.id == -3 || layer.mask_bitmap.is_none() {
                                 layer.mask_bitmap = Some(PsdMaskBitmap {
@@ -494,7 +526,7 @@ fn decode_all_layer_channels(
                     }
                 }
             } else if matches!(ch.id, -1..=2) {
-                match decode_channel_plane(raw, w, h) {
+                match decode_channel_plane(raw, w, h, bit_depth) {
                     Ok(plane) => {
                         color_planes.insert(ch.id, plane);
                     }

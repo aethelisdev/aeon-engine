@@ -167,6 +167,12 @@ fn test_psd_zlib_rejects_corrupt_adler32_and_decodes_dynamic_huffman() {
     corrupt[last] ^= 0xFF;
     assert!(super::zlib::decode_zlib_stream(&corrupt, 4).is_err());
 
+    // Negative case: zeroed Adler-32 trailer is no longer bypassed.
+    let mut zero_adler = zlib_stored_block(&[10, 20, 30, 40]);
+    let len = zero_adler.len();
+    zero_adler[len - 4..len].copy_from_slice(&0u32.to_be_bytes());
+    assert!(super::zlib::decode_zlib_stream(&zero_adler, 4).is_err());
+
     // BTYPE=2 (dynamic Huffman) decoding 4 literal bytes: [10, 20, 10, 30]
     let mut bits = Vec::<bool>::new();
     let push_lsb = |dst: &mut Vec<bool>, val: u32, count: u8| {
@@ -253,6 +259,23 @@ fn test_psd_decodes_zip_compression_raw_and_predicted() {
     assert_eq!(&px_pred.rgba[0..4], &[10, 10, 10, 255]);
     assert_eq!(&px_pred.rgba[4..8], &[15, 15, 15, 255]);
     assert_eq!(&px_pred.rgba[8..12], &[30, 30, 30, 255]);
+
+    // Negative case: unsupported bit depth in PSD header returns Err.
+    let mut bad_depth = psd_pred.clone();
+    bad_depth[22..24].copy_from_slice(&12u16.to_be_bytes());
+    assert!(import_psd_bytes("BadDepth", &bad_depth).is_err());
+
+    // Negative case: compression 3 on a 16-bit PSD records a decode error warning and skips pixels.
+    let mut depth_16 = psd_pred;
+    depth_16[22..24].copy_from_slice(&16u16.to_be_bytes());
+    let parsed_16 = import_psd_bytes("ZipPred16", &depth_16).expect("header parsed");
+    assert!(parsed_16.layer_pixels.is_empty());
+    assert!(
+        parsed_16
+            .warnings
+            .iter()
+            .any(|w| w.contains("requires 8-bit"))
+    );
     assert_eq!(&px_pred.rgba[12..16], &[40, 40, 40, 255]);
 }
 
