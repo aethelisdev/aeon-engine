@@ -10,6 +10,7 @@
 //! and generational asset handle storage (`TextureStorage`).
 
 pub mod asset;
+pub mod bc7;
 pub mod data;
 pub mod etc2;
 pub mod fallback;
@@ -21,6 +22,7 @@ pub mod watcher;
 mod tests;
 
 pub use asset::{AssetHandle, TextureAssetData, TexturePathMap, TextureStorage};
+pub use bc7::{decode_bc7_rgba8_block, encode_bc7_rgba8};
 pub use data::{
     ColorSpace, CompressedTextureData, CompressedTextureFormat, CpuTextureData, FilterMode,
     PbrMaterialTextures, SamplerConfig, TextureMapType, WrapMode,
