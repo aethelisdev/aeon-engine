@@ -1,0 +1,30 @@
+[package]
+name = "ae-ui-platform-a11y"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Desktop OS accessibility bridge (accesskit_winit + tts) isolated from headless ae_ui"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Requires `libclang` (bindgen) and `speech-dispatcher` headers on Linux desktop hosts.
+linux-speechd = ["dep:tts", "tts/speech_dispatcher_0_11"]
+
+[dependencies]
+accesskit = "0.25.2"
+ae-ui-core = { workspace = true }
+log = { workspace = true }
+winit = "0.30.13"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+accesskit_winit = { version = "0.34.3", default-features = false, features = ["rwh_06"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+tts = { version = "0.26.3", default-features = false }
+
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
+accesskit_winit = { version = "0.34.3", default-features = false, features = ["accesskit_unix", "async-io", "rwh_06"] }
+tts = { version = "0.26.3", default-features = false, optional = true }

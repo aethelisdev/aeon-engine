@@ -18,6 +18,7 @@ members = [
     "crates/ae_ui/ae-ui-reactive",
     "crates/ae_ui/ae-ui-flow",
     "crates/ae_ui/ae-ui-widgets",
+    "crates/ae_ui/ae-ui-platform-a11y",
     "crates/ae_ui/ae-ui-test",
     "crates/ae_ui/ae_ui",
     "crates/ae_ui_macros",
@@ -138,6 +139,7 @@ ae-ui-core = { path = "crates/ae_ui/ae-ui-core" }
 ae-ui-reactive = { path = "crates/ae_ui/ae-ui-reactive" }
 ae-ui-flow = { path = "crates/ae_ui/ae-ui-flow" }
 ae-ui-widgets = { path = "crates/ae_ui/ae-ui-widgets" }
+ae-ui-platform-a11y = { path = "crates/ae_ui/ae-ui-platform-a11y" }
 ae-ui-test = { path = "crates/ae_ui/ae-ui-test" }
 ae_assets = { path = "crates/ae_assets" }
 ae_mcp = { path = "crates/ae_mcp" }
