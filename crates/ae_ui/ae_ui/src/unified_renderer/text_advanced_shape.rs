@@ -184,7 +184,10 @@ pub fn apply_glyphs_on_path(
     let origin_y = glyphs
         .iter()
         .map(|g| g.bounds[1] + g.bounds[3] * 0.5)
-        .fold(0.0_f32, |acc, y| if acc == 0.0 { y } else { acc.min(y) });
+        .fold(None, |acc: Option<f32>, y| {
+            Some(acc.map_or(y, |prev| prev.min(y)))
+        })
+        .unwrap_or(0.0);
     let mut placed = 0usize;
     for quad in glyphs.iter_mut() {
         let half_w = quad.bounds[2] * 0.5;

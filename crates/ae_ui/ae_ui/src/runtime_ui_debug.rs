@@ -181,30 +181,41 @@ pub(crate) struct AccessibilitySyncEnv<'a> {
 pub(crate) fn sync_accessibility_and_switch(
     env: AccessibilitySyncEnv<'_>,
     world: &World,
-    layout: &SolvedCanvasLayout,
+    canvas_order: &[(i32, u64, Entity, UiCanvas)],
+    input_state: &crate::runtime_ui_input::RuntimeUiInputState,
     logical_size: [f32; 2],
     dt_secs: f32,
 ) {
     if env.switch_access_enabled {
-        let visible_ids: Vec<u64> = layout
-            .ordered_entities()
-            .iter()
-            .copied()
-            .filter(|&ent| layout.get(ent).is_some_and(|n| n.visible))
-            .map(|ent| ent.to_bits().get())
-            .collect();
+        let mut visible_ids = Vec::new();
+        for &(_, _, canvas_ent, _) in canvas_order {
+            if let Some(layout) = input_state.layout_for(canvas_ent) {
+                for &ent in layout.ordered_entities() {
+                    if layout.get(ent).is_some_and(|n| n.visible) {
+                        visible_ids.push(ent.to_bits().get());
+                    }
+                }
+            }
+        }
         env.switch_scanner.set_targets(visible_ids);
         if let Some(next_bits) = env.switch_scanner.advance_time(dt_secs) {
-            let next_ent = layout
-                .ordered_entities()
-                .iter()
-                .copied()
-                .find(|ent| ent.to_bits().get() == next_bits);
+            let next_ent = canvas_order.iter().find_map(|&(_, _, canvas_ent, _)| {
+                input_state.layout_for(canvas_ent).and_then(|layout| {
+                    layout
+                        .ordered_entities()
+                        .iter()
+                        .copied()
+                        .find(|ent| ent.to_bits().get() == next_bits)
+                })
+            });
             env.focused_entities
                 .insert(ae_ui_flow::LocalPlayerId(0), next_ent);
         }
     }
-    if env.accessibility.screen_reader_enabled {
+    if env.accessibility.screen_reader_enabled
+        && let Some(&(_, _, primary_canvas, _)) = canvas_order.first()
+        && let Some(layout) = input_state.layout_for(primary_canvas)
+    {
         let primary_focus = env
             .focused_entities
             .get(&ae_ui_flow::LocalPlayerId(0))

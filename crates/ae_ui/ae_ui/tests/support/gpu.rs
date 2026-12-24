@@ -34,9 +34,12 @@ pub fn try_create_headless_gpu() -> Option<HeadlessGpu> {
         }))
     })
     .ok()?;
+    let desired_ts =
+        wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+    let required_features = adapter.features() & desired_ts;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("ae_ui_shared_test_device"),
-        required_features: wgpu::Features::empty(),
+        required_features,
         required_limits: adapter.limits(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,

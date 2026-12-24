@@ -6,7 +6,9 @@
 
 use super::solver::UiLayoutSolver;
 use super::types::{SolvedCanvasLayout, UiLayoutSolveContext};
+use super::types::{UiLayoutFlow, UiLayoutFlowKind};
 use crate::dirty::UiDirtyTracker;
+use crate::rich_text::UiTextOptions;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
     Parent, UiAspectRatio, UiCanvas, UiCanvasGroup, UiElement, UiLayoutGroup, UiPadding,
@@ -134,10 +136,56 @@ fn compute_canvas_input_hash(
         let _ = world.inspect::<UiText, ()>(ent, |txt| {
             hash_bytes(&mut h, txt.text.as_bytes());
             hash_f32(&mut h, txt.font_size);
+            hash_bytes(&mut h, &[u8::from(txt.pseudo_localization)]);
         });
+        let _ = world.inspect::<UiTextOptions, ()>(ent, |opts| {
+            hash_bytes(
+                &mut h,
+                &[
+                    u8::from(opts.rich_text),
+                    u8::from(opts.auto_fit),
+                    u8::from(opts.pseudo_localization),
+                    opts.overflow as u8,
+                ],
+            );
+            hash_f32(&mut h, opts.min_font_size);
+            hash_f32(&mut h, opts.max_font_size);
+            hash_f32(&mut h, opts.line_height_scale);
+        });
+        if let Ok(flow) = world.get_copied::<UiLayoutFlow>(ent) {
+            let kind_tag = match flow.kind {
+                UiLayoutFlowKind::Horizontal => 0,
+                UiLayoutFlowKind::Vertical => 1,
+                UiLayoutFlowKind::Grid { columns } => {
+                    hash_bytes(&mut h, &columns.to_le_bytes());
+                    2
+                }
+                UiLayoutFlowKind::WrapBox => 3,
+                UiLayoutFlowKind::Overlay => 4,
+            };
+            hash_bytes(
+                &mut h,
+                &[kind_tag, flow.align_items as u8, flow.justify_content as u8],
+            );
+            hash_bytes(&mut h, &flow.default_grid_columns.to_le_bytes());
+            hash_f32(&mut h, flow.spacing);
+            hash_f32(&mut h, flow.cross_spacing);
+            for p in [
+                flow.padding.left,
+                flow.padding.top,
+                flow.padding.right,
+                flow.padding.bottom,
+            ] {
+                hash_f32(&mut h, p);
+            }
+        }
         let _ = world.inspect::<UiTextInput, ()>(ent, |inp| {
             hash_bytes(&mut h, inp.text.as_bytes());
             hash_f32(&mut h, inp.font_size);
+            hash_bytes(
+                &mut h,
+                &[u8::from(inp.multiline), u8::from(inp.is_password)],
+            );
         });
         for (child, parent) in world.query::<(Entity, &Parent)>().iter() {
             if parent.0 == ent {

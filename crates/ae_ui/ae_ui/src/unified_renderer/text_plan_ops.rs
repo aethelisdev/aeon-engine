@@ -135,3 +135,48 @@ pub(crate) fn push_inline_icon_quad(
     );
     ctx.out_plan.report.inline_icon_count += 1;
 }
+
+pub(crate) fn fallback_families_hash(families: &[String]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for name in families {
+        for b in name.as_bytes() {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+pub(crate) fn inline_widgets_hash(spans: &[ae_ui_core::InlineWidgetSpan]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for span in spans {
+        for b in span.widget_id.as_bytes() {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        for b in span.char_index.to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        for b in span.width.to_bits().to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+pub(crate) fn opentype_features_hash(features: &ae_ui_core::UiOpenTypeFeatureSet) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for (tag, val) in features.entries() {
+        for b in tag.0 {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        hash ^= u64::from(val);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}

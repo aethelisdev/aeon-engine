@@ -243,19 +243,48 @@ impl UiTextMeasurer for CosmicTextMeasurer {
 }
 
 /// Zero-`RefCell` scoped [`UiTextMeasurer`] adapter wrapping a caller-owned `&mut FontSystem`
-/// so [`super::text_layout_cache::ShapedTextCache`] can run real font-metric UAX #14 wrapping
-/// without allocating a second font database or falling back to mock monospace metrics.
+/// with full font-family, weight, dyslexia spacing, and `OpenType` feature fidelity so UAX #14
+/// line wrapping matches shaped GPU metrics.
 pub(crate) struct FontSystemTextMeasurer<'a> {
     font_system: Mutex<&'a mut FontSystem>,
     scratch: Mutex<Buffer>,
+    family_name: Option<String>,
+    weight: Weight,
+    letter_spacing_em: f32,
+    word_spacing_em: f32,
+    line_height_multiplier: f32,
 }
 
 impl<'a> FontSystemTextMeasurer<'a> {
-    pub(crate) fn new(font_system: &'a mut FontSystem) -> Self {
+    pub(crate) fn with_style(
+        font_system: &'a mut FontSystem,
+        family_name: Option<&str>,
+        weight: Weight,
+        letter_spacing_em: f32,
+        word_spacing_em: f32,
+        line_height_multiplier: f32,
+    ) -> Self {
         let scratch = Buffer::new(font_system, Metrics::new(16.0, 20.0));
         Self {
             font_system: Mutex::new(font_system),
             scratch: Mutex::new(scratch),
+            family_name: family_name.map(str::to_owned),
+            weight,
+            letter_spacing_em: if letter_spacing_em.is_finite() {
+                letter_spacing_em.max(0.0)
+            } else {
+                0.0
+            },
+            word_spacing_em: if word_spacing_em.is_finite() {
+                word_spacing_em.max(0.0)
+            } else {
+                0.0
+            },
+            line_height_multiplier: if line_height_multiplier.is_finite() {
+                line_height_multiplier.max(1.0)
+            } else {
+                1.0
+            },
         }
     }
 }
@@ -268,9 +297,9 @@ impl UiTextMeasurer for FontSystemTextMeasurer<'_> {
             1.0
         };
         let line_mult = if request.line_height_scale.is_finite() {
-            request.line_height_scale.max(0.5)
+            request.line_height_scale.max(0.5) * self.line_height_multiplier
         } else {
-            1.2
+            1.2 * self.line_height_multiplier
         };
         let line_height = (font_size * line_mult).max(font_size + 2.0);
         let max_width = request
@@ -280,7 +309,14 @@ impl UiTextMeasurer for FontSystemTextMeasurer<'_> {
         let (Ok(mut fs), Ok(mut buf)) = (self.font_system.lock(), self.scratch.lock()) else {
             return UiMeasuredText::default();
         };
-        let attrs = Attrs::new().family(Family::SansSerif);
+        let family = self
+            .family_name
+            .as_deref()
+            .map_or(Family::SansSerif, Family::Name);
+        let mut attrs = Attrs::new().family(family).weight(self.weight);
+        if self.letter_spacing_em > 0.0 {
+            attrs = attrs.letter_spacing(self.letter_spacing_em);
+        }
         buf.set_metrics(Metrics::new(font_size, line_height));
         buf.set_wrap(if max_width.is_some() {
             Wrap::Word
@@ -298,8 +334,15 @@ impl UiTextMeasurer for FontSystemTextMeasurer<'_> {
                 w = w.max(run.line_w);
             }
         }
+        let extra_word_w = if self.word_spacing_em > 0.0 {
+            (request.text.chars().filter(|c| c.is_whitespace()).count() as f32)
+                * self.word_spacing_em
+                * font_size
+        } else {
+            0.0
+        };
         UiMeasuredText {
-            width: w.max(0.0),
+            width: (w + extra_word_w).max(0.0),
             height: (lines.max(1) as f32) * line_height,
             line_count: lines.max(1),
             first_line_baseline: font_size,

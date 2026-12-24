@@ -93,7 +93,7 @@ struct ShapedTextKey {
     fallback_hash: u64,
     opentype_hash: u64,
     writing_mode: u8,
-    inline_widget_count: u16,
+    inline_widgets_hash: u64,
 }
 
 struct StoredShapedText {
@@ -296,10 +296,10 @@ impl ShapedTextCache {
             letter_spacing_bits: letter_spacing_em.to_bits(),
             word_spacing_bits: word_spacing_em.to_bits(),
             weight: self.default_weight.0,
-            fallback_hash: fallback_families_hash(&self.fallback_families),
-            opentype_hash: opentype_features_hash(&self.opentype_features),
+            fallback_hash: super::text_plan_ops::fallback_families_hash(&self.fallback_families),
+            opentype_hash: super::text_plan_ops::opentype_features_hash(&self.opentype_features),
             writing_mode: writing_mode_tag(self.writing_mode),
-            inline_widget_count: self.inline_widgets.len().min(u16::MAX as usize) as u16,
+            inline_widgets_hash: super::text_plan_ops::inline_widgets_hash(&self.inline_widgets),
         };
 
         if self.entries.contains_key(&key) {
@@ -327,7 +327,7 @@ impl ShapedTextCache {
         self.scratch_buffer.set_wrap(Wrap::Word);
         self.scratch_buffer
             .set_size(Some(max_width), Some(max_height));
-        let family = effective_font_id
+        let family_name: Option<String> = effective_font_id
             .and_then(|id| self.font_families.get(&id))
             .filter(|name| family_exists_in_db(font_system, name))
             .or_else(|| {
@@ -336,7 +336,10 @@ impl ShapedTextCache {
                     .find(|name| family_exists_in_db(font_system, name))
                     .or_else(|| self.fallback_families.first())
             })
-            .map_or(Family::SansSerif, |name| Family::Name(name.as_str()));
+            .cloned();
+        let family = family_name
+            .as_deref()
+            .map_or(Family::SansSerif, Family::Name);
         let mut attrs = Attrs::new()
             .family(family)
             .weight(self.default_weight)
@@ -349,6 +352,11 @@ impl ShapedTextCache {
         self.scratch_buffer.shape_until_scroll(font_system, false);
 
         let extra_space_px = word_spacing_em * font_size;
+        let dyslexia_lh_mult = if self.dyslexia_profile.enabled {
+            self.dyslexia_profile.line_height_multiplier.max(1.0)
+        } else {
+            1.0
+        };
         let needs_advanced = text_needs_emoji_or_cjk_analysis(&run.text)
             || matches!(
                 self.writing_mode,
@@ -356,7 +364,14 @@ impl ShapedTextCache {
             )
             || !self.inline_widgets.is_empty();
         let advanced = needs_advanced.then(|| {
-            let measurer = FontSystemTextMeasurer::new(font_system);
+            let measurer = FontSystemTextMeasurer::with_style(
+                font_system,
+                family_name.as_deref(),
+                self.default_weight,
+                letter_spacing_em,
+                word_spacing_em,
+                dyslexia_lh_mult,
+            );
             analyze_advanced_text_run(
                 &run.text,
                 &AdvancedTypographySpec {
@@ -425,7 +440,7 @@ impl ShapedTextCache {
                 for g in &mut glyphs {
                     if let Some(vp) = meta.vertical_placements.get(g.char_index) {
                         g.x = vp.x;
-                        g.y = vp.y;
+                        g.y = 0.0;
                         g.line_y = vp.y;
                     }
                 }
@@ -454,7 +469,6 @@ impl ShapedTextCache {
                     {
                         g.x -= line_start_x[line_idx];
                         g.line_y += (line_idx as f32) * line_height;
-                        g.y = g.line_y;
                     }
                 }
                 line_count = meta.uax14_lines.len();
@@ -529,32 +543,6 @@ const fn writing_mode_tag(mode: UiWritingMode) -> u8 {
         UiWritingMode::VerticalRl => 2,
         UiWritingMode::VerticalLr => 3,
     }
-}
-
-fn fallback_families_hash(families: &[String]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for name in families {
-        for b in name.as_bytes() {
-            hash ^= u64::from(*b);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        }
-        hash ^= 0xff;
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
-}
-
-fn opentype_features_hash(features: &UiOpenTypeFeatureSet) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for (tag, val) in features.entries() {
-        for b in tag.0 {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        }
-        hash ^= u64::from(val);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
 }
 
 fn resolve_bidi_visual_runs_for_run(run: &ResolvedUiTextRun) -> (bool, Vec<BidiVisualRun>) {

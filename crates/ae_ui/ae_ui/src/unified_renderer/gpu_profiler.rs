@@ -44,7 +44,7 @@ pub struct UiGpuTimestampProfiler {
     readback_buffers: [Option<wgpu::Buffer>; READBACK_SLOTS],
     readback_states: [Arc<AtomicU8>; READBACK_SLOTS],
     readback_cursor: usize,
-    pending_copy_slot: Option<usize>,
+    pending_copy_slot: Option<(usize, u32)>,
     last_elapsed_ms: f64,
     timestamp_period_ns: f32,
     max_passes: u32,
@@ -157,14 +157,26 @@ impl UiGpuTimestampProfiler {
             let state = self.readback_states[idx].load(Ordering::Acquire);
             if state == SLOT_READY_OK {
                 if let Some(buf) = self.readback_buffers[idx].as_ref() {
-                    if let Ok(view) = buf.slice(0..16).get_mapped_range()
-                        && view.len() >= 16
-                        && let (Ok(s), Ok(e)) = (view[0..8].try_into(), view[8..16].try_into())
-                    {
-                        let start_tick = u64::from_le_bytes(s);
-                        let end_tick = u64::from_le_bytes(e);
-                        self.last_elapsed_ms =
-                            compute_elapsed_ms(start_tick, end_tick, self.timestamp_period_ns);
+                    let max_bytes = (u64::from(self.max_passes) * 16).min(buf.size());
+                    if let Ok(view) = buf.slice(0..max_bytes).get_mapped_range() {
+                        let pass_count = (view.len() / 16).min(self.max_passes as usize);
+                        let mut total_ms = 0.0_f64;
+                        for pass_idx in 0..pass_count {
+                            let off = pass_idx * 16;
+                            if let (Ok(s), Ok(e)) = (
+                                view[off..off + 8].try_into(),
+                                view[off + 8..off + 16].try_into(),
+                            ) {
+                                total_ms += compute_elapsed_ms(
+                                    u64::from_le_bytes(s),
+                                    u64::from_le_bytes(e),
+                                    self.timestamp_period_ns,
+                                );
+                            }
+                        }
+                        if pass_count > 0 {
+                            self.last_elapsed_ms = total_ms;
+                        }
                     }
                     buf.unmap();
                 }
@@ -219,8 +231,9 @@ impl UiGpuTimestampProfiler {
         if self.readback_states[slot_idx].load(Ordering::Acquire) == SLOT_IDLE
             && let Some(readback) = self.readback_buffers[slot_idx].as_ref()
         {
-            encoder.copy_buffer_to_buffer(resolve_buffer, 0, readback, 0, 16);
-            self.pending_copy_slot = Some(slot_idx);
+            let copy_bytes = (u64::from(self.used_passes) * 16).min(readback.size());
+            encoder.copy_buffer_to_buffer(resolve_buffer, 0, readback, 0, copy_bytes);
+            self.pending_copy_slot = Some((slot_idx, self.used_passes));
             self.readback_cursor = self.readback_cursor.wrapping_add(1);
         }
     }
@@ -229,16 +242,17 @@ impl UiGpuTimestampProfiler {
     ///
     /// Must be invoked after the enclosing command buffer is submitted to the GPU queue.
     pub fn begin_async_readback(&mut self) {
-        let Some(slot_idx) = self.pending_copy_slot.take() else {
+        let Some((slot_idx, pass_count)) = self.pending_copy_slot.take() else {
             return;
         };
         let Some(readback) = self.readback_buffers[slot_idx].as_ref() else {
             return;
         };
+        let map_bytes = (u64::from(pass_count.max(1)) * 16).min(readback.size());
         self.readback_states[slot_idx].store(SLOT_MAPPING, Ordering::Release);
         let state_ref = Arc::clone(&self.readback_states[slot_idx]);
         readback
-            .slice(0..16)
+            .slice(0..map_bytes)
             .map_async(wgpu::MapMode::Read, move |res| {
                 let next = if res.is_ok() {
                     SLOT_READY_OK

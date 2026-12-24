@@ -27,7 +27,7 @@ const LAYOUT_AND_PAINT_FLAGS: UiDirtyFlags = UiDirtyFlags {
     ..UiDirtyFlags::clean()
 };
 
-const SLICE_MODE_VARIANTS: &[&str] = &["Stretch", "Fit", "NineSlice", "Tile"];
+const SLICE_MODE_VARIANTS: &[&str] = &["Stretch", "Fit", "NineSlice", "Tile", "Radial360"];
 const TEXT_ALIGNMENT_VARIANTS: &[&str] = &["Left", "Center", "Right"];
 
 const PANEL_PROPS: &[UiPropertyDescriptor] = &[

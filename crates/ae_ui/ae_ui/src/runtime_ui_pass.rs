@@ -227,6 +227,11 @@ impl UnifiedRuntimeUiPass {
         &mut self.dirty_tracker
     }
 
+    /// Clears `UiDirtyFlags` across `world` and drains dirty tracker bookkeeping after rendering.
+    pub fn clear_world_dirty_flags(&mut self, world: &mut World) {
+        self.dirty_tracker.clear_all(world);
+    }
+
     /// Borrows the underlying [`UnifiedUiRenderer`] for texture registration or diagnostics.
     #[must_use]
     pub fn renderer_mut(&mut self) -> &mut UnifiedUiRenderer {
@@ -620,24 +625,6 @@ impl UnifiedRuntimeUiPass {
                 dt_secs,
                 quality_profile.ui_particles_max_count,
             );
-            if idx == 0 {
-                sync_accessibility_and_switch(
-                    AccessibilitySyncEnv {
-                        switch_access_enabled: self.switch_access_enabled,
-                        switch_scanner: &mut self.switch_scanner,
-                        focused_entities: &mut self.focused_entities,
-                        accessibility: &self.accessibility,
-                        accesskit_bridge: &mut self.accesskit_bridge,
-                        widget_registry: self.widget_registry,
-                        live_region_nodes: &self.live_region_nodes,
-                        last_a11y_update: &mut self.last_a11y_update,
-                    },
-                    world,
-                    &layout,
-                    target.logical_size,
-                    dt_secs,
-                );
-            }
             let stream = step_and_emit_canvas_stream(
                 CanvasStreamEmitEnv {
                     world,
@@ -662,6 +649,23 @@ impl UnifiedRuntimeUiPass {
             self.snapshot
                 .push_canvas(UiFrameCanvasPacket { stream, projection });
         }
+        sync_accessibility_and_switch(
+            AccessibilitySyncEnv {
+                switch_access_enabled: self.switch_access_enabled,
+                switch_scanner: &mut self.switch_scanner,
+                focused_entities: &mut self.focused_entities,
+                accessibility: &self.accessibility,
+                accesskit_bridge: &mut self.accesskit_bridge,
+                widget_registry: self.widget_registry,
+                live_region_nodes: &self.live_region_nodes,
+                last_a11y_update: &mut self.last_a11y_update,
+            },
+            world,
+            &self.canvas_order,
+            &self.input_state,
+            target.logical_size,
+            dt_secs,
+        );
         let active_cursor = *self.input_state.active_cursor();
         if let ae_ui_core::UiCursorShape::Custom(tex_id) = active_cursor.shape
             && tex_id != 0

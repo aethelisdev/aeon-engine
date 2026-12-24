@@ -138,9 +138,11 @@ impl UiAssetMigrator {
 fn upgrade_root_object_v1_to_v2(
     root: &mut Map<String, Value>,
 ) -> Result<(), UiAssetMigrationError> {
-    if let Some(entities) = root.get_mut("entities").and_then(Value::as_array_mut) {
-        for entity in entities {
-            upgrade_entity_value_v1_to_v2(entity)?;
+    for array_key in ["entities", "nodes"] {
+        if let Some(items) = root.get_mut(array_key).and_then(Value::as_array_mut) {
+            for item in items {
+                upgrade_entity_value_v1_to_v2(item)?;
+            }
         }
     }
     upgrade_inline_ui_element_key(root, "ui_element")?;
