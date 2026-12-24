@@ -88,3 +88,21 @@ pub struct UiFilterStack {
     /// Sequential filter operations evaluated in order.
     pub ops: Vec<UiFilterOp>,
 }
+
+/// Layer blending and clipping metadata imported from layered raster/vector documents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiLayerBlendMeta {
+    /// 4-byte ASCII blend mode tag (for example `b"norm"`, `b"mul "`, `b"scrn"`).
+    pub blend_mode: [u8; 4],
+    /// `true` when the layer clips to the underlying base layer.
+    pub clipping: bool,
+}
+
+impl Default for UiLayerBlendMeta {
+    fn default() -> Self {
+        Self {
+            blend_mode: *b"norm",
+            clipping: false,
+        }
+    }
+}

@@ -342,6 +342,9 @@ pub struct UiSlider {
     pub thumb_color: [f32; 4],
     /// Optional discrete step increment.
     pub step: Option<f32>,
+    /// Whether the slider accepts pointer, keyboard, and gamepad input.
+    #[serde(default = "default_true")]
+    pub is_enabled: bool,
 }
 
 impl Default for UiSlider {
@@ -353,6 +356,7 @@ impl Default for UiSlider {
             track_color: [0.15, 0.18, 0.24, 1.0],
             thumb_color: [0.35, 0.65, 0.95, 1.0],
             step: None,
+            is_enabled: true,
         }
     }
 }
@@ -368,6 +372,9 @@ pub struct UiCheckbox {
     pub box_color: [f32; 4],
     /// Checked indicator RGBA color.
     pub check_color: [f32; 4],
+    /// Whether the checkbox accepts pointer, keyboard, and gamepad toggling.
+    #[serde(default = "default_true")]
+    pub is_enabled: bool,
 }
 
 impl Default for UiCheckbox {
@@ -377,6 +384,7 @@ impl Default for UiCheckbox {
             label: "Option".to_string(),
             box_color: [0.15, 0.18, 0.24, 1.0],
             check_color: [0.25, 0.85, 0.45, 1.0],
+            is_enabled: true,
         }
     }
 }

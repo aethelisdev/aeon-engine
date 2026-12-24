@@ -35,6 +35,8 @@ pub enum UiAssetKind {
     ActionGraph,
     /// Localization string table keyed by locale (`.aeuiloc`).
     Localization,
+    /// Declarative MVVM data binding table (`.aeuibind`).
+    Binding,
 }
 
 impl UiAssetKind {
@@ -52,6 +54,7 @@ impl UiAssetKind {
             Self::StateMachine => "aeuism",
             Self::ActionGraph => "aeuiaction",
             Self::Localization => "aeuiloc",
+            Self::Binding => "aeuibind",
         }
     }
 
@@ -77,6 +80,8 @@ impl UiAssetKind {
             Some(Self::ActionGraph)
         } else if trimmed.eq_ignore_ascii_case("aeuiloc") {
             Some(Self::Localization)
+        } else if trimmed.eq_ignore_ascii_case("aeuibind") {
+            Some(Self::Binding)
         } else {
             None
         }

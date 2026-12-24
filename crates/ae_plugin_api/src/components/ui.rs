@@ -36,7 +36,7 @@ pub use composite_device::{UiActionBar, UiActionBarSlot, UiKeybindWidget, UiVirt
 pub use composite_menus::{
     UiContextMenu, UiContextMenuItem, UiDropdown, UiRadialMenu, UiRadialMenuItem, UiTabs, UiTooltip,
 };
-pub use effects::{UiFilterOp, UiFilterStack, UiMask, UiMaskShape};
+pub use effects::{UiFilterOp, UiFilterStack, UiLayerBlendMeta, UiMask, UiMaskShape};
 pub use effects_paint::{
     MAX_GRADIENT_STOPS, UiBoxShadow, UiGradient, UiGradientKind, UiGradientStop, UiShaderEffect,
     UiShaderEffectKind, UiShadowLayer, UiVectorCanvas, UiVectorPathCmd, UiVectorShape,
