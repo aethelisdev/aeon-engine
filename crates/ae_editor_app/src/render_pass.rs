@@ -491,6 +491,8 @@ impl EditorSession {
         if res.is_ok() {
             self.runtime_ui_pass.notify_submitted();
         }
+        self.runtime_ui_pass
+            .clear_world_dirty_flags(&mut self.core.world);
         let ui_events = self.runtime_ui_pass.drain_pending_events();
         let ui_hovers = self.runtime_ui_pass.drain_hover_transitions();
         let ptr_pos = self.play_viewport_logical_pos().unwrap_or([0.0, 0.0]);

@@ -186,18 +186,24 @@ impl EditorSession {
         self.core
             .input
             .set_touch_viewport(size.width, size.height, f64::from(scale));
-        let consumed_ui = self
+        let touch_device = ae_ui::flow::UiInputDeviceId::Touch(touch.id);
+        if self
             .runtime_ui_pass
-            .dispatch_pointer_event(
-                &self.core.world,
-                ae_ui::flow::UiInputDeviceId::Touch(touch.id),
-                [lx, ly],
-                ev_kind,
-            )
-            .is_some();
-        if !consumed_ui {
-            self.core.input.process_touch_event(touch);
+            .player_router_mut()
+            .owner_of(touch_device)
+            .is_none()
+        {
+            self.runtime_ui_pass
+                .player_router_mut()
+                .bind_device(touch_device, ae_ui::flow::LocalPlayerId(0));
         }
+        let _ = self.runtime_ui_pass.dispatch_pointer_event(
+            &self.core.world,
+            touch_device,
+            [lx, ly],
+            ev_kind,
+        );
+        self.core.input.process_touch_event(touch);
     }
 
     /// Routes mouse button events into Play UI / cursor grab or Edit gizmo/picking handlers.

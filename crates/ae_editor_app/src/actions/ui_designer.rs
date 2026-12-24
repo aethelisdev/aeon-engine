@@ -601,24 +601,33 @@ pub(crate) fn scan_vfs_templates_and_flows(
     let mut templates = Vec::new();
     let mut first_flow = None;
     for (rel, raw) in disk_entries {
-        if rel.ends_with(".aeuitemplate")
-            && let Ok(upgraded) = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
+        if rel.ends_with(".aeuitemplate") {
+            let parsed = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
                 &raw,
                 Some(ae_plugin_api::UiAssetKind::Template),
             )
-            && let Ok(tpl) = ae_ui::reactive::UiTemplateAsset::from_json_str(&upgraded)
-        {
-            runtime.register_template(tpl.clone());
-            templates.push(tpl);
-        } else if rel.ends_with(".aeuiflow")
-            && first_flow.is_none()
-            && let Ok(upgraded) = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
+            .map_err(|e| e.to_string())
+            .and_then(|u| {
+                ae_ui::reactive::UiTemplateAsset::from_json_str(&u).map_err(|e| e.to_string())
+            });
+            match parsed {
+                Ok(tpl) => {
+                    runtime.register_template(tpl.clone());
+                    templates.push(tpl);
+                }
+                Err(err) => log::warn!("Skipping invalid .aeuitemplate '{rel}': {err}"),
+            }
+        } else if rel.ends_with(".aeuiflow") && first_flow.is_none() {
+            let parsed = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
                 &raw,
                 Some(ae_plugin_api::UiAssetKind::Flow),
             )
-            && let Ok(flow) = ae_ui::flow::UiFlowAsset::from_json(&upgraded)
-        {
-            first_flow = Some(flow);
+            .map_err(|e| e.to_string())
+            .and_then(|u| ae_ui::flow::UiFlowAsset::from_json(&u).map_err(|e| e.to_string()));
+            match parsed {
+                Ok(flow) => first_flow = Some(flow),
+                Err(err) => log::warn!("Skipping invalid .aeuiflow '{rel}': {err}"),
+            }
         }
     }
     let tpl_count = templates.len();
