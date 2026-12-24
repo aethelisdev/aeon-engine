@@ -12,6 +12,7 @@ pub mod atomic_display;
 pub mod atomic_groups;
 pub mod atomic_interaction;
 pub mod atomic_interactive;
+pub mod atomic_layout;
 pub mod atomic_text_input;
 pub mod composite_color_picker;
 pub mod composite_container_subtrees;

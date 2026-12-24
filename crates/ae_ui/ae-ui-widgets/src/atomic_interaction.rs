@@ -103,6 +103,9 @@ fn activate_entity(
     }
 
     if let Ok(checkbox) = ctx.world.get_mut::<UiCheckbox>(entity) {
+        if !checkbox.is_enabled {
+            return AtomicWidgetInteractionOutcome::default();
+        }
         checkbox.is_checked = !checkbox.is_checked;
         mark_paint_dirty(entity, ctx);
         emit_action(entity, UiActionTrigger::Click, ctx);
@@ -238,6 +241,9 @@ fn adjust_numeric_step(
     ctx: &mut AtomicWidgetInteractionContext<'_>,
 ) -> AtomicWidgetInteractionOutcome {
     if let Ok(slider) = ctx.world.get_mut::<UiSlider>(entity) {
+        if !slider.is_enabled {
+            return AtomicWidgetInteractionOutcome::default();
+        }
         let lo = slider.min.min(slider.max);
         let hi = slider.min.max(slider.max);
         let base_step = slider
