@@ -11,20 +11,24 @@
 //! - [`reactive`]: Stylesheets, templates, localization, MVVM binding, animations, draw stream.
 //! - [`flow`]: Layer stacks, focus, ScreenFlow, DOM events, gamepad/touch navigation, action graph.
 //! - [`widgets`]: Built-in atomic and composite ECS widgets + pooled subtrees.
+//! - [`runtime_ui`]: Production runtime UI execution pass, overlay, input, and world anchors.
+//! - [`hud`]: Gameplay HUD layout resolver, pause menu canvas/state, and digest telemetry.
+//! - [`unified_renderer`]: Parallel-ready GPU UI renderer grouped into `effects`, `pass`, `text`,
+//!   `textures`, and `shaders`.
 
 pub mod accesskit_bridge;
-pub mod layout;
+pub mod hud;
 pub mod live_debugger;
-mod pause_canvas;
-pub mod pause_menu;
-pub mod play_digest;
-pub mod runtime_overlay;
-mod runtime_ui_anchors;
-mod runtime_ui_debug;
-pub mod runtime_ui_input;
-pub mod runtime_ui_pass;
-mod runtime_ui_stream_ctx;
+pub mod runtime_ui;
 pub mod unified_renderer;
+
+pub(crate) use hud::pause_canvas;
+pub use hud::{layout, pause_menu, play_digest};
+pub(crate) use runtime_ui::{anchors as runtime_ui_anchors, debug as runtime_ui_debug};
+pub use runtime_ui::{
+    input as runtime_ui_input, overlay as runtime_overlay, pass as runtime_ui_pass,
+    stream_ctx as runtime_ui_stream_ctx,
+};
 
 pub use accesskit;
 pub use ae_ui_core as core;
@@ -42,23 +46,20 @@ pub use ae_plugin_api::{
     UiTextInput,
 };
 pub use ae_ui_core::trace::{UiHitTestProbe, UiWidgetCpuCost};
-pub use layout::{PauseMenuUiTag, UiDrawCommand, UiLayoutResolver};
+pub use hud::{
+    InGamePauseState, PauseMenuUiTag, UiDrawCommand, UiLayoutResolver, compute_play_hud_digest,
+    hud_text_tag,
+};
 pub use live_debugger::{
     MAX_EVENT_TRACE_HISTORY, UiDebuggerState, UiEventStepSummary, UiNodeDebugReport,
     format_dirty_reason, format_event_phase, format_reject_reason, format_style_origin_summary,
 };
-pub use pause_menu::InGamePauseState;
-pub use play_digest::{compute_play_hud_digest, hud_text_tag};
-pub use runtime_overlay::{
+pub use runtime_ui::{
     OverlayRenderConfig, OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction,
+    RuntimeUiInputState, RuntimeUiRenderTarget, UnifiedRuntimeUiPass, default_ui_widget_registry,
+    default_ui_widget_registry_arc, is_canvas_group_chain_interactable, ui_hdr_for_format,
+    ui_quality_tier_from_render_flags, world_has_ui_canvas,
 };
-pub use runtime_ui_input::RuntimeUiInputState;
-pub use runtime_ui_pass::{
-    RuntimeUiRenderTarget, UnifiedRuntimeUiPass, default_ui_widget_registry,
-    default_ui_widget_registry_arc, ui_hdr_for_format, ui_quality_tier_from_render_flags,
-    world_has_ui_canvas,
-};
-pub use runtime_ui_stream_ctx::is_canvas_group_chain_interactable;
 pub use unified_renderer::{
     AtlasAllocatorStats, AtlasOverflowError, CosmicTextMeasurer, DynamicAtlasAllocator,
     MAX_RETAINED_SURFACES, PassPlanConfig, PassSplitError, PassSplitValidator, RetainedLayerCache,

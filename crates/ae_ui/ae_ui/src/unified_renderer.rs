@@ -1,43 +1,32 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Unified parallel-ready runtime UI GPU renderer (`U4.1a`) uniting quads, textured widgets,
-//! inline Rich Text icons, and rasterized text glyphs in a single Z-ordered scissor &
-//! pass-splitting (`LoadOp::Load`) pipeline for both screen-space and `WorldSpace` canvases.
+//! Unified parallel-ready runtime UI GPU renderer organized into cohesive domain submodules:
+//! - [`effects`]: backdrop blur, isolated layer compositing, masks, paint/shader effects, retained cache.
+//! - [`pass`]: frame snapshots, pass planning/splitting, parallel quad paint, GPU pipelines, profiler.
+//! - [`text`]: dual glyph atlases, MSDF generation, shaping cache, bundled fonts, path/ruby layout.
+//! - [`textures`]: dynamic atlas allocator, texture registry, optional bindless descriptor pool.
 
-pub mod atlas_allocator;
-pub mod backdrop_blur;
-pub mod bindless;
-pub mod dyslexia_font;
-pub mod frame_snapshot;
-mod glyph_atlas_host;
-pub mod glyph_cache;
-mod gpu_helpers;
-pub mod gpu_profiler;
-pub mod image_compare;
-pub mod layer_composite;
-mod layer_composite_gpu;
-mod layer_plan_ops;
-mod mask_layer_planner;
-pub mod mask_stack;
-pub mod msdf_generator;
-pub mod paint_effects;
-mod paint_plan_ops;
-pub mod parallel_paint;
-pub mod pass_plan;
-pub mod pass_splitter;
-#[cfg(test)]
-mod pass_splitter_tests;
-pub mod pipeline;
-pub mod renderer;
-pub mod retained_layer;
-pub mod shader_effect;
-mod slice_encoder;
-pub mod text_advanced_shape;
-pub mod text_layout_cache;
-pub mod text_measurer;
-mod text_plan_ops;
-pub mod texture_registry;
+pub mod effects;
+pub mod pass;
+pub mod text;
+pub mod textures;
+
+pub use effects::{
+    backdrop_blur, layer_composite, mask_stack, paint_effects, retained_layer, shader_effect,
+};
+pub(crate) use effects::{layer_composite_gpu, layer_plan_ops, mask_layer_planner, paint_plan_ops};
+pub use pass::{
+    frame_snapshot, gpu_profiler, image_compare, parallel_paint, pass_plan, pass_splitter,
+    pipeline, renderer,
+};
+pub(crate) use pass::{gpu_helpers, slice_encoder};
+pub use text::{
+    dyslexia_font, glyph_cache, msdf_generator, text_advanced_shape, text_layout_cache,
+    text_measurer,
+};
+pub(crate) use text::{glyph_atlas_host, text_plan_ops};
+pub use textures::{atlas_allocator, bindless, texture_registry};
 
 pub use atlas_allocator::{AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator};
 pub use backdrop_blur::{UiBackdropBlurHost, UiBackdropCapturePlan};
