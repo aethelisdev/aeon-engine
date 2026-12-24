@@ -70,8 +70,20 @@ pub enum UiLogicEditorTab {
     DataAndTokens,
 }
 
-/// Compact cross-asset UI dependency report surfaced in the UI Designer Prototype pane.
+/// Display filter controlling which rows appear inside the Usage Scanner report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiUsageFilterMode {
+    /// Displays both dependency edges and orphan asset entries.
+    #[default]
+    All,
+    /// Displays only dependency edges (`source -> target`).
+    Edges,
+    /// Displays only unreferenced orphan asset entries.
+    Orphans,
+}
+
+/// Cross-asset UI dependency report surfaced in the UI Designer Prototype pane.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UiUsageScanSummary {
     /// Total UI text asset documents scanned.
     pub doc_count: usize,
@@ -79,6 +91,10 @@ pub struct UiUsageScanSummary {
     pub edge_count: usize,
     /// Number of assets not referenced by any other scanned document.
     pub orphan_count: usize,
+    /// Sorted `(source_doc, target_ref)` dependency edges discovered during the scan.
+    pub edges: Vec<(String, String)>,
+    /// Sorted unreferenced orphan document paths discovered during the scan.
+    pub orphans: Vec<String>,
 }
 
 /// Persistent editor state for the UI Designer canvas panel.
@@ -114,6 +130,8 @@ pub struct UiDesignerState {
     pub flow_prototype: UiFlowPrototypeState,
     /// Latest cross-asset UI dependency scan summary (`docs`, `edges`, `orphans`).
     pub usage_scan_summary: Option<UiUsageScanSummary>,
+    /// Active filter controlling which Usage Scanner entries are listed.
+    pub usage_filter: UiUsageFilterMode,
     /// Whether the right-hand Template Catalog & Flow Prototype side pane is visible.
     pub show_prototype_pane: bool,
     /// Whether the right-hand text UI asset diff preview pane is visible.
@@ -193,6 +211,7 @@ impl Default for UiDesignerState {
             template_catalog: UiTemplateCatalogState::default(),
             flow_prototype: UiFlowPrototypeState::default(),
             usage_scan_summary: None,
+            usage_filter: UiUsageFilterMode::All,
             show_prototype_pane: false,
             show_diff_pane: false,
             asset_diff_preview: UiTextDiffReport::default(),

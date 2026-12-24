@@ -84,7 +84,7 @@ pub use snapping::{
 pub use spawning::spawn_ui_element;
 pub use state::{
     UiDesignerContext, UiDesignerState, UiLogicEditorTab, UiPivotDragState, UiResizeDragState,
-    UiRotateDragState, UiUsageScanSummary, capture_drag_start,
+    UiRotateDragState, UiUsageFilterMode, UiUsageScanSummary, capture_drag_start,
 };
 pub use types::{CanvasAspectRatio, UiDesignerAction, UiDragState, UiElementType};
 pub use wcag::{
