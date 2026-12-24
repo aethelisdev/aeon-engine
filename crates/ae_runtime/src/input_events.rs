@@ -35,6 +35,37 @@ impl RuntimeSession {
         }
         self.core.input.process_key_event(code, event.state);
         if event.state == ElementState::Pressed {
+            if self.sim.ui_runtime.interaction.active_text_entity.is_some() {
+                let mods =
+                    ae_app::simulation_host::ui::shortcut_modifiers_from_input(&self.core.input);
+                let ctrl_or_cmd = (mods.0
+                    & (ae_ui_core::UiShortcutModifiers::CTRL.0
+                        | ae_ui_core::UiShortcutModifiers::META.0))
+                    != 0;
+                let shift = (mods.0 & ae_ui_core::UiShortcutModifiers::SHIFT.0) != 0;
+                let text_cmd =
+                    ae_app::simulation_host::ui::map_key_to_text_command(code, shift, ctrl_or_cmd)
+                        .or_else(|| {
+                            (!ctrl_or_cmd)
+                                .then_some(event.text.as_deref())
+                                .flatten()
+                                .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+                                .map(|s| {
+                                    ae_ui::core::text_edit::UiTextInputCommand::InsertText(
+                                        s.to_owned(),
+                                    )
+                                })
+                        });
+                if let Some(cmd) = text_cmd {
+                    let _ = self.sim.ui_runtime.interaction.dispatch_text_command(
+                        &mut self.core.world,
+                        cmd,
+                        &mut self.ui_platform.clipboard,
+                        &mut self.sim.ui_runtime.feedback_queue,
+                    );
+                    return;
+                }
+            }
             let _ = self.sim.ui_runtime.dispatch_shortcut_key(
                 &mut self.core.world,
                 self.hud_overlay.unified_ui_mut(),

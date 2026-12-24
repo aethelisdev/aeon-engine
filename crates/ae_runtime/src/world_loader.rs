@@ -104,10 +104,12 @@ impl RuntimeLaunchArgs {
     }
 }
 
-/// Loads CPU alpha hit masks and optional `Config/locale_overrides.json` from `sim.streaming`.
+/// Loads CPU alpha hit masks, static UI atlas manifest, optional `Config/locale_overrides.json`,
+/// and declarative `Config/wasm_widgets.json` entries from `sim.streaming`.
 pub fn load_runtime_ui_vfs_metadata(
     hud_overlay: &mut ae_ui::RuntimeHudOverlay,
     sim: &mut ae_app::SimulationHost,
+    world: &mut ae_ecs::World,
 ) {
     let Some(vfs) = sim.streaming.as_ref().map(|s| Arc::clone(s.vfs())) else {
         return;
@@ -123,12 +125,31 @@ pub fn load_runtime_ui_vfs_metadata(
             mask_report.failed
         );
     }
+    if let Some(atlas) = ae_app::load_static_ui_atlas_manifest_from_vfs(vfs.as_ref()) {
+        log::info!(
+            "Loaded static UI atlas manifest ({}x{}, {} region(s))",
+            atlas.width,
+            atlas.height,
+            atlas.regions.len()
+        );
+    }
     let ov_count = ae_app::load_locale_asset_overrides_from_vfs(
         vfs.as_ref(),
         sim.ui_runtime.localization.asset_overrides_mut(),
     );
     if ov_count > 0 {
-        log::info!("Loaded {ov_count} locale asset override(s) from VFS");
+        let swapped = ae_app::simulation_host::ui::apply_locale_asset_overrides_to_world(
+            world,
+            &mut sim.ui_runtime,
+        );
+        log::info!(
+            "Loaded {ov_count} locale asset override(s) from VFS ({swapped} image(s) updated)"
+        );
+    }
+    let (wasm_loaded, wasm_failed) =
+        ae_app::load_runtime_wasm_widgets_from_vfs(vfs.as_ref(), world, &mut sim.ui_runtime);
+    if wasm_loaded > 0 || wasm_failed > 0 {
+        log::info!("Loaded {wasm_loaded} WASM UI widget(s) from VFS ({wasm_failed} failed)");
     }
 }
 

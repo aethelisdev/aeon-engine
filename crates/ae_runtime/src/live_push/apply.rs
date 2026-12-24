@@ -8,7 +8,7 @@ use ae_app::simulation_host::ui::UiRuntimeState;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
     EntityGuid, Name, Parent, UiAssetHeader, UiAssetKind, UiButton, UiDirtyFlags, UiElement,
-    UiImage, UiLayoutDirection, UiPanel, UiText,
+    UiImage, UiPanel, UiText,
 };
 use ae_ui::core::dirty::DirtyReason;
 use ae_ui::core::live_push::UiLivePushPayload;
@@ -90,11 +90,12 @@ fn apply_theme_payload(
         .style_engine
         .set_theme(theme)
         .map_err(|err| format!("Failed to activate live pushed theme: {err}"))?;
+    let dir = ae_ui::core::layout_solver::resolve_primary_canvas_direction(world);
     let report = ui_runtime.style_engine.apply_cascade_to_world(
         world,
         &ui_runtime.widget_registry,
         Some(&mut ui_runtime.dirty_tracker),
-        UiLayoutDirection::Ltr,
+        dir,
     );
     ui_runtime.layout_dirty = true;
     Ok(LivePushApplyOutcome {
@@ -115,11 +116,12 @@ fn apply_stylesheet_payload(
         .style_engine
         .upsert_stylesheet(sheet)
         .map_err(|err| format!("Failed to compile live pushed stylesheet: {err}"))?;
+    let dir = ae_ui::core::layout_solver::resolve_primary_canvas_direction(world);
     let report = ui_runtime.style_engine.apply_cascade_to_world(
         world,
         &ui_runtime.widget_registry,
         Some(&mut ui_runtime.dirty_tracker),
-        UiLayoutDirection::Ltr,
+        dir,
     );
     ui_runtime.layout_dirty = true;
     Ok(LivePushApplyOutcome {

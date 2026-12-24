@@ -33,7 +33,7 @@ pub struct RuntimeSession {
     pub(crate) sim: SimulationHost,
     pub(crate) window: Arc<Window>,
     pub(crate) hud_overlay: RuntimeHudOverlay,
-    ui_platform: ae_app::UiPlatformServices,
+    pub(crate) ui_platform: ae_app::UiPlatformServices,
     ui_a11y: ae_app::UiAccessibilityHost,
     platform_state: crate::platform_bridge::RuntimePlatformState,
     live_push_receiver: Option<crate::live_push::TcpLivePushReceiver>,
@@ -126,7 +126,7 @@ impl RuntimeSession {
         let mut audio_manager = AudioManager::new();
         audio_manager.set_vfs_provider(Some(Arc::clone(streaming.vfs())));
         let mut sim = SimulationHost::new(audio_manager, Some(streaming), !world_info.is_2d);
-        crate::world_loader::load_runtime_ui_vfs_metadata(&mut hud_overlay, &mut sim);
+        crate::world_loader::load_runtime_ui_vfs_metadata(&mut hud_overlay, &mut sim, &mut world);
         ae_app::configure_script_backends(&mut sim, ae_app::WasmVmPreference::Wasmi);
         sim.physics_world = physics_world;
 
@@ -318,14 +318,19 @@ impl RuntimeSession {
             self.core.input.active_device(),
             self.hud_overlay.unified_ui_mut().focused_entity(),
         );
+        for ime in self.platform_state.drain_ime_events() {
+            self.sim.ui_runtime.push_ime_event(ime);
+        }
         let _ = self.sim.ui_runtime.interaction.drain_ime_events(
             &mut self.core.world,
             &mut self.sim.ui_runtime.pending_ime_events,
             &mut self.ui_platform.clipboard,
             &mut self.sim.ui_runtime.feedback_queue,
         );
-        self.window
-            .set_cursor_visible(self.sim.ui_runtime.interaction.cursor_visible());
+        if !self.is_cursor_grabbed {
+            self.window
+                .set_cursor_visible(self.sim.ui_runtime.interaction.cursor_visible());
+        }
         let _ = self.ui_platform.flush(&mut self.sim.audio_manager);
         self.sim.flush_script_logs_to_log();
         self.core.input.end_frame();
