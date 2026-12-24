@@ -6,7 +6,7 @@
 
 use crate::session::EditorSession;
 use ae_editor_ui::ui::{EngineUiAction, PanelId, UiDesignerAssetKind, UiDesignerHostAction};
-use ae_plugin_api::{UiElement, UiPanel, UiText};
+use ae_plugin_api::{UiElement, UiPanel, UiRenderTransform, UiText};
 use irisui::prelude::Color;
 use std::path::{Path, PathBuf};
 
@@ -127,6 +127,7 @@ pub(crate) fn save_designer_asset(
     let prev = std::fs::read_to_string(path).ok();
     let res = match kind {
         UiDesignerAssetKind::Anim => state.anim_editor.save_to_path(path),
+        UiDesignerAssetKind::StateMachine => state.state_machine_editor.save_to_path(path),
         UiDesignerAssetKind::ActionGraph => state.action_graph_editor.save_to_path(path),
         UiDesignerAssetKind::Theme => state.theme_loc_editor.save_theme_to_path(path),
         UiDesignerAssetKind::Style => state.theme_loc_editor.save_style_to_path(path),
@@ -163,6 +164,7 @@ fn load_designer_asset(
     .map_err(|e| e.to_string())?;
     match kind {
         UiDesignerAssetKind::Anim => state.anim_editor.load_from_path(path),
+        UiDesignerAssetKind::StateMachine => state.state_machine_editor.load_from_path(path),
         UiDesignerAssetKind::ActionGraph => state.action_graph_editor.load_from_path(path),
         UiDesignerAssetKind::Theme => state.theme_loc_editor.reload_theme_from_path(path),
         UiDesignerAssetKind::Style => state.theme_loc_editor.reload_style_from_path(path),
@@ -241,6 +243,83 @@ pub(crate) fn apply_tokens_to_world_with_undo(engine: &mut EditorSession) -> usi
     updated
 }
 
+struct AnimEntitySnapshot {
+    entity: ae_ecs::Entity,
+    element: Option<UiElement>,
+    transform: Option<UiRenderTransform>,
+    panel: Option<UiPanel>,
+    text: Option<UiText>,
+}
+
+fn capture_anim_snapshots(world: &ae_ecs::World) -> Vec<AnimEntitySnapshot> {
+    world
+        .query::<(ae_ecs::Entity, &ae_plugin_api::EntityGuid)>()
+        .iter()
+        .map(|(entity, _)| AnimEntitySnapshot {
+            entity,
+            element: world.get_copied::<UiElement>(entity).ok(),
+            transform: world.get_copied::<UiRenderTransform>(entity).ok(),
+            panel: world.get_copied::<UiPanel>(entity).ok(),
+            text: world.get_cloned::<UiText>(entity).ok(),
+        })
+        .collect()
+}
+
+pub(crate) fn apply_anim_preview_with_undo(engine: &mut EditorSession) -> usize {
+    let before = capture_anim_snapshots(&engine.core.world);
+    let updated = engine
+        .ui
+        .ui_designer_state
+        .anim_editor
+        .apply_preview_to_world(&mut engine.core.world);
+    if updated == 0 {
+        return 0;
+    }
+    let mut diffs = Vec::new();
+    for snap in before {
+        push_diff_entry(
+            &mut diffs,
+            snap.entity,
+            "UiElement",
+            snap.element,
+            engine.core.world.get_copied::<UiElement>(snap.entity).ok(),
+            EngineUiAction::commit_component_modify::<UiElement>,
+        );
+        push_diff_entry(
+            &mut diffs,
+            snap.entity,
+            "UiRenderTransform",
+            snap.transform,
+            engine
+                .core
+                .world
+                .get_copied::<UiRenderTransform>(snap.entity)
+                .ok(),
+            EngineUiAction::commit_component_modify::<UiRenderTransform>,
+        );
+        push_diff_entry(
+            &mut diffs,
+            snap.entity,
+            "UiPanel",
+            snap.panel,
+            engine.core.world.get_copied::<UiPanel>(snap.entity).ok(),
+            EngineUiAction::commit_component_modify::<UiPanel>,
+        );
+        push_diff_entry(
+            &mut diffs,
+            snap.entity,
+            "UiText",
+            snap.text,
+            engine.core.world.get_cloned::<UiText>(snap.entity).ok(),
+            EngineUiAction::commit_component_modify::<UiText>,
+        );
+    }
+    if !diffs.is_empty() {
+        ae_editor::actions::record_component_modify_batch(&mut engine.editor, diffs);
+    }
+    updated
+}
+
 /// Steps active `.aeuianim` preview playback and applies sampled values onto matching ECS
 /// entities whenever `anim_editor.playing` is enabled.
 pub(crate) fn step_ui_anim_preview(engine: &mut EditorSession, dt_sec: f32) {
@@ -291,11 +370,7 @@ pub(crate) fn handle_ui_designer_action(
             (false, ok)
         }
         UiDesignerHostAction::ApplyAnimPreview => {
-            let count = engine
-                .ui
-                .ui_designer_state
-                .anim_editor
-                .apply_preview_to_world(&mut engine.core.world);
+            let count = apply_anim_preview_with_undo(engine);
             engine.ui.tag_panel_redraw(PanelId::UiDesigner);
             (count > 0, count > 0)
         }
@@ -331,6 +406,10 @@ pub(crate) fn handle_ui_designer_action(
             property_name,
             value,
         } => {
+            let comp_reg = ae_plugin_api::engine_component_registry();
+            let before_bytes = comp_reg
+                .get_by_name(widget_type)
+                .and_then(|h| h.capture(&engine.core.world, entity));
             let res = ae_ui::default_ui_widget_registry().set_prop(
                 &mut engine.core.world,
                 entity,
@@ -343,6 +422,18 @@ pub(crate) fn handle_ui_designer_action(
                     dirty_flags,
                     dirty_reason,
                 }) => {
+                    if let (Some(old_bytes), Some(new_bytes)) = (
+                        before_bytes,
+                        comp_reg
+                            .get_by_name(widget_type)
+                            .and_then(|h| h.capture(&engine.core.world, entity)),
+                    ) && old_bytes != new_bytes
+                    {
+                        ae_editor::actions::record_component_modify_batch(
+                            &mut engine.editor,
+                            vec![(entity, widget_type, old_bytes, new_bytes)],
+                        );
+                    }
                     let _ = engine.runtime_ui_pass.dirty_tracker_mut().mark_dirty(
                         &mut engine.core.world,
                         entity,
@@ -421,6 +512,7 @@ mod tests {
 
         let kinds = [
             UiDesignerAssetKind::Anim,
+            UiDesignerAssetKind::StateMachine,
             UiDesignerAssetKind::ActionGraph,
             UiDesignerAssetKind::Theme,
             UiDesignerAssetKind::Style,
