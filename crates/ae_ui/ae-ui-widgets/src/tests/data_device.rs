@@ -6,7 +6,7 @@
 //! multi-column sorting, live rebinding synchronization with `UiInputGlyphSet`, CSS cascade, and
 //! `semantics()` tree checks.
 
-use super::{
+use crate::{
     KeybindCapture, UiSemanticRole, UiWidgetContext, begin_keybind_listen, commit_keybind_capture,
     register_atomic_widgets, sort_table_column, spawn_action_bar_subtree, spawn_joystick_subtree,
     spawn_keybind_subtree, spawn_table_subtree, spawn_treeview_subtree, spawn_virtual_list_subtree,
@@ -67,7 +67,7 @@ fn exit_gate_virtual_list_slot_recycling_treeview_and_table_column_sorting() {
     assert!(stats.recycled_slots >= 5);
 
     let sub_after = world
-        .get_cloned::<super::UiVirtualListSubtree>(vl_ent)
+        .get_cloned::<crate::UiVirtualListSubtree>(vl_ent)
         .expect("sub");
     assert_eq!(sub_after.row_slots, vl_sub.row_slots);
     let has_item_50 = sub_after.row_slots.iter().any(|&slot_ent| {
@@ -112,7 +112,7 @@ fn exit_gate_virtual_list_slot_recycling_treeview_and_table_column_sorting() {
         &mut events
     ));
     let tv_sub_exp = world
-        .get_cloned::<super::UiTreeViewSubtree>(tv_ent)
+        .get_cloned::<crate::UiTreeViewSubtree>(tv_ent)
         .expect("sub");
     assert_eq!(tv_sub_exp.row_entities.len(), 2);
     assert_eq!(

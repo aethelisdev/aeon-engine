@@ -1,38 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Built-in atomic and composite ECS UI widgets (`Panel`, `Image`, `Text`, `ProgressBar`,
-//! `Button`, `CheckBox`, `RadioGroup`/`ToggleGroup`, `SpinBox`, `Slider`, `TextInput`,
-//! `ColorPicker`, `Dropdown`, `Tabs`, `Tooltip`, `ContextMenu`, `RadialMenu`, `ScrollBar`,
-//! `ScrollView`, `Splitter`, `Toast`, `VirtualList`, `TreeView`, `Table`, `VirtualJoystick`,
-//! `ActionBar`, `KeybindWidget`) implementing [`UiWidget`] semantics, reflection, and cascade
-//! styling.
+//! Built-in atomic and composite ECS UI widgets organized into [`atomic`], [`composite`],
+//! [`registry_builtin`], and `tests`.
 
-pub mod atomic_display;
-pub mod atomic_groups;
-pub mod atomic_interaction;
-pub mod atomic_interactive;
-pub mod atomic_layout;
-pub mod atomic_text_input;
-pub mod composite_color_picker;
-pub mod composite_container_subtrees;
-pub mod composite_containers;
-pub mod composite_data_subtrees;
-pub mod composite_data_widgets;
-pub mod composite_device_subtrees;
-pub mod composite_device_widgets;
-pub mod composite_lifecycle;
-pub mod composite_menu_subtrees;
-pub mod composite_menus;
-#[cfg(test)]
-mod composite_tests;
-#[cfg(test)]
-mod data_device_tests;
-#[cfg(test)]
-mod menu_container_tests;
+pub mod atomic;
+pub mod composite;
 pub mod registry_builtin;
 #[cfg(test)]
 mod tests;
+
+pub use atomic::{
+    display as atomic_display, groups as atomic_groups, interaction as atomic_interaction,
+    interactive as atomic_interactive, layout as atomic_layout, text_input as atomic_text_input,
+};
+pub use composite::{
+    color_picker as composite_color_picker, container_subtrees as composite_container_subtrees,
+    containers as composite_containers, data_subtrees as composite_data_subtrees,
+    data_widgets as composite_data_widgets, device_subtrees as composite_device_subtrees,
+    device_widgets as composite_device_widgets, lifecycle as composite_lifecycle,
+    menu_subtrees as composite_menu_subtrees, menus as composite_menus,
+};
 
 pub use ae_ui_core::{
     UiResolvedWidgetStyle, UiSemanticChecked, UiSemanticRole, UiSemantics, UiWidget,

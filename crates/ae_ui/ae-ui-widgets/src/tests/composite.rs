@@ -6,7 +6,7 @@
 //! 2. Composite `UiColorPicker` inner template nodes' CSS cascade & `semantics()` projection plus
 //!    bidirectional `HSV <-> RGB <-> Alpha <-> Hex` child sync.
 
-use super::{
+use crate::{
     AtomicWidgetCommand, AtomicWidgetInteractionContext, TextInputDispatchContext, UiSemanticRole,
     UiWidgetContext, build_color_picker_template, dispatch_atomic_widget_command,
     dispatch_text_input_command, register_atomic_widgets, spawn_color_picker_subtree,

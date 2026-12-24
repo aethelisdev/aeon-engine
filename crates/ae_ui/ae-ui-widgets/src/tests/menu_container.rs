@@ -5,7 +5,7 @@
 //! `ContextMenu`, `ScrollBar`, `ScrollView`, `Splitter`, `Toast`, `RadialMenu`): inner template CSS
 //! selector cascades, `dismiss_on_outside_click`, and `semantics()` hierarchy projections.
 
-use super::{
+use crate::{
     UiSemanticChecked, UiSemanticRole, UiWidgetContext, dismiss_popups_on_outside_click,
     open_context_menu, open_radial_menu, register_atomic_widgets, select_dropdown_option,
     select_tab_index, set_dropdown_open, spawn_context_menu_subtree, spawn_dropdown_subtree,
