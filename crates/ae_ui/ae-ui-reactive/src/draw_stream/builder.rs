@@ -54,6 +54,8 @@ pub struct UiDrawStreamContext<'a> {
     pub max_particles_budget: u32,
     /// Global runtime toggle enabling `1.5x` pseudolocalization expansion for layout/paint testing.
     pub pseudo_localization: bool,
+    /// Optional active IME composition string `(entity, preedit_text)` rendered pre-commit.
+    pub ime_preedit: Option<(Entity, &'a str)>,
 }
 
 impl<'a> UiDrawStreamContext<'a> {
@@ -71,6 +73,7 @@ impl<'a> UiDrawStreamContext<'a> {
             particle_pools: None,
             max_particles_budget: 1024,
             pseudo_localization: false,
+            ime_preedit: None,
         }
     }
 }

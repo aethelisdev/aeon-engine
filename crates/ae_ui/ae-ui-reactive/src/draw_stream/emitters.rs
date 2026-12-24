@@ -512,6 +512,7 @@ pub(crate) fn emit_text_or_input(
         .get_copied::<UiTextOptions>(target.node.entity)
         .unwrap_or_default();
     let bounds = canonicalize_rect(target.node.rect);
+    let mut is_ime_preedit_active = false;
     let fitted_spec = target
         .world
         .inspect::<UiText, _>(target.node.entity, |txt| {
@@ -545,12 +546,68 @@ pub(crate) fn emit_text_or_input(
             target
                 .world
                 .inspect::<UiTextInput, _>(target.node.entity, |input| {
-                    let (raw_text, color) = if input.text.is_empty() {
+                    let bg = modulate_alpha(
+                        target
+                            .style
+                            .and_then(|s| s.background_color)
+                            .unwrap_or(input.background_color),
+                        target.alpha,
+                    );
+                    let border = modulate_alpha(
+                        target
+                            .style
+                            .and_then(|s| s.border_color)
+                            .unwrap_or(input.border_color),
+                        target.alpha,
+                    );
+                    let border_w = target
+                        .style
+                        .and_then(|s| s.border_width)
+                        .unwrap_or(if border[3] > 0.001 { 1.0 } else { 0.0 });
+                    if bg[3] > 0.001 || (border[3] > 0.001 && border_w > 0.0) {
+                        stream.items.push(ResolvedUiDrawItem::Quad {
+                            node_bits: target.node.entity.to_bits().get(),
+                            guid: target.guid,
+                            z_index: target.z_index,
+                            quad: ResolvedUiQuad {
+                                rect: bounds,
+                                uv: UiRect::new(0.0, 0.0, 1.0, 1.0),
+                                color: bg,
+                                border_color: border,
+                                border_width: canonicalize_f32(border_w).max(0.0),
+                                corner_radius: target
+                                    .style
+                                    .and_then(|s| s.corner_radius)
+                                    .unwrap_or(3.0)
+                                    .max(0.0),
+                                texture_id: None,
+                            },
+                        });
+                    }
+
+                    let preedit = target.ctx.ime_preedit.and_then(|(ent, s)| {
+                        (ent == target.node.entity && !s.is_empty()).then_some(s)
+                    });
+                    let mut composed = String::new();
+                    let (raw_text, color) = if input.text.is_empty() && preedit.is_none() {
                         (input.placeholder.as_str(), [0.65, 0.68, 0.74, 0.75])
                     } else {
-                        (input.text.as_str(), [1.0, 1.0, 1.0, 1.0])
+                        if input.is_password {
+                            let mask = input.password_mask_char;
+                            composed.extend(input.text.chars().map(|_| mask));
+                        } else {
+                            composed.push_str(&input.text);
+                        }
+                        if let Some(p) = preedit {
+                            composed.push_str(p);
+                            is_ime_preedit_active = true;
+                        }
+                        (composed.as_str(), input.text_color)
                     };
-                    let font_size = target.style.and_then(|s| s.font_size).unwrap_or(14.0);
+                    let font_size = target
+                        .style
+                        .and_then(|s| s.font_size)
+                        .unwrap_or(input.font_size.max(1.0));
                     let fitted = measure_and_fit_rich_text(
                         raw_text,
                         font_size,
@@ -632,18 +689,17 @@ pub(crate) fn emit_text_or_input(
         target.alpha,
     );
     let inline_icons = collect_inline_icons(&fitted, fg, target.alpha, target.ctx.icon_textures);
+    let measured_w = canonicalize_f32(fitted.measured.width);
+    let resolved_fs = canonicalize_f32(fitted.resolved_font_size);
     push_text_run(
         stream,
         target,
         ResolvedUiTextRun {
             bounds,
             text: fitted.display_text,
-            font_size: canonicalize_f32(fitted.resolved_font_size),
+            font_size: resolved_fs,
             font_id: target.style.and_then(|s| s.font_id),
-            measured_size: [
-                canonicalize_f32(fitted.measured.width),
-                canonicalize_f32(fitted.measured.height),
-            ],
+            measured_size: [measured_w, canonicalize_f32(fitted.measured.height)],
             line_count: fitted.measured.line_count,
             color: fg,
             shadow_color: shadow_color.map(|c| modulate_alpha(c, target.alpha)),
@@ -656,6 +712,27 @@ pub(crate) fn emit_text_or_input(
             effects,
         },
     );
+
+    if is_ime_preedit_active {
+        let underline_y = (bounds.min_y + resolved_fs + 2.0).min(bounds.max_y - 1.0);
+        let underline_x1 = (bounds.min_x + measured_w).min(bounds.max_x);
+        if underline_x1 > bounds.min_x {
+            stream.items.push(ResolvedUiDrawItem::Quad {
+                node_bits,
+                guid: target.guid,
+                z_index: target.z_index.saturating_add(1),
+                quad: ResolvedUiQuad {
+                    rect: UiRect::new(bounds.min_x, underline_y, underline_x1, underline_y + 1.5),
+                    uv: UiRect::new(0.0, 0.0, 1.0, 1.0),
+                    color: fg,
+                    border_color: [0.0; 4],
+                    border_width: 0.0,
+                    corner_radius: 0.0,
+                    texture_id: None,
+                },
+            });
+        }
+    }
 
     if clip_active {
         stream.items.push(ResolvedUiDrawItem::PopClip);

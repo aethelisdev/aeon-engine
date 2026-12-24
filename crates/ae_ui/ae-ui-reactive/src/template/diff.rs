@@ -7,8 +7,10 @@
 use super::schema::{UiExposedPropDef, UiTemplateAsset};
 use super::variant::{UiExposedPropValue, UiTemplateError, UiVariantPatchOp};
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{EntityGuid, UiPrefabInstanceLink, UiPropertyOverride};
-use ae_ui_core::dirty::UiDirtyTracker;
+use ae_plugin_api::{
+    EntityGuid, Parent, UiDirtyFlags, UiElement, UiPrefabInstanceLink, UiPropertyOverride,
+};
+use ae_ui_core::dirty::{DirtyReason, UiDirtyTracker};
 use ae_ui_core::reflection::{UiPropWriteOutcome, UiPropertyValue, UiWidgetRegistry};
 use std::collections::BTreeMap;
 
@@ -132,16 +134,67 @@ pub fn apply_template_to_world(
     };
 
     for (guid, node) in &resolved.nodes {
-        if node.bound_slot_root.is_some() {
-            report.slots_bound += 1;
-        }
         let Some(&entity) = node_guid_to_entity.get(guid) else {
+            if node.bound_slot_root.is_some() {
+                report.slots_bound += 1;
+            }
             continue;
         };
         if !world.contains(entity) {
+            if node.bound_slot_root.is_some() {
+                report.slots_bound += 1;
+            }
             continue;
         }
         report.nodes_updated += 1;
+        let is_slot = template
+            .nodes
+            .iter()
+            .any(|n| n.guid == *guid && n.slot.is_some());
+        if is_slot
+            && world
+                .inspect::<UiElement, _>(entity, |el| el.visible != node.slot_visible)
+                .unwrap_or(false)
+            && world
+                .mutate::<UiElement, _>(entity, |el| el.visible = node.slot_visible)
+                .is_ok()
+        {
+            report.properties_changed += 1;
+            if let Some(tracker) = dirty_tracker.as_deref_mut() {
+                let _ = tracker.mark_dirty(
+                    world,
+                    entity,
+                    UiDirtyFlags {
+                        layout_dirty: true,
+                        paint_dirty: true,
+                        ..UiDirtyFlags::clean()
+                    },
+                    DirtyReason::StyleChanged,
+                );
+            }
+        }
+        if let Some(bound_guid) = node.bound_slot_root {
+            report.slots_bound += 1;
+            if let Some(&bound_ent) = node_guid_to_entity.get(&bound_guid)
+                && world.contains(bound_ent)
+                && world.get_copied::<Parent>(bound_ent).ok().map(|p| p.0) != Some(entity)
+            {
+                let _ = world.insert_one(bound_ent, Parent(entity));
+                report.properties_changed += 1;
+                if let Some(tracker) = dirty_tracker.as_deref_mut() {
+                    let _ = tracker.mark_dirty(
+                        world,
+                        bound_ent,
+                        UiDirtyFlags {
+                            layout_dirty: true,
+                            paint_dirty: true,
+                            ..UiDirtyFlags::clean()
+                        },
+                        DirtyReason::HierarchyChanged,
+                    );
+                }
+            }
+        }
         for (comp_name, props) in &node.components {
             if !registry.contains(comp_name) {
                 continue;
@@ -392,5 +445,67 @@ fn apply_slot_bindings(
             node.bound_slot_root = bound;
             node.slot_visible = bound.is_some() || *default_empty_visible;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::template::schema::UiTemplateNodeSnapshot;
+    use ae_plugin_api::{AssetGuid, UiSlot};
+
+    #[test]
+    fn test_apply_template_to_world_updates_slot_visibility_and_parent() {
+        let root_guid = EntityGuid(0x1);
+        let slot_guid = EntityGuid(0x2);
+        let content_guid = EntityGuid(0x3);
+
+        let mut template = UiTemplateAsset::new(AssetGuid(0xA0), "Card", root_guid, "Root");
+        let mut slot_node = UiTemplateNodeSnapshot::new(slot_guid, Some(root_guid), "BodySlot");
+        slot_node.slot = Some(UiSlot {
+            slot_name: "body".to_owned(),
+            default_empty_visible: false,
+        });
+        template.nodes.push(slot_node);
+
+        let mut world = World::new();
+        let root_ent = world.spawn((UiElement::default(),));
+        let slot_ent = world.spawn((UiElement::default(), Parent(root_ent)));
+        let content_ent = world.spawn((UiElement::default(),));
+        let mut map = BTreeMap::new();
+        map.insert(root_guid, root_ent);
+        map.insert(slot_guid, slot_ent);
+        map.insert(content_guid, content_ent);
+
+        let registry = UiWidgetRegistry::new();
+        let mut link = UiPrefabInstanceLink::new(AssetGuid(0xA0));
+
+        // Unbound slot with default_empty_visible = false hides slot entity.
+        let report_empty =
+            apply_template_to_world(&template, &mut link, &map, &mut world, &registry, None)
+                .expect("apply empty slot");
+        assert_eq!(report_empty.slots_bound, 0);
+        assert!(!world.get_copied::<UiElement>(slot_ent).expect("el").visible);
+
+        // Bound slot reveals slot entity and reparents content under it.
+        link.slot_bindings.push(("body".to_owned(), content_guid));
+        let report_bound =
+            apply_template_to_world(&template, &mut link, &map, &mut world, &registry, None)
+                .expect("apply bound slot");
+        assert_eq!(report_bound.slots_bound, 1);
+        assert!(world.get_copied::<UiElement>(slot_ent).expect("el").visible);
+        assert_eq!(
+            world.get_copied::<Parent>(content_ent).expect("parent").0,
+            slot_ent
+        );
+
+        // Negative case: unmapped bound GUID does not panic and still reports slot count.
+        link.slot_bindings.clear();
+        link.slot_bindings
+            .push(("body".to_owned(), EntityGuid(0xDEAD)));
+        let report_missing =
+            apply_template_to_world(&template, &mut link, &map, &mut world, &registry, None)
+                .expect("apply missing content guid");
+        assert_eq!(report_missing.slots_bound, 1);
     }
 }
