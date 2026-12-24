@@ -59,6 +59,14 @@ impl EditorSession {
 
         self.window.profiler.begin_ecs();
         if is_play {
+            let a11y_settings = self
+                .core
+                .resources
+                .get::<ae_ui::core::UiAccessibilitySettings>()
+                .copied()
+                .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
+            self.sim.ui_runtime.reduce_motion = a11y_settings.reduce_motion;
+            self.sim.ui_runtime.pseudo_localization = a11y_settings.pseudo_localization;
             self.step_editor_play_mode();
             ae_app::simulation_host::ui::sync_all_players_focus(
                 &mut self.core.world,
@@ -66,6 +74,30 @@ impl EditorSession {
                 self.core.input.active_device(),
                 &self.runtime_ui_pass,
             );
+            let text_focus = self
+                .sim
+                .ui_runtime
+                .focus
+                .focused_entity(ae_ui::flow::LocalPlayerId(0))
+                .filter(|&e| self.core.world.has::<ae_plugin_api::UiTextInput>(e));
+            self.window.window.set_ime_allowed(text_focus.is_some());
+            if let Some(t_ent) = text_focus
+                && let Some(node) = self.sim.ui_runtime.layout.get(t_ent)
+                && node.rect.width() > 0.0
+                && node.rect.height() > 0.0
+            {
+                let sc = f64::from(self.ui.scale_factor().max(1e-4));
+                self.window.window.set_ime_cursor_area(
+                    winit::dpi::LogicalPosition::new(
+                        f64::from(node.rect.min_x) / sc,
+                        f64::from(node.rect.min_y) / sc,
+                    ),
+                    winit::dpi::LogicalSize::new(
+                        f64::from(node.rect.width()) / sc,
+                        f64::from(node.rect.height()) / sc,
+                    ),
+                );
+            }
             ae_app::simulation_host::ui::step_navigation_and_action_router(
                 &mut self.core.world,
                 &mut self.sim.ui_runtime,
@@ -74,9 +106,12 @@ impl EditorSession {
                 self.core.time.delta_time,
             );
             if !self.window.is_cursor_grabbed {
-                self.window
-                    .window
-                    .set_cursor_visible(self.sim.ui_runtime.interaction.cursor_visible());
+                let custom_active = matches!(
+                    self.runtime_ui_pass.effective_cursor_spec(&self.core.world).shape,
+                    ae_ui::core::UiCursorShape::Custom(slot) if slot != 0
+                );
+                let show_os = self.sim.ui_runtime.interaction.cursor_visible() && !custom_active;
+                self.window.window.set_cursor_visible(show_os);
             }
             let sz = self.window.window.inner_size();
             let sc = self.window.window.scale_factor().max(1e-4) as f32;

@@ -338,6 +338,7 @@ impl EditorSession {
             .copied()
             .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
         self.sim.ui_runtime.reduce_motion = a11y_settings.reduce_motion;
+        self.sim.ui_runtime.pseudo_localization = a11y_settings.pseudo_localization;
         let _ = self.ui_a11y.sync_into_pass(a11y_settings, runtime_ui_pass);
         let _ = self.ui_a11y.take_tree_update();
         ae_app::simulation_host::ui::sync_layer_stack_bidirectional(

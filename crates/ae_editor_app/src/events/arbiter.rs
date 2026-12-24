@@ -243,6 +243,17 @@ impl InputArbiter {
                     let notches_x = Self::logical_pixels_to_wheel_notches(*delta_x);
                     let notches_y = Self::logical_pixels_to_wheel_notches(*delta_y);
                     session.core.input.process_mouse_wheel(notches_x, notches_y);
+                    if session.window.mode == EngineMode::Play
+                        && !session.sim.is_simulation_paused()
+                    {
+                        ae_app::simulation_host::ui::apply_mouse_wheel_to_scrollviews(
+                            &mut session.core.world,
+                            &mut session.sim.ui_runtime,
+                            notches_x,
+                            notches_y,
+                            session.runtime_ui_pass.hovered_entity(),
+                        );
+                    }
                     if session.window.mode == EngineMode::Play || !session.ui.wants_pointer_input()
                     {
                         session.handle_mouse_scroll(notches_y);
@@ -301,6 +312,13 @@ impl InputArbiter {
         {
             session.core.input.process_key_event(key, state);
             if session.window.mode == EngineMode::Play && state == ElementState::Pressed {
+                if ae_app::simulation_host::ui::capture_listening_keybinds(
+                    &mut session.core.world,
+                    &mut session.sim.ui_runtime,
+                    key,
+                ) {
+                    return;
+                }
                 if session
                     .sim
                     .ui_runtime

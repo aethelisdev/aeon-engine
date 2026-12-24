@@ -86,6 +86,14 @@ impl EditorSession {
                     ae_ui::flow::UiEventKind::PointerMove,
                 )
                 .map(|(e, _)| e);
+            let pressed_ent = self.runtime_ui_pass.pressed_entity();
+            ae_app::simulation_host::ui::handle_live_pointer_drag_controls(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                pressed_ent,
+                local,
+                pressed_ent.is_some(),
+            );
             self.sim.ui_runtime.interaction.update_drag_pointer(
                 &self.core.world,
                 ae_ui::flow::LocalPlayerId(0),
@@ -174,12 +182,22 @@ impl EditorSession {
                 ae_ui::flow::UiEventKind::PointerUp { button: 0 }
             }
         };
-        let _ = self.runtime_ui_pass.dispatch_pointer_event(
-            &self.core.world,
-            ae_ui::flow::UiInputDeviceId::KeyboardMouse,
-            [lx, ly],
-            ev_kind,
-        );
+        let size = self.render.render_state.size;
+        self.core
+            .input
+            .set_touch_viewport(size.width, size.height, f64::from(scale));
+        let consumed_ui = self
+            .runtime_ui_pass
+            .dispatch_pointer_event(
+                &self.core.world,
+                ae_ui::flow::UiInputDeviceId::Touch(touch.id),
+                [lx, ly],
+                ev_kind,
+            )
+            .is_some();
+        if !consumed_ui {
+            self.core.input.process_touch_event(touch);
+        }
     }
 
     /// Routes mouse button events into Play UI / cursor grab or Edit gizmo/picking handlers.
@@ -392,28 +410,12 @@ impl EditorSession {
             && cursor_inside_viewport
         {
             let spec = self.runtime_ui_pass.effective_cursor_spec(&self.core.world);
-            desired = Some(match spec.shape {
-                ae_ui::core::UiCursorShape::Default | ae_ui::core::UiCursorShape::Custom(_) => {
-                    winit::window::CursorIcon::Default
-                }
-                ae_ui::core::UiCursorShape::Pointer => winit::window::CursorIcon::Pointer,
-                ae_ui::core::UiCursorShape::Text => winit::window::CursorIcon::Text,
-                ae_ui::core::UiCursorShape::ResizeHorizontal => winit::window::CursorIcon::EwResize,
-                ae_ui::core::UiCursorShape::ResizeVertical => winit::window::CursorIcon::NsResize,
-                ae_ui::core::UiCursorShape::ResizeDiagonal => winit::window::CursorIcon::NwseResize,
-                ae_ui::core::UiCursorShape::Grab => winit::window::CursorIcon::Grab,
-                ae_ui::core::UiCursorShape::Grabbing => winit::window::CursorIcon::Grabbing,
-                ae_ui::core::UiCursorShape::Crosshair => winit::window::CursorIcon::Crosshair,
-                ae_ui::core::UiCursorShape::NotAllowed => winit::window::CursorIcon::NotAllowed,
-            });
-        }
-        if self.window.mode == EngineMode::Play
-            && !self.sim.is_simulation_paused()
-            && !self.window.is_cursor_grabbed
-            && !self.ui.wants_pointer_input()
-            && cursor_inside_viewport
-        {
-            let spec = self.runtime_ui_pass.effective_cursor_spec(&self.core.world);
+            let hide_for_custom = matches!(
+                spec.shape,
+                ae_ui::core::UiCursorShape::Custom(slot) if slot != 0 && spec.visible
+            );
+            let show_os = self.sim.ui_runtime.interaction.cursor_visible() && !hide_for_custom;
+            self.window.window.set_cursor_visible(show_os);
             desired = Some(match spec.shape {
                 ae_ui::core::UiCursorShape::Default | ae_ui::core::UiCursorShape::Custom(_) => {
                     winit::window::CursorIcon::Default

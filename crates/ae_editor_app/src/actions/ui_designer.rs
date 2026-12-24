@@ -591,6 +591,13 @@ pub(crate) fn scan_vfs_templates_and_flows(
             }
         }
     }
+    if disk_entries.is_empty() {
+        let content_dir = std::path::Path::new("Content");
+        if content_dir.is_dir() {
+            collect_disk_ui_designer_files(content_dir, &mut disk_entries);
+            disk_entries.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+    }
     let mut templates = Vec::new();
     let mut first_flow = None;
     for (rel, raw) in disk_entries {
@@ -605,7 +612,11 @@ pub(crate) fn scan_vfs_templates_and_flows(
             templates.push(tpl);
         } else if rel.ends_with(".aeuiflow")
             && first_flow.is_none()
-            && let Ok(flow) = ae_ui::flow::UiFlowAsset::from_json(&raw)
+            && let Ok(upgraded) = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
+                &raw,
+                Some(ae_plugin_api::UiAssetKind::Flow),
+            )
+            && let Ok(flow) = ae_ui::flow::UiFlowAsset::from_json(&upgraded)
         {
             first_flow = Some(flow);
         }
@@ -623,6 +634,23 @@ pub(crate) fn scan_vfs_templates_and_flows(
         designer.flow_prototype = ae_uidesign::UiFlowPrototypeState::new(flow);
     }
     (tpl_count, flow_count)
+}
+
+fn collect_disk_ui_designer_files(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_disk_ui_designer_files(&path, out);
+        } else if let Some(ext) = path.extension().and_then(|e| e.to_str())
+            && matches!(ext, "aeuitemplate" | "aeuiflow")
+            && let Ok(text) = std::fs::read_to_string(&path)
+        {
+            out.push((path.to_string_lossy().into_owned(), text));
+        }
+    }
 }
 
 #[cfg(test)]
