@@ -339,6 +339,7 @@ pub struct UiAnimPlayer {
     playing: bool,
     ping_pong_reverse: bool,
     finished: bool,
+    guid_scratch: BTreeMap<EntityGuid, Entity>,
 }
 
 impl UiAnimPlayer {
@@ -352,6 +353,7 @@ impl UiAnimPlayer {
             playing: true,
             ping_pong_reverse: false,
             finished: false,
+            guid_scratch: BTreeMap::new(),
         }
     }
 
@@ -488,12 +490,13 @@ impl UiAnimPlayer {
 
         report.current_time_sec = self.current_time_sec;
         report.finished = self.finished;
-        report.tracks_applied = apply_tracks_to_world(
+        report.tracks_applied = apply_tracks_to_world_with_scratch(
             &self.clip.tracks,
             self.current_time_sec,
             world,
             registry,
             dirty_tracker,
+            &mut self.guid_scratch,
         );
         report
     }
@@ -582,16 +585,17 @@ fn collect_events_forward(
     }
 }
 
-/// Resolves persistent [`EntityGuid`] targets inside `world` and applies sampled values from
-/// `tracks` at `time_sec`, returning the number of mutated target tracks.
-pub fn apply_tracks_to_world(
+/// Resolves persistent [`EntityGuid`] targets inside `world` using a caller-owned `guid_map`
+/// scratch buffer and applies sampled values from `tracks` at `time_sec`.
+pub fn apply_tracks_to_world_with_scratch(
     tracks: &[UiAnimTrack],
     time_sec: f32,
     world: &mut World,
     registry: &UiWidgetRegistry,
     mut dirty_tracker: Option<&mut UiDirtyTracker>,
+    guid_map: &mut BTreeMap<EntityGuid, Entity>,
 ) -> usize {
-    let mut guid_map: BTreeMap<EntityGuid, Entity> = BTreeMap::new();
+    guid_map.clear();
     for (ent, guid) in world.query::<(Entity, &EntityGuid)>().iter() {
         guid_map.insert(*guid, ent);
     }
@@ -616,6 +620,26 @@ pub fn apply_tracks_to_world(
         }
     }
     applied
+}
+
+/// Resolves persistent [`EntityGuid`] targets inside `world` and applies sampled values from
+/// `tracks` at `time_sec`, returning the number of mutated target tracks.
+pub fn apply_tracks_to_world(
+    tracks: &[UiAnimTrack],
+    time_sec: f32,
+    world: &mut World,
+    registry: &UiWidgetRegistry,
+    dirty_tracker: Option<&mut UiDirtyTracker>,
+) -> usize {
+    let mut guid_map: BTreeMap<EntityGuid, Entity> = BTreeMap::new();
+    apply_tracks_to_world_with_scratch(
+        tracks,
+        time_sec,
+        world,
+        registry,
+        dirty_tracker,
+        &mut guid_map,
+    )
 }
 
 fn apply_single_sample(

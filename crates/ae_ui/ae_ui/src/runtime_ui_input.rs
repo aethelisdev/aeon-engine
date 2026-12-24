@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 
 use crate::unified_renderer::UiCanvasProjection;
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{AssetGuid, UiCanvas, UiRect};
+use ae_plugin_api::{
+    AssetGuid, GlobalTransform, Position, Rotation, Scale, UiCanvas, UiCanvasRenderMode, UiRect,
+};
 use ae_ui_core::{
     CpuAlphaHitMaskRegistry, SafeAreaInsets, SolvedCanvasLayout, StylusInputState, UiCursorShape,
     UiCustomCursorSpec, UiPlayerViewport, UiShortcutManager, UiShortcutModifiers,
@@ -39,9 +41,12 @@ pub struct RuntimeUiInputState {
     pressed_entity: Option<Entity>,
     last_event_trace: Option<UiEventTrace>,
     pending_events: Vec<(Entity, UiEventKind, u8)>,
+    dismissed_layer_ids: Vec<u64>,
+    pending_popup_dismiss: Option<Option<Entity>>,
     stylus: StylusInputState,
     active_cursor: UiCustomCursorSpec,
     shortcuts: UiShortcutManager,
+    world_view_proj: Option<[f32; 16]>,
 }
 
 impl Default for RuntimeUiInputState {
@@ -70,10 +75,18 @@ impl RuntimeUiInputState {
             pressed_entity: None,
             last_event_trace: None,
             pending_events: Vec::new(),
+            dismissed_layer_ids: Vec::new(),
+            pending_popup_dismiss: None,
             stylus: StylusInputState::default(),
             active_cursor: UiCustomCursorSpec::new(UiCursorShape::Default, [0.0, 0.0]),
             shortcuts: UiShortcutManager::new(),
+            world_view_proj: None,
         }
+    }
+
+    /// Updates the camera `projection * view` matrix used for `UiCanvasRenderMode::WorldSpace`.
+    pub fn set_world_camera_view_proj(&mut self, view_proj: Option<[f32; 16]>) {
+        self.world_view_proj = view_proj;
     }
 
     /// Returns an immutable reference to the per-player device ownership router.
@@ -88,6 +101,14 @@ impl RuntimeUiInputState {
         if self.layer_stack != *stack {
             self.layer_stack = stack.clone();
         }
+    }
+
+    /// Drains modal layer IDs dismissed by outside clicks and any pending popup dismiss target.
+    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Option<Option<Entity>>) {
+        (
+            std::mem::take(&mut self.dismissed_layer_ids),
+            self.pending_popup_dismiss.take(),
+        )
     }
 
     /// Borrows the active [`UiLayerStack`] used for hit-test gating and focus traps.
@@ -271,9 +292,12 @@ impl RuntimeUiInputState {
                 self.hovered_entity = None;
             }
             if matches!(kind, UiEventKind::PointerDown { .. }) {
-                let _ = self
+                let dismissed = self
                     .layer_stack
                     .dismiss_outside_clicked_layers(world, player, None);
+                self.dismissed_layer_ids
+                    .extend(dismissed.into_iter().map(|e| e.layer_id));
+                self.pending_popup_dismiss = Some(None);
                 self.focus_manager.clear_focus(player);
             }
             if matches!(kind, UiEventKind::PointerUp { .. }) {
@@ -289,9 +313,12 @@ impl RuntimeUiInputState {
         match kind {
             UiEventKind::PointerMove => self.hovered_entity = Some(target),
             UiEventKind::PointerDown { .. } => {
-                let _ =
+                let dismissed =
                     self.layer_stack
                         .dismiss_outside_clicked_layers(world, player, Some(target));
+                self.dismissed_layer_ids
+                    .extend(dismissed.into_iter().map(|e| e.layer_id));
+                self.pending_popup_dismiss = Some(Some(target));
                 self.hovered_entity = Some(target);
                 self.pressed_entity = Some(target);
                 if let Some(layout) = self.last_layouts.get(&hit_canvas) {
@@ -343,25 +370,43 @@ impl RuntimeUiInputState {
     #[must_use]
     pub(crate) fn resolve_canvas_projection(
         &self,
-        canvas_player_index: Option<u8>,
+        world: &World,
+        canvas_entity: Entity,
+        canvas: UiCanvas,
         logical_size: [f32; 2],
     ) -> (UiRect, SafeAreaInsets, UiCanvasProjection) {
         let full_screen = UiRect::new(0.0, 0.0, logical_size[0], logical_size[1]);
         let (vp_rect, vp_safe) = resolve_canvas_viewport(
-            canvas_player_index,
+            canvas.player_index,
             &self.last_viewports,
             full_screen,
             self.safe_area,
         );
-        let projection =
-            if canvas_player_index.is_some() && self.split_layout != UiSplitScreenLayout::Single {
+        let projection = match (canvas.render_mode, self.world_view_proj) {
+            (
+                UiCanvasRenderMode::WorldSpace {
+                    pixels_per_unit,
+                    depth_test,
+                    ..
+                },
+                Some(view_proj_col_major),
+            ) => UiCanvasProjection::WorldSpace {
+                view_proj_col_major,
+                world_model_col_major: canvas_world_model_matrix(world, canvas_entity),
+                canvas_logical_size: [vp_rect.width().max(1.0), vp_rect.height().max(1.0)],
+                pixels_per_unit,
+                depth_test,
+            },
+            _ if canvas.player_index.is_some()
+                && self.split_layout != UiSplitScreenLayout::Single =>
+            {
                 UiCanvasProjection::SubViewportOverlay {
                     screen_size: logical_size,
                     viewport_rect: vp_rect,
                 }
-            } else {
-                UiCanvasProjection::ScreenSpaceOverlay { logical_size }
-            };
+            }
+            _ => UiCanvasProjection::ScreenSpaceOverlay { logical_size },
+        };
         let local_rect = UiRect::new(
             0.0,
             0.0,
@@ -458,4 +503,33 @@ impl RuntimeUiInputState {
         self.last_hit_entity = None;
         None
     }
+}
+
+fn canvas_world_model_matrix(world: &World, canvas_entity: Entity) -> [f32; 16] {
+    if let Ok(global) = world.get_copied::<GlobalTransform>(canvas_entity) {
+        let m = global.0;
+        return [
+            m.x.x, m.x.y, m.x.z, m.x.w, m.y.x, m.y.y, m.y.z, m.y.w, m.z.x, m.z.y, m.z.z, m.z.w,
+            m.w.x, m.w.y, m.w.z, m.w.w,
+        ];
+    }
+    let pos = world
+        .get_copied::<Position>(canvas_entity)
+        .unwrap_or_default();
+    let rot = world
+        .get_copied::<Rotation>(canvas_entity)
+        .unwrap_or_default();
+    let scl = world.get_copied::<Scale>(canvas_entity).unwrap_or_default();
+    let quat = glam::Quat::from_xyzw(rot.x, rot.y, rot.z, rot.w);
+    let norm_quat = if quat.is_finite() && quat.length_squared() > 1e-6 {
+        quat.normalize()
+    } else {
+        glam::Quat::IDENTITY
+    };
+    glam::Mat4::from_scale_rotation_translation(
+        glam::Vec3::new(scl.x, scl.y, scl.z),
+        norm_quat,
+        glam::Vec3::new(pos.x, pos.y, pos.z),
+    )
+    .to_cols_array()
 }

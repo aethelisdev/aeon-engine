@@ -6,12 +6,13 @@
 //! `AccessKit` incremental updates, Live Regions/TTS, and Switch-Access scanning across
 //! standalone `ae_runtime` and editor Play viewport (`ae_editor_app`).
 
-use crate::accesskit_bridge::{AccessKitSyncSpec, UiAccessKitBridge};
+use crate::accesskit_bridge::UiAccessKitBridge;
 use crate::live_debugger::UiDebuggerState;
 use crate::runtime_ui_debug::{
-    EditModeDiagEnv, collect_sorted_canvases, emit_stream_with_profile, resolve_canvas_dir,
-    run_edit_mode_diagnostics_pass, sanitize_dpi_scale, solve_canvas_with_profile,
-    swap_debugger_state, sync_budget_warning_strings,
+    AccessibilitySyncEnv, CanvasStreamEmitEnv, EditModeDiagEnv, collect_sorted_canvases,
+    resolve_canvas_dir, run_edit_mode_diagnostics_pass, sanitize_dpi_scale,
+    solve_canvas_with_profile, step_and_emit_canvas_stream, step_canvas_particles,
+    swap_debugger_state, sync_accessibility_and_switch, sync_budget_warning_strings,
 };
 use crate::runtime_ui_input::RuntimeUiInputState;
 use crate::unified_renderer::{
@@ -21,16 +22,16 @@ use crate::unified_renderer::{
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{AssetGuid, UiCanvas, UiParticleEmitter};
 use ae_ui_core::{
-    CpuAlphaHitMaskRegistry, SafeAreaInsets, SolvedCanvasLayout, UiAccessibilitySettings,
-    UiDirtyTracker, UiDyslexiaFontProfile, UiFrameStats, UiHdrConfig, UiLayoutSolveContext,
-    UiLayoutSolver, UiLiveRegionPoliteness, UiLiveRegionQueue, UiParticlePool, UiPlayerViewport,
+    CpuAlphaHitMaskRegistry, SafeAreaInsets, UiAccessibilitySettings, UiDirtyTracker,
+    UiDyslexiaFontProfile, UiFrameStats, UiHdrConfig, UiLayoutSolveContext, UiLayoutSolver,
+    UiLiveRegionPoliteness, UiLiveRegionQueue, UiParticlePool, UiPlayerViewport,
     UiQualityFallbackTable, UiQualityTier, UiSplitScreenLayout, UiSwitchScanMode, UiSwitchScanner,
     UiTtsBackend, UiWidgetRegistry,
 };
-use ae_ui_flow::{UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter};
-use ae_ui_reactive::{
-    BindingDiagnostic, UiDrawStreamContext, UiStyleEngine, build_resolved_draw_stream,
+use ae_ui_flow::{
+    LocalPlayerId, UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter,
 };
+use ae_ui_reactive::{BindingDiagnostic, UiStyleEngine};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -112,7 +113,7 @@ pub struct UnifiedRuntimeUiPass {
     layout_solver: UiLayoutSolver,
     text_measurer: CosmicTextMeasurer,
     quality_table: UiQualityFallbackTable,
-    widget_registry: UiWidgetRegistry,
+    widget_registry: &'static UiWidgetRegistry,
     accesskit_bridge: UiAccessKitBridge,
     live_regions: UiLiveRegionQueue,
     live_region_nodes: BTreeMap<Entity, UiLiveRegionPoliteness>,
@@ -120,7 +121,7 @@ pub struct UnifiedRuntimeUiPass {
     switch_access_enabled: bool,
     accessibility: UiAccessibilitySettings,
     dyslexia_profile: UiDyslexiaFontProfile,
-    focused_entity: Option<Entity>,
+    focused_entities: BTreeMap<LocalPlayerId, Option<Entity>>,
     last_a11y_update: Option<accesskit::TreeUpdate>,
     input_state: RuntimeUiInputState,
     snapshot: UiFrameSnapshot,
@@ -140,14 +141,12 @@ impl UnifiedRuntimeUiPass {
     /// Allocates persistent GPU pipelines, glyph atlases, and reusable layout/a11y state.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let mut widget_registry = UiWidgetRegistry::new();
-        ae_ui_widgets::register_atomic_widgets(&mut widget_registry);
         Self {
             renderer: UnifiedUiRenderer::new(device, queue),
             layout_solver: UiLayoutSolver::new(),
             text_measurer: CosmicTextMeasurer::new(),
             quality_table: UiQualityFallbackTable::default(),
-            widget_registry,
+            widget_registry: default_ui_widget_registry(),
             accesskit_bridge: UiAccessKitBridge::new(),
             live_regions: UiLiveRegionQueue::new(),
             live_region_nodes: BTreeMap::new(),
@@ -155,7 +154,7 @@ impl UnifiedRuntimeUiPass {
             switch_access_enabled: false,
             accessibility: UiAccessibilitySettings::DEFAULT,
             dyslexia_profile: UiDyslexiaFontProfile::default(),
-            focused_entity: None,
+            focused_entities: BTreeMap::new(),
             last_a11y_update: None,
             input_state: RuntimeUiInputState::new(),
             snapshot: UiFrameSnapshot::new(),
@@ -213,16 +212,32 @@ impl UnifiedRuntimeUiPass {
         crate::runtime_ui_anchors::sync_world_anchors(world, view_proj_col_major, viewport_rect)
     }
 
-    /// Returns the currently focused runtime UI entity, if any.
+    /// Returns the currently focused primary runtime UI entity (`LocalPlayerId(0)`), if any.
     #[must_use]
-    pub const fn focused_entity(&self) -> Option<Entity> {
-        self.focused_entity
+    pub fn focused_entity(&self) -> Option<Entity> {
+        self.focused_entity_for_player(LocalPlayerId(0))
+    }
+
+    /// Returns the focused UI entity for `player`, if any.
+    #[must_use]
+    pub fn focused_entity_for_player(&self, player: LocalPlayerId) -> Option<Entity> {
+        self.focused_entities.get(&player).copied().flatten()
+    }
+
+    /// Updates camera `projection * view` used for `UiCanvasRenderMode::WorldSpace` canvases.
+    pub fn set_world_camera_view_proj(&mut self, view_proj: Option<[f32; 16]>) {
+        self.input_state.set_world_camera_view_proj(view_proj);
     }
 
     /// Borrows the registered [`UiWidgetRegistry`] populated with all built-in widgets.
     #[must_use]
     pub const fn widget_registry(&self) -> &UiWidgetRegistry {
-        &self.widget_registry
+        self.widget_registry
+    }
+
+    /// Drains outside-click dismissed modal layer IDs and any pending popup dismiss target.
+    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Option<Option<Entity>>) {
+        self.input_state.drain_dismissed_state()
     }
 
     /// Enables or disables per-frame debugger telemetry capture (dirty, CPU phases, hit probes).
@@ -258,7 +273,30 @@ impl UnifiedRuntimeUiPass {
         self.debugger
             .record_style_traces(style_engine, &all_entities);
         self.debugger
-            .set_binding_diagnostics(binding_diagnostics.to_vec());
+            .copy_binding_diagnostics_from(binding_diagnostics);
+    }
+
+    /// Records frame-level `StyleCascade` and `Binding` microsecond durations into the profiler.
+    pub fn record_runtime_phase_timings(&mut self, style_cascade_us: f64, binding_us: f64) {
+        if !self.debugger_capture_enabled {
+            return;
+        }
+        if let Some(&(_, _, canvas_ent, _)) = self.canvas_order.first() {
+            if style_cascade_us > 0.0 {
+                self.debugger.record_cpu_us(
+                    canvas_ent,
+                    ae_ui_core::UiWidgetCostPhase::StyleCascade,
+                    style_cascade_us,
+                );
+            }
+            if binding_us > 0.0 {
+                self.debugger.record_cpu_us(
+                    canvas_ent,
+                    ae_ui_core::UiWidgetCostPhase::Binding,
+                    binding_us,
+                );
+            }
+        }
     }
 
     /// Swaps captured telemetry into an editor panel's [`UiDebuggerState`] without cloning
@@ -361,9 +399,30 @@ impl UnifiedRuntimeUiPass {
         &mut self.switch_scanner
     }
 
-    /// Sets the active focused UI entity reflected in `AccessKit` tree updates.
+    /// Applies OpenType features, writing mode, ordered fallback families, and inline widgets.
+    pub fn configure_typography(
+        &mut self,
+        features: ae_ui_core::UiOpenTypeFeatureSet,
+        writing_mode: ae_ui_core::UiWritingMode,
+        fallback_families: Vec<String>,
+        inline_widgets: Vec<ae_ui_core::InlineWidgetSpan>,
+    ) {
+        self.renderer.configure_typography(
+            features,
+            writing_mode,
+            fallback_families,
+            inline_widgets,
+        );
+    }
+
+    /// Sets the active focused UI entity for `LocalPlayerId(0)` reflected in `AccessKit`.
     pub fn set_focused_entity(&mut self, entity: Option<Entity>) {
-        self.focused_entity = entity;
+        self.focused_entities.insert(LocalPlayerId(0), entity);
+    }
+
+    /// Sets the focused UI entity for `player`.
+    pub fn set_focused_entity_for_player(&mut self, player: LocalPlayerId, entity: Option<Entity>) {
+        self.focused_entities.insert(player, entity);
     }
 
     /// Applies global accessibility settings onto both `AccessKit` sync and GPU rendering.
@@ -524,12 +583,13 @@ impl UnifiedRuntimeUiPass {
                 .input_state
                 .player_router()
                 .owner_of(device)
-                .unwrap_or(ae_ui_flow::LocalPlayerId(0));
-            self.focused_entity = self
+                .unwrap_or(LocalPlayerId(0));
+            let focus = self
                 .input_state
                 .focus_manager()
                 .focused_entity(player)
                 .or_else(|| res.as_ref().map(|(ent, _)| *ent));
+            self.focused_entities.insert(player, focus);
         }
         res
     }
@@ -605,7 +665,7 @@ impl UnifiedRuntimeUiPass {
             let (_, _, entity, canvas) = self.canvas_order[idx];
             let (viewport_rect, vp_safe_area, projection) = self
                 .input_state
-                .resolve_canvas_projection(canvas.player_index, target.logical_size);
+                .resolve_canvas_projection(world, entity, canvas, target.logical_size);
             let solve_ctx = UiLayoutSolveContext {
                 viewport_rect,
                 safe_area: vp_safe_area,
@@ -619,56 +679,66 @@ impl UnifiedRuntimeUiPass {
                     world,
                     entity,
                     &solve_ctx,
+                    &self.dirty_tracker,
+                    self.input_state.layout_for(entity),
                     &mut self.debugger,
                 )
             } else {
-                self.layout_solver.solve_canvas(world, entity, &solve_ctx)
+                self.layout_solver.solve_canvas_incremental(
+                    world,
+                    entity,
+                    &solve_ctx,
+                    &self.dirty_tracker,
+                    self.input_state.layout_for(entity),
+                    None,
+                )
             };
-            self.step_canvas_particles(
+            step_canvas_particles(
+                &mut self.particle_pools,
                 world,
                 &layout,
                 dt_secs,
                 quality_profile.ui_particles_max_count,
             );
             if idx == 0 {
-                self.sync_accessibility_and_switch(world, &layout, target.logical_size, dt_secs);
-            }
-            let pool_refs: BTreeMap<Entity, &UiParticlePool> = self
-                .particle_pools
-                .iter()
-                .map(|(&ent, pool)| (ent, pool))
-                .collect();
-            let anim_refs: BTreeMap<Entity, (&ae_ui_reactive::UiTextAnimator, f32)> = self
-                .text_animators
-                .iter()
-                .map(|(&ent, anim)| (ent, (anim, self.text_anim_elapsed_sec)))
-                .collect();
-            let mut stream_ctx = UiDrawStreamContext::new(&self.text_measurer);
-            stream_ctx.max_particles_budget = quality_profile.ui_particles_max_count;
-            stream_ctx.reduce_motion = self.accessibility.reduce_motion;
-            if !anim_refs.is_empty() {
-                stream_ctx.text_animators = Some(&anim_refs);
-            }
-            if !pool_refs.is_empty() {
-                stream_ctx.particle_pools = Some(&pool_refs);
-            }
-            let stream = if self.debugger_capture_enabled {
-                emit_stream_with_profile(
+                sync_accessibility_and_switch(
+                    AccessibilitySyncEnv {
+                        switch_access_enabled: self.switch_access_enabled,
+                        switch_scanner: &mut self.switch_scanner,
+                        focused_entities: &mut self.focused_entities,
+                        accessibility: &self.accessibility,
+                        accesskit_bridge: &mut self.accesskit_bridge,
+                        widget_registry: self.widget_registry,
+                        live_region_nodes: &self.live_region_nodes,
+                        last_a11y_update: &mut self.last_a11y_update,
+                    },
                     world,
                     &layout,
-                    &stream_ctx,
-                    &self.dirty_tracker,
-                    &mut self.debugger,
-                )
-            } else {
-                build_resolved_draw_stream(world, &layout, &stream_ctx)
-            };
+                    target.logical_size,
+                    dt_secs,
+                );
+            }
+            let stream = step_and_emit_canvas_stream(
+                CanvasStreamEmitEnv {
+                    world,
+                    layout: &layout,
+                    particle_pools: &self.particle_pools,
+                    text_animators: &self.text_animators,
+                    text_anim_elapsed_sec: self.text_anim_elapsed_sec,
+                    text_measurer: &self.text_measurer,
+                    max_particles_budget: quality_profile.ui_particles_max_count,
+                    reduce_motion: self.accessibility.reduce_motion,
+                    debugger_capture_enabled: self.debugger_capture_enabled,
+                    dirty_tracker: &self.dirty_tracker,
+                },
+                &mut self.debugger,
+            );
             self.frame_stats
                 .record_layout_pass(layout.ordered_entities().len(), 1);
             self.frame_stats.record_primitives(
-                stream.quad_count as u32,
-                stream.triangle_count as u32,
-                stream.glyph_count as u32,
+                stream.quad_count,
+                stream.triangle_count,
+                stream.glyph_count,
             );
             self.input_state.store_layout(entity, layout);
             if stream.items.is_empty() {
@@ -711,75 +781,5 @@ impl UnifiedRuntimeUiPass {
         }
         self.last_report = Some(report);
         Ok(Some(report))
-    }
-
-    fn sync_accessibility_and_switch(
-        &mut self,
-        world: &World,
-        layout: &SolvedCanvasLayout,
-        logical_size: [f32; 2],
-        dt_secs: f32,
-    ) {
-        if self.switch_access_enabled {
-            let visible_ids: Vec<u64> = layout
-                .ordered_entities()
-                .iter()
-                .copied()
-                .filter(|&ent| layout.get(ent).is_some_and(|n| n.visible))
-                .map(|ent| ent.to_bits().get())
-                .collect();
-            self.switch_scanner.set_targets(visible_ids);
-            if let Some(next_bits) = self.switch_scanner.advance_time(dt_secs) {
-                self.focused_entity = layout
-                    .ordered_entities()
-                    .iter()
-                    .copied()
-                    .find(|ent| ent.to_bits().get() == next_bits);
-            }
-        }
-        if self.accessibility.screen_reader_enabled {
-            let update = self.accesskit_bridge.build_tree_update(AccessKitSyncSpec {
-                world,
-                layout,
-                registry: &self.widget_registry,
-                focused_entity: self.focused_entity,
-                settings: &self.accessibility,
-                root_label: "Aeon Runtime UI",
-                root_bounds: [
-                    0.0,
-                    0.0,
-                    f64::from(logical_size[0]),
-                    f64::from(logical_size[1]),
-                ],
-                live_regions: Some(&self.live_region_nodes),
-            });
-            self.last_a11y_update = Some(update);
-        }
-    }
-
-    fn step_canvas_particles(
-        &mut self,
-        world: &World,
-        layout: &SolvedCanvasLayout,
-        dt_secs: f32,
-        budget_limit: u32,
-    ) {
-        if budget_limit == 0 {
-            return;
-        }
-        for &entity in layout.ordered_entities() {
-            let Ok(emitter) = world.get_copied::<UiParticleEmitter>(entity) else {
-                continue;
-            };
-            let Some(node) = layout.get(entity) else {
-                continue;
-            };
-            let origin = [
-                (node.rect.min_x + node.rect.max_x) * 0.5,
-                (node.rect.min_y + node.rect.max_y) * 0.5,
-            ];
-            let pool = self.particle_pools.entry(entity).or_default();
-            let _ = pool.step(dt_secs, &emitter, origin, budget_limit);
-        }
     }
 }

@@ -13,7 +13,6 @@
 //! - [`widgets`]: Built-in atomic and composite ECS widgets + pooled subtrees.
 
 pub mod accesskit_bridge;
-pub mod iris_builder;
 pub mod layout;
 pub mod live_debugger;
 mod pause_canvas;
@@ -42,7 +41,6 @@ pub use ae_plugin_api::{
     UiTextInput,
 };
 pub use ae_ui_core::trace::{UiHitTestProbe, UiWidgetCpuCost};
-pub use iris_builder::{TAG_PLAY_EXIT, TAG_PLAY_RESUME, build_in_game_pause_menu};
 pub use layout::{PauseMenuUiTag, UiDrawCommand, UiLayoutResolver};
 pub use live_debugger::{
     MAX_EVENT_TRACE_HISTORY, UiDebuggerState, UiEventStepSummary, UiNodeDebugReport,

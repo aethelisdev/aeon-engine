@@ -171,14 +171,6 @@ fn test_headless_wgpu_golden_image_core_primitives_matrix() {
     let target = OffscreenTarget::new(&gpu.device, 128, 96);
     let mut profiler = UiGpuTimestampProfiler::new(&gpu.device, &gpu.queue, 8);
     profiler.reset_frame();
-    let mut enc = gpu
-        .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    if let Some(slot) = profiler.begin_pass(&mut enc, "golden_matrix_probe") {
-        profiler.end_pass(&mut enc, slot);
-        profiler.resolve(&mut enc);
-    }
-    gpu.queue.submit(Some(enc.finish()));
 
     // Scene A: rounded SDF card with crisp border.
     let mut stream_a = ResolvedUiDrawStream::default();
@@ -303,7 +295,7 @@ fn test_headless_wgpu_golden_image_core_primitives_matrix() {
         &mut renderer,
         &target,
         vec![UiFrameCanvasPacket {
-            stream: stream_b,
+            stream: stream_b.clone(),
             projection: full_proj,
         }],
         UiQualityTier::High,
@@ -347,6 +339,12 @@ fn test_headless_wgpu_golden_image_core_primitives_matrix() {
     assert!(b_outside[0] < 40 && b_outside[1] < 40 && b_outside[2] < 60);
     assert!(b_inside[0] > 200 && b_inside[1] > 80);
 
+    // Scene C: center pixel sits inside analytical linear gradient; bottom outer margin carries shadow.
+    let c_center = pixel_at(&frame_c, 128, 64, 48);
+    let c_outside = pixel_at(&frame_c, 128, 4, 4);
+    assert!(c_center[1] > 110 || c_center[2] > 110);
+    assert!(c_outside[0] < 40 && c_outside[1] < 40);
+
     let d_left_px = pixel_at(&frame_d, 128, 32, 48);
     let d_right_px = pixel_at(&frame_d, 128, 96, 48);
     assert!(d_left_px[0] > 180 && d_left_px[1] < 90);
@@ -356,5 +354,69 @@ fn test_headless_wgpu_golden_image_core_primitives_matrix() {
     for other in [&frame_b, &frame_c, &frame_d] {
         let diff = compare_rgba8_images(&frames_a.0, other, 128, 96, 1).expect("cross cmp");
         assert!(diff.ssim < 0.95 && diff.differing_pixels > 100);
+    }
+
+    // Real GPU pass wrapped inside UiGpuTimestampProfiler + disk baseline golden comparisons.
+    let mut prof_enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let mut snap = UiFrameSnapshot::new();
+    snap.push_canvas(UiFrameCanvasPacket {
+        stream: stream_b.clone(),
+        projection: full_proj,
+    });
+    let slot = profiler.begin_pass(&mut prof_enc, "scene_profiler_pass");
+    renderer
+        .prepare_and_render(
+            &gpu.device,
+            &gpu.queue,
+            &mut prof_enc,
+            &snap,
+            UiRenderTargetSpec {
+                color_view: &target.view,
+                color_texture: Some(&target.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
+                target_size: [target.width, target.height],
+                scale_factor: 1.0,
+                clear_color: Some(wgpu::Color::BLACK),
+                quality_tier: UiQualityTier::High,
+                hdr: UiHdrConfig::default(),
+            },
+        )
+        .expect("render profiled pass");
+    if let Some(slot) = slot {
+        profiler.end_pass(&mut prof_enc, slot);
+        profiler.resolve(&mut prof_enc);
+    }
+    gpu.queue.submit(Some(prof_enc.finish()));
+    profiler.begin_async_readback();
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    profiler.poll_readbacks();
+
+    let golden_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+    for (name, pixels) in [
+        ("scene_a.png", &frames_a.0),
+        ("scene_b.png", &frame_b),
+        ("scene_c.png", &frame_c),
+        ("scene_d.png", &frame_d),
+    ] {
+        let p = golden_dir.join(name);
+        if update {
+            std::fs::create_dir_all(&golden_dir).expect("mkdir golden");
+            let img = image::RgbaImage::from_raw(128, 96, pixels.clone()).expect("rgba");
+            img.save(&p).expect("save golden");
+        } else if p.exists() {
+            let expected = image::open(&p).expect("open golden").to_rgba8();
+            let g_diff =
+                compare_rgba8_images(pixels, expected.as_raw(), 128, 96, 2).expect("cmp golden");
+            assert!(
+                g_diff.ssim >= 0.99,
+                "Disk golden '{name}' regression: SSIM={} diff={}",
+                g_diff.ssim,
+                g_diff.differing_pixels
+            );
+        }
     }
 }

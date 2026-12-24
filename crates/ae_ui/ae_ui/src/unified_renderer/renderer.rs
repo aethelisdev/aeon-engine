@@ -230,6 +230,39 @@ impl UnifiedUiRenderer {
             .register_external_surface(device, id, view, extent)
     }
 
+    /// Registers static UI sprite atlas region UVs mapped to `atlas_sprite_id`.
+    pub fn register_atlas_manifest(
+        &mut self,
+        atlas_sprite_id: u64,
+        manifest: &ae_ui_core::UiAtlasManifest,
+    ) -> usize {
+        self.textures
+            .register_atlas_manifest(atlas_sprite_id, manifest)
+    }
+
+    /// Looks up a previously registered static UI atlas sub-region by ID.
+    #[must_use]
+    pub fn resolve_atlas_region(
+        &self,
+        region_id: &str,
+    ) -> Option<(u64, &ae_ui_core::UiAtlasRegion)> {
+        self.textures.resolve_atlas_region(region_id)
+    }
+
+    /// Configures OpenType features, writing mode, fallback families, and inline widgets on the glyph cache.
+    pub fn configure_typography(
+        &mut self,
+        features: ae_ui_core::UiOpenTypeFeatureSet,
+        writing_mode: ae_ui_core::UiWritingMode,
+        fallback_families: Vec<String>,
+        inline_widgets: Vec<ae_ui_core::InlineWidgetSpan>,
+    ) {
+        self.glyph_cache.set_opentype_features(features);
+        self.glyph_cache.set_writing_mode(writing_mode);
+        self.glyph_cache.set_fallback_families(fallback_families);
+        self.glyph_cache.set_inline_widgets(inline_widgets);
+    }
+
     /// Unregisters an external render-target handle and recycles its dense GPU slot.
     pub fn unregister_external_surface(
         &mut self,

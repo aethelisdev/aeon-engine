@@ -81,6 +81,7 @@ struct TaffyBuiltNode {
 pub struct UiLayoutSolver {
     taffy: tf::TaffyTree<TextMeasureCtx>,
     children_by_parent: BTreeMap<u64, Vec<Entity>>,
+    pub(super) last_canvas_hashes: BTreeMap<Entity, u64>,
 }
 
 impl Default for UiLayoutSolver {
@@ -88,6 +89,7 @@ impl Default for UiLayoutSolver {
         Self {
             taffy: tf::TaffyTree::new(),
             children_by_parent: BTreeMap::new(),
+            last_canvas_hashes: BTreeMap::new(),
         }
     }
 }
@@ -124,7 +126,7 @@ impl UiLayoutSolver {
         self.solve_canvas_inner(world, canvas_entity, ctx, Some(on_node_us))
     }
 
-    fn solve_canvas_inner(
+    pub(super) fn solve_canvas_inner(
         &mut self,
         world: &World,
         canvas_entity: Entity,

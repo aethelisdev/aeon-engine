@@ -330,7 +330,13 @@ impl ShapedTextCache {
             .set_size(Some(max_width), Some(max_height));
         let family = effective_font_id
             .and_then(|id| self.font_families.get(&id))
-            .or_else(|| self.fallback_families.first())
+            .filter(|name| family_exists_in_db(font_system, name))
+            .or_else(|| {
+                self.fallback_families
+                    .iter()
+                    .find(|name| family_exists_in_db(font_system, name))
+                    .or_else(|| self.fallback_families.first())
+            })
             .map_or(Family::SansSerif, |name| Family::Name(name.as_str()));
         let mut attrs = Attrs::new()
             .family(family)
@@ -415,6 +421,46 @@ impl ShapedTextCache {
                 }
             }
         }
+        if let Some(meta) = &advanced {
+            if !meta.vertical_placements.is_empty() {
+                for g in &mut glyphs {
+                    if let Some(vp) = meta.vertical_placements.get(g.char_index) {
+                        g.x = vp.x;
+                        g.y = vp.y;
+                        g.line_y = vp.y;
+                    }
+                }
+                line_count = meta
+                    .vertical_placements
+                    .iter()
+                    .map(|p| p.column + 1)
+                    .max()
+                    .unwrap_or(line_count);
+            } else if line_count <= 1 && meta.uax14_lines.len() > 1 {
+                let mut line_start_x = vec![0.0_f32; meta.uax14_lines.len()];
+                for (i, line_str) in meta.uax14_lines.iter().enumerate() {
+                    if let Some(prev_bytes) = meta.uax14_lines.get(..i) {
+                        let start_byte: usize = prev_bytes.iter().map(String::len).sum();
+                        if let Some(first_g) = glyphs.iter().find(|g| g.byte_start >= start_byte) {
+                            line_start_x[i] = first_g.x;
+                        } else if !line_str.is_empty() {
+                            line_start_x[i] = (i as f32) * max_width;
+                        }
+                    }
+                }
+                for g in &mut glyphs {
+                    if let Some(line_idx) =
+                        uax14_line_for_byte(&meta.uax14_lines, &run.text, g.byte_start)
+                        && line_idx > 0
+                    {
+                        g.x -= line_start_x[line_idx];
+                        g.line_y += (line_idx as f32) * line_height;
+                        g.y = g.line_y;
+                    }
+                }
+                line_count = meta.uax14_lines.len();
+            }
+        }
         let block_height = (line_count as f32) * line_height;
         let seq = self.next_lru_seq;
         self.next_lru_seq = self.next_lru_seq.saturating_add(1);
@@ -496,6 +542,26 @@ fn resolve_bidi_visual_runs_for_run(run: &ResolvedUiTextRun) -> (bool, Vec<BidiV
 #[cfg(test)]
 fn resolve_is_rtl(run: &ResolvedUiTextRun) -> bool {
     resolve_bidi_visual_runs_for_run(run).0
+}
+
+fn family_exists_in_db(font_system: &FontSystem, family_name: &str) -> bool {
+    font_system.db().faces().any(|face| {
+        face.families
+            .iter()
+            .any(|(f, _)| f.eq_ignore_ascii_case(family_name))
+    })
+}
+
+fn uax14_line_for_byte(lines: &[String], text: &str, byte_start: usize) -> Option<usize> {
+    let mut cursor = 0usize;
+    for (idx, line) in lines.iter().enumerate() {
+        let next = cursor.saturating_add(line.len());
+        if byte_start < next || idx + 1 == lines.len() || cursor >= text.len() {
+            return Some(idx);
+        }
+        cursor = next;
+    }
+    None
 }
 
 const fn map_alignment_rtl(align: UiTextAlignment, is_rtl: bool) -> Align {

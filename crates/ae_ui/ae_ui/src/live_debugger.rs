@@ -158,6 +158,13 @@ impl UiDebuggerState {
         self.binding_diagnostics = diagnostics;
     }
 
+    /// Copies `diagnostics` in place into [`Self::binding_diagnostics`], preserving existing
+    /// capacity to avoid per-frame vector allocations when diagnostics repeat.
+    pub fn copy_binding_diagnostics_from(&mut self, diagnostics: &[BindingDiagnostic]) {
+        self.binding_diagnostics.clear();
+        self.binding_diagnostics.extend_from_slice(diagnostics);
+    }
+
     /// Appends one DOM [`UiEventTrace`] into [`Self::recent_events`], evicting oldest entries
     /// once [`MAX_EVENT_TRACE_HISTORY`] is exceeded.
     pub fn push_event_trace(&mut self, trace: UiEventTrace) {

@@ -75,6 +75,7 @@ pub struct UiTextureRegistry {
     slots: Vec<GpuTextureBinding>,
     free_slots: Vec<u32>,
     id_to_entry: BTreeMap<u64, UiTextureEntry>,
+    atlas_regions: BTreeMap<String, (u64, ae_ui_core::UiAtlasRegion)>,
 }
 
 impl UiTextureRegistry {
@@ -149,7 +150,32 @@ impl UiTextureRegistry {
             slots,
             free_slots: Vec::new(),
             id_to_entry: BTreeMap::new(),
+            atlas_regions: BTreeMap::new(),
         }
+    }
+
+    /// Stores validated [`ae_ui_core::UiAtlasManifest`] regions mapped to `atlas_sprite_id`.
+    pub fn register_atlas_manifest(
+        &mut self,
+        atlas_sprite_id: u64,
+        manifest: &ae_ui_core::UiAtlasManifest,
+    ) -> usize {
+        for region in &manifest.regions {
+            self.atlas_regions
+                .insert(region.id.clone(), (atlas_sprite_id, region.clone()));
+        }
+        manifest.regions.len()
+    }
+
+    /// Looks up a previously registered static atlas sub-region by string ID.
+    #[must_use]
+    pub fn resolve_atlas_region(
+        &self,
+        region_id: &str,
+    ) -> Option<(u64, &ae_ui_core::UiAtlasRegion)> {
+        self.atlas_regions
+            .get(region_id)
+            .map(|(sprite_id, r)| (*sprite_id, r))
     }
 
     /// Rebinds slot [`GLYPH_ATLAS_TEXTURE_INDEX`] (`1`) to the live hinted bitmap glyph atlas view.

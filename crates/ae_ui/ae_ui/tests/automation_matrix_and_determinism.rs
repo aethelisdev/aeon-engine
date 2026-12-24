@@ -26,7 +26,7 @@ use ae_ui::flow::{
 };
 use ae_ui::reactive::{
     MAX_PROPAGATION_PASSES, UiBindingEngine, UiBindingMode, UiBindingTarget, UiConverterChain,
-    UiPropertyPath, UiViewModel,
+    UiPropertyPath, UiValueConverter, UiViewModel,
 };
 use ae_ui::{AccessKitSyncSpec, UiAccessKitBridge, entity_to_node_id};
 use ae_ui_test::{UiTestDriver, compare_golden_snapshots, is_rtl_mirrored};
@@ -253,10 +253,30 @@ fn test_end_to_end_ui_scenario_matrix() {
             widget_type: "UiText".to_string(),
             property: "text".to_string(),
         },
-        UiConverterChain::empty(),
+        UiConverterChain::from_stages(vec![UiValueConverter::FormatTemplate {
+            template: "{0}".to_owned(),
+        }]),
     );
     let report = engine.evaluate(&mut bind_world, ae_ui::default_ui_widget_registry(), None);
     assert!(report.passes_executed <= MAX_PROPAGATION_PASSES);
+    assert!(
+        !report.halted_by_cycle_breaker && report.changes_committed >= 1,
+        "Expected clean binding commit without cycle-breaker halt: {:?}",
+        report
+    );
+    assert_eq!(
+        bind_world
+            .get_cloned::<UiText>(hud_lbl)
+            .expect("hud label")
+            .text,
+        "125"
+    );
+
+    // 6b) Headless inertial scroll physics step executes deterministically.
+    let mut scroll_axis = ae_ui::core::input_feel::ScrollAxisState::default();
+    let scroll_cfg = ae_ui::core::input_feel::ScrollFeelConfig::default();
+    let scrolled_y = ltr_driver.scroll(&mut scroll_axis, -32.0, 1.0 / 60.0, &scroll_cfg, false);
+    assert!(scrolled_y < 0.0);
 
     // 7) Screen flow push -> back/pop.
     let flow = UiFlowAsset::new(

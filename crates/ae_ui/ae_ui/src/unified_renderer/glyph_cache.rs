@@ -236,6 +236,11 @@ impl UiGlyphAtlasCache {
         family_name
     }
 
+    /// Configures ordered fallback font family names forwarded to the shaping cache.
+    pub fn set_fallback_families(&mut self, families: Vec<String>) {
+        self.layout_cache.set_fallback_families(families);
+    }
+
     /// Returns hinted bitmap atlas dimensions `[width, height]`.
     #[must_use]
     pub const fn atlas_extent(&self) -> [u32; 2] {

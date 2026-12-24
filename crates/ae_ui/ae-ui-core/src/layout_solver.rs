@@ -5,6 +5,7 @@
 //! Overlay, WrapBox, RTL mirroring, intrinsic `UiTextMeasurer` wrapping, `UiSafeArea`, and
 //! `pixel_perfect` snapping.
 
+mod incremental;
 pub mod solver;
 pub mod style_map;
 #[cfg(test)]

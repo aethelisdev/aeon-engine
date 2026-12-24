@@ -28,6 +28,7 @@ wgpu = "30.0.2"
 
 [dev-dependencies]
 ae-ui-test = { workspace = true }
+image = "0.25.10"
 pollster = { workspace = true }
 
 [lints]
