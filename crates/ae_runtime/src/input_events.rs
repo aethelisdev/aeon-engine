@@ -110,6 +110,13 @@ impl RuntimeSession {
         }
         self.core.input.process_key_event(code, event.state);
         if event.state == ElementState::Pressed {
+            if ae_app::simulation_host::ui::capture_listening_keybinds(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                code,
+            ) {
+                return;
+            }
             if self.sim.ui_runtime.interaction.active_text_entity.is_some() {
                 let mods =
                     ae_app::simulation_host::ui::shortcut_modifiers_from_input(&self.core.input);
@@ -169,6 +176,14 @@ impl RuntimeSession {
             };
             let _ = self.dispatch_xr_ray(&ray, None);
         }
+        let pressed_ent = self.hud_overlay.unified_ui().pressed_entity();
+        ae_app::simulation_host::ui::handle_live_pointer_drag_controls(
+            &mut self.core.world,
+            &mut self.sim.ui_runtime,
+            pressed_ent,
+            [x as f32 / scale, y as f32 / scale],
+            pressed_ent.is_some(),
+        );
         self.sim.ui_runtime.interaction.update_drag_pointer(
             &self.core.world,
             LocalPlayerId(0),
@@ -185,6 +200,11 @@ impl RuntimeSession {
             self.active_custom_cursor_slot = Some(slot_id);
         } else {
             self.active_custom_cursor_slot = None;
+        }
+        if !self.is_cursor_grabbed {
+            let show_os = self.sim.ui_runtime.interaction.cursor_visible()
+                && !self.active_custom_cursor_slot.is_some_and(|s| s != 0);
+            self.window.set_cursor_visible(show_os);
         }
         self.window.set_cursor(icon);
         self.core.input.process_cursor_moved(x, y);

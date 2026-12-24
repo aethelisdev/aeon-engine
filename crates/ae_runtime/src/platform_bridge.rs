@@ -120,7 +120,10 @@ impl RuntimePlatformState {
         keyboard_height_px: f32,
         margin_px: f32,
     ) -> f32 {
-        self.display.set_soft_keyboard(focused, keyboard_height_px);
+        let on_screen_keyboard =
+            focused && matches!(self.display.profile, PlatformUiProfile::AndroidMobile);
+        self.display
+            .set_soft_keyboard(on_screen_keyboard, keyboard_height_px);
         self.display
             .focused_input_viewport_shift(focused_rect, margin_px)
     }
@@ -131,6 +134,52 @@ impl RuntimePlatformState {
     pub fn project_xr_ray(&self, ray: &WorldSpaceRay) -> Option<WorldSpaceRayHit> {
         let plane = self.active_xr_plane.as_ref()?;
         project_world_ray_to_canvas_px(ray, plane)
+    }
+
+    /// Synchronizes OS IME window allowance/cursor area, soft-keyboard shift, and scroll views
+    /// for the currently focused `UiTextInput` entity (if any).
+    pub fn sync_text_input_ime_and_viewport(
+        &mut self,
+        window: &winit::window::Window,
+        world: &mut ae_ecs::World,
+        ui_runtime: &mut ae_app::simulation_host::ui::UiRuntimeState,
+    ) -> bool {
+        let focus_ent = ui_runtime
+            .focus
+            .focused_entity(ae_ui::flow::LocalPlayerId(0));
+        let text_focus = focus_ent.filter(|&e| world.has::<ae_plugin_api::UiTextInput>(e));
+        let focus_rect = text_focus
+            .and_then(|e| ui_runtime.layout.get(e).map(|n| n.rect))
+            .unwrap_or_else(|| UiRect::new(0.0, 0.0, 0.0, 0.0));
+        window.set_ime_allowed(text_focus.is_some());
+        if text_focus.is_some() && focus_rect.width() > 0.0 && focus_rect.height() > 0.0 {
+            let sc = f64::from(window.scale_factor().max(1e-4) as f32);
+            window.set_ime_cursor_area(
+                winit::dpi::LogicalPosition::new(
+                    f64::from(focus_rect.min_x) / sc,
+                    f64::from(focus_rect.min_y) / sc,
+                ),
+                winit::dpi::LogicalSize::new(
+                    f64::from(focus_rect.width()) / sc,
+                    f64::from(focus_rect.height()) / sc,
+                ),
+            );
+        }
+        let was_kbd = self.display.soft_keyboard_open;
+        let shift = self.update_text_input_focus(text_focus.is_some(), focus_rect, 320.0, 12.0);
+        if shift > 0.0
+            && let Some(ent) = text_focus
+            && let Ok(p) = world.inspect::<ae_plugin_api::Parent, _>(ent, |p| p.0)
+        {
+            ae_app::simulation_host::ui::apply_mouse_wheel_to_scrollviews(
+                world,
+                ui_runtime,
+                0.0,
+                -(shift / 48.0),
+                Some(p),
+            );
+        }
+        was_kbd != self.display.soft_keyboard_open
     }
 
     /// Reads the live Android `content_rect()` bounds directly into [`Self::display`].
@@ -346,5 +395,20 @@ mod tests {
         let (icon, slot) = resolve_runtime_cursor_icon(&custom);
         assert_eq!(icon, winit::window::CursorIcon::Default);
         assert_eq!(slot, Some(99));
+    }
+
+    #[test]
+    fn desktop_text_focus_never_shifts_viewport_for_soft_keyboard() {
+        let mut desktop = RuntimePlatformState::new(PlatformUiProfile::Desktop, [1280, 720], 1.0);
+        let bottom_input = UiRect::new(40.0, 620.0, 440.0, 660.0);
+        let desktop_shift = desktop.update_text_input_focus(true, bottom_input, 320.0, 12.0);
+        assert_eq!(desktop_shift, 0.0);
+        assert!(!desktop.display.soft_keyboard_open);
+
+        let mut android =
+            RuntimePlatformState::new(PlatformUiProfile::AndroidMobile, [1280, 720], 1.0);
+        let android_shift = android.update_text_input_focus(true, bottom_input, 320.0, 12.0);
+        assert!(android_shift > 0.0);
+        assert!(android.display.soft_keyboard_open);
     }
 }

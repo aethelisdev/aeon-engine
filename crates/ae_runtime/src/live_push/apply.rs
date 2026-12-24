@@ -83,7 +83,12 @@ fn apply_theme_payload(
     ui_runtime: &mut UiRuntimeState,
     payload: &UiLivePushPayload,
 ) -> Result<LivePushApplyOutcome, String> {
-    let theme = UiThemeAsset::from_json_str(&payload.body_json)
+    let upgraded = ae_ui::reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+        &payload.body_json,
+        Some(ae_plugin_api::UiAssetKind::Theme),
+    )
+    .map_err(|err| format!("Failed to migrate .aeuitheme live push: {err}"))?;
+    let theme = UiThemeAsset::from_json_str(&upgraded)
         .map_err(|err| format!("Invalid .aeuitheme live push: {err}"))?;
     ui_runtime.register_theme(theme.clone());
     ui_runtime
@@ -110,7 +115,12 @@ fn apply_stylesheet_payload(
     ui_runtime: &mut UiRuntimeState,
     payload: &UiLivePushPayload,
 ) -> Result<LivePushApplyOutcome, String> {
-    let sheet = UiStyleSheetAsset::from_json_str(&payload.body_json)
+    let upgraded = ae_ui::reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+        &payload.body_json,
+        Some(ae_plugin_api::UiAssetKind::Style),
+    )
+    .map_err(|err| format!("Failed to migrate .aeuistyle live push: {err}"))?;
+    let sheet = UiStyleSheetAsset::from_json_str(&upgraded)
         .map_err(|err| format!("Invalid .aeuistyle live push: {err}"))?;
     ui_runtime
         .style_engine
@@ -136,7 +146,12 @@ fn apply_tree_payload(
     ui_runtime: &mut UiRuntimeState,
     payload: &UiLivePushPayload,
 ) -> Result<LivePushApplyOutcome, String> {
-    let doc: LiveUiTreeDocument = serde_json::from_str(&payload.body_json)
+    let upgraded = ae_ui::reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+        &payload.body_json,
+        Some(ae_plugin_api::UiAssetKind::Tree),
+    )
+    .map_err(|err| format!("Failed to migrate .aeuitree live push: {err}"))?;
+    let doc: LiveUiTreeDocument = serde_json::from_str(&upgraded)
         .map_err(|err| format!("Invalid .aeuitree live push JSON: {err}"))?;
     doc.header
         .validate(Some(UiAssetKind::Tree))

@@ -230,6 +230,15 @@ impl RuntimeSession {
         self.sim
             .sync_dirty_physics(&mut self.core.world, &mut self.render);
 
+        let a11y_settings = self
+            .core
+            .resources
+            .get::<ae_ui::core::UiAccessibilitySettings>()
+            .copied()
+            .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
+        self.sim.ui_runtime.reduce_motion = a11y_settings.reduce_motion;
+        self.sim.ui_runtime.pseudo_localization = a11y_settings.pseudo_localization;
+
         let play_secs = self.start_instant.elapsed().as_secs();
         let pause_transition = self.sim.step_play_frame(
             &mut self.core,
@@ -263,36 +272,23 @@ impl RuntimeSession {
             PauseTransition::Unchanged { .. } => {}
         }
 
-        self.render_frame();
         ae_app::simulation_host::ui::sync_layer_stack_bidirectional(
             &mut self.core.world,
             &mut self.sim.ui_runtime,
             self.hud_overlay.unified_ui_mut(),
         );
+        self.render_frame();
         ae_app::simulation_host::ui::sync_all_players_focus(
             &mut self.core.world,
             &mut self.sim.ui_runtime,
             self.core.input.active_device(),
             self.hud_overlay.unified_ui(),
         );
-        let focus_ent = self
-            .sim
-            .ui_runtime
-            .focus
-            .focused_entity(ae_ui::flow::LocalPlayerId(0));
-        let text_focus =
-            focus_ent.filter(|&e| self.core.world.has::<ae_plugin_api::UiTextInput>(e));
-        let focus_rect = text_focus
-            .and_then(|e| self.sim.ui_runtime.layout.get(e).map(|n| n.rect))
-            .unwrap_or_else(|| ae_plugin_api::UiRect::new(0.0, 0.0, 0.0, 0.0));
-        let was_kbd = self.platform_state.display.soft_keyboard_open;
-        let _ = self.platform_state.update_text_input_focus(
-            text_focus.is_some(),
-            focus_rect,
-            320.0,
-            12.0,
-        );
-        if was_kbd != self.platform_state.display.soft_keyboard_open {
+        if self.platform_state.sync_text_input_ime_and_viewport(
+            &self.window,
+            &mut self.core.world,
+            &mut self.sim.ui_runtime,
+        ) {
             self.sync_platform_safe_area();
         }
         ae_app::simulation_host::ui::step_navigation_and_action_router(
@@ -312,8 +308,9 @@ impl RuntimeSession {
             &mut self.sim.ui_runtime.feedback_queue,
         );
         if !self.is_cursor_grabbed {
-            self.window
-                .set_cursor_visible(self.sim.ui_runtime.interaction.cursor_visible());
+            let show_os = self.sim.ui_runtime.interaction.cursor_visible()
+                && !self.active_custom_cursor_slot.is_some_and(|s| s != 0);
+            self.window.set_cursor_visible(show_os);
         }
         let _ = self.ui_platform.flush_queue(
             &mut self.sim.ui_runtime.feedback_queue,
