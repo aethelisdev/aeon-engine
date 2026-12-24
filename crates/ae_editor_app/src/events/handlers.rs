@@ -99,7 +99,7 @@ impl EditorSession {
         }
     }
 
-    fn play_viewport_logical_pos(&self) -> Option<[f32; 2]> {
+    pub(crate) fn play_viewport_logical_pos(&self) -> Option<[f32; 2]> {
         let (phys_x, phys_y) = self.core.input.cursor_pos();
         if !phys_x.is_finite() || !phys_y.is_finite() {
             return None;
@@ -112,6 +112,74 @@ impl EditorSession {
             return None;
         }
         Some([lx - vp.min_x, ly - vp.min_y])
+    }
+
+    /// Forwards Play-mode touch/stylus input into gesture recognition, stylus state, and UI DOM.
+    pub fn handle_play_touch_event(&mut self, touch: winit::event::Touch) {
+        if self.sim.is_simulation_paused() {
+            return;
+        }
+        let scale = self.ui.scale_factor().max(1e-4);
+        let vp = self.render.render_state.last_viewport_rect;
+        let lx = (touch.location.x as f32 / scale) - vp.min_x;
+        let ly = (touch.location.y as f32 / scale) - vp.min_y;
+        let g_phase = match touch.phase {
+            winit::event::TouchPhase::Started => ae_ui::flow::UiTouchPhase::Down,
+            winit::event::TouchPhase::Moved => ae_ui::flow::UiTouchPhase::Move,
+            winit::event::TouchPhase::Ended => ae_ui::flow::UiTouchPhase::Up,
+            winit::event::TouchPhase::Cancelled => ae_ui::flow::UiTouchPhase::Cancel,
+        };
+        let (stylus_kind, pressure) = match touch.force {
+            Some(winit::event::Force::Normalized(v)) => {
+                (ae_ui::core::StylusPointerKind::PenTip, v as f32)
+            }
+            Some(winit::event::Force::Calibrated {
+                force,
+                max_possible_force,
+                ..
+            }) if max_possible_force.is_finite() && max_possible_force > 0.0 => (
+                ae_ui::core::StylusPointerKind::PenTip,
+                (force / max_possible_force) as f32,
+            ),
+            _ => (
+                ae_ui::core::StylusPointerKind::Touch,
+                if matches!(
+                    touch.phase,
+                    winit::event::TouchPhase::Started | winit::event::TouchPhase::Moved
+                ) {
+                    1.0
+                } else {
+                    0.0
+                },
+            ),
+        };
+        self.runtime_ui_pass
+            .record_stylus(ae_ui::core::StylusInputState::sanitized(
+                stylus_kind,
+                pressure,
+                0.0,
+                0.0,
+                0.0,
+            ));
+        self.sim
+            .ui_runtime
+            .interaction
+            .process_touch(g_phase, touch.id, [lx, ly]);
+        let ev_kind = match touch.phase {
+            winit::event::TouchPhase::Started => {
+                ae_ui::flow::UiEventKind::PointerDown { button: 0 }
+            }
+            winit::event::TouchPhase::Moved => ae_ui::flow::UiEventKind::PointerMove,
+            winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
+                ae_ui::flow::UiEventKind::PointerUp { button: 0 }
+            }
+        };
+        let _ = self.runtime_ui_pass.dispatch_pointer_event(
+            &self.core.world,
+            ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+            [lx, ly],
+            ev_kind,
+        );
     }
 
     /// Routes mouse button events into Play UI / cursor grab or Edit gizmo/picking handlers.
@@ -307,7 +375,7 @@ impl EditorSession {
             && lx <= vp.max_x
             && ly >= vp.min_y
             && ly <= vp.max_y;
-        let desired = resolve_viewport_cursor(&ViewportCursorContext {
+        let mut desired = resolve_viewport_cursor(&ViewportCursorContext {
             mode: self.window.mode,
             is_cursor_grabbed: self.window.is_cursor_grabbed,
             gizmo_mode: self.editor.gizmo_mode,
@@ -317,6 +385,50 @@ impl EditorSession {
             cursor_inside_viewport,
             pointer_capture: self.window.input_arbiter.pointer_capture(),
         });
+        if self.window.mode == EngineMode::Play
+            && !self.sim.is_simulation_paused()
+            && !self.window.is_cursor_grabbed
+            && !self.ui.wants_pointer_input()
+            && cursor_inside_viewport
+        {
+            let spec = self.runtime_ui_pass.effective_cursor_spec(&self.core.world);
+            desired = Some(match spec.shape {
+                ae_ui::core::UiCursorShape::Default | ae_ui::core::UiCursorShape::Custom(_) => {
+                    winit::window::CursorIcon::Default
+                }
+                ae_ui::core::UiCursorShape::Pointer => winit::window::CursorIcon::Pointer,
+                ae_ui::core::UiCursorShape::Text => winit::window::CursorIcon::Text,
+                ae_ui::core::UiCursorShape::ResizeHorizontal => winit::window::CursorIcon::EwResize,
+                ae_ui::core::UiCursorShape::ResizeVertical => winit::window::CursorIcon::NsResize,
+                ae_ui::core::UiCursorShape::ResizeDiagonal => winit::window::CursorIcon::NwseResize,
+                ae_ui::core::UiCursorShape::Grab => winit::window::CursorIcon::Grab,
+                ae_ui::core::UiCursorShape::Grabbing => winit::window::CursorIcon::Grabbing,
+                ae_ui::core::UiCursorShape::Crosshair => winit::window::CursorIcon::Crosshair,
+                ae_ui::core::UiCursorShape::NotAllowed => winit::window::CursorIcon::NotAllowed,
+            });
+        }
+        if self.window.mode == EngineMode::Play
+            && !self.sim.is_simulation_paused()
+            && !self.window.is_cursor_grabbed
+            && !self.ui.wants_pointer_input()
+            && cursor_inside_viewport
+        {
+            let spec = self.runtime_ui_pass.effective_cursor_spec(&self.core.world);
+            desired = Some(match spec.shape {
+                ae_ui::core::UiCursorShape::Default | ae_ui::core::UiCursorShape::Custom(_) => {
+                    winit::window::CursorIcon::Default
+                }
+                ae_ui::core::UiCursorShape::Pointer => winit::window::CursorIcon::Pointer,
+                ae_ui::core::UiCursorShape::Text => winit::window::CursorIcon::Text,
+                ae_ui::core::UiCursorShape::ResizeHorizontal => winit::window::CursorIcon::EwResize,
+                ae_ui::core::UiCursorShape::ResizeVertical => winit::window::CursorIcon::NsResize,
+                ae_ui::core::UiCursorShape::ResizeDiagonal => winit::window::CursorIcon::NwseResize,
+                ae_ui::core::UiCursorShape::Grab => winit::window::CursorIcon::Grab,
+                ae_ui::core::UiCursorShape::Grabbing => winit::window::CursorIcon::Grabbing,
+                ae_ui::core::UiCursorShape::Crosshair => winit::window::CursorIcon::Crosshair,
+                ae_ui::core::UiCursorShape::NotAllowed => winit::window::CursorIcon::NotAllowed,
+            });
+        }
 
         if let Some(icon) = compute_cursor_ipc_update(
             &mut self.window.last_viewport_cursor,

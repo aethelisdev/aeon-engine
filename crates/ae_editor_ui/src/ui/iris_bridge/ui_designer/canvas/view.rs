@@ -251,13 +251,15 @@ fn collect_drag_batch(
 
 fn commit_active_drag(ctx: &mut DragEmitCtx<'_>) {
     ctx.active_snap_guides.clear();
-    ctx.drag_state.take().into_iter().for_each(|drag| {
-        ctx.action_bus
-            .emit(EngineUiAction::CommitComponentModifyBatch(
-                collect_drag_batch(ctx.world, drag),
-            ));
-        ctx.notifier.tag_redraw(PanelId::UiDesigner);
-    });
+    ctx.drag_state
+        .take()
+        .into_iter()
+        .inspect(|_| ctx.notifier.tag_redraw(PanelId::UiDesigner))
+        .filter_map(|drag| Some(collect_drag_batch(ctx.world, drag)).filter(|b| !b.is_empty()))
+        .for_each(|batch| {
+            ctx.action_bus
+                .emit(EngineUiAction::CommitComponentModifyBatch(batch));
+        });
 }
 
 fn build_element_box_spec(

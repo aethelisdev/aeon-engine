@@ -277,6 +277,7 @@ impl EditorSession {
                 Some(entry_world),
             );
         }
+        crate::actions::ui_designer::scan_workspace_templates_and_flows(&mut session);
 
         Ok(session)
     }

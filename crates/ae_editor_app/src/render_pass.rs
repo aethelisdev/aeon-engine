@@ -337,6 +337,7 @@ impl EditorSession {
             .get::<ae_ui::core::UiAccessibilitySettings>()
             .copied()
             .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
+        self.sim.ui_runtime.reduce_motion = a11y_settings.reduce_motion;
         let _ = self.ui_a11y.sync_into_pass(a11y_settings, runtime_ui_pass);
         let _ = self.ui_a11y.take_tree_update();
         ae_app::simulation_host::ui::sync_layer_stack_bidirectional(
@@ -489,20 +490,16 @@ impl EditorSession {
         if res.is_ok() {
             self.runtime_ui_pass.notify_submitted();
         }
-        for (ent, kind, _player) in self.runtime_ui_pass.drain_pending_events() {
-            let name = match kind {
-                ae_ui::flow::UiEventKind::Click { .. } => "click",
-                ae_ui::flow::UiEventKind::PointerDown { .. } => "pointer_down",
-                ae_ui::flow::UiEventKind::PointerUp { .. } => "pointer_up",
-                _ => continue,
-            };
-            ae_app::simulation_host::ui::dispatch_ui_pointer_action(
-                &mut self.core.world,
-                &mut self.sim.ui_runtime,
-                ent.to_bits().get(),
-                name.to_owned(),
-            );
-        }
+        let ui_events = self.runtime_ui_pass.drain_pending_events();
+        let ui_hovers = self.runtime_ui_pass.drain_hover_transitions();
+        let ptr_pos = self.play_viewport_logical_pos().unwrap_or([0.0, 0.0]);
+        ae_app::simulation_host::ui::process_pass_ui_events(
+            &mut self.core.world,
+            &mut self.sim.ui_runtime,
+            ui_events,
+            ui_hovers,
+            ptr_pos,
+        );
         self.render.sync_camera_aspect_to_viewport();
 
         if let Err(e) = res {

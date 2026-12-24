@@ -106,6 +106,11 @@ impl InputArbiter {
             WindowEvent::MouseWheel { delta, .. } => {
                 self.handle_mouse_wheel(session, delta, consumed);
             }
+            WindowEvent::Touch(touch) => {
+                if !consumed && session.window.mode == EngineMode::Play {
+                    session.handle_play_touch_event(*touch);
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.handle_mouse_input(session, *button, *state, consumed);
             }
@@ -392,6 +397,15 @@ impl InputArbiter {
         let (dx, dy) = Self::normalize_wheel_notches(delta, session.ui.scale_factor());
         session.core.input.process_mouse_wheel(dx, dy);
 
+        if session.window.mode == EngineMode::Play && !session.sim.is_simulation_paused() {
+            ae_app::simulation_host::ui::apply_mouse_wheel_to_scrollviews(
+                &mut session.core.world,
+                &mut session.sim.ui_runtime,
+                dx,
+                dy,
+                session.runtime_ui_pass.hovered_entity(),
+            );
+        }
         if session.window.mode == EngineMode::Play || !session.ui.wants_pointer_input() {
             session.handle_mouse_scroll(dy);
         }

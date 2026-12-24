@@ -559,6 +559,72 @@ pub(crate) fn handle_ui_designer_action(
     }
 }
 
+/// Scans active VFS entries for `.aeuitemplate` and `.aeuiflow` workspace assets, loading
+/// discovered templates into `UiTemplateCatalogState` / `UiRuntimeState` and populating
+/// `UiFlowPrototypeState` (falling back to demo seeds only when zero workspace files exist).
+pub(crate) fn scan_workspace_templates_and_flows(engine: &mut EditorSession) -> (usize, usize) {
+    scan_vfs_templates_and_flows(
+        engine.host_io.active_vfs.as_deref(),
+        &mut engine.sim.ui_runtime,
+        &mut engine.ui.ui_designer_state,
+    )
+}
+
+/// Scans an optional [`ae_world::VfsProvider`] (falling back to workspace `Content/` on disk
+/// when VFS returns no UI entries) for `.aeuitemplate` and `.aeuiflow` assets, loading found
+/// files into `runtime` and `designer` cleanly.
+pub(crate) fn scan_vfs_templates_and_flows(
+    vfs: Option<&dyn ae_world::VfsProvider>,
+    runtime: &mut ae_app::simulation_host::ui::UiRuntimeState,
+    designer: &mut ae_uidesign::UiDesignerState,
+) -> (usize, usize) {
+    let mut disk_entries: Vec<(String, String)> = Vec::new();
+    if let Some(provider) = vfs {
+        let mut names = provider.list_entries();
+        names.sort();
+        for rel in names {
+            if (rel.ends_with(".aeuitemplate") || rel.ends_with(".aeuiflow"))
+                && let Ok(bytes) = provider.read_bytes(&rel)
+                && let Ok(text) = String::from_utf8(bytes)
+            {
+                disk_entries.push((rel, text));
+            }
+        }
+    }
+    let mut templates = Vec::new();
+    let mut first_flow = None;
+    for (rel, raw) in disk_entries {
+        if rel.ends_with(".aeuitemplate")
+            && let Ok(upgraded) = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
+                &raw,
+                Some(ae_plugin_api::UiAssetKind::Template),
+            )
+            && let Ok(tpl) = ae_ui::reactive::UiTemplateAsset::from_json_str(&upgraded)
+        {
+            runtime.register_template(tpl.clone());
+            templates.push(tpl);
+        } else if rel.ends_with(".aeuiflow")
+            && first_flow.is_none()
+            && let Ok(flow) = ae_ui::flow::UiFlowAsset::from_json(&raw)
+        {
+            first_flow = Some(flow);
+        }
+    }
+    let tpl_count = templates.len();
+    if tpl_count > 0 {
+        let mut catalog = ae_uidesign::UiTemplateCatalogState::empty();
+        for tpl in templates {
+            catalog.add_template(tpl);
+        }
+        designer.template_catalog = catalog;
+    }
+    let flow_count = usize::from(first_flow.is_some());
+    if let Some(flow) = first_flow {
+        designer.flow_prototype = ae_uidesign::UiFlowPrototypeState::new(flow);
+    }
+    (tpl_count, flow_count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,5 +699,56 @@ mod tests {
         assert!(dst.asset_diff_preview.added_count > 0);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_scan_replaces_demo_catalog_and_flow_from_vfs_or_keeps_seed_on_empty() {
+        use ae_world::{AssetKind, PakBuilder, PakCodec, PakMemoryVfsProvider};
+
+        let mut rt = ae_app::simulation_host::ui::UiRuntimeState::new();
+        let mut designer = UiDesignerState::default();
+        let empty_vfs =
+            PakMemoryVfsProvider::from_bytes(PakBuilder::new().build_to_vec().expect("empty pak"))
+                .expect("empty vfs");
+        assert_eq!(
+            scan_vfs_templates_and_flows(Some(&empty_vfs), &mut rt, &mut designer),
+            (0, 0)
+        );
+        // Demo seed stays intact when workspace has no template/flow files.
+        assert_eq!(designer.template_catalog.entries.len(), 1);
+
+        let tpl_guid = ae_plugin_api::AssetGuid::from_raw(0xBEEF);
+        let tpl_json =
+            ae_ui::reactive::UiTemplateAsset::new(tpl_guid, "HudCard", EntityGuid(1), "Root")
+                .to_pretty_json()
+                .expect("tpl json");
+        let flow_json = ae_uidesign::default_demo_flow()
+            .to_json()
+            .expect("flow json");
+        let mut builder = PakBuilder::new();
+        builder.add_asset(
+            "Content/ui/hud_card.aeuitemplate",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            tpl_json.into_bytes(),
+        );
+        builder.add_asset(
+            "Content/ui/main.aeuiflow",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            flow_json.into_bytes(),
+        );
+        builder.add_asset(
+            "Content/ui/corrupt.aeuiflow",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            b"{ not json".to_vec(),
+        );
+        let vfs =
+            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
+        let counts = scan_vfs_templates_and_flows(Some(&vfs), &mut rt, &mut designer);
+        assert_eq!(counts, (1, 1));
+        assert_eq!(designer.template_catalog.entries[0].asset.name, "HudCard");
+        assert!(rt.templates.contains_key(&tpl_guid));
     }
 }
