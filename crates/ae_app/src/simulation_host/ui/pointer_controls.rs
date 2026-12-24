@@ -16,12 +16,9 @@ use ae_plugin_api::{
 #[cfg(feature = "scripting")]
 use ae_scripting::{UiScriptDragKind, UiScriptEvent, UiScriptValue};
 use ae_ui::core::dirty::DirtyReason;
-use ae_ui::core::virtual_list::{
-    UiVirtualListController, VirtualListItemSizeMode, VirtualListOrientation,
-};
 use ae_ui::flow::{
     LocalPlayerId, UiActionEvent, UiActionTrigger, UiDragPayload, UiDragPayloadKind,
-    UiDropAcceptance, UiVirtualListNavHost,
+    UiDropAcceptance,
 };
 use ae_ui::widgets::{
     KeybindCapture, UiActionBarSubtree, UiContextMenuSubtree, UiRadialMenuSubtree,
@@ -87,6 +84,9 @@ fn update_dragged_slider(
     let Ok(slider) = world.get_cloned::<UiSlider>(target) else {
         return;
     };
+    if !slider.is_enabled {
+        return;
+    }
     let Some(node) = runtime.layout.get(target) else {
         return;
     };
@@ -496,62 +496,7 @@ pub fn capture_listening_keybinds(
     consumed
 }
 
-/// Builds a paired [`UiVirtualListController`] and [`UiVirtualListNavHost`] when `player`'s
-/// focus sits inside a pooled [`UiVirtualList`] row slot so directional nav scrolls overflow items.
-pub(crate) fn build_virtual_list_nav_host(
-    world: &World,
-    runtime: &UiRuntimeState,
-    player: LocalPlayerId,
-) -> Option<(UiVirtualListController, UiVirtualListNavHost)> {
-    let focused = runtime.focus.focused_entity(player)?;
-    let (list_ent, vl, row_slots, bound_indices, focused_slot_idx) = world
-        .query::<(Entity, &UiVirtualList, &UiVirtualListSubtree)>()
-        .iter()
-        .find_map(|(e, vl, sub)| {
-            sub.row_slots.iter().position(|&s| s == focused).map(|idx| {
-                (
-                    e,
-                    vl.clone(),
-                    sub.row_slots.clone(),
-                    sub.bound_item_indices.clone(),
-                    idx,
-                )
-            })
-        })?;
-    let extent = runtime
-        .layout
-        .get(list_ent)
-        .map_or(vl.viewport_extent, |n| n.rect.height())
-        .max(1.0);
-    let size_mode = if vl.variable_extents {
-        VirtualListItemSizeMode::Variable {
-            estimated_extent: vl.item_extent,
-        }
-    } else {
-        VirtualListItemSizeMode::Fixed {
-            item_size: [280.0, vl.item_extent],
-            cross_axis_count: vl.cross_axis_count.max(1),
-        }
-    };
-    let mut controller = UiVirtualListController::new(VirtualListOrientation::Vertical, size_mode);
-    controller.item_spacing = vl.item_spacing;
-    controller.overscan_items = vl.overscan_items;
-    controller.scroll_offset = vl.scroll_offset;
-    controller.set_item_count(vl.item_count);
-    controller.clamp_scroll(extent);
-
-    let mut host = UiVirtualListNavHost::new(list_ent, extent, row_slots);
-    for (slot_idx, item_idx_opt) in bound_indices.iter().enumerate() {
-        if let (Some(item_idx), Some(&slot_ent)) = (*item_idx_opt, host.pooled_slots.get(slot_idx))
-        {
-            host.active_bindings.push((item_idx, slot_ent));
-            if slot_idx == focused_slot_idx {
-                host.active_item_index = Some(item_idx);
-            }
-        }
-    }
-    Some((controller, host))
-}
+pub(crate) use super::virtual_list_nav::build_virtual_list_nav_host;
 
 /// Initiates or completes a Play-mode left-button drag-and-drop operation across hosts.
 pub fn handle_pointer_drag_and_drop(

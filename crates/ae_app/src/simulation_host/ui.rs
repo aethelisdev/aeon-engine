@@ -32,6 +32,8 @@ mod runtime_tests;
 /// Headless read-cache extraction syncing runtime UI state into [`ae_scripting::UiReadCache`].
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub mod snapshot;
+#[cfg(feature = "ui")]
+pub(crate) mod virtual_list_nav;
 /// Sandboxed composable WASM widget registry host with atomic hot-reload.
 #[cfg(all(feature = "ui", feature = "script-wasmi"))]
 pub mod wasm_widgets;
@@ -100,4 +102,4 @@ pub use widget_dispatch::{
     dispatch_ui_trigger_event, process_pass_ui_events, step_tooltip_hover_all,
 };
 #[cfg(feature = "ui")]
-pub use widgets::{HudBadgeWidget, register_app_widgets};
+pub use widgets::{HudBadgeWidget, app_ui_widget_registry, register_app_widgets};

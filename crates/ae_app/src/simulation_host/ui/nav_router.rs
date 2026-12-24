@@ -276,7 +276,12 @@ pub fn sync_action_router_and_holds(
         {
             continue;
         }
-        let Some(target) = focused else {
+        let target_opt = if player_idx == 0 && runtime.interaction.virtual_cursor.active {
+            pass.hovered_entity().or(focused)
+        } else {
+            focused
+        };
+        let Some(target) = target_opt else {
             continue;
         };
         if player_idx == 0 {
@@ -322,6 +327,13 @@ pub fn sync_action_router_and_holds(
         }
     }
 
+    let ime_preedit = runtime
+        .interaction
+        .active_text_entity
+        .zip(runtime.interaction.text_edit.preedit.as_deref())
+        .filter(|(_, s)| !s.is_empty())
+        .map(|(ent, s)| (ent, s.to_owned()));
+    pass.set_ime_preedit(ime_preedit);
     pass.set_preload_vram_bytes(runtime.assets_meta.total_preloaded_bytes());
     let _ = world.query::<&UiElement>().iter().next();
 }
@@ -355,9 +367,7 @@ pub(crate) fn resolve_entity_checked_and_disabled(
                 .unwrap_or(false)
         });
     let widget_enabled = check_any_enabled(world, ent);
-    let group_interactable = world
-        .inspect::<ae_plugin_api::UiCanvasGroup, _>(ent, |g| g.interactable)
-        .unwrap_or(true);
+    let group_interactable = ae_ui::is_canvas_group_chain_interactable(world, ent);
     (checked, !widget_enabled || !group_interactable)
 }
 
@@ -369,6 +379,8 @@ fn check_any_enabled(world: &World, ent: ae_ecs::Entity) -> bool {
     }
     check_enabled!(
         ae_plugin_api::UiButton,
+        ae_plugin_api::UiCheckbox,
+        ae_plugin_api::UiSlider,
         ae_plugin_api::UiRadioOption,
         ae_plugin_api::UiSpinBox,
         ae_plugin_api::UiToggleGroup,

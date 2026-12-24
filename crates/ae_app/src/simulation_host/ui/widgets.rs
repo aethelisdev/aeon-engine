@@ -49,6 +49,20 @@ pub fn register_app_widgets(registry: &mut UiWidgetRegistry) {
     HudBadgeWidget::register_ui_widget(registry);
 }
 
+/// Returns a shared [`std::sync::Arc<UiWidgetRegistry>`] containing all built-in atomic widgets
+/// plus application `#[derive(UiWidget)]` widgets so simulation, `AccessKit`, live-push, and the
+/// editor Inspector all share one authoritative registry SSOT.
+pub fn app_ui_widget_registry() -> std::sync::Arc<UiWidgetRegistry> {
+    static REGISTRY: std::sync::OnceLock<std::sync::Arc<UiWidgetRegistry>> =
+        std::sync::OnceLock::new();
+    std::sync::Arc::clone(REGISTRY.get_or_init(|| {
+        let mut reg = UiWidgetRegistry::new();
+        ae_ui::widgets::register_atomic_widgets(&mut reg);
+        register_app_widgets(&mut reg);
+        std::sync::Arc::new(reg)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
