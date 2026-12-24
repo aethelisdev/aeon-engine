@@ -32,7 +32,7 @@ const UI_DESIGNER_TAG_IMPORT_BASE: UiTag = UiTag::from_str("ui_designer.import")
 const UI_DESIGNER_TAG_USAGE_EDGE_BASE: UiTag = UiTag::from_str("ui_designer.proto.usage_edge");
 const UI_DESIGNER_TAG_USAGE_ORPHAN_BASE: UiTag = UiTag::from_str("ui_designer.proto.usage_orphan");
 
-const MAX_USAGE_ROWS_SHOWN: usize = 32;
+const MAX_USAGE_ROWS_SHOWN: usize = 512;
 
 /// Deterministic semantic tag for an external UI importer button (`idx` in `0..5`).
 #[inline]

@@ -16,6 +16,9 @@ use irisui::workbench::ActionBus;
 
 /// Widget types already rendered by dedicated hand-written Inspector cards inside `ui_canvas`.
 const HAND_CODED_WIDGET_TYPES: &[&str] = &[
+    "UiElement",
+    "UiLayoutGroup",
+    "UiPadding",
     "UiPanel",
     "UiText",
     "UiProgressBar",

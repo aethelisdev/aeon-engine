@@ -58,6 +58,21 @@ impl EngineUi {
         }
     }
 
+    /// Installs the shared application [`ae_ui::core::reflection::UiWidgetRegistry`] into the
+    /// Scene Inspector panel so `#[derive(UiWidget)]` components reflect identically to runtime.
+    pub fn set_ui_widget_registry(
+        &mut self,
+        registry: std::sync::Arc<ae_ui::core::reflection::UiWidgetRegistry>,
+    ) {
+        self.host
+            .registry
+            .panel_state_mut::<crate::ui::iris_bridge::inspector::InspectorPanelState>(
+                &PanelId::Inspector,
+            )
+            .map(|inspector| inspector.ui_widget_registry = Some(registry))
+            .unwrap_or_default();
+    }
+
     /// Registers or replaces an external GPU texture view on the editor Iris UI surface.
     pub fn set_external_texture(
         &mut self,

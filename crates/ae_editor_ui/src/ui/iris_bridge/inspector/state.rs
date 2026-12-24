@@ -11,7 +11,7 @@ use crate::ui::scripting_types::ScriptDataInspectorEntry;
 use std::path::PathBuf;
 
 /// Lightweight persistent view-model state for the Scene Inspector panel.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct InspectorPanelState {
     /// Current display name edit buffer of the inspected entity (synchronized automatically via [`irisui::prelude::UiScope::prop_text_synced`]).
     pub inspected_entity_name: String,
@@ -25,10 +25,12 @@ pub struct InspectorPanelState {
     pub aedata_new_field_key: String,
     /// Pending new field value type index inside the `.aedata` editor (`0..=8`).
     pub aedata_new_field_kind_idx: usize,
+    /// Shared widget reflection registry synchronized from the host runtime (includes app widgets).
+    pub ui_widget_registry: Option<std::sync::Arc<ae_ui::core::reflection::UiWidgetRegistry>>,
 }
 
 impl InspectorPanelState {
-    /// Synchronizes [`Self::aedata_draft`] when opening or switching `.aedata` documents cleanly
+    /// Computes `(entity_bits, component_digest)` for `selected` when alive in `world`.
     /// without resetting in-progress edits on the same file across redraws.
     pub fn sync_script_data_draft(&mut self, entry: &ScriptDataInspectorEntry) {
         match entry.asset {
