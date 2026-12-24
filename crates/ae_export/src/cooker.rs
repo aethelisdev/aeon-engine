@@ -199,7 +199,7 @@ pub fn cook_and_pack_project(
         }
     }
     if let Some((atlas_entries, sprite_count)) =
-        crate::ui_bake::bake_static_ui_atlas_from_assets(&graph.assets, codec)?
+        crate::ui_bake::bake_static_ui_atlas_from_assets(&graph.assets, codec, profile)?
     {
         ui_atlas_sprites = sprite_count;
         for entry in atlas_entries {
@@ -733,11 +733,11 @@ mod tests {
         )
         .expect("valid manifest");
         assert_eq!(manifest.regions.len(), 2);
-        assert!(
-            reader
-                .read_asset_by_path(crate::ui_bake::BAKED_STATIC_ATLAS_PNG_PATH)
-                .is_ok()
-        );
+        let bc7_bytes = reader
+            .read_asset_by_path(crate::ui_bake::BAKED_STATIC_ATLAS_BC7_PATH)
+            .expect("read desktop BC7 static UI atlas");
+        assert!(!bc7_bytes.is_empty());
+        assert_eq!(bc7_bytes.len() % 16, 0);
 
         let _ = std::fs::remove_dir_all(&root);
     }
