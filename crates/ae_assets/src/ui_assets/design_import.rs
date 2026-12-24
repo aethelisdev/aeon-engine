@@ -402,21 +402,40 @@ fn flatten_design_node(
     if let Some(layout) = &node.auto_layout {
         let gap = ensure_finite(layout.gap, "auto_layout.gap")?.max(0.0);
         let padding = ensure_finite_color(layout.padding, "auto_layout.padding")?;
+        let layout_label = layout_direction_label(layout.direction);
+        let layout_index = match layout_label {
+            "Horizontal" => 0,
+            "Grid" => 2,
+            _ => 1,
+        };
         snap.set_component_prop(
             "UiLayoutGroup",
             "layout_type",
-            UiPropertyValue::Text(layout_direction_label(layout.direction).to_string()),
+            UiPropertyValue::Enum {
+                index: layout_index,
+                name: layout_label.to_string(),
+            },
         );
         snap.set_component_prop("UiLayoutGroup", "spacing", UiPropertyValue::Float(gap));
         snap.set_component_prop(
             "UiPadding",
-            "left_top",
-            UiPropertyValue::Vec2([padding[0].max(0.0), padding[1].max(0.0)]),
+            "left",
+            UiPropertyValue::Float(padding[0].max(0.0)),
         );
         snap.set_component_prop(
             "UiPadding",
-            "right_bottom",
-            UiPropertyValue::Vec2([padding[2].max(0.0), padding[3].max(0.0)]),
+            "top",
+            UiPropertyValue::Float(padding[1].max(0.0)),
+        );
+        snap.set_component_prop(
+            "UiPadding",
+            "right",
+            UiPropertyValue::Float(padding[2].max(0.0)),
+        );
+        snap.set_component_prop(
+            "UiPadding",
+            "bottom",
+            UiPropertyValue::Float(padding[3].max(0.0)),
         );
     }
     if let Some(token_ref) = &node.token_fill_ref {

@@ -155,8 +155,79 @@ fn zlib_stored_block(raw: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(&(!len).to_le_bytes());
     out.extend_from_slice(raw);
-    out.extend_from_slice(&[0, 0, 0, 0]);
+    out.extend_from_slice(&super::zlib::adler32(raw).to_be_bytes());
     out
+}
+
+#[test]
+fn test_psd_zlib_rejects_corrupt_adler32_and_decodes_dynamic_huffman() {
+    // Negative case: tampered non-zero Adler-32 checksum is rejected cleanly.
+    let mut corrupt = zlib_stored_block(&[10, 20, 30, 40]);
+    let last = corrupt.len() - 1;
+    corrupt[last] ^= 0xFF;
+    assert!(super::zlib::decode_zlib_stream(&corrupt, 4).is_err());
+
+    // BTYPE=2 (dynamic Huffman) decoding 4 literal bytes: [10, 20, 10, 30]
+    let mut bits = Vec::<bool>::new();
+    let push_lsb = |dst: &mut Vec<bool>, val: u32, count: u8| {
+        for i in 0..count {
+            dst.push(((val >> i) & 1) != 0);
+        }
+    };
+    let push_msb = |dst: &mut Vec<bool>, val: u32, count: u8| {
+        for i in (0..count).rev() {
+            dst.push(((val >> i) & 1) != 0);
+        }
+    };
+    // Assign 2-bit code lengths to symbols 10, 20, 30, 256 (all length 2 -> codes 00, 01, 10, 11).
+    let mut lit_lens = [0u8; 257];
+    lit_lens[10] = 2;
+    lit_lens[20] = 2;
+    lit_lens[30] = 2;
+    lit_lens[256] = 2;
+    let hlit = (lit_lens.len() - 257) as u32;
+    let hdist = 0u32; // 1 distance code (unused)
+    // Code length alphabet uses order [16, 17, 18, 0, 8, ...] where symbol 0 and 2 both have length 1.
+    let hclen = 15u32; // 19 entries (hclen + 4)
+    push_lsb(&mut bits, 1, 1); // BFINAL = 1
+    push_lsb(&mut bits, 2, 2); // BTYPE = 10 (dynamic Huffman)
+    push_lsb(&mut bits, hlit, 5);
+    push_lsb(&mut bits, hdist, 5);
+    push_lsb(&mut bits, hclen, 4);
+    // Code-length alphabet order: [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    // Give 0 -> len 1 (code 0), 2 -> len 1 (code 1); all others 0.
+    const ORDER: [usize; 19] = [
+        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+    ];
+    for sym in ORDER {
+        let len = if sym == 0 || sym == 2 { 1 } else { 0 };
+        push_lsb(&mut bits, len, 3);
+    }
+    for &l in &lit_lens {
+        push_msb(&mut bits, if l == 2 { 1 } else { 0 }, 1);
+    }
+    // Single distance code length = 0 (encoded as symbol 0 -> bit 0).
+    push_msb(&mut bits, 0, 1);
+    // Encoded literals in canonical order (10->00, 20->01, 30->10, 256->11).
+    for code in [0b00, 0b01, 0b00, 0b10, 0b11] {
+        push_msb(&mut bits, code, 2);
+    }
+    let mut deflate = Vec::new();
+    for chunk in bits.chunks(8) {
+        let mut b = 0u8;
+        for (i, &bit) in chunk.iter().enumerate() {
+            if bit {
+                b |= 1 << i;
+            }
+        }
+        deflate.push(b);
+    }
+    let expected = [10u8, 20, 10, 30];
+    let mut zlib = vec![0x78u8, 0x9C];
+    zlib.extend_from_slice(&deflate);
+    zlib.extend_from_slice(&super::zlib::adler32(&expected).to_be_bytes());
+    let decoded = super::zlib::decode_zlib_stream(&zlib, 4).expect("decode BTYPE=2 dynamic");
+    assert_eq!(decoded, expected);
 }
 
 #[test]

@@ -320,5 +320,24 @@ pub(crate) fn decode_zlib_stream(data: &[u8], expected_len: usize) -> Result<Vec
             out.len()
         ));
     }
+    let trail_pos = reader.byte_pos + usize::from(reader.bit_cnt > 0);
+    if let Some(crc_bytes) = deflate_bytes.get(trail_pos..trail_pos + 4) {
+        let expected_adler =
+            u32::from_be_bytes([crc_bytes[0], crc_bytes[1], crc_bytes[2], crc_bytes[3]]);
+        if expected_adler != 0 && adler32(&out) != expected_adler {
+            return Err("PSD zlib Adler-32 checksum mismatch".to_owned());
+        }
+    }
     Ok(out)
+}
+
+pub(crate) fn adler32(bytes: &[u8]) -> u32 {
+    const MOD_ADLER: u32 = 65_521;
+    let mut a: u32 = 1;
+    let mut b: u32 = 0;
+    for &byte in bytes {
+        a = (a + u32::from(byte)) % MOD_ADLER;
+        b = (b + a) % MOD_ADLER;
+    }
+    (b << 16) | a
 }

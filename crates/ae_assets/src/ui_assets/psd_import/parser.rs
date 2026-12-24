@@ -610,16 +610,14 @@ fn build_layer_snapshot(
             UiPropertyValue::Color([1.0, 1.0, 1.0, layer.opacity]),
         );
     }
-    if let Some(mask) = layer.mask {
-        snap.set_component_prop("UiMask", "shape", UiPropertyValue::Text("Rect".to_owned()));
-        let [ml, mt, mr, mb] = mask.rect;
+    if layer.mask.is_some() {
         snap.set_component_prop(
             "UiMask",
-            "size",
-            UiPropertyValue::Vec2([
-                mr.saturating_sub(ml).max(0) as f32,
-                mb.saturating_sub(mt).max(0) as f32,
-            ]),
+            "shape",
+            UiPropertyValue::Enum {
+                index: 0,
+                name: "Rect".to_owned(),
+            },
         );
     }
     snap
