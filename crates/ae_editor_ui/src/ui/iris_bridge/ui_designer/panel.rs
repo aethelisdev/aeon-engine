@@ -56,6 +56,7 @@ pub fn build_ui_designer_panel(
         selected.len(),
         state,
         &mut designer.debugger.enabled,
+        action_bus,
         notifier,
     );
     build_layout_action_strip(scope, world, selected, state, action_bus, notifier);

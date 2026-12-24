@@ -111,3 +111,14 @@ fn test_live_debugger_pane_toggle_overlay_select_and_clear() {
             .is_none()
     );
 }
+
+#[test]
+fn test_toolbar_push_to_device_emits_host_action() {
+    let world = ae_ecs::World::new();
+    let mut h = DesignerTestHarness::new();
+    h.click_and_render(UI_DESIGNER_TAG_PUSH_DEVICE_BTN, &world, &[]);
+    assert!(h.bus.drain().any(|action| matches!(
+        action,
+        EngineUiAction::UiDesigner(UiDesignerHostAction::PushToDevice)
+    )));
+}

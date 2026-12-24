@@ -42,6 +42,9 @@ pub const UI_DESIGNER_TAG_HEATMAP_BTN: u64 = UiTag::from_str("ui_designer.toolba
 /// Tag for Add Element palette button.
 pub const UI_DESIGNER_TAG_ADD_ELEMENT_BTN: u64 =
     UiTag::from_str("ui_designer.toolbar.add_element").raw();
+/// Tag for Push to live device (`AETP`) toolbar button.
+pub const UI_DESIGNER_TAG_PUSH_DEVICE_BTN: u64 =
+    UiTag::from_str("ui_designer.toolbar.push_device").raw();
 /// Tag for Outliner pane visibility toggle button.
 pub const UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN: u64 =
     UiTag::from_str("ui_designer.toolbar.outliner").raw();
@@ -265,6 +268,8 @@ pub enum UiDesignerHostAction {
     LocaleExchangeImportDialog(ae_assets::LocaleExchangeFormat),
     /// Scans project UI assets for cross-file reference usage and orphan diagnostics.
     ScanUiAssetUsage,
+    /// Transmits active theme, stylesheet, and UI tree payloads over TCP/LAN `AETP`.
+    PushToDevice,
 }
 
 /// Editable text input buffers backing UI Designer binding, locale, mock VM, and override forms.

@@ -19,14 +19,16 @@ use super::popups::{ASPECT_RATIO_OPTIONS, ASPECT_RATIO_PRESETS, aspect_ratio_ind
 use super::types::{
     UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
     UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_HEATMAP_BTN, UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN,
-    UI_DESIGNER_TAG_RULERS_BTN, UI_DESIGNER_TAG_SMART_SNAP_BTN, UI_DESIGNER_TAG_SNAP_BTN,
-    UI_DESIGNER_TAG_TOOLBAR, UI_DESIGNER_TAG_ZOOM_IN, UI_DESIGNER_TAG_ZOOM_OUT,
-    UI_DESIGNER_TAG_ZOOM_RESET, UiDesignerState,
+    UI_DESIGNER_TAG_PUSH_DEVICE_BTN, UI_DESIGNER_TAG_RULERS_BTN, UI_DESIGNER_TAG_SMART_SNAP_BTN,
+    UI_DESIGNER_TAG_SNAP_BTN, UI_DESIGNER_TAG_TOOLBAR, UI_DESIGNER_TAG_ZOOM_IN,
+    UI_DESIGNER_TAG_ZOOM_OUT, UI_DESIGNER_TAG_ZOOM_RESET, UiDesignerHostAction, UiDesignerState,
 };
 use crate::ui::iris_bridge::icons::ICON_SNAP_GRID;
 use crate::ui::panel_layout::PanelId;
+use crate::ui::types::EngineUiAction;
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
 /// Height of the UI Designer top control bar in screen pixels.
 pub const UI_DESIGNER_TOOLBAR_HEIGHT: f32 = 34.0;
@@ -287,6 +289,20 @@ fn emit_selection_pill(row: &mut UiScope<'_>, selected_count: usize) {
     );
 }
 
+fn emit_push_device_button(tb: &mut UiScope<'_>, action_bus: &mut ActionBus<EngineUiAction>) {
+    tb.add(
+        ToolbarButton::new("Push")
+            .width(52.0)
+            .tag(UI_DESIGNER_TAG_PUSH_DEVICE_BTN)
+            .tooltip("Push active theme, stylesheet, and UI tree to runtime via AETP"),
+    )
+    .on_click(|| {
+        action_bus.emit(EngineUiAction::UiDesigner(
+            UiDesignerHostAction::PushToDevice,
+        ));
+    });
+}
+
 fn emit_add_element_button(tb: &mut UiScope<'_>) {
     tb.add_popup_trigger(
         Button::new("Add Element")
@@ -304,6 +320,7 @@ fn emit_toolbar_inner(
     selected_count: usize,
     state: &mut UiDesignerState,
     debug_enabled: &mut bool,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     emit_aspect_picker(tb, state, notifier);
@@ -316,18 +333,17 @@ fn emit_toolbar_inner(
         emit_selection_pill(row, selected_count)
     });
     toolbar_divider(tb);
+    emit_push_device_button(tb, action_bus);
     emit_add_element_button(tb);
 }
 
 /// Emits the 34px top control bar inside the flex-column UI Designer panel container.
-///
-/// Mutates `state` directly on user interaction and marks [`PanelId::UiDesigner`] dirty
-/// on `notifier` with zero intermediate `let` statements or heap string formatting.
 pub fn build_designer_toolbar(
     scope: &mut UiScope<'_>,
     selected_count: usize,
     state: &mut UiDesignerState,
     debug_enabled: &mut bool,
+    action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     scope.container_tagged(
@@ -335,6 +351,15 @@ pub fn build_designer_toolbar(
         toolbar_style(),
         WidgetRole::Default,
         UI_DESIGNER_TAG_TOOLBAR,
-        |tb| emit_toolbar_inner(tb, selected_count, state, debug_enabled, notifier),
+        |tb| {
+            emit_toolbar_inner(
+                tb,
+                selected_count,
+                state,
+                debug_enabled,
+                action_bus,
+                notifier,
+            )
+        },
     );
 }
