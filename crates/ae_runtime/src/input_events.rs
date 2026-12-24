@@ -226,7 +226,7 @@ impl RuntimeSession {
             touch.id,
             [touch.location.x as f32, touch.location.y as f32],
         );
-        let consumed_ui = self
+        let _consumed_ui = self
             .hud_overlay
             .handle_runtime_touch_event(
                 &self.core.world,
@@ -237,9 +237,9 @@ impl RuntimeSession {
                 is_paused,
             )
             .is_some();
-        if !is_paused && !consumed_ui {
-            self.core.input.process_touch_event(touch);
-        }
+        // Always update device tracker & gameplay touch slots even when UI hits a control so
+        // `active_device()` switches cleanly to `InputDeviceKind::Touch` and `[action:]` prompts update.
+        self.core.input.process_touch_event(touch);
     }
 
     /// Normalizes mouse wheel deltas into `InputManager` and active Play `UiScrollView`s.

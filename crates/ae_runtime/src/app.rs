@@ -278,6 +278,9 @@ impl RuntimeSession {
             self.hud_overlay.unified_ui_mut(),
         );
         self.render_frame();
+        self.hud_overlay
+            .unified_ui_mut()
+            .clear_world_dirty_flags(&mut self.core.world);
         ae_app::simulation_host::ui::sync_all_players_focus(
             &mut self.core.world,
             &mut self.sim.ui_runtime,
