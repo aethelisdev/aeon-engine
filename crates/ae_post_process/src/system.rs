@@ -578,4 +578,18 @@ impl PostProcessSystem {
         }
         compute_dispatches
     }
+
+    /// Returns a single-sample `Depth32Float` depth view matching `(width, height)` when available
+    /// (from the active Z-prepass target or a `1x` non-MSAA forward target), or `None` otherwise.
+    #[must_use]
+    pub fn resolved_1x_depth_view(&self, width: u32, height: u32) -> Option<&wgpu::TextureView> {
+        if let Some((view, dw, dh, _)) = self.screen_space.prepass_depth_target()
+            && dw == width
+            && dh == height
+        {
+            return Some(view);
+        }
+        (self.msaa_samples == 1 && self.target_width == width && self.target_height == height)
+            .then_some(&self.depth_texture_view)
+    }
 }

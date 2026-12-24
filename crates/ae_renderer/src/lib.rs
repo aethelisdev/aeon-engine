@@ -8,3 +8,4 @@ pub mod graphics_settings;
 /// Handles WGPU-based 3D PBR rendering loop, shadow maps (CSM), MSAA,
 /// bloom post-processing, and asset loading/VRAM management.
 pub mod render;
+pub use ae_texture;

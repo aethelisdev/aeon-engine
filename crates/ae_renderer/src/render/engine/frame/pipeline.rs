@@ -17,41 +17,12 @@ pub use surface::{VIEWPORT_BUCKET_SIZE, quantize_dimension, resolve_surface_targ
 
 use super::super::gpu_profiler::GpuPassProfiler;
 use super::forward;
-use crate::render::engine::state::{RenderOptions, RenderState, linear_environment_clear_color};
+use crate::render::engine::state::{RenderState, linear_environment_clear_color};
 use crate::render::types::{
-    OverlayRenderer, RenderError, ViewportPassRenderer, ViewportPassTarget,
+    OverlayRenderer, RenderError, RenderFrameParams, UiRenderCallback, UiRenderFrameInfo,
+    ViewportPassTarget,
 };
 use crate::render::viewport_texture::ViewportTexture;
-use ae_camera::{Camera, ViewportRect};
-
-/// Type alias for the UI render callback to reduce type complexity.
-///
-/// The sixth argument `(u32, u32)` provides the authoritative physical pixel dimensions
-/// `(width, height)` of the acquired swapchain surface texture for the current frame.
-pub type UiRenderCallback<'a> = &'a mut dyn FnMut(
-    &wgpu::Device,
-    &wgpu::Queue,
-    &mut wgpu::CommandEncoder,
-    &wgpu::TextureView,
-    Option<&crate::render::ViewportTexture>,
-    (u32, u32),
-) -> ViewportRect;
-
-/// Parameters for executing a single frame rendering pipeline pass.
-pub struct RenderFrameParams<'a> {
-    pub scene: &'a mut crate::render::types::RenderScene,
-    pub camera: &'a Camera,
-    /// Scene-space overlays rendered inside the main forward pass with depth testing.
-    pub overlays: &'a [&'a dyn OverlayRenderer],
-    /// Post-tonemap screen-space overlays (gizmos, editor HUD) rendered directly onto target_view.
-    pub editor_overlays: &'a [&'a dyn OverlayRenderer],
-    /// Multi-pass viewport overlays (e.g. pass-splitting runtime UI) rendered onto target_view.
-    pub viewport_passes: &'a [&'a dyn ViewportPassRenderer],
-    pub asset_manager: &'a crate::asset::AssetManager,
-    pub enabled_modules: &'a std::collections::HashSet<ae_core::modules::EngineModule>,
-    pub options: &'a RenderOptions,
-    pub ui_renderer: Option<UiRenderCallback<'a>>,
-}
 
 impl RenderState {
     /// Evaluates the active environment color converted from sRGB to linear gamma space.
@@ -281,14 +252,15 @@ impl RenderState {
             }
 
             if let Some(render_ui) = ui_renderer {
-                self.last_viewport_rect = render_ui(
-                    &self.device,
-                    &self.queue,
-                    &mut encoder,
-                    &surface_view,
-                    self.viewport_texture.as_ref(),
+                self.last_viewport_rect = render_ui(UiRenderFrameInfo {
+                    device: &self.device,
+                    queue: &self.queue,
+                    encoder: &mut encoder,
+                    surface_view: &surface_view,
+                    viewport_target: self.viewport_texture.as_ref(),
+                    scene_depth_view: None,
                     surface_size,
-                );
+                });
             }
 
             self.submit_and_present(encoder, output, acquire_wait);
@@ -654,6 +626,7 @@ impl RenderState {
             (target_view, target_w, target_h, overlay_msaa),
             editor_overlays,
         );
+        let scene_depth_view = r3d.post_process.resolved_1x_depth_view(target_w, target_h);
         let logical_size = self
             .viewport_texture
             .as_ref()
@@ -667,7 +640,7 @@ impl RenderState {
                 encoder: &mut encoder,
                 color_view: target_view,
                 color_format: self.config.format,
-                depth_view: None,
+                depth_view: scene_depth_view,
                 texture_size: (target_w, target_h),
                 logical_size,
                 scale_factor: options.scale_factor,
@@ -690,14 +663,15 @@ impl RenderState {
         let ui_timer = std::time::Instant::now();
         if let Some(render_ui) = ui_renderer {
             GpuPassProfiler::begin_span_opt(&self.gpu_profiler, &mut encoder, gpu_slot, 4);
-            self.last_viewport_rect = render_ui(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                &surface_view,
-                self.viewport_texture.as_ref(),
+            self.last_viewport_rect = render_ui(UiRenderFrameInfo {
+                device: &self.device,
+                queue: &self.queue,
+                encoder: &mut encoder,
+                surface_view: &surface_view,
+                viewport_target: self.viewport_texture.as_ref(),
+                scene_depth_view,
                 surface_size,
-            );
+            });
             GpuPassProfiler::end_span_opt(&mut self.gpu_profiler, &mut encoder, gpu_slot, 4);
         }
         let ui_pass_record_ms = ui_timer.elapsed().as_secs_f32() * 1000.0;

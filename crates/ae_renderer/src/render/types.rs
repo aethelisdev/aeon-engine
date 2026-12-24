@@ -17,5 +17,6 @@ pub use scene::{
     ExtractedReflectionProbe, RenderScene, RenderSceneExtractParams, RenderSceneScratch,
 };
 pub use viewport::{
-    FrameRenderStats, OverlayRenderer, RenderError, ViewportPassRenderer, ViewportPassTarget,
+    FrameRenderStats, OverlayRenderer, RenderError, RenderFrameParams, UiRenderCallback,
+    UiRenderFrameInfo, ViewportPassRenderer, ViewportPassTarget,
 };

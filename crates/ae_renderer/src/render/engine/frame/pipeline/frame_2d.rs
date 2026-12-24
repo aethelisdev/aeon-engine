@@ -3,7 +3,7 @@
 
 //! Isolated 2D scene viewport and UI overlay frame recording pass.
 
-use super::{AcquiredFrameSurface, UiRenderCallback};
+use super::{AcquiredFrameSurface, UiRenderCallback, UiRenderFrameInfo};
 use crate::render::engine::state::RenderState;
 use crate::render::types::{
     FrameRenderStats, OverlayRenderer, RenderError, ViewportPassRenderer, ViewportPassTarget,
@@ -123,14 +123,15 @@ impl RenderState {
         // UI pass
         let ui_timer = std::time::Instant::now();
         if let Some(render_ui) = ui_renderer {
-            self.last_viewport_rect = render_ui(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                &surface_view,
-                self.viewport_texture.as_ref(),
+            self.last_viewport_rect = render_ui(UiRenderFrameInfo {
+                device: &self.device,
+                queue: &self.queue,
+                encoder: &mut encoder,
+                surface_view: &surface_view,
+                viewport_target: self.viewport_texture.as_ref(),
+                scene_depth_view: None,
                 surface_size,
-            );
+            });
         }
         let ui_pass_record_ms = ui_timer.elapsed().as_secs_f32() * 1000.0;
 

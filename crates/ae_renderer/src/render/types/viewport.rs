@@ -49,6 +49,43 @@ pub trait ViewportPassRenderer {
     fn render_viewport_passes(&self, target: ViewportPassTarget<'_>);
 }
 
+/// Per-frame target attachments forwarded into [`UiRenderCallback`].
+pub struct UiRenderFrameInfo<'a> {
+    /// Active WGPU device.
+    pub device: &'a wgpu::Device,
+    /// Active WGPU command queue.
+    pub queue: &'a wgpu::Queue,
+    /// Primary command encoder for UI sub-passes.
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    /// Acquired OS swapchain surface view.
+    pub surface_view: &'a wgpu::TextureView,
+    /// Offscreen editor viewport texture, when decoupled from `surface_view`.
+    pub viewport_target: Option<&'a crate::render::ViewportTexture>,
+    /// Optional single-sample `Depth32Float` scene depth view matching the UI viewport extent.
+    pub scene_depth_view: Option<&'a wgpu::TextureView>,
+    /// Physical pixel dimensions `(width, height)` of the acquired swapchain surface.
+    pub surface_size: (u32, u32),
+}
+
+/// Type alias for the UI render callback invoked at the end of each frame.
+pub type UiRenderCallback<'a> = &'a mut dyn FnMut(UiRenderFrameInfo<'_>) -> ae_camera::ViewportRect;
+
+/// Parameters for executing a single frame rendering pipeline pass.
+pub struct RenderFrameParams<'a> {
+    pub scene: &'a mut crate::render::types::RenderScene,
+    pub camera: &'a ae_camera::Camera,
+    /// Scene-space overlays rendered inside the main forward pass with depth testing.
+    pub overlays: &'a [&'a dyn OverlayRenderer],
+    /// Post-tonemap screen-space overlays (gizmos, editor HUD) rendered directly onto target_view.
+    pub editor_overlays: &'a [&'a dyn OverlayRenderer],
+    /// Multi-pass viewport overlays (e.g. pass-splitting runtime UI) rendered onto target_view.
+    pub viewport_passes: &'a [&'a dyn ViewportPassRenderer],
+    pub asset_manager: &'a crate::asset::AssetManager,
+    pub enabled_modules: &'a std::collections::HashSet<ae_core::modules::EngineModule>,
+    pub options: &'a crate::render::engine::state::RenderOptions,
+    pub ui_renderer: Option<UiRenderCallback<'a>>,
+}
+
 /// Render error type for surface acquisition failures.
 #[derive(Debug)]
 pub enum RenderError {
