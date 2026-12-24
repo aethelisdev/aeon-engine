@@ -6,8 +6,6 @@
 //! Draws zoom-adaptive graduated rulers (`compute_ruler_ticks`), magnetic smart snap lines
 //! (`SnapGuideLine`), and `Alt`-held pixel distance arrows (`compute_alt_measure_arrows`)
 //! directly onto `PanZoomScope`.
-//!
-//! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use ae_plugin_api::{UiElement, UiRect};
 use ae_uidesign::{

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Pure declarative visual preview overlays for the UI Designer canvas:
+//! Visual preview overlays for the UI Designer canvas:
 //! - Live `UiStyleEngine` pseudo-state preview (`:hover`/`:pressed`/`:focused`/`:disabled`)
 //! - Live multi-child Taffy `Hug`/`Fill` reflow simulation (`solve_sizing_reflow_preview`)
 //! - Active piecewise-linear DPI curve readout (`dpi_scale_curve`)
-//!
-//! Strictly zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use super::super::panes::audit::shared_text_measurer;
 use ae_plugin_api::{UiElement, UiRect};

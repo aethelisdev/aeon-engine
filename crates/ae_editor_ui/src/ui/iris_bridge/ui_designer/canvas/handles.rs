@@ -10,8 +10,6 @@
 //! Architectural boundary note: `ae_gizmos::Gizmo2D` / `Gizmo2DRenderer` operates in world-space
 //! camera meters for the scene viewport, whereas UI Designer handles operate directly in virtual
 //! logical canvas pixels inside [`PanZoomViewport`] without a scene camera projection.
-//!
-//! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use super::view::serialize_ui_diff_pair;
 use crate::ui::panel_layout::PanelId;

@@ -3,8 +3,8 @@
 
 //! # 2D Visual UI Designer Virtual Canvas (`ui_designer::canvas`)
 //!
-//! Modern Rust 2018+ module root connecting virtual canvas rendering, rulers/snap guides,
-//! 8-point resize/rotation/pivot handles, and live non-destructive preview overlays.
+//! Coordinates virtual canvas rendering (`view`), rulers and smart snap guides (`guides`),
+//! 8-point resize/rotation/pivot handles (`handles`), and non-destructive preview overlays (`previews`).
 
 pub mod guides;
 pub mod handles;

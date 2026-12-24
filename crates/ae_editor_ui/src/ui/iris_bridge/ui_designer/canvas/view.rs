@@ -5,7 +5,7 @@
 //!
 //! Delegates letterbox aspect-fitting, zoom/pan navigation, coordinate transforms, grid drawing,
 //! multi-selection drag boxes, lock guards, atomic Undo/Redo commits, and anchor pin guides cleanly
-//! to [`irisui::prelude::UiScope::pan_zoom_viewport`] with zero `let` statements and flat helpers.
+//! to [`irisui::prelude::UiScope::pan_zoom_viewport`].
 
 use super::super::panes::{draw_hit_test_overlay, draw_safe_area_guides};
 use super::super::types::{
