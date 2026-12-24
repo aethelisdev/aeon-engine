@@ -107,6 +107,10 @@ pub struct EditorSession {
     pub ui_platform: ae_app::UiPlatformServices,
     /// Shared accessibility host (dyslexia profile, Switch-Access, TTS, AccessKit updates).
     pub ui_a11y: ae_app::UiAccessibilityHost,
+    /// Desktop OS screen-reader adapter (`accesskit_winit`) bound to the editor window.
+    pub screen_reader: ae_ui_platform_a11y::OsScreenReaderAdapter,
+    /// Desktop OS text-to-speech backend (`tts`) fed by UI live regions.
+    pub os_tts: ae_ui_platform_a11y::OsTtsBackend,
     /// Window input arbiter, profiling, active mode, cursor grab, and optional MCP server.
     pub window: EditorWindowState,
 }
@@ -136,7 +140,11 @@ impl EditorSession {
     ///
     /// # Errors
     /// Returns a diagnostic string when GPU initialization or `--inspect` setup fails.
-    pub async fn new(window: Arc<Window>, cli_args: crate::cli::CliArgs) -> Result<Self, String> {
+    pub async fn new(
+        event_loop: &winit::event_loop::ActiveEventLoop,
+        window: Arc<Window>,
+        cli_args: crate::cli::CliArgs,
+    ) -> Result<Self, String> {
         let init_size = window.inner_size();
         let enable_3d = !cli_args.mode.is_2d();
         let (render_state, camera) = RenderState::new(
@@ -149,8 +157,11 @@ impl EditorSession {
         let mut ui =
             ae_editor_ui::ui::EngineUi::new(&render_state.device, render_state.config.format);
         ui.on_window_resized(init_size.width, init_size.height);
-        let runtime_ui_pass =
+        let mut runtime_ui_pass =
             ae_ui::UnifiedRuntimeUiPass::new(&render_state.device, &render_state.queue);
+        let shared_ui_registry = ae_app::simulation_host::ui::app_ui_widget_registry();
+        ui.set_ui_widget_registry(Arc::clone(&shared_ui_registry));
+        runtime_ui_pass.set_widget_registry(shared_ui_registry);
 
         let debug_format = if cli_args.mode.is_2d() {
             render_state.config.format
@@ -251,6 +262,8 @@ impl EditorSession {
             scripting,
             ui_platform: ae_app::UiPlatformServices::new(),
             ui_a11y: ae_app::UiAccessibilityHost::new(),
+            screen_reader: ae_ui_platform_a11y::OsScreenReaderAdapter::new(event_loop, &window),
+            os_tts: ae_ui_platform_a11y::OsTtsBackend::new(),
             window: EditorWindowState {
                 winit_state: irisui::winit::WinitState::new(window.scale_factor()),
                 window,

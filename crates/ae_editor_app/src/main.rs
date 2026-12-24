@@ -193,6 +193,7 @@ impl ApplicationHandler for EditorAppRunner {
         };
 
         let session = match pollster::block_on(EditorSession::new(
+            event_loop,
             Arc::clone(&window),
             self.cli_args.clone(),
         )) {

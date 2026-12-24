@@ -15,7 +15,7 @@ use ae_assets::{
 use ae_ecs::{Entity, World};
 use ae_editor_ui::ui::{PanelId, UiAssetImportKind};
 use ae_plugin_api::{
-    EntityGuid, Name, Parent, UiAnchor, UiButton, UiElement, UiImage, UiMask, UiPanel, UiText,
+    EntityGuid, Name, Parent, UiAnchor, UiElement, UiImage, UiLayerBlendMeta, UiMask,
 };
 use ae_uidesign::UiUsageScanSummary;
 use irisui::prelude::Color;
@@ -115,27 +115,6 @@ fn sanitize_file_stem(raw: &str) -> String {
     }
 }
 
-fn ensure_tree_node_component(world: &mut World, entity: Entity, comp_name: &str) {
-    match comp_name {
-        "UiPanel" if world.get_copied::<UiPanel>(entity).is_err() => {
-            let _ = world.insert_one(entity, UiPanel::default());
-        }
-        "UiText" if world.inspect::<UiText, ()>(entity, |_| ()).is_err() => {
-            let _ = world.insert_one(entity, UiText::default());
-        }
-        "UiButton" if world.inspect::<UiButton, ()>(entity, |_| ()).is_err() => {
-            let _ = world.insert_one(entity, UiButton::default());
-        }
-        "UiImage" if world.inspect::<UiImage, ()>(entity, |_| ()).is_err() => {
-            let _ = world.insert_one(entity, UiImage::default());
-        }
-        "UiMask" if world.inspect::<UiMask, ()>(entity, |_| ()).is_err() => {
-            let _ = world.insert_one(entity, UiMask::default());
-        }
-        _ => {}
-    }
-}
-
 /// Spawns every node in `tree` into `world` preserving hierarchy, `EntityGuid`, `UiSlot`, and
 /// reflected widget properties. Returns all newly spawned entities in deterministic order.
 pub(crate) fn spawn_ui_tree_into_world(world: &mut World, tree: &UiTreeAsset) -> Vec<Entity> {
@@ -154,7 +133,7 @@ pub(crate) fn spawn_ui_tree_into_world(world: &mut World, tree: &UiTreeAsset) ->
             let _ = world.insert_one(ent, slot.clone());
         }
         for (comp_name, props) in &node.components {
-            ensure_tree_node_component(world, ent, comp_name);
+            let _ = registry.ensure_component(world, ent, comp_name);
             for (prop_name, prop_val) in props {
                 let _ = registry.set_prop(world, ent, comp_name, prop_name, prop_val.clone());
             }
@@ -236,15 +215,38 @@ fn materialize_psd_bitmaps(
 fn link_psd_textures_onto_spawned_world(
     engine: &mut EditorSession,
     spawned: &[Entity],
+    psd: &ae_assets::ImportedPsdTree,
     mat: &MaterializedPsdReport,
 ) {
     for &ent in spawned {
         let Ok(guid) = engine.core.world.get_copied::<EntityGuid>(ent) else {
             continue;
         };
+        if let Some(meta) = psd.layer_meta.get(&guid) {
+            let _ = engine.core.world.insert_one(
+                ent,
+                UiLayerBlendMeta {
+                    blend_mode: meta.blend_mode,
+                    clipping: meta.clipping,
+                },
+            );
+        }
         if let Some(layer_path) = mat.layer_paths.get(&guid) {
             let norm = layer_path.to_string_lossy().replace('\\', "/");
             let sprite_id = ae_world::asset_guid_from_virtual_path(&norm).as_u128() as u64;
+            if let Some(pixels) = psd.layer_pixels.get(&guid) {
+                engine
+                    .runtime_ui_pass
+                    .renderer_mut()
+                    .register_rgba8_texture(
+                        &engine.render.render_state.device,
+                        &engine.render.render_state.queue,
+                        sprite_id,
+                        pixels.width,
+                        pixels.height,
+                        &pixels.rgba,
+                    );
+            }
             if engine
                 .core
                 .world
@@ -263,10 +265,27 @@ fn link_psd_textures_onto_spawned_world(
         if let Some(mask_path) = mat.mask_paths.get(&guid) {
             let norm = mask_path.to_string_lossy().replace('\\', "/");
             let mask_id = ae_world::asset_guid_from_virtual_path(&norm).as_u128() as u64;
+            if let Some(mask_bmp) = psd.mask_bitmaps.get(&guid) {
+                let mut mask_rgba = Vec::with_capacity(mask_bmp.alpha.len() * 4);
+                for &alpha in &mask_bmp.alpha {
+                    mask_rgba.extend_from_slice(&[255, 255, 255, alpha]);
+                }
+                engine
+                    .runtime_ui_pass
+                    .renderer_mut()
+                    .register_rgba8_texture(
+                        &engine.render.render_state.device,
+                        &engine.render.render_state.queue,
+                        mask_id,
+                        mask_bmp.width,
+                        mask_bmp.height,
+                        &mask_rgba,
+                    );
+            }
             let mask_shape = ae_plugin_api::UiMaskShape::AlphaTexture {
                 texture_id: mask_id,
                 threshold: Some(0.5),
-                inverted: false,
+                inverted: psd.mask_bitmaps.get(&guid).is_some_and(|m| m.inverted),
                 feather_px: 0.0,
             };
             if engine
@@ -287,6 +306,38 @@ fn link_psd_textures_onto_spawned_world(
             }
         }
     }
+}
+
+fn save_design_bundle_sidecars(
+    source_path: &Path,
+    bundle: &ae_assets::ImportedUiDesignBundle,
+) -> Result<usize, String> {
+    let parent_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = source_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(sanitize_file_stem)
+        .unwrap_or_else(|| "imported_design".to_owned());
+    let mut written = 0usize;
+    let theme_json = serde_json::to_string_pretty(&bundle.theme).map_err(|e| e.to_string())?;
+    std::fs::write(parent_dir.join(format!("{stem}.aeuitheme")), theme_json)
+        .map_err(|e| e.to_string())?;
+    written += 1;
+    let style_json = serde_json::to_string_pretty(&bundle.stylesheet).map_err(|e| e.to_string())?;
+    std::fs::write(parent_dir.join(format!("{stem}.aeuistyle")), style_json)
+        .map_err(|e| e.to_string())?;
+    written += 1;
+    for tpl in &bundle.templates {
+        let tpl_tag = sanitize_file_stem(&tpl.name);
+        let tpl_json = serde_json::to_string_pretty(tpl).map_err(|e| e.to_string())?;
+        std::fs::write(
+            parent_dir.join(format!("{stem}_{tpl_tag}.aeuitemplate")),
+            tpl_json,
+        )
+        .map_err(|e| e.to_string())?;
+        written += 1;
+    }
+    Ok(written)
 }
 
 fn spawn_and_save_ui_tree(
@@ -323,6 +374,7 @@ pub(crate) fn import_ui_asset_from_path(
     match kind {
         UiAssetImportKind::DesignJson => {
             let bundle = import_vector_design_file(path)?;
+            let sidecars = save_design_bundle_sidecars(path, &bundle)?;
             engine.ui.ui_designer_state.theme_loc_editor.theme = bundle.theme;
             engine.ui.ui_designer_state.theme_loc_editor.stylesheet = bundle.stylesheet;
             let tpl_count = bundle.templates.len();
@@ -340,18 +392,19 @@ pub(crate) fn import_ui_asset_from_path(
                 spawned_total += spawned.len();
             }
             Ok(format!(
-                "Imported UI design '{}' ({} tree(s), {} node(s), {} template(s))",
+                "Imported UI design '{}' ({} tree(s), {} node(s), {} template(s), {} sidecar(s))",
                 engine.ui.ui_designer_state.theme_loc_editor.theme.theme_id,
                 bundle.trees.len(),
                 spawned_total,
-                tpl_count
+                tpl_count,
+                sidecars
             ))
         }
         UiAssetImportKind::Psd => {
             let psd = import_psd_file(path)?;
             let (spawned, out_path) = spawn_and_save_ui_tree(engine, &psd.tree, path, None)?;
             let mat = materialize_psd_bitmaps(&psd, path)?;
-            link_psd_textures_onto_spawned_world(engine, &spawned, &mat);
+            link_psd_textures_onto_spawned_world(engine, &spawned, &psd, &mat);
             Ok(format!(
                 "Imported PSD '{}' -> {} ({} node(s), {} layer PNG(s), {} mask PNG(s), {} warning(s))",
                 path.display(),
@@ -648,13 +701,42 @@ mod tests {
 
     #[test]
     fn test_spawn_ui_tree_into_world_preserves_hierarchy_and_props() {
-        use ae_plugin_api::AssetGuid;
+        use ae_plugin_api::{
+            AssetGuid, UiLayoutGroup, UiLayoutType, UiMaskShape, UiPadding, UiText,
+        };
         use ae_ui::core::reflection::UiPropertyValue;
         use ae_ui::reactive::template::UiTemplateNodeSnapshot;
 
         let root_guid = EntityGuid(0x101);
         let child_guid = EntityGuid(0x102);
-        let root_node = UiTemplateNodeSnapshot::new(root_guid, None, "RootPanel");
+        let mut root_node = UiTemplateNodeSnapshot::new(root_guid, None, "RootPanel");
+        root_node.set_component_prop(
+            "UiElement",
+            "size_delta",
+            UiPropertyValue::Vec2([400.0, 240.0]),
+        );
+        root_node.set_component_prop(
+            "UiElement",
+            "anchored_position",
+            UiPropertyValue::Vec2([16.0, 24.0]),
+        );
+        root_node.set_component_prop(
+            "UiLayoutGroup",
+            "layout_type",
+            UiPropertyValue::Enum {
+                index: 0,
+                name: "Horizontal".to_owned(),
+            },
+        );
+        root_node.set_component_prop("UiPadding", "left", UiPropertyValue::Float(10.0));
+        root_node.set_component_prop(
+            "UiMask",
+            "shape",
+            UiPropertyValue::Enum {
+                index: 1,
+                name: "RoundedRect".to_owned(),
+            },
+        );
         let mut child_node = UiTemplateNodeSnapshot::new(child_guid, Some(root_guid), "Title");
         child_node.set_component_prop(
             "UiText",
@@ -673,6 +755,29 @@ mod tests {
         assert_eq!(spawned.len(), 2);
         let root_ent = spawned[0];
         let child_ent = spawned[1];
+        let root_el = world.get_copied::<UiElement>(root_ent).expect("UiElement");
+        assert_eq!(root_el.size_delta, [400.0, 240.0]);
+        assert_eq!(root_el.anchored_position, [16.0, 24.0]);
+        assert_eq!(
+            world
+                .get_copied::<UiLayoutGroup>(root_ent)
+                .expect("UiLayoutGroup")
+                .layout_type,
+            UiLayoutType::Horizontal
+        );
+        assert!(
+            (world
+                .get_copied::<UiPadding>(root_ent)
+                .expect("UiPadding")
+                .left
+                - 10.0)
+                .abs()
+                < 1e-5
+        );
+        assert_eq!(
+            world.get_copied::<UiMask>(root_ent).expect("UiMask").shape,
+            UiMaskShape::RoundedRect
+        );
         assert_eq!(
             world.get_copied::<Parent>(child_ent).expect("Parent").0,
             root_ent

@@ -340,7 +340,10 @@ impl EditorSession {
         self.sim.ui_runtime.reduce_motion = a11y_settings.reduce_motion;
         self.sim.ui_runtime.pseudo_localization = a11y_settings.pseudo_localization;
         let _ = self.ui_a11y.sync_into_pass(a11y_settings, runtime_ui_pass);
-        let _ = self.ui_a11y.take_tree_update();
+        if let Some(update) = self.ui_a11y.take_tree_update() {
+            self.screen_reader.update_if_active(update);
+        }
+        let _ = runtime_ui_pass.flush_live_regions_to_tts(&mut self.os_tts);
         ae_app::simulation_host::ui::sync_layer_stack_bidirectional(
             &mut self.core.world,
             &mut self.sim.ui_runtime,
