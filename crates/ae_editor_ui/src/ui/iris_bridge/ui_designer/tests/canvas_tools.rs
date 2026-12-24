@@ -4,7 +4,7 @@
 //! Tests verifying UI Designer canvas rulers, smart snap toggles, 8-point resize/rotation
 //! handles, lock suppression, and pivot-preserving Undo/Redo batch commits.
 
-use super::super::canvas_handles::{
+use super::super::canvas::{
     UI_DESIGNER_TAG_PIVOT_HANDLE, UI_DESIGNER_TAG_ROTATE_HANDLE, make_resize_handle_tag,
 };
 use super::super::panel::build_ui_designer_panel;

@@ -8,7 +8,7 @@
 //!
 //! Strictly zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::panes::audit::shared_text_measurer;
+use super::super::panes::audit::shared_text_measurer;
 use ae_plugin_api::{UiElement, UiRect};
 use ae_ui::reactive::style::{UiStyleSheetAsset, UiThemeAsset};
 use ae_uidesign::{

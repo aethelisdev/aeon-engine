@@ -13,7 +13,7 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::canvas::serialize_ui_diff_pair;
+use super::view::serialize_ui_diff_pair;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{UiElement, UiRect, UiRenderTransform};
