@@ -163,19 +163,39 @@ pub fn opentype_feature_key(features: &UiOpenTypeFeatureSet) -> u8 {
 }
 
 /// Repositions emitted [`UiGlyphQuad`](super::glyph_cache::UiGlyphQuad) centers along `path`
-/// using arc-length samples from [`sample_glyphs_on_path`].
+/// preserving identical curve distances across co-located underlay/shadow/main passes.
 pub fn apply_glyphs_on_path(
     glyphs: &mut [super::glyph_cache::UiGlyphQuad],
     path: &ArcLengthPath,
     start_distance: f32,
 ) -> usize {
-    let advances: Vec<f32> = glyphs.iter().map(|g| g.bounds[2]).collect();
-    let samples = sample_glyphs_on_path(path, &advances, start_distance);
+    if glyphs.is_empty() {
+        return 0;
+    }
+    let min_x = glyphs
+        .iter()
+        .map(|g| g.bounds[0])
+        .fold(f32::INFINITY, f32::min);
+    let base_dist = if start_distance.is_finite() {
+        start_distance.max(0.0)
+    } else {
+        0.0
+    };
+    let origin_y = glyphs
+        .iter()
+        .map(|g| g.bounds[1] + g.bounds[3] * 0.5)
+        .fold(0.0_f32, |acc, y| if acc == 0.0 { y } else { acc.min(y) });
     let mut placed = 0usize;
-    for (quad, sample) in glyphs.iter_mut().zip(samples.iter()) {
-        quad.bounds[0] = sample.position[0] - quad.bounds[2] * 0.5;
-        quad.bounds[1] = sample.position[1] - quad.bounds[3] * 0.5;
-        placed += 1;
+    for quad in glyphs.iter_mut() {
+        let half_w = quad.bounds[2] * 0.5;
+        let center_x = quad.bounds[0] + half_w;
+        let rel_dist = (center_x - min_x).max(0.0);
+        if let Some(sample) = path.sample_at_distance(base_dist + rel_dist) {
+            let dy = (quad.bounds[1] + quad.bounds[3] * 0.5) - origin_y;
+            quad.bounds[0] = sample.position[0] - half_w;
+            quad.bounds[1] = sample.position[1] + dy - quad.bounds[3] * 0.5;
+            placed += 1;
+        }
     }
     placed
 }
@@ -232,20 +252,42 @@ pub fn patch_missing_glyphs_with_fallbacks(
             .font_features(cosmic_feats.clone());
         fb_buf.set_text(run_text, &attrs, Shaping::Advanced, spec.align);
         fb_buf.shape_until_scroll(font_system, false);
+        let mut advance_shifts: Vec<(usize, f32, f32)> = Vec::new();
         for fb_run in fb_buf.layout_runs() {
             for fg in fb_run.glyphs {
                 if fg.glyph_id == 0 {
                     continue;
                 }
-                for dst in glyphs.iter_mut() {
-                    if dst.glyph_id == 0 && !dst.is_inline_slot && dst.byte_start == fg.start {
-                        dst.font_id = fg.font_id;
-                        dst.glyph_id = fg.glyph_id;
-                        dst.font_weight = fg.font_weight;
-                        dst.x_offset = fg.x_offset;
-                        dst.y_offset = fg.y_offset;
+                for idx in 0..glyphs.len() {
+                    if glyphs[idx].glyph_id == 0
+                        && !glyphs[idx].is_inline_slot
+                        && glyphs[idx].byte_start == fg.start
+                    {
+                        let orig_w = glyphs
+                            .get(idx + 1)
+                            .filter(|n| (n.line_y - glyphs[idx].line_y).abs() < 1e-3)
+                            .map_or(fg.w, |n| (n.x - glyphs[idx].x).max(0.0));
+                        let delta_w = fg.w - orig_w;
+                        let char_boundary = glyphs[idx].char_index;
+                        let line_y = glyphs[idx].line_y;
+                        glyphs[idx].font_id = fg.font_id;
+                        glyphs[idx].glyph_id = fg.glyph_id;
+                        glyphs[idx].font_weight = fg.font_weight;
+                        glyphs[idx].cache_key_flags = fg.cache_key_flags;
+                        glyphs[idx].x_offset = fg.x_offset;
+                        glyphs[idx].y_offset = fg.y_offset;
+                        if delta_w.abs() > 1e-3 {
+                            advance_shifts.push((char_boundary, line_y, delta_w));
+                        }
                         patched += 1;
                     }
+                }
+            }
+        }
+        for (char_boundary, line_y, delta_w) in advance_shifts {
+            for g in glyphs.iter_mut() {
+                if g.char_index > char_boundary && (g.line_y - line_y).abs() < 1e-3 {
+                    g.x += delta_w;
                 }
             }
         }
@@ -313,10 +355,16 @@ pub fn collect_inline_widget_placements(
             continue;
         }
         let anchor = glyphs.iter().find(|g| g.char_index >= span.char_index);
-        let x = anchor.map_or(spec.run_origin_x, |g| {
-            (spec.run_origin_x + g.x - span.width).max(spec.run_origin_x)
-        });
-        let baseline_y = anchor.map_or(
+        let tail = glyphs.last();
+        let x = anchor.map_or_else(
+            || {
+                tail.map_or(spec.run_origin_x, |last| {
+                    spec.run_origin_x + last.x + spec.font_size * 0.5
+                })
+            },
+            |g| (spec.run_origin_x + g.x - span.width).max(spec.run_origin_x),
+        );
+        let baseline_y = anchor.or(tail).map_or(
             spec.run_origin_y + spec.vertical_offset + spec.font_size,
             |g| spec.run_origin_y + spec.vertical_offset + g.line_y,
         );
@@ -345,18 +393,31 @@ pub fn build_ruby_overlay_run(
     base_char_offset: usize,
     glyphs: &[CachedShapedGlyph],
     run_origin_x: f32,
-    baseline_y: f32,
+    run_origin_y: f32,
+    vertical_offset: f32,
 ) -> Option<ResolvedUiTextRun> {
     let base_chars = annotation.base_text.chars().count().max(1);
     let end_char = base_char_offset + base_chars;
     let mut min_x = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;
+    let mut matched_line_y: Option<f32> = None;
     for g in glyphs {
         if g.char_index >= base_char_offset && g.char_index < end_char {
             min_x = min_x.min(g.x);
             max_x = max_x.max(g.x + g.font_size * 0.6);
+            matched_line_y.get_or_insert(g.line_y);
         }
     }
+    let baseline_y = matched_line_y.map_or_else(
+        || {
+            glyphs
+                .first()
+                .map_or(run_origin_y + vertical_offset + base_run.font_size, |g| {
+                    run_origin_y + vertical_offset + g.line_y
+                })
+        },
+        |ly| run_origin_y + vertical_offset + ly,
+    );
     let base_advance = if min_x.is_finite() && max_x > min_x {
         max_x - min_x
     } else {
@@ -619,6 +680,8 @@ mod tests {
         );
         assert_eq!(patched, 1);
         assert_ne!(glyphs[0].glyph_id, 0);
+        let x_after_patch = glyphs[1].x;
+        assert!(x_after_patch > 10.0);
 
         let spans = vec![InlineWidgetSpan {
             widget_id: "777".to_owned(),
@@ -628,7 +691,7 @@ mod tests {
             baseline_offset: 2.0,
         }];
         apply_inline_widget_glyph_spacing(&mut glyphs, &spans);
-        assert!((glyphs[1].x - 34.0).abs() < 1e-4);
+        assert!((glyphs[1].x - (x_after_patch + 24.0)).abs() < 1e-4);
 
         let mut icons = Vec::new();
         collect_inline_widget_placements(
@@ -647,17 +710,30 @@ mod tests {
         assert_eq!(icons[0].texture_id, 777);
         assert_eq!(icons[0].bounds[2], 24.0);
 
-        let mut quads = vec![super::super::glyph_cache::UiGlyphQuad {
-            texture_slot: 1,
-            bounds: [0.0, 0.0, 10.0, 12.0],
-            uv_rect: [0.0; 4],
-            color: [1.0; 4],
-            outline_color: [0.0; 4],
-            mode_flag: [0.0; 2],
-            sdf_params: [0.0; 4],
-        }];
+        let mut quads = vec![
+            super::super::glyph_cache::UiGlyphQuad {
+                texture_slot: 1,
+                bounds: [2.0, 2.0, 10.0, 12.0],
+                uv_rect: [0.0; 4],
+                color: [0.0, 0.0, 0.0, 0.5],
+                outline_color: [0.0; 4],
+                mode_flag: [0.0; 2],
+                sdf_params: [0.0; 4],
+            },
+            super::super::glyph_cache::UiGlyphQuad {
+                texture_slot: 1,
+                bounds: [0.0, 0.0, 10.0, 12.0],
+                uv_rect: [0.0; 4],
+                color: [1.0; 4],
+                outline_color: [0.0; 4],
+                mode_flag: [0.0; 2],
+                sdf_params: [0.0; 4],
+            },
+        ];
         let curve = ArcLengthPath::from_polyline(&[[50.0, 20.0], [150.0, 20.0]]);
-        assert_eq!(apply_glyphs_on_path(&mut quads, &curve, 0.0), 1);
-        assert!((quads[0].bounds[0] - 50.0).abs() < 1e-4);
+        assert_eq!(apply_glyphs_on_path(&mut quads, &curve, 0.0), 2);
+        // Main quad starts at arc distance 0.0 (curve start x = 50.0); shadow sits +2.0px ahead.
+        assert!((quads[1].bounds[0] - 50.0).abs() < 1e-4);
+        assert!((quads[0].bounds[0] - quads[1].bounds[0] - 2.0).abs() < 1e-3);
     }
 }

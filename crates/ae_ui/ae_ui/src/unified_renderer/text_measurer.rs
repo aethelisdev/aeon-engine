@@ -37,6 +37,7 @@ struct MeasureKey {
     dyslexia_enabled: bool,
     line_height_mult_bits: u32,
     letter_spacing_bits: u32,
+    word_spacing_bits: u32,
     weight: u16,
 }
 
@@ -160,6 +161,11 @@ impl UiTextMeasurer for CosmicTextMeasurer {
         } else {
             0.0
         };
+        let word_spacing = if dyslexia.enabled {
+            dyslexia.word_spacing_em.max(0.0)
+        } else {
+            0.0
+        };
         let req_font = (request.font_id != 0).then_some(request.font_id);
         let effective_font_id = if dyslexia.enabled {
             dyslexia.preferred_font_id.or(req_font)
@@ -174,6 +180,7 @@ impl UiTextMeasurer for CosmicTextMeasurer {
             dyslexia_enabled: dyslexia.enabled,
             line_height_mult_bits: line_mult.to_bits(),
             letter_spacing_bits: letter_spacing.to_bits(),
+            word_spacing_bits: word_spacing.to_bits(),
             weight: state.default_weight.0,
         };
         if let Some(&cached) = state.cache.get(&key) {
@@ -214,9 +221,15 @@ impl UiTextMeasurer for CosmicTextMeasurer {
                 measured_w = measured_w.max(run.line_w);
             }
         }
+        let space_count = if word_spacing > 0.0 {
+            request.text.chars().filter(|c| c.is_whitespace()).count() as f32
+        } else {
+            0.0
+        };
+        let extra_word_w = space_count * word_spacing * font_size;
         let line_count = lines.max(1);
         let res = UiMeasuredText {
-            width: measured_w.max(0.0),
+            width: (measured_w + extra_word_w).max(0.0),
             height: (line_count as f32) * line_height,
             line_count,
             first_line_baseline: font_size,
@@ -226,6 +239,71 @@ impl UiTextMeasurer for CosmicTextMeasurer {
         }
         cache.insert(key, res);
         res
+    }
+}
+
+/// Zero-`RefCell` scoped [`UiTextMeasurer`] adapter wrapping a caller-owned `&mut FontSystem`
+/// so [`super::text_layout_cache::ShapedTextCache`] can run real font-metric UAX #14 wrapping
+/// without allocating a second font database or falling back to mock monospace metrics.
+pub(crate) struct FontSystemTextMeasurer<'a> {
+    font_system: Mutex<&'a mut FontSystem>,
+    scratch: Mutex<Buffer>,
+}
+
+impl<'a> FontSystemTextMeasurer<'a> {
+    pub(crate) fn new(font_system: &'a mut FontSystem) -> Self {
+        let scratch = Buffer::new(font_system, Metrics::new(16.0, 20.0));
+        Self {
+            font_system: Mutex::new(font_system),
+            scratch: Mutex::new(scratch),
+        }
+    }
+}
+
+impl UiTextMeasurer for FontSystemTextMeasurer<'_> {
+    fn measure_text(&self, request: &UiTextMeasureRequest) -> UiMeasuredText {
+        let font_size = if request.font_size.is_finite() {
+            request.font_size.max(1.0)
+        } else {
+            1.0
+        };
+        let line_mult = if request.line_height_scale.is_finite() {
+            request.line_height_scale.max(0.5)
+        } else {
+            1.2
+        };
+        let line_height = (font_size * line_mult).max(font_size + 2.0);
+        let max_width = request
+            .max_width
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .map(|w| w.max(1.0));
+        let (Ok(mut fs), Ok(mut buf)) = (self.font_system.lock(), self.scratch.lock()) else {
+            return UiMeasuredText::default();
+        };
+        let attrs = Attrs::new().family(Family::SansSerif);
+        buf.set_metrics(Metrics::new(font_size, line_height));
+        buf.set_wrap(if max_width.is_some() {
+            Wrap::Word
+        } else {
+            Wrap::None
+        });
+        buf.set_size(max_width, None);
+        buf.set_text(request.text, &attrs, Shaping::Advanced, None);
+        buf.shape_until_scroll(&mut fs, false);
+        let mut w = 0.0_f32;
+        let mut lines = 0_u32;
+        for run in buf.layout_runs() {
+            lines = lines.saturating_add(1);
+            if run.line_w.is_finite() {
+                w = w.max(run.line_w);
+            }
+        }
+        UiMeasuredText {
+            width: w.max(0.0),
+            height: (lines.max(1) as f32) * line_height,
+            line_count: lines.max(1),
+            first_line_baseline: font_size,
+        }
     }
 }
 
@@ -255,5 +333,18 @@ mod tests {
         let nan_size =
             measurer.measure_text(&UiTextMeasureRequest::new("Hi", f32::NAN, Some(f32::NAN)));
         assert!(nan_size.width.is_finite() && nan_size.height.is_finite());
+
+        // Enabling word_spacing_em invalidates cache and expands multi-word measured width cleanly.
+        let base_words =
+            measurer.measure_text(&UiTextMeasureRequest::new("one two three", 20.0, None));
+        measurer.set_dyslexia_profile(UiDyslexiaFontProfile {
+            enabled: true,
+            letter_spacing_em: 0.0,
+            word_spacing_em: 0.5,
+            ..UiDyslexiaFontProfile::default()
+        });
+        let spaced_words =
+            measurer.measure_text(&UiTextMeasureRequest::new("one two three", 20.0, None));
+        assert!((spaced_words.width - (base_words.width + 20.0)).abs() < 1e-2);
     }
 }

@@ -43,7 +43,7 @@ pub struct RuntimeUiInputState {
     pending_events: Vec<(Entity, UiEventKind, u8)>,
     pending_hover_transitions: Vec<(Entity, bool, u8)>,
     dismissed_layer_ids: Vec<u64>,
-    pending_popup_dismiss: Option<(u8, Option<Entity>)>,
+    pending_popup_dismiss: Vec<(u8, Option<Entity>)>,
     stylus: StylusInputState,
     active_cursor: UiCustomCursorSpec,
     last_pointer_pos: Option<[f32; 2]>,
@@ -79,7 +79,7 @@ impl RuntimeUiInputState {
             pending_events: Vec::new(),
             pending_hover_transitions: Vec::new(),
             dismissed_layer_ids: Vec::new(),
-            pending_popup_dismiss: None,
+            pending_popup_dismiss: Vec::new(),
             stylus: StylusInputState::default(),
             active_cursor: UiCustomCursorSpec::new(UiCursorShape::Default, [0.0, 0.0]),
             last_pointer_pos: None,
@@ -107,11 +107,11 @@ impl RuntimeUiInputState {
         }
     }
 
-    /// Drains modal layer IDs dismissed by outside clicks and any pending popup dismiss `(player, hit)`.
-    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Option<(u8, Option<Entity>)>) {
+    /// Drains modal layer IDs dismissed by outside clicks and all queued `(player, popup_hit)`.
+    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Vec<(u8, Option<Entity>)>) {
         (
             std::mem::take(&mut self.dismissed_layer_ids),
-            self.pending_popup_dismiss.take(),
+            std::mem::take(&mut self.pending_popup_dismiss),
         )
     }
 
@@ -368,7 +368,7 @@ impl RuntimeUiInputState {
                     .dismiss_outside_clicked_layers(world, player, None);
                 self.dismissed_layer_ids
                     .extend(dismissed.into_iter().map(|e| e.layer_id));
-                self.pending_popup_dismiss = Some((player.0, None));
+                self.pending_popup_dismiss.push((player.0, None));
                 self.focus_manager.clear_focus(player);
             }
             if matches!(kind, UiEventKind::PointerUp { .. }) {
@@ -391,7 +391,7 @@ impl RuntimeUiInputState {
                         .dismiss_outside_clicked_layers(world, player, Some(target));
                 self.dismissed_layer_ids
                     .extend(dismissed.into_iter().map(|e| e.layer_id));
-                self.pending_popup_dismiss = Some((player.0, Some(target)));
+                self.pending_popup_dismiss.push((player.0, Some(target)));
                 self.record_hover_change(Some(target), player.0);
                 self.pressed_entity = Some(target);
                 if let Some(layout) = self.last_layouts.get(&hit_canvas) {
@@ -699,7 +699,7 @@ mod tests {
             UiEventKind::PointerDown { button: 0 },
         );
         let (_, dismiss) = state.drain_dismissed_state();
-        assert_eq!(dismiss, Some((1, None)));
+        assert_eq!(dismiss, vec![(1, None)]);
 
         // Non-finite pointer ignores cleanly without recording position.
         let prev_pos = state.last_pointer_pos();

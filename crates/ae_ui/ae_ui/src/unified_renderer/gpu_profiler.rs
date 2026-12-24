@@ -57,7 +57,9 @@ impl UiGpuTimestampProfiler {
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, max_passes: u32) -> Self {
         let clamped_passes = max_passes.max(1);
-        let supported = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let supported = device.features().contains(
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+        );
         let readback_states = [
             Arc::new(AtomicU8::new(SLOT_IDLE)),
             Arc::new(AtomicU8::new(SLOT_IDLE)),

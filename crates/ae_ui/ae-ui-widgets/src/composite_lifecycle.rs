@@ -16,7 +16,7 @@ use crate::composite_container_subtrees::{
 };
 use crate::composite_data_subtrees::{
     UiTableSubtree, UiTreeViewSubtree, UiVirtualListSubtree, spawn_table_subtree,
-    spawn_treeview_subtree, spawn_virtual_list_subtree,
+    spawn_treeview_subtree, spawn_virtual_list_subtree, sync_virtual_list_pool,
 };
 use crate::composite_device_subtrees::{
     UiActionBarSubtree, UiKeybindSubtree, UiVirtualJoystickSubtree, spawn_action_bar_subtree,
@@ -92,7 +92,7 @@ pub fn sync_all_composite_subtrees(world: &mut World, ctx: &mut CompositeSyncCon
     let mut synced = 0usize;
     synced += sync_container_widgets(world, ctx);
     synced += sync_menu_widgets(world);
-    synced += sync_data_widgets(world);
+    synced += sync_data_widgets(world, ctx.dirty.as_deref_mut());
     synced += sync_device_and_picker_widgets(world, ctx);
     synced
 }
@@ -237,16 +237,26 @@ fn sync_menu_widgets(world: &mut World) -> usize {
     count
 }
 
-fn sync_data_widgets(world: &mut World) -> usize {
+fn sync_data_widgets(world: &mut World, mut dirty: Option<&mut UiDirtyTracker>) -> usize {
     let mut count = 0usize;
     let vlists: Vec<Entity> = world
         .query::<(Entity, &UiVirtualList)>()
         .iter()
-        .filter(|(e, _)| !world.has::<UiVirtualListSubtree>(*e))
         .map(|(e, _)| e)
         .collect();
     for ent in vlists {
-        if spawn_virtual_list_subtree(world, ent, 16).is_some() {
+        if !world.has::<UiVirtualListSubtree>(ent)
+            && spawn_virtual_list_subtree(world, ent, 16).is_some()
+        {
+            count += 1;
+        }
+        let stats = sync_virtual_list_pool(
+            world,
+            ent,
+            |idx| format!("Item {idx}"),
+            dirty.as_deref_mut(),
+        );
+        if stats.recycled_slots > 0 {
             count += 1;
         }
     }

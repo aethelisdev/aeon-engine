@@ -13,12 +13,10 @@ use super::text_advanced_shape::{
     apply_inline_widget_glyph_spacing, build_cosmic_font_features,
     patch_missing_glyphs_with_fallbacks, text_needs_emoji_or_cjk_analysis,
 };
+use super::text_measurer::FontSystemTextMeasurer;
 use ae_plugin_api::{UiLayoutDirection, UiTextAlignment};
 use ae_ui_core::rich_text::parser::INLINE_SLOT_CHAR;
-use ae_ui_core::{
-    InlineWidgetSpan, MonospaceMockTextMeasurer, UiDyslexiaFontProfile, UiOpenTypeFeatureSet,
-    UiWritingMode,
-};
+use ae_ui_core::{InlineWidgetSpan, UiDyslexiaFontProfile, UiOpenTypeFeatureSet, UiWritingMode};
 use ae_ui_reactive::{BidiVisualRun, ResolvedUiTextRun, UiTextDirection, resolve_bidi_visual_runs};
 use cosmic_text::{
     Align, Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap, fontdb,
@@ -92,7 +90,7 @@ struct ShapedTextKey {
     letter_spacing_bits: u32,
     word_spacing_bits: u32,
     weight: u16,
-    fallback_count: u8,
+    fallback_hash: u64,
     opentype_hash: u64,
     writing_mode: u8,
     inline_widget_count: u16,
@@ -298,7 +296,7 @@ impl ShapedTextCache {
             letter_spacing_bits: letter_spacing_em.to_bits(),
             word_spacing_bits: word_spacing_em.to_bits(),
             weight: self.default_weight.0,
-            fallback_count: self.fallback_families.len().min(u8::MAX as usize) as u8,
+            fallback_hash: fallback_families_hash(&self.fallback_families),
             opentype_hash: opentype_features_hash(&self.opentype_features),
             writing_mode: writing_mode_tag(self.writing_mode),
             inline_widget_count: self.inline_widgets.len().min(u16::MAX as usize) as u16,
@@ -358,7 +356,7 @@ impl ShapedTextCache {
             )
             || !self.inline_widgets.is_empty();
         let advanced = needs_advanced.then(|| {
-            let measurer = MonospaceMockTextMeasurer::default();
+            let measurer = FontSystemTextMeasurer::new(font_system);
             analyze_advanced_text_run(
                 &run.text,
                 &AdvancedTypographySpec {
@@ -531,6 +529,19 @@ const fn writing_mode_tag(mode: UiWritingMode) -> u8 {
         UiWritingMode::VerticalRl => 2,
         UiWritingMode::VerticalLr => 3,
     }
+}
+
+fn fallback_families_hash(families: &[String]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for name in families {
+        for b in name.as_bytes() {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
 }
 
 fn opentype_features_hash(features: &UiOpenTypeFeatureSet) -> u64 {

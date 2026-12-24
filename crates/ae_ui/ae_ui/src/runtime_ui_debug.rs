@@ -538,6 +538,7 @@ impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
             style_engine,
             binding_diagnostics,
         );
+        self.dirty_tracker.clear_records_only();
     }
 }
 
@@ -766,7 +767,7 @@ mod tests {
             ae_ui_flow::UiEventKind::PointerDown { button: 0 },
         );
         let (_, dismiss) = state.drain_dismissed_state();
-        assert_eq!(dismiss, Some((1, None)));
+        assert_eq!(dismiss, vec![(1, None)]);
 
         let prev_pos = state.last_pointer_pos();
         assert!(

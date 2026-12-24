@@ -216,6 +216,9 @@ const TEXT_PROPS: &[UiPropertyDescriptor] = &[
     UiPropertyDescriptor::new("alignment", UiPropertyKind::Enum)
         .with_category("Typography")
         .with_enum_variants(TEXT_ALIGNMENT_VARIANTS),
+    UiPropertyDescriptor::new("pseudo_localization", UiPropertyKind::Bool)
+        .with_category("Typography")
+        .with_dirty(LAYOUT_AND_PAINT_FLAGS, DirtyReason::TextChanged),
 ];
 
 const TEXT_ACCESSORS: &[UiPropertyAccessor<UiText>] = &[
@@ -252,6 +255,15 @@ const TEXT_ACCESSORS: &[UiPropertyAccessor<UiText>] = &[
         setter: |w, val| {
             if let Some(a) = prop_to_text_align(val) {
                 w.alignment = a;
+            }
+        },
+    },
+    UiPropertyAccessor {
+        name: "pseudo_localization",
+        getter: |w| UiPropertyValue::Bool(w.pseudo_localization),
+        setter: |w, val| {
+            if let UiPropertyValue::Bool(b) = val {
+                w.pseudo_localization = *b;
             }
         },
     },

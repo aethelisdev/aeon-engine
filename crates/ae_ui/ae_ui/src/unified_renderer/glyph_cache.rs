@@ -472,12 +472,6 @@ impl UiGlyphAtlasCache {
                     apply_glyphs_on_path(&mut out_glyphs[start_glyph_idx..], path, start_distance);
             }
             if !self.ruby_annotations.is_empty() {
-                let first_baseline = shaped
-                    .glyphs
-                    .first()
-                    .map_or(run_origin_y + vertical_offset + run.font_size, |g| {
-                        run_origin_y + vertical_offset + g.line_y
-                    });
                 let rubies: Vec<_> = self
                     .ruby_annotations
                     .iter()
@@ -490,7 +484,8 @@ impl UiGlyphAtlasCache {
                                 char_pos,
                                 &shaped.glyphs,
                                 run_origin_x,
-                                first_baseline,
+                                run_origin_y,
+                                vertical_offset,
                             )
                         })
                     })

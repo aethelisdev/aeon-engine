@@ -200,8 +200,8 @@ impl UnifiedRuntimeUiPass {
         self.widget_registry
     }
 
-    /// Drains outside-click dismissed modal layer IDs and any pending `(player, popup_hit)`.
-    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Option<(u8, Option<Entity>)>) {
+    /// Drains outside-click dismissed modal layer IDs and all pending `(player, popup_hit)` pairs.
+    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Vec<(u8, Option<Entity>)>) {
         self.input_state.drain_dismissed_state()
     }
 
@@ -695,6 +695,7 @@ impl UnifiedRuntimeUiPass {
         self.live_region_nodes.retain(|ent, _| world.contains(*ent));
 
         if self.snapshot.canvases().is_empty() {
+            self.dirty_tracker.clear_records_only();
             return Ok(None);
         }
 
