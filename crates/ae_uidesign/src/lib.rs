@@ -64,11 +64,13 @@ pub use preview::{
     MAX_LCS_DIFF_LINES, MAX_PROTOTYPE_EVENTS, MAX_VARIANT_MATRIX_CELLS, MockViewModelPreview,
     OverdrawHeatBucket, OverdrawHeatmap, TemplatePreviewSnapshot, UiDiffLine, UiDiffLineKind,
     UiDpiScaleCurve, UiDpiScalePoint, UiFlowPrototypeState, UiLivePushPayload,
-    UiLocaleOverflowBadge, UiPseudoStateLock, UiSizingMode, UiTemplateCatalogEntry,
-    UiTemplateCatalogState, UiTextDiffReport, apply_instance_override_and_preserve,
-    compute_overdraw_heatmap, compute_text_diff_summary, decode_live_push_frame, default_demo_flow,
-    encode_live_push_frame, evaluate_locale_overflow, flow_outcome_label,
-    inspect_template_instance_preview, nav_mode_label, resolve_axis_extent,
+    UiLocaleOverflowBadge, UiPseudoStateLock, UiSizingMode, UiSizingReflowPreview,
+    UiTemplateCatalogEntry, UiTemplateCatalogState, UiTextDiffReport,
+    apply_instance_override_and_preserve, compute_overdraw_heatmap, compute_text_diff_summary,
+    decode_live_push_frame, default_demo_flow, encode_live_push_frame, evaluate_locale_overflow,
+    flow_outcome_label, inspect_template_instance_preview, nav_mode_label,
+    pseudo_lock_to_interaction_state, resolve_axis_extent, resolve_locked_pseudo_style,
+    solve_sizing_reflow_preview,
 };
 pub use snapping::{
     MeasureArrow, RulerTick, SnapAxis, SnapGuideLine, SnapResult, compute_alt_measure_arrows,

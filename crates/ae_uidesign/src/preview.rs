@@ -6,6 +6,7 @@
 
 pub mod asset_diff;
 pub mod flow_prototype;
+pub mod live_preview;
 pub mod preview_overrides;
 pub mod productivity;
 pub mod template_catalog;
@@ -16,6 +17,10 @@ pub use asset_diff::{
 pub use flow_prototype::{
     MAX_PROTOTYPE_EVENTS, UiFlowPrototypeState, default_demo_flow, flow_outcome_label,
     nav_mode_label,
+};
+pub use live_preview::{
+    UiSizingReflowPreview, pseudo_lock_to_interaction_state, resolve_locked_pseudo_style,
+    solve_sizing_reflow_preview,
 };
 pub use preview_overrides::{
     MockViewModelPreview, TemplatePreviewSnapshot, apply_instance_override_and_preserve,
