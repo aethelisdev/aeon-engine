@@ -13,23 +13,24 @@ use super::super::panes::audit::label_text;
 use super::super::types::{
     UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction, UiDesignerState,
 };
+use super::ag_inspector::emit_ag_inspector;
 use super::data_tokens_tab::{
     UI_DESIGNER_TAG_LOGIC_TAB_DATA, emit_data_tokens_body, emit_data_tokens_controls,
 };
-use super::sm_inspector::emit_sm_inspector;
+use super::sm_canvas::emit_sm_tab_body;
+pub use super::sm_canvas::make_sm_node_tag;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
-    STATE_NODE_SIZE, UiActionGraphEditorState, UiActionTriggerPreset, UiEasing, UiLogicEditorTab,
-    UiStateGraphBody, UiStateMachineGraph, UiStateNode, UiStateSnapshot, UiStateTransitionSpec,
-    action_summary, next_standard_state, resolve_entity_guid, trigger_label, visual_state_label,
+    UiActionGraphEditorState, UiActionTriggerPreset, UiEasing, UiLogicEditorTab,
+    UiStateMachineGraph, UiStateSnapshot, action_summary, next_standard_state, resolve_entity_guid,
+    trigger_label,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 const LOGIC_PANEL_HEIGHT: f32 = 198.0;
-const GRAPH_VIRTUAL_SIZE: Size = Size::new(560.0, 160.0);
 
 /// Tag for the toolbar toggle controlling the State Machine / Action Graph dock pane.
 pub const UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN: u64 =
@@ -52,6 +53,10 @@ pub const UI_DESIGNER_TAG_SM_ADD_EDGE: u64 = UiTag::from_str("ui_designer.sm.add
 pub const UI_DESIGNER_TAG_SM_DEL_EDGE: u64 = UiTag::from_str("ui_designer.sm.del_edge").raw();
 /// Tag compiling and storing the active visual State Machine graph on [`UiDesignerState`].
 pub const UI_DESIGNER_TAG_SM_COMPILE: u64 = UiTag::from_str("ui_designer.sm.compile").raw();
+/// Tag saving the active visual State Machine graph as `.aeuism`.
+pub const UI_DESIGNER_TAG_SM_SAVE: u64 = UiTag::from_str("ui_designer.sm.save").raw();
+/// Tag loading a `.aeuism` visual State Machine graph from disk.
+pub const UI_DESIGNER_TAG_SM_OPEN: u64 = UiTag::from_str("ui_designer.sm.open").raw();
 /// Tag adding a new `Trigger -> Action` rule.
 pub const UI_DESIGNER_TAG_AG_ADD_RULE: u64 = UiTag::from_str("ui_designer.ag.add_rule").raw();
 /// Tag removing the selected action rule.
@@ -71,17 +76,7 @@ pub const UI_DESIGNER_TAG_AG_SAVE: u64 = UiTag::from_str("ui_designer.ag.save").
 /// Tag opening a `.aeuiaction` graph via OS open dialog.
 pub const UI_DESIGNER_TAG_AG_OPEN: u64 = UiTag::from_str("ui_designer.ag.open").raw();
 
-const UI_DESIGNER_TAG_SM_VP: u64 = UiTag::from_str("ui_designer.sm.vp").raw();
-const UI_DESIGNER_TAG_SM_BOARD: u64 = UiTag::from_str("ui_designer.sm.board").raw();
-const UI_DESIGNER_TAG_SM_NODE_BASE: UiTag = UiTag::from_str("ui_designer.sm.node");
 const UI_DESIGNER_TAG_AG_RULE_BASE: UiTag = UiTag::from_str("ui_designer.ag.rule");
-
-/// Deterministic semantic tag for visual state node `idx`.
-#[inline]
-#[must_use]
-pub const fn make_sm_node_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_SM_NODE_BASE.indexed(idx as u64).raw()
-}
 
 /// Deterministic semantic tag for action rule row `idx`.
 #[inline]
@@ -138,112 +133,6 @@ const fn status_color(ok: bool) -> Color {
     }
 }
 
-fn node_center(node: &UiStateNode) -> [f32; 2] {
-    [
-        node.position[0] + STATE_NODE_SIZE[0] * 0.5,
-        node.position[1] + STATE_NODE_SIZE[1] * 0.5,
-    ]
-}
-
-fn draw_single_transition(
-    pz: &mut PanZoomScope<'_, '_>,
-    nodes: &[UiStateNode],
-    tr: &UiStateTransitionSpec,
-) {
-    nodes
-        .iter()
-        .find(|n| n.state == tr.to)
-        .into_iter()
-        .for_each(|dst| draw_transition_from_source(pz, nodes, tr, dst));
-}
-
-fn draw_transition_from_source(
-    pz: &mut PanZoomScope<'_, '_>,
-    nodes: &[UiStateNode],
-    tr: &UiStateTransitionSpec,
-    dst: &UiStateNode,
-) {
-    pz.draw_line_virtual(
-        tr.from
-            .as_ref()
-            .and_then(|src| nodes.iter().find(|n| &n.state == src))
-            .map_or([12.0, 80.0], node_center),
-        node_center(dst),
-        Color::rgba(0.32, 0.78, 0.96, 0.82),
-        1.5,
-    );
-}
-
-fn draw_state_node_interactive(
-    pz: &mut PanZoomScope<'_, '_>,
-    idx: usize,
-    body: &mut UiStateGraphBody<'_>,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    draw_state_node_visual(
-        pz,
-        body.nodes[idx].position,
-        visual_state_label(&body.nodes[idx].state),
-        *body.selected_node_idx == Some(idx),
-    );
-    pz.draggable_box(PanZoomBoxSpec::new(
-        "UiSmNodeBox",
-        make_sm_node_tag(idx),
-        [
-            body.nodes[idx].position[0],
-            body.nodes[idx].position[1],
-            body.nodes[idx].position[0] + STATE_NODE_SIZE[0],
-            body.nodes[idx].position[1] + STATE_NODE_SIZE[1],
-        ],
-        *body.selected_node_idx == Some(idx),
-    ))
-    .on_click(|| {
-        *body.selected_node_idx = Some(idx);
-        body.end_drag();
-        notifier.tag_redraw(PanelId::UiDesigner);
-    })
-    .on_drag_total_virtual(|d| {
-        body.drag_node(idx, [d.x, d.y]);
-        notifier.tag_redraw(PanelId::UiDesigner);
-    })
-    .on_drag_end(|| body.end_drag());
-}
-
-fn draw_state_node_visual(
-    pz: &mut PanZoomScope<'_, '_>,
-    pos: [f32; 2],
-    label: &str,
-    is_selected: bool,
-) {
-    pz.draw_filled_rect_virtual(
-        [
-            pos[0],
-            pos[1],
-            pos[0] + STATE_NODE_SIZE[0],
-            pos[1] + STATE_NODE_SIZE[1],
-        ],
-        if is_selected {
-            Color::rgba(0.14, 0.36, 0.54, 0.95)
-        } else {
-            Color::rgba(0.12, 0.14, 0.20, 0.95)
-        },
-        Some(if is_selected {
-            Color::rgba(0.38, 0.86, 1.0, 1.0)
-        } else {
-            Color::rgba(0.30, 0.35, 0.45, 0.90)
-        }),
-        if is_selected { 2.0 } else { 1.0 },
-        5.0,
-    );
-    pz.draw_text_virtual(
-        Point::new(pos[0] + 10.0, pos[1] + 14.0),
-        label,
-        11.0,
-        Color::WHITE,
-        TextAlign::Left,
-    );
-}
-
 fn emit_sm_controls(
     bar: &mut UiScope<'_>,
     graph: &mut UiStateMachineGraph,
@@ -285,6 +174,14 @@ fn emit_sm_controls(
         ));
         notifier.tag_redraw(PanelId::UiDesigner);
     });
+    emit_save_open_pair(
+        bar,
+        UI_DESIGNER_TAG_SM_SAVE,
+        UI_DESIGNER_TAG_SM_OPEN,
+        UiDesignerAssetKind::StateMachine,
+        action_bus,
+        notifier,
+    );
     emit_validation_pill(
         bar,
         "UiSmCompilePill",
@@ -341,71 +238,6 @@ fn remove_selected_edge(graph: &mut UiStateMachineGraph, notifier: &mut Deferred
         graph.remove_transition(idx);
         notifier.tag_redraw(PanelId::UiDesigner);
     });
-}
-
-fn emit_sm_viewport(
-    wrap: &mut UiScope<'_>,
-    zoom: &mut f32,
-    pan: &mut [f32; 2],
-    mut body: UiStateGraphBody<'_>,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    wrap.pan_zoom_viewport(
-        PanZoomSpec::new(
-            UI_DESIGNER_TAG_SM_VP,
-            UI_DESIGNER_TAG_SM_BOARD,
-            GRAPH_VIRTUAL_SIZE,
-            zoom,
-            pan,
-        )
-        .with_names("UiSmGraphViewport", "UiSmGraphBoard")
-        .grid(true, 32.0)
-        .show_dimensions_badge(false),
-        |pz| emit_sm_canvas_items(pz, &mut body, notifier),
-    )
-    .on_view_changed(|| notifier.tag_redraw(PanelId::UiDesigner));
-}
-
-fn emit_sm_canvas_items(
-    pz: &mut PanZoomScope<'_, '_>,
-    body: &mut UiStateGraphBody<'_>,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    body.transitions
-        .iter()
-        .for_each(|tr| draw_single_transition(pz, body.nodes, tr));
-    (0..body.nodes.len()).for_each(|i| draw_state_node_interactive(pz, i, body, notifier));
-}
-
-fn emit_sm_viewport_wrap(
-    row: &mut UiScope<'_>,
-    graph: &mut UiStateMachineGraph,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    row.container_named(
-        "UiSmBody",
-        Style::new().flex_grow(1.0).min_height(0.0).flex_col(),
-        |wrap| {
-            graph.with_graph_viewport_mut(|zoom, pan, body| {
-                emit_sm_viewport(wrap, zoom, pan, body, notifier)
-            })
-        },
-    );
-}
-
-fn emit_sm_tab_body(
-    panel: &mut UiScope<'_>,
-    graph: &mut UiStateMachineGraph,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    panel.container_named(
-        "UiSmBodyRow",
-        Style::new().flex_row().flex_grow(1.0).min_height(0.0),
-        |row| {
-            emit_sm_viewport_wrap(row, graph, notifier);
-            emit_sm_inspector(row, graph, notifier);
-        },
-    );
 }
 
 fn emit_ag_controls(
@@ -466,33 +298,43 @@ fn emit_ag_controls(
     );
 }
 
+fn emit_save_open_pair(
+    bar: &mut UiScope<'_>,
+    save_tag: u64,
+    open_tag: u64,
+    kind: UiDesignerAssetKind,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    bar.add(ToolbarButton::new("Save").tag(save_tag))
+        .on_click(|| {
+            action_bus.emit(EngineUiAction::UiDesigner(
+                UiDesignerHostAction::OpenSaveDialog(kind),
+            ));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+    bar.add(ToolbarButton::new("Open").tag(open_tag))
+        .on_click(|| {
+            action_bus.emit(EngineUiAction::UiDesigner(
+                UiDesignerHostAction::OpenLoadDialog(kind),
+            ));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+}
+
 fn emit_ag_io_buttons(
     bar: &mut UiScope<'_>,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    bar.add(
-        ToolbarButton::new("Save")
-            .tag(UI_DESIGNER_TAG_AG_SAVE)
-            .tooltip("Save active .aeuiaction graph to disk"),
-    )
-    .on_click(|| {
-        action_bus.emit(EngineUiAction::UiDesigner(
-            UiDesignerHostAction::OpenSaveDialog(UiDesignerAssetKind::ActionGraph),
-        ));
-        notifier.tag_redraw(PanelId::UiDesigner);
-    });
-    bar.add(
-        ToolbarButton::new("Open")
-            .tag(UI_DESIGNER_TAG_AG_OPEN)
-            .tooltip("Load a .aeuiaction graph from disk"),
-    )
-    .on_click(|| {
-        action_bus.emit(EngineUiAction::UiDesigner(
-            UiDesignerHostAction::OpenLoadDialog(UiDesignerAssetKind::ActionGraph),
-        ));
-        notifier.tag_redraw(PanelId::UiDesigner);
-    });
+    emit_save_open_pair(
+        bar,
+        UI_DESIGNER_TAG_AG_SAVE,
+        UI_DESIGNER_TAG_AG_OPEN,
+        UiDesignerAssetKind::ActionGraph,
+        action_bus,
+        notifier,
+    );
 }
 
 fn selected_guid(
@@ -593,7 +435,7 @@ fn emit_ag_rule_row(
         .tag(make_ag_rule_tag(idx)),
     )
     .on_click(|| {
-        editor.selected_rule_idx = Some(idx);
+        editor.select_rule(idx);
         notifier.tag_redraw(PanelId::UiDesigner);
     });
 }
@@ -611,13 +453,30 @@ fn emit_ag_empty_label(s: &mut UiScope<'_>) {
 fn emit_ag_tab_body(
     panel: &mut UiScope<'_>,
     editor: &mut UiActionGraphEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     panel.container_named(
+        "UiAgBodyRow",
+        Style::new().flex_row().flex_grow(1.0).min_height(0.0),
+        |row| {
+            emit_ag_rule_list(row, editor, notifier);
+            emit_ag_inspector(row, editor, drafts, notifier);
+        },
+    );
+}
+
+fn emit_ag_rule_list(
+    row: &mut UiScope<'_>,
+    editor: &mut UiActionGraphEditorState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    row.container_named(
         "UiAgRuleList",
         Style::new()
             .flex_col()
             .flex_grow(1.0)
+            .min_width(0.0)
             .min_height(0.0)
             .gap(3.0)
             .padding_insets(Insets::new(6.0, 8.0, 6.0, 8.0)),
@@ -707,7 +566,7 @@ fn emit_logic_panel_inner(
             emit_sm_tab_body(panel, &mut state.state_machine_editor, notifier)
         }
         UiLogicEditorTab::ActionGraph => {
-            emit_ag_tab_body(panel, &mut state.action_graph_editor, notifier)
+            emit_ag_tab_body(panel, &mut state.action_graph_editor, drafts, notifier)
         }
         UiLogicEditorTab::DataAndTokens => emit_data_tokens_body(
             panel,

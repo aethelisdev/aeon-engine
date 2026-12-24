@@ -12,11 +12,12 @@
 
 use super::super::panes::audit::label_text;
 use super::super::types::{UiDesignerAssetKind, UiDesignerHostAction, UiDesignerState};
+use super::anim_curve::{emit_curve_preview, emit_selected_key_editor};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
-    UiAnimCurvePreset, UiAnimEditorState, UiEasing, bezier_handles, format_target_label,
-    next_wrap_mode, resolve_entity_guid, wrap_mode_label,
+    UiAnimCurvePreset, UiAnimEditorState, UiEasing, format_target_label, next_wrap_mode,
+    resolve_entity_guid, wrap_mode_label,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -24,8 +25,6 @@ use irisui::workbench::ActionBus;
 
 const TIMELINE_PANEL_HEIGHT: f32 = 186.0;
 const TRACK_LIST_WIDTH: f32 = 196.0;
-const CURVE_PREVIEW_WIDTH: f32 = 168.0;
-const CURVE_VIRTUAL_SIZE: Size = Size::new(100.0, 100.0);
 
 /// Tag for the toolbar button toggling the `.aeuianim` timeline pane.
 pub const UI_DESIGNER_TAG_ANIM_TOGGLE_BTN: u64 = UiTag::from_str("ui_designer.toolbar.anim").raw();
@@ -58,10 +57,12 @@ pub const UI_DESIGNER_TAG_ANIM_SAVE: u64 = UiTag::from_str("ui_designer.anim.sav
 /// Tag for loading a `.aeuianim` clip via OS open dialog.
 pub const UI_DESIGNER_TAG_ANIM_OPEN: u64 = UiTag::from_str("ui_designer.anim.open").raw();
 
+/// Tag cycling the target channel preset assigned when inserting a new track.
+pub const UI_DESIGNER_TAG_ANIM_TARGET_PRESET: u64 =
+    UiTag::from_str("ui_designer.anim.target_preset").raw();
+
 const UI_DESIGNER_TAG_TRACK_BASE: UiTag = UiTag::from_str("ui_designer.anim.track");
 const UI_DESIGNER_TAG_KEY_BASE: UiTag = UiTag::from_str("ui_designer.anim.key");
-const UI_DESIGNER_TAG_CURVE_VP: u64 = UiTag::from_str("ui_designer.anim.curve_vp").raw();
-const UI_DESIGNER_TAG_CURVE_BOARD: u64 = UiTag::from_str("ui_designer.anim.curve_board").raw();
 
 /// Deterministic semantic tag identifying track row `idx`.
 #[inline]
@@ -294,6 +295,15 @@ fn emit_transport_authoring(
     );
     tb.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
     tb.add(
+        ToolbarButton::from_args(format_args!("Ch: {}", editor.next_target_preset.label()))
+            .tag(UI_DESIGNER_TAG_ANIM_TARGET_PRESET)
+            .tooltip("Cycle target property channel preset for newly added tracks"),
+    )
+    .on_click(|| {
+        editor.cycle_next_target_preset();
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
         ToolbarButton::new("+ Track")
             .tag(UI_DESIGNER_TAG_ANIM_ADD_TRACK)
             .tooltip("Create a new EntityGuid-bound animation track"),
@@ -391,7 +401,8 @@ fn emit_key_pill(
     row.add(
         ToolbarButton::from_args(format_args!("{time_sec:.2}s"))
             .active(editor.selected_key_idx == Some(idx))
-            .tag(make_anim_key_tag(idx)),
+            .tag(make_anim_key_tag(idx))
+            .tooltip("Click to jump, drag horizontally to shift keyframe time"),
     )
     .on_click(|| {
         editor.selected_key_idx = Some(idx);
@@ -401,6 +412,17 @@ fn emit_key_pill(
         ));
         notifier.tag_redraw(PanelId::UiDesigner);
     });
+    row.tag_drag_delta(make_anim_key_tag(idx))
+        .filter(|d| d.x.abs() > 0.5)
+        .into_iter()
+        .for_each(|d| {
+            editor.selected_key_idx = Some(idx);
+            editor.set_selected_key_time(time_sec + d.x * 0.005);
+            action_bus.emit(EngineUiAction::UiDesigner(
+                UiDesignerHostAction::ApplyAnimPreview,
+            ));
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
 }
 
 fn emit_ruler_and_scrubber(
@@ -437,6 +459,7 @@ fn emit_ruler_and_scrubber(
             notifier.tag_redraw(PanelId::UiDesigner);
         });
     emit_keyframe_strip(center, editor, action_bus, notifier);
+    emit_selected_key_editor(center, editor, action_bus, notifier);
 }
 
 fn emit_timeline_center(
@@ -498,95 +521,6 @@ fn emit_keyframe_buttons(
         .flatten()
         .enumerate()
         .for_each(|(idx, t)| emit_key_pill(row, idx, t, editor, action_bus, notifier));
-}
-
-fn draw_curve_polyline(pz: &mut PanZoomScope<'_, '_>, pts: &[[f32; 2]]) {
-    pts.windows(2).for_each(|seg| {
-        pz.draw_line_virtual(
-            [10.0 + seg[0][0] * 80.0, 90.0 - seg[0][1] * 80.0],
-            [10.0 + seg[1][0] * 80.0, 90.0 - seg[1][1] * 80.0],
-            Color::rgba(0.26, 0.85, 0.96, 1.0),
-            2.0,
-        );
-    });
-}
-
-fn draw_curve_guides(pz: &mut PanZoomScope<'_, '_>, easing: UiEasing) {
-    pz.draw_line_virtual(
-        [10.0, 90.0],
-        [90.0, 90.0],
-        Color::rgba(0.32, 0.36, 0.44, 0.70),
-        1.0,
-    );
-    pz.draw_line_virtual(
-        [10.0, 10.0],
-        [10.0, 90.0],
-        Color::rgba(0.32, 0.36, 0.44, 0.70),
-        1.0,
-    );
-    bezier_handles(easing)
-        .into_iter()
-        .for_each(|[x1, y1, x2, y2]| {
-            pz.draw_line_virtual(
-                [10.0, 90.0],
-                [10.0 + x1 * 80.0, 90.0 - y1 * 80.0],
-                Color::rgba(0.95, 0.48, 0.78, 0.85),
-                1.0,
-            );
-            pz.draw_line_virtual(
-                [90.0, 10.0],
-                [10.0 + x2 * 80.0, 90.0 - y2 * 80.0],
-                Color::rgba(0.95, 0.48, 0.78, 0.85),
-                1.0,
-            );
-        });
-}
-
-fn emit_curve_viewport(
-    wrap: &mut UiScope<'_>,
-    zoom: &mut f32,
-    pan: &mut [f32; 2],
-    easing: UiEasing,
-    curve_pts: &[[f32; 2]],
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    wrap.pan_zoom_viewport(
-        PanZoomSpec::new(
-            UI_DESIGNER_TAG_CURVE_VP,
-            UI_DESIGNER_TAG_CURVE_BOARD,
-            CURVE_VIRTUAL_SIZE,
-            zoom,
-            pan,
-        )
-        .with_names("UiAnimCurveViewport", "UiAnimCurveBoard")
-        .grid(false, 20.0)
-        .show_dimensions_badge(false),
-        |pz| {
-            draw_curve_guides(pz, easing);
-            draw_curve_polyline(pz, curve_pts);
-        },
-    )
-    .on_view_changed(|| notifier.tag_redraw(PanelId::UiDesigner));
-}
-
-fn emit_curve_preview(
-    body: &mut UiScope<'_>,
-    editor: &mut UiAnimEditorState,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    body.container_named(
-        "UiAnimCurvePreviewWrap",
-        Style::new()
-            .width(CURVE_PREVIEW_WIDTH)
-            .flex_shrink(0.0)
-            .flex_col()
-            .padding_insets(Insets::new(4.0, 4.0, 4.0, 4.0)),
-        |wrap| {
-            editor.with_curve_preview(20, |zoom, pan, easing, pts| {
-                emit_curve_viewport(wrap, zoom, pan, easing, pts, notifier)
-            })
-        },
-    );
 }
 
 fn emit_timeline_body(

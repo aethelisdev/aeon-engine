@@ -119,6 +119,8 @@ pub const fn make_outliner_lock_tag(entity: ae_ecs::Entity) -> u64 {
 pub enum UiDesignerAssetKind {
     /// `.aeuianim` keyframe animation clip.
     Anim,
+    /// `.aeuism` visual state machine graph.
+    StateMachine,
     /// `.aeuiaction` no-code trigger/action rule graph.
     ActionGraph,
     /// `.aeuitheme` design token palette.
@@ -179,6 +181,7 @@ impl UiDesignerAssetKind {
     pub const fn extension(self) -> &'static str {
         match self {
             Self::Anim => "aeuianim",
+            Self::StateMachine => "aeuism",
             Self::ActionGraph => "aeuiaction",
             Self::Theme => "aeuitheme",
             Self::Style => "aeuistyle",
@@ -193,6 +196,7 @@ impl UiDesignerAssetKind {
     pub const fn filter_label(self) -> &'static str {
         match self {
             Self::Anim => "Aeon UI Animation (*.aeuianim)",
+            Self::StateMachine => "Aeon UI State Machine (*.aeuism)",
             Self::ActionGraph => "Aeon UI Action Graph (*.aeuiaction)",
             Self::Theme => "Aeon UI Theme (*.aeuitheme)",
             Self::Style => "Aeon UI Style (*.aeuistyle)",
@@ -285,6 +289,20 @@ pub struct UiDesignerDraftInputs {
     pub override_prop_name: TextInputState,
     /// Editable template property override value input.
     pub override_prop_value: TextInputState,
+    /// Editable primary text payload for the selected `.aeuiaction` action.
+    pub action_param_text: TextInputState,
+    /// Editable `.aeuitheme` design token key input.
+    pub token_key: TextInputState,
+    /// Editable `.aeuitheme` design token literal value input (`#RRGGBB`, float, bool, text).
+    pub token_value: TextInputState,
+    /// Editable `.aeuistyle` CSS/USS rule selector input.
+    pub style_selector: TextInputState,
+    /// Editable `.aeuistyle` rule declaration value input.
+    pub style_value: TextInputState,
+    /// Editable hexadecimal/decimal `AssetGuid` input for `ExposedPropValue::Asset`.
+    pub exposed_asset_guid: TextInputState,
+    /// Editable hexadecimal/decimal `EntityGuid` input for `ExposedPropValue::Slot`.
+    pub exposed_slot_guid: TextInputState,
 }
 
 /// Persistent panel cache storing the most recently resolved pan/zoom transformation and search input.

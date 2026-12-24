@@ -83,7 +83,7 @@ pub fn build_ui_designer_panel(
                 action_bus,
                 notifier,
             );
-            build_prototype_pane(body, state, action_bus, notifier);
+            build_prototype_pane(body, state, &mut designer.drafts, action_bus, notifier);
             build_diff_preview_pane(body, state, action_bus, notifier);
             build_live_debugger_pane(body, selected, &mut designer.debugger, action_bus, notifier);
         },

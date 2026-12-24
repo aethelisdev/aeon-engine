@@ -11,6 +11,10 @@
 
 use super::super::panes::audit::label_text;
 use super::super::types::{UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction};
+pub use super::style_locale_section::make_loc_del_tag;
+use super::style_locale_section::{
+    emit_locale_scrollable_table, emit_style_rule_editor, emit_token_editor_row,
+};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
@@ -61,7 +65,6 @@ pub const UI_DESIGNER_TAG_LOC_KEY_INPUT: u64 = UiTag::from_str("ui_designer.loc.
 pub const UI_DESIGNER_TAG_LOC_VAL_INPUT: u64 = UiTag::from_str("ui_designer.loc.val_input").raw();
 
 const UI_DESIGNER_TAG_BIND_ROW_BASE: UiTag = UiTag::from_str("ui_designer.bind.row");
-const UI_DESIGNER_TAG_LOC_DEL_BASE: UiTag = UiTag::from_str("ui_designer.loc.del");
 /// Tag exporting the active `.aeuiloc` table as RFC 4180 CSV.
 pub const UI_DESIGNER_TAG_LOC_EXP_CSV: u64 = UiTag::from_str("ui_designer.loc.exp_csv").raw();
 /// Tag importing a CSV translation table into `.aeuiloc`.
@@ -112,13 +115,6 @@ const LOC_EXCHANGE_SPECS: &[LocExchangeSpec] = &[
 #[must_use]
 pub const fn make_bind_row_tag(idx: usize) -> u64 {
     UI_DESIGNER_TAG_BIND_ROW_BASE.indexed(idx as u64).raw()
-}
-
-/// Deterministic semantic tag for deleting localization preview row `idx`.
-#[inline]
-#[must_use]
-pub const fn make_loc_del_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_LOC_DEL_BASE.indexed(idx as u64).raw()
 }
 
 fn default_text_binding_target(entity: ae_ecs::Entity) -> UiBindingTarget {
@@ -437,8 +433,6 @@ fn emit_locale_stats(col: &mut UiScope<'_>, theme_loc: &UiThemeLocEditorState) {
     );
 }
 
-const MAX_LOCALE_PREVIEW_ROWS: usize = 4;
-
 fn emit_locale_draft_row(
     col: &mut UiScope<'_>,
     theme_loc: &mut UiThemeLocEditorState,
@@ -465,47 +459,6 @@ fn emit_locale_draft_row(
         )
         .on_click(|| insert_locale_from_drafts(theme_loc, drafts, notifier));
     });
-}
-
-fn emit_locale_row(
-    col: &mut UiScope<'_>,
-    idx: usize,
-    key: String,
-    val: String,
-    theme_loc: &mut UiThemeLocEditorState,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    col.row(|r| {
-        label_text(
-            r,
-            "UiLocaleEntry",
-            StackString::<96>::from_args(format_args!("{key} = {val}")).as_str(),
-            10.0,
-            Color::rgba(0.66, 0.74, 0.80, 0.90),
-        );
-        r.add(ToolbarButton::new("×").tag(make_loc_del_tag(idx)))
-            .on_click(|| {
-                theme_loc.remove_locale_entry(&key);
-                notifier.tag_redraw(PanelId::UiDesigner);
-            });
-    });
-}
-
-fn emit_locale_preview(
-    col: &mut UiScope<'_>,
-    theme_loc: &mut UiThemeLocEditorState,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    theme_loc
-        .locale
-        .entries
-        .iter()
-        .take(MAX_LOCALE_PREVIEW_ROWS)
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect::<Vec<_>>()
-        .into_iter()
-        .enumerate()
-        .for_each(|(idx, (k, v))| emit_locale_row(col, idx, k, v, theme_loc, notifier));
 }
 
 fn emit_loc_exchange_pair(
@@ -552,27 +505,47 @@ fn emit_tokens_loc_column(
     row.container_named(
         "UiTokensLocCol",
         Style::new()
-            .width(292.0)
+            .width(304.0)
             .flex_shrink(0.0)
             .flex_col()
-            .gap(4.0)
+            .min_height(0.0)
+            .gap(3.0)
             .padding_insets(Insets::new(4.0, 8.0, 4.0, 8.0))
             .border(1.0, Color::rgba(0.16, 0.19, 0.26, 0.75)),
         |col| {
-            label_text(
-                col,
-                "UiTokensHeader",
-                "THEME & LOCALE",
-                10.0,
-                Color::rgba(0.68, 0.74, 0.86, 0.95),
+            col.scroll_area(
+                "UiTokensLocScroll",
+                UiTag::from_str("ui_designer.tokens.scroll").raw(),
+                None,
+                |s| emit_tokens_loc_inner(s, theme_loc, drafts, action_bus, notifier),
             );
-            emit_theme_stats(col, theme_loc);
-            emit_locale_stats(col, theme_loc);
-            emit_loc_exchange_row(col, action_bus, notifier);
-            emit_locale_draft_row(col, theme_loc, drafts, notifier);
-            emit_locale_preview(col, theme_loc, notifier);
         },
     );
+}
+
+fn emit_tokens_loc_inner(
+    col: &mut UiScope<'_>,
+    theme_loc: &mut UiThemeLocEditorState,
+    drafts: &mut UiDesignerDraftInputs,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    label_text(
+        col,
+        "UiTokensHeader",
+        "THEME, STYLE & LOCALE",
+        10.0,
+        Color::rgba(0.68, 0.74, 0.86, 0.95),
+    );
+    emit_theme_stats(col, theme_loc);
+    emit_token_editor_row(col, theme_loc, drafts, notifier);
+    col.divider_themed();
+    emit_style_rule_editor(col, theme_loc, drafts, notifier);
+    col.divider_themed();
+    emit_locale_stats(col, theme_loc);
+    emit_loc_exchange_row(col, action_bus, notifier);
+    emit_locale_draft_row(col, theme_loc, drafts, notifier);
+    emit_locale_scrollable_table(col, theme_loc, notifier);
 }
 
 /// Renders the Data Binding / Theme Tokens / `.aeuiloc` body inside the Logic dock.

@@ -10,15 +10,18 @@
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use super::super::types::{
-    UiAssetImportKind, UiDesignerAssetKind, UiDesignerHostAction, UiDesignerState,
+    UiAssetImportKind, UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction,
+    UiDesignerState,
 };
 use super::audit::{label_text, side_pane_style};
 use super::live_debug::section_title;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
+use ae_plugin_api::{AssetGuid, EntityGuid};
 use ae_uidesign::{
-    UiExposedPropValue, UiFlowPrototypeState, UiTemplateCatalogEntry, UiTemplateCatalogState,
-    UiUsageScanSummary, flow_outcome_label, nav_mode_label,
+    UiActionGraphAsset, UiActionTrigger, UiExposedPropValue, UiFlowPrototypeState,
+    UiTemplateCatalogEntry, UiTemplateCatalogState, UiUsageScanSummary, flow_outcome_label,
+    nav_mode_label,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -52,6 +55,22 @@ pub const UI_DESIGNER_TAG_PROTO_TPL_SAVE: u64 = UiTag::from_str("ui_designer.pro
 /// Tag triggering a cross-asset UI reference and orphan usage scan.
 pub const UI_DESIGNER_TAG_PROTO_SCAN_USAGE: u64 =
     UiTag::from_str("ui_designer.proto.scan_usage").raw();
+/// Tag evaluating matching `.aeuiaction` Click rules inside the live prototype runner.
+pub const UI_DESIGNER_TAG_PROTO_FIRE_ACTIONS: u64 =
+    UiTag::from_str("ui_designer.proto.fire_actions").raw();
+/// Tag for the `ExposedProp::Asset` GUID text input.
+pub const UI_DESIGNER_TAG_PROTO_ASSET_INPUT: u64 =
+    UiTag::from_str("ui_designer.proto.asset_input").raw();
+/// Tag applying the `ExposedProp::Asset` GUID draft onto the active template entry.
+pub const UI_DESIGNER_TAG_PROTO_ASSET_SET: u64 =
+    UiTag::from_str("ui_designer.proto.asset_set").raw();
+/// Tag for the `ExposedProp::Slot` entity GUID text input.
+pub const UI_DESIGNER_TAG_PROTO_SLOT_INPUT: u64 =
+    UiTag::from_str("ui_designer.proto.slot_input").raw();
+/// Tag applying the `ExposedProp::Slot` entity GUID draft.
+pub const UI_DESIGNER_TAG_PROTO_SLOT_SET: u64 = UiTag::from_str("ui_designer.proto.slot_set").raw();
+/// Tag clearing the `ExposedProp::Slot` entity binding.
+pub const UI_DESIGNER_TAG_PROTO_SLOT_CLR: u64 = UiTag::from_str("ui_designer.proto.slot_clr").raw();
 
 const UI_DESIGNER_TAG_IMPORT_BASE: UiTag = UiTag::from_str("ui_designer.import");
 
@@ -123,6 +142,7 @@ const fn toggle_run_label(active: bool) -> &'static str {
 fn emit_flow_controls(
     s: &mut UiScope<'_>,
     flow: &mut UiFlowPrototypeState,
+    action_graph: &UiActionGraphAsset,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -174,6 +194,15 @@ fn emit_flow_controls(
             action_bus,
             notifier,
         );
+        r.add(
+            ToolbarButton::new("Run Act")
+                .tag(UI_DESIGNER_TAG_PROTO_FIRE_ACTIONS)
+                .tooltip("Fire enabled .aeuiaction Click rules inside prototype preview"),
+        )
+        .on_click(|| {
+            flow.fire_action_graph(action_graph, &UiActionTrigger::Click, None, true);
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
     });
 }
 
@@ -230,6 +259,15 @@ fn emit_flow_stack_status(s: &mut UiScope<'_>, flow: &UiFlowPrototypeState) {
                 .as_str(),
             9.5,
             Color::rgba(0.84, 0.88, 0.94, 0.90),
+        );
+    });
+    flow.action_log.iter().rev().take(4).for_each(|line| {
+        label_text(
+            s,
+            "UiProtoActionLog",
+            line.as_str(),
+            9.0,
+            Color::rgba(0.76, 0.88, 0.72, 0.90),
         );
     });
 }
@@ -310,6 +348,7 @@ fn emit_variant_axis_row(
 fn emit_catalog_section(
     s: &mut UiScope<'_>,
     catalog: &mut UiTemplateCatalogState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -342,8 +381,25 @@ fn emit_catalog_section(
         );
     });
     catalog.selected_mut().into_iter().for_each(|entry| {
-        emit_catalog_entry(s, entry, notifier);
+        emit_catalog_entry(s, entry, drafts, notifier);
     });
+}
+
+fn parse_guid_u128(raw: &str) -> Option<u128> {
+    raw.trim()
+        .strip_prefix("0x")
+        .or_else(|| raw.trim().strip_prefix("0X"))
+        .map_or_else(
+            || raw.trim().parse::<u128>().ok(),
+            |hex| u128::from_str_radix(hex, 16).ok(),
+        )
+}
+
+fn format_slot_label(prop_name: &str, guid: Option<EntityGuid>) -> StackString<64> {
+    match guid {
+        Some(g) => StackString::<64>::from_args(format_args!("{prop_name}: 0x{:08x}", g.0)),
+        None => StackString::<64>::from_args(format_args!("{prop_name}: None")),
+    }
 }
 
 fn apply_exposed(
@@ -356,11 +412,141 @@ fn apply_exposed(
     notifier.tag_redraw(PanelId::UiDesigner);
 }
 
+fn emit_enum_combobox(
+    s: &mut UiScope<'_>,
+    prop_name: &str,
+    variants: &[String],
+    cur: &str,
+    entry: &mut UiTemplateCatalogEntry,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    s.prop_combobox_select(
+        prop_name,
+        variants.iter().position(|v| v == cur).unwrap_or(0),
+        variants,
+        |idx| {
+            variants.get(idx).cloned().into_iter().for_each(|next| {
+                apply_exposed(entry, prop_name, UiExposedPropValue::Enum(next), notifier)
+            });
+        },
+    );
+}
+
+fn emit_enum_exposed_editor(
+    s: &mut UiScope<'_>,
+    prop_name: &str,
+    cur: &str,
+    entry: &mut UiTemplateCatalogEntry,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    entry
+        .asset
+        .exposed_props
+        .iter()
+        .find(|p| p.name == prop_name)
+        .map(|p| p.enum_variants.clone())
+        .into_iter()
+        .for_each(|variants| emit_enum_combobox(s, prop_name, &variants, cur, entry, notifier));
+}
+
+fn apply_asset_guid(
+    entry: &mut UiTemplateCatalogEntry,
+    prop_name: &str,
+    raw: &str,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    parse_guid_u128(raw).into_iter().for_each(|id| {
+        apply_exposed(
+            entry,
+            prop_name,
+            UiExposedPropValue::Asset(AssetGuid(id)),
+            notifier,
+        )
+    });
+}
+
+fn apply_slot_guid(
+    entry: &mut UiTemplateCatalogEntry,
+    prop_name: &str,
+    raw: &str,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    parse_guid_u128(raw).into_iter().for_each(|id| {
+        apply_exposed(
+            entry,
+            prop_name,
+            UiExposedPropValue::Slot(Some(EntityGuid(id))),
+            notifier,
+        )
+    });
+}
+
+fn emit_asset_exposed_editor(
+    s: &mut UiScope<'_>,
+    prop_name: &str,
+    guid: AssetGuid,
+    entry: &mut UiTemplateCatalogEntry,
+    drafts: &mut UiDesignerDraftInputs,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    label_text(
+        s,
+        "UiProtoPropAsset",
+        StackString::<64>::from_args(format_args!("{prop_name}: 0x{:08x}", guid.0)).as_str(),
+        9.0,
+        Color::rgba(0.76, 0.84, 0.94, 0.90),
+    );
+    s.row(|r| {
+        r.add(
+            TextInputField::new(&mut drafts.exposed_asset_guid)
+                .placeholder("0xAssetGuid")
+                .width(126.0)
+                .tag(UI_DESIGNER_TAG_PROTO_ASSET_INPUT),
+        );
+        r.add(ToolbarButton::new("Set").tag(UI_DESIGNER_TAG_PROTO_ASSET_SET))
+            .on_click(|| {
+                apply_asset_guid(entry, prop_name, drafts.exposed_asset_guid.text(), notifier)
+            });
+    });
+}
+
+fn emit_slot_exposed_editor(
+    s: &mut UiScope<'_>,
+    prop_name: &str,
+    guid: Option<EntityGuid>,
+    entry: &mut UiTemplateCatalogEntry,
+    drafts: &mut UiDesignerDraftInputs,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    label_text(
+        s,
+        "UiProtoPropSlot",
+        format_slot_label(prop_name, guid).as_str(),
+        9.0,
+        Color::rgba(0.76, 0.84, 0.94, 0.90),
+    );
+    s.row(|r| {
+        r.add(
+            TextInputField::new(&mut drafts.exposed_slot_guid)
+                .placeholder("0xEntityGuid")
+                .width(110.0)
+                .tag(UI_DESIGNER_TAG_PROTO_SLOT_INPUT),
+        );
+        r.add(ToolbarButton::new("Bind").tag(UI_DESIGNER_TAG_PROTO_SLOT_SET))
+            .on_click(|| {
+                apply_slot_guid(entry, prop_name, drafts.exposed_slot_guid.text(), notifier)
+            });
+        r.add(ToolbarButton::new("Clr").tag(UI_DESIGNER_TAG_PROTO_SLOT_CLR))
+            .on_click(|| apply_exposed(entry, prop_name, UiExposedPropValue::Slot(None), notifier));
+    });
+}
+
 fn emit_exposed_prop_editor(
     s: &mut UiScope<'_>,
     prop_name: &str,
     val: &UiExposedPropValue,
     entry: &mut UiTemplateCatalogEntry,
+    drafts: &mut UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     match val {
@@ -384,21 +570,21 @@ fn emit_exposed_prop_editor(
             apply_exposed(entry, prop_name, UiExposedPropValue::Color(next), notifier)
         }),
         UiExposedPropValue::Enum(cur) => {
-            label_text(
-                s,
-                "UiProtoPropEnum",
-                StackString::<64>::from_args(format_args!("{prop_name}: {cur}")).as_str(),
-                9.5,
-                Color::rgba(0.76, 0.84, 0.94, 0.90),
-            );
+            emit_enum_exposed_editor(s, prop_name, cur, entry, notifier)
         }
-        UiExposedPropValue::Asset(_) | UiExposedPropValue::Slot(_) => {}
+        UiExposedPropValue::Asset(guid) => {
+            emit_asset_exposed_editor(s, prop_name, *guid, entry, drafts, notifier)
+        }
+        UiExposedPropValue::Slot(guid) => {
+            emit_slot_exposed_editor(s, prop_name, *guid, entry, drafts, notifier)
+        }
     }
 }
 
 fn emit_exposed_props(
     s: &mut UiScope<'_>,
     entry: &mut UiTemplateCatalogEntry,
+    drafts: &mut UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     entry
@@ -407,12 +593,13 @@ fn emit_exposed_props(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect::<Vec<_>>()
         .into_iter()
-        .for_each(|(name, val)| emit_exposed_prop_editor(s, &name, &val, entry, notifier));
+        .for_each(|(name, val)| emit_exposed_prop_editor(s, &name, &val, entry, drafts, notifier));
 }
 
 fn emit_catalog_entry(
     s: &mut UiScope<'_>,
     entry: &mut UiTemplateCatalogEntry,
+    drafts: &mut UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     label_text(
@@ -438,7 +625,7 @@ fn emit_catalog_entry(
         .for_each(|(axis_idx, axis)| {
             emit_variant_axis_row(s, axis_idx, &axis.name, &axis.options, entry, notifier);
         });
-    emit_exposed_props(s, entry, notifier);
+    emit_exposed_props(s, entry, drafts, notifier);
 }
 
 fn emit_import_and_usage_section(
@@ -486,14 +673,27 @@ fn emit_import_and_usage_section(
 fn emit_prototype_scroll_body(
     scroll: &mut UiScope<'_>,
     state: &mut UiDesignerState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    emit_flow_controls(scroll, &mut state.flow_prototype, action_bus, notifier);
+    emit_flow_controls(
+        scroll,
+        &mut state.flow_prototype,
+        &state.action_graph_editor.asset,
+        action_bus,
+        notifier,
+    );
     emit_flow_stack_status(scroll, &state.flow_prototype);
     emit_flow_routes(scroll, &mut state.flow_prototype, notifier);
     scroll.divider_themed();
-    emit_catalog_section(scroll, &mut state.template_catalog, action_bus, notifier);
+    emit_catalog_section(
+        scroll,
+        &mut state.template_catalog,
+        drafts,
+        action_bus,
+        notifier,
+    );
     scroll.divider_themed();
     emit_import_and_usage_section(scroll, state.usage_scan_summary, action_bus, notifier);
 }
@@ -503,6 +703,7 @@ fn emit_prototype_scroll_body(
 pub fn build_prototype_pane(
     scope: &mut UiScope<'_>,
     state: &mut UiDesignerState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -519,7 +720,7 @@ pub fn build_prototype_pane(
                 "UiDesignerProtoScroll",
                 UI_DESIGNER_TAG_PROTO_SCROLL,
                 None,
-                |scroll| emit_prototype_scroll_body(scroll, state, action_bus, notifier),
+                |scroll| emit_prototype_scroll_body(scroll, state, drafts, action_bus, notifier),
             );
         },
     );

@@ -4,18 +4,27 @@
 //! Bottom-dock declarative UI editors for `.aeuianim` timelines, visual state machines,
 //! `.aeuiaction` graphs, MVVM bindings, and `.aeuitheme`/`.aeuistyle`/`.aeuiloc` tokens.
 
+pub mod ag_inspector;
+pub mod anim_curve;
 pub mod anim_timeline;
 pub mod data_tokens_tab;
 pub mod logic_editors;
+pub mod sm_canvas;
 pub mod sm_inspector;
+pub mod style_locale_section;
 
+pub use ag_inspector::{
+    UI_DESIGNER_TAG_AG_PARAM_FLAG, UI_DESIGNER_TAG_AG_PARAM_SET, UI_DESIGNER_TAG_AG_PARAM_TEXT,
+    make_ag_action_del_tag, make_ag_action_tag,
+};
+pub use anim_curve::{UI_DESIGNER_TAG_CURVE_H1, UI_DESIGNER_TAG_CURVE_H2};
 pub use anim_timeline::{
     UI_DESIGNER_TAG_ANIM_ADD_KEY, UI_DESIGNER_TAG_ANIM_ADD_TRACK, UI_DESIGNER_TAG_ANIM_APPLY,
     UI_DESIGNER_TAG_ANIM_BIND_GUID, UI_DESIGNER_TAG_ANIM_DEL_KEY, UI_DESIGNER_TAG_ANIM_EASING,
     UI_DESIGNER_TAG_ANIM_OPEN, UI_DESIGNER_TAG_ANIM_PANEL, UI_DESIGNER_TAG_ANIM_PLAY,
     UI_DESIGNER_TAG_ANIM_RULER, UI_DESIGNER_TAG_ANIM_SAVE, UI_DESIGNER_TAG_ANIM_SCRUBBER,
-    UI_DESIGNER_TAG_ANIM_STOP, UI_DESIGNER_TAG_ANIM_TOGGLE_BTN, UI_DESIGNER_TAG_ANIM_WRAP,
-    build_anim_timeline_pane, make_anim_key_tag, make_anim_track_tag,
+    UI_DESIGNER_TAG_ANIM_STOP, UI_DESIGNER_TAG_ANIM_TARGET_PRESET, UI_DESIGNER_TAG_ANIM_TOGGLE_BTN,
+    UI_DESIGNER_TAG_ANIM_WRAP, build_anim_timeline_pane, make_anim_key_tag, make_anim_track_tag,
 };
 pub use data_tokens_tab::{
     UI_DESIGNER_TAG_BIND_ADD, UI_DESIGNER_TAG_BIND_CONV, UI_DESIGNER_TAG_BIND_DEL,
@@ -35,7 +44,14 @@ pub use logic_editors::{
     UI_DESIGNER_TAG_AG_TOGGLE_RULE, UI_DESIGNER_TAG_LOGIC_PANEL, UI_DESIGNER_TAG_LOGIC_TAB_ACTIONS,
     UI_DESIGNER_TAG_LOGIC_TAB_STATES, UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN,
     UI_DESIGNER_TAG_SM_ADD_EDGE, UI_DESIGNER_TAG_SM_ADD_NODE, UI_DESIGNER_TAG_SM_COMPILE,
-    UI_DESIGNER_TAG_SM_DEL_EDGE, UI_DESIGNER_TAG_SM_DEL_NODE, build_logic_editors_pane,
-    make_ag_rule_tag, make_sm_node_tag,
+    UI_DESIGNER_TAG_SM_DEL_EDGE, UI_DESIGNER_TAG_SM_DEL_NODE, UI_DESIGNER_TAG_SM_OPEN,
+    UI_DESIGNER_TAG_SM_SAVE, build_logic_editors_pane, make_ag_rule_tag, make_sm_node_tag,
 };
 pub use sm_inspector::{UI_DESIGNER_TAG_SM_TR_EASING, UI_DESIGNER_TAG_SM_TR_NEXT};
+pub use style_locale_section::{
+    UI_DESIGNER_TAG_LOC_SCROLL, UI_DESIGNER_TAG_STYLE_ADD_RULE, UI_DESIGNER_TAG_STYLE_DEL_RULE,
+    UI_DESIGNER_TAG_STYLE_PROP_CYCLE, UI_DESIGNER_TAG_STYLE_SEL_INPUT,
+    UI_DESIGNER_TAG_STYLE_UPDATE_RULE, UI_DESIGNER_TAG_STYLE_VAL_INPUT,
+    UI_DESIGNER_TAG_TOKEN_KEY_INPUT, UI_DESIGNER_TAG_TOKEN_SET, UI_DESIGNER_TAG_TOKEN_VAL_INPUT,
+    make_style_rule_tag,
+};
