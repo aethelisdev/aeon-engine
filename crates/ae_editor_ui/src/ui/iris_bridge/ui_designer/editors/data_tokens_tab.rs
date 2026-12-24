@@ -18,7 +18,7 @@ use super::style_locale_section::{
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
-    UiBindingEditorState, UiBindingMode, UiBindingTarget, UiConverterPreset, UiThemeLocEditorState,
+    UiBindingEditorState, UiBindingMode, UiConverterPreset, UiThemeLocEditorState,
     binding_mode_label, theme_mode_label,
 };
 use irisui::dock::DeferredNotifier;
@@ -35,6 +35,12 @@ pub const UI_DESIGNER_TAG_BIND_DEL: u64 = UiTag::from_str("ui_designer.bind.del"
 pub const UI_DESIGNER_TAG_BIND_MODE: u64 = UiTag::from_str("ui_designer.bind.mode").raw();
 /// Tag cycling the selected binding's value converter preset.
 pub const UI_DESIGNER_TAG_BIND_CONV: u64 = UiTag::from_str("ui_designer.bind.conv").raw();
+/// Tag cycling the binding target widget/property preset.
+pub const UI_DESIGNER_TAG_BIND_TARGET: u64 = UiTag::from_str("ui_designer.bind.target").raw();
+/// Tag saving `.aeuibind` bindings JSON via OS save dialog.
+pub const UI_DESIGNER_TAG_BIND_SAVE: u64 = UiTag::from_str("ui_designer.bind.save").raw();
+/// Tag loading `.aeuibind` bindings JSON via OS open dialog.
+pub const UI_DESIGNER_TAG_BIND_LOAD: u64 = UiTag::from_str("ui_designer.bind.load").raw();
 /// Tag cycling the active built-in theme mode (`Dark` / `Light` / `HighContrast`).
 pub const UI_DESIGNER_TAG_THEME_CYCLE: u64 = UiTag::from_str("ui_designer.theme.cycle").raw();
 /// Tag inserting or updating a localization entry from editable key/value draft fields.
@@ -117,14 +123,6 @@ pub const fn make_bind_row_tag(idx: usize) -> u64 {
     UI_DESIGNER_TAG_BIND_ROW_BASE.indexed(idx as u64).raw()
 }
 
-fn default_text_binding_target(entity: ae_ecs::Entity) -> UiBindingTarget {
-    UiBindingTarget::WidgetProperty {
-        entity,
-        widget_type: "UiText".to_string(),
-        property: "text".to_string(),
-    }
-}
-
 fn add_binding_for_selection(
     selected: &[ae_ecs::Entity],
     bindings: &mut UiBindingEditorState,
@@ -142,7 +140,7 @@ fn add_binding_for_selection(
                 drafts.bind_view_model.text().trim(),
                 drafts.bind_source_path.text().trim(),
                 UiBindingMode::OneWay,
-                default_text_binding_target(entity),
+                bindings.target_preset.build_target(entity),
                 UiConverterPreset::None,
             )
             .ok()
@@ -225,6 +223,15 @@ pub(super) fn emit_data_tokens_controls(
             .tooltip("Cycle converter chain preset"),
     )
     .on_click(|| cycle_selected_binding_converter(bindings, notifier));
+    bar.add(
+        ToolbarButton::from_args(format_args!("Tgt: {}", bindings.target_preset.label()))
+            .tag(UI_DESIGNER_TAG_BIND_TARGET)
+            .tooltip("Cycle target widget and property for new bindings"),
+    )
+    .on_click(|| {
+        bindings.cycle_target_preset();
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
     bar.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
     bar.add(
         ToolbarButton::from_args(format_args!(
@@ -281,6 +288,13 @@ const ASSET_IO_PAIRS: &[AssetIoPairSpec] = &[
         load_label: "L.Loc",
         load_tag: UI_DESIGNER_TAG_LOC_LOAD,
         kind: UiDesignerAssetKind::Locale,
+    },
+    AssetIoPairSpec {
+        save_label: "S.Bnd",
+        save_tag: UI_DESIGNER_TAG_BIND_SAVE,
+        load_label: "L.Bnd",
+        load_tag: UI_DESIGNER_TAG_BIND_LOAD,
+        kind: UiDesignerAssetKind::Binding,
     },
 ];
 

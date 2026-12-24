@@ -106,6 +106,88 @@ fn guide_text_for(has_action: bool) -> &'static str {
 /// Builds the Play Mode HUD overlay (reticle canvas, quick control badge, in-game UI, and pause menu).
 ///
 /// Constructed entirely using declarative [`UiScope`] expressions with zero imperative `let` statements.
+#[must_use]
+fn pause_backdrop_style(viewport_rect: Rect) -> Style {
+    Style::new()
+        .position_absolute()
+        .left(0.0)
+        .top(0.0)
+        .width(viewport_rect.width)
+        .height(viewport_rect.height)
+        .background(Color::rgba(0.04, 0.05, 0.08, 0.70))
+}
+
+#[must_use]
+fn pause_card_style(viewport_rect: Rect) -> Style {
+    Style::new()
+        .position_absolute()
+        .left((viewport_rect.width - 320.0) * 0.5)
+        .top((viewport_rect.height - 200.0) * 0.5)
+        .flex_col()
+        .align_items(AlignItems::Center)
+        .padding_insets(Insets::new(24.0, 20.0, 20.0, 20.0))
+        .gap(10.0)
+        .width(320.0)
+        .height(200.0)
+        .background(Color::rgba(0.09, 0.11, 0.15, 0.96))
+        .border(1.5, Color::rgba(0.0, 0.80, 1.0, 0.60))
+        .border_radius(8.0)
+}
+
+#[must_use]
+fn pause_btn_style(primary: bool) -> Style {
+    Style::new()
+        .width(240.0)
+        .height(34.0)
+        .background(if primary {
+            Color::rgba(0.08, 0.42, 0.60, 0.95)
+        } else {
+            Color::rgba(0.22, 0.14, 0.16, 0.95)
+        })
+        .border(1.0, Color::rgba(0.35, 0.55, 0.72, 0.65))
+        .border_radius(5.0)
+        .align_items(AlignItems::Center)
+        .justify_content(JustifyContent::Center)
+}
+
+fn build_editor_pause_card(card: &mut UiScope<'_>, action_bus: &mut ActionBus<EngineUiAction>) {
+    card.label_with_width(
+        "Game Paused",
+        240.0,
+        16.0,
+        Color::rgba(0.95, 0.97, 1.0, 1.0),
+        TextAlign::Center,
+    );
+    card.add(
+        Button::new("▶  Resume")
+            .tag(TAG_PLAY_RESUME)
+            .style(pause_btn_style(true)),
+    )
+    .on_click(|| action_bus.emit(EngineUiAction::ResumeGame));
+    card.add(
+        Button::new("⏹  Exit to Editor")
+            .tag(TAG_PLAY_EXIT)
+            .style(pause_btn_style(false)),
+    )
+    .on_click(|| action_bus.emit(EngineUiAction::ChangeMode(EngineMode::Edit)));
+}
+
+fn build_editor_pause_overlay(
+    scope: &mut UiScope<'_>,
+    viewport_rect: Rect,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    scope.container_named(
+        "PlayPauseBackdrop",
+        pause_backdrop_style(viewport_rect),
+        |bg| {
+            bg.container_named("PlayPauseCard", pause_card_style(viewport_rect), |card| {
+                build_editor_pause_card(card, action_bus);
+            });
+        },
+    );
+}
+
 pub fn build_play_hud(
     scope: &mut UiScope<'_>,
     world: &World,
@@ -115,13 +197,7 @@ pub fn build_play_hud(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     if world_is_paused(world) {
-        ae_ui::build_in_game_pause_menu(scope, viewport_rect, "⏹  Exit to Editor");
-        if scope.is_tag_clicked(TAG_PLAY_RESUME) {
-            action_bus.emit(EngineUiAction::ResumeGame);
-        }
-        if scope.is_tag_clicked(TAG_PLAY_EXIT) {
-            action_bus.emit(EngineUiAction::ChangeMode(EngineMode::Edit));
-        }
+        build_editor_pause_overlay(scope, viewport_rect, action_bus);
         return;
     }
 

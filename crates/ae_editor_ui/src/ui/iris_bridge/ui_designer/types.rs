@@ -132,6 +132,8 @@ pub enum UiDesignerAssetKind {
     Style,
     /// `.aeuiloc` localization string table.
     Locale,
+    /// `.aeuibind` MVVM binding rules table.
+    Binding,
     /// `.aeuitemplate` typed UI prefab template.
     Template,
     /// `.aeuiflow` screen-flow navigation graph.
@@ -189,6 +191,7 @@ impl UiDesignerAssetKind {
             Self::Theme => "aeuitheme",
             Self::Style => "aeuistyle",
             Self::Locale => "aeuiloc",
+            Self::Binding => "aeuibind",
             Self::Template => "aeuitemplate",
             Self::Flow => "aeuiflow",
         }
@@ -204,6 +207,7 @@ impl UiDesignerAssetKind {
             Self::Theme => "Aeon UI Theme (*.aeuitheme)",
             Self::Style => "Aeon UI Style (*.aeuistyle)",
             Self::Locale => "Aeon UI Locale (*.aeuiloc)",
+            Self::Binding => "Aeon UI Bindings (*.aeuibind)",
             Self::Template => "Aeon UI Template (*.aeuitemplate)",
             Self::Flow => "Aeon UI Screen Flow (*.aeuiflow)",
         }
@@ -294,6 +298,8 @@ pub struct UiDesignerDraftInputs {
     pub override_prop_name: TextInputState,
     /// Editable template property override value input.
     pub override_prop_value: TextInputState,
+    /// Selected component index inside the template root node for overrides.
+    pub override_comp_idx: usize,
     /// Editable primary text payload for the selected `.aeuiaction` action.
     pub action_param_text: TextInputState,
     /// Editable `.aeuitheme` design token key input.

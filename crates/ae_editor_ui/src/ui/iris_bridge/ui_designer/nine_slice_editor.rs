@@ -14,8 +14,7 @@ use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{UiImage, UiRect, UiSliceMode};
 use ae_uidesign::{
-    NineSliceDragState, NineSliceEdge, apply_nine_slice_edge_drag, clamp_nine_slice_border,
-    nine_slice_line_positions,
+    NineSliceDragState, NineSliceEdge, clamp_nine_slice_border, nine_slice_line_positions,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -92,19 +91,15 @@ fn handle_edge_drag(edge: NineSliceEdge, total_delta: Point, ctx: &mut NineSlice
             entity: ctx.entity,
             edge,
             initial_image: ctx.current_image,
+            latest_image: ctx.current_image,
             texture_size: ctx.texture_size,
         });
     }
-    ctx.drag_state.iter().for_each(|drag| {
+    ctx.drag_state.iter_mut().for_each(|drag| {
         ctx.action_bus.emit(EngineUiAction::modify_component(
             drag.entity,
             "UiImage",
-            &apply_nine_slice_edge_drag(
-                &drag.initial_image,
-                edge,
-                edge_drag_delta(edge, total_delta),
-                drag.texture_size,
-            ),
+            &drag.compute_and_track(edge, edge_drag_delta(edge, total_delta)),
         ));
     });
     ctx.notifier.tag_redraw(PanelId::UiDesigner);
@@ -116,7 +111,7 @@ fn commit_edge_drag(ctx: &mut NineSliceEmitCtx<'_>) {
             drag.entity,
             "UiImage",
             &drag.initial_image,
-            &ctx.current_image,
+            &drag.latest_image,
         ));
         ctx.notifier.tag_redraw(PanelId::UiDesigner);
     });

@@ -142,25 +142,25 @@ fn find_matching_template<'a>(
         .find(|entry| entry.asset.asset_guid == link.template_asset)
 }
 
-fn resolve_override_component(asset: &ae_ui::reactive::UiTemplateAsset) -> &str {
+fn resolve_override_component(asset: &ae_ui::reactive::UiTemplateAsset, comp_idx: usize) -> &str {
     asset
         .nodes
         .iter()
         .find(|n| n.guid == asset.root_node_guid)
-        .and_then(|n| n.components.keys().next().map(String::as_str))
-        .unwrap_or("UiText")
+        .filter(|n| !n.components.is_empty())
+        .and_then(|n| n.components.keys().nth(comp_idx % n.components.len()))
+        .map_or("UiText", String::as_str)
 }
 
 fn apply_override_commit(
     entity: ae_ecs::Entity,
     template: &ae_uidesign::UiTemplateCatalogEntry,
     old_link: &UiPrefabInstanceLink,
-    prop_name: &str,
-    prop_val: &str,
+    drafts: &UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    if prop_name.trim().is_empty() {
+    if drafts.override_prop_name.text().trim().is_empty() {
         return;
     }
     Some(old_link.clone()).into_iter().for_each(|mut updated| {
@@ -168,9 +168,9 @@ fn apply_override_commit(
             &template.asset,
             &mut updated,
             template.asset.root_node_guid,
-            resolve_override_component(&template.asset),
-            prop_name.trim(),
-            &UiPropertyValue::Text(prop_val.to_string()),
+            resolve_override_component(&template.asset, drafts.override_comp_idx),
+            drafts.override_prop_name.text().trim(),
+            &UiPropertyValue::Text(drafts.override_prop_value.text().to_string()),
         )
         .ok()
         .into_iter()
@@ -213,15 +213,26 @@ fn emit_override_form(
 ) {
     pane.row(|r| {
         r.add(
+            ToolbarButton::from_args(format_args!(
+                "{}",
+                resolve_override_component(&entry.asset, drafts.override_comp_idx)
+            ))
+            .tooltip("Cycle target template root component for overrides"),
+        )
+        .on_click(|| {
+            drafts.override_comp_idx = drafts.override_comp_idx.wrapping_add(1);
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+        r.add(
             TextInputField::new(&mut drafts.override_prop_name)
                 .placeholder("field")
-                .width(82.0)
+                .width(68.0)
                 .tag(UI_DESIGNER_TAG_OV_PROP_INPUT),
         );
         r.add(
             TextInputField::new(&mut drafts.override_prop_value)
                 .placeholder("override")
-                .width(82.0)
+                .width(68.0)
                 .tag(UI_DESIGNER_TAG_OV_VAL_INPUT),
         );
         r.add(
@@ -229,17 +240,7 @@ fn emit_override_form(
                 .tag(UI_DESIGNER_TAG_OV_APPLY_BTN)
                 .tooltip("Compute and preserve template instance override diff with Undo"),
         )
-        .on_click(|| {
-            apply_override_commit(
-                entity,
-                entry,
-                link,
-                drafts.override_prop_name.text(),
-                drafts.override_prop_value.text(),
-                action_bus,
-                notifier,
-            )
-        });
+        .on_click(|| apply_override_commit(entity, entry, link, drafts, action_bus, notifier));
     });
 }
 
