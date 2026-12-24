@@ -26,10 +26,11 @@ pub use animation::{
 };
 pub use binding::{
     BindingDiagnostic, BindingDiagnosticKind, BindingDiagnosticSeverity, MAX_PROPAGATION_PASSES,
-    UiBinding, UiBindingEngine, UiBindingError, UiBindingExpr, UiBindingMode, UiBindingStepReport,
-    UiBindingTarget, UiCollectionDelta, UiConverterChain, UiObservableCollection, UiObservableItem,
-    UiPathSegment, UiPropertyPath, UiValueConverter, UiViewModel, UiViewModelValue,
-    UiViewModelWriteOutcome,
+    UiBinding, UiBindingAsset, UiBindingAssetRow, UiBindingEngine, UiBindingError, UiBindingExpr,
+    UiBindingMode, UiBindingStepReport, UiBindingTarget, UiCollectionDelta, UiConverterChain,
+    UiObservableCollection, UiObservableItem, UiPathSegment, UiPropertyPath, UiValueConverter,
+    UiViewModel, UiViewModelValue, UiViewModelWriteOutcome, binding_mode_from_str,
+    binding_mode_label,
 };
 pub use draw_stream::{
     ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,

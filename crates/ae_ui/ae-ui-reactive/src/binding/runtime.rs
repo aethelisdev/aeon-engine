@@ -194,6 +194,27 @@ impl UiBindingEngine {
         self.bindings.len() != before
     }
 
+    /// Borrows all registered binding rules.
+    #[must_use]
+    pub fn bindings(&self) -> &[UiBinding] {
+        &self.bindings
+    }
+
+    /// Removes all registered binding rules while preserving registered ViewModels.
+    pub fn clear_bindings(&mut self) {
+        self.bindings.clear();
+    }
+
+    /// Updates whether the binding identified by `binding_id` participates in evaluation.
+    pub fn set_binding_enabled(&mut self, binding_id: u64, enabled: bool) -> bool {
+        if let Some(binding) = self.bindings.iter_mut().find(|b| b.id == binding_id) {
+            binding.enabled = enabled;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Returns accumulated diagnostic warnings and errors.
     #[must_use]
     pub fn diagnostics(&self) -> &[BindingDiagnostic] {
