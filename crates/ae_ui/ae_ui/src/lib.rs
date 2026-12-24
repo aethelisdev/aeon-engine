@@ -87,7 +87,7 @@ pub mod prelude {
         UiSwitchScanMode, UiSwitchScanner, UiTextEditState, UiTextMeasurer, UiTtsBackend,
         UiVirtualListController, UiWidget, UiWidgetContext, UiWidgetRegistry, UiWritingMode,
         classify_emoji_runs, compute_break_opportunities, layout_ruby_pair, layout_vertical_text,
-        wrap_text_uax14,
+        parse_guid_u128, wrap_text_uax14,
     };
     pub use ae_ui_flow::{
         LocalPlayerId, UiActionEvent, UiActionGraphAsset, UiActionGraphExecutor, UiActionRouter,
