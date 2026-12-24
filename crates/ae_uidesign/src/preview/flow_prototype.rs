@@ -25,6 +25,10 @@ pub struct UiFlowPrototypeState {
     pub active: bool,
     /// Flow asset graph driving prototype screens and clickable routes.
     pub flow: UiFlowAsset,
+    /// All workspace `.aeuiflow` assets discovered during catalog scanning (`(label, asset)`).
+    pub catalog: Vec<(String, UiFlowAsset)>,
+    /// Selected index inside [`Self::catalog`].
+    pub active_catalog_idx: usize,
     controller: Option<UiScreenFlowController>,
     /// Result of the latest navigation action executed in prototype mode.
     pub last_outcome: Option<UiFlowOpOutcome>,
@@ -47,6 +51,8 @@ impl UiFlowPrototypeState {
         Self {
             active: false,
             flow,
+            catalog: Vec::new(),
+            active_catalog_idx: 0,
             controller: None,
             last_outcome: None,
             recent_events: Vec::new(),
@@ -92,6 +98,27 @@ impl UiFlowPrototypeState {
             self.recent_events.clear();
             self.last_outcome = Some(UiFlowOpOutcome::Executed);
         }
+        Ok(())
+    }
+
+    /// Replaces [`Self::catalog`] with all discovered workspace flows and activates index `0`
+    /// when non-empty.
+    pub fn set_catalog(&mut self, flows: Vec<(String, UiFlowAsset)>) {
+        self.catalog = flows;
+        self.active_catalog_idx = 0;
+        if let Some((_, first)) = self.catalog.first() {
+            let _ = self.set_flow_asset(first.clone());
+        }
+    }
+
+    /// Activates the cataloged `.aeuiflow` entry at `idx` when valid.
+    pub fn select_catalog_index(&mut self, idx: usize) -> Result<(), UiFlowError> {
+        let Some((_, asset)) = self.catalog.get(idx) else {
+            return Ok(());
+        };
+        let cloned = asset.clone();
+        self.set_flow_asset(cloned)?;
+        self.active_catalog_idx = idx;
         Ok(())
     }
 

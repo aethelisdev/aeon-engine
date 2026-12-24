@@ -132,6 +132,8 @@ pub struct UiDesignerState {
     pub usage_scan_summary: Option<UiUsageScanSummary>,
     /// Active filter controlling which Usage Scanner entries are listed.
     pub usage_filter: UiUsageFilterMode,
+    /// Zero-based page index inside the paginated Usage Scanner report.
+    pub usage_page: usize,
     /// Whether the right-hand Template Catalog & Flow Prototype side pane is visible.
     pub show_prototype_pane: bool,
     /// Whether the right-hand text UI asset diff preview pane is visible.
@@ -212,6 +214,7 @@ impl Default for UiDesignerState {
             flow_prototype: UiFlowPrototypeState::default(),
             usage_scan_summary: None,
             usage_filter: UiUsageFilterMode::All,
+            usage_page: 0,
             show_prototype_pane: false,
             show_diff_pane: false,
             asset_diff_preview: UiTextDiffReport::default(),
