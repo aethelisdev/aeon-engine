@@ -118,7 +118,7 @@ fn sanitize_file_stem(raw: &str) -> String {
 /// Spawns every node in `tree` into `world` preserving hierarchy, `EntityGuid`, `UiSlot`, and
 /// reflected widget properties. Returns all newly spawned entities in deterministic order.
 pub(crate) fn spawn_ui_tree_into_world(world: &mut World, tree: &UiTreeAsset) -> Vec<Entity> {
-    let registry = ae_ui::default_ui_widget_registry();
+    let registry = ae_app::simulation_host::ui::app_ui_widget_registry();
     let mut guid_to_entity: BTreeMap<EntityGuid, Entity> = BTreeMap::new();
     let mut spawned = Vec::with_capacity(tree.nodes.len());
 

@@ -281,7 +281,7 @@ pub(crate) fn apply_anim_preview_with_undo(engine: &mut EditorSession) -> usize 
         .anim_editor
         .apply_preview_to_world_with_registry(
             &mut engine.core.world,
-            ae_ui::default_ui_widget_registry(),
+            &engine.sim.ui_runtime.widget_registry,
         );
     if updated == 0 {
         return 0;
@@ -384,7 +384,7 @@ pub(crate) fn step_ui_anim_preview(engine: &mut EditorSession, dt_sec: f32) {
         .anim_editor
         .apply_preview_to_world_with_registry(
             &mut engine.core.world,
-            ae_ui::default_ui_widget_registry(),
+            &engine.sim.ui_runtime.widget_registry,
         );
     engine.ui.tag_panel_redraw(PanelId::UiDesigner);
 }
@@ -464,7 +464,7 @@ pub(crate) fn handle_ui_designer_action(
             let before_bytes = comp_reg
                 .get_by_name(widget_type)
                 .and_then(|h| h.capture(&engine.core.world, entity));
-            let res = ae_ui::default_ui_widget_registry().set_prop(
+            let res = engine.sim.ui_runtime.widget_registry.set_prop(
                 &mut engine.core.world,
                 entity,
                 widget_type,

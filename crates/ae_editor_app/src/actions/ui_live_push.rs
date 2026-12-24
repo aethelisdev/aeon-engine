@@ -74,7 +74,7 @@ pub(crate) fn push_ui_state_to_transport(
 }
 
 /// Captures the first [`UiCanvas`] hierarchy inside `world` into a portable [`UiTreeAsset`]
-/// using reflected widget properties from [`ae_ui::default_ui_widget_registry`].
+/// using reflected widget properties from [`ae_app::simulation_host::ui::app_ui_widget_registry`].
 #[must_use]
 pub(crate) fn snapshot_primary_canvas_tree(world: &World) -> Option<UiTreeAsset> {
     let mut canvases: Vec<Entity> = world
@@ -96,7 +96,7 @@ pub(crate) fn snapshot_primary_canvas_tree(world: &World) -> Option<UiTreeAsset>
         .map(|ent| (ent, stable_entity_guid(world, ent)))
         .collect();
 
-    let registry = ae_ui::default_ui_widget_registry();
+    let registry = ae_app::simulation_host::ui::app_ui_widget_registry();
     let registered_types = registry.registered_types();
     let mut nodes = Vec::with_capacity(ordered.len());
 
@@ -204,6 +204,17 @@ mod tests {
                 ..UiText::default()
             },
         ));
+        let _badge = world.spawn((
+            Parent(canvas),
+            UiElement::default(),
+            EntityGuid(0x8888),
+            Name("Badge".to_owned()),
+            ae_app::simulation_host::ui::HudBadgeWidget {
+                label: "LIVE".to_owned(),
+                count: 9,
+                ..ae_app::simulation_host::ui::HudBadgeWidget::default()
+            },
+        ));
 
         let designer = UiDesignerState::default();
         let mut transport = TcpLivePushTransport::new(addr);
@@ -218,7 +229,49 @@ mod tests {
         assert_eq!(frames[1].virtual_path, "Content/ui/live.aeuistyle");
         assert_eq!(frames[2].virtual_path, "Content/ui/live.aeuitree");
         assert!(frames[2].body_json.contains("42"));
-        assert!(UiTreeAsset::from_json_str(&frames[2].body_json).is_ok());
+        assert!(frames[2].body_json.contains("\"HudBadge\""));
+        assert!(frames[2].body_json.contains("\"LIVE\""));
+        let round_trip_tree =
+            UiTreeAsset::from_json_str(&frames[2].body_json).expect("valid tree json");
+        let mut spawned_world = World::new();
+        let spawned = crate::actions::ui_import_export::spawn_ui_tree_into_world(
+            &mut spawned_world,
+            &round_trip_tree,
+        );
+        let spawned_badge = spawned
+            .iter()
+            .copied()
+            .find_map(|ent| {
+                spawned_world
+                    .get_cloned::<ae_app::simulation_host::ui::HudBadgeWidget>(ent)
+                    .ok()
+            })
+            .expect("HudBadgeWidget round-tripped via app_ui_widget_registry");
+        assert_eq!(spawned_badge.label, "LIVE");
+        assert_eq!(spawned_badge.count, 9);
+
+        // Shared app registry supports reading and writing HudBadge (Designer/Inspector SSOT).
+        let shared = ae_app::simulation_host::ui::app_ui_widget_registry();
+        let badge_ent = spawned
+            .into_iter()
+            .find(|&e| spawned_world.has::<ae_app::simulation_host::ui::HudBadgeWidget>(e))
+            .expect("badge entity");
+        assert!(matches!(
+            shared.set_prop(
+                &mut spawned_world,
+                badge_ent,
+                "HudBadge",
+                "count",
+                ae_ui::core::reflection::UiPropertyValue::Int(12),
+            ),
+            Ok(ae_ui::core::reflection::UiPropWriteOutcome::Changed { .. })
+        ));
+        assert_eq!(
+            shared
+                .get_prop(&spawned_world, badge_ent, "HudBadge", "count")
+                .expect("get HudBadge count"),
+            ae_ui::core::reflection::UiPropertyValue::Int(12)
+        );
 
         // Negative case: disconnected closed port surfaces error without panicking.
         let mut bad_transport = TcpLivePushTransport::new(addr);
