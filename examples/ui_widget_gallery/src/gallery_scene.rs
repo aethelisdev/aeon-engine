@@ -76,6 +76,7 @@ fn push_text_run(stream: &mut ResolvedUiDrawStream, spec: TextRunSpec<'_>) {
             glyph_alphas: Vec::new(),
             inline_icons: Vec::new(),
             effects: UiTextEffects::default(),
+            links: Vec::new(),
         },
     });
 }
