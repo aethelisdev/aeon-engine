@@ -99,7 +99,10 @@ pub use simulation_host::{
     sync_world_transforms_and_physics,
 };
 #[cfg(feature = "ui")]
-pub use ui_a11y::{HIGH_CONTRAST_THEME_ID, UiAccessibilityHost, resolve_theme_for_accessibility};
+pub use ui_a11y::{
+    HIGH_CONTRAST_THEME_ID, UiAccessibilityHost, apply_a11y_action_event,
+    apply_a11y_action_requests, resolve_theme_for_accessibility,
+};
 #[cfg(feature = "ui")]
 pub use ui_hit_masks::{
     HitMaskLoadReport, LOCALE_OVERRIDES_VIRTUAL_PATH, STATIC_UI_ATLAS_MANIFEST_PATH,

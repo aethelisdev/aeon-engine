@@ -118,7 +118,41 @@ pub fn step_navigation_and_action_router(
         }
     }
 
-    if input.is_key_just_pressed(KeyCode::Tab) && runtime.interaction.active_text_entity.is_none() {
+    let handled_switch_access =
+        if pass.is_switch_access_enabled() && runtime.interaction.active_text_entity.is_none() {
+            let switch_prev = input.is_action_just_pressed("UiSwitchPrev")
+                || input.is_action_just_pressed("ui_switch_prev")
+                || (input.is_key_just_pressed(KeyCode::Tab) && input.is_shift_pressed());
+            let switch_next = input.is_action_just_pressed("UiSwitchNext")
+                || input.is_action_just_pressed("ui_switch_next")
+                || (input.is_key_just_pressed(KeyCode::Tab) && !input.is_shift_pressed());
+            if switch_prev || switch_next {
+                let stepped = if switch_prev {
+                    pass.step_switch_access_prev()
+                } else {
+                    pass.step_switch_access_next()
+                };
+                if let Some(target) = stepped {
+                    let _ = runtime.focus.set_focus(
+                        LocalPlayerId(0),
+                        Some(target),
+                        world,
+                        &runtime.layout,
+                        &runtime.layers,
+                    );
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+    if !handled_switch_access
+        && input.is_key_just_pressed(KeyCode::Tab)
+        && runtime.interaction.active_text_entity.is_none()
+    {
         let (shoulder, logical_act) = if input.is_shift_pressed() {
             (UiShoulderDirection::Prev, UiLogicalAction::TabPrev)
         } else {
@@ -402,4 +436,101 @@ fn check_any_enabled(world: &World, ent: ae_ecs::Entity) -> bool {
         ae_plugin_api::UiTable,
     );
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_input::ElementState;
+    use ae_plugin_api::{Parent, UiAnchor, UiButton, UiCanvas, UiPanel};
+
+    #[test]
+    fn switch_access_tab_and_shift_tab_step_interactive_targets_without_double_stepping() {
+        let Some((device, queue)) = crate::ui_a11y::tests::try_headless_gpu() else {
+            return;
+        };
+        let target_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("switch_access_test_target"),
+            size: wgpu::Extent3d {
+                width: 128,
+                height: 128,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let color_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut pass = ae_ui::UnifiedRuntimeUiPass::new(&device, &queue);
+        let mut world = World::new();
+        let mut runtime = UiRuntimeState::new();
+
+        // Empty world / no interactive targets stays safely None.
+        pass.set_switch_access_enabled(true);
+        let mut input = InputManager::new();
+        input.process_key_event(KeyCode::Tab, ElementState::Pressed);
+        step_navigation_and_action_router(&mut world, &mut runtime, &mut pass, &input, 0.016);
+        assert_eq!(pass.switch_access_active_entity(), None);
+        assert_eq!(runtime.focus.focused_entity(LocalPlayerId(0)), None);
+
+        let canvas = world.spawn((
+            UiCanvas::default(),
+            UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+        ));
+        let _passive_panel = world.spawn((
+            Parent(canvas),
+            UiElement::new(UiAnchor::TopLeft, [4.0, 4.0], [100.0, 20.0]),
+            UiPanel::default(),
+        ));
+        let btn_a = world.spawn((
+            Parent(canvas),
+            UiElement::new(UiAnchor::TopLeft, [8.0, 32.0], [60.0, 24.0]),
+            UiButton::new("First"),
+        ));
+        let btn_b = world.spawn((
+            Parent(canvas),
+            UiElement::new(UiAnchor::TopLeft, [8.0, 64.0], [60.0, 24.0]),
+            UiButton::new("Second"),
+        ));
+        runtime.ensure_layout_solved(&world);
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let _ = pass.render_world(
+            &device,
+            &queue,
+            &mut enc,
+            &world,
+            ae_ui::RuntimeUiRenderTarget {
+                color_view: &color_view,
+                color_texture: Some(&target_tex),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
+                target_size: [128, 128],
+                logical_size: [128.0, 128.0],
+                scale_factor: 1.0,
+                quality_tier: ae_ui::core::UiQualityTier::High,
+                hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
+            },
+        );
+        assert_eq!(pass.switch_scanner_mut().target_count(), 2);
+
+        // Initial target is btn_a; Tab advances once to btn_b (not double-stepped).
+        let mut tab_input = InputManager::new();
+        tab_input.process_key_event(KeyCode::Tab, ElementState::Pressed);
+        step_navigation_and_action_router(&mut world, &mut runtime, &mut pass, &tab_input, 0.016);
+        assert_eq!(pass.switch_access_active_entity(), Some(btn_b));
+        assert_eq!(runtime.focus.focused_entity(LocalPlayerId(0)), Some(btn_b));
+
+        // Shift+Tab moves back to btn_a.
+        let mut shift_tab = InputManager::new();
+        shift_tab.process_key_event(KeyCode::ShiftLeft, ElementState::Pressed);
+        shift_tab.process_key_event(KeyCode::Tab, ElementState::Pressed);
+        step_navigation_and_action_router(&mut world, &mut runtime, &mut pass, &shift_tab, 0.016);
+        assert_eq!(pass.switch_access_active_entity(), Some(btn_a));
+        assert_eq!(runtime.focus.focused_entity(LocalPlayerId(0)), Some(btn_a));
+    }
 }

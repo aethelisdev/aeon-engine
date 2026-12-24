@@ -349,6 +349,7 @@ dependencies = [
  "arboard",
  "cgmath",
  "log",
+ "pollster 1.0.1",
  "rayon",
  "serde",
  "serde_json",

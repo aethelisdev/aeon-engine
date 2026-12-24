@@ -82,4 +82,5 @@ serde_json = { workspace = true, optional = true }
 wgpu = { version = "30.0.2", optional = true }
 
 [dev-dependencies]
+pollster = { workspace = true }
 wat = "1.262.0"

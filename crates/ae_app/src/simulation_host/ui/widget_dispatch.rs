@@ -371,7 +371,11 @@ pub(crate) fn forward_action_events(
     }
 }
 
-fn emit_atomic_value_changed(world: &World, runtime: &mut UiRuntimeState, entity: Entity) {
+pub(crate) fn emit_atomic_value_changed(
+    world: &World,
+    runtime: &mut UiRuntimeState,
+    entity: Entity,
+) {
     #[cfg(not(feature = "scripting"))]
     let _ = (world, runtime, entity);
     #[cfg(feature = "scripting")]
