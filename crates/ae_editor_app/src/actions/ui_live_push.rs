@@ -377,4 +377,87 @@ mod tests {
             push_ui_state_to_transport(&mut bad_transport, &mut rev, &designer, &world).is_err()
         );
     }
+
+    #[test]
+    fn scan_vfs_templates_and_flows_catalogs_multiple_flow_assets() {
+        use ae_ui::flow::{
+            UiFlowAsset, UiFlowNavMode, UiFlowRoute, UiFlowTransitionSpec, UiLayerKind,
+            UiScreenDescriptor,
+        };
+        use std::collections::BTreeMap;
+
+        struct MemVfs(BTreeMap<String, Vec<u8>>);
+        impl ae_world::VfsProvider for MemVfs {
+            fn exists(&self, path: &str) -> bool {
+                self.0.contains_key(path)
+            }
+            fn read_bytes(&self, path: &str) -> ae_world::WorldResult<Vec<u8>> {
+                self.0
+                    .get(path)
+                    .cloned()
+                    .ok_or_else(|| ae_world::WorldIoError::EntryNotFound(path.to_owned()))
+            }
+            fn read_aligned_bytes(
+                &self,
+                path: &str,
+            ) -> ae_world::WorldResult<ae_world::AlignedBuffer> {
+                let bytes = self.read_bytes(path)?;
+                Ok(ae_world::AlignedBuffer::from_slice(&bytes))
+            }
+            fn list_entries(&self) -> Vec<String> {
+                self.0.keys().cloned().collect()
+            }
+        }
+
+        let make_flow = |screen_id: &str| -> String {
+            UiFlowAsset::new(
+                screen_id,
+                vec![UiScreenDescriptor::new(screen_id, UiLayerKind::Menu)],
+                vec![UiFlowRoute {
+                    trigger: "self".to_owned(),
+                    from_screen: screen_id.to_owned(),
+                    to_screen: screen_id.to_owned(),
+                    mode: UiFlowNavMode::Replace,
+                    transition: Some(UiFlowTransitionSpec::default()),
+                }],
+            )
+            .to_json()
+            .expect("serialize flow")
+        };
+
+        let mut files = BTreeMap::new();
+        files.insert(
+            "ui/alpha.aeuiflow".to_owned(),
+            make_flow("menu_a").into_bytes(),
+        );
+        files.insert(
+            "ui/beta.aeuiflow".to_owned(),
+            make_flow("menu_b").into_bytes(),
+        );
+        files.insert("ui/corrupt.aeuiflow".to_owned(), b"{not-json".to_vec());
+        let vfs = MemVfs(files);
+
+        let mut runtime = ae_app::simulation_host::ui::UiRuntimeState::new();
+        let mut designer = ae_uidesign::UiDesignerState::default();
+        let (tpl_count, flow_count) = crate::actions::ui_designer::scan_vfs_templates_and_flows(
+            Some(&vfs),
+            &mut runtime,
+            &mut designer,
+        );
+        assert_eq!(tpl_count, 0);
+        assert_eq!(flow_count, 2);
+        assert_eq!(designer.flow_prototype.catalog.len(), 2);
+        assert_eq!(designer.flow_prototype.flow.initial_screen, "menu_a");
+        designer
+            .flow_prototype
+            .select_catalog_index(1)
+            .expect("select beta flow");
+        assert_eq!(designer.flow_prototype.flow.initial_screen, "menu_b");
+        // Negative / boundary case: out-of-range catalog index leaves active flow unchanged.
+        designer
+            .flow_prototype
+            .select_catalog_index(99)
+            .expect("safe no-op");
+        assert_eq!(designer.flow_prototype.flow.initial_screen, "menu_b");
+    }
 }

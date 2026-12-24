@@ -558,7 +558,7 @@ pub(crate) fn scan_vfs_templates_and_flows(
         }
     }
     let mut templates = Vec::new();
-    let mut first_flow = None;
+    let mut flows = Vec::new();
     for (rel, raw) in disk_entries {
         if rel.ends_with(".aeuitemplate") {
             let parsed = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
@@ -576,7 +576,7 @@ pub(crate) fn scan_vfs_templates_and_flows(
                 }
                 Err(err) => log::warn!("Skipping invalid .aeuitemplate '{rel}': {err}"),
             }
-        } else if rel.ends_with(".aeuiflow") && first_flow.is_none() {
+        } else if rel.ends_with(".aeuiflow") {
             let parsed = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
                 &raw,
                 Some(ae_plugin_api::UiAssetKind::Flow),
@@ -584,7 +584,14 @@ pub(crate) fn scan_vfs_templates_and_flows(
             .map_err(|e| e.to_string())
             .and_then(|u| ae_ui::flow::UiFlowAsset::from_json(&u).map_err(|e| e.to_string()));
             match parsed {
-                Ok(flow) => first_flow = Some(flow),
+                Ok(flow) => {
+                    let label = std::path::Path::new(&rel)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(&rel)
+                        .to_owned();
+                    flows.push((label, flow));
+                }
                 Err(err) => log::warn!("Skipping invalid .aeuiflow '{rel}': {err}"),
             }
         }
@@ -597,9 +604,9 @@ pub(crate) fn scan_vfs_templates_and_flows(
         }
         designer.template_catalog = catalog;
     }
-    let flow_count = usize::from(first_flow.is_some());
-    if let Some(flow) = first_flow {
-        designer.flow_prototype = ae_uidesign::UiFlowPrototypeState::new(flow);
+    let flow_count = flows.len();
+    if flow_count > 0 {
+        designer.flow_prototype.set_catalog(flows);
     }
     (tpl_count, flow_count)
 }
