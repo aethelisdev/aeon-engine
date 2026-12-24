@@ -28,9 +28,9 @@ pub use design_import::{
     stable_design_id, write_imported_design_bundle,
 };
 pub use io::{
-    UiTreeAsset, discover_ui_assets, load_ui_locale_table, load_ui_style_sheet, load_ui_template,
-    load_ui_theme, load_ui_tree, save_ui_locale_table, save_ui_style_sheet, save_ui_template,
-    save_ui_theme, save_ui_tree,
+    UiTreeAsset, discover_ui_assets, load_ui_bindings, load_ui_locale_table, load_ui_style_sheet,
+    load_ui_template, load_ui_theme, load_ui_tree, save_ui_bindings, save_ui_locale_table,
+    save_ui_style_sheet, save_ui_template, save_ui_theme, save_ui_tree,
 };
 pub use loc_pipeline::{
     LocaleExchangeFormat, export_locale_csv, export_locale_po, export_locale_xliff,

@@ -54,6 +54,8 @@ pub enum ImportAssetKind {
     UiStyle,
     /// Versioned `.aeuiloc` localization string table (`aeuiloc`).
     UiLocale,
+    /// Versioned `.aeuibind` MVVM data binding table (`aeuibind`).
+    UiBinding,
 }
 
 #[inline]
@@ -122,6 +124,8 @@ impl ImportAssetKind {
             Some(Self::UiStyle)
         } else if ext.eq_ignore_ascii_case("aeuiloc") {
             Some(Self::UiLocale)
+        } else if ext.eq_ignore_ascii_case("aeuibind") {
+            Some(Self::UiBinding)
         } else {
             None
         }

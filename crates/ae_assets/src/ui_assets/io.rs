@@ -7,7 +7,9 @@
 
 use ae_plugin_api::{AssetGuid, EntityGuid, UiAssetHeader, UiAssetKind};
 use ae_ui_reactive::template::UiTemplateNodeSnapshot;
-use ae_ui_reactive::{UiLocaleAsset, UiStyleSheetAsset, UiTemplateAsset, UiThemeAsset};
+use ae_ui_reactive::{
+    UiBindingAsset, UiLocaleAsset, UiStyleSheetAsset, UiTemplateAsset, UiThemeAsset,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
@@ -195,6 +197,21 @@ pub fn save_ui_template(path: &Path, asset: &UiTemplateAsset) -> Result<(), Stri
     write_text_asset(path, UiAssetKind::Template, &json)
 }
 
+/// Loads and validates a `.aeuibind` MVVM binding table asset from `path`.
+pub fn load_ui_bindings(path: &Path) -> Result<UiBindingAsset, String> {
+    let raw = read_migrated_text_asset(path, UiAssetKind::Binding)?;
+    UiBindingAsset::from_json_str(&raw)
+        .map_err(|err| format!("Invalid .aeuibind '{}': {err}", path.display()))
+}
+
+/// Validates and saves a `.aeuibind` MVVM binding table asset to `path`.
+pub fn save_ui_bindings(path: &Path, asset: &UiBindingAsset) -> Result<(), String> {
+    let json = asset
+        .to_pretty_json()
+        .map_err(|err| format!("Invalid .aeuibind '{}': {err}", path.display()))?;
+    write_text_asset(path, UiAssetKind::Binding, &json)
+}
+
 /// Recursively collects UI asset files matching `expected_kind` under `root`, sorted deterministically.
 #[must_use]
 pub fn discover_ui_assets(root: &Path, expected_kind: UiAssetKind) -> Vec<PathBuf> {
@@ -269,6 +286,15 @@ mod tests {
             discover_ui_assets(&root, UiAssetKind::Localization),
             vec![loc_path]
         );
+
+        let bind_path = root.join("hud.aeuibind");
+        let bind_asset = UiBindingAsset::new();
+        save_ui_bindings(&bind_path, &bind_asset).expect("save .aeuibind");
+        assert_eq!(
+            load_ui_bindings(&bind_path).expect("load .aeuibind"),
+            bind_asset
+        );
+        assert!(load_ui_bindings(&theme_path).is_err());
 
         // Negative checks: parent traversal and wrong extension must be rejected cleanly.
         assert!(load_ui_theme(Path::new("../escape.aeuitheme")).is_err());
