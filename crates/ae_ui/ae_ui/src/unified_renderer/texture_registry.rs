@@ -34,6 +34,7 @@ pub struct UiTextureEntry {
 #[derive(Debug, Clone, Default)]
 pub struct UiTextureFrameSnapshot {
     id_to_entry: BTreeMap<u64, UiTextureEntry>,
+    atlas_sprite_aliases: BTreeMap<u64, (u64, ae_ui_core::UiAtlasRegion)>,
     total_slots: usize,
 }
 
@@ -41,9 +42,37 @@ impl UiTextureFrameSnapshot {
     /// Resolves an optional `u64` texture handle to its dense `u32` GPU slot (`0` fallback).
     #[must_use]
     pub fn resolve_index(&self, texture_id: Option<u64>) -> u32 {
-        texture_id
-            .and_then(|id| self.id_to_entry.get(&id).map(|e| e.index))
-            .unwrap_or(WHITE_TEXTURE_INDEX)
+        self.resolve_index_and_uv(texture_id, ae_plugin_api::UiRect::new(0.0, 0.0, 1.0, 1.0))
+            .0
+    }
+
+    /// Resolves an optional `u64` texture handle and source UV rectangle, remapping packed
+    /// static atlas sprite aliases onto the shared atlas GPU texture slot and region UVs.
+    #[must_use]
+    pub fn resolve_index_and_uv(
+        &self,
+        texture_id: Option<u64>,
+        uv: ae_plugin_api::UiRect,
+    ) -> (u32, ae_plugin_api::UiRect) {
+        if let Some(id) = texture_id {
+            if let Some(entry) = self.id_to_entry.get(&id) {
+                return (entry.index, uv);
+            }
+            if let Some((atlas_id, region)) = self.atlas_sprite_aliases.get(&id)
+                && let Some(entry) = self.id_to_entry.get(atlas_id)
+            {
+                let du = region.uv_max[0] - region.uv_min[0];
+                let dv = region.uv_max[1] - region.uv_min[1];
+                let remapped = ae_plugin_api::UiRect::new(
+                    region.uv_min[0] + uv.min_x * du,
+                    region.uv_min[1] + uv.min_y * dv,
+                    region.uv_min[0] + uv.max_x * du,
+                    region.uv_min[1] + uv.max_y * dv,
+                );
+                return (entry.index, remapped);
+            }
+        }
+        (WHITE_TEXTURE_INDEX, uv)
     }
 
     /// Returns registered `[width, height]` pixel extent for `texture_id` if known.
@@ -76,6 +105,7 @@ pub struct UiTextureRegistry {
     free_slots: Vec<u32>,
     id_to_entry: BTreeMap<u64, UiTextureEntry>,
     atlas_regions: BTreeMap<String, (u64, ae_ui_core::UiAtlasRegion)>,
+    atlas_sprite_aliases: BTreeMap<u64, (u64, ae_ui_core::UiAtlasRegion)>,
 }
 
 impl UiTextureRegistry {
@@ -151,7 +181,19 @@ impl UiTextureRegistry {
             free_slots: Vec::new(),
             id_to_entry: BTreeMap::new(),
             atlas_regions: BTreeMap::new(),
+            atlas_sprite_aliases: BTreeMap::new(),
         }
+    }
+
+    /// Binds a derived `region_sprite_id` (`UiImage::sprite_id`) to a packed static atlas region.
+    pub fn register_atlas_sprite_alias(
+        &mut self,
+        region_sprite_id: u64,
+        atlas_sprite_id: u64,
+        region: ae_ui_core::UiAtlasRegion,
+    ) {
+        self.atlas_sprite_aliases
+            .insert(region_sprite_id, (atlas_sprite_id, region));
     }
 
     /// Stores validated [`ae_ui_core::UiAtlasManifest`] regions mapped to `atlas_sprite_id`.
@@ -362,6 +404,7 @@ impl UiTextureRegistry {
     pub fn snapshot(&self) -> UiTextureFrameSnapshot {
         UiTextureFrameSnapshot {
             id_to_entry: self.id_to_entry.clone(),
+            atlas_sprite_aliases: self.atlas_sprite_aliases.clone(),
             total_slots: self.slots.len(),
         }
     }

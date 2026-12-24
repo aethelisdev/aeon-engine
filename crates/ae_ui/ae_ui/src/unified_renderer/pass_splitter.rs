@@ -313,6 +313,10 @@ fn try_emit_parallel_flat_quad_run(
     let texture_index = ctx.textures.resolve_index(first_tex);
     let uniform_index = ensure_active_color_uniform(ctx);
     let stencil_op = active_stencil_draw_op(ctx);
+    for q in &mut batch_quads {
+        let (_, remapped_uv) = ctx.textures.resolve_index_and_uv(q.texture_id, q.uv);
+        q.uv = remapped_uv;
+    }
     let (verts, indices) = super::parallel_paint::record_canvas_quads_parallel(&batch_quads, true);
     let base_vert = ctx.out_plan.vertices.len() as u32;
     let index_start = ctx.out_plan.indices.len() as u32;
@@ -468,7 +472,7 @@ fn emit_quad_item(quad: &ResolvedUiQuad, ctx: &mut StreamBuildContext<'_, '_>) {
     if quad.rect.width() <= 0.0 || quad.rect.height() <= 0.0 {
         return;
     }
-    let texture_index = ctx.textures.resolve_index(quad.texture_id);
+    let (texture_index, resolved_uv) = ctx.textures.resolve_index_and_uv(quad.texture_id, quad.uv);
     if alpha >= 0.995 && ctx.active_backdrop_capture.is_some() {
         let box_bounds = transformed_aabb(xform, quad.rect);
         ctx.scratch.opaque_rects_since_capture.push(UiRect::new(
@@ -484,7 +488,12 @@ fn emit_quad_item(quad: &ResolvedUiQuad, ctx: &mut StreamBuildContext<'_, '_>) {
     push_textured_rect_verts(
         RectEmitSpec {
             rect: quad.rect,
-            uv: [quad.uv.min_x, quad.uv.min_y, quad.uv.max_x, quad.uv.max_y],
+            uv: [
+                resolved_uv.min_x,
+                resolved_uv.min_y,
+                resolved_uv.max_x,
+                resolved_uv.max_y,
+            ],
             color: [quad.color[0], quad.color[1], quad.color[2], alpha],
             border_color: [
                 quad.border_color[0],
@@ -525,17 +534,24 @@ fn emit_triangle_item(tri: &ResolvedUiTriangle, ctx: &mut StreamBuildContext<'_,
         return;
     }
     let color = [tri.color[0], tri.color[1], tri.color[2], alpha];
-    let texture_index = ctx.textures.resolve_index(tri.texture_id);
+    let (texture_index, tri_uv_region) = ctx
+        .textures
+        .resolve_index_and_uv(tri.texture_id, UiRect::new(0.0, 0.0, 1.0, 1.0));
     let uniform_index = ensure_active_color_uniform(ctx);
     let stencil_op = active_stencil_draw_op(ctx);
     let sdf_active = !ctx.scratch.sdf_masks.is_empty();
     let base_vertex = ctx.out_plan.vertices.len() as u32;
     let index_start = ctx.out_plan.indices.len() as u32;
+    let du = tri_uv_region.max_x - tri_uv_region.min_x;
+    let dv = tri_uv_region.max_y - tri_uv_region.min_y;
     for (p, uv) in tri.positions.iter().zip(tri.uvs.iter()) {
         let wp = xform.transform_point2(Vec2::new(p[0], p[1]));
         ctx.out_plan.vertices.push(UiVertex {
             pos: [wp.x, wp.y],
-            uv: *uv,
+            uv: [
+                tri_uv_region.min_x + uv[0] * du,
+                tri_uv_region.min_y + uv[1] * dv,
+            ],
             rect_local: [0.0, 0.0],
             rect_half_ext: [0.0, 0.0],
             color,

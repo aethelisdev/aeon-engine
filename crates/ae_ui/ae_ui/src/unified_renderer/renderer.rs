@@ -93,6 +93,26 @@ pub struct UnifiedUiRenderer {
     uniform_bind_group: wgpu::BindGroup,
 }
 
+macro_rules! make_encode_env {
+    ($self:ident, $target:ident, $main_cleared:ident) => {
+        StepEncodeEnv {
+            color_format: $target.color_format,
+            target_size: $self.plan.target_size,
+            main_view: $target.color_view,
+            main_clear: $target.clear_color,
+            depth_view: $target.depth_view,
+            stencil_view: $self.stencil_surface.as_ref().map(|s| &s.view),
+            layer_composite: &$self.layer_composite,
+            retained_cache: &$self.retained_cache,
+            textures: &$self.textures,
+            paint_effects: &$self.paint_effects,
+            shader_effect: &$self.shader_effect,
+            layer_cleared: &mut $self.layer_cleared,
+            main_cleared: $main_cleared,
+        }
+    };
+}
+
 impl UnifiedUiRenderer {
     /// Allocates shader pipelines, deterministic dual glyph atlases, texture slots, and buffers.
     #[must_use]
@@ -238,6 +258,18 @@ impl UnifiedUiRenderer {
     ) -> usize {
         self.textures
             .register_atlas_manifest(atlas_sprite_id, manifest)
+    }
+
+    /// Binds a packed static atlas sprite alias so `UiImage::sprite_id` resolves directly onto
+    /// `atlas_sprite_id` with its atlas region UVs.
+    pub fn register_atlas_sprite_alias(
+        &mut self,
+        region_sprite_id: u64,
+        atlas_sprite_id: u64,
+        region: ae_ui_core::UiAtlasRegion,
+    ) {
+        self.textures
+            .register_atlas_sprite_alias(region_sprite_id, atlas_sprite_id, region);
     }
 
     /// Looks up a previously registered static UI atlas sub-region by ID.
@@ -719,21 +751,7 @@ impl UnifiedUiRenderer {
         main_cleared: &mut bool,
     ) {
         let job = self.plan.composite_jobs[job_idx];
-        let mut env = StepEncodeEnv {
-            color_format: target.color_format,
-            target_size: self.plan.target_size,
-            main_view: target.color_view,
-            main_clear: target.clear_color,
-            depth_view: target.depth_view,
-            stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
-            layer_composite: &self.layer_composite,
-            retained_cache: &self.retained_cache,
-            textures: &self.textures,
-            paint_effects: &self.paint_effects,
-            shader_effect: &self.shader_effect,
-            layer_cleared: &mut self.layer_cleared,
-            main_cleared,
-        };
+        let mut env = make_encode_env!(self, target, main_cleared);
         super::slice_encoder::encode_composite_step_on_env(
             encoder,
             &self.backdrop_blur,
@@ -755,21 +773,7 @@ impl UnifiedUiRenderer {
         &'a [super::shader_effect::UiShaderEffectJob],
     ) {
         (
-            StepEncodeEnv {
-                color_format: target.color_format,
-                target_size: self.plan.target_size,
-                main_view: target.color_view,
-                main_clear: target.clear_color,
-                depth_view: target.depth_view,
-                stencil_view: self.stencil_surface.as_ref().map(|s| &s.view),
-                layer_composite: &self.layer_composite,
-                retained_cache: &self.retained_cache,
-                textures: &self.textures,
-                paint_effects: &self.paint_effects,
-                shader_effect: &self.shader_effect,
-                layer_cleared: &mut self.layer_cleared,
-                main_cleared,
-            },
+            make_encode_env!(self, target, main_cleared),
             &self.plan.paint_draws,
             &self.plan.shader_effect_jobs,
         )

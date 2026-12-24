@@ -65,6 +65,7 @@ impl UiColorBlindMode {
 /// Global user accessibility configuration consumed by layout, animation, styling, AccessKit
 /// semantic tree projection, and unified GPU rendering (`U4.3`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UiAccessibilitySettings {
     /// Active color-vision deficiency filter mode.
     pub color_blind_mode: UiColorBlindMode,
@@ -171,6 +172,7 @@ impl UiHeadingLevel {
 
 /// Readability-oriented typography profile for dyslexia-friendly font rendering.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UiDyslexiaFontProfile {
     /// Enables dyslexia-friendly spacing and preferred font substitution.
     pub enabled: bool,

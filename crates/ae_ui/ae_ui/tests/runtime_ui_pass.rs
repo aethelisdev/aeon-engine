@@ -621,3 +621,82 @@ fn preload_vram_and_registered_texture_bytes_feed_budget_warnings() {
         })
     );
 }
+
+#[test]
+fn static_atlas_alias_remaps_sprite_id_and_samples_uploaded_quadrant() {
+    let Some(gpu) = try_create_headless_gpu() else {
+        return;
+    };
+    let mut pass = UnifiedRuntimeUiPass::new(&gpu.device, &gpu.queue);
+    // 2x2 RGBA8 atlas: top-left red, top-right green, bottom-left blue, bottom-right white.
+    let atlas_pixels: [u8; 16] = [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+    ];
+    let atlas_id = 9001u64;
+    let sprite_id = 4242u64;
+    pass.renderer_mut().register_rgba8_texture(
+        &gpu.device,
+        &gpu.queue,
+        atlas_id,
+        2,
+        2,
+        &atlas_pixels,
+    );
+    let region = ae_ui::core::UiAtlasRegion {
+        id: "Content/ui/green.png".to_owned(),
+        x: 1,
+        y: 0,
+        width: 1,
+        height: 1,
+        uv_min: [0.5, 0.0],
+        uv_max: [1.0, 0.5],
+    };
+    pass.renderer_mut()
+        .register_atlas_sprite_alias(sprite_id, atlas_id, region);
+
+    let mut world = World::new();
+    let canvas_ent = world.spawn((
+        UiCanvas::default(),
+        UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+    ));
+    world.spawn((
+        Parent(canvas_ent),
+        UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+        ae_plugin_api::UiImage {
+            sprite_id: Some(sprite_id),
+            tint: [1.0; 4],
+            ..ae_plugin_api::UiImage::default()
+        },
+    ));
+
+    let target = OffscreenTarget::new(&gpu.device, 32, 32);
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    pass.render_world(
+        &gpu.device,
+        &gpu.queue,
+        &mut enc,
+        &world,
+        RuntimeUiRenderTarget {
+            color_view: &target.view,
+            color_texture: Some(&target.texture),
+            color_format: wgpu::TextureFormat::Rgba8Unorm,
+            depth_view: None,
+            target_size: [32, 32],
+            logical_size: [32.0, 32.0],
+            scale_factor: 1.0,
+            quality_tier: UiQualityTier::High,
+            hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
+        },
+    )
+    .expect("atlas render ok");
+    gpu.queue.submit(Some(enc.finish()));
+    let pixels = target.read_pixels(&gpu.device, &gpu.queue);
+    let mid = gpu::pixel_at(&pixels, 32, 16, 16);
+    assert!(
+        mid[1] > 200 && mid[0] < 40 && mid[2] < 40,
+        "Expected green atlas quadrant sample, got {:?}",
+        mid
+    );
+}
