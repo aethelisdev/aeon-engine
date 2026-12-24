@@ -33,7 +33,30 @@ pub const STATIC_UI_ATLAS_PNG_VFS_PATH: &str = "Content/ui/static_ui_atlas.png";
 /// Default VFS path storing optional runtime accessibility profile overrides.
 pub const ACCESSIBILITY_CONFIG_VFS_PATH: &str = "Config/accessibility.json";
 
-/// Optional JSON-serialized accessibility overrides loaded from `Config/accessibility.json`.
+/// Optional JSON-serialized Ruby/furigana annotation entry inside [`RuntimeUiAccessibilityConfig`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RuntimeRubyAnnotationConfig {
+    /// Primary base substring matched against rendered text runs.
+    pub base_text: String,
+    /// Secondary annotation label rendered above `base_text`.
+    pub ruby_text: String,
+    /// Relative scale of the annotation (`0.25..=1.0`).
+    #[serde(default = "default_ruby_scale")]
+    pub ruby_scale: f32,
+    /// Vertical gap in logical pixels separating base text and annotation.
+    #[serde(default = "default_ruby_gap")]
+    pub gap_px: f32,
+}
+
+const fn default_ruby_scale() -> f32 {
+    0.5
+}
+
+const fn default_ruby_gap() -> f32 {
+    2.0
+}
+
+/// Optional JSON-serialized accessibility and typography overrides loaded from `Config/accessibility.json`.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeUiAccessibilityConfig {
     /// Global readability and color-blindness settings.
@@ -45,6 +68,21 @@ pub struct RuntimeUiAccessibilityConfig {
     /// Enables step-based Switch-Access focus scanning across interactive nodes.
     #[serde(default)]
     pub switch_access_enabled: bool,
+    /// Optional 4-byte OpenType feature tags enabled on UI shaping (e.g. `["liga", "tnum", "smcp"]`).
+    #[serde(default)]
+    pub opentype_features: Vec<String>,
+    /// Optional default variable-font weight axis (`100..=900`).
+    #[serde(default)]
+    pub default_font_weight: Option<u16>,
+    /// Optional Ruby/furigana annotations paired onto matching base text runs.
+    #[serde(default)]
+    pub ruby_annotations: Vec<RuntimeRubyAnnotationConfig>,
+    /// Optional polyline vertices driving `Text-on-Path` placement.
+    #[serde(default)]
+    pub text_path_points: Option<Vec<[f32; 2]>>,
+    /// Starting arc-length offset along [`Self::text_path_points`].
+    #[serde(default)]
+    pub text_path_start_distance: f32,
 }
 
 /// Runtime metadata stored on [`UiRuntimeState`] for baked assets, screen preloads, and phase timings.

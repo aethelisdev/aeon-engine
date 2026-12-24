@@ -56,13 +56,49 @@ pub struct UiAccessibilityHost {
     /// Most recent incremental `AccessKit` `TreeUpdate` captured from `UnifiedRuntimeUiPass`.
     last_tree_update: Option<accesskit::TreeUpdate>,
     typography_initialized: bool,
+    opentype_features: ae_ui::core::UiOpenTypeFeatureSet,
+    default_font_weight: Option<u16>,
+    ruby_annotations: Vec<ae_ui::core::RubyAnnotation>,
+    text_path: Option<(ae_ui::core::ArcLengthPath, f32)>,
+    typography_dirty: bool,
 }
 
 impl UiAccessibilityHost {
-    /// Applies optional VFS `Config/accessibility.json` overrides onto host flags.
+    /// Applies optional VFS `Config/accessibility.json` overrides onto host flags and typography.
     pub fn apply_config(&mut self, cfg: &crate::ui_vfs_assets::RuntimeUiAccessibilityConfig) {
         self.dyslexia_profile = cfg.dyslexia_profile.sanitized();
         self.switch_access_enabled = cfg.switch_access_enabled;
+        let mut features = ae_ui::core::UiOpenTypeFeatureSet::default();
+        for tag in &cfg.opentype_features {
+            let bytes = tag.as_bytes();
+            if bytes.len() == 4 {
+                features.set_feature(
+                    ae_ui::core::UiOpenTypeFeatureTag([bytes[0], bytes[1], bytes[2], bytes[3]]),
+                    1,
+                );
+            }
+        }
+        self.opentype_features = features;
+        self.default_font_weight = cfg.default_font_weight.map(|w| w.clamp(100, 900));
+        self.ruby_annotations = cfg
+            .ruby_annotations
+            .iter()
+            .map(|r| ae_ui::core::RubyAnnotation {
+                base_text: r.base_text.clone(),
+                ruby_text: r.ruby_text.clone(),
+                ruby_scale: r.ruby_scale.clamp(0.25, 1.0),
+                gap_px: r.gap_px.max(0.0),
+            })
+            .collect();
+        self.text_path = cfg.text_path_points.as_deref().and_then(|pts| {
+            (pts.len() >= 2).then(|| {
+                (
+                    ae_ui::core::ArcLengthPath::from_polyline(pts),
+                    cfg.text_path_start_distance.max(0.0),
+                )
+            })
+        });
+        self.typography_dirty = true;
     }
 
     /// Creates a new accessibility host with default readability settings.
@@ -85,7 +121,7 @@ impl UiAccessibilityHost {
         if !self.typography_initialized {
             self.typography_initialized = true;
             pass.configure_typography(
-                ae_ui::core::UiOpenTypeFeatureSet::default(),
+                self.opentype_features.clone(),
                 ae_ui::core::UiWritingMode::HorizontalLtr,
                 vec![
                     "Noto Sans".to_owned(),
@@ -94,6 +130,18 @@ impl UiAccessibilityHost {
                 ],
                 Vec::new(),
             );
+            self.typography_dirty = true;
+        }
+        if self.typography_dirty {
+            self.typography_dirty = false;
+            pass.set_opentype_features(self.opentype_features.clone());
+            pass.set_default_weight(self.default_font_weight.unwrap_or(400));
+            pass.set_ruby_annotations(self.ruby_annotations.clone());
+            let (path, start_dist) = self
+                .text_path
+                .clone()
+                .map_or((None, 0.0), |(p, d)| (Some(p), d));
+            pass.set_text_path(path, start_dist);
         }
         pass.set_accessibility(settings);
         pass.set_dyslexia_profile(self.dyslexia_profile);
@@ -598,5 +646,75 @@ pub(crate) mod tests {
                 .inspect::<UiCheckbox, _>(blocked_checkbox, |c| c.is_checked)
                 .expect("blocked")
         );
+    }
+
+    #[test]
+    fn apply_config_propagates_advanced_typography_settings_to_pass() {
+        let Some((device, queue)) = try_headless_gpu() else {
+            return;
+        };
+        let mut pass = UnifiedRuntimeUiPass::new(&device, &queue);
+        let mut host = UiAccessibilityHost::new();
+        let cfg = crate::ui_vfs_assets::RuntimeUiAccessibilityConfig {
+            opentype_features: vec!["liga".to_owned(), "tnum".to_owned(), "bad".to_owned()],
+            default_font_weight: Some(700),
+            ruby_annotations: vec![crate::ui_vfs_assets::RuntimeRubyAnnotationConfig {
+                base_text: "漢字".to_owned(),
+                ruby_text: "かんじ".to_owned(),
+                ruby_scale: 0.5,
+                gap_px: 2.0,
+            }],
+            text_path_points: Some(vec![[0.0, 0.0], [100.0, 20.0]]),
+            text_path_start_distance: 4.0,
+            ..Default::default()
+        };
+        host.apply_config(&cfg);
+        assert!(
+            host.opentype_features
+                .is_enabled(ae_ui::core::UiOpenTypeFeatureTag::LIGA)
+        );
+        assert!(
+            host.opentype_features
+                .is_enabled(ae_ui::core::UiOpenTypeFeatureTag::TNUM)
+        );
+        assert_eq!(host.default_font_weight, Some(700));
+        assert_eq!(host.ruby_annotations.len(), 1);
+        assert!(host.text_path.is_some());
+
+        let mut tts = ae_ui::core::RecordingTtsBackend::default();
+        let _ = host.sync_into_pass(UiAccessibilitySettings::DEFAULT, &mut pass, &mut tts);
+        assert!(!host.typography_dirty);
+    }
+
+    #[test]
+    fn apply_config_propagates_advanced_typography_settings_to_pass() {
+        let Some((device, queue)) = try_headless_gpu() else {
+            return;
+        };
+        let mut pass = UnifiedRuntimeUiPass::new(&device, &queue);
+        let mut host = UiAccessibilityHost::new();
+        let cfg = crate::ui_vfs_assets::RuntimeUiAccessibilityConfig {
+            opentype_features: vec!["liga".to_owned(), "tnum".to_owned(), "bad".to_owned()],
+            default_font_weight: Some(700),
+            ruby_annotations: vec![crate::ui_vfs_assets::RuntimeRubyAnnotationConfig {
+                base_text: "漢字".to_owned(),
+                ruby_text: "かんじ".to_owned(),
+                ruby_scale: 0.5,
+                gap_px: 2.0,
+            }],
+            text_path_points: Some(vec![[0.0, 0.0], [100.0, 20.0]]),
+            text_path_start_distance: 4.0,
+            ..Default::default()
+        };
+        host.apply_config(&cfg);
+        assert!(host.opentype_features.is_enabled(ae_ui::core::UiOpenTypeFeatureTag::LIGA));
+        assert!(host.opentype_features.is_enabled(ae_ui::core::UiOpenTypeFeatureTag::TNUM));
+        assert_eq!(host.default_font_weight, Some(700));
+        assert_eq!(host.ruby_annotations.len(), 1);
+        assert!(host.text_path.is_some());
+
+        let mut tts = ae_ui::core::RecordingTtsBackend::default();
+        let _ = host.sync_into_pass(UiAccessibilitySettings::DEFAULT, &mut pass, &mut tts);
+        assert!(!host.typography_dirty);
     }
 }
