@@ -433,7 +433,11 @@ impl UiThemeLocEditorState {
         let surface = token_color(&self.theme, "color.surface");
         let border = token_color(&self.theme, "color.border");
         let text_color = token_color(&self.theme, "color.text");
+        let accent = token_color(&self.theme, "color.accent")
+            .or_else(|| token_color(&self.theme, "color.primary"));
         let radius = token_float(&self.theme, "radius.md");
+        let font_size = token_float(&self.theme, "font.size.md")
+            .or_else(|| token_float(&self.theme, "text.size"));
 
         let entities: Vec<Entity> = world
             .query::<(Entity, &UiElement)>()
@@ -469,6 +473,29 @@ impl UiThemeLocEditorState {
                 }
             }
 
+            if let Some(c) = accent
+                && let Ok(btn) = world.get_mut::<ae_plugin_api::UiButton>(entity)
+                && btn.normal_color != c
+            {
+                btn.normal_color = c;
+                updated += 1;
+            }
+
+            if let Some(c) = accent {
+                if let Ok(bar) = world.get_mut::<ae_plugin_api::UiProgressBar>(entity)
+                    && bar.fill_color != c
+                {
+                    bar.fill_color = c;
+                    updated += 1;
+                }
+                if let Ok(slider) = world.get_mut::<ae_plugin_api::UiSlider>(entity)
+                    && slider.thumb_color != c
+                {
+                    slider.thumb_color = c;
+                    updated += 1;
+                }
+            }
+
             let localized = world
                 .inspect::<UiLocalizedText, _>(entity, |loc| {
                     self.locale
@@ -484,6 +511,14 @@ impl UiThemeLocEditorState {
                     && text.color != c
                 {
                     text.color = c;
+                    changed = true;
+                }
+                if let Some(fs) = font_size
+                    && fs.is_finite()
+                    && fs >= 1.0
+                    && (text.font_size - fs).abs() > 1e-4
+                {
+                    text.font_size = fs;
                     changed = true;
                 }
                 if let Some(next_str) = localized

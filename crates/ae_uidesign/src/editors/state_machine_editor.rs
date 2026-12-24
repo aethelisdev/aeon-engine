@@ -117,8 +117,14 @@ pub struct UiStateMachineGraph {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct UiStateMachineDocument {
+    #[serde(default = "default_sm_header")]
+    header: ae_plugin_api::UiAssetHeader,
     nodes: Vec<UiStateNode>,
     transitions: Vec<UiStateTransitionSpec>,
+}
+
+fn default_sm_header() -> ae_plugin_api::UiAssetHeader {
+    ae_plugin_api::UiAssetHeader::new(ae_plugin_api::UiAssetKind::StateMachine)
 }
 
 fn node_center_pos(node: &UiStateNode) -> [f32; 2] {
@@ -521,6 +527,7 @@ impl UiStateMachineGraph {
     pub fn to_json(&self) -> Result<String, String> {
         let _ = self.compile().map_err(|e| e.to_string())?;
         let doc = UiStateMachineDocument {
+            header: default_sm_header(),
             nodes: self.nodes.clone(),
             transitions: self.transitions.clone(),
         };

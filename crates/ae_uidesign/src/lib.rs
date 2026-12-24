@@ -83,10 +83,10 @@ pub use snapping::{
 };
 pub use spawning::spawn_ui_element;
 pub use state::{
-    UiDesignerContext, UiDesignerState, UiLogicEditorTab, UiPivotDragState, UiResizeDragState,
-    UiRotateDragState, UiUsageFilterMode, UiUsageScanSummary, capture_drag_start,
+    UiDesignerState, UiLogicEditorTab, UiPivotDragState, UiResizeDragState, UiRotateDragState,
+    UiUsageFilterMode, UiUsageScanSummary, capture_drag_start,
 };
-pub use types::{CanvasAspectRatio, UiDesignerAction, UiDragState, UiElementType};
+pub use types::{CanvasAspectRatio, UiDragState, UiElementType};
 pub use wcag::{
     DEFAULT_CANVAS_BACKDROP_RGB, DEFAULT_MIN_TOUCH_TARGET_PX, UiA11yIssue, UiA11yIssueKind,
     WCAG_AA_LARGE_RATIO, WCAG_AA_NORMAL_RATIO, WCAG_AAA_RATIO, WcagLevel, audit_ui_accessibility,

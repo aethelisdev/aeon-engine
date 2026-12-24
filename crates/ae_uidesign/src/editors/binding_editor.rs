@@ -68,7 +68,13 @@ impl UiBindingTargetPreset {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct PersistedBindingDoc {
+    #[serde(default = "default_binding_header")]
+    header: ae_plugin_api::UiAssetHeader,
     bindings: Vec<PersistedBindingRow>,
+}
+
+fn default_binding_header() -> ae_plugin_api::UiAssetHeader {
+    ae_plugin_api::UiAssetHeader::new(ae_plugin_api::UiAssetKind::Binding)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -325,8 +331,11 @@ impl UiBindingEditorState {
                 }
             })
             .collect();
-        let json = serde_json::to_string_pretty(&PersistedBindingDoc { bindings: rows })
-            .map_err(|e| e.to_string())?;
+        let json = serde_json::to_string_pretty(&PersistedBindingDoc {
+            header: default_binding_header(),
+            bindings: rows,
+        })
+        .map_err(|e| e.to_string())?;
         super::io::write_text_file(path, &json)
     }
 

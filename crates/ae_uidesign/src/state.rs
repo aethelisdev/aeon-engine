@@ -14,7 +14,7 @@ use crate::preview::{
     UiPseudoStateLock, UiSizingMode, UiTemplateCatalogState, UiTextDiffReport,
 };
 use crate::snapping::SnapGuideLine;
-use crate::types::{CanvasAspectRatio, UiDesignerAction, UiDragState};
+use crate::types::{CanvasAspectRatio, UiDragState};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{UiElement, UiRect, UiRenderTransform};
 use std::collections::BTreeSet;
@@ -347,16 +347,4 @@ impl UiDesignerState {
     pub fn canvas_resolution(&self) -> [f32; 2] {
         resolve_active_canvas_size(self.aspect_ratio, self.active_breakpoint)
     }
-}
-
-/// Context parameters passed into the UI Designer panel renderer.
-pub struct UiDesignerContext<'a> {
-    /// Read-only reference to the active ECS world.
-    pub world: &'a ae_ecs::World,
-    /// Currently selected entity in the editor hierarchy/scene.
-    pub selected_entity: Option<ae_ecs::Entity>,
-    /// Output buffer of UI Designer actions emitted during the frame.
-    pub actions: &'a mut Vec<UiDesignerAction>,
-    /// Persistent UI Designer state.
-    pub state: &'a mut UiDesignerState,
 }

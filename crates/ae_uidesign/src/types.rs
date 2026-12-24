@@ -106,31 +106,3 @@ pub struct UiDragState {
     /// Pre-drag snapshots of every selected unlocked element participating in this drag.
     pub initial_elements: Vec<(ae_ecs::Entity, ae_plugin_api::UiElement)>,
 }
-
-/// Event actions emitted by the UI Designer panel to be consumed by the editor/engine.
-#[derive(Debug, Clone, PartialEq)]
-pub enum UiDesignerAction {
-    /// Requests spawning a new UI element into the active ECS world.
-    SpawnElement(UiElementType),
-    /// Requests selecting or deselecting a UI element entity.
-    SelectEntity(Option<ae_ecs::Entity>),
-    /// Updates the offset of a UI element during dragging.
-    UpdateElementOffset {
-        entity: ae_ecs::Entity,
-        offset: [f32; 2],
-    },
-    /// Sets the target canvas aspect ratio preset.
-    SetAspectRatio(CanvasAspectRatio),
-    /// Sets the canvas zoom factor.
-    SetZoom(f32),
-    /// Toggles the background grid display.
-    ToggleGrid,
-    /// Toggles visual anchor guidelines and pins.
-    ToggleAnchorGuides,
-    /// Cycles through grid snap presets (Free, 8px, 16px, 32px).
-    CycleGridSnap,
-    /// Resets the pan offset and zoom to standard 1.0x centered view.
-    ResetView,
-    /// Adjusts the 2D pan offset in pixels.
-    PanCanvas([f32; 2]),
-}
