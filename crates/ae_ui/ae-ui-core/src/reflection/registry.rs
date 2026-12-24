@@ -62,6 +62,16 @@ impl UiWidgetRegistration {
         Self::of_adapter::<W, W>(schema_version)
     }
 
+    /// Builds a registration for widget component `W` (`Default`) so importers and live-push
+    /// loaders can instantiate missing components via [`UiWidgetRegistry::ensure_component`].
+    #[must_use]
+    pub fn of_default<W>(schema_version: u32) -> Self
+    where
+        W: UiWidget + Component + Default + Serialize + DeserializeOwned,
+    {
+        Self::of_adapter_default::<W, W>(schema_version)
+    }
+
     /// Builds a zero-`unsafe` registration pairing foreign component `W` with local adapter `A`.
     #[must_use]
     pub fn of_adapter<W, A>(schema_version: u32) -> Self
@@ -121,6 +131,15 @@ impl UiWidgetRegistry {
         W: UiWidget + Component + Serialize + DeserializeOwned,
     {
         self.register_entry(UiWidgetRegistration::of::<W>(schema_version));
+    }
+
+    /// Registers default-constructible widget component `W` with `schema_version`, enabling
+    /// [`Self::ensure_component`] during asset import, template spawn, and live-push.
+    pub fn register_default<W>(&mut self, schema_version: u32)
+    where
+        W: UiWidget + Component + Default + Serialize + DeserializeOwned,
+    {
+        self.register_entry(UiWidgetRegistration::of_default::<W>(schema_version));
     }
 
     /// Registers foreign widget component `W` via adapter `A` with `schema_version`.
