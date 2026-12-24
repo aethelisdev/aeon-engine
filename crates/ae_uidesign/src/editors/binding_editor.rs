@@ -5,9 +5,10 @@
 //! `ae_ui_reactive::binding`.
 
 use ae_ui_core::reflection::UiPropertyValue;
+pub use ae_ui_reactive::binding::binding_mode_label;
 use ae_ui_reactive::binding::{
-    UiBinding, UiBindingError, UiBindingMode, UiBindingTarget, UiConverterChain, UiPropertyPath,
-    UiValueConverter,
+    UiBinding, UiBindingAsset, UiBindingError, UiBindingMode, UiBindingTarget, UiConverterChain,
+    UiPropertyPath, UiValueConverter,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -64,29 +65,6 @@ impl UiBindingTargetPreset {
             property: property.to_owned(),
         }
     }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct PersistedBindingDoc {
-    #[serde(default = "default_binding_header")]
-    header: ae_plugin_api::UiAssetHeader,
-    bindings: Vec<PersistedBindingRow>,
-}
-
-fn default_binding_header() -> ae_plugin_api::UiAssetHeader {
-    ae_plugin_api::UiAssetHeader::new(ae_plugin_api::UiAssetKind::Binding)
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct PersistedBindingRow {
-    view_model: String,
-    source_path: String,
-    mode: String,
-    converter: UiConverterPreset,
-    target_entity_bits: u64,
-    widget_type: String,
-    property: String,
-    enabled: bool,
 }
 
 /// Authoring presets mapped cleanly onto [`UiConverterChain`] stages.
@@ -182,17 +160,6 @@ impl UiConverterPreset {
             [UiValueConverter::ScaleBias { .. }] => Self::Scale100,
             _ => Self::None,
         }
-    }
-}
-
-/// Concise label for a [`UiBindingMode`].
-#[must_use]
-pub const fn binding_mode_label(mode: UiBindingMode) -> &'static str {
-    match mode {
-        UiBindingMode::OneTime => "OneTime",
-        UiBindingMode::OneWay => "OneWay",
-        UiBindingMode::TwoWay => "TwoWay",
-        UiBindingMode::OneWayToSource => "ToSource",
     }
 }
 
@@ -305,85 +272,21 @@ impl UiBindingEditorState {
 
     /// Serializes [`Self::bindings`] as pretty JSON `.aeuibind` document onto disk at `path`.
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
-        let rows: Vec<PersistedBindingRow> = self
-            .bindings
-            .iter()
-            .map(|b| {
-                let (entity, widget_type, property) = match &b.target {
-                    UiBindingTarget::WidgetProperty {
-                        entity,
-                        widget_type,
-                        property,
-                    } => (*entity, widget_type.clone(), property.clone()),
-                    UiBindingTarget::VirtualListCollection { entity } => {
-                        (*entity, "VirtualListCollection".to_owned(), String::new())
-                    }
-                };
-                PersistedBindingRow {
-                    view_model: b.view_model.clone(),
-                    source_path: b.source_path.to_string(),
-                    mode: binding_mode_label(b.mode).to_owned(),
-                    converter: UiConverterPreset::from_chain(&b.converters),
-                    target_entity_bits: entity.to_bits().get(),
-                    widget_type,
-                    property,
-                    enabled: b.enabled,
-                }
-            })
-            .collect();
-        let json = serde_json::to_string_pretty(&PersistedBindingDoc {
-            header: default_binding_header(),
-            bindings: rows,
-        })
-        .map_err(|e| e.to_string())?;
+        let json = UiBindingAsset::from_bindings(&self.bindings).to_pretty_json()?;
         super::io::write_text_file(path, &json)
     }
 
     /// Loads and validates a `.aeuibind` JSON file from `path`, keeping existing state on error.
     pub fn load_from_path(&mut self, path: &Path) -> Result<(), String> {
         let raw = super::io::read_text_file(path)?;
-        let upgraded =
-            ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(&raw, None)
-                .map_err(|e| e.to_string())?;
-        let doc: PersistedBindingDoc =
-            serde_json::from_str(&upgraded).map_err(|e| e.to_string())?;
-        let mut parsed = Self {
-            target_preset: self.target_preset,
-            ..Self::default()
-        };
-        for row in doc.bindings {
-            let Some(entity) = ae_ecs::Entity::from_bits(row.target_entity_bits) else {
-                continue;
-            };
-            let mode = match row.mode.as_str() {
-                "OneTime" => UiBindingMode::OneTime,
-                "TwoWay" => UiBindingMode::TwoWay,
-                "ToSource" => UiBindingMode::OneWayToSource,
-                _ => UiBindingMode::OneWay,
-            };
-            let target = if row.widget_type == "VirtualListCollection" {
-                UiBindingTarget::VirtualListCollection { entity }
-            } else {
-                UiBindingTarget::WidgetProperty {
-                    entity,
-                    widget_type: row.widget_type,
-                    property: row.property,
-                }
-            };
-            let idx = parsed
-                .add_binding(
-                    row.view_model,
-                    &row.source_path,
-                    mode,
-                    target,
-                    row.converter,
-                )
-                .map_err(|e| e.to_string())?;
-            if !row.enabled {
-                parsed.toggle_enabled(idx);
-            }
-        }
-        *self = parsed;
+        let upgraded = ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+            &raw,
+            Some(ae_plugin_api::UiAssetKind::Binding),
+        )
+        .map_err(|e| e.to_string())?;
+        let asset = UiBindingAsset::from_json_str(&upgraded)?;
+        let bindings = asset.to_bindings().map_err(|e| e.to_string())?;
+        self.bindings = bindings;
         Ok(())
     }
 }
