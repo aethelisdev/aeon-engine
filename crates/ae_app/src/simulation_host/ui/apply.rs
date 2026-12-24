@@ -84,7 +84,8 @@ pub fn sync_layer_stack_bidirectional(
         let is_h = hovered == Some(ent);
         let is_p = pressed == Some(ent);
         let is_f = focused_per_player.contains(&Some(ent));
-        let (is_checked, is_disabled) = resolve_entity_checked_and_disabled(world, ent);
+        let (is_checked, is_disabled) =
+            super::nav_router::resolve_entity_checked_and_disabled(world, ent);
         if let Ok(existing) = world.get_copied::<ae_ui::reactive::UiInteractionState>(ent) {
             if existing.hovered != is_h
                 || existing.pressed != is_p
@@ -143,31 +144,6 @@ pub fn sync_layer_stack_bidirectional(
 
     pass.sync_layer_stack(&runtime.layers);
     pass.sync_dirty_tracker_from(&mut runtime.dirty_tracker);
-}
-
-fn resolve_entity_checked_and_disabled(world: &World, ent: Entity) -> (bool, bool) {
-    let checked = world
-        .inspect::<ae_plugin_api::UiCheckbox, _>(ent, |c| c.is_checked)
-        .unwrap_or_else(|_| {
-            world
-                .inspect::<ae_plugin_api::UiRadioOption, _>(ent, |r| r.is_selected)
-                .unwrap_or(false)
-        });
-    let widget_enabled = world
-        .inspect::<ae_plugin_api::UiButton, _>(ent, |w| w.is_enabled)
-        .or_else(|_| world.inspect::<ae_plugin_api::UiRadioOption, _>(ent, |w| w.is_enabled))
-        .or_else(|_| world.inspect::<ae_plugin_api::UiSpinBox, _>(ent, |w| w.is_enabled))
-        .or_else(|_| world.inspect::<ae_plugin_api::UiTextInput, _>(ent, |w| w.is_enabled))
-        .or_else(|_| world.inspect::<ae_plugin_api::UiDropdown, _>(ent, |w| w.is_enabled))
-        .or_else(|_| world.inspect::<ae_plugin_api::UiTabs, _>(ent, |w| w.is_enabled))
-        .or_else(|_| world.inspect::<ae_plugin_api::UiScrollBar, _>(ent, |w| w.is_enabled))
-        .or_else(|_| world.inspect::<ae_plugin_api::UiSplitter, _>(ent, |w| w.is_enabled))
-        .or_else(|_| world.inspect::<ae_plugin_api::UiVirtualJoystick, _>(ent, |w| w.is_enabled))
-        .unwrap_or(true);
-    let group_interactable = world
-        .inspect::<ae_plugin_api::UiCanvasGroup, _>(ent, |g| g.interactable)
-        .unwrap_or(true);
-    (checked, !widget_enabled || !group_interactable)
 }
 
 /// Synchronizes hardware device prompts and isolated focus across all local player slots (`0..4`).

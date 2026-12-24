@@ -15,8 +15,8 @@ use ae_input::{InputManager, KeyCode};
 use ae_plugin_api::UiElement;
 use ae_ui::flow::{
     HoldToConfirmConfig, HoldToConfirmPhase, LocalPlayerId, UiActionRoutingOutcome,
-    UiActionTrigger, UiInputContextEntry, UiInputContextTier, UiInputDeviceId, UiLayerKind,
-    UiLogicalAction, UiNavDirection, UiShoulderDirection, step_directional_navigation,
+    UiActionTrigger, UiEventKind, UiInputContextEntry, UiInputContextTier, UiInputDeviceId,
+    UiLayerKind, UiLogicalAction, UiNavDirection, UiShoulderDirection, step_directional_navigation,
     step_shoulder_tab_cycle,
 };
 
@@ -151,8 +151,22 @@ pub fn step_navigation_and_action_router(
     }
 
     if !runtime.interaction.device_cursor_policy.cursor_visible() {
-        let stick_x = input.get_axis("ui_cursor_x");
-        let stick_y = input.get_axis("ui_cursor_y");
+        let stick_x = {
+            let x = input.get_axis("UiCursorX");
+            if x.abs() > 0.01 {
+                x
+            } else {
+                input.get_axis("ui_cursor_x")
+            }
+        };
+        let stick_y = {
+            let y = input.get_axis("UiCursorY");
+            if y.abs() > 0.01 {
+                y
+            } else {
+                input.get_axis("ui_cursor_y")
+            }
+        };
         let (ax, ay) = if stick_x.abs() > 0.01 || stick_y.abs() > 0.01 {
             (stick_x, stick_y)
         } else {
@@ -166,11 +180,18 @@ pub fn step_navigation_and_action_router(
             )
         };
         if ax.abs() > 0.0 || ay.abs() > 0.0 {
-            let _ = runtime.interaction.step_virtual_cursor(
+            runtime.interaction.virtual_cursor.active = true;
+            let pos = runtime.interaction.step_virtual_cursor(
                 [ax, ay],
                 dt_sec,
                 runtime.default_viewport_rect,
                 Some((world, &runtime.layout, &runtime.layers, LocalPlayerId(0))),
+            );
+            let _ = pass.dispatch_pointer_event(
+                world,
+                UiInputDeviceId::Gamepad(0),
+                pos,
+                UiEventKind::PointerMove,
             );
         }
     }
@@ -230,7 +251,9 @@ pub fn sync_action_router_and_holds(
     for player_idx in 0..4u8 {
         let player = LocalPlayerId(player_idx);
         let focused = runtime.focus.focused_entity(player);
-        let hold_held = input.is_action_pressed("ui_hold_confirm") && player_idx == 0;
+        let hold_held = (input.is_action_pressed("UiHoldConfirm")
+            || input.is_action_pressed("ui_hold_confirm"))
+            && player_idx == 0;
         if let HoldToConfirmPhase::Completed = runtime.interaction.hold_tracker.step(
             player,
             focused,
@@ -258,6 +281,7 @@ pub fn sync_action_router_and_holds(
         };
         if player_idx == 0 {
             let confirm = input.is_key_just_pressed(KeyCode::Enter)
+                || input.is_action_just_pressed("UiConfirm")
                 || input.is_action_just_pressed("ui_confirm");
             if confirm
                 && matches!(
@@ -315,4 +339,55 @@ pub fn sync_multiplayer_device_bindings(world: &World, pass: &mut ae_ui::Unified
         pass.player_router_mut()
             .bind_device(UiInputDeviceId::Gamepad(u32::from(idx)), LocalPlayerId(idx));
     }
+}
+
+/// Evaluates widget `:checked` (`UiCheckbox`/`UiRadioOption`) and `:disabled` (`!is_enabled` or
+/// `!UiCanvasGroup.interactable`) cascade flags for `ent`.
+pub(crate) fn resolve_entity_checked_and_disabled(
+    world: &World,
+    ent: ae_ecs::Entity,
+) -> (bool, bool) {
+    let checked = world
+        .inspect::<ae_plugin_api::UiCheckbox, _>(ent, |c| c.is_checked)
+        .unwrap_or_else(|_| {
+            world
+                .inspect::<ae_plugin_api::UiRadioOption, _>(ent, |r| r.is_selected)
+                .unwrap_or(false)
+        });
+    let widget_enabled = check_any_enabled(world, ent);
+    let group_interactable = world
+        .inspect::<ae_plugin_api::UiCanvasGroup, _>(ent, |g| g.interactable)
+        .unwrap_or(true);
+    (checked, !widget_enabled || !group_interactable)
+}
+
+fn check_any_enabled(world: &World, ent: ae_ecs::Entity) -> bool {
+    macro_rules! check_enabled {
+        ($($ty:ty),* $(,)?) => {
+            $(if let Ok(en) = world.inspect::<$ty, _>(ent, |w| w.is_enabled) { return en; })*
+        };
+    }
+    check_enabled!(
+        ae_plugin_api::UiButton,
+        ae_plugin_api::UiRadioOption,
+        ae_plugin_api::UiSpinBox,
+        ae_plugin_api::UiToggleGroup,
+        ae_plugin_api::UiTextInput,
+        ae_plugin_api::UiDropdown,
+        ae_plugin_api::UiTabs,
+        ae_plugin_api::UiTooltip,
+        ae_plugin_api::UiContextMenu,
+        ae_plugin_api::UiRadialMenu,
+        ae_plugin_api::UiScrollBar,
+        ae_plugin_api::UiScrollView,
+        ae_plugin_api::UiSplitter,
+        ae_plugin_api::UiColorPicker,
+        ae_plugin_api::UiVirtualJoystick,
+        ae_plugin_api::UiActionBar,
+        ae_plugin_api::UiKeybindWidget,
+        ae_plugin_api::UiVirtualList,
+        ae_plugin_api::UiTreeView,
+        ae_plugin_api::UiTable,
+    );
+    true
 }

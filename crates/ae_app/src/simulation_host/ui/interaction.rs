@@ -406,7 +406,14 @@ impl UiInteractionHost {
         else {
             return UiTextEditOutcome::default();
         };
-        let outcome = self.text_edit.step(cmd, &cfg, clipboard, feedback);
+        let effective_cmd = if matches!(cmd, UiTextInputCommand::Submit) && cfg.multiline {
+            UiTextInputCommand::InsertText("\n".to_owned())
+        } else {
+            cmd
+        };
+        let outcome = self
+            .text_edit
+            .step(effective_cmd, &cfg, clipboard, feedback);
         if outcome.changed {
             let updated = self.text_edit.text.clone();
             let _ = world.mutate::<UiTextInput, _>(ent, |input| input.text = updated);
