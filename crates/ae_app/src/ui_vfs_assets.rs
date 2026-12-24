@@ -28,6 +28,23 @@ pub const BAKED_FONT_SUBSET_VFS_PATH: &str = "Content/ui/baked_font_subset.json"
 /// Default VFS path storing the cooked static UI atlas image referenced by `static_ui_atlas.uiatlas`.
 pub const STATIC_UI_ATLAS_PNG_VFS_PATH: &str = "Content/ui/static_ui_atlas.png";
 
+/// Default VFS path storing optional runtime accessibility profile overrides.
+pub const ACCESSIBILITY_CONFIG_VFS_PATH: &str = "Config/accessibility.json";
+
+/// Optional JSON-serialized accessibility overrides loaded from `Config/accessibility.json`.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct RuntimeUiAccessibilityConfig {
+    /// Global readability and color-blindness settings.
+    #[serde(default)]
+    pub settings: ae_ui::core::UiAccessibilitySettings,
+    /// Dyslexia-friendly spacing and optional font slot override.
+    #[serde(default)]
+    pub dyslexia_profile: ae_ui::core::UiDyslexiaFontProfile,
+    /// Enables step-based Switch-Access focus scanning across interactive nodes.
+    #[serde(default)]
+    pub switch_access_enabled: bool,
+}
+
 /// Runtime metadata stored on [`UiRuntimeState`] for baked assets, screen preloads, and phase timings.
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeUiAssetMeta {
@@ -37,6 +54,8 @@ pub struct RuntimeUiAssetMeta {
     pub baked_font_subset: Option<FontSubsetSpec>,
     /// Screen routes and asset GUIDs preloaded via `UiScreenLifecycleEvent::PreloadRequested`.
     pub preloaded_screens: BTreeMap<String, Vec<ae_plugin_api::AssetGuid>>,
+    /// Optional runtime accessibility profile parsed from `Config/accessibility.json`.
+    pub accessibility_config: Option<RuntimeUiAccessibilityConfig>,
     /// Last measured stylesheet cascade execution duration in microseconds.
     pub last_style_cascade_us: f64,
     /// Last measured reactive binding evaluation duration in microseconds.
@@ -59,6 +78,10 @@ pub struct UiVfsLoadReport {
     pub wasm_widgets_failed: usize,
     pub atlas_manifest: Option<UiAtlasManifest>,
     pub atlas_sprite_id: u64,
+    /// Encoded bytes of `Content/ui/static_ui_atlas.png` for GPU upload when `atlas_manifest` is present.
+    pub atlas_png_bytes: Option<Vec<u8>>,
+    /// Derived `(region.id, sprite_id)` pairs linking `UiImage::sprite_id` into packed atlas UVs.
+    pub atlas_region_sprite_ids: Vec<(String, u64)>,
 }
 
 fn read_utf8(vfs: &dyn VfsProvider, path: &str) -> Option<String> {
@@ -123,8 +146,24 @@ pub fn load_runtime_ui_vfs_bundle(
             .entry_guid(STATIC_UI_ATLAS_PNG_VFS_PATH)
             .unwrap_or_else(|| asset_guid_from_virtual_path(STATIC_UI_ATLAS_PNG_VFS_PATH));
         report.atlas_sprite_id = atlas_guid.as_u128() as u64;
+        report.atlas_png_bytes = vfs.read_bytes(STATIC_UI_ATLAS_PNG_VFS_PATH).ok();
+        report.atlas_region_sprite_ids = atlas
+            .regions
+            .iter()
+            .map(|r| {
+                let g = vfs
+                    .entry_guid(&r.id)
+                    .unwrap_or_else(|| asset_guid_from_virtual_path(&r.id));
+                (r.id.clone(), g.as_u128() as u64)
+            })
+            .collect();
         runtime.assets_meta.static_atlas = Some(atlas.clone());
         report.atlas_manifest = Some(atlas);
+    }
+    if let Some(raw_a11y) = read_utf8(vfs, ACCESSIBILITY_CONFIG_VFS_PATH)
+        && let Ok(cfg) = serde_json::from_str::<RuntimeUiAccessibilityConfig>(&raw_a11y)
+    {
+        runtime.assets_meta.accessibility_config = Some(cfg);
     }
 
     report.locale_overrides =
@@ -167,15 +206,52 @@ pub fn load_runtime_ui_vfs_bundle(
     report
 }
 
-/// Registers any cooked static UI atlas regions loaded in `report` onto `pass`.
+/// Registers cooked static UI atlas metadata, sprite GUID aliases, and (when `rendering` and
+/// PNG bytes are available) uploads `static_ui_atlas.png` onto `pass`.
 pub fn register_vfs_atlas_on_pass(
     report: &UiVfsLoadReport,
     pass: &mut ae_ui::UnifiedRuntimeUiPass,
+    #[cfg(feature = "rendering")] gpu: Option<(&wgpu::Device, &wgpu::Queue)>,
 ) {
     if let Some(atlas) = &report.atlas_manifest {
-        let count = pass
-            .renderer_mut()
-            .register_atlas_manifest(report.atlas_sprite_id, atlas);
+        let renderer = pass.renderer_mut();
+        let count = renderer.register_atlas_manifest(report.atlas_sprite_id, atlas);
+        for (region_id, sprite_id) in &report.atlas_region_sprite_ids {
+            if let Some((_, region)) = atlas
+                .regions
+                .iter()
+                .find(|r| &r.id == region_id)
+                .map(|r| (region_id, r))
+            {
+                renderer.register_atlas_sprite_alias(
+                    *sprite_id,
+                    report.atlas_sprite_id,
+                    region.clone(),
+                );
+            }
+        }
+        #[cfg(feature = "rendering")]
+        if let (Some((device, queue)), Some(png_bytes)) = (gpu, report.atlas_png_bytes.as_deref()) {
+            match ae_renderer::ae_texture::parse_texture_bytes(
+                png_bytes,
+                STATIC_UI_ATLAS_PNG_VFS_PATH,
+                ae_renderer::ae_texture::ColorSpace::Srgb,
+            ) {
+                Ok(cpu) => {
+                    let _ = renderer.register_rgba8_texture(
+                        device,
+                        queue,
+                        report.atlas_sprite_id,
+                        cpu.width,
+                        cpu.height,
+                        &cpu.bytes,
+                    );
+                }
+                Err(err) => {
+                    log::warn!("Failed to decode {STATIC_UI_ATLAS_PNG_VFS_PATH}: {err}");
+                }
+            }
+        }
         log::info!(
             "Registered {count} static UI atlas region(s) ({}x{}) on runtime UI pass",
             atlas.width,
@@ -252,6 +328,12 @@ mod tests {
             PakCodec::Raw,
             vec![255, 0, 0, 255],
         );
+        builder.add_asset(
+            ACCESSIBILITY_CONFIG_VFS_PATH,
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            br#"{"settings":{"high_contrast":true},"dyslexia_profile":{"enabled":true},"switch_access_enabled":true}"#.to_vec(),
+        );
 
         let vfs =
             PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
@@ -276,6 +358,14 @@ mod tests {
         assert!(runtime.assets_meta.static_atlas.is_some());
         assert!(runtime.assets_meta.baked_font_subset.is_some());
         assert!(runtime.anim_clips.contains_key("fade_in"));
+        let a11y_cfg = runtime
+            .assets_meta
+            .accessibility_config
+            .as_ref()
+            .expect("accessibility config");
+        assert!(a11y_cfg.settings.high_contrast);
+        assert!(a11y_cfg.dyslexia_profile.enabled);
+        assert!(a11y_cfg.switch_access_enabled);
         assert!((world.get_cloned::<UiText>(lbl).expect("txt").font_size - 24.0).abs() < 1e-4);
     }
 }

@@ -50,6 +50,12 @@ pub struct UiAccessibilityHost {
 }
 
 impl UiAccessibilityHost {
+    /// Applies optional VFS `Config/accessibility.json` overrides onto host flags and world state.
+    pub fn apply_config(&mut self, cfg: &crate::ui_vfs_assets::RuntimeUiAccessibilityConfig) {
+        self.dyslexia_profile = cfg.dyslexia_profile.sanitized();
+        self.switch_access_enabled = cfg.switch_access_enabled;
+    }
+
     /// Creates a new accessibility host with default readability and TTS recording settings.
     #[must_use]
     pub fn new() -> Self {
