@@ -7,8 +7,7 @@
 use ae_app::simulation_host::ui::UiRuntimeState;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    EntityGuid, Name, Parent, UiAssetHeader, UiAssetKind, UiButton, UiDirtyFlags, UiElement,
-    UiImage, UiPanel, UiText,
+    EntityGuid, Name, Parent, UiAssetHeader, UiAssetKind, UiDirtyFlags, UiElement,
 };
 use ae_ui::core::dirty::DirtyReason;
 use ae_ui::core::live_push::UiLivePushPayload;
@@ -188,7 +187,16 @@ fn apply_tree_payload(
         }
         let mut node_changed = false;
         for (comp_name, props) in &node.components {
-            ensure_builtin_component(world, ent, comp_name);
+            if let Ok(true) = ui_runtime
+                .widget_registry
+                .ensure_component(world, ent, comp_name)
+                && matches!(
+                    comp_name.as_str(),
+                    "UiPanel" | "UiText" | "UiButton" | "UiImage"
+                )
+            {
+                let _ = world.insert_one(ent, UiStyleRef::new(comp_name.as_str()));
+            }
             for (prop_name, prop_val) in props {
                 if let Ok(UiPropWriteOutcome::Changed {
                     dirty_flags,
@@ -239,31 +247,10 @@ fn apply_tree_payload(
     })
 }
 
-fn ensure_builtin_component(world: &mut World, entity: Entity, comp_name: &str) {
-    match comp_name {
-        "UiPanel" if world.get_copied::<UiPanel>(entity).is_err() => {
-            let _ = world.insert_one(entity, UiPanel::default());
-            let _ = world.insert_one(entity, UiStyleRef::new("UiPanel"));
-        }
-        "UiText" if world.inspect::<UiText, ()>(entity, |_| ()).is_err() => {
-            let _ = world.insert_one(entity, UiText::default());
-            let _ = world.insert_one(entity, UiStyleRef::new("UiText"));
-        }
-        "UiButton" if world.inspect::<UiButton, ()>(entity, |_| ()).is_err() => {
-            let _ = world.insert_one(entity, UiButton::default());
-            let _ = world.insert_one(entity, UiStyleRef::new("UiButton"));
-        }
-        "UiImage" if world.inspect::<UiImage, ()>(entity, |_| ()).is_err() => {
-            let _ = world.insert_one(entity, UiImage::default());
-            let _ = world.insert_one(entity, UiStyleRef::new("UiImage"));
-        }
-        _ => {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ae_plugin_api::UiText;
     use ae_ui::core::live_push::{encode_live_push_frame, write_live_push_frame_to};
     use ae_ui::core::reflection::UiPropertyValue;
     use ae_ui::reactive::style::{

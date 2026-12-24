@@ -35,6 +35,8 @@ pub struct RuntimeSession {
     pub(crate) hud_overlay: RuntimeHudOverlay,
     pub(crate) ui_platform: ae_app::UiPlatformServices,
     ui_a11y: ae_app::UiAccessibilityHost,
+    screen_reader: ae_ui_platform_a11y::OsScreenReaderAdapter,
+    os_tts: ae_ui_platform_a11y::OsTtsBackend,
     pub(crate) platform_state: crate::platform_bridge::RuntimePlatformState,
     pub(crate) live_push_receiver: Option<crate::live_push::TcpLivePushReceiver>,
     pub(crate) world_info: LoadedRuntimeWorld,
@@ -54,6 +56,7 @@ impl RuntimeSession {
     /// # Errors
     /// Returns an error string if graphics adapter initialization or world decoding fails.
     pub async fn new(
+        event_loop: &winit::event_loop::ActiveEventLoop,
         window: Arc<Window>,
         args: &RuntimeLaunchArgs,
         embedded_pak: Option<&'static [u8]>,
@@ -71,6 +74,9 @@ impl RuntimeSession {
             (win_size.width, win_size.height),
             scale,
         );
+        hud_overlay
+            .unified_ui_mut()
+            .set_widget_registry(ae_app::simulation_host::ui::app_ui_widget_registry());
         hud_overlay
             .unified_ui_mut()
             .player_router_mut()
@@ -191,6 +197,8 @@ impl RuntimeSession {
             }
         };
 
+        let screen_reader = ae_ui_platform_a11y::OsScreenReaderAdapter::new(event_loop, &window);
+        let os_tts = ae_ui_platform_a11y::OsTtsBackend::new();
         Ok(Self {
             core,
             render,
@@ -199,6 +207,8 @@ impl RuntimeSession {
             hud_overlay,
             ui_platform: ae_app::UiPlatformServices::new(),
             ui_a11y,
+            screen_reader,
+            os_tts,
             platform_state,
             live_push_receiver,
             world_info,
@@ -421,7 +431,13 @@ impl RuntimeSession {
         let _ = self
             .ui_a11y
             .sync_into_pass(a11y_settings, self.hud_overlay.unified_ui_mut());
-        let _ = self.ui_a11y.take_tree_update();
+        if let Some(update) = self.ui_a11y.take_tree_update() {
+            self.screen_reader.update_if_active(update);
+        }
+        let _ = self
+            .hud_overlay
+            .unified_ui_mut()
+            .flush_live_regions_to_tts(&mut self.os_tts);
         if !self.render.asset_manager.texture_path_map.is_empty() {
             let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
             let _ = ae_app::sync_ui_textures_and_sprite_guids(
@@ -577,7 +593,12 @@ impl ApplicationHandler for DesktopPlayerApp {
             return;
         };
         let window = Arc::new(win);
-        match pollster::block_on(RuntimeSession::new(window, &self.args, self.embedded_pak)) {
+        match pollster::block_on(RuntimeSession::new(
+            event_loop,
+            window,
+            &self.args,
+            self.embedded_pak,
+        )) {
             Ok(mut session) => {
                 #[cfg(target_os = "android")]
                 if let Some(ref android_app) = self.android_app {
@@ -604,6 +625,7 @@ impl ApplicationHandler for DesktopPlayerApp {
         let Some(session) = self.session.as_mut() else {
             return;
         };
+        session.screen_reader.process_event(&session.window, &event);
         let is_paused = session.sim.state_manager.is_paused();
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),

@@ -26,6 +26,7 @@ ae_time = { workspace = true }
 ae_transform = { workspace = true }
 ae_ui = { workspace = true }
 ae-ui-core = { workspace = true }
+ae-ui-platform-a11y = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 spin_sleep = "1.3.3"
