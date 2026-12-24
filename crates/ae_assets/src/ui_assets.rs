@@ -36,7 +36,10 @@ pub use loc_pipeline::{
     import_locale_csv, import_locale_po, import_locale_xliff,
 };
 pub use locale_override::{LocaleAssetOverride, LocaleAssetOverrideTable};
-pub use psd_import::{ImportedPsdTree, import_psd_bytes, import_psd_file};
+pub use psd_import::{
+    ImportedPsdTree, PsdBlendRanges, PsdLayerMeta, PsdLayerPixels, PsdMaskBitmap, PsdMaskData,
+    decode_packbits_rle, import_psd_bytes, import_psd_file,
+};
 pub use svg_import::{
     ImportedSvgCanvas, MAX_SVG_IMPORT_SHAPES, import_svg_file, import_svg_to_vector_canvas,
 };

@@ -32,6 +32,8 @@ pub enum ImportAssetKind {
     WorldScene,
     /// External vector UI design document (`*.uidesign.json`).
     UiDesignJson,
+    /// External vector keyframe animation document (`*.uianim.json` / `*.vectoranim.json`).
+    UiVectorAnimJson,
     /// Layered Adobe-format PSD raster/group hierarchy (`psd`).
     UiPsd,
     /// Scalable vector graphics document imported into `UiVectorCanvas` (`svg`).
@@ -54,17 +56,25 @@ pub enum ImportAssetKind {
     UiLocale,
 }
 
+#[inline]
+fn has_suffix_ignore_case(name: &str, suffix: &str) -> bool {
+    name.len() > suffix.len() && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
 impl ImportAssetKind {
     /// Classifies `path` using its case-insensitive extension without heap allocation.
     #[inline]
     #[must_use]
     pub fn from_path(path: &Path) -> Option<Self> {
-        if let Some(file_name) = path.file_name().and_then(|n| n.to_str())
-            && file_name.len() > ".uidesign.json".len()
-            && file_name[file_name.len() - ".uidesign.json".len()..]
-                .eq_ignore_ascii_case(".uidesign.json")
-        {
-            return Some(Self::UiDesignJson);
+        if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
+            if has_suffix_ignore_case(file_name, ".uidesign.json") {
+                return Some(Self::UiDesignJson);
+            }
+            if has_suffix_ignore_case(file_name, ".uianim.json")
+                || has_suffix_ignore_case(file_name, ".vectoranim.json")
+            {
+                return Some(Self::UiVectorAnimJson);
+            }
         }
         path.extension()
             .and_then(|e| e.to_str())
@@ -354,6 +364,14 @@ mod tests {
         assert_eq!(
             ImportAssetKind::from_path(Path::new("ui/hud.uidesign.json")),
             Some(ImportAssetKind::UiDesignJson)
+        );
+        assert_eq!(
+            ImportAssetKind::from_path(Path::new("ui/intro.uianim.json")),
+            Some(ImportAssetKind::UiVectorAnimJson)
+        );
+        assert_eq!(
+            ImportAssetKind::from_path(Path::new("ui/spin.VECTORANIM.JSON")),
+            Some(ImportAssetKind::UiVectorAnimJson)
         );
         assert_eq!(
             ImportAssetKind::from_path(Path::new("ui/screen.PSD")),
