@@ -10,7 +10,10 @@ use crate::error::{ExportError, ExportResult};
 use ae_audio::audio_manager::decode_audio_bytes_to_cooked;
 use ae_mesh::{ParsedModelData, SubmeshAlphaMode, Vertex, parse_gltf_bytes};
 use ae_texture::loader::{cpu_texture_to_cooked, parse_texture_bytes};
-use ae_texture::{ColorSpace, CpuTextureData, find_astcenc_executable, try_encode_astc4x4_via_cli};
+use ae_texture::{
+    ColorSpace, CpuTextureData, encode_bc7_rgba8, find_astcenc_executable,
+    try_encode_astc4x4_via_cli,
+};
 use ae_ui_core::alpha_mask::CpuAlphaHitMask;
 use ae_ui_core::bake::bake_alpha_hit_mask_bytes;
 use ae_ui_core::{UI_ATLAS_MANIFEST_EXTENSION, UiAtlasManifest};
@@ -436,6 +439,12 @@ fn cook_texture_for_target(cpu: &CpuTextureData, profile: TargetTextureProfile) 
         && cpu.height >= 4
         && cpu.width.is_multiple_of(4)
         && cpu.height.is_multiple_of(4);
+    if profile == TargetTextureProfile::Desktop
+        && aligned_4x4
+        && let Some(bc7_tex) = try_cook_bc7(cpu, profile)
+    {
+        return bc7_tex;
+    }
     if profile == TargetTextureProfile::MobileAndroid
         && aligned_4x4
         && find_astcenc_executable().is_some()
@@ -444,6 +453,37 @@ fn cook_texture_for_target(cpu: &CpuTextureData, profile: TargetTextureProfile) 
         return astc_tex;
     }
     cpu_texture_to_cooked(cpu, profile)
+}
+
+fn try_cook_bc7(cpu: &CpuTextureData, profile: TargetTextureProfile) -> Option<CookedTexture> {
+    let is_srgb = cpu.color_space == ColorSpace::Srgb;
+    let mipmaps = if cpu.mipmaps.is_empty() {
+        let blocks = encode_bc7_rgba8(cpu.width, cpu.height, &cpu.bytes).ok()?;
+        vec![CookedMipLevel {
+            width: cpu.width,
+            height: cpu.height,
+            data: AlignedBuffer::from_slice(&blocks),
+        }]
+    } else {
+        let mut levels = Vec::with_capacity(cpu.mipmaps.len());
+        for mip in &cpu.mipmaps {
+            let blocks = encode_bc7_rgba8(mip.width, mip.height, &mip.bytes).ok()?;
+            levels.push(CookedMipLevel {
+                width: mip.width,
+                height: mip.height,
+                data: AlignedBuffer::from_slice(&blocks),
+            });
+        }
+        levels
+    };
+    Some(CookedTexture {
+        width: cpu.width,
+        height: cpu.height,
+        format: CookedTextureFormat::Bc7,
+        profile,
+        is_srgb,
+        mipmaps,
+    })
 }
 
 fn try_cook_astc4x4(cpu: &CpuTextureData, profile: TargetTextureProfile) -> Option<CookedTexture> {
@@ -610,6 +650,17 @@ mod tests {
         let decoded = CookedTexture::decode(&tex_bytes).expect("decode cooked tex");
         assert_eq!(decoded.width, 2);
         assert_eq!(decoded.height, 2);
+
+        let aligned_cpu = CpuTextureData::new(
+            4,
+            4,
+            vec![128u8; 4 * 4 * 4],
+            ColorSpace::Srgb,
+            "aligned_4x4",
+        );
+        let bc7_cooked = cook_texture_for_target(&aligned_cpu, TargetTextureProfile::Desktop);
+        assert_eq!(bc7_cooked.format, CookedTextureFormat::Bc7);
+        assert_eq!(bc7_cooked.mipmaps[0].data.as_bytes().len(), 16);
 
         let _ = std::fs::remove_dir_all(&root);
     }
