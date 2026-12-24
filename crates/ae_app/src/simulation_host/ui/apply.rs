@@ -25,85 +25,110 @@ pub fn sync_layer_stack_bidirectional(
     runtime: &mut UiRuntimeState,
     pass: &mut ae_ui::UnifiedRuntimeUiPass,
 ) {
-    let (dismissed, popup_target) = pass.drain_dismissed_state();
-    for layer_id in dismissed {
-        if let Some(entry) = runtime.layers.pop_by_id(layer_id) {
-            let _ = runtime.focus.on_layer_closed(
-                entry.owner_player.unwrap_or(LocalPlayerId(0)),
-                entry.root_entity,
-                world,
-                &runtime.layout,
-                &runtime.layers,
-            );
-        }
-    }
-    if let Some((player_idx, clicked)) = popup_target {
-        let _ = ae_ui::widgets::dismiss_popups_on_outside_click(
+    let (dismissed, popup_targets) = pass.drain_dismissed_state();
+    // Run popup outside-click dismissal FIRST while active popup layer IDs remain in `runtime.layers`
+    // so `UiDropdown`/`UiContextMenu`/`UiRadialMenu` subtrees close cleanly before `pop_by_id`.
+    let mut restored_players = [false; MAX_UI_FOCUS_PLAYERS];
+    for (player_idx, clicked) in popup_targets {
+        let closed = ae_ui::widgets::dismiss_popups_on_outside_click(
             world,
             &mut runtime.layers,
             LocalPlayerId(player_idx),
             clicked,
             Some(&mut runtime.dirty_tracker),
         );
+        if closed > 0 && usize::from(player_idx) < MAX_UI_FOCUS_PLAYERS {
+            restored_players[usize::from(player_idx)] = true;
+        }
+    }
+    for layer_id in dismissed {
+        if let Some(entry) = runtime.layers.pop_by_id(layer_id) {
+            let fallback_player = entry.owner_player.unwrap_or(LocalPlayerId(0));
+            let _ = runtime.focus.on_layer_closed(
+                fallback_player,
+                entry.root_entity,
+                world,
+                &runtime.layout,
+                &runtime.layers,
+            );
+            if usize::from(fallback_player.0) < MAX_UI_FOCUS_PLAYERS {
+                restored_players[usize::from(fallback_player.0)] = true;
+            }
+        }
+    }
+    for (idx, needs_sync) in restored_players.into_iter().enumerate() {
+        if needs_sync {
+            let player = LocalPlayerId(idx as u8);
+            pass.set_focused_entity_for_player(player, runtime.focus.focused_entity(player));
+        }
     }
 
     let hovered = pass.hovered_entity();
     let pressed = pass.pressed_entity();
-    let focused = pass.focused_entity_for_player(LocalPlayerId(0));
-    let bits = [
+    let mut focused_per_player = [None; MAX_UI_FOCUS_PLAYERS];
+    let mut focused_fold = 0u64;
+    for (idx, slot) in focused_per_player.iter_mut().enumerate() {
+        let ent = pass.focused_entity_for_player(LocalPlayerId(idx as u8));
+        *slot = ent;
+        focused_fold ^= ent.map_or(0, |e| e.to_bits().get().rotate_left((idx * 13) as u32));
+    }
+    let _bits = [
         hovered.map_or(0, |e| e.to_bits().get()),
         pressed.map_or(0, |e| e.to_bits().get()),
-        focused.map_or(0, |e| e.to_bits().get()),
+        focused_fold,
     ];
-    if runtime.assets_meta.last_interaction_cascade_bits != bits {
-        runtime.assets_meta.last_interaction_cascade_bits = bits;
-        let interactive_entities: Vec<Entity> = world
-            .query::<(Entity, &UiElement)>()
-            .iter()
-            .map(|(e, _)| e)
-            .collect();
-        for ent in interactive_entities {
-            let is_h = hovered == Some(ent);
-            let is_p = pressed == Some(ent);
-            let is_f = focused == Some(ent);
-            if let Ok(existing) = world.get_copied::<ae_ui::reactive::UiInteractionState>(ent) {
-                if existing.hovered != is_h || existing.pressed != is_p || existing.focused != is_f
-                {
-                    let _ = world.mutate::<ae_ui::reactive::UiInteractionState, _>(ent, |st| {
-                        st.hovered = is_h;
-                        st.pressed = is_p;
-                        st.focused = is_f;
-                    });
-                    let _ = runtime.dirty_tracker.mark_dirty(
-                        world,
-                        ent,
-                        UiDirtyFlags {
-                            style_dirty: true,
-                            paint_dirty: true,
-                            ..UiDirtyFlags::clean()
-                        },
-                        DirtyReason::StyleChanged,
-                    );
-                }
-            } else if is_h || is_p || is_f {
+    runtime.assets_meta.last_interaction_cascade_bits = _bits;
+
+    let mut updates: Vec<(Entity, bool, bool, bool, bool, bool)> = Vec::new();
+    for (ent, _) in world.query::<(Entity, &UiElement)>().iter() {
+        let is_h = hovered == Some(ent);
+        let is_p = pressed == Some(ent);
+        let is_f = focused_per_player.contains(&Some(ent));
+        let (is_checked, is_disabled) = resolve_entity_checked_and_disabled(world, ent);
+        if let Ok(existing) = world.get_copied::<ae_ui::reactive::UiInteractionState>(ent) {
+            if existing.hovered != is_h
+                || existing.pressed != is_p
+                || existing.focused != is_f
+                || existing.checked != is_checked
+                || existing.disabled != is_disabled
+            {
+                updates.push((ent, is_h, is_p, is_f, is_checked, is_disabled));
+            }
+        } else if is_h || is_p || is_f || is_checked || is_disabled {
+            updates.push((ent, is_h, is_p, is_f, is_checked, is_disabled));
+        }
+    }
+    if !updates.is_empty() {
+        for (ent, is_h, is_p, is_f, is_checked, is_disabled) in updates {
+            if world.has::<ae_ui::reactive::UiInteractionState>(ent) {
+                let _ = world.mutate::<ae_ui::reactive::UiInteractionState, _>(ent, |st| {
+                    st.hovered = is_h;
+                    st.pressed = is_p;
+                    st.focused = is_f;
+                    st.checked = is_checked;
+                    st.disabled = is_disabled;
+                });
+            } else {
                 let st = ae_ui::reactive::UiInteractionState {
                     hovered: is_h,
                     pressed: is_p,
                     focused: is_f,
+                    checked: is_checked,
+                    disabled: is_disabled,
                     ..Default::default()
                 };
                 let _ = world.insert_one(ent, st);
-                let _ = runtime.dirty_tracker.mark_dirty(
-                    world,
-                    ent,
-                    UiDirtyFlags {
-                        style_dirty: true,
-                        paint_dirty: true,
-                        ..UiDirtyFlags::clean()
-                    },
-                    DirtyReason::StyleChanged,
-                );
             }
+            let _ = runtime.dirty_tracker.mark_dirty(
+                world,
+                ent,
+                UiDirtyFlags {
+                    style_dirty: true,
+                    paint_dirty: true,
+                    ..UiDirtyFlags::clean()
+                },
+                DirtyReason::StyleChanged,
+            );
         }
         let c_t0 = std::time::Instant::now();
         let dir = ae_ui::core::layout_solver::resolve_primary_canvas_direction(world);
@@ -118,6 +143,31 @@ pub fn sync_layer_stack_bidirectional(
 
     pass.sync_layer_stack(&runtime.layers);
     pass.sync_dirty_tracker_from(&mut runtime.dirty_tracker);
+}
+
+fn resolve_entity_checked_and_disabled(world: &World, ent: Entity) -> (bool, bool) {
+    let checked = world
+        .inspect::<ae_plugin_api::UiCheckbox, _>(ent, |c| c.is_checked)
+        .unwrap_or_else(|_| {
+            world
+                .inspect::<ae_plugin_api::UiRadioOption, _>(ent, |r| r.is_selected)
+                .unwrap_or(false)
+        });
+    let widget_enabled = world
+        .inspect::<ae_plugin_api::UiButton, _>(ent, |w| w.is_enabled)
+        .or_else(|_| world.inspect::<ae_plugin_api::UiRadioOption, _>(ent, |w| w.is_enabled))
+        .or_else(|_| world.inspect::<ae_plugin_api::UiSpinBox, _>(ent, |w| w.is_enabled))
+        .or_else(|_| world.inspect::<ae_plugin_api::UiTextInput, _>(ent, |w| w.is_enabled))
+        .or_else(|_| world.inspect::<ae_plugin_api::UiDropdown, _>(ent, |w| w.is_enabled))
+        .or_else(|_| world.inspect::<ae_plugin_api::UiTabs, _>(ent, |w| w.is_enabled))
+        .or_else(|_| world.inspect::<ae_plugin_api::UiScrollBar, _>(ent, |w| w.is_enabled))
+        .or_else(|_| world.inspect::<ae_plugin_api::UiSplitter, _>(ent, |w| w.is_enabled))
+        .or_else(|_| world.inspect::<ae_plugin_api::UiVirtualJoystick, _>(ent, |w| w.is_enabled))
+        .unwrap_or(true);
+    let group_interactable = world
+        .inspect::<ae_plugin_api::UiCanvasGroup, _>(ent, |g| g.interactable)
+        .unwrap_or(true);
+    (checked, !widget_enabled || !group_interactable)
 }
 
 /// Synchronizes hardware device prompts and isolated focus across all local player slots (`0..4`).

@@ -96,6 +96,8 @@ pub struct UiVfsLoadReport {
     pub locales: usize,
     pub templates: usize,
     pub anim_clips: usize,
+    pub flows: usize,
+    pub action_graphs: usize,
     pub locale_overrides: usize,
     pub font_subset_glyphs: usize,
     pub wasm_widgets_loaded: usize,
@@ -173,6 +175,19 @@ pub fn load_runtime_ui_vfs_bundle(
         {
             runtime.anim_clips.insert(clip.name.clone(), clip);
             report.anim_clips += 1;
+        } else if entry.ends_with(".aeuiflow")
+            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Flow))
+            && let Ok(flow) = ae_ui::flow::UiFlowAsset::from_json(&text)
+            && let Ok(ctrl) = ae_ui::flow::UiScreenFlowController::from_asset(flow)
+        {
+            runtime.screen_flow = Some(ctrl);
+            report.flows += 1;
+        } else if entry.ends_with(".aeuiaction")
+            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::ActionGraph))
+            && let Ok(graph) = ae_ui::flow::UiActionGraphAsset::from_json(&text)
+            && runtime.action_executor.add_graph(graph).is_ok()
+        {
+            report.action_graphs += 1;
         }
     }
 
@@ -496,5 +511,50 @@ mod tests {
             }],
         );
         assert_eq!(runtime.assets_meta.total_preloaded_bytes(), 0);
+    }
+
+    #[test]
+    fn vfs_bundle_loads_flows_and_action_graphs_with_invalid_json_rejection() {
+        let flow_asset = ae_ui::flow::UiFlowAsset::new(
+            "main_menu",
+            vec![ae_ui::flow::UiScreenDescriptor::new(
+                "main_menu",
+                ae_ui::flow::UiLayerKind::Menu,
+            )],
+            Vec::new(),
+        );
+        let flow_json = flow_asset.to_json().expect("flow json");
+        let action_asset = ae_ui::flow::UiActionGraphAsset::new("HudActions");
+        let action_json = action_asset.to_json().expect("action json");
+
+        let mut builder = PakBuilder::new();
+        builder.add_asset(
+            "Content/ui/menu.aeuiflow",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            flow_json.as_bytes().to_vec(),
+        );
+        builder.add_asset(
+            "Content/ui/hud.aeuiaction",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            action_json.as_bytes().to_vec(),
+        );
+        builder.add_asset(
+            "Content/ui/broken.aeuiflow",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            b"{invalid json".to_vec(),
+        );
+        let vfs =
+            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
+        let mut world = World::new();
+        let _canvas = world.spawn((UiCanvas::default(),));
+        let mut runtime = UiRuntimeState::new();
+        let report = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
+
+        assert_eq!(report.flows, 1);
+        assert_eq!(report.action_graphs, 1);
+        assert!(runtime.screen_flow.is_some());
     }
 }

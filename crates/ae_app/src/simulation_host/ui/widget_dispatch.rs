@@ -7,27 +7,22 @@
 
 use super::runtime::UiRuntimeState;
 use ae_ecs::{Entity, World};
-use ae_input::{InputManager, KeyCode};
 use ae_plugin_api::{
-    EntityGuid, Parent, UiButton, UiCheckbox, UiContextMenu, UiDirtyFlags, UiElement,
-    UiRadioOption, UiScrollView, UiSlider, UiSpinBox, UiTextInput, UiTooltip, UiTreeView,
-    UiVirtualList,
+    EntityGuid, Parent, UiButton, UiCheckbox, UiContextMenu, UiRadialMenu, UiRadioOption, UiSlider,
+    UiSpinBox, UiTextInput, UiTooltip, UiTreeView,
 };
 #[cfg(feature = "scripting")]
-use ae_scripting::{UiScriptDragKind, UiScriptEvent, UiScriptValue};
-use ae_ui::core::dirty::DirtyReason;
+use ae_scripting::{UiScriptEvent, UiScriptValue};
 use ae_ui::flow::{
-    HoldToConfirmConfig, HoldToConfirmPhase, LocalPlayerId, UiActionEvent,
-    UiActionExecutionContext, UiActionRoutingOutcome, UiActionTrigger, UiEventKind,
-    UiInputContextEntry, UiInputContextTier, UiLayerKind, UiLogicalAction,
+    LocalPlayerId, UiActionEvent, UiActionExecutionContext, UiActionTrigger, UiEventKind,
 };
 use ae_ui::reactive::animation::UiAnimPlayer;
 use ae_ui::widgets::{
     AtomicWidgetCommand, AtomicWidgetInteractionContext, UiColorPickerSubtree, UiDropdownSubtree,
-    UiKeybindSubtree, UiTableSubtree, UiTabsSubtree, UiTreeViewSubtree, UiVirtualListSubtree,
-    begin_keybind_listen, dispatch_atomic_widget_command, open_context_menu,
-    select_dropdown_option, select_tab_index, set_dropdown_open, sort_table_column,
-    step_tooltip_hover, sync_color_picker_from_child, toggle_treeview_node,
+    UiKeybindSubtree, UiTableSubtree, UiTabsSubtree, UiTreeViewSubtree, begin_keybind_listen,
+    dispatch_atomic_widget_command, open_context_menu, open_radial_menu, select_dropdown_option,
+    select_tab_index, set_dropdown_open, sort_table_column, step_tooltip_hover,
+    sync_color_picker_from_child, toggle_treeview_node,
 };
 
 /// Dispatches a live UI interaction action (`Click`, `PointerDown`, `PointerUp`, etc.) from a
@@ -183,8 +178,7 @@ pub fn process_pass_ui_events(
             }
             UiEventKind::PointerDown { button } => {
                 if button == 1 {
-                    let menu_target = find_context_menu_target(world, ent);
-                    if let Some(target) = menu_target {
+                    if let Some(target) = find_context_menu_target(world, ent) {
                         let _ = open_context_menu(
                             world,
                             target,
@@ -193,8 +187,23 @@ pub fn process_pass_ui_events(
                             LocalPlayerId(player),
                             Some(&mut runtime.dirty_tracker),
                         );
+                    } else if let Some(target) = find_radial_menu_target(world, ent) {
+                        let _ = open_radial_menu(
+                            world,
+                            target,
+                            &mut runtime.layers,
+                            LocalPlayerId(player),
+                            Some(&mut runtime.dirty_tracker),
+                        );
                     }
                 }
+                super::pointer_controls::handle_live_pointer_drag_controls(
+                    world,
+                    runtime,
+                    Some(ent),
+                    pointer_pos,
+                    true,
+                );
                 dispatch_ui_pointer_action(
                     world,
                     runtime,
@@ -203,6 +212,13 @@ pub fn process_pass_ui_events(
                 );
             }
             UiEventKind::PointerUp { .. } => {
+                super::pointer_controls::handle_live_pointer_drag_controls(
+                    world,
+                    runtime,
+                    None,
+                    pointer_pos,
+                    false,
+                );
                 dispatch_ui_pointer_action(
                     world,
                     runtime,
@@ -236,7 +252,7 @@ pub fn process_pass_ui_events(
             _ => {}
         }
     }
-    emit_drag_script_events(runtime);
+    super::pointer_controls::emit_drag_script_events(runtime);
 }
 
 fn find_context_menu_target(world: &World, start: Entity) -> Option<Entity> {
@@ -244,6 +260,18 @@ fn find_context_menu_target(world: &World, start: Entity) -> Option<Entity> {
     for _ in 0..16 {
         let ent = cur?;
         if world.has::<UiContextMenu>(ent) {
+            return Some(ent);
+        }
+        cur = world.inspect::<Parent, _>(ent, |p| p.0).ok();
+    }
+    None
+}
+
+fn find_radial_menu_target(world: &World, start: Entity) -> Option<Entity> {
+    let mut cur = Some(start);
+    for _ in 0..16 {
+        let ent = cur?;
+        if world.has::<UiRadialMenu>(ent) {
             return Some(ent);
         }
         cur = world.inspect::<Parent, _>(ent, |p| p.0).ok();
@@ -327,7 +355,7 @@ pub fn adjust_widget_step(
     outcome.handled
 }
 
-fn forward_action_events(
+pub(crate) fn forward_action_events(
     world: &mut World,
     runtime: &mut UiRuntimeState,
     emitted: &[UiActionEvent],
@@ -396,31 +424,52 @@ fn activate_composite_child(
     player: LocalPlayerId,
     events: &mut Vec<UiActionEvent>,
 ) {
-    let Ok(parent) = world.inspect::<Parent, _>(child, |p| p.0) else {
-        return;
-    };
-    if let Ok(sub) = world.get_cloned::<UiDropdownSubtree>(parent) {
-        if child == sub.trigger_button {
-            let is_open = world
-                .inspect::<ae_plugin_api::UiDropdown, _>(parent, |d| d.is_open)
-                .unwrap_or(false);
-            let _ = set_dropdown_open(
-                world,
-                parent,
-                !is_open,
-                &mut runtime.layers,
-                player,
-                Some(&mut runtime.dirty_tracker),
-            );
-            return;
+    let parents = super::pointer_controls::collect_ancestor_hosts(world, child);
+    for parent in parents.into_iter().flatten() {
+        if let Ok(sub) = world.get_cloned::<UiDropdownSubtree>(parent) {
+            if child == sub.trigger_button {
+                let is_open = world
+                    .inspect::<ae_plugin_api::UiDropdown, _>(parent, |d| d.is_open)
+                    .unwrap_or(false);
+                let _ = set_dropdown_open(
+                    world,
+                    parent,
+                    !is_open,
+                    &mut runtime.layers,
+                    player,
+                    Some(&mut runtime.dirty_tracker),
+                );
+                return;
+            }
+            if let Some(opt_idx) = sub.option_buttons.iter().position(|&b| b == child)
+                && select_dropdown_option(
+                    world,
+                    parent,
+                    opt_idx,
+                    &mut runtime.layers,
+                    player,
+                    Some(&mut runtime.dirty_tracker),
+                    events,
+                )
+            {
+                #[cfg(feature = "scripting")]
+                runtime
+                    .pending_script_events
+                    .push(UiScriptEvent::ValueChanged {
+                        entity_bits: parent.to_bits().get(),
+                        widget_type: "UiDropdown".to_owned(),
+                        property: "selected_index".to_owned(),
+                        value: UiScriptValue::Int(opt_idx as i64),
+                    });
+                return;
+            }
         }
-        if let Some(opt_idx) = sub.option_buttons.iter().position(|&b| b == child)
-            && select_dropdown_option(
+        if let Ok(sub) = world.get_cloned::<UiTabsSubtree>(parent)
+            && let Some(tab_idx) = sub.tab_buttons.iter().position(|&b| b == child)
+            && select_tab_index(
                 world,
                 parent,
-                opt_idx,
-                &mut runtime.layers,
-                player,
+                tab_idx,
                 Some(&mut runtime.dirty_tracker),
                 events,
             )
@@ -430,197 +479,49 @@ fn activate_composite_child(
                 .pending_script_events
                 .push(UiScriptEvent::ValueChanged {
                     entity_bits: parent.to_bits().get(),
-                    widget_type: "UiDropdown".to_owned(),
-                    property: "selected_index".to_owned(),
-                    value: UiScriptValue::Int(opt_idx as i64),
+                    widget_type: "UiTabs".to_owned(),
+                    property: "active_tab".to_owned(),
+                    value: UiScriptValue::Int(tab_idx as i64),
                 });
             return;
         }
-    }
-    if let Ok(sub) = world.get_cloned::<UiTabsSubtree>(parent)
-        && let Some(tab_idx) = sub.tab_buttons.iter().position(|&b| b == child)
-        && select_tab_index(
-            world,
-            parent,
-            tab_idx,
-            Some(&mut runtime.dirty_tracker),
-            events,
-        )
-    {
-        #[cfg(feature = "scripting")]
-        runtime
-            .pending_script_events
-            .push(UiScriptEvent::ValueChanged {
-                entity_bits: parent.to_bits().get(),
-                widget_type: "UiTabs".to_owned(),
-                property: "active_tab".to_owned(),
-                value: UiScriptValue::Int(tab_idx as i64),
-            });
-        return;
-    }
-    if let Ok(sub) = world.get_cloned::<UiTreeViewSubtree>(parent)
-        && let Some(row_idx) = sub.row_entities.iter().position(|&r| r == child)
-        && let Ok(node_id) = world.inspect::<UiTreeView, _>(parent, |tv| {
-            tv.visible_rows().get(row_idx).map(|n| n.node_id)
-        })
-        && let Some(id) = node_id
-    {
-        let _ = toggle_treeview_node(world, parent, id, Some(&mut runtime.dirty_tracker), events);
-        return;
-    }
-    if let Ok(sub) = world.get_cloned::<UiTableSubtree>(parent)
-        && let Some(col_idx) = sub.header_buttons.iter().position(|&h| h == child)
-    {
-        let _ = sort_table_column(
-            world,
-            parent,
-            col_idx,
-            Some(&mut runtime.dirty_tracker),
-            events,
-        );
-        return;
-    }
-    if let Ok(sub) = world.get_copied::<UiKeybindSubtree>(parent)
-        && child == sub.rebind_button
-    {
-        let _ = begin_keybind_listen(world, parent, Some(&mut runtime.dirty_tracker));
-        return;
-    }
-    let _ = world.has::<UiColorPickerSubtree>(parent);
-    let _ = world.has::<UiButton>(child);
-}
-
-/// Drains buffered drag-and-drop events into typed [`UiScriptEvent::DragEvent`] callbacks.
-pub fn emit_drag_script_events(runtime: &mut UiRuntimeState) {
-    #[cfg(not(feature = "scripting"))]
-    {
-        runtime.interaction.drag_events.clear();
-    }
-    #[cfg(feature = "scripting")]
-    for ev in runtime.interaction.drag_events.drain(..) {
-        use ae_ui::flow::UiDragEvent;
-        let mapped = match ev {
-            UiDragEvent::DragStart { source, .. } => Some(UiScriptEvent::DragEvent {
-                source_bits: source.to_bits().get(),
-                target_bits: 0,
-                kind: UiScriptDragKind::Start,
-                payload_key: String::new(),
-            }),
-            UiDragEvent::DragOver {
-                target, accepted, ..
-            } if accepted => Some(UiScriptEvent::DragEvent {
-                source_bits: 0,
-                target_bits: target.to_bits().get(),
-                kind: UiScriptDragKind::Over,
-                payload_key: String::new(),
-            }),
-            UiDragEvent::Drop { source, target, .. } => Some(UiScriptEvent::DragEvent {
-                source_bits: source.to_bits().get(),
-                target_bits: target.to_bits().get(),
-                kind: UiScriptDragKind::Drop,
-                payload_key: String::new(),
-            }),
-            UiDragEvent::DragCancel { source, .. } => Some(UiScriptEvent::DragEvent {
-                source_bits: source.to_bits().get(),
-                target_bits: 0,
-                kind: UiScriptDragKind::Cancel,
-                payload_key: String::new(),
-            }),
-            UiDragEvent::DragOver { .. } | UiDragEvent::DragLeave { .. } => None,
-        };
-        if let Some(item) = mapped {
-            runtime.pending_script_events.push(item);
+        if let Ok(sub) = world.get_cloned::<UiTreeViewSubtree>(parent)
+            && let Some(row_idx) = sub.row_entities.iter().position(|&r| r == child)
+            && let Ok(node_id) = world.inspect::<UiTreeView, _>(parent, |tv| {
+                tv.visible_rows().get(row_idx).map(|n| n.node_id)
+            })
+            && let Some(id) = node_id
+        {
+            let _ =
+                toggle_treeview_node(world, parent, id, Some(&mut runtime.dirty_tracker), events);
+            return;
         }
-    }
-}
-
-/// Emits [`UiScriptEvent::VirtualListBindItem`] callbacks whenever pooled `UiVirtualListSubtree`
-/// row slots assign new dataset indices.
-pub fn emit_virtual_list_bind_script_events(world: &World, runtime: &mut UiRuntimeState) {
-    #[cfg(not(feature = "scripting"))]
-    let _ = (world, runtime);
-    #[cfg(feature = "scripting")]
-    {
-        let lists: Vec<(Entity, Vec<Entity>, Vec<Option<usize>>)> = world
-            .query::<(Entity, &UiVirtualList, &UiVirtualListSubtree)>()
-            .iter()
-            .map(|(ent, _, sub)| (ent, sub.row_slots.clone(), sub.bound_item_indices.clone()))
-            .collect();
-        for (list_ent, slots, bound) in lists {
-            let prev = runtime
-                .assets_meta
-                .virtual_list_slot_bindings
-                .get(&list_ent)
-                .cloned()
-                .unwrap_or_default();
-            if prev == bound {
-                continue;
-            }
-            for (slot_idx, &item_idx_opt) in bound.iter().enumerate() {
-                if prev.get(slot_idx).copied().flatten() == item_idx_opt {
-                    continue;
-                }
-                if let (Some(data_index), Some(&slot_ent)) = (item_idx_opt, slots.get(slot_idx)) {
-                    runtime
-                        .pending_script_events
-                        .push(UiScriptEvent::VirtualListBindItem {
-                            list_entity_bits: list_ent.to_bits().get(),
-                            item_entity_bits: slot_ent.to_bits().get(),
-                            data_index,
-                            data_key: format!("item_{data_index}"),
-                        });
-                }
-            }
-            runtime
-                .assets_meta
-                .virtual_list_slot_bindings
-                .insert(list_ent, bound);
-        }
-    }
-}
-
-/// Injects normalized mouse wheel deltas into hovered/enabled `UiScrollView` velocity/offset.
-pub fn apply_mouse_wheel_to_scrollviews(
-    world: &mut World,
-    runtime: &mut UiRuntimeState,
-    dx: f32,
-    dy: f32,
-    preferred_entity: Option<Entity>,
-) {
-    if (!dx.is_finite() || dx.abs() < 1e-4) && (!dy.is_finite() || dy.abs() < 1e-4) {
-        return;
-    }
-    let target = preferred_entity
-        .filter(|&e| world.has::<UiScrollView>(e))
-        .or_else(|| {
-            world
-                .query::<(Entity, &UiScrollView)>()
-                .iter()
-                .find_map(|(e, sv)| sv.is_enabled.then_some(e))
-        });
-    let Some(sv_ent) = target else {
-        return;
-    };
-    if runtime.reduce_motion {
-        let mut changed = false;
-        let _ = world.mutate::<UiScrollView, _>(sv_ent, |sv| {
-            changed = sv.scroll_by([-dx * 48.0, -dy * 48.0]);
-        });
-        if changed {
-            let _ = runtime.dirty_tracker.mark_dirty(
+        if let Ok(sub) = world.get_cloned::<UiTableSubtree>(parent)
+            && let Some(col_idx) = sub.header_buttons.iter().position(|&h| h == child)
+        {
+            let _ = sort_table_column(
                 world,
-                sv_ent,
-                UiDirtyFlags {
-                    paint_dirty: true,
-                    ..UiDirtyFlags::clean()
-                },
-                DirtyReason::TransformChanged,
+                parent,
+                col_idx,
+                Some(&mut runtime.dirty_tracker),
+                events,
             );
+            return;
         }
-    } else {
-        let axis = runtime.scroll_inertia.axis_mut(sv_ent);
-        axis.velocity -= dy * 640.0;
+        if let Ok(sub) = world.get_copied::<UiKeybindSubtree>(parent)
+            && child == sub.rebind_button
+        {
+            let _ = begin_keybind_listen(world, parent, Some(&mut runtime.dirty_tracker));
+            return;
+        }
+        if world.has::<UiColorPickerSubtree>(parent) {
+            return;
+        }
     }
+    if super::pointer_controls::activate_extra_composite_children(world, runtime, child, events) {
+        return;
+    }
+    let _ = world.has::<UiButton>(child);
 }
 
 /// Steps hover dwell timing across all [`UiTooltip`] entities in `world`.
@@ -645,135 +546,5 @@ pub fn step_tooltip_hover_all(
             LocalPlayerId(0),
             Some(&mut runtime.dirty_tracker),
         );
-    }
-}
-
-/// Synchronizes `UiActionRouter` contexts, steps `HoldToConfirmTracker`, routes Confirm/Cancel
-/// actions against focused controls, and polls multi-player focus targets (`0..4`).
-pub fn sync_action_router_and_holds(
-    world: &mut World,
-    runtime: &mut UiRuntimeState,
-    pass: &mut ae_ui::UnifiedRuntimeUiPass,
-    input: &InputManager,
-    dt_sec: f32,
-) {
-    if runtime.interaction.active_text_entity.is_some() {
-        runtime
-            .interaction
-            .action_router
-            .push_context(UiInputContextEntry::standard_ui(
-                "ae.text_edit",
-                UiInputContextTier::TextEdit,
-                None,
-                true,
-            ));
-    } else {
-        let _ = runtime
-            .interaction
-            .action_router
-            .pop_context("ae.text_edit", None);
-    }
-    if runtime
-        .layers
-        .layers()
-        .iter()
-        .any(|e| matches!(e.kind, UiLayerKind::Modal))
-    {
-        runtime
-            .interaction
-            .action_router
-            .push_context(UiInputContextEntry::standard_ui(
-                "ae.modal",
-                UiInputContextTier::Modal,
-                None,
-                true,
-            ));
-    } else {
-        let _ = runtime
-            .interaction
-            .action_router
-            .pop_context("ae.modal", None);
-    }
-
-    let focused = runtime.focus.focused_entity(LocalPlayerId(0));
-    let hold_held = input.is_action_pressed("ui_hold_confirm");
-    if let HoldToConfirmPhase::Completed = runtime.interaction.hold_tracker.step(
-        LocalPlayerId(0),
-        focused,
-        hold_held,
-        dt_sec,
-        &HoldToConfirmConfig::default(),
-    ) && let Some(target) = focused
-    {
-        dispatch_ui_trigger_event(
-            world,
-            runtime,
-            Some(target),
-            UiActionTrigger::HoldCompleted,
-            Some("hold_completed".to_owned()),
-        );
-    }
-
-    if runtime.interaction.active_text_entity.is_none()
-        && let Some(target) = focused
-    {
-        let confirm =
-            input.is_key_just_pressed(KeyCode::Enter) || input.is_action_just_pressed("ui_confirm");
-        if confirm
-            && !matches!(
-                runtime
-                    .interaction
-                    .action_router
-                    .route_action(LocalPlayerId(0), &UiLogicalAction::Confirm),
-                UiActionRoutingOutcome::Blocked { .. }
-            )
-        {
-            activate_widget_entity(world, runtime, target, 0);
-        }
-        let step_delta = if input.is_key_just_pressed(KeyCode::ArrowRight)
-            && !matches!(
-                runtime
-                    .interaction
-                    .action_router
-                    .route_action(LocalPlayerId(0), &UiLogicalAction::NavRight),
-                UiActionRoutingOutcome::Blocked { .. }
-            ) {
-            1
-        } else if input.is_key_just_pressed(KeyCode::ArrowLeft)
-            && !matches!(
-                runtime
-                    .interaction
-                    .action_router
-                    .route_action(LocalPlayerId(0), &UiLogicalAction::NavLeft),
-                UiActionRoutingOutcome::Blocked { .. }
-            )
-        {
-            -1
-        } else {
-            0
-        };
-        if step_delta != 0 {
-            let _ = adjust_widget_step(world, runtime, target, step_delta, 0);
-        }
-    }
-
-    // Push resolved preload byte accounting into pass budget telemetry cleanly.
-    pass.set_preload_vram_bytes(runtime.assets_meta.total_preloaded_bytes());
-    let _ = world.query::<&UiElement>().iter().next();
-}
-
-/// Ensures active secondary `UiCanvas` player slots (`1..=3`) are cleanly bound on `pass`.
-pub fn sync_multiplayer_device_bindings(world: &World, pass: &mut ae_ui::UnifiedRuntimeUiPass) {
-    use ae_ui::flow::UiInputDeviceId;
-    let max_idx = world
-        .query::<&ae_plugin_api::UiCanvas>()
-        .iter()
-        .filter_map(|c| c.player_index)
-        .max()
-        .unwrap_or(0)
-        .min(3);
-    for idx in 1..=max_idx {
-        pass.player_router_mut()
-            .bind_device(UiInputDeviceId::Gamepad(u32::from(idx)), LocalPlayerId(idx));
     }
 }

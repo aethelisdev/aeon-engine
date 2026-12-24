@@ -58,6 +58,8 @@ pub struct UiRuntimeState {
     pub text_measurer: CosmicTextMeasurer,
     /// Accessibility / preference flag snapping UI timelines and ScreenFlow transitions.
     pub reduce_motion: bool,
+    /// Localization QA flag expanding layout/glyph text via pseudo-localization markers.
+    pub pseudo_localization: bool,
     /// Queued audio/haptic cues produced by action rules.
     pub feedback_queue: UiFeedbackQueue,
     /// Default logical viewport bounds used by headless layout solves when unconfigured.
@@ -146,6 +148,7 @@ impl UiRuntimeState {
             layout_solver: UiLayoutSolver::new(),
             text_measurer: CosmicTextMeasurer::new(),
             reduce_motion: false,
+            pseudo_localization: false,
             feedback_queue: UiFeedbackQueue::default(),
             default_viewport_rect: UiRect::new(0.0, 0.0, 1280.0, 720.0),
             display: crate::platform_display::PlatformDisplayState::default(),
@@ -231,6 +234,8 @@ impl UiRuntimeState {
             default_direction: UiLayoutDirection::Ltr,
             text_measurer: &self.text_measurer,
         };
+        self.layout_solver
+            .set_pseudo_localization(self.pseudo_localization);
         self.layout = self.layout_solver.solve_canvas(world, canvas_ent, &ctx);
         self.layout_dirty = false;
     }
@@ -493,6 +498,28 @@ impl UiRuntimeState {
         self.interaction
             .gestures
             .advance_time(dt_sec, &mut self.interaction.gesture_events);
+        if !self.interaction.pending_text_submits.is_empty() {
+            let submits: Vec<ae_ecs::Entity> =
+                std::mem::take(&mut self.interaction.pending_text_submits);
+            for ent in submits {
+                #[cfg(feature = "scripting")]
+                if let Ok(text) =
+                    world.inspect::<ae_plugin_api::UiTextInput, _>(ent, |t| t.text.clone())
+                {
+                    self.pending_script_events.push(UiScriptEvent::Submit {
+                        entity_bits: ent.to_bits().get(),
+                        text,
+                    });
+                }
+                super::widget_dispatch::dispatch_ui_trigger_event(
+                    world,
+                    self,
+                    Some(ent),
+                    ae_ui::flow::UiActionTrigger::Submit,
+                    Some("submit".to_owned()),
+                );
+            }
+        }
         #[cfg(feature = "script-wasmi")]
         if !self.wasm_widgets.is_empty() {
             let reports = {
@@ -529,8 +556,8 @@ impl UiRuntimeState {
                 );
             }
         }
-        super::widget_dispatch::emit_drag_script_events(self);
-        super::widget_dispatch::emit_virtual_list_bind_script_events(world, self);
+        super::pointer_controls::emit_drag_script_events(self);
+        super::pointer_controls::emit_virtual_list_bind_script_events(world, self);
         let b_t0 = std::time::Instant::now();
         let _ = self
             .bindings
@@ -694,6 +721,7 @@ impl UiRuntimeState {
         self.layout = SolvedCanvasLayout::default();
         self.layout_dirty = true;
         self.reduce_motion = false;
+        self.pseudo_localization = false;
         self.display.clear_soft_keyboard();
         self.subtitles.reset();
         self.ime_active = false;

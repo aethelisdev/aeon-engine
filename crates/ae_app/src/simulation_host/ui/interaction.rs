@@ -24,8 +24,8 @@ use ae_ui::core::traits::{UiClipboard, UiFeedbackQueue};
 use ae_ui::flow::{
     HoldToConfirmConfig, HoldToConfirmPhase, HoldToConfirmTracker, LocalPlayerId,
     MultiTouchGestureRecognizer, UiActionRouter, UiActionTrigger, UiDragCancelReason,
-    UiDragDropController, UiDragEvent, UiDragPayload, UiDragPayloadKind, UiDropAcceptance,
-    UiGestureEvent, UiLayerStack, UiTouchPhase, UiTouchPointerSample, UiVirtualCursor,
+    UiDragDropController, UiDragEvent, UiDragPayload, UiDropAcceptance, UiGestureEvent,
+    UiLayerStack, UiTouchPhase, UiTouchPointerSample, UiVirtualCursor,
 };
 use std::collections::BTreeMap;
 
@@ -87,8 +87,12 @@ pub struct UiInteractionHost {
     pub prompt_templates: BTreeMap<Entity, String>,
     /// Focused text editing buffer receiving live IME preedit/commit and clipboard commands.
     pub text_edit: UiTextEditState,
-    /// Currently focused `UiTextInput` entity synchronized with [`Self::text_edit`].
+    /// Focused `UiTextInput` entity synchronized with [`Self::text_edit`].
     pub active_text_entity: Option<Entity>,
+    /// Queue of `UiTextInput` entities that received an Enter/Submit action this frame.
+    pub pending_text_submits: Vec<Entity>,
+    /// Most recently initiated drag payload identifier keyed by local player index for script events.
+    pub last_drag_payload_key: BTreeMap<u8, String>,
     /// Whether `[action:...]` rich text prompts need refresh after a device family switch.
     pub prompts_dirty: bool,
 }
@@ -116,6 +120,8 @@ impl UiInteractionHost {
             prompt_templates: BTreeMap::new(),
             text_edit: UiTextEditState::with_text(String::new()),
             active_text_entity: None,
+            pending_text_submits: Vec::new(),
+            last_drag_payload_key: BTreeMap::new(),
             prompts_dirty: false,
         }
     }
@@ -267,8 +273,18 @@ impl UiInteractionHost {
             match ev {
                 UiGestureEvent::Tap { .. } => out.push(UiActionTrigger::Click),
                 UiGestureEvent::LongPress { .. } => out.push(UiActionTrigger::HoldCompleted),
-                UiGestureEvent::Swipe { .. }
-                | UiGestureEvent::PinchStart { .. }
+                UiGestureEvent::Swipe { direction, .. } => {
+                    let dir_name = match direction {
+                        ae_ui::flow::UiNavDirection::Up => "swipe_up",
+                        ae_ui::flow::UiNavDirection::Down => "swipe_down",
+                        ae_ui::flow::UiNavDirection::Left => "swipe_left",
+                        ae_ui::flow::UiNavDirection::Right => "swipe_right",
+                    };
+                    out.push(UiActionTrigger::Custom {
+                        name: dir_name.to_owned(),
+                    });
+                }
+                UiGestureEvent::PinchStart { .. }
                 | UiGestureEvent::PinchUpdate { .. }
                 | UiGestureEvent::PinchEnd { .. } => {}
             }
@@ -283,6 +299,14 @@ impl UiInteractionHost {
         payload: UiDragPayload,
         pos: [f32; 2],
     ) {
+        let key = if !payload.tag.is_empty() {
+            payload.tag.clone()
+        } else if !payload.label.is_empty() {
+            payload.label.clone()
+        } else {
+            format!("entity_{}", payload.source_entity.to_bits().get())
+        };
+        self.last_drag_payload_key.insert(player.0, key);
         self.drag_drop.begin_press(player, payload, pos, None);
     }
 
@@ -386,6 +410,12 @@ impl UiInteractionHost {
         if outcome.changed {
             let updated = self.text_edit.text.clone();
             let _ = world.mutate::<UiTextInput, _>(ent, |input| input.text = updated);
+            let mut color_events = Vec::new();
+            let _ =
+                ae_ui::widgets::sync_color_picker_from_child(world, ent, None, &mut color_events);
+        }
+        if outcome.submitted {
+            self.pending_text_submits.push(ent);
         }
         outcome
     }
@@ -399,136 +429,10 @@ impl UiInteractionHost {
         self.prompt_templates.clear();
         self.text_edit = UiTextEditState::with_text(String::new());
         self.active_text_entity = None;
+        self.pending_text_submits.clear();
+        self.last_drag_payload_key.clear();
         self.prompts_dirty = false;
     }
-}
-
-/// Shared Play-mode left-button drag-and-drop initiation and drop release across hosts.
-pub fn handle_pointer_drag_and_drop(
-    world: &mut World,
-    runtime: &mut super::runtime::UiRuntimeState,
-    player: LocalPlayerId,
-    pressed: bool,
-    hit_entity: Option<Entity>,
-    logical_pos: [f32; 2],
-) {
-    if pressed {
-        if let Some(hit) = hit_entity
-            && world.has::<UiDropAcceptance>(hit)
-        {
-            runtime.interaction.begin_drag_press(
-                player,
-                UiDragPayload {
-                    source_entity: hit,
-                    kind: UiDragPayloadKind::EntityRef {
-                        entity_bits: hit.to_bits().get(),
-                    },
-                    label: String::new(),
-                    tag: String::new(),
-                },
-                logical_pos,
-            );
-        }
-    } else if let Some((drop_target, _payload)) =
-        runtime
-            .interaction
-            .release_drag_pointer(world, player, &mut runtime.feedback_queue)
-    {
-        #[cfg(feature = "scripting")]
-        super::widget_dispatch::dispatch_ui_trigger_event(
-            world,
-            runtime,
-            Some(drop_target),
-            UiActionTrigger::DragDropped,
-            Some("drag_dropped".to_owned()),
-        );
-        #[cfg(not(feature = "scripting"))]
-        let _ = drop_target;
-    }
-}
-
-/// Polls directional arrows, `Tab`/`Shift+Tab`, virtual cursor analog stepping, and [`UiActionRouter`]
-/// for active Play UI navigation, synchronizing updated player focus back into `pass`.
-pub fn step_navigation_and_action_router(
-    world: &mut World,
-    runtime: &mut super::runtime::UiRuntimeState,
-    pass: &mut ae_ui::UnifiedRuntimeUiPass,
-    input: &ae_input::InputManager,
-    dt_sec: f32,
-) {
-    use ae_input::KeyCode;
-    use ae_ui::flow::{
-        UiNavDirection, UiShoulderDirection, step_directional_navigation, step_shoulder_tab_cycle,
-    };
-    if runtime.layout.is_empty() {
-        runtime.ensure_layout_solved(world);
-    }
-    let dir = if input.is_key_just_pressed(KeyCode::ArrowUp) {
-        Some(UiNavDirection::Up)
-    } else if input.is_key_just_pressed(KeyCode::ArrowDown) {
-        Some(UiNavDirection::Down)
-    } else if input.is_key_just_pressed(KeyCode::ArrowLeft) {
-        Some(UiNavDirection::Left)
-    } else if input.is_key_just_pressed(KeyCode::ArrowRight) {
-        Some(UiNavDirection::Right)
-    } else {
-        None
-    };
-    if let Some(nav_dir) = dir
-        && runtime.interaction.active_text_entity.is_none()
-    {
-        let _ = step_directional_navigation(
-            LocalPlayerId(0),
-            nav_dir,
-            world,
-            &runtime.layout,
-            &mut runtime.focus,
-            &runtime.layers,
-            None,
-        );
-        pass.set_focused_entity_for_player(
-            LocalPlayerId(0),
-            runtime.focus.focused_entity(LocalPlayerId(0)),
-        );
-    }
-    if input.is_key_just_pressed(KeyCode::Tab) && runtime.interaction.active_text_entity.is_none() {
-        let shoulder = if input.is_shift_pressed() {
-            UiShoulderDirection::Prev
-        } else {
-            UiShoulderDirection::Next
-        };
-        let _ = step_shoulder_tab_cycle(
-            LocalPlayerId(0),
-            shoulder,
-            world,
-            &runtime.layout,
-            &mut runtime.focus,
-            &runtime.layers,
-        );
-        pass.set_focused_entity_for_player(
-            LocalPlayerId(0),
-            runtime.focus.focused_entity(LocalPlayerId(0)),
-        );
-    }
-    if !runtime.interaction.device_cursor_policy.cursor_visible() {
-        let ax = (f32::from(input.is_key_pressed(KeyCode::ArrowRight) as u8)
-            - f32::from(input.is_key_pressed(KeyCode::ArrowLeft) as u8))
-            * 0.5;
-        let ay = (f32::from(input.is_key_pressed(KeyCode::ArrowDown) as u8)
-            - f32::from(input.is_key_pressed(KeyCode::ArrowUp) as u8))
-            * 0.5;
-        if ax.abs() > 0.0 || ay.abs() > 0.0 {
-            let _ = runtime.interaction.step_virtual_cursor(
-                [ax, ay],
-                dt_sec,
-                runtime.default_viewport_rect,
-                Some((world, &runtime.layout, &runtime.layers, LocalPlayerId(0))),
-            );
-        }
-    }
-    super::widget_dispatch::sync_action_router_and_holds(world, runtime, pass, input, dt_sec);
-    super::widget_dispatch::step_tooltip_hover_all(world, runtime, pass.hovered_entity(), dt_sec);
-    super::widget_dispatch::sync_multiplayer_device_bindings(world, pass);
 }
 
 /// Maps a pressed physical key code and modifier flags into a [`UiTextInputCommand`] shared

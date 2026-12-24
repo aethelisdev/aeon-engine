@@ -105,9 +105,9 @@ fn split_screen_two_player_focus_isolation_and_foldable_profile() {
 
 #[test]
 fn interactive_dom_events_stagger_wheel_scroll_and_action_router_end_to_end() {
-    use super::widget_dispatch::{
-        apply_mouse_wheel_to_scrollviews, process_pass_ui_events, sync_action_router_and_holds,
-    };
+    use super::nav_router::sync_action_router_and_holds;
+    use super::pointer_controls::apply_mouse_wheel_to_scrollviews;
+    use super::widget_dispatch::process_pass_ui_events;
     use ae_ecs::Entity;
     use ae_input::InputManager;
     use ae_plugin_api::{Parent, UiCheckbox, UiScrollView, UiVirtualList};
@@ -220,4 +220,152 @@ fn interactive_dom_events_stagger_wheel_scroll_and_action_router_end_to_end() {
         Entity::from_bits(0),
         sync_action_router_and_holds,
     );
+}
+
+#[test]
+fn outside_click_closes_dropdown_slider_drag_keybind_capture_and_text_submit() {
+    use super::pointer_controls::{capture_listening_keybinds, handle_live_pointer_drag_controls};
+    use ae_ecs::Entity;
+    use ae_input::KeyCode;
+    use ae_plugin_api::{Parent, UiDropdown, UiKeybindWidget, UiSlider, UiTextInput};
+    use ae_ui::core::text_edit::{UiTextEditConfig, UiTextEditState, UiTextInputCommand};
+    use ae_ui::core::traits::UiClipboard;
+    use ae_ui::flow::LocalPlayerId;
+    use ae_ui::widgets::{
+        begin_keybind_listen, dismiss_popups_on_outside_click, set_dropdown_open,
+        spawn_dropdown_subtree, spawn_keybind_subtree,
+    };
+
+    struct MemClipboard(String);
+    impl UiClipboard for MemClipboard {
+        fn get_text(&mut self) -> Option<String> {
+            Some(self.0.clone())
+        }
+        fn set_text(&mut self, text: &str) -> bool {
+            self.0 = text.to_owned();
+            true
+        }
+    }
+
+    let mut world = World::new();
+    let canvas = world.spawn((UiCanvas::default(),));
+    let mut rt = UiRuntimeState::new();
+
+    // 1. Dropdown popup closes cleanly when outside click hits before pop_by_id runs.
+    let dd = world.spawn((
+        Parent(canvas),
+        UiElement::from_anchor(
+            ae_plugin_api::UiAnchor::TopLeft,
+            [20.0, 20.0],
+            [180.0, 32.0],
+        ),
+        UiDropdown::new("Menu", vec!["One".to_owned(), "Two".to_owned()]),
+    ));
+    let sub = spawn_dropdown_subtree(&mut world, dd).expect("dropdown subtree");
+    assert!(set_dropdown_open(
+        &mut world,
+        dd,
+        true,
+        &mut rt.layers,
+        LocalPlayerId(0),
+        Some(&mut rt.dirty_tracker),
+    ));
+    assert!(world.get_cloned::<UiDropdown>(dd).expect("dd").is_open);
+    let closed = dismiss_popups_on_outside_click(
+        &mut world,
+        &mut rt.layers,
+        LocalPlayerId(0),
+        None,
+        Some(&mut rt.dirty_tracker),
+    );
+    assert_eq!(closed, 1);
+    assert!(!world.get_cloned::<UiDropdown>(dd).expect("dd").is_open);
+    assert!(
+        !world
+            .get_copied::<UiElement>(sub.popup_panel)
+            .expect("panel")
+            .visible
+    );
+
+    // 2. Slider live drag moves normalized value cleanly and rejects NaN pointer coordinates.
+    let slider = world.spawn((
+        Parent(canvas),
+        UiElement {
+            pivot: [0.0, 0.0],
+            ..UiElement::from_anchor(
+                ae_plugin_api::UiAnchor::TopLeft,
+                [10.0, 80.0],
+                [200.0, 24.0],
+            )
+        },
+        UiSlider {
+            min: 0.0,
+            max: 100.0,
+            value: 0.0,
+            ..UiSlider::default()
+        },
+    ));
+    rt.layout_dirty = true;
+    handle_live_pointer_drag_controls(&mut world, &mut rt, Some(slider), [110.0, 92.0], true);
+    let dragged_val = world.get_cloned::<UiSlider>(slider).expect("slider").value;
+    assert!((dragged_val - 50.0).abs() < 1.0);
+    handle_live_pointer_drag_controls(&mut world, &mut rt, Some(slider), [f32::NAN, 92.0], true);
+    assert!(
+        (world.get_cloned::<UiSlider>(slider).expect("slider").value - dragged_val).abs() < 1e-4
+    );
+
+    // 3. Keybind listening captures pressed key cleanly and records binding.
+    let kb = world.spawn((
+        Parent(canvas),
+        UiElement::default(),
+        UiKeybindWidget::new("jump", "Jump", "Space", "A"),
+    ));
+    let _kb_sub = spawn_keybind_subtree(
+        &mut world,
+        kb,
+        ae_ui::core::UiInputDeviceFamily::KeyboardMouse,
+    )
+    .expect("keybind subtree");
+    assert!(begin_keybind_listen(
+        &mut world,
+        kb,
+        Some(&mut rt.dirty_tracker)
+    ));
+    assert!(capture_listening_keybinds(
+        &mut world,
+        &mut rt,
+        KeyCode::KeyE
+    ));
+    let updated_kb = world.get_cloned::<UiKeybindWidget>(kb).expect("kb");
+    assert!(!updated_kb.is_listening);
+    assert_eq!(updated_kb.bound_keyboard_label, "KeyE");
+
+    // 4. TextInput single-line Submit triggers pending_text_submits -> UiScriptEvent::Submit.
+    let input_ent = world.spawn((
+        Parent(canvas),
+        UiElement::default(),
+        UiTextInput {
+            text: "hello".to_owned(),
+            multiline: false,
+            ..UiTextInput::default()
+        },
+    ));
+    rt.interaction.active_text_entity = Some(input_ent);
+    rt.interaction.text_edit = UiTextEditState::with_text("hello".to_owned());
+    let mut clip = MemClipboard(String::new());
+    let out = rt.interaction.dispatch_text_command(
+        &mut world,
+        UiTextInputCommand::Submit,
+        &mut clip,
+        &mut rt.feedback_queue,
+    );
+    assert!(out.submitted);
+    rt.step_frame(&mut world, 0.016);
+    #[cfg(feature = "scripting")]
+    assert!(rt.pending_script_events.iter().any(|ev| matches!(
+        ev,
+        ae_scripting::UiScriptEvent::Submit { entity_bits, text }
+            if *entity_bits == input_ent.to_bits().get() && text == "hello"
+    )));
+    let _ = (Entity::from_bits(0), UiTextEditConfig::default());
 }

@@ -20,6 +20,10 @@ pub mod interaction;
 /// `.aeuitemplate` instance resolution helpers.
 #[cfg(feature = "ui")]
 pub mod lifecycle;
+/// Live pointer drag updates (`UiSlider`, `UiScrollBar`, `UiSplitter`, `UiVirtualJoystick`),
+/// menu/toast/action-bar activations, keybind capture, and virtual list nav host helpers.
+#[cfg(feature = "ui")]
+pub mod pointer_controls;
 /// Authoritative Play-session runtime UI subsystem state (`UiRuntimeState`).
 #[cfg(feature = "ui")]
 pub mod runtime;
@@ -57,14 +61,28 @@ pub use apply::{
 pub use bridge::UiScriptBridge;
 #[cfg(feature = "ui")]
 pub use interaction::{
-    UiInteractionHost, handle_pointer_drag_and_drop, input_device_kind_to_ui_family,
-    map_key_to_text_command, shortcut_modifiers_from_input, step_navigation_and_action_router,
+    UiInteractionHost, input_device_kind_to_ui_family, map_key_to_text_command,
+    shortcut_modifiers_from_input,
 };
 #[cfg(feature = "ui")]
 pub use lifecycle::{
     UiMotionFxState, apply_stale_world_template_instances, record_template_override_diff,
     resolve_world_template_instances,
 };
+#[cfg(feature = "ui")]
+pub use nav_router::{
+    step_navigation_and_action_router, sync_action_router_and_holds,
+    sync_multiplayer_device_bindings,
+};
+#[cfg(feature = "ui")]
+pub use pointer_controls::{
+    apply_mouse_wheel_to_scrollviews, capture_listening_keybinds, emit_drag_script_events,
+    emit_virtual_list_bind_script_events, handle_live_pointer_drag_controls,
+    handle_pointer_drag_and_drop,
+};
+/// Directional navigation, `UiActionRouter` contexts, `HoldToConfirmTracker`, and multi-player bindings.
+#[cfg(feature = "ui")]
+pub mod nav_router;
 #[cfg(feature = "ui")]
 pub use runtime::UiRuntimeState;
 #[cfg(all(feature = "scripting", feature = "ui"))]
@@ -78,10 +96,8 @@ pub use wasm_widgets::{
 };
 #[cfg(feature = "ui")]
 pub use widget_dispatch::{
-    activate_widget_entity, adjust_widget_step, apply_mouse_wheel_to_scrollviews,
-    dispatch_ui_pointer_action, dispatch_ui_trigger_event, emit_drag_script_events,
-    emit_virtual_list_bind_script_events, process_pass_ui_events, step_tooltip_hover_all,
-    sync_action_router_and_holds, sync_multiplayer_device_bindings,
+    activate_widget_entity, adjust_widget_step, dispatch_ui_pointer_action,
+    dispatch_ui_trigger_event, process_pass_ui_events, step_tooltip_hover_all,
 };
 #[cfg(feature = "ui")]
 pub use widgets::{HudBadgeWidget, register_app_widgets};
