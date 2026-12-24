@@ -13,7 +13,9 @@ pub mod emitters;
 mod surface_emit;
 pub mod types;
 
-pub use builder::{UiDrawStreamContext, build_resolved_draw_stream};
+pub use builder::{
+    UiDrawStreamContext, build_resolved_draw_stream, build_resolved_draw_stream_profiled,
+};
 pub use types::{
     ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
     ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle, canonicalize_f32,

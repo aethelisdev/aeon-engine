@@ -85,6 +85,27 @@ pub fn build_resolved_draw_stream(
     layout: &SolvedCanvasLayout,
     ctx: &UiDrawStreamContext<'_>,
 ) -> ResolvedUiDrawStream {
+    build_resolved_draw_stream_inner(world, layout, ctx, None)
+}
+
+/// Builds a [`ResolvedUiDrawStream`] while reporting each emitted node's self draw-emission
+/// duration in microseconds (`DrawEmit` phase) via `on_node_us`.
+#[must_use]
+pub fn build_resolved_draw_stream_profiled(
+    world: &World,
+    layout: &SolvedCanvasLayout,
+    ctx: &UiDrawStreamContext<'_>,
+    on_node_us: &mut dyn FnMut(Entity, f64),
+) -> ResolvedUiDrawStream {
+    build_resolved_draw_stream_inner(world, layout, ctx, Some(on_node_us))
+}
+
+fn build_resolved_draw_stream_inner(
+    world: &World,
+    layout: &SolvedCanvasLayout,
+    ctx: &UiDrawStreamContext<'_>,
+    profile: Option<&mut dyn FnMut(Entity, f64)>,
+) -> ResolvedUiDrawStream {
     let (canvas_guid, sorting_order) = match layout.canvas_entity {
         Some(canvas) => (
             world.get_copied::<EntityGuid>(canvas).ok(),
@@ -129,17 +150,18 @@ pub fn build_resolved_draw_stream(
         list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     }
 
-    let env = SubtreeEmitEnv {
+    let mut env = SubtreeEmitEnv {
         world,
         children_map: &children_map,
         ctx,
+        profile,
     };
     let mut scratch = EmitScratch::default();
     let mut remaining_particles = ctx.max_particles_budget;
     if let Some(roots) = children_map.get(&None) {
         for &(z_index, _, node) in roots {
             emit_node_subtree(
-                &env,
+                &mut env,
                 node,
                 z_index,
                 1.0,
@@ -153,14 +175,15 @@ pub fn build_resolved_draw_stream(
     stream
 }
 
-struct SubtreeEmitEnv<'a, 'b> {
+struct SubtreeEmitEnv<'a, 'b, 'p> {
     world: &'a World,
     children_map: &'b BTreeMap<Option<u64>, Vec<(i32, usize, &'a SolvedNodeLayout)>>,
     ctx: &'b UiDrawStreamContext<'a>,
+    profile: Option<&'p mut dyn FnMut(Entity, f64)>,
 }
 
 fn emit_node_subtree(
-    env: &SubtreeEmitEnv<'_, '_>,
+    env: &mut SubtreeEmitEnv<'_, '_, '_>,
     node: &SolvedNodeLayout,
     z_index: i32,
     isolated_alpha_scale: f32,
@@ -264,7 +287,11 @@ fn emit_node_subtree(
             effect,
         });
     }
+    let body_t0 = env.profile.is_some().then(std::time::Instant::now);
     emit_node_body(&target, remaining_particles, stream, scratch);
+    if let (Some(t0), Some(cb)) = (body_t0, env.profile.as_deref_mut()) {
+        cb(node.entity, t0.elapsed().as_secs_f64() * 1_000_000.0);
+    }
 
     if let Some(children) = env.children_map.get(&Some(node_bits)) {
         for &(child_z, _, child_node) in children {

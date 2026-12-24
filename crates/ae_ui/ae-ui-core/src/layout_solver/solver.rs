@@ -109,6 +109,28 @@ impl UiLayoutSolver {
         canvas_entity: Entity,
         ctx: &UiLayoutSolveContext<'_>,
     ) -> SolvedCanvasLayout {
+        self.solve_canvas_inner(world, canvas_entity, ctx, None)
+    }
+
+    /// Solves the hierarchy rooted at `canvas_entity` while reporting per-node self layout
+    /// durations in microseconds (`Layout` phase) via `on_node_us`.
+    pub fn solve_canvas_profiled(
+        &mut self,
+        world: &World,
+        canvas_entity: Entity,
+        ctx: &UiLayoutSolveContext<'_>,
+        on_node_us: &mut dyn FnMut(Entity, f64),
+    ) -> SolvedCanvasLayout {
+        self.solve_canvas_inner(world, canvas_entity, ctx, Some(on_node_us))
+    }
+
+    fn solve_canvas_inner(
+        &mut self,
+        world: &World,
+        canvas_entity: Entity,
+        ctx: &UiLayoutSolveContext<'_>,
+        mut profile: Option<&mut dyn FnMut(Entity, f64)>,
+    ) -> SolvedCanvasLayout {
         let mut out = SolvedCanvasLayout::default();
         if !world.contains(canvas_entity)
             || !ctx.viewport_rect.min_x.is_finite()
@@ -120,6 +142,7 @@ impl UiLayoutSolver {
         {
             return out;
         }
+        let root_t0 = profile.is_some().then(std::time::Instant::now);
         self.taffy.clear();
 
         let canvas = world
@@ -174,6 +197,9 @@ impl UiLayoutSolver {
             pixel_perfect: canvas.pixel_perfect,
             dpi_scale,
         };
+        if let (Some(t0), Some(cb)) = (root_t0, profile.as_deref_mut()) {
+            cb(canvas_entity, t0.elapsed().as_secs_f64() * 1_000_000.0);
+        }
 
         if let Some(flow) = Self::resolve_container_flow(world, canvas_entity) {
             self.solve_taffy_flow_subtree(
@@ -188,15 +214,16 @@ impl UiLayoutSolver {
                     record_root_in_out: false,
                 },
                 &mut out,
+                &mut profile,
             );
         } else {
             self.dispatch_free_children(
                 world,
-                canvas_entity,
-                root_rect,
+                (canvas_entity, root_rect),
                 root_inherited,
                 ctx,
                 &mut out,
+                &mut profile,
             );
         }
 
@@ -261,11 +288,11 @@ impl UiLayoutSolver {
     fn dispatch_free_children(
         &mut self,
         world: &World,
-        parent_entity: Entity,
-        parent_rect: UiRect,
+        (parent_entity, parent_rect): (Entity, UiRect),
         inherited: InheritedFrameState,
         ctx: &UiLayoutSolveContext<'_>,
         out: &mut SolvedCanvasLayout,
+        profile: &mut Option<&mut dyn FnMut(Entity, f64)>,
     ) {
         let children: Vec<Entity> = self
             .children_by_parent
@@ -284,6 +311,7 @@ impl UiLayoutSolver {
                     ctx,
                 },
                 out,
+                profile,
             );
         }
     }
@@ -293,7 +321,9 @@ impl UiLayoutSolver {
         world: &World,
         params: &FreeChildParams<'_>,
         out: &mut SolvedCanvasLayout,
+        profile: &mut Option<&mut dyn FnMut(Entity, f64)>,
     ) {
+        let node_t0 = profile.is_some().then(std::time::Instant::now);
         let FreeChildParams {
             entity,
             parent_entity,
@@ -351,6 +381,9 @@ impl UiLayoutSolver {
             pixel_perfect: inherited.pixel_perfect,
             dpi_scale: inherited.dpi_scale,
         };
+        if let (Some(t0), Some(cb)) = (node_t0, profile.as_deref_mut()) {
+            cb(entity, t0.elapsed().as_secs_f64() * 1_000_000.0);
+        }
         if let Some(flow) = Self::resolve_container_flow(world, entity) {
             self.solve_taffy_flow_subtree(
                 world,
@@ -364,9 +397,10 @@ impl UiLayoutSolver {
                     record_root_in_out: false,
                 },
                 out,
+                profile,
             );
         } else {
-            self.dispatch_free_children(world, entity, rect, next_inherited, ctx, out);
+            self.dispatch_free_children(world, (entity, rect), next_inherited, ctx, out, profile);
         }
     }
 
@@ -375,7 +409,9 @@ impl UiLayoutSolver {
         world: &World,
         params: &FlowSubtreeParams<'_>,
         out: &mut SolvedCanvasLayout,
+        profile: &mut Option<&mut dyn FnMut(Entity, f64)>,
     ) {
+        let flow_t0 = profile.is_some().then(std::time::Instant::now);
         let FlowSubtreeParams {
             container_entity,
             container_parent,
@@ -418,10 +454,12 @@ impl UiLayoutSolver {
             built_root.taffy_id,
             available,
             |inputs, _node_id, node_ctx, style| {
+                let leaf_t0 = profile.is_some().then(std::time::Instant::now);
                 let entity_opt = node_ctx
+                    .as_deref()
                     .filter(|m| m.has_text)
                     .map(|m| (m.entity, m.direction));
-                taffy::compute_leaf_layout(
+                let measured = taffy::compute_leaf_layout(
                     inputs,
                     style,
                     |_, _| 0.0,
@@ -493,12 +531,30 @@ impl UiLayoutSolver {
                             height: known_dims.height.unwrap_or(measured.height),
                         }
                     },
-                )
+                );
+                if let (Some(t0), Some(meta), Some(cb)) =
+                    (leaf_t0, node_ctx, profile.as_deref_mut())
+                {
+                    cb(meta.entity, t0.elapsed().as_secs_f64() * 1_000_000.0);
+                }
+                measured
             },
         );
+        if let (Some(t0), Some(cb)) = (flow_t0, profile.as_deref_mut()) {
+            cb(container_entity, t0.elapsed().as_secs_f64() * 1_000_000.0);
+        }
 
-        let origin = [container_rect.min_x, container_rect.min_y];
-        self.collect_taffy_outputs(world, &built_root, origin, ctx, out, record_root_in_out);
+        self.collect_taffy_outputs(
+            world,
+            &built_root,
+            (
+                [container_rect.min_x, container_rect.min_y],
+                record_root_in_out,
+            ),
+            ctx,
+            out,
+            profile,
+        );
     }
 
     fn build_taffy_node(
@@ -607,10 +663,10 @@ impl UiLayoutSolver {
         &mut self,
         world: &World,
         node: &TaffyBuiltNode,
-        parent_origin: [f32; 2],
+        (parent_origin, record_self): ([f32; 2], bool),
         ctx: &UiLayoutSolveContext<'_>,
         out: &mut SolvedCanvasLayout,
-        record_self: bool,
+        profile: &mut Option<&mut dyn FnMut(Entity, f64)>,
     ) {
         let layout_rect = if let Ok(l) = self.taffy.layout(node.taffy_id) {
             let x = parent_origin[0] + l.location.x;
@@ -654,7 +710,14 @@ impl UiLayoutSolver {
 
         for child in &node.flow_children {
             let _ = node.flow;
-            self.collect_taffy_outputs(world, child, [rect.min_x, rect.min_y], ctx, out, true);
+            self.collect_taffy_outputs(
+                world,
+                child,
+                ([rect.min_x, rect.min_y], true),
+                ctx,
+                out,
+                profile,
+            );
         }
 
         for &free_child in &node.free_children {
@@ -668,6 +731,7 @@ impl UiLayoutSolver {
                     ctx,
                 },
                 out,
+                profile,
             );
         }
     }

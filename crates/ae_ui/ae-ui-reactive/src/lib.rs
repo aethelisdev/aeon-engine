@@ -31,7 +31,7 @@ pub use binding::{
 pub use draw_stream::{
     ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
     ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle, UiDrawStreamContext,
-    build_resolved_draw_stream, canonicalize_f32,
+    build_resolved_draw_stream, build_resolved_draw_stream_profiled, canonicalize_f32,
 };
 pub use localization::{
     BidiVisualRun, IcuArg, PluralCategory, UiLocaleApplyReport, UiLocaleAsset, UiLocaleError,
