@@ -12,8 +12,8 @@ pub mod state_machine_editor;
 pub mod theme_loc_editor;
 
 pub use action_graph_editor::{
-    UiActionGraphEditorState, UiActionTriggerPreset, UiNoCodeActionPreset, action_summary,
-    default_toggle_visible_action, trigger_label,
+    UiActionGraphEditorState, UiActionTriggerPreset, UiNoCodeActionPreset, action_param_summary,
+    action_primary_text, action_summary, default_toggle_visible_action, trigger_label,
 };
 pub use anim_editor::{
     DEFAULT_ANIM_DURATION_SEC, UiAnimCurvePreset, UiAnimEditorState, UiAnimTargetPreset,
@@ -24,8 +24,9 @@ pub use binding_editor::{
 };
 pub use state_machine_editor::{
     STATE_NODE_SIZE, UiStateGraphBody, UiStateMachineError, UiStateMachineGraph, UiStateNode,
-    next_standard_state, visual_state_label,
+    next_standard_state, pick_transition_at, visual_state_label,
 };
 pub use theme_loc_editor::{
-    UiThemeLocEditorState, default_stylesheet, next_builtin_theme_mode, theme_mode_label,
+    UiThemeLocEditorState, default_stylesheet, next_builtin_theme_mode, next_style_property,
+    parse_token_value_text, style_property_label, theme_mode_label,
 };

@@ -9,7 +9,8 @@ use ae_ecs::{Entity, World};
 use ae_plugin_api::{UiElement, UiPanel, UiText};
 use ae_ui_reactive::localization::{UiLocaleAsset, UiLocalizedText, format_localized_template};
 use ae_ui_reactive::style::{
-    UiStyleSheetAsset, UiThemeAsset, UiThemeError, UiThemeMode, UiTokenValue,
+    UiSelector, UiStyleDeclValue, UiStyleProperty, UiStyleRule, UiStyleRuleDecl, UiStyleSheetAsset,
+    UiThemeAsset, UiThemeError, UiThemeMode, UiTokenValue,
 };
 use std::path::Path;
 
@@ -40,6 +41,89 @@ pub fn default_stylesheet() -> UiStyleSheetAsset {
     UiStyleSheetAsset::new("DefaultStyle")
 }
 
+/// Display caption for a [`UiStyleProperty`].
+#[must_use]
+pub const fn style_property_label(prop: UiStyleProperty) -> &'static str {
+    match prop {
+        UiStyleProperty::BackgroundColor => "Background",
+        UiStyleProperty::ForegroundColor => "Foreground",
+        UiStyleProperty::BorderColor => "BorderColor",
+        UiStyleProperty::BorderWidth => "BorderWidth",
+        UiStyleProperty::CornerRadius => "CornerRadius",
+        UiStyleProperty::FontSize => "FontSize",
+        UiStyleProperty::FontId => "FontId",
+        UiStyleProperty::Opacity => "Opacity",
+        UiStyleProperty::Padding => "Padding",
+        UiStyleProperty::Disabled => "Disabled",
+    }
+}
+
+/// Cycles through commonly authored scalar/color [`UiStyleProperty`] variants.
+#[must_use]
+pub const fn next_style_property(prop: UiStyleProperty) -> UiStyleProperty {
+    match prop {
+        UiStyleProperty::BackgroundColor => UiStyleProperty::ForegroundColor,
+        UiStyleProperty::ForegroundColor => UiStyleProperty::BorderColor,
+        UiStyleProperty::BorderColor => UiStyleProperty::BorderWidth,
+        UiStyleProperty::BorderWidth => UiStyleProperty::CornerRadius,
+        UiStyleProperty::CornerRadius => UiStyleProperty::FontSize,
+        UiStyleProperty::FontSize => UiStyleProperty::Opacity,
+        UiStyleProperty::Opacity
+        | UiStyleProperty::FontId
+        | UiStyleProperty::Padding
+        | UiStyleProperty::Disabled => UiStyleProperty::BackgroundColor,
+    }
+}
+
+/// Parses a user-entered token literal (`#RRGGBB`, `#RRGGBBAA`, `true`/`false`, finite float,
+/// or fallback text). Returns `None` for empty strings or invalid hex tokens.
+#[must_use]
+pub fn parse_token_value_text(raw: &str) -> Option<UiTokenValue> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        return parse_hex_color(hex).map(UiTokenValue::Color);
+    }
+    if trimmed.eq_ignore_ascii_case("true") {
+        return Some(UiTokenValue::Bool(true));
+    }
+    if trimmed.eq_ignore_ascii_case("false") {
+        return Some(UiTokenValue::Bool(false));
+    }
+    if let Ok(v) = trimmed.parse::<f32>()
+        && v.is_finite()
+    {
+        return Some(UiTokenValue::Float(v));
+    }
+    Some(UiTokenValue::Text(trimmed.to_string()))
+}
+
+fn parse_hex_color(hex: &str) -> Option<[f32; 4]> {
+    let bytes = match hex.len() {
+        6 => [
+            u8::from_str_radix(&hex[0..2], 16).ok()?,
+            u8::from_str_radix(&hex[2..4], 16).ok()?,
+            u8::from_str_radix(&hex[4..6], 16).ok()?,
+            255,
+        ],
+        8 => [
+            u8::from_str_radix(&hex[0..2], 16).ok()?,
+            u8::from_str_radix(&hex[2..4], 16).ok()?,
+            u8::from_str_radix(&hex[4..6], 16).ok()?,
+            u8::from_str_radix(&hex[6..8], 16).ok()?,
+        ],
+        _ => return None,
+    };
+    Some([
+        f32::from(bytes[0]) / 255.0,
+        f32::from(bytes[1]) / 255.0,
+        f32::from(bytes[2]) / 255.0,
+        f32::from(bytes[3]) / 255.0,
+    ])
+}
+
 /// Persistent Designer state editing `.aeuitheme`, `.aeuistyle`, and `.aeuiloc` assets with
 /// instant preview application and clean JSON disk save/reload.
 #[derive(Debug, Clone)]
@@ -50,6 +134,10 @@ pub struct UiThemeLocEditorState {
     pub stylesheet: UiStyleSheetAsset,
     /// Active `.aeuiloc` localization string table asset.
     pub locale: UiLocaleAsset,
+    /// Currently selected rule index inside [`Self::stylesheet`].
+    pub selected_style_rule_idx: Option<usize>,
+    /// Next property cycled when inserting or editing a stylesheet declaration.
+    pub next_style_property: UiStyleProperty,
     /// Monotonic revision bumped whenever any token, style, or localization entry changes.
     pub dirty_revision: u64,
 }
@@ -60,6 +148,8 @@ impl Default for UiThemeLocEditorState {
             theme: UiThemeAsset::dark_default(),
             stylesheet: default_stylesheet(),
             locale: UiLocaleAsset::new("en-US"),
+            selected_style_rule_idx: None,
+            next_style_property: UiStyleProperty::BackgroundColor,
             dirty_revision: 1,
         }
     }
@@ -163,9 +253,111 @@ impl UiThemeLocEditorState {
     pub fn reload_style_from_path(&mut self, path: &Path) -> Result<(), String> {
         let raw = read_text_file(path)?;
         let parsed = UiStyleSheetAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
+        self.selected_style_rule_idx = (!parsed.rules.is_empty()).then_some(0);
         self.stylesheet = parsed;
         self.bump_dirty();
         Ok(())
+    }
+
+    /// Validates `selector` and `value`, appends a new `.aeuistyle` rule, and selects it.
+    pub fn add_style_rule(
+        &mut self,
+        selector: &str,
+        property: UiStyleProperty,
+        value: UiTokenValue,
+    ) -> Result<usize, UiThemeError> {
+        let trimmed = selector.trim();
+        UiSelector::parse(trimmed).map_err(|e| UiThemeError::InvalidSelector {
+            rule_index: self.stylesheet.rules.len(),
+            detail: e.to_string(),
+        })?;
+        if !value.is_finite_valid() {
+            return Err(UiThemeError::NonFiniteToken {
+                key: style_property_label(property).to_string(),
+            });
+        }
+        self.stylesheet.rules.push(UiStyleRule {
+            selector: trimmed.to_string(),
+            declarations: vec![UiStyleRuleDecl {
+                property,
+                value: UiStyleDeclValue::Literal(value),
+            }],
+        });
+        let idx = self.stylesheet.rules.len() - 1;
+        self.selected_style_rule_idx = Some(idx);
+        self.stylesheet.revision = self.stylesheet.revision.saturating_add(1);
+        self.bump_dirty();
+        Ok(idx)
+    }
+
+    /// Updates rule `idx`'s selector after validating CSS/USS selector syntax.
+    pub fn update_style_rule_selector(
+        &mut self,
+        idx: usize,
+        selector: &str,
+    ) -> Result<(), UiThemeError> {
+        let trimmed = selector.trim();
+        UiSelector::parse(trimmed).map_err(|e| UiThemeError::InvalidSelector {
+            rule_index: idx,
+            detail: e.to_string(),
+        })?;
+        let Some(rule) = self.stylesheet.rules.get_mut(idx) else {
+            return Ok(());
+        };
+        rule.selector = trimmed.to_string();
+        self.stylesheet.revision = self.stylesheet.revision.saturating_add(1);
+        self.bump_dirty();
+        Ok(())
+    }
+
+    /// Inserts or replaces a property declaration on stylesheet rule `idx`.
+    pub fn set_style_rule_decl(
+        &mut self,
+        idx: usize,
+        property: UiStyleProperty,
+        value: UiStyleDeclValue,
+    ) -> Result<(), UiThemeError> {
+        if let UiStyleDeclValue::Literal(ref tok) = value
+            && !tok.is_finite_valid()
+        {
+            return Err(UiThemeError::NonFiniteToken {
+                key: style_property_label(property).to_string(),
+            });
+        }
+        let Some(rule) = self.stylesheet.rules.get_mut(idx) else {
+            return Ok(());
+        };
+        if let Some(decl) = rule
+            .declarations
+            .iter_mut()
+            .find(|d| d.property == property)
+        {
+            decl.value = value;
+        } else {
+            rule.declarations.push(UiStyleRuleDecl { property, value });
+        }
+        self.stylesheet.revision = self.stylesheet.revision.saturating_add(1);
+        self.bump_dirty();
+        Ok(())
+    }
+
+    /// Removes the stylesheet rule at `idx` and keeps selection within bounds.
+    pub fn remove_style_rule(&mut self, idx: usize) -> bool {
+        if idx >= self.stylesheet.rules.len() {
+            return false;
+        }
+        self.stylesheet.rules.remove(idx);
+        self.selected_style_rule_idx =
+            (!self.stylesheet.rules.is_empty()).then(|| idx.min(self.stylesheet.rules.len() - 1));
+        self.stylesheet.revision = self.stylesheet.revision.saturating_add(1);
+        self.bump_dirty();
+        true
+    }
+
+    /// Advances [`Self::next_style_property`] to the next property lane.
+    pub fn cycle_next_style_property(&mut self) -> UiStyleProperty {
+        self.next_style_property = next_style_property(self.next_style_property);
+        self.next_style_property
     }
 
     /// Validates and writes [`Self::locale`] as pretty `.aeuiloc` JSON to `path`.

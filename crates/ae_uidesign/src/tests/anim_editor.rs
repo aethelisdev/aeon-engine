@@ -166,3 +166,28 @@ fn test_aeuianim_json_round_trip_and_entity_guid_rebinding() {
     assert!(reloaded.load_aeuianim_json("{ invalid json").is_err());
     assert_eq!(reloaded.clip.name, "FadePanel");
 }
+
+#[test]
+fn anim_editor_reorders_dragged_key_time_edits_value_and_cycles_target() {
+    let mut editor = UiAnimEditorState::default();
+    let initial = editor.next_target_preset;
+    assert_ne!(editor.cycle_next_target_preset(), initial);
+
+    let ti = editor.add_track_for_entity(EntityGuid(0x77), UiAnimTargetPreset::ElementAlpha);
+    editor.upsert_keyframe(ti, 0.8, UiAnimValue::Float(0.2), UiEasing::Linear);
+    assert_eq!(editor.selected_key_idx, Some(1));
+
+    // Reject non-finite time and value edits safely.
+    assert!(editor.set_selected_key_time(f32::NAN).is_none());
+    assert!(!editor.set_selected_key_value(UiAnimValue::Float(f32::INFINITY)));
+
+    // Move first keyframe past the second keyframe (0.0 -> 0.95) and verify ascending re-sort.
+    editor.selected_key_idx = Some(0);
+    assert_eq!(editor.set_selected_key_time(0.95), Some(1));
+    assert!(editor.set_selected_key_value(UiAnimValue::Float(0.65)));
+    assert_eq!(editor.clip.tracks[ti].keyframes[1].time_sec, 0.95);
+    assert_eq!(
+        editor.clip.tracks[ti].keyframes[1].value,
+        UiAnimValue::Float(0.65)
+    );
+}

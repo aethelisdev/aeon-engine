@@ -235,6 +235,58 @@ impl UiNoCodeActionPreset {
     }
 }
 
+/// Formats a concise payload summary for any [`UiNoCodeAction`].
+#[must_use]
+pub fn action_param_summary(action: &UiNoCodeAction) -> String {
+    match action {
+        UiNoCodeAction::PushScreen { screen_id, .. } => format!("screen={screen_id}"),
+        UiNoCodeAction::PopScreen { .. } => "top".to_string(),
+        UiNoCodeAction::PlayUiAnim {
+            clip_name,
+            speed,
+            restart_if_playing,
+            ..
+        } => format!(
+            "{clip_name} @{speed:.2}x{}",
+            if *restart_if_playing { " !" } else { "" }
+        ),
+        UiNoCodeAction::SetViewModelProp {
+            view_model,
+            property_path,
+            value,
+        } => {
+            let v = match value {
+                UiActionValueSource::Literal(UiPropertyValue::Bool(b)) => {
+                    if *b {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                }
+                _ => "expr",
+            };
+            format!("{view_model}.{property_path} = {v}")
+        }
+        UiNoCodeAction::SetFocus { player_index, .. } => format!("P{player_index}"),
+        UiNoCodeAction::PlayAudio { cue, volume, .. } => format!("{cue} ({volume:.2})"),
+        UiNoCodeAction::ToggleVisible { mode, .. } => format!("{mode:?}"),
+    }
+}
+
+/// Returns the primary editable text target of a [`UiNoCodeAction`], if applicable.
+#[must_use]
+pub fn action_primary_text(action: &UiNoCodeAction) -> Option<&str> {
+    match action {
+        UiNoCodeAction::PushScreen { screen_id, .. } => Some(screen_id.as_str()),
+        UiNoCodeAction::PlayUiAnim { clip_name, .. } => Some(clip_name.as_str()),
+        UiNoCodeAction::SetViewModelProp { view_model, .. } => Some(view_model.as_str()),
+        UiNoCodeAction::PlayAudio { cue, .. } => Some(cue.as_str()),
+        UiNoCodeAction::PopScreen { .. }
+        | UiNoCodeAction::SetFocus { .. }
+        | UiNoCodeAction::ToggleVisible { .. } => None,
+    }
+}
+
 /// Persistent editor session state authoring a validated `.aeuiaction` [`UiActionGraphAsset`].
 #[derive(Debug, Clone)]
 pub struct UiActionGraphEditorState {
@@ -242,6 +294,8 @@ pub struct UiActionGraphEditorState {
     pub asset: UiActionGraphAsset,
     /// Currently selected rule index inside [`Self::asset`].
     pub selected_rule_idx: Option<usize>,
+    /// Currently selected action index inside the selected rule.
+    pub selected_action_idx: Option<usize>,
     /// Active action preset appended when clicking `+ Action` or `+ Rule`.
     pub next_action_preset: UiNoCodeActionPreset,
     /// Monotonic counter generating deterministic unique rule identifiers.
@@ -253,6 +307,7 @@ impl Default for UiActionGraphEditorState {
         Self {
             asset: UiActionGraphAsset::new("NewUiActions"),
             selected_rule_idx: None,
+            selected_action_idx: None,
             next_action_preset: UiNoCodeActionPreset::ToggleVisible,
             next_rule_seq: 1,
         }
@@ -282,6 +337,7 @@ impl UiActionGraphEditorState {
         });
         let idx = self.asset.rules.len() - 1;
         self.selected_rule_idx = Some(idx);
+        self.selected_action_idx = Some(0);
         idx
     }
 
@@ -293,6 +349,9 @@ impl UiActionGraphEditorState {
         self.asset.rules.remove(idx);
         self.selected_rule_idx =
             (!self.asset.rules.is_empty()).then(|| idx.min(self.asset.rules.len() - 1));
+        self.selected_action_idx = self
+            .selected_rule_idx
+            .and_then(|ri| (!self.asset.rules[ri].actions.is_empty()).then_some(0));
         true
     }
 
@@ -330,12 +389,14 @@ impl UiActionGraphEditorState {
         true
     }
 
-    /// Appends a [`UiNoCodeAction`] node to rule `idx`.
+    /// Appends a [`UiNoCodeAction`] node to rule `idx` and selects it.
     pub fn add_action_to_rule(&mut self, idx: usize, action: UiNoCodeAction) -> bool {
         let Some(rule) = self.asset.rules.get_mut(idx) else {
             return false;
         };
         rule.actions.push(action);
+        self.selected_rule_idx = Some(idx);
+        self.selected_action_idx = Some(rule.actions.len() - 1);
         true
     }
 
@@ -348,6 +409,97 @@ impl UiActionGraphEditorState {
             return false;
         }
         rule.actions.remove(action_idx);
+        self.selected_action_idx =
+            (!rule.actions.is_empty()).then(|| action_idx.min(rule.actions.len() - 1));
+        true
+    }
+
+    /// Selects rule `idx` and clamps [`Self::selected_action_idx`] to its action list.
+    pub fn select_rule(&mut self, idx: usize) {
+        if idx < self.asset.rules.len() {
+            self.selected_rule_idx = Some(idx);
+            self.selected_action_idx = (!self.asset.rules[idx].actions.is_empty()).then_some(0);
+        }
+    }
+
+    /// Returns the currently selected action inside the selected rule, if valid.
+    #[must_use]
+    pub fn selected_action(&self) -> Option<&UiNoCodeAction> {
+        let rule = self.asset.rules.get(self.selected_rule_idx?)?;
+        rule.actions.get(self.selected_action_idx?)
+    }
+
+    fn selected_action_mut(&mut self) -> Option<&mut UiNoCodeAction> {
+        let ri = self.selected_rule_idx?;
+        let ai = self.selected_action_idx?;
+        self.asset.rules.get_mut(ri)?.actions.get_mut(ai)
+    }
+
+    /// Updates the primary string parameter of the selected action (`screen_id`, `clip_name`,
+    /// `view_model`, or `cue`).
+    pub fn set_selected_action_text(&mut self, value: impl Into<String>) -> bool {
+        let next = value.into();
+        let Some(action) = self.selected_action_mut() else {
+            return false;
+        };
+        match action {
+            UiNoCodeAction::PushScreen { screen_id, .. } => *screen_id = next,
+            UiNoCodeAction::PlayUiAnim { clip_name, .. } => *clip_name = next,
+            UiNoCodeAction::SetViewModelProp { view_model, .. } => *view_model = next,
+            UiNoCodeAction::PlayAudio { cue, .. } => *cue = next,
+            UiNoCodeAction::PopScreen { .. }
+            | UiNoCodeAction::SetFocus { .. }
+            | UiNoCodeAction::ToggleVisible { .. } => return false,
+        }
+        true
+    }
+
+    /// Updates the secondary scalar parameter (`speed`, `volume`, or `player_index`) on the
+    /// selected action, clamping to valid finite bounds.
+    pub fn set_selected_action_scalar(&mut self, val: f32) -> bool {
+        if !val.is_finite() {
+            return false;
+        }
+        let Some(action) = self.selected_action_mut() else {
+            return false;
+        };
+        match action {
+            UiNoCodeAction::PlayUiAnim { speed, .. } => *speed = val.clamp(0.05, 8.0),
+            UiNoCodeAction::PlayAudio { volume, .. } => *volume = val.clamp(0.0, 2.0),
+            UiNoCodeAction::SetFocus { player_index, .. } => {
+                *player_index = val.round().clamp(0.0, 3.0) as u8;
+            }
+            UiNoCodeAction::PushScreen { .. }
+            | UiNoCodeAction::PopScreen { .. }
+            | UiNoCodeAction::SetViewModelProp { .. }
+            | UiNoCodeAction::ToggleVisible { .. } => return false,
+        }
+        true
+    }
+
+    /// Cycles/toggles the discrete flag or mode on the selected action (`ToggleVisible.mode`,
+    /// `PlayUiAnim.restart_if_playing`, or literal `Bool` on `SetViewModelProp`).
+    pub fn toggle_selected_action_flag(&mut self) -> bool {
+        let Some(action) = self.selected_action_mut() else {
+            return false;
+        };
+        match action {
+            UiNoCodeAction::ToggleVisible { mode, .. } => {
+                *mode = match mode {
+                    UiVisibilityActionMode::Toggle => UiVisibilityActionMode::Set(true),
+                    UiVisibilityActionMode::Set(true) => UiVisibilityActionMode::Set(false),
+                    UiVisibilityActionMode::Set(false) => UiVisibilityActionMode::Toggle,
+                };
+            }
+            UiNoCodeAction::PlayUiAnim {
+                restart_if_playing, ..
+            } => *restart_if_playing = !*restart_if_playing,
+            UiNoCodeAction::SetViewModelProp {
+                value: UiActionValueSource::Literal(UiPropertyValue::Bool(b)),
+                ..
+            } => *b = !*b,
+            _ => return false,
+        }
         true
     }
 
@@ -384,6 +536,10 @@ impl UiActionGraphEditorState {
     pub fn load_json(&mut self, json: &str) -> Result<(), UiActionGraphError> {
         let loaded = UiActionGraphAsset::from_json(json)?;
         self.selected_rule_idx = (!loaded.rules.is_empty()).then_some(0);
+        self.selected_action_idx = loaded
+            .rules
+            .first()
+            .and_then(|r| (!r.actions.is_empty()).then_some(0));
         self.asset = loaded;
         Ok(())
     }

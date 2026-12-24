@@ -5,13 +5,13 @@
 //! `.aeuiloc` preview propagation, and disk save/hot-reload round-trips.
 
 use crate::editors::binding_editor::{UiBindingEditorState, UiConverterPreset};
-use crate::editors::theme_loc_editor::UiThemeLocEditorState;
+use crate::editors::theme_loc_editor::{UiThemeLocEditorState, parse_token_value_text};
 use ae_ecs::World;
 use ae_plugin_api::{UiElement, UiPanel, UiText};
 use ae_ui_core::reflection::UiPropertyValue;
 use ae_ui_reactive::binding::{UiBindingMode, UiBindingTarget};
 use ae_ui_reactive::localization::UiLocalizedText;
-use ae_ui_reactive::style::UiTokenValue;
+use ae_ui_reactive::style::{UiStyleDeclValue, UiStyleProperty, UiTokenValue};
 use std::fs;
 use std::path::PathBuf;
 
@@ -166,4 +166,64 @@ fn test_theme_style_and_locale_live_preview_and_disk_round_trip() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn token_parser_and_style_rule_crud_validate_inputs() {
+    assert_eq!(
+        parse_token_value_text("#ff0000"),
+        Some(UiTokenValue::Color([1.0, 0.0, 0.0, 1.0]))
+    );
+    assert_eq!(
+        parse_token_value_text("12.5"),
+        Some(UiTokenValue::Float(12.5))
+    );
+    assert_eq!(
+        parse_token_value_text("true"),
+        Some(UiTokenValue::Bool(true))
+    );
+    assert_eq!(parse_token_value_text("   "), None);
+    assert_eq!(parse_token_value_text("#xyz"), None);
+
+    let mut editor = UiThemeLocEditorState::default();
+    let idx = editor
+        .add_style_rule(
+            "UiButton:hover",
+            UiStyleProperty::BackgroundColor,
+            UiTokenValue::Color([0.2, 0.6, 0.9, 1.0]),
+        )
+        .expect("valid rule");
+    assert!(
+        editor
+            .update_style_rule_selector(idx, "UiButton:pressed")
+            .is_ok()
+    );
+    assert!(
+        editor
+            .set_style_rule_decl(
+                idx,
+                UiStyleProperty::CornerRadius,
+                UiStyleDeclValue::Literal(UiTokenValue::Float(8.0)),
+            )
+            .is_ok()
+    );
+    assert_eq!(editor.stylesheet.rules[idx].declarations.len(), 2);
+
+    // Invalid selector and non-finite literal rejected safely.
+    assert!(
+        editor
+            .add_style_rule("", UiStyleProperty::CornerRadius, UiTokenValue::Float(4.0),)
+            .is_err()
+    );
+    assert!(
+        editor
+            .set_style_rule_decl(
+                idx,
+                UiStyleProperty::CornerRadius,
+                UiStyleDeclValue::Literal(UiTokenValue::Float(f32::NAN)),
+            )
+            .is_err()
+    );
+    assert!(editor.remove_style_rule(idx));
+    assert!(editor.stylesheet.rules.is_empty());
 }

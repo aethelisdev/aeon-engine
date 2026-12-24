@@ -186,6 +186,19 @@ impl UiAnimTargetPreset {
             Self::ElementSizeDelta => UiAnimPropertyTarget::ElementSizeDelta,
         }
     }
+
+    /// Returns the next target channel preset in [`Self::ALL`], wrapping at the end.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::ElementAlpha => Self::RenderTranslation,
+            Self::RenderTranslation => Self::RenderScale,
+            Self::RenderScale => Self::RenderRotationDeg,
+            Self::RenderRotationDeg => Self::ElementAnchoredPosition,
+            Self::ElementAnchoredPosition => Self::ElementSizeDelta,
+            Self::ElementSizeDelta => Self::ElementAlpha,
+        }
+    }
 }
 
 /// Formats a concise display label for any [`UiAnimPropertyTarget`].
@@ -515,6 +528,54 @@ impl UiAnimEditorState {
         };
         kf.easing = easing;
         true
+    }
+
+    /// Moves the selected keyframe to `time_sec` (clamped to `[0.0, duration_sec]`), re-sorts
+    /// keyframes in ascending order, and returns the updated keyframe index.
+    pub fn set_selected_key_time(&mut self, time_sec: f32) -> Option<usize> {
+        if !time_sec.is_finite() {
+            return None;
+        }
+        let (ti, ki) = (self.selected_track_idx?, self.selected_key_idx?);
+        let dur = self.clip.duration_sec.max(0.0);
+        let clamped = time_sec.clamp(0.0, dur);
+        let track = self.clip.tracks.get_mut(ti)?;
+        if ki >= track.keyframes.len() {
+            return None;
+        }
+        let mut kf = track.keyframes.remove(ki);
+        kf.time_sec = clamped;
+        let insert_at = track.keyframes.partition_point(|k| k.time_sec <= clamped);
+        track.keyframes.insert(insert_at, kf);
+        self.selected_key_idx = Some(insert_at);
+        self.scrub_time_sec = clamped;
+        Some(insert_at)
+    }
+
+    /// Updates the selected keyframe value after checking finiteness.
+    pub fn set_selected_key_value(&mut self, value: UiAnimValue) -> bool {
+        if !value.is_finite_valid() {
+            return false;
+        }
+        let (Some(ti), Some(ki)) = (self.selected_track_idx, self.selected_key_idx) else {
+            return false;
+        };
+        let Some(kf) = self
+            .clip
+            .tracks
+            .get_mut(ti)
+            .and_then(|t| t.keyframes.get_mut(ki))
+        else {
+            return false;
+        };
+        kf.value = value;
+        true
+    }
+
+    /// Advances [`Self::next_target_preset`] to the next preset channel.
+    pub fn cycle_next_target_preset(&mut self) -> UiAnimTargetPreset {
+        self.next_target_preset = self.next_target_preset.next();
+        self.next_target_preset
     }
 
     /// Updates the selected keyframe easing to a sanitized parametric [`UiEasing::CubicBezier`].

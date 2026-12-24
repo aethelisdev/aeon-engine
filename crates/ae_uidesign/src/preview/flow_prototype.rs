@@ -7,6 +7,8 @@
 //! Delegates all stack transitions, transition input gating, and lifecycle notifications strictly
 //! to [`UiScreenFlowController`].
 
+use ae_plugin_api::EntityGuid;
+use ae_ui_flow::action_graph::{UiActionGraphAsset, UiActionTrigger, UiNoCodeAction};
 use ae_ui_flow::layers::UiLayerKind;
 use ae_ui_flow::screen_flow::{
     TransitionInputPolicy, UiFlowAsset, UiFlowError, UiFlowNavMode, UiFlowOpOutcome, UiFlowRoute,
@@ -28,6 +30,8 @@ pub struct UiFlowPrototypeState {
     pub last_outcome: Option<UiFlowOpOutcome>,
     /// Bounded recent lifecycle events emitted during prototyping.
     pub recent_events: Vec<UiScreenLifecycleEvent>,
+    /// Bounded recent `.aeuiaction` execution trace entries produced without Play mode.
+    pub action_log: Vec<String>,
 }
 
 impl Default for UiFlowPrototypeState {
@@ -46,6 +50,7 @@ impl UiFlowPrototypeState {
             controller: None,
             last_outcome: None,
             recent_events: Vec::new(),
+            action_log: Vec::new(),
         }
     }
 
@@ -56,6 +61,7 @@ impl UiFlowPrototypeState {
     pub fn enter(&mut self) -> Result<(), UiFlowError> {
         let mut controller = UiScreenFlowController::from_asset(self.flow.clone())?;
         self.recent_events.clear();
+        self.action_log.clear();
         self.record_events(controller.drain_events());
         self.controller = Some(controller);
         self.active = true;
@@ -69,6 +75,7 @@ impl UiFlowPrototypeState {
         self.controller = None;
         self.last_outcome = None;
         self.recent_events.clear();
+        self.action_log.clear();
     }
 
     /// Rebuilds the active prototype stack back to `flow.initial_screen`.
@@ -173,12 +180,103 @@ impl UiFlowPrototypeState {
         self.record_events(events);
     }
 
+    /// Evaluates enabled rules in `graph` matching `trigger` against the live prototype flow
+    /// controller without entering Play mode, returning the number of executed actions.
+    pub fn fire_action_graph(
+        &mut self,
+        graph: &UiActionGraphAsset,
+        trigger: &UiActionTrigger,
+        source_guid: Option<EntityGuid>,
+        instant_step: bool,
+    ) -> usize {
+        if !self.active || self.controller.is_none() {
+            return 0;
+        }
+        let mut executed = 0_usize;
+        for rule in &graph.rules {
+            if !rule.enabled || &rule.trigger != trigger {
+                continue;
+            }
+            if rule.source_guid.is_some()
+                && source_guid.is_some()
+                && rule.source_guid != source_guid
+            {
+                continue;
+            }
+            for action in &rule.actions {
+                self.apply_prototype_action(&rule.id, action, instant_step);
+                executed += 1;
+            }
+        }
+        executed
+    }
+
+    fn apply_prototype_action(
+        &mut self,
+        rule_id: &str,
+        action: &UiNoCodeAction,
+        instant_step: bool,
+    ) {
+        let mut events = Vec::new();
+        let summary = match action {
+            UiNoCodeAction::PushScreen {
+                screen_id,
+                transition,
+            } => {
+                if let Some(ctrl) = self.controller.as_mut() {
+                    let out = ctrl.push(screen_id, *transition);
+                    events.extend(ctrl.drain_events());
+                    if instant_step {
+                        events.extend(ctrl.step(0.0, true));
+                    }
+                    self.last_outcome = Some(out);
+                }
+                format!("[{rule_id}] PushScreen({screen_id})")
+            }
+            UiNoCodeAction::PopScreen { transition } => {
+                if let Some(ctrl) = self.controller.as_mut() {
+                    let out = ctrl.pop(*transition);
+                    events.extend(ctrl.drain_events());
+                    if instant_step {
+                        events.extend(ctrl.step(0.0, true));
+                    }
+                    self.last_outcome = Some(out);
+                }
+                format!("[{rule_id}] PopScreen")
+            }
+            UiNoCodeAction::PlayUiAnim { clip_name, .. } => {
+                format!("[{rule_id}] PlayUiAnim({clip_name})")
+            }
+            UiNoCodeAction::PlayAudio { cue, .. } => format!("[{rule_id}] PlayAudio({cue})"),
+            UiNoCodeAction::SetViewModelProp {
+                view_model,
+                property_path,
+                ..
+            } => format!("[{rule_id}] SetVM({view_model}.{property_path})"),
+            UiNoCodeAction::SetFocus { player_index, .. } => {
+                format!("[{rule_id}] SetFocus(P{player_index})")
+            }
+            UiNoCodeAction::ToggleVisible { mode, .. } => {
+                format!("[{rule_id}] ToggleVisible({mode:?})")
+            }
+        };
+        if !events.is_empty() {
+            self.record_events(events);
+        }
+        self.action_log.push(summary);
+        cap_prototype_vec(&mut self.action_log);
+    }
+
     fn record_events(&mut self, events: Vec<UiScreenLifecycleEvent>) {
         self.recent_events.extend(events);
-        if self.recent_events.len() > MAX_PROTOTYPE_EVENTS {
-            let drop_count = self.recent_events.len() - MAX_PROTOTYPE_EVENTS;
-            self.recent_events.drain(..drop_count);
-        }
+        cap_prototype_vec(&mut self.recent_events);
+    }
+}
+
+fn cap_prototype_vec<T>(buf: &mut Vec<T>) {
+    if buf.len() > MAX_PROTOTYPE_EVENTS {
+        let drop_count = buf.len() - MAX_PROTOTYPE_EVENTS;
+        buf.drain(..drop_count);
     }
 }
 

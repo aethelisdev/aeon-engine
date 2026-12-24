@@ -5,9 +5,12 @@
 //! rule authoring, validation, and `.aeuiaction` JSON round-trip serialization.
 
 use crate::editors::action_graph_editor::{
-    UiActionGraphEditorState, UiActionTriggerPreset, default_toggle_visible_action,
+    UiActionGraphEditorState, UiActionTriggerPreset, action_primary_text,
+    default_toggle_visible_action,
 };
-use crate::editors::state_machine_editor::{UiStateMachineError, UiStateMachineGraph};
+use crate::editors::state_machine_editor::{
+    STATE_NODE_SIZE, UiStateMachineError, UiStateMachineGraph, pick_transition_at,
+};
 use ae_plugin_api::EntityGuid;
 use ae_ui_flow::action_graph::{UiActionTrigger, UiNoCodeAction};
 use ae_ui_reactive::animation::{UiEasing, UiStateSnapshot, UiVisualState};
@@ -137,4 +140,59 @@ fn test_action_graph_editor_round_trips_and_rejects_invalid_rules() {
     // Malformed JSON fails without overwriting existing valid reloaded state.
     assert!(reloaded.load_json("{ broken").is_err());
     assert_eq!(reloaded.asset.rules.len(), 1);
+}
+
+#[test]
+fn state_machine_persistence_and_edge_picking() {
+    let graph = UiStateMachineGraph::default();
+    let json = graph.to_json().expect("serialize valid state machine");
+    let mut loaded = UiStateMachineGraph::default();
+    loaded.nodes.clear();
+    loaded.load_json(&json).expect("reload state machine");
+    assert_eq!(loaded.nodes.len(), graph.nodes.len());
+    assert_eq!(loaded.transitions.len(), graph.transitions.len());
+
+    // Malformed JSON preserves existing graph.
+    assert!(loaded.load_json("{ not valid").is_err());
+    assert_eq!(loaded.nodes.len(), graph.nodes.len());
+
+    // Midpoint of first transition hits index 0; NaN and distant clicks return None.
+    let src = [12.0_f32, 80.0];
+    let dst = [
+        loaded.nodes[1].position[0] + STATE_NODE_SIZE[0] * 0.5,
+        loaded.nodes[1].position[1] + STATE_NODE_SIZE[1] * 0.5,
+    ];
+    let mid = [(src[0] + dst[0]) * 0.5, (src[1] + dst[1]) * 0.5];
+    assert_eq!(
+        pick_transition_at(&loaded.nodes, &loaded.transitions, mid, 8.0),
+        Some(0)
+    );
+    assert!(pick_transition_at(&loaded.nodes, &loaded.transitions, [f32::NAN, 0.0], 8.0).is_none());
+    assert!(pick_transition_at(&loaded.nodes, &loaded.transitions, [900.0, 900.0], 8.0).is_none());
+}
+
+#[test]
+fn action_graph_edits_payload_and_removes_single_action() {
+    let mut editor = UiActionGraphEditorState::default();
+    let r0 = editor.add_rule(
+        None,
+        UiActionTriggerPreset::Click.to_trigger(),
+        UiNoCodeAction::PlayAudio {
+            asset_guid: None,
+            cue: "ui.click".to_string(),
+            volume: 1.0,
+        },
+    );
+    assert!(editor.set_selected_action_text("ui.hover"));
+    assert!(editor.set_selected_action_scalar(1.5));
+    assert!(!editor.set_selected_action_scalar(f32::NAN));
+    assert_eq!(
+        action_primary_text(editor.selected_action().expect("action")),
+        Some("ui.hover")
+    );
+    assert!(editor.add_action_to_rule(r0, default_toggle_visible_action(None)));
+    assert!(editor.toggle_selected_action_flag());
+    assert!(editor.remove_action_from_rule(r0, 1));
+    assert_eq!(editor.asset.rules[r0].actions.len(), 1);
+    assert_eq!(editor.selected_action_idx, Some(0));
 }

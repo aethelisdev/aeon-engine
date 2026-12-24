@@ -7,6 +7,7 @@
 use crate::preview::flow_prototype::{UiFlowPrototypeState, flow_outcome_label, nav_mode_label};
 use crate::preview::template_catalog::UiTemplateCatalogState;
 use ae_ui_core::reflection::UiPropertyValue;
+use ae_ui_flow::action_graph::{UiActionGraphAsset, UiActionRule, UiActionTrigger, UiNoCodeAction};
 use ae_ui_flow::screen_flow::{UiFlowNavMode, UiFlowOpOutcome};
 use ae_ui_reactive::template::{UiExposedPropValue, UiTemplateError};
 
@@ -133,4 +134,48 @@ fn test_flow_prototype_push_replace_pop_without_play_mode() {
     proto.exit();
     assert!(!proto.active);
     assert!(proto.stack_screen_ids().is_empty());
+}
+
+#[test]
+fn prototype_runner_executes_action_graph_without_play_mode() {
+    let mut proto = UiFlowPrototypeState::default();
+    let mut graph = UiActionGraphAsset::new("ProtoActions");
+    graph.add_rule(UiActionRule {
+        id: "open_settings_rule".to_string(),
+        enabled: true,
+        source_guid: None,
+        trigger: UiActionTrigger::Click,
+        actions: vec![
+            UiNoCodeAction::PushScreen {
+                screen_id: "settings".to_string(),
+                transition: None,
+            },
+            UiNoCodeAction::PlayAudio {
+                asset_guid: None,
+                cue: "ui.open".to_string(),
+                volume: 1.0,
+            },
+        ],
+    });
+    graph.add_rule(UiActionRule {
+        id: "disabled_pop".to_string(),
+        enabled: false,
+        source_guid: None,
+        trigger: UiActionTrigger::Click,
+        actions: vec![UiNoCodeAction::PopScreen { transition: None }],
+    });
+
+    // Inactive prototype ignores action graph cleanly.
+    assert_eq!(
+        proto.fire_action_graph(&graph, &UiActionTrigger::Click, None, true),
+        0
+    );
+
+    proto.enter().expect("enter prototype");
+    assert_eq!(
+        proto.fire_action_graph(&graph, &UiActionTrigger::Click, None, true),
+        2
+    );
+    assert_eq!(proto.current_screen(), Some("settings"));
+    assert_eq!(proto.action_log.len(), 2);
 }

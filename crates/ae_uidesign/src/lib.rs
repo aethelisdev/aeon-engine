@@ -32,7 +32,10 @@ pub use ae_ui_reactive::animation::{
     UiVisualState,
 };
 pub use ae_ui_reactive::binding::{UiBinding, UiBindingMode, UiBindingTarget};
-pub use ae_ui_reactive::style::{UiStyleSheetAsset, UiThemeAsset, UiThemeMode, UiTokenValue};
+pub use ae_ui_reactive::style::{
+    UiStyleDeclValue, UiStyleProperty, UiStyleRule, UiStyleRuleDecl, UiStyleSheetAsset,
+    UiThemeAsset, UiThemeMode, UiTokenValue,
+};
 pub use ae_ui_reactive::template::UiExposedPropValue;
 pub use anchors::{
     anchors_to_corners, anchors_to_corners_at, corners_to_anchors, set_pivot_keep_rect,
@@ -43,10 +46,12 @@ pub use editors::{
     DEFAULT_ANIM_DURATION_SEC, STATE_NODE_SIZE, UiActionGraphEditorState, UiActionTriggerPreset,
     UiAnimCurvePreset, UiAnimEditorState, UiAnimTargetPreset, UiBindingEditorState,
     UiConverterPreset, UiNoCodeActionPreset, UiStateGraphBody, UiStateMachineError,
-    UiStateMachineGraph, UiStateNode, UiThemeLocEditorState, action_summary, bezier_handles,
-    binding_mode_label, default_stylesheet, default_toggle_visible_action, format_target_label,
-    next_binding_mode, next_builtin_theme_mode, next_standard_state, next_wrap_mode,
-    resolve_entity_guid, theme_mode_label, trigger_label, visual_state_label, wrap_mode_label,
+    UiStateMachineGraph, UiStateNode, UiThemeLocEditorState, action_param_summary,
+    action_primary_text, action_summary, bezier_handles, binding_mode_label, default_stylesheet,
+    default_toggle_visible_action, format_target_label, next_binding_mode, next_builtin_theme_mode,
+    next_standard_state, next_style_property, next_wrap_mode, parse_token_value_text,
+    pick_transition_at, resolve_entity_guid, style_property_label, theme_mode_label, trigger_label,
+    visual_state_label, wrap_mode_label,
 };
 pub use layout_ops::{
     UiAlignOp, UiDistributeOp, UiResizeHandle, apply_resize_handle_delta, compute_align_updates,

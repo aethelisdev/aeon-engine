@@ -7,11 +7,14 @@
 //! and [`UiStateTransitionSpec`] values directly from `ae_ui_reactive::animation`.
 
 use super::anim_editor::UiAnimCurvePreset;
+use super::io::{read_text_file, write_text_file};
 use ae_ui_reactive::animation::{
     UiEasing, UiStateMachine, UiStateSnapshot, UiStateTransitionSpec, UiVisualState,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 
 /// Default node dimensions used when rendering state boxes inside the visual graph canvas.
 pub const STATE_NODE_SIZE: [f32; 2] = [110.0, 42.0];
@@ -46,7 +49,7 @@ impl fmt::Display for UiStateMachineError {
 impl std::error::Error for UiStateMachineError {}
 
 /// Single positioned state node inside a [`UiStateMachineGraph`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiStateNode {
     /// Visual interaction state represented by this node.
     pub state: UiVisualState,
@@ -110,6 +113,63 @@ pub struct UiStateMachineGraph {
     pub pan: [f32; 2],
     /// Captured `(node_idx, origin_pos)` during interactive node dragging.
     pub node_drag_origin: Option<(usize, [f32; 2])>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct UiStateMachineDocument {
+    nodes: Vec<UiStateNode>,
+    transitions: Vec<UiStateTransitionSpec>,
+}
+
+fn node_center_pos(node: &UiStateNode) -> [f32; 2] {
+    [
+        node.position[0] + STATE_NODE_SIZE[0] * 0.5,
+        node.position[1] + STATE_NODE_SIZE[1] * 0.5,
+    ]
+}
+
+fn point_to_segment_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let len_sq = ab[0] * ab[0] + ab[1] * ab[1];
+    if len_sq <= 1e-6 {
+        return ((p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2)).sqrt();
+    }
+    let t = (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / len_sq).clamp(0.0, 1.0);
+    let proj = [a[0] + ab[0] * t, a[1] + ab[1] * t];
+    ((p[0] - proj[0]).powi(2) + (p[1] - proj[1]).powi(2)).sqrt()
+}
+
+/// Returns the index of the transition edge closest to `point` within `max_dist_px`.
+#[must_use]
+pub fn pick_transition_at(
+    nodes: &[UiStateNode],
+    transitions: &[UiStateTransitionSpec],
+    point: [f32; 2],
+    max_dist_px: f32,
+) -> Option<usize> {
+    if !point[0].is_finite()
+        || !point[1].is_finite()
+        || !max_dist_px.is_finite()
+        || max_dist_px <= 0.0
+    {
+        return None;
+    }
+    let mut best: Option<(usize, f32)> = None;
+    for (idx, tr) in transitions.iter().enumerate() {
+        let Some(dst) = nodes.iter().find(|n| n.state == tr.to) else {
+            continue;
+        };
+        let src_pos = tr
+            .from
+            .as_ref()
+            .and_then(|s| nodes.iter().find(|n| &n.state == s))
+            .map_or([12.0, 80.0], node_center_pos);
+        let dist = point_to_segment_dist(point, src_pos, node_center_pos(dst));
+        if dist <= max_dist_px && best.is_none_or(|(_, best_d)| dist < best_d) {
+            best = Some((idx, dist));
+        }
+    }
+    best.map(|(idx, _)| idx)
 }
 
 /// Disjoint mutable view of graph nodes, transitions, selection, and drag anchor used by the
@@ -455,6 +515,50 @@ impl UiStateMachineGraph {
             machine.add_transition(tr.clone());
         }
         Ok(machine)
+    }
+
+    /// Serializes nodes and transitions into pretty JSON after validating graph invariants.
+    pub fn to_json(&self) -> Result<String, String> {
+        let _ = self.compile().map_err(|e| e.to_string())?;
+        let doc = UiStateMachineDocument {
+            nodes: self.nodes.clone(),
+            transitions: self.transitions.clone(),
+        };
+        serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())
+    }
+
+    /// Parses, validates, and loads nodes and transitions from JSON without clobbering state on error.
+    pub fn load_json(&mut self, json: &str) -> Result<(), String> {
+        let doc: UiStateMachineDocument = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let candidate = Self {
+            nodes: doc.nodes,
+            transitions: doc.transitions,
+            selected_node_idx: None,
+            selected_transition_idx: None,
+            next_state_kind: self.next_state_kind.clone(),
+            zoom: self.zoom,
+            pan: self.pan,
+            node_drag_origin: None,
+        };
+        let _ = candidate.compile().map_err(|e| e.to_string())?;
+        self.nodes = candidate.nodes;
+        self.transitions = candidate.transitions;
+        self.selected_node_idx = (!self.nodes.is_empty()).then_some(0);
+        self.selected_transition_idx = (!self.transitions.is_empty()).then_some(0);
+        self.node_drag_origin = None;
+        Ok(())
+    }
+
+    /// Validates and writes the active state machine graph to `path`.
+    pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        let json = self.to_json()?;
+        write_text_file(path, &json)
+    }
+
+    /// Reads, validates, and loads a state machine graph from `path` without clobbering state on error.
+    pub fn load_from_path(&mut self, path: &Path) -> Result<(), String> {
+        let raw = read_text_file(path)?;
+        self.load_json(&raw)
     }
 
     /// Borrows viewport camera fields disjointly alongside graph nodes and transitions for
