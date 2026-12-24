@@ -43,6 +43,7 @@ fn draw_core_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f
                 bounds: ba,
                 transform: ta,
                 filters: fa,
+                blend_mode: ma,
             },
             ResolvedUiDrawItem::PushLayer {
                 node_bits: nb,
@@ -52,11 +53,13 @@ fn draw_core_item_matches(a: &ResolvedUiDrawItem, b: &ResolvedUiDrawItem, eps: f
                 bounds: bb,
                 transform: tb,
                 filters: fb,
+                blend_mode: mb,
             },
         ) => {
             na == nb
                 && ga == gb
                 && ia == ib
+                && ma == mb
                 && approx_eq(*aa, *ab, eps)
                 && rect_approx_eq(*ba, *bb, eps)
                 && transform_approx_eq(*ta, *tb, eps)
