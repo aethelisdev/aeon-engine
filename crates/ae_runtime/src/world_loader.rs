@@ -46,6 +46,8 @@ pub struct RuntimeLaunchArgs {
     pub save_dir: Option<PathBuf>,
     /// Optional TCP bind address for `AETP` live hot-reload (`--live-push <ADDR>`).
     pub live_push_addr: Option<String>,
+    /// Optional target [`ae_app::PlatformUiProfile`] (`--profile desktop|console|tv|foldable|android`).
+    pub ui_profile: Option<ae_app::PlatformUiProfile>,
     /// Disables the `AETP` TCP live-push listener (`--no-live-push`).
     pub disable_live_push: bool,
 }
@@ -97,6 +99,22 @@ impl RuntimeLaunchArgs {
                 "--save-dir" => parsed.save_dir = iter.next().map(PathBuf::from),
                 "--live-push" => parsed.live_push_addr = iter.next(),
                 "--no-live-push" => parsed.disable_live_push = true,
+                "--profile" => {
+                    parsed.ui_profile =
+                        iter.next()
+                            .and_then(|val| match val.to_ascii_lowercase().as_str() {
+                                "desktop" => Some(ae_app::PlatformUiProfile::Desktop),
+                                "console" | "console_safe_zone" => {
+                                    Some(ae_app::PlatformUiProfile::ConsoleSafeZone)
+                                }
+                                "tv" | "tv_10ft" => Some(ae_app::PlatformUiProfile::Tv10Foot),
+                                "foldable" => Some(ae_app::PlatformUiProfile::Foldable),
+                                "android" | "mobile" => {
+                                    Some(ae_app::PlatformUiProfile::AndroidMobile)
+                                }
+                                _ => None,
+                            });
+                }
                 _ => {}
             }
         }
@@ -104,8 +122,8 @@ impl RuntimeLaunchArgs {
     }
 }
 
-/// Loads CPU alpha hit masks, static UI atlas manifest, optional `Config/locale_overrides.json`,
-/// and declarative `Config/wasm_widgets.json` entries from `sim.streaming`.
+/// Loads CPU alpha hit masks, UI VFS assets/manifests/overrides/WASM widgets, and registers
+/// any cooked static atlas onto `hud_overlay`.
 pub fn load_runtime_ui_vfs_metadata(
     hud_overlay: &mut ae_ui::RuntimeHudOverlay,
     sim: &mut ae_app::SimulationHost,
@@ -125,31 +143,14 @@ pub fn load_runtime_ui_vfs_metadata(
             mask_report.failed
         );
     }
-    if let Some(atlas) = ae_app::load_static_ui_atlas_manifest_from_vfs(vfs.as_ref()) {
+    let ui_report = ae_app::load_runtime_ui_vfs_bundle(vfs.as_ref(), world, &mut sim.ui_runtime);
+    ae_app::register_vfs_atlas_on_pass(&ui_report, hud_overlay.unified_ui_mut());
+    if ui_report.wasm_widgets_loaded > 0 || ui_report.wasm_widgets_failed > 0 {
         log::info!(
-            "Loaded static UI atlas manifest ({}x{}, {} region(s))",
-            atlas.width,
-            atlas.height,
-            atlas.regions.len()
+            "Loaded {} WASM UI widget(s) from VFS ({} failed)",
+            ui_report.wasm_widgets_loaded,
+            ui_report.wasm_widgets_failed
         );
-    }
-    let ov_count = ae_app::load_locale_asset_overrides_from_vfs(
-        vfs.as_ref(),
-        sim.ui_runtime.localization.asset_overrides_mut(),
-    );
-    if ov_count > 0 {
-        let swapped = ae_app::simulation_host::ui::apply_locale_asset_overrides_to_world(
-            world,
-            &mut sim.ui_runtime,
-        );
-        log::info!(
-            "Loaded {ov_count} locale asset override(s) from VFS ({swapped} image(s) updated)"
-        );
-    }
-    let (wasm_loaded, wasm_failed) =
-        ae_app::load_runtime_wasm_widgets_from_vfs(vfs.as_ref(), world, &mut sim.ui_runtime);
-    if wasm_loaded > 0 || wasm_failed > 0 {
-        log::info!("Loaded {wasm_loaded} WASM UI widget(s) from VFS ({wasm_failed} failed)");
     }
 }
 
@@ -445,6 +446,7 @@ mod tests {
             save_dir: Some(android_save_dir.clone()),
             live_push_addr: None,
             disable_live_push: true,
+            ui_profile: None,
         };
 
         let (vfs, entry, save_dir) =

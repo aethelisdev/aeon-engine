@@ -11,14 +11,35 @@ use crate::platform_bridge::{
     to_stylus_input_state,
 };
 use ae_input::KeyCode;
-use ae_ui::flow::{
-    LocalPlayerId, UiActionTrigger, UiDragCancelReason, UiDragPayload, UiDragPayloadKind,
-    UiDropAcceptance,
-};
+use ae_ui::flow::{LocalPlayerId, UiDragCancelReason};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch};
 use winit::keyboard::PhysicalKey;
 
 impl RuntimeSession {
+    /// Projects a 3D XR controller/hand ray against [`RuntimePlatformState::active_xr_plane`]
+    /// and forwards the resulting hit as a runtime UI DOM pointer event.
+    pub fn dispatch_xr_ray(
+        &mut self,
+        ray: &ae_ui::flow::events::WorldSpaceRay,
+        pressed: Option<bool>,
+    ) -> Option<ae_ecs::Entity> {
+        let hit = self.platform_state().project_xr_ray(ray)?;
+        let kind = match pressed {
+            Some(true) => ae_ui::flow::UiEventKind::PointerDown { button: 0 },
+            Some(false) => ae_ui::flow::UiEventKind::PointerUp { button: 0 },
+            None => ae_ui::flow::UiEventKind::PointerMove,
+        };
+        self.hud_overlay
+            .unified_ui_mut()
+            .dispatch_pointer_event(
+                &self.core.world,
+                ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+                hit.canvas_px,
+                kind,
+            )
+            .map(|(ent, _)| ent)
+    }
+
     /// Routes keyboard press/release events through cursor release, active drag cancellation,
     /// `InputManager`, and conflict-checked runtime UI shortcut chords.
     pub(crate) fn handle_keyboard_event(&mut self, event: &KeyEvent) {
@@ -84,6 +105,16 @@ impl RuntimeSession {
             self.hud_overlay
                 .handle_runtime_pointer_moved(&self.core.world, x, y, is_paused);
         let scale = self.window.scale_factor().max(1e-4) as f32;
+        if self.platform_state().active_xr_plane.is_some() {
+            let fwd = self.render.camera.get_forward();
+            let pos = self.render.camera.position;
+            let ray = ae_ui::flow::events::WorldSpaceRay {
+                origin: [pos.x, pos.y, pos.z],
+                direction: [fwd.x, fwd.y, fwd.z],
+                max_distance: 100.0,
+            };
+            let _ = self.dispatch_xr_ray(&ray, None);
+        }
         self.sim.ui_runtime.interaction.update_drag_pointer(
             &self.core.world,
             LocalPlayerId(0),
@@ -173,38 +204,14 @@ impl RuntimeSession {
                 self.last_cursor_pos.0 as f32 / scale,
                 self.last_cursor_pos.1 as f32 / scale,
             ];
-            if state == ElementState::Pressed {
-                if let Some(hit) = ui_hit_entity
-                    && self.core.world.has::<UiDropAcceptance>(hit)
-                {
-                    self.sim.ui_runtime.interaction.begin_drag_press(
-                        LocalPlayerId(0),
-                        UiDragPayload {
-                            source_entity: hit,
-                            kind: UiDragPayloadKind::EntityRef {
-                                entity_bits: hit.to_bits().get(),
-                            },
-                            label: String::new(),
-                            tag: String::new(),
-                        },
-                        logical,
-                    );
-                }
-            } else if let Some((drop_target, _payload)) =
-                self.sim.ui_runtime.interaction.release_drag_pointer(
-                    &self.core.world,
-                    LocalPlayerId(0),
-                    &mut self.sim.ui_runtime.feedback_queue,
-                )
-            {
-                ae_app::simulation_host::ui::dispatch_ui_trigger_event(
-                    &mut self.core.world,
-                    &mut self.sim.ui_runtime,
-                    Some(drop_target),
-                    UiActionTrigger::DragDropped,
-                    Some("drag_dropped".to_owned()),
-                );
-            }
+            ae_app::simulation_host::ui::handle_pointer_drag_and_drop(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                LocalPlayerId(0),
+                state == ElementState::Pressed,
+                ui_hit_entity,
+                logical,
+            );
         }
         let ui_hit = ui_hit_entity.is_some();
         if button == MouseButton::Left

@@ -130,16 +130,29 @@ impl RuntimeSession {
         ae_app::configure_script_backends(&mut sim, ae_app::WasmVmPreference::Wasmi);
         sim.physics_world = physics_world;
 
-        let profile = if cfg!(target_os = "android") {
-            ae_app::PlatformUiProfile::AndroidMobile
-        } else {
-            ae_app::PlatformUiProfile::Desktop
-        };
+        let profile = args.ui_profile.unwrap_or({
+            if cfg!(target_os = "android") {
+                ae_app::PlatformUiProfile::AndroidMobile
+            } else {
+                ae_app::PlatformUiProfile::Desktop
+            }
+        });
         let mut platform_state = crate::platform_bridge::RuntimePlatformState::new(
             profile,
             [win_size.width, win_size.height],
             scale,
         );
+        if profile == ae_app::PlatformUiProfile::Foldable {
+            let log_w = (win_size.width as f32 / scale).max(64.0);
+            let log_h = (win_size.height as f32 / scale).max(64.0);
+            let mid_x = log_w * 0.5;
+            platform_state.display.foldable_hinge =
+                Some(ae_app::platform_display::FoldableHingeRegion {
+                    rect: ae_plugin_api::UiRect::new(mid_x - 16.0, 0.0, mid_x + 16.0, log_h),
+                    vertical: true,
+                    occluding: true,
+                });
+        }
         platform_state.handle_window_resize(
             u64::from(window.id()),
             [win_size.width, win_size.height],
@@ -226,30 +239,6 @@ impl RuntimeSession {
             .sync_split_and_safe_area_to_pass(self.hud_overlay.unified_ui_mut());
     }
 
-    /// Projects a 3D XR controller or hand ray against [`RuntimePlatformState::active_xr_plane`]
-    /// and forwards the resulting canvas hit as a DOM pointer event on `hud_overlay`.
-    pub fn dispatch_xr_ray(
-        &mut self,
-        ray: &ae_ui::flow::events::WorldSpaceRay,
-        pressed: Option<bool>,
-    ) -> Option<ae_ecs::Entity> {
-        let hit = self.platform_state.project_xr_ray(ray)?;
-        let kind = match pressed {
-            Some(true) => ae_ui::flow::UiEventKind::PointerDown { button: 0 },
-            Some(false) => ae_ui::flow::UiEventKind::PointerUp { button: 0 },
-            None => ae_ui::flow::UiEventKind::PointerMove,
-        };
-        self.hud_overlay
-            .unified_ui_mut()
-            .dispatch_pointer_event(
-                &self.core.world,
-                ae_ui::flow::UiInputDeviceId::KeyboardMouse,
-                hit.canvas_px,
-                kind,
-            )
-            .map(|(ent, _)| ent)
-    }
-
     pub(crate) fn set_cursor_grab(&mut self, grabbed: bool) {
         if self.is_cursor_grabbed == grabbed {
             return;
@@ -313,10 +302,23 @@ impl RuntimeSession {
         }
 
         self.render_frame();
-        self.sim.ui_runtime.sync_device_and_focus(
+        ae_app::simulation_host::ui::sync_layer_stack_bidirectional(
             &mut self.core.world,
+            &mut self.sim.ui_runtime,
+            self.hud_overlay.unified_ui_mut(),
+        );
+        ae_app::simulation_host::ui::sync_all_players_focus(
+            &mut self.core.world,
+            &mut self.sim.ui_runtime,
             self.core.input.active_device(),
-            self.hud_overlay.unified_ui_mut().focused_entity(),
+            self.hud_overlay.unified_ui(),
+        );
+        ae_app::simulation_host::ui::step_navigation_and_action_router(
+            &mut self.core.world,
+            &mut self.sim.ui_runtime,
+            self.hud_overlay.unified_ui_mut(),
+            &self.core.input,
+            self.core.time.delta_time,
         );
         for ime in self.platform_state.drain_ime_events() {
             self.sim.ui_runtime.push_ime_event(ime);
@@ -331,7 +333,10 @@ impl RuntimeSession {
             self.window
                 .set_cursor_visible(self.sim.ui_runtime.interaction.cursor_visible());
         }
-        let _ = self.ui_platform.flush(&mut self.sim.audio_manager);
+        let _ = self.ui_platform.flush_queue(
+            &mut self.sim.ui_runtime.feedback_queue,
+            &mut self.sim.audio_manager,
+        );
         self.sim.flush_script_logs_to_log();
         self.core.input.end_frame();
     }
@@ -433,6 +438,7 @@ impl RuntimeSession {
         let _ = self
             .ui_a11y
             .sync_into_pass(a11y_settings, self.hud_overlay.unified_ui_mut());
+        let _ = self.ui_a11y.take_tree_update();
         if !self.render.asset_manager.texture_path_map.is_empty() {
             let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
             let _ = ae_app::sync_ui_textures_and_sprite_guids(
