@@ -70,6 +70,16 @@ impl RuntimeSession {
         self.is_cursor_grabbed = grabbed;
     }
 
+    pub(crate) fn camera_xr_ray(&self) -> ae_ui::flow::events::WorldSpaceRay {
+        let fwd = self.render.camera.get_forward();
+        let pos = self.render.camera.position;
+        ae_ui::flow::events::WorldSpaceRay {
+            origin: [pos.x, pos.y, pos.z],
+            direction: [fwd.x, fwd.y, fwd.z],
+            max_distance: 100.0,
+        }
+    }
+
     /// Projects a 3D XR controller/hand ray against [`RuntimePlatformState::active_xr_plane`]
     /// and forwards the resulting hit as a runtime UI DOM pointer event.
     pub fn dispatch_xr_ray(
@@ -167,13 +177,7 @@ impl RuntimeSession {
                 .handle_runtime_pointer_moved(&self.core.world, x, y, is_paused);
         let scale = self.window.scale_factor().max(1e-4) as f32;
         if self.platform_state().active_xr_plane.is_some() {
-            let fwd = self.render.camera.get_forward();
-            let pos = self.render.camera.position;
-            let ray = ae_ui::flow::events::WorldSpaceRay {
-                origin: [pos.x, pos.y, pos.z],
-                direction: [fwd.x, fwd.y, fwd.z],
-                max_distance: 100.0,
-            };
+            let ray = self.camera_xr_ray();
             let _ = self.dispatch_xr_ray(&ray, None);
         }
         let pressed_ent = self.hud_overlay.unified_ui().pressed_entity();
@@ -299,6 +303,16 @@ impl RuntimeSession {
                 ui_hit_entity,
                 logical,
             );
+        }
+        if button == MouseButton::Left
+            && !is_paused
+            && !self.is_cursor_grabbed
+            && let Some(edge) = self
+                .platform_state
+                .update_xr_press_state(state == ElementState::Pressed)
+        {
+            let ray = self.camera_xr_ray();
+            let _ = self.dispatch_xr_ray(&ray, Some(edge));
         }
         let ui_hit = ui_hit_entity.is_some();
         if button == MouseButton::Left

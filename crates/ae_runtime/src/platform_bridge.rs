@@ -39,6 +39,8 @@ pub struct RuntimePlatformState {
     pub ime_enabled: bool,
     /// Optional active XR `WorldSpace` canvas plane receiving controller/hand rays.
     pub active_xr_plane: Option<WorldSpaceCanvasPlane>,
+    /// Tracks whether the primary XR trigger/pointer button is currently pressed.
+    pub xr_primary_pressed: bool,
 }
 
 impl Default for RuntimePlatformState {
@@ -57,6 +59,7 @@ impl RuntimePlatformState {
             pending_ime: Vec::new(),
             ime_enabled: false,
             active_xr_plane: None,
+            xr_primary_pressed: false,
         }
     }
 
@@ -126,6 +129,24 @@ impl RuntimePlatformState {
             .set_soft_keyboard(on_screen_keyboard, keyboard_height_px);
         self.display
             .focused_input_viewport_shift(focused_rect, margin_px)
+    }
+
+    /// Assigns or clears the active XR `WorldSpace` canvas plane receiving pointer rays.
+    pub fn set_xr_plane(&mut self, plane: Option<WorldSpaceCanvasPlane>) {
+        self.active_xr_plane = plane;
+        if self.active_xr_plane.is_none() {
+            self.xr_primary_pressed = false;
+        }
+    }
+
+    /// Transitions [`Self::xr_primary_pressed`] and returns `Some(true)` on press,
+    /// `Some(false)` on release, or `None` when unchanged or when no XR plane is bound.
+    pub fn update_xr_press_state(&mut self, pressed: bool) -> Option<bool> {
+        if self.active_xr_plane.is_none() || self.xr_primary_pressed == pressed {
+            return None;
+        }
+        self.xr_primary_pressed = pressed;
+        Some(pressed)
     }
 
     /// Projects a 3D XR controller or hand ray against [`Self::active_xr_plane`] by delegating
@@ -378,5 +399,31 @@ mod tests {
         let android_shift = android.update_text_input_focus(true, bottom_input, 320.0, 12.0);
         assert!(android_shift > 0.0);
         assert!(android.display.soft_keyboard_open);
+    }
+
+    #[test]
+    fn xr_plane_press_transitions_emit_edges_and_reset_when_cleared() {
+        let mut platform = RuntimePlatformState::new(PlatformUiProfile::Desktop, [1280, 720], 1.0);
+        // Without a bound XR plane, press/release transitions safely return None.
+        assert_eq!(platform.update_xr_press_state(true), None);
+        assert!(!platform.xr_primary_pressed);
+
+        platform.set_xr_plane(Some(WorldSpaceCanvasPlane {
+            top_left_world: [-1.0, 0.5, -2.0],
+            right_axis: [1.0, 0.0, 0.0],
+            down_axis: [0.0, -1.0, 0.0],
+            pixels_per_unit: 100.0,
+            canvas_size_px: [200.0, 100.0],
+            double_sided: true,
+        }));
+        assert_eq!(platform.update_xr_press_state(true), Some(true));
+        assert_eq!(platform.update_xr_press_state(true), None);
+        assert_eq!(platform.update_xr_press_state(false), Some(false));
+        assert_eq!(platform.update_xr_press_state(true), Some(true));
+
+        // Clearing the XR plane resets pressed state cleanly.
+        platform.set_xr_plane(None);
+        assert!(!platform.xr_primary_pressed);
+        assert_eq!(platform.update_xr_press_state(false), None);
     }
 }

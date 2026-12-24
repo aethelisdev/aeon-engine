@@ -47,6 +47,9 @@ pub struct RuntimeSession {
     pub(crate) last_cursor_pos: (f64, f64),
     pub(crate) active_custom_cursor_slot: Option<u64>,
     pub(crate) custom_cursors: std::collections::HashMap<u64, winit::window::CustomCursor>,
+    pub(crate) secondary_hud_targets:
+        std::collections::BTreeMap<u64, crate::secondary_hud::SecondaryWindowHudTarget>,
+    secondary_hud_plans: Vec<ae_app::platform_display::SecondaryHudPassPlan>,
     should_exit: bool,
 }
 
@@ -220,6 +223,8 @@ impl RuntimeSession {
             last_cursor_pos: (0.0, 0.0),
             active_custom_cursor_slot: None,
             custom_cursors: std::collections::HashMap::new(),
+            secondary_hud_targets: std::collections::BTreeMap::new(),
+            secondary_hud_plans: Vec::new(),
             should_exit: false,
         })
     }
@@ -481,6 +486,20 @@ impl RuntimeSession {
         if render_res.is_ok() {
             self.hud_overlay.unified_ui_mut().notify_submitted();
         }
+        let _ = crate::secondary_hud::sync_and_render_secondary_huds(
+            u64::from(self.window.id()),
+            &mut self.platform_state.windows,
+            &mut self.secondary_hud_plans,
+            &mut self.secondary_hud_targets,
+            &mut self.hud_overlay,
+            crate::secondary_hud::SecondaryHudRenderContext {
+                device: &self.render.render_state.device,
+                queue: &self.render.render_state.queue,
+                world: &self.core.world,
+                quality_tier: ui_quality,
+                hdr: ui_hdr,
+            },
+        );
         let scale = self.window.scale_factor().max(1e-4) as f32;
         let ptr_pos = [
             self.last_cursor_pos.0 as f32 / scale,

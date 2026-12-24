@@ -8,6 +8,7 @@ pub mod app;
 mod input_events;
 pub mod live_push;
 pub mod platform_bridge;
+pub mod secondary_hud;
 pub mod world_loader;
 
 pub use ae_app::{
