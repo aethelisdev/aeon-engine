@@ -9,9 +9,82 @@ use ae_ui_reactive::binding::{
     UiBinding, UiBindingError, UiBindingMode, UiBindingTarget, UiConverterChain, UiPropertyPath,
     UiValueConverter,
 };
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// Common target `(widget_type, property)` presets selectable in the Data Binding editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum UiBindingTargetPreset {
+    #[default]
+    UiTextText,
+    UiSliderValue,
+    UiProgressBarValue,
+    UiCheckBoxChecked,
+    UiPanelOpacity,
+}
+
+impl UiBindingTargetPreset {
+    /// Short display label for the UI toolbar cycler.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::UiTextText => "UiText.text",
+            Self::UiSliderValue => "UiSlider.value",
+            Self::UiProgressBarValue => "UiProgress.value",
+            Self::UiCheckBoxChecked => "UiCheckBox.checked",
+            Self::UiPanelOpacity => "UiPanel.alpha",
+        }
+    }
+
+    /// Advances cleanly to the next binding target preset.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::UiTextText => Self::UiSliderValue,
+            Self::UiSliderValue => Self::UiProgressBarValue,
+            Self::UiProgressBarValue => Self::UiCheckBoxChecked,
+            Self::UiCheckBoxChecked => Self::UiPanelOpacity,
+            Self::UiPanelOpacity => Self::UiTextText,
+        }
+    }
+
+    /// Builds a [`UiBindingTarget`] targeting `entity`.
+    #[must_use]
+    pub fn build_target(self, entity: ae_ecs::Entity) -> UiBindingTarget {
+        let (widget_type, property) = match self {
+            Self::UiTextText => ("UiText", "text"),
+            Self::UiSliderValue => ("UiSlider", "value"),
+            Self::UiProgressBarValue => ("UiProgressBar", "value"),
+            Self::UiCheckBoxChecked => ("UiCheckBox", "is_checked"),
+            Self::UiPanelOpacity => ("UiPanel", "background_color"),
+        };
+        UiBindingTarget::WidgetProperty {
+            entity,
+            widget_type: widget_type.to_owned(),
+            property: property.to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedBindingDoc {
+    bindings: Vec<PersistedBindingRow>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedBindingRow {
+    view_model: String,
+    source_path: String,
+    mode: String,
+    converter: UiConverterPreset,
+    target_entity_bits: u64,
+    widget_type: String,
+    property: String,
+    enabled: bool,
+}
 
 /// Authoring presets mapped cleanly onto [`UiConverterChain`] stages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum UiConverterPreset {
     /// Pass-through identity chain (zero conversion stages).
     #[default]
@@ -135,6 +208,8 @@ pub struct UiBindingEditorState {
     pub bindings: Vec<UiBinding>,
     /// Selected row index inside [`Self::bindings`].
     pub selected_idx: Option<usize>,
+    /// Selected target widget/property preset used when inserting new bindings.
+    pub target_preset: UiBindingTargetPreset,
     /// Monotonic unique binding identifier counter.
     next_id: u64,
 }
@@ -144,12 +219,18 @@ impl Default for UiBindingEditorState {
         Self {
             bindings: Vec::new(),
             selected_idx: None,
+            target_preset: UiBindingTargetPreset::default(),
             next_id: 1,
         }
     }
 }
 
 impl UiBindingEditorState {
+    /// Cycles [`Self::target_preset`] through common UI widget/property binding targets.
+    pub fn cycle_target_preset(&mut self) -> UiBindingTargetPreset {
+        self.target_preset = self.target_preset.next();
+        self.target_preset
+    }
     /// Validates `source_path_str`, appends a new [`UiBinding`], selects it, and returns its index.
     pub fn add_binding(
         &mut self,
@@ -214,5 +295,82 @@ impl UiBindingEditorState {
             });
         };
         b.converters.convert_forward(sample)
+    }
+
+    /// Serializes [`Self::bindings`] as pretty JSON `.aeuibind` document onto disk at `path`.
+    pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        let rows: Vec<PersistedBindingRow> = self
+            .bindings
+            .iter()
+            .map(|b| {
+                let (entity, widget_type, property) = match &b.target {
+                    UiBindingTarget::WidgetProperty {
+                        entity,
+                        widget_type,
+                        property,
+                    } => (*entity, widget_type.clone(), property.clone()),
+                    UiBindingTarget::VirtualListCollection { entity } => {
+                        (*entity, "VirtualListCollection".to_owned(), String::new())
+                    }
+                };
+                PersistedBindingRow {
+                    view_model: b.view_model.clone(),
+                    source_path: b.source_path.to_string(),
+                    mode: binding_mode_label(b.mode).to_owned(),
+                    converter: UiConverterPreset::from_chain(&b.converters),
+                    target_entity_bits: entity.to_bits().get(),
+                    widget_type,
+                    property,
+                    enabled: b.enabled,
+                }
+            })
+            .collect();
+        let json = serde_json::to_string_pretty(&PersistedBindingDoc { bindings: rows })
+            .map_err(|e| e.to_string())?;
+        super::io::write_text_file(path, &json)
+    }
+
+    /// Loads and validates a `.aeuibind` JSON file from `path`, keeping existing state on error.
+    pub fn load_from_path(&mut self, path: &Path) -> Result<(), String> {
+        let raw = super::io::read_text_file(path)?;
+        let doc: PersistedBindingDoc = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let mut parsed = Self {
+            target_preset: self.target_preset,
+            ..Self::default()
+        };
+        for row in doc.bindings {
+            let Some(entity) = ae_ecs::Entity::from_bits(row.target_entity_bits) else {
+                continue;
+            };
+            let mode = match row.mode.as_str() {
+                "OneTime" => UiBindingMode::OneTime,
+                "TwoWay" => UiBindingMode::TwoWay,
+                "ToSource" => UiBindingMode::OneWayToSource,
+                _ => UiBindingMode::OneWay,
+            };
+            let target = if row.widget_type == "VirtualListCollection" {
+                UiBindingTarget::VirtualListCollection { entity }
+            } else {
+                UiBindingTarget::WidgetProperty {
+                    entity,
+                    widget_type: row.widget_type,
+                    property: row.property,
+                }
+            };
+            let idx = parsed
+                .add_binding(
+                    row.view_model,
+                    &row.source_path,
+                    mode,
+                    target,
+                    row.converter,
+                )
+                .map_err(|e| e.to_string())?;
+            if !row.enabled {
+                parsed.toggle_enabled(idx);
+            }
+        }
+        *self = parsed;
+        Ok(())
     }
 }

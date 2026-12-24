@@ -12,7 +12,8 @@ use ae_ui_reactive::style::{
     UiSelector, UiStyleDeclValue, UiStyleProperty, UiStyleRule, UiStyleRuleDecl, UiStyleSheetAsset,
     UiThemeAsset, UiThemeError, UiThemeMode, UiTokenValue,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Returns a concise display label for a [`UiThemeMode`].
 #[must_use]
@@ -140,6 +141,9 @@ pub struct UiThemeLocEditorState {
     pub next_style_property: UiStyleProperty,
     /// Monotonic revision bumped whenever any token, style, or localization entry changes.
     pub dirty_revision: u64,
+    watched_theme: Option<(PathBuf, Option<SystemTime>)>,
+    watched_style: Option<(PathBuf, Option<SystemTime>)>,
+    watched_locale: Option<(PathBuf, Option<SystemTime>)>,
 }
 
 impl Default for UiThemeLocEditorState {
@@ -151,6 +155,9 @@ impl Default for UiThemeLocEditorState {
             selected_style_rule_idx: None,
             next_style_property: UiStyleProperty::BackgroundColor,
             dirty_revision: 1,
+            watched_theme: None,
+            watched_style: None,
+            watched_locale: None,
         }
     }
 }
@@ -231,11 +238,13 @@ impl UiThemeLocEditorState {
         write_text_file(path, &json)
     }
 
-    /// Reloads and validates a `.aeuitheme` file from `path`, keeping existing state on failure.
+    /// Reloads and validates a `.aeuitheme` file from `path`, keeping existing state on failure
+    /// and watching `path` for automatic disk hot-reloads.
     pub fn reload_theme_from_path(&mut self, path: &Path) -> Result<(), String> {
         let raw = read_text_file(path)?;
         let parsed = UiThemeAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
         self.theme = parsed;
+        self.watched_theme = Some((path.to_path_buf(), path_mtime(path)));
         self.bump_dirty();
         Ok(())
     }
@@ -249,14 +258,40 @@ impl UiThemeLocEditorState {
         write_text_file(path, &json)
     }
 
-    /// Reloads and validates a `.aeuistyle` file from `path`, keeping existing state on failure.
+    /// Reloads and validates a `.aeuistyle` file from `path`, keeping existing state on failure
+    /// and watching `path` for automatic disk hot-reloads.
     pub fn reload_style_from_path(&mut self, path: &Path) -> Result<(), String> {
         let raw = read_text_file(path)?;
         let parsed = UiStyleSheetAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
         self.selected_style_rule_idx = (!parsed.rules.is_empty()).then_some(0);
         self.stylesheet = parsed;
+        self.watched_style = Some((path.to_path_buf(), path_mtime(path)));
         self.bump_dirty();
         Ok(())
+    }
+
+    /// Polls watched `.aeuitheme`/`.aeuistyle` files and reloads changed files safely.
+    pub fn poll_disk_hot_reloads(&mut self) -> usize {
+        let mut reloaded = 0usize;
+        if let Some((path, prev_mtime)) = self.watched_theme.clone() {
+            let cur = path_mtime(&path);
+            if cur.is_some() && cur != prev_mtime && self.reload_theme_from_path(&path).is_ok() {
+                reloaded += 1;
+            }
+        }
+        if let Some((path, prev_mtime)) = self.watched_style.clone() {
+            let cur = path_mtime(&path);
+            if cur.is_some() && cur != prev_mtime && self.reload_style_from_path(&path).is_ok() {
+                reloaded += 1;
+            }
+        }
+        if let Some((path, prev_mtime)) = self.watched_locale.clone() {
+            let cur = path_mtime(&path);
+            if cur.is_some() && cur != prev_mtime && self.reload_locale_from_path(&path).is_ok() {
+                reloaded += 1;
+            }
+        }
+        reloaded
     }
 
     /// Validates `selector` and `value`, appends a new `.aeuistyle` rule, and selects it.
@@ -371,6 +406,7 @@ impl UiThemeLocEditorState {
         let raw = read_text_file(path)?;
         let parsed = UiLocaleAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
         self.locale = parsed;
+        self.watched_locale = Some((path.to_path_buf(), path_mtime(path)));
         self.bump_dirty();
         Ok(())
     }
@@ -448,6 +484,10 @@ impl UiThemeLocEditorState {
         }
         updated
     }
+}
+
+fn path_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
 }
 
 fn token_color(theme: &UiThemeAsset, key: &str) -> Option<[f32; 4]> {

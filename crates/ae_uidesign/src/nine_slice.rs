@@ -46,8 +46,22 @@ pub struct NineSliceDragState {
     pub edge: NineSliceEdge,
     /// Snapshot captured when dragging began (used to emit Undo/Redo diff on release).
     pub initial_image: UiImage,
+    /// Most recent post-drag [`UiImage`] borders (used to emit exact Undo/Redo diff on release).
+    pub latest_image: UiImage,
     /// Texture pixel extent `[width, height]` bounding border clamping.
     pub texture_size: [f32; 2],
+}
+
+impl NineSliceDragState {
+    /// Applies an edge drag offset from [`Self::initial_image`], stores the clamped result inside
+    /// [`Self::latest_image`], and returns it.
+    #[must_use]
+    pub fn compute_and_track(&mut self, edge: NineSliceEdge, delta_px: f32) -> UiImage {
+        let next =
+            apply_nine_slice_edge_drag(&self.initial_image, edge, delta_px, self.texture_size);
+        self.latest_image = next;
+        next
+    }
 }
 
 /// Clamps `[left, top, right, bottom]` texture-pixel borders inside `texture_size` ensuring

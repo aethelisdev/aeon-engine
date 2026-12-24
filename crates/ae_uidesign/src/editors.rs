@@ -20,7 +20,8 @@ pub use anim_editor::{
     bezier_handles, format_target_label, next_wrap_mode, resolve_entity_guid, wrap_mode_label,
 };
 pub use binding_editor::{
-    UiBindingEditorState, UiConverterPreset, binding_mode_label, next_binding_mode,
+    UiBindingEditorState, UiBindingTargetPreset, UiConverterPreset, binding_mode_label,
+    next_binding_mode,
 };
 pub use state_machine_editor::{
     STATE_NODE_SIZE, UiStateGraphBody, UiStateMachineError, UiStateMachineGraph, UiStateNode,
