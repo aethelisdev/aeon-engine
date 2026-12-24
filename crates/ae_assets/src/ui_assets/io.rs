@@ -77,7 +77,7 @@ impl UiTreeAsset {
 
 /// Loads and validates a `.aeuitree` hierarchy asset from `path`.
 pub fn load_ui_tree(path: &Path) -> Result<UiTreeAsset, String> {
-    let raw = read_text_asset(path, UiAssetKind::Tree)?;
+    let raw = read_migrated_text_asset(path, UiAssetKind::Tree)?;
     UiTreeAsset::from_json_str(&raw)
         .map_err(|err| format!("Invalid .aeuitree '{}': {err}", path.display()))
 }
@@ -117,6 +117,12 @@ fn read_text_asset(path: &Path, kind: UiAssetKind) -> Result<String, String> {
         .map_err(|err| format!("Failed reading UI asset '{}': {err}", path.display()))
 }
 
+fn read_migrated_text_asset(path: &Path, kind: UiAssetKind) -> Result<String, String> {
+    let raw = read_text_asset(path, kind)?;
+    super::migration::UiAssetMigrator::upgrade_json_str_if_header_present(&raw, Some(kind))
+        .map_err(|err| format!("Failed migrating UI asset '{}': {err}", path.display()))
+}
+
 fn write_text_asset(path: &Path, kind: UiAssetKind, content: &str) -> Result<(), String> {
     ensure_safe_asset_path(path, kind)?;
     if let Some(parent) = path.parent()
@@ -131,7 +137,7 @@ fn write_text_asset(path: &Path, kind: UiAssetKind, content: &str) -> Result<(),
 
 /// Loads and validates a `.aeuistyle` stylesheet asset from `path`.
 pub fn load_ui_style_sheet(path: &Path) -> Result<UiStyleSheetAsset, String> {
-    let raw = read_text_asset(path, UiAssetKind::Style)?;
+    let raw = read_migrated_text_asset(path, UiAssetKind::Style)?;
     UiStyleSheetAsset::from_json_str(&raw)
         .map_err(|err| format!("Invalid .aeuistyle '{}': {err}", path.display()))
 }
@@ -146,7 +152,7 @@ pub fn save_ui_style_sheet(path: &Path, asset: &UiStyleSheetAsset) -> Result<(),
 
 /// Loads and validates a `.aeuitheme` design token theme asset from `path`.
 pub fn load_ui_theme(path: &Path) -> Result<UiThemeAsset, String> {
-    let raw = read_text_asset(path, UiAssetKind::Theme)?;
+    let raw = read_migrated_text_asset(path, UiAssetKind::Theme)?;
     UiThemeAsset::from_json_str(&raw)
         .map_err(|err| format!("Invalid .aeuitheme '{}': {err}", path.display()))
 }
@@ -161,7 +167,7 @@ pub fn save_ui_theme(path: &Path, asset: &UiThemeAsset) -> Result<(), String> {
 
 /// Loads and validates a `.aeuiloc` String Table localization asset from `path`.
 pub fn load_ui_locale_table(path: &Path) -> Result<UiLocaleAsset, String> {
-    let raw = read_text_asset(path, UiAssetKind::Localization)?;
+    let raw = read_migrated_text_asset(path, UiAssetKind::Localization)?;
     UiLocaleAsset::from_json_str(&raw)
         .map_err(|err| format!("Invalid .aeuiloc '{}': {err}", path.display()))
 }
@@ -176,7 +182,7 @@ pub fn save_ui_locale_table(path: &Path, asset: &UiLocaleAsset) -> Result<(), St
 
 /// Loads and validates a `.aeuitemplate` reusable component template from `path`.
 pub fn load_ui_template(path: &Path) -> Result<UiTemplateAsset, String> {
-    let raw = read_text_asset(path, UiAssetKind::Template)?;
+    let raw = read_migrated_text_asset(path, UiAssetKind::Template)?;
     UiTemplateAsset::from_json_str(&raw)
         .map_err(|err| format!("Invalid .aeuitemplate '{}': {err}", path.display()))
 }

@@ -86,6 +86,16 @@ pub(crate) fn decode_channel_plane(
             Ok(body[..expected].to_vec())
         }
         1 => decode_packbits_planar(body, w, h),
+        2 => super::zlib::decode_zlib_stream(body, expected),
+        3 => {
+            let mut decoded = super::zlib::decode_zlib_stream(body, expected)?;
+            for row in decoded.chunks_exact_mut(w) {
+                for x in 1..w {
+                    row[x] = row[x].wrapping_add(row[x - 1]);
+                }
+            }
+            Ok(decoded)
+        }
         other => Err(format!("Unsupported PSD channel compression {other}")),
     }
 }

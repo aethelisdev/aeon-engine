@@ -10,6 +10,7 @@ pub mod design_import;
 pub mod io;
 pub mod loc_pipeline;
 pub mod locale_override;
+pub mod migration;
 pub mod psd_import;
 pub mod svg_import;
 pub mod vector_anim_import;
@@ -36,6 +37,7 @@ pub use loc_pipeline::{
     import_locale_csv, import_locale_po, import_locale_xliff,
 };
 pub use locale_override::{LocaleAssetOverride, LocaleAssetOverrideTable};
+pub use migration::{UiAssetMigrationError, UiAssetMigrator};
 pub use psd_import::{
     ImportedPsdTree, PsdBlendRanges, PsdLayerMeta, PsdLayerPixels, PsdMaskBitmap, PsdMaskData,
     decode_packbits_rle, import_psd_bytes, import_psd_file,

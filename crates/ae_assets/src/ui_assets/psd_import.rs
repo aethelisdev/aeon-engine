@@ -6,6 +6,9 @@
 
 mod parser;
 mod pixel_decode;
+#[cfg(test)]
+mod tests;
+mod zlib;
 
 pub use parser::{
     ImportedPsdTree, PsdBlendRanges, PsdLayerMeta, PsdLayerPixels, PsdMaskBitmap, PsdMaskData,
