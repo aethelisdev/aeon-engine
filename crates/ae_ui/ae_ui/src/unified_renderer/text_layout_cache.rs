@@ -8,9 +8,16 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use super::text_advanced_shape::{
+    AdvancedTextRunMeta, AdvancedTypographySpec, analyze_advanced_text_run,
+    build_cosmic_font_features, text_needs_emoji_or_cjk_analysis,
+};
 use ae_plugin_api::{UiLayoutDirection, UiTextAlignment};
-use ae_ui_core::UiDyslexiaFontProfile;
 use ae_ui_core::rich_text::parser::INLINE_SLOT_CHAR;
+use ae_ui_core::{
+    InlineWidgetSpan, MonospaceMockTextMeasurer, UiDyslexiaFontProfile, UiOpenTypeFeatureSet,
+    UiWritingMode,
+};
 use ae_ui_reactive::{BidiVisualRun, ResolvedUiTextRun, UiTextDirection, resolve_bidi_visual_runs};
 use cosmic_text::{
     Align, Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Weight, Wrap, fontdb,
@@ -65,6 +72,8 @@ pub struct CachedShapedText {
     pub has_color_emoji: bool,
     /// Visual-order UAX #9 directional runs resolved via [`resolve_bidi_visual_runs`].
     pub bidi_runs: Vec<BidiVisualRun>,
+    /// Optional advanced typography analysis (UAX #14, vertical CJK, OpenType, inline widgets).
+    pub advanced: Option<AdvancedTextRunMeta>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -83,6 +92,9 @@ struct ShapedTextKey {
     word_spacing_bits: u32,
     weight: u16,
     fallback_count: u8,
+    opentype_hash: u64,
+    writing_mode: u8,
+    inline_widget_count: u16,
 }
 
 struct StoredShapedText {
@@ -116,6 +128,9 @@ pub struct ShapedTextCache {
     font_families: BTreeMap<u64, String>,
     fallback_families: Vec<String>,
     default_weight: Weight,
+    opentype_features: UiOpenTypeFeatureSet,
+    writing_mode: UiWritingMode,
+    inline_widgets: Vec<InlineWidgetSpan>,
     stats: ShapedTextCacheStats,
 }
 
@@ -135,7 +150,34 @@ impl ShapedTextCache {
             font_families: BTreeMap::new(),
             fallback_families: Vec::new(),
             default_weight: Weight::NORMAL,
+            opentype_features: UiOpenTypeFeatureSet::new(),
+            writing_mode: UiWritingMode::HorizontalLtr,
+            inline_widgets: Vec::new(),
             stats: ShapedTextCacheStats::default(),
+        }
+    }
+
+    /// Configures OpenType feature overrides (`liga`, `tnum`, `smcp`, etc.) passed into shaping.
+    pub fn set_opentype_features(&mut self, features: UiOpenTypeFeatureSet) {
+        if self.opentype_features != features {
+            self.opentype_features = features;
+            self.clear();
+        }
+    }
+
+    /// Configures horizontal vs vertical CJK writing mode applied during shaping.
+    pub fn set_writing_mode(&mut self, mode: UiWritingMode) {
+        if self.writing_mode != mode {
+            self.writing_mode = mode;
+            self.clear();
+        }
+    }
+
+    /// Configures inline widget reservations preserved alongside shaped text runs.
+    pub fn set_inline_widgets(&mut self, spans: Vec<InlineWidgetSpan>) {
+        if self.inline_widgets != spans {
+            self.inline_widgets = spans;
+            self.clear();
         }
     }
 
@@ -256,6 +298,9 @@ impl ShapedTextCache {
             word_spacing_bits: word_spacing_em.to_bits(),
             weight: self.default_weight.0,
             fallback_count: self.fallback_families.len().min(u8::MAX as usize) as u8,
+            opentype_hash: opentype_features_hash(&self.opentype_features),
+            writing_mode: writing_mode_tag(self.writing_mode),
+            inline_widget_count: self.inline_widgets.len().min(u16::MAX as usize) as u16,
         };
 
         if self.entries.contains_key(&key) {
@@ -287,7 +332,10 @@ impl ShapedTextCache {
             .and_then(|id| self.font_families.get(&id))
             .or_else(|| self.fallback_families.first())
             .map_or(Family::SansSerif, |name| Family::Name(name.as_str()));
-        let mut attrs = Attrs::new().family(family).weight(self.default_weight);
+        let mut attrs = Attrs::new()
+            .family(family)
+            .weight(self.default_weight)
+            .font_features(build_cosmic_font_features(&self.opentype_features));
         if letter_spacing_em > 0.0 {
             attrs = attrs.letter_spacing(letter_spacing_em);
         }
@@ -296,17 +344,34 @@ impl ShapedTextCache {
         self.scratch_buffer.shape_until_scroll(font_system, false);
 
         let extra_space_px = word_spacing_em * font_size;
-        let emoji_runs = if super::text_advanced_shape::text_needs_emoji_or_cjk_analysis(&run.text)
-        {
-            ae_ui_core::classify_emoji_runs(&run.text)
-        } else {
-            Vec::new()
-        };
-        let has_color_emoji = emoji_runs.iter().any(|seg| seg.is_color_emoji);
+        let needs_advanced = text_needs_emoji_or_cjk_analysis(&run.text)
+            || matches!(
+                self.writing_mode,
+                UiWritingMode::VerticalRl | UiWritingMode::VerticalLr
+            )
+            || !self.inline_widgets.is_empty();
+        let advanced = needs_advanced.then(|| {
+            let measurer = MonospaceMockTextMeasurer::default();
+            analyze_advanced_text_run(
+                &run.text,
+                &AdvancedTypographySpec {
+                    opentype_features: Some(&self.opentype_features),
+                    writing_mode: self.writing_mode,
+                    max_extent: max_width,
+                    font_size,
+                    column_gap: font_size * 0.25,
+                    inline_widgets: &self.inline_widgets,
+                },
+                &measurer,
+            )
+        });
+        let has_color_emoji = advanced.as_ref().is_some_and(|m| m.has_color_emoji);
         let mut emoji_ranges = Vec::new();
-        if has_color_emoji {
+        if let Some(meta) = &advanced
+            && meta.has_color_emoji
+        {
             let mut cursor = 0_usize;
-            for seg in &emoji_runs {
+            for seg in &meta.emoji_segments {
                 let end = cursor + seg.text.len();
                 if seg.is_color_emoji {
                     emoji_ranges.push(cursor..end);
@@ -364,6 +429,7 @@ impl ShapedTextCache {
                     empty_lines,
                     has_color_emoji,
                     bidi_runs,
+                    advanced,
                 },
                 last_used_frame: self.current_frame,
                 lru_seq: seq,
@@ -393,6 +459,28 @@ const fn alignment_tag(align: UiTextAlignment) -> u8 {
         UiTextAlignment::Center => 1,
         UiTextAlignment::Right => 2,
     }
+}
+
+const fn writing_mode_tag(mode: UiWritingMode) -> u8 {
+    match mode {
+        UiWritingMode::HorizontalLtr => 0,
+        UiWritingMode::HorizontalRtl => 1,
+        UiWritingMode::VerticalRl => 2,
+        UiWritingMode::VerticalLr => 3,
+    }
+}
+
+fn opentype_features_hash(features: &UiOpenTypeFeatureSet) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for (tag, val) in features.entries() {
+        for b in tag.0 {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        hash ^= u64::from(val);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
 }
 
 fn resolve_bidi_visual_runs_for_run(run: &ResolvedUiTextRun) -> (bool, Vec<BidiVisualRun>) {

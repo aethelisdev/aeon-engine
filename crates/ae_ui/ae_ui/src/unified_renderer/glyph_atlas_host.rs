@@ -15,6 +15,7 @@ const MSDF_MAX_TILE_TEXELS: u32 = 40;
 pub(super) struct BitmapGlyphMeta {
     pub(super) left: i32,
     pub(super) top: i32,
+    pub(super) is_color: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -172,6 +173,7 @@ impl GlyphRasterizerHost {
         let meta = BitmapGlyphMeta {
             left: image.placement.left,
             top: image.placement.top,
+            is_color: matches!(image.content, SwashContent::Color),
         };
         let slot = self.bitmap_plane.allocator.allocate(key, w, h, meta).ok()?;
         self.bitmap_plane

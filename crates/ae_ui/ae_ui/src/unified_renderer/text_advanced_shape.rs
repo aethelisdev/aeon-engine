@@ -11,6 +11,7 @@ use ae_ui_core::{
     ArcLengthPath, InlineWidgetSpan, RubyAnnotation, UiOpenTypeFeatureSet, UiTextMeasurer,
     UiWritingMode, classify_emoji_runs, layout_ruby_pair, layout_vertical_text, wrap_text_uax14,
 };
+use cosmic_text::{FeatureTag, FontFeatures};
 
 /// Compact per-run advanced typography metadata computed alongside shaped `cosmic-text` glyphs.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -25,6 +26,10 @@ pub struct AdvancedTextRunMeta {
     pub vertical_placements: Vec<VerticalGlyphPlacement>,
     /// Inline widget reservation metadata preserved at `char_index` anchors.
     pub inline_widgets: Vec<InlineWidgetSpan>,
+    /// OpenType feature override bitmask (`liga=1`, `tnum=2`, `smcp=4`) active during shaping.
+    pub opentype_feature_bits: u8,
+    /// Resolved `cosmic_text` feature overrides forwarded into `Attrs::font_features`.
+    pub cosmic_features: FontFeatures,
 }
 
 /// Optional advanced typography configuration passed to [`ShapedTextCache::analyze_advanced_run`](super::ShapedTextCache).
@@ -80,14 +85,29 @@ pub fn analyze_advanced_text_run(
     } else {
         Vec::new()
     };
-    let _ = spec.opentype_features;
+    let (opentype_feature_bits, cosmic_features) = match spec.opentype_features {
+        Some(ot) => (opentype_feature_key(ot), build_cosmic_font_features(ot)),
+        None => (0, FontFeatures::new()),
+    };
     AdvancedTextRunMeta {
         has_color_emoji,
         emoji_segments,
         uax14_lines,
         vertical_placements,
         inline_widgets: spec.inline_widgets.to_vec(),
+        opentype_feature_bits,
+        cosmic_features,
     }
+}
+
+/// Converts a [`UiOpenTypeFeatureSet`] into [`cosmic_text::FontFeatures`] for shaping.
+#[must_use]
+pub fn build_cosmic_font_features(features: &UiOpenTypeFeatureSet) -> FontFeatures {
+    let mut out = FontFeatures::new();
+    for (tag, value) in features.entries() {
+        out.set(FeatureTag::new(&tag.0), value);
+    }
+    out
 }
 
 /// Computes a ruby/furigana base+annotation pair layout reusing [`layout_ruby_pair`].
@@ -134,6 +154,24 @@ pub fn opentype_feature_key(features: &UiOpenTypeFeatureSet) -> u8 {
     liga | tnum | smcp
 }
 
+/// Repositions emitted [`UiGlyphQuad`](super::glyph_cache::UiGlyphQuad) centers along `path`
+/// using arc-length samples from [`sample_glyphs_on_path`].
+pub fn apply_glyphs_on_path(
+    glyphs: &mut [super::glyph_cache::UiGlyphQuad],
+    path: &ArcLengthPath,
+    start_distance: f32,
+) -> usize {
+    let advances: Vec<f32> = glyphs.iter().map(|g| g.bounds[2]).collect();
+    let samples = sample_glyphs_on_path(path, &advances, start_distance);
+    let mut placed = 0usize;
+    for (quad, sample) in glyphs.iter_mut().zip(samples.iter()) {
+        quad.bounds[0] = sample.position[0] - quad.bounds[2] * 0.5;
+        quad.bounds[1] = sample.position[1] - quad.bounds[3] * 0.5;
+        placed += 1;
+    }
+    placed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +182,18 @@ mod tests {
         let measurer = MonospaceMockTextMeasurer::default();
         let ot = UiOpenTypeFeatureSet::new().with_liga(true).with_tnum(true);
         assert_eq!(opentype_feature_key(&ot), 0b011);
+        let cf = build_cosmic_font_features(&ot);
+        assert_eq!(cf.features.len(), 2);
+        assert!(
+            cf.features
+                .iter()
+                .any(|f| f.tag.as_bytes() == b"liga" && f.value == 1)
+        );
+        assert!(
+            cf.features
+                .iter()
+                .any(|f| f.tag.as_bytes() == b"tnum" && f.value == 1)
+        );
 
         let meta = analyze_advanced_text_run(
             "Hi 😀 世界テスト",

@@ -282,6 +282,21 @@ impl UiGlyphAtlasCache {
         self.layout_cache.set_dyslexia_profile(profile);
     }
 
+    /// Configures OpenType feature overrides (`liga`, `tnum`, `smcp`, etc.) forwarded into shaping.
+    pub fn set_opentype_features(&mut self, features: ae_ui_core::UiOpenTypeFeatureSet) {
+        self.layout_cache.set_opentype_features(features);
+    }
+
+    /// Configures horizontal vs vertical CJK writing mode applied during shaping.
+    pub fn set_writing_mode(&mut self, mode: ae_ui_core::UiWritingMode) {
+        self.layout_cache.set_writing_mode(mode);
+    }
+
+    /// Configures inline widget reservations preserved alongside shaped text runs.
+    pub fn set_inline_widgets(&mut self, spans: Vec<ae_ui_core::InlineWidgetSpan>) {
+        self.layout_cache.set_inline_widgets(spans);
+    }
+
     /// Shapes `run` via [`ShapedTextCache`], chooses HintedBitmap vs MSDF mode, and emits
     /// back-to-front underlays, drop shadows, main/outlined glyphs, and inline icon placements.
     pub fn shape_text_run(
@@ -325,7 +340,14 @@ impl UiGlyphAtlasCache {
                 continue;
             }
             let glyph_offset = per_glyph_offset(run, glyph.char_index);
-            match mode {
+            // Color-emoji glyphs (COLR/CBDT/sbix) always rasterize through the RGBA bitmap plane
+            // so multi-color pixels are never flattened into single-channel MSDF outline distances.
+            let effective_mode = if glyph.is_color_emoji {
+                UiGlyphRenderMode::HintedBitmap
+            } else {
+                mode
+            };
+            match effective_mode {
                 UiGlyphRenderMode::HintedBitmap => emit_bitmap_glyph(
                     &mut self.raster,
                     run,
@@ -466,13 +488,22 @@ fn emit_bitmap_glyph(
         }
     }
 
+    let is_color = entry.meta.is_color || glyph.is_color_emoji;
+    let (main_color, main_mode) = if is_color {
+        ([1.0, 1.0, 1.0, origin.glyph_alpha], [2.0, 0.0])
+    } else {
+        (
+            [run.color[0], run.color[1], run.color[2], origin.glyph_alpha],
+            [0.0, 0.0],
+        )
+    };
     buckets.mains.push(UiGlyphQuad {
         texture_slot: GLYPH_ATLAS_TEXTURE_INDEX,
         bounds: [gx, gy, gw, gh],
         uv_rect: entry.uv_rect,
-        color: [run.color[0], run.color[1], run.color[2], origin.glyph_alpha],
+        color: main_color,
         outline_color: [0.0; 4],
-        mode_flag: [0.0, 0.0],
+        mode_flag: main_mode,
         sdf_params: [0.0; 4],
     });
 }

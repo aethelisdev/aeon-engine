@@ -265,6 +265,12 @@ fn fs_main(in: PaintVertexOut) -> @location(0) vec4<f32> {
         return apply_hdr_output(fill_pm * fill_cov * mask_cov, u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
     }
 
+    // Full-color bitmap emoji (COLR/CBDT/sbix) preserves texture RGBA modulated by opacity.
+    if (glyph_mode > 1.5) {
+        let a = tex_sample.a * glyph_alpha * mask_cov;
+        return apply_hdr_output(vec4<f32>(tex_sample.rgb * a, a), u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
+    }
+
     // Hinted bitmap drop shadow preserves explicit shadow tint instead of sampling gradient.
     if (glyph_mode > 0.5) {
         let a = in.outline_color.a * tex_sample.a * mask_cov;
