@@ -11,6 +11,22 @@ use ae_plugin_api::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Resolves the effective reading direction from the primary [`ae_plugin_api::UiCanvas`]
+/// inside `world`, falling back to [`UiLayoutDirection::Ltr`].
+#[must_use]
+pub fn resolve_primary_canvas_direction(world: &ae_ecs::World) -> UiLayoutDirection {
+    let mut canvases: Vec<_> = world
+        .query::<(ae_ecs::Entity, &ae_plugin_api::UiCanvas)>()
+        .iter()
+        .map(|(ent, c)| (ent.to_bits().get(), c.direction))
+        .collect();
+    canvases.sort_by_key(|&(bits, _)| bits);
+    match canvases.into_iter().next().map(|(_, dir)| dir) {
+        Some(UiLayoutDirection::Rtl) => UiLayoutDirection::Rtl,
+        _ => UiLayoutDirection::Ltr,
+    }
+}
+
 /// Container flow topology solved by [`UiLayoutSolver`](super::UiLayoutSolver).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum UiLayoutFlowKind {

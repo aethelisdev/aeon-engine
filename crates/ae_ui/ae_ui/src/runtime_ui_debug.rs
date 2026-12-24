@@ -18,6 +18,31 @@ use ae_ui_reactive::{
     build_resolved_draw_stream_profiled,
 };
 
+/// Records pointer hit-test probe, event trace, and `EventDispatch` timing when capture is active.
+pub(crate) fn record_event_dispatch_debug(
+    world: &World,
+    input_state: &RuntimeUiInputState,
+    canvas_order: &[(i32, u64, Entity, UiCanvas)],
+    screen_pos: [f32; 2],
+    res: &Option<(Entity, ae_ui_flow::UiEventTrace)>,
+    dispatch_elapsed: std::time::Duration,
+    debugger: &mut UiDebuggerState,
+) {
+    if let Some(&(_, _, canvas_ent, _)) = canvas_order.last()
+        && let Some(layout) = input_state.layout_for(canvas_ent)
+    {
+        let _ = debugger.pick_at(world, layout, screen_pos);
+    }
+    if let Some((ent, trace)) = res {
+        debugger.push_event_trace(trace.clone());
+        debugger.cpu_profiler.record_phase_duration(
+            *ent,
+            UiWidgetCostPhase::EventDispatch,
+            dispatch_elapsed,
+        );
+    }
+}
+
 /// Swaps all per-frame telemetry buffers from `src` into `dst` without cloning, then clears
 /// `src` so its reclaimed allocations are reused next frame.
 pub(crate) fn swap_debugger_state(
@@ -31,7 +56,9 @@ pub(crate) fn swap_debugger_state(
     std::mem::swap(&mut src.binding_diagnostics, &mut dst.binding_diagnostics);
     std::mem::swap(&mut src.recent_events, &mut dst.recent_events);
     std::mem::swap(&mut src.budget_warnings, &mut dst.budget_warnings);
-    dst.selected_entity = src.selected_entity;
+    if src.selected_entity.is_some() {
+        dst.selected_entity = src.selected_entity;
+    }
     dst.frame_stats = frame_stats;
     src.clear_frame_samples();
 }
@@ -217,6 +244,14 @@ mod tests {
         assert_eq!(dst.budget_warnings.len(), 1);
         assert_eq!(dst.budget_warnings[0].as_ptr(), ptr_before);
         assert!(src.budget_warnings.is_empty());
+
+        // `selected_entity` survives swap when source snapshot has no new pick.
+        let mut world = World::new();
+        let kept = world.spawn(());
+        dst.selected_entity = Some(kept);
+        src.selected_entity = None;
+        swap_debugger_state(&mut src, &mut dst, stats);
+        assert_eq!(dst.selected_entity, Some(kept));
 
         // Re-syncing into reclaimed src buffer stays non-empty and reuses slot without panicking.
         sync_budget_warning_strings(&warnings, &mut src.budget_warnings);

@@ -488,7 +488,7 @@ fn emit_bitmap_glyph(
         }
     }
 
-    let is_color = entry.meta.is_color || glyph.is_color_emoji;
+    let is_color = entry.meta.is_color;
     let (main_color, main_mode) = if is_color {
         ([1.0, 1.0, 1.0, origin.glyph_alpha], [2.0, 0.0])
     } else {

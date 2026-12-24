@@ -15,6 +15,10 @@ pub(super) struct LayerCompositeUniforms {
     pub color_filter: [f32; 4],
     pub shadow_color: [f32; 4],
     pub uv_and_blur: [f32; 4],
+    pub gamut_row0: [f32; 4],
+    pub gamut_row1: [f32; 4],
+    pub gamut_row2: [f32; 4],
+    pub hdr_params: [f32; 4],
 }
 
 pub(super) struct PooledSurface {
@@ -40,6 +44,10 @@ pub(super) const fn blur_uniform(step_uv: [f32; 2]) -> LayerCompositeUniforms {
         color_filter: [1.0; 4],
         shadow_color: [0.0; 4],
         uv_and_blur: [step_uv[0], step_uv[1], 0.0, 0.0],
+        gamut_row0: [1.0, 0.0, 0.0, 0.0],
+        gamut_row1: [0.0, 1.0, 0.0, 0.0],
+        gamut_row2: [0.0, 0.0, 1.0, 0.0],
+        hdr_params: [1.0, 0.0, 0.0, 0.0],
     }
 }
 

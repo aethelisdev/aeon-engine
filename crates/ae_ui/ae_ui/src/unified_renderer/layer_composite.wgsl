@@ -8,6 +8,10 @@ struct LayerCompositeUniforms {
     color_filter: vec4<f32>,
     shadow_color: vec4<f32>,
     uv_and_blur: vec4<f32>,
+    gamut_row0: vec4<f32>,
+    gamut_row1: vec4<f32>,
+    gamut_row2: vec4<f32>,
+    hdr_params: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -115,7 +119,13 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
         if (shadow_a <= 0.0005) {
             discard;
         }
-        return vec4<f32>(u_layer.shadow_color.rgb * shadow_a, shadow_a);
+        return apply_hdr_output(
+            vec4<f32>(u_layer.shadow_color.rgb * shadow_a, shadow_a),
+            u_layer.gamut_row0,
+            u_layer.gamut_row1,
+            u_layer.gamut_row2,
+            u_layer.hdr_params,
+        );
     }
 
     let final_alpha = tex_pm.a * composite_alpha * mask_cov;
@@ -128,5 +138,11 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
     rgb = max((rgb - vec3<f32>(0.5)) * u_layer.color_filter.z + vec3<f32>(0.5), vec3<f32>(0.0));
     let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     rgb = max(mix(vec3<f32>(luma), rgb, u_layer.color_filter.w), vec3<f32>(0.0));
-    return vec4<f32>(rgb * final_alpha, final_alpha);
+    return apply_hdr_output(
+        vec4<f32>(rgb * final_alpha, final_alpha),
+        u_layer.gamut_row0,
+        u_layer.gamut_row1,
+        u_layer.gamut_row2,
+        u_layer.hdr_params,
+    );
 }

@@ -14,5 +14,5 @@ pub mod types;
 pub use solver::UiLayoutSolver;
 pub use types::{
     SafeAreaInsets, SolvedCanvasLayout, SolvedNodeLayout, UiLayoutAlign, UiLayoutFlow,
-    UiLayoutFlowKind, UiLayoutJustify, UiLayoutSolveContext,
+    UiLayoutFlowKind, UiLayoutJustify, UiLayoutSolveContext, resolve_primary_canvas_direction,
 };

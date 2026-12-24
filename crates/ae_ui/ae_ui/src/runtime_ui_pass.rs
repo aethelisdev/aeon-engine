@@ -25,7 +25,7 @@ use ae_ui_core::{
     UiDirtyTracker, UiDyslexiaFontProfile, UiFrameStats, UiHdrConfig, UiLayoutSolveContext,
     UiLayoutSolver, UiLiveRegionPoliteness, UiLiveRegionQueue, UiParticlePool, UiPlayerViewport,
     UiQualityFallbackTable, UiQualityTier, UiSplitScreenLayout, UiSwitchScanMode, UiSwitchScanner,
-    UiTtsBackend, UiWidgetCostPhase, UiWidgetRegistry,
+    UiTtsBackend, UiWidgetRegistry,
 };
 use ae_ui_flow::{UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter};
 use ae_ui_reactive::{
@@ -509,22 +509,22 @@ impl UnifiedRuntimeUiPass {
         );
         let dispatch_elapsed = t0.elapsed();
         if self.debugger_capture_enabled {
-            if let Some(&(_, _, canvas_ent, _)) = self.canvas_order.last()
-                && let Some(layout) = self.input_state.layout_for(canvas_ent)
-            {
-                let _ = self.debugger.pick_at(world, layout, screen_pos);
-            }
-            if let Some((ent, trace)) = &res {
-                self.debugger.push_event_trace(trace.clone());
-                self.debugger.cpu_profiler.record_phase_duration(
-                    *ent,
-                    UiWidgetCostPhase::EventDispatch,
-                    dispatch_elapsed,
-                );
-            }
+            crate::runtime_ui_debug::record_event_dispatch_debug(
+                world,
+                &self.input_state,
+                &self.canvas_order,
+                screen_pos,
+                &res,
+                dispatch_elapsed,
+                &mut self.debugger,
+            );
         }
         if matches!(kind, ae_ui_flow::UiEventKind::PointerDown { .. }) {
-            let player = ae_ui_flow::LocalPlayerId(0);
+            let player = self
+                .input_state
+                .player_router()
+                .owner_of(device)
+                .unwrap_or(ae_ui_flow::LocalPlayerId(0));
             self.focused_entity = self
                 .input_state
                 .focus_manager()
@@ -668,7 +668,7 @@ impl UnifiedRuntimeUiPass {
             self.frame_stats.record_primitives(
                 stream.quad_count as u32,
                 stream.triangle_count as u32,
-                stream.text_run_count as u32,
+                stream.glyph_count as u32,
             );
             self.input_state.store_layout(entity, layout);
             if stream.items.is_empty() {

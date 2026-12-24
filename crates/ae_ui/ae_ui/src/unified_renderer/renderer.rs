@@ -442,6 +442,8 @@ impl UnifiedUiRenderer {
         if any_stencil {
             self.ensure_stencil_pipelines_and_surface(device, target.color_format);
         }
+        let (gamut_rows, hdr_params) =
+            super::mask_stack::pack_hdr_uniforms(target.hdr.sanitized(), self.accessibility);
         self.layer_composite.prepare(
             device,
             queue,
@@ -451,6 +453,8 @@ impl UnifiedUiRenderer {
                 scale_factor: self.plan.scale_factor,
                 layer_count: self.plan.isolated_layer_count,
                 jobs: &self.plan.composite_jobs,
+                gamut_rows,
+                hdr_params,
             },
         );
         self.paint_effects.prepare(
@@ -467,10 +471,14 @@ impl UnifiedUiRenderer {
         self.shader_effect.prepare(
             device,
             queue,
-            target.color_format,
-            self.plan.target_size,
-            self.plan.scale_factor,
-            &self.plan.shader_effect_jobs,
+            super::shader_effect::ShaderEffectPrepareSpec {
+                color_format: target.color_format,
+                target_size: self.plan.target_size,
+                scale_factor: self.plan.scale_factor,
+                jobs: &self.plan.shader_effect_jobs,
+                gamut_rows,
+                hdr_params,
+            },
         );
         self.plan.report.backdrop_kawase_passes =
             if target.color_texture.is_some() || self.plan.isolated_layer_count > 0 {

@@ -13,6 +13,10 @@ struct ShaderEffectUniforms {
     bounds_uv: vec4<f32>,
     color: vec4<f32>,
     params: vec4<f32>,
+    gamut_row0: vec4<f32>,
+    gamut_row1: vec4<f32>,
+    gamut_row2: vec4<f32>,
+    hdr_params: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -66,8 +70,7 @@ fn neighbor_max_alpha(uv: vec2<f32>, radius_px: f32) -> f32 {
     return m;
 }
 
-@fragment
-fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
+fn eval_shader_effect(in: FullscreenOut) -> vec4<f32> {
     let kind = u32(u_fx.header.x + 0.5);
     let amount = u_fx.header.y;
     let speed = u_fx.header.z;
@@ -153,7 +156,10 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
         if (max_a <= 0.0005) {
             discard;
         }
-        return vec4<f32>(vec3<f32>(cr.r, cg.g, cb.b) * comp_a, max_a);
+        let r_s = select(0.0, cr.r / cr.a, cr.a > 1e-5);
+        let g_s = select(0.0, cg.g / cg.a, cg.a > 1e-5);
+        let b_s = select(0.0, cb.b / cb.a, cb.a > 1e-5);
+        return vec4<f32>(vec3<f32>(r_s, g_s, b_s) * max_a, max_a);
     }
 
     // 5: OutlinePulse (smooth anti-aliased pulsing silhouette alpha ring).
@@ -184,4 +190,15 @@ fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
     let ramp_rgb = mix(u_fx.color.rgb, bright_stop, luma);
     let out_rgb = mix(rgb, ramp_rgb, clamp(amount, 0.0, 1.0));
     return vec4<f32>(out_rgb * a, a);
+}
+
+@fragment
+fn fs_main(in: FullscreenOut) -> @location(0) vec4<f32> {
+    return apply_hdr_output(
+        eval_shader_effect(in),
+        u_fx.gamut_row0,
+        u_fx.gamut_row1,
+        u_fx.gamut_row2,
+        u_fx.hdr_params,
+    );
 }

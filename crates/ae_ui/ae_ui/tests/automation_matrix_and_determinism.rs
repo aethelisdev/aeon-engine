@@ -15,7 +15,7 @@ use ae_ui::core::{
     FenwickExtentTree, MemoryClipboard, MonospaceMockTextMeasurer, SafeAreaInsets,
     UiAccessibilitySettings, UiFeedbackQueue, UiImeEvent, UiLayoutSolveContext, UiLayoutSolver,
     UiPropertyValue, UiSplitScreenLayout, UiTextEditConfig, UiTextEditState, UiTextInputCommand,
-    UiVirtualListController, UiWidgetRegistry, VirtualListItemSizeMode, VirtualListOrientation,
+    UiVirtualListController, VirtualListItemSizeMode, VirtualListOrientation,
     compute_split_screen_viewports,
 };
 use ae_ui::flow::{
@@ -255,7 +255,7 @@ fn test_end_to_end_ui_scenario_matrix() {
         },
         UiConverterChain::empty(),
     );
-    let report = engine.evaluate(&mut bind_world, &UiWidgetRegistry::new(), None);
+    let report = engine.evaluate(&mut bind_world, ae_ui::default_ui_widget_registry(), None);
     assert!(report.passes_executed <= MAX_PROPAGATION_PASSES);
 
     // 7) Screen flow push -> back/pop.
@@ -302,7 +302,7 @@ fn test_end_to_end_ui_scenario_matrix() {
     let update = bridge.build_tree_update(AccessKitSyncSpec {
         world: ltr_driver.world(),
         layout: &solved,
-        registry: &UiWidgetRegistry::new(),
+        registry: ae_ui::default_ui_widget_registry(),
         focused_entity: Some(b1),
         settings: &a11y,
         root_label: "Aeon UI Test",

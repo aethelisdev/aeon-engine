@@ -193,9 +193,9 @@ fn fs_main(in: PaintVertexOut) -> @location(0) vec4<f32> {
                 u_paint.border_color.rgb * u_paint.border_color.a,
                 u_paint.border_color.a,
             );
-            return mix(stroke_pm, fill_pm, inner_cov) * outer_cov * mask_cov;
+            return apply_hdr_output(mix(stroke_pm, fill_pm, inner_cov) * outer_cov * mask_cov, u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
         }
-        return fill_pm * outer_cov * mask_cov;
+        return apply_hdr_output(fill_pm * outer_cov * mask_cov, u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
     }
 
     // Mode 1: Outer box shadow / centered glow.
@@ -207,7 +207,7 @@ fn fs_main(in: PaintVertexOut) -> @location(0) vec4<f32> {
         if (cov <= 0.0005) {
             discard;
         }
-        return vec4<f32>(u_paint.shadow_color.rgb * cov, cov);
+        return apply_hdr_output(vec4<f32>(u_paint.shadow_color.rgb * cov, cov), u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
     }
 
     // Mode 2: Inner inset shadow strictly clipped inside host rounded box.
@@ -226,7 +226,7 @@ fn fs_main(in: PaintVertexOut) -> @location(0) vec4<f32> {
         if (shadow_cov <= 0.0005) {
             discard;
         }
-        return vec4<f32>(u_paint.shadow_color.rgb * shadow_cov, shadow_cov);
+        return apply_hdr_output(vec4<f32>(u_paint.shadow_color.rgb * shadow_cov, shadow_cov), u_paint.gamut_row0, u_paint.gamut_row1, u_paint.gamut_row2, u_paint.hdr_params);
     }
 
     // Mode 3: Gradient-filled text run (HintedBitmap alpha + MTSDF glyph/outline/shadow).

@@ -76,6 +76,12 @@ impl RuntimeUiInputState {
         }
     }
 
+    /// Returns an immutable reference to the per-player device ownership router.
+    #[must_use]
+    pub const fn player_router(&self) -> &UiPlayerInputRouter {
+        &self.player_router
+    }
+
     /// Replaces the internal [`UiLayerStack`] snapshot with the authoritative runtime stack only
     /// when changed (zero clone/allocation on steady frames).
     pub fn sync_layer_stack(&mut self, stack: &UiLayerStack) {
@@ -265,6 +271,9 @@ impl RuntimeUiInputState {
                 self.hovered_entity = None;
             }
             if matches!(kind, UiEventKind::PointerDown { .. }) {
+                let _ = self
+                    .layer_stack
+                    .dismiss_outside_clicked_layers(world, player, None);
                 self.focus_manager.clear_focus(player);
             }
             if matches!(kind, UiEventKind::PointerUp { .. }) {
@@ -280,6 +289,9 @@ impl RuntimeUiInputState {
         match kind {
             UiEventKind::PointerMove => self.hovered_entity = Some(target),
             UiEventKind::PointerDown { .. } => {
+                let _ =
+                    self.layer_stack
+                        .dismiss_outside_clicked_layers(world, player, Some(target));
                 self.hovered_entity = Some(target);
                 self.pressed_entity = Some(target);
                 if let Some(layout) = self.last_layouts.get(&hit_canvas) {

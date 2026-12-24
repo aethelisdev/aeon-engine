@@ -27,6 +27,20 @@ struct ShaderEffectUniforms {
     bounds_uv: [f32; 4],
     color: [f32; 4],
     params: [f32; 4],
+    gamut_row0: [f32; 4],
+    gamut_row1: [f32; 4],
+    gamut_row2: [f32; 4],
+    hdr_params: [f32; 4],
+}
+
+/// Frame extent and HDR/color-blindness uniforms passed to [`ShaderEffectHost::prepare`].
+pub(crate) struct ShaderEffectPrepareSpec<'a> {
+    pub color_format: wgpu::TextureFormat,
+    pub target_size: [u32; 2],
+    pub scale_factor: f32,
+    pub jobs: &'a [UiShaderEffectJob],
+    pub gamut_rows: [[f32; 4]; 3],
+    pub hdr_params: [f32; 4],
 }
 
 /// Deferred parametric shader effect pass scheduled on `PopShaderEffect`.
@@ -103,6 +117,7 @@ impl ShaderEffectHost {
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("common_fullscreen.wgsl"),
+                    include_str!("common_sdf.wgsl"),
                     include_str!("shader_effect.wgsl")
                 )
                 .into(),
@@ -141,11 +156,12 @@ impl ShaderEffectHost {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        color_format: wgpu::TextureFormat,
-        target_size: [u32; 2],
-        scale_factor: f32,
-        jobs: &[UiShaderEffectJob],
+        spec: ShaderEffectPrepareSpec<'_>,
     ) {
+        let color_format = spec.color_format;
+        let target_size = spec.target_size;
+        let scale_factor = spec.scale_factor;
+        let jobs = spec.jobs;
         if jobs.is_empty() {
             return;
         }
@@ -176,6 +192,10 @@ impl ShaderEffectHost {
                     ],
                     color: fx.color,
                     params: fx.params,
+                    gamut_row0: spec.gamut_rows[0],
+                    gamut_row1: spec.gamut_rows[1],
+                    gamut_row2: spec.gamut_rows[2],
+                    hdr_params: spec.hdr_params,
                 }
             })
             .collect();

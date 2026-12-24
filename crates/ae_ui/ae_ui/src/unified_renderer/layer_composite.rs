@@ -103,6 +103,10 @@ pub struct LayerCompositePrepareSpec<'a> {
     pub layer_count: usize,
     /// Deferred layer/backdrop composite jobs staged for this frame.
     pub jobs: &'a [UiLayerCompositeJob],
+    /// Wide-gamut/color-blindness conversion matrix rows packed via `pack_hdr_uniforms`.
+    pub gamut_rows: [[f32; 4]; 3],
+    /// HDR transfer scale and mode packed via `pack_hdr_uniforms`.
+    pub hdr_params: [f32; 4],
 }
 
 /// Shared host bindings passed to [`LayerCompositeHost::execute_job`].
@@ -207,6 +211,7 @@ impl LayerCompositeHost {
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("common_fullscreen.wgsl"),
+                    include_str!("common_sdf.wgsl"),
                     include_str!("layer_composite.wgsl")
                 )
                 .into(),
@@ -249,7 +254,6 @@ impl LayerCompositeHost {
     ) {
         let color_format = spec.color_format;
         let target_size = spec.target_size;
-        let scale_factor = spec.scale_factor;
         let layer_count = spec.layer_count;
         let jobs = spec.jobs;
         self.job_plans.clear();
@@ -307,7 +311,7 @@ impl LayerCompositeHost {
             }
         }
 
-        self.stage_job_uniforms(device, queue, extent, scale_factor, jobs);
+        self.stage_job_uniforms(device, queue, extent, &spec);
     }
 
     /// Returns the view and optional clear color flag for `layer_id`.
@@ -528,9 +532,12 @@ impl LayerCompositeHost {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         extent: [u32; 2],
-        scale_factor: f32,
-        jobs: &[UiLayerCompositeJob],
+        spec: &LayerCompositePrepareSpec<'_>,
     ) {
+        let scale_factor = spec.scale_factor;
+        let jobs = spec.jobs;
+        let gamut_rows = spec.gamut_rows;
+        let hdr_params = spec.hdr_params;
         self.uniform_staging.clear();
         let stride = self.uniform_stride as usize;
         let logical_w = extent[0] as f32 / scale_factor.max(0.01);
@@ -575,6 +582,10 @@ impl LayerCompositeHost {
                         logical_w,
                         logical_h,
                     ],
+                    gamut_row0: gamut_rows[0],
+                    gamut_row1: gamut_rows[1],
+                    gamut_row2: gamut_rows[2],
+                    hdr_params,
                 }));
             }
 
@@ -600,6 +611,10 @@ impl LayerCompositeHost {
                 ],
                 shadow_color: [0.0; 4],
                 uv_and_blur: [0.0, 0.0, logical_w, logical_h],
+                gamut_row0: gamut_rows[0],
+                gamut_row1: gamut_rows[1],
+                gamut_row2: gamut_rows[2],
+                hdr_params,
             });
 
             self.job_plans.push(BlurJobPasses {
