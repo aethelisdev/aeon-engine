@@ -128,10 +128,10 @@ pub fn load_runtime_ui_vfs_metadata(
     hud_overlay: &mut ae_ui::RuntimeHudOverlay,
     sim: &mut ae_app::SimulationHost,
     world: &mut ae_ecs::World,
-) {
-    let Some(vfs) = sim.streaming.as_ref().map(|s| Arc::clone(s.vfs())) else {
-        return;
-    };
+    gpu: (&wgpu::Device, &wgpu::Queue),
+    ui_a11y: &mut ae_app::UiAccessibilityHost,
+) -> Option<ae_ui::core::UiAccessibilitySettings> {
+    let vfs = sim.streaming.as_ref().map(|s| Arc::clone(s.vfs()))?;
     let mask_report = ae_app::load_hit_masks_from_vfs(
         vfs.as_ref(),
         hud_overlay.unified_ui_mut().alpha_masks_mut(),
@@ -144,7 +144,7 @@ pub fn load_runtime_ui_vfs_metadata(
         );
     }
     let ui_report = ae_app::load_runtime_ui_vfs_bundle(vfs.as_ref(), world, &mut sim.ui_runtime);
-    ae_app::register_vfs_atlas_on_pass(&ui_report, hud_overlay.unified_ui_mut());
+    ae_app::register_vfs_atlas_on_pass(&ui_report, hud_overlay.unified_ui_mut(), Some(gpu));
     if ui_report.wasm_widgets_loaded > 0 || ui_report.wasm_widgets_failed > 0 {
         log::info!(
             "Loaded {} WASM UI widget(s) from VFS ({} failed)",
@@ -152,6 +152,11 @@ pub fn load_runtime_ui_vfs_metadata(
             ui_report.wasm_widgets_failed
         );
     }
+    if let Some(cfg) = sim.ui_runtime.assets_meta.accessibility_config.as_ref() {
+        ui_a11y.apply_config(cfg);
+        return Some(cfg.settings);
+    }
+    None
 }
 
 /// Metadata returned once a runtime world finishes booting from VFS.

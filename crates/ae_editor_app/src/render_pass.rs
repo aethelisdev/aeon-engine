@@ -368,115 +368,109 @@ impl EditorSession {
         #[cfg(feature = "mcp")]
         let mcp = &mut self.window.mcp;
 
-        let mut ui_render_callback =
-            |device: &wgpu::Device,
-             queue: &wgpu::Queue,
-             encoder: &mut wgpu::CommandEncoder,
-             surface_view: &wgpu::TextureView,
-             viewport_target: Option<&ae_renderer::render::ViewportTexture>,
-             surface_size: (u32, u32)| {
-                let prev_scale = ui.scale_factor();
-                ui.on_window_resized(surface_size.0, surface_size.1);
-                if *mode == EngineMode::Play
-                    && let Some(vt) = viewport_target
-                    && let Some(vp_px) = vp_logical_size
-                {
-                    let scale = ui.scale_factor().max(1e-4);
-                    let ui_quality = ae_ui::ui_quality_tier_from_render_flags(
-                        graphics_settings.msaa_samples,
-                        graphics_settings.shadow_enabled,
-                        graphics_settings.bloom_enabled,
-                    );
-                    let ui_hdr = ae_ui::ui_hdr_for_format(vp_format);
-                    if let Err(err) = runtime_ui_pass.render_world(
-                        device,
-                        queue,
-                        encoder,
+        let mut ui_render_callback = |frame: ae_renderer::render::UiRenderFrameInfo<'_>| {
+            let prev_scale = ui.scale_factor();
+            ui.on_window_resized(frame.surface_size.0, frame.surface_size.1);
+            if *mode == EngineMode::Play
+                && let Some(vt) = frame.viewport_target
+                && let Some(vp_px) = vp_logical_size
+            {
+                let scale = ui.scale_factor().max(1e-4);
+                let ui_quality = ae_ui::ui_quality_tier_from_render_flags(
+                    graphics_settings.msaa_samples,
+                    graphics_settings.shadow_enabled,
+                    graphics_settings.bloom_enabled,
+                );
+                let ui_hdr = ae_ui::ui_hdr_for_format(vp_format);
+                if let Err(err) = runtime_ui_pass.render_world(
+                    frame.device,
+                    frame.queue,
+                    frame.encoder,
+                    world,
+                    ae_ui::RuntimeUiRenderTarget {
+                        color_view: &vt.view,
+                        color_texture: Some(&vt.texture),
+                        color_format: vp_format,
+                        depth_view: frame.scene_depth_view,
+                        target_size: vp_px,
+                        logical_size: [vp_px[0] as f32 / scale, vp_px[1] as f32 / scale],
+                        scale_factor: scale,
+                        quality_tier: ui_quality,
+                        hdr: ui_hdr,
+                    },
+                ) {
+                    log::warn!("Play viewport UnifiedRuntimeUiPass error: {err:?}");
+                } else if dbg_enabled {
+                    runtime_ui_pass.sync_runtime_diagnostics(
                         world,
-                        ae_ui::RuntimeUiRenderTarget {
-                            color_view: &vt.view,
-                            color_texture: Some(&vt.texture),
-                            color_format: vp_format,
-                            depth_view: None,
-                            target_size: vp_px,
-                            logical_size: [vp_px[0] as f32 / scale, vp_px[1] as f32 / scale],
-                            scale_factor: scale,
-                            quality_tier: ui_quality,
-                            hdr: ui_hdr,
-                        },
-                    ) {
-                        log::warn!("Play viewport UnifiedRuntimeUiPass error: {err:?}");
-                    } else if dbg_enabled {
-                        runtime_ui_pass.sync_runtime_diagnostics(
-                            world,
-                            ui_style_engine,
-                            ui_binding_diags,
-                        );
-                        runtime_ui_pass
-                            .record_runtime_phase_timings(ui_phase_timings.0, ui_phase_timings.1);
-                        if let Some(dbg) = ui.ui_designer_debugger_mut() {
-                            runtime_ui_pass.sync_debugger_into(dbg);
-                        }
-                    }
-                } else if dbg_enabled
-                    && *mode == EngineMode::Edit
-                    && let Some(vp_px) = vp_logical_size
-                {
-                    let scale = ui.scale_factor().max(1e-4);
-                    runtime_ui_pass.capture_edit_mode_diagnostics(
-                        world,
-                        [vp_px[0] as f32 / scale, vp_px[1] as f32 / scale],
-                        scale,
                         ui_style_engine,
                         ui_binding_diags,
                     );
+                    runtime_ui_pass
+                        .record_runtime_phase_timings(ui_phase_timings.0, ui_phase_timings.1);
                     if let Some(dbg) = ui.ui_designer_debugger_mut() {
                         runtime_ui_pass.sync_debugger_into(dbg);
                     }
                 }
-                let viewport_rect = ui.render(ae_editor_ui::ui::EditorUiRenderParams {
-                    device,
-                    queue,
-                    encoder,
-                    window: window_ref,
-                    window_surface_view: surface_view,
-                    surface_size,
-                    viewport_texture_view: viewport_target.map(|vt| &vt.view),
-                    fps,
+            } else if dbg_enabled
+                && *mode == EngineMode::Edit
+                && let Some(vp_px) = vp_logical_size
+            {
+                let scale = ui.scale_factor().max(1e-4);
+                runtime_ui_pass.capture_edit_mode_diagnostics(
                     world,
-                    mode,
-                    undo_stack: &editor.undo_stack,
-                    redo_stack: &editor.redo_stack,
-                    graphics_settings: &graphics_settings,
-                    snapping,
-                    editor_state: editor,
-                    camera,
-                    models: &asset_manager.models,
-                    textures: &asset_manager.textures,
-                    shaders: &asset_manager.shaders,
-                    enabled_modules: &event_bus.enabled_modules,
-                    is_2d_mode: is_2d,
-                    scripting,
-                    physics_2d,
-                    ui_actions: &mut ui_actions,
-                });
-                if (ui.scale_factor() - prev_scale).abs() > f32::EPSILON {
-                    ui.on_window_resized(surface_size.0, surface_size.1);
-                    ui.invalidate_all();
+                    [vp_px[0] as f32 / scale, vp_px[1] as f32 / scale],
+                    scale,
+                    ui_style_engine,
+                    ui_binding_diags,
+                );
+                if let Some(dbg) = ui.ui_designer_debugger_mut() {
+                    runtime_ui_pass.sync_debugger_into(dbg);
                 }
-                #[cfg(feature = "mcp")]
-                if let Some(session) = mcp.as_mut() {
-                    session.render_overlay(
-                        device,
-                        queue,
-                        encoder,
-                        surface_view,
-                        surface_size,
-                        ui.scale_factor(),
-                    );
-                }
-                viewport_rect
-            };
+            }
+            let viewport_rect = ui.render(ae_editor_ui::ui::EditorUiRenderParams {
+                device: frame.device,
+                queue: frame.queue,
+                encoder: frame.encoder,
+                window: window_ref,
+                window_surface_view: frame.surface_view,
+                surface_size: frame.surface_size,
+                viewport_texture_view: frame.viewport_target.map(|vt| &vt.view),
+                fps,
+                world,
+                mode,
+                undo_stack: &editor.undo_stack,
+                redo_stack: &editor.redo_stack,
+                graphics_settings: &graphics_settings,
+                snapping,
+                editor_state: editor,
+                camera,
+                models: &asset_manager.models,
+                textures: &asset_manager.textures,
+                shaders: &asset_manager.shaders,
+                enabled_modules: &event_bus.enabled_modules,
+                is_2d_mode: is_2d,
+                scripting,
+                physics_2d,
+                ui_actions: &mut ui_actions,
+            });
+            if (ui.scale_factor() - prev_scale).abs() > f32::EPSILON {
+                ui.on_window_resized(frame.surface_size.0, frame.surface_size.1);
+                ui.invalidate_all();
+            }
+            #[cfg(feature = "mcp")]
+            if let Some(session) = mcp.as_mut() {
+                session.render_overlay(
+                    frame.device,
+                    frame.queue,
+                    frame.encoder,
+                    frame.surface_view,
+                    frame.surface_size,
+                    ui.scale_factor(),
+                );
+            }
+            viewport_rect
+        };
 
         let params = ae_renderer::render::RenderFrameParams {
             scene: &mut self.render.reusable_scene,

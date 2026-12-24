@@ -74,7 +74,24 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
                 &mut engine.core.world,
                 &mut engine.sim.ui_runtime,
             );
-            ae_app::register_vfs_atlas_on_pass(&ui_report, &mut engine.runtime_ui_pass);
+            ae_app::register_vfs_atlas_on_pass(
+                &ui_report,
+                &mut engine.runtime_ui_pass,
+                Some((
+                    &engine.render.render_state.device,
+                    &engine.render.render_state.queue,
+                )),
+            );
+            if let Some(cfg) = engine
+                .sim
+                .ui_runtime
+                .assets_meta
+                .accessibility_config
+                .as_ref()
+            {
+                engine.ui_a11y.apply_config(cfg);
+                engine.core.resources.insert(cfg.settings);
+            }
         }
         engine.ui.prepare_for_play_mode();
     } else if engine.window.mode == EngineMode::Play && mode == EngineMode::Edit {

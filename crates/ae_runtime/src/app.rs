@@ -126,7 +126,14 @@ impl RuntimeSession {
         let mut audio_manager = AudioManager::new();
         audio_manager.set_vfs_provider(Some(Arc::clone(streaming.vfs())));
         let mut sim = SimulationHost::new(audio_manager, Some(streaming), !world_info.is_2d);
-        crate::world_loader::load_runtime_ui_vfs_metadata(&mut hud_overlay, &mut sim, &mut world);
+        let mut ui_a11y = ae_app::UiAccessibilityHost::new();
+        let loaded_a11y = crate::world_loader::load_runtime_ui_vfs_metadata(
+            &mut hud_overlay,
+            &mut sim,
+            &mut world,
+            (&render.render_state.device, &render.render_state.queue),
+            &mut ui_a11y,
+        );
         ae_app::configure_script_backends(&mut sim, ae_app::WasmVmPreference::Wasmi);
         sim.physics_world = physics_world;
 
@@ -162,7 +169,10 @@ impl RuntimeSession {
             .unified_ui_mut()
             .set_safe_area(platform_state.display.effective_safe_area());
 
-        let core = CoreWorld::with_loaded(world, input, world_info.world_guid);
+        let mut core = CoreWorld::with_loaded(world, input, world_info.world_guid);
+        if let Some(a11y_settings) = loaded_a11y {
+            core.resources.insert(a11y_settings);
+        }
         let live_push_receiver = if args.disable_live_push {
             None
         } else {
@@ -188,7 +198,7 @@ impl RuntimeSession {
             window,
             hud_overlay,
             ui_platform: ae_app::UiPlatformServices::new(),
-            ui_a11y: ae_app::UiAccessibilityHost::new(),
+            ui_a11y,
             platform_state,
             live_push_receiver,
             world_info,
@@ -458,26 +468,20 @@ impl RuntimeSession {
 
         let hud_overlay = &mut self.hud_overlay;
         let world_ref = &self.core.world;
-        let mut ui_cb = |device: &wgpu::Device,
-                         queue: &wgpu::Queue,
-                         encoder: &mut wgpu::CommandEncoder,
-                         surface_view: &wgpu::TextureView,
-                         viewport_target: Option<&ae_renderer::render::ViewportTexture>,
-                         _surface_size: (u32, u32)| {
+        let mut ui_cb = |frame: ae_renderer::render::UiRenderFrameInfo<'_>| {
             hud_overlay.render(
-                device,
-                queue,
-                encoder,
-                surface_view,
+                frame.device,
+                frame.queue,
+                frame.encoder,
+                frame.surface_view,
                 world_ref,
                 ae_ui::OverlayRenderConfig {
                     quality_tier: ui_quality,
                     hdr: ui_hdr,
-                    color_texture: viewport_target.map(|vt| &vt.texture),
-                    depth_view: None,
+                    color_texture: frame.viewport_target.map(|vt| &vt.texture),
+                    depth_view: frame.scene_depth_view,
                 },
             );
-            // Zero rect keeps rendering directly onto surface_view without offscreen viewport allocation
             ViewportRect::default()
         };
 
