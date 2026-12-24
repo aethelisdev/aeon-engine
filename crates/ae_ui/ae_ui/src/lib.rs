@@ -22,6 +22,7 @@ pub mod pause_menu;
 pub mod play_digest;
 pub mod runtime_overlay;
 mod runtime_ui_anchors;
+mod runtime_ui_debug;
 pub mod runtime_ui_input;
 pub mod runtime_ui_pass;
 pub mod unified_renderer;

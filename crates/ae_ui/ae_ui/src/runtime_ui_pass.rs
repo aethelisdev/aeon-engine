@@ -8,13 +8,18 @@
 
 use crate::accesskit_bridge::{AccessKitSyncSpec, UiAccessKitBridge};
 use crate::live_debugger::UiDebuggerState;
+use crate::runtime_ui_debug::{
+    EditModeDiagEnv, collect_sorted_canvases, emit_stream_with_profile, resolve_canvas_dir,
+    run_edit_mode_diagnostics_pass, sanitize_dpi_scale, solve_canvas_with_profile,
+    swap_debugger_state, sync_budget_warning_strings,
+};
 use crate::runtime_ui_input::RuntimeUiInputState;
 use crate::unified_renderer::{
     CosmicTextMeasurer, PassSplitError, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderReport,
     UiRenderTargetSpec, UnifiedUiRenderer,
 };
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{AssetGuid, UiCanvas, UiLayoutDirection, UiParticleEmitter};
+use ae_plugin_api::{AssetGuid, UiCanvas, UiParticleEmitter};
 use ae_ui_core::{
     CpuAlphaHitMaskRegistry, SafeAreaInsets, SolvedCanvasLayout, UiAccessibilitySettings,
     UiDirtyTracker, UiDyslexiaFontProfile, UiFrameStats, UiHdrConfig, UiLayoutSolveContext,
@@ -256,16 +261,43 @@ impl UnifiedRuntimeUiPass {
             .set_binding_diagnostics(binding_diagnostics.to_vec());
     }
 
-    /// Copies captured telemetry into an editor panel's [`UiDebuggerState`] while preserving
-    /// panel-owned user toggle flags (`enabled`, `show_hit_test_overlay`).
-    pub fn sync_debugger_into(&self, dst: &mut UiDebuggerState) {
-        dst.inspector_trace = self.debugger.inspector_trace.clone();
-        dst.cpu_profiler = self.debugger.cpu_profiler.clone();
-        dst.style_traces = self.debugger.style_traces.clone();
-        dst.binding_diagnostics = self.debugger.binding_diagnostics.clone();
-        dst.recent_events = self.debugger.recent_events.clone();
-        dst.selected_entity = self.debugger.selected_entity;
-        dst.frame_stats = self.frame_stats;
+    /// Swaps captured telemetry into an editor panel's [`UiDebuggerState`] without cloning
+    /// trace maps or buffers, preserving panel-owned user toggle flags (`enabled`,
+    /// `show_hit_test_overlay`).
+    pub fn sync_debugger_into(&mut self, dst: &mut UiDebuggerState) {
+        swap_debugger_state(&mut self.debugger, dst, self.frame_stats);
+    }
+
+    /// Runs CPU-only layout, draw-stream, dirty-reason, and per-widget profiling for Edit mode
+    /// when no Play-mode GPU target pass runs.
+    pub fn capture_edit_mode_diagnostics(
+        &mut self,
+        world: &World,
+        logical_size: [f32; 2],
+        scale_factor: f32,
+        style_engine: &UiStyleEngine,
+        binding_diagnostics: &[BindingDiagnostic],
+    ) {
+        if !self.debugger_capture_enabled {
+            return;
+        }
+        run_edit_mode_diagnostics_pass(
+            EditModeDiagEnv {
+                layout_solver: &mut self.layout_solver,
+                text_measurer: &self.text_measurer,
+                input_state: &mut self.input_state,
+                canvas_order: &mut self.canvas_order,
+                dirty_tracker: &self.dirty_tracker,
+                debugger: &mut self.debugger,
+                frame_stats: &mut self.frame_stats,
+                warnings: self.renderer.last_budget_warnings(),
+            },
+            world,
+            logical_size,
+            scale_factor,
+            style_engine,
+            binding_diagnostics,
+        );
     }
 
     /// Mutably borrows the runtime dirty-invalidation tracker used by live debugger snapshots.
@@ -554,26 +586,12 @@ impl UnifiedRuntimeUiPass {
             return Ok(None);
         }
 
-        self.canvas_order.clear();
-        for (entity, canvas) in world.query::<(Entity, &UiCanvas)>().iter() {
-            self.canvas_order.push((
-                canvas.sorting_order,
-                entity.to_bits().get(),
-                entity,
-                *canvas,
-            ));
-        }
+        collect_sorted_canvases(world, &mut self.canvas_order);
         if self.canvas_order.is_empty() {
             return Ok(None);
         }
-        self.canvas_order
-            .sort_by_key(|(order, bits, _, _)| (*order, *bits));
 
-        let dpi_scale = if target.scale_factor.is_finite() && target.scale_factor > 0.0 {
-            target.scale_factor
-        } else {
-            1.0
-        };
+        let dpi_scale = sanitize_dpi_scale(target.scale_factor);
         let quality_profile = self.quality_table.profile_for(target.quality_tier);
         self.input_state.update_viewports(target.logical_size);
 
@@ -592,16 +610,20 @@ impl UnifiedRuntimeUiPass {
                 viewport_rect,
                 safe_area: vp_safe_area,
                 dpi_scale,
-                default_direction: if canvas.direction == UiLayoutDirection::Inherit {
-                    UiLayoutDirection::Ltr
-                } else {
-                    canvas.direction
-                },
+                default_direction: resolve_canvas_dir(canvas.direction),
                 text_measurer: &self.text_measurer,
             };
-            let layout_t0 = Instant::now();
-            let layout = self.layout_solver.solve_canvas(world, entity, &solve_ctx);
-            let layout_elapsed = layout_t0.elapsed();
+            let layout = if self.debugger_capture_enabled {
+                solve_canvas_with_profile(
+                    &mut self.layout_solver,
+                    world,
+                    entity,
+                    &solve_ctx,
+                    &mut self.debugger,
+                )
+            } else {
+                self.layout_solver.solve_canvas(world, entity, &solve_ctx)
+            };
             self.step_canvas_particles(
                 world,
                 &layout,
@@ -630,9 +652,17 @@ impl UnifiedRuntimeUiPass {
             if !pool_refs.is_empty() {
                 stream_ctx.particle_pools = Some(&pool_refs);
             }
-            let emit_t0 = Instant::now();
-            let stream = build_resolved_draw_stream(world, &layout, &stream_ctx);
-            let emit_elapsed = emit_t0.elapsed();
+            let stream = if self.debugger_capture_enabled {
+                emit_stream_with_profile(
+                    world,
+                    &layout,
+                    &stream_ctx,
+                    &self.dirty_tracker,
+                    &mut self.debugger,
+                )
+            } else {
+                build_resolved_draw_stream(world, &layout, &stream_ctx)
+            };
             self.frame_stats
                 .record_layout_pass(layout.ordered_entities().len(), 1);
             self.frame_stats.record_primitives(
@@ -640,9 +670,6 @@ impl UnifiedRuntimeUiPass {
                 stream.triangle_count as u32,
                 stream.text_run_count as u32,
             );
-            if self.debugger_capture_enabled {
-                self.record_canvas_debug_samples(&layout, layout_elapsed, emit_elapsed);
-            }
             self.input_state.store_layout(entity, layout);
             if stream.items.is_empty() {
                 continue;
@@ -676,28 +703,14 @@ impl UnifiedRuntimeUiPass {
                 hdr: target.hdr.sanitized(),
             },
         )?;
+        if self.debugger_capture_enabled {
+            sync_budget_warning_strings(
+                self.renderer.last_budget_warnings(),
+                &mut self.debugger.budget_warnings,
+            );
+        }
         self.last_report = Some(report);
         Ok(Some(report))
-    }
-
-    fn record_canvas_debug_samples(
-        &mut self,
-        layout: &SolvedCanvasLayout,
-        layout_elapsed: std::time::Duration,
-        emit_elapsed: std::time::Duration,
-    ) {
-        let entities = layout.ordered_entities();
-        self.debugger
-            .record_dirty_snapshot(&self.dirty_tracker, entities);
-        let n = entities.len().max(1) as f64;
-        let per_node_layout_us = (layout_elapsed.as_secs_f64() * 1_000_000.0) / n;
-        let per_node_emit_us = (emit_elapsed.as_secs_f64() * 1_000_000.0) / n;
-        for &ent in entities {
-            self.debugger
-                .record_cpu_us(ent, UiWidgetCostPhase::Layout, per_node_layout_us);
-            self.debugger
-                .record_cpu_us(ent, UiWidgetCostPhase::DrawEmit, per_node_emit_us);
-        }
     }
 
     fn sync_accessibility_and_switch(

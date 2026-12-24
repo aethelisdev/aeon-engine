@@ -76,6 +76,8 @@ pub struct UiDebuggerState {
     pub recent_events: VecDeque<UiEventTrace>,
     /// Per-frame layout/primitive telemetry copied from `UnifiedRuntimeUiPass`.
     pub frame_stats: ae_ui_core::UiFrameStats,
+    /// Latest GPU/VRAM/draw-call/atlas-eviction budget warning messages.
+    pub budget_warnings: Vec<String>,
 }
 
 impl Default for UiDebuggerState {
@@ -98,6 +100,7 @@ impl UiDebuggerState {
             binding_diagnostics: Vec::new(),
             recent_events: VecDeque::with_capacity(MAX_EVENT_TRACE_HISTORY),
             frame_stats: ae_ui_core::UiFrameStats::default(),
+            budget_warnings: Vec::new(),
         }
     }
 
@@ -109,6 +112,7 @@ impl UiDebuggerState {
         self.binding_diagnostics.clear();
         self.recent_events.clear();
         self.frame_stats.reset_frame();
+        self.budget_warnings.clear();
     }
 
     /// Picks the top-most visible raycast-enabled node at `pointer` and records the full
