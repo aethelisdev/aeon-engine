@@ -119,68 +119,7 @@ pub(crate) fn compute_and_store_file_diff(
     Ok(())
 }
 
-pub(crate) fn save_designer_asset(
-    state: &mut ae_uidesign::UiDesignerState,
-    kind: UiDesignerAssetKind,
-    path: &Path,
-) -> Result<(), String> {
-    let prev = std::fs::read_to_string(path).ok();
-    let res = match kind {
-        UiDesignerAssetKind::Anim => state.anim_editor.save_to_path(path),
-        UiDesignerAssetKind::StateMachine => state.state_machine_editor.save_to_path(path),
-        UiDesignerAssetKind::ActionGraph => state.action_graph_editor.save_to_path(path),
-        UiDesignerAssetKind::Theme => state.theme_loc_editor.save_theme_to_path(path),
-        UiDesignerAssetKind::Style => state.theme_loc_editor.save_style_to_path(path),
-        UiDesignerAssetKind::Locale => state.theme_loc_editor.save_locale_to_path(path),
-        UiDesignerAssetKind::Binding => state.binding_editor.save_to_path(path),
-        UiDesignerAssetKind::Template => state.template_catalog.save_selected_to_path(path),
-        UiDesignerAssetKind::Flow => state.flow_prototype.save_to_path(path),
-    };
-    if res.is_ok()
-        && let Some(before) = prev
-        && let Ok(after) = std::fs::read_to_string(path)
-    {
-        state.asset_diff_preview = ae_uidesign::compute_text_diff_summary(&before, &after);
-    }
-    res
-}
-
-pub(crate) fn expected_asset_kind(kind: UiDesignerAssetKind) -> Option<ae_plugin_api::UiAssetKind> {
-    match kind {
-        UiDesignerAssetKind::Template => Some(ae_plugin_api::UiAssetKind::Template),
-        UiDesignerAssetKind::Flow => Some(ae_plugin_api::UiAssetKind::Flow),
-        UiDesignerAssetKind::Anim => Some(ae_plugin_api::UiAssetKind::Animation),
-        UiDesignerAssetKind::ActionGraph => Some(ae_plugin_api::UiAssetKind::ActionGraph),
-        UiDesignerAssetKind::Theme => Some(ae_plugin_api::UiAssetKind::Theme),
-        UiDesignerAssetKind::Style => Some(ae_plugin_api::UiAssetKind::Style),
-        UiDesignerAssetKind::Locale => Some(ae_plugin_api::UiAssetKind::Localization),
-        UiDesignerAssetKind::StateMachine => Some(ae_plugin_api::UiAssetKind::StateMachine),
-        UiDesignerAssetKind::Binding => None,
-    }
-}
-
-fn load_designer_asset(
-    state: &mut ae_uidesign::UiDesignerState,
-    kind: UiDesignerAssetKind,
-    path: &Path,
-) -> Result<(), String> {
-    let _upgraded = ae_scene::UiAssetMigrator::validate_and_upgrade_file_if_header_present(
-        path,
-        expected_asset_kind(kind),
-    )
-    .map_err(|e| e.to_string())?;
-    match kind {
-        UiDesignerAssetKind::Anim => state.anim_editor.load_from_path(path),
-        UiDesignerAssetKind::StateMachine => state.state_machine_editor.load_from_path(path),
-        UiDesignerAssetKind::ActionGraph => state.action_graph_editor.load_from_path(path),
-        UiDesignerAssetKind::Theme => state.theme_loc_editor.reload_theme_from_path(path),
-        UiDesignerAssetKind::Style => state.theme_loc_editor.reload_style_from_path(path),
-        UiDesignerAssetKind::Locale => state.theme_loc_editor.reload_locale_from_path(path),
-        UiDesignerAssetKind::Binding => state.binding_editor.load_from_path(path),
-        UiDesignerAssetKind::Template => state.template_catalog.load_from_path(path),
-        UiDesignerAssetKind::Flow => state.flow_prototype.load_from_path(path),
-    }
-}
+pub(crate) use crate::actions::ui_live_push::{load_designer_asset, save_designer_asset};
 
 fn capture_token_snapshots(
     world: &ae_ecs::World,
@@ -398,14 +337,24 @@ pub(crate) fn handle_ui_designer_action(
     match action {
         UiDesignerHostAction::OpenSaveDialog(kind) => {
             if let Some(path) = pick_save_path(kind) {
-                let res = save_designer_asset(&mut engine.ui.ui_designer_state, kind, &path);
+                let res = save_designer_asset(
+                    &mut engine.ui.ui_designer_state,
+                    kind,
+                    &path,
+                    &mut engine.sim.ui_runtime.bindings,
+                );
                 report_result(engine, format!("Saved {}", path.display()), res);
             }
             (false, false)
         }
         UiDesignerHostAction::OpenLoadDialog(kind) => {
             if let Some(path) = pick_load_path(kind) {
-                let res = load_designer_asset(&mut engine.ui.ui_designer_state, kind, &path);
+                let res = load_designer_asset(
+                    &mut engine.ui.ui_designer_state,
+                    kind,
+                    &path,
+                    &mut engine.sim.ui_runtime.bindings,
+                );
                 let ok = report_result(engine, format!("Loaded {}", path.display()), res);
                 engine.ui.tag_panel_redraw(PanelId::UiDesigner);
                 return (false, ok);
@@ -413,12 +362,22 @@ pub(crate) fn handle_ui_designer_action(
             (false, false)
         }
         UiDesignerHostAction::SaveToPath { kind, path } => {
-            let res = save_designer_asset(&mut engine.ui.ui_designer_state, kind, &path);
+            let res = save_designer_asset(
+                &mut engine.ui.ui_designer_state,
+                kind,
+                &path,
+                &mut engine.sim.ui_runtime.bindings,
+            );
             report_result(engine, format!("Saved {}", path.display()), res);
             (false, false)
         }
         UiDesignerHostAction::LoadFromPath { kind, path } => {
-            let res = load_designer_asset(&mut engine.ui.ui_designer_state, kind, &path);
+            let res = load_designer_asset(
+                &mut engine.ui.ui_designer_state,
+                kind,
+                &path,
+                &mut engine.sim.ui_runtime.bindings,
+            );
             let ok = report_result(engine, format!("Loaded {}", path.display()), res);
             engine.ui.tag_panel_redraw(PanelId::UiDesigner);
             (false, ok)
@@ -697,16 +656,18 @@ mod tests {
             UiDesignerAssetKind::Template,
             UiDesignerAssetKind::Flow,
         ];
+        let mut runtime_bindings = ae_ui::reactive::UiBindingEngine::new();
         for kind in kinds {
             let path = dir.join(format!("sample.{}", kind.extension()));
-            assert!(save_designer_asset(&mut src, kind, &path).is_ok());
+            assert!(save_designer_asset(&mut src, kind, &path, &mut runtime_bindings).is_ok());
             assert!(path.is_file());
         }
 
         let mut dst = UiDesignerState::default();
+        let mut loaded_bindings = ae_ui::reactive::UiBindingEngine::new();
         for kind in kinds {
             let path = dir.join(format!("sample.{}", kind.extension()));
-            assert!(load_designer_asset(&mut dst, kind, &path).is_ok());
+            assert!(load_designer_asset(&mut dst, kind, &path, &mut loaded_bindings).is_ok());
         }
         assert_eq!(dst.anim_editor.clip.tracks.len(), 1);
         assert_eq!(dst.action_graph_editor.asset.rules.len(), 1);
@@ -721,13 +682,29 @@ mod tests {
 
         // Negative case: loading a nonexistent or malformed file preserves existing state.
         let bad = dir.join("missing.aeuianim");
-        assert!(load_designer_asset(&mut dst, UiDesignerAssetKind::Anim, &bad).is_err());
+        assert!(
+            load_designer_asset(
+                &mut dst,
+                UiDesignerAssetKind::Anim,
+                &bad,
+                &mut loaded_bindings
+            )
+            .is_err()
+        );
         assert_eq!(dst.anim_editor.clip.tracks.len(), 1);
 
         // Overwriting an existing asset populates asset_diff_preview automatically.
         let theme_path = dir.join("sample.aeuitheme");
         dst.theme_loc_editor.cycle_builtin_theme();
-        assert!(save_designer_asset(&mut dst, UiDesignerAssetKind::Theme, &theme_path).is_ok());
+        assert!(
+            save_designer_asset(
+                &mut dst,
+                UiDesignerAssetKind::Theme,
+                &theme_path,
+                &mut loaded_bindings
+            )
+            .is_ok()
+        );
         assert!(dst.asset_diff_preview.added_count > 0 || dst.asset_diff_preview.removed_count > 0);
 
         // Untracked file diff computes added lines without failing.

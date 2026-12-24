@@ -73,6 +73,103 @@ pub(crate) fn push_ui_state_to_transport(
     Ok(payloads.len())
 }
 
+/// Synchronizes the UI Designer's authored `.aeuibind` rules into `runtime_bindings` using the
+/// single authoritative [`ae_ui::reactive::UiBindingAsset`] schema.
+pub(crate) fn sync_designer_bindings_to_runtime(
+    editor: &ae_uidesign::UiBindingEditorState,
+    runtime_bindings: &mut ae_ui::reactive::UiBindingEngine,
+) -> Result<usize, String> {
+    let asset = ae_ui::reactive::UiBindingAsset::from_bindings(&editor.bindings);
+    asset.validate()?;
+    runtime_bindings.clear_bindings();
+    asset
+        .apply_to_engine(runtime_bindings)
+        .map_err(|e| e.to_string())
+}
+
+/// Maps a [`ae_editor_ui::ui::UiDesignerAssetKind`] onto its canonical [`ae_plugin_api::UiAssetKind`]
+/// header validator tag.
+pub(crate) fn expected_asset_kind(
+    kind: ae_editor_ui::ui::UiDesignerAssetKind,
+) -> Option<ae_plugin_api::UiAssetKind> {
+    use ae_editor_ui::ui::UiDesignerAssetKind;
+    match kind {
+        UiDesignerAssetKind::Template => Some(ae_plugin_api::UiAssetKind::Template),
+        UiDesignerAssetKind::Flow => Some(ae_plugin_api::UiAssetKind::Flow),
+        UiDesignerAssetKind::Anim => Some(ae_plugin_api::UiAssetKind::Animation),
+        UiDesignerAssetKind::ActionGraph => Some(ae_plugin_api::UiAssetKind::ActionGraph),
+        UiDesignerAssetKind::Theme => Some(ae_plugin_api::UiAssetKind::Theme),
+        UiDesignerAssetKind::Style => Some(ae_plugin_api::UiAssetKind::Style),
+        UiDesignerAssetKind::Locale => Some(ae_plugin_api::UiAssetKind::Localization),
+        UiDesignerAssetKind::StateMachine => Some(ae_plugin_api::UiAssetKind::StateMachine),
+        UiDesignerAssetKind::Binding => Some(ae_plugin_api::UiAssetKind::Binding),
+    }
+}
+
+/// Persists a designer asset to `path`, records its diff summary when overwriting, and mirrors
+/// `.aeuibind` rules directly into `runtime_bindings`.
+pub(crate) fn save_designer_asset(
+    state: &mut ae_uidesign::UiDesignerState,
+    kind: ae_editor_ui::ui::UiDesignerAssetKind,
+    path: &std::path::Path,
+    runtime_bindings: &mut ae_ui::reactive::UiBindingEngine,
+) -> Result<(), String> {
+    use ae_editor_ui::ui::UiDesignerAssetKind;
+    let prev = std::fs::read_to_string(path).ok();
+    let res = match kind {
+        UiDesignerAssetKind::Anim => state.anim_editor.save_to_path(path),
+        UiDesignerAssetKind::StateMachine => state.state_machine_editor.save_to_path(path),
+        UiDesignerAssetKind::ActionGraph => state.action_graph_editor.save_to_path(path),
+        UiDesignerAssetKind::Theme => state.theme_loc_editor.save_theme_to_path(path),
+        UiDesignerAssetKind::Style => state.theme_loc_editor.save_style_to_path(path),
+        UiDesignerAssetKind::Locale => state.theme_loc_editor.save_locale_to_path(path),
+        UiDesignerAssetKind::Binding => state.binding_editor.save_to_path(path),
+        UiDesignerAssetKind::Template => state.template_catalog.save_selected_to_path(path),
+        UiDesignerAssetKind::Flow => state.flow_prototype.save_to_path(path),
+    };
+    if res.is_ok() && kind == UiDesignerAssetKind::Binding {
+        sync_designer_bindings_to_runtime(&state.binding_editor, runtime_bindings)?;
+    }
+    if res.is_ok()
+        && let Some(before) = prev
+        && let Ok(after) = std::fs::read_to_string(path)
+    {
+        state.asset_diff_preview = ae_uidesign::compute_text_diff_summary(&before, &after);
+    }
+    res
+}
+
+/// Validates, upgrades, and loads a designer asset from `path`, mirroring `.aeuibind` rules
+/// directly into `runtime_bindings`.
+pub(crate) fn load_designer_asset(
+    state: &mut ae_uidesign::UiDesignerState,
+    kind: ae_editor_ui::ui::UiDesignerAssetKind,
+    path: &std::path::Path,
+    runtime_bindings: &mut ae_ui::reactive::UiBindingEngine,
+) -> Result<(), String> {
+    use ae_editor_ui::ui::UiDesignerAssetKind;
+    let _upgraded = ae_scene::UiAssetMigrator::validate_and_upgrade_file_if_header_present(
+        path,
+        expected_asset_kind(kind),
+    )
+    .map_err(|e| e.to_string())?;
+    let res = match kind {
+        UiDesignerAssetKind::Anim => state.anim_editor.load_from_path(path),
+        UiDesignerAssetKind::StateMachine => state.state_machine_editor.load_from_path(path),
+        UiDesignerAssetKind::ActionGraph => state.action_graph_editor.load_from_path(path),
+        UiDesignerAssetKind::Theme => state.theme_loc_editor.reload_theme_from_path(path),
+        UiDesignerAssetKind::Style => state.theme_loc_editor.reload_style_from_path(path),
+        UiDesignerAssetKind::Locale => state.theme_loc_editor.reload_locale_from_path(path),
+        UiDesignerAssetKind::Binding => state.binding_editor.load_from_path(path),
+        UiDesignerAssetKind::Template => state.template_catalog.load_from_path(path),
+        UiDesignerAssetKind::Flow => state.flow_prototype.load_from_path(path),
+    };
+    if res.is_ok() && kind == UiDesignerAssetKind::Binding {
+        sync_designer_bindings_to_runtime(&state.binding_editor, runtime_bindings)?;
+    }
+    res
+}
+
 /// Captures the first [`UiCanvas`] hierarchy inside `world` into a portable [`UiTreeAsset`]
 /// using reflected widget properties from [`ae_app::simulation_host::ui::app_ui_widget_registry`].
 #[must_use]
@@ -273,8 +370,9 @@ mod tests {
             ae_ui::core::reflection::UiPropertyValue::Int(12)
         );
 
-        // Negative case: disconnected closed port surfaces error without panicking.
-        let mut bad_transport = TcpLivePushTransport::new(addr);
+        // Negative case: unreachable loopback port 0 deterministically fails without self-connect.
+        let mut bad_transport =
+            TcpLivePushTransport::new(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
         assert!(
             push_ui_state_to_transport(&mut bad_transport, &mut rev, &designer, &world).is_err()
         );

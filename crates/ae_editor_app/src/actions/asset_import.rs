@@ -169,7 +169,8 @@ pub fn import_and_spawn_path(engine: &mut EditorSession, path: PathBuf, spawn_po
         | ImportAssetKind::UiActionGraph
         | ImportAssetKind::UiTheme
         | ImportAssetKind::UiStyle
-        | ImportAssetKind::UiLocale => {
+        | ImportAssetKind::UiLocale
+        | ImportAssetKind::UiBinding => {
             if let Some(asset_kind) = match kind {
                 ImportAssetKind::UiTemplate => {
                     Some(ae_editor_ui::ui::UiDesignerAssetKind::Template)
@@ -182,6 +183,7 @@ pub fn import_and_spawn_path(engine: &mut EditorSession, path: PathBuf, spawn_po
                 ImportAssetKind::UiTheme => Some(ae_editor_ui::ui::UiDesignerAssetKind::Theme),
                 ImportAssetKind::UiStyle => Some(ae_editor_ui::ui::UiDesignerAssetKind::Style),
                 ImportAssetKind::UiLocale => Some(ae_editor_ui::ui::UiDesignerAssetKind::Locale),
+                ImportAssetKind::UiBinding => Some(ae_editor_ui::ui::UiDesignerAssetKind::Binding),
                 _ => None,
             } {
                 super::ui_designer::handle_ui_designer_action(
