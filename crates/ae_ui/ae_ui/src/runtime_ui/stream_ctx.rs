@@ -166,6 +166,22 @@ pub fn is_canvas_group_chain_interactable(world: &World, ent: Entity) -> bool {
 }
 
 impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
+    /// Returns whether Switch-Access target scanning is enabled over rendered UI entities.
+    #[must_use]
+    pub const fn is_switch_access_enabled(&self) -> bool {
+        self.switch_access_enabled
+    }
+
+    /// Translates an incoming OS `AccessKit` [`accesskit::ActionRequest`] into an engine
+    /// [`crate::accesskit_bridge::UiA11yActionEvent`] using the active bridge snapshot.
+    #[must_use]
+    pub fn translate_a11y_action_request(
+        &self,
+        request: &accesskit::ActionRequest,
+    ) -> Option<crate::accesskit_bridge::UiA11yActionEvent> {
+        self.accesskit_bridge.translate_action_request(request)
+    }
+
     /// Manually advances Switch-Access focus to the next interactive target and returns it.
     pub fn step_switch_access_next(&mut self) -> Option<Entity> {
         let bits = self.switch_scanner_mut().step_next()?;
