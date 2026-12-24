@@ -15,6 +15,7 @@ ae_texture = { path = "../ae_texture" }
 ae_audio = { path = "../ae_audio" }
 ae_mesh = { workspace = true }
 ae-ui-core = { workspace = true }
+allsorts = { version = "0.17.0", default-features = false, features = ["flate2_rust"] }
 bytemuck = { workspace = true }
 rayon = "1.12.0"
 serde = { workspace = true }

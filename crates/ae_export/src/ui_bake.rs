@@ -55,11 +55,11 @@ struct LocaleEntriesDoc {
 }
 
 /// Scans `.aeuiloc` assets discovered in `assets` and emits [`BAKED_FONT_SUBSET_VIRTUAL_PATH`]
-/// when at least one localization table is present.
+/// plus real binary subsetted `.ttf`/`.otf` font entries when font assets are present.
 pub(crate) fn bake_font_subset_from_assets(
     assets: &[DiscoveredAsset],
     codec: PakCodec,
-) -> ExportResult<Option<(BakedUiEntry, usize)>> {
+) -> ExportResult<Option<(Vec<BakedUiEntry>, usize)>> {
     let mut texts = Vec::new();
     let mut found_locale = false;
     for asset in assets {
@@ -89,23 +89,47 @@ pub(crate) fn bake_font_subset_from_assets(
     let artifact = BakedFontSubsetArtifact {
         glyph_count,
         unicode_ranges: spec.encode_unicode_ranges(),
-        codepoints: spec.codepoints,
+        codepoints: spec.codepoints.clone(),
     };
     let bytes =
         serde_json::to_vec_pretty(&artifact).map_err(|err| ExportError::AssetCookFailed {
             asset: BAKED_FONT_SUBSET_VIRTUAL_PATH.to_owned(),
             reason: err.to_string(),
         })?;
-    Ok(Some((
-        BakedUiEntry {
-            virtual_path: BAKED_FONT_SUBSET_VIRTUAL_PATH.to_owned(),
+    let mut out = vec![BakedUiEntry {
+        virtual_path: BAKED_FONT_SUBSET_VIRTUAL_PATH.to_owned(),
+        kind: AssetKind::Unknown,
+        role: PakEntryBudgetRole::Standard,
+        codec,
+        bytes,
+    }];
+    for asset in assets {
+        let Some(ext) = asset.disk_path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !(ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf")) {
+            continue;
+        }
+        let raw_font = std::fs::read(&asset.disk_path)?;
+        let subset_bytes = crate::ui_font_subset::subset_font_bytes(&raw_font, &spec.codepoints)
+            .map_err(|reason| ExportError::AssetCookFailed {
+                asset: asset.virtual_path.clone(),
+                reason,
+            })?;
+        let stem = asset
+            .disk_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("font");
+        out.push(BakedUiEntry {
+            virtual_path: format!("Content/ui/fonts/{stem}.subset.{ext}"),
             kind: AssetKind::Unknown,
             role: PakEntryBudgetRole::Standard,
             codec,
-            bytes,
-        },
-        glyph_count,
-    )))
+            bytes: subset_bytes,
+        });
+    }
+    Ok(Some((out, glyph_count)))
 }
 
 /// Packs eligible small UI PNGs (`<= 256x256` under `Content/ui/` or `Content/UI/`) into a

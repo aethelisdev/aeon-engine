@@ -180,21 +180,23 @@ pub fn cook_and_pack_project(
 
     let mut ui_atlas_sprites = 0usize;
     let mut font_subset_glyphs = 0usize;
-    if let Some((font_entry, glyph_count)) =
+    if let Some((font_entries, glyph_count)) =
         crate::ui_bake::bake_font_subset_from_assets(&graph.assets, codec)?
     {
         font_subset_glyphs = glyph_count;
-        size_report.record_entry(
-            font_entry.kind,
-            font_entry.role,
-            font_entry.bytes.len() as u64,
-        );
-        builder.add_asset(
-            &font_entry.virtual_path,
-            font_entry.kind,
-            font_entry.codec,
-            font_entry.bytes,
-        );
+        for font_entry in font_entries {
+            size_report.record_entry(
+                font_entry.kind,
+                font_entry.role,
+                font_entry.bytes.len() as u64,
+            );
+            builder.add_asset(
+                &font_entry.virtual_path,
+                font_entry.kind,
+                font_entry.codec,
+                font_entry.bytes,
+            );
+        }
     }
     if let Some((atlas_entries, sprite_count)) =
         crate::ui_bake::bake_static_ui_atlas_from_assets(&graph.assets, codec)?
