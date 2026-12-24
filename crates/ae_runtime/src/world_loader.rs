@@ -82,6 +82,7 @@ pub fn launch_args_from_android_app(
         world_path: None,
         save_dir,
         live_push_addr: None,
+        ui_profile: Some(ae_app::PlatformUiProfile::AndroidMobile),
         disable_live_push: false,
     })
 }

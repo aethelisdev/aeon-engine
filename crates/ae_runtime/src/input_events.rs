@@ -16,6 +16,60 @@ use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch}
 use winit::keyboard::PhysicalKey;
 
 impl RuntimeSession {
+    pub(crate) fn poll_live_push_inner(&mut self) -> usize {
+        let Some(receiver) = self.live_push_receiver.as_mut() else {
+            return 0;
+        };
+        if receiver.poll_incoming() == 0 {
+            return 0;
+        }
+        let mut applied = 0usize;
+        for payload in receiver.drain_payloads() {
+            match crate::live_push::apply_live_push_payload(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                &payload,
+            ) {
+                Ok(out) => {
+                    applied += 1;
+                    log::info!(
+                        "AETP live-reload applied {:?} '{}' ({} update(s))",
+                        out.kind,
+                        out.virtual_path,
+                        out.updated_entities
+                    );
+                }
+                Err(err) => log::warn!("AETP live-reload rejected: {err}"),
+            }
+        }
+        applied
+    }
+
+    pub(crate) fn sync_platform_safe_area(&mut self) {
+        self.sim.ui_runtime.display = self.platform_state.display;
+        self.sim
+            .ui_runtime
+            .sync_split_and_safe_area_to_pass(self.hud_overlay.unified_ui_mut());
+    }
+
+    pub(crate) fn set_cursor_grab(&mut self, grabbed: bool) {
+        if self.is_cursor_grabbed == grabbed {
+            return;
+        }
+        let mode = if grabbed {
+            winit::window::CursorGrabMode::Locked
+        } else {
+            winit::window::CursorGrabMode::None
+        };
+        if self.window.set_cursor_grab(mode).is_err() && grabbed {
+            let _ = self
+                .window
+                .set_cursor_grab(winit::window::CursorGrabMode::Confined);
+        }
+        self.window.set_cursor_visible(!grabbed);
+        self.is_cursor_grabbed = grabbed;
+    }
+
     /// Projects a 3D XR controller/hand ray against [`RuntimePlatformState::active_xr_plane`]
     /// and forwards the resulting hit as a runtime UI DOM pointer event.
     pub fn dispatch_xr_ray(
@@ -122,8 +176,11 @@ impl RuntimeSession {
             hovered,
             &mut self.sim.ui_runtime.feedback_queue,
         );
-        let (icon, custom_slot) =
-            resolve_runtime_cursor_icon(self.hud_overlay.unified_ui_mut().active_cursor());
+        let cursor_spec = self
+            .hud_overlay
+            .unified_ui()
+            .effective_cursor_spec(&self.core.world);
+        let (icon, custom_slot) = resolve_runtime_cursor_icon(&cursor_spec);
         if let Some(slot_id) = custom_slot {
             self.active_custom_cursor_slot = Some(slot_id);
         } else {
@@ -165,12 +222,22 @@ impl RuntimeSession {
         }
     }
 
-    /// Normalizes mouse wheel deltas into `InputManager`.
+    /// Normalizes mouse wheel deltas into `InputManager` and active Play `UiScrollView`s.
     pub(crate) fn handle_mouse_wheel_event(&mut self, delta: MouseScrollDelta) {
         let (dx, dy) = match delta {
             MouseScrollDelta::LineDelta(x, y) => (x, y),
             MouseScrollDelta::PixelDelta(pos) => (pos.x as f32 * 0.02, pos.y as f32 * 0.02),
         };
+        if !self.sim.state_manager.is_paused() {
+            let hovered = self.hud_overlay.unified_ui().hovered_entity();
+            ae_app::simulation_host::ui::apply_mouse_wheel_to_scrollviews(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                dx,
+                dy,
+                hovered,
+            );
+        }
         self.core.input.process_mouse_wheel(dx, dy);
     }
 

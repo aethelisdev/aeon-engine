@@ -24,7 +24,7 @@ use std::sync::Arc;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
+use winit::window::{Window, WindowAttributes, WindowId};
 
 /// Complete editor-free runtime game session composed from [`ae_app`] modular hosts.
 pub struct RuntimeSession {
@@ -35,8 +35,8 @@ pub struct RuntimeSession {
     pub(crate) hud_overlay: RuntimeHudOverlay,
     pub(crate) ui_platform: ae_app::UiPlatformServices,
     ui_a11y: ae_app::UiAccessibilityHost,
-    platform_state: crate::platform_bridge::RuntimePlatformState,
-    live_push_receiver: Option<crate::live_push::TcpLivePushReceiver>,
+    pub(crate) platform_state: crate::platform_bridge::RuntimePlatformState,
+    pub(crate) live_push_receiver: Option<crate::live_push::TcpLivePushReceiver>,
     pub(crate) world_info: LoadedRuntimeWorld,
     mouse_sensitivity: f32,
     start_instant: std::time::Instant,
@@ -214,55 +214,7 @@ impl RuntimeSession {
 
     /// Polls incoming `AETP` hot-reload packets and applies valid updates to the active world.
     pub fn poll_live_push(&mut self) -> usize {
-        let Some(receiver) = self.live_push_receiver.as_mut() else {
-            return 0;
-        };
-        if receiver.poll_incoming() == 0 {
-            return 0;
-        }
-        let mut applied = 0usize;
-        for payload in receiver.drain_payloads() {
-            match crate::live_push::apply_live_push_payload(
-                &mut self.core.world,
-                &mut self.sim.ui_runtime,
-                &payload,
-            ) {
-                Ok(out) => {
-                    applied += 1;
-                    log::info!(
-                        "AETP live-reload applied {:?} '{}' ({} update(s))",
-                        out.kind,
-                        out.virtual_path,
-                        out.updated_entities
-                    );
-                }
-                Err(err) => log::warn!("AETP live-reload rejected: {err}"),
-            }
-        }
-        applied
-    }
-
-    fn sync_platform_safe_area(&mut self) {
-        self.sim.ui_runtime.display = self.platform_state.display;
-        self.sim
-            .ui_runtime
-            .sync_split_and_safe_area_to_pass(self.hud_overlay.unified_ui_mut());
-    }
-
-    pub(crate) fn set_cursor_grab(&mut self, grabbed: bool) {
-        if self.is_cursor_grabbed == grabbed {
-            return;
-        }
-        let mode = if grabbed {
-            CursorGrabMode::Locked
-        } else {
-            CursorGrabMode::None
-        };
-        if self.window.set_cursor_grab(mode).is_err() && grabbed {
-            let _ = self.window.set_cursor_grab(CursorGrabMode::Confined);
-        }
-        self.window.set_cursor_visible(!grabbed);
-        self.is_cursor_grabbed = grabbed;
+        self.poll_live_push_inner()
     }
 
     fn step_frame(&mut self) {
@@ -323,6 +275,26 @@ impl RuntimeSession {
             self.core.input.active_device(),
             self.hud_overlay.unified_ui(),
         );
+        let focus_ent = self
+            .sim
+            .ui_runtime
+            .focus
+            .focused_entity(ae_ui::flow::LocalPlayerId(0));
+        let text_focus =
+            focus_ent.filter(|&e| self.core.world.has::<ae_plugin_api::UiTextInput>(e));
+        let focus_rect = text_focus
+            .and_then(|e| self.sim.ui_runtime.layout.get(e).map(|n| n.rect))
+            .unwrap_or_else(|| ae_plugin_api::UiRect::new(0.0, 0.0, 0.0, 0.0));
+        let was_kbd = self.platform_state.display.soft_keyboard_open;
+        let _ = self.platform_state.update_text_input_focus(
+            text_focus.is_some(),
+            focus_rect,
+            320.0,
+            12.0,
+        );
+        if was_kbd != self.platform_state.display.soft_keyboard_open {
+            self.sync_platform_safe_area();
+        }
         ae_app::simulation_host::ui::step_navigation_and_action_router(
             &mut self.core.world,
             &mut self.sim.ui_runtime,
@@ -445,6 +417,7 @@ impl RuntimeSession {
             .get::<ae_ui::core::UiAccessibilitySettings>()
             .copied()
             .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
+        self.sim.ui_runtime.reduce_motion = a11y_settings.reduce_motion;
         let _ = self
             .ui_a11y
             .sync_into_pass(a11y_settings, self.hud_overlay.unified_ui_mut());
@@ -499,20 +472,20 @@ impl RuntimeSession {
         if render_res.is_ok() {
             self.hud_overlay.unified_ui_mut().notify_submitted();
         }
-        for (ent, kind, _player) in self.hud_overlay.drain_pending_events() {
-            let name = match kind {
-                ae_ui::flow::UiEventKind::Click { .. } => "click",
-                ae_ui::flow::UiEventKind::PointerDown { .. } => "pointer_down",
-                ae_ui::flow::UiEventKind::PointerUp { .. } => "pointer_up",
-                _ => continue,
-            };
-            ae_app::simulation_host::ui::dispatch_ui_pointer_action(
-                &mut self.core.world,
-                &mut self.sim.ui_runtime,
-                ent.to_bits().get(),
-                name.to_owned(),
-            );
-        }
+        let scale = self.window.scale_factor().max(1e-4) as f32;
+        let ptr_pos = [
+            self.last_cursor_pos.0 as f32 / scale,
+            self.last_cursor_pos.1 as f32 / scale,
+        ];
+        let ui_events = self.hud_overlay.drain_pending_events();
+        let ui_hovers = self.hud_overlay.drain_hover_transitions();
+        ae_app::simulation_host::ui::process_pass_ui_events(
+            &mut self.core.world,
+            &mut self.sim.ui_runtime,
+            ui_events,
+            ui_hovers,
+            ptr_pos,
+        );
         drop(overlays);
 
         match pause_action {
@@ -605,7 +578,13 @@ impl ApplicationHandler for DesktopPlayerApp {
         };
         let window = Arc::new(win);
         match pollster::block_on(RuntimeSession::new(window, &self.args, self.embedded_pak)) {
-            Ok(session) => {
+            Ok(mut session) => {
+                #[cfg(target_os = "android")]
+                if let Some(ref android_app) = self.android_app {
+                    session.platform_state.sync_from_android_app(android_app);
+                    session.sync_platform_safe_area();
+                }
+                let _ = &mut session;
                 self.session = Some(session);
                 self.frame_pacer.reset();
             }
