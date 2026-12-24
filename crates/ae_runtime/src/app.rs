@@ -421,23 +421,14 @@ impl RuntimeSession {
             self.render.camera.build_view_projection_matrix().into(),
             ae_plugin_api::UiRect::new(0.0, 0.0, sz.width as f32 / sc, sz.height as f32 / sc),
         );
-        let a11y_settings = self
-            .core
-            .resources
-            .get::<ae_ui::core::UiAccessibilitySettings>()
-            .copied()
-            .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
-        self.sim.ui_runtime.reduce_motion = a11y_settings.reduce_motion;
-        let _ = self
-            .ui_a11y
-            .sync_into_pass(a11y_settings, self.hud_overlay.unified_ui_mut());
-        if let Some(update) = self.ui_a11y.take_tree_update() {
-            self.screen_reader.update_if_active(update);
-        }
-        let _ = self
-            .hud_overlay
-            .unified_ui_mut()
-            .flush_live_regions_to_tts(&mut self.os_tts);
+        crate::world_loader::sync_runtime_accessibility(
+            &mut self.core,
+            &mut self.sim,
+            &mut self.hud_overlay,
+            &mut self.ui_a11y,
+            &mut self.screen_reader,
+            &mut self.os_tts,
+        );
         if !self.render.asset_manager.texture_path_map.is_empty() {
             let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
             let _ = ae_app::sync_ui_textures_and_sprite_guids(

@@ -123,6 +123,37 @@ impl RuntimeLaunchArgs {
     }
 }
 
+/// Synchronizes accessibility settings, flushes live-region announcements directly into `os_tts`,
+/// publishes incremental `AccessKit` updates, and applies incoming assistive-technology actions.
+pub fn sync_runtime_accessibility(
+    core: &mut ae_app::CoreWorld,
+    sim: &mut ae_app::SimulationHost,
+    hud_overlay: &mut ae_ui::RuntimeHudOverlay,
+    ui_a11y: &mut ae_app::UiAccessibilityHost,
+    screen_reader: &mut ae_ui_platform_a11y::OsScreenReaderAdapter,
+    os_tts: &mut ae_ui_platform_a11y::OsTtsBackend,
+) {
+    let a11y_settings = core
+        .resources
+        .get::<ae_ui::core::UiAccessibilitySettings>()
+        .copied()
+        .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
+    sim.ui_runtime.reduce_motion = a11y_settings.reduce_motion;
+    let _ = ui_a11y.sync_into_pass(a11y_settings, hud_overlay.unified_ui_mut(), os_tts);
+    if let Some(update) = ui_a11y.take_tree_update() {
+        screen_reader.update_if_active(update);
+    }
+    let a11y_actions = screen_reader.drain_actions();
+    if !a11y_actions.is_empty() {
+        let _ = ae_app::apply_a11y_action_requests(
+            &mut core.world,
+            &mut sim.ui_runtime,
+            hud_overlay.unified_ui_mut(),
+            &a11y_actions,
+        );
+    }
+}
+
 /// Loads CPU alpha hit masks, UI VFS assets/manifests/overrides/WASM widgets, and registers
 /// any cooked static atlas onto `hud_overlay`.
 pub fn load_runtime_ui_vfs_metadata(
