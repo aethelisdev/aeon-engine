@@ -285,6 +285,45 @@ impl InputArbiter {
         {
             session.core.input.process_key_event(key, state);
             if session.window.mode == EngineMode::Play && state == ElementState::Pressed {
+                if session
+                    .sim
+                    .ui_runtime
+                    .interaction
+                    .active_text_entity
+                    .is_some()
+                {
+                    let mods = ae_app::simulation_host::ui::shortcut_modifiers_from_input(
+                        &session.core.input,
+                    );
+                    let ctrl_or_cmd = (mods.0
+                        & (ae_ui::core::UiShortcutModifiers::CTRL.0
+                            | ae_ui::core::UiShortcutModifiers::META.0))
+                        != 0;
+                    let shift = (mods.0 & ae_ui::core::UiShortcutModifiers::SHIFT.0) != 0;
+                    let text_cmd = ae_app::simulation_host::ui::map_key_to_text_command(
+                        key,
+                        shift,
+                        ctrl_or_cmd,
+                    )
+                    .or_else(|| {
+                        (!ctrl_or_cmd)
+                            .then_some(key_event.text.as_deref())
+                            .flatten()
+                            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+                            .map(|s| {
+                                ae_ui::core::text_edit::UiTextInputCommand::InsertText(s.to_owned())
+                            })
+                    });
+                    if let Some(cmd) = text_cmd {
+                        let _ = session.sim.ui_runtime.interaction.dispatch_text_command(
+                            &mut session.core.world,
+                            cmd,
+                            &mut session.ui_platform.clipboard,
+                            &mut session.sim.ui_runtime.feedback_queue,
+                        );
+                        return;
+                    }
+                }
                 let _ = session.sim.ui_runtime.dispatch_shortcut_key(
                     &mut session.core.world,
                     &session.runtime_ui_pass,

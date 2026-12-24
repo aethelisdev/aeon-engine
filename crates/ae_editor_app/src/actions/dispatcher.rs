@@ -52,14 +52,34 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
             .runtime_ui_pass
             .player_router_mut()
             .bind_keyboard_mouse(ae_ui::flow::LocalPlayerId(0));
-        if let Some(vfs) = engine.sim.streaming.as_ref().map(|s| s.vfs().as_ref()) {
-            let report =
-                ae_app::load_hit_masks_from_vfs(vfs, engine.runtime_ui_pass.alpha_masks_mut());
+        if let Some(vfs) = engine
+            .sim
+            .streaming
+            .as_ref()
+            .map(|s| std::sync::Arc::clone(s.vfs()))
+        {
+            let report = ae_app::load_hit_masks_from_vfs(
+                vfs.as_ref(),
+                engine.runtime_ui_pass.alpha_masks_mut(),
+            );
             if report.loaded > 0 || report.failed > 0 {
                 log::info!(
                     "Loaded {} Play UI alpha hit mask(s) from VFS ({} failed)",
                     report.loaded,
                     report.failed
+                );
+            }
+            let ov_count = ae_app::load_locale_asset_overrides_from_vfs(
+                vfs.as_ref(),
+                engine.sim.ui_runtime.localization.asset_overrides_mut(),
+            );
+            if ov_count > 0 {
+                let swapped = ae_app::simulation_host::ui::apply_locale_asset_overrides_to_world(
+                    &mut engine.core.world,
+                    &mut engine.sim.ui_runtime,
+                );
+                log::info!(
+                    "Loaded {ov_count} Play locale asset override(s) from VFS ({swapped} image(s) updated)"
                 );
             }
         }

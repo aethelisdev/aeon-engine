@@ -148,7 +148,12 @@ pub(crate) fn expected_asset_kind(kind: UiDesignerAssetKind) -> Option<ae_plugin
     match kind {
         UiDesignerAssetKind::Template => Some(ae_plugin_api::UiAssetKind::Template),
         UiDesignerAssetKind::Flow => Some(ae_plugin_api::UiAssetKind::Flow),
-        _ => None,
+        UiDesignerAssetKind::Anim => Some(ae_plugin_api::UiAssetKind::Animation),
+        UiDesignerAssetKind::ActionGraph => Some(ae_plugin_api::UiAssetKind::ActionGraph),
+        UiDesignerAssetKind::Theme => Some(ae_plugin_api::UiAssetKind::Theme),
+        UiDesignerAssetKind::Style => Some(ae_plugin_api::UiAssetKind::Style),
+        UiDesignerAssetKind::Locale => Some(ae_plugin_api::UiAssetKind::Localization),
+        UiDesignerAssetKind::StateMachine => None,
     }
 }
 
@@ -271,7 +276,10 @@ pub(crate) fn apply_anim_preview_with_undo(engine: &mut EditorSession) -> usize 
         .ui
         .ui_designer_state
         .anim_editor
-        .apply_preview_to_world(&mut engine.core.world);
+        .apply_preview_to_world_with_registry(
+            &mut engine.core.world,
+            ae_ui::default_ui_widget_registry(),
+        );
     if updated == 0 {
         return 0;
     }
@@ -327,11 +335,17 @@ pub(crate) fn step_ui_anim_preview(engine: &mut EditorSession, dt_sec: f32) {
         return;
     }
     engine.ui.ui_designer_state.anim_editor.step_preview(dt_sec);
+    if let Some(sm) = engine.ui.ui_designer_state.compiled_state_machine.as_mut() {
+        let _ = sm.step(dt_sec, false);
+    }
     engine
         .ui
         .ui_designer_state
         .anim_editor
-        .apply_preview_to_world(&mut engine.core.world);
+        .apply_preview_to_world_with_registry(
+            &mut engine.core.world,
+            ae_ui::default_ui_widget_registry(),
+        );
     engine.ui.tag_panel_redraw(PanelId::UiDesigner);
 }
 

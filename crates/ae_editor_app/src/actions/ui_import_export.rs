@@ -174,6 +174,52 @@ pub(crate) fn spawn_ui_tree_into_world(world: &mut World, tree: &UiTreeAsset) ->
     spawned
 }
 
+fn materialize_psd_bitmaps(
+    psd: &ae_assets::ImportedPsdTree,
+    source_path: &Path,
+) -> Result<(usize, usize), String> {
+    let parent_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = source_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(sanitize_file_stem)
+        .unwrap_or_else(|| "imported_psd".to_owned());
+    let mut name_by_guid: BTreeMap<EntityGuid, String> = BTreeMap::new();
+    for node in &psd.tree.nodes {
+        name_by_guid.insert(node.guid, sanitize_file_stem(&node.name));
+    }
+    let mut saved_layers = 0usize;
+    for (guid, pixels) in &psd.layer_pixels {
+        let Some(img) =
+            image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.rgba.clone())
+        else {
+            continue;
+        };
+        let layer_tag = name_by_guid
+            .get(guid)
+            .map(String::as_str)
+            .unwrap_or("layer");
+        let file = parent_dir.join(format!("{stem}_{layer_tag}.png"));
+        img.save(&file).map_err(|e| e.to_string())?;
+        saved_layers += 1;
+    }
+    let mut saved_masks = 0usize;
+    for (guid, mask) in &psd.mask_bitmaps {
+        let Some(img) = image::GrayImage::from_raw(mask.width, mask.height, mask.alpha.clone())
+        else {
+            continue;
+        };
+        let layer_tag = name_by_guid
+            .get(guid)
+            .map(String::as_str)
+            .unwrap_or("layer");
+        let file = parent_dir.join(format!("{stem}_{layer_tag}_mask.png"));
+        img.save(&file).map_err(|e| e.to_string())?;
+        saved_masks += 1;
+    }
+    Ok((saved_layers, saved_masks))
+}
+
 fn spawn_and_save_ui_tree(
     engine: &mut EditorSession,
     tree: &UiTreeAsset,
@@ -235,13 +281,14 @@ pub(crate) fn import_ui_asset_from_path(
         UiAssetImportKind::Psd => {
             let psd = import_psd_file(path)?;
             let (spawned_count, out_path) = spawn_and_save_ui_tree(engine, &psd.tree, path, None)?;
+            let (saved_layers, saved_masks) = materialize_psd_bitmaps(&psd, path)?;
             Ok(format!(
-                "Imported PSD '{}' -> {} ({} node(s), {} px layer(s), {} mask(s), {} warning(s))",
+                "Imported PSD '{}' -> {} ({} node(s), {} layer PNG(s), {} mask PNG(s), {} warning(s))",
                 path.display(),
                 out_path.display(),
                 spawned_count,
-                psd.layer_pixels.len(),
-                psd.mask_count,
+                saved_layers,
+                saved_masks,
                 psd.warnings.len()
             ))
         }
