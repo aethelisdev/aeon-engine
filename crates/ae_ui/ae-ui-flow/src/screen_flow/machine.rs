@@ -678,6 +678,57 @@ impl UiScreenFlowController {
         }
     }
 
+    /// Synchronizes ECS `UiElement::visible` flags across mapped screen root entities so only
+    /// active/visible screens on the flow stack stay visible during transitions.
+    ///
+    /// Returns the number of entities whose visibility changed.
+    pub fn sync_screen_visibility(
+        &self,
+        world: &mut ae_ecs::World,
+        screen_roots: &std::collections::BTreeMap<String, ae_ecs::Entity>,
+    ) -> usize {
+        let mut changed = 0usize;
+        for (screen_id, &ent) in screen_roots {
+            if !world.contains(ent) {
+                continue;
+            }
+            let in_transition = self
+                .active_transition
+                .as_ref()
+                .is_some_and(|t| match &t.kind {
+                    FlowTransitionKind::Push {
+                        entering,
+                        exiting_below,
+                    } => {
+                        entering == screen_id
+                            || exiting_below.as_deref() == Some(screen_id.as_str())
+                    }
+                    FlowTransitionKind::Pop {
+                        exiting,
+                        revealing_below,
+                    } => {
+                        exiting == screen_id
+                            || revealing_below.as_deref() == Some(screen_id.as_str())
+                    }
+                    FlowTransitionKind::Replace { exiting, entering } => {
+                        entering == screen_id || exiting.as_deref() == Some(screen_id.as_str())
+                    }
+                });
+            let visible =
+                self.stack.iter().any(|entry| entry.screen_id == *screen_id) || in_transition;
+            if world
+                .inspect::<ae_plugin_api::UiElement, _>(ent, |el| el.visible != visible)
+                .unwrap_or(false)
+                && world
+                    .mutate::<ae_plugin_api::UiElement, _>(ent, |el| el.visible = visible)
+                    .is_ok()
+            {
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     fn emit_deactivated_and_unload(&mut self, screen_id: &str) {
         self.pending_events
             .push(UiScreenLifecycleEvent::Deactivated {
