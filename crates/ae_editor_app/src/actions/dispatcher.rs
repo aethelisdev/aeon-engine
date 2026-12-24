@@ -467,6 +467,13 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             engine.ui.refresh_selection_panels();
             (false, false)
         }
+        EngineUiAction::SelectEntityRange { ordered, target } => {
+            engine.scripting.close_script_data_inspector();
+            engine.scripting.invalidate_inspector_cache();
+            engine.editor.select_range(&ordered, target);
+            engine.ui.refresh_selection_panels();
+            (false, false)
+        }
         EngineUiAction::DeleteSelected => {
             ae_editor::actions::delete_selected(&mut engine.core.world, &mut engine.editor);
             (true, true)
