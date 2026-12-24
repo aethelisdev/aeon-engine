@@ -7,15 +7,19 @@
 
 use crate::session::EditorSession;
 use ae_assets::{
-    LocaleExchangeFormat, export_locale_csv, export_locale_po, export_locale_xliff,
+    LocaleExchangeFormat, UiTreeAsset, export_locale_csv, export_locale_po, export_locale_xliff,
     import_locale_csv, import_locale_po, import_locale_xliff, import_psd_file, import_svg_file,
     import_vector_design_file, import_vector_keyframes_json, import_vector_state_machine_bytes,
-    scan_ui_asset_usage_graph,
+    save_ui_tree, scan_ui_asset_usage_graph,
 };
+use ae_ecs::{Entity, World};
 use ae_editor_ui::ui::{PanelId, UiAssetImportKind};
-use ae_plugin_api::{Name, UiAnchor, UiElement};
+use ae_plugin_api::{
+    EntityGuid, Name, Parent, UiAnchor, UiButton, UiElement, UiImage, UiMask, UiPanel, UiText,
+};
 use ae_uidesign::UiUsageScanSummary;
 use irisui::prelude::Color;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const STATUS_OK: Color = Color::rgb(70.0 / 255.0, 190.0 / 255.0, 120.0 / 255.0);
@@ -92,6 +96,109 @@ fn pick_locale_load_path(format: LocaleExchangeFormat) -> Option<PathBuf> {
     }
 }
 
+fn sanitize_file_stem(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() {
+        "imported_ui".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn ensure_tree_node_component(world: &mut World, entity: Entity, comp_name: &str) {
+    match comp_name {
+        "UiPanel" if world.get_copied::<UiPanel>(entity).is_err() => {
+            let _ = world.insert_one(entity, UiPanel::default());
+        }
+        "UiText" if world.inspect::<UiText, ()>(entity, |_| ()).is_err() => {
+            let _ = world.insert_one(entity, UiText::default());
+        }
+        "UiButton" if world.inspect::<UiButton, ()>(entity, |_| ()).is_err() => {
+            let _ = world.insert_one(entity, UiButton::default());
+        }
+        "UiImage" if world.inspect::<UiImage, ()>(entity, |_| ()).is_err() => {
+            let _ = world.insert_one(entity, UiImage::default());
+        }
+        "UiMask" if world.inspect::<UiMask, ()>(entity, |_| ()).is_err() => {
+            let _ = world.insert_one(entity, UiMask::default());
+        }
+        _ => {}
+    }
+}
+
+/// Spawns every node in `tree` into `world` preserving hierarchy, `EntityGuid`, `UiSlot`, and
+/// reflected widget properties. Returns all newly spawned entities in deterministic order.
+pub(crate) fn spawn_ui_tree_into_world(world: &mut World, tree: &UiTreeAsset) -> Vec<Entity> {
+    let registry = ae_ui::default_ui_widget_registry();
+    let mut guid_to_entity: BTreeMap<EntityGuid, Entity> = BTreeMap::new();
+    let mut spawned = Vec::with_capacity(tree.nodes.len());
+
+    for node in &tree.nodes {
+        let unique_name = ae_scene::resolve_unique_entity_name(world, &node.name);
+        let ent = world.spawn((
+            UiElement::default(),
+            EntityGuid(node.guid.0),
+            Name(unique_name),
+        ));
+        if let Some(slot) = &node.slot {
+            let _ = world.insert_one(ent, slot.clone());
+        }
+        for (comp_name, props) in &node.components {
+            ensure_tree_node_component(world, ent, comp_name);
+            for (prop_name, prop_val) in props {
+                let _ = registry.set_prop(world, ent, comp_name, prop_name, prop_val.clone());
+            }
+        }
+        guid_to_entity.insert(node.guid, ent);
+        spawned.push(ent);
+    }
+
+    for node in &tree.nodes {
+        if let (Some(&child), Some(parent_guid)) =
+            (guid_to_entity.get(&node.guid), node.parent_guid)
+            && let Some(&parent) = guid_to_entity.get(&parent_guid)
+        {
+            let _ = world.insert_one(child, Parent(parent));
+        }
+    }
+    spawned
+}
+
+fn spawn_and_save_ui_tree(
+    engine: &mut EditorSession,
+    tree: &UiTreeAsset,
+    source_path: &Path,
+    suffix: Option<&str>,
+) -> Result<(usize, PathBuf), String> {
+    let parent_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = source_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(sanitize_file_stem)
+        .unwrap_or_else(|| "imported_ui".to_owned());
+    let file_name = match suffix {
+        Some(tag) => format!("{stem}_{}.aeuitree", sanitize_file_stem(tag)),
+        None => format!("{stem}.aeuitree"),
+    };
+    let out_path = parent_dir.join(file_name);
+    save_ui_tree(&out_path, tree)?;
+    let spawned = spawn_ui_tree_into_world(&mut engine.core.world, tree);
+    for &ent in &spawned {
+        ae_editor::actions::record_spawn(&engine.core.world, &mut engine.editor, ent);
+    }
+    Ok((spawned.len(), out_path))
+}
+
 /// Imports an external UI asset from `path` directly into the active editor world or designer.
 pub(crate) fn import_ui_asset_from_path(
     engine: &mut EditorSession,
@@ -111,19 +218,31 @@ pub(crate) fn import_ui_asset_from_path(
                     .template_catalog
                     .add_template(tpl);
             }
+            let mut spawned_total = 0usize;
+            for tree in &bundle.trees {
+                let suffix = (bundle.trees.len() > 1).then_some(tree.name.as_str());
+                let (count, _out) = spawn_and_save_ui_tree(engine, tree, path, suffix)?;
+                spawned_total += count;
+            }
             Ok(format!(
-                "Imported UI design '{}' ({} tree(s), {} template(s))",
+                "Imported UI design '{}' ({} tree(s), {} node(s), {} template(s))",
                 engine.ui.ui_designer_state.theme_loc_editor.theme.theme_id,
                 bundle.trees.len(),
+                spawned_total,
                 tpl_count
             ))
         }
         UiAssetImportKind::Psd => {
             let psd = import_psd_file(path)?;
+            let (spawned_count, out_path) = spawn_and_save_ui_tree(engine, &psd.tree, path, None)?;
             Ok(format!(
-                "Imported PSD '{}' ({} node(s))",
+                "Imported PSD '{}' -> {} ({} node(s), {} px layer(s), {} mask(s), {} warning(s))",
                 path.display(),
-                psd.tree.nodes.len()
+                out_path.display(),
+                spawned_count,
+                psd.layer_pixels.len(),
+                psd.mask_count,
+                psd.warnings.len()
             ))
         }
         UiAssetImportKind::Svg => {
@@ -299,7 +418,7 @@ fn collect_ui_text_docs(dir: &Path, out: &mut Vec<(String, String)>) {
     }
 }
 
-/// Scans UI assets under `root` and returns a compact [`UiUsageScanSummary`].
+/// Scans UI assets under `root` and returns a detailed [`UiUsageScanSummary`].
 pub(crate) fn scan_ui_asset_summary_under(root: &Path) -> UiUsageScanSummary {
     let mut docs = Vec::new();
     collect_ui_text_docs(root, &mut docs);
@@ -308,30 +427,37 @@ pub(crate) fn scan_ui_asset_summary_under(root: &Path) -> UiUsageScanSummary {
         .map(|(name, body)| (name.as_str(), body.as_str()))
         .collect();
     let graph = scan_ui_asset_usage_graph(&borrowed);
-    let edge_count: usize = graph.references.values().map(Vec::len).sum();
-    let orphan_count = graph
+    let mut edges: Vec<(String, String)> = graph
+        .references
+        .iter()
+        .flat_map(|(src, targets)| targets.iter().map(move |dst| (src.clone(), dst.clone())))
+        .collect();
+    edges.sort();
+    let mut orphans: Vec<String> = graph
         .references
         .keys()
         .filter(|name| graph.dependents.get(*name).is_none_or(Vec::is_empty))
-        .count();
+        .cloned()
+        .collect();
+    orphans.sort();
     UiUsageScanSummary {
         doc_count: docs.len(),
-        edge_count,
-        orphan_count,
+        edge_count: edges.len(),
+        orphan_count: orphans.len(),
+        edges,
+        orphans,
     }
 }
 
 pub(crate) fn handle_scan_ui_asset_usage(engine: &mut EditorSession) -> (bool, bool) {
     let root = engine.ui.asset_browser.current_folder.clone();
     let summary = scan_ui_asset_summary_under(&root);
-    engine.ui.ui_designer_state.usage_scan_summary = Some(summary);
-    engine.ui.set_status_message(
-        format!(
-            "UI Ref Scan: {} doc(s), {} ref(s), {} orphan(s)",
-            summary.doc_count, summary.edge_count, summary.orphan_count
-        ),
-        STATUS_OK,
+    let msg = format!(
+        "UI Ref Scan: {} doc(s), {} ref(s), {} orphan(s)",
+        summary.doc_count, summary.edge_count, summary.orphan_count
     );
+    engine.ui.ui_designer_state.usage_scan_summary = Some(summary);
+    engine.ui.set_status_message(msg, STATUS_OK);
     engine.ui.tag_panel_redraw(PanelId::UiDesigner);
     (false, false)
 }
@@ -392,10 +518,51 @@ mod tests {
         let summary = scan_ui_asset_summary_under(&dir);
         assert_eq!(summary.doc_count, 2);
         assert!(summary.orphan_count <= 2);
+        assert_eq!(summary.edges.len(), summary.edge_count);
+        assert_eq!(summary.orphans.len(), summary.orphan_count);
 
         // Negative case: nonexistent folder yields empty summary safely.
         let empty = scan_ui_asset_summary_under(&dir.join("does_not_exist"));
         assert_eq!(empty.doc_count, 0);
+        assert!(empty.edges.is_empty());
+        assert!(empty.orphans.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_spawn_ui_tree_into_world_preserves_hierarchy_and_props() {
+        use ae_plugin_api::AssetGuid;
+        use ae_ui::core::reflection::UiPropertyValue;
+        use ae_ui::reactive::template::UiTemplateNodeSnapshot;
+
+        let root_guid = EntityGuid(0x101);
+        let child_guid = EntityGuid(0x102);
+        let root_node = UiTemplateNodeSnapshot::new(root_guid, None, "RootPanel");
+        let mut child_node = UiTemplateNodeSnapshot::new(child_guid, Some(root_guid), "Title");
+        child_node.set_component_prop(
+            "UiText",
+            "text",
+            UiPropertyValue::Text("Imported".to_owned()),
+        );
+        let tree = UiTreeAsset::new(
+            AssetGuid(0x909),
+            "hud",
+            root_guid,
+            vec![root_node, child_node],
+        );
+
+        let mut world = World::new();
+        let spawned = spawn_ui_tree_into_world(&mut world, &tree);
+        assert_eq!(spawned.len(), 2);
+        let root_ent = spawned[0];
+        let child_ent = spawned[1];
+        assert_eq!(
+            world.get_copied::<Parent>(child_ent).expect("Parent").0,
+            root_ent
+        );
+        assert_eq!(
+            world.get_cloned::<UiText>(child_ent).expect("UiText").text,
+            "Imported"
+        );
     }
 }

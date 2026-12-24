@@ -135,6 +135,13 @@ pub fn import_and_spawn_path(engine: &mut EditorSession, path: PathBuf, spawn_po
                 &path,
             );
         }
+        ImportAssetKind::UiVectorAnimJson => {
+            super::ui_import_export::handle_import_path(
+                engine,
+                ae_editor_ui::ui::UiAssetImportKind::VectorAnimJson,
+                &path,
+            );
+        }
         ImportAssetKind::UiPsd => {
             super::ui_import_export::handle_import_path(
                 engine,
