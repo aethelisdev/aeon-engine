@@ -407,6 +407,21 @@ impl EditorSession {
                             runtime_ui_pass.sync_debugger_into(dbg);
                         }
                     }
+                } else if dbg_enabled
+                    && *mode == EngineMode::Edit
+                    && let Some(vp_px) = vp_logical_size
+                {
+                    let scale = ui.scale_factor().max(1e-4);
+                    runtime_ui_pass.capture_edit_mode_diagnostics(
+                        world,
+                        [vp_px[0] as f32 / scale, vp_px[1] as f32 / scale],
+                        scale,
+                        ui_style_engine,
+                        ui_binding_diags,
+                    );
+                    if let Some(dbg) = ui.ui_designer_debugger_mut() {
+                        runtime_ui_pass.sync_debugger_into(dbg);
+                    }
                 }
                 let viewport_rect = ui.render(ae_editor_ui::ui::EditorUiRenderParams {
                     device,

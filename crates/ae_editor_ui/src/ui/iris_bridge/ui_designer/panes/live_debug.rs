@@ -316,6 +316,28 @@ fn emit_top_cost_row(
     });
 }
 
+fn emit_budget_warnings(scroll: &mut UiScope<'_>, debugger: &UiDebuggerState) {
+    section_title(scroll, "UiDbgBudgetHdr", "GPU BUDGET WARNINGS");
+    scroll.when(debugger.budget_warnings.is_empty(), |s| {
+        label_text(
+            s,
+            "UiDbgBudgetOk",
+            "Within budget.",
+            10.0,
+            Color::rgba(0.45, 0.86, 0.62, 0.92),
+        );
+    });
+    debugger.budget_warnings.iter().for_each(|msg| {
+        label_text(
+            scroll,
+            "UiDbgBudgetWarn",
+            msg.as_str(),
+            9.5,
+            Color::rgba(0.96, 0.64, 0.24, 0.95),
+        );
+    });
+}
+
 fn emit_debug_scroll_body(
     scroll: &mut UiScope<'_>,
     selected: &[ae_ecs::Entity],
@@ -371,6 +393,8 @@ fn emit_debug_scroll_body(
         9.5,
         Color::rgba(0.68, 0.82, 0.96, 0.95),
     );
+    scroll.divider_themed();
+    emit_budget_warnings(scroll, debugger);
     scroll.divider_themed();
     section_title(scroll, "UiDbgTopHdr", "TOP WIDGET CPU");
     debugger
