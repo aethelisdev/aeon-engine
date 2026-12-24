@@ -22,6 +22,105 @@ use ae_ui::flow::{
 
 const MAX_LOCAL_PLAYERS: usize = 4;
 
+const PLAYER_CONFIRM_ACTIONS: [&[&str]; MAX_LOCAL_PLAYERS] = [
+    &["UiConfirm", "ui_confirm"],
+    &["UiConfirm_P1", "ui_confirm_p1"],
+    &["UiConfirm_P2", "ui_confirm_p2"],
+    &["UiConfirm_P3", "ui_confirm_p3"],
+];
+const PLAYER_HOLD_ACTIONS: [&[&str]; MAX_LOCAL_PLAYERS] = [
+    &["UiHoldConfirm", "ui_hold_confirm"],
+    &["UiHoldConfirm_P1", "ui_hold_confirm_p1"],
+    &["UiHoldConfirm_P2", "ui_hold_confirm_p2"],
+    &["UiHoldConfirm_P3", "ui_hold_confirm_p3"],
+];
+const PLAYER_LEFT_ACTIONS: [&[&str]; MAX_LOCAL_PLAYERS] = [
+    &["UiLeft", "ui_left"],
+    &["UiLeft_P1", "ui_left_p1"],
+    &["UiLeft_P2", "ui_left_p2"],
+    &["UiLeft_P3", "ui_left_p3"],
+];
+const PLAYER_RIGHT_ACTIONS: [&[&str]; MAX_LOCAL_PLAYERS] = [
+    &["UiRight", "ui_right"],
+    &["UiRight_P1", "ui_right_p1"],
+    &["UiRight_P2", "ui_right_p2"],
+    &["UiRight_P3", "ui_right_p3"],
+];
+
+fn any_action_pressed(input: &InputManager, names: &[&str]) -> bool {
+    names.iter().any(|name| input.is_action_pressed(name))
+}
+
+fn any_action_just_pressed(input: &InputManager, names: &[&str]) -> bool {
+    names.iter().any(|name| input.is_action_just_pressed(name))
+}
+
+/// Resolves per-player `(confirm_just_pressed, hold_pressed, step_left_just_pressed,
+/// step_right_just_pressed)` input flags. Player slot `0` additionally accepts desktop keyboard
+/// `Enter`, `ArrowLeft`, and `ArrowRight` keys.
+fn player_action_flags(input: &InputManager, player_idx: u8) -> (bool, bool, bool, bool) {
+    let slot = usize::from(player_idx).min(MAX_LOCAL_PLAYERS - 1);
+    let is_primary = player_idx == 0;
+    let confirm = (is_primary && input.is_key_just_pressed(KeyCode::Enter))
+        || any_action_just_pressed(input, PLAYER_CONFIRM_ACTIONS[slot]);
+    let hold = any_action_pressed(input, PLAYER_HOLD_ACTIONS[slot]);
+    let step_left = (is_primary && input.is_key_just_pressed(KeyCode::ArrowLeft))
+        || any_action_just_pressed(input, PLAYER_LEFT_ACTIONS[slot]);
+    let step_right = (is_primary && input.is_key_just_pressed(KeyCode::ArrowRight))
+        || any_action_just_pressed(input, PLAYER_RIGHT_ACTIONS[slot]);
+    (confirm, hold, step_left, step_right)
+}
+
+/// Resolves a display label for row `idx` of virtual list `list_ent` from its bound
+/// [`ae_ui::reactive::UiObservableCollection`] without field-name heuristics. Prefers the first
+/// non-empty text field in deterministic map order, falls back to scalar fields, and finally
+/// returns the plain numeric index when no collection binding or item exists.
+fn resolve_virtual_list_item_label(
+    bindings: &ae_ui::reactive::UiBindingEngine,
+    list_ent: ae_ecs::Entity,
+    idx: usize,
+) -> String {
+    use ae_ui::core::reflection::UiPropertyValue;
+    use ae_ui::reactive::UiBindingTarget;
+
+    for binding in bindings.bindings() {
+        if !binding.enabled {
+            continue;
+        }
+        let UiBindingTarget::VirtualListCollection { entity } = binding.target else {
+            continue;
+        };
+        if entity != list_ent {
+            continue;
+        }
+        let Some(vm) = bindings.view_model(&binding.view_model) else {
+            continue;
+        };
+        let Ok(collection) = vm.resolve_collection(&binding.source_path) else {
+            continue;
+        };
+        let Some(item) = collection.get(idx) else {
+            continue;
+        };
+        if let Some(text) = item.fields.values().find_map(|val| match val {
+            UiPropertyValue::Text(s) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        }) {
+            return text;
+        }
+        if let Some(scalar) = item.fields.values().find_map(|val| match val {
+            UiPropertyValue::Int(v) => Some(v.to_string()),
+            UiPropertyValue::Float(v) => Some(v.to_string()),
+            UiPropertyValue::Bool(v) => Some(v.to_string()),
+            UiPropertyValue::Enum { name, .. } if !name.is_empty() => Some(name.clone()),
+            _ => None,
+        }) {
+            return scalar;
+        }
+    }
+    idx.to_string()
+}
+
 /// Polls directional arrows, `Tab`/`Shift+Tab`, virtual cursor analog stepping, and
 /// [`UiActionRouter`](ae_ui::flow::UiActionRouter) for active Play UI navigation, synchronizing
 /// updated player focus (`0..4`) back into `pass`.
@@ -35,9 +134,13 @@ pub fn step_navigation_and_action_router(
     if runtime.layout.is_empty() {
         runtime.ensure_layout_solved(world);
     }
-    if runtime.focus.focused_entity(LocalPlayerId(0)).is_some()
-        || !runtime.layers.layers().is_empty()
-    {
+    let any_player_focused = (0..MAX_LOCAL_PLAYERS).any(|idx| {
+        runtime
+            .focus
+            .focused_entity(LocalPlayerId(idx as u8))
+            .is_some()
+    });
+    if any_player_focused || !runtime.layers.layers().is_empty() {
         runtime
             .interaction
             .action_router
@@ -109,7 +212,7 @@ pub fn step_navigation_and_action_router(
                     let _ = ae_ui::widgets::sync_virtual_list_pool(
                         world,
                         list_ent,
-                        |idx| format!("Item {idx}"),
+                        |idx| resolve_virtual_list_item_label(&runtime.bindings, list_ent, idx),
                         Some(&mut runtime.dirty_tracker),
                     );
                 }
@@ -285,9 +388,8 @@ pub fn sync_action_router_and_holds(
     for player_idx in 0..4u8 {
         let player = LocalPlayerId(player_idx);
         let focused = runtime.focus.focused_entity(player);
-        let hold_held = (input.is_action_pressed("UiHoldConfirm")
-            || input.is_action_pressed("ui_hold_confirm"))
-            && player_idx == 0;
+        let (confirm_pressed, hold_held, step_left, step_right) =
+            player_action_flags(input, player_idx);
         if let HoldToConfirmPhase::Completed = runtime.interaction.hold_tracker.step(
             player,
             focused,
@@ -318,46 +420,41 @@ pub fn sync_action_router_and_holds(
         let Some(target) = target_opt else {
             continue;
         };
-        if player_idx == 0 {
-            let confirm = input.is_key_just_pressed(KeyCode::Enter)
-                || input.is_action_just_pressed("UiConfirm")
-                || input.is_action_just_pressed("ui_confirm");
-            if confirm
-                && matches!(
-                    runtime
-                        .interaction
-                        .action_router
-                        .route_action(player, &UiLogicalAction::Confirm),
-                    UiActionRoutingOutcome::Handled { .. }
-                )
-            {
-                activate_widget_entity(world, runtime, target, player_idx);
-            }
-            let step_delta = if input.is_key_just_pressed(KeyCode::ArrowRight)
-                && matches!(
-                    runtime
-                        .interaction
-                        .action_router
-                        .route_action(player, &UiLogicalAction::NavRight),
-                    UiActionRoutingOutcome::Handled { .. }
-                ) {
-                1
-            } else if input.is_key_just_pressed(KeyCode::ArrowLeft)
-                && matches!(
-                    runtime
-                        .interaction
-                        .action_router
-                        .route_action(player, &UiLogicalAction::NavLeft),
-                    UiActionRoutingOutcome::Handled { .. }
-                )
-            {
-                -1
-            } else {
-                0
-            };
-            if step_delta != 0 {
-                let _ = adjust_widget_step(world, runtime, target, step_delta, player_idx);
-            }
+        if confirm_pressed
+            && matches!(
+                runtime
+                    .interaction
+                    .action_router
+                    .route_action(player, &UiLogicalAction::Confirm),
+                UiActionRoutingOutcome::Handled { .. }
+            )
+        {
+            activate_widget_entity(world, runtime, target, player_idx);
+        }
+        let step_delta = if step_right
+            && matches!(
+                runtime
+                    .interaction
+                    .action_router
+                    .route_action(player, &UiLogicalAction::NavRight),
+                UiActionRoutingOutcome::Handled { .. }
+            ) {
+            1
+        } else if step_left
+            && matches!(
+                runtime
+                    .interaction
+                    .action_router
+                    .route_action(player, &UiLogicalAction::NavLeft),
+                UiActionRoutingOutcome::Handled { .. }
+            )
+        {
+            -1
+        } else {
+            0
+        };
+        if step_delta != 0 {
+            let _ = adjust_widget_step(world, runtime, target, step_delta, player_idx);
         }
     }
 
@@ -532,5 +629,162 @@ mod tests {
         step_navigation_and_action_router(&mut world, &mut runtime, &mut pass, &shift_tab, 0.016);
         assert_eq!(pass.switch_access_active_entity(), Some(btn_a));
         assert_eq!(runtime.focus.focused_entity(LocalPlayerId(0)), Some(btn_a));
+    }
+
+    #[test]
+    fn player_two_confirm_and_step_delta_operate_on_secondary_player_focus() {
+        let Some((device, queue)) = crate::ui_a11y::tests::try_headless_gpu() else {
+            return;
+        };
+        let mut pass = ae_ui::UnifiedRuntimeUiPass::new(&device, &queue);
+        let mut world = World::new();
+        let mut runtime = UiRuntimeState::new();
+
+        let p2_canvas = world.spawn((
+            UiCanvas {
+                player_index: Some(1),
+                ..UiCanvas::default()
+            },
+            UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+        ));
+        let p2_checkbox = world.spawn((
+            Parent(p2_canvas),
+            UiElement::new(UiAnchor::TopLeft, [8.0, 8.0], [120.0, 24.0]),
+            ae_plugin_api::UiCheckbox {
+                is_checked: false,
+                label: "Ready".to_owned(),
+                box_color: [0.2, 0.2, 0.2, 1.0],
+                check_color: [0.2, 0.8, 0.4, 1.0],
+                is_enabled: true,
+            },
+        ));
+        let p2_slider = world.spawn((
+            Parent(p2_canvas),
+            UiElement::new(UiAnchor::TopLeft, [8.0, 40.0], [120.0, 24.0]),
+            ae_plugin_api::UiSlider {
+                min: 0.0,
+                max: 10.0,
+                value: 3.0,
+                track_color: [0.2, 0.2, 0.2, 1.0],
+                thumb_color: [0.9, 0.9, 0.9, 1.0],
+                step: Some(1.0),
+                is_enabled: true,
+            },
+        ));
+        runtime.ensure_layout_solved(&world);
+
+        // Player 2 toggles their focused checkbox using slot-1 confirm action.
+        let _ = runtime.focus.set_focus(
+            LocalPlayerId(1),
+            Some(p2_checkbox),
+            &world,
+            &runtime.layout,
+            &runtime.layers,
+        );
+        let mut confirm_input = InputManager::new();
+        confirm_input
+            .action_map
+            .bind_action("UiConfirm_P1", KeyCode::KeyJ);
+        confirm_input.process_key_event(KeyCode::KeyJ, ElementState::Pressed);
+        step_navigation_and_action_router(
+            &mut world,
+            &mut runtime,
+            &mut pass,
+            &confirm_input,
+            0.016,
+        );
+        assert!(
+            world
+                .inspect::<ae_plugin_api::UiCheckbox, _>(p2_checkbox, |c| c.is_checked)
+                .unwrap_or(false)
+        );
+
+        // Player 2 steps their focused slider right using slot-1 right action.
+        let _ = runtime.focus.set_focus(
+            LocalPlayerId(1),
+            Some(p2_slider),
+            &world,
+            &runtime.layout,
+            &runtime.layers,
+        );
+        let mut right_input = InputManager::new();
+        right_input
+            .action_map
+            .bind_action("UiRight_P1", KeyCode::KeyL);
+        right_input.process_key_event(KeyCode::KeyL, ElementState::Pressed);
+        step_navigation_and_action_router(&mut world, &mut runtime, &mut pass, &right_input, 0.016);
+        let after_p2_step = world
+            .inspect::<ae_plugin_api::UiSlider, _>(p2_slider, |s| s.value)
+            .unwrap_or(0.0);
+        assert!((after_p2_step - 4.0).abs() < 1e-4);
+
+        // Negative: Player 3 input must not mutate Player 2's focused slider.
+        let mut p3_left_input = InputManager::new();
+        p3_left_input
+            .action_map
+            .bind_action("UiLeft_P2", KeyCode::KeyU);
+        p3_left_input.process_key_event(KeyCode::KeyU, ElementState::Pressed);
+        step_navigation_and_action_router(
+            &mut world,
+            &mut runtime,
+            &mut pass,
+            &p3_left_input,
+            0.016,
+        );
+        let after_p3_step = world
+            .inspect::<ae_plugin_api::UiSlider, _>(p2_slider, |s| s.value)
+            .unwrap_or(0.0);
+        assert!((after_p3_step - 4.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn resolve_virtual_list_item_label_uses_bound_collection_data_without_hardcoded_prefix() {
+        use ae_ui::core::reflection::UiPropertyValue;
+        use ae_ui::reactive::{
+            UiBindingMode, UiBindingTarget, UiConverterChain, UiObservableCollection,
+            UiObservableItem, UiPropertyPath, UiViewModel,
+        };
+
+        let mut world = World::new();
+        let list_ent = world.spawn((UiElement::default(),));
+        let mut runtime = UiRuntimeState::new();
+
+        // Fallback with no binding returns bare numeric index (no hardcoded prefix).
+        assert_eq!(
+            resolve_virtual_list_item_label(&runtime.bindings, list_ent, 3),
+            "3"
+        );
+
+        let mut collection = UiObservableCollection::new();
+        collection.push(
+            UiObservableItem::new()
+                .with_field("baslik", UiPropertyValue::Text("Kalkan".to_owned()))
+                .with_field("adet", UiPropertyValue::Int(2)),
+        );
+        collection.push(UiObservableItem::new().with_field("kod", UiPropertyValue::Int(42)));
+        let mut vm = UiViewModel::new("envanter");
+        vm.set_collection("esya_listesi", collection);
+        runtime.bindings.register_view_model(vm);
+        let path = UiPropertyPath::parse("esya_listesi").expect("valid path");
+        runtime.bindings.add_binding(
+            "envanter",
+            path,
+            UiBindingMode::OneWay,
+            UiBindingTarget::VirtualListCollection { entity: list_ent },
+            UiConverterChain::empty(),
+        );
+
+        assert_eq!(
+            resolve_virtual_list_item_label(&runtime.bindings, list_ent, 0),
+            "Kalkan"
+        );
+        assert_eq!(
+            resolve_virtual_list_item_label(&runtime.bindings, list_ent, 1),
+            "42"
+        );
+        assert_eq!(
+            resolve_virtual_list_item_label(&runtime.bindings, list_ent, 9),
+            "9"
+        );
     }
 }
