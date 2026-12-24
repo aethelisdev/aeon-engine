@@ -333,6 +333,21 @@ impl MultiWindowHudSurface {
     }
 }
 
+/// Render pass descriptor emitted for each registered secondary HUD window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SecondaryHudPassPlan {
+    /// Stable OS window identifier matching [`MultiWindowHudSurface::window_id`].
+    pub window_id: u64,
+    /// Physical target surface dimensions `[width, height]`.
+    pub physical_size: [u32; 2],
+    /// DPI-scaled logical HUD dimensions `[width, height]`.
+    pub logical_size: [f32; 2],
+    /// Sanitized fractional DPI scale factor for this window.
+    pub scale_factor: f32,
+    /// Safe-area insets belonging specifically to this window.
+    pub safe_area: SafeAreaInsets,
+}
+
 /// Registry mapping distinct OS window IDs to isolated [`MultiWindowHudSurface`] records.
 #[derive(Debug, Clone, Default)]
 pub struct UiMultiWindowSurfaceRegistry {
@@ -388,6 +403,33 @@ impl UiMultiWindowSurfaceRegistry {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.surfaces.is_empty()
+    }
+
+    /// Iterates over all registered HUD window surfaces in deterministic window-ID order.
+    pub fn iter(&self) -> impl Iterator<Item = &MultiWindowHudSurface> {
+        self.surfaces.values()
+    }
+
+    /// Populates `out` with render-pass plans for every registered window other than
+    /// `primary_window_id` so secondary HUD windows render independently of the main window.
+    pub fn plan_secondary_hud_passes(
+        &self,
+        primary_window_id: u64,
+        out: &mut Vec<SecondaryHudPassPlan>,
+    ) {
+        out.clear();
+        for surface in self.surfaces.values() {
+            if surface.window_id == primary_window_id {
+                continue;
+            }
+            out.push(SecondaryHudPassPlan {
+                window_id: surface.window_id,
+                physical_size: surface.physical_size,
+                logical_size: surface.logical_size(),
+                scale_factor: surface.scale_factor,
+                safe_area: surface.safe_area,
+            });
+        }
     }
 }
 
@@ -500,6 +542,11 @@ mod tests {
             windows.get(2).map(MultiWindowHudSurface::logical_size),
             Some([1280.0, 720.0])
         );
+        let mut secondary_plans = Vec::new();
+        windows.plan_secondary_hud_passes(1, &mut secondary_plans);
+        assert_eq!(secondary_plans.len(), 1);
+        assert_eq!(secondary_plans[0].window_id, 2);
+        assert_eq!(secondary_plans[0].logical_size, [1280.0, 720.0]);
         assert!(windows.remove(1).is_some());
         assert_eq!(windows.len(), 1);
     }
