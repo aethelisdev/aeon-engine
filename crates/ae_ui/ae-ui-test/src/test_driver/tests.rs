@@ -108,3 +108,105 @@ fn test_negative_degenerate_driver_inputs_handle_zero_and_nan_viewports_cleanly(
     assert!(nan_driver.verify_layout_invariants().is_ok());
     assert_eq!(nan_driver.hit_test([f32::NAN, f32::INFINITY]), None);
 }
+
+#[test]
+fn test_dsl_interactions_focus_scroll_ime_viewmodel_flow_split_and_a11y() {
+    use super::dsl::UiDslFlowOp;
+    use ae_plugin_api::UiText;
+    use ae_ui_core::input_feel::{ScrollAxisState, ScrollFeelConfig};
+    use ae_ui_core::layout_solver::SafeAreaInsets;
+    use ae_ui_core::reflection::{UiPropertyValue, UiWidgetRegistry};
+    use ae_ui_core::split_screen::UiSplitScreenLayout;
+    use ae_ui_reactive::binding::UiBindingEngine;
+
+    let measurer = MonospaceMockTextMeasurer::default();
+    let mut driver = UiTestDriver::new(800.0, 600.0);
+    let canvas = driver.spawn_canvas(UiCanvas::default());
+    let left = driver.spawn_element(
+        canvas,
+        UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 40.0], [100.0, 40.0]),
+    );
+    let right = driver.spawn_element(
+        canvas,
+        UiElement::from_anchor(UiAnchor::TopLeft, [200.0, 40.0], [100.0, 40.0]),
+    );
+    let _ = driver
+        .world_mut()
+        .insert(left, (UiText::new("Play", 16.0),));
+    driver.step_layout(canvas, &measurer);
+
+    assert_eq!(driver.hold_confirm([40.0, 55.0], 0.5, 0.1, 10), Some(left));
+    assert_eq!(driver.hold_confirm([40.0, 55.0], f32::NAN, 0.1, 10), None);
+    assert_eq!(driver.focus_move(left, [1.0, 0.0]), Some(right));
+    assert_eq!(driver.focus_move(left, [0.0, 0.0]), None);
+    assert_eq!(
+        driver.drag_drop([40.0, 55.0], [240.0, 55.0]),
+        (Some(left), Some(right))
+    );
+
+    let mut scroll = ScrollAxisState::new(300.0);
+    let offset = driver.scroll(
+        &mut scroll,
+        120.0,
+        0.016,
+        &ScrollFeelConfig::default(),
+        true,
+    );
+    assert!((offset - 120.0).abs() <= 1e-3);
+
+    assert!(driver.type_ime(left, "pre", Some("Başla")));
+    assert_eq!(
+        driver.accesskit(left).and_then(|snap| snap.label),
+        Some("Başla".to_string())
+    );
+
+    let mut bindings = UiBindingEngine::new();
+    let reg = UiWidgetRegistry::new();
+    let _ = driver.viewmodel(&mut bindings, "Hud", "hp", UiPropertyValue::Int(75), &reg);
+    assert_eq!(
+        bindings.view_model("Hud").and_then(|vm| vm.get("hp")),
+        Some(&UiPropertyValue::Int(75))
+    );
+
+    let mut stack = vec!["menu".to_string()];
+    assert_eq!(
+        driver
+            .flow(&mut stack, UiDslFlowOp::Push("play"))
+            .as_deref(),
+        Some("play")
+    );
+    assert_eq!(
+        driver
+            .flow(&mut stack, UiDslFlowOp::Replace("pause"))
+            .as_deref(),
+        Some("pause")
+    );
+    assert_eq!(
+        driver.flow(&mut stack, UiDslFlowOp::Pop).as_deref(),
+        Some("menu")
+    );
+    assert_eq!(
+        driver.flow(&mut stack, UiDslFlowOp::Pop).as_deref(),
+        Some("menu")
+    );
+
+    let p1 = driver
+        .split_screen(
+            [800.0, 600.0],
+            UiSplitScreenLayout::Horizontal2,
+            SafeAreaInsets::default(),
+            1,
+        )
+        .expect("player 1 viewport");
+    assert!((p1.rect.min_x - 400.0).abs() <= 1e-3);
+    assert!(
+        driver
+            .split_screen(
+                [800.0, 600.0],
+                UiSplitScreenLayout::Single,
+                SafeAreaInsets::default(),
+                2
+            )
+            .is_none()
+    );
+}
