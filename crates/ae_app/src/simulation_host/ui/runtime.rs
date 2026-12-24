@@ -103,6 +103,8 @@ pub struct UiRuntimeState {
     pub interaction: super::interaction::UiInteractionHost,
     /// Shared feedback dispatcher resolving sound GUID/cue maps and retaining haptic pulses.
     pub feedback_dispatcher: crate::ui_platform::UiHostFeedbackDispatcher,
+    /// Loaded static UI atlas/font-subset metadata, preloaded screens, and cascade/binding timings.
+    pub assets_meta: crate::ui_vfs_assets::RuntimeUiAssetMeta,
 }
 
 impl Default for UiRuntimeState {
@@ -166,6 +168,7 @@ impl UiRuntimeState {
             template_node_maps: BTreeMap::new(),
             interaction: super::interaction::UiInteractionHost::new(),
             feedback_dispatcher: crate::ui_platform::UiHostFeedbackDispatcher::new(),
+            assets_meta: crate::ui_vfs_assets::RuntimeUiAssetMeta::default(),
         }
     }
 
@@ -389,6 +392,7 @@ impl UiRuntimeState {
             view_proj_cols[3][2],
             view_proj_cols[3][3],
         ];
+        pass.set_world_camera_view_proj(Some(flat));
         ae_ui::UnifiedRuntimeUiPass::sync_world_anchors(world, flat, viewport_rect)
     }
 
@@ -516,9 +520,30 @@ impl UiRuntimeState {
                 super::apply::dispatch_ui_trigger_event(world, self, focus_ent, trigger, None);
             }
         }
+        let b_t0 = std::time::Instant::now();
         let _ = self
             .bindings
             .evaluate(world, &self.widget_registry, Some(&mut self.dirty_tracker));
+        self.assets_meta.last_binding_eval_us = b_t0.elapsed().as_secs_f64() * 1_000_000.0;
+        let interaction_bits = [
+            0,
+            0,
+            self.focus
+                .focused_entity(ae_ui::flow::LocalPlayerId(0))
+                .map_or(0, |e| e.to_bits().get()),
+        ];
+        if self.assets_meta.last_interaction_cascade_bits != interaction_bits {
+            self.assets_meta.last_interaction_cascade_bits = interaction_bits;
+            let c_t0 = std::time::Instant::now();
+            let dir = ae_ui::core::layout_solver::resolve_primary_canvas_direction(world);
+            let _ = self.style_engine.apply_cascade_to_world(
+                world,
+                &self.widget_registry,
+                Some(&mut self.dirty_tracker),
+                dir,
+            );
+            self.assets_meta.last_style_cascade_us = c_t0.elapsed().as_secs_f64() * 1_000_000.0;
+        }
     }
 
     /// Forwards a live pointer/interaction action targeting `entity` to its owning sandboxed
@@ -576,8 +601,14 @@ impl UiRuntimeState {
                 let (route, entered) = match ev {
                     UiScreenLifecycleEvent::Activated { screen_id } => (screen_id, true),
                     UiScreenLifecycleEvent::Deactivated { screen_id } => (screen_id, false),
-                    UiScreenLifecycleEvent::PreloadRequested { .. }
-                    | UiScreenLifecycleEvent::UnloadRequested { .. } => continue,
+                    UiScreenLifecycleEvent::PreloadRequested { screen_id, assets } => {
+                        self.assets_meta.preloaded_screens.insert(screen_id, assets);
+                        continue;
+                    }
+                    UiScreenLifecycleEvent::UnloadRequested { screen_id, .. } => {
+                        self.assets_meta.preloaded_screens.remove(&screen_id);
+                        continue;
+                    }
                 };
                 for &listener_entity_bits in &listeners {
                     self.pending_script_events
@@ -667,115 +698,8 @@ impl UiRuntimeState {
         self.motion_fx.clear();
         self.scroll_inertia.clear();
         self.template_node_maps.clear();
+        self.assets_meta.static_atlas = None;
+        self.assets_meta.preloaded_screens.clear();
         self.interaction.clear();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ae_plugin_api::{UiAnchor, UiCanvas, UiElement};
-
-    #[test]
-    fn play_viewport_safe_area_dpi_and_ime_isolation_across_reset() {
-        let mut world = World::new();
-        let canvas = world.spawn((UiCanvas {
-            scale_mode: ae_plugin_api::UiCanvasScaleMode::ConstantPhysicalSize {
-                fallback_dpi: 96.0,
-            },
-            ..UiCanvas::default()
-        },));
-        let _child = world.spawn((
-            ae_plugin_api::Parent(canvas),
-            UiElement::from_anchor(UiAnchor::TopLeft, [10.0, 20.0], [100.0, 40.0]),
-        ));
-
-        let mut rt = UiRuntimeState::new();
-        rt.sync_viewport_and_dpi(UiRect::new(100.0, 50.0, 900.0, 550.0), 1.5);
-        rt.display.set_soft_keyboard(true, 180.0);
-        rt.push_ime_event(UiImeEvent::Enabled);
-        rt.push_ime_event(UiImeEvent::Commit("ok".to_string()));
-        assert!(rt.ime_active);
-        assert_eq!(rt.pending_ime_events.len(), 2);
-        assert!((rt.display.effective_scale_factor() - 1.5).abs() < 1e-5);
-        assert!((rt.display.effective_safe_area().bottom - 180.0).abs() < 1e-4);
-
-        rt.solve_primary_canvas(&world);
-        assert!((rt.layout.canvas_scale_factor - 1.5).abs() < 1e-5);
-        assert!(!rt.layout_dirty);
-
-        // Invalid/collapsed viewport is ignored safely without corrupting Play viewport state.
-        rt.sync_viewport_and_dpi(UiRect::new(10.0, 10.0, 10.0, 50.0), f32::NAN);
-        assert_eq!(rt.default_viewport_rect.width(), 800.0);
-
-        // Exiting Play mode resets IME, soft keyboard, and dirty layout cleanly.
-        rt.reset();
-        assert!(!rt.ime_active);
-        assert!(rt.pending_ime_events.is_empty());
-        assert!(!rt.display.soft_keyboard_open);
-        assert_eq!(rt.display.soft_keyboard_height_px, 0.0);
-        assert!(rt.layout_dirty);
-    }
-
-    #[test]
-    fn split_screen_two_player_focus_isolation_and_foldable_profile() {
-        use crate::platform_display::{FoldableHingeRegion, PlatformUiProfile};
-        use ae_ui::core::UiSplitScreenLayout;
-        use ae_ui::flow::LocalPlayerId;
-
-        let mut world = World::new();
-        let canvas = world.spawn((UiCanvas::default(),));
-        let p0_btn = world.spawn((
-            ae_plugin_api::Parent(canvas),
-            UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 20.0], [100.0, 40.0]),
-            ae_plugin_api::UiButton::default(),
-        ));
-        let p1_btn = world.spawn((
-            ae_plugin_api::Parent(canvas),
-            UiElement::from_anchor(UiAnchor::TopRight, [-20.0, 20.0], [100.0, 40.0]),
-            ae_plugin_api::UiButton::default(),
-        ));
-
-        let mut rt = UiRuntimeState::new();
-        rt.set_split_layout(UiSplitScreenLayout::Horizontal2);
-        rt.solve_primary_canvas(&world);
-        rt.sync_focus_for_player(&mut world, LocalPlayerId(0), Some(p0_btn));
-        rt.sync_focus_for_player(&mut world, LocalPlayerId(1), Some(p1_btn));
-        assert_eq!(rt.focus.focused_entity(LocalPlayerId(0)), Some(p0_btn));
-        assert_eq!(rt.focus.focused_entity(LocalPlayerId(1)), Some(p1_btn));
-
-        // Clearing player 0 focus never touches player 1, and out-of-range player 4 is ignored.
-        rt.sync_focus_for_player(&mut world, LocalPlayerId(0), None);
-        assert_eq!(rt.focus.focused_entity(LocalPlayerId(0)), None);
-        assert_eq!(rt.focus.focused_entity(LocalPlayerId(1)), Some(p1_btn));
-        rt.sync_focus_for_player(&mut world, LocalPlayerId(4), Some(p0_btn));
-        assert_eq!(rt.focus.focused_entity(LocalPlayerId(4)), None);
-
-        // Foldable vertical hinge maps to Horizontal2; horizontal maps to Vertical2; Desktop -> None.
-        let mut display = crate::platform_display::PlatformDisplayState::new(
-            PlatformUiProfile::Foldable,
-            [1800, 1200],
-            1.0,
-        );
-        display.foldable_hinge = Some(FoldableHingeRegion {
-            rect: UiRect::new(880.0, 0.0, 920.0, 1200.0),
-            vertical: true,
-            occluding: true,
-        });
-        assert_eq!(
-            display.recommended_foldable_split(),
-            Some(UiSplitScreenLayout::Horizontal2)
-        );
-        display.foldable_hinge = Some(FoldableHingeRegion {
-            rect: UiRect::new(0.0, 580.0, 1800.0, 620.0),
-            vertical: false,
-            occluding: true,
-        });
-        assert_eq!(
-            display.recommended_foldable_split(),
-            Some(UiSplitScreenLayout::Vertical2)
-        );
-        display.profile = PlatformUiProfile::Desktop;
-        assert_eq!(display.recommended_foldable_split(), None);
     }
 }

@@ -23,6 +23,8 @@ pub mod lifecycle;
 /// Authoritative Play-session runtime UI subsystem state (`UiRuntimeState`).
 #[cfg(feature = "ui")]
 pub mod runtime;
+#[cfg(all(feature = "ui", test))]
+mod runtime_tests;
 /// Headless read-cache extraction syncing runtime UI state into [`ae_scripting::UiReadCache`].
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub mod snapshot;
@@ -42,15 +44,17 @@ pub mod widgets;
 ))]
 mod parity_tests;
 
-pub use apply::apply_locale_asset_overrides_to_world;
+pub use apply::{
+    apply_locale_asset_overrides_to_world, sync_all_players_focus, sync_layer_stack_bidirectional,
+};
 #[cfg(feature = "scripting")]
 pub use apply::{apply_ui_commands, dispatch_ui_pointer_action, dispatch_ui_trigger_event};
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use bridge::UiScriptBridge;
 #[cfg(feature = "ui")]
 pub use interaction::{
-    UiInteractionHost, input_device_kind_to_ui_family, map_key_to_text_command,
-    shortcut_modifiers_from_input,
+    UiInteractionHost, handle_pointer_drag_and_drop, input_device_kind_to_ui_family,
+    map_key_to_text_command, shortcut_modifiers_from_input, step_navigation_and_action_router,
 };
 #[cfg(feature = "ui")]
 pub use lifecycle::{

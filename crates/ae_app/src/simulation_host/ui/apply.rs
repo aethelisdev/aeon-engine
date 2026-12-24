@@ -19,6 +19,54 @@ use ae_ui::flow::{
 use ae_ui::reactive::animation::UiAnimPlayer;
 use ae_ui::reactive::binding::{UiObservableCollection, UiObservableItem, UiPropertyPath};
 
+/// Propagates outside-click layer/popup dismissals back into authoritative [`UiRuntimeState`]
+/// and `world`, then pushes the updated layer stack snapshot to `pass`.
+pub fn sync_layer_stack_bidirectional(
+    world: &mut World,
+    runtime: &mut UiRuntimeState,
+    pass: &mut ae_ui::UnifiedRuntimeUiPass,
+) {
+    let (dismissed, popup_target) = pass.drain_dismissed_state();
+    for layer_id in dismissed {
+        if let Some(entry) = runtime.layers.pop_by_id(layer_id) {
+            let _ = runtime.focus.on_layer_closed(
+                entry.owner_player.unwrap_or(LocalPlayerId(0)),
+                entry.root_entity,
+                world,
+                &runtime.layout,
+                &runtime.layers,
+            );
+        }
+    }
+    if let Some(clicked) = popup_target {
+        let _ = ae_ui::widgets::dismiss_popups_on_outside_click(
+            world,
+            &mut runtime.layers,
+            LocalPlayerId(0),
+            clicked,
+            Some(&mut runtime.dirty_tracker),
+        );
+    }
+    pass.sync_layer_stack(&runtime.layers);
+}
+
+/// Synchronizes hardware device prompts and isolated focus across all local player slots (`0..4`).
+pub fn sync_all_players_focus(
+    world: &mut World,
+    runtime: &mut UiRuntimeState,
+    device_kind: ae_input::InputDeviceKind,
+    pass: &ae_ui::UnifiedRuntimeUiPass,
+) {
+    let primary = pass.focused_entity_for_player(LocalPlayerId(0));
+    runtime.sync_device_and_focus(world, device_kind, primary);
+    for idx in 1..MAX_UI_FOCUS_PLAYERS {
+        let player = LocalPlayerId(idx as u8);
+        let target = pass.focused_entity_for_player(player);
+        runtime.sync_focus_for_player(world, player, target);
+    }
+}
+
+/// Maps a [`UiScriptValue`] to [`UiPropertyValue`].
 fn script_val_to_prop(value: UiScriptValue) -> UiPropertyValue {
     match value {
         UiScriptValue::Bool(v) => UiPropertyValue::Bool(v),

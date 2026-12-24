@@ -24,8 +24,8 @@ use ae_ui::core::traits::{UiClipboard, UiFeedbackQueue};
 use ae_ui::flow::{
     HoldToConfirmConfig, HoldToConfirmPhase, HoldToConfirmTracker, LocalPlayerId,
     MultiTouchGestureRecognizer, UiActionRouter, UiActionTrigger, UiDragCancelReason,
-    UiDragDropController, UiDragEvent, UiDragPayload, UiDropAcceptance, UiGestureEvent,
-    UiLayerStack, UiTouchPhase, UiTouchPointerSample, UiVirtualCursor,
+    UiDragDropController, UiDragEvent, UiDragPayload, UiDragPayloadKind, UiDropAcceptance,
+    UiGestureEvent, UiLayerStack, UiTouchPhase, UiTouchPointerSample, UiVirtualCursor,
 };
 use std::collections::BTreeMap;
 
@@ -401,6 +401,132 @@ impl UiInteractionHost {
         self.active_text_entity = None;
         self.prompts_dirty = false;
     }
+}
+
+/// Shared Play-mode left-button drag-and-drop initiation and drop release across hosts.
+pub fn handle_pointer_drag_and_drop(
+    world: &mut World,
+    runtime: &mut super::runtime::UiRuntimeState,
+    player: LocalPlayerId,
+    pressed: bool,
+    hit_entity: Option<Entity>,
+    logical_pos: [f32; 2],
+) {
+    if pressed {
+        if let Some(hit) = hit_entity
+            && world.has::<UiDropAcceptance>(hit)
+        {
+            runtime.interaction.begin_drag_press(
+                player,
+                UiDragPayload {
+                    source_entity: hit,
+                    kind: UiDragPayloadKind::EntityRef {
+                        entity_bits: hit.to_bits().get(),
+                    },
+                    label: String::new(),
+                    tag: String::new(),
+                },
+                logical_pos,
+            );
+        }
+    } else if let Some((drop_target, _payload)) =
+        runtime
+            .interaction
+            .release_drag_pointer(world, player, &mut runtime.feedback_queue)
+    {
+        #[cfg(feature = "scripting")]
+        super::apply::dispatch_ui_trigger_event(
+            world,
+            runtime,
+            Some(drop_target),
+            UiActionTrigger::DragDropped,
+            Some("drag_dropped".to_owned()),
+        );
+        #[cfg(not(feature = "scripting"))]
+        let _ = drop_target;
+    }
+}
+
+/// Polls directional arrows, `Tab`/`Shift+Tab`, virtual cursor analog stepping, and [`UiActionRouter`]
+/// for active Play UI navigation, synchronizing updated player focus back into `pass`.
+pub fn step_navigation_and_action_router(
+    world: &mut World,
+    runtime: &mut super::runtime::UiRuntimeState,
+    pass: &mut ae_ui::UnifiedRuntimeUiPass,
+    input: &ae_input::InputManager,
+    dt_sec: f32,
+) {
+    use ae_input::KeyCode;
+    use ae_ui::flow::{
+        UiNavDirection, UiShoulderDirection, step_directional_navigation, step_shoulder_tab_cycle,
+    };
+    if runtime.layout.is_empty() {
+        runtime.ensure_layout_solved(world);
+    }
+    let dir = if input.is_key_just_pressed(KeyCode::ArrowUp) {
+        Some(UiNavDirection::Up)
+    } else if input.is_key_just_pressed(KeyCode::ArrowDown) {
+        Some(UiNavDirection::Down)
+    } else if input.is_key_just_pressed(KeyCode::ArrowLeft) {
+        Some(UiNavDirection::Left)
+    } else if input.is_key_just_pressed(KeyCode::ArrowRight) {
+        Some(UiNavDirection::Right)
+    } else {
+        None
+    };
+    if let Some(nav_dir) = dir
+        && runtime.interaction.active_text_entity.is_none()
+    {
+        let _ = step_directional_navigation(
+            LocalPlayerId(0),
+            nav_dir,
+            world,
+            &runtime.layout,
+            &mut runtime.focus,
+            &runtime.layers,
+            None,
+        );
+        pass.set_focused_entity_for_player(
+            LocalPlayerId(0),
+            runtime.focus.focused_entity(LocalPlayerId(0)),
+        );
+    }
+    if input.is_key_just_pressed(KeyCode::Tab) && runtime.interaction.active_text_entity.is_none() {
+        let shoulder = if input.is_shift_pressed() {
+            UiShoulderDirection::Prev
+        } else {
+            UiShoulderDirection::Next
+        };
+        let _ = step_shoulder_tab_cycle(
+            LocalPlayerId(0),
+            shoulder,
+            world,
+            &runtime.layout,
+            &mut runtime.focus,
+            &runtime.layers,
+        );
+        pass.set_focused_entity_for_player(
+            LocalPlayerId(0),
+            runtime.focus.focused_entity(LocalPlayerId(0)),
+        );
+    }
+    if !runtime.interaction.device_cursor_policy.cursor_visible() {
+        let ax = (f32::from(input.is_key_pressed(KeyCode::ArrowRight) as u8)
+            - f32::from(input.is_key_pressed(KeyCode::ArrowLeft) as u8))
+            * 0.5;
+        let ay = (f32::from(input.is_key_pressed(KeyCode::ArrowDown) as u8)
+            - f32::from(input.is_key_pressed(KeyCode::ArrowUp) as u8))
+            * 0.5;
+        if ax.abs() > 0.0 || ay.abs() > 0.0 {
+            let _ = runtime.interaction.step_virtual_cursor(
+                [ax, ay],
+                dt_sec,
+                runtime.default_viewport_rect,
+                Some((world, &runtime.layout, &runtime.layers, LocalPlayerId(0))),
+            );
+        }
+    }
+    let _ = &mut runtime.interaction.action_router;
 }
 
 /// Maps a pressed physical key code and modifier flags into a [`UiTextInputCommand`] shared

@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Cohesive VFS boot loader reading cooked/authored `.aeuitheme`, `.aeuistyle`, `.aeuiloc`,
+//! `.aeuitemplate`, `.aeuianim`, `static_ui_atlas.uiatlas`, `baked_font_subset.json`,
+//! `Config/locale_overrides.json`, and `Config/wasm_widgets.json` into [`UiRuntimeState`].
+
+use crate::simulation_host::ui::{
+    UiRuntimeState, apply_locale_asset_overrides_to_world, apply_stale_world_template_instances,
+};
+use crate::ui_hit_masks::{
+    load_locale_asset_overrides_from_vfs, load_runtime_wasm_widgets_from_vfs,
+    load_static_ui_atlas_manifest_from_vfs,
+};
+use ae_ecs::World;
+use ae_ui::core::bake::{FontSubsetSpec, UiAtlasManifest};
+use ae_ui::core::layout_solver::resolve_primary_canvas_direction;
+use ae_ui::reactive::{
+    UiAnimClipAsset, UiLocaleAsset, UiStyleSheetAsset, UiTemplateAsset, UiThemeAsset,
+};
+use ae_world::{VfsProvider, asset_guid_from_virtual_path};
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+/// Default VFS path storing baked `.aeuiloc` Unicode subset metadata.
+pub const BAKED_FONT_SUBSET_VFS_PATH: &str = "Content/ui/baked_font_subset.json";
+
+/// Default VFS path storing the cooked static UI atlas image referenced by `static_ui_atlas.uiatlas`.
+pub const STATIC_UI_ATLAS_PNG_VFS_PATH: &str = "Content/ui/static_ui_atlas.png";
+
+/// Runtime metadata stored on [`UiRuntimeState`] for baked assets, screen preloads, and phase timings.
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeUiAssetMeta {
+    /// Loaded static UI sprite atlas manifest, if present in VFS.
+    pub static_atlas: Option<UiAtlasManifest>,
+    /// Loaded offline baked font subset specification, if present in VFS.
+    pub baked_font_subset: Option<FontSubsetSpec>,
+    /// Screen routes and asset GUIDs preloaded via `UiScreenLifecycleEvent::PreloadRequested`.
+    pub preloaded_screens: BTreeMap<String, Vec<ae_plugin_api::AssetGuid>>,
+    /// Last measured stylesheet cascade execution duration in microseconds.
+    pub last_style_cascade_us: f64,
+    /// Last measured reactive binding evaluation duration in microseconds.
+    pub last_binding_eval_us: f64,
+    /// Fingerprint of the most recent interaction `(hovered, pressed, focused)` tuple.
+    pub last_interaction_cascade_bits: [u64; 3],
+}
+
+/// Summary emitted by [`load_runtime_ui_vfs_bundle`].
+#[derive(Debug, Clone, Default)]
+pub struct UiVfsLoadReport {
+    pub themes: usize,
+    pub stylesheets: usize,
+    pub locales: usize,
+    pub templates: usize,
+    pub anim_clips: usize,
+    pub locale_overrides: usize,
+    pub font_subset_glyphs: usize,
+    pub wasm_widgets_loaded: usize,
+    pub wasm_widgets_failed: usize,
+    pub atlas_manifest: Option<UiAtlasManifest>,
+    pub atlas_sprite_id: u64,
+}
+
+fn read_utf8(vfs: &dyn VfsProvider, path: &str) -> Option<String> {
+    let raw = vfs.read_bytes(path).ok()?;
+    String::from_utf8(raw).ok()
+}
+
+/// Loads all declarative UI assets, manifests, overrides, and WASM widgets from `vfs` into
+/// `runtime` and `world`, applying cascade styles, localization strings, and asset overrides.
+pub fn load_runtime_ui_vfs_bundle(
+    vfs: &dyn VfsProvider,
+    world: &mut World,
+    runtime: &mut UiRuntimeState,
+) -> UiVfsLoadReport {
+    let mut report = UiVfsLoadReport::default();
+    let mut entries = vfs.list_entries();
+    entries.sort();
+
+    for entry in entries {
+        if entry.ends_with(".aeuitheme")
+            && let Some(text) = read_utf8(vfs, &entry)
+            && let Ok(theme) = UiThemeAsset::from_json_str(&text)
+        {
+            runtime.themes.insert(theme.theme_id.clone(), theme);
+            report.themes += 1;
+        } else if entry.ends_with(".aeuistyle")
+            && let Some(text) = read_utf8(vfs, &entry)
+            && let Ok(sheet) = UiStyleSheetAsset::from_json_str(&text)
+            && runtime.style_engine.upsert_stylesheet(sheet).is_ok()
+        {
+            report.stylesheets += 1;
+        } else if entry.ends_with(".aeuiloc")
+            && let Some(text) = read_utf8(vfs, &entry)
+            && let Ok(table) = UiLocaleAsset::from_json_str(&text)
+            && runtime.localization.upsert_table(table).is_ok()
+        {
+            report.locales += 1;
+        } else if entry.ends_with(".aeuitemplate")
+            && let Some(text) = read_utf8(vfs, &entry)
+            && let Ok(tpl) = UiTemplateAsset::from_json_str(&text)
+        {
+            runtime.register_template(tpl);
+            report.templates += 1;
+        } else if entry.ends_with(".aeuianim")
+            && let Some(text) = read_utf8(vfs, &entry)
+            && let Ok(clip) = UiAnimClipAsset::from_json_str(&text)
+        {
+            runtime.anim_clips.insert(clip.name.clone(), clip);
+            report.anim_clips += 1;
+        }
+    }
+
+    if let Some(raw_subset) = read_utf8(vfs, BAKED_FONT_SUBSET_VFS_PATH)
+        && let Ok(subset) = serde_json::from_str::<FontSubsetSpec>(&raw_subset)
+    {
+        report.font_subset_glyphs = subset.glyph_count();
+        runtime.assets_meta.baked_font_subset = Some(subset);
+    }
+
+    if let Some(atlas) = load_static_ui_atlas_manifest_from_vfs(vfs) {
+        let atlas_guid = vfs
+            .entry_guid(STATIC_UI_ATLAS_PNG_VFS_PATH)
+            .unwrap_or_else(|| asset_guid_from_virtual_path(STATIC_UI_ATLAS_PNG_VFS_PATH));
+        report.atlas_sprite_id = atlas_guid.as_u128() as u64;
+        runtime.assets_meta.static_atlas = Some(atlas.clone());
+        report.atlas_manifest = Some(atlas);
+    }
+
+    report.locale_overrides =
+        load_locale_asset_overrides_from_vfs(vfs, runtime.localization.asset_overrides_mut());
+
+    if report.templates > 0 {
+        let _ = apply_stale_world_template_instances(
+            world,
+            &runtime.templates,
+            &runtime.template_node_maps,
+            &runtime.widget_registry,
+            Some(&mut runtime.dirty_tracker),
+        );
+    }
+    if report.themes > 0 || report.stylesheets > 0 {
+        let dir = resolve_primary_canvas_direction(world);
+        let t0 = Instant::now();
+        let _ = runtime.style_engine.apply_cascade_to_world(
+            world,
+            &runtime.widget_registry,
+            Some(&mut runtime.dirty_tracker),
+            dir,
+        );
+        runtime.assets_meta.last_style_cascade_us = t0.elapsed().as_secs_f64() * 1_000_000.0;
+    }
+    if report.locales > 0 {
+        let _ = runtime.localization.apply_to_world(
+            world,
+            &runtime.widget_registry,
+            Some(&mut runtime.dirty_tracker),
+        );
+    }
+    if report.locale_overrides > 0 {
+        let _ = apply_locale_asset_overrides_to_world(world, runtime);
+    }
+
+    let (wasm_loaded, wasm_failed) = load_runtime_wasm_widgets_from_vfs(vfs, world, runtime);
+    report.wasm_widgets_loaded = wasm_loaded;
+    report.wasm_widgets_failed = wasm_failed;
+    report
+}
+
+/// Registers any cooked static UI atlas regions loaded in `report` onto `pass`.
+pub fn register_vfs_atlas_on_pass(
+    report: &UiVfsLoadReport,
+    pass: &mut ae_ui::UnifiedRuntimeUiPass,
+) {
+    if let Some(atlas) = &report.atlas_manifest {
+        let count = pass
+            .renderer_mut()
+            .register_atlas_manifest(report.atlas_sprite_id, atlas);
+        log::info!(
+            "Registered {count} static UI atlas region(s) ({}x{}) on runtime UI pass",
+            atlas.width,
+            atlas.height
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_plugin_api::{AssetGuid, EntityGuid, Name, UiCanvas, UiElement, UiText};
+    use ae_ui::reactive::style::{UiStyleDeclValue, UiStyleRef, UiStyleRuleDecl, UiTokenValue};
+    use ae_world::{AssetKind, PakBuilder, PakCodec, PakMemoryVfsProvider};
+
+    #[test]
+    fn loads_declarative_ui_assets_atlas_and_font_subset_from_vfs() {
+        let mut sheet = UiStyleSheetAsset::new("hud_sheet");
+        sheet.rules.push(ae_ui::reactive::UiStyleRule {
+            selector: "UiText".to_owned(),
+            declarations: vec![UiStyleRuleDecl {
+                property: ae_ui::reactive::UiStyleProperty::FontSize,
+                value: UiStyleDeclValue::Literal(UiTokenValue::Float(24.0)),
+            }],
+        });
+        let sheet_json = sheet.to_pretty_json().expect("sheet json");
+
+        let mut loc = UiLocaleAsset::new("en-US");
+        loc.entries.insert("title".to_owned(), "Welcome".to_owned());
+        let loc_json = loc.to_pretty_json().expect("loc json");
+
+        let mut clip = UiAnimClipAsset::new("fade_in", 0.5);
+        let clip_json = clip.to_pretty_json().expect("clip json");
+
+        let subset_json =
+            r#"{"glyph_count":2,"unicode_ranges":"U+0041-0042","codepoints":[65,66]}"#;
+        let atlas_json = r#"{"width":64,"height":64,"regions":[{"id":"btn","x":0,"y":0,"width":32,"height":16,"uv_min":[0.0,0.0],"uv_max":[0.5,0.25]}]}"#;
+
+        let mut builder = PakBuilder::new();
+        builder.add_asset(
+            "Content/ui/hud.aeuistyle",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            sheet_json.into_bytes(),
+        );
+        builder.add_asset(
+            "Content/ui/en.aeuiloc",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            loc_json.into_bytes(),
+        );
+        builder.add_asset(
+            "Content/ui/fade.aeuianim",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            clip_json.into_bytes(),
+        );
+        builder.add_asset(
+            BAKED_FONT_SUBSET_VFS_PATH,
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            subset_json.as_bytes().to_vec(),
+        );
+        builder.add_asset(
+            crate::ui_hit_masks::STATIC_UI_ATLAS_MANIFEST_PATH,
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            atlas_json.as_bytes().to_vec(),
+        );
+        builder.add_asset_with_guid(
+            AssetGuid::from_raw(0x99),
+            "Content/ui/badge.png",
+            AssetKind::Texture,
+            PakCodec::Raw,
+            vec![255, 0, 0, 255],
+        );
+
+        let vfs =
+            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
+        let mut world = World::new();
+        let canvas = world.spawn((UiCanvas::default(),));
+        let lbl = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            EntityGuid(1),
+            Name("Lbl".to_owned()),
+            UiElement::default(),
+            UiText::new("@title", 14.0),
+            UiStyleRef::new("UiText"),
+        ));
+        let mut runtime = UiRuntimeState::new();
+        let report = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
+
+        assert_eq!(report.stylesheets, 1);
+        assert_eq!(report.locales, 1);
+        assert_eq!(report.anim_clips, 1);
+        assert_eq!(report.font_subset_glyphs, 2);
+        assert!(report.atlas_manifest.is_some());
+        assert!(runtime.assets_meta.static_atlas.is_some());
+        assert!(runtime.assets_meta.baked_font_subset.is_some());
+        assert!(runtime.anim_clips.contains_key("fade_in"));
+        assert!((world.get_cloned::<UiText>(lbl).expect("txt").font_size - 24.0).abs() < 1e-4);
+    }
+}

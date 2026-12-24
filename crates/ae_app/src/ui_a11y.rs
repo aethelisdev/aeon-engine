@@ -46,6 +46,7 @@ pub struct UiAccessibilityHost {
     pub tts_backend: RecordingTtsBackend,
     /// Most recent incremental `AccessKit` `TreeUpdate` captured from `UnifiedRuntimeUiPass`.
     last_tree_update: Option<accesskit::TreeUpdate>,
+    typography_initialized: bool,
 }
 
 impl UiAccessibilityHost {
@@ -64,6 +65,19 @@ impl UiAccessibilityHost {
         settings: UiAccessibilitySettings,
         pass: &mut UnifiedRuntimeUiPass,
     ) -> usize {
+        if !self.typography_initialized {
+            self.typography_initialized = true;
+            pass.configure_typography(
+                ae_ui::core::UiOpenTypeFeatureSet::default(),
+                ae_ui::core::UiWritingMode::HorizontalLtr,
+                vec![
+                    "Noto Sans".to_owned(),
+                    "DejaVu Sans".to_owned(),
+                    "Liberation Sans".to_owned(),
+                ],
+                Vec::new(),
+            );
+        }
         pass.set_accessibility(settings);
         pass.set_dyslexia_profile(self.dyslexia_profile);
         pass.set_switch_access_enabled(self.switch_access_enabled);

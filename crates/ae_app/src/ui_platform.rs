@@ -207,19 +207,17 @@ impl UiHostFeedbackDispatcher {
 }
 
 /// Cohesive bundle owning injected host clipboard (`arboard` on desktop, memory fallback on
-/// Android/CI), queued UI feedback events, and the audio/haptic dispatcher (`U3.2b`).
+/// Android/CI) and the authoritative audio/haptic feedback dispatcher (`U3.2b`).
 #[derive(Default)]
 pub struct UiPlatformServices {
     /// OS pasteboard / fallback clipboard injected into `ae_ui_core::UiTextEditState`.
     pub clipboard: HostUiClipboard,
-    /// FIFO queue receiving audio and haptic feedback cues emitted by UI systems.
-    pub feedback_queue: UiFeedbackQueue,
-    /// Dispatcher bridging [`Self::feedback_queue`] to engine audio playback and controller rumble.
+    /// Dispatcher bridging [`UiRuntimeState::feedback_queue`] to engine audio playback and controller rumble.
     pub feedback_dispatcher: UiHostFeedbackDispatcher,
 }
 
 impl UiPlatformServices {
-    /// Initializes host clipboard (`arboard` on desktop) and empty feedback queues.
+    /// Initializes host clipboard (`arboard` on desktop) and empty feedback dispatcher.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -230,22 +228,23 @@ impl UiPlatformServices {
     pub fn new_headless() -> Self {
         Self {
             clipboard: HostUiClipboard::new_headless(),
-            feedback_queue: UiFeedbackQueue::new(),
             feedback_dispatcher: UiHostFeedbackDispatcher::new(),
         }
     }
 
-    /// Flushes all pending UI feedback events into engine audio/haptic channels.
-    pub fn flush(&mut self, #[cfg(feature = "audio")] audio: &mut AudioManager) -> usize {
+    /// Flushes all pending UI feedback events from `queue` into engine audio/haptic channels.
+    pub fn flush_queue(
+        &mut self,
+        queue: &mut UiFeedbackQueue,
+        #[cfg(feature = "audio")] audio: &mut AudioManager,
+    ) -> usize {
         #[cfg(feature = "audio")]
         {
-            self.feedback_dispatcher
-                .drain_feedback(&mut self.feedback_queue, Some(audio))
+            self.feedback_dispatcher.drain_feedback(queue, Some(audio))
         }
         #[cfg(not(feature = "audio"))]
         {
-            self.feedback_dispatcher
-                .drain_feedback(&mut self.feedback_queue)
+            self.feedback_dispatcher.drain_feedback(queue)
         }
     }
 }

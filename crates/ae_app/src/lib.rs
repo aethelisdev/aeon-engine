@@ -34,6 +34,8 @@ pub mod ui_hit_masks;
 pub mod ui_platform;
 #[cfg(feature = "ui")]
 pub mod ui_subtitles;
+#[cfg(feature = "ui")]
+pub mod ui_vfs_assets;
 
 #[cfg(feature = "scripting")]
 pub use ae_scripting::{
@@ -116,3 +118,8 @@ pub use ui_platform::{
 };
 #[cfg(feature = "ui")]
 pub use ui_subtitles::{SUBTITLE_CANVAS_SORTING_ORDER, SubtitleOverlayHost};
+#[cfg(feature = "ui")]
+pub use ui_vfs_assets::{
+    BAKED_FONT_SUBSET_VFS_PATH, RuntimeUiAssetMeta, STATIC_UI_ATLAS_PNG_VFS_PATH, UiVfsLoadReport,
+    load_runtime_ui_vfs_bundle, register_vfs_atlas_on_pass,
+};
