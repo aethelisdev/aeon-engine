@@ -181,7 +181,7 @@ fn read_dynamic_trees(reader: &mut BitReader<'_>) -> Result<(HuffmanTree, Huffma
     let hlit = reader.read_bits(5)? as usize + 257;
     let hdist = reader.read_bits(5)? as usize + 1;
     let hclen = reader.read_bits(4)? as usize + 4;
-    if hlit > 286 || hdist > 30 {
+    if hlit > 286 || hdist > 32 {
         return Err("Invalid dynamic Huffman alphabet size".to_owned());
     }
     let mut cl_lens = [0u8; 19];

@@ -184,3 +184,50 @@ fn test_psd_decodes_zip_compression_raw_and_predicted() {
     assert_eq!(&px_pred.rgba[8..12], &[30, 30, 30, 255]);
     assert_eq!(&px_pred.rgba[12..16], &[40, 40, 40, 255]);
 }
+
+#[test]
+fn test_psd_decodes_fixed_huffman_deflate_zip_compression() {
+    // Valid fixed-Huffman (BTYPE=01) zlib stream decoding 4 bytes: [10, 5, 30, 10]
+    // BFINAL=1, BTYPE=01; fixed literals 10 (00111010), 5 (00110101), 30 (01001110), 10, EOB (0000000)
+    // Pre-encoded bit-exact zlib payload for [10, 5, 30, 10] under BTYPE=01:
+    let mut bits = Vec::<bool>::new();
+    let push_bits_lsb = |dst: &mut Vec<bool>, val: u32, count: u8| {
+        for i in 0..count {
+            dst.push(((val >> i) & 1) != 0);
+        }
+    };
+    let push_code_msb = |dst: &mut Vec<bool>, val: u32, count: u8| {
+        for i in (0..count).rev() {
+            dst.push(((val >> i) & 1) != 0);
+        }
+    };
+    push_bits_lsb(&mut bits, 1, 1); // BFINAL = 1
+    push_bits_lsb(&mut bits, 1, 2); // BTYPE = 01 (Fixed Huffman)
+    for byte in [10u32, 5, 30, 10] {
+        // Fixed Huffman symbols 0..=143 map to 8-bit codes 0x30 + byte (00110000..)
+        push_code_msb(&mut bits, 0x30 + byte, 8);
+    }
+    push_code_msb(&mut bits, 0, 7); // End-of-block symbol 256 (0000000)
+
+    let mut deflate = Vec::new();
+    for chunk in bits.chunks(8) {
+        let mut b = 0u8;
+        for (i, &bit) in chunk.iter().enumerate() {
+            if bit {
+                b |= 1 << i;
+            }
+        }
+        deflate.push(b);
+    }
+    let mut zlib_stream = vec![0x78u8, 0x9C];
+    zlib_stream.extend_from_slice(&deflate);
+    zlib_stream.extend_from_slice(&[0, 0, 0, 0]);
+
+    let psd = build_synthetic_psd(2, 2, 3, &[(0i16, zlib_stream)], 0, b"norm", None);
+    let parsed = import_psd_bytes("ZipFixedHuffman", &psd).expect("parse fixed huffman psd");
+    let px = parsed.layer_pixels.values().next().expect("pixels");
+    assert_eq!(&px.rgba[0..4], &[10, 10, 10, 255]);
+    assert_eq!(&px.rgba[4..8], &[15, 15, 15, 255]);
+    assert_eq!(&px.rgba[8..12], &[30, 30, 30, 255]);
+    assert_eq!(&px.rgba[12..16], &[40, 40, 40, 255]);
+}
