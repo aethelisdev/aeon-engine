@@ -164,6 +164,14 @@ pub(crate) fn inline_widgets_hash(spans: &[ae_ui_core::InlineWidgetSpan]) -> u64
             hash ^= u64::from(b);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
+        for b in span.height.to_bits().to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        for b in span.baseline_offset.to_bits().to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
     }
     hash
 }

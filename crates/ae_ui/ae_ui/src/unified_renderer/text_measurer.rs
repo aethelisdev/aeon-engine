@@ -250,6 +250,7 @@ pub(crate) struct FontSystemTextMeasurer<'a> {
     scratch: Mutex<Buffer>,
     family_name: Option<String>,
     weight: Weight,
+    font_features: cosmic_text::FontFeatures,
     letter_spacing_em: f32,
     word_spacing_em: f32,
     line_height_multiplier: f32,
@@ -260,6 +261,7 @@ impl<'a> FontSystemTextMeasurer<'a> {
         font_system: &'a mut FontSystem,
         family_name: Option<&str>,
         weight: Weight,
+        opentype_features: &ae_ui_core::UiOpenTypeFeatureSet,
         letter_spacing_em: f32,
         word_spacing_em: f32,
         line_height_multiplier: f32,
@@ -270,6 +272,9 @@ impl<'a> FontSystemTextMeasurer<'a> {
             scratch: Mutex::new(scratch),
             family_name: family_name.map(str::to_owned),
             weight,
+            font_features: super::text_advanced_shape::build_cosmic_font_features(
+                opentype_features,
+            ),
             letter_spacing_em: if letter_spacing_em.is_finite() {
                 letter_spacing_em.max(0.0)
             } else {
@@ -313,7 +318,10 @@ impl UiTextMeasurer for FontSystemTextMeasurer<'_> {
             .family_name
             .as_deref()
             .map_or(Family::SansSerif, Family::Name);
-        let mut attrs = Attrs::new().family(family).weight(self.weight);
+        let mut attrs = Attrs::new()
+            .family(family)
+            .weight(self.weight)
+            .font_features(self.font_features.clone());
         if self.letter_spacing_em > 0.0 {
             attrs = attrs.letter_spacing(self.letter_spacing_em);
         }

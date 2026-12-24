@@ -43,6 +43,7 @@ pub struct UiGpuTimestampProfiler {
     resolve_buffer: Option<wgpu::Buffer>,
     readback_buffers: [Option<wgpu::Buffer>; READBACK_SLOTS],
     readback_states: [Arc<AtomicU8>; READBACK_SLOTS],
+    readback_pass_counts: [u32; READBACK_SLOTS],
     readback_cursor: usize,
     pending_copy_slot: Option<(usize, u32)>,
     last_elapsed_ms: f64,
@@ -70,6 +71,7 @@ impl UiGpuTimestampProfiler {
                 resolve_buffer: None,
                 readback_buffers: [None, None],
                 readback_states,
+                readback_pass_counts: [0; READBACK_SLOTS],
                 readback_cursor: 0,
                 pending_copy_slot: None,
                 last_elapsed_ms: 0.0,
@@ -108,6 +110,7 @@ impl UiGpuTimestampProfiler {
                 make_readback("ae_ui_timestamp_readback_1"),
             ],
             readback_states,
+            readback_pass_counts: [0; READBACK_SLOTS],
             readback_cursor: 0,
             pending_copy_slot: None,
             last_elapsed_ms: 0.0,
@@ -157,9 +160,10 @@ impl UiGpuTimestampProfiler {
             let state = self.readback_states[idx].load(Ordering::Acquire);
             if state == SLOT_READY_OK {
                 if let Some(buf) = self.readback_buffers[idx].as_ref() {
-                    let max_bytes = (u64::from(self.max_passes) * 16).min(buf.size());
-                    if let Ok(view) = buf.slice(0..max_bytes).get_mapped_range() {
-                        let pass_count = (view.len() / 16).min(self.max_passes as usize);
+                    let mapped_passes = self.readback_pass_counts[idx].min(self.max_passes);
+                    let slice_bytes = (u64::from(mapped_passes.max(1)) * 16).min(buf.size());
+                    if let Ok(view) = buf.slice(0..slice_bytes).get_mapped_range() {
+                        let pass_count = (view.len() / 16).min(mapped_passes as usize);
                         let mut total_ms = 0.0_f64;
                         for pass_idx in 0..pass_count {
                             let off = pass_idx * 16;
@@ -249,6 +253,7 @@ impl UiGpuTimestampProfiler {
             return;
         };
         let map_bytes = (u64::from(pass_count.max(1)) * 16).min(readback.size());
+        self.readback_pass_counts[slot_idx] = pass_count;
         self.readback_states[slot_idx].store(SLOT_MAPPING, Ordering::Release);
         let state_ref = Arc::clone(&self.readback_states[slot_idx]);
         readback

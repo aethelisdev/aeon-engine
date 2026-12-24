@@ -368,6 +368,7 @@ impl ShapedTextCache {
                 font_system,
                 family_name.as_deref(),
                 self.default_weight,
+                &self.opentype_features,
                 letter_spacing_em,
                 word_spacing_em,
                 dyslexia_lh_mult,
