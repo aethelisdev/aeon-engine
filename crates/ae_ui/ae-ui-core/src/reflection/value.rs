@@ -281,3 +281,59 @@ impl fmt::Display for UiReflectionError {
         }
     }
 }
+
+/// Parses a 128-bit asset or entity GUID from `asset:<hex>`, `entity:<hex>`, `0x<hex>`, or
+/// plain decimal notation.
+///
+/// Rejects empty strings, negative signs, non-hex/non-digit characters, and `u128` overflow by
+/// returning `None`.
+#[must_use]
+pub fn parse_guid_u128(raw: &str) -> Option<u128> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        return (!hex.is_empty())
+            .then(|| u128::from_str_radix(hex, 16).ok())
+            .flatten();
+    }
+    if let Some((_, hex)) = trimmed.split_once(':') {
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("asset:") || lower.starts_with("entity:") {
+            let clean = hex.trim();
+            return (!clean.is_empty())
+                .then(|| u128::from_str_radix(clean, 16).ok())
+                .flatten();
+        }
+        return None;
+    }
+    trimmed.parse::<u128>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_guid_u128;
+
+    #[test]
+    fn parse_guid_u128_accepts_prefixes_and_rejects_malformed() {
+        assert_eq!(parse_guid_u128("0x1a2b"), Some(0x1a2b));
+        assert_eq!(parse_guid_u128("0XFF"), Some(0xff));
+        assert_eq!(parse_guid_u128("asset:0000cafe"), Some(0xcafe));
+        assert_eq!(parse_guid_u128("entity:deadbeef"), Some(0xdead_beef));
+        assert_eq!(parse_guid_u128("42"), Some(42));
+        assert_eq!(parse_guid_u128(""), None);
+        assert_eq!(parse_guid_u128("0x"), None);
+        assert_eq!(parse_guid_u128("asset:"), None);
+        assert_eq!(parse_guid_u128("other:1234"), None);
+        assert_eq!(parse_guid_u128("-1"), None);
+        assert_eq!(parse_guid_u128("0xnothex"), None);
+        assert_eq!(
+            parse_guid_u128("99999999999999999999999999999999999999999"),
+            None
+        );
+    }
+}

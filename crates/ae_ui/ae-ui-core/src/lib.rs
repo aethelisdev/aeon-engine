@@ -82,7 +82,7 @@ pub use quality::{UiQualityFallbackTable, UiQualityProfile, UiQualityTier};
 pub use reflection::{
     UiPropWriteOutcome, UiPropertyAccessor, UiPropertyDescriptor, UiPropertyKind,
     UiPropertyMetadata, UiPropertyValue, UiReflectionError, UiWidgetRegistration, UiWidgetRegistry,
-    UiWidgetStateEnvelope, get_prop_from_table, set_prop_in_table,
+    UiWidgetStateEnvelope, get_prop_from_table, parse_guid_u128, set_prop_in_table,
 };
 pub use rich_text::{
     ArcLengthPath, BreakOpportunity, ColorEmojiFormat, EmojiTextSegment, FittedRichTextResult,

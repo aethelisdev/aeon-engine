@@ -13,4 +13,4 @@ pub use descriptor::{
     get_prop_from_table, set_prop_in_table,
 };
 pub use registry::{UiWidgetRegistration, UiWidgetRegistry, UiWidgetStateEnvelope};
-pub use value::{UiPropertyKind, UiPropertyValue, UiReflectionError};
+pub use value::{UiPropertyKind, UiPropertyValue, UiReflectionError, parse_guid_u128};
