@@ -37,6 +37,10 @@ pub struct EditorHostIo {
     pub autosave: ae_scene::EditorAutosaveState,
     /// Active Virtual File System provider.
     pub active_vfs: Option<Arc<dyn ae_world::VfsProvider>>,
+    /// TCP/LAN `AETP` sender transmitting live UI hot-reload payloads to a running player.
+    pub live_push: crate::live_push_tcp::TcpLivePushTransport,
+    /// Monotonic revision counter stamped on outgoing `AETP` live-push payloads.
+    pub live_push_revision: u64,
 }
 
 /// Cached heavy telemetry readouts throttled to ~30 Hz when the Stats panel is open.
@@ -239,6 +243,10 @@ impl EditorSession {
                 last_saved_cell_crcs: HashMap::new(),
                 autosave: ae_scene::EditorAutosaveState::default(),
                 active_vfs: Some(active_vfs),
+                live_push: crate::live_push_tcp::TcpLivePushTransport::new(
+                    resolve_live_push_target(cli_args.live_push_addr.as_deref()),
+                ),
+                live_push_revision: 0,
             },
             scripting,
             ui_platform: ae_app::UiPlatformServices::new(),
@@ -272,6 +280,17 @@ impl EditorSession {
 
         Ok(session)
     }
+}
+
+fn resolve_live_push_target(override_addr: Option<&str>) -> std::net::SocketAddr {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
+    if let Some(addr) = override_addr.and_then(|s| s.to_socket_addrs().ok()?.next()) {
+        return addr;
+    }
+    SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        crate::live_push_tcp::DEFAULT_LIVE_PUSH_PORT,
+    )
 }
 
 fn resolve_project_entry_world(project_root: &std::path::Path) -> Option<PathBuf> {

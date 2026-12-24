@@ -483,6 +483,25 @@ pub(crate) fn handle_ui_designer_action(
         UiDesignerHostAction::ScanUiAssetUsage => {
             super::ui_import_export::handle_scan_ui_asset_usage(engine)
         }
+        UiDesignerHostAction::PushToDevice => {
+            let res = super::ui_live_push::push_active_ui_to_device(engine);
+            let target = engine.host_io.live_push.target_addr();
+            match res {
+                Ok(count) => {
+                    engine.ui.set_status_message(
+                        format!("Pushed {count} UI payload(s) to {target}."),
+                        STATUS_OK,
+                    );
+                }
+                Err(err) => {
+                    engine.ui.set_status_message(
+                        format!("Live push to {target} failed: {err}"),
+                        STATUS_ERR,
+                    );
+                }
+            }
+            (false, false)
+        }
     }
 }
 

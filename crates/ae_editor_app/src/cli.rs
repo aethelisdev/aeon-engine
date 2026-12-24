@@ -15,6 +15,8 @@ pub struct CliArgs {
     pub mode: ActiveDimensionMode,
     /// Optional local bind address (e.g. `"127.0.0.1:7878"`) enabling the live inspection server.
     pub inspect_addr: Option<String>,
+    /// Optional target `host:port` for TCP/LAN `AETP` live UI push (`--live-push <ADDR>`).
+    pub live_push_addr: Option<String>,
 }
 
 impl Default for CliArgs {
@@ -23,6 +25,7 @@ impl Default for CliArgs {
             project_path: None,
             mode: ActiveDimensionMode::Mode3D,
             inspect_addr: None,
+            live_push_addr: None,
         }
     }
 }
@@ -61,6 +64,10 @@ impl CliArgs {
                 }
                 "--inspect" if i + 1 < tokens.len() => {
                     cli.inspect_addr = Some(tokens[i + 1].trim().to_string());
+                    i += 1;
+                }
+                "--live-push" if i + 1 < tokens.len() => {
+                    cli.live_push_addr = Some(tokens[i + 1].trim().to_string());
                     i += 1;
                 }
                 _ => {}
