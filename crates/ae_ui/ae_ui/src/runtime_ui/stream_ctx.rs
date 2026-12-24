@@ -226,6 +226,21 @@ impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
         self.find_entity_by_bits_in_canvases(bits)
     }
 
+    /// Configures OpenType feature overrides (`liga`, `tnum`, `smcp`, etc.) on the renderer.
+    pub fn set_opentype_features(&mut self, features: ae_ui_core::UiOpenTypeFeatureSet) {
+        self.renderer.set_opentype_features(features);
+    }
+
+    /// Configures the default variable-font weight axis (`100..=900`) on the renderer.
+    pub fn set_default_weight(&mut self, weight: u16) {
+        self.renderer.set_default_weight(weight);
+    }
+
+    /// Drains clicked `<a href=...>` hyperlink events as `(entity, href, player_index)`.
+    pub fn drain_clicked_links(&mut self) -> Vec<(Entity, String, u8)> {
+        self.input_state.drain_clicked_links()
+    }
+
     fn find_entity_by_bits_in_canvases(&self, target_bits: u64) -> Option<Entity> {
         self.canvas_order.iter().find_map(|&(_, _, canvas_ent, _)| {
             self.input_state.layout_for(canvas_ent).and_then(|layout| {

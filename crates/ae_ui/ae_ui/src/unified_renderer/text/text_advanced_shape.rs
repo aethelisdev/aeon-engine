@@ -197,6 +197,14 @@ pub fn apply_glyphs_on_path(
             let dy = (quad.bounds[1] + quad.bounds[3] * 0.5) - origin_y;
             quad.bounds[0] = sample.position[0] - half_w;
             quad.bounds[1] = sample.position[1] + dy - quad.bounds[3] * 0.5;
+            quad.rotation_rad = if sample.tangent[0].is_finite()
+                && sample.tangent[1].is_finite()
+                && (sample.tangent[0] != 0.0 || sample.tangent[1] != 0.0)
+            {
+                sample.tangent[1].atan2(sample.tangent[0])
+            } else {
+                0.0
+            };
             placed += 1;
         }
     }
@@ -740,5 +748,12 @@ mod tests {
         // Main quad starts at arc distance 0.0 (curve start x = 50.0); shadow sits +2.0px ahead.
         assert!((quads[1].bounds[0] - 50.0).abs() < 1e-4);
         assert!((quads[0].bounds[0] - quads[1].bounds[0] - 2.0).abs() < 1e-3);
+        assert!(quads[1].rotation_rad.abs() < 1e-4);
+
+        // Diagonal 45-degree curve sets non-zero tangent rotation angle on every placed glyph.
+        let diag = ArcLengthPath::from_polyline(&[[0.0, 0.0], [100.0, 100.0]]);
+        assert_eq!(apply_glyphs_on_path(&mut quads, &diag, 10.0), 2);
+        let expected_rad = std::f32::consts::FRAC_PI_4;
+        assert!((quads[1].rotation_rad - expected_rad).abs() < 1e-4);
     }
 }

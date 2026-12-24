@@ -315,6 +315,16 @@ impl UnifiedUiRenderer {
         self.accessibility = settings.sanitized();
     }
 
+    /// Updates OpenType feature overrides (`liga`, `tnum`, `smcp`, etc.) on the glyph cache.
+    pub fn set_opentype_features(&mut self, features: ae_ui_core::UiOpenTypeFeatureSet) {
+        self.glyph_cache.set_opentype_features(features);
+    }
+
+    /// Updates the default variable-font weight axis (`100..=900`) on the glyph cache.
+    pub fn set_default_weight(&mut self, weight: u16) {
+        self.glyph_cache.set_default_weight(weight);
+    }
+
     /// Updates the readability [`ae_ui_core::UiDyslexiaFontProfile`] on the text shaper cache.
     pub fn set_dyslexia_profile(&mut self, profile: ae_ui_core::UiDyslexiaFontProfile) {
         self.glyph_cache.set_dyslexia_profile(profile);

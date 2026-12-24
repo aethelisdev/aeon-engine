@@ -742,3 +742,79 @@ fn edit_mode_diagnostics_runs_pick_at_records_timing_and_clears_stale_warnings()
     assert_eq!(dst_debugger.inspector_trace.last_hit_entity, Some(btn));
     assert!(dst_debugger.cpu_profiler.recorded_entity_count() > 0);
 }
+
+#[test]
+fn clicking_rich_text_link_emits_href_event_from_runtime_pass() {
+    let Some(ctx) = try_create_headless_gpu() else {
+        return;
+    };
+    let target = OffscreenTarget::new(&ctx.device, 256, 128);
+    let mut pass = UnifiedRuntimeUiPass::new(&ctx.device, &ctx.queue);
+
+    let mut world = World::new();
+    let canvas = world.spawn((
+        UiCanvas::default(),
+        UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+    ));
+    let link_ent = world.spawn((
+        Parent(canvas),
+        UiElement {
+            pivot: [0.0, 0.0],
+            raycast_target: true,
+            ..UiElement::new(
+                ae_plugin_api::UiAnchor::TopLeft,
+                [10.0, 10.0],
+                [200.0, 32.0],
+            )
+        },
+        ae_plugin_api::UiText {
+            text: "<a href=\"https://example.invalid\">Docs</a>".to_owned(),
+            font_size: 16.0,
+            ..ae_plugin_api::UiText::default()
+        },
+    ));
+
+    let mut enc = ctx
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    pass.render_world(
+        &ctx.device,
+        &ctx.queue,
+        &mut enc,
+        &world,
+        RuntimeUiRenderTarget {
+            color_view: &target.view,
+            color_texture: Some(&target.texture),
+            color_format: wgpu::TextureFormat::Rgba8Unorm,
+            depth_view: None,
+            target_size: [256, 128],
+            logical_size: [256.0, 128.0],
+            scale_factor: 1.0,
+            quality_tier: UiQualityTier::High,
+            hdr: ae_ui::core::UiHdrConfig::SDR_IDENTITY,
+        },
+    )
+    .expect("render link text");
+
+    // Click inside link rect emits href event.
+    let _ = pass.dispatch_pointer_event(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [20.0, 26.0],
+        ae_ui::flow::UiEventKind::PointerDown { button: 0 },
+    );
+    let clicks = pass.drain_clicked_links();
+    assert_eq!(
+        clicks,
+        vec![(link_ent, "https://example.invalid".to_owned(), 0)]
+    );
+
+    // Negative: click outside link rect emits no link event.
+    let _ = pass.dispatch_pointer_event(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [240.0, 110.0],
+        ae_ui::flow::UiEventKind::PointerDown { button: 0 },
+    );
+    assert!(pass.drain_clicked_links().is_empty());
+}

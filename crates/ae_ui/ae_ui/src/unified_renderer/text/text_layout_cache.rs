@@ -511,6 +511,7 @@ impl ShapedTextCache {
             &mut glyphs,
         );
         apply_inline_widget_glyph_spacing(&mut glyphs, &self.inline_widgets);
+        super::text_bidi_order::apply_bidi_visual_run_order(&mut glyphs, &bidi_runs);
         let block_height = (line_count as f32) * line_height;
         let seq = self.next_lru_seq;
         self.next_lru_seq = self.next_lru_seq.saturating_add(1);
@@ -645,6 +646,7 @@ mod tests {
             glyph_alphas: Vec::new(),
             inline_icons: Vec::new(),
             effects: UiTextEffects::default(),
+            links: Vec::new(),
         }
     }
 

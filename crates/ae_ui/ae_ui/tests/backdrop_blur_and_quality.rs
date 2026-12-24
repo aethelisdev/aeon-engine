@@ -393,6 +393,7 @@ fn low_quality_tier_disables_blur_and_shadows_and_verifies_preload_budgets() {
                 shadow_offset: [6.0, 6.0],
                 ..Default::default()
             },
+            links: Vec::new(),
         },
     });
 

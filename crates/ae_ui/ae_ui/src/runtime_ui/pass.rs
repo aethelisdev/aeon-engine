@@ -685,6 +685,7 @@ impl UnifiedRuntimeUiPass {
                 &mut self.debugger,
             );
             record_canvas_frame_stats(&mut self.frame_stats, world, &layout, &stream, rebuilt);
+            self.input_state.record_stream_text_links(&stream);
             self.input_state.store_layout(entity, layout);
             if stream.items.is_empty() {
                 continue;

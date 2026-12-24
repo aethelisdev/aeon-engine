@@ -306,6 +306,11 @@ impl UiGlyphAtlasCache {
         self.layout_cache.set_opentype_features(features);
     }
 
+    /// Configures the default variable-font weight axis (`100..=900`) used during shaping.
+    pub fn set_default_weight(&mut self, weight: u16) {
+        self.layout_cache.set_default_weight(weight);
+    }
+
     /// Configures horizontal vs vertical CJK writing mode applied during shaping.
     pub fn set_writing_mode(&mut self, mode: ae_ui_core::UiWritingMode) {
         self.layout_cache.set_writing_mode(mode);

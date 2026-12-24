@@ -44,6 +44,8 @@ pub struct RuntimeUiInputState {
     pending_hover_transitions: Vec<(Entity, bool, u8)>,
     dismissed_layer_ids: Vec<u64>,
     pending_popup_dismiss: Vec<(u8, Option<Entity>)>,
+    text_links: BTreeMap<Entity, Vec<ae_ui_reactive::ResolvedUiTextLink>>,
+    pending_link_clicks: Vec<(Entity, String, u8)>,
     stylus: StylusInputState,
     active_cursor: UiCustomCursorSpec,
     last_pointer_pos: Option<[f32; 2]>,
@@ -80,6 +82,8 @@ impl RuntimeUiInputState {
             pending_hover_transitions: Vec::new(),
             dismissed_layer_ids: Vec::new(),
             pending_popup_dismiss: Vec::new(),
+            text_links: BTreeMap::new(),
+            pending_link_clicks: Vec::new(),
             stylus: StylusInputState::default(),
             active_cursor: UiCustomCursorSpec::new(UiCursorShape::Default, [0.0, 0.0]),
             last_pointer_pos: None,
@@ -385,7 +389,14 @@ impl RuntimeUiInputState {
             UiEventKind::PointerMove => {
                 self.record_hover_change(Some(target), player.0);
             }
-            UiEventKind::PointerDown { .. } => {
+            UiEventKind::PointerDown { button } => {
+                if button == 0
+                    && let Some(links) = self.text_links.get(&target)
+                    && let Some(href) = ae_ui_reactive::hit_test_text_link(links, screen_pos)
+                {
+                    self.pending_link_clicks
+                        .push((target, href.to_owned(), player.0));
+                }
                 let dismissed =
                     self.layer_stack
                         .dismiss_outside_clicked_layers(world, player, Some(target));
@@ -497,6 +508,29 @@ impl RuntimeUiInputState {
     /// Retains the solved layout for `canvas_entity` so pointer hit-testing uses exact frame rects.
     pub(crate) fn store_layout(&mut self, canvas_entity: Entity, layout: SolvedCanvasLayout) {
         self.last_layouts.insert(canvas_entity, layout);
+    }
+
+    /// Indexes `<a href=...>` hyperlink hit-test rectangles emitted in `stream` by owning entity.
+    pub(crate) fn record_stream_text_links(
+        &mut self,
+        stream: &ae_ui_reactive::ResolvedUiDrawStream,
+    ) {
+        for item in &stream.items {
+            if let ae_ui_reactive::ResolvedUiDrawItem::TextRun { node_bits, run, .. } = item
+                && let Some(ent) = Entity::from_bits(*node_bits)
+            {
+                if run.links.is_empty() {
+                    self.text_links.remove(&ent);
+                } else {
+                    self.text_links.insert(ent, run.links.clone());
+                }
+            }
+        }
+    }
+
+    /// Drains clicked `<a href=...>` hyperlink events as `(entity, href, player_index)`.
+    pub fn drain_clicked_links(&mut self) -> Vec<(Entity, String, u8)> {
+        std::mem::take(&mut self.pending_link_clicks)
     }
 
     /// Drops retained layouts for canvases no longer present in `active_canvases`.

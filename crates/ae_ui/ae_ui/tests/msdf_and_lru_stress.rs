@@ -172,6 +172,7 @@ fn make_text_run(
             glyph_alphas: Vec::new(),
             inline_icons: Vec::new(),
             effects,
+            links: Vec::new(),
         },
     }
 }
