@@ -14,5 +14,6 @@ pub mod pass_splitter;
 #[cfg(test)]
 mod pass_splitter_tests;
 pub mod pipeline;
+pub(crate) mod rect_batch;
 pub mod renderer;
 pub(crate) mod slice_encoder;
