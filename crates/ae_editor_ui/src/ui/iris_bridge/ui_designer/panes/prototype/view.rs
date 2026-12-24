@@ -69,7 +69,17 @@ pub const UI_DESIGNER_TAG_PROTO_SLOT_SET: u64 = UiTag::from_str("ui_designer.pro
 pub const UI_DESIGNER_TAG_PROTO_SLOT_CLR: u64 = UiTag::from_str("ui_designer.proto.slot_clr").raw();
 
 const UI_DESIGNER_TAG_PROTO_ROUTE_BASE: UiTag = UiTag::from_str("ui_designer.proto.route");
+const UI_DESIGNER_TAG_PROTO_FLOW_CAT_BASE: UiTag = UiTag::from_str("ui_designer.proto.flow_cat");
 const UI_DESIGNER_TAG_PROTO_VARIANT_BASE: UiTag = UiTag::from_str("ui_designer.proto.variant");
+
+/// Constructs a deterministic tag for selecting a cataloged `.aeuiflow` entry.
+#[inline]
+#[must_use]
+pub const fn make_proto_flow_catalog_tag(idx: usize) -> u64 {
+    UI_DESIGNER_TAG_PROTO_FLOW_CAT_BASE
+        .indexed(idx as u64)
+        .raw()
+}
 
 /// Constructs a deterministic tag for a clickable `.aeuiflow` route button.
 #[inline]
@@ -156,6 +166,37 @@ fn emit_flow_controls(
             flow.fire_action_graph(action_graph, &UiActionTrigger::Click, None, true);
             notifier.tag_redraw(PanelId::UiDesigner);
         });
+    });
+    emit_flow_catalog_selector(s, flow, notifier);
+}
+
+fn emit_flow_catalog_btn(
+    r: &mut UiScope<'_>,
+    flow: &mut UiFlowPrototypeState,
+    idx: usize,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    r.add(
+        ToolbarButton::new(flow.catalog[idx].0.as_str())
+            .active(flow.active_catalog_idx == idx)
+            .tag(make_proto_flow_catalog_tag(idx)),
+    )
+    .on_click(|| {
+        flow.select_catalog_index(idx).ok();
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+}
+
+fn emit_flow_catalog_selector(
+    s: &mut UiScope<'_>,
+    flow: &mut UiFlowPrototypeState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    if flow.catalog.len() <= 1 {
+        return;
+    }
+    s.row(|r| {
+        (0..flow.catalog.len()).for_each(|idx| emit_flow_catalog_btn(r, flow, idx, notifier));
     });
 }
 
@@ -610,6 +651,7 @@ fn emit_prototype_scroll_body(
         scroll,
         state.usage_scan_summary.as_ref(),
         &mut state.usage_filter,
+        &mut state.usage_page,
         action_bus,
         notifier,
     );

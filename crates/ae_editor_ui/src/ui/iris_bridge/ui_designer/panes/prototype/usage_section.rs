@@ -27,6 +27,12 @@ pub const UI_DESIGNER_TAG_USAGE_FILTER_EDGES: u64 =
 /// Tag selecting the `Orphans` filter inside the usage scanner list.
 pub const UI_DESIGNER_TAG_USAGE_FILTER_ORPHANS: u64 =
     UiTag::from_str("ui_designer.proto.usage_filter.orphans").raw();
+/// Tag stepping the usage scanner list to the previous page.
+pub const UI_DESIGNER_TAG_USAGE_PAGE_PREV: u64 =
+    UiTag::from_str("ui_designer.proto.usage_page.prev").raw();
+/// Tag stepping the usage scanner list to the next page.
+pub const UI_DESIGNER_TAG_USAGE_PAGE_NEXT: u64 =
+    UiTag::from_str("ui_designer.proto.usage_page.next").raw();
 
 const UI_DESIGNER_TAG_IMPORT_BASE: UiTag = UiTag::from_str("ui_designer.import");
 const UI_DESIGNER_TAG_USAGE_EDGE_BASE: UiTag = UiTag::from_str("ui_designer.proto.usage_edge");
@@ -97,12 +103,37 @@ fn display_leaf(raw: &str) -> &str {
         .unwrap_or(raw)
 }
 
+#[must_use]
+const fn usage_max_len(rep: &UiUsageScanSummary, filter: UiUsageFilterMode) -> usize {
+    match filter {
+        UiUsageFilterMode::All => {
+            if rep.edges.len() > rep.orphans.len() {
+                rep.edges.len()
+            } else {
+                rep.orphans.len()
+            }
+        }
+        UiUsageFilterMode::Edges => rep.edges.len(),
+        UiUsageFilterMode::Orphans => rep.orphans.len(),
+    }
+}
+
+#[must_use]
+const fn usage_total_pages(total: usize) -> usize {
+    if total == 0 {
+        1
+    } else {
+        total.div_ceil(MAX_USAGE_ROWS_SHOWN)
+    }
+}
+
 fn emit_filter_btn(
     r: &mut UiScope<'_>,
     label: &'static str,
     tag: u64,
     mode: UiUsageFilterMode,
     active_filter: &mut UiUsageFilterMode,
+    usage_page: &mut usize,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     r.add(
@@ -112,6 +143,7 @@ fn emit_filter_btn(
     )
     .on_click(|| {
         *active_filter = mode;
+        *usage_page = 0;
         notifier.tag_redraw(PanelId::UiDesigner);
     });
 }
@@ -163,13 +195,57 @@ fn emit_orphan_row(
         });
 }
 
+fn emit_usage_page_bar(
+    scroll: &mut UiScope<'_>,
+    label: &'static str,
+    total: usize,
+    page: &mut usize,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    if total <= MAX_USAGE_ROWS_SHOWN {
+        return;
+    }
+    label_text(
+        scroll,
+        "UiProtoUsageOverflow",
+        StackString::<96>::from_args(format_args!(
+            "{label}: showing {}–{} of {total} (page {}/{})",
+            (*page).saturating_mul(MAX_USAGE_ROWS_SHOWN).min(total) + 1,
+            (*page)
+                .saturating_add(1)
+                .saturating_mul(MAX_USAGE_ROWS_SHOWN)
+                .min(total),
+            (*page) + 1,
+            usage_total_pages(total),
+        ))
+        .as_str(),
+        8.5,
+        Color::rgba(0.95, 0.78, 0.36, 0.95),
+    );
+    scroll.row(|r| {
+        r.add(ToolbarButton::new("Prev").tag(UI_DESIGNER_TAG_USAGE_PAGE_PREV))
+            .on_click(|| {
+                *page = page.saturating_sub(1);
+                notifier.tag_redraw(PanelId::UiDesigner);
+            });
+        r.add(ToolbarButton::new("Next").tag(UI_DESIGNER_TAG_USAGE_PAGE_NEXT))
+            .on_click(|| {
+                *page = (*page + 1).min(usage_total_pages(total).saturating_sub(1));
+                notifier.tag_redraw(PanelId::UiDesigner);
+            });
+    });
+}
+
 fn emit_usage_lists(
     scroll: &mut UiScope<'_>,
     rep: &UiUsageScanSummary,
     active_filter: UiUsageFilterMode,
+    usage_page: &mut usize,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
+    *usage_page =
+        (*usage_page).min(usage_total_pages(usage_max_len(rep, active_filter)).saturating_sub(1));
     scroll.when(active_filter != UiUsageFilterMode::Orphans, |s| {
         s.when(!rep.edges.is_empty(), |inner| {
             label_text(
@@ -182,8 +258,9 @@ fn emit_usage_lists(
         });
         rep.edges
             .iter()
-            .take(MAX_USAGE_ROWS_SHOWN)
             .enumerate()
+            .skip((*usage_page).saturating_mul(MAX_USAGE_ROWS_SHOWN))
+            .take(MAX_USAGE_ROWS_SHOWN)
             .for_each(|(idx, (src, dst))| emit_edge_row(s, idx, src, dst, action_bus, notifier));
     });
     scroll.when(active_filter != UiUsageFilterMode::Edges, |s| {
@@ -198,16 +275,25 @@ fn emit_usage_lists(
         });
         rep.orphans
             .iter()
-            .take(MAX_USAGE_ROWS_SHOWN)
             .enumerate()
+            .skip((*usage_page).saturating_mul(MAX_USAGE_ROWS_SHOWN))
+            .take(MAX_USAGE_ROWS_SHOWN)
             .for_each(|(idx, path)| emit_orphan_row(s, idx, path, action_bus, notifier));
     });
+    emit_usage_page_bar(
+        scroll,
+        "Rows",
+        usage_max_len(rep, active_filter),
+        usage_page,
+        notifier,
+    );
 }
 
 fn emit_usage_report(
     scroll: &mut UiScope<'_>,
     rep: &UiUsageScanSummary,
     active_filter: &mut UiUsageFilterMode,
+    usage_page: &mut usize,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -229,6 +315,7 @@ fn emit_usage_report(
             UI_DESIGNER_TAG_USAGE_FILTER_ALL,
             UiUsageFilterMode::All,
             active_filter,
+            usage_page,
             notifier,
         );
         emit_filter_btn(
@@ -237,6 +324,7 @@ fn emit_usage_report(
             UI_DESIGNER_TAG_USAGE_FILTER_EDGES,
             UiUsageFilterMode::Edges,
             active_filter,
+            usage_page,
             notifier,
         );
         emit_filter_btn(
@@ -245,10 +333,18 @@ fn emit_usage_report(
             UI_DESIGNER_TAG_USAGE_FILTER_ORPHANS,
             UiUsageFilterMode::Orphans,
             active_filter,
+            usage_page,
             notifier,
         );
     });
-    emit_usage_lists(scroll, rep, *active_filter, action_bus, notifier);
+    emit_usage_lists(
+        scroll,
+        rep,
+        *active_filter,
+        usage_page,
+        action_bus,
+        notifier,
+    );
 }
 
 /// Emits the external UI importers row and interactive dependency/orphan reference scanner.
@@ -256,6 +352,7 @@ pub(super) fn emit_import_and_usage_section(
     scroll: &mut UiScope<'_>,
     usage: Option<&UiUsageScanSummary>,
     active_filter: &mut UiUsageFilterMode,
+    usage_page: &mut usize,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -281,6 +378,6 @@ pub(super) fn emit_import_and_usage_section(
         notifier,
     );
     usage.into_iter().for_each(|rep| {
-        emit_usage_report(scroll, rep, active_filter, action_bus, notifier);
+        emit_usage_report(scroll, rep, active_filter, usage_page, action_bus, notifier);
     });
 }
