@@ -701,3 +701,44 @@ fn static_atlas_alias_remaps_sprite_id_and_samples_uploaded_quadrant() {
         mid
     );
 }
+
+#[test]
+fn edit_mode_diagnostics_runs_pick_at_records_timing_and_clears_stale_warnings() {
+    let Some(ctx) = try_create_headless_gpu() else {
+        return;
+    };
+    let mut pass = UnifiedRuntimeUiPass::new(&ctx.device, &ctx.queue);
+    pass.set_debugger_capture_enabled(true);
+
+    let mut world = World::new();
+    let canvas = world.spawn((
+        UiCanvas::default(),
+        UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+    ));
+    let btn = world.spawn((
+        Parent(canvas),
+        UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [10.0, 10.0], [80.0, 30.0]),
+        ae_plugin_api::UiButton::new("EditBtn"),
+    ));
+
+    let mut dst_debugger = ae_ui::live_debugger::UiDebuggerState::new();
+    dst_debugger
+        .budget_warnings
+        .push("stale play warning".to_owned());
+    pass.sync_debugger_into(&mut dst_debugger);
+    assert!(dst_debugger.budget_warnings.is_empty());
+
+    let _ = pass.dispatch_pointer_event(
+        &world,
+        ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+        [24.0, 24.0],
+        ae_ui::flow::UiEventKind::PointerMove,
+    );
+    let style_engine = ae_ui::reactive::UiStyleEngine::new();
+    pass.capture_edit_mode_diagnostics(&world, [256.0, 256.0], 1.0, &style_engine, &[]);
+    pass.sync_debugger_into(&mut dst_debugger);
+
+    assert!(dst_debugger.budget_warnings.is_empty());
+    assert_eq!(dst_debugger.inspector_trace.last_hit_entity, Some(btn));
+    assert!(dst_debugger.cpu_profiler.recorded_entity_count() > 0);
+}

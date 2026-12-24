@@ -634,6 +634,7 @@ fn golden_v0_world_space_depth_culling_and_negative_nan_resilience() {
             pivot: [0.5, 0.5],
         },
         filters: Vec::new(),
+        blend_mode: *b"norm",
     });
     occluded_stream.items.push(solid_quad_item(
         2,

@@ -388,9 +388,19 @@ fn hash_draw_item(h: &mut FnvHasher, item: &ResolvedUiDrawItem) {
             bounds,
             transform,
             filters,
+            blend_mode,
             ..
         } => hash_layer_push(
-            h, *node_bits, *alpha, *isolated, *bounds, *transform, filters,
+            h,
+            LayerPushHashSpec {
+                node_bits: *node_bits,
+                alpha: *alpha,
+                isolated: *isolated,
+                bounds: *bounds,
+                transform: *transform,
+                filters,
+                blend_mode: *blend_mode,
+            },
         ),
         ResolvedUiDrawItem::PopLayer => h.u8(8),
         ResolvedUiDrawItem::BackdropFilter {
@@ -469,20 +479,34 @@ fn hash_mask_shape(h: &mut FnvHasher, shape: ae_plugin_api::UiMaskShape) {
     }
 }
 
-fn hash_layer_push(
-    h: &mut FnvHasher,
+struct LayerPushHashSpec<'a> {
     node_bits: u64,
     alpha: f32,
     isolated: bool,
     bounds: UiRect,
     transform: ae_plugin_api::UiRenderTransform,
-    filters: &[ae_plugin_api::UiFilterOp],
-) {
+    filters: &'a [ae_plugin_api::UiFilterOp],
+    blend_mode: [u8; 4],
+}
+
+fn hash_layer_push(h: &mut FnvHasher, spec: LayerPushHashSpec<'_>) {
+    let LayerPushHashSpec {
+        node_bits,
+        alpha,
+        isolated,
+        bounds,
+        transform,
+        filters,
+        blend_mode,
+    } = spec;
     h.u8(7);
     h.u64(node_bits);
     h.f32(alpha);
     h.u8(u8::from(isolated));
     h.rect(bounds);
+    for b in blend_mode {
+        h.u8(b);
+    }
     for v in transform.translation {
         h.f32(v);
     }

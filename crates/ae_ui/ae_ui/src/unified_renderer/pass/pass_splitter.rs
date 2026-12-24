@@ -17,7 +17,7 @@ use glam::{Affine2, Vec2};
 use crate::unified_renderer::frame_snapshot::UiFrameSnapshot;
 use crate::unified_renderer::glyph_cache::{UiGlyphAtlasCache, UiGlyphQuad, UiInlineIconPlacement};
 use crate::unified_renderer::layer_plan_ops::{
-    LayerFrameState, current_layer_xform_alpha, pop_layer_frame, push_layer_frame,
+    LayerFrameState, LayerPushSpec, current_layer_xform_alpha, pop_layer_frame, push_layer_frame,
     transformed_aabb, trigger_backdrop_filter,
 };
 use crate::unified_renderer::mask_layer_planner::{
@@ -234,7 +234,17 @@ fn compile_item_range(
             );
             flush_pass_slice(ctx);
             let render_step_start = ctx.out_plan.steps.len();
-            push_layer_frame(&UiRenderTransform::default(), 1.0, *bounds, true, &[], ctx);
+            push_layer_frame(
+                LayerPushSpec {
+                    transform: &UiRenderTransform::default(),
+                    opacity: 1.0,
+                    bounds: *bounds,
+                    isolated: true,
+                    filters: &[],
+                    blend_mode: *b"norm",
+                },
+                ctx,
+            );
             let layer_id = ctx.active_layer_id;
             compile_item_range(items, idx + 1, inner_end, ctx);
             flush_pass_slice(ctx);
@@ -352,8 +362,19 @@ fn process_draw_item(item: &ResolvedUiDrawItem, ctx: &mut StreamBuildContext<'_,
             bounds,
             isolated,
             filters,
+            blend_mode,
             ..
-        } => push_layer_frame(transform, *alpha, *bounds, *isolated, filters, ctx),
+        } => push_layer_frame(
+            LayerPushSpec {
+                transform,
+                opacity: *alpha,
+                bounds: *bounds,
+                isolated: *isolated,
+                filters,
+                blend_mode: *blend_mode,
+            },
+            ctx,
+        ),
         ResolvedUiDrawItem::PopLayer => pop_layer_frame(ctx),
         ResolvedUiDrawItem::BackdropFilter {
             rect,

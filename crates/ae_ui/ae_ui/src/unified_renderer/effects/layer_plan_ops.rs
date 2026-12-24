@@ -26,6 +26,7 @@ pub(crate) struct LayerFrameState {
     pub isolated_id: Option<usize>,
     pub dst_layer_id: Option<usize>,
     pub composite_alpha: f32,
+    pub blend_mode: [u8; 4],
     pub filter: UiLayerFilterState,
     pub dst_scissor: Option<[u32; 4]>,
     pub dst_stencil_ref: Option<u32>,
@@ -50,6 +51,7 @@ impl Default for LayerFrameState {
             isolated_id: None,
             dst_layer_id: None,
             composite_alpha: 1.0,
+            blend_mode: *b"norm",
             filter: UiLayerFilterState::default(),
             dst_scissor: None,
             dst_stencil_ref: None,
@@ -59,14 +61,24 @@ impl Default for LayerFrameState {
     }
 }
 
-pub(crate) fn push_layer_frame(
-    transform: &UiRenderTransform,
-    opacity: f32,
-    bounds: UiRect,
-    isolated: bool,
-    filters: &[UiFilterOp],
-    ctx: &mut StreamBuildContext<'_, '_>,
-) {
+pub(crate) struct LayerPushSpec<'a> {
+    pub transform: &'a UiRenderTransform,
+    pub opacity: f32,
+    pub bounds: UiRect,
+    pub isolated: bool,
+    pub filters: &'a [UiFilterOp],
+    pub blend_mode: [u8; 4],
+}
+
+pub(crate) fn push_layer_frame(spec: LayerPushSpec<'_>, ctx: &mut StreamBuildContext<'_, '_>) {
+    let LayerPushSpec {
+        transform,
+        opacity,
+        bounds,
+        isolated,
+        filters,
+        blend_mode,
+    } = spec;
     let parent = ctx.scratch.layer_stack.last().cloned().unwrap_or_default();
     let safe_alpha = sanitize_finite(opacity, 1.0).clamp(0.0, 1.0);
     let xform = parent.xform * affine_from_render_transform(transform, bounds);
@@ -160,7 +172,8 @@ pub(crate) fn push_layer_frame(
         ctx.out_plan.report.culled_low_tier_filters += 1;
     }
 
-    let wants_isolated = isolated || filter != UiLayerFilterState::default();
+    let wants_isolated =
+        isolated || filter != UiLayerFilterState::default() || blend_mode != *b"norm";
     if wants_isolated && !ctx.quality_profile.isolated_layers_enabled {
         ctx.out_plan.report.culled_low_tier_filters += 1;
     }
@@ -186,6 +199,7 @@ pub(crate) fn push_layer_frame(
             isolated_id: Some(new_id),
             dst_layer_id: enclosing_target,
             composite_alpha: parent.alpha * safe_alpha,
+            blend_mode,
             filter,
             dst_scissor,
             dst_stencil_ref,
@@ -199,6 +213,7 @@ pub(crate) fn push_layer_frame(
             isolated_id: None,
             dst_layer_id: ctx.active_layer_id,
             composite_alpha: 1.0,
+            blend_mode: *b"norm",
             filter: UiLayerFilterState::default(),
             dst_scissor: None,
             dst_stencil_ref: None,
@@ -250,6 +265,7 @@ fn close_isolated_layer(
             dst_stencil_ref: frame.dst_stencil_ref,
             mask_texture_slot: mask_slot,
             trigger_backdrop_capture: false,
+            blend_mode: frame.blend_mode,
             soft_mask: frame.soft_mask,
         });
         ctx.out_plan.steps.push(UiPlanStep::CompositeLayer(job_idx));
@@ -370,6 +386,7 @@ fn emit_graded_backdrop(
         dst_stencil_ref,
         mask_texture_slot: WHITE_TEXTURE_INDEX,
         trigger_backdrop_capture: trigger_here,
+        blend_mode: *b"norm",
         soft_mask: None,
     });
     ctx.out_plan.steps.push(UiPlanStep::CompositeLayer(job_idx));

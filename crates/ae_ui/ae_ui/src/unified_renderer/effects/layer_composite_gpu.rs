@@ -27,12 +27,74 @@ pub(crate) struct PooledSurface {
     pub bind_group: wgpu::BindGroup,
 }
 
+/// Hardware blend modes resolved from 4-byte ASCII layer tags (`UiLayerBlendMeta`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) enum UiLayerBlendMode {
+    /// Standard premultiplied alpha source-over compositing (`b"norm"` or unrecognized tag).
+    #[default]
+    Normal,
+    /// Multiplicative darkening blend (`b"mul "`).
+    Multiply,
+    /// Screen lightening blend (`b"scrn"`).
+    Screen,
+    /// Linear additive blend (`b"add "` or `b"lddg"`).
+    Additive,
+}
+
+impl UiLayerBlendMode {
+    #[must_use]
+    pub(crate) const fn from_tag(tag: [u8; 4]) -> Self {
+        match &tag {
+            b"mul " => Self::Multiply,
+            b"scrn" => Self::Screen,
+            b"add " | b"lddg" => Self::Additive,
+            _ => Self::Normal,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn wgpu_blend_state(self) -> wgpu::BlendState {
+        let alpha = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        match self {
+            Self::Normal => wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            Self::Multiply => wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Dst,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha,
+            },
+            Self::Screen => wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha,
+            },
+            Self::Additive => wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha,
+            },
+        }
+    }
+}
+
 pub(crate) struct FullscreenPipelineSpec<'a> {
     pub layout: &'a wgpu::PipelineLayout,
     pub shader: &'a wgpu::ShaderModule,
     pub color_format: wgpu::TextureFormat,
     pub fs_entry: &'a str,
-    pub blend_alpha: bool,
+    pub blend_mode: Option<UiLayerBlendMode>,
     pub stencil_test: bool,
 }
 
@@ -95,11 +157,10 @@ pub(crate) fn build_fs_pipeline(
             entry_point: Some(spec.fs_entry),
             targets: &[Some(wgpu::ColorTargetState {
                 format: spec.color_format,
-                blend: if spec.blend_alpha {
-                    Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
-                } else {
-                    Some(wgpu::BlendState::REPLACE)
-                },
+                blend: Some(spec.blend_mode.map_or(
+                    wgpu::BlendState::REPLACE,
+                    UiLayerBlendMode::wgpu_blend_state,
+                )),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),

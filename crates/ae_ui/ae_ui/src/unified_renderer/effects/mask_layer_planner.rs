@@ -153,6 +153,7 @@ fn push_soft_alpha_mask(
         isolated_id: Some(new_id),
         dst_layer_id: enclosing_target,
         composite_alpha: 1.0,
+        blend_mode: *b"norm",
         filter: UiLayerFilterState::default(),
         dst_scissor,
         dst_stencil_ref,

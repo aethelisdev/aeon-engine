@@ -109,6 +109,7 @@ fn rotated_mask_clips_at_45_degree_diamond_tip_and_cuts_axis_corner() {
             ..Default::default()
         },
         filters: Vec::new(),
+        blend_mode: *b"norm",
     });
     stream.items.push(ResolvedUiDrawItem::PushClip {
         node_bits: 1,
@@ -176,6 +177,7 @@ fn contrast_and_graded_backdrop_filter_produce_expected_pixels() {
             contrast: 1.0,
             saturate: 0.0,
         }],
+        blend_mode: *b"norm",
     });
     stream.items.push(ResolvedUiDrawItem::PopLayer);
 
@@ -188,6 +190,7 @@ fn contrast_and_graded_backdrop_filter_produce_expected_pixels() {
         bounds: UiRect::new(90.0, 16.0, 150.0, 112.0),
         transform: UiRenderTransform::default(),
         filters: vec![UiFilterOp::Contrast(2.0)],
+        blend_mode: *b"norm",
     });
     stream.items.push(solid_quad(
         4,
@@ -401,6 +404,7 @@ fn outer_hard_stencil_clips_isolated_layer_blur_and_drop_shadow_without_leak() {
                 color: [1.0, 0.0, 0.0, 1.0],
             },
         ],
+        blend_mode: *b"norm",
     });
     stream.items.push(solid_quad(
         3,

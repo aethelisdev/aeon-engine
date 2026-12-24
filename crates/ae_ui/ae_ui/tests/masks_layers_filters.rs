@@ -264,6 +264,7 @@ fn nested_six_deep_rotated_rounded_circular_masks_overflow_into_stencil_and_rest
             ..Default::default()
         },
         filters: Vec::new(),
+        blend_mode: *b"norm",
     });
     stream.items.push(ResolvedUiDrawItem::PushClip {
         node_bits: 2,
@@ -467,6 +468,7 @@ fn isolated_layer_composite_alpha_eliminates_sibling_overlap_seam_and_applies_fi
         bounds: UiRect::new(0.0, 0.0, 120.0, 128.0),
         transform: UiRenderTransform::default(),
         filters: Vec::new(),
+        blend_mode: *b"norm",
     });
     stream.items.push(solid_quad(
         2,
@@ -498,6 +500,7 @@ fn isolated_layer_composite_alpha_eliminates_sibling_overlap_seam_and_applies_fi
                 color: [1.0, 0.0, 0.0, 1.0],
             },
         ],
+        blend_mode: *b"norm",
     });
     // Saturated green quad turned grayscale -> dimmed by 0.5
     stream.items.push(solid_quad(
@@ -574,6 +577,7 @@ fn low_quality_tier_and_malformed_empty_masks_fall_back_without_errors() {
                 color: [1.0, 0.0, 0.0, 1.0],
             },
         ],
+        blend_mode: *b"norm",
     });
     stream.items.push(ResolvedUiDrawItem::PopLayer);
     // Degenerate zero-scale mask + unbalanced PopClip recovery test
@@ -603,6 +607,7 @@ fn low_quality_tier_and_malformed_empty_masks_fall_back_without_errors() {
         bounds: UiRect::new(20.0, 20.0, 80.0, 80.0),
         transform: UiRenderTransform::default(),
         filters: vec![UiFilterOp::Blur(8.0)],
+        blend_mode: *b"norm",
     });
     stream.items.push(solid_quad(
         5,

@@ -333,6 +333,7 @@ fn rotated_and_world_space_small_text_route_to_msdf_and_hit_layout_cache() {
             pivot: [0.5, 0.5],
         },
         filters: Vec::new(),
+        blend_mode: *b"norm",
     });
     overlay_stream.items.push(make_text_run(
         "Rotated14",

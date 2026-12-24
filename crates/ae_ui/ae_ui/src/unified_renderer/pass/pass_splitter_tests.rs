@@ -249,6 +249,7 @@ fn pass_splitter_culls_zero_area_clip_and_validator_rejects_malformed_plan() {
         bounds: UiRect::new(0.0, 0.0, 150.0, 150.0),
         transform: UiRenderTransform::default(),
         filters: Vec::new(),
+        blend_mode: *b"norm",
     });
     stream.items.push(ResolvedUiDrawItem::Quad {
         node_bits: 12,
@@ -316,4 +317,78 @@ fn pass_splitter_culls_zero_area_clip_and_validator_rejects_malformed_plan() {
         PassSplitValidator::validate(&plan),
         Err(PassSplitError::ScissorOutOfBounds { .. })
     ));
+}
+
+#[test]
+fn layer_blend_meta_isolates_layer_and_propagates_to_composite_job() {
+    use ae_ecs::World;
+    use ae_plugin_api::{Parent, UiAnchor, UiCanvas, UiElement, UiLayerBlendMeta, UiPanel};
+    use ae_ui_core::{MonospaceMockTextMeasurer, UiLayoutSolveContext, UiLayoutSolver};
+    use ae_ui_reactive::{UiDrawStreamContext, build_resolved_draw_stream};
+
+    let mut world = World::new();
+    let canvas = world.spawn((
+        UiCanvas::default(),
+        UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+    ));
+    let _child = world.spawn((
+        Parent(canvas),
+        UiElement::new(UiAnchor::TopLeft, [8.0, 8.0], [64.0, 64.0]),
+        UiPanel::default(),
+        UiLayerBlendMeta {
+            blend_mode: *b"mul ",
+            clipping: false,
+        },
+    ));
+    let measurer = MonospaceMockTextMeasurer { advance_ratio: 0.6 };
+    let mut solver = UiLayoutSolver::new();
+    let layout = solver.solve_canvas(
+        &world,
+        canvas,
+        &UiLayoutSolveContext {
+            viewport_rect: UiRect::new(0.0, 0.0, 200.0, 200.0),
+            safe_area: ae_ui_core::layout_solver::SafeAreaInsets::default(),
+            dpi_scale: 1.0,
+            default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+            text_measurer: &measurer,
+        },
+    );
+    let stream = build_resolved_draw_stream(&world, &layout, &UiDrawStreamContext::new(&measurer));
+    let mut snapshot = UiFrameSnapshot::new();
+    snapshot.push_canvas(UiFrameCanvasPacket {
+        stream,
+        projection: UiCanvasProjection::ScreenSpaceOverlay {
+            logical_size: [200.0, 200.0],
+        },
+    });
+    let textures = UiTextureFrameSnapshot::default();
+    let mut scratch = UiPlanScratch::default();
+    let mut plan = UiPassPlan::default();
+    build_pass_plan(
+        &snapshot,
+        &textures,
+        None,
+        &mut scratch,
+        PassPlanConfig {
+            target_size: [200, 200],
+            scale_factor: 1.0,
+            clear_first_pass: true,
+            quality_profile: UiQualityProfile::default_for(UiQualityTier::High),
+            hdr: ae_ui_core::UiHdrConfig::SDR_IDENTITY,
+            accessibility: ae_ui_core::UiAccessibilitySettings::DEFAULT,
+        },
+        &mut plan,
+    );
+    assert_eq!(plan.composite_jobs.len(), 1);
+    assert_eq!(plan.composite_jobs[0].blend_mode, *b"mul ");
+
+    // Negative / fallback case: unknown 4-byte tag safely maps to Normal blending.
+    assert_eq!(
+        crate::unified_renderer::layer_composite_gpu::UiLayerBlendMode::from_tag(*b"zzzz"),
+        crate::unified_renderer::layer_composite_gpu::UiLayerBlendMode::Normal
+    );
+    assert_eq!(
+        crate::unified_renderer::layer_composite_gpu::UiLayerBlendMode::from_tag(*b"mul "),
+        crate::unified_renderer::layer_composite_gpu::UiLayerBlendMode::Multiply
+    );
 }

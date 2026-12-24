@@ -9,8 +9,8 @@ use std::num::NonZeroU64;
 
 use crate::unified_renderer::backdrop_blur::UiBackdropBlurHost;
 use crate::unified_renderer::layer_composite_gpu::{
-    FullscreenPipelineSpec, LayerCompositeUniforms, PooledSurface, blur_uniform, build_fs_pipeline,
-    create_pooled_surface, create_uniform_bg, create_uniform_buf,
+    FullscreenPipelineSpec, LayerCompositeUniforms, PooledSurface, UiLayerBlendMode, blur_uniform,
+    build_fs_pipeline, create_pooled_surface, create_uniform_bg, create_uniform_buf,
 };
 use crate::unified_renderer::mask_stack::{SoftAlphaMaskSpec, inv_affine_rows};
 
@@ -80,6 +80,8 @@ pub struct UiLayerCompositeJob {
     pub mask_texture_slot: u32,
     /// True when executing a [`UiCompositeSource::BackdropCapture`] job that also owns capture trigger timing.
     pub trigger_backdrop_capture: bool,
+    /// 4-byte ASCII layer blend mode tag forwarded from [`ae_plugin_api::UiLayerBlendMeta`].
+    pub blend_mode: [u8; 4],
     pub(crate) soft_mask: Option<SoftAlphaMaskSpec>,
 }
 
@@ -149,8 +151,9 @@ pub struct LayerCompositeHost {
     pipeline_layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
     blur_pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
-    composite_pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
-    composite_stencil_pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    composite_pipelines: HashMap<(wgpu::TextureFormat, UiLayerBlendMode), wgpu::RenderPipeline>,
+    composite_stencil_pipelines:
+        HashMap<(wgpu::TextureFormat, UiLayerBlendMode), wgpu::RenderPipeline>,
     uniform_buffer: wgpu::Buffer,
     uniform_capacity_bytes: u64,
     uniform_stride: u32,
@@ -260,7 +263,13 @@ impl LayerCompositeHost {
         if layer_count == 0 && jobs.is_empty() {
             return;
         }
-        self.ensure_pipelines(device, color_format);
+        self.ensure_pipelines(device, color_format, UiLayerBlendMode::Normal);
+        for job in jobs {
+            let mode = UiLayerBlendMode::from_tag(job.blend_mode);
+            if mode != UiLayerBlendMode::Normal {
+                self.ensure_pipelines(device, color_format, mode);
+            }
+        }
         let extent = [target_size[0].max(1), target_size[1].max(1)];
         let need_rebuild = self.pool_format != Some(color_format) || self.pool_extent != extent;
         if need_rebuild {
@@ -347,10 +356,20 @@ impl LayerCompositeHost {
             .dst_stencil_ref
             .zip(exec.stencil_view)
             .map(|(r, view)| (view, r));
-        let comp_pipe = if stencil_binding.is_some() {
-            self.composite_stencil_pipelines.get(&exec.color_format)
+        let blend_mode = UiLayerBlendMode::from_tag(exec.job.blend_mode);
+        let shadow_pipe = if stencil_binding.is_some() {
+            self.composite_stencil_pipelines
+                .get(&(exec.color_format, UiLayerBlendMode::Normal))
         } else {
-            self.composite_pipelines.get(&exec.color_format)
+            self.composite_pipelines
+                .get(&(exec.color_format, UiLayerBlendMode::Normal))
+        };
+        let comp_pipe = if stencil_binding.is_some() {
+            self.composite_stencil_pipelines
+                .get(&(exec.color_format, blend_mode))
+        } else {
+            self.composite_pipelines
+                .get(&(exec.color_format, blend_mode))
         };
         let Some(comp_pipe) = comp_pipe else {
             return;
@@ -398,7 +417,7 @@ impl LayerCompositeHost {
             self.run_composite_pass(
                 encoder,
                 CompositePassSpec {
-                    pipeline: comp_pipe,
+                    pipeline: shadow_pipe.unwrap_or(comp_pipe),
                     dst_view: exec.dst_view,
                     load_op: next_load(&mut cleared),
                     uniform_idx: shadow_u,
@@ -638,7 +657,12 @@ impl LayerCompositeHost {
         }
     }
 
-    fn ensure_pipelines(&mut self, device: &wgpu::Device, color_format: wgpu::TextureFormat) {
+    fn ensure_pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        blend_mode: UiLayerBlendMode,
+    ) {
         if !self.blur_pipelines.contains_key(&color_format) {
             self.blur_pipelines.insert(
                 color_format,
@@ -649,15 +673,16 @@ impl LayerCompositeHost {
                         shader: &self.shader,
                         color_format,
                         fs_entry: "fs_blur_separable",
-                        blend_alpha: false,
+                        blend_mode: None,
                         stencil_test: false,
                     },
                 ),
             );
         }
-        if !self.composite_pipelines.contains_key(&color_format) {
+        let key = (color_format, blend_mode);
+        if !self.composite_pipelines.contains_key(&key) {
             self.composite_pipelines.insert(
-                color_format,
+                key,
                 build_fs_pipeline(
                     device,
                     FullscreenPipelineSpec {
@@ -665,15 +690,15 @@ impl LayerCompositeHost {
                         shader: &self.shader,
                         color_format,
                         fs_entry: "fs_composite",
-                        blend_alpha: true,
+                        blend_mode: Some(blend_mode),
                         stencil_test: false,
                     },
                 ),
             );
         }
-        if !self.composite_stencil_pipelines.contains_key(&color_format) {
+        if !self.composite_stencil_pipelines.contains_key(&key) {
             self.composite_stencil_pipelines.insert(
-                color_format,
+                key,
                 build_fs_pipeline(
                     device,
                     FullscreenPipelineSpec {
@@ -681,7 +706,7 @@ impl LayerCompositeHost {
                         shader: &self.shader,
                         color_format,
                         fs_entry: "fs_composite",
-                        blend_alpha: true,
+                        blend_mode: Some(blend_mode),
                         stencil_test: true,
                     },
                 ),

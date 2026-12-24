@@ -430,10 +430,27 @@ pub(crate) fn run_edit_mode_diagnostics_pass(
         env.input_state.store_layout(entity, layout);
     }
     env.input_state.retain_layouts(env.canvas_order);
+    if let Some(ptr) = env.input_state.last_pointer_pos() {
+        for &(_, _, canvas_ent, _) in env.canvas_order.iter().rev() {
+            if let Some(layout) = env.input_state.layout_for(canvas_ent)
+                && env.debugger.pick_at(world, layout, ptr).is_some()
+            {
+                break;
+            }
+        }
+    }
+    let trace_start = std::time::Instant::now();
     env.debugger
         .record_style_traces(style_engine, &all_entities);
     env.debugger
         .copy_binding_diagnostics_from(binding_diagnostics);
+    if let Some(&(_, _, canvas_ent, _)) = env.canvas_order.first() {
+        env.debugger.cpu_profiler.record_phase_duration(
+            canvas_ent,
+            UiWidgetCostPhase::StyleCascade,
+            trace_start.elapsed(),
+        );
+    }
     sync_budget_warning_strings(env.warnings, &mut env.debugger.budget_warnings);
 }
 
@@ -511,7 +528,7 @@ impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
                 dirty_tracker: &self.dirty_tracker,
                 debugger: &mut self.debugger,
                 frame_stats: &mut self.frame_stats,
-                warnings: self.renderer.last_budget_warnings(),
+                warnings: &[],
             },
             world,
             logical_size,
