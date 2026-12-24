@@ -100,6 +100,8 @@ pub struct UiRuntimeState {
     /// Optional explicit `(template_node_guid -> live_entity)` maps per template instance root.
     pub template_node_maps:
         BTreeMap<ae_ecs::Entity, BTreeMap<ae_plugin_api::EntityGuid, ae_ecs::Entity>>,
+    /// Last applied override/`slot_bindings` digest per template instance entity.
+    pub template_link_digests: BTreeMap<ae_ecs::Entity, u64>,
     /// Cohesive interaction host (action router, hold, virtual cursor, gestures, drag-drop,
     /// device glyph/cursor policy, IME, and clipboard editing).
     pub interaction: super::interaction::UiInteractionHost,
@@ -167,6 +169,7 @@ impl UiRuntimeState {
             scroll_inertia: ae_ui::widgets::UiScrollInertiaState::new(),
             templates: BTreeMap::new(),
             template_node_maps: BTreeMap::new(),
+            template_link_digests: BTreeMap::new(),
             interaction: super::interaction::UiInteractionHost::new(),
             feedback_dispatcher: crate::ui_platform::UiHostFeedbackDispatcher::new(),
             assets_meta: crate::ui_vfs_assets::RuntimeUiAssetMeta::default(),
@@ -410,6 +413,49 @@ impl UiRuntimeState {
         self.templates.insert(template.asset_guid, template);
     }
 
+    /// Instantiates a registered `.aeuitemplate` into `world`, storing its live node map in
+    /// [`Self::template_node_maps`] and recording its initial override digest.
+    pub fn instantiate_template(
+        &mut self,
+        world: &mut World,
+        template_guid: ae_plugin_api::AssetGuid,
+    ) -> Option<ae_ecs::Entity> {
+        let template = self.templates.get(&template_guid)?.clone();
+        let (root_ent, _) = super::lifecycle::instantiate_template_into_world(
+            world,
+            &template,
+            &mut self.template_node_maps,
+            &mut self.template_link_digests,
+            &self.widget_registry,
+            Some(&mut self.dirty_tracker),
+        )?;
+        Some(root_ent)
+    }
+
+    /// Binds an external entity root to named `<Slot>` `slot_name` on a live template instance.
+    pub fn bind_template_slot(
+        &mut self,
+        world: &mut World,
+        instance_root: ae_ecs::Entity,
+        slot_name: &str,
+        bound_root_guid: ae_plugin_api::EntityGuid,
+    ) -> bool {
+        let mut ctx = super::lifecycle::TemplateSyncContext {
+            templates: &self.templates,
+            node_maps: &self.template_node_maps,
+            link_digests: &mut self.template_link_digests,
+            registry: &self.widget_registry,
+            dirty_tracker: Some(&mut self.dirty_tracker),
+        };
+        super::lifecycle::bind_template_instance_slot(
+            world,
+            instance_root,
+            slot_name,
+            bound_root_guid,
+            &mut ctx,
+        )
+    }
+
     /// Resolves every `UiPrefabInstanceLink` inside `world` against registered runtime templates.
     #[must_use]
     pub fn resolve_template_instances(
@@ -458,6 +504,7 @@ impl UiRuntimeState {
                 world,
                 &self.templates,
                 &self.template_node_maps,
+                Some(&mut self.template_link_digests),
                 &self.widget_registry,
                 Some(&mut self.dirty_tracker),
             );
@@ -734,6 +781,7 @@ impl UiRuntimeState {
         self.motion_fx.clear();
         self.scroll_inertia.clear();
         self.template_node_maps.clear();
+        self.template_link_digests.clear();
         self.assets_meta.static_atlas = None;
         self.assets_meta.preloaded_screens.clear();
         self.interaction.clear();

@@ -98,6 +98,7 @@ pub struct UiVfsLoadReport {
     pub anim_clips: usize,
     pub flows: usize,
     pub action_graphs: usize,
+    pub bindings: usize,
     pub locale_overrides: usize,
     pub font_subset_glyphs: usize,
     pub wasm_widgets_loaded: usize,
@@ -188,6 +189,12 @@ pub fn load_runtime_ui_vfs_bundle(
             && runtime.action_executor.add_graph(graph).is_ok()
         {
             report.action_graphs += 1;
+        } else if entry.ends_with(".aeuibind")
+            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Binding))
+            && let Ok(asset) = ae_ui::reactive::binding::UiBindingAsset::from_json_str(&text)
+            && let Ok(count) = asset.apply_to_engine(&mut runtime.bindings)
+        {
+            report.bindings += count;
         }
     }
 
@@ -231,6 +238,7 @@ pub fn load_runtime_ui_vfs_bundle(
             world,
             &runtime.templates,
             &runtime.template_node_maps,
+            Some(&mut runtime.template_link_digests),
             &runtime.widget_registry,
             Some(&mut runtime.dirty_tracker),
         );
@@ -255,6 +263,13 @@ pub fn load_runtime_ui_vfs_bundle(
     }
     if report.locale_overrides > 0 {
         let _ = apply_locale_asset_overrides_to_world(world, runtime);
+    }
+    if report.bindings > 0 {
+        let _ = runtime.bindings.evaluate(
+            world,
+            &runtime.widget_registry,
+            Some(&mut runtime.dirty_tracker),
+        );
     }
 
     let (wasm_loaded, wasm_failed) = load_runtime_wasm_widgets_from_vfs(vfs, world, runtime);
@@ -556,5 +571,64 @@ mod tests {
         assert_eq!(report.flows, 1);
         assert_eq!(report.action_graphs, 1);
         assert!(runtime.screen_flow.is_some());
+    }
+
+    #[test]
+    fn vfs_bundle_loads_and_evaluates_aeuibind_and_skips_corrupt_entries() {
+        let mut world = World::new();
+        let _canvas = world.spawn((UiCanvas::default(),));
+        let lbl = world.spawn((
+            ae_plugin_api::UiElement::default(),
+            ae_plugin_api::UiText::new("Old", 14.0),
+        ));
+
+        let bind_asset = ae_ui::reactive::binding::UiBindingAsset {
+            header: ae_plugin_api::UiAssetHeader::new(UiAssetKind::Binding),
+            bindings: vec![ae_ui::reactive::binding::UiBindingAssetRow {
+                view_model: "HudVM".to_owned(),
+                source_path: "title".to_owned(),
+                mode: "OneWay".to_owned(),
+                converters: ae_ui::reactive::binding::UiConverterChain::empty(),
+                target_entity_bits: lbl.to_bits().get(),
+                widget_type: "UiText".to_owned(),
+                property: "text".to_owned(),
+                enabled: true,
+            }],
+        };
+        let bind_json = bind_asset.to_pretty_json().expect("bind json");
+        let mut builder = PakBuilder::new();
+        builder.add_asset(
+            "Content/ui/hud.aeuibind",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            bind_json.into_bytes(),
+        );
+        builder.add_asset(
+            "Content/ui/corrupt.aeuibind",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            b"{ broken".to_vec(),
+        );
+        let vfs =
+            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
+        let mut runtime = UiRuntimeState::new();
+        let report = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
+        assert_eq!(report.bindings, 1);
+        assert!(runtime.bindings.view_model("HudVM").is_some());
+
+        let _ = runtime.bindings.get_or_create_view_model_mut("HudVM").set(
+            "title",
+            ae_ui::core::reflection::UiPropertyValue::Text("Ready".to_owned()),
+        );
+        let _ = runtime
+            .bindings
+            .evaluate(&mut world, &runtime.widget_registry, None);
+        assert_eq!(
+            world
+                .get_cloned::<ae_plugin_api::UiText>(lbl)
+                .expect("txt")
+                .text,
+            "Ready"
+        );
     }
 }

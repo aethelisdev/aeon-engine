@@ -7,7 +7,9 @@
 
 use ae_ecs::{Entity, World};
 use ae_plugin_api::UiScrollView;
-use ae_plugin_api::{AssetGuid, EntityGuid, UiElement, UiPrefabInstanceLink, UiRenderTransform};
+use ae_plugin_api::{
+    AssetGuid, EntityGuid, Name, Parent, UiElement, UiPrefabInstanceLink, UiRenderTransform,
+};
 use ae_ui::core::dirty::UiDirtyTracker;
 use ae_ui::core::reflection::UiPropertyValue;
 use ae_ui::core::reflection::UiWidgetRegistry;
@@ -213,16 +215,191 @@ pub fn resolve_world_template_instances(
     out
 }
 
+/// Deterministic allocation-free FNV-1a digest capturing all per-instance overrides and slot
+/// bindings on a [`UiPrefabInstanceLink`] so changes at an unchanged `template.revision` still
+/// trigger re-application.
+#[must_use]
+pub fn compute_instance_link_digest(link: &UiPrefabInstanceLink) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut feed_bytes = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    feed_bytes(&link.template_asset.as_u128().to_le_bytes());
+    for (axis, val) in &link.variant_axes {
+        feed_bytes(axis.as_bytes());
+        feed_bytes(&[0xFF]);
+        feed_bytes(val.as_bytes());
+        feed_bytes(&[0xFE]);
+    }
+    for ov in &link.exposed_overrides {
+        feed_bytes(ov.prop_name.as_bytes());
+        feed_bytes(&[0xFD]);
+        feed_bytes(ov.json_value.as_bytes());
+        feed_bytes(&[0xFE]);
+    }
+    for ov in &link.overrides {
+        feed_bytes(&ov.target_node_guid.0.to_le_bytes());
+        feed_bytes(ov.component_name.as_bytes());
+        feed_bytes(ov.field_path.as_bytes());
+        feed_bytes(&[0xFC]);
+        feed_bytes(ov.json_value.as_bytes());
+        feed_bytes(&[0xFE]);
+    }
+    for (slot_name, target_guid) in &link.slot_bindings {
+        feed_bytes(slot_name.as_bytes());
+        feed_bytes(&[0xFB]);
+        feed_bytes(&target_guid.0.to_le_bytes());
+        feed_bytes(&[0xFE]);
+    }
+    hash
+}
+
+/// Cohesive world-sync context passed to [`bind_template_instance_slot`].
+pub struct TemplateSyncContext<'a> {
+    /// Registered master templates keyed by persistent asset GUID.
+    pub templates: &'a BTreeMap<AssetGuid, UiTemplateAsset>,
+    /// Explicit per-instance `(template_node_guid -> live_entity)` maps.
+    pub node_maps: &'a BTreeMap<Entity, BTreeMap<EntityGuid, Entity>>,
+    /// Last applied override/`slot_bindings` digest per instance root.
+    pub link_digests: &'a mut BTreeMap<Entity, u64>,
+    /// Shared widget reflection registry.
+    pub registry: &'a UiWidgetRegistry,
+    /// Optional dirty invalidation tracker.
+    pub dirty_tracker: Option<&'a mut UiDirtyTracker>,
+}
+
+/// Spawns every node in `template` into `world`, attaches a [`UiPrefabInstanceLink`] to the root
+/// entity, records the full `(template_node_guid -> live_entity)` mapping inside `node_maps`, and
+/// applies initial `<Slot>` visibility/reparenting and reflected properties.
+pub fn instantiate_template_into_world(
+    world: &mut World,
+    template: &UiTemplateAsset,
+    node_maps: &mut BTreeMap<Entity, BTreeMap<EntityGuid, Entity>>,
+    link_digests: &mut BTreeMap<Entity, u64>,
+    registry: &UiWidgetRegistry,
+    dirty_tracker: Option<&mut UiDirtyTracker>,
+) -> Option<(Entity, BTreeMap<EntityGuid, Entity>)> {
+    let root_node_guid = template.root_node_guid;
+    if template.nodes.is_empty() {
+        return None;
+    }
+    let mut guid_to_entity: BTreeMap<EntityGuid, Entity> = BTreeMap::new();
+    for node in &template.nodes {
+        let ent = world.spawn((
+            UiElement::default(),
+            EntityGuid(node.guid.0),
+            Name(node.name.clone()),
+        ));
+        if let Some(slot) = &node.slot {
+            let _ = world.insert_one(ent, slot.clone());
+        }
+        for (comp_name, props) in &node.components {
+            let _ = registry.ensure_component(world, ent, comp_name);
+            for (prop_name, prop_val) in props {
+                let _ = registry.set_prop(world, ent, comp_name, prop_name, prop_val.clone());
+            }
+        }
+        guid_to_entity.insert(node.guid, ent);
+    }
+    for node in &template.nodes {
+        if let (Some(&child), Some(parent_guid)) =
+            (guid_to_entity.get(&node.guid), node.parent_guid)
+            && let Some(&parent) = guid_to_entity.get(&parent_guid)
+        {
+            let _ = world.insert_one(child, Parent(parent));
+        }
+    }
+    let root_ent = guid_to_entity.get(&root_node_guid).copied().or_else(|| {
+        template
+            .nodes
+            .first()
+            .and_then(|n| guid_to_entity.get(&n.guid).copied())
+    })?;
+    let mut link = UiPrefabInstanceLink::new(template.asset_guid);
+    let _ = apply_template_to_world(
+        template,
+        &mut link,
+        &guid_to_entity,
+        world,
+        registry,
+        dirty_tracker,
+    );
+    let digest = compute_instance_link_digest(&link);
+    let _ = world.insert_one(root_ent, link);
+    node_maps.insert(root_ent, guid_to_entity.clone());
+    link_digests.insert(root_ent, digest);
+    Some((root_ent, guid_to_entity))
+}
+
+/// Binds `bound_root_guid` to named `<Slot>` `slot_name` on live template instance `instance_root`
+/// and immediately re-applies `<Slot>` visibility and `Parent` reparenting when the template is
+/// registered.
+pub fn bind_template_instance_slot(
+    world: &mut World,
+    instance_root: Entity,
+    slot_name: &str,
+    bound_root_guid: EntityGuid,
+    ctx: &mut TemplateSyncContext<'_>,
+) -> bool {
+    let Ok(updated) = world.mutate::<UiPrefabInstanceLink, _>(instance_root, |link| {
+        link.bind_slot(slot_name, bound_root_guid);
+        true
+    }) else {
+        return false;
+    };
+    if !updated {
+        return false;
+    }
+    let _ = apply_stale_world_template_instances(
+        world,
+        ctx.templates,
+        ctx.node_maps,
+        Some(ctx.link_digests),
+        ctx.registry,
+        ctx.dirty_tracker.as_deref_mut(),
+    );
+    true
+}
+
+fn build_fallback_node_map(
+    world: &World,
+    template: &UiTemplateAsset,
+    link: &UiPrefabInstanceLink,
+    root_ent: Entity,
+) -> BTreeMap<EntityGuid, Entity> {
+    let mut map = BTreeMap::new();
+    if let Some(root) = template.nodes.first() {
+        map.insert(root.guid, root_ent);
+    }
+    let world_guids: BTreeMap<EntityGuid, Entity> = world
+        .query::<(Entity, &EntityGuid)>()
+        .iter()
+        .map(|(e, g)| (*g, e))
+        .collect();
+    for node in &template.nodes {
+        if let Some(&ent) = world_guids.get(&node.guid) {
+            map.entry(node.guid).or_insert(ent);
+        }
+    }
+    for (_, bound_guid) in &link.slot_bindings {
+        if let Some(&ent) = world_guids.get(bound_guid) {
+            map.entry(*bound_guid).or_insert(ent);
+        }
+    }
+    map
+}
+
 /// Applies outdated [`UiPrefabInstanceLink`] instances in `world` whose
-/// `applied_template_revision != template.revision`, delegating directly to
-/// [`apply_template_to_world`] and preserving all instance overrides.
-///
-/// Maps each template node GUID to its live entity via `node_maps` (falling back to the root
-/// instance entity when the template defines a single node or maps the instance's GUID).
+/// `applied_template_revision != template.revision` or whose instance override/`slot_bindings`
+/// digest changed since the last application.
 pub fn apply_stale_world_template_instances(
     world: &mut World,
     templates: &BTreeMap<AssetGuid, UiTemplateAsset>,
     node_maps: &BTreeMap<Entity, BTreeMap<EntityGuid, Entity>>,
+    mut link_digests: Option<&mut BTreeMap<Entity, u64>>,
     registry: &UiWidgetRegistry,
     mut dirty_tracker: Option<&mut UiDirtyTracker>,
 ) -> usize {
@@ -236,27 +413,51 @@ pub fn apply_stale_world_template_instances(
         let Some(template) = templates.get(&template_guid) else {
             continue;
         };
-        if applied_rev == template.revision {
-            continue;
-        }
         let Ok(mut link) = world.get_cloned::<UiPrefabInstanceLink>(ent) else {
             continue;
         };
+        let current_digest = compute_instance_link_digest(&link);
+        let prev_digest = link_digests.as_deref().and_then(|m| m.get(&ent).copied());
+        let digest_changed = match prev_digest {
+            Some(prev) => prev != current_digest,
+            None => {
+                !link.slot_bindings.is_empty()
+                    || !link.overrides.is_empty()
+                    || !link.exposed_overrides.is_empty()
+                    || !link.variant_axes.is_empty()
+            }
+        };
+        if applied_rev == template.revision && !digest_changed {
+            continue;
+        }
         let fallback_map;
         let map = if let Some(explicit) = node_maps.get(&ent) {
             explicit
         } else {
-            fallback_map = template
-                .nodes
-                .first()
-                .map(|root| BTreeMap::from([(root.guid, ent)]))
-                .unwrap_or_default();
+            fallback_map = build_fallback_node_map(world, template, &link, ent);
             &fallback_map
+        };
+        let mut combined_map;
+        let resolved_map = if link.slot_bindings.is_empty() {
+            map
+        } else {
+            combined_map = map.clone();
+            for (_, bound_guid) in &link.slot_bindings {
+                if !combined_map.contains_key(bound_guid)
+                    && let Some((found, _)) = world
+                        .query::<(Entity, &EntityGuid)>()
+                        .iter()
+                        .find(|(_, g)| **g == *bound_guid)
+                {
+                    combined_map.insert(*bound_guid, found);
+                }
+            }
+            &combined_map
         };
         if apply_template_to_world(
             template,
             &mut link,
-            map,
+            resolved_map,
             world,
             registry,
             dirty_tracker.as_deref_mut(),
@@ -264,6 +465,9 @@ pub fn apply_stale_world_template_instances(
         .is_ok()
         {
             let _ = world.mutate::<UiPrefabInstanceLink, _>(ent, |dst| *dst = link);
+            if let Some(digests) = link_digests.as_deref_mut() {
+                digests.insert(ent, current_digest);
+            }
             updated += 1;
         }
     }
@@ -440,7 +644,7 @@ mod tests {
         ae_ui::prelude::register_atomic_widgets(&mut registry);
 
         let updated = apply_stale_world_template_instances(
-            &mut world, &templates, &node_maps, &registry, None,
+            &mut world, &templates, &node_maps, None, &registry, None,
         );
         assert_eq!(updated, 1);
         let applied_panel = world
@@ -454,5 +658,113 @@ mod tests {
                 .applied_template_revision,
             3
         );
+    }
+
+    #[test]
+    fn instantiate_template_populates_node_maps_binds_slots_and_reapplies_on_same_revision() {
+        let tpl_guid = AssetGuid::from_raw(0x700);
+        let root_guid = EntityGuid::from_raw(0x701);
+        let slot_guid = EntityGuid::from_raw(0x702);
+        let content_guid = EntityGuid::from_raw(0x703);
+
+        let mut tpl = UiTemplateAsset::new(tpl_guid, "Dialog", root_guid, "Root");
+        tpl.revision = 1;
+        let mut slot_node = ae_ui::reactive::template::UiTemplateNodeSnapshot::new(
+            slot_guid,
+            Some(root_guid),
+            "Body",
+        );
+        slot_node.slot = Some(ae_plugin_api::UiSlot {
+            slot_name: "body".to_owned(),
+            default_empty_visible: false,
+        });
+        tpl.nodes.push(slot_node);
+
+        let mut world = World::new();
+        let content_ent = world.spawn((UiElement::default(), EntityGuid(content_guid.0)));
+        let mut templates = BTreeMap::from([(tpl_guid, tpl)]);
+        let mut node_maps = BTreeMap::new();
+        let mut digests = BTreeMap::new();
+        let registry = super::super::widgets::app_ui_widget_registry();
+
+        let (root_ent, spawned_map) = instantiate_template_into_world(
+            &mut world,
+            templates.get(&tpl_guid).expect("tpl"),
+            &mut node_maps,
+            &mut digests,
+            &registry,
+            None,
+        )
+        .expect("instantiated");
+        assert_eq!(node_maps.get(&root_ent).expect("map").len(), 2);
+        let slot_ent = spawned_map[&slot_guid];
+        assert!(
+            !world
+                .get_copied::<UiElement>(slot_ent)
+                .expect("slot")
+                .visible
+        );
+
+        // Bind external content at the EXACT SAME template revision (revision == 1).
+        let mut sync_ctx = TemplateSyncContext {
+            templates: &templates,
+            node_maps: &node_maps,
+            link_digests: &mut digests,
+            registry: &registry,
+            dirty_tracker: None,
+        };
+        assert!(bind_template_instance_slot(
+            &mut world,
+            root_ent,
+            "body",
+            content_guid,
+            &mut sync_ctx,
+        ));
+        assert!(
+            world
+                .get_copied::<UiElement>(slot_ent)
+                .expect("slot")
+                .visible
+        );
+        assert_eq!(
+            world.get_copied::<Parent>(content_ent).expect("parent").0,
+            slot_ent
+        );
+        assert_eq!(
+            world
+                .get_cloned::<UiPrefabInstanceLink>(root_ent)
+                .expect("link")
+                .slot_bindings,
+            vec![("body".to_owned(), content_guid)]
+        );
+
+        // Negative / idempotency check: with unchanged revision and digest, zero re-applies occur.
+        assert_eq!(
+            apply_stale_world_template_instances(
+                &mut world,
+                &templates,
+                &node_maps,
+                Some(&mut digests),
+                &registry,
+                None,
+            ),
+            0
+        );
+        // Unknown instance entity safely returns false.
+        let mut bad_ctx = TemplateSyncContext {
+            templates: &templates,
+            node_maps: &node_maps,
+            link_digests: &mut digests,
+            registry: &registry,
+            dirty_tracker: None,
+        };
+        assert!(!bind_template_instance_slot(
+            &mut world,
+            content_ent,
+            "body",
+            content_guid,
+            &mut bad_ctx,
+        ));
+        let _ = templates.remove(&tpl_guid);
     }
 }
