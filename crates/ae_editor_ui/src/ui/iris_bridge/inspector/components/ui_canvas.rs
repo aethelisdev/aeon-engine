@@ -16,4 +16,4 @@ pub use primitives::{
     draw_ui_button_card, draw_ui_element_card, draw_ui_image_card, draw_ui_panel_card,
     draw_ui_progress_bar_card, draw_ui_text_card,
 };
-pub use reflection_card::{default_ui_widget_registry, draw_reflected_ui_widget_cards};
+pub use reflection_card::draw_reflected_ui_widget_cards;

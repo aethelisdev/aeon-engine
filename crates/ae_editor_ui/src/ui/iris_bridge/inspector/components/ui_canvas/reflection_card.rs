@@ -29,12 +29,8 @@ const HAND_CODED_WIDGET_TYPES: &[&str] = &[
     "UiTextInput",
 ];
 
-/// Returns the shared process-wide [`UiWidgetRegistry`] populated with all built-in widgets.
-///
-/// Re-exported directly from [`ae_ui::default_ui_widget_registry`] so Inspector reflection and
-/// runtime execution share a single authoritative registry instance.
-pub use ae_ui::default_ui_widget_registry;
-
+/// Re-exported from nowhere — callers receive the host's authoritative `UiWidgetRegistry` via
+/// `EngineUi::set_ui_widget_registry`.
 struct ReflectedFieldTarget<'a> {
     entity: ae_ecs::Entity,
     widget_type: &'static str,
@@ -353,12 +349,13 @@ mod tests {
             ae_plugin_api::UiPanel::default(),
             ae_plugin_api::UiSpinBox::default(),
         ));
-        let registry = default_ui_widget_registry();
+        let mut registry = UiWidgetRegistry::new();
+        ae_ui::widgets::register_atomic_widgets(&mut registry);
         let mut bus = ActionBus::new();
         UiScope::new(&mut tree, root)
             .panel("InspectorTest")
             .bounds(Rect::new(0.0, 0.0, 320.0, 480.0))
-            .show(|p| draw_reflected_ui_widget_cards(p, &world, ent, registry, &mut bus));
+            .show(|p| draw_reflected_ui_widget_cards(p, &world, ent, &registry, &mut bus));
         // Reflected card must render UiSpinBox and skip hand-coded UiPanel.
         assert!(tree.find_node_by_name("UiSpinBox").is_some() || tree.len() > 2);
         assert!(tree.find_node_by_name("UiPanel").is_none());

@@ -52,10 +52,7 @@ impl InspectorPanelState {
                         is_play_paused: ctx.data.scripting.status.is_play_paused,
                         is_2d_mode: ctx.data.is_2d_mode,
                         snapshots: ctx.data.scripting.entity_scripts,
-                        ui_widget_registry: match self.ui_widget_registry.as_deref() {
-                            Some(reg) => reg,
-                            None => ae_ui::default_ui_widget_registry(),
-                        },
+                        ui_widget_registry: self.ui_widget_registry.as_deref(),
                     }),
                     ctx.data.physics_2d.settings,
                     ctx.action_bus,
@@ -77,7 +74,7 @@ struct InspectorScriptCtx<'a> {
     is_play_paused: bool,
     is_2d_mode: bool,
     snapshots: &'a [ae_scripting::EntityScriptAttachmentSnapshot],
-    ui_widget_registry: &'a ae_ui::core::reflection::UiWidgetRegistry,
+    ui_widget_registry: Option<&'a ae_ui::core::reflection::UiWidgetRegistry>,
 }
 
 /// Builds the complete Scene Inspector layout and emits all [`EngineUiAction`] commands onto `action_bus`.
@@ -228,15 +225,17 @@ fn render_inspector_cards(
         script_ctx.is_some_and(|c| c.is_2d_mode),
         action_bus,
     );
-    super::components::draw_reflected_ui_widget_cards(
-        scope,
-        world,
-        entity,
-        match script_ctx {
-            Some(c) => c.ui_widget_registry,
-            None => ae_ui::default_ui_widget_registry(),
+    scope.when_some(
+        script_ctx.and_then(|c| c.ui_widget_registry),
+        |cards_scope, reg| {
+            super::components::draw_reflected_ui_widget_cards(
+                cards_scope,
+                world,
+                entity,
+                reg,
+                action_bus,
+            );
         },
-        action_bus,
     );
     emit_action_opt(
         action_bus,
@@ -759,7 +758,7 @@ mod tests {
             is_play_paused: false,
             is_2d_mode: true,
             snapshots: &[],
-            ui_widget_registry: ae_ui::default_ui_widget_registry(),
+            ui_widget_registry: None,
         };
         {
             let mut scope = UiScope::new(&mut tree, root);
@@ -815,7 +814,7 @@ mod tests {
             is_play_paused: false,
             is_2d_mode: true,
             snapshots: &[],
-            ui_widget_registry: ae_ui::default_ui_widget_registry(),
+            ui_widget_registry: None,
         };
 
         // Negative case: entity without SpriteRenderer yields no SpriteRendererCard.
