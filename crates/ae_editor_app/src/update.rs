@@ -60,11 +60,24 @@ impl EditorSession {
         self.window.profiler.begin_ecs();
         if is_play {
             self.step_editor_play_mode();
-            self.sim.ui_runtime.sync_device_and_focus(
+            ae_app::simulation_host::ui::sync_all_players_focus(
                 &mut self.core.world,
+                &mut self.sim.ui_runtime,
                 self.core.input.active_device(),
-                self.runtime_ui_pass.focused_entity(),
+                &self.runtime_ui_pass,
             );
+            ae_app::simulation_host::ui::step_navigation_and_action_router(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                &mut self.runtime_ui_pass,
+                &self.core.input,
+                self.core.time.delta_time,
+            );
+            if !self.window.is_cursor_grabbed {
+                self.window
+                    .window
+                    .set_cursor_visible(self.sim.ui_runtime.interaction.cursor_visible());
+            }
             let sz = self.window.window.inner_size();
             let sc = self.window.window.scale_factor().max(1e-4) as f32;
             self.sim
@@ -108,7 +121,10 @@ impl EditorSession {
             &mut self.ui_platform.clipboard,
             &mut self.sim.ui_runtime.feedback_queue,
         );
-        let _ = self.ui_platform.flush(&mut self.sim.audio_manager);
+        let _ = self.ui_platform.flush_queue(
+            &mut self.sim.ui_runtime.feedback_queue,
+            &mut self.sim.audio_manager,
+        );
         self.window
             .profiler
             .end_ecs_with_fixed_ms(fixed_timings.fixed_script_ms);
@@ -117,6 +133,16 @@ impl EditorSession {
     fn poll_texture_hot_reload(&mut self) {
         if self.core.time.frame_count == 0 || !self.core.time.frame_count.is_multiple_of(30) {
             return;
+        }
+        if self
+            .ui
+            .ui_designer_state
+            .theme_loc_editor
+            .poll_disk_hot_reloads()
+            > 0
+        {
+            self.ui
+                .tag_panel_redraw(ae_editor_ui::ui::PanelId::UiDesigner);
         }
         for path in self.render.asset_manager.texture_path_map.keys() {
             self.host_io.texture_watcher.track_path(path);

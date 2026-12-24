@@ -271,6 +271,17 @@ impl InputArbiter {
         };
         let state = key_event.state;
 
+        if key == KeyCode::Escape
+            && state == ElementState::Pressed
+            && session.window.mode == EngineMode::Play
+        {
+            session.sim.ui_runtime.interaction.cancel_drag(
+                ae_ui::flow::LocalPlayerId(0),
+                ae_ui::flow::UiDragCancelReason::EscapeOrCancel,
+                &mut session.sim.ui_runtime.feedback_queue,
+            );
+        }
+
         if let Some(next_mode) =
             Self::mode_transition_for_key(session.window.mode, key, state, key_event.repeat)
         {

@@ -174,10 +174,17 @@ pub(crate) fn spawn_ui_tree_into_world(world: &mut World, tree: &UiTreeAsset) ->
     spawned
 }
 
+struct MaterializedPsdReport {
+    saved_layers: usize,
+    saved_masks: usize,
+    layer_paths: BTreeMap<EntityGuid, PathBuf>,
+    mask_paths: BTreeMap<EntityGuid, PathBuf>,
+}
+
 fn materialize_psd_bitmaps(
     psd: &ae_assets::ImportedPsdTree,
     source_path: &Path,
-) -> Result<(usize, usize), String> {
+) -> Result<MaterializedPsdReport, String> {
     let parent_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
     let stem = source_path
         .file_stem()
@@ -188,8 +195,13 @@ fn materialize_psd_bitmaps(
     for node in &psd.tree.nodes {
         name_by_guid.insert(node.guid, sanitize_file_stem(&node.name));
     }
-    let mut saved_layers = 0usize;
-    for (guid, pixels) in &psd.layer_pixels {
+    let mut report = MaterializedPsdReport {
+        saved_layers: 0,
+        saved_masks: 0,
+        layer_paths: BTreeMap::new(),
+        mask_paths: BTreeMap::new(),
+    };
+    for (idx, (guid, pixels)) in psd.layer_pixels.iter().enumerate() {
         let Some(img) =
             image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.rgba.clone())
         else {
@@ -199,12 +211,12 @@ fn materialize_psd_bitmaps(
             .get(guid)
             .map(String::as_str)
             .unwrap_or("layer");
-        let file = parent_dir.join(format!("{stem}_{layer_tag}.png"));
+        let file = parent_dir.join(format!("{stem}_{idx}_{layer_tag}.png"));
         img.save(&file).map_err(|e| e.to_string())?;
-        saved_layers += 1;
+        report.layer_paths.insert(*guid, file);
+        report.saved_layers += 1;
     }
-    let mut saved_masks = 0usize;
-    for (guid, mask) in &psd.mask_bitmaps {
+    for (idx, (guid, mask)) in psd.mask_bitmaps.iter().enumerate() {
         let Some(img) = image::GrayImage::from_raw(mask.width, mask.height, mask.alpha.clone())
         else {
             continue;
@@ -213,11 +225,68 @@ fn materialize_psd_bitmaps(
             .get(guid)
             .map(String::as_str)
             .unwrap_or("layer");
-        let file = parent_dir.join(format!("{stem}_{layer_tag}_mask.png"));
+        let file = parent_dir.join(format!("{stem}_{idx}_{layer_tag}_mask.png"));
         img.save(&file).map_err(|e| e.to_string())?;
-        saved_masks += 1;
+        report.mask_paths.insert(*guid, file);
+        report.saved_masks += 1;
     }
-    Ok((saved_layers, saved_masks))
+    Ok(report)
+}
+
+fn link_psd_textures_onto_spawned_world(
+    engine: &mut EditorSession,
+    spawned: &[Entity],
+    mat: &MaterializedPsdReport,
+) {
+    for &ent in spawned {
+        let Ok(guid) = engine.core.world.get_copied::<EntityGuid>(ent) else {
+            continue;
+        };
+        if let Some(layer_path) = mat.layer_paths.get(&guid) {
+            let norm = layer_path.to_string_lossy().replace('\\', "/");
+            let sprite_id = ae_world::asset_guid_from_virtual_path(&norm).as_u128() as u64;
+            if engine
+                .core
+                .world
+                .mutate::<UiImage, _>(ent, |img| img.sprite_id = Some(sprite_id))
+                .is_err()
+            {
+                let _ = engine.core.world.insert_one(
+                    ent,
+                    UiImage {
+                        sprite_id: Some(sprite_id),
+                        ..UiImage::default()
+                    },
+                );
+            }
+        }
+        if let Some(mask_path) = mat.mask_paths.get(&guid) {
+            let norm = mask_path.to_string_lossy().replace('\\', "/");
+            let mask_id = ae_world::asset_guid_from_virtual_path(&norm).as_u128() as u64;
+            let mask_shape = ae_plugin_api::UiMaskShape::AlphaTexture {
+                texture_id: mask_id,
+                threshold: Some(0.5),
+                inverted: false,
+                feather_px: 0.0,
+            };
+            if engine
+                .core
+                .world
+                .mutate::<UiMask, _>(ent, |mask| {
+                    mask.shape = mask_shape;
+                })
+                .is_err()
+            {
+                let _ = engine.core.world.insert_one(
+                    ent,
+                    UiMask {
+                        shape: mask_shape,
+                        ..UiMask::default()
+                    },
+                );
+            }
+        }
+    }
 }
 
 fn spawn_and_save_ui_tree(
@@ -225,7 +294,7 @@ fn spawn_and_save_ui_tree(
     tree: &UiTreeAsset,
     source_path: &Path,
     suffix: Option<&str>,
-) -> Result<(usize, PathBuf), String> {
+) -> Result<(Vec<Entity>, PathBuf), String> {
     let parent_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
     let stem = source_path
         .file_stem()
@@ -242,7 +311,7 @@ fn spawn_and_save_ui_tree(
     for &ent in &spawned {
         ae_editor::actions::record_spawn(&engine.core.world, &mut engine.editor, ent);
     }
-    Ok((spawned.len(), out_path))
+    Ok((spawned, out_path))
 }
 
 /// Imports an external UI asset from `path` directly into the active editor world or designer.
@@ -267,8 +336,8 @@ pub(crate) fn import_ui_asset_from_path(
             let mut spawned_total = 0usize;
             for tree in &bundle.trees {
                 let suffix = (bundle.trees.len() > 1).then_some(tree.name.as_str());
-                let (count, _out) = spawn_and_save_ui_tree(engine, tree, path, suffix)?;
-                spawned_total += count;
+                let (spawned, _out) = spawn_and_save_ui_tree(engine, tree, path, suffix)?;
+                spawned_total += spawned.len();
             }
             Ok(format!(
                 "Imported UI design '{}' ({} tree(s), {} node(s), {} template(s))",
@@ -280,15 +349,16 @@ pub(crate) fn import_ui_asset_from_path(
         }
         UiAssetImportKind::Psd => {
             let psd = import_psd_file(path)?;
-            let (spawned_count, out_path) = spawn_and_save_ui_tree(engine, &psd.tree, path, None)?;
-            let (saved_layers, saved_masks) = materialize_psd_bitmaps(&psd, path)?;
+            let (spawned, out_path) = spawn_and_save_ui_tree(engine, &psd.tree, path, None)?;
+            let mat = materialize_psd_bitmaps(&psd, path)?;
+            link_psd_textures_onto_spawned_world(engine, &spawned, &mat);
             Ok(format!(
                 "Imported PSD '{}' -> {} ({} node(s), {} layer PNG(s), {} mask PNG(s), {} warning(s))",
                 path.display(),
                 out_path.display(),
-                spawned_count,
-                saved_layers,
-                saved_masks,
+                spawned.len(),
+                mat.saved_layers,
+                mat.saved_masks,
                 psd.warnings.len()
             ))
         }

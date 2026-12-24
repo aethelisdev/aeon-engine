@@ -69,19 +69,12 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
                     report.failed
                 );
             }
-            let ov_count = ae_app::load_locale_asset_overrides_from_vfs(
+            let ui_report = ae_app::load_runtime_ui_vfs_bundle(
                 vfs.as_ref(),
-                engine.sim.ui_runtime.localization.asset_overrides_mut(),
+                &mut engine.core.world,
+                &mut engine.sim.ui_runtime,
             );
-            if ov_count > 0 {
-                let swapped = ae_app::simulation_host::ui::apply_locale_asset_overrides_to_world(
-                    &mut engine.core.world,
-                    &mut engine.sim.ui_runtime,
-                );
-                log::info!(
-                    "Loaded {ov_count} Play locale asset override(s) from VFS ({swapped} image(s) updated)"
-                );
-            }
+            ae_app::register_vfs_atlas_on_pass(&ui_report, &mut engine.runtime_ui_pass);
         }
         engine.ui.prepare_for_play_mode();
     } else if engine.window.mode == EngineMode::Play && mode == EngineMode::Edit {

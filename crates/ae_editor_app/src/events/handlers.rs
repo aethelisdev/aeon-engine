@@ -77,11 +77,21 @@ impl EditorSession {
             && !self.window.is_cursor_grabbed
             && let Some(local) = self.play_viewport_logical_pos()
         {
-            let _hovered = self.runtime_ui_pass.dispatch_pointer_event(
+            let hovered_ent = self
+                .runtime_ui_pass
+                .dispatch_pointer_event(
+                    &self.core.world,
+                    ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+                    local,
+                    ae_ui::flow::UiEventKind::PointerMove,
+                )
+                .map(|(e, _)| e);
+            self.sim.ui_runtime.interaction.update_drag_pointer(
                 &self.core.world,
-                ae_ui::flow::UiInputDeviceId::KeyboardMouse,
+                ae_ui::flow::LocalPlayerId(0),
                 local,
-                ae_ui::flow::UiEventKind::PointerMove,
+                hovered_ent,
+                &mut self.sim.ui_runtime.feedback_queue,
             );
         }
         if is_2d_handle_drag && self.window.mode == EngineMode::Edit {
@@ -110,7 +120,7 @@ impl EditorSession {
         button: winit::event::MouseButton,
         state: winit::event::ElementState,
     ) {
-        let ui_hit = if self.window.mode == EngineMode::Play
+        let ui_hit_entity = if self.window.mode == EngineMode::Play
             && !self.sim.is_simulation_paused()
             && !self.window.is_cursor_grabbed
             && let Some(local) = self.play_viewport_logical_pos()
@@ -125,17 +135,30 @@ impl EditorSession {
             } else {
                 ae_ui::flow::UiEventKind::PointerUp { button: btn_idx }
             };
-            self.runtime_ui_pass
+            let hit = self
+                .runtime_ui_pass
                 .dispatch_pointer_event(
                     &self.core.world,
                     ae_ui::flow::UiInputDeviceId::KeyboardMouse,
                     local,
                     kind,
                 )
-                .is_some()
+                .map(|(e, _)| e);
+            if btn_idx == 0 {
+                ae_app::simulation_host::ui::handle_pointer_drag_and_drop(
+                    &mut self.core.world,
+                    &mut self.sim.ui_runtime,
+                    ae_ui::flow::LocalPlayerId(0),
+                    state == winit::event::ElementState::Pressed,
+                    hit,
+                    local,
+                );
+            }
+            hit
         } else {
-            false
+            None
         };
+        let ui_hit = ui_hit_entity.is_some();
         if !ui_hit {
             self.core.input.process_mouse_button_event(button, state);
         }

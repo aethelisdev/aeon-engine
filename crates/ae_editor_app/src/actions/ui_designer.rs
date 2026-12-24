@@ -132,6 +132,7 @@ pub(crate) fn save_designer_asset(
         UiDesignerAssetKind::Theme => state.theme_loc_editor.save_theme_to_path(path),
         UiDesignerAssetKind::Style => state.theme_loc_editor.save_style_to_path(path),
         UiDesignerAssetKind::Locale => state.theme_loc_editor.save_locale_to_path(path),
+        UiDesignerAssetKind::Binding => state.binding_editor.save_to_path(path),
         UiDesignerAssetKind::Template => state.template_catalog.save_selected_to_path(path),
         UiDesignerAssetKind::Flow => state.flow_prototype.save_to_path(path),
     };
@@ -153,7 +154,8 @@ pub(crate) fn expected_asset_kind(kind: UiDesignerAssetKind) -> Option<ae_plugin
         UiDesignerAssetKind::Theme => Some(ae_plugin_api::UiAssetKind::Theme),
         UiDesignerAssetKind::Style => Some(ae_plugin_api::UiAssetKind::Style),
         UiDesignerAssetKind::Locale => Some(ae_plugin_api::UiAssetKind::Localization),
-        UiDesignerAssetKind::StateMachine => None,
+        UiDesignerAssetKind::StateMachine => Some(ae_plugin_api::UiAssetKind::StateMachine),
+        UiDesignerAssetKind::Binding => None,
     }
 }
 
@@ -174,6 +176,7 @@ fn load_designer_asset(
         UiDesignerAssetKind::Theme => state.theme_loc_editor.reload_theme_from_path(path),
         UiDesignerAssetKind::Style => state.theme_loc_editor.reload_style_from_path(path),
         UiDesignerAssetKind::Locale => state.theme_loc_editor.reload_locale_from_path(path),
+        UiDesignerAssetKind::Binding => state.binding_editor.load_from_path(path),
         UiDesignerAssetKind::Template => state.template_catalog.load_from_path(path),
         UiDesignerAssetKind::Flow => state.flow_prototype.load_from_path(path),
     }
@@ -328,15 +331,52 @@ pub(crate) fn apply_anim_preview_with_undo(engine: &mut EditorSession) -> usize 
     updated
 }
 
-/// Steps active `.aeuianim` preview playback and applies sampled values onto matching ECS
-/// entities whenever `anim_editor.playing` is enabled.
+fn apply_state_machine_snapshot_to_preview(
+    world: &mut ae_ecs::World,
+    selected: Option<ae_ecs::Entity>,
+    snap: ae_ui::reactive::animation::UiStateSnapshot,
+) {
+    let target = selected
+        .filter(|&e| world.contains(e) && world.inspect::<UiElement, ()>(e, |_| ()).is_ok())
+        .or_else(|| {
+            world
+                .query::<(ae_ecs::Entity, &UiElement)>()
+                .iter()
+                .filter(|(_, el)| el.visible)
+                .map(|(e, _)| e)
+                .min_by_key(|e| e.to_bits().get())
+        });
+    let Some(ent) = target else {
+        return;
+    };
+    let _ = world.mutate::<UiElement, _>(ent, |el| {
+        el.alpha = snap.alpha.clamp(0.0, 1.0);
+    });
+    if world.inspect::<UiRenderTransform, ()>(ent, |_| ()).is_ok() {
+        let _ = world.mutate::<UiRenderTransform, _>(ent, |rt| {
+            rt.translation = snap.translation;
+            rt.scale = snap.scale;
+            rt.rotation_deg = snap.rotation_deg;
+        });
+    }
+    if world.inspect::<UiPanel, ()>(ent, |_| ()).is_ok() {
+        let _ = world.mutate::<UiPanel, _>(ent, |p| {
+            p.background_color = snap.color;
+        });
+    }
+}
+
+/// Steps active `.aeuianim` and compiled [`UiStateMachine`] preview playback and applies sampled
+/// values onto matching ECS entities whenever `anim_editor.playing` is enabled.
 pub(crate) fn step_ui_anim_preview(engine: &mut EditorSession, dt_sec: f32) {
     if !engine.ui.ui_designer_state.anim_editor.playing {
         return;
     }
     engine.ui.ui_designer_state.anim_editor.step_preview(dt_sec);
     if let Some(sm) = engine.ui.ui_designer_state.compiled_state_machine.as_mut() {
-        let _ = sm.step(dt_sec, false);
+        let snap = sm.step(dt_sec, false);
+        let selected = engine.editor.primary_selected();
+        apply_state_machine_snapshot_to_preview(&mut engine.core.world, selected, snap);
     }
     engine
         .ui
@@ -550,6 +590,7 @@ mod tests {
             UiDesignerAssetKind::Theme,
             UiDesignerAssetKind::Style,
             UiDesignerAssetKind::Locale,
+            UiDesignerAssetKind::Binding,
             UiDesignerAssetKind::Template,
             UiDesignerAssetKind::Flow,
         ];

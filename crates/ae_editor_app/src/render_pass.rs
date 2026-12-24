@@ -268,7 +268,6 @@ impl EditorSession {
             .as_ref()
             .map(|vt| [vt.logical_width, vt.logical_height]);
         let window_ref = &self.window.window;
-        let world = &self.core.world;
         let mode = &self.window.mode;
         let editor = &self.editor;
         let camera = &self.render.camera;
@@ -339,13 +338,23 @@ impl EditorSession {
             .copied()
             .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
         let _ = self.ui_a11y.sync_into_pass(a11y_settings, runtime_ui_pass);
-        runtime_ui_pass.sync_layer_stack(&self.sim.ui_runtime.layers);
+        let _ = self.ui_a11y.take_tree_update();
+        ae_app::simulation_host::ui::sync_layer_stack_bidirectional(
+            &mut self.core.world,
+            &mut self.sim.ui_runtime,
+            runtime_ui_pass,
+        );
+        let world = &self.core.world;
         self.sim
             .ui_runtime
             .sync_text_animators_to_pass(runtime_ui_pass);
         let gizmos_2d = self.gizmos.as_2d();
         let ui_style_engine = &self.sim.ui_runtime.style_engine;
         let ui_binding_diags = self.sim.ui_runtime.bindings.diagnostics();
+        let ui_phase_timings = (
+            self.sim.ui_runtime.assets_meta.last_style_cascade_us,
+            self.sim.ui_runtime.assets_meta.last_binding_eval_us,
+        );
         let dbg_enabled = ui.ui_designer_debugger_mut().is_some_and(|dbg| dbg.enabled);
         runtime_ui_pass.set_debugger_capture_enabled(dbg_enabled);
         let physics_2d = ae_editor_ui::ui::EditorPhysics2DContext {
@@ -403,6 +412,8 @@ impl EditorSession {
                             ui_style_engine,
                             ui_binding_diags,
                         );
+                        runtime_ui_pass
+                            .record_runtime_phase_timings(ui_phase_timings.0, ui_phase_timings.1);
                         if let Some(dbg) = ui.ui_designer_debugger_mut() {
                             runtime_ui_pass.sync_debugger_into(dbg);
                         }
