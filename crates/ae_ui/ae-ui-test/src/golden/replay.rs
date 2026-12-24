@@ -420,6 +420,7 @@ impl InputReplay {
                     pseudo_localization: false,
                     image_extents: None,
                     icon_textures: None,
+                    action_icon_textures: None,
                     particle_pools: None,
                     max_particles_budget: 1024,
                     ime_preedit: None,

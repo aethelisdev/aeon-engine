@@ -522,6 +522,13 @@ fn text_run_matches(ra: &ResolvedUiTextRun, rb: &ResolvedUiTextRun, eps: f32) ->
                     && approx_eq(ia.size_px, ib.size_px, eps)
                     && rgba_approx_eq(ia.tint, ib.tint, eps)
             })
+        && ra.links.len() == rb.links.len()
+        && ra.links.iter().zip(rb.links.iter()).all(|(la, lb)| {
+            la.href == lb.href
+                && la.glyph_start == lb.glyph_start
+                && la.glyph_end == lb.glyph_end
+                && rect_approx_eq(la.rect, lb.rect, eps)
+        })
 }
 
 fn shadow_layer_matches(a: UiShadowLayer, b: UiShadowLayer, eps: f32) -> bool {
