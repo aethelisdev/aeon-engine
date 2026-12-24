@@ -110,3 +110,52 @@ fn test_prototype_pane_disk_import_and_usage_scan_actions() {
         crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::ScanUiAssetUsage)
     )));
 }
+
+#[test]
+fn test_usage_scanner_filters_and_row_clicks_emit_diff() {
+    use ae_uidesign::{UiUsageFilterMode, UiUsageScanSummary};
+
+    let world = ae_ecs::World::new();
+    let mut h = DesignerTestHarness::new();
+    h.state.usage_scan_summary = Some(UiUsageScanSummary {
+        doc_count: 3,
+        edge_count: 1,
+        orphan_count: 1,
+        edges: vec![(
+            "ui/main.aeuitree".to_owned(),
+            "ui/button.aeuitemplate".to_owned(),
+        )],
+        orphans: vec!["ui/unused.aeuitree".to_owned()],
+    });
+    h.click_and_render(UI_DESIGNER_TAG_PROTO_TOGGLE_BTN, &world, &[]);
+    h.bus.drain();
+
+    // All mode shows both edge and orphan rows.
+    assert!(h.tree.find_node_by_tag(make_usage_edge_tag(0)).is_some());
+    assert!(h.tree.find_node_by_tag(make_usage_orphan_tag(0)).is_some());
+
+    // Filter to Edges only hides orphan row.
+    h.click_and_render(UI_DESIGNER_TAG_USAGE_FILTER_EDGES, &world, &[]);
+    assert_eq!(h.state.usage_filter, UiUsageFilterMode::Edges);
+    assert!(h.tree.find_node_by_tag(make_usage_edge_tag(0)).is_some());
+    assert!(h.tree.find_node_by_tag(make_usage_orphan_tag(0)).is_none());
+
+    // Clicking edge row emits ComputeFileGitDiff for the source path.
+    h.click_and_render(make_usage_edge_tag(0), &world, &[]);
+    assert!(h.bus.drain().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::ComputeFileGitDiff(p))
+            if p.as_path() == std::path::Path::new("ui/main.aeuitree")
+    )));
+
+    // Filter to Orphans only hides edge row and clicking orphan emits ComputeFileGitDiff.
+    h.click_and_render(UI_DESIGNER_TAG_USAGE_FILTER_ORPHANS, &world, &[]);
+    assert_eq!(h.state.usage_filter, UiUsageFilterMode::Orphans);
+    assert!(h.tree.find_node_by_tag(make_usage_edge_tag(0)).is_none());
+    h.click_and_render(make_usage_orphan_tag(0), &world, &[]);
+    assert!(h.bus.drain().any(|a| matches!(
+        a,
+        crate::ui::types::EngineUiAction::UiDesigner(UiDesignerHostAction::ComputeFileGitDiff(p))
+            if p.as_path() == std::path::Path::new("ui/unused.aeuitree")
+    )));
+}

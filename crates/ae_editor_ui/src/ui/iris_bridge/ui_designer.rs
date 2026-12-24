@@ -70,9 +70,11 @@ pub use panes::{
     UI_DESIGNER_TAG_PROTO_SCAN_USAGE, UI_DESIGNER_TAG_PROTO_SCROLL, UI_DESIGNER_TAG_PROTO_SLOT_CLR,
     UI_DESIGNER_TAG_PROTO_SLOT_INPUT, UI_DESIGNER_TAG_PROTO_SLOT_SET,
     UI_DESIGNER_TAG_PROTO_TOGGLE_BTN, UI_DESIGNER_TAG_PROTO_TPL_LOAD,
-    UI_DESIGNER_TAG_PROTO_TPL_SAVE, UI_DESIGNER_TAG_SAFE_AREA_BTN, make_audit_issue_tag,
-    make_debug_cost_row_tag, make_mock_del_tag, make_mock_edit_tag, make_proto_route_tag,
-    make_proto_variant_tag, make_ui_import_tag,
+    UI_DESIGNER_TAG_PROTO_TPL_SAVE, UI_DESIGNER_TAG_SAFE_AREA_BTN,
+    UI_DESIGNER_TAG_USAGE_FILTER_ALL, UI_DESIGNER_TAG_USAGE_FILTER_EDGES,
+    UI_DESIGNER_TAG_USAGE_FILTER_ORPHANS, make_audit_issue_tag, make_debug_cost_row_tag,
+    make_mock_del_tag, make_mock_edit_tag, make_proto_route_tag, make_proto_variant_tag,
+    make_ui_import_tag, make_usage_edge_tag, make_usage_orphan_tag,
 };
 pub use types::{
     CanvasAspectRatio, UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN,
