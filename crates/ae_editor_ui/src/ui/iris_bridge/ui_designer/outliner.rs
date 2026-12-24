@@ -186,7 +186,8 @@ fn emit_lock_toggle(row: &mut UiScope<'_>, item: &UiOutlinerRow, ctx: &mut Outli
 fn emit_outliner_row(
     scope: &mut UiScope<'_>,
     item: &UiOutlinerRow,
-    multi_select: bool,
+    ctrl_held: bool,
+    shift_held: bool,
     ctx: &mut OutlinerEmitCtx<'_>,
 ) {
     scope
@@ -198,7 +199,7 @@ fn emit_outliner_row(
             |row| emit_outliner_row_body(row, item, ctx),
         )
         .response
-        .on_click(|| emit_outliner_select(item.entity, multi_select, ctx));
+        .on_click(|| emit_outliner_select(item.entity, ctrl_held, shift_held, ctx));
 }
 
 fn emit_outliner_row_body(
@@ -224,8 +225,21 @@ fn emit_outliner_row_body(
     emit_lock_toggle(row, item, ctx);
 }
 
-fn emit_outliner_select(entity: ae_ecs::Entity, multi_select: bool, ctx: &mut OutlinerEmitCtx<'_>) {
-    ctx.action_bus.emit(if multi_select {
+fn emit_outliner_select(
+    entity: ae_ecs::Entity,
+    ctrl_held: bool,
+    shift_held: bool,
+    ctx: &mut OutlinerEmitCtx<'_>,
+) {
+    ctx.action_bus.emit(if shift_held {
+        EngineUiAction::SelectEntityRange {
+            ordered: collect_ui_outliner_rows(ctx.world, ctx.state)
+                .into_iter()
+                .map(|r| r.entity)
+                .collect(),
+            target: entity,
+        }
+    } else if ctrl_held {
         EngineUiAction::ToggleSelectEntity(entity)
     } else {
         EngineUiAction::SelectEntity(Some(entity))
@@ -238,7 +252,8 @@ fn emit_outliner_rows(scope: &mut UiScope<'_>, ctx: &mut OutlinerEmitCtx<'_>) {
         emit_outliner_row(
             scope,
             &item,
-            scope.modifiers().ctrl || scope.modifiers().shift,
+            scope.modifiers().ctrl,
+            scope.modifiers().shift,
             ctx,
         );
     }

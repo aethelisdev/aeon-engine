@@ -15,51 +15,14 @@ use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 use std::path::{Path, PathBuf};
 
-/// Tag triggering a cross-asset UI reference and orphan usage scan.
-pub const UI_DESIGNER_TAG_PROTO_SCAN_USAGE: u64 =
-    UiTag::from_str("ui_designer.proto.scan_usage").raw();
-/// Tag selecting the `All` filter inside the usage scanner list.
-pub const UI_DESIGNER_TAG_USAGE_FILTER_ALL: u64 =
-    UiTag::from_str("ui_designer.proto.usage_filter.all").raw();
-/// Tag selecting the `Refs` filter inside the usage scanner list.
-pub const UI_DESIGNER_TAG_USAGE_FILTER_EDGES: u64 =
-    UiTag::from_str("ui_designer.proto.usage_filter.edges").raw();
-/// Tag selecting the `Orphans` filter inside the usage scanner list.
-pub const UI_DESIGNER_TAG_USAGE_FILTER_ORPHANS: u64 =
-    UiTag::from_str("ui_designer.proto.usage_filter.orphans").raw();
-/// Tag stepping the usage scanner list to the previous page.
-pub const UI_DESIGNER_TAG_USAGE_PAGE_PREV: u64 =
-    UiTag::from_str("ui_designer.proto.usage_page.prev").raw();
-/// Tag stepping the usage scanner list to the next page.
-pub const UI_DESIGNER_TAG_USAGE_PAGE_NEXT: u64 =
-    UiTag::from_str("ui_designer.proto.usage_page.next").raw();
-
-const UI_DESIGNER_TAG_IMPORT_BASE: UiTag = UiTag::from_str("ui_designer.import");
-const UI_DESIGNER_TAG_USAGE_EDGE_BASE: UiTag = UiTag::from_str("ui_designer.proto.usage_edge");
-const UI_DESIGNER_TAG_USAGE_ORPHAN_BASE: UiTag = UiTag::from_str("ui_designer.proto.usage_orphan");
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_PROTO_SCAN_USAGE, UI_DESIGNER_TAG_USAGE_FILTER_ALL,
+    UI_DESIGNER_TAG_USAGE_FILTER_EDGES, UI_DESIGNER_TAG_USAGE_FILTER_ORPHANS,
+    UI_DESIGNER_TAG_USAGE_PAGE_NEXT, UI_DESIGNER_TAG_USAGE_PAGE_PREV, make_ui_import_tag,
+    make_usage_edge_tag, make_usage_orphan_tag,
+};
 
 const MAX_USAGE_ROWS_SHOWN: usize = 512;
-
-/// Deterministic semantic tag for an external UI importer button (`idx` in `0..5`).
-#[inline]
-#[must_use]
-pub const fn make_ui_import_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_IMPORT_BASE.indexed(idx as u64).raw()
-}
-
-/// Deterministic semantic tag for a clickable dependency edge row.
-#[inline]
-#[must_use]
-pub const fn make_usage_edge_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_USAGE_EDGE_BASE.indexed(idx as u64).raw()
-}
-
-/// Deterministic semantic tag for a clickable orphan document row.
-#[inline]
-#[must_use]
-pub const fn make_usage_orphan_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_USAGE_ORPHAN_BASE.indexed(idx as u64).raw()
-}
 
 struct ImportButtonSpec {
     label: &'static str,

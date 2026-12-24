@@ -25,26 +25,12 @@ use irisui::workbench::ActionBus;
 
 const AUDIT_PANE_WIDTH: f32 = 240.0;
 
-/// Tag for the toolbar button toggling the Audit & Responsive Preview pane.
-pub const UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN: u64 =
-    UiTag::from_str("ui_designer.toolbar.audit").raw();
-/// Tag for the Audit & Responsive Preview side pane root container.
-pub const UI_DESIGNER_TAG_AUDIT_PANEL: u64 = UiTag::from_str("ui_designer.audit.panel").raw();
-/// Tag for the responsive breakpoint selector pill.
-pub const UI_DESIGNER_TAG_BREAKPOINT_BTN: u64 =
-    UiTag::from_str("ui_designer.audit.breakpoint").raw();
-/// Tag for clearing the breakpoint override back to the toolbar aspect ratio.
-pub const UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN: u64 =
-    UiTag::from_str("ui_designer.audit.breakpoint_auto").raw();
-/// Tag for the SafeArea guide overlay toggle button.
-pub const UI_DESIGNER_TAG_SAFE_AREA_BTN: u64 = UiTag::from_str("ui_designer.audit.safe_area").raw();
-/// Tag for the Mock ViewModel preview toggle button.
-pub const UI_DESIGNER_TAG_MOCK_VM_BTN: u64 = UiTag::from_str("ui_designer.audit.mock_vm").raw();
-/// Tag for the scrollable WCAG diagnostic list container.
-pub const UI_DESIGNER_TAG_AUDIT_SCROLL: u64 = UiTag::from_str("ui_designer.audit.scroll").raw();
-
-const UI_DESIGNER_TAG_BP_ITEM_BASE: UiTag = UiTag::from_str("ui_designer.audit.bp_item");
-const UI_DESIGNER_TAG_ISSUE_ROW_BASE: UiTag = UiTag::from_str("ui_designer.audit.issue");
+use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_BP_ITEM_BASE;
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_AUDIT_PANEL, UI_DESIGNER_TAG_AUDIT_SCROLL, UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN,
+    UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN, UI_DESIGNER_TAG_BREAKPOINT_BTN,
+    UI_DESIGNER_TAG_MOCK_VM_BTN, UI_DESIGNER_TAG_SAFE_AREA_BTN, make_audit_issue_tag,
+};
 
 const BREAKPOINT_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     AnchoredSelectOption::new(
@@ -83,15 +69,6 @@ const BREAKPOINT_OPTIONS: &[AnchoredSelectOption<'_>] = &[
         "Foldable Dual (2208×1840)",
     ),
 ];
-
-/// Constructs the deterministic semantic tag for a clickable WCAG issue row.
-#[inline]
-#[must_use]
-pub const fn make_audit_issue_tag(entity: ae_ecs::Entity, kind: UiA11yIssueKind) -> u64 {
-    UI_DESIGNER_TAG_ISSUE_ROW_BASE
-        .indexed(entity.to_bits().get().wrapping_mul(8) + (kind as u64))
-        .raw()
-}
 
 /// Draws SafeArea title-safe border lines and optional foldable hinge exclusion bands onto `pz`.
 pub fn draw_safe_area_guides(

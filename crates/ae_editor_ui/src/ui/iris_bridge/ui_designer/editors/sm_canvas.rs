@@ -13,16 +13,8 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 
 const GRAPH_VIRTUAL_SIZE: Size = Size::new(560.0, 160.0);
-const UI_DESIGNER_TAG_SM_VP: u64 = UiTag::from_str("ui_designer.sm.vp").raw();
-const UI_DESIGNER_TAG_SM_BOARD: u64 = UiTag::from_str("ui_designer.sm.board").raw();
-const UI_DESIGNER_TAG_SM_NODE_BASE: UiTag = UiTag::from_str("ui_designer.sm.node");
-
-/// Deterministic semantic tag for visual state node `idx`.
-#[inline]
-#[must_use]
-pub const fn make_sm_node_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_SM_NODE_BASE.indexed(idx as u64).raw()
-}
+pub use crate::ui::iris_bridge::ui_designer::tags::make_sm_node_tag;
+use crate::ui::iris_bridge::ui_designer::tags::{UI_DESIGNER_TAG_SM_BOARD, UI_DESIGNER_TAG_SM_VP};
 
 fn node_center(node: &UiStateNode) -> [f32; 2] {
     [

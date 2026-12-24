@@ -16,12 +16,12 @@ use irisui::workbench::ActionBus;
 const CURVE_PREVIEW_WIDTH: f32 = 172.0;
 const CURVE_VIRTUAL_SIZE: Size = Size::new(100.0, 100.0);
 const HANDLE_HALF_PX: f32 = 5.5;
-const UI_DESIGNER_TAG_CURVE_VP: u64 = UiTag::from_str("ui_designer.anim.curve_vp").raw();
-const UI_DESIGNER_TAG_CURVE_BOARD: u64 = UiTag::from_str("ui_designer.anim.curve_board").raw();
-/// Tag for dragging cubic-Bezier control handle `P1`.
-pub const UI_DESIGNER_TAG_CURVE_H1: u64 = UiTag::from_str("ui_designer.anim.curve_h1").raw();
-/// Tag for dragging cubic-Bezier control handle `P2`.
-pub const UI_DESIGNER_TAG_CURVE_H2: u64 = UiTag::from_str("ui_designer.anim.curve_h2").raw();
+use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_CURVE_BOARD, UI_DESIGNER_TAG_CURVE_VP,
+};
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_CURVE_H1, UI_DESIGNER_TAG_CURVE_H2,
+};
 
 fn to_canvas(nx: f32, ny: f32) -> [f32; 2] {
     [10.0 + nx * 80.0, 90.0 - ny * 80.0]

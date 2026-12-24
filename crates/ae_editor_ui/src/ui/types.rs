@@ -98,8 +98,15 @@ pub enum EngineUiAction {
     /// Updates the workspace color elevation theme preset cleanly via the workbench action bus.
     SetThemePreset(crate::ui::iris_bridge::theme::ThemePreset),
     SelectEntity(Option<ae_ecs::Entity>),
-    /// Toggles membership of an entity inside multi-selection (Ctrl/Shift click).
+    /// Toggles membership of an entity inside multi-selection (Ctrl click).
     ToggleSelectEntity(ae_ecs::Entity),
+    /// Selects an inclusive entity range relative to the current anchor (Shift click).
+    SelectEntityRange {
+        /// Deterministic visible hierarchy order snapshot at click time.
+        ordered: Vec<ae_ecs::Entity>,
+        /// Target entity clicked while holding `Shift`.
+        target: ae_ecs::Entity,
+    },
     /// Commits an atomic multi-entity component modification batch onto Undo/Redo history.
     CommitComponentModifyBatch(Vec<(ae_ecs::Entity, &'static str, Vec<u8>, Vec<u8>)>),
     SetWireframe(bool),

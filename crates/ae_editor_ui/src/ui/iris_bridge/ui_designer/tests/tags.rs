@@ -1,0 +1,387 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Uniqueness verification for centralized UI Designer semantic tag constants.
+
+use super::super::tags::*;
+use std::collections::BTreeMap;
+
+#[test]
+fn all_static_designer_tags_are_unique_and_nonzero() {
+    let tags: &[(&str, u64)] = &[
+        (
+            "UI_DESIGNER_TAG_ROTATE_HANDLE",
+            UI_DESIGNER_TAG_ROTATE_HANDLE,
+        ),
+        ("UI_DESIGNER_TAG_PIVOT_HANDLE", UI_DESIGNER_TAG_PIVOT_HANDLE),
+        (
+            "UI_DESIGNER_TAG_GROUP_MOVE_HANDLE",
+            UI_DESIGNER_TAG_GROUP_MOVE_HANDLE,
+        ),
+        (
+            "UI_DESIGNER_TAG_AG_PARAM_TEXT",
+            UI_DESIGNER_TAG_AG_PARAM_TEXT,
+        ),
+        ("UI_DESIGNER_TAG_AG_PARAM_SET", UI_DESIGNER_TAG_AG_PARAM_SET),
+        (
+            "UI_DESIGNER_TAG_AG_PARAM_FLAG",
+            UI_DESIGNER_TAG_AG_PARAM_FLAG,
+        ),
+        ("UI_DESIGNER_TAG_CURVE_H1", UI_DESIGNER_TAG_CURVE_H1),
+        ("UI_DESIGNER_TAG_CURVE_H2", UI_DESIGNER_TAG_CURVE_H2),
+        (
+            "UI_DESIGNER_TAG_ANIM_TOGGLE_BTN",
+            UI_DESIGNER_TAG_ANIM_TOGGLE_BTN,
+        ),
+        ("UI_DESIGNER_TAG_ANIM_PANEL", UI_DESIGNER_TAG_ANIM_PANEL),
+        ("UI_DESIGNER_TAG_ANIM_PLAY", UI_DESIGNER_TAG_ANIM_PLAY),
+        ("UI_DESIGNER_TAG_ANIM_STOP", UI_DESIGNER_TAG_ANIM_STOP),
+        ("UI_DESIGNER_TAG_ANIM_WRAP", UI_DESIGNER_TAG_ANIM_WRAP),
+        (
+            "UI_DESIGNER_TAG_ANIM_ADD_TRACK",
+            UI_DESIGNER_TAG_ANIM_ADD_TRACK,
+        ),
+        (
+            "UI_DESIGNER_TAG_ANIM_BIND_GUID",
+            UI_DESIGNER_TAG_ANIM_BIND_GUID,
+        ),
+        ("UI_DESIGNER_TAG_ANIM_ADD_KEY", UI_DESIGNER_TAG_ANIM_ADD_KEY),
+        ("UI_DESIGNER_TAG_ANIM_DEL_KEY", UI_DESIGNER_TAG_ANIM_DEL_KEY),
+        ("UI_DESIGNER_TAG_ANIM_EASING", UI_DESIGNER_TAG_ANIM_EASING),
+        ("UI_DESIGNER_TAG_ANIM_RULER", UI_DESIGNER_TAG_ANIM_RULER),
+        (
+            "UI_DESIGNER_TAG_ANIM_SCRUBBER",
+            UI_DESIGNER_TAG_ANIM_SCRUBBER,
+        ),
+        ("UI_DESIGNER_TAG_ANIM_APPLY", UI_DESIGNER_TAG_ANIM_APPLY),
+        ("UI_DESIGNER_TAG_ANIM_SAVE", UI_DESIGNER_TAG_ANIM_SAVE),
+        ("UI_DESIGNER_TAG_ANIM_OPEN", UI_DESIGNER_TAG_ANIM_OPEN),
+        (
+            "UI_DESIGNER_TAG_ANIM_TARGET_PRESET",
+            UI_DESIGNER_TAG_ANIM_TARGET_PRESET,
+        ),
+        (
+            "UI_DESIGNER_TAG_LOGIC_TAB_DATA",
+            UI_DESIGNER_TAG_LOGIC_TAB_DATA,
+        ),
+        ("UI_DESIGNER_TAG_BIND_ADD", UI_DESIGNER_TAG_BIND_ADD),
+        ("UI_DESIGNER_TAG_BIND_DEL", UI_DESIGNER_TAG_BIND_DEL),
+        ("UI_DESIGNER_TAG_BIND_MODE", UI_DESIGNER_TAG_BIND_MODE),
+        ("UI_DESIGNER_TAG_BIND_CONV", UI_DESIGNER_TAG_BIND_CONV),
+        ("UI_DESIGNER_TAG_BIND_TARGET", UI_DESIGNER_TAG_BIND_TARGET),
+        ("UI_DESIGNER_TAG_BIND_SAVE", UI_DESIGNER_TAG_BIND_SAVE),
+        ("UI_DESIGNER_TAG_BIND_LOAD", UI_DESIGNER_TAG_BIND_LOAD),
+        ("UI_DESIGNER_TAG_THEME_CYCLE", UI_DESIGNER_TAG_THEME_CYCLE),
+        ("UI_DESIGNER_TAG_LOC_SET", UI_DESIGNER_TAG_LOC_SET),
+        ("UI_DESIGNER_TAG_THEME_SAVE", UI_DESIGNER_TAG_THEME_SAVE),
+        ("UI_DESIGNER_TAG_THEME_LOAD", UI_DESIGNER_TAG_THEME_LOAD),
+        ("UI_DESIGNER_TAG_STYLE_SAVE", UI_DESIGNER_TAG_STYLE_SAVE),
+        ("UI_DESIGNER_TAG_STYLE_LOAD", UI_DESIGNER_TAG_STYLE_LOAD),
+        ("UI_DESIGNER_TAG_LOC_SAVE", UI_DESIGNER_TAG_LOC_SAVE),
+        ("UI_DESIGNER_TAG_LOC_LOAD", UI_DESIGNER_TAG_LOC_LOAD),
+        (
+            "UI_DESIGNER_TAG_TOKENS_APPLY_WORLD",
+            UI_DESIGNER_TAG_TOKENS_APPLY_WORLD,
+        ),
+        (
+            "UI_DESIGNER_TAG_BIND_VM_INPUT",
+            UI_DESIGNER_TAG_BIND_VM_INPUT,
+        ),
+        (
+            "UI_DESIGNER_TAG_BIND_PATH_INPUT",
+            UI_DESIGNER_TAG_BIND_PATH_INPUT,
+        ),
+        (
+            "UI_DESIGNER_TAG_LOC_KEY_INPUT",
+            UI_DESIGNER_TAG_LOC_KEY_INPUT,
+        ),
+        (
+            "UI_DESIGNER_TAG_LOC_VAL_INPUT",
+            UI_DESIGNER_TAG_LOC_VAL_INPUT,
+        ),
+        ("UI_DESIGNER_TAG_LOC_EXP_CSV", UI_DESIGNER_TAG_LOC_EXP_CSV),
+        ("UI_DESIGNER_TAG_LOC_IMP_CSV", UI_DESIGNER_TAG_LOC_IMP_CSV),
+        ("UI_DESIGNER_TAG_LOC_EXP_PO", UI_DESIGNER_TAG_LOC_EXP_PO),
+        ("UI_DESIGNER_TAG_LOC_IMP_PO", UI_DESIGNER_TAG_LOC_IMP_PO),
+        (
+            "UI_DESIGNER_TAG_LOC_EXP_XLIFF",
+            UI_DESIGNER_TAG_LOC_EXP_XLIFF,
+        ),
+        (
+            "UI_DESIGNER_TAG_LOC_IMP_XLIFF",
+            UI_DESIGNER_TAG_LOC_IMP_XLIFF,
+        ),
+        (
+            "UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN",
+            UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN,
+        ),
+        ("UI_DESIGNER_TAG_LOGIC_PANEL", UI_DESIGNER_TAG_LOGIC_PANEL),
+        (
+            "UI_DESIGNER_TAG_LOGIC_TAB_STATES",
+            UI_DESIGNER_TAG_LOGIC_TAB_STATES,
+        ),
+        (
+            "UI_DESIGNER_TAG_LOGIC_TAB_ACTIONS",
+            UI_DESIGNER_TAG_LOGIC_TAB_ACTIONS,
+        ),
+        ("UI_DESIGNER_TAG_SM_ADD_NODE", UI_DESIGNER_TAG_SM_ADD_NODE),
+        ("UI_DESIGNER_TAG_SM_DEL_NODE", UI_DESIGNER_TAG_SM_DEL_NODE),
+        ("UI_DESIGNER_TAG_SM_ADD_EDGE", UI_DESIGNER_TAG_SM_ADD_EDGE),
+        ("UI_DESIGNER_TAG_SM_DEL_EDGE", UI_DESIGNER_TAG_SM_DEL_EDGE),
+        ("UI_DESIGNER_TAG_SM_COMPILE", UI_DESIGNER_TAG_SM_COMPILE),
+        ("UI_DESIGNER_TAG_SM_SAVE", UI_DESIGNER_TAG_SM_SAVE),
+        ("UI_DESIGNER_TAG_SM_OPEN", UI_DESIGNER_TAG_SM_OPEN),
+        ("UI_DESIGNER_TAG_AG_ADD_RULE", UI_DESIGNER_TAG_AG_ADD_RULE),
+        ("UI_DESIGNER_TAG_AG_DEL_RULE", UI_DESIGNER_TAG_AG_DEL_RULE),
+        (
+            "UI_DESIGNER_TAG_AG_TOGGLE_RULE",
+            UI_DESIGNER_TAG_AG_TOGGLE_RULE,
+        ),
+        (
+            "UI_DESIGNER_TAG_AG_CYCLE_TRIGGER",
+            UI_DESIGNER_TAG_AG_CYCLE_TRIGGER,
+        ),
+        (
+            "UI_DESIGNER_TAG_AG_CYCLE_ACTION_KIND",
+            UI_DESIGNER_TAG_AG_CYCLE_ACTION_KIND,
+        ),
+        (
+            "UI_DESIGNER_TAG_AG_ADD_ACTION",
+            UI_DESIGNER_TAG_AG_ADD_ACTION,
+        ),
+        ("UI_DESIGNER_TAG_AG_SAVE", UI_DESIGNER_TAG_AG_SAVE),
+        ("UI_DESIGNER_TAG_AG_OPEN", UI_DESIGNER_TAG_AG_OPEN),
+        ("UI_DESIGNER_TAG_SM_TR_EASING", UI_DESIGNER_TAG_SM_TR_EASING),
+        ("UI_DESIGNER_TAG_SM_TR_NEXT", UI_DESIGNER_TAG_SM_TR_NEXT),
+        (
+            "UI_DESIGNER_TAG_TOKEN_KEY_INPUT",
+            UI_DESIGNER_TAG_TOKEN_KEY_INPUT,
+        ),
+        (
+            "UI_DESIGNER_TAG_TOKEN_VAL_INPUT",
+            UI_DESIGNER_TAG_TOKEN_VAL_INPUT,
+        ),
+        ("UI_DESIGNER_TAG_TOKEN_SET", UI_DESIGNER_TAG_TOKEN_SET),
+        (
+            "UI_DESIGNER_TAG_STYLE_SEL_INPUT",
+            UI_DESIGNER_TAG_STYLE_SEL_INPUT,
+        ),
+        (
+            "UI_DESIGNER_TAG_STYLE_VAL_INPUT",
+            UI_DESIGNER_TAG_STYLE_VAL_INPUT,
+        ),
+        (
+            "UI_DESIGNER_TAG_STYLE_PROP_CYCLE",
+            UI_DESIGNER_TAG_STYLE_PROP_CYCLE,
+        ),
+        (
+            "UI_DESIGNER_TAG_STYLE_ADD_RULE",
+            UI_DESIGNER_TAG_STYLE_ADD_RULE,
+        ),
+        (
+            "UI_DESIGNER_TAG_STYLE_UPDATE_RULE",
+            UI_DESIGNER_TAG_STYLE_UPDATE_RULE,
+        ),
+        (
+            "UI_DESIGNER_TAG_STYLE_DEL_RULE",
+            UI_DESIGNER_TAG_STYLE_DEL_RULE,
+        ),
+        ("UI_DESIGNER_TAG_LOC_SCROLL", UI_DESIGNER_TAG_LOC_SCROLL),
+        (
+            "UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN",
+            UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN,
+        ),
+        ("UI_DESIGNER_TAG_AUDIT_PANEL", UI_DESIGNER_TAG_AUDIT_PANEL),
+        (
+            "UI_DESIGNER_TAG_BREAKPOINT_BTN",
+            UI_DESIGNER_TAG_BREAKPOINT_BTN,
+        ),
+        (
+            "UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN",
+            UI_DESIGNER_TAG_BREAKPOINT_AUTO_BTN,
+        ),
+        (
+            "UI_DESIGNER_TAG_SAFE_AREA_BTN",
+            UI_DESIGNER_TAG_SAFE_AREA_BTN,
+        ),
+        ("UI_DESIGNER_TAG_MOCK_VM_BTN", UI_DESIGNER_TAG_MOCK_VM_BTN),
+        ("UI_DESIGNER_TAG_AUDIT_SCROLL", UI_DESIGNER_TAG_AUDIT_SCROLL),
+        (
+            "UI_DESIGNER_TAG_MOCK_KEY_INPUT",
+            UI_DESIGNER_TAG_MOCK_KEY_INPUT,
+        ),
+        (
+            "UI_DESIGNER_TAG_MOCK_VAL_INPUT",
+            UI_DESIGNER_TAG_MOCK_VAL_INPUT,
+        ),
+        ("UI_DESIGNER_TAG_MOCK_SET_BTN", UI_DESIGNER_TAG_MOCK_SET_BTN),
+        (
+            "UI_DESIGNER_TAG_OV_PROP_INPUT",
+            UI_DESIGNER_TAG_OV_PROP_INPUT,
+        ),
+        ("UI_DESIGNER_TAG_OV_VAL_INPUT", UI_DESIGNER_TAG_OV_VAL_INPUT),
+        ("UI_DESIGNER_TAG_OV_APPLY_BTN", UI_DESIGNER_TAG_OV_APPLY_BTN),
+        (
+            "UI_DESIGNER_TAG_DIFF_TOGGLE_BTN",
+            UI_DESIGNER_TAG_DIFF_TOGGLE_BTN,
+        ),
+        ("UI_DESIGNER_TAG_DIFF_PANEL", UI_DESIGNER_TAG_DIFF_PANEL),
+        (
+            "UI_DESIGNER_TAG_DIFF_CLEAR_BTN",
+            UI_DESIGNER_TAG_DIFF_CLEAR_BTN,
+        ),
+        (
+            "UI_DESIGNER_TAG_DIFF_OPEN_BTN",
+            UI_DESIGNER_TAG_DIFF_OPEN_BTN,
+        ),
+        ("UI_DESIGNER_TAG_DIFF_SCROLL", UI_DESIGNER_TAG_DIFF_SCROLL),
+        (
+            "UI_DESIGNER_TAG_DEBUG_TOGGLE_BTN",
+            UI_DESIGNER_TAG_DEBUG_TOGGLE_BTN,
+        ),
+        ("UI_DESIGNER_TAG_DEBUG_PANEL", UI_DESIGNER_TAG_DEBUG_PANEL),
+        (
+            "UI_DESIGNER_TAG_DEBUG_HIT_OVERLAY_BTN",
+            UI_DESIGNER_TAG_DEBUG_HIT_OVERLAY_BTN,
+        ),
+        (
+            "UI_DESIGNER_TAG_DEBUG_CLEAR_BTN",
+            UI_DESIGNER_TAG_DEBUG_CLEAR_BTN,
+        ),
+        ("UI_DESIGNER_TAG_DEBUG_SCROLL", UI_DESIGNER_TAG_DEBUG_SCROLL),
+        (
+            "UI_DESIGNER_TAG_PROTO_SCAN_USAGE",
+            UI_DESIGNER_TAG_PROTO_SCAN_USAGE,
+        ),
+        (
+            "UI_DESIGNER_TAG_USAGE_FILTER_ALL",
+            UI_DESIGNER_TAG_USAGE_FILTER_ALL,
+        ),
+        (
+            "UI_DESIGNER_TAG_USAGE_FILTER_EDGES",
+            UI_DESIGNER_TAG_USAGE_FILTER_EDGES,
+        ),
+        (
+            "UI_DESIGNER_TAG_USAGE_FILTER_ORPHANS",
+            UI_DESIGNER_TAG_USAGE_FILTER_ORPHANS,
+        ),
+        (
+            "UI_DESIGNER_TAG_USAGE_PAGE_PREV",
+            UI_DESIGNER_TAG_USAGE_PAGE_PREV,
+        ),
+        (
+            "UI_DESIGNER_TAG_USAGE_PAGE_NEXT",
+            UI_DESIGNER_TAG_USAGE_PAGE_NEXT,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_TOGGLE_BTN",
+            UI_DESIGNER_TAG_PROTO_TOGGLE_BTN,
+        ),
+        ("UI_DESIGNER_TAG_PROTO_PANEL", UI_DESIGNER_TAG_PROTO_PANEL),
+        (
+            "UI_DESIGNER_TAG_PROTO_RUN_BTN",
+            UI_DESIGNER_TAG_PROTO_RUN_BTN,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_BACK_BTN",
+            UI_DESIGNER_TAG_PROTO_BACK_BTN,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_RESET_BTN",
+            UI_DESIGNER_TAG_PROTO_RESET_BTN,
+        ),
+        ("UI_DESIGNER_TAG_PROTO_SCROLL", UI_DESIGNER_TAG_PROTO_SCROLL),
+        (
+            "UI_DESIGNER_TAG_PROTO_FLOW_LOAD",
+            UI_DESIGNER_TAG_PROTO_FLOW_LOAD,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_FLOW_SAVE",
+            UI_DESIGNER_TAG_PROTO_FLOW_SAVE,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_TPL_LOAD",
+            UI_DESIGNER_TAG_PROTO_TPL_LOAD,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_TPL_SAVE",
+            UI_DESIGNER_TAG_PROTO_TPL_SAVE,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_FIRE_ACTIONS",
+            UI_DESIGNER_TAG_PROTO_FIRE_ACTIONS,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_ASSET_INPUT",
+            UI_DESIGNER_TAG_PROTO_ASSET_INPUT,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_ASSET_SET",
+            UI_DESIGNER_TAG_PROTO_ASSET_SET,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_SLOT_INPUT",
+            UI_DESIGNER_TAG_PROTO_SLOT_INPUT,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_SLOT_SET",
+            UI_DESIGNER_TAG_PROTO_SLOT_SET,
+        ),
+        (
+            "UI_DESIGNER_TAG_PROTO_SLOT_CLR",
+            UI_DESIGNER_TAG_PROTO_SLOT_CLR,
+        ),
+        ("UI_DESIGNER_TAG_PANEL_ROOT", UI_DESIGNER_TAG_PANEL_ROOT),
+        ("UI_DESIGNER_TAG_LETTERBOX", UI_DESIGNER_TAG_LETTERBOX),
+        ("UI_DESIGNER_TAG_CANVAS_BOARD", UI_DESIGNER_TAG_CANVAS_BOARD),
+        ("UI_DESIGNER_TAG_TOOLBAR", UI_DESIGNER_TAG_TOOLBAR),
+        ("UI_DESIGNER_TAG_ASPECT_BTN", UI_DESIGNER_TAG_ASPECT_BTN),
+        ("UI_DESIGNER_TAG_ZOOM_OUT", UI_DESIGNER_TAG_ZOOM_OUT),
+        ("UI_DESIGNER_TAG_ZOOM_RESET", UI_DESIGNER_TAG_ZOOM_RESET),
+        ("UI_DESIGNER_TAG_ZOOM_IN", UI_DESIGNER_TAG_ZOOM_IN),
+        ("UI_DESIGNER_TAG_SNAP_BTN", UI_DESIGNER_TAG_SNAP_BTN),
+        ("UI_DESIGNER_TAG_ANCHORS_BTN", UI_DESIGNER_TAG_ANCHORS_BTN),
+        ("UI_DESIGNER_TAG_GRID_BTN", UI_DESIGNER_TAG_GRID_BTN),
+        (
+            "UI_DESIGNER_TAG_SMART_SNAP_BTN",
+            UI_DESIGNER_TAG_SMART_SNAP_BTN,
+        ),
+        ("UI_DESIGNER_TAG_RULERS_BTN", UI_DESIGNER_TAG_RULERS_BTN),
+        ("UI_DESIGNER_TAG_HEATMAP_BTN", UI_DESIGNER_TAG_HEATMAP_BTN),
+        (
+            "UI_DESIGNER_TAG_ADD_ELEMENT_BTN",
+            UI_DESIGNER_TAG_ADD_ELEMENT_BTN,
+        ),
+        (
+            "UI_DESIGNER_TAG_PUSH_DEVICE_BTN",
+            UI_DESIGNER_TAG_PUSH_DEVICE_BTN,
+        ),
+        (
+            "UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN",
+            UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN,
+        ),
+        (
+            "UI_DESIGNER_TAG_OUTLINER_PANEL",
+            UI_DESIGNER_TAG_OUTLINER_PANEL,
+        ),
+        (
+            "UI_DESIGNER_TAG_OUTLINER_SEARCH",
+            UI_DESIGNER_TAG_OUTLINER_SEARCH,
+        ),
+        (
+            "UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR",
+            UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR,
+        ),
+        (
+            "UI_DESIGNER_TAG_OUTLINER_SCROLL",
+            UI_DESIGNER_TAG_OUTLINER_SCROLL,
+        ),
+    ];
+    let mut seen: BTreeMap<u64, &str> = BTreeMap::new();
+    for &(name, val) in tags {
+        assert_ne!(val, 0, "tag {name} hashed to zero");
+        if let Some(prev) = seen.insert(val, name) {
+            panic!("tag collision between {prev} and {name}: {val:#x}");
+        }
+    }
+}

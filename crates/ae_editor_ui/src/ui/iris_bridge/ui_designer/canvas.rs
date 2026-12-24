@@ -16,7 +16,8 @@ pub use guides::{
     draw_smart_snap_guides,
 };
 pub use handles::{
-    UI_DESIGNER_TAG_PIVOT_HANDLE, UI_DESIGNER_TAG_ROTATE_HANDLE, make_resize_handle_tag,
+    UI_DESIGNER_TAG_GROUP_MOVE_HANDLE, UI_DESIGNER_TAG_PIVOT_HANDLE, UI_DESIGNER_TAG_ROTATE_HANDLE,
+    make_resize_handle_tag,
 };
 pub use view::build_designer_canvas;
 pub(super) use view::serialize_ui_diff_pair;

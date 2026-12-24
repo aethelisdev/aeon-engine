@@ -9,4 +9,5 @@ mod diff_pane;
 mod live_debugger;
 mod logic_editors;
 mod prototype_pane;
+mod tags;
 mod timeline;

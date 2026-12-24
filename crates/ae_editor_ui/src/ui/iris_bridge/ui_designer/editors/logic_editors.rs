@@ -32,58 +32,16 @@ use irisui::workbench::ActionBus;
 
 const LOGIC_PANEL_HEIGHT: f32 = 198.0;
 
-/// Tag for the toolbar toggle controlling the State Machine / Action Graph dock pane.
-pub const UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN: u64 =
-    UiTag::from_str("ui_designer.toolbar.logic").raw();
-/// Tag for the bottom logic dock container.
-pub const UI_DESIGNER_TAG_LOGIC_PANEL: u64 = UiTag::from_str("ui_designer.logic.panel").raw();
-/// Tag switching to the State Machine tab.
-pub const UI_DESIGNER_TAG_LOGIC_TAB_STATES: u64 =
-    UiTag::from_str("ui_designer.logic.tab_states").raw();
-/// Tag switching to the `.aeuiaction` Action Graph tab.
-pub const UI_DESIGNER_TAG_LOGIC_TAB_ACTIONS: u64 =
-    UiTag::from_str("ui_designer.logic.tab_actions").raw();
-/// Tag adding a new visual state node.
-pub const UI_DESIGNER_TAG_SM_ADD_NODE: u64 = UiTag::from_str("ui_designer.sm.add_node").raw();
-/// Tag removing the selected visual state node.
-pub const UI_DESIGNER_TAG_SM_DEL_NODE: u64 = UiTag::from_str("ui_designer.sm.del_node").raw();
-/// Tag adding a transition edge targeting the selected state node.
-pub const UI_DESIGNER_TAG_SM_ADD_EDGE: u64 = UiTag::from_str("ui_designer.sm.add_edge").raw();
-/// Tag removing the selected transition edge.
-pub const UI_DESIGNER_TAG_SM_DEL_EDGE: u64 = UiTag::from_str("ui_designer.sm.del_edge").raw();
-/// Tag compiling and storing the active visual State Machine graph on [`UiDesignerState`].
-pub const UI_DESIGNER_TAG_SM_COMPILE: u64 = UiTag::from_str("ui_designer.sm.compile").raw();
-/// Tag saving the active visual State Machine graph as `.aeuism`.
-pub const UI_DESIGNER_TAG_SM_SAVE: u64 = UiTag::from_str("ui_designer.sm.save").raw();
-/// Tag loading a `.aeuism` visual State Machine graph from disk.
-pub const UI_DESIGNER_TAG_SM_OPEN: u64 = UiTag::from_str("ui_designer.sm.open").raw();
-/// Tag adding a new `Trigger -> Action` rule.
-pub const UI_DESIGNER_TAG_AG_ADD_RULE: u64 = UiTag::from_str("ui_designer.ag.add_rule").raw();
-/// Tag removing the selected action rule.
-pub const UI_DESIGNER_TAG_AG_DEL_RULE: u64 = UiTag::from_str("ui_designer.ag.del_rule").raw();
-/// Tag toggling the selected action rule's enabled state.
-pub const UI_DESIGNER_TAG_AG_TOGGLE_RULE: u64 = UiTag::from_str("ui_designer.ag.toggle").raw();
-/// Tag cycling the selected action rule's trigger condition.
-pub const UI_DESIGNER_TAG_AG_CYCLE_TRIGGER: u64 =
-    UiTag::from_str("ui_designer.ag.cycle_trigger").raw();
-/// Tag cycling the action kind preset used by `+ Rule` and `+ Action`.
-pub const UI_DESIGNER_TAG_AG_CYCLE_ACTION_KIND: u64 =
-    UiTag::from_str("ui_designer.ag.cycle_action_kind").raw();
-/// Tag appending the selected action preset onto the selected rule.
-pub const UI_DESIGNER_TAG_AG_ADD_ACTION: u64 = UiTag::from_str("ui_designer.ag.add_action").raw();
-/// Tag saving the active `.aeuiaction` graph via OS save dialog.
-pub const UI_DESIGNER_TAG_AG_SAVE: u64 = UiTag::from_str("ui_designer.ag.save").raw();
-/// Tag opening a `.aeuiaction` graph via OS open dialog.
-pub const UI_DESIGNER_TAG_AG_OPEN: u64 = UiTag::from_str("ui_designer.ag.open").raw();
-
-const UI_DESIGNER_TAG_AG_RULE_BASE: UiTag = UiTag::from_str("ui_designer.ag.rule");
-
-/// Deterministic semantic tag for action rule row `idx`.
-#[inline]
-#[must_use]
-pub const fn make_ag_rule_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_AG_RULE_BASE.indexed(idx as u64).raw()
-}
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_AG_ADD_ACTION, UI_DESIGNER_TAG_AG_ADD_RULE,
+    UI_DESIGNER_TAG_AG_CYCLE_ACTION_KIND, UI_DESIGNER_TAG_AG_CYCLE_TRIGGER,
+    UI_DESIGNER_TAG_AG_DEL_RULE, UI_DESIGNER_TAG_AG_OPEN, UI_DESIGNER_TAG_AG_SAVE,
+    UI_DESIGNER_TAG_AG_TOGGLE_RULE, UI_DESIGNER_TAG_LOGIC_PANEL, UI_DESIGNER_TAG_LOGIC_TAB_ACTIONS,
+    UI_DESIGNER_TAG_LOGIC_TAB_STATES, UI_DESIGNER_TAG_LOGIC_TOGGLE_BTN,
+    UI_DESIGNER_TAG_SM_ADD_EDGE, UI_DESIGNER_TAG_SM_ADD_NODE, UI_DESIGNER_TAG_SM_COMPILE,
+    UI_DESIGNER_TAG_SM_DEL_EDGE, UI_DESIGNER_TAG_SM_DEL_NODE, UI_DESIGNER_TAG_SM_OPEN,
+    UI_DESIGNER_TAG_SM_SAVE, make_ag_rule_tag,
+};
 
 #[must_use]
 fn logic_panel_style() -> Style {

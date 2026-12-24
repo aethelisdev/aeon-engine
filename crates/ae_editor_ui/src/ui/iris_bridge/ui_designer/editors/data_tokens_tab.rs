@@ -25,64 +25,18 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-/// Tag switching the Logic dock to the Data Binding / Theme Tokens / Locale tab.
-pub const UI_DESIGNER_TAG_LOGIC_TAB_DATA: u64 = UiTag::from_str("ui_designer.logic.tab_data").raw();
-/// Tag adding a sample MVVM binding targeting the currently selected entity.
-pub const UI_DESIGNER_TAG_BIND_ADD: u64 = UiTag::from_str("ui_designer.bind.add").raw();
-/// Tag removing the selected MVVM binding entry.
-pub const UI_DESIGNER_TAG_BIND_DEL: u64 = UiTag::from_str("ui_designer.bind.del").raw();
-/// Tag cycling the selected binding's synchronization mode.
-pub const UI_DESIGNER_TAG_BIND_MODE: u64 = UiTag::from_str("ui_designer.bind.mode").raw();
-/// Tag cycling the selected binding's value converter preset.
-pub const UI_DESIGNER_TAG_BIND_CONV: u64 = UiTag::from_str("ui_designer.bind.conv").raw();
-/// Tag cycling the binding target widget/property preset.
-pub const UI_DESIGNER_TAG_BIND_TARGET: u64 = UiTag::from_str("ui_designer.bind.target").raw();
-/// Tag saving `.aeuibind` bindings JSON via OS save dialog.
-pub const UI_DESIGNER_TAG_BIND_SAVE: u64 = UiTag::from_str("ui_designer.bind.save").raw();
-/// Tag loading `.aeuibind` bindings JSON via OS open dialog.
-pub const UI_DESIGNER_TAG_BIND_LOAD: u64 = UiTag::from_str("ui_designer.bind.load").raw();
-/// Tag cycling the active built-in theme mode (`Dark` / `Light` / `HighContrast`).
-pub const UI_DESIGNER_TAG_THEME_CYCLE: u64 = UiTag::from_str("ui_designer.theme.cycle").raw();
-/// Tag inserting or updating a localization entry from editable key/value draft fields.
-pub const UI_DESIGNER_TAG_LOC_SET: u64 = UiTag::from_str("ui_designer.loc.set").raw();
-/// Tag saving the active `.aeuitheme` asset via OS save dialog.
-pub const UI_DESIGNER_TAG_THEME_SAVE: u64 = UiTag::from_str("ui_designer.theme.save").raw();
-/// Tag reloading a `.aeuitheme` asset via OS open dialog.
-pub const UI_DESIGNER_TAG_THEME_LOAD: u64 = UiTag::from_str("ui_designer.theme.load").raw();
-/// Tag saving the active `.aeuistyle` asset via OS save dialog.
-pub const UI_DESIGNER_TAG_STYLE_SAVE: u64 = UiTag::from_str("ui_designer.style.save").raw();
-/// Tag reloading a `.aeuistyle` asset via OS open dialog.
-pub const UI_DESIGNER_TAG_STYLE_LOAD: u64 = UiTag::from_str("ui_designer.style.load").raw();
-/// Tag saving the active `.aeuiloc` asset via OS save dialog.
-pub const UI_DESIGNER_TAG_LOC_SAVE: u64 = UiTag::from_str("ui_designer.loc.save").raw();
-/// Tag reloading a `.aeuiloc` asset via OS open dialog.
-pub const UI_DESIGNER_TAG_LOC_LOAD: u64 = UiTag::from_str("ui_designer.loc.load").raw();
-/// Tag applying active theme tokens and locale entries onto visible ECS UI entities with Undo.
-pub const UI_DESIGNER_TAG_TOKENS_APPLY_WORLD: u64 =
-    UiTag::from_str("ui_designer.tokens.apply_world").raw();
-/// Tag for the editable ViewModel name input field.
-pub const UI_DESIGNER_TAG_BIND_VM_INPUT: u64 = UiTag::from_str("ui_designer.bind.vm_input").raw();
-/// Tag for the editable source property path input field.
-pub const UI_DESIGNER_TAG_BIND_PATH_INPUT: u64 =
-    UiTag::from_str("ui_designer.bind.path_input").raw();
-/// Tag for the editable localization key input field.
-pub const UI_DESIGNER_TAG_LOC_KEY_INPUT: u64 = UiTag::from_str("ui_designer.loc.key_input").raw();
-/// Tag for the editable localization template value input field.
-pub const UI_DESIGNER_TAG_LOC_VAL_INPUT: u64 = UiTag::from_str("ui_designer.loc.val_input").raw();
-
-const UI_DESIGNER_TAG_BIND_ROW_BASE: UiTag = UiTag::from_str("ui_designer.bind.row");
-/// Tag exporting the active `.aeuiloc` table as RFC 4180 CSV.
-pub const UI_DESIGNER_TAG_LOC_EXP_CSV: u64 = UiTag::from_str("ui_designer.loc.exp_csv").raw();
-/// Tag importing a CSV translation table into `.aeuiloc`.
-pub const UI_DESIGNER_TAG_LOC_IMP_CSV: u64 = UiTag::from_str("ui_designer.loc.imp_csv").raw();
-/// Tag exporting the active `.aeuiloc` table as Gettext PO.
-pub const UI_DESIGNER_TAG_LOC_EXP_PO: u64 = UiTag::from_str("ui_designer.loc.exp_po").raw();
-/// Tag importing a Gettext PO translation table into `.aeuiloc`.
-pub const UI_DESIGNER_TAG_LOC_IMP_PO: u64 = UiTag::from_str("ui_designer.loc.imp_po").raw();
-/// Tag exporting the active `.aeuiloc` table as XLIFF 1.2.
-pub const UI_DESIGNER_TAG_LOC_EXP_XLIFF: u64 = UiTag::from_str("ui_designer.loc.exp_xliff").raw();
-/// Tag importing an XLIFF 1.2 translation table into `.aeuiloc`.
-pub const UI_DESIGNER_TAG_LOC_IMP_XLIFF: u64 = UiTag::from_str("ui_designer.loc.imp_xliff").raw();
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_BIND_ADD, UI_DESIGNER_TAG_BIND_CONV, UI_DESIGNER_TAG_BIND_DEL,
+    UI_DESIGNER_TAG_BIND_LOAD, UI_DESIGNER_TAG_BIND_MODE, UI_DESIGNER_TAG_BIND_PATH_INPUT,
+    UI_DESIGNER_TAG_BIND_SAVE, UI_DESIGNER_TAG_BIND_TARGET, UI_DESIGNER_TAG_BIND_VM_INPUT,
+    UI_DESIGNER_TAG_LOC_EXP_CSV, UI_DESIGNER_TAG_LOC_EXP_PO, UI_DESIGNER_TAG_LOC_EXP_XLIFF,
+    UI_DESIGNER_TAG_LOC_IMP_CSV, UI_DESIGNER_TAG_LOC_IMP_PO, UI_DESIGNER_TAG_LOC_IMP_XLIFF,
+    UI_DESIGNER_TAG_LOC_KEY_INPUT, UI_DESIGNER_TAG_LOC_LOAD, UI_DESIGNER_TAG_LOC_SAVE,
+    UI_DESIGNER_TAG_LOC_SET, UI_DESIGNER_TAG_LOC_VAL_INPUT, UI_DESIGNER_TAG_LOGIC_TAB_DATA,
+    UI_DESIGNER_TAG_STYLE_LOAD, UI_DESIGNER_TAG_STYLE_SAVE, UI_DESIGNER_TAG_THEME_CYCLE,
+    UI_DESIGNER_TAG_THEME_LOAD, UI_DESIGNER_TAG_THEME_SAVE, UI_DESIGNER_TAG_TOKENS_APPLY_WORLD,
+    make_bind_row_tag,
+};
 
 struct LocExchangeSpec {
     exp_label: &'static str,
@@ -115,13 +69,6 @@ const LOC_EXCHANGE_SPECS: &[LocExchangeSpec] = &[
         format: ae_assets::LocaleExchangeFormat::Xliff,
     },
 ];
-
-/// Deterministic semantic tag for binding row `idx`.
-#[inline]
-#[must_use]
-pub const fn make_bind_row_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_BIND_ROW_BASE.indexed(idx as u64).raw()
-}
 
 fn add_binding_for_selection(
     selected: &[ae_ecs::Entity],

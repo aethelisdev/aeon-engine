@@ -9,113 +9,17 @@
 pub use ae_uidesign::{CanvasAspectRatio, UiDesignerState, UiDragState, UiElementType};
 use irisui::prelude::*;
 
-/// Tag for the UI Designer root panel container.
-pub const UI_DESIGNER_TAG_PANEL_ROOT: u64 = UiTag::from_str("ui_designer.panel_root").raw();
-/// Tag for the letterbox outer pan/zoom viewport container.
-pub const UI_DESIGNER_TAG_LETTERBOX: u64 = UiTag::from_str("ui_designer.letterbox").raw();
-/// Tag for the scaled virtual canvas board.
-pub const UI_DESIGNER_TAG_CANVAS_BOARD: u64 = UiTag::from_str("ui_designer.canvas_board").raw();
-/// Tag for the 34px top toolbar container.
-pub const UI_DESIGNER_TAG_TOOLBAR: u64 = UiTag::from_str("ui_designer.toolbar").raw();
-
-/// Tag for Aspect Ratio dropdown trigger button.
-pub const UI_DESIGNER_TAG_ASPECT_BTN: u64 = UiTag::from_str("ui_designer.toolbar.aspect").raw();
-/// Tag for Zoom Out button.
-pub const UI_DESIGNER_TAG_ZOOM_OUT: u64 = UiTag::from_str("ui_designer.toolbar.zoom_out").raw();
-/// Tag for Zoom Reset button.
-pub const UI_DESIGNER_TAG_ZOOM_RESET: u64 = UiTag::from_str("ui_designer.toolbar.zoom_reset").raw();
-/// Tag for Zoom In button.
-pub const UI_DESIGNER_TAG_ZOOM_IN: u64 = UiTag::from_str("ui_designer.toolbar.zoom_in").raw();
-/// Tag for Grid Snap cycle button.
-pub const UI_DESIGNER_TAG_SNAP_BTN: u64 = UiTag::from_str("ui_designer.toolbar.snap").raw();
-/// Tag for Anchor Guide lines toggle button.
-pub const UI_DESIGNER_TAG_ANCHORS_BTN: u64 = UiTag::from_str("ui_designer.toolbar.anchors").raw();
-/// Tag for visual Grid toggle button.
-pub const UI_DESIGNER_TAG_GRID_BTN: u64 = UiTag::from_str("ui_designer.toolbar.grid").raw();
-/// Tag for Smart Snap toggle button.
-pub const UI_DESIGNER_TAG_SMART_SNAP_BTN: u64 =
-    UiTag::from_str("ui_designer.toolbar.smart_snap").raw();
-/// Tag for Canvas Rulers toggle button.
-pub const UI_DESIGNER_TAG_RULERS_BTN: u64 = UiTag::from_str("ui_designer.toolbar.rulers").raw();
-/// Tag for Overdraw Heatmap overlay toggle button.
-pub const UI_DESIGNER_TAG_HEATMAP_BTN: u64 = UiTag::from_str("ui_designer.toolbar.heatmap").raw();
-/// Tag for Add Element palette button.
-pub const UI_DESIGNER_TAG_ADD_ELEMENT_BTN: u64 =
-    UiTag::from_str("ui_designer.toolbar.add_element").raw();
-/// Tag for Push to live device (`AETP`) toolbar button.
-pub const UI_DESIGNER_TAG_PUSH_DEVICE_BTN: u64 =
-    UiTag::from_str("ui_designer.toolbar.push_device").raw();
-/// Tag for Outliner pane visibility toggle button.
-pub const UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN: u64 =
-    UiTag::from_str("ui_designer.toolbar.outliner").raw();
-/// Tag for the UI Outliner root side panel container.
-pub const UI_DESIGNER_TAG_OUTLINER_PANEL: u64 = UiTag::from_str("ui_designer.outliner.panel").raw();
-/// Tag for the UI Outliner search input box.
-pub const UI_DESIGNER_TAG_OUTLINER_SEARCH: u64 =
-    UiTag::from_str("ui_designer.outliner.search").raw();
-/// Tag for the UI Outliner search clear button.
-pub const UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR: u64 =
-    UiTag::from_str("ui_designer.outliner.search_clear").raw();
-/// Tag for the UI Outliner scrollable rows area.
-pub const UI_DESIGNER_TAG_OUTLINER_SCROLL: u64 =
-    UiTag::from_str("ui_designer.outliner.scroll").raw();
-
-const UI_DESIGNER_TAG_ASPECT_ITEM_BASE: UiTag = UiTag::from_str("ui_designer.aspect_item");
-const UI_DESIGNER_TAG_ADD_ITEM_BASE: UiTag = UiTag::from_str("ui_designer.add_item");
-const UI_DESIGNER_TAG_ELEMENT_BASE: UiTag = UiTag::from_str("ui_designer.elem");
-const UI_DESIGNER_TAG_OUTLINER_ROW_BASE: UiTag = UiTag::from_str("ui_designer.outliner.row");
-const UI_DESIGNER_TAG_OUTLINER_EYE_BASE: UiTag = UiTag::from_str("ui_designer.outliner.eye");
-const UI_DESIGNER_TAG_OUTLINER_LOCK_BASE: UiTag = UiTag::from_str("ui_designer.outliner.lock");
-
-/// Constructs a semantic tag for an aspect ratio preset item.
-#[inline]
-#[must_use]
-pub const fn make_aspect_item_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_ASPECT_ITEM_BASE.indexed(idx as u64).raw()
-}
-
-/// Constructs a semantic tag for an add-element palette item.
-#[inline]
-#[must_use]
-pub const fn make_add_item_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_ADD_ITEM_BASE.indexed(idx as u64).raw()
-}
-
-/// Encodes an ECS entity handle into a stable 64-bit semantic element tag.
-#[inline]
-#[must_use]
-pub const fn encode_element_tag(entity: ae_ecs::Entity) -> u64 {
-    UI_DESIGNER_TAG_ELEMENT_BASE
-        .indexed(entity.to_bits().get())
-        .raw()
-}
-
-/// Encodes an ECS entity handle into its UI Outliner row tag.
-#[inline]
-#[must_use]
-pub const fn make_outliner_row_tag(entity: ae_ecs::Entity) -> u64 {
-    UI_DESIGNER_TAG_OUTLINER_ROW_BASE
-        .indexed(entity.to_bits().get())
-        .raw()
-}
-
-/// Encodes an ECS entity handle into its UI Outliner visibility toggle tag.
-#[inline]
-#[must_use]
-pub const fn make_outliner_eye_tag(entity: ae_ecs::Entity) -> u64 {
-    UI_DESIGNER_TAG_OUTLINER_EYE_BASE
-        .indexed(entity.to_bits().get())
-        .raw()
-}
-
-/// Encodes an ECS entity handle into its UI Outliner lock toggle tag.
-#[inline]
-#[must_use]
-pub const fn make_outliner_lock_tag(entity: ae_ecs::Entity) -> u64 {
-    UI_DESIGNER_TAG_OUTLINER_LOCK_BASE
-        .indexed(entity.to_bits().get())
-        .raw()
-}
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_ADD_ELEMENT_BTN, UI_DESIGNER_TAG_ANCHORS_BTN, UI_DESIGNER_TAG_ASPECT_BTN,
+    UI_DESIGNER_TAG_CANVAS_BOARD, UI_DESIGNER_TAG_GRID_BTN, UI_DESIGNER_TAG_HEATMAP_BTN,
+    UI_DESIGNER_TAG_LETTERBOX, UI_DESIGNER_TAG_OUTLINER_PANEL, UI_DESIGNER_TAG_OUTLINER_SCROLL,
+    UI_DESIGNER_TAG_OUTLINER_SEARCH, UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR,
+    UI_DESIGNER_TAG_OUTLINER_TOGGLE_BTN, UI_DESIGNER_TAG_PANEL_ROOT,
+    UI_DESIGNER_TAG_PUSH_DEVICE_BTN, UI_DESIGNER_TAG_RULERS_BTN, UI_DESIGNER_TAG_SMART_SNAP_BTN,
+    UI_DESIGNER_TAG_SNAP_BTN, UI_DESIGNER_TAG_TOOLBAR, UI_DESIGNER_TAG_ZOOM_IN,
+    UI_DESIGNER_TAG_ZOOM_OUT, UI_DESIGNER_TAG_ZOOM_RESET, encode_element_tag, make_add_item_tag,
+    make_aspect_item_tag, make_outliner_eye_tag, make_outliner_lock_tag, make_outliner_row_tag,
+};
 
 /// Disk-backed UI Designer asset categories routed through native save/open dialogs and loaders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

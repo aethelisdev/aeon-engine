@@ -24,29 +24,11 @@ use irisui::workbench::ActionBus;
 const DEBUG_PANE_WIDTH: f32 = 264.0;
 const TOP_COST_LIMIT: usize = 5;
 
-/// Tag for the toolbar button toggling the Live UI Debugger pane.
-pub const UI_DESIGNER_TAG_DEBUG_TOGGLE_BTN: u64 =
-    UiTag::from_str("ui_designer.toolbar.debug").raw();
-/// Tag for the Live UI Debugger side pane root container.
-pub const UI_DESIGNER_TAG_DEBUG_PANEL: u64 = UiTag::from_str("ui_designer.debug.panel").raw();
-/// Tag for toggling visual `rect` vs padded `hit_test_rect` overlays on the canvas.
-pub const UI_DESIGNER_TAG_DEBUG_HIT_OVERLAY_BTN: u64 =
-    UiTag::from_str("ui_designer.debug.hit_overlay").raw();
-/// Tag for clearing accumulated frame trace samples.
-pub const UI_DESIGNER_TAG_DEBUG_CLEAR_BTN: u64 = UiTag::from_str("ui_designer.debug.clear").raw();
-/// Tag for the scrollable diagnostics container inside the Live UI Debugger pane.
-pub const UI_DESIGNER_TAG_DEBUG_SCROLL: u64 = UiTag::from_str("ui_designer.debug.scroll").raw();
-
-const UI_DESIGNER_TAG_DEBUG_COST_ROW_BASE: UiTag = UiTag::from_str("ui_designer.debug.cost_row");
-
-/// Constructs a deterministic semantic tag for a clickable CPU cost row.
-#[inline]
-#[must_use]
-pub const fn make_debug_cost_row_tag(entity_bits: u64) -> u64 {
-    UI_DESIGNER_TAG_DEBUG_COST_ROW_BASE
-        .indexed(entity_bits)
-        .raw()
-}
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_DEBUG_CLEAR_BTN, UI_DESIGNER_TAG_DEBUG_HIT_OVERLAY_BTN,
+    UI_DESIGNER_TAG_DEBUG_PANEL, UI_DESIGNER_TAG_DEBUG_SCROLL, UI_DESIGNER_TAG_DEBUG_TOGGLE_BTN,
+    make_debug_cost_row_tag,
+};
 
 /// Draws visual `rect` and touch-slop `hit_test_rect` debug outlines for the latest hit-test
 /// probe path when debugger overlays are enabled.

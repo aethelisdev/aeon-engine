@@ -14,29 +14,10 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 
 const AG_INSPECTOR_WIDTH: f32 = 280.0;
-const UI_DESIGNER_TAG_AG_ACTION_BASE: UiTag = UiTag::from_str("ui_designer.ag.action");
-const UI_DESIGNER_TAG_AG_ACTION_DEL_BASE: UiTag = UiTag::from_str("ui_designer.ag.action_del");
-
-/// Tag for the editable primary text parameter input inside the Action Graph inspector.
-pub const UI_DESIGNER_TAG_AG_PARAM_TEXT: u64 = UiTag::from_str("ui_designer.ag.param_text").raw();
-/// Tag applying the text parameter draft onto the selected action.
-pub const UI_DESIGNER_TAG_AG_PARAM_SET: u64 = UiTag::from_str("ui_designer.ag.param_set").raw();
-/// Tag toggling the discrete mode/flag on the selected action.
-pub const UI_DESIGNER_TAG_AG_PARAM_FLAG: u64 = UiTag::from_str("ui_designer.ag.param_flag").raw();
-
-/// Deterministic semantic tag selecting action row `idx` within the selected rule.
-#[inline]
-#[must_use]
-pub const fn make_ag_action_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_AG_ACTION_BASE.indexed(idx as u64).raw()
-}
-
-/// Deterministic semantic tag removing action `idx` from the selected rule.
-#[inline]
-#[must_use]
-pub const fn make_ag_action_del_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_AG_ACTION_DEL_BASE.indexed(idx as u64).raw()
-}
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_AG_PARAM_FLAG, UI_DESIGNER_TAG_AG_PARAM_SET, UI_DESIGNER_TAG_AG_PARAM_TEXT,
+    make_ag_action_del_tag, make_ag_action_tag,
+};
 
 #[must_use]
 fn inspector_style() -> Style {

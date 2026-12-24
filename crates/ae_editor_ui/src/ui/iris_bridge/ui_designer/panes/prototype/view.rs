@@ -28,74 +28,16 @@ use irisui::workbench::ActionBus;
 
 const PROTO_PANE_WIDTH: f32 = 264.0;
 
-/// Tag for the toolbar button toggling the Template Catalog & Flow Prototype pane.
-pub const UI_DESIGNER_TAG_PROTO_TOGGLE_BTN: u64 =
-    UiTag::from_str("ui_designer.toolbar.proto").raw();
-/// Tag for the Prototype & Variant Catalog side pane root container.
-pub const UI_DESIGNER_TAG_PROTO_PANEL: u64 = UiTag::from_str("ui_designer.proto.panel").raw();
-/// Tag for starting or stopping live clickable Screen Flow preview mode.
-pub const UI_DESIGNER_TAG_PROTO_RUN_BTN: u64 = UiTag::from_str("ui_designer.proto.run").raw();
-/// Tag for triggering `Back` / `Pop` inside the live prototype stack.
-pub const UI_DESIGNER_TAG_PROTO_BACK_BTN: u64 = UiTag::from_str("ui_designer.proto.back").raw();
-/// Tag for resetting the prototype stack back to `initial_screen`.
-pub const UI_DESIGNER_TAG_PROTO_RESET_BTN: u64 = UiTag::from_str("ui_designer.proto.reset").raw();
-/// Tag for the scrollable content area inside the Prototype pane.
-pub const UI_DESIGNER_TAG_PROTO_SCROLL: u64 = UiTag::from_str("ui_designer.proto.scroll").raw();
-/// Tag opening a `.aeuiflow` asset from disk.
-pub const UI_DESIGNER_TAG_PROTO_FLOW_LOAD: u64 =
-    UiTag::from_str("ui_designer.proto.flow_load").raw();
-/// Tag saving the active `.aeuiflow` asset to disk.
-pub const UI_DESIGNER_TAG_PROTO_FLOW_SAVE: u64 =
-    UiTag::from_str("ui_designer.proto.flow_save").raw();
-/// Tag opening a `.aeuitemplate` asset from disk.
-pub const UI_DESIGNER_TAG_PROTO_TPL_LOAD: u64 = UiTag::from_str("ui_designer.proto.tpl_load").raw();
-/// Tag saving the active `.aeuitemplate` asset to disk.
-pub const UI_DESIGNER_TAG_PROTO_TPL_SAVE: u64 = UiTag::from_str("ui_designer.proto.tpl_save").raw();
-/// Tag evaluating matching `.aeuiaction` Click rules inside the live prototype runner.
-pub const UI_DESIGNER_TAG_PROTO_FIRE_ACTIONS: u64 =
-    UiTag::from_str("ui_designer.proto.fire_actions").raw();
-/// Tag for the `ExposedProp::Asset` GUID text input.
-pub const UI_DESIGNER_TAG_PROTO_ASSET_INPUT: u64 =
-    UiTag::from_str("ui_designer.proto.asset_input").raw();
-/// Tag applying the `ExposedProp::Asset` GUID draft onto the active template entry.
-pub const UI_DESIGNER_TAG_PROTO_ASSET_SET: u64 =
-    UiTag::from_str("ui_designer.proto.asset_set").raw();
-/// Tag for the `ExposedProp::Slot` entity GUID text input.
-pub const UI_DESIGNER_TAG_PROTO_SLOT_INPUT: u64 =
-    UiTag::from_str("ui_designer.proto.slot_input").raw();
-/// Tag applying the `ExposedProp::Slot` entity GUID draft.
-pub const UI_DESIGNER_TAG_PROTO_SLOT_SET: u64 = UiTag::from_str("ui_designer.proto.slot_set").raw();
-/// Tag clearing the `ExposedProp::Slot` entity binding.
-pub const UI_DESIGNER_TAG_PROTO_SLOT_CLR: u64 = UiTag::from_str("ui_designer.proto.slot_clr").raw();
-
-const UI_DESIGNER_TAG_PROTO_ROUTE_BASE: UiTag = UiTag::from_str("ui_designer.proto.route");
-const UI_DESIGNER_TAG_PROTO_FLOW_CAT_BASE: UiTag = UiTag::from_str("ui_designer.proto.flow_cat");
-const UI_DESIGNER_TAG_PROTO_VARIANT_BASE: UiTag = UiTag::from_str("ui_designer.proto.variant");
-
-/// Constructs a deterministic tag for selecting a cataloged `.aeuiflow` entry.
-#[inline]
-#[must_use]
-pub const fn make_proto_flow_catalog_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_PROTO_FLOW_CAT_BASE
-        .indexed(idx as u64)
-        .raw()
-}
-
-/// Constructs a deterministic tag for a clickable `.aeuiflow` route button.
-#[inline]
-#[must_use]
-pub const fn make_proto_route_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_PROTO_ROUTE_BASE.indexed(idx as u64).raw()
-}
-
-/// Constructs a deterministic tag for a clickable `(axis, option)` variant button.
-#[inline]
-#[must_use]
-pub const fn make_proto_variant_tag(axis_idx: usize, opt_idx: usize) -> u64 {
-    UI_DESIGNER_TAG_PROTO_VARIANT_BASE
-        .indexed((axis_idx as u64) * 64 + (opt_idx as u64))
-        .raw()
-}
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_PROTO_ASSET_INPUT, UI_DESIGNER_TAG_PROTO_ASSET_SET,
+    UI_DESIGNER_TAG_PROTO_BACK_BTN, UI_DESIGNER_TAG_PROTO_FIRE_ACTIONS,
+    UI_DESIGNER_TAG_PROTO_FLOW_LOAD, UI_DESIGNER_TAG_PROTO_FLOW_SAVE, UI_DESIGNER_TAG_PROTO_PANEL,
+    UI_DESIGNER_TAG_PROTO_RESET_BTN, UI_DESIGNER_TAG_PROTO_RUN_BTN, UI_DESIGNER_TAG_PROTO_SCROLL,
+    UI_DESIGNER_TAG_PROTO_SLOT_CLR, UI_DESIGNER_TAG_PROTO_SLOT_INPUT,
+    UI_DESIGNER_TAG_PROTO_SLOT_SET, UI_DESIGNER_TAG_PROTO_TOGGLE_BTN,
+    UI_DESIGNER_TAG_PROTO_TPL_LOAD, UI_DESIGNER_TAG_PROTO_TPL_SAVE, make_proto_flow_catalog_tag,
+    make_proto_route_tag, make_proto_variant_tag,
+};
 
 #[must_use]
 const fn toggle_run_label(active: bool) -> &'static str {
@@ -379,16 +321,6 @@ fn emit_catalog_section(
     });
 }
 
-fn parse_guid_u128(raw: &str) -> Option<u128> {
-    raw.trim()
-        .strip_prefix("0x")
-        .or_else(|| raw.trim().strip_prefix("0X"))
-        .map_or_else(
-            || raw.trim().parse::<u128>().ok(),
-            |hex| u128::from_str_radix(hex, 16).ok(),
-        )
-}
-
 fn format_slot_label(prop_name: &str, guid: Option<EntityGuid>) -> StackString<64> {
     match guid {
         Some(g) => StackString::<64>::from_args(format_args!("{prop_name}: 0x{:08x}", g.0)),
@@ -449,14 +381,16 @@ fn apply_asset_guid(
     raw: &str,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    parse_guid_u128(raw).into_iter().for_each(|id| {
-        apply_exposed(
-            entry,
-            prop_name,
-            UiExposedPropValue::Asset(AssetGuid(id)),
-            notifier,
-        )
-    });
+    ae_ui::prelude::parse_guid_u128(raw)
+        .into_iter()
+        .for_each(|id| {
+            apply_exposed(
+                entry,
+                prop_name,
+                UiExposedPropValue::Asset(AssetGuid(id)),
+                notifier,
+            )
+        });
 }
 
 fn apply_slot_guid(
@@ -465,14 +399,16 @@ fn apply_slot_guid(
     raw: &str,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    parse_guid_u128(raw).into_iter().for_each(|id| {
-        apply_exposed(
-            entry,
-            prop_name,
-            UiExposedPropValue::Slot(Some(EntityGuid(id))),
-            notifier,
-        )
-    });
+    ae_ui::prelude::parse_guid_u128(raw)
+        .into_iter()
+        .for_each(|id| {
+            apply_exposed(
+                entry,
+                prop_name,
+                UiExposedPropValue::Slot(Some(EntityGuid(id))),
+                notifier,
+            )
+        });
 }
 
 fn emit_asset_exposed_editor(

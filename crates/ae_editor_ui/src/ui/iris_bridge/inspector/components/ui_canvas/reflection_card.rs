@@ -10,7 +10,8 @@
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use crate::ui::types::{EngineUiAction, UiDesignerHostAction};
-use ae_ui::prelude::{UiPropertyDescriptor, UiPropertyValue, UiWidgetRegistry};
+use ae_plugin_api::{AssetGuid, EntityGuid};
+use ae_ui::prelude::{UiPropertyDescriptor, UiPropertyValue, UiWidgetRegistry, parse_guid_u128};
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
@@ -199,10 +200,36 @@ fn emit_editable_prop(
         UiPropertyValue::Enum { index, name } => {
             emit_enum_editor(card, target, *index as usize, name, action_bus)
         }
-        UiPropertyValue::AssetGuid(_) | UiPropertyValue::EntityGuid(_) => {
-            card.key_value(label_for(target.desc), formatted_value_text(val).as_str())
-        }
+        UiPropertyValue::AssetGuid(_) => card.prop_text_val(
+            label_for(target.desc),
+            formatted_value_text(val).as_str(),
+            |raw| emit_guid_change(action_bus, target, true, &raw),
+        ),
+        UiPropertyValue::EntityGuid(_) => card.prop_text_val(
+            label_for(target.desc),
+            formatted_value_text(val).as_str(),
+            |raw| emit_guid_change(action_bus, target, false, &raw),
+        ),
     }
+}
+
+fn emit_guid_change(
+    action_bus: &mut ActionBus<EngineUiAction>,
+    target: &ReflectedFieldTarget<'_>,
+    is_asset: bool,
+    raw: &str,
+) {
+    parse_guid_u128(raw).into_iter().for_each(|id| {
+        emit_prop_action(
+            action_bus,
+            target,
+            if is_asset {
+                UiPropertyValue::AssetGuid(AssetGuid(id))
+            } else {
+                UiPropertyValue::EntityGuid(EntityGuid(id))
+            },
+        )
+    });
 }
 
 fn emit_reflected_prop_row(
@@ -361,5 +388,46 @@ mod tests {
         assert!(tree.find_node_by_name("UiPanel").is_none());
         assert!(!HAND_CODED_WIDGET_TYPES.contains(&"UiSpinBox"));
         assert!(HAND_CODED_WIDGET_TYPES.contains(&"UiPanel"));
+    }
+
+    #[test]
+    fn test_emit_guid_change_emits_typed_action_and_rejects_invalid_input() {
+        let mut world = ae_ecs::World::new();
+        let ent = world.spawn(());
+        let desc = UiPropertyDescriptor {
+            name: "icon_asset",
+            kind: ae_ui::core::reflection::UiPropertyKind::AssetGuid,
+            metadata: ae_ui::core::reflection::UiPropertyMetadata::default(),
+        };
+        let target = ReflectedFieldTarget::new(ent, "CustomWidget", &desc);
+        let mut bus = ActionBus::new();
+
+        // Invalid strings must emit zero actions.
+        emit_guid_change(&mut bus, &target, true, "not-a-guid");
+        emit_guid_change(&mut bus, &target, false, "");
+        assert!(bus.drain().next().is_none());
+
+        // Valid AssetGuid and EntityGuid emit strongly typed SetReflectedWidgetProp actions.
+        emit_guid_change(&mut bus, &target, true, "asset:0000cafe");
+        emit_guid_change(&mut bus, &target, false, "0x1234");
+        let actions: Vec<_> = bus.drain().collect();
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(
+            &actions[0],
+            EngineUiAction::UiDesigner(UiDesignerHostAction::SetReflectedWidgetProp {
+                entity,
+                widget_type: "CustomWidget",
+                property_name: "icon_asset",
+                value: UiPropertyValue::AssetGuid(AssetGuid(0xcafe)),
+            }) if *entity == ent
+        ));
+        assert!(matches!(
+            &actions[1],
+            EngineUiAction::UiDesigner(UiDesignerHostAction::SetReflectedWidgetProp {
+                entity,
+                value: UiPropertyValue::EntityGuid(EntityGuid(0x1234)),
+                ..
+            }) if *entity == ent
+        ));
     }
 }

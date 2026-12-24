@@ -17,10 +17,9 @@ use irisui::prelude::*;
 
 const SM_INSPECTOR_WIDTH: f32 = 224.0;
 
-/// Tag cycling the selected State Machine transition's easing curve preset.
-pub const UI_DESIGNER_TAG_SM_TR_EASING: u64 = UiTag::from_str("ui_designer.sm.tr_easing").raw();
-/// Tag stepping the selected State Machine transition selection to the next edge.
-pub const UI_DESIGNER_TAG_SM_TR_NEXT: u64 = UiTag::from_str("ui_designer.sm.tr_next").raw();
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_SM_TR_EASING, UI_DESIGNER_TAG_SM_TR_NEXT,
+};
 
 #[must_use]
 fn inspector_style() -> Style {

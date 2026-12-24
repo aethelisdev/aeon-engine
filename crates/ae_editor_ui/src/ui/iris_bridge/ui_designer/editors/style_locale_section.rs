@@ -13,48 +13,13 @@ use ae_uidesign::{
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 
-/// Tag for the `.aeuitheme` token key input field.
-pub const UI_DESIGNER_TAG_TOKEN_KEY_INPUT: u64 =
-    UiTag::from_str("ui_designer.theme.token_key").raw();
-/// Tag for the `.aeuitheme` token literal value input field.
-pub const UI_DESIGNER_TAG_TOKEN_VAL_INPUT: u64 =
-    UiTag::from_str("ui_designer.theme.token_val").raw();
-/// Tag applying the token key/value draft via `ThemeLocEditorState::set_token`.
-pub const UI_DESIGNER_TAG_TOKEN_SET: u64 = UiTag::from_str("ui_designer.theme.token_set").raw();
-/// Tag for the `.aeuistyle` selector input field.
-pub const UI_DESIGNER_TAG_STYLE_SEL_INPUT: u64 =
-    UiTag::from_str("ui_designer.style.selector").raw();
-/// Tag for the `.aeuistyle` declaration literal value input field.
-pub const UI_DESIGNER_TAG_STYLE_VAL_INPUT: u64 = UiTag::from_str("ui_designer.style.value").raw();
-/// Tag cycling the property lane edited by `.aeuistyle` rule controls.
-pub const UI_DESIGNER_TAG_STYLE_PROP_CYCLE: u64 =
-    UiTag::from_str("ui_designer.style.prop_cycle").raw();
-/// Tag appending a validated `.aeuistyle` rule from draft fields.
-pub const UI_DESIGNER_TAG_STYLE_ADD_RULE: u64 = UiTag::from_str("ui_designer.style.add_rule").raw();
-/// Tag updating the selected `.aeuistyle` rule selector/declaration.
-pub const UI_DESIGNER_TAG_STYLE_UPDATE_RULE: u64 =
-    UiTag::from_str("ui_designer.style.update_rule").raw();
-/// Tag deleting the selected `.aeuistyle` rule.
-pub const UI_DESIGNER_TAG_STYLE_DEL_RULE: u64 = UiTag::from_str("ui_designer.style.del_rule").raw();
-/// Tag for the scrollable full `.aeuiloc` entries viewport.
-pub const UI_DESIGNER_TAG_LOC_SCROLL: u64 = UiTag::from_str("ui_designer.loc.scroll").raw();
-
-const UI_DESIGNER_TAG_STYLE_RULE_BASE: UiTag = UiTag::from_str("ui_designer.style.rule");
-const UI_DESIGNER_TAG_LOC_DEL_BASE: UiTag = UiTag::from_str("ui_designer.loc.del");
-
-/// Deterministic semantic tag selecting `.aeuistyle` rule `idx`.
-#[inline]
-#[must_use]
-pub const fn make_style_rule_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_STYLE_RULE_BASE.indexed(idx as u64).raw()
-}
-
-/// Deterministic semantic tag deleting localization row `idx`.
-#[inline]
-#[must_use]
-pub const fn make_loc_del_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_LOC_DEL_BASE.indexed(idx as u64).raw()
-}
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_LOC_SCROLL, UI_DESIGNER_TAG_STYLE_ADD_RULE, UI_DESIGNER_TAG_STYLE_DEL_RULE,
+    UI_DESIGNER_TAG_STYLE_PROP_CYCLE, UI_DESIGNER_TAG_STYLE_SEL_INPUT,
+    UI_DESIGNER_TAG_STYLE_UPDATE_RULE, UI_DESIGNER_TAG_STYLE_VAL_INPUT,
+    UI_DESIGNER_TAG_TOKEN_KEY_INPUT, UI_DESIGNER_TAG_TOKEN_SET, UI_DESIGNER_TAG_TOKEN_VAL_INPUT,
+    make_loc_del_tag, make_style_rule_tag,
+};
 
 fn apply_token_draft(
     theme_loc: &mut UiThemeLocEditorState,

@@ -20,16 +20,10 @@ use irisui::workbench::ActionBus;
 
 const DIFF_PANE_WIDTH: f32 = 280.0;
 
-/// Tag for the toolbar button toggling the Visual Diff Preview pane.
-pub const UI_DESIGNER_TAG_DIFF_TOGGLE_BTN: u64 = UiTag::from_str("ui_designer.toolbar.diff").raw();
-/// Tag for the Visual Diff Preview side pane root container.
-pub const UI_DESIGNER_TAG_DIFF_PANEL: u64 = UiTag::from_str("ui_designer.diff.panel").raw();
-/// Tag for clearing the active diff preview snapshot.
-pub const UI_DESIGNER_TAG_DIFF_CLEAR_BTN: u64 = UiTag::from_str("ui_designer.diff.clear").raw();
-/// Tag for opening a text UI asset file picker to compute its live `HEAD` git diff.
-pub const UI_DESIGNER_TAG_DIFF_OPEN_BTN: u64 = UiTag::from_str("ui_designer.diff.open").raw();
-/// Tag for the scrollable diff lines area.
-pub const UI_DESIGNER_TAG_DIFF_SCROLL: u64 = UiTag::from_str("ui_designer.diff.scroll").raw();
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_DIFF_CLEAR_BTN, UI_DESIGNER_TAG_DIFF_OPEN_BTN, UI_DESIGNER_TAG_DIFF_PANEL,
+    UI_DESIGNER_TAG_DIFF_SCROLL, UI_DESIGNER_TAG_DIFF_TOGGLE_BTN,
+};
 
 #[must_use]
 const fn diff_line_prefix(kind: UiDiffLineKind) -> &'static str {

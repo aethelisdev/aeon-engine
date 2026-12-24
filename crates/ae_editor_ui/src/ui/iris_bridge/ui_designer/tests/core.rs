@@ -163,10 +163,10 @@ fn test_ui_designer_element_drag_emits_modify_component() {
         scope.finish_layout(panel_rect);
     }
 
-    // Simulate active pointer drag in UiTree event_state
+    // Drag the element body away from the directly draggable center pivot handle.
     let elem_rect = tree.tag_rects.get(&elem_tag).copied().expect("elem rect");
     let start = Point::new(
-        elem_rect.x + elem_rect.width * 0.5,
+        elem_rect.x + elem_rect.width * 0.25,
         elem_rect.y + elem_rect.height * 0.5,
     );
     let end = Point::new(start.x + 40.0, start.y + 20.0);
@@ -202,6 +202,7 @@ fn test_ui_designer_element_drag_emits_modify_component() {
         _ => None,
     });
     let updated = modified.expect("Dragging UiCanvasElement must emit ModifyComponent(UiElement)");
+    assert_eq!(updated.pivot, [0.5, 0.5]);
     assert!(updated.anchored_position[0] > 240.0);
     assert!(updated.anchored_position[1] > 160.0);
 }
@@ -376,10 +377,15 @@ fn test_ui_designer_element_click_not_occluded_and_add_popup_anchored() {
         .expect("UiCanvasElement must exist in tree")
         .1
         .computed_rect;
-    let hit = tree
+    // Element body stays directly clickable; the center pivot handle is directly draggable without Alt.
+    let body_hit = tree
+        .hit_test_target(Point::new(r.x + r.width * 0.25, r.y + r.height * 0.5))
+        .expect("Element body must register a hit");
+    assert_eq!(body_hit.tag, elem_tag);
+    let pivot_hit = tree
         .hit_test_target(Point::new(r.x + r.width * 0.5, r.y + r.height * 0.5))
-        .expect("Element center must register a hit");
-    assert_eq!(hit.tag, elem_tag);
+        .expect("Selected element pivot center must register a hit");
+    assert_eq!(pivot_hit.tag, UI_DESIGNER_TAG_PIVOT_HANDLE);
 
     let actions: Vec<EngineUiAction> = bus.drain().collect();
     assert!(

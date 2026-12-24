@@ -26,57 +26,14 @@ use irisui::workbench::ActionBus;
 const TIMELINE_PANEL_HEIGHT: f32 = 186.0;
 const TRACK_LIST_WIDTH: f32 = 196.0;
 
-/// Tag for the toolbar button toggling the `.aeuianim` timeline pane.
-pub const UI_DESIGNER_TAG_ANIM_TOGGLE_BTN: u64 = UiTag::from_str("ui_designer.toolbar.anim").raw();
-/// Tag for the `.aeuianim` timeline pane root container.
-pub const UI_DESIGNER_TAG_ANIM_PANEL: u64 = UiTag::from_str("ui_designer.anim.panel").raw();
-/// Tag for the preview Play/Pause transport button.
-pub const UI_DESIGNER_TAG_ANIM_PLAY: u64 = UiTag::from_str("ui_designer.anim.play").raw();
-/// Tag for the Stop & Rewind transport button.
-pub const UI_DESIGNER_TAG_ANIM_STOP: u64 = UiTag::from_str("ui_designer.anim.stop").raw();
-/// Tag for the WrapMode cycle button (`Once` / `Loop` / `PingPong`).
-pub const UI_DESIGNER_TAG_ANIM_WRAP: u64 = UiTag::from_str("ui_designer.anim.wrap").raw();
-/// Tag for adding a track bound to the currently selected entity's `EntityGuid`.
-pub const UI_DESIGNER_TAG_ANIM_ADD_TRACK: u64 = UiTag::from_str("ui_designer.anim.add_track").raw();
-/// Tag for rebinding the active track to the currently selected entity's `EntityGuid`.
-pub const UI_DESIGNER_TAG_ANIM_BIND_GUID: u64 = UiTag::from_str("ui_designer.anim.bind_guid").raw();
-/// Tag for inserting/updating a keyframe at the current scrub timestamp.
-pub const UI_DESIGNER_TAG_ANIM_ADD_KEY: u64 = UiTag::from_str("ui_designer.anim.add_key").raw();
-/// Tag for removing the selected keyframe.
-pub const UI_DESIGNER_TAG_ANIM_DEL_KEY: u64 = UiTag::from_str("ui_designer.anim.del_key").raw();
-/// Tag for cycling the active keyframe easing preset (`Linear`..`Bezier`).
-pub const UI_DESIGNER_TAG_ANIM_EASING: u64 = UiTag::from_str("ui_designer.anim.easing").raw();
-/// Tag for the adaptive time ruler strip.
-pub const UI_DESIGNER_TAG_ANIM_RULER: u64 = UiTag::from_str("ui_designer.anim.ruler").raw();
-/// Tag for the interactive scrubber track.
-pub const UI_DESIGNER_TAG_ANIM_SCRUBBER: u64 = UiTag::from_str("ui_designer.anim.scrubber").raw();
-/// Tag for applying sampled `.aeuianim` values immediately onto matching ECS entities.
-pub const UI_DESIGNER_TAG_ANIM_APPLY: u64 = UiTag::from_str("ui_designer.anim.apply").raw();
-/// Tag for saving the active `.aeuianim` clip via OS save dialog.
-pub const UI_DESIGNER_TAG_ANIM_SAVE: u64 = UiTag::from_str("ui_designer.anim.save").raw();
-/// Tag for loading a `.aeuianim` clip via OS open dialog.
-pub const UI_DESIGNER_TAG_ANIM_OPEN: u64 = UiTag::from_str("ui_designer.anim.open").raw();
-
-/// Tag cycling the target channel preset assigned when inserting a new track.
-pub const UI_DESIGNER_TAG_ANIM_TARGET_PRESET: u64 =
-    UiTag::from_str("ui_designer.anim.target_preset").raw();
-
-const UI_DESIGNER_TAG_TRACK_BASE: UiTag = UiTag::from_str("ui_designer.anim.track");
-const UI_DESIGNER_TAG_KEY_BASE: UiTag = UiTag::from_str("ui_designer.anim.key");
-
-/// Deterministic semantic tag identifying track row `idx`.
-#[inline]
-#[must_use]
-pub const fn make_anim_track_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_TRACK_BASE.indexed(idx as u64).raw()
-}
-
-/// Deterministic semantic tag identifying keyframe jump pill `idx`.
-#[inline]
-#[must_use]
-pub const fn make_anim_key_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_KEY_BASE.indexed(idx as u64).raw()
-}
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_ANIM_ADD_KEY, UI_DESIGNER_TAG_ANIM_ADD_TRACK, UI_DESIGNER_TAG_ANIM_APPLY,
+    UI_DESIGNER_TAG_ANIM_BIND_GUID, UI_DESIGNER_TAG_ANIM_DEL_KEY, UI_DESIGNER_TAG_ANIM_EASING,
+    UI_DESIGNER_TAG_ANIM_OPEN, UI_DESIGNER_TAG_ANIM_PANEL, UI_DESIGNER_TAG_ANIM_PLAY,
+    UI_DESIGNER_TAG_ANIM_RULER, UI_DESIGNER_TAG_ANIM_SAVE, UI_DESIGNER_TAG_ANIM_SCRUBBER,
+    UI_DESIGNER_TAG_ANIM_STOP, UI_DESIGNER_TAG_ANIM_TARGET_PRESET, UI_DESIGNER_TAG_ANIM_TOGGLE_BTN,
+    UI_DESIGNER_TAG_ANIM_WRAP, make_anim_key_tag, make_anim_track_tag,
+};
 
 #[must_use]
 fn timeline_panel_style() -> Style {

@@ -85,15 +85,15 @@ struct DragEmitCtx<'a> {
     notifier: &'a mut DeferredNotifier<PanelId>,
 }
 
-fn sibling_rects_excluding(
+pub(super) fn sibling_rects_excluding(
     world: &ae_ecs::World,
-    drag: &UiDragState,
+    excluded: &[(ae_ecs::Entity, UiElement)],
     virtual_size: Size,
 ) -> Vec<UiRect> {
     world
         .query::<(ae_ecs::Entity, &UiElement)>()
         .iter()
-        .filter(|(ent, elem)| elem.visible && !drag.initial_elements.iter().any(|(d, _)| d == ent))
+        .filter(|(ent, elem)| elem.visible && !excluded.iter().any(|(d, _)| d == ent))
         .map(|(_, elem)| elem.compute_rect(virtual_size.width, virtual_size.height))
         .collect()
 }
@@ -118,21 +118,17 @@ fn shifted_by_raw(elem: &UiElement, delta: [f32; 2]) -> UiElement {
     }
 }
 
-fn snap_drag_against_canvas(
-    drag: &UiDragState,
-    init: &UiElement,
-    total_delta: Point,
-    virtual_size: Size,
-    ctx: &DragEmitCtx<'_>,
-) -> ae_uidesign::SnapResult {
-    compute_smart_snap(
-        shifted_element(init, total_delta, None)
-            .compute_rect(virtual_size.width, virtual_size.height),
-        UiRect::new(0.0, 0.0, virtual_size.width, virtual_size.height),
-        &sibling_rects_excluding(ctx.world, drag, virtual_size),
-        ctx.smart_snap_threshold,
-        ctx.snap_grid,
-    )
+pub(super) struct MultiDragArgs<'a> {
+    pub total_delta: Point,
+    pub virtual_size: Size,
+    pub drag_state: &'a mut Option<UiDragState>,
+    pub active_snap_guides: &'a mut Vec<SnapGuideLine>,
+    pub world: &'a ae_ecs::World,
+    pub snap_grid: Option<f32>,
+    pub smart_snap_enabled: bool,
+    pub smart_snap_threshold: f32,
+    pub action_bus: &'a mut ActionBus<EngineUiAction>,
+    pub notifier: &'a mut DeferredNotifier<PanelId>,
 }
 
 fn emit_snapped_pair(
@@ -148,37 +144,87 @@ fn emit_snapped_pair(
     ));
 }
 
+fn snap_rect_for_drag(
+    drag: &UiDragState,
+    init: &UiElement,
+    total_delta: Point,
+    virtual_size: Size,
+    world: &ae_ecs::World,
+    smart_snap_threshold: f32,
+    snap_grid: Option<f32>,
+) -> ae_uidesign::SnapResult {
+    compute_smart_snap(
+        shifted_element(init, total_delta, None)
+            .compute_rect(virtual_size.width, virtual_size.height),
+        UiRect::new(0.0, 0.0, virtual_size.width, virtual_size.height),
+        &sibling_rects_excluding(world, &drag.initial_elements, virtual_size),
+        smart_snap_threshold,
+        snap_grid,
+    )
+}
+
 fn compute_drag_snap(
     drag: &UiDragState,
     total_delta: Point,
     virtual_size: Size,
-    ctx: &DragEmitCtx<'_>,
+    world: &ae_ecs::World,
+    smart_snap_threshold: f32,
+    snap_grid: Option<f32>,
 ) -> Option<ae_uidesign::SnapResult> {
     drag.initial_elements
         .iter()
         .find(|(e, _)| *e == drag.entity)
-        .map(|(_, init)| snap_drag_against_canvas(drag, init, total_delta, virtual_size, ctx))
+        .map(|(_, init)| {
+            snap_rect_for_drag(
+                drag,
+                init,
+                total_delta,
+                virtual_size,
+                world,
+                smart_snap_threshold,
+                snap_grid,
+            )
+        })
 }
 
-fn emit_smart_snapped_drag(total_delta: Point, virtual_size: Size, ctx: &mut DragEmitCtx<'_>) {
-    ctx.drag_state
-        .as_ref()
-        .and_then(|drag| compute_drag_snap(drag, total_delta, virtual_size, ctx))
-        .into_iter()
-        .for_each(|snap| {
-            *ctx.active_snap_guides = snap.guides;
-            emit_all_drag_deltas(
-                ctx,
-                [total_delta.x + snap.delta[0], total_delta.y + snap.delta[1]],
-            );
-        });
-}
-
-fn emit_all_drag_deltas(ctx: &mut DragEmitCtx<'_>, delta: [f32; 2]) {
-    ctx.drag_state
+fn emit_all_drag_deltas(
+    drag_state: &Option<UiDragState>,
+    bus: &mut ActionBus<EngineUiAction>,
+    delta: [f32; 2],
+) {
+    drag_state
         .iter()
         .flat_map(|drag| drag.initial_elements.iter())
-        .for_each(|(ent, init_elem)| emit_snapped_pair(ctx.action_bus, *ent, init_elem, delta));
+        .for_each(|(ent, init_elem)| emit_snapped_pair(bus, *ent, init_elem, delta));
+}
+
+fn apply_drag_snap_result(snap: ae_uidesign::SnapResult, args: &mut MultiDragArgs<'_>) {
+    *args.active_snap_guides = snap.guides;
+    emit_all_drag_deltas(
+        args.drag_state,
+        args.action_bus,
+        [
+            args.total_delta.x + snap.delta[0],
+            args.total_delta.y + snap.delta[1],
+        ],
+    );
+}
+
+fn emit_smart_snapped_drag(args: &mut MultiDragArgs<'_>) {
+    args.drag_state
+        .as_ref()
+        .and_then(|drag| {
+            compute_drag_snap(
+                drag,
+                args.total_delta,
+                args.virtual_size,
+                args.world,
+                args.smart_snap_threshold,
+                args.snap_grid,
+            )
+        })
+        .into_iter()
+        .for_each(|snap| apply_drag_snap_result(snap, args));
 }
 
 fn emit_grid_drag_pair(
@@ -195,22 +241,22 @@ fn emit_grid_drag_pair(
     ));
 }
 
-fn emit_multi_drag_update(total_delta: Point, virtual_size: Size, ctx: &mut DragEmitCtx<'_>) {
-    if ctx.drag_state.is_none() {
+pub(super) fn emit_multi_drag_update(args: &mut MultiDragArgs<'_>) {
+    if args.drag_state.is_none() {
         return;
     }
-    if ctx.smart_snap_enabled {
-        emit_smart_snapped_drag(total_delta, virtual_size, ctx);
+    if args.smart_snap_enabled {
+        emit_smart_snapped_drag(args);
     } else {
-        ctx.active_snap_guides.clear();
-        ctx.drag_state
+        args.active_snap_guides.clear();
+        args.drag_state
             .iter()
             .flat_map(|drag| drag.initial_elements.iter())
             .for_each(|(e, init)| {
-                emit_grid_drag_pair(ctx.action_bus, *e, init, total_delta, ctx.snap_grid)
+                emit_grid_drag_pair(args.action_bus, *e, init, args.total_delta, args.snap_grid)
             });
     }
-    ctx.notifier.tag_redraw(PanelId::UiDesigner);
+    args.notifier.tag_redraw(PanelId::UiDesigner);
 }
 
 pub(in crate::ui::iris_bridge::ui_designer) fn serialize_ui_diff_pair(
@@ -249,16 +295,21 @@ fn collect_drag_batch(
         .collect()
 }
 
-fn commit_active_drag(ctx: &mut DragEmitCtx<'_>) {
-    ctx.active_snap_guides.clear();
-    ctx.drag_state
+pub(super) fn commit_active_drag(
+    drag_state: &mut Option<UiDragState>,
+    active_snap_guides: &mut Vec<SnapGuideLine>,
+    world: &ae_ecs::World,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    active_snap_guides.clear();
+    drag_state
         .take()
         .into_iter()
-        .inspect(|_| ctx.notifier.tag_redraw(PanelId::UiDesigner))
-        .filter_map(|drag| Some(collect_drag_batch(ctx.world, drag)).filter(|b| !b.is_empty()))
+        .inspect(|_| notifier.tag_redraw(PanelId::UiDesigner))
+        .filter_map(|drag| Some(collect_drag_batch(world, drag)).filter(|b| !b.is_empty()))
         .for_each(|batch| {
-            ctx.action_bus
-                .emit(EngineUiAction::CommitComponentModifyBatch(batch));
+            action_bus.emit(EngineUiAction::CommitComponentModifyBatch(batch));
         });
 }
 
@@ -443,7 +494,18 @@ fn handle_element_drag(
             ctx.action_bus.emit(EngineUiAction::SelectEntity(Some(ent)));
         }
     }
-    emit_multi_drag_update(total_delta, virtual_size, ctx);
+    emit_multi_drag_update(&mut MultiDragArgs {
+        total_delta,
+        virtual_size,
+        drag_state: ctx.drag_state,
+        active_snap_guides: ctx.active_snap_guides,
+        world: ctx.world,
+        snap_grid: ctx.snap_grid,
+        smart_snap_enabled: ctx.smart_snap_enabled,
+        smart_snap_threshold: ctx.smart_snap_threshold,
+        action_bus: ctx.action_bus,
+        notifier: ctx.notifier,
+    });
 }
 
 fn emit_single_element_box(
@@ -462,7 +524,15 @@ fn emit_single_element_box(
     ))
     .on_click(|| handle_element_click(ent, multi_select, ctx))
     .on_drag_total_virtual(|d| handle_element_drag(ent, elem, d, pz.transform().virtual_size, ctx))
-    .on_drag_end(|| commit_active_drag(ctx));
+    .on_drag_end(|| {
+        commit_active_drag(
+            ctx.drag_state,
+            ctx.active_snap_guides,
+            ctx.world,
+            ctx.action_bus,
+            ctx.notifier,
+        )
+    });
 }
 
 fn emit_canvas_draw_commands(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'_>) {
@@ -503,9 +573,14 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
             world: ctx.world,
             selected: ctx.selected,
             locked_entities: ctx.locked_entities,
+            drag_state: ctx.drag_state,
             resize_drag: ctx.resize_drag,
             rotate_drag: ctx.rotate_drag,
             pivot_drag: ctx.pivot_drag,
+            active_snap_guides: ctx.active_snap_guides,
+            snap_grid: ctx.snap_grid,
+            smart_snap_enabled: ctx.smart_snap_enabled,
+            smart_snap_threshold: ctx.smart_snap_threshold,
             action_bus: ctx.action_bus,
             notifier: ctx.notifier,
         },

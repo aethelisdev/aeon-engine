@@ -5,7 +5,8 @@
 //! handles, lock suppression, and pivot-preserving Undo/Redo batch commits.
 
 use super::super::canvas::{
-    UI_DESIGNER_TAG_PIVOT_HANDLE, UI_DESIGNER_TAG_ROTATE_HANDLE, make_resize_handle_tag,
+    UI_DESIGNER_TAG_GROUP_MOVE_HANDLE, UI_DESIGNER_TAG_PIVOT_HANDLE, UI_DESIGNER_TAG_ROTATE_HANDLE,
+    make_resize_handle_tag,
 };
 use super::super::panel::build_ui_designer_panel;
 use super::super::types::{
@@ -59,33 +60,11 @@ fn test_canvas_transform_handles_respect_lock_and_pivot_keeps_rect() {
         tree.iter()
             .any(|(_, n)| n.tag == UI_DESIGNER_TAG_ROTATE_HANDLE)
     );
-    // Without Alt, the pivot marker does not occlude center element clicks.
-    assert!(
-        !tree
-            .iter()
-            .any(|(_, n)| n.tag == UI_DESIGNER_TAG_PIVOT_HANDLE)
-    );
-    let _ = tree.clear_children(root);
-    tree.event_state.modifiers.alt = true;
-    UiScope::new(&mut tree, root)
-        .panel("UiDesignerHost")
-        .bounds(panel_rect)
-        .show(|p| {
-            build_ui_designer_panel(
-                p,
-                &world,
-                &[ent],
-                &mut state,
-                &mut designer,
-                &mut bus,
-                &mut notifier,
-            );
-        });
+    // Pivot handle is directly draggable without requiring Alt.
     assert!(
         tree.iter()
             .any(|(_, n)| n.tag == UI_DESIGNER_TAG_PIVOT_HANDLE)
     );
-    tree.event_state.modifiers.alt = false;
     assert!(
         tree.iter()
             .any(|(_, n)| n.tag == UI_DESIGNER_TAG_SMART_SNAP_BTN)
@@ -167,4 +146,270 @@ fn test_canvas_transform_handles_respect_lock_and_pivot_keeps_rect() {
             );
         });
     assert!(!state.show_rulers);
+}
+
+#[test]
+fn test_multi_selection_group_gizmo_and_resize_smart_snap() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let mut world = ae_ecs::World::new();
+    let el_a = UiElement {
+        pivot: [0.0, 0.0],
+        ..UiElement::from_anchor(UiAnchor::TopLeft, [100.0, 100.0], [100.0, 60.0])
+    };
+    let el_b = UiElement {
+        pivot: [0.0, 0.0],
+        ..UiElement::from_anchor(UiAnchor::TopLeft, [200.0, 160.0], [100.0, 60.0])
+    };
+    let sib = UiElement {
+        pivot: [0.0, 0.0],
+        ..UiElement::from_anchor(UiAnchor::TopLeft, [400.0, 80.0], [80.0, 180.0])
+    };
+    let a = world.spawn((el_a,));
+    let b = world.spawn((el_b,));
+    let _s = world.spawn((sib,));
+
+    let mut state = UiDesignerState::default();
+    let mut designer = UiDesignerPanelState::default();
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+    let panel_rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
+
+    let render =
+        |tree: &mut UiTree,
+         world: &ae_ecs::World,
+         sel: &[ae_ecs::Entity],
+         state: &mut UiDesignerState,
+         designer: &mut UiDesignerPanelState,
+         bus: &mut ActionBus<EngineUiAction>,
+         notifier: &mut DeferredNotifier<crate::ui::panel_layout::PanelId>| {
+            let _ = tree.clear_children(root);
+            let mut scope = UiScope::new(tree, root);
+            scope
+                .panel("UiDesignerHost")
+                .bounds(panel_rect)
+                .show(|p| build_ui_designer_panel(p, world, sel, state, designer, bus, notifier));
+            scope.finish_layout(panel_rect);
+        };
+
+    // Multi-selection renders group move grip and all 8 group resize handles, omitting rotate.
+    render(
+        &mut tree,
+        &world,
+        &[a, b],
+        &mut state,
+        &mut designer,
+        &mut bus,
+        &mut notifier,
+    );
+    assert!(
+        tree.iter()
+            .any(|(_, n)| n.tag == UI_DESIGNER_TAG_GROUP_MOVE_HANDLE)
+    );
+    assert!(
+        !tree
+            .iter()
+            .any(|(_, n)| n.tag == UI_DESIGNER_TAG_ROTATE_HANDLE)
+    );
+    for handle in UiResizeHandle::ALL {
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.tag == make_resize_handle_tag(handle)),
+            "missing group resize handle {handle:?}"
+        );
+    }
+
+    // Dragging group MiddleRight handle near sibling x=400 (+97px virtual delta) triggers snap.
+    let zoom = designer.last_transform.zoom;
+    let right_tag = make_resize_handle_tag(UiResizeHandle::MiddleRight);
+    let rrect = tree
+        .tag_rects
+        .get(&right_tag)
+        .copied()
+        .expect("right handle rect");
+    let rstart = Point::new(rrect.x + rrect.width * 0.5, rrect.y + rrect.height * 0.5);
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: rstart,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseMove {
+        point: Point::new(rstart.x + 97.0 * zoom, rstart.y),
+    });
+    render(
+        &mut tree,
+        &world,
+        &[a, b],
+        &mut state,
+        &mut designer,
+        &mut bus,
+        &mut notifier,
+    );
+    assert!(
+        !state.active_snap_guides.is_empty(),
+        "expected smart snap guide while resizing toward sibling x=400"
+    );
+    let mods: Vec<_> = bus.drain().collect();
+    assert!(
+        mods.iter().any(
+            |act| matches!(act, EngineUiAction::ModifyComponent(e, "UiElement", _) if *e == a)
+        )
+    );
+    assert!(
+        mods.iter().any(
+            |act| matches!(act, EngineUiAction::ModifyComponent(e, "UiElement", _) if *e == b)
+        )
+    );
+
+    // Releasing drag clears active snap guides.
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: Point::new(rstart.x + 97.0 * zoom, rstart.y),
+    });
+    render(
+        &mut tree,
+        &world,
+        &[a, b],
+        &mut state,
+        &mut designer,
+        &mut bus,
+        &mut notifier,
+    );
+    assert!(state.active_snap_guides.is_empty());
+
+    // Dragging group move grip translates both selected entities together.
+    let move_tag = UI_DESIGNER_TAG_GROUP_MOVE_HANDLE;
+    let mrect = tree
+        .tag_rects
+        .get(&move_tag)
+        .copied()
+        .expect("group move rect");
+    let mstart = Point::new(mrect.x + mrect.width * 0.5, mrect.y + mrect.height * 0.5);
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: mstart,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseMove {
+        point: Point::new(mstart.x + 24.0 * zoom, mstart.y + 16.0 * zoom),
+    });
+    render(
+        &mut tree,
+        &world,
+        &[a, b],
+        &mut state,
+        &mut designer,
+        &mut bus,
+        &mut notifier,
+    );
+    let move_mods: Vec<_> = bus.drain().collect();
+    assert!(
+        move_mods.iter().any(
+            |act| matches!(act, EngineUiAction::ModifyComponent(e, "UiElement", _) if *e == a)
+        )
+    );
+    assert!(
+        move_mods.iter().any(
+            |act| matches!(act, EngineUiAction::ModifyComponent(e, "UiElement", _) if *e == b)
+        )
+    );
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: Point::new(mstart.x + 24.0 * zoom, mstart.y + 16.0 * zoom),
+    });
+
+    // Locking both entities suppresses group gizmo handles.
+    state.locked_entities.insert(a);
+    state.locked_entities.insert(b);
+    render(
+        &mut tree,
+        &world,
+        &[a, b],
+        &mut state,
+        &mut designer,
+        &mut bus,
+        &mut notifier,
+    );
+    assert!(
+        !tree
+            .iter()
+            .any(|(_, n)| n.tag == UI_DESIGNER_TAG_GROUP_MOVE_HANDLE)
+    );
+}
+
+#[test]
+fn test_outliner_shift_click_emits_range_and_ctrl_click_emits_toggle() {
+    use super::super::types::make_outliner_row_tag;
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let mut world = ae_ecs::World::new();
+    let e0 = world.spawn((UiElement::from_anchor(
+        UiAnchor::TopLeft,
+        [0.0, 0.0],
+        [40.0, 20.0],
+    ),));
+    let e1 = world.spawn((UiElement::from_anchor(
+        UiAnchor::TopLeft,
+        [0.0, 30.0],
+        [40.0, 20.0],
+    ),));
+    let e2 = world.spawn((UiElement::from_anchor(
+        UiAnchor::TopLeft,
+        [0.0, 60.0],
+        [40.0, 20.0],
+    ),));
+    let mut state = UiDesignerState::default();
+    let mut designer = UiDesignerPanelState::default();
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+    let panel_rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
+
+    // Shift+Click emits SelectEntityRange carrying ordered outliner rows.
+    tree.event_state.modifiers.shift = true;
+    tree.event_state.modifiers.ctrl = false;
+    tree.event_state.frame_clicked_tag = Some(make_outliner_row_tag(e2));
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[e0],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    let shift_actions: Vec<_> = bus.drain().collect();
+    assert!(matches!(
+        shift_actions.as_slice(),
+        [EngineUiAction::SelectEntityRange { ordered, target }]
+            if ordered == &vec![e0, e1, e2] && *target == e2
+    ));
+
+    // Ctrl+Click continues to emit ToggleSelectEntity.
+    let _ = tree.clear_children(root);
+    tree.event_state.modifiers.shift = false;
+    tree.event_state.modifiers.ctrl = true;
+    tree.event_state.frame_clicked_tag = Some(make_outliner_row_tag(e1));
+    UiScope::new(&mut tree, root)
+        .panel("UiDesignerHost")
+        .bounds(panel_rect)
+        .show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[e0],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+    let ctrl_actions: Vec<_> = bus.drain().collect();
+    assert!(matches!(
+        ctrl_actions.as_slice(),
+        [EngineUiAction::ToggleSelectEntity(ent)] if *ent == e1
+    ));
 }

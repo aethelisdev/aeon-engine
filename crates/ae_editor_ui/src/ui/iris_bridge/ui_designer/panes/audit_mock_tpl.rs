@@ -22,36 +22,13 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-/// Tag for the Mock ViewModel key text input field.
-pub const UI_DESIGNER_TAG_MOCK_KEY_INPUT: u64 = UiTag::from_str("ui_designer.mock.key_input").raw();
-/// Tag for the Mock ViewModel value text input field.
-pub const UI_DESIGNER_TAG_MOCK_VAL_INPUT: u64 = UiTag::from_str("ui_designer.mock.val_input").raw();
-/// Tag for inserting or updating a Mock ViewModel key/value entry.
-pub const UI_DESIGNER_TAG_MOCK_SET_BTN: u64 = UiTag::from_str("ui_designer.mock.set").raw();
-/// Tag for the template override property name text input field.
-pub const UI_DESIGNER_TAG_OV_PROP_INPUT: u64 = UiTag::from_str("ui_designer.ov.prop_input").raw();
-/// Tag for the template override property value text input field.
-pub const UI_DESIGNER_TAG_OV_VAL_INPUT: u64 = UiTag::from_str("ui_designer.ov.val_input").raw();
-/// Tag applying and preserving a template instance override with Undo/Redo.
-pub const UI_DESIGNER_TAG_OV_APPLY_BTN: u64 = UiTag::from_str("ui_designer.ov.apply").raw();
+pub use crate::ui::iris_bridge::ui_designer::tags::{
+    UI_DESIGNER_TAG_MOCK_KEY_INPUT, UI_DESIGNER_TAG_MOCK_SET_BTN, UI_DESIGNER_TAG_MOCK_VAL_INPUT,
+    UI_DESIGNER_TAG_OV_APPLY_BTN, UI_DESIGNER_TAG_OV_PROP_INPUT, UI_DESIGNER_TAG_OV_VAL_INPUT,
+    make_mock_del_tag, make_mock_edit_tag,
+};
 
-const UI_DESIGNER_TAG_MOCK_EDIT_BASE: UiTag = UiTag::from_str("ui_designer.mock.edit");
-const UI_DESIGNER_TAG_MOCK_DEL_BASE: UiTag = UiTag::from_str("ui_designer.mock.del");
 const MAX_MOCK_ROWS: usize = 6;
-
-/// Deterministic semantic tag loading mock entry `idx` into edit draft fields.
-#[inline]
-#[must_use]
-pub const fn make_mock_edit_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_MOCK_EDIT_BASE.indexed(idx as u64).raw()
-}
-
-/// Deterministic semantic tag deleting mock entry `idx`.
-#[inline]
-#[must_use]
-pub const fn make_mock_del_tag(idx: usize) -> u64 {
-    UI_DESIGNER_TAG_MOCK_DEL_BASE.indexed(idx as u64).raw()
-}
 
 fn upsert_mock_entry(
     mock_vm: &mut MockViewModelPreview,
