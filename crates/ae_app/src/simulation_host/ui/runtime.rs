@@ -20,7 +20,6 @@ use ae_ui::flow::{
     UiActionGraphExecutor, UiFocusManager, UiLayerStack, UiScreenFlowController,
     UiScreenLifecycleEvent,
 };
-use ae_ui::prelude::register_atomic_widgets;
 use ae_ui::reactive::{
     UiAnimClipAsset, UiAnimPlayer, UiBindingEngine, UiLocalizationManager, UiStyleEngine,
     UiThemeAsset,
@@ -44,8 +43,8 @@ pub struct UiRuntimeState {
     pub focus: UiFocusManager,
     /// Layer tier stack (`Game`..`Toast`).
     pub layers: UiLayerStack,
-    /// Zero-`unsafe` widget property reflection and semantics registry.
-    pub widget_registry: UiWidgetRegistry,
+    /// Zero-`unsafe` widget property reflection and semantics registry shared via `Arc`.
+    pub widget_registry: std::sync::Arc<UiWidgetRegistry>,
     /// Per-entity granular invalidation tracker.
     pub dirty_tracker: UiDirtyTracker,
     /// Most recent solved UI canvas geometry snapshot used for focus and hit validation.
@@ -120,9 +119,7 @@ impl UiRuntimeState {
     /// Initializes runtime UI subsystems with built-in atomic widgets and default theme presets.
     #[must_use]
     pub fn new() -> Self {
-        let mut widget_registry = UiWidgetRegistry::new();
-        register_atomic_widgets(&mut widget_registry);
-        super::widgets::register_app_widgets(&mut widget_registry);
+        let widget_registry = super::widgets::app_ui_widget_registry();
 
         let mut themes = BTreeMap::new();
         for theme in [

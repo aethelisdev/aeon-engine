@@ -46,7 +46,7 @@ impl Default for HudBadgeWidget {
 
 /// Registers built-in `#[derive(UiWidget)]` application widgets into `registry`.
 pub fn register_app_widgets(registry: &mut UiWidgetRegistry) {
-    HudBadgeWidget::register_ui_widget(registry);
+    registry.register_default::<HudBadgeWidget>(1);
 }
 
 /// Returns a shared [`std::sync::Arc<UiWidgetRegistry>`] containing all built-in atomic widgets

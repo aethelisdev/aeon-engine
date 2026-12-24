@@ -158,12 +158,8 @@ pub fn process_pass_ui_events(
     pointer_pos: [f32; 2],
 ) {
     for (ent, entered, _player) in hover_transitions {
-        let (trigger, label) = if entered {
-            (UiActionTrigger::HoverEnter, "hover_enter")
-        } else {
-            (UiActionTrigger::HoverExit, "hover_exit")
-        };
-        dispatch_ui_trigger_event(world, runtime, Some(ent), trigger, Some(label.to_owned()));
+        let label = if entered { "hover_enter" } else { "hover_exit" };
+        dispatch_ui_pointer_action(world, runtime, ent.to_bits().get(), label.to_owned());
     }
 
     for (ent, kind, player) in events {
@@ -549,6 +545,119 @@ pub fn step_tooltip_hover_all(
             &mut runtime.layers,
             LocalPlayerId(0),
             Some(&mut runtime.dirty_tracker),
+        );
+    }
+}
+
+#[cfg(all(test, feature = "script-wasmi"))]
+mod tests {
+    use super::*;
+    use ae_plugin_api::{UiElement, UiText};
+    use ae_scripting_wasm::WasmSandboxLimits;
+
+    fn event_recording_widget_wat() -> String {
+        let init_patch = r#"{"schema_version":1,"root_key":"root","ops":[{"SpawnPrimitive":{"parent_key":"root","child_key":"lbl","widget_type":"UiText"}},{"SetText":{"target_key":"lbl","text":"idle"}}]}"#;
+        let hover_patch = r#"{"schema_version":1,"root_key":"root","ops":[{"SetText":{"target_key":"lbl","text":"hovered"}}]}"#;
+        let click_patch = r#"{"schema_version":1,"root_key":"root","ops":[{"SetText":{"target_key":"lbl","text":"clicked"}}]}"#;
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let (p0, p4, p1) = (esc(init_patch), esc(hover_patch), esc(click_patch));
+        let (l0, l4, l1) = (init_patch.len(), hover_patch.len(), click_patch.len());
+        format!(
+            r#"(module
+                (memory (export "memory") 1)
+                (data (i32.const 32768) "{p0}")
+                (data (i32.const 36864) "{p4}")
+                (data (i32.const 40960) "{p1}")
+                (func (export "ae_ui_widget_render_patch") (param $out i32) (param $cap i32) (result i32)
+                    (memory.copy (local.get $out) (i32.const 32768) (i32.const {l0}))
+                    (i32.const {l0})
+                )
+                (func (export "ae_ui_widget_on_event") (param $code i32) (param i32) (param i32) (param $out i32) (param i32) (result i32)
+                    (if (result i32) (i32.eq (local.get $code) (i32.const 4))
+                        (then
+                            (memory.copy (local.get $out) (i32.const 36864) (i32.const {l4}))
+                            (i32.const {l4})
+                        )
+                        (else
+                            (memory.copy (local.get $out) (i32.const 40960) (i32.const {l1}))
+                            (i32.const {l1})
+                        )
+                    )
+                )
+                (func (export "ae_ui_widget_save_state") (param i32) (param i32) (result i32) (i32.const 0))
+                (func (export "ae_ui_widget_restore_state") (param i32) (param i32) (result i32) (i32.const 0))
+            )"#
+        )
+    }
+
+    #[test]
+    fn process_pass_ui_events_dispatches_hover_and_click_to_wasm_widget() {
+        let wasm = wat::parse_str(event_recording_widget_wat()).expect("wat");
+        let mut world = World::new();
+        let root = world.spawn((UiElement::default(),));
+        let unrelated = world.spawn((UiElement::default(), UiText::default()));
+        let mut runtime = UiRuntimeState::new();
+
+        {
+            let mut ctx = super::super::wasm_widgets::WasmPatchContext {
+                world: &mut world,
+                widget_registry: &runtime.widget_registry,
+                dirty_tracker: Some(&mut runtime.dirty_tracker),
+            };
+            runtime
+                .wasm_widgets
+                .load_widget_and_apply(
+                    &mut ctx,
+                    "status",
+                    &wasm,
+                    root,
+                    WasmSandboxLimits::default(),
+                )
+                .expect("load wasm widget");
+        }
+        let lbl = *runtime
+            .wasm_widgets
+            .instance_nodes("status")
+            .expect("nodes")
+            .nodes
+            .get("lbl")
+            .expect("lbl");
+        assert_eq!(world.get_cloned::<UiText>(lbl).expect("text").text, "idle");
+
+        // Negative case: unrelated entity does not touch WASM widget state.
+        process_pass_ui_events(
+            &mut world,
+            &mut runtime,
+            vec![(unrelated, UiEventKind::Click { button: 0 }, 0)],
+            vec![],
+            [0.0, 0.0],
+        );
+        assert_eq!(world.get_cloned::<UiText>(lbl).expect("text").text, "idle");
+
+        // Hover enter routes event_code 4 into WasmWidgetRegistryHost::dispatch_event.
+        process_pass_ui_events(
+            &mut world,
+            &mut runtime,
+            vec![],
+            vec![(lbl, true, 0)],
+            [0.0, 0.0],
+        );
+        assert_eq!(
+            world.get_cloned::<UiText>(lbl).expect("text").text,
+            "hovered"
+        );
+
+        // Click routes event_code 1 into WasmWidgetRegistryHost::dispatch_event.
+        process_pass_ui_events(
+            &mut world,
+            &mut runtime,
+            vec![(lbl, UiEventKind::Click { button: 0 }, 0)],
+            vec![],
+            [0.0, 0.0],
+        );
+        assert_eq!(
+            world.get_cloned::<UiText>(lbl).expect("text").text,
+            "clicked"
         );
     }
 }
