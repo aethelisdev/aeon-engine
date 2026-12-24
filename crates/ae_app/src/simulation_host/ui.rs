@@ -42,13 +42,15 @@ pub mod widgets;
 ))]
 mod parity_tests;
 
+pub use apply::apply_locale_asset_overrides_to_world;
 #[cfg(feature = "scripting")]
 pub use apply::{apply_ui_commands, dispatch_ui_pointer_action, dispatch_ui_trigger_event};
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use bridge::UiScriptBridge;
 #[cfg(feature = "ui")]
 pub use interaction::{
-    UiInteractionHost, input_device_kind_to_ui_family, shortcut_modifiers_from_input,
+    UiInteractionHost, input_device_kind_to_ui_family, map_key_to_text_command,
+    shortcut_modifiers_from_input,
 };
 #[cfg(feature = "ui")]
 pub use lifecycle::{
@@ -61,9 +63,10 @@ pub use runtime::UiRuntimeState;
 pub use snapshot::populate_ui_read_cache;
 #[cfg(all(feature = "ui", feature = "script-wasmi"))]
 pub use wasm_widgets::{
-    DEFAULT_WASM_POLL_INTERVAL_SEC, DEFAULT_WASM_WIDGET_PRIMITIVES, WasmPatchContext,
-    WasmWidgetInstanceNodes, WasmWidgetRegistryHost, WasmWidgetReloadReport,
-    apply_template_patch_to_world,
+    DEFAULT_WASM_POLL_INTERVAL_SEC, DEFAULT_WASM_WIDGET_PRIMITIVES, WASM_WIDGETS_MANIFEST_PATH,
+    WasmPatchContext, WasmWidgetInstanceNodes, WasmWidgetManifestEntry, WasmWidgetManifestReport,
+    WasmWidgetRegistryHost, WasmWidgetReloadReport, apply_template_patch_to_world,
+    load_wasm_widgets_from_vfs,
 };
 #[cfg(feature = "ui")]
 pub use widgets::{HudBadgeWidget, register_app_widgets};

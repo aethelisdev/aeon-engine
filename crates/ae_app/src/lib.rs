@@ -100,8 +100,10 @@ pub use simulation_host::{
 pub use ui_a11y::{HIGH_CONTRAST_THEME_ID, UiAccessibilityHost, resolve_theme_for_accessibility};
 #[cfg(feature = "ui")]
 pub use ui_hit_masks::{
-    HitMaskLoadReport, LOCALE_OVERRIDES_VIRTUAL_PATH, load_hit_masks_from_vfs,
-    load_locale_asset_overrides_from_vfs, load_single_hit_mask_from_vfs,
+    HitMaskLoadReport, LOCALE_OVERRIDES_VIRTUAL_PATH, STATIC_UI_ATLAS_MANIFEST_PATH,
+    load_hit_masks_from_vfs, load_locale_asset_overrides_from_vfs,
+    load_runtime_wasm_widgets_from_vfs, load_single_hit_mask_from_vfs,
+    load_static_ui_atlas_manifest_from_vfs,
 };
 #[cfg(all(feature = "ui", feature = "rendering"))]
 pub use ui_hit_masks::{

@@ -403,6 +403,49 @@ impl UiInteractionHost {
     }
 }
 
+/// Maps a pressed physical key code and modifier flags into a [`UiTextInputCommand`] shared
+/// across standalone runtime and editor Play hosts.
+#[must_use]
+pub fn map_key_to_text_command(
+    key: ae_input::KeyCode,
+    shift: bool,
+    ctrl_or_cmd: bool,
+) -> Option<UiTextInputCommand> {
+    use ae_input::KeyCode;
+    use ae_ui::core::text_edit::UiCaretMotion;
+    if ctrl_or_cmd {
+        return match key {
+            KeyCode::KeyA => Some(UiTextInputCommand::SelectAll),
+            KeyCode::KeyC => Some(UiTextInputCommand::Copy),
+            KeyCode::KeyX => Some(UiTextInputCommand::Cut),
+            KeyCode::KeyV => Some(UiTextInputCommand::Paste),
+            _ => None,
+        };
+    }
+    match key {
+        KeyCode::Backspace => Some(UiTextInputCommand::DeleteBackward),
+        KeyCode::Delete => Some(UiTextInputCommand::DeleteForward),
+        KeyCode::Enter | KeyCode::NumpadEnter => Some(UiTextInputCommand::Submit),
+        KeyCode::ArrowLeft => Some(UiTextInputCommand::MoveCaret {
+            motion: UiCaretMotion::Left,
+            extend_selection: shift,
+        }),
+        KeyCode::ArrowRight => Some(UiTextInputCommand::MoveCaret {
+            motion: UiCaretMotion::Right,
+            extend_selection: shift,
+        }),
+        KeyCode::Home => Some(UiTextInputCommand::MoveCaret {
+            motion: UiCaretMotion::Home,
+            extend_selection: shift,
+        }),
+        KeyCode::End => Some(UiTextInputCommand::MoveCaret {
+            motion: UiCaretMotion::End,
+            extend_selection: shift,
+        }),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,5 +591,47 @@ mod tests {
                 .map(|(e, _)| e),
             Some(dst)
         );
+    }
+
+    #[test]
+    fn map_key_to_text_command_covers_shortcuts_and_navigation() {
+        use ae_input::KeyCode;
+        use ae_ui::core::text_edit::UiCaretMotion;
+        assert_eq!(
+            map_key_to_text_command(KeyCode::KeyA, false, true),
+            Some(UiTextInputCommand::SelectAll)
+        );
+        assert_eq!(
+            map_key_to_text_command(KeyCode::KeyC, false, true),
+            Some(UiTextInputCommand::Copy)
+        );
+        assert_eq!(
+            map_key_to_text_command(KeyCode::KeyX, false, true),
+            Some(UiTextInputCommand::Cut)
+        );
+        assert_eq!(
+            map_key_to_text_command(KeyCode::KeyV, false, true),
+            Some(UiTextInputCommand::Paste)
+        );
+        assert_eq!(
+            map_key_to_text_command(KeyCode::Backspace, false, false),
+            Some(UiTextInputCommand::DeleteBackward)
+        );
+        assert_eq!(
+            map_key_to_text_command(KeyCode::Delete, false, false),
+            Some(UiTextInputCommand::DeleteForward)
+        );
+        assert_eq!(
+            map_key_to_text_command(KeyCode::Enter, false, false),
+            Some(UiTextInputCommand::Submit)
+        );
+        assert_eq!(
+            map_key_to_text_command(KeyCode::ArrowLeft, true, false),
+            Some(UiTextInputCommand::MoveCaret {
+                motion: UiCaretMotion::Left,
+                extend_selection: true,
+            })
+        );
+        assert_eq!(map_key_to_text_command(KeyCode::KeyZ, false, false), None);
     }
 }

@@ -110,6 +110,60 @@ pub fn resolve_sprite_texture_size(
     resolve_sprite_texture_view_and_size(sprite_id, asset_manager, vfs).map(|(_, size)| size)
 }
 
+/// Default VFS path storing the cooked static UI sprite atlas manifest.
+pub const STATIC_UI_ATLAS_MANIFEST_PATH: &str = "Content/ui/static_ui_atlas.uiatlas";
+
+/// Loads and validates optional `Content/ui/static_ui_atlas.uiatlas` from `vfs`.
+///
+/// Returns `None` when the manifest is absent, non-UTF8, or fails validation.
+pub fn load_static_ui_atlas_manifest_from_vfs(
+    vfs: &dyn VfsProvider,
+) -> Option<ae_ui_core::bake::UiAtlasManifest> {
+    let raw = vfs.read_bytes(STATIC_UI_ATLAS_MANIFEST_PATH).ok()?;
+    let text = match std::str::from_utf8(&raw) {
+        Ok(s) => s,
+        Err(_) => {
+            log::warn!("Ignoring non-UTF8 {STATIC_UI_ATLAS_MANIFEST_PATH}");
+            return None;
+        }
+    };
+    match ae_ui_core::bake::UiAtlasManifest::from_json_str(text) {
+        Ok(manifest) => Some(manifest),
+        Err(err) => {
+            log::warn!("Ignoring invalid {STATIC_UI_ATLAS_MANIFEST_PATH}: {err}");
+            None
+        }
+    }
+}
+
+/// Loads optional declarative `Config/wasm_widgets.json` entries from `vfs` onto `runtime`
+/// when `script-wasmi` is enabled, returning `(loaded, failed)`.
+pub fn load_runtime_wasm_widgets_from_vfs(
+    vfs: &dyn VfsProvider,
+    world: &mut ae_ecs::World,
+    runtime: &mut crate::simulation_host::ui::UiRuntimeState,
+) -> (usize, usize) {
+    #[cfg(feature = "script-wasmi")]
+    {
+        let mut ctx = crate::simulation_host::ui::WasmPatchContext {
+            world,
+            widget_registry: &runtime.widget_registry,
+            dirty_tracker: Some(&mut runtime.dirty_tracker),
+        };
+        let report = crate::simulation_host::ui::load_wasm_widgets_from_vfs(
+            vfs,
+            &mut runtime.wasm_widgets,
+            &mut ctx,
+        );
+        (report.loaded, report.failed)
+    }
+    #[cfg(not(feature = "script-wasmi"))]
+    {
+        let _ = (vfs, world, runtime);
+        (0, 0)
+    }
+}
+
 /// Default VFS path storing serialized BCP-47 [`LocaleAssetOverrideTable`] entries.
 pub const LOCALE_OVERRIDES_VIRTUAL_PATH: &str = "Config/locale_overrides.json";
 
@@ -322,5 +376,46 @@ mod tests {
             0
         );
         assert_eq!(mgr.asset_overrides().overrides.len(), 1);
+    }
+
+    #[test]
+    fn loads_static_ui_atlas_manifest_from_vfs_and_rejects_invalid_payloads() {
+        let manifest_json = br#"{
+            "width": 128,
+            "height": 64,
+            "regions": [{
+                "id": "btn",
+                "x": 0,
+                "y": 0,
+                "width": 32,
+                "height": 16,
+                "uv_min": [0.0, 0.0],
+                "uv_max": [0.25, 0.25]
+            }]
+        }"#;
+        let mut builder = PakBuilder::new();
+        builder.add_asset(
+            STATIC_UI_ATLAS_MANIFEST_PATH,
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            manifest_json.to_vec(),
+        );
+        let vfs =
+            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
+        let loaded = load_static_ui_atlas_manifest_from_vfs(&vfs).expect("valid manifest");
+        assert_eq!(loaded.width, 128);
+        assert_eq!(loaded.height, 64);
+        assert!(loaded.find_region("btn").is_some());
+
+        let mut bad_builder = PakBuilder::new();
+        bad_builder.add_asset(
+            STATIC_UI_ATLAS_MANIFEST_PATH,
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            br#"{"width": 0, "height": 0, "regions": []}"#.to_vec(),
+        );
+        let bad_vfs = PakMemoryVfsProvider::from_bytes(bad_builder.build_to_vec().expect("pak"))
+            .expect("vfs");
+        assert!(load_static_ui_atlas_manifest_from_vfs(&bad_vfs).is_none());
     }
 }

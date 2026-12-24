@@ -6,7 +6,7 @@
 
 use super::runtime::UiRuntimeState;
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{EntityGuid, UiDirtyFlags, UiElement, UiLayoutDirection, UiVirtualList};
+use ae_plugin_api::{EntityGuid, UiDirtyFlags, UiElement, UiVirtualList};
 use ae_scripting::{
     MAX_UI_FOCUS_PLAYERS, UiScriptCommand, UiScriptEvent, UiScriptLayerKind, UiScriptValue,
 };
@@ -442,11 +442,12 @@ fn apply_set_theme(world: &mut World, runtime: &mut UiRuntimeState, theme_name: 
     if let Some(theme) = runtime.themes.get(theme_name).cloned()
         && runtime.style_engine.set_theme(theme).is_ok()
     {
+        let dir = ae_ui::core::layout_solver::resolve_primary_canvas_direction(world);
         let _ = runtime.style_engine.apply_cascade_to_world(
             world,
             &runtime.widget_registry,
             Some(&mut runtime.dirty_tracker),
-            UiLayoutDirection::Ltr,
+            dir,
         );
     }
 }
@@ -458,49 +459,64 @@ fn apply_set_locale(world: &mut World, runtime: &mut UiRuntimeState, locale_code
             &runtime.widget_registry,
             Some(&mut runtime.dirty_tracker),
         );
-        if !runtime.localization.asset_overrides().is_empty() {
-            let mut img_ents: Vec<Entity> = world
-                .query::<(Entity, &ae_plugin_api::UiImage)>()
-                .iter()
-                .map(|(e, _)| e)
-                .collect();
-            img_ents.sort_by_key(|e| e.to_bits().get());
-            for ent in img_ents {
-                let mut changed = false;
-                let _ = world.mutate::<ae_plugin_api::UiImage, _>(ent, |img| {
-                    let Some(cur_id) = img.sprite_id else {
-                        return;
-                    };
-                    for entry in &runtime.localization.asset_overrides().overrides {
-                        let base_id = entry.base_asset.as_u128() as u64;
-                        let ov_id = entry.override_asset.as_u128() as u64;
-                        if cur_id == base_id || cur_id == ov_id {
-                            let target = runtime
-                                .localization
-                                .resolve_localized_asset_guid(entry.base_asset)
-                                .as_u128() as u64;
-                            if cur_id != target {
-                                img.sprite_id = Some(target);
-                                changed = true;
-                            }
-                            break;
-                        }
+        let _ = apply_locale_asset_overrides_to_world(world, runtime);
+    }
+}
+
+/// Swaps [`ae_plugin_api::UiImage::sprite_id`] values matching registered locale asset overrides
+/// to the active locale's target asset GUID and marks updated entities paint-dirty.
+///
+/// Returns the number of updated entities.
+pub fn apply_locale_asset_overrides_to_world(
+    world: &mut World,
+    runtime: &mut UiRuntimeState,
+) -> usize {
+    if runtime.localization.asset_overrides().is_empty() {
+        return 0;
+    }
+    let mut img_ents: Vec<Entity> = world
+        .query::<(Entity, &ae_plugin_api::UiImage)>()
+        .iter()
+        .map(|(e, _)| e)
+        .collect();
+    img_ents.sort_by_key(|e| e.to_bits().get());
+    let mut updated = 0usize;
+    for ent in img_ents {
+        let mut changed = false;
+        let _ = world.mutate::<ae_plugin_api::UiImage, _>(ent, |img| {
+            let Some(cur_id) = img.sprite_id else {
+                return;
+            };
+            for entry in &runtime.localization.asset_overrides().overrides {
+                let base_id = entry.base_asset.as_u128() as u64;
+                let ov_id = entry.override_asset.as_u128() as u64;
+                if cur_id == base_id || cur_id == ov_id {
+                    let target = runtime
+                        .localization
+                        .resolve_localized_asset_guid(entry.base_asset)
+                        .as_u128() as u64;
+                    if cur_id != target {
+                        img.sprite_id = Some(target);
+                        changed = true;
                     }
-                });
-                if changed {
-                    let _ = runtime.dirty_tracker.mark_dirty(
-                        world,
-                        ent,
-                        UiDirtyFlags {
-                            paint_dirty: true,
-                            ..Default::default()
-                        },
-                        DirtyReason::StyleChanged,
-                    );
+                    break;
                 }
             }
+        });
+        if changed {
+            updated += 1;
+            let _ = runtime.dirty_tracker.mark_dirty(
+                world,
+                ent,
+                UiDirtyFlags {
+                    paint_dirty: true,
+                    ..Default::default()
+                },
+                DirtyReason::StyleChanged,
+            );
         }
     }
+    updated
 }
 
 fn apply_virtual_list_count(
