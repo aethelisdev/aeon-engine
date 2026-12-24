@@ -6,10 +6,10 @@
 //! [`ResolvedUiDrawItem`] commands.
 
 use super::builder::UiDrawStreamContext;
+use super::effects_emit::{collect_inline_icons, modulate_alpha};
 use super::types::{
-    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
-    ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle, canonicalize_f32, canonicalize_rect,
-    canonicalize_rgba,
+    ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad,
+    ResolvedUiTextRun, ResolvedUiTriangle, canonicalize_f32, canonicalize_rect,
 };
 use crate::animation::UiPerGlyphSample;
 use ae_ecs::World;
@@ -24,10 +24,7 @@ use ae_ui_core::geometry::{
     generate_tiled_quads,
 };
 use ae_ui_core::layout_solver::SolvedNodeLayout;
-use ae_ui_core::rich_text::{
-    FittedRichTextResult, RichTextSegment, UiTextOptions, UiTextOverflowMode,
-    measure_and_fit_rich_text,
-};
+use ae_ui_core::rich_text::{UiTextOptions, UiTextOverflowMode, measure_and_fit_rich_text};
 
 /// Default logical texture extent `[width, height]` assumed for headless `UiImage` slicing when
 /// no concrete asset pixel metadata is injected into [`UiDrawStreamContext`].
@@ -286,9 +283,24 @@ pub(crate) fn emit_progress_bar(target: &NodeEmitTarget<'_>, stream: &mut Resolv
     }
 }
 
+fn is_control_disabled(target: &NodeEmitTarget<'_>, widget_enabled: bool) -> bool {
+    !widget_enabled
+        || target
+            .ctx
+            .interaction_states
+            .and_then(|map| map.get(&target.node.entity))
+            .is_some_and(|s| s.disabled)
+        || target.style.and_then(|s| s.disabled).unwrap_or(false)
+}
+
 pub(crate) fn emit_slider(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDrawStream) {
     let Ok(slider) = target.world.get_copied::<UiSlider>(target.node.entity) else {
         return;
+    };
+    let eff_alpha = if is_control_disabled(target, slider.is_enabled) {
+        target.alpha * 0.45
+    } else {
+        target.alpha
     };
     let rect = canonicalize_rect(target.node.rect);
     let span = slider.max - slider.min;
@@ -303,7 +315,7 @@ pub(crate) fn emit_slider(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDr
         ResolvedUiQuad {
             rect,
             uv: UiRect::new(0.0, 0.0, 1.0, 1.0),
-            color: modulate_alpha(slider.track_color, target.alpha),
+            color: modulate_alpha(slider.track_color, eff_alpha),
             border_color: [0.0; 4],
             border_width: 0.0,
             corner_radius: 4.0,
@@ -331,7 +343,7 @@ pub(crate) fn emit_slider(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDr
         ResolvedUiQuad {
             rect: thumb_rect,
             uv: UiRect::new(0.0, 0.0, 1.0, 1.0),
-            color: modulate_alpha(slider.thumb_color, target.alpha),
+            color: modulate_alpha(slider.thumb_color, eff_alpha),
             border_color: [0.0; 4],
             border_width: 0.0,
             corner_radius: thumb_w * 0.5,
@@ -341,13 +353,18 @@ pub(crate) fn emit_slider(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDr
 }
 
 pub(crate) fn emit_checkbox(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDrawStream) {
-    let Ok((box_color, is_checked, check_color)) = target
+    let Ok((box_color, is_checked, check_color, is_enabled)) = target
         .world
         .inspect::<UiCheckbox, _>(target.node.entity, |c| {
-            (c.box_color, c.is_checked, c.check_color)
+            (c.box_color, c.is_checked, c.check_color, c.is_enabled)
         })
     else {
         return;
+    };
+    let eff_alpha = if is_control_disabled(target, is_enabled) {
+        target.alpha * 0.45
+    } else {
+        target.alpha
     };
     let rect = canonicalize_rect(target.node.rect);
     let box_side = rect.height().min(rect.width());
@@ -363,7 +380,7 @@ pub(crate) fn emit_checkbox(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUi
         ResolvedUiQuad {
             rect: box_rect,
             uv: UiRect::new(0.0, 0.0, 1.0, 1.0),
-            color: modulate_alpha(box_color, target.alpha),
+            color: modulate_alpha(box_color, eff_alpha),
             border_color: [0.0; 4],
             border_width: 0.0,
             corner_radius: 3.0,
@@ -384,7 +401,7 @@ pub(crate) fn emit_checkbox(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUi
             ResolvedUiQuad {
                 rect: inner,
                 uv: UiRect::new(0.0, 0.0, 1.0, 1.0),
-                color: modulate_alpha(check_color, target.alpha),
+                color: modulate_alpha(check_color, eff_alpha),
                 border_color: [0.0; 4],
                 border_width: 0.0,
                 corner_radius: 2.0,
@@ -404,10 +421,7 @@ pub(crate) fn emit_button(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDr
                     .interaction_states
                     .and_then(|map| map.get(&target.node.entity).copied())
                     .unwrap_or_default();
-                let enabled = button.is_enabled
-                    && !state.disabled
-                    && !target.style.and_then(|s| s.disabled).unwrap_or(false);
-                let raw_color = if !enabled {
+                let raw_color = if is_control_disabled(target, button.is_enabled) {
                     button.disabled_color
                 } else if state.pressed {
                     button.pressed_color
@@ -599,7 +613,12 @@ pub(crate) fn emit_text_or_input(
                             composed.push_str(&input.text);
                         }
                         if let Some(p) = preedit {
-                            composed.push_str(p);
+                            if input.is_password {
+                                let mask = input.password_mask_char;
+                                composed.extend(p.chars().map(|_| mask));
+                            } else {
+                                composed.push_str(p);
+                            }
                             is_ime_preedit_active = true;
                         }
                         (composed.as_str(), input.text_color)
@@ -737,50 +756,4 @@ pub(crate) fn emit_text_or_input(
     if clip_active {
         stream.items.push(ResolvedUiDrawItem::PopClip);
     }
-}
-
-fn collect_inline_icons(
-    fitted: &FittedRichTextResult,
-    default_tint: [f32; 4],
-    alpha: f32,
-    icon_textures: Option<&std::collections::BTreeMap<String, u64>>,
-) -> Vec<ResolvedUiInlineIcon> {
-    let Some(map) = icon_textures else {
-        return Vec::new();
-    };
-    let display_chars = fitted.display_text.chars().count();
-    let mut icons = Vec::new();
-    for seg in &fitted.parsed.segments {
-        if let RichTextSegment::InlineIcon {
-            asset_key,
-            style,
-            glyph_index,
-        } = seg
-            && *glyph_index < display_chars
-            && let Some(&texture_id) = map.get(asset_key)
-        {
-            let tint = style
-                .color
-                .map_or(default_tint, |c| modulate_alpha(c, alpha));
-            let size_px = canonicalize_f32(
-                style
-                    .font_size_override
-                    .unwrap_or(fitted.resolved_font_size),
-            );
-            icons.push(ResolvedUiInlineIcon {
-                glyph_index: *glyph_index,
-                texture_id,
-                tint,
-                size_px,
-            });
-        }
-    }
-    icons
-}
-
-#[inline]
-fn modulate_alpha(rgba: [f32; 4], alpha: f32) -> [f32; 4] {
-    let mut out = canonicalize_rgba(rgba);
-    out[3] = canonicalize_f32(out[3] * alpha).clamp(0.0, 1.0);
-    out
 }

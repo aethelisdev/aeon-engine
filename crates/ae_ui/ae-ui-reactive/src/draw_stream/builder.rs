@@ -472,3 +472,131 @@ const fn is_identity_render_transform(t: UiRenderTransform) -> bool {
         && t.shear[0] == 0.0
         && t.shear[1] == 0.0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style::UiInteractionState;
+    use ae_plugin_api::{UiButton, UiCanvas, UiCheckbox, UiElement, UiSlider, UiTextInput};
+    use ae_ui_core::{MonospaceMockTextMeasurer, UiLayoutSolver};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn disabled_controls_dim_alpha_and_password_ime_preedit_is_masked() {
+        let mut world = World::new();
+        let canvas = world.spawn((
+            UiCanvas::default(),
+            UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+        ));
+        let sl_on = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [8.0, 8.0], [100.0, 20.0]),
+            UiSlider::default(),
+        ));
+        let sl_off = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [8.0, 36.0], [100.0, 20.0]),
+            UiSlider {
+                is_enabled: false,
+                ..UiSlider::default()
+            },
+        ));
+        let cb_off = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [8.0, 64.0], [24.0, 24.0]),
+            UiCheckbox {
+                is_enabled: false,
+                is_checked: true,
+                ..UiCheckbox::default()
+            },
+        ));
+        let btn = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::new(ae_plugin_api::UiAnchor::TopLeft, [8.0, 96.0], [100.0, 28.0]),
+            UiButton {
+                disabled_color: [0.1, 0.2, 0.3, 1.0],
+                ..UiButton::default()
+            },
+        ));
+        let pw = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::new(
+                ae_plugin_api::UiAnchor::TopLeft,
+                [8.0, 132.0],
+                [140.0, 28.0],
+            ),
+            UiTextInput {
+                text: "ab".to_owned(),
+                is_password: true,
+                password_mask_char: '*',
+                ..UiTextInput::default()
+            },
+        ));
+
+        let mut solver = UiLayoutSolver::new();
+        let measurer = MonospaceMockTextMeasurer::default();
+        let solve_ctx = ae_ui_core::layout_solver::UiLayoutSolveContext {
+            viewport_rect: ae_plugin_api::UiRect::new(0.0, 0.0, 300.0, 300.0),
+            safe_area: ae_ui_core::layout_solver::SafeAreaInsets::default(),
+            dpi_scale: 1.0,
+            default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+            text_measurer: &measurer,
+        };
+        let layout = solver.solve_canvas(&world, canvas, &solve_ctx);
+
+        let mut states = BTreeMap::new();
+        states.insert(
+            btn,
+            UiInteractionState {
+                disabled: true,
+                ..UiInteractionState::default()
+            },
+        );
+        let ctx = UiDrawStreamContext {
+            interaction_states: Some(&states),
+            ime_preedit: Some((pw, "xy")),
+            ..UiDrawStreamContext::new(&measurer)
+        };
+        let stream = build_resolved_draw_stream(&world, &layout, &ctx);
+
+        let first_quad_alpha = |ent: Entity| {
+            stream.items.iter().find_map(|item| match item {
+                ResolvedUiDrawItem::Quad {
+                    node_bits, quad, ..
+                } if *node_bits == ent.to_bits().get() => Some(quad.color[3]),
+                _ => None,
+            })
+        };
+        let on_a = first_quad_alpha(sl_on).expect("slider on");
+        let off_a = first_quad_alpha(sl_off).expect("slider off");
+        assert!(off_a < on_a);
+        assert!(first_quad_alpha(cb_off).expect("cb off") < 0.9);
+
+        let btn_color = stream
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ResolvedUiDrawItem::Quad {
+                    node_bits, quad, ..
+                } if *node_bits == btn.to_bits().get() => Some(quad.color),
+                _ => None,
+            })
+            .expect("btn quad");
+        assert_eq!(btn_color, [0.1, 0.2, 0.3, 1.0]);
+
+        let pw_texts: Vec<&str> = stream
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ResolvedUiDrawItem::TextRun { node_bits, run, .. }
+                    if *node_bits == pw.to_bits().get() =>
+                {
+                    Some(run.text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pw_texts, vec!["****"]);
+        let _ = sl_on;
+    }
+}

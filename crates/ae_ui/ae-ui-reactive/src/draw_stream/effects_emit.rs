@@ -220,3 +220,49 @@ pub(super) fn fetch_shader_effect(world: &World, entity: Entity) -> Option<UiSha
         .ok()
         .map(UiShaderEffect::sanitized)
 }
+
+#[inline]
+pub(crate) fn modulate_alpha(rgba: [f32; 4], alpha: f32) -> [f32; 4] {
+    let mut out = super::types::canonicalize_rgba(rgba);
+    out[3] = canonicalize_f32(out[3] * alpha).clamp(0.0, 1.0);
+    out
+}
+
+pub(crate) fn collect_inline_icons(
+    fitted: &ae_ui_core::rich_text::FittedRichTextResult,
+    default_tint: [f32; 4],
+    alpha: f32,
+    icon_textures: Option<&std::collections::BTreeMap<String, u64>>,
+) -> Vec<super::types::ResolvedUiInlineIcon> {
+    let Some(map) = icon_textures else {
+        return Vec::new();
+    };
+    let display_chars = fitted.display_text.chars().count();
+    let mut icons = Vec::new();
+    for seg in &fitted.parsed.segments {
+        if let ae_ui_core::rich_text::RichTextSegment::InlineIcon {
+            asset_key,
+            style,
+            glyph_index,
+        } = seg
+            && *glyph_index < display_chars
+            && let Some(&texture_id) = map.get(asset_key)
+        {
+            let tint = style
+                .color
+                .map_or(default_tint, |c| modulate_alpha(c, alpha));
+            let size_px = canonicalize_f32(
+                style
+                    .font_size_override
+                    .unwrap_or(fitted.resolved_font_size),
+            );
+            icons.push(super::types::ResolvedUiInlineIcon {
+                glyph_index: *glyph_index,
+                texture_id,
+                tint,
+                size_px,
+            });
+        }
+    }
+    icons
+}
