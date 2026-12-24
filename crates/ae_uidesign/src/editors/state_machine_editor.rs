@@ -529,7 +529,13 @@ impl UiStateMachineGraph {
 
     /// Parses, validates, and loads nodes and transitions from JSON without clobbering state on error.
     pub fn load_json(&mut self, json: &str) -> Result<(), String> {
-        let doc: UiStateMachineDocument = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let upgraded = ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+            json,
+            Some(ae_plugin_api::UiAssetKind::StateMachine),
+        )
+        .map_err(|e| e.to_string())?;
+        let doc: UiStateMachineDocument =
+            serde_json::from_str(&upgraded).map_err(|e| e.to_string())?;
         let candidate = Self {
             nodes: doc.nodes,
             transitions: doc.transitions,
