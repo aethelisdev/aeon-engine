@@ -668,7 +668,14 @@ impl UiAnimEditorState {
 
     /// Parses and loads a `.aeuianim` JSON document, clamping cursor and selection safely.
     pub fn load_aeuianim_json(&mut self, json: &str) -> Result<(), UiAnimError> {
-        let clip = UiAnimClipAsset::from_json_str(json)?;
+        let upgraded = ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+            json,
+            Some(ae_plugin_api::UiAssetKind::Animation),
+        )
+        .map_err(|e| UiAnimError::SerializationError {
+            detail: e.to_string(),
+        })?;
+        let clip = UiAnimClipAsset::from_json_str(&upgraded)?;
         self.scrub_time_sec = self.scrub_time_sec.clamp(0.0, clip.duration_sec.max(0.0));
         self.playing = false;
         self.ping_pong_reverse = false;

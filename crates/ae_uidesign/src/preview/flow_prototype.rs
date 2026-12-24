@@ -104,7 +104,12 @@ impl UiFlowPrototypeState {
     /// Reads, validates, and loads a `.aeuiflow` JSON asset from `path` without clobbering state on failure.
     pub fn load_from_path(&mut self, path: &std::path::Path) -> Result<(), String> {
         let raw = crate::editors::io::read_text_file(path)?;
-        let asset = UiFlowAsset::from_json(&raw).map_err(|e| e.to_string())?;
+        let upgraded = ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+            &raw,
+            Some(ae_plugin_api::UiAssetKind::Flow),
+        )
+        .map_err(|e| e.to_string())?;
+        let asset = UiFlowAsset::from_json(&upgraded).map_err(|e| e.to_string())?;
         self.set_flow_asset(asset).map_err(|e| e.to_string())
     }
 

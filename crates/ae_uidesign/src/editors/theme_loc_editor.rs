@@ -242,7 +242,12 @@ impl UiThemeLocEditorState {
     /// and watching `path` for automatic disk hot-reloads.
     pub fn reload_theme_from_path(&mut self, path: &Path) -> Result<(), String> {
         let raw = read_text_file(path)?;
-        let parsed = UiThemeAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
+        let upgraded = ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+            &raw,
+            Some(ae_plugin_api::UiAssetKind::Theme),
+        )
+        .map_err(|e| e.to_string())?;
+        let parsed = UiThemeAsset::from_json_str(&upgraded).map_err(|e| e.to_string())?;
         self.theme = parsed;
         self.watched_theme = Some((path.to_path_buf(), path_mtime(path)));
         self.bump_dirty();
@@ -262,7 +267,12 @@ impl UiThemeLocEditorState {
     /// and watching `path` for automatic disk hot-reloads.
     pub fn reload_style_from_path(&mut self, path: &Path) -> Result<(), String> {
         let raw = read_text_file(path)?;
-        let parsed = UiStyleSheetAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
+        let upgraded = ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+            &raw,
+            Some(ae_plugin_api::UiAssetKind::Style),
+        )
+        .map_err(|e| e.to_string())?;
+        let parsed = UiStyleSheetAsset::from_json_str(&upgraded).map_err(|e| e.to_string())?;
         self.selected_style_rule_idx = (!parsed.rules.is_empty()).then_some(0);
         self.stylesheet = parsed;
         self.watched_style = Some((path.to_path_buf(), path_mtime(path)));
@@ -404,7 +414,12 @@ impl UiThemeLocEditorState {
     /// Reloads and validates a `.aeuiloc` file from `path`, keeping existing state on failure.
     pub fn reload_locale_from_path(&mut self, path: &Path) -> Result<(), String> {
         let raw = read_text_file(path)?;
-        let parsed = UiLocaleAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
+        let upgraded = ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+            &raw,
+            Some(ae_plugin_api::UiAssetKind::Localization),
+        )
+        .map_err(|e| e.to_string())?;
+        let parsed = UiLocaleAsset::from_json_str(&upgraded).map_err(|e| e.to_string())?;
         self.locale = parsed;
         self.watched_locale = Some((path.to_path_buf(), path_mtime(path)));
         self.bump_dirty();

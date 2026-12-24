@@ -244,7 +244,12 @@ impl UiTemplateCatalogState {
     /// Loads and validates a `.aeuitemplate` JSON asset from `path`, appending and selecting it.
     pub fn load_from_path(&mut self, path: &std::path::Path) -> Result<(), String> {
         let raw = crate::editors::io::read_text_file(path)?;
-        let asset = UiTemplateAsset::from_json_str(&raw).map_err(|e| e.to_string())?;
+        let upgraded = ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+            &raw,
+            Some(ae_plugin_api::UiAssetKind::Template),
+        )
+        .map_err(|e| e.to_string())?;
+        let asset = UiTemplateAsset::from_json_str(&upgraded).map_err(|e| e.to_string())?;
         self.add_template(asset);
         self.selected_index = Some(self.entries.len() - 1);
         Ok(())

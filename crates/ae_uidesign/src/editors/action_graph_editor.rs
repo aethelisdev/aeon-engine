@@ -534,7 +534,12 @@ impl UiActionGraphEditorState {
 
     /// Parses and validates a `.aeuiaction` JSON document without clobbering state on error.
     pub fn load_json(&mut self, json: &str) -> Result<(), UiActionGraphError> {
-        let loaded = UiActionGraphAsset::from_json(json)?;
+        let upgraded = ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+            json,
+            Some(ae_plugin_api::UiAssetKind::ActionGraph),
+        )
+        .unwrap_or_else(|_| json.to_owned());
+        let loaded = UiActionGraphAsset::from_json(&upgraded)?;
         self.selected_rule_idx = (!loaded.rules.is_empty()).then_some(0);
         self.selected_action_idx = loaded
             .rules
