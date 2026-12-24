@@ -249,39 +249,7 @@ pub fn to_stylus_input_state(touch: &winit::event::Touch) -> ae_ui::core::Stylus
     StylusInputState::sanitized(kind, pressure, 0.0, 0.0, 0.0)
 }
 
-/// Resolves a [`ae_ui::core::UiCustomCursorSpec`] into a native OS [`winit::window::CursorIcon`]
-/// plus an optional custom texture cursor slot ID when `shape` is [`ae_ui::core::UiCursorShape::Custom`].
-#[must_use]
-pub const fn resolve_runtime_cursor_icon(
-    spec: &ae_ui::core::UiCustomCursorSpec,
-) -> (winit::window::CursorIcon, Option<u64>) {
-    let icon = map_ui_cursor_icon(spec.shape);
-    let custom_slot = match spec.shape {
-        ae_ui::core::UiCursorShape::Custom(slot_id) => Some(slot_id),
-        _ => None,
-    };
-    (icon, custom_slot)
-}
-
-/// Maps a [`ae_ui::core::UiCursorShape`] descriptor onto a native `winit::window::CursorIcon`.
-#[inline]
-#[must_use]
-pub const fn map_ui_cursor_icon(shape: ae_ui::core::UiCursorShape) -> winit::window::CursorIcon {
-    use ae_ui::core::UiCursorShape;
-    use winit::window::CursorIcon;
-    match shape {
-        UiCursorShape::Default | UiCursorShape::Custom(_) => CursorIcon::Default,
-        UiCursorShape::Pointer => CursorIcon::Pointer,
-        UiCursorShape::Text => CursorIcon::Text,
-        UiCursorShape::ResizeHorizontal => CursorIcon::EwResize,
-        UiCursorShape::ResizeVertical => CursorIcon::NsResize,
-        UiCursorShape::ResizeDiagonal => CursorIcon::NwseResize,
-        UiCursorShape::Grab => CursorIcon::Grab,
-        UiCursorShape::Grabbing => CursorIcon::Grabbing,
-        UiCursorShape::Crosshair => CursorIcon::Crosshair,
-        UiCursorShape::NotAllowed => CursorIcon::NotAllowed,
-    }
-}
+pub use ae_app::ui_cursor::{map_ui_cursor_icon, resolve_runtime_cursor_icon};
 
 #[cfg(test)]
 mod tests {

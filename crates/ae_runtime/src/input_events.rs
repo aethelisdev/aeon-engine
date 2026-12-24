@@ -195,18 +195,18 @@ impl RuntimeSession {
             .hud_overlay
             .unified_ui()
             .effective_cursor_spec(&self.core.world);
-        let (icon, custom_slot) = resolve_runtime_cursor_icon(&cursor_spec);
-        if let Some(slot_id) = custom_slot {
-            self.active_custom_cursor_slot = Some(slot_id);
-        } else {
-            self.active_custom_cursor_slot = None;
-        }
+        let (_, custom_slot) = resolve_runtime_cursor_icon(&cursor_spec);
+        let custom_cursor = custom_slot.and_then(|slot| self.custom_cursors.get(&slot));
+        let applied_custom =
+            ae_app::ui_cursor::apply_window_cursor(&self.window, &cursor_spec, custom_cursor)
+                .1
+                .filter(|s| *s != 0 && custom_cursor.is_some());
+        self.active_custom_cursor_slot = applied_custom;
         if !self.is_cursor_grabbed {
             let show_os = self.sim.ui_runtime.interaction.cursor_visible()
-                && !self.active_custom_cursor_slot.is_some_and(|s| s != 0);
+                && !custom_slot.is_some_and(|s| s != 0 && custom_cursor.is_none());
             self.window.set_cursor_visible(show_os);
         }
-        self.window.set_cursor(icon);
         self.core.input.process_cursor_moved(x, y);
     }
 

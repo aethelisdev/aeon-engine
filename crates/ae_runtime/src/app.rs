@@ -46,6 +46,7 @@ pub struct RuntimeSession {
     pub(crate) is_cursor_grabbed: bool,
     pub(crate) last_cursor_pos: (f64, f64),
     pub(crate) active_custom_cursor_slot: Option<u64>,
+    pub(crate) custom_cursors: std::collections::HashMap<u64, winit::window::CustomCursor>,
     should_exit: bool,
 }
 
@@ -218,6 +219,7 @@ impl RuntimeSession {
             is_cursor_grabbed: false,
             last_cursor_pos: (0.0, 0.0),
             active_custom_cursor_slot: None,
+            custom_cursors: std::collections::HashMap::new(),
             should_exit: false,
         })
     }
