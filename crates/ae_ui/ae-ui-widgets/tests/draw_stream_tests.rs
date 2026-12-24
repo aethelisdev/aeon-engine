@@ -196,6 +196,7 @@ fn draw_stream_evaluates_button_states_controls_and_glyph_reduce_motion() {
             pseudo_localization: false,
             image_extents: None,
             icon_textures: None,
+            action_icon_textures: None,
             particle_pools: None,
             max_particles_budget: 1024,
             ime_preedit: None,
