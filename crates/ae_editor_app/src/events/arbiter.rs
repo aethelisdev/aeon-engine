@@ -523,6 +523,7 @@ impl InputArbiter {
 impl EditorSession {
     /// Dispatches and arbitrates incoming window events via [`InputArbiter`].
     pub fn process_window_event(&mut self, event: &WindowEvent) {
+        self.screen_reader.process_event(&self.window.window, event);
         let mut arbiter = std::mem::take(&mut self.window.input_arbiter);
         arbiter.dispatch(self, event);
         self.window.input_arbiter = arbiter;

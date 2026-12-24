@@ -339,11 +339,21 @@ impl EditorSession {
             .unwrap_or(ae_ui::core::UiAccessibilitySettings::DEFAULT);
         self.sim.ui_runtime.reduce_motion = a11y_settings.reduce_motion;
         self.sim.ui_runtime.pseudo_localization = a11y_settings.pseudo_localization;
-        let _ = self.ui_a11y.sync_into_pass(a11y_settings, runtime_ui_pass);
+        let _ = self
+            .ui_a11y
+            .sync_into_pass(a11y_settings, runtime_ui_pass, &mut self.os_tts);
         if let Some(update) = self.ui_a11y.take_tree_update() {
             self.screen_reader.update_if_active(update);
         }
-        let _ = runtime_ui_pass.flush_live_regions_to_tts(&mut self.os_tts);
+        let a11y_actions = self.screen_reader.drain_actions();
+        if self.window.mode == EngineMode::Play && !a11y_actions.is_empty() {
+            let _ = ae_app::apply_a11y_action_requests(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                runtime_ui_pass,
+                &a11y_actions,
+            );
+        }
         ae_app::simulation_host::ui::sync_layer_stack_bidirectional(
             &mut self.core.world,
             &mut self.sim.ui_runtime,
