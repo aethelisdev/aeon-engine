@@ -23,8 +23,8 @@ use crate::animation::UiTextAnimator;
 use crate::style::UiInteractionState;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    EntityGuid, UiCanvas, UiCanvasGroup, UiElement, UiFilterOp, UiFilterStack, UiGradient, UiMask,
-    UiMaskShape, UiRenderTransform,
+    EntityGuid, UiCanvas, UiCanvasGroup, UiElement, UiFilterOp, UiFilterStack, UiGradient,
+    UiLayerBlendMeta, UiMask, UiMaskShape, UiRenderTransform,
 };
 use ae_ui_core::contract::UiResolvedWidgetStyle;
 use ae_ui_core::layout_solver::{SolvedCanvasLayout, SolvedNodeLayout};
@@ -222,6 +222,10 @@ fn emit_node_subtree(
     let isolated_group = world
         .get_copied::<UiCanvasGroup>(node.entity)
         .is_ok_and(|g| g.isolated_layer);
+    let blend_mode = world
+        .get_copied::<UiLayerBlendMeta>(node.entity)
+        .map_or(*b"norm", |meta| meta.blend_mode);
+    let has_custom_blend = blend_mode != *b"norm";
     let filters = canonicalized_filters(world, node.entity);
     let mask = world.get_copied::<UiMask>(node.entity).ok();
     let soft_mask = mask.is_some_and(|m| {
@@ -233,7 +237,7 @@ fn emit_node_subtree(
             }
         )
     });
-    let isolated = isolated_group || !filters.is_empty() || soft_mask;
+    let isolated = isolated_group || !filters.is_empty() || soft_mask || has_custom_blend;
     let pushed_layer = isolated || !is_identity_render_transform(node.render_transform);
     let emitted_layer_alpha = if isolated { relative_alpha } else { 1.0 };
     if pushed_layer {
@@ -245,6 +249,7 @@ fn emit_node_subtree(
             bounds: canonicalize_rect(node.rect),
             transform: canonicalize_render_transform(node.render_transform),
             filters,
+            blend_mode,
         });
     }
 

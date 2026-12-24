@@ -273,7 +273,14 @@ pub struct ResolvedUiTextRun {
 }
 
 /// Single ordered instruction inside a [`ResolvedUiDrawStream`].
-///
+fn default_normal_blend_mode() -> [u8; 4] {
+    *b"norm"
+}
+
+fn is_normal_blend_mode(mode: &[u8; 4]) -> bool {
+    *mode == *b"norm"
+}
+
 /// Quads, triangles, text runs, layer compositing scopes, and clip boundaries share a single
 /// sequential command stream so Z-order and clipping remain unified across text and geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -296,6 +303,12 @@ pub enum ResolvedUiDrawItem {
         /// Ordered post-process filter operations evaluated when compositing this layer.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         filters: Vec<UiFilterOp>,
+        /// 4-byte ASCII layer blend mode tag (`b"norm"`, `b"mul "`, `b"scrn"`, `b"add "`).
+        #[serde(
+            default = "default_normal_blend_mode",
+            skip_serializing_if = "is_normal_blend_mode"
+        )]
+        blend_mode: [u8; 4],
     },
     /// Pops the matching [`Self::PushLayer`] scope.
     PopLayer,
