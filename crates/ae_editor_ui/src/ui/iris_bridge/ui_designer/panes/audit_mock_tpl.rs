@@ -142,6 +142,15 @@ fn find_matching_template<'a>(
         .find(|entry| entry.asset.asset_guid == link.template_asset)
 }
 
+fn resolve_override_component(asset: &ae_ui::reactive::UiTemplateAsset) -> &str {
+    asset
+        .nodes
+        .iter()
+        .find(|n| n.guid == asset.root_node_guid)
+        .and_then(|n| n.components.keys().next().map(String::as_str))
+        .unwrap_or("UiText")
+}
+
 fn apply_override_commit(
     entity: ae_ecs::Entity,
     template: &ae_uidesign::UiTemplateCatalogEntry,
@@ -159,7 +168,7 @@ fn apply_override_commit(
             &template.asset,
             &mut updated,
             template.asset.root_node_guid,
-            "UiText",
+            resolve_override_component(&template.asset),
             prop_name.trim(),
             &UiPropertyValue::Text(prop_val.to_string()),
         )

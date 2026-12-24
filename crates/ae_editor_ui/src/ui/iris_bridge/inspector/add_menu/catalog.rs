@@ -58,6 +58,18 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"UiCheckbox" => CascadingMenuIcon::Text("☑️"),
         b"UiTextInput" => CascadingMenuIcon::Text("📝"),
         b"UiLayoutGroup" => CascadingMenuIcon::Text("🗂️"),
+        b"UiCanvas" => CascadingMenuIcon::Text("🖼️"),
+        b"UiCanvasGroup" => CascadingMenuIcon::Text("📁"),
+        b"UiSafeArea" => CascadingMenuIcon::Text("📱"),
+        b"UiWorldAnchor" => CascadingMenuIcon::Text("📍"),
+        b"UiPadding" => CascadingMenuIcon::Text("⬜"),
+        b"UiSizeConstraint" => CascadingMenuIcon::Text("📏"),
+        b"UiAspectRatio" => CascadingMenuIcon::Text("📐"),
+        b"UiRelayoutBoundary" => CascadingMenuIcon::Text("🧱"),
+        b"UiRenderTransform" => CascadingMenuIcon::Text("🔄"),
+        b"UiDirtyFlags" => CascadingMenuIcon::Text("🚩"),
+        b"UiPrefabInstanceLink" => CascadingMenuIcon::Text("🔗"),
+        b"UiSlot" => CascadingMenuIcon::Text("📦"),
         _ => CascadingMenuIcon::Text("🧩"),
     }
 }

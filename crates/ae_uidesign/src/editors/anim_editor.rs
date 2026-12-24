@@ -638,17 +638,27 @@ impl UiAnimEditorState {
         f(&mut self.curve_zoom, &mut self.curve_pan, easing, &pts)
     }
 
-    /// Evaluates active `.aeuianim` tracks at [`Self::scrub_time_sec`] and applies sampled values
-    /// onto matching persistent [`EntityGuid`] targets inside `world`.
-    pub fn apply_preview_to_world(&self, world: &mut World) -> usize {
-        let registry = UiWidgetRegistry::new();
+    /// Evaluates active `.aeuianim` tracks at [`Self::scrub_time_sec`] using `registry` and
+    /// applies sampled values onto matching persistent [`EntityGuid`] targets inside `world`.
+    pub fn apply_preview_to_world_with_registry(
+        &self,
+        world: &mut World,
+        registry: &UiWidgetRegistry,
+    ) -> usize {
         apply_tracks_to_world(
             &self.clip.tracks,
             self.scrub_time_sec,
             world,
-            &registry,
+            registry,
             None,
         )
+    }
+
+    /// Evaluates active `.aeuianim` tracks at [`Self::scrub_time_sec`] and applies sampled values
+    /// onto matching persistent [`EntityGuid`] targets inside `world`.
+    pub fn apply_preview_to_world(&self, world: &mut World) -> usize {
+        let registry = UiWidgetRegistry::new();
+        self.apply_preview_to_world_with_registry(world, &registry)
     }
 
     /// Serializes the active clip into canonical `.aeuianim` pretty JSON.
