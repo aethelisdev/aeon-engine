@@ -302,6 +302,55 @@ pub fn encode_bc7_rgba8(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>,
     Ok(output)
 }
 
+/// Decodes a tightly packed buffer of `16`-byte BC7 Mode 6 blocks into RGBA8 (`width * height * 4`
+/// bytes) using [`decode_bc7_rgba8_block`].
+pub fn decode_bc7_rgba8(width: u32, height: u32, blocks: &[u8]) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 {
+        return Err("Cannot BC7-decode a zero-sized texture".to_owned());
+    }
+    let blocks_x = width.div_ceil(4);
+    let blocks_y = height.div_ceil(4);
+    let expected = (blocks_x as usize)
+        .checked_mul(blocks_y as usize)
+        .and_then(|b| b.checked_mul(16))
+        .ok_or_else(|| "BC7 input buffer size overflow".to_owned())?;
+    if blocks.len() < expected {
+        return Err(format!(
+            "BC7 input too small for {width}x{height} decode: got {}, expected {expected}",
+            blocks.len()
+        ));
+    }
+    let out_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|p| p.checked_mul(4))
+        .ok_or_else(|| "RGBA output buffer size overflow".to_owned())?;
+    let mut out = vec![0u8; out_len];
+    for by in 0..blocks_y {
+        for bx in 0..blocks_x {
+            let src = ((by * blocks_x + bx) as usize) * 16;
+            let mut block = [0u8; 16];
+            block.copy_from_slice(&blocks[src..src + 16]);
+            let decoded = decode_bc7_rgba8_block(&block);
+            for ly in 0..4u32 {
+                let py = by * 4 + ly;
+                if py >= height {
+                    break;
+                }
+                for lx in 0..4u32 {
+                    let px = bx * 4 + lx;
+                    if px >= width {
+                        break;
+                    }
+                    let dst = ((py * width + px) as usize) * 4;
+                    let col = decoded[(ly * 4 + lx) as usize];
+                    out[dst..dst + 4].copy_from_slice(&col);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

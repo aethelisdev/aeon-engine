@@ -176,36 +176,60 @@ fn compress_mipmaps_etc2(cpu: &CpuTextureData) -> Option<Vec<CookedMipLevel>> {
     Some(out)
 }
 
-/// Reconstructs uncompressed [`CpuTextureData`] from an uncompressed [`CookedTexture`].
+/// Reconstructs uncompressed [`CpuTextureData`] from a [`CookedTexture`] (`Rgba8*` or `Bc7`).
 ///
 /// # Errors
 /// Returns an error string when dimensions exceed [`MAX_TEXTURE_DIMENSION`], mipmaps are missing,
-/// or the cooked payload uses block compression (`Bc7`/`Astc4x4`/`Etc2`) that belongs directly on GPU.
+/// BC7 block decoding fails, or the cooked payload uses unimplemented block compression (`Astc4x4`/`Etc2`).
 pub fn cooked_to_cpu_texture(
     cooked: &CookedTexture,
     label: &str,
 ) -> Result<CpuTextureData, String> {
-    if cooked.format.is_block_compressed() {
-        return Err(format!(
-            "[ERROR] Cooked texture '{label}' uses GPU block format {:?}; upload via GPU cooked path",
-            cooked.format
-        ));
-    }
     if cooked.width > MAX_TEXTURE_DIMENSION || cooked.height > MAX_TEXTURE_DIMENSION {
         return Err(format!(
             "[ERROR] Cooked texture dimensions {}x{} exceed limit {}x{}",
             cooked.width, cooked.height, MAX_TEXTURE_DIMENSION, MAX_TEXTURE_DIMENSION
         ));
     }
-    let base_mip = cooked
-        .mipmaps
-        .first()
-        .ok_or_else(|| format!("[ERROR] Cooked texture '{label}' contains 0 mipmap levels"))?;
     let color_space = if cooked.is_srgb || cooked.format == CookedTextureFormat::Rgba8Srgb {
         ColorSpace::Srgb
     } else {
         ColorSpace::Linear
     };
+    if cooked.format == CookedTextureFormat::Bc7 {
+        let base_mip = cooked
+            .mipmaps
+            .first()
+            .ok_or_else(|| format!("[ERROR] Cooked texture '{label}' contains 0 mipmap levels"))?;
+        let base_rgba = crate::bc7::decode_bc7_rgba8(
+            base_mip.width,
+            base_mip.height,
+            base_mip.data.as_bytes(),
+        )?;
+        let mut cpu =
+            CpuTextureData::new(cooked.width, cooked.height, base_rgba, color_space, label);
+        let mut mips = Vec::with_capacity(cooked.mipmaps.len());
+        for m in &cooked.mipmaps {
+            let decoded = crate::bc7::decode_bc7_rgba8(m.width, m.height, m.data.as_bytes())?;
+            mips.push(CpuMipmapLevel {
+                width: m.width,
+                height: m.height,
+                bytes: decoded,
+            });
+        }
+        cpu.mipmaps = mips;
+        return Ok(cpu);
+    }
+    if cooked.format.is_block_compressed() {
+        return Err(format!(
+            "[ERROR] Cooked texture '{label}' uses GPU block format {:?}; upload via GPU cooked path",
+            cooked.format
+        ));
+    }
+    let base_mip = cooked
+        .mipmaps
+        .first()
+        .ok_or_else(|| format!("[ERROR] Cooked texture '{label}' contains 0 mipmap levels"))?;
     let mut cpu = CpuTextureData::new(
         cooked.width,
         cooked.height,
@@ -306,5 +330,23 @@ mod vfs_tests {
         )
         .expect("load cooked by guid");
         assert_eq!(from_cooked_guid.bytes, from_cooked.bytes);
+
+        let solid_4x4 = vec![180u8; 4 * 4 * 4];
+        let bc7_bytes = crate::bc7::encode_bc7_rgba8(4, 4, &solid_4x4).expect("bc7 encode");
+        let bc7_cooked = CookedTexture {
+            width: 4,
+            height: 4,
+            format: CookedTextureFormat::Bc7,
+            profile: TargetTextureProfile::Desktop,
+            is_srgb: true,
+            mipmaps: vec![CookedMipLevel {
+                width: 4,
+                height: 4,
+                data: AlignedBuffer::from_slice(&bc7_bytes),
+            }],
+        };
+        let decoded_bc7 = cooked_to_cpu_texture(&bc7_cooked, "bc7_roundtrip").expect("decode bc7");
+        assert_eq!(decoded_bc7.width, 4);
+        assert!(decoded_bc7.bytes[0].abs_diff(180) <= 2);
     }
 }
