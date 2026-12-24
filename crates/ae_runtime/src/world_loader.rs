@@ -104,6 +104,34 @@ impl RuntimeLaunchArgs {
     }
 }
 
+/// Loads CPU alpha hit masks and optional `Config/locale_overrides.json` from `sim.streaming`.
+pub fn load_runtime_ui_vfs_metadata(
+    hud_overlay: &mut ae_ui::RuntimeHudOverlay,
+    sim: &mut ae_app::SimulationHost,
+) {
+    let Some(vfs) = sim.streaming.as_ref().map(|s| Arc::clone(s.vfs())) else {
+        return;
+    };
+    let mask_report = ae_app::load_hit_masks_from_vfs(
+        vfs.as_ref(),
+        hud_overlay.unified_ui_mut().alpha_masks_mut(),
+    );
+    if mask_report.loaded > 0 || mask_report.failed > 0 {
+        log::info!(
+            "Loaded {} CPU alpha hit mask(s) from VFS ({} failed)",
+            mask_report.loaded,
+            mask_report.failed
+        );
+    }
+    let ov_count = ae_app::load_locale_asset_overrides_from_vfs(
+        vfs.as_ref(),
+        sim.ui_runtime.localization.asset_overrides_mut(),
+    );
+    if ov_count > 0 {
+        log::info!("Loaded {ov_count} locale asset override(s) from VFS");
+    }
+}
+
 /// Metadata returned once a runtime world finishes booting from VFS.
 #[derive(Debug, Clone)]
 pub struct LoadedRuntimeWorld {

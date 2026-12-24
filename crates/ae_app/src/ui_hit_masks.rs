@@ -110,6 +110,58 @@ pub fn resolve_sprite_texture_size(
     resolve_sprite_texture_view_and_size(sprite_id, asset_manager, vfs).map(|(_, size)| size)
 }
 
+/// Default VFS path storing serialized BCP-47 [`LocaleAssetOverrideTable`] entries.
+pub const LOCALE_OVERRIDES_VIRTUAL_PATH: &str = "Config/locale_overrides.json";
+
+/// Loads optional `Config/locale_overrides.json` from `vfs` into `table`.
+///
+/// Returns the number of loaded override entries (`0` when absent or malformed).
+pub fn load_locale_asset_overrides_from_vfs(
+    vfs: &dyn VfsProvider,
+    table: &mut ae_ui::reactive::localization::LocaleAssetOverrideTable,
+) -> usize {
+    let Ok(raw) = vfs.read_bytes(LOCALE_OVERRIDES_VIRTUAL_PATH) else {
+        return 0;
+    };
+    let Ok(text) = std::str::from_utf8(&raw) else {
+        log::warn!("Ignoring non-UTF8 {LOCALE_OVERRIDES_VIRTUAL_PATH}");
+        return 0;
+    };
+    match ae_ui::reactive::localization::LocaleAssetOverrideTable::from_json_str(text) {
+        Ok(loaded) => {
+            let count = loaded.overrides.len();
+            *table = loaded;
+            count
+        }
+        Err(err) => {
+            log::warn!("Ignoring invalid {LOCALE_OVERRIDES_VIRTUAL_PATH}: {err}");
+            0
+        }
+    }
+}
+
+/// Resolves the localized sprite ID matching `base_sprite_id` under `localization`'s active locale.
+#[cfg(feature = "rendering")]
+#[must_use]
+pub fn resolve_localized_sprite_id(
+    base_sprite_id: u64,
+    asset_manager: &ae_renderer::asset::AssetManager,
+    vfs: Option<&dyn VfsProvider>,
+    localization: &ae_ui::reactive::UiLocalizationManager,
+) -> u64 {
+    if localization.asset_overrides().is_empty() {
+        return base_sprite_id;
+    }
+    for path in asset_manager.texture_path_map.keys() {
+        let base_guid = texture_guid_for_path(path, vfs);
+        if base_guid.as_u128() as u64 == base_sprite_id {
+            let resolved = localization.resolve_localized_asset_guid(base_guid);
+            return resolved.as_u128() as u64;
+        }
+    }
+    base_sprite_id
+}
+
 /// Registers loaded `AssetManager` textures onto `ui_pass` (`register_texture_view` +
 /// `register_sprite_asset_guid`) so `UiImage::sprite_id` values derived from texture [`AssetGuid`]
 /// render directly and match preloaded offline `.hitmask` blobs.
@@ -226,5 +278,49 @@ mod tests {
             load_single_hit_mask_from_vfs(&vfs, "Content/UI/missing.png", &mut registry),
             None
         );
+    }
+
+    #[test]
+    fn loads_locale_asset_overrides_from_vfs_and_rejects_corrupt_json() {
+        let base = AssetGuid::from_raw(0x1111);
+        let tr = AssetGuid::from_raw(0x2222);
+        let mut src = ae_ui::reactive::localization::LocaleAssetOverrideTable::new();
+        assert!(src.insert(base, "tr-TR", tr));
+        let json = src.to_pretty_json().expect("serialize overrides");
+
+        let mut builder = PakBuilder::new();
+        builder.add_asset(
+            LOCALE_OVERRIDES_VIRTUAL_PATH,
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            json.into_bytes(),
+        );
+        let vfs =
+            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
+        let mut mgr = ae_ui::reactive::UiLocalizationManager::new("tr-TR");
+        assert_eq!(
+            load_locale_asset_overrides_from_vfs(&vfs, mgr.asset_overrides_mut()),
+            1
+        );
+        assert_eq!(mgr.resolve_localized_asset_guid(base), tr);
+        mgr.set_active_locale("en-US").expect("locale");
+        assert_eq!(mgr.resolve_localized_asset_guid(base), base);
+
+        // Negative case: invalid JSON leaves existing override table untouched.
+        let mut bad_builder = PakBuilder::new();
+        bad_builder.add_asset(
+            LOCALE_OVERRIDES_VIRTUAL_PATH,
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            b"{invalid".to_vec(),
+        );
+        let bad_vfs =
+            PakMemoryVfsProvider::from_bytes(bad_builder.build_to_vec().expect("bad pak"))
+                .expect("bad vfs");
+        assert_eq!(
+            load_locale_asset_overrides_from_vfs(&bad_vfs, mgr.asset_overrides_mut()),
+            0
+        );
+        assert_eq!(mgr.asset_overrides().overrides.len(), 1);
     }
 }

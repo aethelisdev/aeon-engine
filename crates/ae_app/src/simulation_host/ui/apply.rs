@@ -458,6 +458,48 @@ fn apply_set_locale(world: &mut World, runtime: &mut UiRuntimeState, locale_code
             &runtime.widget_registry,
             Some(&mut runtime.dirty_tracker),
         );
+        if !runtime.localization.asset_overrides().is_empty() {
+            let mut img_ents: Vec<Entity> = world
+                .query::<(Entity, &ae_plugin_api::UiImage)>()
+                .iter()
+                .map(|(e, _)| e)
+                .collect();
+            img_ents.sort_by_key(|e| e.to_bits().get());
+            for ent in img_ents {
+                let mut changed = false;
+                let _ = world.mutate::<ae_plugin_api::UiImage, _>(ent, |img| {
+                    let Some(cur_id) = img.sprite_id else {
+                        return;
+                    };
+                    for entry in &runtime.localization.asset_overrides().overrides {
+                        let base_id = entry.base_asset.as_u128() as u64;
+                        let ov_id = entry.override_asset.as_u128() as u64;
+                        if cur_id == base_id || cur_id == ov_id {
+                            let target = runtime
+                                .localization
+                                .resolve_localized_asset_guid(entry.base_asset)
+                                .as_u128() as u64;
+                            if cur_id != target {
+                                img.sprite_id = Some(target);
+                                changed = true;
+                            }
+                            break;
+                        }
+                    }
+                });
+                if changed {
+                    let _ = runtime.dirty_tracker.mark_dirty(
+                        world,
+                        ent,
+                        UiDirtyFlags {
+                            paint_dirty: true,
+                            ..Default::default()
+                        },
+                        DirtyReason::StyleChanged,
+                    );
+                }
+            }
+        }
     }
 }
 
