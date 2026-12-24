@@ -13,10 +13,12 @@ use crate::ui_hit_masks::{
     load_static_ui_atlas_manifest_from_vfs,
 };
 use ae_ecs::World;
+use ae_plugin_api::UiAssetKind;
 use ae_ui::core::bake::{FontSubsetSpec, UiAtlasManifest};
 use ae_ui::core::layout_solver::resolve_primary_canvas_direction;
 use ae_ui::reactive::{
-    UiAnimClipAsset, UiLocaleAsset, UiStyleSheetAsset, UiTemplateAsset, UiThemeAsset,
+    UiAnimClipAsset, UiAssetMigrator, UiLocaleAsset, UiStyleSheetAsset, UiTemplateAsset,
+    UiThemeAsset,
 };
 use ae_world::{VfsProvider, asset_guid_from_virtual_path};
 use std::collections::BTreeMap;
@@ -62,6 +64,28 @@ pub struct RuntimeUiAssetMeta {
     pub last_binding_eval_us: f64,
     /// Fingerprint of the most recent interaction `(hovered, pressed, focused)` tuple.
     pub last_interaction_cascade_bits: [u64; 3],
+    /// Byte sizes of VFS UI assets indexed by [`ae_plugin_api::AssetGuid`] for preload VRAM budgets.
+    pub vfs_asset_byte_sizes: BTreeMap<ae_plugin_api::AssetGuid, u64>,
+    /// Last emitted `UiVirtualListSubtree::bound_item_indices` per list for `VirtualListBindItem`.
+    pub virtual_list_slot_bindings: BTreeMap<ae_ecs::Entity, Vec<Option<usize>>>,
+}
+
+impl RuntimeUiAssetMeta {
+    /// Returns total summed byte size across all currently preloaded screen asset GUIDs.
+    #[must_use]
+    pub fn total_preloaded_bytes(&self) -> u64 {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut total = 0u64;
+        for guids in self.preloaded_screens.values() {
+            for guid in guids {
+                if seen.insert(*guid) {
+                    total = total
+                        .saturating_add(self.vfs_asset_byte_sizes.get(guid).copied().unwrap_or(0));
+                }
+            }
+        }
+        total
+    }
 }
 
 /// Summary emitted by [`load_runtime_ui_vfs_bundle`].
@@ -89,6 +113,15 @@ fn read_utf8(vfs: &dyn VfsProvider, path: &str) -> Option<String> {
     String::from_utf8(raw).ok()
 }
 
+fn read_migrated_utf8(
+    vfs: &dyn VfsProvider,
+    path: &str,
+    expected_kind: Option<UiAssetKind>,
+) -> Option<String> {
+    let text = read_utf8(vfs, path)?;
+    UiAssetMigrator::upgrade_json_str_if_header_present(&text, expected_kind).ok()
+}
+
 /// Loads all declarative UI assets, manifests, overrides, and WASM widgets from `vfs` into
 /// `runtime` and `world`, applying cascade styles, localization strings, and asset overrides.
 pub fn load_runtime_ui_vfs_bundle(
@@ -101,32 +134,41 @@ pub fn load_runtime_ui_vfs_bundle(
     entries.sort();
 
     for entry in entries {
+        if let Ok(raw) = vfs.read_bytes(&entry) {
+            let guid = vfs
+                .entry_guid(&entry)
+                .unwrap_or_else(|| asset_guid_from_virtual_path(&entry));
+            runtime
+                .assets_meta
+                .vfs_asset_byte_sizes
+                .insert(guid, raw.len() as u64);
+        }
         if entry.ends_with(".aeuitheme")
-            && let Some(text) = read_utf8(vfs, &entry)
+            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Theme))
             && let Ok(theme) = UiThemeAsset::from_json_str(&text)
         {
             runtime.themes.insert(theme.theme_id.clone(), theme);
             report.themes += 1;
         } else if entry.ends_with(".aeuistyle")
-            && let Some(text) = read_utf8(vfs, &entry)
+            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Style))
             && let Ok(sheet) = UiStyleSheetAsset::from_json_str(&text)
             && runtime.style_engine.upsert_stylesheet(sheet).is_ok()
         {
             report.stylesheets += 1;
         } else if entry.ends_with(".aeuiloc")
-            && let Some(text) = read_utf8(vfs, &entry)
+            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Localization))
             && let Ok(table) = UiLocaleAsset::from_json_str(&text)
             && runtime.localization.upsert_table(table).is_ok()
         {
             report.locales += 1;
         } else if entry.ends_with(".aeuitemplate")
-            && let Some(text) = read_utf8(vfs, &entry)
+            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Template))
             && let Ok(tpl) = UiTemplateAsset::from_json_str(&text)
         {
             runtime.register_template(tpl);
             report.templates += 1;
         } else if entry.ends_with(".aeuianim")
-            && let Some(text) = read_utf8(vfs, &entry)
+            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Animation))
             && let Ok(clip) = UiAnimClipAsset::from_json_str(&text)
         {
             runtime.anim_clips.insert(clip.name.clone(), clip);
@@ -367,5 +409,92 @@ mod tests {
         assert!(a11y_cfg.dyslexia_profile.enabled);
         assert!(a11y_cfg.switch_access_enabled);
         assert!((world.get_cloned::<UiText>(lbl).expect("txt").font_size - 24.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn vfs_bundle_migrates_v1_ui_assets_tracks_preload_bytes_and_rejects_malformed_json() {
+        use ae_plugin_api::{UiAssetKind, UiCanvas};
+        use ae_ui::flow::UiScreenLifecycleEvent;
+        use ae_world::{AssetKind, PakBuilder, PakCodec, PakMemoryVfsProvider};
+
+        let mut theme_src = UiThemeAsset::dark_default();
+        theme_src.theme_id = "legacy_dark".to_owned();
+        let v1_theme = theme_src.to_pretty_json().expect("theme json").replacen(
+            "\"format_version\": 2",
+            "\"format_version\": 1",
+            1,
+        );
+        let v1_template = r#"{
+            "header": { "format_version": 1, "kind": "Template", "asset_guid": 22 },
+            "asset_guid": 22,
+            "name": "MigratedBtn",
+            "nodes": [],
+            "variant_axes": [],
+            "exposed_props": []
+        }"#;
+        let malformed_theme = r#"{ "header": { "format_version": 999, "kind": "Theme" } }"#;
+
+        let mut builder = PakBuilder::new();
+        builder.add_asset(
+            "Content/ui/legacy.aeuitheme",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            v1_theme.as_bytes().to_vec(),
+        );
+        builder.add_asset(
+            "Content/ui/migrated_btn.aeuitemplate",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            v1_template.as_bytes().to_vec(),
+        );
+        builder.add_asset(
+            "Content/ui/bad_future.aeuitheme",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            malformed_theme.as_bytes().to_vec(),
+        );
+        let tex_guid = AssetGuid::from_raw(0xABCD);
+        builder.add_asset_with_guid(
+            tex_guid,
+            "Content/ui/preload_panel.png",
+            AssetKind::Texture,
+            PakCodec::Raw,
+            vec![7u8; 512],
+        );
+
+        let vfs =
+            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
+        let mut world = World::new();
+        let _canvas = world.spawn((UiCanvas::default(),));
+        let mut runtime = UiRuntimeState::new();
+        let report = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
+
+        assert_eq!(report.themes, 1);
+        assert!(runtime.themes.contains_key("legacy_dark"));
+        assert!(
+            UiAssetMigrator::upgrade_json_str_if_header_present(
+                malformed_theme,
+                Some(UiAssetKind::Theme),
+            )
+            .is_err()
+        );
+        assert_eq!(runtime.assets_meta.total_preloaded_bytes(), 0);
+        runtime.push_screen_lifecycle_events(
+            &world,
+            vec![UiScreenLifecycleEvent::PreloadRequested {
+                screen_id: "inventory".to_owned(),
+                assets: vec![tex_guid, tex_guid],
+            }],
+        );
+        // Shared duplicate GUID in preload list counts once cleanly (512 bytes).
+        assert_eq!(runtime.assets_meta.total_preloaded_bytes(), 512);
+        runtime.push_screen_lifecycle_events(
+            &world,
+            vec![UiScreenLifecycleEvent::UnloadRequested {
+                screen_id: "inventory".to_owned(),
+                assets: vec![tex_guid],
+            }],
+        );
+        assert_eq!(runtime.assets_meta.total_preloaded_bytes(), 0);
     }
 }

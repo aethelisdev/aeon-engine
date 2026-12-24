@@ -31,6 +31,10 @@ pub mod snapshot;
 /// Sandboxed composable WASM widget registry host with atomic hot-reload.
 #[cfg(all(feature = "ui", feature = "script-wasmi"))]
 pub mod wasm_widgets;
+/// Live DOM pointer/hover routing, atomic & composite widget activation, wheel scrolling,
+/// `UiActionRouter` + `HoldToConfirm` stepping, preload VRAM, and `UiScriptEvent` emission.
+#[cfg(feature = "ui")]
+pub mod widget_dispatch;
 /// Application-level `#[derive(UiWidget)]` widget registrations.
 #[cfg(feature = "ui")]
 pub mod widgets;
@@ -44,11 +48,11 @@ pub mod widgets;
 ))]
 mod parity_tests;
 
+#[cfg(feature = "scripting")]
+pub use apply::apply_ui_commands;
 pub use apply::{
     apply_locale_asset_overrides_to_world, sync_all_players_focus, sync_layer_stack_bidirectional,
 };
-#[cfg(feature = "scripting")]
-pub use apply::{apply_ui_commands, dispatch_ui_pointer_action, dispatch_ui_trigger_event};
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use bridge::UiScriptBridge;
 #[cfg(feature = "ui")]
@@ -71,6 +75,13 @@ pub use wasm_widgets::{
     WasmPatchContext, WasmWidgetInstanceNodes, WasmWidgetManifestEntry, WasmWidgetManifestReport,
     WasmWidgetRegistryHost, WasmWidgetReloadReport, apply_template_patch_to_world,
     load_wasm_widgets_from_vfs,
+};
+#[cfg(feature = "ui")]
+pub use widget_dispatch::{
+    activate_widget_entity, adjust_widget_step, apply_mouse_wheel_to_scrollviews,
+    dispatch_ui_pointer_action, dispatch_ui_trigger_event, emit_drag_script_events,
+    emit_virtual_list_bind_script_events, process_pass_ui_events, step_tooltip_hover_all,
+    sync_action_router_and_holds, sync_multiplayer_device_bindings,
 };
 #[cfg(feature = "ui")]
 pub use widgets::{HudBadgeWidget, register_app_widgets};

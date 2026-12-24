@@ -10,11 +10,12 @@ use ae_ecs::World;
 use ae_plugin_api::{UiCanvas, UiLayoutDirection, UiRect};
 #[cfg(feature = "scripting")]
 use ae_scripting::UiScriptEvent;
+use ae_ui::CosmicTextMeasurer;
 use ae_ui::core::dirty::UiDirtyTracker;
 use ae_ui::core::layout_solver::{SolvedCanvasLayout, UiLayoutSolveContext, UiLayoutSolver};
 use ae_ui::core::reflection::UiWidgetRegistry;
 use ae_ui::core::text_edit::UiImeEvent;
-use ae_ui::core::traits::{MonospaceMockTextMeasurer, UiFeedbackQueue};
+use ae_ui::core::traits::UiFeedbackQueue;
 use ae_ui::flow::{
     UiActionGraphExecutor, UiFocusManager, UiLayerStack, UiScreenFlowController,
     UiScreenLifecycleEvent,
@@ -53,8 +54,8 @@ pub struct UiRuntimeState {
     pub layout_dirty: bool,
     /// Taffy-backed UI layout solver.
     pub layout_solver: UiLayoutSolver,
-    /// Default CPU text measurer used when solving headless layouts.
-    pub text_measurer: MonospaceMockTextMeasurer,
+    /// Authoritative CPU text measurer used when solving headless and runtime layouts.
+    pub text_measurer: CosmicTextMeasurer,
     /// Accessibility / preference flag snapping UI timelines and ScreenFlow transitions.
     pub reduce_motion: bool,
     /// Queued audio/haptic cues produced by action rules.
@@ -143,7 +144,7 @@ impl UiRuntimeState {
             layout: SolvedCanvasLayout::default(),
             layout_dirty: true,
             layout_solver: UiLayoutSolver::new(),
-            text_measurer: MonospaceMockTextMeasurer::default(),
+            text_measurer: CosmicTextMeasurer::new(),
             reduce_motion: false,
             feedback_queue: UiFeedbackQueue::default(),
             default_viewport_rect: UiRect::new(0.0, 0.0, 1280.0, 720.0),
@@ -330,7 +331,13 @@ impl UiRuntimeState {
         }
         #[cfg(feature = "scripting")]
         for (ent, trigger) in triggers {
-            super::apply::dispatch_ui_trigger_event(world, self, Some(ent), trigger, None);
+            super::widget_dispatch::dispatch_ui_trigger_event(
+                world,
+                self,
+                Some(ent),
+                trigger,
+                None,
+            );
         }
         #[cfg(not(feature = "scripting"))]
         let _ = triggers;
@@ -351,7 +358,7 @@ impl UiRuntimeState {
         #[cfg(feature = "scripting")]
         {
             let name = format!("shortcut:{action_id}");
-            super::apply::dispatch_ui_trigger_event(
+            super::widget_dispatch::dispatch_ui_trigger_event(
                 world,
                 self,
                 self.focus.focused_entity(ae_ui::flow::LocalPlayerId(0)),
@@ -436,7 +443,7 @@ impl UiRuntimeState {
         #[cfg(feature = "scripting")]
         for screen_id in entered_screens {
             let label = format!("screen_entered:{screen_id}");
-            super::apply::dispatch_ui_trigger_event(
+            super::widget_dispatch::dispatch_ui_trigger_event(
                 world,
                 self,
                 None,
@@ -517,23 +524,24 @@ impl UiRuntimeState {
         {
             let focus_ent = self.focus.focused_entity(ae_ui::flow::LocalPlayerId(0));
             for trigger in self.interaction.drain_gesture_triggers() {
-                super::apply::dispatch_ui_trigger_event(world, self, focus_ent, trigger, None);
+                super::widget_dispatch::dispatch_ui_trigger_event(
+                    world, self, focus_ent, trigger, None,
+                );
             }
         }
+        super::widget_dispatch::emit_drag_script_events(self);
+        super::widget_dispatch::emit_virtual_list_bind_script_events(world, self);
         let b_t0 = std::time::Instant::now();
         let _ = self
             .bindings
             .evaluate(world, &self.widget_registry, Some(&mut self.dirty_tracker));
         self.assets_meta.last_binding_eval_us = b_t0.elapsed().as_secs_f64() * 1_000_000.0;
-        let interaction_bits = [
-            0,
-            0,
-            self.focus
-                .focused_entity(ae_ui::flow::LocalPlayerId(0))
-                .map_or(0, |e| e.to_bits().get()),
-        ];
-        if self.assets_meta.last_interaction_cascade_bits != interaction_bits {
-            self.assets_meta.last_interaction_cascade_bits = interaction_bits;
+        let focused_bits = self
+            .focus
+            .focused_entity(ae_ui::flow::LocalPlayerId(0))
+            .map_or(0, |e| e.to_bits().get());
+        if self.assets_meta.last_interaction_cascade_bits[2] != focused_bits {
+            self.assets_meta.last_interaction_cascade_bits[2] = focused_bits;
             let c_t0 = std::time::Instant::now();
             let dir = ae_ui::core::layout_solver::resolve_primary_canvas_direction(world);
             let _ = self.style_engine.apply_cascade_to_world(
@@ -583,42 +591,45 @@ impl UiRuntimeState {
         world: &World,
         events: Vec<UiScreenLifecycleEvent>,
     ) {
-        #[cfg(not(feature = "scripting"))]
-        let _ = (world, events);
-
+        if events.is_empty() {
+            return;
+        }
         #[cfg(feature = "scripting")]
-        {
-            if events.is_empty() {
-                return;
-            }
-            let mut listeners: Vec<u64> = world
+        let listeners: Vec<u64> = {
+            let mut list: Vec<u64> = world
                 .query::<(ae_ecs::Entity, &ae_plugin_api::ScriptStack)>()
                 .iter()
                 .map(|(e, _)| e.to_bits().get())
                 .collect();
-            listeners.sort_unstable();
-            for ev in events {
-                let (route, entered) = match ev {
-                    UiScreenLifecycleEvent::Activated { screen_id } => (screen_id, true),
-                    UiScreenLifecycleEvent::Deactivated { screen_id } => (screen_id, false),
-                    UiScreenLifecycleEvent::PreloadRequested { screen_id, assets } => {
-                        self.assets_meta.preloaded_screens.insert(screen_id, assets);
-                        continue;
-                    }
-                    UiScreenLifecycleEvent::UnloadRequested { screen_id, .. } => {
-                        self.assets_meta.preloaded_screens.remove(&screen_id);
-                        continue;
-                    }
-                };
-                for &listener_entity_bits in &listeners {
-                    self.pending_script_events
-                        .push(UiScriptEvent::ScreenTransition {
-                            listener_entity_bits,
-                            route: route.clone(),
-                            entered,
-                        });
+            list.sort_unstable();
+            list
+        };
+        #[cfg(not(feature = "scripting"))]
+        let _ = world;
+        for ev in events {
+            let (route, entered) = match ev {
+                UiScreenLifecycleEvent::Activated { screen_id } => (screen_id, true),
+                UiScreenLifecycleEvent::Deactivated { screen_id } => (screen_id, false),
+                UiScreenLifecycleEvent::PreloadRequested { screen_id, assets } => {
+                    self.assets_meta.preloaded_screens.insert(screen_id, assets);
+                    continue;
                 }
+                UiScreenLifecycleEvent::UnloadRequested { screen_id, .. } => {
+                    self.assets_meta.preloaded_screens.remove(&screen_id);
+                    continue;
+                }
+            };
+            #[cfg(feature = "scripting")]
+            for &listener_entity_bits in &listeners {
+                self.pending_script_events
+                    .push(UiScriptEvent::ScreenTransition {
+                        listener_entity_bits,
+                        route: route.clone(),
+                        entered,
+                    });
             }
+            #[cfg(not(feature = "scripting"))]
+            let _ = (route, entered);
         }
     }
 

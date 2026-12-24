@@ -6,21 +6,20 @@
 
 use super::runtime::UiRuntimeState;
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{EntityGuid, UiDirtyFlags, UiElement, UiVirtualList};
+use ae_plugin_api::{UiDirtyFlags, UiElement, UiVirtualList};
 use ae_scripting::{
     MAX_UI_FOCUS_PLAYERS, UiScriptCommand, UiScriptEvent, UiScriptLayerKind, UiScriptValue,
 };
 use ae_ui::core::dirty::DirtyReason;
 use ae_ui::core::reflection::{UiPropWriteOutcome, UiPropertyValue};
 use ae_ui::core::virtual_list::UiVirtualListController;
-use ae_ui::flow::{
-    LocalPlayerId, UiActionEvent, UiActionExecutionContext, UiActionTrigger, UiLayerKind,
-};
+use ae_ui::flow::{LocalPlayerId, UiLayerKind};
 use ae_ui::reactive::animation::UiAnimPlayer;
 use ae_ui::reactive::binding::{UiObservableCollection, UiObservableItem, UiPropertyPath};
 
 /// Propagates outside-click layer/popup dismissals back into authoritative [`UiRuntimeState`]
-/// and `world`, then pushes the updated layer stack snapshot to `pass`.
+/// and `world`, mirrors live `hovered`/`pressed`/`focused` [`UiInteractionState`] onto UI entities,
+/// forwards pending dirty invalidations, and syncs the updated layer stack snapshot to `pass`.
 pub fn sync_layer_stack_bidirectional(
     world: &mut World,
     runtime: &mut UiRuntimeState,
@@ -38,16 +37,87 @@ pub fn sync_layer_stack_bidirectional(
             );
         }
     }
-    if let Some(clicked) = popup_target {
+    if let Some((player_idx, clicked)) = popup_target {
         let _ = ae_ui::widgets::dismiss_popups_on_outside_click(
             world,
             &mut runtime.layers,
-            LocalPlayerId(0),
+            LocalPlayerId(player_idx),
             clicked,
             Some(&mut runtime.dirty_tracker),
         );
     }
+
+    let hovered = pass.hovered_entity();
+    let pressed = pass.pressed_entity();
+    let focused = pass.focused_entity_for_player(LocalPlayerId(0));
+    let bits = [
+        hovered.map_or(0, |e| e.to_bits().get()),
+        pressed.map_or(0, |e| e.to_bits().get()),
+        focused.map_or(0, |e| e.to_bits().get()),
+    ];
+    if runtime.assets_meta.last_interaction_cascade_bits != bits {
+        runtime.assets_meta.last_interaction_cascade_bits = bits;
+        let interactive_entities: Vec<Entity> = world
+            .query::<(Entity, &UiElement)>()
+            .iter()
+            .map(|(e, _)| e)
+            .collect();
+        for ent in interactive_entities {
+            let is_h = hovered == Some(ent);
+            let is_p = pressed == Some(ent);
+            let is_f = focused == Some(ent);
+            if let Ok(existing) = world.get_copied::<ae_ui::reactive::UiInteractionState>(ent) {
+                if existing.hovered != is_h || existing.pressed != is_p || existing.focused != is_f
+                {
+                    let _ = world.mutate::<ae_ui::reactive::UiInteractionState, _>(ent, |st| {
+                        st.hovered = is_h;
+                        st.pressed = is_p;
+                        st.focused = is_f;
+                    });
+                    let _ = runtime.dirty_tracker.mark_dirty(
+                        world,
+                        ent,
+                        UiDirtyFlags {
+                            style_dirty: true,
+                            paint_dirty: true,
+                            ..UiDirtyFlags::clean()
+                        },
+                        DirtyReason::StyleChanged,
+                    );
+                }
+            } else if is_h || is_p || is_f {
+                let st = ae_ui::reactive::UiInteractionState {
+                    hovered: is_h,
+                    pressed: is_p,
+                    focused: is_f,
+                    ..Default::default()
+                };
+                let _ = world.insert_one(ent, st);
+                let _ = runtime.dirty_tracker.mark_dirty(
+                    world,
+                    ent,
+                    UiDirtyFlags {
+                        style_dirty: true,
+                        paint_dirty: true,
+                        ..UiDirtyFlags::clean()
+                    },
+                    DirtyReason::StyleChanged,
+                );
+            }
+        }
+        let c_t0 = std::time::Instant::now();
+        let dir = ae_ui::core::layout_solver::resolve_primary_canvas_direction(world);
+        let _ = runtime.style_engine.apply_cascade_to_world(
+            world,
+            &runtime.widget_registry,
+            Some(&mut runtime.dirty_tracker),
+            dir,
+        );
+        runtime.assets_meta.last_style_cascade_us = c_t0.elapsed().as_secs_f64() * 1_000_000.0;
+    }
+
     pass.sync_layer_stack(&runtime.layers);
+    pass.sync_dirty_tracker_from(&mut runtime.dirty_tracker);
 }
 
 /// Synchronizes hardware device prompts and isolated focus across all local player slots (`0..4`).
@@ -657,111 +727,11 @@ fn apply_virtual_list_scroll(
     }
 }
 
-/// Dispatches a live UI interaction action (`Click`, `PointerDown`, `PointerUp`, etc.) from a
-/// runtime/Play host straight through `UiActionGraphExecutor` and script event channels.
-pub fn dispatch_ui_pointer_action(
-    world: &mut World,
-    runtime: &mut UiRuntimeState,
-    entity_bits: u64,
-    action_name: String,
-) {
-    let source_entity = Entity::from_bits(entity_bits);
-    #[cfg(feature = "script-wasmi")]
-    if let Some(ent) = source_entity
-        && let Some(Err(err)) =
-            runtime.dispatch_wasm_widget_pointer_event(world, ent, action_name.as_str())
-    {
-        log::warn!("WASM widget event '{action_name}' failed: {err}");
-    }
-    let trigger = match action_name.as_str() {
-        "click" => UiActionTrigger::Click,
-        "hover_enter" => UiActionTrigger::HoverEnter,
-        "hover_exit" => UiActionTrigger::HoverExit,
-        "focus_enter" => UiActionTrigger::FocusEnter,
-        "focus_exit" => UiActionTrigger::FocusExit,
-        "submit" => UiActionTrigger::Submit,
-        "cancel" => UiActionTrigger::Cancel,
-        "hold_completed" => UiActionTrigger::HoldCompleted,
-        "drag_dropped" => UiActionTrigger::DragDropped,
-        _ => UiActionTrigger::Custom {
-            name: action_name.clone(),
-        },
-    };
-    dispatch_ui_trigger_event(world, runtime, source_entity, trigger, Some(action_name));
-}
-
-/// Dispatches any typed [`UiActionTrigger`] variant through [`UiActionGraphExecutor`],
-/// draining ScreenFlow transitions, focus notifications, and clip playback requests.
-pub fn dispatch_ui_trigger_event(
-    world: &mut World,
-    runtime: &mut UiRuntimeState,
-    source_entity: Option<Entity>,
-    trigger: UiActionTrigger,
-    custom_label: Option<String>,
-) {
-    let entity_bits = source_entity.map_or(0, |e| e.to_bits().get());
-    let label = custom_label.unwrap_or_else(|| format!("{trigger:?}"));
-    runtime
-        .recorded_action_triggers
-        .push((entity_bits, label.clone()));
-
-    let source_guid = source_entity.and_then(|ent| world.get_copied::<EntityGuid>(ent).ok());
-    let prev_focus = runtime.focus.focused_entity(LocalPlayerId(0));
-
-    let events = [UiActionEvent::new(source_guid, trigger)];
-    let mut flow_opt = runtime.screen_flow.take();
-    let rep = {
-        let mut ctx = UiActionExecutionContext {
-            world,
-            layout: &runtime.layout,
-            layers: &runtime.layers,
-            focus: &mut runtime.focus,
-            screen_flow: flow_opt.as_mut(),
-            bindings: &mut runtime.bindings,
-            widget_registry: &runtime.widget_registry,
-            feedback_queue: &mut runtime.feedback_queue,
-            dirty_tracker: Some(&mut runtime.dirty_tracker),
-        };
-        runtime.action_executor.dispatch_events(&events, &mut ctx)
-    };
-    runtime.screen_flow = flow_opt;
-
-    let next_focus = runtime.focus.focused_entity(LocalPlayerId(0));
-    emit_focus_changed_events(runtime, 0, prev_focus, next_focus);
-
-    if let Some(flow) = runtime.screen_flow.as_mut() {
-        let flow_events = flow.drain_events();
-        runtime.push_screen_lifecycle_events(world, flow_events);
-    }
-
-    for req in rep.anim_requests {
-        if let Some(clip) = runtime.anim_clips.get(&req.clip_name).cloned()
-            && Entity::from_bits(entity_bits).is_some_and(|e| world.contains(e))
-        {
-            let key = (entity_bits, req.clip_name);
-            if req.restart_if_playing || !runtime.active_anims.contains_key(&key) {
-                let mut player = UiAnimPlayer::new(clip);
-                player.set_speed(req.speed);
-                runtime.active_anims.insert(key, player);
-            }
-        }
-    }
-
-    if entity_bits != 0 {
-        runtime
-            .pending_script_events
-            .push(UiScriptEvent::ActionTriggered {
-                entity_bits,
-                action_name: label,
-            });
-    }
-}
-
 fn apply_trigger_action(
     world: &mut World,
     runtime: &mut UiRuntimeState,
     entity_bits: u64,
     action_name: String,
 ) {
-    dispatch_ui_pointer_action(world, runtime, entity_bits, action_name);
+    super::widget_dispatch::dispatch_ui_pointer_action(world, runtime, entity_bits, action_name);
 }

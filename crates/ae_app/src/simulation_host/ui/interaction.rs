@@ -435,7 +435,7 @@ pub fn handle_pointer_drag_and_drop(
             .release_drag_pointer(world, player, &mut runtime.feedback_queue)
     {
         #[cfg(feature = "scripting")]
-        super::apply::dispatch_ui_trigger_event(
+        super::widget_dispatch::dispatch_ui_trigger_event(
             world,
             runtime,
             Some(drop_target),
@@ -526,7 +526,9 @@ pub fn step_navigation_and_action_router(
             );
         }
     }
-    let _ = &mut runtime.interaction.action_router;
+    super::widget_dispatch::sync_action_router_and_holds(world, runtime, pass, input, dt_sec);
+    super::widget_dispatch::step_tooltip_hover_all(world, runtime, pass.hovered_entity(), dt_sec);
+    super::widget_dispatch::sync_multiplayer_device_bindings(world, pass);
 }
 
 /// Maps a pressed physical key code and modifier flags into a [`UiTextInputCommand`] shared

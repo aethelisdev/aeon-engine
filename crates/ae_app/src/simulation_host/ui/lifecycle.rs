@@ -44,6 +44,8 @@ pub struct UiMotionFxState {
     pub additive_alpha_offsets: Vec<(Entity, f32, f32)>,
     /// Optional sibling stagger curve and running clock in seconds.
     pub active_stagger: Option<UiStaggerConfig>,
+    /// Sibling entity list driven progressively by [`Self::active_stagger`].
+    pub stagger_targets: Vec<Entity>,
     /// Elapsed time feeding [`Self::active_stagger`] and [`Self::text_animators`].
     pub elapsed_sec: f32,
     /// Per-entity procedural text animators (`Typewriter`, `Wave`, `Shake`).
@@ -167,6 +169,14 @@ impl UiMotionFxState {
                 UiAnimPlayer::apply_additive_alpha(world, ent, delta_alpha, weight, reduce_motion);
         }
         self.text_animators.retain(|ent, _| world.contains(*ent));
+        self.stagger_targets.retain(|ent| world.contains(*ent));
+        if self.active_stagger.is_some() {
+            for idx in 0..self.stagger_targets.len() {
+                let ent = self.stagger_targets[idx];
+                let progress = self.eval_stagger_item(idx, reduce_motion);
+                let _ = world.mutate::<UiElement, _>(ent, |el| el.alpha = progress);
+            }
+        }
     }
 
     /// Clears all transient motion instances and resets the clock.
@@ -180,6 +190,7 @@ impl UiMotionFxState {
         self.motion_paths.clear();
         self.additive_alpha_offsets.clear();
         self.active_stagger = None;
+        self.stagger_targets.clear();
         self.elapsed_sec = 0.0;
         self.text_animators.clear();
     }
