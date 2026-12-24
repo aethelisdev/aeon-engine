@@ -507,6 +507,90 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         Both,
         ae_plugin_api::UiLayoutGroup
     ),
+    builtin_entry!(
+        "UiCanvas",
+        "UI Canvas Root",
+        UiHud,
+        Both,
+        ae_plugin_api::UiCanvas
+    ),
+    builtin_entry!(
+        "UiCanvasGroup",
+        "UI Canvas Group",
+        UiHud,
+        Both,
+        ae_plugin_api::UiCanvasGroup
+    ),
+    builtin_entry!(
+        "UiSafeArea",
+        "UI Safe Area",
+        UiHud,
+        Both,
+        ae_plugin_api::UiSafeArea
+    ),
+    builtin_entry!(
+        "UiWorldAnchor",
+        "UI World Anchor",
+        UiHud,
+        Both,
+        ae_plugin_api::UiWorldAnchor
+    ),
+    builtin_entry!(
+        "UiPadding",
+        "UI Padding",
+        UiHud,
+        Both,
+        ae_plugin_api::UiPadding
+    ),
+    builtin_entry!(
+        "UiSizeConstraint",
+        "UI Size Constraint",
+        UiHud,
+        Both,
+        ae_plugin_api::UiSizeConstraint
+    ),
+    builtin_entry!(
+        "UiAspectRatio",
+        "UI Aspect Ratio",
+        UiHud,
+        Both,
+        ae_plugin_api::UiAspectRatio
+    ),
+    builtin_entry!(
+        "UiRelayoutBoundary",
+        "UI Relayout Boundary",
+        UiHud,
+        Both,
+        ae_plugin_api::UiRelayoutBoundary
+    ),
+    builtin_entry!(
+        "UiRenderTransform",
+        "UI Render Transform",
+        UiHud,
+        Both,
+        ae_plugin_api::UiRenderTransform
+    ),
+    builtin_entry!(
+        "UiDirtyFlags",
+        "UI Dirty Flags",
+        UiHud,
+        Both,
+        ae_plugin_api::UiDirtyFlags
+    ),
+    builtin_entry!(
+        "UiPrefabInstanceLink",
+        "UI Template Instance Link",
+        UiHud,
+        Both,
+        ae_plugin_api::UiPrefabInstanceLink
+    ),
+    builtin_entry!(
+        "UiSlot",
+        "UI Template Slot",
+        UiHud,
+        Both,
+        ae_plugin_api::UiSlot
+    ),
 ];
 
 /// Searches [`BUILTIN_COMPONENTS`] for an entry matching `type_name`.
@@ -536,8 +620,8 @@ mod tests {
     fn test_all_builtin_components_spawn_detect_and_remove() {
         assert_eq!(
             BUILTIN_COMPONENTS.len(),
-            41,
-            "Built-in catalog must contain exactly 41 attachable ECS components"
+            53,
+            "Built-in catalog must contain exactly 53 attachable ECS components"
         );
 
         for entry in BUILTIN_COMPONENTS {
