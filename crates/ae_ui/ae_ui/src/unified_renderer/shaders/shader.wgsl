@@ -16,12 +16,6 @@ struct UiPassUniforms {
 @group(0) @binding(0)
 var<uniform> u_pass: UiPassUniforms;
 
-@group(1) @binding(0)
-var t_diffuse: texture_2d<f32>;
-
-@group(1) @binding(1)
-var s_diffuse: sampler;
-
 struct VertexIn {
     @location(0) pos: vec2<f32>,
     @location(1) uv: vec2<f32>,
@@ -130,7 +124,8 @@ fn shade_ui_fragment(in: VertexOut, tex_sample: vec4<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-    let tex_sample = textureSample(t_diffuse, s_diffuse, in.uv);
+    let tex_slot = u32(max(u_pass.hdr_params.z, 0.0) + 0.5);
+    let tex_sample = sample_ui_texture(in.uv, tex_slot);
     let mask_mode = u_pass.mask_meta.w;
 
     // Stencil pass A: hard AlphaTexture threshold mask write / pop

@@ -17,6 +17,7 @@ pub struct UiBindlessTexturePool {
     sampler: wgpu::Sampler,
     bind_group: Option<wgpu::BindGroup>,
     bound_count: u32,
+    synced_version: u64,
 }
 
 impl UiBindlessTexturePool {
@@ -61,7 +62,23 @@ impl UiBindlessTexturePool {
             sampler,
             bind_group: None,
             bound_count: 0,
+            synced_version: 0,
         })
+    }
+
+    /// Rebuilds the bindless descriptor array from `textures` only when `textures.version()` changed.
+    pub(crate) fn sync_from_registry(
+        &mut self,
+        device: &wgpu::Device,
+        textures: &crate::unified_renderer::texture_registry::UiTextureRegistry,
+    ) {
+        if self.bind_group.is_some() && self.synced_version == textures.version() {
+            return;
+        }
+        let mut views = Vec::with_capacity(textures.slot_count());
+        textures.collect_views(&mut views);
+        let _ = self.update_views(device, &views, textures.white_view());
+        self.synced_version = textures.version();
     }
 
     /// Rebuilds the bindless descriptor array from `views` (clamped to [`MAX_BINDLESS_UI_TEXTURES`],
@@ -114,5 +131,97 @@ impl UiBindlessTexturePool {
     #[must_use]
     pub const fn bound_count(&self) -> u32 {
         self.bound_count
+    }
+}
+
+/// Expands `base_uniforms` into per-`(uniform_index, texture_index)` entries stamping
+/// `hdr_params[2] = texture_index` so bindless shaders index the texture array from uniform
+/// control flow (zero `NON_UNIFORM_INDEXING` requirement).
+pub(crate) fn expand_bindless_uniforms(
+    batches: &[crate::unified_renderer::pass_plan::UiDrawBatch],
+    base_uniforms: &[crate::unified_renderer::pipeline::UiPassUniforms],
+    out_uniforms: &mut Vec<crate::unified_renderer::pipeline::UiPassUniforms>,
+    out_batch_indices: &mut Vec<u32>,
+) {
+    out_uniforms.clear();
+    out_batch_indices.clear();
+    let mut cache = std::collections::HashMap::<(u32, u32), u32>::new();
+    for batch in batches {
+        let key = (batch.uniform_index, batch.texture_index);
+        let idx = *cache.entry(key).or_insert_with(|| {
+            let mut u = base_uniforms
+                .get(batch.uniform_index as usize)
+                .copied()
+                .unwrap_or_else(|| base_uniforms[0]);
+            u.hdr_params[2] = batch.texture_index as f32;
+            let id = out_uniforms.len() as u32;
+            out_uniforms.push(u);
+            id
+        });
+        out_batch_indices.push(idx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::unified_renderer::mask_stack::UiStencilBatchOp;
+    use crate::unified_renderer::pass_plan::UiDrawBatch;
+    use crate::unified_renderer::pipeline::UiPassUniforms;
+
+    #[test]
+    fn expand_bindless_uniforms_stamps_texture_slot_and_coalesces_pairs() {
+        let base = vec![UiPassUniforms {
+            view_proj: [[0.0; 4]; 4],
+            mask_inv_row0: [[0.0; 4]; 4],
+            mask_inv_row1: [[0.0; 4]; 4],
+            mask_shape: [[0.0; 4]; 4],
+            mask_meta: [0.0; 4],
+            gamut_row0: [1.0, 0.0, 0.0, 0.0],
+            gamut_row1: [0.0, 1.0, 0.0, 0.0],
+            gamut_row2: [0.0, 0.0, 1.0, 0.0],
+            hdr_params: [1.0, 0.0, 0.0, 0.0],
+        }];
+        let make_batch = |tex: u32| UiDrawBatch {
+            canvas_index: 0,
+            texture_index: tex,
+            uniform_index: 0,
+            stencil_op: UiStencilBatchOp::None,
+            backdrop_capture_id: None,
+            scissor_rect: None,
+            index_start: 0,
+            index_count: 6,
+        };
+        let batches = vec![make_batch(1), make_batch(4), make_batch(1)];
+        let mut uniforms = Vec::new();
+        let mut indices = Vec::new();
+        expand_bindless_uniforms(&batches, &base, &mut uniforms, &mut indices);
+        assert_eq!(uniforms.len(), 2);
+        assert_eq!(indices, vec![0, 1, 0]);
+        assert!((uniforms[0].hdr_params[2] - 1.0).abs() < 1e-6);
+        assert!((uniforms[1].hdr_params[2] - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn bindless_pool_matches_device_feature_and_falls_back_cleanly() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Some(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .ok()
+        else {
+            return;
+        };
+        let Ok((device, queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+        else {
+            return;
+        };
+        let pool = UiBindlessTexturePool::try_new(&device);
+        assert_eq!(pool.is_some(), supports_bindless_textures(&device));
+        let renderer = crate::UnifiedUiRenderer::new(&device, &queue);
+        assert_eq!(
+            renderer.is_bindless_active(),
+            supports_bindless_textures(&device)
+        );
     }
 }

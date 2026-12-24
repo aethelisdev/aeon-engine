@@ -64,6 +64,9 @@ pub struct UiShaderPipelines {
     pipeline_layout: wgpu::PipelineLayout,
     shader_module: wgpu::ShaderModule,
     pipelines: HashMap<(wgpu::TextureFormat, UiPipelineVariant), wgpu::RenderPipeline>,
+    bindless_pipeline_layout: Option<wgpu::PipelineLayout>,
+    bindless_shader_module: Option<wgpu::ShaderModule>,
+    bindless_pipelines: HashMap<(wgpu::TextureFormat, UiPipelineVariant), wgpu::RenderPipeline>,
 }
 
 impl UiShaderPipelines {
@@ -123,6 +126,7 @@ impl UiShaderPipelines {
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("../shaders/common_sdf.wgsl"),
+                    include_str!("../shaders/bindings_single.wgsl"),
                     include_str!("../shaders/shader.wgsl")
                 )
                 .into(),
@@ -135,7 +139,37 @@ impl UiShaderPipelines {
             pipeline_layout,
             shader_module,
             pipelines: HashMap::with_capacity(8),
+            bindless_pipeline_layout: None,
+            bindless_shader_module: None,
+            bindless_pipelines: HashMap::new(),
         }
+    }
+
+    /// Enables the optional `TEXTURE_BINDING_ARRAY` bindless WGSL shader variant sharing
+    /// `common_sdf.wgsl` and `shader.wgsl` with the standard single-texture path.
+    pub fn enable_bindless(
+        &mut self,
+        device: &wgpu::Device,
+        bindless_layout: &wgpu::BindGroupLayout,
+    ) {
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ae_ui_unified_bindless_pipeline_layout"),
+            bind_group_layouts: &[Some(&self.uniform_bind_group_layout), Some(bindless_layout)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ae_ui_unified_bindless_shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("../shaders/common_sdf.wgsl"),
+                    include_str!("../shaders/bindings_bindless.wgsl"),
+                    include_str!("../shaders/shader.wgsl")
+                )
+                .into(),
+            ),
+        });
+        self.bindless_pipeline_layout = Some(layout);
+        self.bindless_shader_module = Some(shader);
     }
 
     /// Returns the `@group(0)` dynamic-offset uniform bind-group layout.
@@ -158,17 +192,34 @@ impl UiShaderPipelines {
         variant: UiPipelineVariant,
     ) {
         let key = (color_format, variant);
-        if self.pipelines.contains_key(&key) {
-            return;
+        if !self.pipelines.contains_key(&key) {
+            let pipeline = build_pipeline(
+                device,
+                &self.pipeline_layout,
+                &self.shader_module,
+                color_format,
+                variant,
+            );
+            self.pipelines.insert(key, pipeline);
         }
-        let pipeline = build_pipeline(
-            device,
-            &self.pipeline_layout,
-            &self.shader_module,
-            color_format,
-            variant,
-        );
-        self.pipelines.insert(key, pipeline);
+        if let (Some(bl_layout), Some(bl_shader)) = (
+            self.bindless_pipeline_layout.as_ref(),
+            self.bindless_shader_module.as_ref(),
+        ) && !self.bindless_pipelines.contains_key(&key)
+        {
+            let pipeline = build_pipeline(device, bl_layout, bl_shader, color_format, variant);
+            self.bindless_pipelines.insert(key, pipeline);
+        }
+    }
+
+    /// Retrieves a compiled bindless pipeline matching `(color_format, variant)` when enabled.
+    #[must_use]
+    pub fn get_bindless_variant(
+        &self,
+        color_format: wgpu::TextureFormat,
+        variant: UiPipelineVariant,
+    ) -> Option<&wgpu::RenderPipeline> {
+        self.bindless_pipelines.get(&(color_format, variant))
     }
 
     /// Ensures overlay or world-depth pipeline compatibility (delegates to [`Self::ensure_variant`]).

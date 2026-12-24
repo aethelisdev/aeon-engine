@@ -66,6 +66,9 @@ pub struct UiRenderTargetSpec<'a> {
 pub struct UnifiedUiRenderer {
     pipelines: UiShaderPipelines,
     textures: UiTextureRegistry,
+    bindless_pool: Option<crate::unified_renderer::bindless::UiBindlessTexturePool>,
+    bindless_uniforms: Vec<UiPassUniforms>,
+    bindless_batch_uniform_indices: Vec<u32>,
     pub(crate) glyph_cache: UiGlyphAtlasCache,
     backdrop_blur: UiBackdropBlurHost,
     layer_composite: LayerCompositeHost,
@@ -127,7 +130,12 @@ impl UnifiedUiRenderer {
         queue: &wgpu::Queue,
         glyph_config: UiGlyphCacheConfig,
     ) -> Self {
-        let pipelines = UiShaderPipelines::new(device);
+        let mut pipelines = UiShaderPipelines::new(device);
+        let bindless_pool =
+            crate::unified_renderer::bindless::UiBindlessTexturePool::try_new(device);
+        if let Some(pool) = bindless_pool.as_ref() {
+            pipelines.enable_bindless(device, pool.layout());
+        }
         let glyph_cache = UiGlyphAtlasCache::with_config(device, queue, glyph_config);
         let mut textures =
             UiTextureRegistry::new(device, queue, pipelines.texture_bind_group_layout().clone());
@@ -182,6 +190,9 @@ impl UnifiedUiRenderer {
         Self {
             pipelines,
             textures,
+            bindless_pool,
+            bindless_uniforms: Vec::new(),
+            bindless_batch_uniform_indices: Vec::new(),
             glyph_cache,
             backdrop_blur,
             layer_composite,
@@ -224,6 +235,12 @@ impl UnifiedUiRenderer {
     ) -> Option<u32> {
         self.textures
             .register_rgba8_pixels(device, queue, external_id, width, height, rgba)
+    }
+
+    /// Returns whether this device activated the `TEXTURE_BINDING_ARRAY` bindless texture pool.
+    #[must_use]
+    pub const fn is_bindless_active(&self) -> bool {
+        self.bindless_pool.is_some()
     }
 
     /// Borrows the underlying [`UiTextureRegistry`] for extent and atlas-region inspection.
@@ -621,6 +638,19 @@ impl UnifiedUiRenderer {
             wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
             "ae_ui_unified_indices",
         );
+        let uniforms_to_upload = if let Some(pool) = self.bindless_pool.as_mut() {
+            pool.sync_from_registry(device, &self.textures);
+            crate::unified_renderer::bindless::expand_bindless_uniforms(
+                &self.plan.batches,
+                &self.plan.uniforms,
+                &mut self.bindless_uniforms,
+                &mut self.bindless_batch_uniform_indices,
+            );
+            &self.bindless_uniforms
+        } else {
+            self.bindless_batch_uniform_indices.clear();
+            &self.plan.uniforms
+        };
         upload_uniform_table(
             UniformTableTarget {
                 device,
@@ -634,7 +664,7 @@ impl UnifiedUiRenderer {
                 buf_label: "ae_ui_unified_uniforms",
                 bg_label: "ae_ui_pass_uniform_bg",
             },
-            &self.plan.uniforms,
+            uniforms_to_upload,
         );
     }
 
@@ -743,6 +773,8 @@ impl UnifiedUiRenderer {
             index_buffer: &self.index_buffer,
             uniform_bind_group: &self.uniform_bind_group,
             uniform_stride: self.uniform_stride,
+            bindless_bg: self.bindless_pool.as_ref().and_then(|p| p.bind_group()),
+            bindless_uniform_indices: &self.bindless_batch_uniform_indices,
             plan: &self.plan,
         };
         encode_single_slice(

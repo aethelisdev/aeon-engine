@@ -9,7 +9,7 @@ use crate::unified_renderer::gpu_helpers::build_depth_stencil_attachment;
 use crate::unified_renderer::layer_composite::LayerCompositeHost;
 use crate::unified_renderer::mask_stack::UiStencilBatchOp;
 use crate::unified_renderer::paint_effects::{PaintBatchExec, PaintEffectsHost, UiPaintDraw};
-use crate::unified_renderer::pass_plan::{UiDrawBatch, UiPassPlan, UiPassSlice};
+use crate::unified_renderer::pass_plan::{UiPassPlan, UiPassSlice};
 use crate::unified_renderer::pipeline::{StencilSurface, UiPipelineVariant, UiShaderPipelines};
 use crate::unified_renderer::retained_layer::RetainedLayerCache;
 use crate::unified_renderer::shader_effect::{
@@ -27,6 +27,8 @@ pub(crate) struct SliceEncodeContext<'a> {
     pub index_buffer: &'a wgpu::Buffer,
     pub uniform_bind_group: &'a wgpu::BindGroup,
     pub uniform_stride: u32,
+    pub bindless_bg: Option<&'a wgpu::BindGroup>,
+    pub bindless_uniform_indices: &'a [u32],
     pub plan: &'a UiPassPlan,
 }
 
@@ -43,6 +45,7 @@ pub(crate) struct SliceExecTarget<'a> {
 #[derive(Default)]
 struct BatchBindCache {
     variant: Option<UiPipelineVariant>,
+    bindless_active: Option<bool>,
     stencil_ref: Option<u32>,
     uniform_idx: Option<u32>,
     scissor: Option<[u32; 4]>,
@@ -125,12 +128,12 @@ pub(crate) fn encode_single_slice(
     pass.set_index_buffer(ctx.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
 
     let mut cache = BatchBindCache::default();
-    for batch in &ctx.plan.batches[slice.batch_range.clone()] {
+    for local_offset in 0..slice.batch_range.len() {
         encode_slice_batch(
             &mut pass,
             ctx,
             &exec,
-            batch,
+            slice.batch_range.start + local_offset,
             use_stencil,
             use_depth,
             &mut cache,
@@ -142,18 +145,33 @@ fn encode_slice_batch<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     ctx: &'a SliceEncodeContext<'a>,
     exec: &SliceExecTarget<'_>,
-    batch: &UiDrawBatch,
+    batch_idx: usize,
     use_stencil: bool,
     use_depth: bool,
     cache: &mut BatchBindCache,
 ) {
+    let batch = &ctx.plan.batches[batch_idx];
     let (variant, needed_ref) = select_batch_variant(batch.stencil_op, use_stencil, use_depth);
-    if cache.variant != Some(variant) {
-        let Some(pipeline) = ctx.pipelines.get_variant(exec.color_format, variant) else {
+    let use_bindless = batch.backdrop_capture_id.is_none()
+        && ctx.bindless_bg.is_some()
+        && ctx
+            .pipelines
+            .get_bindless_variant(exec.color_format, variant)
+            .is_some();
+    let pipe_cache_key = (variant, use_bindless);
+    if cache.variant != Some(pipe_cache_key.0) || cache.bindless_active != Some(pipe_cache_key.1) {
+        let pipeline = if use_bindless {
+            ctx.pipelines
+                .get_bindless_variant(exec.color_format, variant)
+        } else {
+            ctx.pipelines.get_variant(exec.color_format, variant)
+        };
+        let Some(pipeline) = pipeline else {
             return;
         };
         pass.set_pipeline(pipeline);
         cache.variant = Some(variant);
+        cache.bindless_active = Some(use_bindless);
     }
     if let Some(ref_val) = needed_ref
         && cache.stencil_ref != Some(ref_val)
@@ -161,10 +179,18 @@ fn encode_slice_batch<'a>(
         pass.set_stencil_reference(ref_val);
         cache.stencil_ref = Some(ref_val);
     }
-    if cache.uniform_idx != Some(batch.uniform_index) {
-        let dyn_offset = batch.uniform_index.saturating_mul(ctx.uniform_stride);
+    let uniform_idx = if use_bindless {
+        ctx.bindless_uniform_indices
+            .get(batch_idx)
+            .copied()
+            .unwrap_or(batch.uniform_index)
+    } else {
+        batch.uniform_index
+    };
+    if cache.uniform_idx != Some(uniform_idx) {
+        let dyn_offset = uniform_idx.saturating_mul(ctx.uniform_stride);
         pass.set_bind_group(0, ctx.uniform_bind_group, &[dyn_offset]);
-        cache.uniform_idx = Some(batch.uniform_index);
+        cache.uniform_idx = Some(uniform_idx);
     }
     let scissor = batch
         .scissor_rect
@@ -173,14 +199,22 @@ fn encode_slice_batch<'a>(
         pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
         cache.scissor = Some(scissor);
     }
-    let bind_key = (batch.backdrop_capture_id, batch.texture_index);
+    let bind_key = if use_bindless {
+        (None, u32::MAX)
+    } else {
+        (batch.backdrop_capture_id, batch.texture_index)
+    };
     if cache.binding != Some(bind_key) {
-        let bg = match batch.backdrop_capture_id {
-            Some(cap_id) => ctx
-                .backdrop_blur
-                .capture_bind_group(cap_id)
-                .unwrap_or_else(|| ctx.textures.bind_group(batch.texture_index)),
-            None => ctx.textures.bind_group(batch.texture_index),
+        let bg = if use_bindless && let Some(bl_bg) = ctx.bindless_bg {
+            bl_bg
+        } else {
+            match batch.backdrop_capture_id {
+                Some(cap_id) => ctx
+                    .backdrop_blur
+                    .capture_bind_group(cap_id)
+                    .unwrap_or_else(|| ctx.textures.bind_group(batch.texture_index)),
+                None => ctx.textures.bind_group(batch.texture_index),
+            }
         };
         pass.set_bind_group(1, bg, &[]);
         cache.binding = Some(bind_key);

@@ -90,6 +90,7 @@ impl UiTextureFrameSnapshot {
 
 struct GpuTextureBinding {
     _texture: Option<wgpu::Texture>,
+    view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
     extent: [u32; 2],
 }
@@ -106,6 +107,7 @@ pub struct UiTextureRegistry {
     id_to_entry: BTreeMap<u64, UiTextureEntry>,
     atlas_regions: BTreeMap<String, (u64, ae_ui_core::UiAtlasRegion)>,
     atlas_sprite_aliases: BTreeMap<u64, (u64, ae_ui_core::UiAtlasRegion)>,
+    version: u64,
 }
 
 impl UiTextureRegistry {
@@ -175,16 +177,19 @@ impl UiTextureRegistry {
         let slots = vec![
             GpuTextureBinding {
                 _texture: Some(white_tex),
+                view: white_view,
                 bind_group: white_bg,
                 extent: [1, 1],
             },
             GpuTextureBinding {
                 _texture: None,
+                view: atlas_stub_view,
                 bind_group: atlas_stub_bg,
                 extent: [1, 1],
             },
             GpuTextureBinding {
                 _texture: None,
+                view: msdf_stub_view,
                 bind_group: msdf_stub_bg,
                 extent: [1, 1],
             },
@@ -198,6 +203,7 @@ impl UiTextureRegistry {
             id_to_entry: BTreeMap::new(),
             atlas_regions: BTreeMap::new(),
             atlas_sprite_aliases: BTreeMap::new(),
+            version: 1,
         }
     }
 
@@ -246,9 +252,11 @@ impl UiTextureRegistry {
         let bg = make_texture_bind_group(device, &self.bind_group_layout, view, &self.sampler);
         self.slots[GLYPH_ATLAS_TEXTURE_INDEX as usize] = GpuTextureBinding {
             _texture: None,
+            view: view.clone(),
             bind_group: bg,
             extent: [extent[0].max(1), extent[1].max(1)],
         };
+        self.version = self.version.wrapping_add(1);
     }
 
     /// Rebinds slot [`GLYPH_MSDF_ATLAS_INDEX`] (`2`) to the live vector MTSDF glyph atlas view.
@@ -261,9 +269,11 @@ impl UiTextureRegistry {
         let bg = make_texture_bind_group(device, &self.bind_group_layout, view, &self.sampler);
         self.slots[GLYPH_MSDF_ATLAS_INDEX as usize] = GpuTextureBinding {
             _texture: None,
+            view: view.clone(),
             bind_group: bg,
             extent: [extent[0].max(1), extent[1].max(1)],
         };
+        self.version = self.version.wrapping_add(1);
     }
 
     /// Registers or replaces an external texture view keyed by `external_id`, returning its dense
@@ -277,11 +287,13 @@ impl UiTextureRegistry {
     ) -> u32 {
         let safe_extent = [extent[0].max(1), extent[1].max(1)];
         let bg = make_texture_bind_group(device, &self.bind_group_layout, view, &self.sampler);
+        self.version = self.version.wrapping_add(1);
         if let Some(existing) = self.id_to_entry.get_mut(&external_id) {
             existing.extent = safe_extent;
             let idx = existing.index;
             self.slots[idx as usize] = GpuTextureBinding {
                 _texture: None,
+                view: view.clone(),
                 bind_group: bg,
                 extent: safe_extent,
             };
@@ -290,6 +302,7 @@ impl UiTextureRegistry {
         let idx = if let Some(reused) = self.free_slots.pop() {
             self.slots[reused as usize] = GpuTextureBinding {
                 _texture: None,
+                view: view.clone(),
                 bind_group: bg,
                 extent: safe_extent,
             };
@@ -298,6 +311,7 @@ impl UiTextureRegistry {
             let next = u32::try_from(self.slots.len()).unwrap_or(WHITE_TEXTURE_INDEX);
             self.slots.push(GpuTextureBinding {
                 _texture: None,
+                view: view.clone(),
                 bind_group: bg,
                 extent: safe_extent,
             });
@@ -349,8 +363,10 @@ impl UiTextureRegistry {
                         &view,
                         &self.sampler,
                     ),
+                    view,
                     extent: [1, 1],
                 };
+                self.version = self.version.wrapping_add(1);
             }
             self.free_slots.push(entry.index);
         }
@@ -445,6 +461,24 @@ impl UiTextureRegistry {
     #[must_use]
     pub const fn slot_count(&self) -> usize {
         self.slots.len()
+    }
+
+    /// Monotonically incremented revision bumped whenever any texture slot changes.
+    #[must_use]
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Borrows the slot `0` white fallback texture view used to pad bindless descriptor arrays.
+    #[must_use]
+    pub fn white_view(&self) -> &wgpu::TextureView {
+        &self.slots[WHITE_TEXTURE_INDEX as usize].view
+    }
+
+    /// Appends every live slot's [`wgpu::TextureView`] in dense slot order into `out`.
+    pub(crate) fn collect_views<'a>(&'a self, out: &mut Vec<&'a wgpu::TextureView>) {
+        out.clear();
+        out.extend(self.slots.iter().map(|s| &s.view));
     }
 }
 
