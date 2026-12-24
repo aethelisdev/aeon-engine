@@ -36,6 +36,7 @@ pub struct RuntimeSession {
     ui_platform: ae_app::UiPlatformServices,
     ui_a11y: ae_app::UiAccessibilityHost,
     platform_state: crate::platform_bridge::RuntimePlatformState,
+    live_push_receiver: Option<crate::live_push::TcpLivePushReceiver>,
     pub(crate) world_info: LoadedRuntimeWorld,
     mouse_sensitivity: f32,
     start_instant: std::time::Instant,
@@ -160,6 +161,23 @@ impl RuntimeSession {
             .set_safe_area(platform_state.display.effective_safe_area());
 
         let core = CoreWorld::with_loaded(world, input, world_info.world_guid);
+        let live_push_receiver = if args.disable_live_push {
+            None
+        } else {
+            let bind_addr = args.live_push_addr.clone().unwrap_or_else(|| {
+                format!("127.0.0.1:{}", crate::live_push::DEFAULT_LIVE_PUSH_PORT)
+            });
+            match crate::live_push::TcpLivePushReceiver::bind(&bind_addr) {
+                Ok(rx) => {
+                    log::info!("AETP live-push receiver listening on {}", rx.local_addr());
+                    Some(rx)
+                }
+                Err(err) => {
+                    log::warn!("AETP live-push listener disabled on {bind_addr}: {err}");
+                    None
+                }
+            }
+        };
 
         Ok(Self {
             core,
@@ -170,6 +188,7 @@ impl RuntimeSession {
             ui_platform: ae_app::UiPlatformServices::new(),
             ui_a11y: ae_app::UiAccessibilityHost::new(),
             platform_state,
+            live_push_receiver,
             world_info,
             mouse_sensitivity: 0.005,
             start_instant: std::time::Instant::now(),
@@ -179,6 +198,36 @@ impl RuntimeSession {
             active_custom_cursor_slot: None,
             should_exit: false,
         })
+    }
+
+    /// Polls incoming `AETP` hot-reload packets and applies valid updates to the active world.
+    pub fn poll_live_push(&mut self) -> usize {
+        let Some(receiver) = self.live_push_receiver.as_mut() else {
+            return 0;
+        };
+        if receiver.poll_incoming() == 0 {
+            return 0;
+        }
+        let mut applied = 0usize;
+        for payload in receiver.drain_payloads() {
+            match crate::live_push::apply_live_push_payload(
+                &mut self.core.world,
+                &mut self.sim.ui_runtime,
+                &payload,
+            ) {
+                Ok(out) => {
+                    applied += 1;
+                    log::info!(
+                        "AETP live-reload applied {:?} '{}' ({} update(s))",
+                        out.kind,
+                        out.virtual_path,
+                        out.updated_entities
+                    );
+                }
+                Err(err) => log::warn!("AETP live-reload rejected: {err}"),
+            }
+        }
+        applied
     }
 
     fn sync_platform_safe_area(&mut self) {
@@ -233,6 +282,7 @@ impl RuntimeSession {
             return;
         }
         self.core.time.tick();
+        self.poll_live_push();
 
         let _ = self
             .sim

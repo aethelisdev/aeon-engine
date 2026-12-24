@@ -44,6 +44,10 @@ pub struct RuntimeLaunchArgs {
     pub world_path: Option<String>,
     /// Optional writable directory storing `.aesave` slots (`--save-dir <PATH>`).
     pub save_dir: Option<PathBuf>,
+    /// Optional TCP bind address for `AETP` live hot-reload (`--live-push <ADDR>`).
+    pub live_push_addr: Option<String>,
+    /// Disables the `AETP` TCP live-push listener (`--no-live-push`).
+    pub disable_live_push: bool,
 }
 
 /// Builds [`RuntimeLaunchArgs`] from an Android [`android_activity::AndroidApp`] by streaming
@@ -75,6 +79,8 @@ pub fn launch_args_from_android_app(
         pak_bytes,
         world_path: None,
         save_dir,
+        live_push_addr: None,
+        disable_live_push: false,
     })
 }
 
@@ -89,6 +95,8 @@ impl RuntimeLaunchArgs {
                 "--pak" => parsed.pak_path = iter.next().map(PathBuf::from),
                 "--world" => parsed.world_path = iter.next(),
                 "--save-dir" => parsed.save_dir = iter.next().map(PathBuf::from),
+                "--live-push" => parsed.live_push_addr = iter.next(),
+                "--no-live-push" => parsed.disable_live_push = true,
                 _ => {}
             }
         }
@@ -386,6 +394,8 @@ mod tests {
             pak_bytes: Some(pak_bytes),
             world_path: None,
             save_dir: Some(android_save_dir.clone()),
+            live_push_addr: None,
+            disable_live_push: true,
         };
 
         let (vfs, entry, save_dir) =
