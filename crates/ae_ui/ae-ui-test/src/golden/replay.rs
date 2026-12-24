@@ -422,6 +422,7 @@ impl InputReplay {
                     icon_textures: None,
                     particle_pools: None,
                     max_particles_budget: 1024,
+                    ime_preedit: None,
                 },
             );
             let layout_tree = LayoutTreeSnapshot::from_solved(driver.world(), &solved);
