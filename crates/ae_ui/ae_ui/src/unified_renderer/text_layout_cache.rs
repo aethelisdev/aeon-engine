@@ -126,6 +126,7 @@ pub struct ShapedTextCache {
     dyslexia_profile: UiDyslexiaFontProfile,
     font_families: BTreeMap<u64, String>,
     fallback_families: Vec<String>,
+    dyslexia_font_loaded: bool,
     default_weight: Weight,
     opentype_features: UiOpenTypeFeatureSet,
     writing_mode: UiWritingMode,
@@ -148,6 +149,7 @@ impl ShapedTextCache {
             dyslexia_profile: UiDyslexiaFontProfile::default(),
             font_families: BTreeMap::new(),
             fallback_families: Vec::new(),
+            dyslexia_font_loaded: false,
             default_weight: Weight::NORMAL,
             opentype_features: UiOpenTypeFeatureSet::new(),
             writing_mode: UiWritingMode::HorizontalLtr,
@@ -275,7 +277,10 @@ impl ShapedTextCache {
             0.0
         };
         let effective_font_id = if self.dyslexia_profile.enabled {
-            self.dyslexia_profile.preferred_font_id.or(run.font_id)
+            self.dyslexia_profile
+                .preferred_font_id
+                .or(Some(super::dyslexia_font::DEFAULT_DYSLEXIA_FONT_ID))
+                .or(run.font_id)
         } else {
             run.font_id
         };
@@ -327,6 +332,13 @@ impl ShapedTextCache {
         self.scratch_buffer.set_wrap(Wrap::Word);
         self.scratch_buffer
             .set_size(Some(max_width), Some(max_height));
+        if self.dyslexia_profile.enabled && self.dyslexia_profile.preferred_font_id.is_none() {
+            super::dyslexia_font::ensure_dyslexia_font_loaded(
+                font_system,
+                &mut self.font_families,
+                &mut self.dyslexia_font_loaded,
+            );
+        }
         let family_name: Option<String> = effective_font_id
             .and_then(|id| self.font_families.get(&id))
             .filter(|name| family_exists_in_db(font_system, name))

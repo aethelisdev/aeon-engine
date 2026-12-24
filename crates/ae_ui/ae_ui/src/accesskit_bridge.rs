@@ -152,6 +152,26 @@ pub struct AccessKitSyncSpec<'a> {
     pub live_regions: Option<&'a BTreeMap<Entity, UiLiveRegionPoliteness>>,
 }
 
+/// Read-only inputs supplied to [`UiAccessKitBridge::build_multi_canvas_tree_update`].
+pub struct MultiCanvasAccessKitSpec<'a> {
+    /// ECS world storing UI components and widget states.
+    pub world: &'a World,
+    /// Active solved canvas layouts merged under [`ROOT_NODE_ID`].
+    pub layouts: &'a [&'a SolvedCanvasLayout],
+    /// Widget reflection registry projecting [`UiWidget::semantics`](ae_ui_core::UiWidget::semantics).
+    pub registry: &'a UiWidgetRegistry,
+    /// Currently focused entity for the active local player.
+    pub focused_entity: Option<Entity>,
+    /// Active accessibility settings.
+    pub settings: &'a UiAccessibilitySettings,
+    /// Accessible window/canvas title placed on [`ROOT_NODE_ID`].
+    pub root_label: &'a str,
+    /// Root canvas logical bounds `[min_x, min_y, max_x, max_y]`.
+    pub root_bounds: [f64; 4],
+    /// Optional per-entity Live Region politeness overrides.
+    pub live_regions: Option<&'a BTreeMap<Entity, UiLiveRegionPoliteness>>,
+}
+
 /// Stateful incremental `AccessKit` tree synchronizer retaining the previous snapshot for diffs.
 #[derive(Debug, Default)]
 pub struct UiAccessKitBridge {
@@ -178,58 +198,64 @@ impl UiAccessKitBridge {
         self.last_focus = None;
     }
 
-    /// Builds an initial or incremental [`accesskit::TreeUpdate`] reflecting the live UI tree,
-    /// widget semantics, bounds, and validated focus target.
+    /// Builds an initial or incremental [`accesskit::TreeUpdate`] merging all active canvases
+    /// in `spec.layouts` under [`ROOT_NODE_ID`].
     #[must_use]
-    pub fn build_tree_update(&mut self, spec: AccessKitSyncSpec<'_>) -> TreeUpdate {
+    pub fn build_multi_canvas_tree_update(
+        &mut self,
+        spec: MultiCanvasAccessKitSpec<'_>,
+    ) -> TreeUpdate {
         let mut live_nodes: BTreeMap<NodeId, Node> = BTreeMap::new();
         let mut children_map: BTreeMap<Option<Entity>, Vec<Entity>> = BTreeMap::new();
         let mut visible_entities: BTreeSet<Entity> = BTreeSet::new();
-
-        for &entity in spec.layout.ordered_entities() {
-            let Some(solved) = spec.layout.get(entity) else {
-                continue;
-            };
-            if !solved.visible {
-                continue;
+        for layout in spec.layouts {
+            for &entity in layout.ordered_entities() {
+                if layout.get(entity).is_some_and(|s| s.visible) {
+                    visible_entities.insert(entity);
+                }
             }
-            visible_entities.insert(entity);
         }
-
-        for &entity in spec.layout.ordered_entities() {
-            if !visible_entities.contains(&entity) {
-                continue;
+        for layout in spec.layouts {
+            for &entity in layout.ordered_entities() {
+                if !visible_entities.contains(&entity) {
+                    continue;
+                }
+                let Some(solved) = layout.get(entity) else {
+                    continue;
+                };
+                let parent_key = solved.parent.filter(|p| visible_entities.contains(p));
+                children_map.entry(parent_key).or_default().push(entity);
             }
-            let Some(solved) = spec.layout.get(entity) else {
-                continue;
-            };
-            let parent_key = solved.parent.filter(|p| visible_entities.contains(p));
-            children_map.entry(parent_key).or_default().push(entity);
         }
-
-        for &entity in &visible_entities {
-            let Some(solved) = spec.layout.get(entity) else {
-                continue;
-            };
-            let ctx = UiWidgetContext::new(entity, spec.world)
-                .with_visible(solved.visible)
-                .with_interactable(solved.resolved_alpha > 0.0);
-            let semantics = resolve_entity_semantics(spec.world, entity, &ctx, spec.registry);
-            let mut node = node_from_semantics(&semantics, solved.rect);
-            if let Some(politeness) = spec.live_regions.and_then(|map| map.get(&entity)).copied() {
-                node.set_live(map_live_politeness(politeness));
+        for layout in spec.layouts {
+            for &entity in layout.ordered_entities() {
+                if !visible_entities.contains(&entity) {
+                    continue;
+                }
+                let Some(solved) = layout.get(entity) else {
+                    continue;
+                };
+                let ctx = UiWidgetContext::new(entity, spec.world)
+                    .with_visible(solved.visible)
+                    .with_interactable(solved.resolved_alpha > 0.0);
+                let semantics = resolve_entity_semantics(spec.world, entity, &ctx, spec.registry);
+                let mut node = node_from_semantics(&semantics, solved.rect);
+                if let Some(politeness) =
+                    spec.live_regions.and_then(|map| map.get(&entity)).copied()
+                {
+                    node.set_live(map_live_politeness(politeness));
+                }
+                if let Some(child_entities) = children_map.get(&Some(entity)) {
+                    let ids: Vec<NodeId> = child_entities
+                        .iter()
+                        .copied()
+                        .map(entity_to_node_id)
+                        .collect();
+                    node.set_children(ids);
+                }
+                live_nodes.insert(entity_to_node_id(entity), node);
             }
-            if let Some(child_entities) = children_map.get(&Some(entity)) {
-                let ids: Vec<NodeId> = child_entities
-                    .iter()
-                    .copied()
-                    .map(entity_to_node_id)
-                    .collect();
-                node.set_children(ids);
-            }
-            live_nodes.insert(entity_to_node_id(entity), node);
         }
-
         let mut root_node = Node::new(Role::Window);
         root_node.set_label(spec.root_label);
         root_node.set_bounds(Rect::new(
@@ -248,43 +274,49 @@ impl UiAccessKitBridge {
             );
         }
         live_nodes.insert(ROOT_NODE_ID, root_node);
-
         let focus = spec
             .focused_entity
             .map(entity_to_node_id)
             .filter(|id| live_nodes.contains_key(id))
             .unwrap_or(ROOT_NODE_ID);
-
         let mut delta_nodes: Vec<(NodeId, Node)> = Vec::new();
-        if !self.tree_initialized {
-            for (&id, node) in &live_nodes {
+        for (&id, node) in &live_nodes {
+            if !self.tree_initialized || self.previous_nodes.get(&id) != Some(node) {
                 delta_nodes.push((id, node.clone()));
             }
-        } else {
-            for (&id, node) in &live_nodes {
-                if self.previous_nodes.get(&id) != Some(node) {
-                    delta_nodes.push((id, node.clone()));
-                }
-            }
         }
-
         let tree = (!self.tree_initialized).then(|| {
             let mut info = TreeInfo::new(ROOT_NODE_ID);
             info.toolkit_name = Some("AeonEngine".to_owned());
             info.toolkit_version = Some(env!("CARGO_PKG_VERSION").to_owned());
             info
         });
-
+        let _ = spec.settings;
         self.previous_nodes = live_nodes;
         self.tree_initialized = true;
         self.last_focus = Some(focus);
-
         TreeUpdate {
             nodes: delta_nodes,
             tree,
             tree_id: TreeId::ROOT,
             focus,
         }
+    }
+
+    /// Builds an initial or incremental [`accesskit::TreeUpdate`] reflecting the live UI tree,
+    /// widget semantics, bounds, and validated focus target.
+    #[must_use]
+    pub fn build_tree_update(&mut self, spec: AccessKitSyncSpec<'_>) -> TreeUpdate {
+        self.build_multi_canvas_tree_update(MultiCanvasAccessKitSpec {
+            world: spec.world,
+            layouts: &[spec.layout],
+            registry: spec.registry,
+            focused_entity: spec.focused_entity,
+            settings: spec.settings,
+            root_label: spec.root_label,
+            root_bounds: spec.root_bounds,
+            live_regions: spec.live_regions,
+        })
     }
 
     /// Translates an incoming OS [`accesskit::ActionRequest`] into an engine [`UiA11yActionEvent`].

@@ -7,6 +7,8 @@
 
 pub mod atlas_allocator;
 pub mod backdrop_blur;
+pub mod bindless;
+pub mod dyslexia_font;
 pub mod frame_snapshot;
 mod glyph_atlas_host;
 pub mod glyph_cache;

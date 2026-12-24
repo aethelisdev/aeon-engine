@@ -9,15 +9,17 @@
 use crate::accesskit_bridge::UiAccessKitBridge;
 use crate::live_debugger::UiDebuggerState;
 use crate::runtime_ui_debug::{
-    AccessibilitySyncEnv, CanvasStreamEmitEnv, collect_sorted_canvases, finalize_render_stats,
+    AccessibilitySyncEnv, collect_sorted_canvases, finalize_render_stats,
     record_canvas_frame_stats, resolve_canvas_dir, sanitize_dpi_scale, solve_canvas_with_profile,
-    step_and_emit_canvas_stream, step_canvas_particles, sync_accessibility_and_switch,
-    sync_budget_warning_strings,
+    step_canvas_particles, sync_accessibility_and_switch, sync_budget_warning_strings,
 };
 pub use crate::runtime_ui_debug::{
     ui_hdr_for_format, ui_quality_tier_from_render_flags, world_has_ui_canvas,
 };
 use crate::runtime_ui_input::RuntimeUiInputState;
+use crate::runtime_ui_stream_ctx::{
+    CanvasStreamEmitEnv, RuntimeDrawStreamScratch, step_and_emit_canvas_stream,
+};
 use crate::unified_renderer::{
     CosmicTextMeasurer, PassSplitError, UiFrameCanvasPacket, UiFrameSnapshot, UiRenderReport,
     UiRenderTargetSpec, UnifiedUiRenderer,
@@ -35,8 +37,18 @@ use ae_ui_flow::{
     LocalPlayerId, UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter,
 };
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
+
+/// Returns the shared process-wide [`Arc<UiWidgetRegistry>`] populated with all built-in widgets.
+pub fn default_ui_widget_registry_arc() -> Arc<UiWidgetRegistry> {
+    static REGISTRY: OnceLock<Arc<UiWidgetRegistry>> = OnceLock::new();
+    Arc::clone(REGISTRY.get_or_init(|| {
+        let mut reg = UiWidgetRegistry::new();
+        ae_ui_widgets::register_atomic_widgets(&mut reg);
+        Arc::new(reg)
+    }))
+}
 
 /// Returns the shared process-wide [`UiWidgetRegistry`] populated with all built-in widgets.
 pub fn default_ui_widget_registry() -> &'static UiWidgetRegistry {
@@ -78,7 +90,7 @@ pub struct UnifiedRuntimeUiPass {
     pub(crate) layout_solver: UiLayoutSolver,
     pub(crate) text_measurer: CosmicTextMeasurer,
     quality_table: UiQualityFallbackTable,
-    widget_registry: &'static UiWidgetRegistry,
+    widget_registry: Arc<UiWidgetRegistry>,
     accesskit_bridge: UiAccessKitBridge,
     live_regions: UiLiveRegionQueue,
     live_region_nodes: BTreeMap<Entity, UiLiveRegionPoliteness>,
@@ -89,6 +101,7 @@ pub struct UnifiedRuntimeUiPass {
     focused_entities: BTreeMap<LocalPlayerId, Option<Entity>>,
     last_a11y_update: Option<accesskit::TreeUpdate>,
     pub(crate) input_state: RuntimeUiInputState,
+    stream_scratch: RuntimeDrawStreamScratch,
     snapshot: UiFrameSnapshot,
     pub(crate) canvas_order: Vec<(i32, u64, Entity, UiCanvas)>,
     particle_pools: BTreeMap<Entity, UiParticlePool>,
@@ -111,7 +124,7 @@ impl UnifiedRuntimeUiPass {
             layout_solver: UiLayoutSolver::new(),
             text_measurer: CosmicTextMeasurer::new(),
             quality_table: UiQualityFallbackTable::default(),
-            widget_registry: default_ui_widget_registry(),
+            widget_registry: default_ui_widget_registry_arc(),
             accesskit_bridge: UiAccessKitBridge::new(),
             live_regions: UiLiveRegionQueue::new(),
             live_region_nodes: BTreeMap::new(),
@@ -122,6 +135,7 @@ impl UnifiedRuntimeUiPass {
             focused_entities: BTreeMap::new(),
             last_a11y_update: None,
             input_state: RuntimeUiInputState::new(),
+            stream_scratch: RuntimeDrawStreamScratch::new(),
             snapshot: UiFrameSnapshot::new(),
             canvas_order: Vec::new(),
             particle_pools: BTreeMap::new(),
@@ -194,10 +208,21 @@ impl UnifiedRuntimeUiPass {
         self.input_state.set_world_camera_view_proj(view_proj);
     }
 
-    /// Borrows the registered [`UiWidgetRegistry`] populated with all built-in widgets.
+    /// Sets or clears active IME pre-commit composition text rendered inside the focused `UiTextInput`.
+    pub fn set_ime_preedit(&mut self, preedit: Option<(Entity, String)>) {
+        self.stream_scratch.ime_preedit = preedit;
+    }
+
+    /// Borrows the active [`UiWidgetRegistry`] used for reflection, style cascades, and `AccessKit`.
     #[must_use]
-    pub const fn widget_registry(&self) -> &UiWidgetRegistry {
-        self.widget_registry
+    pub fn widget_registry(&self) -> &UiWidgetRegistry {
+        &self.widget_registry
+    }
+
+    /// Replaces the active [`UiWidgetRegistry`] with a shared application registry (for example
+    /// one that adds `#[derive(UiWidget)]` components on top of built-in atomic widgets).
+    pub fn set_widget_registry(&mut self, registry: Arc<UiWidgetRegistry>) {
+        self.widget_registry = registry;
     }
 
     /// Drains outside-click dismissed modal layer IDs and all pending `(player, popup_hit)` pairs.
@@ -286,6 +311,10 @@ impl UnifiedRuntimeUiPass {
     /// Mutably borrows the Switch-Access scanner for manual stepping or mode changes.
     pub fn switch_scanner_mut(&mut self) -> &mut UiSwitchScanner {
         &mut self.switch_scanner
+    }
+
+    pub(crate) const fn switch_scanner_ref(&self) -> &UiSwitchScanner {
+        &self.switch_scanner
     }
 
     /// Applies OpenType features, writing mode, ordered fallback families, and inline widgets.
@@ -583,6 +612,12 @@ impl UnifiedRuntimeUiPass {
         self.snapshot.clear();
         self.last_a11y_update = None;
         self.frame_stats.reset_frame();
+        self.stream_scratch.refresh(
+            world,
+            &self.renderer,
+            &self.input_state,
+            &self.focused_entities,
+        );
         if self.debugger_capture_enabled {
             self.debugger.cpu_profiler.reset_frame();
         }
@@ -633,6 +668,14 @@ impl UnifiedRuntimeUiPass {
                     text_animators: &self.text_animators,
                     text_anim_elapsed_sec: self.text_anim_elapsed_sec,
                     text_measurer: &self.text_measurer,
+                    interaction_states: &self.stream_scratch.interaction_states,
+                    image_extents: &self.stream_scratch.image_extents,
+                    icon_textures: &self.stream_scratch.icon_textures,
+                    ime_preedit: self
+                        .stream_scratch
+                        .ime_preedit
+                        .as_ref()
+                        .map(|(ent, s)| (*ent, s.as_str())),
                     max_particles_budget: quality_profile.ui_particles_max_count,
                     reduce_motion: self.accessibility.reduce_motion,
                     pseudo_localization: self.accessibility.pseudo_localization,
@@ -656,7 +699,7 @@ impl UnifiedRuntimeUiPass {
                 focused_entities: &mut self.focused_entities,
                 accessibility: &self.accessibility,
                 accesskit_bridge: &mut self.accesskit_bridge,
-                widget_registry: self.widget_registry,
+                widget_registry: &self.widget_registry,
                 live_region_nodes: &self.live_region_nodes,
                 last_a11y_update: &mut self.last_a11y_update,
             },

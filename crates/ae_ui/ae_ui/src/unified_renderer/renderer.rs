@@ -2,11 +2,6 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Main GPU execution host for the unified per-canvas, pass-splitting UI renderer.
-//!
-//! Coordinates [`UiShaderPipelines`], [`UiTextureRegistry`], [`UiGlyphAtlasCache`],
-//! [`build_pass_plan`], and dynamic-capacity GPU buffers so multi-canvas and
-//! `BackdropFilter` UI streams execute in validated `LoadOp::Load` passes.
-
 use ae_plugin_api::ExternalTextureId;
 use ae_ui_core::{
     UiAccessibilitySettings, UiHdrConfig, UiQualityFallbackTable, UiQualityProfile, UiQualityTier,
@@ -35,7 +30,6 @@ use super::slice_encoder::{
     encode_single_slice, resolve_step_target,
 };
 use super::texture_registry::{UiTextureFrameSnapshot, UiTextureRegistry};
-
 const INITIAL_VERTEX_BYTES: u64 = 64 * 1024;
 const INITIAL_INDEX_BYTES: u64 = 16 * 1024;
 const INITIAL_UNIFORM_BYTES: u64 = 4096;
@@ -224,6 +218,12 @@ impl UnifiedUiRenderer {
     ) -> Option<u32> {
         self.textures
             .register_rgba8_pixels(device, queue, external_id, width, height, rgba)
+    }
+
+    /// Borrows the underlying [`UiTextureRegistry`] for extent and atlas-region inspection.
+    #[must_use]
+    pub const fn textures(&self) -> &UiTextureRegistry {
+        &self.textures
     }
 
     /// Registers or replaces an existing external GPU texture view under `external_id`.

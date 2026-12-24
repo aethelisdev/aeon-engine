@@ -101,6 +101,8 @@ pub struct UiGlyphQuad {
     pub mode_flag: [f32; 2],
     /// Shader parameters: `[unit_range_u, unit_range_v, outline_or_dilate, softness]`.
     pub sdf_params: [f32; 4],
+    /// Local glyph rotation in radians around its quad center (populated by `apply_glyphs_on_path`).
+    pub rotation_rad: f32,
 }
 
 /// Positioned inline icon quad resolved inside a shaped rich-text line.
@@ -491,7 +493,17 @@ impl UiGlyphAtlasCache {
                     })
                     .collect();
                 for ruby_run in &rubies {
+                    let ruby_start = out_glyphs.len();
                     self.shape_text_run_inner(ruby_run, spec, false, out_glyphs, out_icons);
+                    if let Some((ref path, start_distance)) = self.text_path
+                        && out_glyphs.len() > ruby_start
+                    {
+                        let _ = apply_glyphs_on_path(
+                            &mut out_glyphs[ruby_start..],
+                            path,
+                            start_distance,
+                        );
+                    }
                 }
             }
         }
@@ -568,6 +580,7 @@ fn emit_bitmap_glyph(
                 // paint_effects.wgsl preserve shadow tint instead of replacing it with gradient.
                 mode_flag: [1.0, 0.0],
                 sdf_params: [0.0; 4],
+                rotation_rad: 0.0,
             });
         }
     }
@@ -589,6 +602,7 @@ fn emit_bitmap_glyph(
         outline_color: [0.0; 4],
         mode_flag: main_mode,
         sdf_params: [0.0; 4],
+        rotation_rad: 0.0,
     });
 }
 
@@ -652,6 +666,7 @@ fn emit_msdf_glyph(
                 run.effects.underlay_dilate.clamp(0.0, 0.45),
                 run.effects.underlay_softness.max(0.75),
             ],
+            rotation_rad: 0.0,
         });
     }
 
@@ -673,6 +688,7 @@ fn emit_msdf_glyph(
                 outline_color: [0.0; 4],
                 mode_flag: [-2.0, 0.0],
                 sdf_params: [unit_u, unit_v, 0.0, run.effects.shadow_softness.max(0.5)],
+                rotation_rad: 0.0,
             });
         }
     }
@@ -693,6 +709,7 @@ fn emit_msdf_glyph(
         outline_color: [oc[0], oc[1], oc[2], oa],
         mode_flag: [-1.0, 0.0],
         sdf_params: [unit_u, unit_v, outline_norm, 0.0],
+        rotation_rad: 0.0,
     });
     true
 }

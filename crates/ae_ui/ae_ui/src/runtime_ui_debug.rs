@@ -4,7 +4,7 @@
 //! Debugger swap-buffer synchronization, budget-warning string reuse, and profiled canvas
 //! layout/draw helpers shared by Play-mode and Edit-mode diagnostic capture.
 
-use crate::accesskit_bridge::{AccessKitSyncSpec, UiAccessKitBridge};
+use crate::accesskit_bridge::{MultiCanvasAccessKitSpec, UiAccessKitBridge};
 use crate::live_debugger::UiDebuggerState;
 use crate::runtime_ui_input::RuntimeUiInputState;
 use crate::unified_renderer::gpu_profiler::UiBudgetWarning;
@@ -56,57 +56,6 @@ pub const fn ui_hdr_for_format(format: wgpu::TextureFormat) -> UiHdrConfig {
 #[must_use]
 pub fn world_has_ui_canvas(world: &World) -> bool {
     world.query::<&UiCanvas>().iter().next().is_some()
-}
-
-pub(crate) struct CanvasStreamEmitEnv<'a> {
-    pub world: &'a World,
-    pub layout: &'a SolvedCanvasLayout,
-    pub particle_pools: &'a BTreeMap<Entity, UiParticlePool>,
-    pub text_animators: &'a BTreeMap<Entity, ae_ui_reactive::UiTextAnimator>,
-    pub text_anim_elapsed_sec: f32,
-    pub text_measurer: &'a dyn UiTextMeasurer,
-    pub max_particles_budget: u32,
-    pub reduce_motion: bool,
-    pub pseudo_localization: bool,
-    pub debugger_capture_enabled: bool,
-    pub dirty_tracker: &'a UiDirtyTracker,
-}
-
-pub(crate) fn step_and_emit_canvas_stream(
-    env: CanvasStreamEmitEnv<'_>,
-    debugger: &mut UiDebuggerState,
-) -> ResolvedUiDrawStream {
-    let pool_refs: BTreeMap<Entity, &UiParticlePool> = env
-        .particle_pools
-        .iter()
-        .map(|(&ent, pool)| (ent, pool))
-        .collect();
-    let anim_refs: BTreeMap<Entity, (&ae_ui_reactive::UiTextAnimator, f32)> = env
-        .text_animators
-        .iter()
-        .map(|(&ent, anim)| (ent, (anim, env.text_anim_elapsed_sec)))
-        .collect();
-    let mut stream_ctx = UiDrawStreamContext::new(env.text_measurer);
-    stream_ctx.max_particles_budget = env.max_particles_budget;
-    stream_ctx.reduce_motion = env.reduce_motion;
-    stream_ctx.pseudo_localization = env.pseudo_localization;
-    if !anim_refs.is_empty() {
-        stream_ctx.text_animators = Some(&anim_refs);
-    }
-    if !pool_refs.is_empty() {
-        stream_ctx.particle_pools = Some(&pool_refs);
-    }
-    if env.debugger_capture_enabled {
-        emit_stream_with_profile(
-            env.world,
-            env.layout,
-            &stream_ctx,
-            env.dirty_tracker,
-            debugger,
-        )
-    } else {
-        ae_ui_reactive::build_resolved_draw_stream(env.world, env.layout, &stream_ctx)
-    }
 }
 
 /// Captures pointer hit-test probe, event trace, and `EventDispatch` timing when capture is active.
@@ -178,6 +127,20 @@ pub(crate) struct AccessibilitySyncEnv<'a> {
     pub(crate) last_a11y_update: &'a mut Option<accesskit::TreeUpdate>,
 }
 
+pub(crate) fn is_interactive_switch_target(world: &World, ent: Entity) -> bool {
+    world.has::<ae_plugin_api::UiButton>(ent)
+        || world.has::<ae_plugin_api::UiCheckbox>(ent)
+        || world.has::<ae_plugin_api::UiSlider>(ent)
+        || world.has::<ae_plugin_api::UiSpinBox>(ent)
+        || world.has::<ae_plugin_api::UiRadioOption>(ent)
+        || world.has::<ae_plugin_api::UiTextInput>(ent)
+        || world.has::<ae_plugin_api::UiDropdown>(ent)
+        || world.has::<ae_plugin_api::UiTabs>(ent)
+        || world.has::<ae_plugin_api::UiColorPicker>(ent)
+        || world.has::<ae_plugin_api::UiKeybindWidget>(ent)
+        || world.has::<ae_plugin_api::UiActionBar>(ent)
+}
+
 pub(crate) fn sync_accessibility_and_switch(
     env: AccessibilitySyncEnv<'_>,
     world: &World,
@@ -191,7 +154,9 @@ pub(crate) fn sync_accessibility_and_switch(
         for &(_, _, canvas_ent, _) in canvas_order {
             if let Some(layout) = input_state.layout_for(canvas_ent) {
                 for &ent in layout.ordered_entities() {
-                    if layout.get(ent).is_some_and(|n| n.visible) {
+                    if layout.get(ent).is_some_and(|n| n.visible)
+                        && is_interactive_switch_target(world, ent)
+                    {
                         visible_ids.push(ent.to_bits().get());
                     }
                 }
@@ -212,31 +177,36 @@ pub(crate) fn sync_accessibility_and_switch(
                 .insert(ae_ui_flow::LocalPlayerId(0), next_ent);
         }
     }
-    if env.accessibility.screen_reader_enabled
-        && let Some(&(_, _, primary_canvas, _)) = canvas_order.first()
-        && let Some(layout) = input_state.layout_for(primary_canvas)
-    {
+    if env.accessibility.screen_reader_enabled && !canvas_order.is_empty() {
         let primary_focus = env
             .focused_entities
             .get(&ae_ui_flow::LocalPlayerId(0))
             .copied()
             .flatten();
-        let update = env.accesskit_bridge.build_tree_update(AccessKitSyncSpec {
-            world,
-            layout,
-            registry: env.widget_registry,
-            focused_entity: primary_focus,
-            settings: env.accessibility,
-            root_label: "Aeon Runtime UI",
-            root_bounds: [
-                0.0,
-                0.0,
-                f64::from(logical_size[0]),
-                f64::from(logical_size[1]),
-            ],
-            live_regions: Some(env.live_region_nodes),
-        });
-        *env.last_a11y_update = Some(update);
+        let active_layouts: Vec<&SolvedCanvasLayout> = canvas_order
+            .iter()
+            .filter_map(|&(_, _, canvas_ent, _)| input_state.layout_for(canvas_ent))
+            .collect();
+        if !active_layouts.is_empty() {
+            let update =
+                env.accesskit_bridge
+                    .build_multi_canvas_tree_update(MultiCanvasAccessKitSpec {
+                        world,
+                        layouts: &active_layouts,
+                        registry: env.widget_registry,
+                        focused_entity: primary_focus,
+                        settings: env.accessibility,
+                        root_label: "Aeon Runtime UI",
+                        root_bounds: [
+                            0.0,
+                            0.0,
+                            f64::from(logical_size[0]),
+                            f64::from(logical_size[1]),
+                        ],
+                        live_regions: Some(env.live_region_nodes),
+                    });
+            *env.last_a11y_update = Some(update);
+        }
     }
 }
 

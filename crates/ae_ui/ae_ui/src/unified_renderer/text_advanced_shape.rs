@@ -722,6 +722,7 @@ mod tests {
                 outline_color: [0.0; 4],
                 mode_flag: [0.0; 2],
                 sdf_params: [0.0; 4],
+                rotation_rad: 0.0,
             },
             super::super::glyph_cache::UiGlyphQuad {
                 texture_slot: 1,
@@ -731,6 +732,7 @@ mod tests {
                 outline_color: [0.0; 4],
                 mode_flag: [0.0; 2],
                 sdf_params: [0.0; 4],
+                rotation_rad: 0.0,
             },
         ];
         let curve = ArcLengthPath::from_polyline(&[[50.0, 20.0], [150.0, 20.0]]);

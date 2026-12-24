@@ -259,7 +259,8 @@ fn runtime_ui_pass_emits_accesskit_live_regions_and_steps_switch_access() {
             .iter()
             .any(|(_, node)| node.live() == Some(accesskit::Live::Assertive))
     );
-    assert_eq!(pass.switch_scanner_mut().target_count(), 3);
+    // Only the 2 interactive UiButton nodes are scanned (non-interactive canvas root is excluded).
+    assert_eq!(pass.switch_scanner_mut().target_count(), 2);
 }
 
 #[test]

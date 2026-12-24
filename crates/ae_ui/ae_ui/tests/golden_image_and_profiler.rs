@@ -393,6 +393,13 @@ fn test_headless_wgpu_golden_image_core_primitives_matrix() {
     profiler.begin_async_readback();
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     profiler.poll_readbacks();
+    if profiler.is_supported() {
+        let elapsed = profiler.last_elapsed_ms();
+        assert!(
+            elapsed.is_finite() && elapsed >= 0.0,
+            "unexpected GPU profiler elapsed ms: {elapsed}"
+        );
+    }
 
     let golden_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
@@ -407,8 +414,10 @@ fn test_headless_wgpu_golden_image_core_primitives_matrix() {
             std::fs::create_dir_all(&golden_dir).expect("mkdir golden");
             let img = image::RgbaImage::from_raw(128, 96, pixels.clone()).expect("rgba");
             img.save(&p).expect("save golden");
-        } else if p.exists() {
-            let expected = image::open(&p).expect("open golden").to_rgba8();
+        } else {
+            let expected = image::open(&p)
+                .unwrap_or_else(|e| panic!("missing checked-in golden '{}': {e}", p.display()))
+                .to_rgba8();
             let g_diff =
                 compare_rgba8_images(pixels, expected.as_raw(), 128, 96, 2).expect("cmp golden");
             assert!(

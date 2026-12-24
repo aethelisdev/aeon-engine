@@ -23,6 +23,7 @@ mod runtime_ui_anchors;
 mod runtime_ui_debug;
 pub mod runtime_ui_input;
 pub mod runtime_ui_pass;
+mod runtime_ui_stream_ctx;
 pub mod unified_renderer;
 
 pub use accesskit;
@@ -53,9 +54,11 @@ pub use runtime_overlay::{
 };
 pub use runtime_ui_input::RuntimeUiInputState;
 pub use runtime_ui_pass::{
-    RuntimeUiRenderTarget, UnifiedRuntimeUiPass, default_ui_widget_registry, ui_hdr_for_format,
-    ui_quality_tier_from_render_flags, world_has_ui_canvas,
+    RuntimeUiRenderTarget, UnifiedRuntimeUiPass, default_ui_widget_registry,
+    default_ui_widget_registry_arc, ui_hdr_for_format, ui_quality_tier_from_render_flags,
+    world_has_ui_canvas,
 };
+pub use runtime_ui_stream_ctx::is_canvas_group_chain_interactable;
 pub use unified_renderer::{
     AtlasAllocatorStats, AtlasOverflowError, CosmicTextMeasurer, DynamicAtlasAllocator,
     MAX_RETAINED_SURFACES, PassPlanConfig, PassSplitError, PassSplitValidator, RetainedLayerCache,

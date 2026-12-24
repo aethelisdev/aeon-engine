@@ -54,6 +54,17 @@ pub(crate) fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildC
     let stencil_op = active_stencil_draw_op(ctx);
     let sdf_active = !ctx.scratch.sdf_masks.is_empty();
     for glyph in &ctx.scratch.glyphs {
+        let glyph_xform = if glyph.rotation_rad.abs() > 1e-4 {
+            let cx = glyph.bounds[0] + glyph.bounds[2] * 0.5;
+            let cy = glyph.bounds[1] + glyph.bounds[3] * 0.5;
+            let center = glam::Vec2::new(cx, cy);
+            xform
+                * Affine2::from_translation(center)
+                * Affine2::from_angle(glyph.rotation_rad)
+                * Affine2::from_translation(-center)
+        } else {
+            xform
+        };
         push_textured_rect_verts(
             RectEmitSpec {
                 rect: UiRect::new(
@@ -72,7 +83,7 @@ pub(crate) fn emit_text_run_item(run: &ResolvedUiTextRun, ctx: &mut StreamBuildC
                 screen_space_uv_extent: None,
                 screen_space_uv_origin: [0.0, 0.0],
             },
-            xform,
+            glyph_xform,
             RectTarget {
                 canvas_index: ctx.canvas_index,
                 texture_index: glyph.texture_slot,

@@ -109,6 +109,22 @@ pub struct UiTextureRegistry {
 }
 
 impl UiTextureRegistry {
+    /// Populates `out` with `[width, height]` extents for every registered external texture ID.
+    pub fn collect_image_extents(&self, out: &mut BTreeMap<u64, [f32; 2]>) {
+        out.clear();
+        for (&tex_id, entry) in &self.id_to_entry {
+            out.insert(tex_id, [entry.extent[0] as f32, entry.extent[1] as f32]);
+        }
+    }
+
+    /// Populates `out` with inline `[icon:asset_key] -> atlas_texture_id` mappings.
+    pub fn collect_icon_textures(&self, out: &mut BTreeMap<String, u64>) {
+        out.clear();
+        for (key, (tex_id, _)) in &self.atlas_regions {
+            out.insert(key.clone(), *tex_id);
+        }
+    }
+
     /// Estimates RGBA8 GPU memory consumed by all owned textures registered under slots `2..`.
     ///
     /// External borrowed views (`_texture.is_none()`) are excluded to avoid double-counting scene
