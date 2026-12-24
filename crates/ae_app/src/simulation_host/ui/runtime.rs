@@ -33,6 +33,8 @@ pub struct UiRuntimeState {
     pub bindings: UiBindingEngine,
     /// Optional ScreenFlow navigation stack controller loaded from `.aeuiflow`.
     pub screen_flow: Option<UiScreenFlowController>,
+    /// Root entities mapped by `screen_id` for automatic `UiElement::visible` synchronization.
+    pub screen_roots: BTreeMap<String, ae_ecs::Entity>,
     /// Active cascade stylesheet & token resolver.
     pub style_engine: UiStyleEngine,
     /// Registered `.aeuitheme` presets keyed by `theme_id` (`"dark"`, `"light"`, `"high_contrast"`).
@@ -135,6 +137,7 @@ impl UiRuntimeState {
         Self {
             bindings: UiBindingEngine::new(),
             screen_flow: None,
+            screen_roots: BTreeMap::new(),
             style_engine: UiStyleEngine::new(),
             themes,
             localization: UiLocalizationManager::new("en-US"),
@@ -468,17 +471,16 @@ impl UiRuntimeState {
         super::lifecycle::resolve_world_template_instances(world, &self.templates)
     }
 
-    /// Advances ScreenFlow transitions, stale template instances, active timelines, motion FX
-    /// (state machines, springs, morphs, scroll-driven tracks, motion paths, additive offsets,
-    /// stagger, text animators), all 16 composite subtrees, scroll inertia, drag-drop liveness,
-    /// multi-touch gestures, action prompt refreshes, equality-guarded MVVM bindings, and
-    /// lifecycle events for one frame.
+    /// Advances ScreenFlow transitions, stale template instances, active timelines, motion FX,
+    /// composite subtrees, scroll inertia, gestures, prompts, and MVVM bindings for one frame.
     pub fn step_frame(&mut self, world: &mut World, dt_sec: f32) {
-        let flow_events = self
-            .screen_flow
-            .as_mut()
-            .map(|flow| flow.step(dt_sec, self.reduce_motion))
-            .unwrap_or_default();
+        let flow_events = super::lifecycle::step_screen_flow_and_visibility(
+            self.screen_flow.as_mut(),
+            &self.screen_roots,
+            world,
+            dt_sec,
+            self.reduce_motion,
+        );
         #[cfg(feature = "scripting")]
         let entered_screens: Vec<String> = flow_events
             .iter()
@@ -757,6 +759,7 @@ impl UiRuntimeState {
     pub fn reset(&mut self) {
         self.bindings = UiBindingEngine::new();
         self.screen_flow = None;
+        self.screen_roots.clear();
         self.style_engine = UiStyleEngine::new();
         self.localization = UiLocalizationManager::new("en-US");
         self.focus = UiFocusManager::new();

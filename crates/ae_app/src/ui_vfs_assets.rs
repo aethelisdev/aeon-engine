@@ -631,4 +631,57 @@ mod tests {
             "Ready"
         );
     }
+
+    #[test]
+    fn step_frame_synchronizes_screen_flow_visibility_and_ignores_dead_roots() {
+        let mut world = World::new();
+        let hud_root = world.spawn((ae_plugin_api::UiElement::default(),));
+        let menu_root = world.spawn((ae_plugin_api::UiElement::default(),));
+        let dead_root = world.spawn((ae_plugin_api::UiElement::default(),));
+        let _ = world.despawn(dead_root);
+
+        let flow_asset = ae_ui::flow::UiFlowAsset::new(
+            "hud",
+            vec![
+                ae_ui::flow::UiScreenDescriptor::new("hud", ae_ui::flow::UiLayerKind::Game),
+                ae_ui::flow::UiScreenDescriptor::new("menu", ae_ui::flow::UiLayerKind::Menu),
+            ],
+            Vec::new(),
+        );
+        let mut runtime = UiRuntimeState::new();
+        runtime.screen_flow =
+            Some(ae_ui::flow::UiScreenFlowController::from_asset(flow_asset).expect("valid flow"));
+        runtime.screen_roots.insert("hud".to_owned(), hud_root);
+        runtime.screen_roots.insert("menu".to_owned(), menu_root);
+        runtime.screen_roots.insert("ghost".to_owned(), dead_root);
+
+        runtime.step_frame(&mut world, 0.016);
+        assert!(
+            world
+                .get_copied::<ae_plugin_api::UiElement>(hud_root)
+                .expect("hud")
+                .visible
+        );
+        assert!(
+            !world
+                .get_copied::<ae_plugin_api::UiElement>(menu_root)
+                .expect("menu")
+                .visible
+        );
+
+        // Push menu onto the stack and confirm menu becomes visible cleanly.
+        runtime.reduce_motion = true;
+        let _ = runtime
+            .screen_flow
+            .as_mut()
+            .expect("flow")
+            .push("menu", None);
+        runtime.step_frame(&mut world, 0.016);
+        assert!(
+            world
+                .get_copied::<ae_plugin_api::UiElement>(menu_root)
+                .expect("menu")
+                .visible
+        );
+    }
 }

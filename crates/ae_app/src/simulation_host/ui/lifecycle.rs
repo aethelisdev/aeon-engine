@@ -392,6 +392,25 @@ fn build_fallback_node_map(
     map
 }
 
+/// Steps the active [`ae_ui::flow::UiScreenFlowController`] and synchronizes `UiElement::visible`
+/// across mapped `screen_roots`.
+pub(crate) fn step_screen_flow_and_visibility(
+    flow: Option<&mut ae_ui::flow::UiScreenFlowController>,
+    screen_roots: &BTreeMap<String, Entity>,
+    world: &mut World,
+    dt_sec: f32,
+    reduce_motion: bool,
+) -> Vec<ae_ui::flow::UiScreenLifecycleEvent> {
+    let Some(controller) = flow else {
+        return Vec::new();
+    };
+    let events = controller.step(dt_sec, reduce_motion);
+    if !screen_roots.is_empty() {
+        let _ = controller.sync_screen_visibility(world, screen_roots);
+    }
+    events
+}
+
 /// Applies outdated [`UiPrefabInstanceLink`] instances in `world` whose
 /// `applied_template_revision != template.revision` or whose instance override/`slot_bindings`
 /// digest changed since the last application.
