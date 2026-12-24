@@ -78,6 +78,8 @@ pub struct EditorWindowState {
     pub is_cursor_grabbed: bool,
     /// Last OS viewport cursor icon set by editor navigation/gizmo state to skip duplicate IPC calls.
     pub last_viewport_cursor: Option<winit::window::CursorIcon>,
+    /// Optional registered OS custom bitmap cursors keyed by UI texture slot ID.
+    pub custom_cursors: std::collections::HashMap<u64, winit::window::CustomCursor>,
     /// Optional localhost JSON-RPC UI/world inspection server (`--inspect`).
     #[cfg(feature = "mcp")]
     pub mcp: Option<ae_mcp::McpSession>,
@@ -274,6 +276,7 @@ impl EditorSession {
                 heavy_telemetry: CachedHeavyTelemetry::default(),
                 is_cursor_grabbed: false,
                 last_viewport_cursor: None,
+                custom_cursors: std::collections::HashMap::new(),
                 #[cfg(feature = "mcp")]
                 mcp,
             },

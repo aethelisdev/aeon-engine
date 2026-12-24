@@ -416,26 +416,17 @@ impl EditorSession {
             && cursor_inside_viewport
         {
             let spec = self.runtime_ui_pass.effective_cursor_spec(&self.core.world);
-            let hide_for_custom = matches!(
-                spec.shape,
-                ae_ui::core::UiCursorShape::Custom(slot) if slot != 0 && spec.visible
-            );
-            let show_os = self.sim.ui_runtime.interaction.cursor_visible() && !hide_for_custom;
+            let (icon, custom_slot) = ae_app::ui_cursor::resolve_runtime_cursor_icon(&spec);
+            let custom_cursor = custom_slot.and_then(|slot| self.window.custom_cursors.get(&slot));
+            let hide_for_fallback = matches!(custom_slot, Some(slot) if slot != 0 && spec.visible && custom_cursor.is_none());
+            let show_os = self.sim.ui_runtime.interaction.cursor_visible() && !hide_for_fallback;
             self.window.window.set_cursor_visible(show_os);
-            desired = Some(match spec.shape {
-                ae_ui::core::UiCursorShape::Default | ae_ui::core::UiCursorShape::Custom(_) => {
-                    winit::window::CursorIcon::Default
-                }
-                ae_ui::core::UiCursorShape::Pointer => winit::window::CursorIcon::Pointer,
-                ae_ui::core::UiCursorShape::Text => winit::window::CursorIcon::Text,
-                ae_ui::core::UiCursorShape::ResizeHorizontal => winit::window::CursorIcon::EwResize,
-                ae_ui::core::UiCursorShape::ResizeVertical => winit::window::CursorIcon::NsResize,
-                ae_ui::core::UiCursorShape::ResizeDiagonal => winit::window::CursorIcon::NwseResize,
-                ae_ui::core::UiCursorShape::Grab => winit::window::CursorIcon::Grab,
-                ae_ui::core::UiCursorShape::Grabbing => winit::window::CursorIcon::Grabbing,
-                ae_ui::core::UiCursorShape::Crosshair => winit::window::CursorIcon::Crosshair,
-                ae_ui::core::UiCursorShape::NotAllowed => winit::window::CursorIcon::NotAllowed,
-            });
+            if matches!(custom_slot, Some(slot) if slot != 0 && custom_cursor.is_some()) {
+                let _ = ae_app::ui_cursor::set_custom_cursor(&self.window.window, custom_cursor);
+                self.window.last_viewport_cursor = None;
+                return;
+            }
+            desired = Some(icon);
         }
 
         if let Some(icon) = compute_cursor_ipc_update(
