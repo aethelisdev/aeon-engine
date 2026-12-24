@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Shared OS cursor mapping and validated `winit` custom RGBA cursor construction reused by
+//! `ae_runtime` and `ae_editor_app`.
+
+use ae_ui::core::{UiCursorShape, UiCustomCursorSpec};
+use winit::event_loop::ActiveEventLoop;
+use winit::window::{CursorIcon, CustomCursor, Window};
+
+/// Validated RGBA8 bitmap payload used to construct an OS [`CustomCursor`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomCursorRgba {
+    /// Cursor image width in pixels (`> 0`).
+    pub width: u16,
+    /// Cursor image height in pixels (`> 0`).
+    pub height: u16,
+    /// Horizontal hotspot coordinate in pixels (clamped to `0..width`).
+    pub hotspot_x: u16,
+    /// Vertical hotspot coordinate in pixels (clamped to `0..height`).
+    pub hotspot_y: u16,
+    /// Row-major RGBA8 pixel buffer (`width * height * 4` bytes).
+    pub rgba: Vec<u8>,
+}
+
+/// Maps a [`UiCursorShape`] descriptor onto a native `winit::window::CursorIcon`.
+///
+/// [`UiCursorShape::Custom`] maps to [`CursorIcon::Default`] so callers fall back safely when
+/// no custom bitmap cursor is registered for that slot.
+#[inline]
+#[must_use]
+pub const fn map_ui_cursor_icon(shape: UiCursorShape) -> CursorIcon {
+    match shape {
+        UiCursorShape::Default | UiCursorShape::Custom(_) => CursorIcon::Default,
+        UiCursorShape::Pointer => CursorIcon::Pointer,
+        UiCursorShape::Text => CursorIcon::Text,
+        UiCursorShape::ResizeHorizontal => CursorIcon::EwResize,
+        UiCursorShape::ResizeVertical => CursorIcon::NsResize,
+        UiCursorShape::ResizeDiagonal => CursorIcon::NwseResize,
+        UiCursorShape::Grab => CursorIcon::Grab,
+        UiCursorShape::Grabbing => CursorIcon::Grabbing,
+        UiCursorShape::Crosshair => CursorIcon::Crosshair,
+        UiCursorShape::NotAllowed => CursorIcon::NotAllowed,
+    }
+}
+
+/// Resolves a [`UiCustomCursorSpec`] into a fallback OS [`CursorIcon`] plus an optional custom
+/// cursor texture slot ID when `shape` is [`UiCursorShape::Custom`].
+#[must_use]
+pub const fn resolve_runtime_cursor_icon(spec: &UiCustomCursorSpec) -> (CursorIcon, Option<u64>) {
+    let icon = map_ui_cursor_icon(spec.shape);
+    let custom_slot = match spec.shape {
+        UiCursorShape::Custom(slot_id) => Some(slot_id),
+        _ => None,
+    };
+    (icon, custom_slot)
+}
+
+/// Validates RGBA8 cursor dimensions/length and clamps hotspots into `0..width` / `0..height`.
+#[must_use]
+pub fn validate_custom_cursor_rgba(data: &CustomCursorRgba) -> Option<(u16, u16)> {
+    if data.width == 0 || data.height == 0 {
+        return None;
+    }
+    let expected = usize::from(data.width)
+        .checked_mul(usize::from(data.height))?
+        .checked_mul(4)?;
+    if data.rgba.len() != expected {
+        return None;
+    }
+    Some((
+        data.hotspot_x.min(data.width - 1),
+        data.hotspot_y.min(data.height - 1),
+    ))
+}
+
+/// Validates RGBA8 bitmap dimensions/length and builds a native [`CustomCursor`] via `event_loop`.
+///
+/// Returns `None` on zero dimensions, mismatched byte counts, or platform rejection.
+#[must_use]
+pub fn build_winit_custom_cursor(
+    event_loop: &ActiveEventLoop,
+    data: &CustomCursorRgba,
+) -> Option<CustomCursor> {
+    let (hx, hy) = validate_custom_cursor_rgba(data)?;
+    let source =
+        CustomCursor::from_rgba(data.rgba.clone(), data.width, data.height, hx, hy).ok()?;
+    Some(event_loop.create_custom_cursor(source))
+}
+
+/// Applies `custom_cursor` to `window` when present, otherwise resets safely to [`CursorIcon::Default`].
+///
+/// Returns `true` when the custom bitmap cursor was applied.
+pub fn set_custom_cursor(window: &Window, custom_cursor: Option<&CustomCursor>) -> bool {
+    if let Some(cursor) = custom_cursor {
+        window.set_cursor(cursor.clone());
+        true
+    } else {
+        window.set_cursor(CursorIcon::Default);
+        false
+    }
+}
+
+/// Resolves and applies `spec` onto `window`, using `custom_cursor` when available for
+/// [`UiCursorShape::Custom`] and falling back cleanly to [`CursorIcon::Default`] otherwise.
+pub fn apply_window_cursor(
+    window: &Window,
+    spec: &UiCustomCursorSpec,
+    custom_cursor: Option<&CustomCursor>,
+) -> (CursorIcon, Option<u64>) {
+    let (icon, slot) = resolve_runtime_cursor_icon(spec);
+    if matches!(slot, Some(s) if s != 0) && set_custom_cursor(window, custom_cursor) {
+        return (icon, slot);
+    }
+    window.set_cursor(icon);
+    (icon, slot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_mapping_falls_back_to_default_for_custom_and_maps_standard_shapes() {
+        assert_eq!(
+            map_ui_cursor_icon(UiCursorShape::Custom(77)),
+            CursorIcon::Default
+        );
+        assert_eq!(
+            map_ui_cursor_icon(UiCursorShape::Pointer),
+            CursorIcon::Pointer
+        );
+        assert_eq!(
+            resolve_runtime_cursor_icon(&UiCustomCursorSpec::new(
+                UiCursorShape::Custom(77),
+                [2.0, 2.0]
+            )),
+            (CursorIcon::Default, Some(77))
+        );
+        assert_eq!(
+            resolve_runtime_cursor_icon(&UiCustomCursorSpec::new(UiCursorShape::Text, [0.0, 0.0])),
+            (CursorIcon::Text, None)
+        );
+
+        // Negative / boundary cases for RGBA cursor validation.
+        assert_eq!(
+            validate_custom_cursor_rgba(&CustomCursorRgba {
+                width: 0,
+                height: 4,
+                hotspot_x: 0,
+                hotspot_y: 0,
+                rgba: Vec::new(),
+            }),
+            None
+        );
+        assert_eq!(
+            validate_custom_cursor_rgba(&CustomCursorRgba {
+                width: 2,
+                height: 2,
+                hotspot_x: 0,
+                hotspot_y: 0,
+                rgba: vec![0; 12],
+            }),
+            None
+        );
+        assert_eq!(
+            validate_custom_cursor_rgba(&CustomCursorRgba {
+                width: 2,
+                height: 2,
+                hotspot_x: 9,
+                hotspot_y: 5,
+                rgba: vec![255; 16],
+            }),
+            Some((1, 1))
+        );
+    }
+}

@@ -355,6 +355,7 @@ dependencies = [
  "serde_json",
  "wat",
  "wgpu",
+ "winit",
 ]
 
 [[package]]

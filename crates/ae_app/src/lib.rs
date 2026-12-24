@@ -29,6 +29,8 @@ pub mod simulation_host;
 #[cfg(feature = "ui")]
 pub mod ui_a11y;
 #[cfg(feature = "ui")]
+pub mod ui_cursor;
+#[cfg(feature = "ui")]
 pub mod ui_hit_masks;
 #[cfg(feature = "ui")]
 pub mod ui_platform;

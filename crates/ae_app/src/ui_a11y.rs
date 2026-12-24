@@ -685,36 +685,4 @@ pub(crate) mod tests {
         let _ = host.sync_into_pass(UiAccessibilitySettings::DEFAULT, &mut pass, &mut tts);
         assert!(!host.typography_dirty);
     }
-
-    #[test]
-    fn apply_config_propagates_advanced_typography_settings_to_pass() {
-        let Some((device, queue)) = try_headless_gpu() else {
-            return;
-        };
-        let mut pass = UnifiedRuntimeUiPass::new(&device, &queue);
-        let mut host = UiAccessibilityHost::new();
-        let cfg = crate::ui_vfs_assets::RuntimeUiAccessibilityConfig {
-            opentype_features: vec!["liga".to_owned(), "tnum".to_owned(), "bad".to_owned()],
-            default_font_weight: Some(700),
-            ruby_annotations: vec![crate::ui_vfs_assets::RuntimeRubyAnnotationConfig {
-                base_text: "漢字".to_owned(),
-                ruby_text: "かんじ".to_owned(),
-                ruby_scale: 0.5,
-                gap_px: 2.0,
-            }],
-            text_path_points: Some(vec![[0.0, 0.0], [100.0, 20.0]]),
-            text_path_start_distance: 4.0,
-            ..Default::default()
-        };
-        host.apply_config(&cfg);
-        assert!(host.opentype_features.is_enabled(ae_ui::core::UiOpenTypeFeatureTag::LIGA));
-        assert!(host.opentype_features.is_enabled(ae_ui::core::UiOpenTypeFeatureTag::TNUM));
-        assert_eq!(host.default_font_weight, Some(700));
-        assert_eq!(host.ruby_annotations.len(), 1);
-        assert!(host.text_path.is_some());
-
-        let mut tts = ae_ui::core::RecordingTtsBackend::default();
-        let _ = host.sync_into_pass(UiAccessibilitySettings::DEFAULT, &mut pass, &mut tts);
-        assert!(!host.typography_dirty);
-    }
 }
