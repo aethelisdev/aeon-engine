@@ -10,7 +10,7 @@ use crate::runtime_ui_debug::emit_stream_with_profile;
 use crate::runtime_ui_input::RuntimeUiInputState;
 use crate::unified_renderer::UnifiedUiRenderer;
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{Parent, UiCanvasGroup};
+use ae_plugin_api::{Parent, UiCanvasGroup, UiElement};
 use ae_ui_core::{SolvedCanvasLayout, UiDirtyTracker, UiParticlePool, UiTextMeasurer};
 use ae_ui_flow::LocalPlayerId;
 use ae_ui_reactive::{ResolvedUiDrawStream, UiDrawStreamContext, UiInteractionState};
@@ -109,36 +109,53 @@ impl RuntimeDrawStreamScratch {
         input_state: &RuntimeUiInputState,
         focused_entities: &BTreeMap<LocalPlayerId, Option<Entity>>,
     ) {
-        self.interaction_states.clear();
-        if let Some(hovered) = input_state.hovered_entity() {
-            self.interaction_states.entry(hovered).or_default().hovered = true;
-        }
-        if let Some(pressed) = input_state.pressed_entity() {
-            self.interaction_states.entry(pressed).or_default().pressed = true;
-        }
-        for focused in focused_entities.values().flatten() {
-            self.interaction_states.entry(*focused).or_default().focused = true;
-        }
-        for (ent, group) in world.query::<(Entity, &UiCanvasGroup)>().iter() {
-            if !group.interactable {
-                self.interaction_states.entry(ent).or_default().disabled = true;
-            }
-        }
-        // Propagate ancestor disabled flags lazily only for entities already tracked as interactive.
-        let tracked: Vec<Entity> = self.interaction_states.keys().copied().collect();
-        for ent in tracked {
-            if !is_canvas_group_chain_interactable(world, ent)
-                && let Some(st) = self.interaction_states.get_mut(&ent)
-            {
-                st.disabled = true;
-            }
-        }
+        populate_interaction_states(
+            &mut self.interaction_states,
+            world,
+            input_state.hovered_entity(),
+            input_state.pressed_entity(),
+            focused_entities,
+        );
         renderer
             .textures()
             .collect_image_extents(&mut self.image_extents);
         renderer
             .textures()
             .collect_icon_textures(&mut self.icon_textures);
+    }
+}
+
+fn populate_interaction_states(
+    states: &mut BTreeMap<Entity, UiInteractionState>,
+    world: &World,
+    hovered: Option<Entity>,
+    pressed: Option<Entity>,
+    focused_entities: &BTreeMap<LocalPlayerId, Option<Entity>>,
+) {
+    states.clear();
+    if let Some(ent) = hovered {
+        states.entry(ent).or_default().hovered = true;
+    }
+    if let Some(ent) = pressed {
+        states.entry(ent).or_default().pressed = true;
+    }
+    for focused in focused_entities.values().flatten() {
+        states.entry(*focused).or_default().focused = true;
+    }
+    let mut any_disabled_group = false;
+    for (ent, group) in world.query::<(Entity, &UiCanvasGroup)>().iter() {
+        if !group.interactable {
+            any_disabled_group = true;
+            states.entry(ent).or_default().disabled = true;
+        }
+    }
+    // Fast-path: only scan passive UI elements when at least one UiCanvasGroup disables input.
+    if any_disabled_group {
+        for (ent, _) in world.query::<(Entity, &UiElement)>().iter() {
+            if !is_canvas_group_chain_interactable(world, ent) {
+                states.entry(ent).or_default().disabled = true;
+            }
+        }
     }
 }
 
@@ -219,5 +236,71 @@ impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
                     .find(|ent| ent.to_bits().get() == target_bits)
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_plugin_api::{UiButton, UiCheckbox, UiSlider, UiTextInput};
+
+    #[test]
+    fn disabled_canvas_group_propagates_to_passive_children_respecting_ignore_parent() {
+        let mut world = World::new();
+        let disabled_root = world.spawn((
+            UiElement::default(),
+            UiCanvasGroup {
+                interactable: false,
+                ..UiCanvasGroup::default()
+            },
+        ));
+        let passive_btn = world.spawn((
+            Parent(disabled_root),
+            UiElement::default(),
+            UiButton::new("Passive"),
+        ));
+        let override_group = world.spawn((
+            Parent(disabled_root),
+            UiElement::default(),
+            UiCanvasGroup {
+                interactable: true,
+                ignore_parent_groups: true,
+                ..UiCanvasGroup::default()
+            },
+        ));
+        let enabled_btn = world.spawn((
+            Parent(override_group),
+            UiElement::default(),
+            UiButton::new("Enabled"),
+        ));
+
+        let mut states = BTreeMap::new();
+        populate_interaction_states(&mut states, &world, None, None, &BTreeMap::new());
+        assert!(states.get(&passive_btn).is_some_and(|s| s.disabled));
+        assert!(!states.get(&enabled_btn).is_some_and(|s| s.disabled));
+    }
+
+    #[test]
+    fn accesskit_fallback_semantics_reflects_widget_is_enabled_flag() {
+        let mut world = World::new();
+        let cb = world.spawn((UiCheckbox {
+            is_enabled: false,
+            ..UiCheckbox::default()
+        },));
+        let sl = world.spawn((UiSlider {
+            is_enabled: false,
+            ..UiSlider::default()
+        },));
+        let ti = world.spawn((UiTextInput {
+            is_enabled: false,
+            ..UiTextInput::default()
+        },));
+        let empty_reg = ae_ui_core::UiWidgetRegistry::new();
+        for ent in [cb, sl, ti] {
+            let ctx = ae_ui_core::UiWidgetContext::new(ent, &world).with_interactable(true);
+            let sem =
+                crate::accesskit_bridge::resolve_entity_semantics(&world, ent, &ctx, &empty_reg);
+            assert!(sem.disabled);
+        }
     }
 }

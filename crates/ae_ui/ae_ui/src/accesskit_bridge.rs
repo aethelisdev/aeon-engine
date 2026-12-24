@@ -428,7 +428,7 @@ fn attach_default_actions(node: &mut Node, role: UiSemanticRole) {
     }
 }
 
-fn resolve_entity_semantics(
+pub(crate) fn resolve_entity_semantics(
     world: &World,
     entity: Entity,
     ctx: &UiWidgetContext<'_>,
@@ -450,18 +450,18 @@ fn resolve_entity_semantics(
         return UiSemantics::new(UiSemanticRole::CheckBox)
             .with_label(cb.label)
             .with_checked(cb.is_checked)
-            .with_disabled(!ctx.interactable);
+            .with_disabled(!cb.is_enabled || !ctx.interactable);
     }
     if let Ok(sl) = world.get_copied::<UiSlider>(entity) {
         return UiSemantics::new(UiSemanticRole::Slider)
             .with_value_range(sl.min, sl.max, sl.value)
-            .with_disabled(!ctx.interactable);
+            .with_disabled(!sl.is_enabled || !ctx.interactable);
     }
     if let Ok(ti) = world.get_cloned::<UiTextInput>(entity) {
         return UiSemantics::new(UiSemanticRole::TextInput)
             .with_value(ti.text)
             .with_label(ti.placeholder)
-            .with_disabled(!ctx.interactable);
+            .with_disabled(!ti.is_enabled || !ctx.interactable);
     }
     if let Ok(pb) = world.get_copied::<UiProgressBar>(entity) {
         return UiSemantics::new(UiSemanticRole::ProgressBar)
