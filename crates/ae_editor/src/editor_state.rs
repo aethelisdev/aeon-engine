@@ -84,6 +84,8 @@ pub struct EditorState {
     pub camera_backup: Option<ae_camera::Camera>,
     /// Multi-selection: list of selected entities.
     pub selected_entities: Vec<Entity>,
+    /// Anchor entity preserved across consecutive `Shift+Click` range selections.
+    pub selection_anchor: Option<Entity>,
     /// Store original positions for multi-selection drag.
     pub multi_start_positions: HashMap<Entity, cgmath::Vector3<f32>>,
     /// Store original scales for multi-selection drag.
@@ -149,6 +151,7 @@ impl Default for EditorState {
             scene_backup: HashMap::new(),
             camera_backup: None,
             selected_entities: Vec::new(),
+            selection_anchor: None,
             multi_start_positions: HashMap::new(),
             multi_start_scales: HashMap::new(),
             multi_start_rotations: HashMap::new(),
@@ -230,6 +233,7 @@ impl EditorState {
     pub fn select_single(&mut self, entity: Option<Entity>) {
         self.selected_entities.clear();
         self.selected_entities_set.clear();
+        self.selection_anchor = entity;
         if let Some(ent) = entity {
             self.selected_entities.push(ent);
             self.selected_entities_set.insert(ent);
@@ -240,10 +244,56 @@ impl EditorState {
     pub fn toggle_select(&mut self, entity: Entity) {
         if self.selected_entities_set.remove(&entity) {
             self.selected_entities.retain(|&e| e != entity);
+            if self.selection_anchor == Some(entity) {
+                self.selection_anchor = self.selected_entities.last().copied();
+            }
         } else {
             self.selected_entities_set.insert(entity);
             self.selected_entities.push(entity);
+            self.selection_anchor = Some(entity);
         }
+    }
+
+    /// Selects the inclusive slice between the active anchor and `target` within `ordered`.
+    ///
+    /// Preserves [`Self::selection_anchor`] across consecutive range selections so extending or
+    /// shrinking a `Shift+Click` span behaves consistently. Returns safely without mutating the
+    /// selection when `target` is absent from `ordered`.
+    pub fn select_range(&mut self, ordered: &[Entity], target: Entity) {
+        let Some(target_idx) = ordered.iter().position(|&e| e == target) else {
+            return;
+        };
+        let anchor_opt = self
+            .selection_anchor
+            .filter(|a| ordered.contains(a))
+            .or_else(|| {
+                self.selected_entities
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|a| ordered.contains(a))
+            });
+        let Some(anchor) = anchor_opt else {
+            self.select_single(Some(target));
+            return;
+        };
+        let Some(anchor_idx) = ordered.iter().position(|&e| e == anchor) else {
+            self.select_single(Some(target));
+            return;
+        };
+        let (lo, hi) = if anchor_idx <= target_idx {
+            (anchor_idx, target_idx)
+        } else {
+            (target_idx, anchor_idx)
+        };
+        self.selected_entities.clear();
+        self.selected_entities_set.clear();
+        for &ent in &ordered[lo..=hi] {
+            if self.selected_entities_set.insert(ent) {
+                self.selected_entities.push(ent);
+            }
+        }
+        self.selection_anchor = Some(anchor);
     }
 
     /// Replaces the active selection with a deduplicated slice of entities.
@@ -255,12 +305,16 @@ impl EditorState {
                 self.selected_entities.push(ent);
             }
         }
+        self.selection_anchor = self.selected_entities.last().copied();
     }
 
     /// Remaps an entity handle inside both `selected_entities` and `selected_entities_set`.
     pub fn remap_selection_entity(&mut self, old_id: Entity, new_id: Entity) {
         if self.selected_entities_set.remove(&old_id) {
             self.selected_entities_set.insert(new_id);
+        }
+        if self.selection_anchor == Some(old_id) {
+            self.selection_anchor = Some(new_id);
         }
         for ent in &mut self.selected_entities {
             if *ent == old_id {
@@ -388,5 +442,56 @@ mod tests {
 
         // Temporary bullet despawned and e2 re-spawned (total 2 entities)
         assert_eq!(world.iter().count(), 2);
+    }
+
+    #[test]
+    fn test_editor_select_range_and_anchor_preservation() {
+        let mut world = ae_ecs::World::new();
+        let entities: Vec<Entity> = (0..5).map(|_| world.spawn(())).collect();
+        let mut editor = EditorState::default();
+
+        // Empty ordered list leaves selection unchanged.
+        editor.select_single(Some(entities[1]));
+        editor.select_range(&[], entities[3]);
+        assert_eq!(editor.selected_entities, vec![entities[1]]);
+
+        // Missing target leaves selection unchanged.
+        let outside = world.spawn(());
+        editor.select_range(&entities, outside);
+        assert_eq!(editor.selected_entities, vec![entities[1]]);
+
+        // Forward range 1..=3 preserves anchor = entities[1].
+        editor.select_range(&entities, entities[3]);
+        assert_eq!(
+            editor.selected_entities,
+            vec![entities[1], entities[2], entities[3]]
+        );
+        assert_eq!(editor.selection_anchor, Some(entities[1]));
+
+        // Reverse range from preserved anchor 1 down to 0 selects 0..=1.
+        editor.select_range(&entities, entities[0]);
+        assert_eq!(editor.selected_entities, vec![entities[0], entities[1]]);
+        assert_eq!(editor.selection_anchor, Some(entities[1]));
+
+        // No prior anchor falls back to single-selecting target inside ordered list.
+        editor.select_single(None);
+        editor.select_range(&entities, entities[2]);
+        assert_eq!(editor.selected_entities, vec![entities[2]]);
+        assert_eq!(editor.selection_anchor, Some(entities[2]));
+
+        // Ctrl-style toggle removes entities[2] and leaves anchor clear.
+        editor.toggle_select(entities[2]);
+        assert!(editor.selected_entities.is_empty());
+        assert_eq!(editor.selection_anchor, None);
+
+        // Deduplicates repeated entries inside ordered slices.
+        editor.select_single(Some(entities[0]));
+        let dup_ordered = [entities[0], entities[1], entities[1], entities[2]];
+        editor.select_range(&dup_ordered, entities[2]);
+        assert_eq!(
+            editor.selected_entities,
+            vec![entities[0], entities[1], entities[2]]
+        );
+        assert_eq!(editor.selected_entities_set.len(), 3);
     }
 }
