@@ -12,6 +12,7 @@ use ae_mesh::{ParsedModelData, SubmeshAlphaMode, Vertex, parse_gltf_bytes};
 use ae_texture::loader::{cpu_texture_to_cooked, parse_texture_bytes};
 use ae_texture::{ColorSpace, CpuTextureData, find_astcenc_executable, try_encode_astc4x4_via_cli};
 use ae_ui_core::alpha_mask::CpuAlphaHitMask;
+use ae_ui_core::bake::bake_alpha_hit_mask_bytes;
 use ae_ui_core::{UI_ATLAS_MANIFEST_EXTENSION, UiAtlasManifest};
 use ae_world::{
     AlignedBuffer, AssetGuid, AssetKind, CookedAlphaMode, CookedMesh, CookedMipLevel,
@@ -62,6 +63,10 @@ pub struct CookSummary {
     pub raw_copied: usize,
     /// Number of opt-in 1-bit `.hitmask` companions baked or reused from cache.
     pub hit_masks_baked: usize,
+    /// Number of eligible UI sprites packed automatically into `static_ui_atlas`.
+    pub ui_atlas_sprites: usize,
+    /// Number of unique Unicode codepoints baked into `baked_font_subset.json`.
+    pub font_subset_glyphs: usize,
     /// Final written `game.aepak` archive size in bytes.
     pub pak_bytes: u64,
     /// Measured byte breakdown across budget categories.
@@ -170,6 +175,34 @@ pub fn cook_and_pack_project(
         );
     }
 
+    let mut ui_atlas_sprites = 0usize;
+    let mut font_subset_glyphs = 0usize;
+    if let Some((font_entry, glyph_count)) =
+        crate::ui_bake::bake_font_subset_from_assets(&graph.assets, codec)?
+    {
+        font_subset_glyphs = glyph_count;
+        size_report.record_entry(
+            font_entry.kind,
+            font_entry.role,
+            font_entry.bytes.len() as u64,
+        );
+        builder.add_asset(
+            &font_entry.virtual_path,
+            font_entry.kind,
+            font_entry.codec,
+            font_entry.bytes,
+        );
+    }
+    if let Some((atlas_entries, sprite_count)) =
+        crate::ui_bake::bake_static_ui_atlas_from_assets(&graph.assets, codec)?
+    {
+        ui_atlas_sprites = sprite_count;
+        for entry in atlas_entries {
+            size_report.record_entry(entry.kind, entry.role, entry.bytes.len() as u64);
+            builder.add_asset(&entry.virtual_path, entry.kind, entry.codec, entry.bytes);
+        }
+    }
+
     if let Some(parent) = pak_output_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -197,6 +230,8 @@ pub fn cook_and_pack_project(
         cooked_fresh: counters.cooked_fresh.load(Ordering::Relaxed),
         raw_copied: counters.raw_copied.load(Ordering::Relaxed),
         hit_masks_baked: counters.hit_masks_baked.load(Ordering::Relaxed),
+        ui_atlas_sprites,
+        font_subset_glyphs,
         pak_bytes,
         size_report,
     })
@@ -312,17 +347,16 @@ fn load_or_bake_hit_mask(
             reason,
         },
     )?;
-    let mask = CpuAlphaHitMask::from_rgba8(
+    let encoded = bake_alpha_hit_mask_bytes(
         cpu.width,
         cpu.height,
         &cpu.bytes,
         DEFAULT_ALPHA_HIT_MASK_THRESHOLD,
     )
-    .ok_or_else(|| ExportError::AssetCookFailed {
+    .map_err(|reason| ExportError::AssetCookFailed {
         asset: asset.virtual_path.clone(),
-        reason: "Failed to build 1-bit CPU alpha hit mask from texture".to_string(),
+        reason,
     })?;
-    let encoded = mask.encode_binary();
     let _ = write_cached_cook_bytes(intermediate_dir, profile, content_hash, "hitmask", &encoded)?;
     Ok(encoded)
 }
@@ -576,6 +610,81 @@ mod tests {
         let decoded = CookedTexture::decode(&tex_bytes).expect("decode cooked tex");
         assert_eq!(decoded.width, 2);
         assert_eq!(decoded.height, 2);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_cook_and_pack_project_bakes_font_subset_and_static_ui_atlas() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("ae_export_ui_bake_{nanos}"));
+        let layout = ProjectWorkspaceLayout::new(&root);
+        layout.ensure_directories().expect("ensure dirs");
+
+        std::fs::write(
+            root.join("aeon_project.json"),
+            br#"{"name":"UiBakeTest","entry_scene":"Worlds/MainWorld/world.aeworld","is_2d":true}"#,
+        )
+        .expect("write project json");
+
+        let ui_dir = layout.content_dir().join("ui");
+        std::fs::create_dir_all(&ui_dir).expect("mkdir ui");
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([0, 255, 0, 255]))
+            .save(ui_dir.join("icon_ok.png"))
+            .expect("save icon ok");
+        image::RgbaImage::from_pixel(12, 12, image::Rgba([255, 255, 0, 255]))
+            .save(ui_dir.join("icon_warn.png"))
+            .expect("save icon warn");
+        std::fs::write(
+            ui_dir.join("tr.aeuiloc"),
+            r#"{"locale":"tr-TR","entries":{"btn.play":"Başla","btn.quit":"Çıkış"}}"#,
+        )
+        .expect("write aeuiloc");
+
+        let mut ids = GuidGenerator::from_seed(91);
+        let doc = WorldDocument::new(ids.next_entity_guid(), true, 128.0);
+        doc.save_partitioned_dir(&layout.worlds_dir().join("MainWorld"), None)
+            .expect("save world");
+
+        let graph = crate::collect_project_dependencies(&root, &[]).expect("collect deps");
+        let pak_path = root.join("dist/game.aepak");
+        let summary = cook_and_pack_project(
+            &graph,
+            &pak_path,
+            TargetTextureProfile::Desktop,
+            CookCompressionProfile::FastLz4,
+            None,
+            &mut |_, _| {},
+        )
+        .expect("cook ui bake");
+
+        assert_eq!(summary.ui_atlas_sprites, 2);
+        assert!(summary.font_subset_glyphs >= 95);
+
+        let mut reader = open_pak_file(&pak_path).expect("open pak");
+        let subset_bytes = reader
+            .read_asset_by_path(crate::ui_bake::BAKED_FONT_SUBSET_VIRTUAL_PATH)
+            .expect("read baked font subset");
+        let subset: crate::ui_bake::BakedFontSubsetArtifact =
+            serde_json::from_slice(&subset_bytes).expect("parse subset json");
+        assert!(subset.codepoints.contains(&('ş' as u32)));
+        assert!(subset.codepoints.contains(&('Ç' as u32)));
+
+        let manifest_bytes = reader
+            .read_asset_by_path(crate::ui_bake::BAKED_STATIC_ATLAS_MANIFEST_PATH)
+            .expect("read baked atlas manifest");
+        let manifest = UiAtlasManifest::from_json_str(
+            std::str::from_utf8(&manifest_bytes).expect("utf8 manifest"),
+        )
+        .expect("valid manifest");
+        assert_eq!(manifest.regions.len(), 2);
+        assert!(
+            reader
+                .read_asset_by_path(crate::ui_bake::BAKED_STATIC_ATLAS_PNG_PATH)
+                .is_ok()
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

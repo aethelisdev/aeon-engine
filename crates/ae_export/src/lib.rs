@@ -11,6 +11,7 @@ pub mod dependency_graph;
 pub mod error;
 pub mod pipeline;
 pub mod targets;
+pub mod ui_bake;
 
 pub use ae_ui_core::{UI_ATLAS_MANIFEST_EXTENSION, UiAtlasManifest, UiAtlasRegion};
 pub use budget::{BuildSizeBudget, BuildSizeReport, PakEntryBudgetRole};

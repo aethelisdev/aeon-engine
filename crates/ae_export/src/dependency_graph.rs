@@ -183,6 +183,7 @@ pub fn collect_project_dependencies(
 
     scan_project_scripts_and_data(project_root, &layout, &mut asset_map);
     expand_nested_script_data_refs(project_root, &layout, &mut asset_map);
+    scan_project_ui_assets(project_root, &layout.content_dir(), &mut asset_map);
 
     let mut assets = Vec::new();
     let mut warnings = Vec::new();
@@ -308,6 +309,55 @@ fn collect_script_stack_paths(
                 }
             }
         }
+    }
+}
+
+fn scan_project_ui_assets(
+    project_root: &Path,
+    content_dir: &Path,
+    asset_map: &mut BTreeMap<String, (AssetKind, Option<AssetGuid>)>,
+) {
+    let Ok(entries) = std::fs::read_dir(content_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name == "ui" {
+                scan_ui_subtree_recursive(project_root, &path, asset_map);
+            } else {
+                scan_project_ui_assets(project_root, &path, asset_map);
+            }
+        }
+    }
+}
+
+fn scan_ui_subtree_recursive(
+    project_root: &Path,
+    dir: &Path,
+    asset_map: &mut BTreeMap<String, (AssetKind, Option<AssetGuid>)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            scan_ui_subtree_recursive(project_root, &path, asset_map);
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        let kind = match ext.as_deref() {
+            Some("aeuiloc") => AssetKind::Unknown,
+            Some("png") => AssetKind::Texture,
+            _ => continue,
+        };
+        let virt = to_project_virtual_path(project_root, &path);
+        asset_map.entry(virt).or_insert((kind, None));
     }
 }
 
