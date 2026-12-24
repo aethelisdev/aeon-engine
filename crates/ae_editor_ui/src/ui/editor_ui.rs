@@ -75,15 +75,10 @@ impl EngineUi {
     /// Executes one full retained UI update and WGPU render pass, returning the resolved 3D viewport rect.
     pub fn render(&mut self, params: EditorUiRenderParams<'_>) -> ae_camera::ViewportRect {
         self.fps = params.fps;
-        self.host
-            .set_loading_progress(params.editor_state.is_loading_assets, || {
-                ProgressModalDescriptor::new("Loading Assets")
-                    .with_icon("🚀")
-                    .with_progress(0.65)
-                    .with_cancellable(false)
-                    .with_size(360.0, 140.0)
-                    .with_status_message("Processing geometry, materials & textures")
-            });
+        self.host.set_loading_progress(
+            params.editor_state.is_loading_assets,
+            Self::loading_assets_modal,
+        );
         if self.asset_scanner.poll_rescan(
             &mut self.asset_browser,
             params.models,
@@ -103,23 +98,42 @@ impl EngineUi {
         }
         sync_inspector_live_changes(&mut self.host, &params);
         sync_viewport_play_hud(&mut self.host, &params);
-        self.host
-            .registry
-            .panel_state_mut::<AssetsPanelState>(&PanelId::Assets)
-            .into_iter()
-            .for_each(|assets| {
-                assets.ensure_thumbnails(
-                    &mut self.host.surface,
-                    params.queue,
-                    &self.asset_browser.cached_items,
-                );
-            });
+        self.ensure_asset_thumbnails(params.queue);
         self.host.set_external_texture(
             params.device,
             VIEWPORT_TEXTURE_ID,
             params.viewport_texture_view,
         );
         self.render_host_pass(self.host.tab_visibility_mask(&VIEW_PANEL_IDS), params)
+    }
+
+    fn loading_assets_modal() -> ProgressModalDescriptor<EngineUiAction> {
+        ProgressModalDescriptor::new("Loading Assets")
+            .with_icon("🚀")
+            .with_progress(0.65)
+            .with_cancellable(false)
+            .with_size(360.0, 140.0)
+            .with_status_message("Processing geometry, materials & textures")
+    }
+
+    fn ensure_asset_thumbnails(&mut self, queue: &wgpu::Queue) {
+        self.sync_asset_thumbnails_opt(queue).unwrap_or_default();
+    }
+
+    fn sync_asset_thumbnails_opt(&mut self, queue: &wgpu::Queue) -> Option<()> {
+        self.host
+            .registry
+            .panel_state_mut::<AssetsPanelState>(&PanelId::Assets)?
+            .ensure_thumbnails(
+                &mut self.host.surface,
+                queue,
+                &self.asset_browser.cached_items,
+            );
+        Some(())
+    }
+
+    fn primary_selection_id(editor_state: &ae_editor::editor_state::EditorState) -> Option<u64> {
+        editor_state.primary_selected().map(|e| e.to_bits().get())
     }
 
     fn render_host_pass(
@@ -135,57 +149,64 @@ impl EngineUi {
             *params.mode,
             std::time::Instant::now(),
         );
-        drop(
-            self.host.render_frame_with(
-                WorkbenchHostFrameParams {
-                    device: params.device,
-                    queue: params.queue,
-                    encoder: params.encoder,
-                    target_view: params.window_surface_view,
-                    window: &mut params.window,
-                    physical_size: params.surface_size,
-                    selection_id: params
-                        .editor_state
-                        .primary_selected()
-                        .map(|e| e.to_bits().get()),
-                    domain_revision: self.domain_sync.last_revision,
-                    drag_active: self.asset_browser.drag_payload.is_some(),
-                    surface_revision: u64::from(params.viewport_texture_view.is_some()),
-                },
-                |pass| {
-                    pass.execute_with(|viewport_rect| EditorFrameData {
-                        is_editing: *params.mode == ae_core::modules::EngineMode::Edit,
-                        is_2d_mode: params.is_2d_mode,
-                        scripting: params.scripting,
-                        physics_2d: params.physics_2d,
-                        view_panel_mask,
-                        can_undo: !params.undo_stack.is_empty(),
-                        can_redo: !params.redo_stack.is_empty(),
-                        has_viewport_texture: params.viewport_texture_view.is_some(),
-                        viewport_rect,
-                        camera: params.camera,
-                        world: params.world,
-                        editor_state: params.editor_state,
-                        graphics_settings: params.graphics_settings,
-                        snapping_settings: params.snapping,
-                        editor_config: &params.editor_state.config,
-                        enable_live_updates: params.editor_state.enable_live_editor_updates,
-                        enabled_modules: params.enabled_modules,
-                        telemetry: &self.telemetry,
-                        gpu_adapter_name: &self.gpu_adapter_name,
-                        gpu_backend: &self.gpu_backend,
-                        asset_browser: &mut self.asset_browser,
-                        ui_designer_state: &mut self.ui_designer_state,
-                        export_modal: &mut self.export_modal,
-                        textures: params.textures,
-                        models: params.models,
-                    })
-                },
-            ),
+        Self::run_pass(
+            &mut self.host,
+            WorkbenchHostFrameParams {
+                device: params.device,
+                queue: params.queue,
+                encoder: params.encoder,
+                target_view: params.window_surface_view,
+                window: &mut params.window,
+                physical_size: params.surface_size,
+                selection_id: Self::primary_selection_id(params.editor_state),
+                domain_revision: self.domain_sync.last_revision,
+                drag_active: self.asset_browser.drag_payload.is_some(),
+                surface_revision: u64::from(params.viewport_texture_view.is_some()),
+            },
+            EditorFrameData {
+                is_editing: *params.mode == ae_core::modules::EngineMode::Edit,
+                is_2d_mode: params.is_2d_mode,
+                scripting: params.scripting,
+                physics_2d: params.physics_2d,
+                view_panel_mask,
+                can_undo: !params.undo_stack.is_empty(),
+                can_redo: !params.redo_stack.is_empty(),
+                has_viewport_texture: params.viewport_texture_view.is_some(),
+                viewport_rect: irisui::core::Rect::default(),
+                camera: params.camera,
+                world: params.world,
+                editor_state: params.editor_state,
+                graphics_settings: params.graphics_settings,
+                snapping_settings: params.snapping,
+                editor_config: &params.editor_state.config,
+                enable_live_updates: params.editor_state.enable_live_editor_updates,
+                enabled_modules: params.enabled_modules,
+                telemetry: &self.telemetry,
+                gpu_adapter_name: &self.gpu_adapter_name,
+                gpu_backend: &self.gpu_backend,
+                asset_browser: &mut self.asset_browser,
+                ui_designer_state: &mut self.ui_designer_state,
+                export_modal: &mut self.export_modal,
+                textures: params.textures,
+                models: params.models,
+            },
         );
         self.host
             .dispatch_actions(|_, action| params.ui_actions.push(action));
         Self::to_camera_viewport_rect(self.host.last_viewport_rect())
+    }
+
+    fn run_pass<W: irisui::winit::WindowInterface>(
+        host: &mut WorkbenchHost<EditorPanelApp>,
+        frame_params: WorkbenchHostFrameParams<'_, W>,
+        data: EditorFrameData<'_>,
+    ) {
+        drop(host.render_frame_with(frame_params, |pass| {
+            pass.execute_with(|vp| EditorFrameData {
+                viewport_rect: vp,
+                ..data
+            })
+        }));
     }
 
     #[inline]

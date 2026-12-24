@@ -424,15 +424,21 @@ fn emit_locale_badge_readout(pane: &mut UiScope<'_>, badge: UiLocaleOverflowBadg
     );
 }
 
-/// Measures single-line logical text width via a lazily initialized shared `CosmicTextMeasurer`.
+/// Returns the lazily initialized shared `CosmicTextMeasurer` backing Designer text sizing.
+pub(in crate::ui::iris_bridge::ui_designer) fn shared_text_measurer()
+-> &'static ae_ui::unified_renderer::CosmicTextMeasurer {
+    static MEASURER: std::sync::OnceLock<ae_ui::unified_renderer::CosmicTextMeasurer> =
+        std::sync::OnceLock::new();
+    MEASURER.get_or_init(ae_ui::unified_renderer::CosmicTextMeasurer::new)
+}
+
+/// Measures single-line logical text width via [`shared_text_measurer`].
 pub(in crate::ui::iris_bridge::ui_designer) fn measure_ui_text_width(
     text: &str,
     font_size: f32,
 ) -> f32 {
-    static MEASURER: std::sync::OnceLock<ae_ui::unified_renderer::CosmicTextMeasurer> =
-        std::sync::OnceLock::new();
     ae_ui::core::traits::UiTextMeasurer::measure_text(
-        MEASURER.get_or_init(ae_ui::unified_renderer::CosmicTextMeasurer::new),
+        shared_text_measurer(),
         &ae_ui::core::traits::UiTextMeasureRequest::new(text, font_size, None),
     )
     .width

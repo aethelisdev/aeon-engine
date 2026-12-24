@@ -73,7 +73,9 @@ struct DragEmitCtx<'a> {
     show_overdraw_heatmap: bool,
     sizing_mode_preview: ae_uidesign::UiSizingMode,
     pseudo_state_lock: ae_uidesign::UiPseudoStateLock,
-    dpi_scale_curve: ae_uidesign::UiDpiScaleCurve,
+    dpi_scale_curve: &'a ae_uidesign::UiDpiScaleCurve,
+    preview_theme: &'a ae_ui::reactive::style::UiThemeAsset,
+    preview_stylesheet: &'a ae_ui::reactive::style::UiStyleSheetAsset,
     active_breakpoint: Option<ae_uidesign::UiBreakpointPreset>,
     show_safe_area_guides: bool,
     mock_vm: &'a MockViewModelPreview,
@@ -489,145 +491,6 @@ fn emit_canvas_draw_commands(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'_
     }
 }
 
-fn pseudo_lock_tint(lock: ae_uidesign::UiPseudoStateLock) -> Option<(Color, Color)> {
-    match lock {
-        ae_uidesign::UiPseudoStateLock::None => None,
-        ae_uidesign::UiPseudoStateLock::Hover => Some((
-            Color::rgba(0.28, 0.72, 1.0, 0.14),
-            Color::rgba(0.28, 0.72, 1.0, 0.90),
-        )),
-        ae_uidesign::UiPseudoStateLock::Pressed => Some((
-            Color::rgba(0.18, 0.45, 0.95, 0.24),
-            Color::rgba(0.95, 0.72, 0.22, 0.95),
-        )),
-        ae_uidesign::UiPseudoStateLock::Focused => Some((
-            Color::rgba(0.25, 0.92, 0.65, 0.10),
-            Color::rgba(0.25, 0.92, 0.65, 0.95),
-        )),
-        ae_uidesign::UiPseudoStateLock::Disabled => Some((
-            Color::rgba(0.08, 0.09, 0.12, 0.45),
-            Color::rgba(0.55, 0.58, 0.64, 0.70),
-        )),
-    }
-}
-
-fn element_virtual_bounds(elem: UiElement, virtual_size: Size) -> [f32; 4] {
-    [
-        elem.compute_rect(virtual_size.width, virtual_size.height)
-            .min_x,
-        elem.compute_rect(virtual_size.width, virtual_size.height)
-            .min_y,
-        elem.compute_rect(virtual_size.width, virtual_size.height)
-            .max_x,
-        elem.compute_rect(virtual_size.width, virtual_size.height)
-            .max_y,
-    ]
-}
-
-fn preview_hug_width(
-    elem: UiElement,
-    ent: ae_ecs::Entity,
-    world: &ae_ecs::World,
-    virtual_size: Size,
-) -> f32 {
-    world.get_cloned::<UiText>(ent).ok().map_or(
-        element_virtual_bounds(elem, virtual_size)[2]
-            - element_virtual_bounds(elem, virtual_size)[0],
-        |t| super::panes::audit::measure_ui_text_width(&t.text, t.font_size) + 16.0,
-    )
-}
-
-fn preview_sizing_bounds(
-    elem: UiElement,
-    ent: ae_ecs::Entity,
-    world: &ae_ecs::World,
-    virtual_size: Size,
-    mode: ae_uidesign::UiSizingMode,
-) -> [f32; 4] {
-    [
-        element_virtual_bounds(elem, virtual_size)[0],
-        element_virtual_bounds(elem, virtual_size)[1],
-        element_virtual_bounds(elem, virtual_size)[0]
-            + ae_uidesign::resolve_axis_extent(
-                mode,
-                preview_hug_width(elem, ent, world, virtual_size),
-                virtual_size.width,
-            ),
-        element_virtual_bounds(elem, virtual_size)[3],
-    ]
-}
-
-fn draw_pseudo_lock_overlay(
-    pz: &mut PanZoomScope<'_, '_>,
-    bounds: [f32; 4],
-    lock: ae_uidesign::UiPseudoStateLock,
-) {
-    pseudo_lock_tint(lock)
-        .into_iter()
-        .for_each(|(fill, border)| {
-            pz.draw_filled_rect_virtual(bounds, fill, Some(border), 1.5, 2.0)
-        });
-}
-
-fn dpi_readout_text(scale: f32) -> StackString<32> {
-    StackString::<32>::from_args(format_args!("DPI {scale:.2}x"))
-}
-
-fn eval_dpi_scale(curve: &ae_uidesign::UiDpiScaleCurve, pz: &PanZoomScope<'_, '_>) -> f32 {
-    curve.evaluate(pz.transform().virtual_size.width)
-}
-
-fn emit_productivity_preview_overlays(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'_>) {
-    ctx.selected
-        .first()
-        .copied()
-        .and_then(|ent| {
-            ctx.world
-                .get_copied::<UiElement>(ent)
-                .ok()
-                .map(|e| (ent, e))
-        })
-        .into_iter()
-        .for_each(|(ent, elem)| emit_selected_preview_decorations(pz, ent, elem, ctx));
-    if (eval_dpi_scale(&ctx.dpi_scale_curve, pz) - 1.0).abs() > 0.01 {
-        pz.draw_text_virtual(
-            Point::new(10.0, 14.0),
-            dpi_readout_text(eval_dpi_scale(&ctx.dpi_scale_curve, pz)).as_str(),
-            11.0,
-            Color::rgba(0.64, 0.80, 0.98, 0.95),
-            TextAlign::Left,
-        );
-    }
-}
-
-fn emit_selected_preview_decorations(
-    pz: &mut PanZoomScope<'_, '_>,
-    ent: ae_ecs::Entity,
-    elem: UiElement,
-    ctx: &DragEmitCtx<'_>,
-) {
-    if !matches!(ctx.sizing_mode_preview, ae_uidesign::UiSizingMode::Fixed(_)) {
-        pz.draw_filled_rect_virtual(
-            preview_sizing_bounds(
-                elem,
-                ent,
-                ctx.world,
-                pz.transform().virtual_size,
-                ctx.sizing_mode_preview,
-            ),
-            Color::rgba(0.95, 0.72, 0.20, 0.06),
-            Some(Color::rgba(0.95, 0.72, 0.20, 0.85)),
-            1.25,
-            2.0,
-        );
-    }
-    draw_pseudo_lock_overlay(
-        pz,
-        element_virtual_bounds(elem, pz.transform().virtual_size),
-        ctx.pseudo_state_lock,
-    );
-}
-
 fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
     emit_canvas_draw_commands(pz, ctx);
     emit_canvas_elements(pz, pz.modifiers().ctrl || pz.modifiers().shift, ctx);
@@ -645,7 +508,18 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
             notifier: ctx.notifier,
         },
     );
-    emit_productivity_preview_overlays(pz, ctx);
+    super::canvas_previews::emit_productivity_preview_overlays(
+        pz,
+        &super::canvas_previews::CanvasPreviewCtx {
+            world: ctx.world,
+            selected: ctx.selected,
+            sizing_mode_preview: ctx.sizing_mode_preview,
+            pseudo_state_lock: ctx.pseudo_state_lock,
+            dpi_scale_curve: ctx.dpi_scale_curve,
+            theme: ctx.preview_theme,
+            stylesheet: ctx.preview_stylesheet,
+        },
+    );
     draw_smart_snap_guides(pz, ctx.active_snap_guides);
     draw_alt_measure_arrows(pz, ctx.world, ctx.selected, pz.transform().virtual_size);
     draw_canvas_rulers(
@@ -751,7 +625,9 @@ pub fn build_designer_canvas(
             show_overdraw_heatmap: state.show_overdraw_heatmap,
             sizing_mode_preview: state.sizing_mode_preview,
             pseudo_state_lock: state.pseudo_state_lock,
-            dpi_scale_curve: state.dpi_scale_curve.clone(),
+            dpi_scale_curve: &state.dpi_scale_curve,
+            preview_theme: &state.theme_loc_editor.theme,
+            preview_stylesheet: &state.theme_loc_editor.stylesheet,
             active_breakpoint: state.active_breakpoint,
             show_safe_area_guides: state.show_safe_area_guides,
             mock_vm: &state.mock_vm,

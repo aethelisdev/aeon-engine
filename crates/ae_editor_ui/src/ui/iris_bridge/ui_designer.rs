@@ -9,6 +9,7 @@
 pub mod canvas;
 pub mod canvas_guides;
 pub mod canvas_handles;
+mod canvas_previews;
 pub mod editors;
 pub mod layout_actions;
 pub mod nine_slice_editor;
