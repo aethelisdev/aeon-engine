@@ -19,17 +19,39 @@ use ae_ecs::{Entity, World};
 use ae_plugin_api::{UiElement, UiRect, UiRenderTransform};
 use std::collections::BTreeSet;
 
-/// Active perimeter resize handle drag session capturing the pre-drag [`UiElement`] for Undo/Redo.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Active perimeter resize handle drag session supporting both single-entity and multi-selection
+/// group scaling with atomic Undo/Redo snapshots.
+#[derive(Debug, Clone, PartialEq)]
 pub struct UiResizeDragState {
-    /// Selected entity currently being resized.
-    pub entity: Entity,
     /// Active perimeter resize handle being dragged.
     pub handle: UiResizeHandle,
-    /// Snapshot of [`UiElement`] at drag start used for relative delta solving and Undo/Redo.
-    pub initial_element: UiElement,
+    /// Bounding box enclosing all participating elements at drag start.
+    pub initial_group_rect: UiRect,
+    /// Pre-drag snapshots of every selected unlocked element being resized.
+    pub initial_elements: Vec<(Entity, UiElement)>,
     /// Parent canvas bounds at drag start.
     pub parent_rect: UiRect,
+}
+
+impl UiResizeDragState {
+    /// Returns the leading entity participating in this resize drag, if any.
+    #[inline]
+    #[must_use]
+    pub fn primary_entity(&self) -> Option<Entity> {
+        self.initial_elements.first().map(|(e, _)| *e)
+    }
+
+    /// Returns `true` when this drag session matches `handle` and the exact `entities` slice.
+    #[must_use]
+    pub fn matches(&self, handle: UiResizeHandle, entities: &[(Entity, UiElement)]) -> bool {
+        self.handle == handle
+            && self.initial_elements.len() == entities.len()
+            && self
+                .initial_elements
+                .iter()
+                .zip(entities.iter())
+                .all(|((a, _), (b, _))| a == b)
+    }
 }
 
 /// Active rotation handle drag session capturing the pre-drag [`UiRenderTransform`] for Undo/Redo.

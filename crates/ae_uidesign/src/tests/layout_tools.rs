@@ -164,3 +164,98 @@ fn exit_gate_align_distribute_resize_and_rotation_snap() {
     assert!((clamped.compute_rect_in_parent(parent).width() - 24.0).abs() < 1e-4);
     assert!((rotate_deg_delta(170.0, 23.0, Some(15.0)) - (-165.0)).abs() < 1e-4);
 }
+
+#[test]
+fn group_bounds_group_resize_and_resize_smart_snap() {
+    use crate::layout_ops::{apply_group_resize_delta, compute_group_bounds};
+    use crate::snapping::compute_resize_smart_snap;
+
+    let parent = UiRect::new(0.0, 0.0, 1000.0, 600.0);
+    let mut world = World::new();
+    let e0 = world.spawn(());
+    let e1 = world.spawn(());
+    let el0 = UiElement {
+        pivot: [0.0, 0.0],
+        ..UiElement::from_anchor(UiAnchor::TopLeft, [100.0, 100.0], [100.0, 50.0])
+    };
+    let el1 = UiElement {
+        pivot: [0.0, 0.0],
+        ..UiElement::from_anchor(UiAnchor::TopLeft, [200.0, 150.0], [100.0, 50.0])
+    };
+    let items = [(e0, el0), (e1, el1)];
+
+    // Union bounds span [100, 100, 300, 200].
+    let bounds = compute_group_bounds(&items, parent).expect("non-empty group bounds");
+    assert_rect_eq(bounds, UiRect::new(100.0, 100.0, 300.0, 200.0), 1e-4);
+    assert!(compute_group_bounds(&[], parent).is_none());
+
+    // Dragging MiddleRight by +200 doubles group width from 200 -> 400.
+    let resized = apply_group_resize_delta(
+        bounds,
+        &items,
+        UiResizeHandle::MiddleRight,
+        [200.0, 0.0],
+        parent,
+        [12.0, 12.0],
+    );
+    assert_eq!(resized.len(), 2);
+    assert_rect_eq(
+        resized[0].1.compute_rect_in_parent(parent),
+        UiRect::new(100.0, 100.0, 300.0, 150.0),
+        1e-4,
+    );
+    assert_rect_eq(
+        resized[1].1.compute_rect_in_parent(parent),
+        UiRect::new(300.0, 150.0, 500.0, 200.0),
+        1e-4,
+    );
+
+    // Negative boundary: collapsed group rect safely returns empty updates.
+    assert!(
+        apply_group_resize_delta(
+            UiRect::new(10.0, 10.0, 10.0, 50.0),
+            &items,
+            UiResizeHandle::MiddleRight,
+            [20.0, 0.0],
+            parent,
+            [12.0, 12.0],
+        )
+        .is_empty()
+    );
+
+    // Resize smart snap moves ONLY the dragged right edge onto sibling x = 400.
+    let sibling = UiRect::new(400.0, 80.0, 500.0, 220.0);
+    let candidate = UiRect::new(100.0, 100.0, 397.0, 200.0);
+    let snap = compute_resize_smart_snap(
+        candidate,
+        UiResizeHandle::MiddleRight,
+        parent,
+        &[sibling],
+        6.0,
+        None,
+    );
+    assert!((snap.delta[0] - 3.0).abs() < 1e-4);
+    assert_eq!(snap.delta[1], 0.0);
+    assert_rect_eq(
+        snap.adjusted_rect,
+        UiRect::new(100.0, 100.0, 400.0, 200.0),
+        1e-4,
+    );
+    assert!(
+        snap.guides
+            .iter()
+            .any(|g| g.axis == SnapAxis::VerticalX && (g.pos_px - 400.0).abs() < 1e-4)
+    );
+
+    // Negative threshold / non-finite candidate returns unchanged rect with no guides.
+    let bad = compute_resize_smart_snap(
+        UiRect::new(f32::NAN, 0.0, 10.0, 10.0),
+        UiResizeHandle::BottomRight,
+        parent,
+        &[sibling],
+        6.0,
+        Some(8.0),
+    );
+    assert_eq!(bad.delta, [0.0, 0.0]);
+    assert!(bad.guides.is_empty());
+}

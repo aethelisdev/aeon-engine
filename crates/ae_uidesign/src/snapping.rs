@@ -5,6 +5,7 @@
 //! arrows for the Aeon UI Designer.
 
 use crate::anchors::sanitize_finite;
+use crate::layout_ops::{UiResizeHandle, resize_handle_axes};
 use ae_plugin_api::UiRect;
 
 /// Orientation axis for a magnetic alignment guide line.
@@ -157,6 +158,109 @@ pub fn compute_smart_snap(
             moving.max_x + dx,
             moving.max_y + dy,
         ),
+        delta: [dx, dy],
+        guides,
+    }
+}
+
+/// Snaps only the moving edge(s) of a perimeter resize handle against `parent`, `siblings`,
+/// and optional `grid_step` so stationary opposite edges remain pinned.
+#[must_use]
+pub fn compute_resize_smart_snap(
+    candidate: UiRect,
+    handle: UiResizeHandle,
+    parent: UiRect,
+    siblings: &[UiRect],
+    threshold_px: f32,
+    grid_step: Option<f32>,
+) -> SnapResult {
+    let thresh = if rect_is_finite(candidate) && threshold_px.is_finite() && threshold_px > 0.0 {
+        threshold_px
+    } else {
+        return SnapResult {
+            adjusted_rect: candidate,
+            delta: [0.0, 0.0],
+            guides: Vec::new(),
+        };
+    };
+    let (moves_x, moves_y) = resize_handle_axes(handle);
+    let mut guides = Vec::new();
+    let dx = if moves_x {
+        let edge_x = match handle {
+            UiResizeHandle::TopLeft | UiResizeHandle::MiddleLeft | UiResizeHandle::BottomLeft => {
+                candidate.min_x
+            }
+            _ => candidate.max_x,
+        };
+        let probe_x = UiRect::new(edge_x, candidate.min_y, edge_x, candidate.max_y);
+        find_axis_snap(
+            probe_x,
+            parent,
+            siblings,
+            SnapAxis::VerticalX,
+            thresh,
+            grid_step,
+            &mut guides,
+        )
+    } else {
+        0.0
+    };
+    let dy = if moves_y {
+        let edge_y = match handle {
+            UiResizeHandle::TopLeft | UiResizeHandle::TopCenter | UiResizeHandle::TopRight => {
+                candidate.min_y
+            }
+            _ => candidate.max_y,
+        };
+        let probe_y = UiRect::new(candidate.min_x, edge_y, candidate.max_x, edge_y);
+        find_axis_snap(
+            probe_y,
+            parent,
+            siblings,
+            SnapAxis::HorizontalY,
+            thresh,
+            grid_step,
+            &mut guides,
+        )
+    } else {
+        0.0
+    };
+    let adjusted_rect = UiRect::new(
+        if matches!(
+            handle,
+            UiResizeHandle::TopLeft | UiResizeHandle::MiddleLeft | UiResizeHandle::BottomLeft
+        ) {
+            candidate.min_x + dx
+        } else {
+            candidate.min_x
+        },
+        if matches!(
+            handle,
+            UiResizeHandle::TopLeft | UiResizeHandle::TopCenter | UiResizeHandle::TopRight
+        ) {
+            candidate.min_y + dy
+        } else {
+            candidate.min_y
+        },
+        if matches!(
+            handle,
+            UiResizeHandle::TopRight | UiResizeHandle::MiddleRight | UiResizeHandle::BottomRight
+        ) {
+            candidate.max_x + dx
+        } else {
+            candidate.max_x
+        },
+        if matches!(
+            handle,
+            UiResizeHandle::BottomLeft | UiResizeHandle::BottomCenter | UiResizeHandle::BottomRight
+        ) {
+            candidate.max_y + dy
+        } else {
+            candidate.max_y
+        },
+    );
+    SnapResult {
+        adjusted_rect,
         delta: [dx, dy],
         guides,
     }

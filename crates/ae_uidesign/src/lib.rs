@@ -54,8 +54,9 @@ pub use editors::{
     theme_mode_label, trigger_label, visual_state_label, wrap_mode_label,
 };
 pub use layout_ops::{
-    UiAlignOp, UiDistributeOp, UiResizeHandle, apply_resize_handle_delta, compute_align_updates,
-    compute_distribute_updates, rotate_deg_delta,
+    UiAlignOp, UiDistributeOp, UiResizeHandle, apply_group_resize_delta, apply_resize_handle_delta,
+    compute_align_updates, compute_distribute_updates, compute_group_bounds, compute_resized_rect,
+    resize_handle_axes, rotate_deg_delta,
 };
 pub use nine_slice::{
     NineSliceDragState, NineSliceEdge, apply_nine_slice_edge_drag, clamp_nine_slice_border,
@@ -79,7 +80,7 @@ pub use preview::{
 };
 pub use snapping::{
     MeasureArrow, RulerTick, SnapAxis, SnapGuideLine, SnapResult, compute_alt_measure_arrows,
-    compute_ruler_ticks, compute_smart_snap,
+    compute_resize_smart_snap, compute_ruler_ticks, compute_smart_snap,
 };
 pub use spawning::spawn_ui_element;
 pub use state::{

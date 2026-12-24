@@ -165,17 +165,64 @@ pub fn compute_distribute_updates(
         .collect()
 }
 
-/// Applies a perimeter resize handle drag `(dx, dy)` to `elem` while keeping the opposite edge
-/// pinned and clamping dimensions to `min_size`.
+/// Computes the tight union bounding rectangle enclosing all `items` inside `parent`.
+///
+/// Returns `None` when `items` is empty or contains no finite bounds.
 #[must_use]
-pub fn apply_resize_handle_delta(
-    elem: &UiElement,
+pub fn compute_group_bounds(items: &[(Entity, UiElement)], parent: UiRect) -> Option<UiRect> {
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut found = false;
+    for (_, el) in items {
+        let r = el.compute_rect_in_parent(parent);
+        if r.min_x.is_finite() && r.min_y.is_finite() && r.max_x.is_finite() && r.max_y.is_finite()
+        {
+            min_x = min_x.min(r.min_x);
+            min_y = min_y.min(r.min_y);
+            max_x = max_x.max(r.max_x);
+            max_y = max_y.max(r.max_y);
+            found = true;
+        }
+    }
+    found.then_some(UiRect::new(min_x, min_y, max_x, max_y))
+}
+
+/// Returns `(moves_x, moves_y)` indicating which axes a resize handle actively displaces.
+#[inline]
+#[must_use]
+pub const fn resize_handle_axes(handle: UiResizeHandle) -> (bool, bool) {
+    let moves_x = matches!(
+        handle,
+        UiResizeHandle::TopLeft
+            | UiResizeHandle::MiddleLeft
+            | UiResizeHandle::BottomLeft
+            | UiResizeHandle::TopRight
+            | UiResizeHandle::MiddleRight
+            | UiResizeHandle::BottomRight
+    );
+    let moves_y = matches!(
+        handle,
+        UiResizeHandle::TopLeft
+            | UiResizeHandle::TopCenter
+            | UiResizeHandle::TopRight
+            | UiResizeHandle::BottomLeft
+            | UiResizeHandle::BottomCenter
+            | UiResizeHandle::BottomRight
+    );
+    (moves_x, moves_y)
+}
+
+/// Returns the updated rectangle after dragging `handle` by `delta` while pinning the opposite
+/// edges and enforcing `min_size`.
+#[must_use]
+pub fn compute_resized_rect(
+    rect: UiRect,
     handle: UiResizeHandle,
     delta: [f32; 2],
-    parent: UiRect,
     min_size: [f32; 2],
-) -> UiElement {
-    let rect = elem.compute_rect_in_parent(parent);
+) -> UiRect {
     let dx = sanitize_finite(delta[0], 0.0);
     let dy = sanitize_finite(delta[1], 0.0);
     let min_w = sanitize_non_neg(min_size[0]);
@@ -201,20 +248,78 @@ pub fn apply_resize_handle_delta(
         }
         UiResizeHandle::MiddleLeft | UiResizeHandle::MiddleRight => {}
     }
+    UiRect::new(min_x, min_y, max_x, max_y)
+}
 
+fn element_from_rect(elem: &UiElement, target: UiRect, parent: UiRect) -> UiElement {
     let abox = compute_anchor_box(elem, parent);
     let px = sanitize_finite(elem.pivot[0], 0.5);
     let py = sanitize_finite(elem.pivot[1], 0.5);
-    let new_sx = (max_x - min_x) - abox.width();
-    let new_sy = (max_y - min_y) - abox.height();
+    let new_sx = (target.max_x - target.min_x) - abox.width();
+    let new_sy = (target.max_y - target.min_y) - abox.height();
     UiElement {
         anchored_position: [
-            min_x - abox.min_x + new_sx * px,
-            min_y - abox.min_y + new_sy * py,
+            target.min_x - abox.min_x + new_sx * px,
+            target.min_y - abox.min_y + new_sy * py,
         ],
         size_delta: [new_sx, new_sy],
         ..*elem
     }
+}
+
+/// Applies a perimeter resize handle drag `(dx, dy)` to `elem` while keeping the opposite edge
+/// pinned and clamping dimensions to `min_size`.
+#[must_use]
+pub fn apply_resize_handle_delta(
+    elem: &UiElement,
+    handle: UiResizeHandle,
+    delta: [f32; 2],
+    parent: UiRect,
+    min_size: [f32; 2],
+) -> UiElement {
+    let target = compute_resized_rect(elem.compute_rect_in_parent(parent), handle, delta, min_size);
+    element_from_rect(elem, target, parent)
+}
+
+/// Proportionally resizes every element inside `initial_items` from `initial_group_rect` to the
+/// handle-resized bounding box while preserving each element's anchors and pivot.
+///
+/// Returns an empty vector when `initial_group_rect` has collapsed (`<= 1e-4`) or non-finite span.
+#[must_use]
+pub fn apply_group_resize_delta(
+    initial_group_rect: UiRect,
+    initial_items: &[(Entity, UiElement)],
+    handle: UiResizeHandle,
+    delta: [f32; 2],
+    parent: UiRect,
+    min_size: [f32; 2],
+) -> Vec<(Entity, UiElement)> {
+    let old_w = initial_group_rect.width();
+    let old_h = initial_group_rect.height();
+    if initial_items.is_empty()
+        || !old_w.is_finite()
+        || !old_h.is_finite()
+        || old_w <= 1e-4
+        || old_h <= 1e-4
+    {
+        return Vec::new();
+    }
+    let next_group = compute_resized_rect(initial_group_rect, handle, delta, min_size);
+    let sx = next_group.width() / old_w;
+    let sy = next_group.height() / old_h;
+    initial_items
+        .iter()
+        .map(|&(ent, el)| {
+            let r = el.compute_rect_in_parent(parent);
+            let mapped = UiRect::new(
+                next_group.min_x + (r.min_x - initial_group_rect.min_x) * sx,
+                next_group.min_y + (r.min_y - initial_group_rect.min_y) * sy,
+                next_group.min_x + (r.max_x - initial_group_rect.min_x) * sx,
+                next_group.min_y + (r.max_y - initial_group_rect.min_y) * sy,
+            );
+            (ent, element_from_rect(&el, mapped, parent))
+        })
+        .collect()
 }
 
 /// Applies an angular drag delta to `current_deg`, optionally snapping to `snap_deg` increments
