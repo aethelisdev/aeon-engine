@@ -49,6 +49,7 @@ pub struct UiWidgetRegistration {
     save_state_fn: fn(&World, Entity, u32) -> Result<UiWidgetStateEnvelope, UiReflectionError>,
     restore_state_fn:
         fn(&mut World, Entity, u32, &UiWidgetStateEnvelope) -> Result<(), UiReflectionError>,
+    ensure_default_fn: Option<fn(&mut World, Entity) -> bool>,
 }
 
 impl UiWidgetRegistration {
@@ -79,7 +80,21 @@ impl UiWidgetRegistration {
             set_prop_fn: world_set_prop::<W, A>,
             save_state_fn: world_save_state::<W, A>,
             restore_state_fn: world_restore_state::<W, A>,
+            ensure_default_fn: None,
         }
+    }
+
+    /// Builds a registration pairing foreign component `W` (`Default`) with adapter `A` so
+    /// importers and live-push loaders can instantiate missing components via the registry SSOT.
+    #[must_use]
+    pub fn of_adapter_default<W, A>(schema_version: u32) -> Self
+    where
+        W: Component + Default + Serialize + DeserializeOwned,
+        A: UiWidgetAdapter<W>,
+    {
+        let mut reg = Self::of_adapter::<W, A>(schema_version);
+        reg.ensure_default_fn = Some(world_ensure_default::<W>);
+        reg
     }
 }
 
@@ -115,6 +130,32 @@ impl UiWidgetRegistry {
         A: UiWidgetAdapter<W>,
     {
         self.register_entry(UiWidgetRegistration::of_adapter::<W, A>(schema_version));
+    }
+
+    /// Registers default-constructible foreign component `W` via adapter `A` with `schema_version`.
+    pub fn register_adapter_default<W, A>(&mut self, schema_version: u32)
+    where
+        W: Component + Default + Serialize + DeserializeOwned,
+        A: UiWidgetAdapter<W>,
+    {
+        self.register_entry(UiWidgetRegistration::of_adapter_default::<W, A>(
+            schema_version,
+        ));
+    }
+
+    /// Inserts `W::default()` onto `entity` if `widget_type` is registered with a default factory
+    /// and the component is not yet present. Returns `Ok(true)` when a new component was inserted.
+    pub fn ensure_component(
+        &self,
+        world: &mut World,
+        entity: Entity,
+        widget_type: &str,
+    ) -> Result<bool, UiReflectionError> {
+        let reg = self.lookup(widget_type)?;
+        let Some(ensure_fn) = reg.ensure_default_fn else {
+            return Ok(false);
+        };
+        Ok(ensure_fn(world, entity))
     }
 
     /// Registers a pre-built [`UiWidgetRegistration`] descriptor entry.
@@ -221,6 +262,13 @@ impl UiWidgetRegistry {
                 widget: widget_type.to_string(),
             })
     }
+}
+
+fn world_ensure_default<W: Component + Default>(world: &mut World, entity: Entity) -> bool {
+    if world.has::<W>(entity) {
+        return false;
+    }
+    world.insert_one(entity, W::default()).is_ok()
 }
 
 fn world_semantics<W: Component, A: UiWidgetAdapter<W>>(
