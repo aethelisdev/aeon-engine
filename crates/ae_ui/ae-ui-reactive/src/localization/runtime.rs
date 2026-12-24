@@ -4,6 +4,7 @@
 //! Reactive localization manager ([`UiLocalizationManager`]) resolving active/fallback `.aeuiloc`
 //! tables and propagating single-frame hot reloads onto [`UiLocalizedText`] ECS entities.
 
+use super::asset_override::LocaleAssetOverrideTable;
 use super::icu::{
     IcuArg, PluralCategory, format_icu_message, format_locale_currency, format_locale_date,
     select_plural_category,
@@ -29,6 +30,7 @@ pub struct UiLocaleApplyReport {
 #[derive(Debug, Clone)]
 pub struct UiLocalizationManager {
     tables: BTreeMap<String, UiLocaleAsset>,
+    asset_overrides: LocaleAssetOverrideTable,
     active_locale: String,
     default_fallback_locale: String,
     revision: u64,
@@ -47,6 +49,7 @@ impl UiLocalizationManager {
         let loc = default_locale.into();
         Self {
             tables: BTreeMap::new(),
+            asset_overrides: LocaleAssetOverrideTable::new(),
             active_locale: loc.clone(),
             default_fallback_locale: loc,
             revision: 0,
@@ -98,6 +101,35 @@ impl UiLocalizationManager {
     #[must_use]
     pub const fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Borrows the registered BCP-47 [`LocaleAssetOverrideTable`].
+    #[must_use]
+    pub const fn asset_overrides(&self) -> &LocaleAssetOverrideTable {
+        &self.asset_overrides
+    }
+
+    /// Mutably borrows the registered BCP-47 [`LocaleAssetOverrideTable`].
+    pub fn asset_overrides_mut(&mut self) -> &mut LocaleAssetOverrideTable {
+        &mut self.asset_overrides
+    }
+
+    /// Replaces the active [`LocaleAssetOverrideTable`] and increments the revision stamp.
+    pub fn set_asset_overrides(&mut self, table: LocaleAssetOverrideTable) {
+        if self.asset_overrides != table {
+            self.asset_overrides = table;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    /// Resolves `base_asset` through [`Self::asset_overrides`] using the active locale tag.
+    #[must_use]
+    pub fn resolve_localized_asset_guid(
+        &self,
+        base_asset: ae_plugin_api::AssetGuid,
+    ) -> ae_plugin_api::AssetGuid {
+        self.asset_overrides
+            .resolve(base_asset, &self.active_locale)
     }
 
     /// Resolves and formats `key` along:

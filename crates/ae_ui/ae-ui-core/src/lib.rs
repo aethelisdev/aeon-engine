@@ -9,6 +9,7 @@
 pub mod accessibility;
 pub mod alpha_mask;
 pub mod atlas_manifest;
+pub mod bake;
 pub mod color_management;
 pub mod contract;
 pub mod dirty;
@@ -39,6 +40,10 @@ pub use accessibility::{
 };
 pub use alpha_mask::{CpuAlphaHitMask, CpuAlphaHitMaskRegistry};
 pub use atlas_manifest::{UI_ATLAS_MANIFEST_EXTENSION, UiAtlasManifest, UiAtlasRegion};
+pub use bake::{
+    FontSubsetSpec, PackedUiAtlas, UiAtlasInput, bake_alpha_hit_mask_bytes,
+    collect_font_subset_from_texts, pack_static_ui_atlas,
+};
 pub use color_management::{
     DEFAULT_HDR_PAPER_WHITE_NITS, PQ_MAX_NITS, SCRGB_REF_WHITE_NITS, UiColorGamut, UiColorSpace,
     UiHdrConfig, apply_hdr_transfer, linear_to_pq_channel, linear_to_srgb_channel, mul_mat3_rows,
