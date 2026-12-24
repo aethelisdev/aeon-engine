@@ -333,7 +333,11 @@ impl UiBindingEditorState {
     /// Loads and validates a `.aeuibind` JSON file from `path`, keeping existing state on error.
     pub fn load_from_path(&mut self, path: &Path) -> Result<(), String> {
         let raw = super::io::read_text_file(path)?;
-        let doc: PersistedBindingDoc = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let upgraded =
+            ae_ui_reactive::UiAssetMigrator::upgrade_json_str_if_header_present(&raw, None)
+                .map_err(|e| e.to_string())?;
+        let doc: PersistedBindingDoc =
+            serde_json::from_str(&upgraded).map_err(|e| e.to_string())?;
         let mut parsed = Self {
             target_preset: self.target_preset,
             ..Self::default()
