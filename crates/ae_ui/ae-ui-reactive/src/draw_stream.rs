@@ -18,5 +18,6 @@ pub use builder::{
 };
 pub use types::{
     ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
-    ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle, canonicalize_f32,
+    ResolvedUiQuad, ResolvedUiTextLink, ResolvedUiTextRun, ResolvedUiTriangle, canonicalize_f32,
+    hit_test_text_link,
 };

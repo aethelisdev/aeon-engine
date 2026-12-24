@@ -48,6 +48,8 @@ pub struct UiDrawStreamContext<'a> {
     pub image_extents: Option<&'a BTreeMap<u64, [f32; 2]>>,
     /// Optional inline icon texture handle IDs keyed by `[icon:asset_key]` identifiers.
     pub icon_textures: Option<&'a BTreeMap<String, u64>>,
+    /// Optional action glyph texture handle IDs keyed by `[action:action_name]` identifiers.
+    pub action_icon_textures: Option<&'a BTreeMap<String, u64>>,
     /// Optional pre-stepped deterministic UI particle pools keyed by emitter entity.
     pub particle_pools: Option<&'a BTreeMap<Entity, &'a UiParticlePool>>,
     /// Maximum total UI particles emitted across this canvas (`UiQualityProfile::ui_particles_max_count`).
@@ -70,6 +72,7 @@ impl<'a> UiDrawStreamContext<'a> {
             reduce_motion: false,
             image_extents: None,
             icon_textures: None,
+            action_icon_textures: None,
             particle_pools: None,
             max_particles_budget: 1024,
             pseudo_localization: false,
@@ -603,5 +606,83 @@ mod tests {
             .collect();
         assert_eq!(pw_texts, vec!["****"]);
         let _ = sl_on;
+    }
+
+    #[test]
+    fn rich_text_links_emit_underline_and_action_glyphs_resolve_textures() {
+        let mut world = World::new();
+        let canvas = world.spawn((
+            UiCanvas::default(),
+            UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+        ));
+        let txt = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::new(
+                ae_plugin_api::UiAnchor::TopLeft,
+                [10.0, 10.0],
+                [200.0, 32.0],
+            ),
+            ae_plugin_api::UiText {
+                text: "[action:jump] <a href=\"https://example.invalid\">Docs</a>".to_owned(),
+                font_size: 16.0,
+                ..ae_plugin_api::UiText::default()
+            },
+        ));
+        let measurer = ae_ui_core::MonospaceMockTextMeasurer::default();
+        let mut solver = ae_ui_core::UiLayoutSolver::new();
+        let layout = solver.solve_canvas(
+            &world,
+            canvas,
+            &ae_ui_core::UiLayoutSolveContext {
+                viewport_rect: ae_plugin_api::UiRect::new(0.0, 0.0, 256.0, 128.0),
+                safe_area: ae_ui_core::layout_solver::SafeAreaInsets::default(),
+                dpi_scale: 1.0,
+                default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+                text_measurer: &measurer,
+            },
+        );
+        let mut action_icons = BTreeMap::new();
+        action_icons.insert("jump".to_owned(), 42);
+        let ctx = UiDrawStreamContext {
+            action_icon_textures: Some(&action_icons),
+            ..UiDrawStreamContext::new(&measurer)
+        };
+        let stream = build_resolved_draw_stream(&world, &layout, &ctx);
+
+        let txt_run = stream
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ResolvedUiDrawItem::TextRun { node_bits, run, .. }
+                    if *node_bits == txt.to_bits().get() =>
+                {
+                    Some(run)
+                }
+                _ => None,
+            })
+            .expect("text run");
+        assert_eq!(txt_run.inline_icons.len(), 1);
+        assert_eq!(txt_run.inline_icons[0].texture_id, 42);
+        assert_eq!(txt_run.links.len(), 1);
+        let link = &txt_run.links[0];
+        assert_eq!(link.href, "https://example.invalid");
+        let mid = [
+            (link.rect.min_x + link.rect.max_x) * 0.5,
+            (link.rect.min_y + link.rect.max_y) * 0.5,
+        ];
+        assert_eq!(
+            super::super::types::hit_test_text_link(&txt_run.links, mid),
+            Some("https://example.invalid")
+        );
+        assert_eq!(
+            super::super::types::hit_test_text_link(&txt_run.links, [f32::NAN, mid[1]]),
+            None
+        );
+        // At least one underline Quad emitted for the hyperlink span.
+        assert!(stream.items.iter().any(|item| matches!(
+            item,
+            ResolvedUiDrawItem::Quad { node_bits, quad, .. }
+                if *node_bits == txt.to_bits().get() && (quad.rect.height() - 1.0).abs() < 1e-3
+        )));
     }
 }

@@ -235,6 +235,34 @@ pub struct ResolvedUiInlineIcon {
     pub size_px: f32,
 }
 
+/// Interactive `<a href=...>` hyperlink span resolved into logical hit-test coordinates.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResolvedUiTextLink {
+    /// Target URL or logical link identifier authored in `<a href=...>`.
+    pub href: String,
+    /// Inclusive first display glyph index belonging to this hyperlink.
+    pub glyph_start: usize,
+    /// Exclusive trailing display glyph index belonging to this hyperlink.
+    pub glyph_end: usize,
+    /// Clamped logical bounding rectangle used for underline drawing and pointer hit-testing.
+    pub rect: UiRect,
+}
+
+/// Returns the target `href` of the first [`ResolvedUiTextLink`] containing `point`.
+#[must_use]
+pub fn hit_test_text_link(links: &[ResolvedUiTextLink], point: [f32; 2]) -> Option<&str> {
+    if !point[0].is_finite() || !point[1].is_finite() {
+        return None;
+    }
+    links.iter().find_map(|link| {
+        (point[0] >= link.rect.min_x
+            && point[0] <= link.rect.max_x
+            && point[1] >= link.rect.min_y
+            && point[1] <= link.rect.max_y)
+            .then_some(link.href.as_str())
+    })
+}
+
 /// Fitted, measured headless text run queued inside the same Z/clip stream as UI quads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedUiTextRun {
@@ -270,6 +298,9 @@ pub struct ResolvedUiTextRun {
     /// Outline, shadow offset/softness, and MSDF underlay parameters.
     #[serde(default, skip_serializing_if = "UiTextEffects::is_default")]
     pub effects: UiTextEffects,
+    /// Resolved interactive `<a href=...>` hyperlink spans covering display glyphs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<ResolvedUiTextLink>,
 }
 
 /// Single ordered instruction inside a [`ResolvedUiDrawStream`].

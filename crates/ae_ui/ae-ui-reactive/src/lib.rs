@@ -34,8 +34,9 @@ pub use binding::{
 };
 pub use draw_stream::{
     ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiInlineIcon,
-    ResolvedUiQuad, ResolvedUiTextRun, ResolvedUiTriangle, UiDrawStreamContext,
+    ResolvedUiQuad, ResolvedUiTextLink, ResolvedUiTextRun, ResolvedUiTriangle, UiDrawStreamContext,
     build_resolved_draw_stream, build_resolved_draw_stream_profiled, canonicalize_f32,
+    hit_test_text_link,
 };
 pub use localization::{
     BidiVisualRun, IcuArg, PluralCategory, UiLocaleApplyReport, UiLocaleAsset, UiLocaleError,

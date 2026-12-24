@@ -6,7 +6,9 @@
 //! [`ResolvedUiDrawItem`] commands.
 
 use super::builder::UiDrawStreamContext;
-use super::effects_emit::{collect_inline_icons, modulate_alpha};
+use super::effects_emit::{
+    collect_inline_icons, collect_text_links_and_emit_underlines, modulate_alpha,
+};
 use super::types::{
     ResolvedUiClipRect, ResolvedUiDrawItem, ResolvedUiDrawStream, ResolvedUiQuad,
     ResolvedUiTextRun, ResolvedUiTriangle, canonicalize_f32, canonicalize_rect,
@@ -487,8 +489,24 @@ pub(crate) fn emit_button(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDr
                 .unwrap_or([1.0, 1.0, 1.0, 1.0]),
             target.alpha,
         );
-        let inline_icons =
-            collect_inline_icons(&fitted, fg, target.alpha, target.ctx.icon_textures);
+        let inline_icons = collect_inline_icons(
+            &fitted,
+            fg,
+            target.alpha,
+            target.ctx.icon_textures,
+            target.ctx.action_icon_textures,
+        );
+        let links = collect_text_links_and_emit_underlines(
+            &fitted,
+            bounds,
+            fg,
+            (
+                target.node.entity.to_bits().get(),
+                target.guid,
+                target.z_index,
+            ),
+            stream,
+        );
         push_text_run(
             stream,
             target,
@@ -511,6 +529,7 @@ pub(crate) fn emit_button(target: &NodeEmitTarget<'_>, stream: &mut ResolvedUiDr
                 glyph_alphas: Vec::new(),
                 inline_icons,
                 effects: UiTextEffects::default(),
+                links,
             },
         );
     }
@@ -707,7 +726,20 @@ pub(crate) fn emit_text_or_input(
             .unwrap_or(base_color),
         target.alpha,
     );
-    let inline_icons = collect_inline_icons(&fitted, fg, target.alpha, target.ctx.icon_textures);
+    let inline_icons = collect_inline_icons(
+        &fitted,
+        fg,
+        target.alpha,
+        target.ctx.icon_textures,
+        target.ctx.action_icon_textures,
+    );
+    let links = collect_text_links_and_emit_underlines(
+        &fitted,
+        bounds,
+        fg,
+        (node_bits, target.guid, target.z_index),
+        stream,
+    );
     let measured_w = canonicalize_f32(fitted.measured.width);
     let resolved_fs = canonicalize_f32(fitted.resolved_font_size);
     push_text_run(
@@ -729,6 +761,7 @@ pub(crate) fn emit_text_or_input(
             glyph_alphas,
             inline_icons,
             effects,
+            links,
         },
     );
 

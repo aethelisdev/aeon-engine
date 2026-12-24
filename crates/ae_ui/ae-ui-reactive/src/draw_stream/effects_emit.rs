@@ -233,21 +233,34 @@ pub(crate) fn collect_inline_icons(
     default_tint: [f32; 4],
     alpha: f32,
     icon_textures: Option<&std::collections::BTreeMap<String, u64>>,
+    action_icon_textures: Option<&std::collections::BTreeMap<String, u64>>,
 ) -> Vec<super::types::ResolvedUiInlineIcon> {
-    let Some(map) = icon_textures else {
+    if icon_textures.is_none() && action_icon_textures.is_none() {
         return Vec::new();
-    };
+    }
     let display_chars = fitted.display_text.chars().count();
     let mut icons = Vec::new();
     for seg in &fitted.parsed.segments {
-        if let ae_ui_core::rich_text::RichTextSegment::InlineIcon {
-            asset_key,
-            style,
-            glyph_index,
-        } = seg
-            && *glyph_index < display_chars
-            && let Some(&texture_id) = map.get(asset_key)
-        {
+        let resolved = match seg {
+            ae_ui_core::rich_text::RichTextSegment::InlineIcon {
+                asset_key,
+                style,
+                glyph_index,
+            } if *glyph_index < display_chars => icon_textures
+                .and_then(|m| m.get(asset_key))
+                .copied()
+                .map(|id| (*glyph_index, style, id)),
+            ae_ui_core::rich_text::RichTextSegment::ActionGlyph {
+                action_name,
+                style,
+                glyph_index,
+            } if *glyph_index < display_chars => action_icon_textures
+                .and_then(|m| m.get(action_name))
+                .copied()
+                .map(|id| (*glyph_index, style, id)),
+            _ => None,
+        };
+        if let Some((glyph_index, style, texture_id)) = resolved {
             let tint = style
                 .color
                 .map_or(default_tint, |c| modulate_alpha(c, alpha));
@@ -257,7 +270,7 @@ pub(crate) fn collect_inline_icons(
                     .unwrap_or(fitted.resolved_font_size),
             );
             icons.push(super::types::ResolvedUiInlineIcon {
-                glyph_index: *glyph_index,
+                glyph_index,
                 texture_id,
                 tint,
                 size_px,
@@ -265,4 +278,61 @@ pub(crate) fn collect_inline_icons(
         }
     }
     icons
+}
+
+/// Resolves `<a href=...>` spans into logical rectangles and emits underline quads into `stream`.
+pub(crate) fn collect_text_links_and_emit_underlines(
+    fitted: &ae_ui_core::rich_text::FittedRichTextResult,
+    bounds: UiRect,
+    underline_color: [f32; 4],
+    target_meta: (u64, Option<EntityGuid>, i32),
+    stream: &mut ResolvedUiDrawStream,
+) -> Vec<super::types::ResolvedUiTextLink> {
+    if fitted.parsed.links.is_empty() {
+        return Vec::new();
+    }
+    let total_glyphs = fitted.parsed.total_glyph_count.max(1) as f32;
+    let measured_w = canonicalize_f32(fitted.measured.width).min(bounds.width());
+    let measured_h = canonicalize_f32(fitted.measured.height).min(bounds.height());
+    let base_y = (bounds.min_y + ((bounds.height() - measured_h) * 0.5).max(0.0)).min(bounds.max_y);
+    let max_y = (base_y + measured_h.max(fitted.resolved_font_size)).min(bounds.max_y);
+    let underline_y = (max_y - 1.5).max(bounds.min_y);
+    let (node_bits, guid, z_index) = target_meta;
+    let mut out = Vec::with_capacity(fitted.parsed.links.len());
+    for link in &fitted.parsed.links {
+        let start_frac = (link.glyph_start as f32 / total_glyphs).clamp(0.0, 1.0);
+        let end_frac = (link.glyph_end as f32 / total_glyphs).clamp(start_frac, 1.0);
+        let min_x = bounds.min_x + measured_w * start_frac;
+        let max_x = (bounds.min_x + measured_w * end_frac).max(min_x);
+        if max_x <= min_x {
+            continue;
+        }
+        let rect = canonicalize_rect(UiRect::new(min_x, base_y, max_x, max_y));
+        out.push(super::types::ResolvedUiTextLink {
+            href: link.href.clone(),
+            glyph_start: link.glyph_start,
+            glyph_end: link.glyph_end,
+            rect,
+        });
+        stream.items.push(ResolvedUiDrawItem::Quad {
+            node_bits,
+            guid,
+            z_index: z_index.saturating_add(1),
+            quad: super::types::ResolvedUiQuad {
+                rect: UiRect::new(
+                    min_x,
+                    underline_y,
+                    max_x,
+                    (underline_y + 1.0).min(bounds.max_y),
+                ),
+                uv: UiRect::new(0.0, 0.0, 1.0, 1.0),
+                color: underline_color,
+                border_color: [0.0; 4],
+                border_width: 0.0,
+                corner_radius: 0.0,
+                texture_id: None,
+            },
+        });
+    }
+    out
 }
