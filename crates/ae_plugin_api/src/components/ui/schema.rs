@@ -27,8 +27,10 @@ pub enum UiAssetKind {
     Theme,
     /// EntityGuid-targeted keyframe/curve timeline (`.aeuianim`).
     Animation,
-    /// Push/pop/replace screen navigation stack graph (`.aeuiflow`).
+    /// Screen navigation graph (`.aeuiflow`).
     Flow,
+    /// Visual state machine transition graph (`.aeuism`).
+    StateMachine,
     /// Declarative trigger-to-action interaction rules (`.aeuiaction`).
     ActionGraph,
     /// Localization string table keyed by locale (`.aeuiloc`).
@@ -47,6 +49,7 @@ impl UiAssetKind {
             Self::Theme => "aeuitheme",
             Self::Animation => "aeuianim",
             Self::Flow => "aeuiflow",
+            Self::StateMachine => "aeuism",
             Self::ActionGraph => "aeuiaction",
             Self::Localization => "aeuiloc",
         }
@@ -68,6 +71,8 @@ impl UiAssetKind {
             Some(Self::Animation)
         } else if trimmed.eq_ignore_ascii_case("aeuiflow") {
             Some(Self::Flow)
+        } else if trimmed.eq_ignore_ascii_case("aeuism") {
+            Some(Self::StateMachine)
         } else if trimmed.eq_ignore_ascii_case("aeuiaction") {
             Some(Self::ActionGraph)
         } else if trimmed.eq_ignore_ascii_case("aeuiloc") {
