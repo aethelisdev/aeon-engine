@@ -560,6 +560,13 @@ pub fn dispatch_ui_pointer_action(
     action_name: String,
 ) {
     let source_entity = Entity::from_bits(entity_bits);
+    #[cfg(feature = "script-wasmi")]
+    if let Some(ent) = source_entity
+        && let Some(Err(err)) =
+            runtime.dispatch_wasm_widget_pointer_event(world, ent, action_name.as_str())
+    {
+        log::warn!("WASM widget event '{action_name}' failed: {err}");
+    }
     let trigger = match action_name.as_str() {
         "click" => UiActionTrigger::Click,
         "hover_enter" => UiActionTrigger::HoverEnter,

@@ -482,6 +482,33 @@ impl UiRuntimeState {
         self.interaction
             .gestures
             .advance_time(dt_sec, &mut self.interaction.gesture_events);
+        #[cfg(feature = "script-wasmi")]
+        if !self.wasm_widgets.is_empty() {
+            let reports = {
+                let mut patch_ctx = super::wasm_widgets::WasmPatchContext {
+                    world,
+                    widget_registry: &self.widget_registry,
+                    dirty_tracker: Some(&mut self.dirty_tracker),
+                };
+                self.wasm_widgets.poll_hot_reloads(&mut patch_ctx, dt_sec)
+            };
+            for report in reports {
+                if let Some(err) = report.error {
+                    log::warn!(
+                        "WASM widget '{}' hot-reload failed (kept rev {:?}): {err}",
+                        report.widget_id,
+                        report.revision
+                    );
+                } else {
+                    log::info!(
+                        "WASM widget '{}' hot-reloaded to rev {:?} ({} patch op(s))",
+                        report.widget_id,
+                        report.revision,
+                        report.applied_ops
+                    );
+                }
+            }
+        }
         #[cfg(feature = "scripting")]
         {
             let focus_ent = self.focus.focused_entity(ae_ui::flow::LocalPlayerId(0));
@@ -492,6 +519,37 @@ impl UiRuntimeState {
         let _ = self
             .bindings
             .evaluate(world, &self.widget_registry, Some(&mut self.dirty_tracker));
+    }
+
+    /// Forwards a live pointer/interaction action targeting `entity` to its owning sandboxed
+    /// WASM widget (when registered) and applies the returned [`UiTemplatePatch`] onto `world`.
+    #[cfg(feature = "script-wasmi")]
+    pub fn dispatch_wasm_widget_pointer_event(
+        &mut self,
+        world: &mut World,
+        entity: ae_ecs::Entity,
+        action_name: &str,
+    ) -> Option<Result<usize, String>> {
+        if self.wasm_widgets.is_empty() {
+            return None;
+        }
+        let event_code = match action_name {
+            "click" => 1,
+            "pointer_down" => 2,
+            "pointer_up" => 3,
+            "hover_enter" => 4,
+            "hover_exit" => 5,
+            "submit" => 6,
+            "cancel" => 7,
+            _ => 0,
+        };
+        let mut patch_ctx = super::wasm_widgets::WasmPatchContext {
+            world,
+            widget_registry: &self.widget_registry,
+            dirty_tracker: Some(&mut self.dirty_tracker),
+        };
+        self.wasm_widgets
+            .dispatch_event_for_entity(&mut patch_ctx, entity, event_code, action_name)
     }
 
     /// Translates ScreenFlow lifecycle transitions into queued script events when scripting is active.

@@ -60,6 +60,10 @@ pub use runtime::UiRuntimeState;
 #[cfg(all(feature = "scripting", feature = "ui"))]
 pub use snapshot::populate_ui_read_cache;
 #[cfg(all(feature = "ui", feature = "script-wasmi"))]
-pub use wasm_widgets::WasmWidgetRegistryHost;
+pub use wasm_widgets::{
+    DEFAULT_WASM_POLL_INTERVAL_SEC, DEFAULT_WASM_WIDGET_PRIMITIVES, WasmPatchContext,
+    WasmWidgetInstanceNodes, WasmWidgetRegistryHost, WasmWidgetReloadReport,
+    apply_template_patch_to_world,
+};
 #[cfg(feature = "ui")]
 pub use widgets::{HudBadgeWidget, register_app_widgets};
