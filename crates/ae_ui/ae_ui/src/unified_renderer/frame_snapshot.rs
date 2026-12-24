@@ -217,6 +217,10 @@ impl UiFrameSnapshot {
     pub fn canvases(&self) -> &[UiFrameCanvasPacket] {
         &self.canvases
     }
+
+    pub(crate) fn canvases_mut(&mut self) -> &mut [UiFrameCanvasPacket] {
+        &mut self.canvases
+    }
 }
 
 fn screen_overlay_view_proj(screen_size: [f32; 2], origin: [f32; 2]) -> [[f32; 4]; 4] {

@@ -150,6 +150,38 @@ fn compute_canvas_input_hash(
 
 impl UiLayoutSolver {
     /// Reuses `prev_layout` when `dirty_tracker` reports zero full-tree and relayout-boundary
+    /// invalidations and the canvas subtree input hash matches; otherwise runs a full solve and
+    /// returns `(layout, did_rebuild)`.
+    pub fn solve_canvas_incremental_with_flag(
+        &mut self,
+        world: &World,
+        canvas_entity: Entity,
+        ctx: &UiLayoutSolveContext<'_>,
+        dirty_tracker: &UiDirtyTracker,
+        prev_layout: Option<&SolvedCanvasLayout>,
+        profile: Option<&mut dyn FnMut(Entity, f64)>,
+    ) -> (SolvedCanvasLayout, bool) {
+        let roots = dirty_tracker.dirty_relayout_roots();
+        let input_hash = compute_canvas_input_hash(world, canvas_entity, ctx);
+        let can_reuse = !dirty_tracker.is_full_tree_layout_dirty()
+            && roots.is_empty()
+            && input_hash != 0
+            && self.last_canvas_hashes.get(&canvas_entity) == Some(&input_hash)
+            && prev_layout
+                .is_some_and(|prev| prev.canvas_entity == Some(canvas_entity) && !prev.is_empty());
+        if can_reuse && let Some(prev) = prev_layout {
+            return (prev.clone(), false);
+        }
+        let solved = self.solve_canvas_inner(world, canvas_entity, ctx, profile);
+        if input_hash != 0 && !solved.is_empty() {
+            self.last_canvas_hashes.insert(canvas_entity, input_hash);
+        } else {
+            self.last_canvas_hashes.remove(&canvas_entity);
+        }
+        (solved, true)
+    }
+
+    /// Reuses `prev_layout` when `dirty_tracker` reports zero full-tree and relayout-boundary
     /// invalidations and the canvas subtree input hash matches; otherwise runs a full solve.
     pub fn solve_canvas_incremental(
         &mut self,
@@ -160,23 +192,14 @@ impl UiLayoutSolver {
         prev_layout: Option<&SolvedCanvasLayout>,
         profile: Option<&mut dyn FnMut(Entity, f64)>,
     ) -> SolvedCanvasLayout {
-        let roots = dirty_tracker.dirty_relayout_roots();
-        let input_hash = compute_canvas_input_hash(world, canvas_entity, ctx);
-        let can_reuse = !dirty_tracker.is_full_tree_layout_dirty()
-            && roots.is_empty()
-            && input_hash != 0
-            && self.last_canvas_hashes.get(&canvas_entity) == Some(&input_hash)
-            && prev_layout
-                .is_some_and(|prev| prev.canvas_entity == Some(canvas_entity) && !prev.is_empty());
-        if can_reuse && let Some(prev) = prev_layout {
-            return prev.clone();
-        }
-        let solved = self.solve_canvas_inner(world, canvas_entity, ctx, profile);
-        if input_hash != 0 && !solved.is_empty() {
-            self.last_canvas_hashes.insert(canvas_entity, input_hash);
-        } else {
-            self.last_canvas_hashes.remove(&canvas_entity);
-        }
-        solved
+        self.solve_canvas_incremental_with_flag(
+            world,
+            canvas_entity,
+            ctx,
+            dirty_tracker,
+            prev_layout,
+            profile,
+        )
+        .0
     }
 }

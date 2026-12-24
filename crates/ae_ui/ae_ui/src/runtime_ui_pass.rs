@@ -9,10 +9,13 @@
 use crate::accesskit_bridge::UiAccessKitBridge;
 use crate::live_debugger::UiDebuggerState;
 use crate::runtime_ui_debug::{
-    AccessibilitySyncEnv, CanvasStreamEmitEnv, EditModeDiagEnv, collect_sorted_canvases,
-    resolve_canvas_dir, run_edit_mode_diagnostics_pass, sanitize_dpi_scale,
-    solve_canvas_with_profile, step_and_emit_canvas_stream, step_canvas_particles,
-    swap_debugger_state, sync_accessibility_and_switch, sync_budget_warning_strings,
+    AccessibilitySyncEnv, CanvasStreamEmitEnv, collect_sorted_canvases, finalize_render_stats,
+    record_canvas_frame_stats, resolve_canvas_dir, sanitize_dpi_scale, solve_canvas_with_profile,
+    step_and_emit_canvas_stream, step_canvas_particles, sync_accessibility_and_switch,
+    sync_budget_warning_strings,
+};
+pub use crate::runtime_ui_debug::{
+    ui_hdr_for_format, ui_quality_tier_from_render_flags, world_has_ui_canvas,
 };
 use crate::runtime_ui_input::RuntimeUiInputState;
 use crate::unified_renderer::{
@@ -31,7 +34,6 @@ use ae_ui_core::{
 use ae_ui_flow::{
     LocalPlayerId, UiAdvancedHitOutcome, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter,
 };
-use ae_ui_reactive::{BindingDiagnostic, UiStyleEngine};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -44,43 +46,6 @@ pub fn default_ui_widget_registry() -> &'static UiWidgetRegistry {
         ae_ui_widgets::register_atomic_widgets(&mut reg);
         reg
     })
-}
-
-/// Maps basic render quality flags into a deterministic [`UiQualityTier`].
-#[must_use]
-pub const fn ui_quality_tier_from_render_flags(
-    msaa_samples: u32,
-    shadow_enabled: bool,
-    bloom_enabled: bool,
-) -> UiQualityTier {
-    if msaa_samples >= 4 && shadow_enabled {
-        UiQualityTier::Ultra
-    } else if shadow_enabled && bloom_enabled {
-        UiQualityTier::High
-    } else if shadow_enabled {
-        UiQualityTier::Medium
-    } else {
-        UiQualityTier::Low
-    }
-}
-
-/// Returns a [`UiHdrConfig`] matching the swapchain or viewport texture format.
-#[must_use]
-pub const fn ui_hdr_for_format(format: wgpu::TextureFormat) -> UiHdrConfig {
-    match format {
-        wgpu::TextureFormat::Rgba16Float => UiHdrConfig {
-            color_space: ae_ui_core::UiColorSpace::HdrScrgb,
-            ..UiHdrConfig::SDR_IDENTITY
-        },
-        _ => UiHdrConfig::SDR_IDENTITY,
-    }
-}
-
-/// Returns `true` when `world` contains at least one [`UiCanvas`] root entity owned by the
-/// unified GPU UI pipeline (preventing duplicate rendering via legacy `iris_builder`).
-#[must_use]
-pub fn world_has_ui_canvas(world: &World) -> bool {
-    world.query::<&UiCanvas>().iter().next().is_some()
 }
 
 /// Target attachment and coordinate scaling descriptor for [`UnifiedRuntimeUiPass::render_world`].
@@ -109,9 +74,9 @@ pub struct RuntimeUiRenderTarget<'a> {
 /// [`UnifiedUiRenderer`], incremental `AccessKit` projection, Live Regions/TTS, and
 /// Switch-Access focus scanning.
 pub struct UnifiedRuntimeUiPass {
-    renderer: UnifiedUiRenderer,
-    layout_solver: UiLayoutSolver,
-    text_measurer: CosmicTextMeasurer,
+    pub(crate) renderer: UnifiedUiRenderer,
+    pub(crate) layout_solver: UiLayoutSolver,
+    pub(crate) text_measurer: CosmicTextMeasurer,
     quality_table: UiQualityFallbackTable,
     widget_registry: &'static UiWidgetRegistry,
     accesskit_bridge: UiAccessKitBridge,
@@ -123,16 +88,16 @@ pub struct UnifiedRuntimeUiPass {
     dyslexia_profile: UiDyslexiaFontProfile,
     focused_entities: BTreeMap<LocalPlayerId, Option<Entity>>,
     last_a11y_update: Option<accesskit::TreeUpdate>,
-    input_state: RuntimeUiInputState,
+    pub(crate) input_state: RuntimeUiInputState,
     snapshot: UiFrameSnapshot,
-    canvas_order: Vec<(i32, u64, Entity, UiCanvas)>,
+    pub(crate) canvas_order: Vec<(i32, u64, Entity, UiCanvas)>,
     particle_pools: BTreeMap<Entity, UiParticlePool>,
     last_step_instant: Option<Instant>,
     last_report: Option<UiRenderReport>,
-    dirty_tracker: UiDirtyTracker,
-    debugger: UiDebuggerState,
-    debugger_capture_enabled: bool,
-    frame_stats: UiFrameStats,
+    pub(crate) dirty_tracker: UiDirtyTracker,
+    pub(crate) debugger: UiDebuggerState,
+    pub(crate) debugger_capture_enabled: bool,
+    pub(crate) frame_stats: UiFrameStats,
     text_animators: BTreeMap<Entity, ae_ui_reactive::UiTextAnimator>,
     text_anim_elapsed_sec: f32,
 }
@@ -235,9 +200,14 @@ impl UnifiedRuntimeUiPass {
         self.widget_registry
     }
 
-    /// Drains outside-click dismissed modal layer IDs and any pending popup dismiss target.
-    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Option<Option<Entity>>) {
+    /// Drains outside-click dismissed modal layer IDs and any pending `(player, popup_hit)`.
+    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Option<(u8, Option<Entity>)>) {
         self.input_state.drain_dismissed_state()
+    }
+
+    /// Drains queued hover transition pairs `(entity, entered, player_index)`.
+    pub fn drain_hover_transitions(&mut self) -> Vec<(Entity, bool, u8)> {
+        self.input_state.drain_hover_transitions()
     }
 
     /// Enables or disables per-frame debugger telemetry capture (dirty, CPU phases, hit probes).
@@ -250,92 +220,6 @@ impl UnifiedRuntimeUiPass {
     #[must_use]
     pub const fn debugger(&self) -> &UiDebuggerState {
         &self.debugger
-    }
-
-    /// Streams stylesheet cascade provenance and reactive binding diagnostics from the host's
-    /// authoritative [`UiStyleEngine`] and [`UiBindingEngine`](ae_ui_reactive::UiBindingEngine).
-    pub fn sync_runtime_diagnostics(
-        &mut self,
-        world: &World,
-        style_engine: &UiStyleEngine,
-        binding_diagnostics: &[BindingDiagnostic],
-    ) {
-        if !self.debugger_capture_enabled {
-            return;
-        }
-        let mut all_entities = Vec::new();
-        for &(_, _, canvas_ent, _) in &self.canvas_order {
-            if let Some(layout) = self.input_state.layout_for(canvas_ent) {
-                all_entities.extend_from_slice(layout.ordered_entities());
-            }
-        }
-        let _ = world;
-        self.debugger
-            .record_style_traces(style_engine, &all_entities);
-        self.debugger
-            .copy_binding_diagnostics_from(binding_diagnostics);
-    }
-
-    /// Records frame-level `StyleCascade` and `Binding` microsecond durations into the profiler.
-    pub fn record_runtime_phase_timings(&mut self, style_cascade_us: f64, binding_us: f64) {
-        if !self.debugger_capture_enabled {
-            return;
-        }
-        if let Some(&(_, _, canvas_ent, _)) = self.canvas_order.first() {
-            if style_cascade_us > 0.0 {
-                self.debugger.record_cpu_us(
-                    canvas_ent,
-                    ae_ui_core::UiWidgetCostPhase::StyleCascade,
-                    style_cascade_us,
-                );
-            }
-            if binding_us > 0.0 {
-                self.debugger.record_cpu_us(
-                    canvas_ent,
-                    ae_ui_core::UiWidgetCostPhase::Binding,
-                    binding_us,
-                );
-            }
-        }
-    }
-
-    /// Swaps captured telemetry into an editor panel's [`UiDebuggerState`] without cloning
-    /// trace maps or buffers, preserving panel-owned user toggle flags (`enabled`,
-    /// `show_hit_test_overlay`).
-    pub fn sync_debugger_into(&mut self, dst: &mut UiDebuggerState) {
-        swap_debugger_state(&mut self.debugger, dst, self.frame_stats);
-    }
-
-    /// Runs CPU-only layout, draw-stream, dirty-reason, and per-widget profiling for Edit mode
-    /// when no Play-mode GPU target pass runs.
-    pub fn capture_edit_mode_diagnostics(
-        &mut self,
-        world: &World,
-        logical_size: [f32; 2],
-        scale_factor: f32,
-        style_engine: &UiStyleEngine,
-        binding_diagnostics: &[BindingDiagnostic],
-    ) {
-        if !self.debugger_capture_enabled {
-            return;
-        }
-        run_edit_mode_diagnostics_pass(
-            EditModeDiagEnv {
-                layout_solver: &mut self.layout_solver,
-                text_measurer: &self.text_measurer,
-                input_state: &mut self.input_state,
-                canvas_order: &mut self.canvas_order,
-                dirty_tracker: &self.dirty_tracker,
-                debugger: &mut self.debugger,
-                frame_stats: &mut self.frame_stats,
-                warnings: self.renderer.last_budget_warnings(),
-            },
-            world,
-            logical_size,
-            scale_factor,
-            style_engine,
-            binding_diagnostics,
-        );
     }
 
     /// Mutably borrows the runtime dirty-invalidation tracker used by live debugger snapshots.
@@ -415,6 +299,16 @@ impl UnifiedRuntimeUiPass {
         );
     }
 
+    /// Configures arc-length curve placement (`Text-on-Path`) for subsequent text runs.
+    pub fn set_text_path(&mut self, path: Option<ae_ui_core::ArcLengthPath>, start_distance: f32) {
+        self.renderer.set_text_path(path, start_distance);
+    }
+
+    /// Configures active Ruby/furigana annotations paired cleanly onto matching base text spans.
+    pub fn set_ruby_annotations(&mut self, annotations: Vec<ae_ui_core::RubyAnnotation>) {
+        self.renderer.set_ruby_annotations(annotations);
+    }
+
     /// Sets the active focused UI entity for `LocalPlayerId(0)` reflected in `AccessKit`.
     pub fn set_focused_entity(&mut self, entity: Option<Entity>) {
         self.focused_entities.insert(LocalPlayerId(0), entity);
@@ -428,7 +322,26 @@ impl UnifiedRuntimeUiPass {
     /// Applies global accessibility settings onto both `AccessKit` sync and GPU rendering.
     pub fn set_accessibility(&mut self, settings: UiAccessibilitySettings) {
         self.accessibility = settings.sanitized();
+        self.layout_solver
+            .set_pseudo_localization(self.accessibility.pseudo_localization);
         self.renderer.set_accessibility(self.accessibility);
+    }
+
+    /// Returns the currently hovered UI entity, if any.
+    #[must_use]
+    pub const fn hovered_entity(&self) -> Option<Entity> {
+        self.input_state.hovered_entity()
+    }
+
+    /// Returns the currently pressed UI entity, if any.
+    #[must_use]
+    pub const fn pressed_entity(&self) -> Option<Entity> {
+        self.input_state.pressed_entity()
+    }
+
+    /// Merges and drains pending dirty tracker invalidations from an external runtime tracker.
+    pub fn sync_dirty_tracker_from(&mut self, src: &mut UiDirtyTracker) {
+        self.dirty_tracker.merge_and_drain_from(src);
     }
 
     /// Updates the dyslexia-friendly font profile applied to layout measurement and `cosmic-text` shaping.
@@ -463,6 +376,13 @@ impl UnifiedRuntimeUiPass {
     #[must_use]
     pub const fn active_cursor(&self) -> &ae_ui_core::UiCustomCursorSpec {
         self.input_state.active_cursor()
+    }
+
+    /// Resolves the active pointer cursor, preserving explicit `Custom` overrides or inferring
+    /// contextual widget cursors (`Text`, `Pointer`, `ResizeHorizontal`/`Vertical`) over hover.
+    #[must_use]
+    pub fn effective_cursor_spec(&self, world: &World) -> ae_ui_core::UiCustomCursorSpec {
+        self.input_state.effective_cursor_spec(world)
     }
 
     /// Sets the active custom UI cursor descriptor for platform window forwarding.
@@ -673,7 +593,7 @@ impl UnifiedRuntimeUiPass {
                 default_direction: resolve_canvas_dir(canvas.direction),
                 text_measurer: &self.text_measurer,
             };
-            let layout = if self.debugger_capture_enabled {
+            let (layout, rebuilt) = if self.debugger_capture_enabled {
                 solve_canvas_with_profile(
                     &mut self.layout_solver,
                     world,
@@ -684,7 +604,7 @@ impl UnifiedRuntimeUiPass {
                     &mut self.debugger,
                 )
             } else {
-                self.layout_solver.solve_canvas_incremental(
+                self.layout_solver.solve_canvas_incremental_with_flag(
                     world,
                     entity,
                     &solve_ctx,
@@ -728,24 +648,46 @@ impl UnifiedRuntimeUiPass {
                     text_measurer: &self.text_measurer,
                     max_particles_budget: quality_profile.ui_particles_max_count,
                     reduce_motion: self.accessibility.reduce_motion,
+                    pseudo_localization: self.accessibility.pseudo_localization,
                     debugger_capture_enabled: self.debugger_capture_enabled,
                     dirty_tracker: &self.dirty_tracker,
                 },
                 &mut self.debugger,
             );
-            self.frame_stats
-                .record_layout_pass(layout.ordered_entities().len(), 1);
-            self.frame_stats.record_primitives(
-                stream.quad_count,
-                stream.triangle_count,
-                stream.glyph_count,
-            );
+            record_canvas_frame_stats(&mut self.frame_stats, world, &layout, &stream, rebuilt);
             self.input_state.store_layout(entity, layout);
             if stream.items.is_empty() {
                 continue;
             }
             self.snapshot
                 .push_canvas(UiFrameCanvasPacket { stream, projection });
+        }
+        let active_cursor = *self.input_state.active_cursor();
+        if let ae_ui_core::UiCursorShape::Custom(tex_id) = active_cursor.shape
+            && tex_id != 0
+            && active_cursor.visible
+            && let Some(ptr) = self.input_state.last_pointer_pos()
+            && let Some(last_pkt) = self.snapshot.canvases_mut().last_mut()
+        {
+            let x = ptr[0] - active_cursor.hotspot_px[0];
+            let y = ptr[1] - active_cursor.hotspot_px[1];
+            last_pkt
+                .stream
+                .items
+                .push(ae_ui_reactive::ResolvedUiDrawItem::Quad {
+                    node_bits: u64::MAX - 1,
+                    guid: None,
+                    z_index: i32::MAX,
+                    quad: ae_ui_reactive::ResolvedUiQuad {
+                        rect: ae_plugin_api::UiRect::new(x, y, x + 24.0, y + 24.0),
+                        uv: ae_plugin_api::UiRect::new(0.0, 0.0, 1.0, 1.0),
+                        color: [1.0, 1.0, 1.0, 1.0],
+                        border_color: [0.0; 4],
+                        border_width: 0.0,
+                        corner_radius: 0.0,
+                        texture_id: Some(tex_id),
+                    },
+                });
         }
         self.input_state.retain_layouts(&self.canvas_order);
         self.particle_pools
@@ -773,6 +715,8 @@ impl UnifiedRuntimeUiPass {
                 hdr: target.hdr.sanitized(),
             },
         )?;
+        finalize_render_stats(&mut self.frame_stats, &report);
+        self.dirty_tracker.clear_records_only();
         if self.debugger_capture_enabled {
             sync_budget_warning_strings(
                 self.renderer.last_budget_warnings(),

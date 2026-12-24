@@ -5,13 +5,21 @@
 //! `ArcLengthPath`, `InlineWidgetSpan`, `RubyAnnotation`, `UiWritingMode`, `classify_emoji_runs`,
 //! and `wrap_text_uax14`) directly to the unified GPU renderer shaping cache.
 
+use super::glyph_cache::UiInlineIconPlacement;
+use super::renderer::UnifiedUiRenderer;
+use super::text_layout_cache::CachedShapedGlyph;
+use ae_plugin_api::UiRect;
 use ae_ui_core::rich_text::features::{EmojiTextSegment, RubyPairLayout, VerticalGlyphPlacement};
 use ae_ui_core::rich_text::text_on_path::PathSample;
 use ae_ui_core::{
     ArcLengthPath, InlineWidgetSpan, RubyAnnotation, UiOpenTypeFeatureSet, UiTextMeasurer,
     UiWritingMode, classify_emoji_runs, layout_ruby_pair, layout_vertical_text, wrap_text_uax14,
 };
-use cosmic_text::{FeatureTag, FontFeatures};
+use ae_ui_reactive::ResolvedUiTextRun;
+use cosmic_text::{
+    Align, Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Weight,
+    Wrap,
+};
 
 /// Compact per-run advanced typography metadata computed alongside shaped `cosmic-text` glyphs.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -172,6 +180,322 @@ pub fn apply_glyphs_on_path(
     placed
 }
 
+/// Shaping parameters forwarded to [`patch_missing_glyphs_with_fallbacks`].
+#[derive(Clone, Copy)]
+pub struct FallbackShapeSpec<'a> {
+    /// Target logical pixel font size.
+    pub font_size: f32,
+    /// Line height in logical pixels.
+    pub line_height: f32,
+    /// Font weight axis (`100..=900`).
+    pub weight: Weight,
+    /// OpenType feature flags matching the primary shaping buffer.
+    pub features: &'a UiOpenTypeFeatureSet,
+    /// Horizontal paragraph alignment.
+    pub align: Option<Align>,
+    /// Maximum wrap width in logical pixels.
+    pub max_width: f32,
+    /// Maximum wrap height in logical pixels.
+    pub max_height: f32,
+}
+
+/// Replaces unresolved `.notdef` glyphs (`glyph_id == 0`, excluding inline widget slots) by
+/// shaping against `fallback_families` in priority order until every missing glyph is resolved.
+pub fn patch_missing_glyphs_with_fallbacks(
+    font_system: &mut FontSystem,
+    fallback_families: &[String],
+    run_text: &str,
+    spec: &FallbackShapeSpec<'_>,
+    glyphs: &mut [CachedShapedGlyph],
+) -> usize {
+    if fallback_families.is_empty() || !glyphs.iter().any(|g| g.glyph_id == 0 && !g.is_inline_slot)
+    {
+        return 0;
+    }
+    let mut patched = 0usize;
+    let mut fb_buf = Buffer::new(font_system, Metrics::new(spec.font_size, spec.line_height));
+    fb_buf.set_wrap(Wrap::Word);
+    fb_buf.set_size(Some(spec.max_width), Some(spec.max_height));
+    let cosmic_feats = build_cosmic_font_features(spec.features);
+    for family_name in fallback_families {
+        let exists = font_system.db().faces().any(|face| {
+            face.families
+                .iter()
+                .any(|(f, _)| f.eq_ignore_ascii_case(family_name))
+        });
+        if !exists {
+            continue;
+        }
+        let attrs = Attrs::new()
+            .family(Family::Name(family_name.as_str()))
+            .weight(spec.weight)
+            .font_features(cosmic_feats.clone());
+        fb_buf.set_text(run_text, &attrs, Shaping::Advanced, spec.align);
+        fb_buf.shape_until_scroll(font_system, false);
+        for fb_run in fb_buf.layout_runs() {
+            for fg in fb_run.glyphs {
+                if fg.glyph_id == 0 {
+                    continue;
+                }
+                for dst in glyphs.iter_mut() {
+                    if dst.glyph_id == 0 && !dst.is_inline_slot && dst.byte_start == fg.start {
+                        dst.font_id = fg.font_id;
+                        dst.glyph_id = fg.glyph_id;
+                        dst.font_weight = fg.font_weight;
+                        dst.x_offset = fg.x_offset;
+                        dst.y_offset = fg.y_offset;
+                        patched += 1;
+                    }
+                }
+            }
+        }
+        if !glyphs.iter().any(|g| g.glyph_id == 0 && !g.is_inline_slot) {
+            break;
+        }
+    }
+    patched
+}
+
+/// Reserves horizontal advance gaps inside `glyphs` for each configured [`InlineWidgetSpan`].
+pub fn apply_inline_widget_glyph_spacing(
+    glyphs: &mut [CachedShapedGlyph],
+    spans: &[InlineWidgetSpan],
+) {
+    if spans.is_empty() || glyphs.is_empty() {
+        return;
+    }
+    for span in spans {
+        let w = if span.width.is_finite() && span.width > 0.0 {
+            span.width
+        } else {
+            continue;
+        };
+        for g in glyphs.iter_mut() {
+            if g.char_index >= span.char_index {
+                g.x += w;
+            }
+        }
+    }
+}
+
+/// Positioning parameters forwarded to [`collect_inline_widget_placements`].
+#[derive(Clone, Copy)]
+pub struct InlineWidgetPlacementSpec {
+    /// Logical left edge of the text run.
+    pub run_origin_x: f32,
+    /// Logical top edge of the text run.
+    pub run_origin_y: f32,
+    /// Centered vertical alignment offset.
+    pub vertical_offset: f32,
+    /// Run base font size in logical pixels.
+    pub font_size: f32,
+    /// Effective opacity multiplier `[0.0..=1.0]`.
+    pub layer_alpha: f32,
+}
+
+/// Emits positioned [`UiInlineIconPlacement`] bounding boxes at configured [`InlineWidgetSpan`] anchors.
+pub fn collect_inline_widget_placements(
+    spans: &[InlineWidgetSpan],
+    glyphs: &[CachedShapedGlyph],
+    spec: InlineWidgetPlacementSpec,
+    out_icons: &mut Vec<UiInlineIconPlacement>,
+) {
+    if spans.is_empty() {
+        return;
+    }
+    let alpha = spec.layer_alpha.clamp(0.0, 1.0);
+    for span in spans {
+        if !span.width.is_finite()
+            || !span.height.is_finite()
+            || span.width <= 0.0
+            || span.height <= 0.0
+        {
+            continue;
+        }
+        let anchor = glyphs.iter().find(|g| g.char_index >= span.char_index);
+        let x = anchor.map_or(spec.run_origin_x, |g| {
+            (spec.run_origin_x + g.x - span.width).max(spec.run_origin_x)
+        });
+        let baseline_y = anchor.map_or(
+            spec.run_origin_y + spec.vertical_offset + spec.font_size,
+            |g| spec.run_origin_y + spec.vertical_offset + g.line_y,
+        );
+        let tex_id = span
+            .widget_id
+            .parse::<u64>()
+            .unwrap_or_else(|_| fnv1a_widget_id(&span.widget_id));
+        out_icons.push(UiInlineIconPlacement {
+            bounds: [
+                x,
+                baseline_y - span.height + span.baseline_offset,
+                span.width,
+                span.height,
+            ],
+            texture_id: tex_id,
+            tint: [1.0, 1.0, 1.0, alpha],
+        });
+    }
+}
+
+/// Builds a sub-run positioned above a matched `base_text` span for ruby/furigana rendering.
+#[must_use]
+pub fn build_ruby_overlay_run(
+    base_run: &ResolvedUiTextRun,
+    annotation: &RubyAnnotation,
+    base_char_offset: usize,
+    glyphs: &[CachedShapedGlyph],
+    run_origin_x: f32,
+    baseline_y: f32,
+) -> Option<ResolvedUiTextRun> {
+    let base_chars = annotation.base_text.chars().count().max(1);
+    let end_char = base_char_offset + base_chars;
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    for g in glyphs {
+        if g.char_index >= base_char_offset && g.char_index < end_char {
+            min_x = min_x.min(g.x);
+            max_x = max_x.max(g.x + g.font_size * 0.6);
+        }
+    }
+    let base_advance = if min_x.is_finite() && max_x > min_x {
+        max_x - min_x
+    } else {
+        (base_chars as f32) * base_run.font_size * 0.8
+    };
+    let origin_x = run_origin_x + if min_x.is_finite() { min_x } else { 0.0 };
+    let ruby_est = (annotation.ruby_text.chars().count() as f32)
+        * (base_run.font_size * annotation.ruby_scale.clamp(0.25, 1.0) * 0.6);
+    let pair = shape_ruby_annotation(annotation, base_advance, ruby_est, base_run.font_size);
+    let mut ruby_run = base_run.clone();
+    ruby_run.text = annotation.ruby_text.clone();
+    ruby_run.font_size = pair.ruby_font_size;
+    ruby_run.bounds = UiRect::new(
+        origin_x + pair.ruby_x,
+        baseline_y + pair.ruby_y_offset - pair.ruby_font_size,
+        origin_x + pair.ruby_x + pair.total_advance.max(ruby_est.max(4.0)),
+        baseline_y + pair.ruby_y_offset + 4.0,
+    );
+    ruby_run.inline_icons.clear();
+    Some(ruby_run)
+}
+
+pub(crate) fn per_glyph_offset(run: &ResolvedUiTextRun, char_idx: usize) -> [f32; 2] {
+    let offset = run
+        .glyph_offsets
+        .get(char_idx)
+        .copied()
+        .unwrap_or([0.0, 0.0]);
+    [
+        if offset[0].is_finite() {
+            offset[0]
+        } else {
+            0.0
+        },
+        if offset[1].is_finite() {
+            offset[1]
+        } else {
+            0.0
+        },
+    ]
+}
+
+pub(crate) fn modulated_glyph_alpha(
+    run: &ResolvedUiTextRun,
+    char_idx: usize,
+    effective_alpha: f32,
+) -> f32 {
+    let per_glyph = run.glyph_alphas.get(char_idx).copied().unwrap_or(1.0);
+    let safe_glyph = if per_glyph.is_finite() {
+        per_glyph.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    (run.color[3].clamp(0.0, 1.0)) * effective_alpha.clamp(0.0, 1.0) * safe_glyph
+}
+
+fn fnv1a_widget_id(id: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for b in id.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash.max(1)
+}
+
+pub(crate) fn record_inline_icons(
+    run: &ResolvedUiTextRun,
+    glyph: &CachedShapedGlyph,
+    run_origin_x: f32,
+    baseline_y: f32,
+    effective_alpha: f32,
+    placed_icon_mask: &mut u64,
+    out_icons: &mut Vec<UiInlineIconPlacement>,
+) {
+    for (idx, icon) in run.inline_icons.iter().enumerate() {
+        if icon.glyph_index == glyph.char_index {
+            let size = if icon.size_px.is_finite() && icon.size_px > 0.0 {
+                icon.size_px
+            } else {
+                run.font_size.max(8.0)
+            };
+            let icon_alpha = (icon.tint[3].clamp(0.0, 1.0)) * effective_alpha.clamp(0.0, 1.0);
+            out_icons.push(UiInlineIconPlacement {
+                bounds: [run_origin_x + glyph.x, baseline_y - size * 0.8, size, size],
+                texture_id: icon.texture_id,
+                tint: [icon.tint[0], icon.tint[1], icon.tint[2], icon_alpha],
+            });
+            if idx < 64 {
+                *placed_icon_mask |= 1_u64 << idx;
+            }
+        }
+    }
+}
+
+pub(crate) fn append_fallback_icons(
+    run: &ResolvedUiTextRun,
+    effective_alpha: f32,
+    shaped_lines_empty: bool,
+    vertical_offset: f32,
+    placed_icon_mask: u64,
+    out_icons: &mut Vec<UiInlineIconPlacement>,
+) {
+    let mut cursor_x = run.bounds.min_x;
+    let top_y = if shaped_lines_empty {
+        run.bounds.min_y + ((run.bounds.height() - run.font_size).max(0.0) * 0.5)
+    } else {
+        run.bounds.min_y + vertical_offset
+    };
+    for (idx, icon) in run.inline_icons.iter().enumerate() {
+        if idx < 64 && (placed_icon_mask & (1_u64 << idx)) != 0 {
+            continue;
+        }
+        let size = if icon.size_px.is_finite() && icon.size_px > 0.0 {
+            icon.size_px
+        } else {
+            run.font_size.max(8.0)
+        };
+        let icon_alpha = (icon.tint[3].clamp(0.0, 1.0)) * effective_alpha.clamp(0.0, 1.0);
+        out_icons.push(UiInlineIconPlacement {
+            bounds: [cursor_x, top_y, size, size],
+            texture_id: icon.texture_id,
+            tint: [icon.tint[0], icon.tint[1], icon.tint[2], icon_alpha],
+        });
+        cursor_x += size + 2.0;
+    }
+}
+
+impl UnifiedUiRenderer {
+    /// Configures optional arc-length curve placement (`Text-on-Path`) for shaped glyph runs.
+    pub fn set_text_path(&mut self, path: Option<ArcLengthPath>, start_distance: f32) {
+        self.glyph_cache.set_text_path(path, start_distance);
+    }
+
+    /// Configures active Ruby/furigana annotations paired cleanly onto matching base text spans.
+    pub fn set_ruby_annotations(&mut self, annotations: Vec<RubyAnnotation>) {
+        self.glyph_cache.set_ruby_annotations(annotations);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,5 +563,101 @@ mod tests {
         // Negative case: NaN start distance clamps safely to 0.0.
         let safe = sample_glyphs_on_path(&path, &[10.0], f32::NAN);
         assert_eq!(safe.len(), 1);
+    }
+
+    #[test]
+    fn fallback_chain_patches_tofu_inline_widget_reserves_space_and_path_repositions_quads() {
+        let mut fs = super::super::text_measurer::create_bundled_font_system();
+        let mut glyphs = vec![
+            CachedShapedGlyph {
+                font_id: cosmic_text::fontdb::ID::dummy(),
+                font_weight: Weight::NORMAL,
+                glyph_id: 0,
+                font_size: 16.0,
+                cache_key_flags: cosmic_text::CacheKeyFlags::empty(),
+                byte_start: 0,
+                char_index: 0,
+                x: 0.0,
+                y: 0.0,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                line_y: 14.0,
+                is_inline_slot: false,
+                is_color_emoji: false,
+            },
+            CachedShapedGlyph {
+                font_id: cosmic_text::fontdb::ID::dummy(),
+                font_weight: Weight::NORMAL,
+                glyph_id: 42,
+                font_size: 16.0,
+                cache_key_flags: cosmic_text::CacheKeyFlags::empty(),
+                byte_start: 1,
+                char_index: 1,
+                x: 10.0,
+                y: 0.0,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                line_y: 14.0,
+                is_inline_slot: false,
+                is_color_emoji: false,
+            },
+        ];
+        let patched = patch_missing_glyphs_with_fallbacks(
+            &mut fs,
+            &["Noto Sans".to_owned()],
+            "AB",
+            &FallbackShapeSpec {
+                font_size: 16.0,
+                line_height: 20.0,
+                weight: Weight::NORMAL,
+                features: &UiOpenTypeFeatureSet::new(),
+                align: Some(Align::Left),
+                max_width: 200.0,
+                max_height: 40.0,
+            },
+            &mut glyphs,
+        );
+        assert_eq!(patched, 1);
+        assert_ne!(glyphs[0].glyph_id, 0);
+
+        let spans = vec![InlineWidgetSpan {
+            widget_id: "777".to_owned(),
+            char_index: 1,
+            width: 24.0,
+            height: 20.0,
+            baseline_offset: 2.0,
+        }];
+        apply_inline_widget_glyph_spacing(&mut glyphs, &spans);
+        assert!((glyphs[1].x - 34.0).abs() < 1e-4);
+
+        let mut icons = Vec::new();
+        collect_inline_widget_placements(
+            &spans,
+            &glyphs,
+            InlineWidgetPlacementSpec {
+                run_origin_x: 10.0,
+                run_origin_y: 20.0,
+                vertical_offset: 0.0,
+                font_size: 16.0,
+                layer_alpha: 1.0,
+            },
+            &mut icons,
+        );
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].texture_id, 777);
+        assert_eq!(icons[0].bounds[2], 24.0);
+
+        let mut quads = vec![super::super::glyph_cache::UiGlyphQuad {
+            texture_slot: 1,
+            bounds: [0.0, 0.0, 10.0, 12.0],
+            uv_rect: [0.0; 4],
+            color: [1.0; 4],
+            outline_color: [0.0; 4],
+            mode_flag: [0.0; 2],
+            sdf_params: [0.0; 4],
+        }];
+        let curve = ArcLengthPath::from_polyline(&[[50.0, 20.0], [150.0, 20.0]]);
+        assert_eq!(apply_glyphs_on_path(&mut quads, &curve, 0.0), 1);
+        assert!((quads[0].bounds[0] - 50.0).abs() < 1e-4);
     }
 }

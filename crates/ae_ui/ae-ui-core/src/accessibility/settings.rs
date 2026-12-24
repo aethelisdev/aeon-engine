@@ -77,6 +77,8 @@ pub struct UiAccessibilitySettings {
     pub reduce_motion: bool,
     /// Enables incremental `AccessKit` semantic tree updates for assistive technologies.
     pub screen_reader_enabled: bool,
+    /// Expands UI localized/display text by `1.5x` with pseudolocalization markers globally.
+    pub pseudo_localization: bool,
 }
 
 impl Default for UiAccessibilitySettings {
@@ -93,6 +95,7 @@ impl UiAccessibilitySettings {
         text_scale: 1.0,
         reduce_motion: false,
         screen_reader_enabled: false,
+        pseudo_localization: false,
     };
 
     /// Returns a sanitized copy with finite, clamped `text_scale`.

@@ -52,6 +52,8 @@ pub struct UiDrawStreamContext<'a> {
     pub particle_pools: Option<&'a BTreeMap<Entity, &'a UiParticlePool>>,
     /// Maximum total UI particles emitted across this canvas (`UiQualityProfile::ui_particles_max_count`).
     pub max_particles_budget: u32,
+    /// Global runtime toggle enabling `1.5x` pseudolocalization expansion for layout/paint testing.
+    pub pseudo_localization: bool,
 }
 
 impl<'a> UiDrawStreamContext<'a> {
@@ -68,6 +70,7 @@ impl<'a> UiDrawStreamContext<'a> {
             icon_textures: None,
             particle_pools: None,
             max_particles_budget: 1024,
+            pseudo_localization: false,
         }
     }
 }

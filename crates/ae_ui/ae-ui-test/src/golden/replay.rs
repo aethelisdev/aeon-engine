@@ -417,6 +417,7 @@ impl InputReplay {
                     resolved_styles: None,
                     text_animators: None,
                     reduce_motion: false,
+                    pseudo_localization: false,
                     image_extents: None,
                     icon_textures: None,
                     particle_pools: None,

@@ -66,7 +66,7 @@ pub struct UiRenderTargetSpec<'a> {
 pub struct UnifiedUiRenderer {
     pipelines: UiShaderPipelines,
     textures: UiTextureRegistry,
-    glyph_cache: UiGlyphAtlasCache,
+    pub(crate) glyph_cache: UiGlyphAtlasCache,
     backdrop_blur: UiBackdropBlurHost,
     layer_composite: LayerCompositeHost,
     retained_cache: RetainedLayerCache,

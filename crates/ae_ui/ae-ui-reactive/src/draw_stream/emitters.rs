@@ -520,7 +520,7 @@ pub(crate) fn emit_text_or_input(
                 .and_then(|s| s.font_size)
                 .unwrap_or(txt.font_size);
             let mut text_opts = options;
-            if txt.pseudo_localization {
+            if txt.pseudo_localization || target.ctx.pseudo_localization {
                 text_opts.pseudo_localization = true;
             }
             let fitted = measure_and_fit_rich_text(

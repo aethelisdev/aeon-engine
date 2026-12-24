@@ -193,6 +193,7 @@ fn draw_stream_evaluates_button_states_controls_and_glyph_reduce_motion() {
             resolved_styles: None,
             text_animators: Some(&animators),
             reduce_motion: true,
+            pseudo_localization: false,
             image_extents: None,
             icon_textures: None,
             particle_pools: None,

@@ -11,6 +11,10 @@ use cosmic_text::{CacheKey, SwashCache};
 use super::atlas_allocator::AtlasAllocatorStats;
 use super::glyph_atlas_host::{AtlasPlane, GlyphRasterizerHost};
 use super::msdf_generator::MSDF_REFERENCE_FONT_SIZE;
+use super::text_advanced_shape::{
+    InlineWidgetPlacementSpec, append_fallback_icons, apply_glyphs_on_path, build_ruby_overlay_run,
+    collect_inline_widget_placements, modulated_glyph_alpha, per_glyph_offset, record_inline_icons,
+};
 use super::text_layout_cache::{
     CachedShapedGlyph, DEFAULT_SHAPED_TEXT_CACHE_CAPACITY, ShapedTextCache, ShapedTextCacheStats,
 };
@@ -155,6 +159,9 @@ pub struct UiGlyphAtlasCache {
     raster: GlyphRasterizerHost,
     layout_cache: ShapedTextCache,
     buckets: GlyphEffectBuckets,
+    inline_widgets: Vec<ae_ui_core::InlineWidgetSpan>,
+    ruby_annotations: Vec<ae_ui_core::RubyAnnotation>,
+    text_path: Option<(ae_ui_core::ArcLengthPath, f32)>,
 }
 
 impl UiGlyphAtlasCache {
@@ -202,6 +209,9 @@ impl UiGlyphAtlasCache {
             },
             layout_cache,
             buckets: GlyphEffectBuckets::default(),
+            inline_widgets: Vec::new(),
+            ruby_annotations: Vec::new(),
+            text_path: None,
         }
     }
 
@@ -299,7 +309,18 @@ impl UiGlyphAtlasCache {
 
     /// Configures inline widget reservations preserved alongside shaped text runs.
     pub fn set_inline_widgets(&mut self, spans: Vec<ae_ui_core::InlineWidgetSpan>) {
+        self.inline_widgets.clone_from(&spans);
         self.layout_cache.set_inline_widgets(spans);
+    }
+
+    /// Configures arc-length curve placement (`Text-on-Path`) for subsequent glyph emissions.
+    pub fn set_text_path(&mut self, path: Option<ae_ui_core::ArcLengthPath>, start_distance: f32) {
+        self.text_path = path.map(|p| (p, start_distance));
+    }
+
+    /// Configures active Ruby/furigana annotations paired cleanly onto matching base text spans.
+    pub fn set_ruby_annotations(&mut self, annotations: Vec<ae_ui_core::RubyAnnotation>) {
+        self.ruby_annotations = annotations;
     }
 
     /// Shapes `run` via [`ShapedTextCache`], chooses HintedBitmap vs MSDF mode, and emits
@@ -311,11 +332,23 @@ impl UiGlyphAtlasCache {
         out_glyphs: &mut Vec<UiGlyphQuad>,
         out_icons: &mut Vec<UiInlineIconPlacement>,
     ) {
+        self.shape_text_run_inner(run, spec, true, out_glyphs, out_icons);
+    }
+
+    fn shape_text_run_inner(
+        &mut self,
+        run: &ResolvedUiTextRun,
+        spec: TextRunShapeSpec,
+        allow_extensions: bool,
+        out_glyphs: &mut Vec<UiGlyphQuad>,
+        out_icons: &mut Vec<UiInlineIconPlacement>,
+    ) {
         if !run_inputs_valid(run, spec.alpha) {
             return;
         }
         let scale = sanitize_raster_scale(spec.raster_scale);
         let mode = select_glyph_render_mode(run, spec);
+        let start_glyph_idx = out_glyphs.len();
         let shaped = self
             .layout_cache
             .get_or_shape(&mut self.raster.font_system, run);
@@ -325,6 +358,21 @@ impl UiGlyphAtlasCache {
         let run_origin_y = run.bounds.min_y;
         let mut placed_icon_mask: u64 = 0;
         self.buckets.clear();
+
+        if allow_extensions && !self.inline_widgets.is_empty() {
+            collect_inline_widget_placements(
+                &self.inline_widgets,
+                &shaped.glyphs,
+                InlineWidgetPlacementSpec {
+                    run_origin_x,
+                    run_origin_y,
+                    vertical_offset,
+                    font_size: run.font_size,
+                    layer_alpha: spec.alpha,
+                },
+                out_icons,
+            );
+        }
 
         for glyph in &shaped.glyphs {
             let baseline_y = run_origin_y + vertical_offset + glyph.line_y;
@@ -416,6 +464,42 @@ impl UiGlyphAtlasCache {
             placed_icon_mask,
             out_icons,
         );
+        if allow_extensions {
+            if let Some((ref path, start_distance)) = self.text_path
+                && out_glyphs.len() > start_glyph_idx
+            {
+                let _ =
+                    apply_glyphs_on_path(&mut out_glyphs[start_glyph_idx..], path, start_distance);
+            }
+            if !self.ruby_annotations.is_empty() {
+                let first_baseline = shaped
+                    .glyphs
+                    .first()
+                    .map_or(run_origin_y + vertical_offset + run.font_size, |g| {
+                        run_origin_y + vertical_offset + g.line_y
+                    });
+                let rubies: Vec<_> = self
+                    .ruby_annotations
+                    .iter()
+                    .filter_map(|ann| {
+                        run.text.find(&ann.base_text).and_then(|byte_pos| {
+                            let char_pos = run.text[..byte_pos].chars().count();
+                            build_ruby_overlay_run(
+                                run,
+                                ann,
+                                char_pos,
+                                &shaped.glyphs,
+                                run_origin_x,
+                                first_baseline,
+                            )
+                        })
+                    })
+                    .collect();
+                for ruby_run in &rubies {
+                    self.shape_text_run_inner(ruby_run, spec, false, out_glyphs, out_icons);
+                }
+            }
+        }
     }
 }
 
@@ -643,97 +727,5 @@ const fn sanitize_raster_scale(scale: f32) -> f32 {
         4.0
     } else {
         1.0
-    }
-}
-
-fn per_glyph_offset(run: &ResolvedUiTextRun, char_idx: usize) -> [f32; 2] {
-    let offset = run
-        .glyph_offsets
-        .get(char_idx)
-        .copied()
-        .unwrap_or([0.0, 0.0]);
-    [
-        if offset[0].is_finite() {
-            offset[0]
-        } else {
-            0.0
-        },
-        if offset[1].is_finite() {
-            offset[1]
-        } else {
-            0.0
-        },
-    ]
-}
-
-fn modulated_glyph_alpha(run: &ResolvedUiTextRun, char_idx: usize, effective_alpha: f32) -> f32 {
-    let per_glyph = run.glyph_alphas.get(char_idx).copied().unwrap_or(1.0);
-    let safe_glyph = if per_glyph.is_finite() {
-        per_glyph.clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    (run.color[3].clamp(0.0, 1.0)) * effective_alpha.clamp(0.0, 1.0) * safe_glyph
-}
-
-fn record_inline_icons(
-    run: &ResolvedUiTextRun,
-    glyph: &CachedShapedGlyph,
-    run_origin_x: f32,
-    baseline_y: f32,
-    effective_alpha: f32,
-    placed_icon_mask: &mut u64,
-    out_icons: &mut Vec<UiInlineIconPlacement>,
-) {
-    for (idx, icon) in run.inline_icons.iter().enumerate() {
-        if icon.glyph_index == glyph.char_index {
-            let size = if icon.size_px.is_finite() && icon.size_px > 0.0 {
-                icon.size_px
-            } else {
-                run.font_size.max(8.0)
-            };
-            let icon_alpha = (icon.tint[3].clamp(0.0, 1.0)) * effective_alpha.clamp(0.0, 1.0);
-            out_icons.push(UiInlineIconPlacement {
-                bounds: [run_origin_x + glyph.x, baseline_y - size * 0.8, size, size],
-                texture_id: icon.texture_id,
-                tint: [icon.tint[0], icon.tint[1], icon.tint[2], icon_alpha],
-            });
-            if idx < 64 {
-                *placed_icon_mask |= 1_u64 << idx;
-            }
-        }
-    }
-}
-
-fn append_fallback_icons(
-    run: &ResolvedUiTextRun,
-    effective_alpha: f32,
-    shaped_lines_empty: bool,
-    vertical_offset: f32,
-    placed_icon_mask: u64,
-    out_icons: &mut Vec<UiInlineIconPlacement>,
-) {
-    let mut cursor_x = run.bounds.min_x;
-    let top_y = if shaped_lines_empty {
-        run.bounds.min_y + ((run.bounds.height() - run.font_size).max(0.0) * 0.5)
-    } else {
-        run.bounds.min_y + vertical_offset
-    };
-    for (idx, icon) in run.inline_icons.iter().enumerate() {
-        if idx < 64 && (placed_icon_mask & (1_u64 << idx)) != 0 {
-            continue;
-        }
-        let size = if icon.size_px.is_finite() && icon.size_px > 0.0 {
-            icon.size_px
-        } else {
-            run.font_size.max(8.0)
-        };
-        let icon_alpha = (icon.tint[3].clamp(0.0, 1.0)) * effective_alpha.clamp(0.0, 1.0);
-        out_icons.push(UiInlineIconPlacement {
-            bounds: [cursor_x, top_y, size, size],
-            texture_id: icon.texture_id,
-            tint: [icon.tint[0], icon.tint[1], icon.tint[2], icon_alpha],
-        });
-        cursor_x += size + 2.0;
     }
 }

@@ -41,10 +41,12 @@ pub struct RuntimeUiInputState {
     pressed_entity: Option<Entity>,
     last_event_trace: Option<UiEventTrace>,
     pending_events: Vec<(Entity, UiEventKind, u8)>,
+    pending_hover_transitions: Vec<(Entity, bool, u8)>,
     dismissed_layer_ids: Vec<u64>,
-    pending_popup_dismiss: Option<Option<Entity>>,
+    pending_popup_dismiss: Option<(u8, Option<Entity>)>,
     stylus: StylusInputState,
     active_cursor: UiCustomCursorSpec,
+    last_pointer_pos: Option<[f32; 2]>,
     shortcuts: UiShortcutManager,
     world_view_proj: Option<[f32; 16]>,
 }
@@ -75,10 +77,12 @@ impl RuntimeUiInputState {
             pressed_entity: None,
             last_event_trace: None,
             pending_events: Vec::new(),
+            pending_hover_transitions: Vec::new(),
             dismissed_layer_ids: Vec::new(),
             pending_popup_dismiss: None,
             stylus: StylusInputState::default(),
             active_cursor: UiCustomCursorSpec::new(UiCursorShape::Default, [0.0, 0.0]),
+            last_pointer_pos: None,
             shortcuts: UiShortcutManager::new(),
             world_view_proj: None,
         }
@@ -103,12 +107,76 @@ impl RuntimeUiInputState {
         }
     }
 
-    /// Drains modal layer IDs dismissed by outside clicks and any pending popup dismiss target.
-    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Option<Option<Entity>>) {
+    /// Drains modal layer IDs dismissed by outside clicks and any pending popup dismiss `(player, hit)`.
+    pub fn drain_dismissed_state(&mut self) -> (Vec<u64>, Option<(u8, Option<Entity>)>) {
         (
             std::mem::take(&mut self.dismissed_layer_ids),
             self.pending_popup_dismiss.take(),
         )
+    }
+
+    /// Returns the most recently dispatched logical pointer coordinates, if known.
+    #[must_use]
+    pub const fn last_pointer_pos(&self) -> Option<[f32; 2]> {
+        self.last_pointer_pos
+    }
+
+    /// Sets hover to `next`, queuing `(entity, entered, player)` transition events on changes.
+    fn record_hover_change(&mut self, next: Option<Entity>, player: u8) {
+        let prev = self.hovered_entity;
+        self.hovered_entity = next;
+        if prev == next {
+            return;
+        }
+        if let Some(p) = prev
+            && self.pending_hover_transitions.len() < 256
+        {
+            self.pending_hover_transitions.push((p, false, player));
+        }
+        if let Some(n) = next
+            && self.pending_hover_transitions.len() < 256
+        {
+            self.pending_hover_transitions.push((n, true, player));
+        }
+    }
+
+    /// Resolves the active cursor descriptor, keeping explicit `Custom` overrides or inferring
+    /// contextual widget cursors (`Text`, `Pointer`, `ResizeHorizontal`/`Vertical`) over hover.
+    #[must_use]
+    pub fn effective_cursor_spec(&self, world: &World) -> UiCustomCursorSpec {
+        if matches!(self.active_cursor.shape, UiCursorShape::Custom(_)) {
+            return self.active_cursor;
+        }
+        let Some(ent) = self.hovered_entity else {
+            return self.active_cursor;
+        };
+        let shape = if world.has::<ae_plugin_api::UiTextInput>(ent) {
+            UiCursorShape::Text
+        } else if let Ok(orient) =
+            world.inspect::<ae_plugin_api::UiSplitter, _>(ent, |s| s.orientation)
+        {
+            match orient {
+                ae_plugin_api::UiSplitterOrientation::Horizontal => UiCursorShape::ResizeHorizontal,
+                ae_plugin_api::UiSplitterOrientation::Vertical => UiCursorShape::ResizeVertical,
+            }
+        } else if world.has::<ae_plugin_api::UiButton>(ent)
+            || world.has::<ae_plugin_api::UiCheckbox>(ent)
+            || world.has::<ae_plugin_api::UiSlider>(ent)
+            || world.has::<ae_plugin_api::UiRadioOption>(ent)
+            || world.has::<ae_plugin_api::UiDropdown>(ent)
+            || world.has::<ae_plugin_api::UiTabs>(ent)
+        {
+            UiCursorShape::Pointer
+        } else {
+            self.active_cursor.shape
+        };
+        UiCustomCursorSpec::new(shape, self.active_cursor.hotspot_px)
+    }
+
+    /// Drains queued hover transition pairs `(entity, entered, player_index)` produced by
+    /// [`Self::dispatch_pointer_event`] when the hovered UI entity changes.
+    pub fn drain_hover_transitions(&mut self) -> Vec<(Entity, bool, u8)> {
+        std::mem::take(&mut self.pending_hover_transitions)
     }
 
     /// Borrows the active [`UiLayerStack`] used for hit-test gating and focus traps.
@@ -282,6 +350,9 @@ impl RuntimeUiInputState {
         screen_pos: [f32; 2],
         kind: UiEventKind,
     ) -> Option<(Entity, UiEventTrace)> {
+        if screen_pos[0].is_finite() && screen_pos[1].is_finite() {
+            self.last_pointer_pos = Some(screen_pos);
+        }
         let hit = self.hit_test_pointer(world, canvas_order, device, screen_pos);
         let player = self
             .player_router
@@ -289,7 +360,7 @@ impl RuntimeUiInputState {
             .unwrap_or(LocalPlayerId(0));
         let Some((hit_canvas, outcome)) = hit else {
             if matches!(kind, UiEventKind::PointerMove) {
-                self.hovered_entity = None;
+                self.record_hover_change(None, player.0);
             }
             if matches!(kind, UiEventKind::PointerDown { .. }) {
                 let dismissed = self
@@ -297,7 +368,7 @@ impl RuntimeUiInputState {
                     .dismiss_outside_clicked_layers(world, player, None);
                 self.dismissed_layer_ids
                     .extend(dismissed.into_iter().map(|e| e.layer_id));
-                self.pending_popup_dismiss = Some(None);
+                self.pending_popup_dismiss = Some((player.0, None));
                 self.focus_manager.clear_focus(player);
             }
             if matches!(kind, UiEventKind::PointerUp { .. }) {
@@ -311,15 +382,17 @@ impl RuntimeUiInputState {
             UiEventControl::Continue
         });
         match kind {
-            UiEventKind::PointerMove => self.hovered_entity = Some(target),
+            UiEventKind::PointerMove => {
+                self.record_hover_change(Some(target), player.0);
+            }
             UiEventKind::PointerDown { .. } => {
                 let dismissed =
                     self.layer_stack
                         .dismiss_outside_clicked_layers(world, player, Some(target));
                 self.dismissed_layer_ids
                     .extend(dismissed.into_iter().map(|e| e.layer_id));
-                self.pending_popup_dismiss = Some(Some(target));
-                self.hovered_entity = Some(target);
+                self.pending_popup_dismiss = Some((player.0, Some(target)));
+                self.record_hover_change(Some(target), player.0);
                 self.pressed_entity = Some(target);
                 if let Some(layout) = self.last_layouts.get(&hit_canvas) {
                     let _ = self.focus_manager.set_focus(
@@ -532,4 +605,116 @@ fn canvas_world_model_matrix(world: &World, canvas_entity: Entity) -> [f32; 16] 
         glam::Vec3::new(pos.x, pos.y, pos.z),
     )
     .to_cols_array()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_ecs::Entity;
+    use ae_plugin_api::{UiAnchor, UiButton, UiElement, UiTextInput};
+    use ae_ui_core::{MonospaceMockTextMeasurer, UiLayoutSolveContext, UiLayoutSolver};
+
+    #[test]
+    fn hover_transitions_multiplayer_dismiss_and_effective_cursor_spec() {
+        let mut world = World::new();
+        let canvas = world.spawn((UiCanvas::default(),));
+        let btn = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [100.0, 40.0]),
+            UiButton::default(),
+        ));
+        let txt = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::from_anchor(UiAnchor::TopLeft, [120.0, 0.0], [100.0, 40.0]),
+            UiTextInput::default(),
+        ));
+        let measurer = MonospaceMockTextMeasurer::default();
+        let mut solver = UiLayoutSolver::new();
+        let ctx = UiLayoutSolveContext {
+            viewport_rect: UiRect::new(0.0, 0.0, 400.0, 300.0),
+            safe_area: SafeAreaInsets::default(),
+            dpi_scale: 1.0,
+            default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+            text_measurer: &measurer,
+        };
+        let layout = solver.solve_canvas(&world, canvas, &ctx);
+
+        let mut state = RuntimeUiInputState::new();
+        state.store_layout(canvas, layout);
+        state
+            .player_router_mut()
+            .bind_device(UiInputDeviceId::Gamepad(1), LocalPlayerId(1));
+        let order = [(0, canvas.to_bits().get(), canvas, UiCanvas::default())];
+
+        assert!(
+            state
+                .dispatch_pointer_event(
+                    &world,
+                    &order,
+                    UiInputDeviceId::Gamepad(1),
+                    [20.0, 20.0],
+                    UiEventKind::PointerMove,
+                )
+                .is_some()
+        );
+        assert_eq!(state.drain_hover_transitions(), vec![(btn, true, 1)]);
+        assert_eq!(
+            state.effective_cursor_spec(&world).shape,
+            UiCursorShape::Pointer
+        );
+
+        // Moving onto text input emits hover exit for btn + enter for txt + Text cursor.
+        let _ = state.dispatch_pointer_event(
+            &world,
+            &order,
+            UiInputDeviceId::Gamepad(1),
+            [140.0, 20.0],
+            UiEventKind::PointerMove,
+        );
+        assert_eq!(
+            state.drain_hover_transitions(),
+            vec![(btn, false, 1), (txt, true, 1)]
+        );
+        assert_eq!(
+            state.effective_cursor_spec(&world).shape,
+            UiCursorShape::Text
+        );
+
+        // Explicit Custom cursor preserves override over hover.
+        state.set_custom_cursor(UiCustomCursorSpec::new(
+            UiCursorShape::Custom(99),
+            [4.0, 4.0],
+        ));
+        assert_eq!(
+            state.effective_cursor_spec(&world).shape,
+            UiCursorShape::Custom(99)
+        );
+
+        // Outside click records player 1 cleanly.
+        let _ = state.dispatch_pointer_event(
+            &world,
+            &order,
+            UiInputDeviceId::Gamepad(1),
+            [380.0, 280.0],
+            UiEventKind::PointerDown { button: 0 },
+        );
+        let (_, dismiss) = state.drain_dismissed_state();
+        assert_eq!(dismiss, Some((1, None)));
+
+        // Non-finite pointer ignores cleanly without recording position.
+        let prev_pos = state.last_pointer_pos();
+        assert!(
+            state
+                .dispatch_pointer_event(
+                    &world,
+                    &order,
+                    UiInputDeviceId::KeyboardMouse,
+                    [f32::NAN, 10.0],
+                    UiEventKind::PointerMove,
+                )
+                .is_none()
+        );
+        assert_eq!(state.last_pointer_pos(), prev_pos);
+        let _ = Entity::from_bits(0);
+    }
 }

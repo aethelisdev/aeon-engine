@@ -9,8 +9,11 @@ pub mod animation;
 pub mod binding;
 pub mod draw_stream;
 pub mod localization;
+pub mod migration;
 pub mod style;
 pub mod template;
+
+pub use migration::{UiAssetMigrationError, UiAssetMigrator};
 
 pub use animation::{
     ScrollDrivenAnimTrack, UiAnimClipAsset, UiAnimError, UiAnimEventMarker, UiAnimFiredEvent,

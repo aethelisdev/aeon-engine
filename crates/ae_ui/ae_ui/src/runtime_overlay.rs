@@ -107,6 +107,11 @@ impl RuntimeHudOverlay {
         self.unified_ui.drain_pending_events()
     }
 
+    /// Drains queued hover transition pairs `(entity, entered, player_index)`.
+    pub fn drain_hover_transitions(&mut self) -> Vec<(Entity, bool, u8)> {
+        self.unified_ui.drain_hover_transitions()
+    }
+
     /// Forwards pointer motion through live [`UnifiedRuntimeUiPass`] hit-testing and DOM dispatch
     /// (targeting the modal pause canvas while paused).
     ///

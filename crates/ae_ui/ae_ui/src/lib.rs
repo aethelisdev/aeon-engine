@@ -57,14 +57,14 @@ pub use runtime_ui_pass::{
     ui_quality_tier_from_render_flags, world_has_ui_canvas,
 };
 pub use unified_renderer::{
-    AtlasAllocatorStats, AtlasOverflowError, DynamicAtlasAllocator, MAX_RETAINED_SURFACES,
-    PassPlanConfig, PassSplitError, PassSplitValidator, RetainedLayerCache, ShapedTextCache,
-    ShapedTextCacheStats, TextRunShapeSpec, UiBindlessBatchKey, UiCanvasProjection, UiDrawBatch,
-    UiFrameCanvasPacket, UiFrameSnapshot, UiGlyphAtlasCache, UiGlyphCacheConfig, UiGlyphCacheStats,
-    UiGlyphRenderMode, UiPassPlan, UiPassSlice, UiRenderReport, UiRenderTargetSpec,
-    UiRetainedLayerPlan, UiTextureEntry, UiTextureFrameSnapshot, UiTextureRegistry, UiVertex,
-    UnifiedUiRenderer, build_pass_plan, coalesce_draw_batches_into, record_canvas_quads_parallel,
-    select_glyph_render_mode,
+    AtlasAllocatorStats, AtlasOverflowError, CosmicTextMeasurer, DynamicAtlasAllocator,
+    MAX_RETAINED_SURFACES, PassPlanConfig, PassSplitError, PassSplitValidator, RetainedLayerCache,
+    ShapedTextCache, ShapedTextCacheStats, TextRunShapeSpec, UiBindlessBatchKey,
+    UiCanvasProjection, UiDrawBatch, UiFrameCanvasPacket, UiFrameSnapshot, UiGlyphAtlasCache,
+    UiGlyphCacheConfig, UiGlyphCacheStats, UiGlyphRenderMode, UiPassPlan, UiPassSlice,
+    UiRenderReport, UiRenderTargetSpec, UiRetainedLayerPlan, UiTextureEntry,
+    UiTextureFrameSnapshot, UiTextureRegistry, UiVertex, UnifiedUiRenderer, build_pass_plan,
+    coalesce_draw_batches_into, record_canvas_quads_parallel, select_glyph_render_mode,
 };
 
 /// Convenient common imports for headless and GPU runtime UI development with Aeon Engine.

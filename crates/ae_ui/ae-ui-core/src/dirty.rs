@@ -198,6 +198,27 @@ impl UiDirtyTracker {
             || self.records.values().any(|r| r.flags.is_any_dirty())
     }
 
+    /// Clears in-memory dirty records after a clean render pass without requiring `&mut World`.
+    pub fn clear_records_only(&mut self) {
+        self.records.clear();
+        self.dirty_relayout_roots.clear();
+        self.full_tree_layout_dirty = false;
+    }
+
+    /// Merges and drains pending dirty records from an auxiliary [`UiDirtyTracker`] (`other`).
+    pub fn merge_and_drain_from(&mut self, other: &mut UiDirtyTracker) {
+        self.full_tree_layout_dirty |= other.full_tree_layout_dirty;
+        self.dirty_relayout_roots
+            .extend(other.dirty_relayout_roots.iter().copied());
+        for (&bits, rec) in &other.records {
+            let entry = self.records.entry(bits).or_default();
+            for &reason in &rec.reasons {
+                entry.merge(rec.flags, reason);
+            }
+        }
+        other.clear_records_only();
+    }
+
     /// Clears all tracked dirty flags in both the tracker and live [`UiDirtyFlags`] components.
     pub fn clear_all(&mut self, world: &mut World) {
         for flags in world.query_mut::<&mut UiDirtyFlags>() {

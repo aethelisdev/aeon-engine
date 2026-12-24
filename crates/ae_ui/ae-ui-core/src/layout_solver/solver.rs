@@ -82,6 +82,7 @@ pub struct UiLayoutSolver {
     taffy: tf::TaffyTree<TextMeasureCtx>,
     children_by_parent: BTreeMap<u64, Vec<Entity>>,
     pub(super) last_canvas_hashes: BTreeMap<Entity, u64>,
+    pseudo_localization: bool,
 }
 
 impl Default for UiLayoutSolver {
@@ -90,6 +91,7 @@ impl Default for UiLayoutSolver {
             taffy: tf::TaffyTree::new(),
             children_by_parent: BTreeMap::new(),
             last_canvas_hashes: BTreeMap::new(),
+            pseudo_localization: false,
         }
     }
 }
@@ -99,6 +101,17 @@ impl UiLayoutSolver {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Enables or disables global runtime `1.5x` pseudolocalization layout expansion.
+    pub fn set_pseudo_localization(&mut self, enabled: bool) {
+        self.pseudo_localization = enabled;
+    }
+
+    /// Returns whether global runtime `1.5x` pseudolocalization layout expansion is enabled.
+    #[must_use]
+    pub const fn pseudo_localization(&self) -> bool {
+        self.pseudo_localization
     }
 
     /// Solves the complete hierarchy rooted at `canvas_entity` under `ctx` without touching GPU state.
@@ -477,19 +490,26 @@ impl UiLayoutSolver {
                             tf::AvailableSpace::Definite(h) => Some(h),
                             tf::AvailableSpace::MaxContent | tf::AvailableSpace::MinContent => None,
                         });
-                        let text_opts = world
+                        let mut text_opts = world
                             .get_copied::<UiTextOptions>(entity)
                             .unwrap_or_default();
+                        if self.pseudo_localization {
+                            text_opts.pseudo_localization = true;
+                        }
                         let measured = if world.has::<UiText>(entity) {
                             world
                                 .inspect::<UiText, _>(entity, |txt| {
+                                    let mut opts = text_opts;
+                                    if txt.pseudo_localization {
+                                        opts.pseudo_localization = true;
+                                    }
                                     measure_and_fit_rich_text(
                                         &txt.text,
                                         txt.font_size,
                                         direction,
                                         max_width,
                                         max_height,
-                                        &text_opts,
+                                        &opts,
                                         text_measurer,
                                     )
                                     .measured

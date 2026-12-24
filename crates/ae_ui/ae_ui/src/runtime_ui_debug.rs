@@ -11,15 +11,52 @@ use crate::unified_renderer::gpu_profiler::UiBudgetWarning;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{UiCanvas, UiLayoutDirection, UiParticleEmitter};
 use ae_ui_core::{
-    SolvedCanvasLayout, UiAccessibilitySettings, UiDirtyTracker, UiFrameStats,
-    UiLayoutSolveContext, UiLayoutSolver, UiLiveRegionPoliteness, UiParticlePool, UiSwitchScanner,
-    UiTextMeasurer, UiWidgetCostPhase, UiWidgetRegistry,
+    SolvedCanvasLayout, UiAccessibilitySettings, UiDirtyTracker, UiFrameStats, UiHdrConfig,
+    UiLayoutSolveContext, UiLayoutSolver, UiLiveRegionPoliteness, UiParticlePool, UiQualityTier,
+    UiSwitchScanner, UiTextMeasurer, UiWidgetCostPhase, UiWidgetRegistry,
 };
 use ae_ui_reactive::{
     BindingDiagnostic, ResolvedUiDrawStream, UiDrawStreamContext, UiStyleEngine,
     build_resolved_draw_stream_profiled,
 };
 use std::collections::BTreeMap;
+
+/// Maps basic render quality flags into a deterministic [`UiQualityTier`].
+#[must_use]
+pub const fn ui_quality_tier_from_render_flags(
+    msaa_samples: u32,
+    shadow_enabled: bool,
+    bloom_enabled: bool,
+) -> UiQualityTier {
+    if msaa_samples >= 4 && shadow_enabled {
+        UiQualityTier::Ultra
+    } else if shadow_enabled && bloom_enabled {
+        UiQualityTier::High
+    } else if shadow_enabled {
+        UiQualityTier::Medium
+    } else {
+        UiQualityTier::Low
+    }
+}
+
+/// Returns a [`UiHdrConfig`] matching the swapchain or viewport texture format.
+#[must_use]
+pub const fn ui_hdr_for_format(format: wgpu::TextureFormat) -> UiHdrConfig {
+    match format {
+        wgpu::TextureFormat::Rgba16Float => UiHdrConfig {
+            color_space: ae_ui_core::UiColorSpace::HdrScrgb,
+            ..UiHdrConfig::SDR_IDENTITY
+        },
+        _ => UiHdrConfig::SDR_IDENTITY,
+    }
+}
+
+/// Returns `true` when `world` contains at least one [`UiCanvas`] root entity owned by the
+/// unified GPU UI pipeline (preventing duplicate rendering via legacy `iris_builder`).
+#[must_use]
+pub fn world_has_ui_canvas(world: &World) -> bool {
+    world.query::<&UiCanvas>().iter().next().is_some()
+}
 
 pub(crate) struct CanvasStreamEmitEnv<'a> {
     pub world: &'a World,
@@ -30,6 +67,7 @@ pub(crate) struct CanvasStreamEmitEnv<'a> {
     pub text_measurer: &'a dyn UiTextMeasurer,
     pub max_particles_budget: u32,
     pub reduce_motion: bool,
+    pub pseudo_localization: bool,
     pub debugger_capture_enabled: bool,
     pub dirty_tracker: &'a UiDirtyTracker,
 }
@@ -51,6 +89,7 @@ pub(crate) fn step_and_emit_canvas_stream(
     let mut stream_ctx = UiDrawStreamContext::new(env.text_measurer);
     stream_ctx.max_particles_budget = env.max_particles_budget;
     stream_ctx.reduce_motion = env.reduce_motion;
+    stream_ctx.pseudo_localization = env.pseudo_localization;
     if !anim_refs.is_empty() {
         stream_ctx.text_animators = Some(&anim_refs);
     }
@@ -199,11 +238,11 @@ pub(crate) fn solve_canvas_with_profile(
     dirty_tracker: &UiDirtyTracker,
     prev_layout: Option<&SolvedCanvasLayout>,
     dbg: &mut UiDebuggerState,
-) -> SolvedCanvasLayout {
+) -> (SolvedCanvasLayout, bool) {
     let mut on_us = |ent, us: f64| {
         dbg.record_cpu_us(ent, UiWidgetCostPhase::Layout, us);
     };
-    solver.solve_canvas_incremental(
+    solver.solve_canvas_incremental_with_flag(
         world,
         canvas_entity,
         ctx,
@@ -211,6 +250,61 @@ pub(crate) fn solve_canvas_with_profile(
         prev_layout,
         Some(&mut on_us),
     )
+}
+
+/// Accumulates layout/paint rebuilds, culled node counts, primitives, and active virtual list
+/// telemetry for one canvas into `stats`.
+pub(crate) fn record_canvas_frame_stats(
+    stats: &mut UiFrameStats,
+    world: &World,
+    layout: &SolvedCanvasLayout,
+    stream: &ResolvedUiDrawStream,
+    rebuilt: bool,
+) {
+    stats.record_layout_pass(layout.ordered_entities().len(), u32::from(rebuilt));
+    stats.record_primitives(stream.quad_count, stream.triangle_count, stream.glyph_count);
+    stats.paint_rebuilds = stats
+        .paint_rebuilds
+        .saturating_add(u32::try_from(stream.items.len()).unwrap_or(u32::MAX));
+    let mut culled = 0u32;
+    for &ent in layout.ordered_entities() {
+        if let Some(node) = layout.get(ent)
+            && (!node.visible || node.rect.width() <= 0.0 || node.rect.height() <= 0.0)
+        {
+            culled = culled.saturating_add(1);
+        }
+    }
+    stats.culled_nodes = stats.culled_nodes.saturating_add(culled);
+    for (ent, vlist) in world
+        .query::<(Entity, &ae_plugin_api::UiVirtualList)>()
+        .iter()
+    {
+        if layout.get(ent).is_none() {
+            continue;
+        }
+        let item_count = world
+            .inspect::<ae_ui_core::UiVirtualListController, _>(ent, |c| c.item_count())
+            .unwrap_or(vlist.item_count);
+        let active_slots = world
+            .inspect::<crate::widgets::UiVirtualListSubtree, _>(ent, |s| s.row_slots.len())
+            .unwrap_or(0);
+        stats.virtual_list_total_items = stats
+            .virtual_list_total_items
+            .saturating_add(u32::try_from(item_count).unwrap_or(u32::MAX));
+        stats.virtual_list_active_slots = stats
+            .virtual_list_active_slots
+            .saturating_add(u32::try_from(active_slots).unwrap_or(u32::MAX));
+    }
+}
+
+/// Finalizes frame-level GPU draw call and batch telemetry from [`crate::UiRenderReport`].
+pub(crate) fn finalize_render_stats(
+    stats: &mut UiFrameStats,
+    report: &crate::unified_renderer::UiRenderReport,
+) {
+    let batches = u32::try_from(report.batch_count).unwrap_or(u32::MAX);
+    stats.batch_count = stats.batch_count.saturating_add(batches);
+    stats.draw_calls = stats.draw_calls.saturating_add(batches);
 }
 
 /// Emits a draw stream while recording per-node self `DrawEmit` durations and dirty provenance.
@@ -338,7 +432,7 @@ pub(crate) fn run_edit_mode_diagnostics_pass(
             text_measurer: env.text_measurer,
         };
         let prev_layout = env.input_state.layout_for(entity);
-        let layout = solve_canvas_with_profile(
+        let (layout, rebuilt) = solve_canvas_with_profile(
             env.layout_solver,
             world,
             entity,
@@ -351,13 +445,7 @@ pub(crate) fn run_edit_mode_diagnostics_pass(
         let stream =
             emit_stream_with_profile(world, &layout, &stream_ctx, env.dirty_tracker, env.debugger);
         all_entities.extend_from_slice(layout.ordered_entities());
-        env.frame_stats
-            .record_layout_pass(layout.ordered_entities().len(), 1);
-        env.frame_stats.record_primitives(
-            stream.quad_count,
-            stream.triangle_count,
-            stream.glyph_count,
-        );
+        record_canvas_frame_stats(env.frame_stats, world, &layout, &stream, rebuilt);
         env.input_state.store_layout(entity, layout);
     }
     env.input_state.retain_layouts(env.canvas_order);
@@ -366,6 +454,91 @@ pub(crate) fn run_edit_mode_diagnostics_pass(
     env.debugger
         .copy_binding_diagnostics_from(binding_diagnostics);
     sync_budget_warning_strings(env.warnings, &mut env.debugger.budget_warnings);
+}
+
+impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
+    /// Streams stylesheet cascade provenance and reactive binding diagnostics from the host's
+    /// authoritative [`UiStyleEngine`] and [`UiBindingEngine`](ae_ui_reactive::UiBindingEngine).
+    pub fn sync_runtime_diagnostics(
+        &mut self,
+        world: &World,
+        style_engine: &UiStyleEngine,
+        binding_diagnostics: &[BindingDiagnostic],
+    ) {
+        if !self.debugger_capture_enabled {
+            return;
+        }
+        let mut all_entities = Vec::new();
+        for &(_, _, canvas_ent, _) in &self.canvas_order {
+            if let Some(layout) = self.input_state.layout_for(canvas_ent) {
+                all_entities.extend_from_slice(layout.ordered_entities());
+            }
+        }
+        let _ = world;
+        self.debugger
+            .record_style_traces(style_engine, &all_entities);
+        self.debugger
+            .copy_binding_diagnostics_from(binding_diagnostics);
+    }
+
+    /// Records frame-level `StyleCascade` and `Binding` microsecond durations into the profiler.
+    pub fn record_runtime_phase_timings(&mut self, style_cascade_us: f64, binding_us: f64) {
+        if !self.debugger_capture_enabled {
+            return;
+        }
+        if let Some(&(_, _, canvas_ent, _)) = self.canvas_order.first() {
+            if style_cascade_us > 0.0 {
+                self.debugger.record_cpu_us(
+                    canvas_ent,
+                    UiWidgetCostPhase::StyleCascade,
+                    style_cascade_us,
+                );
+            }
+            if binding_us > 0.0 {
+                self.debugger
+                    .record_cpu_us(canvas_ent, UiWidgetCostPhase::Binding, binding_us);
+            }
+        }
+    }
+
+    /// Swaps captured telemetry into an editor panel's [`UiDebuggerState`] without cloning
+    /// trace maps or buffers, preserving panel-owned user toggle flags (`enabled`,
+    /// `show_hit_test_overlay`).
+    pub fn sync_debugger_into(&mut self, dst: &mut UiDebuggerState) {
+        swap_debugger_state(&mut self.debugger, dst, self.frame_stats);
+    }
+
+    /// Runs CPU-only layout, draw-stream, dirty-reason, and per-widget profiling for Edit mode
+    /// when no Play-mode GPU target pass runs.
+    pub fn capture_edit_mode_diagnostics(
+        &mut self,
+        world: &World,
+        logical_size: [f32; 2],
+        scale_factor: f32,
+        style_engine: &UiStyleEngine,
+        binding_diagnostics: &[BindingDiagnostic],
+    ) {
+        if !self.debugger_capture_enabled {
+            return;
+        }
+        run_edit_mode_diagnostics_pass(
+            EditModeDiagEnv {
+                layout_solver: &mut self.layout_solver,
+                text_measurer: &self.text_measurer,
+                input_state: &mut self.input_state,
+                canvas_order: &mut self.canvas_order,
+                dirty_tracker: &self.dirty_tracker,
+                debugger: &mut self.debugger,
+                frame_stats: &mut self.frame_stats,
+                warnings: self.renderer.last_budget_warnings(),
+            },
+            world,
+            logical_size,
+            scale_factor,
+            style_engine,
+            binding_diagnostics,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -437,12 +610,176 @@ mod tests {
             default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
             text_measurer: &measurer,
         };
-        let layout =
+        let (layout, _rebuilt) =
             solve_canvas_with_profile(&mut solver, &world, canvas, &ctx, &tracker, None, &mut dbg);
         let stream_ctx = UiDrawStreamContext::new(&measurer);
         let _stream = emit_stream_with_profile(&world, &layout, &stream_ctx, &tracker, &mut dbg);
 
         assert!(dbg.cpu_profiler.cost_for(canvas).is_some());
         assert!(dbg.cpu_profiler.cost_for(child).is_some());
+    }
+
+    #[test]
+    fn incremental_solve_flag_and_frame_stats_count_culling_and_clean_skips() {
+        let mut world = World::new();
+        let canvas = world.spawn((UiCanvas::default(),));
+        let visible_lbl = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::from_anchor(UiAnchor::TopLeft, [4.0, 4.0], [80.0, 24.0]),
+            UiText::new("Hi", 14.0),
+        ));
+        let hidden_elem = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement {
+                visible: false,
+                ..UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [40.0, 20.0])
+            },
+        ));
+        let measurer = MonospaceMockTextMeasurer::default();
+        let mut solver = UiLayoutSolver::new();
+        let mut dbg = UiDebuggerState::new();
+        let mut tracker = UiDirtyTracker::new();
+        let _ = tracker.mark_dirty(
+            &mut world,
+            visible_lbl,
+            ae_plugin_api::UiDirtyFlags::all(),
+            ae_ui_core::DirtyReason::TextChanged,
+        );
+        let ctx = UiLayoutSolveContext {
+            viewport_rect: ae_plugin_api::UiRect::new(0.0, 0.0, 400.0, 300.0),
+            safe_area: ae_ui_core::SafeAreaInsets::default(),
+            dpi_scale: sanitize_dpi_scale(f32::NAN),
+            default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+            text_measurer: &measurer,
+        };
+        assert!((ctx.dpi_scale - 1.0).abs() < 1e-6);
+
+        let (layout_1, rebuilt_1) =
+            solve_canvas_with_profile(&mut solver, &world, canvas, &ctx, &tracker, None, &mut dbg);
+        assert!(rebuilt_1);
+        let stream_ctx = UiDrawStreamContext::new(&measurer);
+        let stream_1 = emit_stream_with_profile(&world, &layout_1, &stream_ctx, &tracker, &mut dbg);
+        let mut stats = UiFrameStats::default();
+        record_canvas_frame_stats(&mut stats, &world, &layout_1, &stream_1, rebuilt_1);
+        assert_eq!(stats.layout_rebuilds, 1);
+        assert!(stats.paint_rebuilds > 0);
+        assert!(stats.culled_nodes >= 1);
+        let _ = hidden_elem;
+
+        // Clear dirty records and run again -> incremental layout hit skips rebuild (`0`).
+        tracker.clear_records_only();
+        let (layout_2, rebuilt_2) = solve_canvas_with_profile(
+            &mut solver,
+            &world,
+            canvas,
+            &ctx,
+            &tracker,
+            Some(&layout_1),
+            &mut dbg,
+        );
+        assert!(!rebuilt_2);
+        let mut clean_stats = UiFrameStats::default();
+        record_canvas_frame_stats(&mut clean_stats, &world, &layout_2, &stream_1, rebuilt_2);
+        assert_eq!(clean_stats.layout_rebuilds, 0);
+    }
+
+    #[test]
+    fn hover_transitions_multiplayer_dismiss_and_effective_cursor_spec() {
+        let mut world = World::new();
+        let canvas = world.spawn((UiCanvas::default(),));
+        let btn = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [100.0, 40.0]),
+            ae_plugin_api::UiButton::default(),
+        ));
+        let txt = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::from_anchor(UiAnchor::TopLeft, [120.0, 0.0], [100.0, 40.0]),
+            ae_plugin_api::UiTextInput::default(),
+        ));
+        let measurer = MonospaceMockTextMeasurer::default();
+        let mut solver = UiLayoutSolver::new();
+        let ctx = UiLayoutSolveContext {
+            viewport_rect: ae_plugin_api::UiRect::new(0.0, 0.0, 400.0, 300.0),
+            safe_area: ae_ui_core::SafeAreaInsets::default(),
+            dpi_scale: 1.0,
+            default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+            text_measurer: &measurer,
+        };
+        let layout = solver.solve_canvas(&world, canvas, &ctx);
+
+        let mut state = RuntimeUiInputState::new();
+        state.store_layout(canvas, layout);
+        state.player_router_mut().bind_device(
+            ae_ui_flow::UiInputDeviceId::Gamepad(1),
+            ae_ui_flow::LocalPlayerId(1),
+        );
+        let order = [(0, canvas.to_bits().get(), canvas, UiCanvas::default())];
+
+        assert!(
+            state
+                .dispatch_pointer_event(
+                    &world,
+                    &order,
+                    ae_ui_flow::UiInputDeviceId::Gamepad(1),
+                    [20.0, 20.0],
+                    ae_ui_flow::UiEventKind::PointerMove,
+                )
+                .is_some()
+        );
+        assert_eq!(state.drain_hover_transitions(), vec![(btn, true, 1)]);
+        assert_eq!(
+            state.effective_cursor_spec(&world).shape,
+            ae_ui_core::UiCursorShape::Pointer
+        );
+
+        let _ = state.dispatch_pointer_event(
+            &world,
+            &order,
+            ae_ui_flow::UiInputDeviceId::Gamepad(1),
+            [140.0, 20.0],
+            ae_ui_flow::UiEventKind::PointerMove,
+        );
+        assert_eq!(
+            state.drain_hover_transitions(),
+            vec![(btn, false, 1), (txt, true, 1)]
+        );
+        assert_eq!(
+            state.effective_cursor_spec(&world).shape,
+            ae_ui_core::UiCursorShape::Text
+        );
+
+        state.set_custom_cursor(ae_ui_core::UiCustomCursorSpec::new(
+            ae_ui_core::UiCursorShape::Custom(99),
+            [4.0, 4.0],
+        ));
+        assert_eq!(
+            state.effective_cursor_spec(&world).shape,
+            ae_ui_core::UiCursorShape::Custom(99)
+        );
+
+        let _ = state.dispatch_pointer_event(
+            &world,
+            &order,
+            ae_ui_flow::UiInputDeviceId::Gamepad(1),
+            [380.0, 280.0],
+            ae_ui_flow::UiEventKind::PointerDown { button: 0 },
+        );
+        let (_, dismiss) = state.drain_dismissed_state();
+        assert_eq!(dismiss, Some((1, None)));
+
+        let prev_pos = state.last_pointer_pos();
+        assert!(
+            state
+                .dispatch_pointer_event(
+                    &world,
+                    &order,
+                    ae_ui_flow::UiInputDeviceId::KeyboardMouse,
+                    [f32::NAN, 10.0],
+                    ae_ui_flow::UiEventKind::PointerMove,
+                )
+                .is_none()
+        );
+        assert_eq!(state.last_pointer_pos(), prev_pos);
     }
 }

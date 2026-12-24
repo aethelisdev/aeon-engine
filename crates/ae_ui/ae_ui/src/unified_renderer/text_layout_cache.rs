@@ -9,8 +9,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::text_advanced_shape::{
-    AdvancedTextRunMeta, AdvancedTypographySpec, analyze_advanced_text_run,
-    build_cosmic_font_features, text_needs_emoji_or_cjk_analysis,
+    AdvancedTextRunMeta, AdvancedTypographySpec, FallbackShapeSpec, analyze_advanced_text_run,
+    apply_inline_widget_glyph_spacing, build_cosmic_font_features,
+    patch_missing_glyphs_with_fallbacks, text_needs_emoji_or_cjk_analysis,
 };
 use ae_plugin_api::{UiLayoutDirection, UiTextAlignment};
 use ae_ui_core::rich_text::parser::INLINE_SLOT_CHAR;
@@ -461,6 +462,22 @@ impl ShapedTextCache {
                 line_count = meta.uax14_lines.len();
             }
         }
+        let _ = patch_missing_glyphs_with_fallbacks(
+            font_system,
+            &self.fallback_families,
+            &run.text,
+            &FallbackShapeSpec {
+                font_size,
+                line_height,
+                weight: self.default_weight,
+                features: &self.opentype_features,
+                align: Some(cosmic_align),
+                max_width,
+                max_height,
+            },
+            &mut glyphs,
+        );
+        apply_inline_widget_glyph_spacing(&mut glyphs, &self.inline_widgets);
         let block_height = (line_count as f32) * line_height;
         let seq = self.next_lru_seq;
         self.next_lru_seq = self.next_lru_seq.saturating_add(1);
