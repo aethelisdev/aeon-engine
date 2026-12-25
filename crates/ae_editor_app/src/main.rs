@@ -21,6 +21,7 @@ pub mod mcp_world_bridge;
 pub mod render_pass;
 pub mod render_pass_root_motion;
 pub mod scripting;
+pub mod secondary_windows_host;
 pub mod session;
 pub mod update;
 
@@ -48,6 +49,7 @@ static ALLOC: jemallocator::Jemalloc = jemallocator::Jemalloc;
 struct EditorAppRunner {
     cli_args: cli::CliArgs,
     session: Option<EditorSession>,
+    secondary_windows: irisui::workbench::SecondaryWindowManager,
     frame_pacer: ae_time::FramePacer,
     redraw_pending: bool,
 }
@@ -57,6 +59,7 @@ impl EditorAppRunner {
         Self {
             cli_args,
             session: None,
+            secondary_windows: irisui::workbench::SecondaryWindowManager::new(),
             frame_pacer: ae_time::FramePacer::new(),
             redraw_pending: false,
         }
@@ -77,6 +80,7 @@ impl EditorAppRunner {
         actions::scene_io::process_pending_scene_io(session);
 
         if session.editor.should_exit {
+            self.secondary_windows.close_all();
             self.session = None;
             event_loop.exit();
             return;
@@ -221,10 +225,37 @@ impl ApplicationHandler for EditorAppRunner {
         self.redraw_pending = false;
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if let Some(session) = self.session.as_mut() {
+            match self.secondary_windows.dispatch_window_event(
+                id,
+                &session.render.render_state.device,
+                &event,
+            ) {
+                irisui::workbench::SecondaryWindowDispatch::CloseRequested(win_id) => {
+                    self.secondary_windows.close(win_id);
+                    session.ui.handle_secondary_window_closed(win_id);
+                    self.redraw_pending = true;
+                    return;
+                }
+                irisui::workbench::SecondaryWindowDispatch::RedrawRequested(win_id) => {
+                    if secondary_windows_host::render_secondary_window(
+                        session,
+                        &mut self.secondary_windows,
+                        win_id,
+                    ) {
+                        self.redraw_pending = true;
+                    }
+                    return;
+                }
+                irisui::workbench::SecondaryWindowDispatch::Handled(_) => return,
+                irisui::workbench::SecondaryWindowDispatch::Unmatched => {}
+            }
+        }
         match event {
             WindowEvent::CloseRequested => {
-                // Drop session BEFORE exiting so GPU surface/device tears down before Wayland/X11 cleanup
+                // Close secondary OS surfaces BEFORE dropping the shared GPU device/session.
+                self.secondary_windows.close_all();
                 self.session = None;
                 event_loop.exit();
             }
@@ -272,8 +303,23 @@ impl ApplicationHandler for EditorAppRunner {
                 }
             }
         }
+        if let Some(session) = self.session.as_mut() {
+            if secondary_windows_host::process_secondary_window_commands(
+                event_loop,
+                session,
+                &mut self.secondary_windows,
+            ) > 0
+            {
+                self.redraw_pending = true;
+            }
+            if session.ui.is_export_running() {
+                self.secondary_windows.mark_all_dirty();
+            }
+            self.secondary_windows.request_pending_redraws();
+        }
         if let Some(session) = self.session.as_ref() {
             if session.editor.should_exit {
+                self.secondary_windows.close_all();
                 self.session = None;
                 event_loop.exit();
                 return;

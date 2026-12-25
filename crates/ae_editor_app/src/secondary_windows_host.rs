@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Host bridge connecting [`irisui::workbench::SecondaryWindowManager`] to [`EditorSession`]
+//! so `Export Project` and every detached dock panel run in real OS windows.
+
+use crate::actions::process_ui_actions;
+use crate::session::EditorSession;
+use ae_editor_ui::ui::{SecondaryWindowFrameResult, SecondaryWindowHostData};
+use irisui::winit::SecondaryWindowId;
+use irisui::workbench::{SecondaryWindowGpuHandles, SecondaryWindowManager};
+use winit::event_loop::ActiveEventLoop;
+
+/// Drains queued secondary window open/close/focus commands from `session.ui` and applies them
+/// against `event_loop` using the editor's single shared `wgpu::Device` / `wgpu::Queue`.
+/// Returns the number of commands processed so the caller can repaint the main window on changes.
+pub fn process_secondary_window_commands(
+    event_loop: &ActiveEventLoop,
+    session: &mut EditorSession,
+    manager: &mut SecondaryWindowManager,
+) -> usize {
+    let commands = session.ui.take_secondary_window_commands();
+    if commands.is_empty() {
+        return 0;
+    }
+    let count = commands.len();
+    let gpu = SecondaryWindowGpuHandles {
+        instance: &session.render.render_state.instance,
+        device: &session.render.render_state.device,
+        queue: &session.render.render_state.queue,
+        base_config: &session.render.render_state.config,
+    };
+    let theme = session.ui.active_theme();
+    for cmd in commands {
+        let opening_id = match &cmd {
+            irisui::winit::SecondaryWindowCommand::Open(spec) if !manager.contains(spec.id) => {
+                Some(spec.id)
+            }
+            _ => None,
+        };
+        match manager.apply_command(event_loop, &gpu, &theme, cmd) {
+            Ok(_) => {
+                if let Some(win_id) = opening_id
+                    && let Some(ui_host) = manager.ui_host_mut(win_id)
+                {
+                    ae_editor_ui::ui::icons::register_editor_icon_atlas(ui_host, gpu.device);
+                }
+            }
+            Err(err) => log::warn!("Secondary OS window command failed: {err}"),
+        }
+    }
+    count
+}
+
+/// Renders one detached secondary OS window frame and dispatches any emitted domain actions.
+/// Returns `true` when emitted actions may require repainting the main window.
+pub fn render_secondary_window(
+    session: &mut EditorSession,
+    manager: &mut SecondaryWindowManager,
+    id: SecondaryWindowId,
+) -> bool {
+    let mut frame_result = SecondaryWindowFrameResult::default();
+    let device = &session.render.render_state.device;
+    let queue = &session.render.render_state.queue;
+    let script_budget = session.sim.script_manager.budget_snapshot();
+    let scripting = ae_editor_ui::ui::EditorScriptingContext {
+        status: ae_editor_ui::ui::EditorScriptingStatus {
+            is_play_paused: session.sim.is_editor_paused(),
+            is_script_compiling: session.scripting.is_compiling,
+        },
+        wasm_vm_preference: session.scripting.wasm_vm_preference,
+        wasmtime_available: ae_app::is_wasmtime_compiled(),
+        entity_scripts: &session.scripting.cached_entity_scripts,
+        budget: script_budget,
+        inspected_script_data: session.scripting.inspected_script_data.as_ref(),
+    };
+    let gizmos_2d = session.gizmos.as_2d();
+    let physics_2d = ae_editor_ui::ui::EditorPhysics2DContext {
+        settings: session
+            .core
+            .resources
+            .get::<ae_plugin_api::Physics2DSettings>(),
+        debug_options: gizmos_2d.map(|g| &g.physics_2d_debug),
+        debug_stats: gizmos_2d.map(|g| g.physics_2d_snapshot.stats),
+    };
+    let host_data = SecondaryWindowHostData {
+        mode: &session.window.mode,
+        is_2d_mode: session.render.dimension_mode.is_2d(),
+        camera: &session.render.camera,
+        world: &session.core.world,
+        editor_state: &session.editor,
+        graphics_settings: &session.render.render_state.graphics_settings,
+        snapping: &session.editor.snapping,
+        enabled_modules: &session.core.event_bus.enabled_modules,
+        textures: &session.render.asset_manager.textures,
+        models: &session.render.asset_manager.models,
+        scripting,
+        physics_2d,
+        has_viewport_texture: session.render.render_state.viewport_texture.is_some(),
+        can_undo: !session.editor.undo_stack.is_empty(),
+        can_redo: !session.editor.redo_stack.is_empty(),
+    };
+    let ui = &mut session.ui;
+    let render_res = manager.render_window(id, device, queue, |scope, size| {
+        frame_result = ui.render_secondary_window(id, scope, size, host_data);
+    });
+    if let Err(err) = render_res {
+        log::warn!("Secondary OS window render error ({id:?}): {err}");
+    }
+    if frame_result.toggle_fullscreen {
+        manager.toggle_fullscreen(id);
+    }
+    let actions_emitted = !frame_result.actions.is_empty();
+    if actions_emitted {
+        let _ = process_ui_actions(session, frame_result.actions);
+    }
+    actions_emitted
+}
