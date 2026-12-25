@@ -417,12 +417,12 @@ impl EngineUi {
         frame_ctx: &mut SecondaryWindowFrameCtx,
         bus: &mut ActionBus<EngineUiAction>,
     ) -> Vec<EngineUiAction> {
-        scope.container_named(
+        scope.container_passive_named(
             "AeonExportWindowShell",
             frame_shell_style(&scope.theme(), frame_ctx.logical_size),
             |shell| {
                 emit_aeon_titlebar(shell, "Export Project", false, frame_ctx, &mut false);
-                shell.container_named(
+                shell.container_passive_named(
                     "AeonExportWindowBody",
                     tool_body_style(&shell.theme()),
                     |body| {
@@ -508,7 +508,7 @@ fn run_dock_window(
     notifier: &mut irisui::dock::DeferredNotifier<PanelId>,
     dock_back: &mut bool,
 ) -> Vec<EngineUiAction> {
-    scope.container_named(
+    scope.container_passive_named(
         "AeonDockWindowShell",
         frame_shell_style(&scope.theme(), frame_ctx.logical_size),
         |shell| {
@@ -525,7 +525,7 @@ fn run_dock_window(
                 frame_ctx,
                 dock_back,
             );
-            shell.container_named(
+            shell.container_passive_named(
                 "AeonDockWindowBody",
                 dock_body_style(&shell.theme()),
                 |body| {
@@ -600,18 +600,25 @@ mod tests {
         {
             let mut scope = UiScope::new(&mut tree, root);
             let theme = scope.theme();
-            scope.container_named(
+            scope.container_passive_named(
                 "AeonDockWindowShell",
                 frame_shell_style(&theme, logical),
                 |shell| {
                     emit_aeon_titlebar(shell, "Preferences", true, &mut frame_ctx, &mut false);
-                    shell.container_named("AeonDockWindowBody", dock_body_style(&theme), |body| {
-                        body.empty_box_passive_named(
-                            "SidebarProbe",
-                            Style::new().width(160.0).flex_shrink(0.0),
-                        );
-                        body.empty_box_passive_named("ContentProbe", Style::new().flex_grow(1.0));
-                    });
+                    shell.container_passive_named(
+                        "AeonDockWindowBody",
+                        dock_body_style(&theme),
+                        |body| {
+                            body.empty_box_passive_named(
+                                "SidebarProbe",
+                                Style::new().width(160.0).flex_shrink(0.0),
+                            );
+                            body.empty_box_passive_named(
+                                "ContentProbe",
+                                Style::new().flex_grow(1.0),
+                            );
+                        },
+                    );
                 },
             );
             scope.finish_layout(Rect::new(0.0, 0.0, logical.width, logical.height));
@@ -631,6 +638,15 @@ mod tests {
         assert!((title_r.height - SECONDARY_TITLEBAR_HEIGHT).abs() < 2.0);
         assert!(body_r.y >= title_r.y + title_r.height - 2.0);
         assert!(body_r.height > 480.0);
+        // Shell and body must be passive so clicks/drags reach detached 3D Viewport.
+        for name in ["AeonDockWindowShell", "AeonDockWindowBody"] {
+            let interactive = tree
+                .iter()
+                .find(|(_, n)| n.name.as_deref() == Some(name))
+                .map(|(_, n)| n.interactive)
+                .expect(name);
+            assert!(!interactive, "{name} must not steal Viewport pointer input");
+        }
         // Detached dock shell is neutral flex_col so panels supply their own surface direction.
         assert!(sidebar_r.width >= 158.0);
         assert!(content_r.y >= sidebar_r.y - 1.0);
