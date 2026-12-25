@@ -13,7 +13,7 @@
 
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
-use crate::ui::iris_bridge::inspector::section::{SectionDesc, draw_readonly_component_section};
+use crate::ui::iris_bridge::inspector::section::SectionDesc;
 use crate::ui::types::EngineUiAction;
 use ae_ui::UiTextAlignment;
 use irisui::prelude::*;
@@ -49,15 +49,39 @@ fn progress_bar_fraction(min: f32, max: f32, value: f32) -> f32 {
     }
 }
 
+/// Maps [`ae_plugin_api::UiSliceMode`] to its dropdown index.
+#[inline]
+const fn slice_mode_to_index(mode: ae_plugin_api::UiSliceMode) -> usize {
+    match mode {
+        ae_plugin_api::UiSliceMode::Stretch => 0,
+        ae_plugin_api::UiSliceMode::Fit => 1,
+        ae_plugin_api::UiSliceMode::NineSlice => 2,
+        ae_plugin_api::UiSliceMode::Tile => 3,
+        ae_plugin_api::UiSliceMode::Radial360 => 4,
+    }
+}
+
+/// Maps a dropdown index back to [`ae_plugin_api::UiSliceMode`].
+#[inline]
+const fn index_to_slice_mode(index: usize) -> ae_plugin_api::UiSliceMode {
+    match index {
+        1 => ae_plugin_api::UiSliceMode::Fit,
+        2 => ae_plugin_api::UiSliceMode::NineSlice,
+        3 => ae_plugin_api::UiSliceMode::Tile,
+        4 => ae_plugin_api::UiSliceMode::Radial360,
+        _ => ae_plugin_api::UiSliceMode::Stretch,
+    }
+}
+
 /// Returns the static slice mode description label without runtime heap allocations.
 #[inline]
 const fn slice_mode_text(slice_mode: ae_plugin_api::UiSliceMode) -> &'static str {
     match slice_mode {
-        ae_plugin_api::UiSliceMode::Stretch => "Slice Mode: Stretch",
-        ae_plugin_api::UiSliceMode::Fit => "Slice Mode: Fit",
-        ae_plugin_api::UiSliceMode::NineSlice => "Slice Mode: NineSlice",
-        ae_plugin_api::UiSliceMode::Tile => "Slice Mode: Tile",
-        ae_plugin_api::UiSliceMode::Radial360 => "Slice Mode: Radial360",
+        ae_plugin_api::UiSliceMode::Stretch => "Stretch",
+        ae_plugin_api::UiSliceMode::Fit => "Fit",
+        ae_plugin_api::UiSliceMode::NineSlice => "NineSlice",
+        ae_plugin_api::UiSliceMode::Tile => "Tile",
+        ae_plugin_api::UiSliceMode::Radial360 => "Radial360",
     }
 }
 
@@ -213,16 +237,62 @@ pub fn draw_ui_button_card(
     );
 }
 
-/// Renders the declarative UI Sprite Image component card into [`UiScope`] if present on [`ae_ecs::Entity`].
+/// Renders the editable declarative UI Sprite Image component card into [`UiScope`].
 ///
-/// Displays the active sprite slice mode with zero intermediate variable plumbing.
+/// Emits [`EngineUiAction::ModifyComponent`] when slice mode, tint, borders, or sprite assignment
+/// change, with zero intermediate variable plumbing.
+fn format_sprite_id(sprite_id: Option<u64>) -> StackString<48> {
+    sprite_id.map_or_else(
+        || StackString::<48>::from_args(format_args!("Sprite: None")),
+        |id| StackString::<48>::from_args(format_args!("Sprite: {id:#x}")),
+    )
+}
+
+fn draw_ui_image_fields(card: &mut UiScope<'_>, img: &mut ae_plugin_api::UiImage) {
+    fields::prop_combobox(
+        card,
+        "Slice Mode",
+        slice_mode_to_index(img.slice_mode),
+        &["Stretch", "Fit", "NineSlice", "Tile", "Radial360"],
+        &mut img.slice_mode,
+        index_to_slice_mode,
+    );
+    fields::prop_color_rgba(card, "Tint", &mut img.tint);
+    card.label_desc_colored(
+        "UiImageMode",
+        slice_mode_text(img.slice_mode),
+        card.theme().text_muted,
+    );
+    card.when(
+        img.slice_mode == ae_plugin_api::UiSliceMode::NineSlice,
+        |b| {
+            fields::prop_f32(b, "Border L", &mut img.slice_border[0], 0.0..=512.0, 0.5);
+            fields::prop_f32(b, "Border T", &mut img.slice_border[1], 0.0..=512.0, 0.5);
+            fields::prop_f32(b, "Border R", &mut img.slice_border[2], 0.0..=512.0, 0.5);
+            fields::prop_f32(b, "Border B", &mut img.slice_border[3], 0.0..=512.0, 0.5);
+        },
+    );
+    card.label_desc_colored(
+        "UiImageSprite",
+        format_sprite_id(img.sprite_id).as_str(),
+        card.theme().text_muted,
+    );
+    card.when(img.sprite_id.is_some(), |b| {
+        fields::prop_action_button(b, "Clear Sprite", || img.sprite_id = None);
+    });
+}
+
+/// Renders the editable declarative UI Sprite Image component card into [`UiScope`].
+///
+/// Emits [`EngineUiAction::ModifyComponent`] when slice mode, tint, borders, or sprite assignment
+/// change, with zero intermediate variable plumbing.
 pub fn draw_ui_image_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
-    _action_bus: &mut ActionBus<EngineUiAction>,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    draw_readonly_component_section::<ae_plugin_api::UiImage>(
+    edit_component_section::<ae_plugin_api::UiImage>(
         scope,
         world,
         entity,
@@ -233,13 +303,8 @@ pub fn draw_ui_image_card(
             "🖼️",
             Color::rgba(0.20, 0.85, 1.0, 1.0),
         ),
-        |card, img| {
-            card.label_desc_colored(
-                "UiImageMode",
-                slice_mode_text(img.slice_mode),
-                card.theme().text_primary,
-            );
-        },
+        action_bus,
+        draw_ui_image_fields,
     );
 }
 
@@ -480,19 +545,21 @@ mod tests {
 
         assert_eq!(
             slice_mode_text(ae_plugin_api::UiSliceMode::Stretch),
-            "Slice Mode: Stretch"
+            "Stretch"
         );
-        assert_eq!(
-            slice_mode_text(ae_plugin_api::UiSliceMode::Fit),
-            "Slice Mode: Fit"
-        );
+        assert_eq!(slice_mode_text(ae_plugin_api::UiSliceMode::Fit), "Fit");
         assert_eq!(
             slice_mode_text(ae_plugin_api::UiSliceMode::NineSlice),
-            "Slice Mode: NineSlice"
+            "NineSlice"
+        );
+        assert_eq!(slice_mode_text(ae_plugin_api::UiSliceMode::Tile), "Tile");
+        assert_eq!(
+            slice_mode_text(ae_plugin_api::UiSliceMode::Radial360),
+            "Radial360"
         );
         assert_eq!(
-            slice_mode_text(ae_plugin_api::UiSliceMode::Tile),
-            "Slice Mode: Tile"
+            index_to_slice_mode(slice_mode_to_index(ae_plugin_api::UiSliceMode::Radial360)),
+            ae_plugin_api::UiSliceMode::Radial360
         );
 
         assert_eq!(progress_bar_fraction(0.0, 100.0, 50.0), 0.5);
