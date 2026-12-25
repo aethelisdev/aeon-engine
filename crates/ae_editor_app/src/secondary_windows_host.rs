@@ -120,12 +120,13 @@ pub fn render_secondary_window(
     let render_res = manager.render_window(id, device, queue, |scope, frame_ctx| {
         if ui.is_viewport_secondary_window(id) {
             let tb = ae_editor_ui::ui::secondary_windows::SECONDARY_TITLEBAR_HEIGHT;
+            let b = ae_editor_ui::ui::secondary_windows::SECONDARY_SHELL_BORDER;
             vp_body_rect = Some((
                 ae_camera::ViewportRect {
-                    min_x: 0.0,
-                    min_y: tb,
-                    max_x: frame_ctx.logical_size.width.max(1.0),
-                    max_y: frame_ctx.logical_size.height.max(tb + 1.0),
+                    min_x: b,
+                    min_y: tb + b,
+                    max_x: (frame_ctx.logical_size.width - b).max(b + 1.0),
+                    max_y: (frame_ctx.logical_size.height - b).max(tb + b + 1.0),
                 },
                 frame_ctx.zoom_factor.max(0.25),
             ));

@@ -177,24 +177,11 @@ impl EditorSession {
                 &self.gizmos.debug_lines_scratch,
             );
             if include_colliders && let Some(g3d) = self.gizmos.as_3d_mut() {
-                let vp_scale = self
-                    .window
-                    .detached_viewport_scale
-                    .unwrap_or_else(|| self.ui.scale_factor())
-                    .max(0.1);
-                let (vp_w, vp_h) = match self.render.render_state.viewport_texture.as_ref() {
-                    Some(vt) => (
-                        (vt.width as f32 / vp_scale).max(1.0),
-                        (vt.height as f32 / vp_scale).max(1.0),
-                    ),
-                    None => {
-                        let vp_rect = self.render.render_state.last_viewport_rect;
-                        (
-                            (vp_rect.max_x - vp_rect.min_x).max(1.0),
-                            (vp_rect.max_y - vp_rect.min_y).max(1.0),
-                        )
-                    }
-                };
+                let vp_rect = self.render.render_state.last_viewport_rect;
+                let (vp_w, vp_h) = (
+                    (vp_rect.max_x - vp_rect.min_x).max(1.0),
+                    (vp_rect.max_y - vp_rect.min_y).max(1.0),
+                );
                 g3d.billboards
                     .prepare_overlay(ae_gizmos_render::BillboardPrepareParams {
                         queue: &self.render.render_state.queue,
