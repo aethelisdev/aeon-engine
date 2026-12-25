@@ -416,3 +416,142 @@ fn test_outliner_shift_click_emits_range_and_ctrl_click_emits_toggle() {
         [EngineUiAction::ToggleSelectEntity(ent)] if *ent == e1
     ));
 }
+
+#[test]
+fn test_canvas_preview_uses_real_style_engine_and_taffy_reflow() {
+    use ae_plugin_api::{Parent, UiButton, UiCanvas, UiLayoutGroup, UiLayoutType, UiText};
+    use ae_ui::reactive::style::{
+        UiStyleDeclValue, UiStyleProperty, UiStyleRuleDecl, UiThemeAsset, UiTokenValue,
+    };
+    use ae_uidesign::{UiPseudoStateLock, UiSizingMode};
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let mut world = ae_ecs::World::new();
+    let canvas = world.spawn((
+        UiCanvas::default(),
+        UiElement::stretched([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0]),
+    ));
+    let row = world.spawn((
+        Parent(canvas),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [500.0, 60.0]),
+        UiLayoutGroup {
+            layout_type: UiLayoutType::Horizontal,
+            spacing: 10.0,
+            padding: [0.0; 4],
+        },
+    ));
+    let first = world.spawn((
+        Parent(row),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [120.0, 40.0]),
+        UiButton::default(),
+        UiText::new("Hi", 16.0),
+    ));
+    let _second = world.spawn((
+        Parent(row),
+        UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [80.0, 40.0]),
+    ));
+
+    let mut state = UiDesignerState::default();
+    let mut designer = UiDesignerPanelState::default();
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+    let panel_rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
+
+    let mut render_and_collect =
+        |tree: &mut UiTree, state: &mut UiDesignerState, designer: &mut UiDesignerPanelState| {
+            let _ = tree.clear_children(root);
+            let mut scope = UiScope::new(tree, root);
+            scope.panel("UiDesignerHost").bounds(panel_rect).show(|p| {
+                build_ui_designer_panel(
+                    p,
+                    &world,
+                    &[first],
+                    state,
+                    designer,
+                    &mut bus,
+                    &mut notifier,
+                )
+            });
+            scope.finish_layout(panel_rect);
+            tree.iter()
+                .map(|(_, n)| {
+                    (
+                        n.style.background_color,
+                        n.style.border.color,
+                        n.style.border.width,
+                        n.computed_rect.width,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+    // Custom stylesheet color must appear directly in UiTree when pseudo_state_lock is Hover.
+    let custom_hover = [0.12, 0.88, 0.34, 1.0];
+    state.theme_loc_editor.stylesheet.add_rule(
+        "UiButton:hover",
+        vec![UiStyleRuleDecl {
+            property: UiStyleProperty::BackgroundColor,
+            value: UiStyleDeclValue::Literal(UiTokenValue::Color(custom_hover)),
+        }],
+    );
+    state.pseudo_state_lock = UiPseudoStateLock::Hover;
+    state.sizing_mode_preview = UiSizingMode::Hug;
+    let hug_nodes = render_and_collect(&mut tree, &mut state, &mut designer);
+    let hug_hover = hug_nodes
+        .iter()
+        .find(|(bg, _, _, _)| {
+            (bg.r - custom_hover[0]).abs() < 0.02
+                && (bg.g - custom_hover[1]).abs() < 0.02
+                && (bg.b - custom_hover[2]).abs() < 0.02
+        })
+        .copied()
+        .expect("custom UiStyleEngine hover color must render on canvas");
+
+    // Switching sizing mode to Fill expands the same styled overlay rectangle to fill remaining width.
+    state.sizing_mode_preview = UiSizingMode::Fill { weight: 1.0 };
+    let fill_nodes = render_and_collect(&mut tree, &mut state, &mut designer);
+    let fill_hover = fill_nodes
+        .iter()
+        .find(|(bg, _, _, _)| {
+            (bg.r - custom_hover[0]).abs() < 0.02
+                && (bg.g - custom_hover[1]).abs() < 0.02
+                && (bg.b - custom_hover[2]).abs() < 0.02
+        })
+        .copied()
+        .expect("custom UiStyleEngine hover color must render on reflowed Fill rect");
+    assert!(
+        fill_hover.3 > hug_hover.3 * 2.0,
+        "expected Fill width {} > 2x Hug width {}",
+        fill_hover.3,
+        hug_hover.3
+    );
+
+    // Switching theme to Light changes resolved baseline :pressed color through UiStyleEngine.
+    state.theme_loc_editor.stylesheet.rules.clear();
+    state.pseudo_state_lock = UiPseudoStateLock::Pressed;
+    state.theme_loc_editor.theme = UiThemeAsset::dark_default();
+    let dark_nodes = render_and_collect(&mut tree, &mut state, &mut designer);
+    state.theme_loc_editor.theme = UiThemeAsset::light_default();
+    let light_nodes = render_and_collect(&mut tree, &mut state, &mut designer);
+    assert_ne!(
+        dark_nodes
+            .iter()
+            .map(|(c, _, _, _)| (c.r, c.g, c.b))
+            .collect::<Vec<_>>(),
+        light_nodes
+            .iter()
+            .map(|(c, _, _, _)| (c.r, c.g, c.b))
+            .collect::<Vec<_>>()
+    );
+
+    // Real ECS world and action bus (Undo stack) remain completely unmutated.
+    assert_eq!(
+        world
+            .get_copied::<UiElement>(first)
+            .expect("orig")
+            .size_delta[0],
+        120.0
+    );
+    assert!(bus.drain().next().is_none());
+}

@@ -37,30 +37,37 @@ fn element_bounds(elem: UiElement, virtual_size: Size) -> [f32; 4] {
     rect_to_bounds(elem.compute_rect(virtual_size.width, virtual_size.height))
 }
 
-fn fallback_pseudo_tint(lock: UiPseudoStateLock) -> Option<(Color, Color)> {
-    match lock {
-        UiPseudoStateLock::None => None,
-        UiPseudoStateLock::Hover => Some((
-            Color::rgba(0.28, 0.72, 1.0, 0.14),
-            Color::rgba(0.28, 0.72, 1.0, 0.90),
-        )),
-        UiPseudoStateLock::Pressed => Some((
-            Color::rgba(0.18, 0.45, 0.95, 0.24),
-            Color::rgba(0.95, 0.72, 0.22, 0.95),
-        )),
-        UiPseudoStateLock::Focused => Some((
-            Color::rgba(0.25, 0.92, 0.65, 0.10),
-            Color::rgba(0.25, 0.92, 0.65, 0.95),
-        )),
-        UiPseudoStateLock::Disabled => Some((
-            Color::rgba(0.08, 0.09, 0.12, 0.45),
-            Color::rgba(0.55, 0.58, 0.64, 0.70),
-        )),
-    }
+fn to_iris_color_with_opacity(rgba: [f32; 4], opacity: f32) -> Color {
+    Color::rgba(
+        rgba[0],
+        rgba[1],
+        rgba[2],
+        (rgba[3] * opacity).clamp(0.0, 1.0),
+    )
 }
 
 fn to_iris_color(rgba: [f32; 4]) -> Color {
     Color::rgba(rgba[0], rgba[1], rgba[2], rgba[3])
+}
+
+fn paint_style_overlay(
+    pz: &mut PanZoomScope<'_, '_>,
+    bounds: [f32; 4],
+    style: &ae_ui::core::contract::UiResolvedWidgetStyle,
+) {
+    pz.draw_filled_rect_virtual(
+        bounds,
+        style
+            .background_color
+            .map_or(Color::rgba(0.0, 0.0, 0.0, 0.0), |c| {
+                to_iris_color_with_opacity(c, style.opacity.unwrap_or(1.0))
+            }),
+        style
+            .border_color
+            .map(|c| to_iris_color_with_opacity(c, style.opacity.unwrap_or(1.0))),
+        style.border_width.unwrap_or(1.0),
+        style.corner_radius.unwrap_or(0.0),
+    );
 }
 
 fn draw_resolved_pseudo_style(
@@ -69,36 +76,15 @@ fn draw_resolved_pseudo_style(
     ent: ae_ecs::Entity,
     ctx: &CanvasPreviewCtx<'_>,
 ) {
-    match resolve_locked_pseudo_style(
+    resolve_locked_pseudo_style(
         ctx.world,
         ent,
         ctx.theme,
         ctx.stylesheet,
         ctx.pseudo_state_lock,
-    ) {
-        Some(style) => pz.draw_filled_rect_virtual(
-            bounds,
-            style
-                .background_color
-                .map_or(Color::rgba(0.0, 0.0, 0.0, 0.0), to_iris_color),
-            style.border_color.map(to_iris_color),
-            style.border_width.unwrap_or(1.5),
-            style.corner_radius.unwrap_or(2.0),
-        ),
-        None => draw_fallback_pseudo_tint(pz, bounds, ctx.pseudo_state_lock),
-    }
-}
-
-fn draw_fallback_pseudo_tint(
-    pz: &mut PanZoomScope<'_, '_>,
-    bounds: [f32; 4],
-    lock: UiPseudoStateLock,
-) {
-    fallback_pseudo_tint(lock)
-        .into_iter()
-        .for_each(|(fill, border)| {
-            pz.draw_filled_rect_virtual(bounds, fill, Some(border), 1.5, 2.0)
-        });
+    )
+    .into_iter()
+    .for_each(|style| paint_style_overlay(pz, bounds, &style));
 }
 
 fn draw_reflow_rect(pz: &mut PanZoomScope<'_, '_>, rect: UiRect, is_selected: bool) {
@@ -122,12 +108,34 @@ fn draw_reflow_rect(pz: &mut PanZoomScope<'_, '_>, rect: UiRect, is_selected: bo
 fn draw_reflow_preview(
     pz: &mut PanZoomScope<'_, '_>,
     selected: ae_ecs::Entity,
-    preview: UiSizingReflowPreview,
+    preview: &UiSizingReflowPreview,
 ) {
     preview
         .solved_rects
-        .into_iter()
-        .for_each(|(ent, rect)| draw_reflow_rect(pz, rect, ent == selected));
+        .iter()
+        .for_each(|(ent, rect)| draw_reflow_rect(pz, *rect, *ent == selected));
+}
+
+fn resolve_preview_for_selected(
+    pz: &PanZoomScope<'_, '_>,
+    ent: ae_ecs::Entity,
+    ctx: &CanvasPreviewCtx<'_>,
+) -> Option<UiSizingReflowPreview> {
+    if matches!(ctx.sizing_mode_preview, UiSizingMode::Fixed(_)) {
+        return None;
+    }
+    solve_sizing_reflow_preview(
+        ctx.world,
+        ent,
+        ctx.sizing_mode_preview,
+        UiRect::new(
+            0.0,
+            0.0,
+            pz.transform().virtual_size.width,
+            pz.transform().virtual_size.height,
+        ),
+        shared_text_measurer(),
+    )
 }
 
 fn emit_selected_preview(
@@ -136,28 +144,18 @@ fn emit_selected_preview(
     elem: UiElement,
     ctx: &CanvasPreviewCtx<'_>,
 ) {
-    if !matches!(ctx.sizing_mode_preview, UiSizingMode::Fixed(_)) {
-        solve_sizing_reflow_preview(
-            ctx.world,
+    match resolve_preview_for_selected(pz, ent, ctx) {
+        Some(preview) => {
+            draw_reflow_preview(pz, ent, &preview);
+            draw_resolved_pseudo_style(pz, rect_to_bounds(preview.selected_rect), ent, ctx);
+        }
+        None => draw_resolved_pseudo_style(
+            pz,
+            element_bounds(elem, pz.transform().virtual_size),
             ent,
-            ctx.sizing_mode_preview,
-            UiRect::new(
-                0.0,
-                0.0,
-                pz.transform().virtual_size.width,
-                pz.transform().virtual_size.height,
-            ),
-            shared_text_measurer(),
-        )
-        .into_iter()
-        .for_each(|preview| draw_reflow_preview(pz, ent, preview));
+            ctx,
+        ),
     }
-    draw_resolved_pseudo_style(
-        pz,
-        element_bounds(elem, pz.transform().virtual_size),
-        ent,
-        ctx,
-    );
 }
 
 fn dpi_readout_text(scale: f32) -> StackString<32> {
