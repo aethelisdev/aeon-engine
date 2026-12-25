@@ -164,18 +164,24 @@ fn test_svg_import_shapes_colors_and_malformed_resilience() {
       <path d="M 10 10 C 20 0 40 0 50 10 L 50 40 Z" fill="#3366ff" stroke="#fff" stroke-width="2" />
       <rect x="60" y="10" width="40" height="24" fill="#ff008880" opacity="0.5" />
       <circle cx="150" cy="60" r="20" fill="none" stroke="#00ff88" stroke-width="3" />
+      <ellipse cx="100" cy="60" rx="18" ry="10" fill="rgb(255, 128, 0)" />
+      <polygon points="10,90 30,70 50,90" fill="red" />
+      <polyline points="60,90 80,75 100,90" fill="none" stroke="cyan" stroke-width="2" />
       <line x1="0" y1="0" x2="240" y2="120" stroke="#aabbcc" stroke-width="1.5" />
       <path d="INVALID_CMD" fill="#ff0000" />
       <rect x="0" y="0" width="-5" height="10" />
       <circle cx="0" cy="0" r="0" />
+      <ellipse cx="0" cy="0" rx="0" ry="5" />
+      <polygon points="1,2" fill="blue" />
       <line x1="0" y1="0" x2="NaN" y2="10" stroke="#fff" />
+      <foreignObject width="10" height="10" />
     </svg>
     "##;
     let imported = import_svg_to_vector_canvas(svg).expect("valid svg");
     assert!((imported.width - 240.0).abs() < 1e-4);
     assert!((imported.height - 120.0).abs() < 1e-4);
-    assert_eq!(imported.canvas.shapes.len(), 4);
-    assert_eq!(imported.warnings.len(), 4);
+    assert_eq!(imported.canvas.shapes.len(), 7);
+    assert_eq!(imported.warnings.len(), 7);
 
     // Malformed root returns Err without panicking.
     assert!(import_svg_to_vector_canvas("not svg at all").is_err());

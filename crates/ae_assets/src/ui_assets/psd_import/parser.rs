@@ -207,7 +207,7 @@ struct PsdHeader<'a> {
     width: u32,
     height: u32,
     depth: u16,
-    _mode: u16,
+    mode: u16,
     cursor: Cursor<'a>,
 }
 
@@ -217,10 +217,20 @@ pub fn import_psd_bytes(name: &str, bytes: &[u8]) -> Result<ImportedPsdTree, Str
         width,
         height,
         depth,
-        _mode: _,
+        mode,
         mut cursor,
     } = read_psd_header(bytes)?;
     let mut warnings = Vec::new();
+    if mode != 3 {
+        warnings.push(format!(
+            "PSD color mode {mode} is not RGB (3); channel decode assumes RGB/RGBA layout"
+        ));
+    }
+    if depth != 8 {
+        warnings.push(format!(
+            "PSD bit depth {depth} is not 8-bit; pixel plane decoding skips non-8-bit layers"
+        ));
+    }
     let parsed_layers = parse_sections_for_layers(&mut cursor, depth, &mut warnings);
 
     let root_guid = EntityGuid(u128::from(stable_design_id("psd_root", name)));
@@ -350,7 +360,7 @@ fn read_psd_header(bytes: &[u8]) -> Result<PsdHeader<'_>, String> {
         width,
         height,
         depth,
-        _mode: mode,
+        mode,
         cursor,
     })
 }

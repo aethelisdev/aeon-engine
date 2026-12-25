@@ -320,7 +320,10 @@ pub(crate) fn decode_zlib_stream(data: &[u8], expected_len: usize) -> Result<Vec
             out.len()
         ));
     }
-    let trail_pos = reader.byte_pos + usize::from(reader.bit_cnt > 0);
+    reader.align_byte();
+    let trail_pos = reader
+        .byte_pos
+        .saturating_sub(usize::from(reader.bit_cnt / 8));
     if let Some(crc_bytes) = deflate_bytes.get(trail_pos..trail_pos + 4) {
         let expected_adler =
             u32::from_be_bytes([crc_bytes[0], crc_bytes[1], crc_bytes[2], crc_bytes[3]]);

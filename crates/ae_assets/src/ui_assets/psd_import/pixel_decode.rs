@@ -76,6 +76,11 @@ pub(crate) fn decode_channel_plane(
     }
     let compression = u16::from_be_bytes([data[0], data[1]]);
     let body = &data[2..];
+    if bit_depth != 8 {
+        return Err(format!(
+            "PSD compression {compression} requires 8-bit channels (got {bit_depth}-bit)"
+        ));
+    }
     match compression {
         0 => {
             if body.len() < expected {
@@ -89,11 +94,6 @@ pub(crate) fn decode_channel_plane(
         1 => decode_packbits_planar(body, w, h),
         2 => super::zlib::decode_zlib_stream(body, expected),
         3 => {
-            if bit_depth != 8 {
-                return Err(format!(
-                    "PSD compression 3 requires 8-bit channels (got {bit_depth}-bit)"
-                ));
-            }
             let mut decoded = super::zlib::decode_zlib_stream(body, expected)?;
             for row in decoded.chunks_exact_mut(w) {
                 for x in 1..w {

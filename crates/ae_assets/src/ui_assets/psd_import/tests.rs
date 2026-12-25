@@ -315,7 +315,9 @@ fn test_psd_decodes_fixed_huffman_deflate_zip_compression() {
     }
     let mut zlib_stream = vec![0x78u8, 0x9C];
     zlib_stream.extend_from_slice(&deflate);
-    zlib_stream.extend_from_slice(&[0, 0, 0, 0]);
+    zlib_stream.extend_from_slice(
+        &crate::ui_assets::psd_import::zlib::adler32(&[10, 5, 30, 10]).to_be_bytes(),
+    );
 
     let psd = build_synthetic_psd(2, 2, 3, &[(0i16, zlib_stream)], 0, b"norm", None);
     let parsed = import_psd_bytes("ZipFixedHuffman", &psd).expect("parse fixed huffman psd");

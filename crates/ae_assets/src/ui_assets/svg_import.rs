@@ -60,8 +60,12 @@ pub fn import_svg_to_vector_canvas(svg: &str) -> Result<ImportedSvgCanvas, Strin
             "path" => import_path_element(attrs, &mut shapes, &mut warnings),
             "rect" => import_rect_element(attrs, &mut shapes, &mut warnings),
             "circle" => import_circle_element(attrs, &mut shapes, &mut warnings),
+            "ellipse" => import_ellipse_element(attrs, &mut shapes, &mut warnings),
             "line" => import_line_element(attrs, &mut shapes, &mut warnings),
-            _ => {}
+            "polygon" => import_poly_element(attrs, true, &mut shapes, &mut warnings),
+            "polyline" => import_poly_element(attrs, false, &mut shapes, &mut warnings),
+            "g" | "defs" | "title" | "desc" | "metadata" => {}
+            other => warnings.push(format!("Skipped unsupported SVG element <{other}>")),
         }
     }
 
@@ -196,7 +200,10 @@ fn parse_paint_color(attrs: &str, paint_key: &str, default: Option<[f32; 4]>) ->
     if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("transparent") {
         return None;
     }
-    let mut color = parse_hex_color(trimmed).or(default)?;
+    let mut color = parse_hex_color(trimmed)
+        .or_else(|| parse_rgb_color(trimmed))
+        .or_else(|| parse_named_color(trimmed))
+        .or(default)?;
     let alpha_mul = parse_finite_attr(attrs, "opacity")
         .unwrap_or(1.0)
         .clamp(0.0, 1.0);
@@ -336,6 +343,144 @@ fn import_circle_element(attrs: &str, shapes: &mut Vec<UiVectorShape>, warnings:
         UiVectorPathCmd::Close,
     ];
     push_shape(attrs, commands, Some([0.0, 0.0, 0.0, 1.0]), shapes);
+}
+
+fn parse_rgb_color(value: &str) -> Option<[f32; 4]> {
+    let inner = value
+        .strip_prefix("rgba(")
+        .or_else(|| value.strip_prefix("rgb("))?
+        .strip_suffix(')')?;
+    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+    if parts.len() != 3 && parts.len() != 4 {
+        return None;
+    }
+    let parse_chan = |s: &str| -> Option<f32> {
+        if let Some(pct) = s.strip_suffix('%') {
+            pct.trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| (v / 100.0).clamp(0.0, 1.0))
+        } else {
+            s.parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| (v / 255.0).clamp(0.0, 1.0))
+        }
+    };
+    let r = parse_chan(parts[0])?;
+    let g = parse_chan(parts[1])?;
+    let b = parse_chan(parts[2])?;
+    let a = if let Some(a_str) = parts.get(3) {
+        a_str
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())?
+            .clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    Some([r, g, b, a])
+}
+
+fn parse_named_color(name: &str) -> Option<[f32; 4]> {
+    match name.to_ascii_lowercase().as_str() {
+        "black" => Some([0.0, 0.0, 0.0, 1.0]),
+        "white" => Some([1.0, 1.0, 1.0, 1.0]),
+        "red" => Some([1.0, 0.0, 0.0, 1.0]),
+        "green" => Some([0.0, 0.501_960_8, 0.0, 1.0]),
+        "lime" => Some([0.0, 1.0, 0.0, 1.0]),
+        "blue" => Some([0.0, 0.0, 1.0, 1.0]),
+        "yellow" => Some([1.0, 1.0, 0.0, 1.0]),
+        "cyan" | "aqua" => Some([0.0, 1.0, 1.0, 1.0]),
+        "magenta" | "fuchsia" => Some([1.0, 0.0, 1.0, 1.0]),
+        "gray" | "grey" => Some([0.501_960_8, 0.501_960_8, 0.501_960_8, 1.0]),
+        "orange" => Some([1.0, 0.647_058_84, 0.0, 1.0]),
+        _ => None,
+    }
+}
+
+fn import_ellipse_element(
+    attrs: &str,
+    shapes: &mut Vec<UiVectorShape>,
+    warnings: &mut Vec<String>,
+) {
+    let cx = parse_finite_attr(attrs, "cx").unwrap_or(0.0);
+    let cy = parse_finite_attr(attrs, "cy").unwrap_or(0.0);
+    let Some(rx) = parse_finite_attr(attrs, "rx").filter(|v| *v > 0.0) else {
+        warnings.push("Skipped <ellipse> with missing or non-positive rx".to_string());
+        return;
+    };
+    let Some(ry) = parse_finite_attr(attrs, "ry").filter(|v| *v > 0.0) else {
+        warnings.push("Skipped <ellipse> with missing or non-positive ry".to_string());
+        return;
+    };
+    let kx = rx * 0.552_284_8;
+    let ky = ry * 0.552_284_8;
+    let commands = vec![
+        UiVectorPathCmd::MoveTo([cx + rx, cy]),
+        UiVectorPathCmd::CubicTo {
+            ctrl1: [cx + rx, cy + ky],
+            ctrl2: [cx + kx, cy + ry],
+            to: [cx, cy + ry],
+        },
+        UiVectorPathCmd::CubicTo {
+            ctrl1: [cx - kx, cy + ry],
+            ctrl2: [cx - rx, cy + ky],
+            to: [cx - rx, cy],
+        },
+        UiVectorPathCmd::CubicTo {
+            ctrl1: [cx - rx, cy - ky],
+            ctrl2: [cx - kx, cy - ry],
+            to: [cx, cy - ry],
+        },
+        UiVectorPathCmd::CubicTo {
+            ctrl1: [cx + kx, cy - ry],
+            ctrl2: [cx + rx, cy - ky],
+            to: [cx + rx, cy],
+        },
+        UiVectorPathCmd::Close,
+    ];
+    push_shape(attrs, commands, Some([0.0, 0.0, 0.0, 1.0]), shapes);
+}
+
+fn import_poly_element(
+    attrs: &str,
+    close: bool,
+    shapes: &mut Vec<UiVectorShape>,
+    warnings: &mut Vec<String>,
+) {
+    let tag = if close { "polygon" } else { "polyline" };
+    let Some(raw_points) = find_attr(attrs, "points") else {
+        warnings.push(format!("Skipped <{tag}> missing 'points' attribute"));
+        return;
+    };
+    let nums: Vec<f32> = raw_points
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<f32>().ok().filter(|v| v.is_finite()))
+        .collect();
+    if nums.len() < 4 || !nums.len().is_multiple_of(2) {
+        warnings.push(format!(
+            "Skipped <{tag}> with invalid coordinate count ({})",
+            nums.len()
+        ));
+        return;
+    }
+    let mut commands = Vec::with_capacity(nums.len() / 2 + usize::from(close));
+    commands.push(UiVectorPathCmd::MoveTo([nums[0], nums[1]]));
+    for pair in nums[2..].as_chunks::<2>().0 {
+        commands.push(UiVectorPathCmd::LineTo([pair[0], pair[1]]));
+    }
+    if close {
+        commands.push(UiVectorPathCmd::Close);
+    }
+    push_shape(
+        attrs,
+        commands,
+        close.then_some([0.0, 0.0, 0.0, 1.0]),
+        shapes,
+    );
 }
 
 fn import_line_element(attrs: &str, shapes: &mut Vec<UiVectorShape>, warnings: &mut Vec<String>) {
