@@ -198,20 +198,27 @@ impl<'a, Tab: Clone + Copy + PartialEq> DockArea<'a, Tab> {
             frame.leaf_containers.push((tab, panel_content.response.id));
         }
 
-        // 2. Render all floating windows: frame chrome + active tab content
-        if !self.state.floating_windows.is_empty() {
+        // 2. Render in-window floating windows (skip any already promoted to native OS windows).
+        let in_window_floating: Vec<_> = self
+            .state
+            .floating_windows
+            .iter()
+            .filter(|w| !self.state.is_floating_os_window(w.id))
+            .cloned()
+            .collect();
+        if !in_window_floating.is_empty() {
             let floating_style = FloatingWindowStyle::default();
             let (floating_rects, containers) = build_floating_windows_layer(
                 scope.tree_mut(),
                 parent_id,
-                &self.state.floating_windows,
+                &in_window_floating,
                 viewer,
                 self.cursor_pos,
                 &floating_style,
             );
             frame.floating_rects = floating_rects;
 
-            for win in &self.state.floating_windows {
+            for win in &in_window_floating {
                 let content_rect = win.default_content_rect();
                 if content_rect.width <= 0.0 || content_rect.height <= 0.0 {
                     continue;

@@ -42,7 +42,7 @@ impl<T> DockState<T> {
     pub fn is_point_over_floating_window(&self, point: irisui_core::Point) -> bool {
         self.floating_windows
             .iter()
-            .any(|w| w.contains_point(point))
+            .any(|w| !self.is_floating_os_window(w.id) && w.contains_point(point))
     }
 
     /// Checks whether the specified coordinate point falls inside any active floating window
@@ -55,6 +55,9 @@ impl<T> DockState<T> {
         margin: f32,
     ) -> bool {
         self.floating_windows.iter().any(|w| {
+            if self.is_floating_os_window(w.id) {
+                return false;
+            }
             let expanded = Rect::new(
                 w.rect.x - margin,
                 w.rect.y - margin,

@@ -206,3 +206,47 @@ fn test_open_or_focus_floating_tab() {
     // id1 is now brought to top-most
     assert_eq!(state.floating_windows.last().unwrap().id, 1);
 }
+
+#[test]
+fn test_external_os_floating_window_skips_in_window_hit_test_and_clears_on_close_or_dock() {
+    let mut tree = DockTree::new();
+    let root = tree.create_leaf(vec!["Main"]);
+    tree.set_root(root);
+    let mut state = DockState::new(tree);
+
+    let win_rect = Rect::new(40.0, 50.0, 320.0, 240.0);
+    let inside = irisui_core::Point::new(100.0, 100.0);
+    let border_pt = irisui_core::Point::new(38.0, 100.0);
+    let id1 = state.open_or_focus_floating_tab("Detached A", "A", win_rect);
+    let id2 = state.open_or_focus_floating_tab("Detached B", "B", win_rect);
+
+    assert!(state.is_point_over_floating_window(inside));
+    assert!(state.is_point_over_floating_window_or_border(border_pt, 6.0));
+
+    state.set_floating_os_window(id1, true);
+    assert!(state.is_floating_os_window(id1));
+    assert!(!state.is_floating_os_window(id2));
+    // Window 2 is still in-window so point remains occluded.
+    assert!(state.is_point_over_floating_window(inside));
+
+    state.set_floating_os_window(id2, true);
+    // Both windows are hosted in external OS windows, so main window receives clicks cleanly.
+    assert!(!state.is_point_over_floating_window(inside));
+    assert!(!state.is_point_over_floating_window_or_border(border_pt, 6.0));
+
+    // Close clears the external flag.
+    assert!(state.close_floating_window(id1).is_some());
+    assert!(!state.is_floating_os_window(id1));
+    assert!(state.is_floating_os_window(id2));
+
+    // Dock-back also clears the external flag.
+    assert!(state.dock_back_floating_window(id2).is_ok());
+    assert!(!state.is_floating_os_window(id2));
+    assert!(state.floating_windows.is_empty());
+
+    // Negative case: closing or docking unknown ID leaves external flags intact safely.
+    assert!(state.close_floating_window(999).is_none());
+    assert!(state.dock_back_floating_window(999).is_err());
+    state.set_floating_os_window(777, false);
+    assert!(!state.is_floating_os_window(777));
+}

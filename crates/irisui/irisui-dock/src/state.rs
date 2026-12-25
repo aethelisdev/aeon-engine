@@ -47,6 +47,9 @@ pub struct DockState<T> {
     /// Collection of independent floating windows detached from the main dock hierarchy.
     #[serde(skip)]
     pub floating_windows: Vec<FloatingWindow<T>>,
+    /// Floating window IDs currently hosted in native OS secondary windows (skipped in main window draw/hit-test).
+    #[serde(skip)]
+    pub external_os_floating_ids: std::collections::BTreeSet<u64>,
     /// Whether to automatically collapse single-tab bars to 0 height.
     #[serde(default)]
     pub auto_hide_single_tab_bar: bool,
@@ -87,6 +90,7 @@ impl<T> DockState<T> {
             active_splitter: None,
             maximized_leaf: None,
             floating_windows: Vec::new(),
+            external_os_floating_ids: std::collections::BTreeSet::new(),
             auto_hide_single_tab_bar: false,
             active_context_menu: None,
             active_overflow: None,
@@ -94,6 +98,21 @@ impl<T> DockState<T> {
             pending_tab_drag: None,
             last_splitter_click: None,
         }
+    }
+
+    /// Marks or unmarks a floating window ID as hosted in an external native OS window.
+    pub fn set_floating_os_window(&mut self, window_id: u64, is_external: bool) {
+        if is_external {
+            self.external_os_floating_ids.insert(window_id);
+        } else {
+            self.external_os_floating_ids.remove(&window_id);
+        }
+    }
+
+    /// Returns `true` when `window_id` is hosted in an external native OS window.
+    #[must_use]
+    pub fn is_floating_os_window(&self, window_id: u64) -> bool {
+        self.external_os_floating_ids.contains(&window_id)
     }
 
     /// Brings the specified floating window to the front of the visual stacking order (Z-order).
@@ -482,7 +501,9 @@ impl<T> DockState<T> {
     /// Closes and removes the specified floating window by ID.
     pub fn close_floating_window(&mut self, window_id: u64) -> Option<FloatingWindow<T>> {
         if let Some(pos) = self.floating_windows.iter().position(|w| w.id == window_id) {
-            Some(self.floating_windows.remove(pos))
+            let removed = self.floating_windows.remove(pos);
+            self.external_os_floating_ids.remove(&window_id);
+            Some(removed)
         } else {
             None
         }
@@ -499,6 +520,7 @@ impl<T> DockState<T> {
             return Err(DockError::NodeNotFound);
         };
         let mut window = self.floating_windows.remove(pos);
+        self.external_os_floating_ids.remove(&window_id);
 
         let mut tabs = Vec::new();
         if let Some(root) = window.tree.root() {
