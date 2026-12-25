@@ -794,6 +794,7 @@ dependencies = [
  "ae_plugin_api",
  "ae_renderer",
  "ae_transform",
+ "ae_ui",
  "ae_world",
  "cgmath",
  "log",

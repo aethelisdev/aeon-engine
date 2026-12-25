@@ -21,6 +21,7 @@ ae_mesh = { workspace = true }
 ae_renderer = { path = "../ae_renderer" }
 ae_animation = { path = "../ae_animation" }
 ae_2d = { workspace = true }
+ae_ui = { workspace = true }
 cgmath = "0.18"
 serde = { workspace = true }
 serde_json = { workspace = true }
