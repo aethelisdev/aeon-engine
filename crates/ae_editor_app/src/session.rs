@@ -82,6 +82,8 @@ pub struct EditorWindowState {
     pub custom_cursors: std::collections::HashMap<u64, winit::window::CustomCursor>,
     /// Deferred flag requesting OS custom cursor registration on the next `about_to_wait`.
     pub pending_load_custom_cursors: bool,
+    /// Native HiDPI scale factor of the detached `Viewport` OS window when open.
+    pub detached_viewport_scale: Option<f32>,
     /// Optional localhost JSON-RPC UI/world inspection server (`--inspect`).
     #[cfg(feature = "mcp")]
     pub mcp: Option<ae_mcp::McpSession>,
@@ -281,6 +283,7 @@ impl EditorSession {
                 last_viewport_cursor: None,
                 custom_cursors: std::collections::HashMap::new(),
                 pending_load_custom_cursors: false,
+                detached_viewport_scale: None,
                 #[cfg(feature = "mcp")]
                 mcp,
             },

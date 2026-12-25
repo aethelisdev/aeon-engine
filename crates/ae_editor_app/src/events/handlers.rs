@@ -49,7 +49,10 @@ impl EditorSession {
             self.render.render_state.size.width,
             self.render.render_state.size.height,
         );
-        let scale_factor = self.ui.scale_factor();
+        let scale_factor = self
+            .window
+            .detached_viewport_scale
+            .unwrap_or_else(|| self.ui.scale_factor());
         let last_viewport_rect = self.render.render_state.last_viewport_rect;
         let is_2d_handle_drag = self
             .gizmos
@@ -243,9 +246,13 @@ impl EditorSession {
                 self.render.render_state.size.width,
                 self.render.render_state.size.height,
             );
-            let scale_factor = self.ui.scale_factor();
+            let scale_factor = self
+                .window
+                .detached_viewport_scale
+                .unwrap_or_else(|| self.ui.scale_factor());
+            let is_detached = self.window.detached_viewport_scale.is_some();
             let ui_ref = &self.ui;
-            let is_point_over_ui = move |pos| ui_ref.wants_pointer_at(pos);
+            let is_point_over_ui = move |pos| !is_detached && ui_ref.wants_pointer_at(pos);
 
             let was_dragging = self.gizmos.is_any_dragging();
             let (gizmo_3d, gizmo_2d, physics_2d_handles) = self.gizmos.interaction_targets_mut();

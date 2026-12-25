@@ -115,22 +115,26 @@ pub fn render_secondary_window(
         can_undo: !session.editor.undo_stack.is_empty(),
         can_redo: !session.editor.redo_stack.is_empty(),
     };
-    let mut vp_body_rect: Option<ae_camera::ViewportRect> = None;
+    let mut vp_body_rect: Option<(ae_camera::ViewportRect, f32)> = None;
     let ui = &mut session.ui;
     let render_res = manager.render_window(id, device, queue, |scope, frame_ctx| {
         if ui.is_viewport_secondary_window(id) {
             let tb = ae_editor_ui::ui::secondary_windows::SECONDARY_TITLEBAR_HEIGHT;
-            vp_body_rect = Some(ae_camera::ViewportRect {
-                min_x: 0.0,
-                min_y: tb,
-                max_x: frame_ctx.logical_size.width.max(1.0),
-                max_y: frame_ctx.logical_size.height.max(tb + 1.0),
-            });
+            vp_body_rect = Some((
+                ae_camera::ViewportRect {
+                    min_x: 0.0,
+                    min_y: tb,
+                    max_x: frame_ctx.logical_size.width.max(1.0),
+                    max_y: frame_ctx.logical_size.height.max(tb + 1.0),
+                },
+                frame_ctx.zoom_factor.max(0.25),
+            ));
         }
         emitted_actions = ui.render_secondary_window(id, scope, frame_ctx, host_data);
     });
-    if let Some(vp_rect) = vp_body_rect {
+    if let Some((vp_rect, vp_scale)) = vp_body_rect {
         session.render.render_state.last_viewport_rect = vp_rect;
+        session.window.detached_viewport_scale = Some(vp_scale);
     }
     let mut main_dirty = false;
     match render_res {
