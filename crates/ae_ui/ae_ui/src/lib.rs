@@ -69,7 +69,8 @@ pub use unified_renderer::{
     UiGlyphCacheConfig, UiGlyphCacheStats, UiGlyphRenderMode, UiPassPlan, UiPassSlice,
     UiRenderReport, UiRenderTargetSpec, UiRetainedLayerPlan, UiTextureEntry,
     UiTextureFrameSnapshot, UiTextureRegistry, UiVertex, UnifiedUiRenderer, build_pass_plan,
-    coalesce_draw_batches_into, record_canvas_quads_parallel, select_glyph_render_mode,
+    coalesce_draw_batches_into, preload_system_fonts_in_background, record_canvas_quads_parallel,
+    select_glyph_render_mode,
 };
 
 /// Convenient common imports for headless and GPU runtime UI development with Aeon Engine.

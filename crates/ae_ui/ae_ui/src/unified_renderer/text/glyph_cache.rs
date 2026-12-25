@@ -166,6 +166,7 @@ pub struct UiGlyphAtlasCache {
     inline_widgets: Vec<ae_ui_core::InlineWidgetSpan>,
     ruby_annotations: Vec<ae_ui_core::RubyAnnotation>,
     text_path: Option<(ae_ui_core::ArcLengthPath, f32)>,
+    system_fonts_loaded: bool,
 }
 
 impl UiGlyphAtlasCache {
@@ -216,6 +217,7 @@ impl UiGlyphAtlasCache {
             inline_widgets: Vec::new(),
             ruby_annotations: Vec::new(),
             text_path: None,
+            system_fonts_loaded: false,
         }
     }
 
@@ -232,11 +234,15 @@ impl UiGlyphAtlasCache {
         self.layout_cache.clear();
     }
 
-    /// Scans OS system font directories for missing-glyph fallback after bundled faces.
+    /// Loads cached OS system font metadata once for missing-glyph fallback after bundled faces.
     pub fn load_system_fonts(&mut self) -> usize {
+        if self.system_fonts_loaded {
+            return 0;
+        }
         let added = crate::unified_renderer::text_measurer::load_system_fonts_into_db(
             self.raster.font_system.db_mut(),
         );
+        self.system_fonts_loaded = true;
         if added > 0 {
             self.layout_cache.clear();
         }

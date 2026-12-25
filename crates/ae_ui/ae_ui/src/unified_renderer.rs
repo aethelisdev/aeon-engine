@@ -71,7 +71,7 @@ pub use shader_effect::{ShaderEffectHost, UiShaderEffectJob};
 pub use text_layout_cache::{
     DEFAULT_SHAPED_TEXT_CACHE_CAPACITY, ShapedTextCache, ShapedTextCacheStats,
 };
-pub use text_measurer::CosmicTextMeasurer;
+pub use text_measurer::{CosmicTextMeasurer, preload_system_fonts_in_background};
 pub use texture_registry::{
     GLYPH_ATLAS_TEXTURE_INDEX, GLYPH_MSDF_ATLAS_INDEX, UiTextureEntry, UiTextureFrameSnapshot,
     UiTextureRegistry, WHITE_TEXTURE_INDEX,

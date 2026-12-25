@@ -18,12 +18,40 @@ const BUNDLED_SANS_FONT: &[u8] =
     include_bytes!("../../../../../irisui/irisui-text/assets/fonts/NotoSans-Regular.ttf");
 const MAX_MEASURE_CACHE_ENTRIES: usize = 512;
 
-/// Loads OS system fonts into `db` for missing-glyph fallback after bundled faces.
+static SYSTEM_FONT_FACES: std::sync::OnceLock<Vec<fontdb::FaceInfo>> = std::sync::OnceLock::new();
+
+fn cached_system_font_faces() -> &'static [fontdb::FaceInfo] {
+    SYSTEM_FONT_FACES
+        .get_or_init(|| {
+            let mut scratch = fontdb::Database::new();
+            scratch.load_system_fonts();
+            scratch.faces().cloned().collect()
+        })
+        .as_slice()
+}
+
+/// Starts scanning OS system font directories once on a background thread so UI startup
+/// does not block on filesystem traversal while subsequent fallback loads reuse the cache.
+pub fn preload_system_fonts_in_background() {
+    if SYSTEM_FONT_FACES.get().is_some() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("ae-system-font-scan".to_string())
+        .spawn(|| {
+            let _ = cached_system_font_faces();
+        });
+}
+
+/// Loads cached OS system font metadata into `db` for missing-glyph fallback after bundled faces.
 ///
-/// Returns the number of newly registered faces; safely returns `0` when no OS fonts exist.
+/// The OS font directory tree is scanned at most once per process; subsequent databases reuse
+/// the cached `FaceInfo` slice without touching disk again. Returns the number of added faces.
 pub fn load_system_fonts_into_db(db: &mut fontdb::Database) -> usize {
     let before = db.faces().count();
-    db.load_system_fonts();
+    for face in cached_system_font_faces() {
+        db.push_face_info(face.clone());
+    }
     db.faces().count().saturating_sub(before)
 }
 
@@ -69,6 +97,7 @@ struct CosmicMeasurerState {
     font_families: BTreeMap<u64, String>,
     dyslexia_profile: UiDyslexiaFontProfile,
     default_weight: Weight,
+    system_fonts_loaded: bool,
 }
 
 /// Thread-safe `cosmic-text` backed [`UiTextMeasurer`] with bounded measurement memoization.
@@ -96,16 +125,21 @@ impl CosmicTextMeasurer {
                 font_families: BTreeMap::new(),
                 dyslexia_profile: UiDyslexiaFontProfile::default(),
                 default_weight: Weight::NORMAL,
+                system_fonts_loaded: false,
             }),
         }
     }
 
-    /// Scans OS font directories into the underlying `fontdb` database for missing-glyph fallback.
+    /// Scans OS font directories into the underlying `fontdb` database once per measurer.
     pub fn load_system_fonts(&self) -> usize {
         let Ok(mut state) = self.inner.lock() else {
             return 0;
         };
+        if state.system_fonts_loaded {
+            return 0;
+        }
         let added = load_system_fonts_into_db(state.font_system.db_mut());
+        state.system_fonts_loaded = true;
         if added > 0 {
             state.cache.clear();
         }
@@ -456,7 +490,13 @@ mod tests {
 
         let measurer = CosmicTextMeasurer::new();
         let before = measurer.measure_text(&UiTextMeasureRequest::new("Aeon 123", 16.0, None));
-        let _ = measurer.load_system_fonts();
+        let first_added = measurer.load_system_fonts();
+        let second_added = measurer.load_system_fonts();
+        assert_eq!(first_added, added);
+        assert_eq!(
+            second_added, 0,
+            "repeated load_system_fonts calls must be idempotent"
+        );
         let after = measurer.measure_text(&UiTextMeasureRequest::new("Aeon 123", 16.0, None));
         assert!(after.width > 0.0 && after.width.is_finite());
         assert!(
