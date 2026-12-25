@@ -137,16 +137,6 @@ pub(crate) fn resolve_export_worlds(
     selected_worlds
 }
 
-fn start_project_export(engine: &mut EditorSession, req: ae_export::ExportRequest) {
-    if engine.host_io.export_rx.is_some() {
-        return;
-    }
-    let mut resolved_req = req;
-    resolved_req.selected_worlds = resolve_export_worlds(engine, resolved_req.selected_worlds);
-    engine.ui.export_modal_mut().begin(&resolved_req.output_dir);
-    engine.host_io.export_rx = Some(ae_export::spawn_export_pipeline(resolved_req));
-}
-
 fn resume_paused_game(engine: &mut EditorSession) {
     engine.sim.set_editor_paused(false);
     if !engine.sim.state_manager.is_paused() {
@@ -202,7 +192,19 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             (true, true)
         }
         EngineUiAction::StartProjectExport(req) => {
-            start_project_export(engine, req);
+            crate::actions::export::start_project_export(engine, req);
+            (false, false)
+        }
+        EngineUiAction::PickExportOutputDir => {
+            crate::actions::export::pick_export_output_dir(engine);
+            (false, false)
+        }
+        EngineUiAction::OpenExportOutputDir => {
+            crate::actions::export::open_export_output_dir(engine);
+            (false, false)
+        }
+        EngineUiAction::RefreshExportEnvironment => {
+            crate::actions::export::refresh_export_environment(engine);
             (false, false)
         }
         EngineUiAction::ResumeGame => {

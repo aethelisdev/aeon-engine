@@ -148,6 +148,7 @@ impl EditorSession {
             self.core.event_bus.clear();
         }
 
+        crate::actions::export::poll_export_folder_dialogs(self);
         self.poll_async_export();
         crate::actions::ui_designer::step_ui_anim_preview(self, self.core.time.delta_time);
         let _ = self.sim.ui_runtime.interaction.drain_ime_events(
@@ -422,11 +423,7 @@ impl EditorSession {
                         .set_progress(prog.fraction, prog.message);
                 }
                 ae_export::ExportPipelineEvent::Finished(outcome) => {
-                    self.ui.export_modal_mut().finish_success(
-                        outcome.worlds_packed,
-                        outcome.summary.total_assets,
-                        &outcome.output_dir,
-                    );
+                    self.ui.export_modal_mut().finish_outcome(&outcome);
                     finished = true;
                 }
                 ae_export::ExportPipelineEvent::Error(err) => {

@@ -330,7 +330,7 @@ impl ApplicationHandler for EditorAppRunner {
                 session,
                 &mut self.secondary_windows,
             );
-            if session.ui.is_export_running() {
+            if session.ui.take_export_window_dirty() {
                 self.secondary_windows
                     .mark_dirty(ae_editor_ui::ui::iris_bridge::export_modal::EXPORT_WINDOW_ID);
             }
