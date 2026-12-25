@@ -123,8 +123,11 @@ pub use ui_platform::{
 };
 #[cfg(feature = "ui")]
 pub use ui_subtitles::{SUBTITLE_CANVAS_SORTING_ORDER, SubtitleOverlayHost};
+#[cfg(all(feature = "ui", feature = "audio"))]
+pub use ui_vfs_assets::load_vfs_subtitles_into_audio;
 #[cfg(feature = "ui")]
 pub use ui_vfs_assets::{
-    BAKED_FONT_SUBSET_VFS_PATH, RuntimeUiAssetMeta, STATIC_UI_ATLAS_PNG_VFS_PATH, UiVfsLoadReport,
-    load_runtime_ui_vfs_bundle, register_vfs_atlas_on_pass,
+    BAKED_FONT_SUBSET_VFS_PATH, RuntimeUiAssetMeta, STATIC_UI_ATLAS_ASTC_VFS_PATH,
+    STATIC_UI_ATLAS_BC7_VFS_PATH, STATIC_UI_ATLAS_PNG_VFS_PATH, StaticUiAtlasFormat,
+    UiVfsLoadReport, load_runtime_ui_vfs_bundle, register_vfs_atlas_on_pass,
 };

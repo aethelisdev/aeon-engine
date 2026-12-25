@@ -57,6 +57,8 @@ pub struct UiAccessibilityHost {
     last_tree_update: Option<accesskit::TreeUpdate>,
     typography_initialized: bool,
     opentype_features: ae_ui::core::UiOpenTypeFeatureSet,
+    writing_mode: ae_ui::core::UiWritingMode,
+    inline_widgets: Vec<ae_ui::core::InlineWidgetSpan>,
     default_font_weight: Option<u16>,
     ruby_annotations: Vec<ae_ui::core::RubyAnnotation>,
     text_path: Option<(ae_ui::core::ArcLengthPath, f32)>,
@@ -79,6 +81,8 @@ impl UiAccessibilityHost {
             }
         }
         self.opentype_features = features;
+        self.writing_mode = cfg.writing_mode;
+        self.inline_widgets = cfg.inline_widgets.clone();
         self.default_font_weight = cfg.default_font_weight.map(|w| w.clamp(100, 900));
         self.ruby_annotations = cfg
             .ruby_annotations
@@ -118,23 +122,19 @@ impl UiAccessibilityHost {
         pass: &mut UnifiedRuntimeUiPass,
         tts: &mut dyn UiTtsBackend,
     ) -> usize {
-        if !self.typography_initialized {
+        if !self.typography_initialized || self.typography_dirty {
             self.typography_initialized = true;
+            self.typography_dirty = false;
             pass.configure_typography(
                 self.opentype_features.clone(),
-                ae_ui::core::UiWritingMode::HorizontalLtr,
+                self.writing_mode,
                 vec![
                     "Noto Sans".to_owned(),
                     "DejaVu Sans".to_owned(),
                     "Liberation Sans".to_owned(),
                 ],
-                Vec::new(),
+                self.inline_widgets.clone(),
             );
-            self.typography_dirty = true;
-        }
-        if self.typography_dirty {
-            self.typography_dirty = false;
-            pass.set_opentype_features(self.opentype_features.clone());
             pass.set_default_weight(self.default_font_weight.unwrap_or(400));
             pass.set_ruby_annotations(self.ruby_annotations.clone());
             let (path, start_dist) = self

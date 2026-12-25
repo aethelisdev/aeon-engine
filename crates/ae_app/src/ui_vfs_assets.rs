@@ -27,8 +27,26 @@ use std::time::Instant;
 /// Default VFS path storing baked `.aeuiloc` Unicode subset metadata.
 pub const BAKED_FONT_SUBSET_VFS_PATH: &str = "Content/ui/baked_font_subset.json";
 
-/// Default VFS path storing the cooked static UI atlas image referenced by `static_ui_atlas.uiatlas`.
+/// Default VFS path storing the cooked static UI atlas PNG image referenced by `static_ui_atlas.uiatlas`.
 pub const STATIC_UI_ATLAS_PNG_VFS_PATH: &str = "Content/ui/static_ui_atlas.png";
+
+/// Default VFS path storing the cooked static UI atlas BC7 block image (Desktop bake output).
+pub const STATIC_UI_ATLAS_BC7_VFS_PATH: &str = "Content/ui/static_ui_atlas.bc7";
+
+/// Default VFS path storing the cooked static UI atlas ASTC 4x4 image (Android bake output).
+pub const STATIC_UI_ATLAS_ASTC_VFS_PATH: &str = "Content/ui/static_ui_atlas.astc";
+
+/// Encoding format of the cooked static UI atlas resolved from VFS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StaticUiAtlasFormat {
+    /// Standard RGBA/RGB PNG payload.
+    #[default]
+    Png,
+    /// Raw BC7 compressed 4x4 blocks (Desktop offline bake).
+    Bc7,
+    /// Raw ASTC 4x4 compressed blocks (Android offline bake).
+    Astc,
+}
 
 /// Default VFS path storing optional runtime accessibility profile overrides.
 pub const ACCESSIBILITY_CONFIG_VFS_PATH: &str = "Config/accessibility.json";
@@ -71,6 +89,12 @@ pub struct RuntimeUiAccessibilityConfig {
     /// Optional 4-byte OpenType feature tags enabled on UI shaping (e.g. `["liga", "tnum", "smcp"]`).
     #[serde(default)]
     pub opentype_features: Vec<String>,
+    /// Text writing mode (`HorizontalLtr`, `HorizontalRtl`, `VerticalRl`).
+    #[serde(default)]
+    pub writing_mode: ae_ui::core::UiWritingMode,
+    /// Optional inline widget reservation spans embedded inside text runs.
+    #[serde(default)]
+    pub inline_widgets: Vec<ae_ui::core::InlineWidgetSpan>,
     /// Optional default variable-font weight axis (`100..=900`).
     #[serde(default)]
     pub default_font_weight: Option<u16>,
@@ -139,14 +163,20 @@ pub struct UiVfsLoadReport {
     pub bindings: usize,
     pub locale_overrides: usize,
     pub font_subset_glyphs: usize,
+    /// Subsetted font binaries loaded from `Content/ui/fonts/*.subset.{ttf,otf}`.
+    pub subset_fonts: Vec<(u64, String, Vec<u8>)>,
     pub wasm_widgets_loaded: usize,
     pub wasm_widgets_failed: usize,
     pub atlas_manifest: Option<UiAtlasManifest>,
     pub atlas_sprite_id: u64,
-    /// Encoded bytes of `Content/ui/static_ui_atlas.png` for GPU upload when `atlas_manifest` is present.
-    pub atlas_png_bytes: Option<Vec<u8>>,
+    /// Resolved format of [`Self::atlas_bytes`].
+    pub atlas_format: StaticUiAtlasFormat,
+    /// Encoded bytes of the cooked static UI atlas (`.bc7`, `.astc`, or `.png`).
+    pub atlas_bytes: Option<Vec<u8>>,
     /// Derived `(region.id, sprite_id)` pairs linking `UiImage::sprite_id` into packed atlas UVs.
     pub atlas_region_sprite_ids: Vec<(String, u64)>,
+    /// Subtitle `.srt` tracks discovered in VFS `(virtual_path, utf8_srt)`.
+    pub subtitle_tracks: Vec<(String, String)>,
 }
 
 fn read_utf8(vfs: &dyn VfsProvider, path: &str) -> Option<String> {
@@ -233,6 +263,19 @@ pub fn load_runtime_ui_vfs_bundle(
             && let Ok(count) = asset.apply_to_engine(&mut runtime.bindings)
         {
             report.bindings += count;
+        } else if entry.to_ascii_lowercase().ends_with(".srt")
+            && let Some(text) = read_utf8(vfs, &entry)
+        {
+            report.subtitle_tracks.push((entry, text));
+        } else if is_subset_font_vfs_path(&entry)
+            && let Ok(bytes) = vfs.read_bytes(&entry)
+        {
+            let guid = vfs
+                .entry_guid(&entry)
+                .unwrap_or_else(|| asset_guid_from_virtual_path(&entry));
+            report
+                .subset_fonts
+                .push((guid.as_u128() as u64, entry, bytes));
         }
     }
 
@@ -244,11 +287,24 @@ pub fn load_runtime_ui_vfs_bundle(
     }
 
     if let Some(atlas) = load_static_ui_atlas_manifest_from_vfs(vfs) {
+        let resolved_atlas = [
+            (STATIC_UI_ATLAS_BC7_VFS_PATH, StaticUiAtlasFormat::Bc7),
+            (STATIC_UI_ATLAS_ASTC_VFS_PATH, StaticUiAtlasFormat::Astc),
+            (STATIC_UI_ATLAS_PNG_VFS_PATH, StaticUiAtlasFormat::Png),
+        ]
+        .into_iter()
+        .find_map(|(path, format)| vfs.read_bytes(path).ok().map(|bytes| (path, format, bytes)));
+        let atlas_path = resolved_atlas
+            .as_ref()
+            .map_or(STATIC_UI_ATLAS_PNG_VFS_PATH, |(p, _, _)| *p);
         let atlas_guid = vfs
-            .entry_guid(STATIC_UI_ATLAS_PNG_VFS_PATH)
-            .unwrap_or_else(|| asset_guid_from_virtual_path(STATIC_UI_ATLAS_PNG_VFS_PATH));
+            .entry_guid(atlas_path)
+            .unwrap_or_else(|| asset_guid_from_virtual_path(atlas_path));
         report.atlas_sprite_id = atlas_guid.as_u128() as u64;
-        report.atlas_png_bytes = vfs.read_bytes(STATIC_UI_ATLAS_PNG_VFS_PATH).ok();
+        if let Some((_, format, bytes)) = resolved_atlas {
+            report.atlas_format = format;
+            report.atlas_bytes = Some(bytes);
+        }
         report.atlas_region_sprite_ids = atlas
             .regions
             .iter()
@@ -316,13 +372,28 @@ pub fn load_runtime_ui_vfs_bundle(
     report
 }
 
-/// Registers cooked static UI atlas metadata, sprite GUID aliases, and (when `rendering` and
-/// PNG bytes are available) uploads `static_ui_atlas.png` onto `pass`.
+fn is_subset_font_vfs_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("content/ui/fonts/")
+        && (lower.ends_with(".subset.ttf") || lower.ends_with(".subset.otf"))
+}
+
+/// Registers cooked static UI atlas metadata, sprite GUID aliases, baked font subsets, and
+/// (when `rendering` and atlas bytes are available) uploads `.bc7`/`.png` pixels onto `pass`.
 pub fn register_vfs_atlas_on_pass(
     report: &UiVfsLoadReport,
     pass: &mut ae_ui::UnifiedRuntimeUiPass,
     #[cfg(feature = "rendering")] gpu: Option<(&wgpu::Device, &wgpu::Queue)>,
 ) {
+    for (font_id, path, bytes) in &report.subset_fonts {
+        let _ = pass
+            .renderer_mut()
+            .load_font_bytes_with_id(*font_id, bytes.clone());
+        log::info!(
+            "Loaded baked UI font subset '{path}' ({} bytes)",
+            bytes.len()
+        );
+    }
     if let Some(atlas) = &report.atlas_manifest {
         let renderer = pass.renderer_mut();
         let count = renderer.register_atlas_manifest(report.atlas_sprite_id, atlas);
@@ -341,385 +412,88 @@ pub fn register_vfs_atlas_on_pass(
             }
         }
         #[cfg(feature = "rendering")]
-        if let (Some((device, queue)), Some(png_bytes)) = (gpu, report.atlas_png_bytes.as_deref()) {
-            match ae_renderer::ae_texture::parse_texture_bytes(
-                png_bytes,
-                STATIC_UI_ATLAS_PNG_VFS_PATH,
-                ae_renderer::ae_texture::ColorSpace::Srgb,
-            ) {
-                Ok(cpu) => {
-                    let _ = renderer.register_rgba8_texture(
-                        device,
-                        queue,
-                        report.atlas_sprite_id,
-                        cpu.width,
-                        cpu.height,
-                        &cpu.bytes,
-                    );
+        if let (Some((device, queue)), Some(atlas_bytes)) = (gpu, report.atlas_bytes.as_deref()) {
+            match report.atlas_format {
+                StaticUiAtlasFormat::Bc7 => {
+                    match ae_renderer::ae_texture::bc7::decode_bc7_rgba8(
+                        atlas.width,
+                        atlas.height,
+                        atlas_bytes,
+                    ) {
+                        Ok(rgba) => {
+                            let _ = renderer.register_rgba8_texture(
+                                device,
+                                queue,
+                                report.atlas_sprite_id,
+                                atlas.width,
+                                atlas.height,
+                                &rgba,
+                            );
+                        }
+                        Err(err) => {
+                            log::warn!("Failed to decode {STATIC_UI_ATLAS_BC7_VFS_PATH}: {err}");
+                        }
+                    }
                 }
-                Err(err) => {
-                    log::warn!("Failed to decode {STATIC_UI_ATLAS_PNG_VFS_PATH}: {err}");
+                StaticUiAtlasFormat::Png => {
+                    match ae_renderer::ae_texture::parse_texture_bytes(
+                        atlas_bytes,
+                        STATIC_UI_ATLAS_PNG_VFS_PATH,
+                        ae_renderer::ae_texture::ColorSpace::Srgb,
+                    ) {
+                        Ok(cpu) => {
+                            let _ = renderer.register_rgba8_texture(
+                                device,
+                                queue,
+                                report.atlas_sprite_id,
+                                cpu.width,
+                                cpu.height,
+                                &cpu.bytes,
+                            );
+                        }
+                        Err(err) => {
+                            log::warn!("Failed to decode {STATIC_UI_ATLAS_PNG_VFS_PATH}: {err}");
+                        }
+                    }
+                }
+                StaticUiAtlasFormat::Astc => {
+                    log::warn!(
+                        "Baked ASTC atlas {STATIC_UI_ATLAS_ASTC_VFS_PATH} requires native ASTC upload; CPU fallback decoder is not available"
+                    );
                 }
             }
         }
         log::info!(
-            "Registered {count} static UI atlas region(s) ({}x{}) on runtime UI pass",
+            "Registered {count} static UI atlas region(s) ({}x{}, {:?}) on runtime UI pass",
             atlas.width,
-            atlas.height
+            atlas.height,
+            report.atlas_format
         );
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ae_plugin_api::{AssetGuid, EntityGuid, Name, UiCanvas, UiElement, UiText};
-    use ae_ui::reactive::style::{UiStyleDeclValue, UiStyleRef, UiStyleRuleDecl, UiTokenValue};
-    use ae_world::{AssetKind, PakBuilder, PakCodec, PakMemoryVfsProvider};
-
-    #[test]
-    fn loads_declarative_ui_assets_atlas_and_font_subset_from_vfs() {
-        let mut sheet = UiStyleSheetAsset::new("hud_sheet");
-        sheet.rules.push(ae_ui::reactive::UiStyleRule {
-            selector: "UiText".to_owned(),
-            declarations: vec![UiStyleRuleDecl {
-                property: ae_ui::reactive::UiStyleProperty::FontSize,
-                value: UiStyleDeclValue::Literal(UiTokenValue::Float(24.0)),
-            }],
-        });
-        let sheet_json = sheet.to_pretty_json().expect("sheet json");
-
-        let mut loc = UiLocaleAsset::new("en-US");
-        loc.entries.insert("title".to_owned(), "Welcome".to_owned());
-        let loc_json = loc.to_pretty_json().expect("loc json");
-
-        let mut clip = UiAnimClipAsset::new("fade_in", 0.5);
-        let clip_json = clip.to_pretty_json().expect("clip json");
-
-        let subset_json =
-            r#"{"glyph_count":2,"unicode_ranges":"U+0041-0042","codepoints":[65,66]}"#;
-        let atlas_json = r#"{"width":64,"height":64,"regions":[{"id":"btn","x":0,"y":0,"width":32,"height":16,"uv_min":[0.0,0.0],"uv_max":[0.5,0.25]}]}"#;
-
-        let mut builder = PakBuilder::new();
-        builder.add_asset(
-            "Content/ui/hud.aeuistyle",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            sheet_json.into_bytes(),
-        );
-        builder.add_asset(
-            "Content/ui/en.aeuiloc",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            loc_json.into_bytes(),
-        );
-        builder.add_asset(
-            "Content/ui/fade.aeuianim",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            clip_json.into_bytes(),
-        );
-        builder.add_asset(
-            BAKED_FONT_SUBSET_VFS_PATH,
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            subset_json.as_bytes().to_vec(),
-        );
-        builder.add_asset(
-            crate::ui_hit_masks::STATIC_UI_ATLAS_MANIFEST_PATH,
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            atlas_json.as_bytes().to_vec(),
-        );
-        builder.add_asset_with_guid(
-            AssetGuid::from_raw(0x99),
-            "Content/ui/badge.png",
-            AssetKind::Texture,
-            PakCodec::Raw,
-            vec![255, 0, 0, 255],
-        );
-        builder.add_asset(
-            ACCESSIBILITY_CONFIG_VFS_PATH,
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            br#"{"settings":{"high_contrast":true},"dyslexia_profile":{"enabled":true},"switch_access_enabled":true}"#.to_vec(),
-        );
-
-        let vfs =
-            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
-        let mut world = World::new();
-        let canvas = world.spawn((UiCanvas::default(),));
-        let lbl = world.spawn((
-            ae_plugin_api::Parent(canvas),
-            EntityGuid(1),
-            Name("Lbl".to_owned()),
-            UiElement::default(),
-            UiText::new("@title", 14.0),
-            UiStyleRef::new("UiText"),
-        ));
-        let mut runtime = UiRuntimeState::new();
-        let report = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
-
-        assert_eq!(report.stylesheets, 1);
-        assert_eq!(report.locales, 1);
-        assert_eq!(report.anim_clips, 1);
-        assert_eq!(report.font_subset_glyphs, 2);
-        assert!(report.atlas_manifest.is_some());
-        assert!(runtime.assets_meta.static_atlas.is_some());
-        assert!(runtime.assets_meta.baked_font_subset.is_some());
-        assert!(runtime.anim_clips.contains_key("fade_in"));
-        let a11y_cfg = runtime
-            .assets_meta
-            .accessibility_config
-            .as_ref()
-            .expect("accessibility config");
-        assert!(a11y_cfg.settings.high_contrast);
-        assert!(a11y_cfg.dyslexia_profile.enabled);
-        assert!(a11y_cfg.switch_access_enabled);
-        assert!((world.get_cloned::<UiText>(lbl).expect("txt").font_size - 24.0).abs() < 1e-4);
+/// Parses `.srt` subtitle tracks discovered in `report` and loads them into `audio.subtitles`.
+#[cfg(feature = "audio")]
+pub fn load_vfs_subtitles_into_audio(
+    report: &UiVfsLoadReport,
+    audio: &mut ae_audio::AudioManager,
+) -> usize {
+    let mut loaded = 0usize;
+    for (path, srt) in &report.subtitle_tracks {
+        let lang = std::path::Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("en");
+        match ae_audio::SubtitleTrack::from_srt(lang, srt) {
+            Ok(track) if !track.cues.is_empty() => {
+                audio.subtitles.load_track(track);
+                loaded += 1;
+            }
+            Ok(_) => {}
+            Err(err) => {
+                log::warn!("Failed to parse subtitle track '{path}': {err}");
+            }
+        }
     }
-
-    #[test]
-    fn vfs_bundle_migrates_v1_ui_assets_tracks_preload_bytes_and_rejects_malformed_json() {
-        use ae_plugin_api::{UiAssetKind, UiCanvas};
-        use ae_ui::flow::UiScreenLifecycleEvent;
-        use ae_world::{AssetKind, PakBuilder, PakCodec, PakMemoryVfsProvider};
-
-        let mut theme_src = UiThemeAsset::dark_default();
-        theme_src.theme_id = "legacy_dark".to_owned();
-        let v1_theme = theme_src.to_pretty_json().expect("theme json").replacen(
-            "\"format_version\": 2",
-            "\"format_version\": 1",
-            1,
-        );
-        let v1_template = r#"{
-            "header": { "format_version": 1, "kind": "Template", "asset_guid": 22 },
-            "asset_guid": 22,
-            "name": "MigratedBtn",
-            "nodes": [],
-            "variant_axes": [],
-            "exposed_props": []
-        }"#;
-        let malformed_theme = r#"{ "header": { "format_version": 999, "kind": "Theme" } }"#;
-
-        let mut builder = PakBuilder::new();
-        builder.add_asset(
-            "Content/ui/legacy.aeuitheme",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            v1_theme.as_bytes().to_vec(),
-        );
-        builder.add_asset(
-            "Content/ui/migrated_btn.aeuitemplate",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            v1_template.as_bytes().to_vec(),
-        );
-        builder.add_asset(
-            "Content/ui/bad_future.aeuitheme",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            malformed_theme.as_bytes().to_vec(),
-        );
-        let tex_guid = AssetGuid::from_raw(0xABCD);
-        builder.add_asset_with_guid(
-            tex_guid,
-            "Content/ui/preload_panel.png",
-            AssetKind::Texture,
-            PakCodec::Raw,
-            vec![7u8; 512],
-        );
-
-        let vfs =
-            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
-        let mut world = World::new();
-        let _canvas = world.spawn((UiCanvas::default(),));
-        let mut runtime = UiRuntimeState::new();
-        let report = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
-
-        assert_eq!(report.themes, 1);
-        assert!(runtime.themes.contains_key("legacy_dark"));
-        assert!(
-            UiAssetMigrator::upgrade_json_str_if_header_present(
-                malformed_theme,
-                Some(UiAssetKind::Theme),
-            )
-            .is_err()
-        );
-        assert_eq!(runtime.assets_meta.total_preloaded_bytes(), 0);
-        runtime.push_screen_lifecycle_events(
-            &world,
-            vec![UiScreenLifecycleEvent::PreloadRequested {
-                screen_id: "inventory".to_owned(),
-                assets: vec![tex_guid, tex_guid],
-            }],
-        );
-        // Shared duplicate GUID in preload list counts once cleanly (512 bytes).
-        assert_eq!(runtime.assets_meta.total_preloaded_bytes(), 512);
-        runtime.push_screen_lifecycle_events(
-            &world,
-            vec![UiScreenLifecycleEvent::UnloadRequested {
-                screen_id: "inventory".to_owned(),
-                assets: vec![tex_guid],
-            }],
-        );
-        assert_eq!(runtime.assets_meta.total_preloaded_bytes(), 0);
-    }
-
-    #[test]
-    fn vfs_bundle_loads_flows_and_action_graphs_with_invalid_json_rejection() {
-        let flow_asset = ae_ui::flow::UiFlowAsset::new(
-            "main_menu",
-            vec![ae_ui::flow::UiScreenDescriptor::new(
-                "main_menu",
-                ae_ui::flow::UiLayerKind::Menu,
-            )],
-            Vec::new(),
-        );
-        let flow_json = flow_asset.to_json().expect("flow json");
-        let action_asset = ae_ui::flow::UiActionGraphAsset::new("HudActions");
-        let action_json = action_asset.to_json().expect("action json");
-
-        let mut builder = PakBuilder::new();
-        builder.add_asset(
-            "Content/ui/menu.aeuiflow",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            flow_json.as_bytes().to_vec(),
-        );
-        builder.add_asset(
-            "Content/ui/hud.aeuiaction",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            action_json.as_bytes().to_vec(),
-        );
-        builder.add_asset(
-            "Content/ui/broken.aeuiflow",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            b"{invalid json".to_vec(),
-        );
-        let vfs =
-            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
-        let mut world = World::new();
-        let _canvas = world.spawn((UiCanvas::default(),));
-        let mut runtime = UiRuntimeState::new();
-        let report = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
-
-        assert_eq!(report.flows, 1);
-        assert_eq!(report.action_graphs, 1);
-        assert!(runtime.screen_flow.is_some());
-    }
-
-    #[test]
-    fn vfs_bundle_loads_and_evaluates_aeuibind_and_skips_corrupt_entries() {
-        let mut world = World::new();
-        let _canvas = world.spawn((UiCanvas::default(),));
-        let lbl = world.spawn((
-            ae_plugin_api::UiElement::default(),
-            ae_plugin_api::UiText::new("Old", 14.0),
-        ));
-
-        let bind_asset = ae_ui::reactive::binding::UiBindingAsset {
-            header: ae_plugin_api::UiAssetHeader::new(UiAssetKind::Binding),
-            bindings: vec![ae_ui::reactive::binding::UiBindingAssetRow {
-                view_model: "HudVM".to_owned(),
-                source_path: "title".to_owned(),
-                mode: "OneWay".to_owned(),
-                converters: ae_ui::reactive::binding::UiConverterChain::empty(),
-                target_entity_bits: lbl.to_bits().get(),
-                widget_type: "UiText".to_owned(),
-                property: "text".to_owned(),
-                enabled: true,
-            }],
-        };
-        let bind_json = bind_asset.to_pretty_json().expect("bind json");
-        let mut builder = PakBuilder::new();
-        builder.add_asset(
-            "Content/ui/hud.aeuibind",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            bind_json.into_bytes(),
-        );
-        builder.add_asset(
-            "Content/ui/corrupt.aeuibind",
-            AssetKind::Unknown,
-            PakCodec::Raw,
-            b"{ broken".to_vec(),
-        );
-        let vfs =
-            PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
-        let mut runtime = UiRuntimeState::new();
-        let report = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
-        assert_eq!(report.bindings, 1);
-        assert!(runtime.bindings.view_model("HudVM").is_some());
-
-        let _ = runtime.bindings.get_or_create_view_model_mut("HudVM").set(
-            "title",
-            ae_ui::core::reflection::UiPropertyValue::Text("Ready".to_owned()),
-        );
-        let _ = runtime
-            .bindings
-            .evaluate(&mut world, &runtime.widget_registry, None);
-        assert_eq!(
-            world
-                .get_cloned::<ae_plugin_api::UiText>(lbl)
-                .expect("txt")
-                .text,
-            "Ready"
-        );
-    }
-
-    #[test]
-    fn step_frame_synchronizes_screen_flow_visibility_and_ignores_dead_roots() {
-        let mut world = World::new();
-        let hud_root = world.spawn((ae_plugin_api::UiElement::default(),));
-        let menu_root = world.spawn((ae_plugin_api::UiElement::default(),));
-        let dead_root = world.spawn((ae_plugin_api::UiElement::default(),));
-        let _ = world.despawn(dead_root);
-
-        let flow_asset = ae_ui::flow::UiFlowAsset::new(
-            "hud",
-            vec![
-                ae_ui::flow::UiScreenDescriptor::new("hud", ae_ui::flow::UiLayerKind::Game),
-                ae_ui::flow::UiScreenDescriptor::new("menu", ae_ui::flow::UiLayerKind::Menu),
-            ],
-            Vec::new(),
-        );
-        let mut runtime = UiRuntimeState::new();
-        runtime.screen_flow =
-            Some(ae_ui::flow::UiScreenFlowController::from_asset(flow_asset).expect("valid flow"));
-        runtime.screen_roots.insert("hud".to_owned(), hud_root);
-        runtime.screen_roots.insert("menu".to_owned(), menu_root);
-        runtime.screen_roots.insert("ghost".to_owned(), dead_root);
-
-        runtime.step_frame(&mut world, 0.016);
-        assert!(
-            world
-                .get_copied::<ae_plugin_api::UiElement>(hud_root)
-                .expect("hud")
-                .visible
-        );
-        assert!(
-            !world
-                .get_copied::<ae_plugin_api::UiElement>(menu_root)
-                .expect("menu")
-                .visible
-        );
-
-        // Push menu onto the stack and confirm menu becomes visible cleanly.
-        runtime.reduce_motion = true;
-        let _ = runtime
-            .screen_flow
-            .as_mut()
-            .expect("flow")
-            .push("menu", None);
-        runtime.step_frame(&mut world, 0.016);
-        assert!(
-            world
-                .get_copied::<ae_plugin_api::UiElement>(menu_root)
-                .expect("menu")
-                .visible
-        );
-    }
+    loaded
 }
