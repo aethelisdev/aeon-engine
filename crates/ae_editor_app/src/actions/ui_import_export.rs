@@ -435,8 +435,10 @@ pub(crate) fn import_ui_asset_from_path(
             let clip = import_vector_keyframes_json(&raw)?;
             let track_count = clip.tracks.len();
             let sidecar = path.with_extension("aeuianim");
-            if let Ok(json) = serde_json::to_string_pretty(&clip) {
-                let _ = std::fs::write(&sidecar, json);
+            if let Ok(json) = serde_json::to_string_pretty(&clip)
+                && let Err(err) = std::fs::write(&sidecar, json)
+            {
+                log::warn!("Failed writing sidecar '{}': {err}", sidecar.display());
             }
             engine.ui.ui_designer_state.anim_editor.clip = clip;
             engine.ui.ui_designer_state.anim_editor.show_panel = true;
@@ -449,12 +451,16 @@ pub(crate) fn import_ui_asset_from_path(
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             let (machine, clip) = import_vector_state_machine_bytes(&stem, &bytes)?;
             let anim_sidecar = path.with_extension("aeuianim");
-            if let Ok(json) = serde_json::to_string_pretty(&clip) {
-                let _ = std::fs::write(&anim_sidecar, json);
+            if let Ok(json) = serde_json::to_string_pretty(&clip)
+                && let Err(err) = std::fs::write(&anim_sidecar, json)
+            {
+                log::warn!("Failed writing sidecar '{}': {err}", anim_sidecar.display());
             }
             let sm_sidecar = path.with_extension("aeuism");
-            if let Ok(json) = machine.to_json_str() {
-                let _ = std::fs::write(&sm_sidecar, json);
+            if let Ok(json) = machine.to_json_str()
+                && let Err(err) = std::fs::write(&sm_sidecar, json)
+            {
+                log::warn!("Failed writing sidecar '{}': {err}", sm_sidecar.display());
             }
             engine.ui.ui_designer_state.compiled_state_machine = Some(machine);
             engine.ui.ui_designer_state.anim_editor.clip = clip;
