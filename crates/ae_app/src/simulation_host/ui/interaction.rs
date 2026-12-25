@@ -284,9 +284,15 @@ impl UiInteractionHost {
                         name: dir_name.to_owned(),
                     });
                 }
-                UiGestureEvent::PinchStart { .. }
-                | UiGestureEvent::PinchUpdate { .. }
-                | UiGestureEvent::PinchEnd { .. } => {}
+                UiGestureEvent::PinchStart { .. } => out.push(UiActionTrigger::Custom {
+                    name: "pinch_start".to_owned(),
+                }),
+                UiGestureEvent::PinchUpdate { .. } => out.push(UiActionTrigger::Custom {
+                    name: "pinch_update".to_owned(),
+                }),
+                UiGestureEvent::PinchEnd { .. } => out.push(UiActionTrigger::Custom {
+                    name: "pinch_end".to_owned(),
+                }),
             }
         }
         out
