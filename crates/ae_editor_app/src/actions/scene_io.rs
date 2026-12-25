@@ -114,13 +114,82 @@ fn poll_pending_scene_load(engine: &mut EditorSession) {
     }
 }
 
-/// Applies decoded [`ae_assets::PendingSceneData`] onto `engine`, clearing physics, selection,
-/// and undo history cleanly and refreshing physics bodies + UI state.
+/// Walks upward from `world_path` (at most 8 ancestor levels) to locate the nearest directory
+/// containing an `aeon_project.json` manifest.
+///
+/// Returns `None` for standalone `.aeworld` archives outside any project workspace.
+pub(crate) fn discover_project_root_for_world(
+    world_path: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let resolved = std::fs::canonicalize(world_path).unwrap_or_else(|_| world_path.to_path_buf());
+    let start = if resolved.is_file() || resolved.extension().is_some() {
+        resolved.parent()?
+    } else {
+        resolved.as_path()
+    };
+    start
+        .ancestors()
+        .take(8)
+        .find(|dir| dir.join("aeon_project.json").is_file())
+        .map(std::path::Path::to_path_buf)
+}
+
+/// Switches the live editor working directory, disk VFS providers (`host_io`, `audio_manager`,
+/// `sim`), script sync state, and asset browser cache to `project_root` when opening a world
+/// belonging to a different project workspace.
+///
+/// Returns `true` when the active project root changed, or `false` if already active or switching failed.
+fn activate_project_root_if_changed(
+    engine: &mut EditorSession,
+    project_root: &std::path::Path,
+) -> bool {
+    let target = std::fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+    if let Ok(cwd) = std::env::current_dir()
+        && let Ok(cwd_canon) = std::fs::canonicalize(cwd)
+        && cwd_canon == target
+    {
+        return false;
+    }
+    if let Err(err) = std::env::set_current_dir(&target) {
+        log::warn!(
+            "Could not activate project root {:?} while loading world: {err}",
+            target
+        );
+        return false;
+    }
+    let vfs: std::sync::Arc<dyn ae_world::VfsProvider> =
+        std::sync::Arc::new(ae_world::DiskVfsProvider::new(&target));
+    engine
+        .sim
+        .audio_manager
+        .set_vfs_provider(Some(std::sync::Arc::clone(&vfs)));
+    engine
+        .sim
+        .set_vfs_provider(Some(std::sync::Arc::clone(&vfs)));
+    engine.host_io.active_vfs = Some(vfs);
+    engine.sim.script_manager.invalidate_instance_sync();
+    engine.ui.refresh_asset_browser(None);
+    log::info!("📂 Project root activated from world: {:?}", target);
+    true
+}
+
+/// Applies decoded [`ae_assets::PendingSceneData`] onto `engine`, activating the owning project
+/// root (when an ancestor `aeon_project.json` exists), clearing physics/selection/undo history,
+/// and refreshing physics bodies, UI templates, and scripts.
 pub(crate) fn apply_loaded_scene_to_session(
     engine: &mut EditorSession,
     scene_data: ae_assets::PendingSceneData,
     requested_path: Option<std::path::PathBuf>,
 ) {
+    let canonical_requested = requested_path
+        .as_deref()
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .or(requested_path);
+    if let Some(ref world_path) = canonical_requested
+        && let Some(project_root) = discover_project_root_for_world(world_path)
+    {
+        let _ = activate_project_root_if_changed(engine, &project_root);
+    }
     if let Some(ref mut pw) = engine.sim.physics_world {
         pw.clear();
     }
@@ -147,7 +216,7 @@ pub(crate) fn apply_loaded_scene_to_session(
         .saved_world_dir
         .as_ref()
         .map(|dir| dir.join("world.aeworld"))
-        .or(requested_path);
+        .or(canonical_requested);
     engine.host_io.saved_world_dir = applied.saved_world_dir;
     engine.core.active_world_guid = applied.world_guid;
     engine.host_io.last_saved_cell_crcs = applied.cell_crcs;
@@ -376,5 +445,28 @@ mod tests {
             editor.active_scene_path,
             Some(PathBuf::from("Worlds/Working/world.aeworld"))
         );
+    }
+
+    #[test]
+    fn test_discover_project_root_for_world_finds_manifest_and_rejects_standalone() {
+        let base =
+            std::env::temp_dir().join(format!("ae_discover_project_root_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let world_dir = base.join("GameProj/Worlds/MainWorld");
+        std::fs::create_dir_all(&world_dir).expect("mkdir world");
+        let world_file = world_dir.join("world.aeworld");
+        std::fs::write(&world_file, b"AEWRLD").expect("write world");
+
+        // Without aeon_project.json, discovery must return None.
+        assert!(discover_project_root_for_world(&world_file).is_none());
+
+        // With aeon_project.json at GameProj/, discovery resolves to canonical GameProj/.
+        let proj_dir = base.join("GameProj");
+        std::fs::write(proj_dir.join("aeon_project.json"), b"{}").expect("write manifest");
+        let found = discover_project_root_for_world(&world_file).expect("project root found");
+        let expected = std::fs::canonicalize(&proj_dir).expect("canon proj");
+        assert_eq!(found, expected);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
