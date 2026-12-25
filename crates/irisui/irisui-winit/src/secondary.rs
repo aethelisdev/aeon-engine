@@ -230,8 +230,16 @@ pub fn dispatch_secondary_window_event(
         },
         other => {
             let dispatch = dispatch_winit_event(tree, state, other);
+            let force_redraw = matches!(
+                other,
+                WindowEvent::MouseInput { .. }
+                    | WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::Ime(_)
+                    | WindowEvent::Focused(_)
+            );
             SecondaryWindowEventOutcome {
-                needs_redraw: dispatch.needs_redraw || dispatch.is_consumed(),
+                needs_redraw: force_redraw || dispatch.needs_redraw || dispatch.is_consumed(),
                 dispatch,
                 close_requested: false,
                 resized: None,
