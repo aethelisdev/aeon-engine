@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 use crate::unified_renderer::UiCanvasProjection;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    AssetGuid, GlobalTransform, Position, Rotation, Scale, UiCanvas, UiCanvasRenderMode, UiRect,
+    AssetGuid, GlobalTransform, Position, Rotation, Scale, UiCanvas, UiCanvasGroup,
+    UiCanvasRenderMode, UiRect,
 };
 use ae_ui_core::{
     CpuAlphaHitMaskRegistry, SafeAreaInsets, SolvedCanvasLayout, StylusInputState, UiCursorShape,
@@ -19,9 +20,30 @@ use ae_ui_core::{
 };
 use ae_ui_flow::{
     LocalPlayerId, UiAdvancedHitContext, UiAdvancedHitOutcome, UiEventControl, UiEventKind,
-    UiEventTrace, UiFocusManager, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter,
-    compute_hierarchy_transforms_2d, dispatch_dom_event, hit_test_advanced,
+    UiEventPhase, UiEventTrace, UiFocusManager, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter,
+    UiRoutedEvent, compute_hierarchy_transforms_2d, dispatch_dom_event, hit_test_advanced,
 };
+
+pub(super) fn default_dom_event_listener(world: &World, ev: &mut UiRoutedEvent) -> UiEventControl {
+    if let Ok(group) = world.get_copied::<UiCanvasGroup>(ev.current_entity) {
+        if !group.interactable && matches!(ev.phase, UiEventPhase::Capture | UiEventPhase::Target) {
+            ev.default_prevented = true;
+            return UiEventControl::StopImmediatePropagation;
+        }
+        if group.blocks_raycasts
+            && ev.phase == UiEventPhase::Bubble
+            && matches!(
+                ev.kind,
+                UiEventKind::PointerDown { .. }
+                    | UiEventKind::PointerUp { .. }
+                    | UiEventKind::Click { .. }
+            )
+        {
+            return UiEventControl::StopPropagation;
+        }
+    }
+    UiEventControl::Continue
+}
 
 /// Persistent split-screen layout, layer gating, CPU alpha hit-mask registry, and live pointer
 /// hit-test state shared across `ae_runtime` and editor Play hosts.
@@ -35,20 +57,20 @@ pub struct RuntimeUiInputState {
     sprite_asset_guids: BTreeMap<u64, AssetGuid>,
     synced_texture_revisions: BTreeMap<u64, u64>,
     last_viewports: Vec<UiPlayerViewport>,
-    last_layouts: BTreeMap<Entity, SolvedCanvasLayout>,
-    last_hit_entity: Option<Entity>,
-    hovered_entity: Option<Entity>,
-    pressed_entity: Option<Entity>,
-    last_event_trace: Option<UiEventTrace>,
-    pending_events: Vec<(Entity, UiEventKind, u8)>,
-    pending_hover_transitions: Vec<(Entity, bool, u8)>,
-    dismissed_layer_ids: Vec<u64>,
-    pending_popup_dismiss: Vec<(u8, Option<Entity>)>,
-    text_links: BTreeMap<Entity, Vec<ae_ui_reactive::ResolvedUiTextLink>>,
-    pending_link_clicks: Vec<(Entity, String, u8)>,
-    stylus: StylusInputState,
-    active_cursor: UiCustomCursorSpec,
-    last_pointer_pos: Option<[f32; 2]>,
+    pub(super) last_layouts: BTreeMap<Entity, SolvedCanvasLayout>,
+    pub(super) last_hit_entity: Option<Entity>,
+    pub(super) hovered_entity: Option<Entity>,
+    pub(super) pressed_entity: Option<Entity>,
+    pub(super) last_event_trace: Option<UiEventTrace>,
+    pub(super) pending_events: Vec<(Entity, UiEventKind, u8)>,
+    pub(super) pending_hover_transitions: Vec<(Entity, bool, u8)>,
+    pub(super) dismissed_layer_ids: Vec<u64>,
+    pub(super) pending_popup_dismiss: Vec<(u8, Option<Entity>)>,
+    pub(super) text_links: BTreeMap<Entity, Vec<ae_ui_reactive::ResolvedUiTextLink>>,
+    pub(super) pending_link_clicks: Vec<(Entity, String, u8)>,
+    pub(super) stylus: StylusInputState,
+    pub(super) active_cursor: UiCustomCursorSpec,
+    pub(super) last_pointer_pos: Option<[f32; 2]>,
     shortcuts: UiShortcutManager,
     world_view_proj: Option<[f32; 16]>,
 }
@@ -324,6 +346,27 @@ impl RuntimeUiInputState {
         self.pressed_entity = None;
     }
 
+    /// Clears all transient Play-session layers, focus, hover, press, queued DOM events, cached
+    /// layouts, text links, stylus telemetry, and cursor overrides.
+    pub fn reset(&mut self) {
+        self.layer_stack = UiLayerStack::new();
+        self.focus_manager = UiFocusManager::new();
+        self.last_layouts.clear();
+        self.last_hit_entity = None;
+        self.hovered_entity = None;
+        self.pressed_entity = None;
+        self.last_event_trace = None;
+        self.pending_events.clear();
+        self.pending_hover_transitions.clear();
+        self.dismissed_layer_ids.clear();
+        self.pending_popup_dismiss.clear();
+        self.text_links.clear();
+        self.pending_link_clicks.clear();
+        self.stylus = StylusInputState::default();
+        self.active_cursor = UiCustomCursorSpec::new(UiCursorShape::Default, [0.0, 0.0]);
+        self.last_pointer_pos = None;
+    }
+
     /// Drains queued DOM interaction events `(entity, kind, player_index)` produced by
     /// [`Self::dispatch_pointer_event`] so runtime/editor hosts can forward clicks to action graphs.
     pub fn drain_pending_events(&mut self) -> Vec<(Entity, UiEventKind, u8)> {
@@ -354,6 +397,21 @@ impl RuntimeUiInputState {
         screen_pos: [f32; 2],
         kind: UiEventKind,
     ) -> Option<(Entity, UiEventTrace)> {
+        self.dispatch_pointer_event_with(world, canvas_order, device, screen_pos, kind, |ev| {
+            default_dom_event_listener(world, ev)
+        })
+    }
+
+    /// Same as [`Self::dispatch_pointer_event`], routing DOM phases through `listener`.
+    pub fn dispatch_pointer_event_with(
+        &mut self,
+        world: &World,
+        canvas_order: &[(i32, u64, Entity, UiCanvas)],
+        device: UiInputDeviceId,
+        screen_pos: [f32; 2],
+        kind: UiEventKind,
+        mut listener: impl FnMut(&mut UiRoutedEvent) -> UiEventControl,
+    ) -> Option<(Entity, UiEventTrace)> {
         if screen_pos[0].is_finite() && screen_pos[1].is_finite() {
             self.last_pointer_pos = Some(screen_pos);
         }
@@ -382,9 +440,7 @@ impl RuntimeUiInputState {
         };
         let target = outcome.hit_entity?;
         let local_ptr = outcome.local_pointer.unwrap_or(screen_pos);
-        let mut trace = dispatch_dom_event(world, target, kind, player, local_ptr, |_| {
-            UiEventControl::Continue
-        });
+        let mut trace = dispatch_dom_event(world, target, kind, player, local_ptr, &mut listener);
         match kind {
             UiEventKind::PointerMove => {
                 self.record_hover_change(Some(target), player.0);
@@ -425,7 +481,7 @@ impl RuntimeUiInputState {
                         UiEventKind::Click { button },
                         player,
                         local_ptr,
-                        |_| UiEventControl::Continue,
+                        &mut listener,
                     );
                 }
             }
@@ -639,116 +695,4 @@ fn canvas_world_model_matrix(world: &World, canvas_entity: Entity) -> [f32; 16] 
         glam::Vec3::new(pos.x, pos.y, pos.z),
     )
     .to_cols_array()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ae_ecs::Entity;
-    use ae_plugin_api::{UiAnchor, UiButton, UiElement, UiTextInput};
-    use ae_ui_core::{MonospaceMockTextMeasurer, UiLayoutSolveContext, UiLayoutSolver};
-
-    #[test]
-    fn hover_transitions_multiplayer_dismiss_and_effective_cursor_spec() {
-        let mut world = World::new();
-        let canvas = world.spawn((UiCanvas::default(),));
-        let btn = world.spawn((
-            ae_plugin_api::Parent(canvas),
-            UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [100.0, 40.0]),
-            UiButton::default(),
-        ));
-        let txt = world.spawn((
-            ae_plugin_api::Parent(canvas),
-            UiElement::from_anchor(UiAnchor::TopLeft, [120.0, 0.0], [100.0, 40.0]),
-            UiTextInput::default(),
-        ));
-        let measurer = MonospaceMockTextMeasurer::default();
-        let mut solver = UiLayoutSolver::new();
-        let ctx = UiLayoutSolveContext {
-            viewport_rect: UiRect::new(0.0, 0.0, 400.0, 300.0),
-            safe_area: SafeAreaInsets::default(),
-            dpi_scale: 1.0,
-            default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
-            text_measurer: &measurer,
-        };
-        let layout = solver.solve_canvas(&world, canvas, &ctx);
-
-        let mut state = RuntimeUiInputState::new();
-        state.store_layout(canvas, layout);
-        state
-            .player_router_mut()
-            .bind_device(UiInputDeviceId::Gamepad(1), LocalPlayerId(1));
-        let order = [(0, canvas.to_bits().get(), canvas, UiCanvas::default())];
-
-        assert!(
-            state
-                .dispatch_pointer_event(
-                    &world,
-                    &order,
-                    UiInputDeviceId::Gamepad(1),
-                    [20.0, 20.0],
-                    UiEventKind::PointerMove,
-                )
-                .is_some()
-        );
-        assert_eq!(state.drain_hover_transitions(), vec![(btn, true, 1)]);
-        assert_eq!(
-            state.effective_cursor_spec(&world).shape,
-            UiCursorShape::Pointer
-        );
-
-        // Moving onto text input emits hover exit for btn + enter for txt + Text cursor.
-        let _ = state.dispatch_pointer_event(
-            &world,
-            &order,
-            UiInputDeviceId::Gamepad(1),
-            [140.0, 20.0],
-            UiEventKind::PointerMove,
-        );
-        assert_eq!(
-            state.drain_hover_transitions(),
-            vec![(btn, false, 1), (txt, true, 1)]
-        );
-        assert_eq!(
-            state.effective_cursor_spec(&world).shape,
-            UiCursorShape::Text
-        );
-
-        // Explicit Custom cursor preserves override over hover.
-        state.set_custom_cursor(UiCustomCursorSpec::new(
-            UiCursorShape::Custom(99),
-            [4.0, 4.0],
-        ));
-        assert_eq!(
-            state.effective_cursor_spec(&world).shape,
-            UiCursorShape::Custom(99)
-        );
-
-        // Outside click records player 1 cleanly.
-        let _ = state.dispatch_pointer_event(
-            &world,
-            &order,
-            UiInputDeviceId::Gamepad(1),
-            [380.0, 280.0],
-            UiEventKind::PointerDown { button: 0 },
-        );
-        let (_, dismiss) = state.drain_dismissed_state();
-        assert_eq!(dismiss, vec![(1, None)]);
-
-        // Non-finite pointer ignores cleanly without recording position.
-        let prev_pos = state.last_pointer_pos();
-        assert!(
-            state
-                .dispatch_pointer_event(
-                    &world,
-                    &order,
-                    UiInputDeviceId::KeyboardMouse,
-                    [f32::NAN, 10.0],
-                    UiEventKind::PointerMove,
-                )
-                .is_none()
-        );
-        assert_eq!(state.last_pointer_pos(), prev_pos);
-        let _ = Entity::from_bits(0);
-    }
 }

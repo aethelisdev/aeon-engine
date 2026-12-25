@@ -404,7 +404,7 @@ impl UnifiedRuntimeUiPass {
     /// Resets transient Play-session input, focus, IME, text-animator, live-region, and cached
     /// report state when transitioning between Play and Edit modes.
     pub fn reset_for_mode_transition(&mut self) {
-        self.input_state.cancel_active_press();
+        self.input_state.reset();
         self.focused_entities.clear();
         self.live_regions.clear();
         self.last_a11y_update = None;

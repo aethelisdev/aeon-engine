@@ -7,6 +7,8 @@
 pub(crate) mod anchors;
 pub(crate) mod debug;
 pub mod input;
+#[cfg(test)]
+mod input_tests;
 pub mod overlay;
 pub mod pass;
 pub mod stream_ctx;
