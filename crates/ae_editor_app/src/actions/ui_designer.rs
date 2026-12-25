@@ -360,6 +360,18 @@ pub(crate) fn handle_ui_designer_action(
             engine.ui.tag_panel_redraw(PanelId::UiDesigner);
             (count > 0, count > 0)
         }
+        UiDesignerHostAction::ScrubAnimPreview => {
+            let count = engine
+                .ui
+                .ui_designer_state
+                .anim_editor
+                .apply_preview_to_world_with_registry(
+                    &mut engine.core.world,
+                    &engine.sim.ui_runtime.widget_registry,
+                );
+            engine.ui.tag_panel_redraw(PanelId::UiDesigner);
+            (count > 0, false)
+        }
         UiDesignerHostAction::CompileStateMachine => {
             match engine.ui.ui_designer_state.state_machine_editor.compile() {
                 Ok(machine) => {
