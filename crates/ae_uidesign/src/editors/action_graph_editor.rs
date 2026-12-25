@@ -544,6 +544,22 @@ impl UiActionGraphEditorState {
         true
     }
 
+    /// Returns `true` when the currently selected action exposes a discrete mode/bool flag.
+    #[must_use]
+    pub fn selected_action_has_flag(&self) -> bool {
+        matches!(
+            self.selected_action(),
+            Some(
+                UiNoCodeAction::ToggleVisible { .. }
+                    | UiNoCodeAction::PlayUiAnim { .. }
+                    | UiNoCodeAction::SetViewModelProp {
+                        value: UiActionValueSource::Literal(UiPropertyValue::Bool(_)),
+                        ..
+                    }
+            )
+        )
+    }
+
     /// Cycles/toggles the discrete flag or mode on the selected action (`ToggleVisible.mode`,
     /// `PlayUiAnim.restart_if_playing`, or literal `Bool` on `SetViewModelProp`).
     pub fn toggle_selected_action_flag(&mut self) -> bool {
