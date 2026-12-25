@@ -436,17 +436,23 @@ fn apply_push_layer(
         return;
     }
     let kind = map_layer_kind(layer);
+    let owner = world
+        .get_copied::<ae_plugin_api::UiCanvas>(root)
+        .ok()
+        .and_then(|c| c.player_index)
+        .map(LocalPlayerId)
+        .unwrap_or(LocalPlayerId(0));
     let _ = runtime
         .layers
-        .push_layer(kind, root, Some(LocalPlayerId(0)), 0, dismiss_outside);
+        .push_layer(kind, root, Some(owner), 0, dismiss_outside);
     runtime.layout_dirty = true;
     if matches!(kind, UiLayerKind::Modal | UiLayerKind::Menu) {
-        let prev = runtime.focus.focused_entity(LocalPlayerId(0));
         runtime.ensure_layout_solved(world);
+        let prev = runtime.focus.focused_entity(owner);
         let next = runtime
             .focus
-            .enter_modal_trap(LocalPlayerId(0), root, world, &runtime.layout);
-        emit_focus_changed_events(runtime, 0, prev, next);
+            .enter_modal_trap(owner, root, world, &runtime.layout);
+        emit_focus_changed_events(runtime, owner.0, prev, next);
     }
 }
 
@@ -454,18 +460,20 @@ fn apply_pop_layer(world: &World, runtime: &mut UiRuntimeState, entity_bits: u64
     let Some(root) = Entity::from_bits(entity_bits) else {
         return;
     };
-    let removed = runtime.layers.remove_by_root(root);
-    if removed > 0 {
+    if runtime.layers.remove_by_root(root) > 0 {
         runtime.layout_dirty = true;
-        let prev = runtime.focus.focused_entity(LocalPlayerId(0));
-        let next = runtime.focus.on_layer_closed(
-            LocalPlayerId(0),
-            root,
-            world,
-            &runtime.layout,
-            &runtime.layers,
-        );
-        emit_focus_changed_events(runtime, 0, prev, next);
+        for player_idx in 0..4_u8 {
+            let player = LocalPlayerId(player_idx);
+            let prev = runtime.focus.focused_entity(player);
+            let next = runtime.focus.on_layer_closed(
+                player,
+                root,
+                world,
+                &runtime.layout,
+                &runtime.layers,
+            );
+            emit_focus_changed_events(runtime, player_idx, prev, next);
+        }
     }
 }
 

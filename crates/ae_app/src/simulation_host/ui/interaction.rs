@@ -139,11 +139,12 @@ impl UiInteractionHost {
         );
     }
 
-    /// Advances active multi-touch gesture timers and hold-to-confirm tracking.
+    /// Advances active multi-touch gesture timers and hold-to-confirm tracking for `player`.
     ///
-    /// Returns `true` when `LocalPlayerId(0)` reached [`HoldToConfirmPhase::Completed`].
-    pub fn step_timers(
+    /// Returns `true` when `player` reached [`HoldToConfirmPhase::Completed`].
+    pub fn step_timers_for_player(
         &mut self,
+        player: LocalPlayerId,
         dt_sec: f32,
         hold_target: Option<Entity>,
         hold_active: bool,
@@ -151,14 +152,26 @@ impl UiInteractionHost {
     ) -> bool {
         self.gestures.advance_time(dt_sec, &mut self.gesture_events);
         matches!(
-            self.hold_tracker.step(
-                LocalPlayerId(0),
-                hold_target,
-                hold_active,
-                dt_sec,
-                hold_config,
-            ),
+            self.hold_tracker
+                .step(player, hold_target, hold_active, dt_sec, hold_config),
             HoldToConfirmPhase::Completed
+        )
+    }
+
+    /// Advances active multi-touch gesture timers and hold-to-confirm tracking for player `0`.
+    pub fn step_timers(
+        &mut self,
+        dt_sec: f32,
+        hold_target: Option<Entity>,
+        hold_active: bool,
+        hold_config: &HoldToConfirmConfig,
+    ) -> bool {
+        self.step_timers_for_player(
+            LocalPlayerId(0),
+            dt_sec,
+            hold_target,
+            hold_active,
+            hold_config,
         )
     }
 

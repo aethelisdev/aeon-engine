@@ -462,18 +462,6 @@ impl UiRuntimeState {
         )
     }
 
-    /// Resolves every `UiPrefabInstanceLink` inside `world` against registered runtime templates.
-    #[must_use]
-    pub fn resolve_template_instances(
-        &self,
-        world: &World,
-    ) -> Vec<(
-        ae_ecs::Entity,
-        ae_ui::reactive::template::UiResolvedTemplateState,
-    )> {
-        super::lifecycle::resolve_world_template_instances(world, &self.templates)
-    }
-
     /// Advances ScreenFlow transitions, stale template instances, active timelines, motion FX,
     /// composite subtrees, scroll inertia, gestures, prompts, and MVVM bindings for one frame.
     pub fn step_frame(&mut self, world: &mut World, dt_sec: f32) {
