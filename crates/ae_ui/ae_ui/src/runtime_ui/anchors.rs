@@ -6,19 +6,21 @@
 
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{UiDirtyFlags, UiElement, UiRect, UiWorldAnchor};
+use ae_ui_core::dirty::UiDirtyTracker;
 use ae_ui_core::world_anchor::{
     UiWorldAnchorProjectionInput, project_world_anchor, resolve_world_anchor_world_pos,
 };
 
 /// Projects ECS [`UiWorldAnchor`] components through `view_proj_col_major` onto `viewport_rect`,
 /// updating `UiElement::anchored_position` and behind-camera visibility and marking changed
-/// entities dirty for downstream layout/paint passes.
+/// entities dirty on both ECS [`UiDirtyFlags`] and optional [`UiDirtyTracker`].
 ///
 /// Returns the number of anchored entities updated.
 pub(crate) fn sync_world_anchors(
     world: &mut World,
     view_proj_col_major: [f32; 16],
     viewport_rect: UiRect,
+    mut dirty_tracker: Option<&mut UiDirtyTracker>,
 ) -> usize {
     let anchors: Vec<(Entity, UiWorldAnchor)> = world
         .query::<(Entity, &UiWorldAnchor)>()
@@ -50,15 +52,37 @@ pub(crate) fn sync_world_anchors(
             .is_ok()
         {
             if changed {
-                let _ = world.mutate::<UiDirtyFlags, _>(ent, |dirty| {
-                    dirty.layout_dirty = true;
-                    dirty.paint_dirty = true;
-                });
+                let flags = UiDirtyFlags {
+                    layout_dirty: true,
+                    paint_dirty: true,
+                    ..UiDirtyFlags::default()
+                };
+                if let Some(tracker) = dirty_tracker.as_deref_mut() {
+                    let _ = tracker.mark_dirty(
+                        world,
+                        ent,
+                        flags,
+                        ae_ui_core::dirty::DirtyReason::TransformChanged,
+                    );
+                } else {
+                    let _ = world.mutate::<UiDirtyFlags, _>(ent, |dirty| {
+                        dirty.layout_dirty = true;
+                        dirty.paint_dirty = true;
+                    });
+                }
             }
             updated += 1;
         }
     }
     updated
+}
+
+/// Registers `ae_ui` extension ECS components (`UiLayoutFlow`, `UiStyleRef`, `UiLocalizedText`)
+/// that sit above `ae_plugin_api` into an existing [`ae_ecs::ComponentRegistry`].
+pub fn register_ui_extension_components(registry: &mut ae_ecs::ComponentRegistry) {
+    registry.register::<ae_ui_core::UiLayoutFlow>();
+    registry.register::<ae_ui_reactive::style::UiStyleRef>();
+    registry.register::<ae_ui_reactive::localization::UiLocalizedText>();
 }
 
 /// Appends a top-most 24×24 textured cursor quad onto the final canvas stream when a visible
@@ -96,4 +120,36 @@ pub(crate) fn append_custom_cursor_quad(
                 texture_id: Some(tex_id),
             },
         });
+}
+
+#[cfg(test)]
+mod ext_registry_tests {
+    use super::*;
+
+    #[test]
+    fn extension_components_register_and_anchor_marks_dirty_tracker() {
+        let mut reg = ae_ecs::ComponentRegistry::new();
+        register_ui_extension_components(&mut reg);
+        assert!(reg.get_by_name("UiLayoutFlow").is_some());
+        assert!(reg.get_by_name("UiStyleRef").is_some());
+        assert!(reg.get_by_name("UiLocalizedText").is_some());
+
+        let mut world = World::new();
+        let ent = world.spawn((
+            UiElement::default(),
+            UiDirtyFlags::default(),
+            UiWorldAnchor::default(),
+        ));
+        let _ = ent;
+        let mut tracker = UiDirtyTracker::new();
+        let vp = UiRect::new(0.0, 0.0, 800.0, 600.0);
+        let id = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        assert_eq!(
+            sync_world_anchors(&mut world, id, vp, Some(&mut tracker)),
+            1
+        );
+        assert!(tracker.record_for(ent).is_some());
+    }
 }

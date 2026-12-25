@@ -188,7 +188,28 @@ impl UnifiedRuntimeUiPass {
         view_proj_col_major: [f32; 16],
         viewport_rect: ae_plugin_api::UiRect,
     ) -> usize {
-        crate::runtime_ui_anchors::sync_world_anchors(world, view_proj_col_major, viewport_rect)
+        crate::runtime_ui_anchors::sync_world_anchors(
+            world,
+            view_proj_col_major,
+            viewport_rect,
+            None,
+        )
+    }
+
+    /// Same as [`Self::sync_world_anchors`], additionally marking moved/toggled anchors inside
+    /// `dirty_tracker` so incremental layout/paint caches invalidate immediately.
+    pub fn sync_world_anchors_tracked(
+        world: &mut World,
+        view_proj_col_major: [f32; 16],
+        viewport_rect: ae_plugin_api::UiRect,
+        dirty_tracker: Option<&mut ae_ui_core::dirty::UiDirtyTracker>,
+    ) -> usize {
+        crate::runtime_ui_anchors::sync_world_anchors(
+            world,
+            view_proj_col_major,
+            viewport_rect,
+            dirty_tracker,
+        )
     }
 
     /// Returns the currently focused primary runtime UI entity (`LocalPlayerId(0)`), if any.

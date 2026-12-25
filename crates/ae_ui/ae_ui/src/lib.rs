@@ -60,6 +60,7 @@ pub use runtime_ui::{
     default_ui_widget_registry_arc, is_canvas_group_chain_interactable, ui_hdr_for_format,
     ui_quality_tier_from_render_flags, world_has_ui_canvas,
 };
+pub use runtime_ui_anchors::register_ui_extension_components;
 pub use unified_renderer::{
     AtlasAllocatorStats, AtlasOverflowError, CosmicTextMeasurer, DynamicAtlasAllocator,
     MAX_RETAINED_SURFACES, PassPlanConfig, PassSplitError, PassSplitValidator, RetainedLayerCache,
