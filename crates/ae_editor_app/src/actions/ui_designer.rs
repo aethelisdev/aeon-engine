@@ -14,32 +14,12 @@ const STATUS_OK: Color = Color::rgb(70.0 / 255.0, 190.0 / 255.0, 120.0 / 255.0);
 const STATUS_ERR: Color = Color::rgb(235.0 / 255.0, 90.0 / 255.0, 90.0 / 255.0);
 
 fn pick_save_path(kind: UiDesignerAssetKind) -> Option<PathBuf> {
-    #[cfg(all(feature = "editor-dialogs", not(target_os = "android")))]
-    {
-        rfd::FileDialog::new()
-            .add_filter(kind.filter_label(), &[kind.extension()])
-            .set_file_name(format!("asset.{}", kind.extension()))
-            .save_file()
-    }
-    #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
-    {
-        let _ = kind;
-        None
-    }
+    let name = format!("asset.{}", kind.extension());
+    super::ui_dialogs::save_ui_file(kind.filter_label(), &[kind.extension()], &name)
 }
 
 fn pick_load_path(kind: UiDesignerAssetKind) -> Option<PathBuf> {
-    #[cfg(all(feature = "editor-dialogs", not(target_os = "android")))]
-    {
-        rfd::FileDialog::new()
-            .add_filter(kind.filter_label(), &[kind.extension()])
-            .pick_file()
-    }
-    #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
-    {
-        let _ = kind;
-        None
-    }
+    super::ui_dialogs::pick_ui_file(kind.filter_label(), &[kind.extension()])
 }
 
 fn report_result(engine: &mut EditorSession, ok_msg: String, res: Result<(), String>) -> bool {
@@ -58,28 +38,19 @@ fn report_result(engine: &mut EditorSession, ok_msg: String, res: Result<(), Str
 }
 
 fn pick_diff_file_path() -> Option<PathBuf> {
-    #[cfg(all(feature = "editor-dialogs", not(target_os = "android")))]
-    {
-        rfd::FileDialog::new()
-            .add_filter(
-                "Aeon UI Text Assets",
-                &[
-                    "aeuitree",
-                    "aeuitemplate",
-                    "aeuistyle",
-                    "aeuitheme",
-                    "aeuiloc",
-                    "aeuianim",
-                    "aeuiaction",
-                    "aeuiflow",
-                ],
-            )
-            .pick_file()
-    }
-    #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
-    {
-        None
-    }
+    super::ui_dialogs::pick_ui_file(
+        "Aeon UI Text Assets",
+        &[
+            "aeuitree",
+            "aeuitemplate",
+            "aeuistyle",
+            "aeuitheme",
+            "aeuiloc",
+            "aeuianim",
+            "aeuiaction",
+            "aeuiflow",
+        ],
+    )
 }
 
 fn read_git_head_content(path: &Path) -> String {
@@ -503,9 +474,10 @@ pub(crate) fn handle_ui_designer_action(
     }
 }
 
-/// Scans active VFS entries for `.aeuitemplate` and `.aeuiflow` workspace assets, loading
-/// discovered templates into `UiTemplateCatalogState` / `UiRuntimeState` and populating
-/// `UiFlowPrototypeState` (falling back to demo seeds only when zero workspace files exist).
+/// Scans active VFS entries for `.aeuitemplate`, `.aeuitree`, and `.aeuiflow` workspace assets,
+/// loading discovered templates/trees into `UiTemplateCatalogState` / `UiRuntimeState` and
+/// populating `UiFlowPrototypeState` (falling back to demo seeds only when zero workspace files
+/// exist).
 pub(crate) fn scan_workspace_templates_and_flows(engine: &mut EditorSession) -> (usize, usize) {
     scan_vfs_templates_and_flows(
         engine.host_io.active_vfs.as_deref(),
@@ -514,9 +486,32 @@ pub(crate) fn scan_workspace_templates_and_flows(engine: &mut EditorSession) -> 
     )
 }
 
+fn parse_ui_tree_as_template(raw: &str) -> Result<ae_ui::reactive::UiTemplateAsset, String> {
+    let upgraded = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
+        raw,
+        Some(ae_plugin_api::UiAssetKind::Tree),
+    )
+    .map_err(|e| e.to_string())?;
+    let tree: ae_assets::UiTreeAsset =
+        serde_json::from_str(&upgraded).map_err(|e| e.to_string())?;
+    tree.validate()?;
+    let tpl = ae_ui::reactive::UiTemplateAsset {
+        header: ae_plugin_api::UiAssetHeader::new(ae_plugin_api::UiAssetKind::Template),
+        asset_guid: tree.asset_guid,
+        name: tree.name,
+        revision: 1,
+        root_node_guid: tree.root_node_guid,
+        nodes: tree.nodes,
+        exposed_props: Vec::new(),
+        variant_set: Default::default(),
+    };
+    tpl.validate().map_err(|e| e.to_string())?;
+    Ok(tpl)
+}
+
 /// Scans an optional [`ae_world::VfsProvider`] (falling back to workspace `Content/` on disk
-/// when VFS returns no UI entries) for `.aeuitemplate` and `.aeuiflow` assets, loading found
-/// files into `runtime` and `designer` cleanly.
+/// when VFS returns no UI entries) for `.aeuitemplate`, `.aeuitree`, and `.aeuiflow` assets,
+/// loading found files into `runtime` and `designer` cleanly.
 pub(crate) fn scan_vfs_templates_and_flows(
     vfs: Option<&dyn ae_world::VfsProvider>,
     runtime: &mut ae_app::simulation_host::ui::UiRuntimeState,
@@ -527,7 +522,9 @@ pub(crate) fn scan_vfs_templates_and_flows(
         let mut names = provider.list_entries();
         names.sort();
         for rel in names {
-            if (rel.ends_with(".aeuitemplate") || rel.ends_with(".aeuiflow"))
+            if (rel.ends_with(".aeuitemplate")
+                || rel.ends_with(".aeuitree")
+                || rel.ends_with(".aeuiflow"))
                 && let Ok(bytes) = provider.read_bytes(&rel)
                 && let Ok(text) = String::from_utf8(bytes)
             {
@@ -560,6 +557,14 @@ pub(crate) fn scan_vfs_templates_and_flows(
                     templates.push(tpl);
                 }
                 Err(err) => log::warn!("Skipping invalid .aeuitemplate '{rel}': {err}"),
+            }
+        } else if rel.ends_with(".aeuitree") {
+            match parse_ui_tree_as_template(&raw) {
+                Ok(tpl) => {
+                    runtime.register_template(tpl.clone());
+                    templates.push(tpl);
+                }
+                Err(err) => log::warn!("Skipping invalid .aeuitree '{rel}': {err}"),
             }
         } else if rel.ends_with(".aeuiflow") {
             let parsed = ae_scene::UiAssetMigrator::upgrade_json_str_if_header_present(
@@ -605,7 +610,7 @@ fn collect_disk_ui_designer_files(dir: &std::path::Path, out: &mut Vec<(String, 
         if path.is_dir() {
             collect_disk_ui_designer_files(&path, out);
         } else if let Some(ext) = path.extension().and_then(|e| e.to_str())
-            && matches!(ext, "aeuitemplate" | "aeuiflow")
+            && matches!(ext, "aeuitemplate" | "aeuitree" | "aeuiflow")
             && let Ok(text) = std::fs::read_to_string(&path)
         {
             out.push((path.to_string_lossy().into_owned(), text));
@@ -728,6 +733,19 @@ mod tests {
             ae_ui::reactive::UiTemplateAsset::new(tpl_guid, "HudCard", EntityGuid(1), "Root")
                 .to_pretty_json()
                 .expect("tpl json");
+        let tree_guid = ae_plugin_api::AssetGuid::from_raw(0xCAFE);
+        let tree_node_guid = EntityGuid(2);
+        let tree_asset = ae_assets::UiTreeAsset::new(
+            tree_guid,
+            "TitleScreen",
+            tree_node_guid,
+            vec![ae_ui::reactive::template::UiTemplateNodeSnapshot::new(
+                tree_node_guid,
+                None,
+                "TitleRoot",
+            )],
+        );
+        let tree_json = serde_json::to_string_pretty(&tree_asset).expect("tree json");
         let flow_json = ae_uidesign::default_demo_flow()
             .to_json()
             .expect("flow json");
@@ -737,6 +755,18 @@ mod tests {
             AssetKind::Unknown,
             PakCodec::Raw,
             tpl_json.into_bytes(),
+        );
+        builder.add_asset(
+            "Content/ui/title_screen.aeuitree",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            tree_json.into_bytes(),
+        );
+        builder.add_asset(
+            "Content/ui/corrupt.aeuitree",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            b"{ bad tree".to_vec(),
         );
         builder.add_asset(
             "Content/ui/main.aeuiflow",
@@ -753,8 +783,9 @@ mod tests {
         let vfs =
             PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
         let counts = scan_vfs_templates_and_flows(Some(&vfs), &mut rt, &mut designer);
-        assert_eq!(counts, (1, 1));
+        assert_eq!(counts, (2, 1));
         assert_eq!(designer.template_catalog.entries[0].asset.name, "HudCard");
         assert!(rt.templates.contains_key(&tpl_guid));
+        assert!(rt.templates.contains_key(&tree_guid));
     }
 }
