@@ -96,14 +96,18 @@ impl<T> DockState<T> {
         crate::events::floating::handle_floating_window_event(self, viewer, event, clamp_bounds)
     }
 
-    /// Synchronizes active floating window bounding rectangles into the provided target buffer.
+    /// Synchronizes active in-window floating window bounding rectangles into the provided target buffer.
     ///
-    /// Clears and repopulates `target` without reallocating underlying capacity when pre-allocated,
-    /// enabling zero-allocation occlusion tracking and text culling on per-frame hot loops.
+    /// External OS-hosted floating windows are excluded because they do not occlude the main window.
     #[inline]
     pub fn sync_floating_window_rects(&self, target: &mut Vec<Rect>) {
         target.clear();
-        target.extend(self.floating_windows.iter().map(|w| w.rect));
+        target.extend(
+            self.floating_windows
+                .iter()
+                .filter(|w| !self.is_floating_os_window(w.id))
+                .map(|w| w.rect),
+        );
     }
 
     /// Enforces boundary clamping constraints across all detached floating windows.
@@ -128,14 +132,28 @@ impl<T> DockState<T> {
             .any(|w| w.tree.find_tab(tab).is_some())
     }
 
-    /// Resolves the content rectangle of the specified tab if it resides in an active floating window.
+    /// Resolves the content rectangle of the specified tab if it resides in an active in-window
+    /// floating window. External OS-hosted floating windows are excluded so their stale dock rect
+    /// never overrides the detached OS window's authoritative viewport size.
     #[inline]
     #[must_use]
     pub fn find_floating_tab_content_rect(&self, tab: &T, title_bar_height: f32) -> Option<Rect>
     where
         T: PartialEq,
     {
-        crate::floating::find_active_tab_content_rect(&self.floating_windows, tab, title_bar_height)
+        self.floating_windows
+            .iter()
+            .filter(|w| !self.is_floating_os_window(w.id))
+            .find_map(|window| {
+                for (_, node) in window.tree.iter() {
+                    if let DockNode::Leaf { tabs, active_tab } = node
+                        && tabs.get(*active_tab).is_some_and(|active| active == tab)
+                    {
+                        return Some(window.content_rect(title_bar_height));
+                    }
+                }
+                None
+            })
     }
 
     /// Constructs an autonomous [`crate::floating::FloatingWindowManager`] mirroring current floating windows.

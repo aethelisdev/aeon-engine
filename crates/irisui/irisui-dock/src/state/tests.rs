@@ -250,3 +250,48 @@ fn test_external_os_floating_window_skips_in_window_hit_test_and_clears_on_close
     state.set_floating_os_window(777, false);
     assert!(!state.is_floating_os_window(777));
 }
+
+#[test]
+fn test_external_os_floating_window_excluded_from_content_rect_and_occlusion_rects() {
+    let mut tree = DockTree::new();
+    let root = tree.create_leaf(vec!["Scene"]);
+    tree.set_root(root);
+    let mut state = DockState::new(tree);
+    let win_id = state.open_or_focus_floating_tab(
+        "Viewport",
+        "Viewport",
+        Rect::new(100.0, 80.0, 720.0, 480.0),
+    );
+    let mut rects = Vec::new();
+
+    // In-window floating host reports both content rect and occlusion rect.
+    assert!(
+        state
+            .find_floating_tab_content_rect(&"Viewport", 28.0)
+            .is_some()
+    );
+    state.sync_floating_window_rects(&mut rects);
+    assert_eq!(rects.len(), 1);
+
+    // Once promoted to an external OS window, stale dock geometry must NOT leak to main layout.
+    state.set_floating_os_window(win_id, true);
+    assert_eq!(
+        state.find_floating_tab_content_rect(&"Viewport", 28.0),
+        None
+    );
+    state.sync_floating_window_rects(&mut rects);
+    assert!(rects.is_empty());
+
+    // Docking ownership lookup still knows the tab lives in a floating window.
+    assert!(state.is_tab_in_floating_window(&"Viewport"));
+
+    // Demoting back restores in-window content rect reporting.
+    state.set_floating_os_window(win_id, false);
+    assert!(
+        state
+            .find_floating_tab_content_rect(&"Viewport", 28.0)
+            .is_some()
+    );
+    state.sync_floating_window_rects(&mut rects);
+    assert_eq!(rects.len(), 1);
+}
