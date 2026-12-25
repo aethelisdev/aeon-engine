@@ -178,3 +178,35 @@ fn test_export_project_modal_renders_when_opened() {
 
     assert!(tree.len() > 5);
 }
+
+#[test]
+fn test_export_preset_and_metadata_round_trip_and_negative_version_code() {
+    let mut state = ExportDialogState {
+        target: ExportTarget::AndroidArm64,
+        build_profile: ae_export::ExportBuildProfile::Debug,
+        clean_before_build: true,
+        app_name: "Aeon Demo".to_string(),
+        package_id: "com.aeon.demo".to_string(),
+        version_name: "2.1.0".to_string(),
+        version_code: "7".to_string(),
+        max_audio_bytes: "4096".to_string(),
+        ..Default::default()
+    };
+
+    let preset = state.to_preset().expect("valid preset");
+    let mut restored = ExportDialogState::default();
+    restored.apply_preset(&preset);
+    assert_eq!(restored.target, ExportTarget::AndroidArm64);
+    assert_eq!(restored.build_profile, ae_export::ExportBuildProfile::Debug);
+    assert!(restored.clean_before_build);
+    assert_eq!(restored.app_name, "Aeon Demo");
+    assert_eq!(restored.package_id, "com.aeon.demo");
+    assert_eq!(restored.version_name, "2.1.0");
+    assert_eq!(restored.version_code, "7");
+    assert_eq!(restored.max_audio_bytes, "4096");
+
+    state.version_code = "0".to_string();
+    assert!(state.parse_app_metadata().is_err());
+    state.version_code = "abc".to_string();
+    assert!(state.parse_app_metadata().is_err());
+}

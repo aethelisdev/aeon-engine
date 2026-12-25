@@ -216,6 +216,16 @@ pub enum EngineUiAction {
     SpawnPhase1TestSandbox,
     /// Launches standalone project export using the configured request parameters.
     StartProjectExport(ae_export::ExportRequest),
+    /// Launches standalone project export and runs the resulting desktop executable on success.
+    StartProjectExportAndRun(ae_export::ExportRequest),
+    /// Requests cancellation of the currently running background export pipeline.
+    CancelProjectExport,
+    /// Removes the target-specific `Intermediate/<profile>` cook cache directory.
+    CleanExportCache,
+    /// Persists the current Export window configuration into `export_presets.json`.
+    SaveExportPreset,
+    /// Reloads Export window configuration from `export_presets.json`.
+    LoadExportPreset,
     /// Opens a native folder picker to update the export output directory.
     PickExportOutputDir,
     /// Opens the configured export output directory in the OS file explorer.

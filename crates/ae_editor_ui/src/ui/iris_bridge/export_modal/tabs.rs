@@ -10,9 +10,10 @@ use super::styles::{
     export_label_style,
 };
 use super::types::{
-    COMPRESSION_LABELS, ExportDialogState, ExportReportSummary, ExportToolchainSnapshot,
-    TARGET_LABELS, compression_to_index, index_to_compression, index_to_target,
-    target_texture_profile_label, target_to_index, write_formatted_bytes,
+    BUILD_PROFILE_LABELS, COMPRESSION_LABELS, ExportDialogState, ExportReportSummary,
+    ExportToolchainSnapshot, TARGET_LABELS, compression_to_index, index_to_compression,
+    index_to_profile, index_to_target, profile_to_index, target_texture_profile_label,
+    target_to_index, write_formatted_bytes,
 };
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
@@ -162,6 +163,46 @@ pub(super) fn render_target_and_worlds_tab(
                 );
             });
             body.prop_checkbox("Compile Standalone Binary", &mut state.build_binary);
+            body.prop_combobox_mapped_styled(
+                "Build Profile",
+                profile_to_index(state.build_profile),
+                &BUILD_PROFILE_LABELS,
+                export_combo_layout(),
+                &mut state.build_profile,
+                index_to_profile,
+            );
+            body.when(state.target != ae_export::ExportTarget::AndroidArm64, |d| {
+                d.prop_checkbox("Run After Export", &mut state.run_after_export);
+            });
+        });
+    });
+
+    col.titled_surface_card("App Metadata (Optional Overrides)", |card| {
+        card.container_passive_named("ExportMetaBody", export_card_body_style(), |body| {
+            body.prop_text_styled(
+                "App Name",
+                &mut state.app_name,
+                Some(EXPORT_LABEL_WIDTH),
+                "From aeon_project.json",
+            );
+            body.prop_text_styled(
+                "Package ID",
+                &mut state.package_id,
+                Some(EXPORT_LABEL_WIDTH),
+                "Auto-derived (com.aeon...)",
+            );
+            body.prop_text_styled(
+                "Version Name",
+                &mut state.version_name,
+                Some(EXPORT_LABEL_WIDTH),
+                "1.0.0",
+            );
+            body.prop_text_styled(
+                "Version Code",
+                &mut state.version_code,
+                Some(EXPORT_LABEL_WIDTH),
+                "1",
+            );
         });
     });
 
@@ -207,10 +248,11 @@ pub(super) fn render_target_and_worlds_tab(
     });
 }
 
-/// Renders Tab 1: `.aepak` compression profile and all 7 [`ae_export::BuildSizeBudget`] ceilings.
+/// Renders Tab 1: `.aepak` compression profile, cache cleanup, and all 7 [`ae_export::BuildSizeBudget`] ceilings.
 pub(super) fn render_packaging_and_budget_tab(
     col: &mut UiScope<'_>,
     state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     col.section_heading(
         "Packaging & Size Budgets",
@@ -230,6 +272,13 @@ pub(super) fn render_packaging_and_budget_tab(
                 "ExportCompressionHint",
                 "LZ4 splits payloads into independent 64 KiB random-access blocks. Raw disables compression.",
             );
+            body.divider(body.theme().card_border);
+            body.container_passive_named("ExportCacheRow", export_kv_row_style(), |row| {
+                row.prop_checkbox("Clean Before Build", &mut state.clean_before_build);
+                compact_button(row, "Clean Cook Cache", "export.clean_cache", || {
+                    action_bus.emit(EngineUiAction::CleanExportCache);
+                });
+            });
         });
     });
 

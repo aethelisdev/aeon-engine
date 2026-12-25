@@ -70,6 +70,11 @@ fn emit_start_export_if_valid(
         return;
     }
     match state.build_request() {
+        Ok(req)
+            if state.run_after_export && state.target != ae_export::ExportTarget::AndroidArm64 =>
+        {
+            action_bus.emit(EngineUiAction::StartProjectExportAndRun(req));
+        }
         Ok(req) => action_bus.emit(EngineUiAction::StartProjectExport(req)),
         Err(err) => state.finish_error(&err),
     }
@@ -82,7 +87,7 @@ fn render_active_tab(
 ) {
     match state.tab {
         0 => render_target_and_worlds_tab(scroll_col, state, action_bus),
-        1 => render_packaging_and_budget_tab(scroll_col, state),
+        1 => render_packaging_and_budget_tab(scroll_col, state, action_bus),
         2 => render_toolchain_and_report_tab(scroll_col, state, action_bus),
         _ => {}
     }
@@ -125,8 +130,19 @@ fn render_export_footer(
             compact_button(left, "Open Output", "export.open_output", || {
                 action_bus.emit(EngineUiAction::OpenExportOutputDir);
             });
+            compact_button(left, "Save Preset", "export.save_preset", || {
+                action_bus.emit(EngineUiAction::SaveExportPreset);
+            });
+            compact_button(left, "Load Preset", "export.load_preset", || {
+                action_bus.emit(EngineUiAction::LoadExportPreset);
+            });
         });
         bar.container_passive_named("ExportFooterRight", export_button_group_style(), |right| {
+            right.when(state.is_running, |c| {
+                compact_button(c, "Cancel", "export.cancel", || {
+                    action_bus.emit(EngineUiAction::CancelProjectExport);
+                });
+            });
             emit_footer_button(right, "Close", "export.close", false, false, |s| {
                 on_close(s);
             });
@@ -134,6 +150,10 @@ fn render_export_footer(
                 right,
                 if state.is_running {
                     "Exporting..."
+                } else if state.run_after_export
+                    && state.target != ae_export::ExportTarget::AndroidArm64
+                {
+                    "Build & Run"
                 } else {
                     "Export Project"
                 },

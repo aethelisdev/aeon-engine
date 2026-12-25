@@ -4,8 +4,8 @@
 //! State model, formatting helpers, and budget/request builders for the `Export Project` window.
 
 use ae_export::{
-    BuildSizeBudget, BuildSizeReport, CookCompressionProfile, CookSummary, ExportOutcome,
-    ExportRequest, ExportTarget, PreflightReport,
+    BuildSizeBudget, BuildSizeReport, CookCompressionProfile, CookSummary, ExportAppMetadata,
+    ExportBuildProfile, ExportOutcome, ExportPreset, ExportRequest, ExportTarget, PreflightReport,
 };
 use irisui::prelude::*;
 use irisui::winit::{SecondaryWindowId, SecondaryWindowSpec};
@@ -41,6 +41,9 @@ pub const TARGET_LABELS: [&str; 4] = [
 
 /// Display labels matching [`CookCompressionProfile`] discriminant order.
 pub const COMPRESSION_LABELS: [&str; 2] = ["Fast LZ4 (64 KiB Blocks)", "Raw (Uncompressed)"];
+
+/// Display labels matching [`ExportBuildProfile`] discriminant order.
+pub const BUILD_PROFILE_LABELS: [&str; 2] = ["Release (Optimized)", "Debug (Fast Build)"];
 
 /// Builds the OS window creation specification for the detached `Export Project` tool window.
 #[must_use]
@@ -125,8 +128,24 @@ pub struct ExportDialogState {
     pub project_root: PathBuf,
     /// Destination directory path entered or picked by the user.
     pub output_dir: String,
-    /// Whether to compile `ae_runtime --release` alongside `game.aepak`.
+    /// Whether to compile `ae_runtime` alongside `game.aepak`.
     pub build_binary: bool,
+    /// Cargo compilation profile (`Release` or `Debug`).
+    pub build_profile: ExportBuildProfile,
+    /// Whether to delete `Intermediate/<target>` cook cache before packing.
+    pub clean_before_build: bool,
+    /// When `true`, launches the staged desktop binary automatically after export finishes.
+    pub run_after_export: bool,
+    /// Optional app display name override (blank uses `aeon_project.json`).
+    pub app_name: String,
+    /// Optional reverse-DNS package/bundle ID override.
+    pub package_id: String,
+    /// Optional human-readable version string (`versionName`).
+    pub version_name: String,
+    /// Optional positive integer version code (`versionCode`).
+    pub version_code: String,
+    /// Tracks whether `export_presets.json` has been auto-loaded once for this session.
+    pub preset_autoloaded: bool,
     /// Optional total `.aepak` ceiling in bytes (blank disables limit).
     pub max_total_pak_bytes: String,
     /// Optional cooked texture payload ceiling in bytes (blank disables limit).
@@ -168,6 +187,14 @@ impl Default for ExportDialogState {
             project_root: PathBuf::from("."),
             output_dir: "dist_export/standalone".to_string(),
             build_binary: true,
+            build_profile: ExportBuildProfile::Release,
+            clean_before_build: false,
+            run_after_export: false,
+            app_name: String::new(),
+            package_id: String::new(),
+            version_name: String::new(),
+            version_code: String::new(),
+            preset_autoloaded: false,
             max_total_pak_bytes: String::new(),
             max_texture_bytes: String::new(),
             max_ui_atlas_bytes: String::new(),
@@ -250,7 +277,71 @@ impl ExportDialogState {
             build_binary: self.build_binary,
             workspace_root: None,
             budget: self.parse_budget()?,
+            build_profile: self.build_profile,
+            clean_before_build: self.clean_before_build,
+            app_metadata: self.parse_app_metadata()?,
         })
+    }
+
+    /// Parses optional app identity override fields into [`ExportAppMetadata`].
+    pub fn parse_app_metadata(&self) -> Result<ExportAppMetadata, String> {
+        Ok(ExportAppMetadata {
+            app_name: self.app_name.trim().to_string(),
+            package_id: self.package_id.trim().to_string(),
+            version_name: self.version_name.trim().to_string(),
+            version_code: parse_optional_positive_u32("Version Code", &self.version_code)?,
+        })
+    }
+
+    /// Builds a serializable [`ExportPreset`] snapshot from current UI state.
+    pub fn to_preset(&self) -> Result<ExportPreset, String> {
+        Ok(ExportPreset {
+            target: self.target,
+            compression: self.compression,
+            output_dir: PathBuf::from(self.output_dir.trim()),
+            build_binary: self.build_binary,
+            build_profile: self.build_profile,
+            clean_before_build: self.clean_before_build,
+            selected_worlds: self.selected_world_paths(),
+            budget: self.parse_budget()?,
+            app_metadata: self.parse_app_metadata()?,
+        })
+    }
+
+    /// Applies a loaded [`ExportPreset`] into UI state and schedules a preflight refresh.
+    pub fn apply_preset(&mut self, preset: &ExportPreset) {
+        self.target = preset.target;
+        self.compression = preset.compression;
+        self.output_dir = preset.output_dir.to_string_lossy().into_owned();
+        self.build_binary = preset.build_binary;
+        self.build_profile = preset.build_profile;
+        self.clean_before_build = preset.clean_before_build;
+        self.app_name.clone_from(&preset.app_metadata.app_name);
+        self.package_id.clone_from(&preset.app_metadata.package_id);
+        self.version_name
+            .clone_from(&preset.app_metadata.version_name);
+        self.version_code = preset
+            .app_metadata
+            .version_code
+            .map_or_else(String::new, |v| v.to_string());
+        self.clear_budgets();
+        preset.budget.into_iter().for_each(|budget| {
+            set_opt_u64(&mut self.max_total_pak_bytes, budget.max_total_pak_bytes);
+            set_opt_u64(&mut self.max_texture_bytes, budget.max_texture_bytes);
+            set_opt_u64(&mut self.max_ui_atlas_bytes, budget.max_ui_atlas_bytes);
+            set_opt_u64(&mut self.max_hit_mask_bytes, budget.max_hit_mask_bytes);
+            set_opt_u64(&mut self.max_audio_bytes, budget.max_audio_bytes);
+            set_opt_u64(&mut self.max_mesh_bytes, budget.max_mesh_bytes);
+            set_opt_u64(
+                &mut self.max_single_asset_bytes,
+                budget.max_single_asset_bytes,
+            );
+        });
+        for w in &mut self.available_worlds {
+            w.selected = preset.selected_worlds.contains(&w.path) || w.is_entry;
+        }
+        self.needs_env_refresh = true;
+        self.needs_window_redraw = true;
     }
 
     /// Marks project export active for `output_dir` and resets normalized progress.
@@ -325,6 +416,32 @@ impl ExportDialogState {
     }
 }
 
+/// Converts an [`ExportBuildProfile`] into its combobox index.
+#[must_use]
+pub const fn profile_to_index(profile: ExportBuildProfile) -> usize {
+    match profile {
+        ExportBuildProfile::Release => 0,
+        ExportBuildProfile::Debug => 1,
+    }
+}
+
+/// Converts a combobox index into its [`ExportBuildProfile`].
+#[must_use]
+pub const fn index_to_profile(idx: usize) -> ExportBuildProfile {
+    match idx {
+        1 => ExportBuildProfile::Debug,
+        _ => ExportBuildProfile::Release,
+    }
+}
+
+fn set_opt_u64(dst: &mut String, val: Option<u64>) {
+    dst.clear();
+    val.into_iter().for_each(|v| {
+        use core::fmt::Write as _;
+        write!(dst, "{v}").unwrap_or(());
+    });
+}
+
 /// Converts an [`ExportTarget`] into its combobox index.
 #[must_use]
 pub const fn target_to_index(target: ExportTarget) -> usize {
@@ -386,6 +503,18 @@ pub fn write_formatted_bytes(out: &mut StackString<64>, bytes: u64) {
     } else {
         write!(out, "{bytes} B").unwrap_or(());
     }
+}
+
+fn parse_optional_positive_u32(label: &str, raw: &str) -> Result<Option<u32>, String> {
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    raw.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|&v| v > 0)
+        .map(Some)
+        .ok_or_else(|| format!("Invalid positive {label}: '{}'", raw.trim()))
 }
 
 fn parse_optional_budget_field(label: &str, raw: &str) -> Result<Option<u64>, String> {
