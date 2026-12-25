@@ -76,6 +76,11 @@ fn gallery_widgets_handle_clamping_culling_and_invalid_inputs() {
 #[test]
 fn gallery_showcase_renders_deterministically_through_unified_ui_renderer() {
     let Some(gpu) = try_create_headless_gpu() else {
+        let msg = "SKIPPED gallery_showcase_renders_deterministically_through_unified_ui_renderer: no headless wgpu adapter available";
+        if std::env::var("REQUIRE_GPU_GOLDEN").is_ok_and(|v| v == "1") {
+            panic!("{msg}");
+        }
+        log::warn!("{msg}");
         return;
     };
     let w = GALLERY_CANVAS_SIZE[0] as u32;
