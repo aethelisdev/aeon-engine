@@ -55,10 +55,10 @@ pub use live_debugger::{
     format_dirty_reason, format_event_phase, format_reject_reason, format_style_origin_summary,
 };
 pub use runtime_ui::{
-    OverlayRenderConfig, OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction,
-    RuntimeUiInputState, RuntimeUiRenderTarget, UnifiedRuntimeUiPass, default_ui_widget_registry,
-    default_ui_widget_registry_arc, is_canvas_group_chain_interactable, ui_hdr_for_format,
-    ui_quality_tier_from_render_flags, world_has_ui_canvas,
+    LIVE_VIEWPORT_SURFACE_ID, OverlayRenderConfig, OverlayTouchPhase, RuntimeHudOverlay,
+    RuntimePauseAction, RuntimeUiInputState, RuntimeUiRenderTarget, UnifiedRuntimeUiPass,
+    default_ui_widget_registry, default_ui_widget_registry_arc, is_canvas_group_chain_interactable,
+    ui_hdr_for_format, ui_quality_tier_from_render_flags, world_has_ui_canvas,
 };
 pub use runtime_ui_anchors::register_ui_extension_components;
 pub use unified_renderer::{

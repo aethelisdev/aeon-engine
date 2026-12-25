@@ -8,6 +8,7 @@
 
 use crate::accesskit_bridge::UiAccessKitBridge;
 use crate::live_debugger::UiDebuggerState;
+use crate::runtime_ui::external_surfaces::ExternalSurfaceHost;
 use crate::runtime_ui_debug::{
     AccessibilitySyncEnv, collect_sorted_canvases, finalize_render_stats,
     record_canvas_frame_stats, resolve_canvas_dir, sanitize_dpi_scale, solve_canvas_with_profile,
@@ -102,9 +103,10 @@ pub struct UnifiedRuntimeUiPass {
     last_a11y_update: Option<accesskit::TreeUpdate>,
     pub(crate) input_state: RuntimeUiInputState,
     stream_scratch: RuntimeDrawStreamScratch,
-    snapshot: UiFrameSnapshot,
+    pub(crate) snapshot: UiFrameSnapshot,
     pub(crate) canvas_order: Vec<(i32, u64, Entity, UiCanvas)>,
     particle_pools: BTreeMap<Entity, UiParticlePool>,
+    pub(crate) external_surfaces: ExternalSurfaceHost,
     last_step_instant: Option<Instant>,
     last_report: Option<UiRenderReport>,
     pub(crate) dirty_tracker: UiDirtyTracker,
@@ -139,6 +141,7 @@ impl UnifiedRuntimeUiPass {
             snapshot: UiFrameSnapshot::new(),
             canvas_order: Vec::new(),
             particle_pools: BTreeMap::new(),
+            external_surfaces: ExternalSurfaceHost::new(),
             last_step_instant: None,
             last_report: None,
             dirty_tracker: UiDirtyTracker::new(),
@@ -638,6 +641,8 @@ impl UnifiedRuntimeUiPass {
 
         collect_sorted_canvases(world, &mut self.canvas_order);
         if self.canvas_order.is_empty() {
+            self.external_surfaces
+                .release_if_unused(device, &mut self.renderer, world);
             return Ok(None);
         }
 
@@ -756,11 +761,10 @@ impl UnifiedRuntimeUiPass {
             .retain(|ent, _| world.contains(*ent) && world.has::<UiParticleEmitter>(*ent));
         self.live_region_nodes.retain(|ent, _| world.contains(*ent));
 
-        if self.snapshot.canvases().is_empty() {
+        if !self.sync_frame_surfaces(device, encoder, world, &target) {
             self.dirty_tracker.clear_records_only();
             return Ok(None);
         }
-
         let report = self.renderer.prepare_and_render(
             device,
             queue,

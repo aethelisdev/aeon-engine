@@ -224,6 +224,11 @@ impl UnifiedUiRenderer {
         &self.textures
     }
 
+    /// Scans OS system font directories into the glyph cache for missing-glyph fallback.
+    pub fn load_system_fonts(&mut self) -> usize {
+        self.glyph_cache.load_system_fonts()
+    }
+
     /// Registers or replaces an existing external GPU texture view under `external_id`.
     pub fn register_texture_view(
         &mut self,

@@ -6,6 +6,7 @@
 
 pub(crate) mod anchors;
 pub(crate) mod debug;
+pub mod external_surfaces;
 pub mod input;
 #[cfg(test)]
 mod input_tests;
@@ -13,6 +14,7 @@ pub mod overlay;
 pub mod pass;
 pub mod stream_ctx;
 
+pub use external_surfaces::LIVE_VIEWPORT_SURFACE_ID;
 pub use input::RuntimeUiInputState;
 pub use overlay::{OverlayRenderConfig, OverlayTouchPhase, RuntimeHudOverlay, RuntimePauseAction};
 pub use pass::{

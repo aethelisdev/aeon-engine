@@ -18,6 +18,27 @@ const BUNDLED_SANS_FONT: &[u8] =
     include_bytes!("../../../../../irisui/irisui-text/assets/fonts/NotoSans-Regular.ttf");
 const MAX_MEASURE_CACHE_ENTRIES: usize = 512;
 
+/// Loads OS system fonts into `db` for missing-glyph fallback after bundled faces.
+///
+/// Returns the number of newly registered faces; safely returns `0` when no OS fonts exist.
+pub fn load_system_fonts_into_db(db: &mut fontdb::Database) -> usize {
+    let before = db.faces().count();
+    db.load_system_fonts();
+    db.faces().count().saturating_sub(before)
+}
+
+/// Scans an explicit directory into `db`, returning the number of newly loaded font faces.
+///
+/// Missing or non-directory paths safely return `0` without disturbing existing bundled faces.
+pub fn load_fonts_from_dir(db: &mut fontdb::Database, dir: &std::path::Path) -> usize {
+    if !dir.is_dir() {
+        return 0;
+    }
+    let before = db.faces().count();
+    db.load_fonts_dir(dir);
+    db.faces().count().saturating_sub(before)
+}
+
 /// Creates a `cosmic_text::FontSystem` seeded with the bundled sans-serif font bytes.
 ///
 /// Shared SSOT between [`CosmicTextMeasurer`] and [`crate::unified_renderer::glyph_cache::UiGlyphAtlasCache`].
@@ -77,6 +98,18 @@ impl CosmicTextMeasurer {
                 default_weight: Weight::NORMAL,
             }),
         }
+    }
+
+    /// Scans OS font directories into the underlying `fontdb` database for missing-glyph fallback.
+    pub fn load_system_fonts(&self) -> usize {
+        let Ok(mut state) = self.inner.lock() else {
+            return 0;
+        };
+        let added = load_system_fonts_into_db(state.font_system.db_mut());
+        if added > 0 {
+            state.cache.clear();
+        }
+        added
     }
 
     /// Loads additional TTF/OTF bytes and optionally registers the typeface family under `font_id`.
@@ -397,5 +430,38 @@ mod tests {
         let spaced_words =
             measurer.measure_text(&UiTextMeasureRequest::new("one two three", 20.0, None));
         assert!((spaced_words.width - (base_words.width + 20.0)).abs() < 1e-2);
+    }
+
+    #[test]
+    fn load_fonts_from_dir_rejects_missing_and_file_paths_safely() {
+        let mut db = fontdb::Database::new();
+        db.load_font_source(fontdb::Source::Binary(Arc::new(BUNDLED_SANS_FONT)));
+        let bundled_faces = db.faces().count();
+        assert!(bundled_faces >= 1);
+
+        let missing = std::path::Path::new("/nonexistent_aeon_font_dir_9f8e7d6c");
+        assert_eq!(load_fonts_from_dir(&mut db, missing), 0);
+        let not_a_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert_eq!(load_fonts_from_dir(&mut db, &not_a_dir), 0);
+        assert_eq!(db.faces().count(), bundled_faces);
+    }
+
+    #[test]
+    fn load_system_fonts_preserves_bundled_shaping_and_fallback_db() {
+        let mut db = fontdb::Database::new();
+        db.load_font_source(fontdb::Source::Binary(Arc::new(BUNDLED_SANS_FONT)));
+        let bundled_faces = db.faces().count();
+        let added = load_system_fonts_into_db(&mut db);
+        assert_eq!(db.faces().count(), bundled_faces + added);
+
+        let measurer = CosmicTextMeasurer::new();
+        let before = measurer.measure_text(&UiTextMeasureRequest::new("Aeon 123", 16.0, None));
+        let _ = measurer.load_system_fonts();
+        let after = measurer.measure_text(&UiTextMeasureRequest::new("Aeon 123", 16.0, None));
+        assert!(after.width > 0.0 && after.width.is_finite());
+        assert!(
+            (after.width - before.width).abs() < 1e-2,
+            "bundled ASCII face must remain active (before={before:?}, after={after:?})"
+        );
     }
 }

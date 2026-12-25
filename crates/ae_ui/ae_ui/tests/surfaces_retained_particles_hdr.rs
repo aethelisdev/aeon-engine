@@ -529,3 +529,251 @@ fn exit_gate_hdr_scrgb_paper_white_wide_gamut_and_pq_output() {
     );
     assert!((pq[0] - 0.5807).abs() < 0.01, "pq={pq:?}");
 }
+
+fn create_split_green_red_target(
+    gpu: &HeadlessGpu,
+    width: u32,
+    height: u32,
+    green_height: u32,
+) -> OffscreenTarget {
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ae_ui_split_target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut rows = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        let px: [u8; 4] = if y < green_height {
+            [0, 255, 0, 255]
+        } else {
+            [255, 0, 0, 255]
+        };
+        for _ in 0..width {
+            rows.extend_from_slice(&px);
+        }
+    }
+    gpu.queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &rows,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    OffscreenTarget {
+        texture,
+        view,
+        width,
+        height,
+    }
+}
+
+#[test]
+fn live_viewport_external_surface_registers_resizes_and_unregisters() {
+    let Some(gpu) = try_create_headless_gpu() else {
+        return;
+    };
+    let mut pass = ae_ui::UnifiedRuntimeUiPass::new(&gpu.device, &gpu.queue);
+    let live_id = ae_ui::LIVE_VIEWPORT_SURFACE_ID;
+    assert_eq!(pass.external_surface_mirror_extent(live_id), None);
+
+    let spawn_live_surface = |world: &mut World, extent: [u32; 2]| {
+        let canvas = world.spawn((UiCanvas::default(),));
+        let surface = world.spawn((
+            Parent(canvas),
+            UiElement {
+                anchor_min: [0.0, 0.0],
+                anchor_max: [0.5, 0.5],
+                ..Default::default()
+            },
+            UiRenderTargetSurface {
+                texture_id: live_id,
+                source_extent: extent,
+                fit_mode: UiSurfaceFitMode::Stretch,
+                ..Default::default()
+            },
+        ));
+        (canvas, surface)
+    };
+
+    // 1. Register + copy-before-UI-pass pixel readback on 32x32 target (top half green, bottom red).
+    let mut world = World::new();
+    let (canvas_ent, surface_ent) = spawn_live_surface(&mut world, [32, 32]);
+    let target_32 = create_split_green_red_target(&gpu, 32, 32, 16);
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let report = pass
+        .render_world(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc,
+            &world,
+            ae_ui::RuntimeUiRenderTarget {
+                color_view: &target_32.view,
+                color_texture: Some(&target_32.texture),
+                color_format: wgpu::TextureFormat::Rgba8Unorm,
+                depth_view: None,
+                target_size: [32, 32],
+                logical_size: [32.0, 32.0],
+                scale_factor: 1.0,
+                quality_tier: UiQualityTier::High,
+                hdr: UiHdrConfig::default(),
+            },
+        )
+        .expect("live mirror render pass succeeds");
+    gpu.queue.submit(Some(enc.finish()));
+    assert!(report.is_some());
+    assert_eq!(pass.external_surface_mirror_extent(live_id), Some([32, 32]));
+    let pixels = target_32.read_pixels(&gpu.device, &gpu.queue);
+    // Pixel (8, 12) lies on the green half of the target, inside the bottom half of the
+    // 16x16 widget sampling the full mirror, so it must now be red (copied before UI pass).
+    let sampled = pixel_at(&pixels, 32, 8, 12);
+    assert!(
+        sampled[0] > 200 && sampled[1] < 40,
+        "expected copied bottom-half red at (8,12), got {sampled:?}"
+    );
+
+    // 2. Resize target to 48x24 recreates mirror extent cleanly and samples resized pixels.
+    let target_48x24 = create_split_green_red_target(&gpu, 48, 24, 12);
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    pass.render_world(
+        &gpu.device,
+        &gpu.queue,
+        &mut enc,
+        &world,
+        ae_ui::RuntimeUiRenderTarget {
+            color_view: &target_48x24.view,
+            color_texture: Some(&target_48x24.texture),
+            color_format: wgpu::TextureFormat::Rgba8Unorm,
+            depth_view: None,
+            target_size: [48, 24],
+            logical_size: [48.0, 24.0],
+            scale_factor: 1.0,
+            quality_tier: UiQualityTier::High,
+            hdr: UiHdrConfig::default(),
+        },
+    )
+    .expect("resized live mirror render succeeds");
+    gpu.queue.submit(Some(enc.finish()));
+    assert_eq!(pass.external_surface_mirror_extent(live_id), Some([48, 24]));
+    let resized_pixels = target_48x24.read_pixels(&gpu.device, &gpu.queue);
+    let resized_sampled = pixel_at(&resized_pixels, 48, 8, 9);
+    assert!(
+        resized_sampled[0] > 200 && resized_sampled[1] < 40,
+        "expected resized copied bottom-half red at (8,9), got {resized_sampled:?}"
+    );
+
+    // 3. Explicit custom external ID stays intact when live mirror entity is despawned.
+    let custom_id = ExternalTextureId(0xDEAD_BEEF);
+    let (_custom_tex, custom_view) =
+        create_solid_rgba_view(&gpu.device, &gpu.queue, [0, 0, 255, 255], [0, 0, 255, 255]);
+    pass.register_external_surface(&gpu.device, custom_id, &custom_view, [2, 2]);
+    let _ = world.despawn(surface_ent);
+    let _ = world.despawn(canvas_ent);
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let _ = pass.render_world(
+        &gpu.device,
+        &gpu.queue,
+        &mut enc,
+        &world,
+        ae_ui::RuntimeUiRenderTarget {
+            color_view: &target_48x24.view,
+            color_texture: Some(&target_48x24.texture),
+            color_format: wgpu::TextureFormat::Rgba8Unorm,
+            depth_view: None,
+            target_size: [48, 24],
+            logical_size: [48.0, 24.0],
+            scale_factor: 1.0,
+            quality_tier: UiQualityTier::High,
+            hdr: UiHdrConfig::default(),
+        },
+    );
+    gpu.queue.submit(Some(enc.finish()));
+    assert_eq!(pass.external_surface_mirror_extent(live_id), None);
+    assert!(pass.unregister_external_surface(&gpu.device, custom_id));
+    assert!(!pass.unregister_external_surface(&gpu.device, custom_id));
+
+    // 4. Negative boundary: active surface with 0x0 target_size skips allocation safely.
+    let (canvas_ent, surface_ent) = spawn_live_surface(&mut world, [0, 0]);
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let _ = pass.render_world(
+        &gpu.device,
+        &gpu.queue,
+        &mut enc,
+        &world,
+        ae_ui::RuntimeUiRenderTarget {
+            color_view: &target_32.view,
+            color_texture: Some(&target_32.texture),
+            color_format: wgpu::TextureFormat::Rgba8Unorm,
+            depth_view: None,
+            target_size: [0, 0],
+            logical_size: [0.0, 0.0],
+            scale_factor: 1.0,
+            quality_tier: UiQualityTier::High,
+            hdr: UiHdrConfig::default(),
+        },
+    );
+    gpu.queue.submit(Some(enc.finish()));
+    assert_eq!(pass.external_surface_mirror_extent(live_id), None);
+    let _ = world.despawn(surface_ent);
+    let _ = world.despawn(canvas_ent);
+
+    // 5. clear_external_surfaces drops both live mirror and explicit custom registrations.
+    let _ = spawn_live_surface(&mut world, [32, 32]);
+    let mut enc = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let _ = pass.render_world(
+        &gpu.device,
+        &gpu.queue,
+        &mut enc,
+        &world,
+        ae_ui::RuntimeUiRenderTarget {
+            color_view: &target_32.view,
+            color_texture: Some(&target_32.texture),
+            color_format: wgpu::TextureFormat::Rgba8Unorm,
+            depth_view: None,
+            target_size: [32, 32],
+            logical_size: [32.0, 32.0],
+            scale_factor: 1.0,
+            quality_tier: UiQualityTier::High,
+            hdr: UiHdrConfig::default(),
+        },
+    );
+    gpu.queue.submit(Some(enc.finish()));
+    pass.register_external_surface(&gpu.device, custom_id, &custom_view, [2, 2]);
+    assert_eq!(pass.external_surface_mirror_extent(live_id), Some([32, 32]));
+    pass.clear_external_surfaces(&gpu.device);
+    assert_eq!(pass.external_surface_mirror_extent(live_id), None);
+    assert!(!pass.unregister_external_surface(&gpu.device, custom_id));
+}

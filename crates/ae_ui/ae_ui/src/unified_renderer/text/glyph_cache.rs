@@ -232,6 +232,17 @@ impl UiGlyphAtlasCache {
         self.layout_cache.clear();
     }
 
+    /// Scans OS system font directories for missing-glyph fallback after bundled faces.
+    pub fn load_system_fonts(&mut self) -> usize {
+        let added = crate::unified_renderer::text_measurer::load_system_fonts_into_db(
+            self.raster.font_system.db_mut(),
+        );
+        if added > 0 {
+            self.layout_cache.clear();
+        }
+        added
+    }
+
     /// Loads TrueType/OpenType font bytes and binds the newly registered typeface family name to
     /// `font_id` so `UiDyslexiaFontProfile::preferred_font_id` and `UiText::font_id` can select it.
     pub fn load_font_bytes_with_id(&mut self, font_id: u64, bytes: Vec<u8>) -> Option<String> {
