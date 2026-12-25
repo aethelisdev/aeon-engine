@@ -10,6 +10,7 @@ pub mod cooker;
 pub mod dependency_graph;
 pub mod error;
 pub mod pipeline;
+pub mod preset;
 pub mod targets;
 pub mod ui_bake;
 pub mod ui_font_subset;
@@ -24,6 +25,11 @@ pub use dependency_graph::{
 pub use error::{ExportError, ExportResult};
 pub use pipeline::{
     ExportOutcome, ExportPipelineEvent, ExportProgress, ExportRequest, ExportStage,
-    run_export_pipeline, spawn_export_pipeline,
+    run_export_pipeline, run_export_pipeline_cancellable, spawn_export_pipeline,
+    spawn_export_pipeline_cancellable,
+};
+pub use preset::{
+    EXPORT_PRESETS_FILENAME, ExportAppMetadata, ExportBuildProfile, ExportPreset,
+    clean_intermediate_cache, load_export_preset, save_export_preset,
 };
 pub use targets::{ExportTarget, PreflightReport, preflight_check};

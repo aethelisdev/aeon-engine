@@ -20,6 +20,7 @@ pub fn stage_linux_bundle(
     output_dir: &Path,
     pak_path: &Path,
     build_binary: bool,
+    profile: crate::preset::ExportBuildProfile,
 ) -> ExportResult<Option<PathBuf>> {
     std::fs::create_dir_all(output_dir)?;
 
@@ -45,7 +46,7 @@ pub fn stage_linux_bundle(
         return Ok(None);
     }
 
-    let built = build_runtime_binary(workspace_root, ExportTarget::LinuxX86_64)?;
+    let built = build_runtime_binary(workspace_root, ExportTarget::LinuxX86_64, profile)?;
     let dest_bin = output_dir.join(ExportTarget::LinuxX86_64.binary_filename());
     std::fs::copy(built, &dest_bin)?;
     #[cfg(unix)]

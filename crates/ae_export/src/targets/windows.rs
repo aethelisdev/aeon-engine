@@ -21,6 +21,7 @@ pub fn stage_windows_bundle(
     pak_path: &Path,
     target: ExportTarget,
     build_binary: bool,
+    profile: crate::preset::ExportBuildProfile,
 ) -> ExportResult<Option<PathBuf>> {
     std::fs::create_dir_all(output_dir)?;
 
@@ -39,7 +40,7 @@ pub fn stage_windows_bundle(
         return Ok(None);
     }
 
-    let built = build_runtime_binary(workspace_root, target)?;
+    let built = build_runtime_binary(workspace_root, target, profile)?;
     let dest_bin = output_dir.join(target.binary_filename());
     std::fs::copy(built, &dest_bin)?;
     Ok(Some(dest_bin))

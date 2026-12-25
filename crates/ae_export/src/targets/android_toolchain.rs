@@ -102,11 +102,14 @@ pub fn detect_compile_sdk_version(sdk_root: Option<&Path>) -> u32 {
 ///
 /// # Errors
 /// Returns [`ExportError`] if Cargo/NDK compilation is needed and fails or produces no `.so`.
-pub fn resolve_or_build_android_so(workspace_root: &Path) -> ExportResult<(PathBuf, bool)> {
+pub fn resolve_or_build_android_so(
+    workspace_root: &Path,
+    profile: crate::preset::ExportBuildProfile,
+) -> ExportResult<(PathBuf, bool)> {
     let target_so = workspace_root
         .join("target")
         .join(ExportTarget::AndroidArm64.cargo_triple())
-        .join("release")
+        .join(profile.target_subdir())
         .join(ExportTarget::AndroidArm64.binary_filename());
 
     if workspace_root.join("Cargo.toml").is_file() {
@@ -119,7 +122,7 @@ pub fn resolve_or_build_android_so(workspace_root: &Path) -> ExportResult<(PathB
             return Ok((target_so, true));
         }
 
-        let compiled = build_runtime_binary(workspace_root, ExportTarget::AndroidArm64)?;
+        let compiled = build_runtime_binary(workspace_root, ExportTarget::AndroidArm64, profile)?;
         mirror_prebuilt_template(&compiled);
         return Ok((compiled, false));
     }

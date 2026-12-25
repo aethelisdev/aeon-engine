@@ -167,31 +167,30 @@ fn command_succeeds(program: &str, args: &[&str]) -> bool {
 /// Enforces Android ARM64 builds strictly against `ae_runtime_android` (`backend-wasmi`-only
 /// runtime profile without Cranelift/Wasmtime or live file watcher dependencies).
 #[must_use]
-pub fn runtime_cargo_build_args(target: ExportTarget, triple: &str) -> [&str; 7] {
+pub fn runtime_cargo_build_args(
+    target: ExportTarget,
+    triple: &str,
+    profile: crate::preset::ExportBuildProfile,
+) -> Vec<&str> {
     let package_name = if target == ExportTarget::AndroidArm64 {
         "ae_runtime_android"
     } else {
         "ae_runtime"
     };
-    [
-        "build",
-        "--release",
-        "-p",
-        package_name,
-        "--target",
-        triple,
-        "--locked",
-    ]
+    let mut args = vec!["build"];
+    if matches!(profile, crate::preset::ExportBuildProfile::Release) {
+        args.push("--release");
+    }
+    args.extend(["-p", package_name, "--target", triple, "--locked"]);
+    args
 }
 
-/// Invokes `cargo build --release -p <runtime_pkg> --target <triple>` inside `workspace_root`
-/// (injecting NDK toolchain variables for Android) and returns the built binary path.
-///
-/// # Errors
-/// Returns [`ExportError::ToolchainMissing`] or [`ExportError::CargoBuildFailed`] on build errors.
+/// Invokes `cargo build` for `<runtime_pkg>` inside `workspace_root` (injecting NDK toolchain
+/// variables for Android) and returns the built binary path.
 pub(crate) fn build_runtime_binary(
     workspace_root: &Path,
     target: ExportTarget,
+    profile: crate::preset::ExportBuildProfile,
 ) -> ExportResult<PathBuf> {
     let report = preflight_check(target);
     if !report.is_ready() {
@@ -201,11 +200,15 @@ pub(crate) fn build_runtime_binary(
     }
 
     let triple = target.cargo_triple();
-    let args = runtime_cargo_build_args(target, triple);
-    let package_name = args[3];
+    let args = runtime_cargo_build_args(target, triple, profile);
+    let package_name = if target == ExportTarget::AndroidArm64 {
+        "ae_runtime_android"
+    } else {
+        "ae_runtime"
+    };
 
     let mut cmd = Command::new("cargo");
-    cmd.current_dir(workspace_root).args(args);
+    cmd.current_dir(workspace_root).args(&args);
 
     if target == ExportTarget::AndroidArm64 {
         let android_tools = android_toolchain::detect_android_toolchain();
@@ -225,14 +228,15 @@ pub(crate) fn build_runtime_binary(
 
     if !status.success() {
         return Err(ExportError::CargoBuildFailed(format!(
-            "cargo build --release -p {package_name} --target {triple} exited with {status}"
+            "cargo build ({}) -p {package_name} --target {triple} exited with {status}",
+            profile.display_name()
         )));
     }
 
     let built_bin = workspace_root
         .join("target")
         .join(triple)
-        .join("release")
+        .join(profile.target_subdir())
         .join(target.binary_filename());
     if !built_bin.is_file() {
         return Err(ExportError::CargoBuildFailed(format!(
@@ -253,14 +257,18 @@ mod tests {
         let args = runtime_cargo_build_args(
             ExportTarget::AndroidArm64,
             ExportTarget::AndroidArm64.cargo_triple(),
+            crate::preset::ExportBuildProfile::Release,
         );
-        assert_eq!(args[3], "ae_runtime_android");
+        assert!(args.contains(&"ae_runtime_android"));
+        assert!(args.contains(&"--release"));
         assert!(!args.iter().any(|a| a.contains("wasmtime")));
 
-        let linux_args = runtime_cargo_build_args(
+        let linux_dbg = runtime_cargo_build_args(
             ExportTarget::LinuxX86_64,
             ExportTarget::LinuxX86_64.cargo_triple(),
+            crate::preset::ExportBuildProfile::Debug,
         );
-        assert_eq!(linux_args[3], "ae_runtime");
+        assert!(linux_dbg.contains(&"ae_runtime"));
+        assert!(!linux_dbg.contains(&"--release"));
     }
 }

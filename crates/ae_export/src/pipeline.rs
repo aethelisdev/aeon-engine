@@ -76,6 +76,12 @@ pub struct ExportRequest {
     pub workspace_root: Option<PathBuf>,
     /// Optional build size budget policy failing the export if `game.aepak` exceeds limits.
     pub budget: Option<BuildSizeBudget>,
+    /// Cargo compilation profile used when `build_binary` is `true`.
+    pub build_profile: crate::preset::ExportBuildProfile,
+    /// When `true`, purges target `Intermediate/<profile>` cook cache before packing.
+    pub clean_before_build: bool,
+    /// Optional app identity overrides (blank fields fall back to `aeon_project.json`).
+    pub app_metadata: crate::preset::ExportAppMetadata,
 }
 
 /// Final artifact summary produced by a successful [`run_export_pipeline`] execution.
@@ -102,13 +108,36 @@ pub struct ExportOutcome {
 /// scanning, asset cooking, runtime compilation, or output verification fail.
 pub fn run_export_pipeline(
     req: &ExportRequest,
+    progress_cb: impl FnMut(ExportProgress),
+) -> ExportResult<ExportOutcome> {
+    let never = std::sync::atomic::AtomicBool::new(false);
+    run_export_pipeline_cancellable(req, &never, progress_cb)
+}
+
+/// Executes the full export pipeline synchronously, aborting cleanly with [`ExportError::Cancelled`]
+/// whenever `cancel` flips to `true` between pipeline stages.
+pub fn run_export_pipeline_cancellable(
+    req: &ExportRequest,
+    cancel: &std::sync::atomic::AtomicBool,
     mut progress_cb: impl FnMut(ExportProgress),
 ) -> ExportResult<ExportOutcome> {
+    let check_cancel = || {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            Err(ExportError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    check_cancel()?;
     progress_cb(ExportProgress {
         stage: ExportStage::Preflight,
         fraction: 0.05,
         message: format!("Checking toolchain for {}...", req.target.display_name()),
     });
+
+    if req.clean_before_build {
+        let _ = crate::preset::clean_intermediate_cache(&req.project_root, req.target)?;
+    }
 
     if req.build_binary {
         let report = preflight_check(req.target);
@@ -119,6 +148,7 @@ pub fn run_export_pipeline(
         }
     }
 
+    check_cancel()?;
     progress_cb(ExportProgress {
         stage: ExportStage::ScanningDependencies,
         fraction: 0.12,
@@ -126,6 +156,7 @@ pub fn run_export_pipeline(
     });
     let graph = collect_project_dependencies(&req.project_root, &req.selected_worlds)?;
 
+    check_cancel()?;
     std::fs::create_dir_all(&req.output_dir)?;
     let pak_path = req.output_dir.join("game.aepak");
     let summary = cook_and_pack_project(
@@ -143,12 +174,14 @@ pub fn run_export_pipeline(
         },
     )?;
 
+    check_cancel()?;
     if req.build_binary {
         progress_cb(ExportProgress {
             stage: ExportStage::CompilingRuntime,
             fraction: 0.65,
             message: format!(
-                "Compiling ae_runtime (--release --target {})...",
+                "Compiling ae_runtime ({}, --target {})...",
+                req.build_profile.display_name(),
                 req.target.cargo_triple()
             ),
         });
@@ -159,15 +192,20 @@ pub fn run_export_pipeline(
 
     let mut extra_warnings = Vec::new();
     let executable_path = match req.target {
-        ExportTarget::LinuxX86_64 => {
-            stage_linux_bundle(workspace_root, &req.output_dir, &pak_path, req.build_binary)?
-        }
+        ExportTarget::LinuxX86_64 => stage_linux_bundle(
+            workspace_root,
+            &req.output_dir,
+            &pak_path,
+            req.build_binary,
+            req.build_profile,
+        )?,
         ExportTarget::WindowsX86_64Gnu | ExportTarget::WindowsX86_64Msvc => stage_windows_bundle(
             workspace_root,
             &req.output_dir,
             &pak_path,
             req.target,
             req.build_binary,
+            req.build_profile,
         )?,
         ExportTarget::AndroidArm64 => {
             let android_outcome = stage_android_bundle(&AndroidBundleRequest {
@@ -177,11 +215,15 @@ pub fn run_export_pipeline(
                 output_dir: &req.output_dir,
                 pak_path: &pak_path,
                 build_binary: req.build_binary,
+                build_profile: req.build_profile,
+                app_metadata: &req.app_metadata,
             })?;
             extra_warnings.extend(android_outcome.warnings);
             android_outcome.primary_artifact
         }
     };
+
+    check_cancel()?;
 
     progress_cb(ExportProgress {
         stage: ExportStage::StagingOutput,
@@ -239,9 +281,20 @@ fn resolve_workspace_root(explicit: Option<&Path>) -> PathBuf {
 /// updates over a non-blocking `mpsc::Receiver`.
 #[must_use]
 pub fn spawn_export_pipeline(req: ExportRequest) -> mpsc::Receiver<ExportPipelineEvent> {
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    spawn_export_pipeline_cancellable(req, cancel)
+}
+
+/// Launches [`run_export_pipeline_cancellable`] on a background thread using `cancel` to abort
+/// cleanly between pipeline stages.
+#[must_use]
+pub fn spawn_export_pipeline_cancellable(
+    req: ExportRequest,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> mpsc::Receiver<ExportPipelineEvent> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = run_export_pipeline(&req, |prog| {
+        let result = run_export_pipeline_cancellable(&req, &cancel, |prog| {
             let _ = tx.send(ExportPipelineEvent::Progress(prog));
         });
         match result {
@@ -295,6 +348,9 @@ mod tests {
             build_binary: false,
             workspace_root: None,
             budget: None,
+            build_profile: crate::preset::ExportBuildProfile::Release,
+            clean_before_build: false,
+            app_metadata: crate::preset::ExportAppMetadata::default(),
         };
         let mut stages = Vec::new();
         let outcome = run_export_pipeline(&linux_req, |p| stages.push(p.stage))
@@ -428,6 +484,9 @@ mod tests {
                 build_binary: false,
                 workspace_root: None,
                 budget: None,
+                build_profile: crate::preset::ExportBuildProfile::Release,
+                clean_before_build: false,
+                app_metadata: crate::preset::ExportAppMetadata::default(),
             },
             |_| {},
         )
@@ -447,6 +506,27 @@ mod tests {
         assert!(entries.contains(&"Scripts/enemy_ai.rhai".to_string()));
         assert!(entries.contains(&"Content/Data/rifle.aedata".to_string()));
         assert!(entries.contains(&"Content/Data/ammo.aedata".to_string()));
+
+        // Cooperative cancellation must abort cleanly before touching output artifacts.
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        let cancel_res = run_export_pipeline_cancellable(
+            &ExportRequest {
+                project_root: root.clone(),
+                selected_worlds: Vec::new(),
+                target: ExportTarget::LinuxX86_64,
+                compression: CookCompressionProfile::FastLz4,
+                output_dir: root.join("dist_cancelled"),
+                build_binary: false,
+                workspace_root: None,
+                budget: None,
+                build_profile: crate::preset::ExportBuildProfile::Release,
+                clean_before_build: false,
+                app_metadata: crate::preset::ExportAppMetadata::default(),
+            },
+            &cancelled,
+            |_| {},
+        );
+        assert!(matches!(cancel_res, Err(ExportError::Cancelled)));
         assert!(!entries.iter().any(|p| p.contains("noise.wasm")));
 
         let vfs = PakFileVfsProvider::open(&outcome.pak_path).expect("mount pak vfs");

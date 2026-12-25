@@ -89,6 +89,9 @@ fn export_pipeline_bakes_opt_in_hit_mask_for_runtime_vfs_sampling() {
         build_binary: false,
         workspace_root: None,
         budget: None,
+        build_profile: ae_export::ExportBuildProfile::Release,
+        clean_before_build: false,
+        app_metadata: ae_export::ExportAppMetadata::default(),
     };
 
     let outcome = run_export_pipeline(&req, |_| {}).expect("export with hitmask");
@@ -127,6 +130,9 @@ fn export_pipeline_rejects_over_budget_pak_without_overwriting_existing_archive(
         build_binary: false,
         workspace_root: None,
         budget: None,
+        build_profile: ae_export::ExportBuildProfile::Release,
+        clean_before_build: false,
+        app_metadata: ae_export::ExportAppMetadata::default(),
     };
 
     let first = run_export_pipeline(&base_req, |_| {}).expect("baseline export");

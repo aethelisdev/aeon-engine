@@ -50,6 +50,10 @@ pub enum ExportError {
         /// Configured maximum allowed byte count.
         limit_bytes: u64,
     },
+
+    /// Export pipeline stopped cleanly after receiving a user cancellation request.
+    #[error("Export cancelled by user")]
+    Cancelled,
 }
 
 /// Convenience `Result` alias for `ae_export` operations.
