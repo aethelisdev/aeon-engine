@@ -102,20 +102,21 @@ impl<T> DockState<T> {
 
     /// Marks or unmarks a floating window ID as hosted in an external native OS window.
     ///
-    /// Promoting a window also clears active main-window drag captures so the main workbench
-    /// cannot remain frozen in a ghost drag after the tab leaves the window.
+    /// On the initial transition into external OS hosting, clears any active main-window drag
+    /// captures targeting that detached tab so the main workbench cannot remain stuck in a drag.
     pub fn set_floating_os_window(&mut self, window_id: u64, is_external: bool) {
         if is_external {
-            self.external_os_floating_ids.insert(window_id);
-            if self
-                .active_floating_drag
-                .as_ref()
-                .is_some_and(|d| d.0 == window_id)
-            {
-                self.active_floating_drag = None;
+            if self.external_os_floating_ids.insert(window_id) {
+                if self
+                    .active_floating_drag
+                    .as_ref()
+                    .is_some_and(|d| d.0 == window_id)
+                {
+                    self.active_floating_drag = None;
+                }
+                self.active_drag = None;
+                self.pending_tab_drag = None;
             }
-            self.active_drag = None;
-            self.pending_tab_drag = None;
         } else {
             self.external_os_floating_ids.remove(&window_id);
         }
