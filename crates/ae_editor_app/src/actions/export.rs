@@ -6,9 +6,28 @@
 
 use crate::actions::dialogs::spawn_file_dialog;
 use crate::session::EditorSession;
-use ae_editor_ui::ui::iris_bridge::export_modal::{ExportToolchainSnapshot, ExportWorldOption};
+use ae_editor_ui::ui::iris_bridge::export_modal::{
+    ExportToolchainSnapshot, ExportUiAction, ExportWorldOption,
+};
 use ae_export::{ExportProjectManifest, ExportRequest, ExportTarget, preflight_check};
 use std::path::{Path, PathBuf};
+
+/// Dispatches an [`ExportUiAction`] emitted by the Export Project window.
+pub fn dispatch_export_action(engine: &mut EditorSession, action: ExportUiAction) {
+    match action {
+        ExportUiAction::Start { req, run_after } => start_project_export(engine, *req, run_after),
+        ExportUiAction::Cancel => cancel_project_export(engine),
+        ExportUiAction::CleanCache => clean_export_cache(engine),
+        ExportUiAction::SavePreset => save_export_preset(engine),
+        ExportUiAction::LoadPreset => load_export_preset(engine),
+        ExportUiAction::PickOutputDir => pick_export_output_dir(engine),
+        ExportUiAction::PickIconPath => pick_export_icon_path(engine),
+        ExportUiAction::PickKeystorePath => pick_export_keystore_path(engine),
+        ExportUiAction::GenerateKeystore => generate_android_keystore_action(engine),
+        ExportUiAction::OpenOutputDir => open_export_output_dir(engine),
+        ExportUiAction::RefreshEnvironment => refresh_export_environment(engine),
+    }
+}
 
 /// Discovers `.aeworld` files under `project_root` (up to 3 directory levels deep) and flags
 /// the `aeon_project.json` entry world so the user can toggle bundled worlds cleanly.
@@ -115,6 +134,17 @@ pub fn refresh_export_environment(engine: &mut EditorSession) {
     }
 }
 
+/// Identifies which Export window path field receives an async OS file/folder picker result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportPickerKind {
+    /// Destination directory containing `game.aepak` and staged runtime artifacts.
+    OutputDir,
+    /// Optional PNG application icon override path.
+    IconPng,
+    /// Android release signing keystore (`.jks` / `.keystore`).
+    Keystore,
+}
+
 /// Spawns a non-blocking native OS folder picker to choose the export destination directory.
 pub fn pick_export_output_dir(engine: &mut EditorSession) {
     spawn_file_dialog(&mut engine.host_io.export_folder_rx, || {
@@ -123,6 +153,7 @@ pub fn pick_export_output_dir(engine: &mut EditorSession) {
             rfd::FileDialog::new()
                 .set_title("Select Export Output Directory")
                 .pick_folder()
+                .map(|p| (ExportPickerKind::OutputDir, p))
         }
         #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
         {
@@ -131,23 +162,101 @@ pub fn pick_export_output_dir(engine: &mut EditorSession) {
     });
 }
 
-/// Drains completed export folder picker dialogs and updates `export_modal.output_dir`.
+/// Spawns a non-blocking native OS file picker to choose a PNG app icon override.
+pub fn pick_export_icon_path(engine: &mut EditorSession) {
+    spawn_file_dialog(&mut engine.host_io.export_folder_rx, || {
+        #[cfg(all(feature = "editor-dialogs", not(target_os = "android")))]
+        {
+            rfd::FileDialog::new()
+                .set_title("Select Application Icon (PNG)")
+                .add_filter("PNG Image", &["png"])
+                .pick_file()
+                .map(|p| (ExportPickerKind::IconPng, p))
+        }
+        #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
+        {
+            None
+        }
+    });
+}
+
+/// Spawns a non-blocking native OS file picker to select an Android release keystore.
+pub fn pick_export_keystore_path(engine: &mut EditorSession) {
+    spawn_file_dialog(&mut engine.host_io.export_folder_rx, || {
+        #[cfg(all(feature = "editor-dialogs", not(target_os = "android")))]
+        {
+            rfd::FileDialog::new()
+                .set_title("Select Android Signing Keystore")
+                .add_filter("Keystore", &["jks", "keystore", "p12"])
+                .pick_file()
+                .map(|p| (ExportPickerKind::Keystore, p))
+        }
+        #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
+        {
+            None
+        }
+    });
+}
+
+/// Invokes JDK `keytool` to create a PKCS12 RSA-2048 keystore from the current Export form fields.
+pub fn generate_android_keystore_action(engine: &mut EditorSession) {
+    let modal = engine.ui.export_modal_mut();
+    let ks_path = if modal.android_keystore_path.trim().is_empty() {
+        modal.project_root.join("signing").join("release.jks")
+    } else {
+        PathBuf::from(modal.android_keystore_path.trim())
+    };
+    let alias = if modal.android_key_alias.trim().is_empty() {
+        "release".to_string()
+    } else {
+        modal.android_key_alias.trim().to_string()
+    };
+    let common_name = if modal.app_name.trim().is_empty() {
+        "Aeon Game".to_string()
+    } else {
+        modal.app_name.trim().to_string()
+    };
+    let password = modal.android_store_password.clone();
+    match ae_export::generate_android_keystore(&ae_export::KeystoreGenRequest {
+        output_path: &ks_path,
+        alias: &alias,
+        password: &password,
+        common_name: &common_name,
+        validity_days: 10_000,
+    }) {
+        Ok(()) => {
+            modal.android_keystore_path = ks_path.to_string_lossy().into_owned();
+            modal.android_key_alias = alias;
+            modal.android_signing_enabled = true;
+            modal.status_message = format!("Generated Android keystore at {}", ks_path.display());
+            modal.needs_window_redraw = true;
+        }
+        Err(err) => modal.finish_error(&err.to_string()),
+    }
+}
+
+/// Drains completed export file/folder picker dialogs and updates the matching form field.
 pub fn poll_export_folder_dialogs(engine: &mut EditorSession) {
     let mut picked = None;
     engine
         .host_io
         .export_folder_rx
         .retain(|rx| match rx.try_recv() {
-            Ok(folder) => {
-                picked = Some(folder);
+            Ok(item) => {
+                picked = Some(item);
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         });
-    if let Some(folder) = picked {
+    if let Some((kind, path)) = picked {
         let modal = engine.ui.export_modal_mut();
-        modal.output_dir = folder.to_string_lossy().into_owned();
+        let text = path.to_string_lossy().into_owned();
+        match kind {
+            ExportPickerKind::OutputDir => modal.output_dir = text,
+            ExportPickerKind::IconPng => modal.icon_path = text,
+            ExportPickerKind::Keystore => modal.android_keystore_path = text,
+        }
         modal.needs_window_redraw = true;
     }
 }

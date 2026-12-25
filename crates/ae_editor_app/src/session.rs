@@ -31,8 +31,8 @@ pub struct EditorHostIo {
     pub export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// When `true`, launches the staged desktop runtime binary after export succeeds.
     pub export_run_after: bool,
-    /// Async OS folder picker receivers for the export output directory.
-    pub export_folder_rx: Vec<Receiver<PathBuf>>,
+    /// Async OS file/folder picker receivers for export output dir, icon, and keystore paths.
+    pub export_folder_rx: Vec<Receiver<(crate::actions::export::ExportPickerKind, PathBuf)>>,
     /// Live texture file modification watcher for Edit-mode hot reload.
     pub texture_watcher: ae_texture::BackgroundTextureWatcher,
     /// Active partitioned `.aeworld` directory for differential `.aechunk` saves.

@@ -191,40 +191,8 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             change_mode(engine, mode);
             (true, true)
         }
-        EngineUiAction::StartProjectExport(req) => {
-            crate::actions::export::start_project_export(engine, req, false);
-            (false, false)
-        }
-        EngineUiAction::StartProjectExportAndRun(req) => {
-            crate::actions::export::start_project_export(engine, req, true);
-            (false, false)
-        }
-        EngineUiAction::CancelProjectExport => {
-            crate::actions::export::cancel_project_export(engine);
-            (false, false)
-        }
-        EngineUiAction::CleanExportCache => {
-            crate::actions::export::clean_export_cache(engine);
-            (false, false)
-        }
-        EngineUiAction::SaveExportPreset => {
-            crate::actions::export::save_export_preset(engine);
-            (false, false)
-        }
-        EngineUiAction::LoadExportPreset => {
-            crate::actions::export::load_export_preset(engine);
-            (false, false)
-        }
-        EngineUiAction::PickExportOutputDir => {
-            crate::actions::export::pick_export_output_dir(engine);
-            (false, false)
-        }
-        EngineUiAction::OpenExportOutputDir => {
-            crate::actions::export::open_export_output_dir(engine);
-            (false, false)
-        }
-        EngineUiAction::RefreshExportEnvironment => {
-            crate::actions::export::refresh_export_environment(engine);
+        EngineUiAction::Export(export_act) => {
+            crate::actions::export::dispatch_export_action(engine, export_act);
             (false, false)
         }
         EngineUiAction::ResumeGame => {
