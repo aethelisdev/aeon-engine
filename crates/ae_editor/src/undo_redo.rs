@@ -235,6 +235,12 @@ impl Command {
                     Property::Light(old, _) => {
                         let _ = world.insert_one(*entity, *old);
                     }
+                    Property::Hidden(old_hidden, _) => {
+                        apply_hidden_state(world, *entity, *old_hidden);
+                    }
+                    Property::Parent(old_parent, _) => {
+                        apply_parent_state(world, *entity, *old_parent);
+                    }
                     Property::Color(old, _) => {
                         let _ = world.insert(*entity, (*old, ae_plugin_api::VisualDirty));
                     }
@@ -308,6 +314,12 @@ impl Command {
                     Property::Light(_, new) => {
                         let _ = world.insert_one(*entity, *new);
                     }
+                    Property::Hidden(_, new_hidden) => {
+                        apply_hidden_state(world, *entity, *new_hidden);
+                    }
+                    Property::Parent(_, new_parent) => {
+                        apply_parent_state(world, *entity, *new_parent);
+                    }
                     Property::Color(_, new) => {
                         let _ = world.insert(*entity, (*new, ae_plugin_api::VisualDirty));
                     }
@@ -344,6 +356,27 @@ impl Command {
     }
 }
 
+fn apply_hidden_state(world: &mut ae_ecs::World, entity: ae_ecs::Entity, hidden: bool) {
+    if hidden {
+        let _ = world.insert_one(entity, ae_plugin_api::Hidden);
+    } else {
+        let _ = world.remove_one::<ae_plugin_api::Hidden>(entity);
+    }
+    let _ = world.insert_one(entity, ae_plugin_api::TransformDirty);
+}
+
+fn apply_parent_state(
+    world: &mut ae_ecs::World,
+    entity: ae_ecs::Entity,
+    parent: Option<ae_ecs::Entity>,
+) {
+    if let Some(p) = parent {
+        let _ = ae_transform::parent_entity_keep_world_transform(world, entity, p);
+    } else {
+        let _ = ae_transform::unparent_entity_keep_world_transform(world, entity);
+    }
+}
+
 /// Trackable entity property for single-field undo/redo.
 ///
 /// Each variant stores `(old_value, new_value)` to enable bidirectional
@@ -360,6 +393,10 @@ pub enum Property {
     Rotation(Rotation, Rotation),
     Scale(Scale, Scale),
     Name(String, String),
+    /// Toggles the `Hidden` marker component (`old_hidden`, `new_hidden`).
+    Hidden(bool, bool),
+    /// Updates hierarchy parenting (`old_parent`, `new_parent`).
+    Parent(Option<ae_ecs::Entity>, Option<ae_ecs::Entity>),
     Light(Light, Light),
     Color(Color, Color),
 }
