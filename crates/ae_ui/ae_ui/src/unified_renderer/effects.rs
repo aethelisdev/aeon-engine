@@ -13,4 +13,5 @@ pub mod mask_stack;
 pub mod paint_effects;
 pub(crate) mod paint_plan_ops;
 pub mod retained_layer;
+mod retained_layer_hash;
 pub mod shader_effect;
