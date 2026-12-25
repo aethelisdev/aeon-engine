@@ -63,7 +63,8 @@ pub use nine_slice::{
     nine_slice_line_positions,
 };
 pub use outliner::{
-    UiOutlinerRow, collect_ui_outliner_rows, detect_ui_element_kind, matches_outliner_query,
+    UiOutlinerRow, collect_ui_outliner_rows, collect_ui_outliner_rows_filtered,
+    detect_ui_element_kind, matches_outliner_query,
 };
 pub use preview::{
     LIVE_PUSH_MAGIC, LIVE_PUSH_VERSION, LivePushTransport, LoopbackLivePushTransport,

@@ -74,7 +74,7 @@ pub fn matches_outliner_query(name: &str, kind_label: &str, query: &str) -> bool
 
 struct OutlinerVisitCtx<'a> {
     world: &'a World,
-    state: &'a UiDesignerState,
+    locked_entities: &'a BTreeSet<Entity>,
     elements: &'a BTreeMap<u64, (Entity, i32, bool)>,
     children_map: &'a BTreeMap<Option<u64>, Vec<u64>>,
     visited: BTreeSet<u64>,
@@ -82,9 +82,13 @@ struct OutlinerVisitCtx<'a> {
 }
 
 /// Collects all [`UiElement`] entities in deterministic, cycle-safe DFS hierarchy order,
-/// filtered by `state.outliner_search` while keeping matching ancestors intact.
+/// filtered by `search_query` while keeping matching ancestors intact.
 #[must_use]
-pub fn collect_ui_outliner_rows(world: &World, state: &UiDesignerState) -> Vec<UiOutlinerRow> {
+pub fn collect_ui_outliner_rows_filtered(
+    world: &World,
+    search_query: &str,
+    locked_entities: &BTreeSet<Entity>,
+) -> Vec<UiOutlinerRow> {
     let mut elements: BTreeMap<u64, (Entity, i32, bool)> = BTreeMap::new();
     for (ent, elem) in world.query::<(Entity, &UiElement)>().iter() {
         elements.insert(ent.to_bits().get(), (ent, elem.z_index, elem.visible));
@@ -108,7 +112,7 @@ pub fn collect_ui_outliner_rows(world: &World, state: &UiDesignerState) -> Vec<U
 
     let mut ctx = OutlinerVisitCtx {
         world,
-        state,
+        locked_entities,
         elements: &elements,
         children_map: &children_map,
         visited: BTreeSet::new(),
@@ -126,7 +130,14 @@ pub fn collect_ui_outliner_rows(world: &World, state: &UiDesignerState) -> Vec<U
         }
     }
 
-    filter_rows_with_ancestors(&ctx.rows, &state.outliner_search)
+    filter_rows_with_ancestors(&ctx.rows, search_query)
+}
+
+/// Collects all [`UiElement`] entities in deterministic, cycle-safe DFS hierarchy order,
+/// filtered by `state.outliner_search` while keeping matching ancestors intact.
+#[must_use]
+pub fn collect_ui_outliner_rows(world: &World, state: &UiDesignerState) -> Vec<UiOutlinerRow> {
+    collect_ui_outliner_rows_filtered(world, &state.outliner_search, &state.locked_entities)
 }
 
 fn visit_subtree(ctx: &mut OutlinerVisitCtx<'_>, bits: u64, depth: usize) {
@@ -149,7 +160,7 @@ fn visit_subtree(ctx: &mut OutlinerVisitCtx<'_>, bits: u64, depth: usize) {
         depth,
         z_index,
         visible,
-        locked: ctx.state.is_locked(entity),
+        locked: ctx.locked_entities.contains(&entity),
         has_children: kids.is_some_and(|k| !k.is_empty()),
     });
     if let Some(child_list) = kids {

@@ -53,7 +53,11 @@ pub enum UiA11yIssueKind {
     LowContrastButton,
     /// [`UiButton`] has an empty or whitespace-only caption label.
     MissingButtonLabel,
-    /// Interactive [`UiButton`] hit box (including `hit_test_padding`) is below `44×44` px.
+    /// Interactive form control (`TextInput`/`Checkbox`) lacks label/placeholder text.
+    MissingControlLabel,
+    /// Control configuration has invalid numeric bounds (e.g. `ProgressBar` with `max <= min`).
+    InvalidControlRange,
+    /// Interactive hit box (including `hit_test_padding`) is below `44×44` px.
     SmallTouchTarget,
 }
 
@@ -283,10 +287,34 @@ pub fn audit_ui_accessibility(
         });
         let _ = world.inspect::<UiTextInput, _>(entity, |input| {
             check_touch_target(entity, elem, parent_rect, "TextInput", &mut issues);
+            let ratio = contrast_ratio(
+                [
+                    input.text_color[0],
+                    input.text_color[1],
+                    input.text_color[2],
+                ],
+                [
+                    input.background_color[0],
+                    input.background_color[1],
+                    input.background_color[2],
+                ],
+            );
+            if ratio < WCAG_AA_NORMAL_RATIO {
+                issues.push(UiA11yIssue {
+                    entity,
+                    kind: UiA11yIssueKind::LowContrastText,
+                    ratio: Some(ratio),
+                    required_ratio: Some(WCAG_AA_NORMAL_RATIO),
+                    message: format!(
+                        "TextInput contrast {ratio:.2}:1 below {:.1}:1",
+                        WCAG_AA_NORMAL_RATIO
+                    ),
+                });
+            }
             if input.placeholder.trim().is_empty() && input.text.trim().is_empty() {
                 issues.push(UiA11yIssue {
                     entity,
-                    kind: UiA11yIssueKind::MissingButtonLabel,
+                    kind: UiA11yIssueKind::MissingControlLabel,
                     ratio: None,
                     required_ratio: None,
                     message: "TextInput lacks placeholder or label text".to_string(),
@@ -298,21 +326,30 @@ pub fn audit_ui_accessibility(
             if cb.label.trim().is_empty() {
                 issues.push(UiA11yIssue {
                     entity,
-                    kind: UiA11yIssueKind::MissingButtonLabel,
+                    kind: UiA11yIssueKind::MissingControlLabel,
                     ratio: None,
                     required_ratio: None,
                     message: "Checkbox label is empty".to_string(),
                 });
             }
         });
-        let _ = world.inspect::<UiSlider, _>(entity, |_| {
+        let _ = world.inspect::<UiSlider, _>(entity, |sl| {
             check_touch_target(entity, elem, parent_rect, "Slider", &mut issues);
+            if !sl.min.is_finite() || !sl.max.is_finite() || sl.max <= sl.min {
+                issues.push(UiA11yIssue {
+                    entity,
+                    kind: UiA11yIssueKind::InvalidControlRange,
+                    ratio: None,
+                    required_ratio: None,
+                    message: format!("Slider has invalid range {}..{}", sl.min, sl.max),
+                });
+            }
         });
         let _ = world.inspect::<UiProgressBar, _>(entity, |bar| {
             if !bar.min.is_finite() || !bar.max.is_finite() || bar.max <= bar.min {
                 issues.push(UiA11yIssue {
                     entity,
-                    kind: UiA11yIssueKind::LowContrastButton,
+                    kind: UiA11yIssueKind::InvalidControlRange,
                     ratio: None,
                     required_ratio: None,
                     message: format!("ProgressBar has invalid range {}..{}", bar.min, bar.max),
