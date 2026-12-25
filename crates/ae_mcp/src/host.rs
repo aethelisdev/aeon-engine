@@ -68,7 +68,7 @@ pub struct McpCameraUpdate {
 /// Viewport gizmo tool and debug overlay update specification consumed by [`McpHost::configure_viewport`].
 #[derive(Debug, Clone, Default)]
 pub struct McpGizmoSpec {
-    /// Optional gizmo manipulation mode (`"Translate"`, `"Rotate"`, `"Scale"`).
+    /// Optional gizmo manipulation mode (`"Select"`, `"Translate"`, `"Rotate"`, `"Scale"`, `"Pan"`, `"Hand"`).
     pub mode: Option<String>,
     /// Optional coordinate space (`"World"`, `"Local"`).
     pub space: Option<String>,

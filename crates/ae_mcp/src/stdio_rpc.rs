@@ -172,7 +172,7 @@ impl McpServerRuntime {
         }
     }
 
-    /// Executes a named MCP tool locally (`aeon_launch`/`aeon_stop`) or over localhost HTTP RPC.
+    /// Executes a named MCP tool locally (`aeon_launch`/`aeon_stop`) or over localhost HTTP (`GET /health` / `POST /rpc`).
     pub fn execute_tool(&mut self, name: &str, args: &Value) -> Value {
         let port = args
             .get("port")

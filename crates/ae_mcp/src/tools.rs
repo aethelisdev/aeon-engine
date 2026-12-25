@@ -94,7 +94,7 @@ pub fn tool_definitions(default_port: u16) -> Value {
                     "max_depth": { "type": "integer", "minimum": 0, "description": "Maximum hierarchy depth relative to UiTree root (0 = root only)" },
                     "max_nodes": { "type": "integer", "minimum": 1, "description": "Maximum nodes returned before truncation (default 120 unless full=true)" },
                     "summary": { "type": "boolean", "default": false, "description": "When true, returns only counts, popups, and floating windows without node arrays" },
-                    "include_tag_rects": { "type": "boolean", "default": false, "description": "Include cached semantic tag_rects array (defaults true when tag or full is set)" },
+                    "include_tag_rects": { "type": "boolean", "description": "Include cached semantic tag_rects array (defaults true when tag or full is set; always false when summary=true)" },
                     "full": { "type": "boolean", "default": false, "description": "Disable default node cap and include tag_rects" },
                     "tag": { "type": "string", "description": "Decimal or 0x hex tag filter" }
                 }
@@ -107,6 +107,7 @@ pub fn tool_definitions(default_port: u16) -> Value {
                 "type": "object",
                 "properties": {
                     "port": { "type": "integer", "default": default_port },
+                    "target": target_schema,
                     "point": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                     "tag": { "type": "string" },
                     "name": { "type": "string" },
@@ -160,7 +161,7 @@ pub fn tool_definitions(default_port: u16) -> Value {
         },
         {
             "name": "aeon_ui_key",
-            "description": "Injects a keyboard key press/release (Escape, Enter, Tab, Ctrl+Z, Delete, F5, etc.).",
+            "description": "Injects a keyboard key press/release (Escape, Enter, Tab, Delete, F5, or key \"z\" with ctrl=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -304,7 +305,7 @@ pub fn tool_definitions(default_port: u16) -> Value {
         },
         {
             "name": "aeon_batch_spawn",
-            "description": "Spawns up to 2048 entities with Position, Name, and dynamic components inside one undo batch.",
+            "description": "Spawns up to 2048 entities with Position, Name, and dynamic components (atomic rollback on error; one undo entry per entity).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -410,7 +411,7 @@ pub fn tool_definitions(default_port: u16) -> Value {
                 "type": "object",
                 "properties": {
                     "port": { "type": "integer", "default": default_port },
-                    "mode": { "type": "string", "enum": ["Select", "Translate", "Rotate", "Scale"] },
+                    "mode": { "type": "string", "enum": ["Select", "Translate", "Rotate", "Scale", "Pan", "Hand"] },
                     "space": { "type": "string", "enum": ["World", "Local"] },
                     "show_grid": { "type": "boolean" },
                     "wireframe": { "type": "boolean" },
@@ -497,7 +498,7 @@ pub fn tool_definitions(default_port: u16) -> Value {
                     "path": { "type": "string" },
                     "inline": { "type": "boolean", "default": true },
                     "max_width": { "type": "integer", "minimum": 1, "description": "Optional width cap preserving aspect ratio (defaults to 1280 for inline captures)" },
-                    "format": { "type": "string", "enum": ["png", "jpeg"], "default": "png" },
+                    "format": { "type": "string", "enum": ["png", "jpeg", "jpg"], "default": "png" },
                     "quality": { "type": "integer", "minimum": 1, "maximum": 100, "default": 85 }
                 }
             }
