@@ -140,8 +140,10 @@ pub enum UiDesignerHostAction {
         /// Source file path on disk.
         path: std::path::PathBuf,
     },
-    /// Evaluates the active `.aeuianim` clip at the current scrub time onto matching ECS entities.
+    /// Evaluates the active `.aeuianim` clip at the current scrub time onto matching ECS entities with Undo.
     ApplyAnimPreview,
+    /// Evaluates the active `.aeuianim` clip while interactively scrubbing without pushing per-frame Undo entries.
+    ScrubAnimPreview,
     /// Compiles [`UiDesignerState::state_machine_editor`] and stores the runtime machine on state.
     CompileStateMachine,
     /// Applies active `.aeuitheme` tokens and `.aeuiloc` entries onto visible ECS UI entities with Undo.

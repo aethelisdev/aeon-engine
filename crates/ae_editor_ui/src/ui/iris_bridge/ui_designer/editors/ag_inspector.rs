@@ -194,16 +194,18 @@ fn emit_selected_action_params(
                 apply_scalar_param(editor, next, notifier)
             })
         });
-    col.add(
-        ToolbarButton::new("Cycle Mode / Flag")
-            .tag(UI_DESIGNER_TAG_AG_PARAM_FLAG)
-            .tooltip("Cycle ToggleVisible mode, restart flag, or literal bool value"),
-    )
-    .on_click(|| {
-        if editor.toggle_selected_action_flag() {
-            notifier.tag_redraw(PanelId::UiDesigner);
-        }
-    });
+    if editor.selected_action_has_flag() {
+        col.add(
+            ToolbarButton::new("Cycle Mode / Flag")
+                .tag(UI_DESIGNER_TAG_AG_PARAM_FLAG)
+                .tooltip("Cycle ToggleVisible mode, restart flag, or literal bool value"),
+        )
+        .on_click(|| {
+            if editor.toggle_selected_action_flag() {
+                notifier.tag_redraw(PanelId::UiDesigner);
+            }
+        });
+    }
 }
 
 fn apply_scalar_param(

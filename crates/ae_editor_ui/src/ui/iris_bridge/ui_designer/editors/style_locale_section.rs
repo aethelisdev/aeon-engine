@@ -196,7 +196,7 @@ pub(super) fn emit_style_rule_editor(
     });
     (0..theme_loc.stylesheet.rules.len())
         .for_each(|idx| emit_style_rule_row(col, idx, theme_loc, notifier));
-    emit_selected_rule_decls(col, theme_loc, notifier);
+    emit_selected_rule_decls(col, theme_loc, drafts, notifier);
 }
 
 fn decl_value_text(val: &UiStyleDeclValue) -> StackString<64> {
@@ -222,27 +222,38 @@ fn decl_value_text(val: &UiStyleDeclValue) -> StackString<64> {
     }
 }
 
-fn emit_one_style_decl_row(
-    col: &mut UiScope<'_>,
+struct StyleDeclRow<'a> {
     rule_idx: usize,
     decl_idx: usize,
     prop: ae_uidesign::UiStyleProperty,
-    text: &str,
+    text: &'a str,
+}
+
+fn emit_one_style_decl_row(
+    col: &mut UiScope<'_>,
+    row: StyleDeclRow<'_>,
     theme_loc: &mut UiThemeLocEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     col.row(|r| {
-        label_text(
-            r,
-            "UiStyleDeclRow",
-            StackString::<96>::from_args(format_args!("{}: {text}", style_property_label(prop)))
-                .as_str(),
-            9.5,
-            Color::rgba(0.68, 0.78, 0.88, 0.90),
-        );
-        r.add(ToolbarButton::new("×").tag(make_style_decl_del_tag(decl_idx)))
+        r.add(
+            ToolbarButton::from_args(format_args!(
+                "{}: {}",
+                style_property_label(row.prop),
+                row.text
+            ))
+            .tag(crate::ui::iris_bridge::ui_designer::tags::make_style_decl_edit_tag(row.decl_idx))
+            .tooltip("Load declaration property and value into drafts for editing"),
+        )
+        .on_click(|| {
+            theme_loc.next_style_property = row.prop;
+            drafts.style_value.set_text(row.text.to_owned());
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+        r.add(ToolbarButton::new("×").tag(make_style_decl_del_tag(row.decl_idx)))
             .on_click(|| {
-                theme_loc.remove_style_rule_decl(rule_idx, prop);
+                theme_loc.remove_style_rule_decl(row.rule_idx, row.prop);
                 notifier.tag_redraw(PanelId::UiDesigner);
             });
     });
@@ -257,9 +268,34 @@ fn collect_rule_decls(
         .collect()
 }
 
+fn emit_rule_decl_list(
+    col: &mut UiScope<'_>,
+    rule_idx: usize,
+    decls: Vec<(ae_uidesign::UiStyleProperty, StackString<64>)>,
+    theme_loc: &mut UiThemeLocEditorState,
+    drafts: &mut UiDesignerDraftInputs,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    decls.into_iter().enumerate().for_each(|(di, (prop, txt))| {
+        emit_one_style_decl_row(
+            col,
+            StyleDeclRow {
+                rule_idx,
+                decl_idx: di,
+                prop,
+                text: txt.as_str(),
+            },
+            theme_loc,
+            drafts,
+            notifier,
+        )
+    });
+}
+
 fn emit_selected_rule_decls(
     col: &mut UiScope<'_>,
     theme_loc: &mut UiThemeLocEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     theme_loc
@@ -267,11 +303,7 @@ fn emit_selected_rule_decls(
         .and_then(|ri| theme_loc.stylesheet.rules.get(ri).map(|r| (ri, r)))
         .map(|(ri, r)| (ri, collect_rule_decls(r)))
         .into_iter()
-        .for_each(|(ri, decls)| {
-            decls.into_iter().enumerate().for_each(|(di, (prop, txt))| {
-                emit_one_style_decl_row(col, ri, di, prop, txt.as_str(), theme_loc, notifier)
-            })
-        });
+        .for_each(|(ri, decls)| emit_rule_decl_list(col, ri, decls, theme_loc, drafts, notifier));
 }
 
 fn emit_locale_row(

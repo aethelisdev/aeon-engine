@@ -106,6 +106,12 @@ fn emit_node_snapshot_controls(
                 .ok();
             notifier.tag_redraw(PanelId::UiDesigner);
         });
+        col.prop_f32_val("Tint A", snap.color[3], 0.0..=1.0, 0.02, |v| {
+            graph
+                .set_selected_node_color([snap.color[0], snap.color[1], snap.color[2], v])
+                .ok();
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
     });
 }
 

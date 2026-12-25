@@ -35,7 +35,7 @@ pub use crate::ui::iris_bridge::ui_designer::tags::{
     UI_DESIGNER_TAG_LOC_SET, UI_DESIGNER_TAG_LOC_VAL_INPUT, UI_DESIGNER_TAG_LOGIC_TAB_DATA,
     UI_DESIGNER_TAG_STYLE_LOAD, UI_DESIGNER_TAG_STYLE_SAVE, UI_DESIGNER_TAG_THEME_CYCLE,
     UI_DESIGNER_TAG_THEME_LOAD, UI_DESIGNER_TAG_THEME_SAVE, UI_DESIGNER_TAG_TOKENS_APPLY_WORLD,
-    make_bind_row_tag,
+    make_bind_row_tag, make_bind_toggle_tag,
 };
 
 struct LocExchangeSpec {
@@ -283,25 +283,36 @@ fn emit_binding_row(
     bindings: &mut UiBindingEditorState,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    col.add(
-        ToolbarButton::from_args(format_args!(
-            "{} [{}] {} ({} / {})",
-            if bindings.bindings[idx].enabled {
+    col.row(|r| {
+        r.add(
+            ToolbarButton::new(if bindings.bindings[idx].enabled {
                 "●"
             } else {
                 "○"
-            },
-            bindings.bindings[idx].view_model,
-            bindings.bindings[idx].source_path.as_str(),
-            binding_mode_label(bindings.bindings[idx].mode),
-            UiConverterPreset::from_chain(&bindings.bindings[idx].converters).label(),
-        ))
-        .active(bindings.selected_idx == Some(idx))
-        .tag(make_bind_row_tag(idx)),
-    )
-    .on_click(|| {
-        bindings.selected_idx = Some(idx);
-        notifier.tag_redraw(PanelId::UiDesigner);
+            })
+            .active(bindings.bindings[idx].enabled)
+            .tag(make_bind_toggle_tag(idx))
+            .tooltip("Toggle binding enabled/disabled"),
+        )
+        .on_click(|| {
+            bindings.bindings[idx].enabled = !bindings.bindings[idx].enabled;
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+        r.add(
+            ToolbarButton::from_args(format_args!(
+                "[{}] {} ({} / {})",
+                bindings.bindings[idx].view_model,
+                bindings.bindings[idx].source_path.as_str(),
+                binding_mode_label(bindings.bindings[idx].mode),
+                UiConverterPreset::from_chain(&bindings.bindings[idx].converters).label(),
+            ))
+            .active(bindings.selected_idx == Some(idx))
+            .tag(make_bind_row_tag(idx)),
+        )
+        .on_click(|| {
+            bindings.selected_idx = Some(idx);
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
     });
 }
 

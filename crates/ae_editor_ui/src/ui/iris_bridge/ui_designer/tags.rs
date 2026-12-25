@@ -705,3 +705,33 @@ pub const fn make_style_decl_del_tag(idx: usize) -> u64 {
 pub const fn make_loc_ov_del_tag(idx: usize) -> u64 {
     UI_DESIGNER_TAG_LOC_OV_DEL_BASE.indexed(idx as u64).raw()
 }
+
+/// Tag removing the currently selected animation track.
+pub const UI_DESIGNER_TAG_ANIM_DEL_TRACK: u64 = UiTag::from_str("ui_designer.anim.del_track").raw();
+/// Tag decreasing the active animation clip duration by `0.5s`.
+pub const UI_DESIGNER_TAG_ANIM_DUR_MINUS: u64 = UiTag::from_str("ui_designer.anim.dur_minus").raw();
+/// Tag increasing the active animation clip duration by `0.5s`.
+pub const UI_DESIGNER_TAG_ANIM_DUR_PLUS: u64 = UiTag::from_str("ui_designer.anim.dur_plus").raw();
+/// Base indexed tag toggling `enabled` on binding row `idx`.
+pub const UI_DESIGNER_TAG_BIND_TOGGLE_BASE: UiTag = UiTag::from_str("ui_designer.bind.toggle");
+/// Base indexed tag loading style declaration row `idx` into drafts for editing.
+pub const UI_DESIGNER_TAG_STYLE_DECL_EDIT_BASE: UiTag =
+    UiTag::from_str("ui_designer.style.decl_edit");
+/// Tag for the scrollable Mock ViewModel entry list inside the Audit pane.
+pub const UI_DESIGNER_TAG_MOCK_SCROLL: u64 = UiTag::from_str("ui_designer.mock.scroll").raw();
+
+/// Deterministic tag toggling `enabled` on binding row `idx`.
+#[inline]
+#[must_use]
+pub const fn make_bind_toggle_tag(idx: usize) -> u64 {
+    UI_DESIGNER_TAG_BIND_TOGGLE_BASE.indexed(idx as u64).raw()
+}
+
+/// Deterministic tag loading `.aeuistyle` declaration row `idx` for editing.
+#[inline]
+#[must_use]
+pub const fn make_style_decl_edit_tag(idx: usize) -> u64 {
+    UI_DESIGNER_TAG_STYLE_DECL_EDIT_BASE
+        .indexed(idx as u64)
+        .raw()
+}

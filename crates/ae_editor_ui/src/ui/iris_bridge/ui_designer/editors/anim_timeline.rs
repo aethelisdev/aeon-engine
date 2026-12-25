@@ -31,7 +31,8 @@ const TRACK_LIST_WIDTH: f32 = 196.0;
 
 pub use crate::ui::iris_bridge::ui_designer::tags::{
     UI_DESIGNER_TAG_ANIM_ADD_KEY, UI_DESIGNER_TAG_ANIM_ADD_TRACK, UI_DESIGNER_TAG_ANIM_APPLY,
-    UI_DESIGNER_TAG_ANIM_BIND_GUID, UI_DESIGNER_TAG_ANIM_DEL_KEY, UI_DESIGNER_TAG_ANIM_EASING,
+    UI_DESIGNER_TAG_ANIM_BIND_GUID, UI_DESIGNER_TAG_ANIM_DEL_KEY, UI_DESIGNER_TAG_ANIM_DEL_TRACK,
+    UI_DESIGNER_TAG_ANIM_DUR_MINUS, UI_DESIGNER_TAG_ANIM_DUR_PLUS, UI_DESIGNER_TAG_ANIM_EASING,
     UI_DESIGNER_TAG_ANIM_OPEN, UI_DESIGNER_TAG_ANIM_PANEL, UI_DESIGNER_TAG_ANIM_PLAY,
     UI_DESIGNER_TAG_ANIM_RULER, UI_DESIGNER_TAG_ANIM_SAVE, UI_DESIGNER_TAG_ANIM_SCRUBBER,
     UI_DESIGNER_TAG_ANIM_STOP, UI_DESIGNER_TAG_ANIM_TARGET_PRESET, UI_DESIGNER_TAG_ANIM_TOGGLE_BTN,
@@ -301,6 +302,35 @@ fn emit_transport_authoring(
     )
     .on_click(|| add_track_from_selection(world, selected, editor, drafts, notifier));
     tb.add(
+        ToolbarButton::new("- Track")
+            .tag(UI_DESIGNER_TAG_ANIM_DEL_TRACK)
+            .tooltip("Remove the currently selected animation track"),
+    )
+    .on_click(|| {
+        editor.selected_track_idx.into_iter().for_each(|ti| {
+            editor.remove_track(ti);
+            notifier.tag_redraw(PanelId::UiDesigner);
+        })
+    });
+    tb.add(
+        ToolbarButton::new("Dur -")
+            .tag(UI_DESIGNER_TAG_ANIM_DUR_MINUS)
+            .tooltip("Shorten clip duration by 0.5s"),
+    )
+    .on_click(|| {
+        editor.set_duration((editor.clip.duration_sec - 0.5).max(0.1));
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
+        ToolbarButton::new("Dur +")
+            .tag(UI_DESIGNER_TAG_ANIM_DUR_PLUS)
+            .tooltip("Extend clip duration by 0.5s"),
+    )
+    .on_click(|| {
+        editor.set_duration(editor.clip.duration_sec + 0.5);
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
         ToolbarButton::new("Bind GUID")
             .tag(UI_DESIGNER_TAG_ANIM_BIND_GUID)
             .tooltip("Rebind active track to the selected entity's persistent EntityGuid"),
@@ -438,7 +468,7 @@ fn emit_ruler_and_scrubber(
                 editor.clip.duration_sec.max(0.1),
             )
             .sidebar_width(82.0)
-            .sidebar_badge(".aeuianim")
+            .sidebar_badge("CLIP")
             .markers(&active_key_markers(editor)),
             &mut editor.scrub_time_sec,
         )
@@ -446,7 +476,7 @@ fn emit_ruler_and_scrubber(
         .into_iter()
         .for_each(|_| {
             action_bus.emit(EngineUiAction::UiDesigner(
-                UiDesignerHostAction::ApplyAnimPreview,
+                UiDesignerHostAction::ScrubAnimPreview,
             ));
             notifier.tag_redraw(PanelId::UiDesigner);
         });

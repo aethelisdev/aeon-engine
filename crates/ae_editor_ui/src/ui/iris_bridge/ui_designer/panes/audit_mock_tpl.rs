@@ -23,12 +23,10 @@ use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 pub use crate::ui::iris_bridge::ui_designer::tags::{
-    UI_DESIGNER_TAG_MOCK_KEY_INPUT, UI_DESIGNER_TAG_MOCK_SET_BTN, UI_DESIGNER_TAG_MOCK_VAL_INPUT,
-    UI_DESIGNER_TAG_OV_APPLY_BTN, UI_DESIGNER_TAG_OV_PROP_INPUT, UI_DESIGNER_TAG_OV_VAL_INPUT,
-    make_mock_del_tag, make_mock_edit_tag,
+    UI_DESIGNER_TAG_MOCK_KEY_INPUT, UI_DESIGNER_TAG_MOCK_SCROLL, UI_DESIGNER_TAG_MOCK_SET_BTN,
+    UI_DESIGNER_TAG_MOCK_VAL_INPUT, UI_DESIGNER_TAG_OV_APPLY_BTN, UI_DESIGNER_TAG_OV_PROP_INPUT,
+    UI_DESIGNER_TAG_OV_VAL_INPUT, make_mock_del_tag, make_mock_edit_tag,
 };
-
-const MAX_MOCK_ROWS: usize = 6;
 
 fn upsert_mock_entry(
     mock_vm: &mut MockViewModelPreview,
@@ -98,15 +96,16 @@ pub(super) fn emit_mock_vm_editor(
         )
         .on_click(|| upsert_mock_entry(mock_vm, drafts, notifier));
     });
-    mock_vm
-        .values
-        .iter()
-        .take(MAX_MOCK_ROWS)
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect::<Vec<_>>()
-        .into_iter()
-        .enumerate()
-        .for_each(|(idx, (k, v))| emit_mock_entry_row(pane, idx, k, v, mock_vm, drafts, notifier));
+    pane.scroll_area("UiMockFullScroll", UI_DESIGNER_TAG_MOCK_SCROLL, None, |s| {
+        mock_vm
+            .values
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .enumerate()
+            .for_each(|(idx, (k, v))| emit_mock_entry_row(s, idx, k, v, mock_vm, drafts, notifier));
+    });
 }
 
 fn find_matching_template<'a>(
@@ -129,6 +128,16 @@ fn resolve_override_component(asset: &ae_ui::reactive::UiTemplateAsset, comp_idx
         .map_or("UiText", String::as_str)
 }
 
+fn parse_override_value(raw: &str) -> UiPropertyValue {
+    match raw.trim() {
+        "true" => UiPropertyValue::Bool(true),
+        "false" => UiPropertyValue::Bool(false),
+        s if s.parse::<i64>().is_ok() => UiPropertyValue::Int(s.parse().unwrap_or(0)),
+        s if s.parse::<f32>().is_ok() => UiPropertyValue::Float(s.parse().unwrap_or(0.0)),
+        s => UiPropertyValue::Text(s.to_owned()),
+    }
+}
+
 fn apply_override_commit(
     entity: ae_ecs::Entity,
     template: &ae_uidesign::UiTemplateCatalogEntry,
@@ -147,7 +156,7 @@ fn apply_override_commit(
             template.asset.root_node_guid,
             resolve_override_component(&template.asset, drafts.override_comp_idx),
             drafts.override_prop_name.text().trim(),
-            &UiPropertyValue::Text(drafts.override_prop_value.text().to_string()),
+            &parse_override_value(drafts.override_prop_value.text()),
         )
         .ok()
         .into_iter()
