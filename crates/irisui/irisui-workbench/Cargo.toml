@@ -26,6 +26,7 @@ irisui-dock = { workspace = true }
 irisui-wgpu = { workspace = true }
 irisui-winit = { workspace = true }
 wgpu = { workspace = true }
+winit = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }

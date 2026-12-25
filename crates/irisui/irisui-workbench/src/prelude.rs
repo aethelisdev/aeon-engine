@@ -4,7 +4,7 @@
 //! # Iris Workbench Prelude
 //!
 //! Convenient re-exports of core workbench primitives, error types, descriptors,
-//! and lifecycle structures for  integration with desktop UI applications.
+//! and lifecycle structures for integration with desktop UI applications.
 
 pub use crate::action_bus::ActionBus;
 pub use crate::descriptors::{
@@ -39,6 +39,10 @@ pub use crate::layout_sync::{
 pub use crate::lifecycle::{
     EventInvalidationRoute, LifecycleBranch, LifecycleInputs, WorkbenchLifecycle,
     route_event_invalidation, route_event_invalidation_with_fallback,
+};
+pub use crate::secondary_windows::{
+    SecondaryWindowDispatch, SecondaryWindowGpuHandles, SecondaryWindowManager,
+    SecondaryWindowSurface,
 };
 pub use crate::workbench::{
     PointerState, UiDumpFilter, UiInspectionSummary, UiNodeDump, UiTreeDump, Workbench,

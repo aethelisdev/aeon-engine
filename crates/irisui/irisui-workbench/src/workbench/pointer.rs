@@ -354,6 +354,9 @@ where
         }
 
         let in_occluding_floating = dock_state.floating_windows.iter().any(|w| {
+            if dock_state.is_floating_os_window(w.id) {
+                return false;
+            }
             if let Some(non_ui) = self.non_ui_tab
                 && w.tree.all_tabs().contains(&non_ui)
             {
