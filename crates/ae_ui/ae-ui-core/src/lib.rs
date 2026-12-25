@@ -14,6 +14,7 @@ pub mod color_management;
 pub mod contract;
 pub mod dirty;
 pub mod geometry;
+pub mod hierarchy;
 pub mod input_feel;
 pub mod input_glyphs;
 pub mod layout_solver;
@@ -59,6 +60,7 @@ pub use geometry::{
     generate_nine_slice_quads, generate_preserve_aspect_quad, generate_radial_360_triangles,
     generate_tiled_quads,
 };
+pub use hierarchy::{MAX_CANVAS_GROUP_ANCESTOR_DEPTH, is_canvas_group_chain_interactable};
 pub use input_feel::{
     ScrollAxisState, ScrollFeelConfig, ScrollRefreshState, ScrollStepOutcome, StylusInputState,
     StylusPointerKind, UiCursorShape, UiCustomCursorSpec, UiShortcutBinding, UiShortcutChord,

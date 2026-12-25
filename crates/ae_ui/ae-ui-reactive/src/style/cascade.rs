@@ -8,8 +8,7 @@ use super::selector::{StyleMatchNode, UiSelector, UiSpecificity};
 use super::theme::{UiThemeAsset, UiThemeError, UiTokenValue};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    Parent, UiAssetHeader, UiAssetKind, UiCanvas, UiCanvasGroup, UiDirtyFlags, UiLayoutDirection,
-    UiPadding,
+    Parent, UiAssetHeader, UiAssetKind, UiCanvas, UiDirtyFlags, UiLayoutDirection, UiPadding,
 };
 use ae_ui_core::contract::UiResolvedWidgetStyle;
 use ae_ui_core::dirty::{DirtyReason, UiDirtyTracker};
@@ -539,7 +538,11 @@ fn resolve_effective_interaction_state(
         .get_copied::<UiInteractionState>(entity)
         .unwrap_or_default();
 
-    // Walk up hierarchy once to inherit ancestor `UiCanvasGroup::interactable` and `UiLayoutDirection`.
+    // Inherit ancestor `UiCanvasGroup::interactable` (honoring `ignore_parent_groups`)
+    // and `UiLayoutDirection`.
+    if !ae_ui_core::is_canvas_group_chain_interactable(world, entity) {
+        state.disabled = true;
+    }
     let mut dir = if state.rtl {
         UiLayoutDirection::Rtl
     } else {
@@ -551,12 +554,6 @@ fn resolve_effective_interaction_state(
         depth += 1;
         if depth > 512 {
             break;
-        }
-        if world
-            .get_copied::<UiCanvasGroup>(cur)
-            .is_ok_and(|g| !g.interactable)
-        {
-            state.disabled = true;
         }
         if let Ok(canvas) = world.get_copied::<UiCanvas>(cur)
             && canvas.direction != UiLayoutDirection::Inherit

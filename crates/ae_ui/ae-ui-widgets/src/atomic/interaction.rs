@@ -11,8 +11,8 @@ use crate::atomic_groups::resolve_option_group_entity;
 use crate::registry_builtin::BuiltinWidget;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    EntityGuid, Parent, UiButton, UiCanvasGroup, UiCheckbox, UiDirtyFlags, UiElement,
-    UiRadioOption, UiSlider, UiSpinBox, UiToggleGroup,
+    EntityGuid, UiButton, UiCheckbox, UiDirtyFlags, UiElement, UiRadioOption, UiSlider, UiSpinBox,
+    UiToggleGroup,
 };
 use ae_ui_core::contract::trait_def::UiWidgetAdapter;
 use ae_ui_core::dirty::{DirtyReason, UiDirtyTracker};
@@ -23,7 +23,6 @@ const PAINT_DIRTY: UiDirtyFlags = UiDirtyFlags {
     paint_dirty: true,
     ..UiDirtyFlags::clean()
 };
-const MAX_ANCESTOR_HOPS: usize = 64;
 
 /// Keyboard/gamepad/pointer command dispatched onto a focused or clicked atomic widget entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,24 +315,7 @@ fn is_entity_visible_and_interactable(world: &World, entity: Entity) -> bool {
         return false;
     }
 
-    let mut cursor = Some(entity);
-    let mut hops = 0usize;
-    while let Some(curr) = cursor {
-        if let Ok(group) = world.get_copied::<UiCanvasGroup>(curr) {
-            if !group.interactable {
-                return false;
-            }
-            if group.ignore_parent_groups {
-                break;
-            }
-        }
-        hops += 1;
-        if hops >= MAX_ANCESTOR_HOPS {
-            break;
-        }
-        cursor = world.get_copied::<Parent>(curr).ok().map(|p| p.0);
-    }
-    true
+    ae_ui_core::is_canvas_group_chain_interactable(world, entity)
 }
 
 fn mark_paint_dirty(entity: Entity, ctx: &mut AtomicWidgetInteractionContext<'_>) {

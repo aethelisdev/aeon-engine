@@ -10,7 +10,7 @@ use crate::runtime_ui_debug::emit_stream_with_profile;
 use crate::runtime_ui_input::RuntimeUiInputState;
 use crate::unified_renderer::UnifiedUiRenderer;
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{Parent, UiCanvasGroup, UiElement};
+use ae_plugin_api::{UiCanvasGroup, UiElement};
 use ae_ui_core::{SolvedCanvasLayout, UiDirtyTracker, UiParticlePool, UiTextMeasurer};
 use ae_ui_flow::LocalPlayerId;
 use ae_ui_reactive::{ResolvedUiDrawStream, UiDrawStreamContext, UiInteractionState};
@@ -159,28 +159,7 @@ fn populate_interaction_states(
     }
 }
 
-/// Returns `true` when `ent` and all ancestor [`UiCanvasGroup`] nodes permit interaction
-/// (respecting [`UiCanvasGroup::ignore_parent_groups`]).
-#[must_use]
-pub fn is_canvas_group_chain_interactable(world: &World, ent: Entity) -> bool {
-    let mut current = Some(ent);
-    let mut depth = 0usize;
-    while let Some(node) = current
-        && depth < 64
-    {
-        if let Ok(group) = world.get_copied::<UiCanvasGroup>(node) {
-            if !group.interactable {
-                return false;
-            }
-            if group.ignore_parent_groups {
-                break;
-            }
-        }
-        current = world.get_copied::<Parent>(node).ok().map(|p| p.0);
-        depth += 1;
-    }
-    true
-}
+pub use ae_ui_core::is_canvas_group_chain_interactable;
 
 impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
     /// Returns whether Switch-Access target scanning is enabled over rendered UI entities.
@@ -257,7 +236,7 @@ impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ae_plugin_api::{UiButton, UiCheckbox, UiSlider, UiTextInput};
+    use ae_plugin_api::{Parent, UiButton, UiCheckbox, UiSlider, UiTextInput};
 
     #[test]
     fn disabled_canvas_group_propagates_to_passive_children_respecting_ignore_parent() {
