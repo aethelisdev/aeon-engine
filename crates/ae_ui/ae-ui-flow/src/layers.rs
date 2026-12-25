@@ -10,6 +10,7 @@ pub mod layer_stack;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use focus::is_candidate_valid;
 pub use focus::{
     LocalPlayerId, UiFocusChangeReason, UiFocusManager, UiPlayerFocusState, is_descendant_or_self,
     is_node_focusable,

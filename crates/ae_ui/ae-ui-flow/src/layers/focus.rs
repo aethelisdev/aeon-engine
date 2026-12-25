@@ -7,8 +7,8 @@
 use super::layer_stack::UiLayerStack;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    Parent, UiButton, UiCanvasGroup, UiCheckbox, UiDropdown, UiElement, UiKeybindWidget,
-    UiRadioOption, UiScrollBar, UiSlider, UiSpinBox, UiTextInput,
+    Parent, UiButton, UiCheckbox, UiDropdown, UiElement, UiKeybindWidget, UiRadioOption,
+    UiScrollBar, UiSlider, UiSpinBox, UiTextInput,
 };
 use ae_ui_core::layout_solver::SolvedCanvasLayout;
 use serde::{Deserialize, Serialize};
@@ -295,25 +295,7 @@ pub fn is_node_focusable(world: &World, entity: Entity) -> bool {
         return false;
     }
 
-    // Check ancestor UiCanvasGroup::interactable with ignore_parent_groups support.
-    let mut cursor = Some(entity);
-    let mut steps = 0_usize;
-    while let Some(curr) = cursor {
-        if let Ok(group) = world.get_copied::<UiCanvasGroup>(curr) {
-            if !group.interactable {
-                return false;
-            }
-            if group.ignore_parent_groups {
-                break;
-            }
-        }
-        steps += 1;
-        if steps >= MAX_ANCESTOR_DEPTH {
-            break;
-        }
-        cursor = world.get_copied::<Parent>(curr).ok().map(|p| p.0);
-    }
-    true
+    ae_ui_core::is_canvas_group_chain_interactable(world, entity)
 }
 
 #[inline]
@@ -324,7 +306,7 @@ fn rect_center(rect: ae_plugin_api::UiRect) -> [f32; 2] {
     ]
 }
 
-fn is_candidate_valid(
+pub(crate) fn is_candidate_valid(
     world: &World,
     layout: &SolvedCanvasLayout,
     entity: Entity,

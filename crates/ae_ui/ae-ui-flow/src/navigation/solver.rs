@@ -6,7 +6,7 @@
 
 use super::types::{UiNavDirection, UiNavLinks, UiNavMode, UiNavStepOutcome, UiShoulderDirection};
 use crate::layers::{
-    LocalPlayerId, UiFocusManager, UiLayerStack, is_descendant_or_self, is_node_focusable,
+    LocalPlayerId, UiFocusManager, UiLayerStack, is_candidate_valid as is_nav_target_valid,
 };
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{UiElement, UiRect};
@@ -379,29 +379,6 @@ pub fn step_tab_group_cycle(
         }
     };
     Some((next_idx, tab_headers[next_idx]))
-}
-
-fn is_nav_target_valid(
-    world: &World,
-    layout: &SolvedCanvasLayout,
-    entity: Entity,
-    trap_root: Option<Entity>,
-) -> bool {
-    let Some(node) = layout.get(entity) else {
-        return false;
-    };
-    if !node.visible || node.rect.width() <= 0.0 || node.rect.height() <= 0.0 {
-        return false;
-    }
-    if !is_node_focusable(world, entity) {
-        return false;
-    }
-    if let Some(root) = trap_root
-        && !is_descendant_or_self(world, entity, root)
-    {
-        return false;
-    }
-    true
 }
 
 fn total_item_count(list: &UiVirtualListController, viewport_main_extent: f32) -> usize {
