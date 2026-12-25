@@ -6,9 +6,11 @@
 
 use super::super::panes::audit::label_text;
 use super::super::types::UiDesignerDraftInputs;
+use crate::ui::iris_bridge::ui_designer::tags::make_style_decl_del_tag;
 use crate::ui::panel_layout::PanelId;
 use ae_uidesign::{
-    UiStyleDeclValue, UiThemeLocEditorState, parse_token_value_text, style_property_label,
+    UiStyleDeclValue, UiThemeLocEditorState, parse_style_decl_value_text, parse_token_value_text,
+    style_property_label,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -40,11 +42,11 @@ fn apply_token_draft(
 fn commit_new_style_rule(
     theme_loc: &mut UiThemeLocEditorState,
     selector: &str,
-    val: ae_uidesign::UiTokenValue,
+    val: UiStyleDeclValue,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     if theme_loc
-        .add_style_rule(selector.trim(), theme_loc.next_style_property, val)
+        .add_style_rule_decl(selector.trim(), theme_loc.next_style_property, val)
         .is_ok()
     {
         notifier.tag_redraw(PanelId::UiDesigner);
@@ -56,24 +58,16 @@ fn add_style_rule_from_drafts(
     drafts: &UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    parse_token_value_text(drafts.style_value.text())
+    parse_style_decl_value_text(drafts.style_value.text())
         .into_iter()
         .for_each(|val| {
             commit_new_style_rule(theme_loc, drafts.style_selector.text(), val, notifier)
         });
 }
 
-fn apply_style_decl(
-    theme_loc: &mut UiThemeLocEditorState,
-    idx: usize,
-    val: ae_uidesign::UiTokenValue,
-) {
+fn apply_style_decl(theme_loc: &mut UiThemeLocEditorState, idx: usize, val: UiStyleDeclValue) {
     theme_loc
-        .set_style_rule_decl(
-            idx,
-            theme_loc.next_style_property,
-            UiStyleDeclValue::Literal(val),
-        )
+        .set_style_rule_decl(idx, theme_loc.next_style_property, val)
         .ok();
 }
 
@@ -93,7 +87,7 @@ fn update_selected_style_rule(
         .into_iter()
         .for_each(|idx| {
             apply_style_selector(theme_loc, idx, drafts.style_selector.text());
-            parse_token_value_text(drafts.style_value.text())
+            parse_style_decl_value_text(drafts.style_value.text())
                 .into_iter()
                 .for_each(|val| apply_style_decl(theme_loc, idx, val));
             notifier.tag_redraw(PanelId::UiDesigner);
@@ -176,8 +170,8 @@ pub(super) fn emit_style_rule_editor(
         );
         r.add(
             TextInputField::new(&mut drafts.style_value)
-                .placeholder("#3388ff")
-                .width(96.0)
+                .placeholder("$color.accent | #3388ff")
+                .width(120.0)
                 .tag(UI_DESIGNER_TAG_STYLE_VAL_INPUT),
         );
     });
@@ -202,6 +196,82 @@ pub(super) fn emit_style_rule_editor(
     });
     (0..theme_loc.stylesheet.rules.len())
         .for_each(|idx| emit_style_rule_row(col, idx, theme_loc, notifier));
+    emit_selected_rule_decls(col, theme_loc, notifier);
+}
+
+fn decl_value_text(val: &UiStyleDeclValue) -> StackString<64> {
+    match val {
+        UiStyleDeclValue::TokenRef(name) => StackString::from_args(format_args!("${name}")),
+        UiStyleDeclValue::Literal(ae_uidesign::UiTokenValue::Float(f)) => {
+            StackString::from_args(format_args!("{f:.2}"))
+        }
+        UiStyleDeclValue::Literal(ae_uidesign::UiTokenValue::Bool(b)) => {
+            StackString::from_args(format_args!("{}", if *b { "true" } else { "false" }))
+        }
+        UiStyleDeclValue::Literal(ae_uidesign::UiTokenValue::Color([r, g, b, a])) => {
+            StackString::from_args(format_args!("({r:.2},{g:.2},{b:.2},{a:.2})"))
+        }
+        UiStyleDeclValue::Literal(ae_uidesign::UiTokenValue::Text(s)) => {
+            StackString::from_args(format_args!("{s}"))
+        }
+        UiStyleDeclValue::Padding(p) => StackString::from_args(format_args!(
+            "({:.0},{:.0},{:.0},{:.0})",
+            p.left, p.top, p.right, p.bottom
+        )),
+        UiStyleDeclValue::FontId(id) => StackString::from_args(format_args!("font:{id:x}")),
+    }
+}
+
+fn emit_one_style_decl_row(
+    col: &mut UiScope<'_>,
+    rule_idx: usize,
+    decl_idx: usize,
+    prop: ae_uidesign::UiStyleProperty,
+    text: &str,
+    theme_loc: &mut UiThemeLocEditorState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    col.row(|r| {
+        label_text(
+            r,
+            "UiStyleDeclRow",
+            StackString::<96>::from_args(format_args!("{}: {text}", style_property_label(prop)))
+                .as_str(),
+            9.5,
+            Color::rgba(0.68, 0.78, 0.88, 0.90),
+        );
+        r.add(ToolbarButton::new("×").tag(make_style_decl_del_tag(decl_idx)))
+            .on_click(|| {
+                theme_loc.remove_style_rule_decl(rule_idx, prop);
+                notifier.tag_redraw(PanelId::UiDesigner);
+            });
+    });
+}
+
+fn collect_rule_decls(
+    rule: &ae_uidesign::UiStyleRule,
+) -> Vec<(ae_uidesign::UiStyleProperty, StackString<64>)> {
+    rule.declarations
+        .iter()
+        .map(|d| (d.property, decl_value_text(&d.value)))
+        .collect()
+}
+
+fn emit_selected_rule_decls(
+    col: &mut UiScope<'_>,
+    theme_loc: &mut UiThemeLocEditorState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    theme_loc
+        .selected_style_rule_idx
+        .and_then(|ri| theme_loc.stylesheet.rules.get(ri).map(|r| (ri, r)))
+        .map(|(ri, r)| (ri, collect_rule_decls(r)))
+        .into_iter()
+        .for_each(|(ri, decls)| {
+            decls.into_iter().enumerate().for_each(|(di, (prop, txt))| {
+                emit_one_style_decl_row(col, ri, di, prop, txt.as_str(), theme_loc, notifier)
+            })
+        });
 }
 
 fn emit_locale_row(

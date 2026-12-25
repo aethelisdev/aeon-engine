@@ -11,8 +11,11 @@
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use super::super::panes::audit::label_text;
-use super::super::types::{UiDesignerAssetKind, UiDesignerHostAction, UiDesignerState};
+use super::super::types::{
+    UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction, UiDesignerState,
+};
 use super::anim_curve::{emit_curve_preview, emit_selected_key_editor};
+use super::anim_event_bar::{emit_event_marker_strip, emit_widget_prop_inputs};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
@@ -96,19 +99,47 @@ fn active_key_markers(editor: &UiAnimEditorState) -> Vec<ScrubberMarker> {
                 .map(|kf| keyframe_to_marker(kf.time_sec))
                 .collect()
         })
+        .into_iter()
+        .chain(editor.clip.events.iter().map(|evt| ScrubberMarker {
+            time: evt.time_sec,
+            color: Some(Color::rgba(0.32, 0.86, 0.96, 1.0)),
+        }))
+        .collect()
+}
+
+fn selected_entity_guid_or_nil(
+    world: &ae_ecs::World,
+    selected: &[ae_ecs::Entity],
+) -> ae_plugin_api::EntityGuid {
+    selected
+        .first()
+        .and_then(|&ent| resolve_entity_guid(world, ent))
+        .unwrap_or(ae_plugin_api::EntityGuid::NIL)
 }
 
 fn add_track_from_selection(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     editor: &mut UiAnimEditorState,
+    drafts: &UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
+    if editor.next_target_preset == ae_uidesign::UiAnimTargetPreset::WidgetProperty {
+        if editor
+            .add_widget_property_track(
+                selected_entity_guid_or_nil(world, selected),
+                drafts.anim_widget_type.text(),
+                drafts.anim_widget_prop.text(),
+                editor.next_target_preset.default_value(),
+            )
+            .is_some()
+        {
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
+        return;
+    }
     editor.add_track_for_entity(
-        selected
-            .first()
-            .and_then(|&ent| resolve_entity_guid(world, ent))
-            .unwrap_or(ae_plugin_api::EntityGuid::NIL),
+        selected_entity_guid_or_nil(world, selected),
         editor.next_target_preset,
     );
     notifier.tag_redraw(PanelId::UiDesigner);
@@ -153,6 +184,7 @@ fn emit_transport_buttons(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     editor: &mut UiAnimEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -187,7 +219,7 @@ fn emit_transport_buttons(
         editor.clip.wrap_mode = next_wrap_mode(editor.clip.wrap_mode);
         notifier.tag_redraw(PanelId::UiDesigner);
     });
-    emit_transport_authoring(tb, world, selected, editor, notifier);
+    emit_transport_authoring(tb, world, selected, editor, drafts, notifier);
     emit_transport_io(tb, action_bus, notifier);
 }
 
@@ -237,6 +269,7 @@ fn emit_transport_authoring(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     editor: &mut UiAnimEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     label_text(
@@ -260,12 +293,13 @@ fn emit_transport_authoring(
         editor.cycle_next_target_preset();
         notifier.tag_redraw(PanelId::UiDesigner);
     });
+    emit_widget_prop_inputs(tb, editor, drafts);
     tb.add(
         ToolbarButton::new("+ Track")
             .tag(UI_DESIGNER_TAG_ANIM_ADD_TRACK)
             .tooltip("Create a new EntityGuid-bound animation track"),
     )
-    .on_click(|| add_track_from_selection(world, selected, editor, notifier));
+    .on_click(|| add_track_from_selection(world, selected, editor, drafts, notifier));
     tb.add(
         ToolbarButton::new("Bind GUID")
             .tag(UI_DESIGNER_TAG_ANIM_BIND_GUID)
@@ -385,6 +419,7 @@ fn emit_key_pill(
 fn emit_ruler_and_scrubber(
     center: &mut UiScope<'_>,
     editor: &mut UiAnimEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -416,19 +451,21 @@ fn emit_ruler_and_scrubber(
             notifier.tag_redraw(PanelId::UiDesigner);
         });
     emit_keyframe_strip(center, editor, action_bus, notifier);
+    emit_event_marker_strip(center, editor, drafts, notifier);
     emit_selected_key_editor(center, editor, action_bus, notifier);
 }
 
 fn emit_timeline_center(
     body: &mut UiScope<'_>,
     editor: &mut UiAnimEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     body.container_named(
         "UiAnimTimelineCenter",
         Style::new().flex_col().flex_grow(1.0).min_width(0.0),
-        |center| emit_ruler_and_scrubber(center, editor, action_bus, notifier),
+        |center| emit_ruler_and_scrubber(center, editor, drafts, action_bus, notifier),
     );
 }
 
@@ -483,11 +520,12 @@ fn emit_keyframe_buttons(
 fn emit_timeline_body(
     body: &mut UiScope<'_>,
     editor: &mut UiAnimEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     emit_track_sidebar(body, editor, notifier);
-    emit_timeline_center(body, editor, action_bus, notifier);
+    emit_timeline_center(body, editor, drafts, action_bus, notifier);
     emit_curve_preview(body, editor, notifier);
 }
 
@@ -498,6 +536,7 @@ pub fn build_anim_timeline_pane(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     state: &mut UiDesignerState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -515,6 +554,7 @@ pub fn build_anim_timeline_pane(
                 world,
                 selected,
                 &mut state.anim_editor,
+                drafts,
                 action_bus,
                 notifier,
             )
@@ -527,15 +567,16 @@ fn emit_anim_panel_inner(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     editor: &mut UiAnimEditorState,
+    drafts: &mut UiDesignerDraftInputs,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     panel.container_named("UiAnimTransport", transport_style(), |tb| {
-        emit_transport_buttons(tb, world, selected, editor, action_bus, notifier)
+        emit_transport_buttons(tb, world, selected, editor, drafts, action_bus, notifier)
     });
     panel.container_named(
         "UiAnimBodyRow",
         Style::new().flex_row().flex_grow(1.0).min_height(0.0),
-        |body| emit_timeline_body(body, editor, action_bus, notifier),
+        |body| emit_timeline_body(body, editor, drafts, action_bus, notifier),
     );
 }

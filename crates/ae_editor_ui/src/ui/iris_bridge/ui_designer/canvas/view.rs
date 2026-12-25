@@ -80,6 +80,7 @@ struct DragEmitCtx<'a> {
     show_safe_area_guides: bool,
     mock_vm: &'a MockViewModelPreview,
     binding_editor: &'a UiBindingEditorState,
+    template_catalog: &'a ae_uidesign::UiTemplateCatalogState,
     debugger: &'a ae_ui::UiDebuggerState,
     action_bus: &'a mut ActionBus<EngineUiAction>,
     notifier: &'a mut DeferredNotifier<PanelId>,
@@ -360,18 +361,33 @@ fn binding_targets_entity(target: &UiBindingTarget, entity: ae_ecs::Entity) -> b
     matches!(target, UiBindingTarget::WidgetProperty { entity: t, .. } if *t == entity)
 }
 
-fn resolve_mock_bound_text<'a>(
+fn eval_binding_preview(
+    b: &ae_uidesign::UiBinding,
+    mock_vm: &MockViewModelPreview,
+    fallback: &str,
+) -> String {
+    mock_vm.resolve_binding_text(
+        &b.view_model,
+        &b.source_path.to_string(),
+        &b.converters,
+        fallback,
+    )
+}
+
+fn resolve_mock_bound_text(
     entity: ae_ecs::Entity,
-    fallback: &'a str,
-    mock_vm: &'a MockViewModelPreview,
+    fallback: &str,
+    mock_vm: &MockViewModelPreview,
     bindings: &UiBindingEditorState,
-) -> &'a str {
+) -> String {
     bindings
         .bindings
         .iter()
         .find(|b| b.enabled && binding_targets_entity(&b.target, entity))
-        .and_then(|b| mock_vm.values.get(&b.source_path.to_string()))
-        .map_or_else(|| mock_vm.resolve_text(fallback, fallback), String::as_str)
+        .map_or_else(
+            || mock_vm.resolve_text(fallback, fallback).to_string(),
+            |b| eval_binding_preview(b, mock_vm, fallback),
+        )
 }
 
 fn text_anchor_pos(rect: UiRect, alignment: UiTextAlignment) -> Point {
@@ -441,7 +457,7 @@ fn emit_single_mock_text(
             ),
             text.alignment,
         ),
-        resolve_mock_bound_text(ent, text.text.as_str(), ctx.mock_vm, ctx.binding_editor),
+        resolve_mock_bound_text(ent, text.text.as_str(), ctx.mock_vm, ctx.binding_editor).as_str(),
         text.font_size,
         Color::rgba(text.color[0], text.color[1], text.color[2], text.color[3]),
         map_text_align(text.alignment),
@@ -595,6 +611,7 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
             dpi_scale_curve: ctx.dpi_scale_curve,
             theme: ctx.preview_theme,
             stylesheet: ctx.preview_stylesheet,
+            template_catalog: ctx.template_catalog,
         },
     );
     draw_smart_snap_guides(pz, ctx.active_snap_guides);
@@ -709,6 +726,7 @@ pub fn build_designer_canvas(
             show_safe_area_guides: state.show_safe_area_guides,
             mock_vm: &state.mock_vm,
             binding_editor: &state.binding_editor,
+            template_catalog: &state.template_catalog,
             debugger,
             action_bus,
             notifier,

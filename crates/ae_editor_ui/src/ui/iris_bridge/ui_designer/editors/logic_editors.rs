@@ -32,6 +32,7 @@ use irisui::workbench::ActionBus;
 
 const LOGIC_PANEL_HEIGHT: f32 = 198.0;
 
+use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_SM_EDGE_FROM;
 pub use crate::ui::iris_bridge::ui_designer::tags::{
     UI_DESIGNER_TAG_AG_ADD_ACTION, UI_DESIGNER_TAG_AG_ADD_RULE,
     UI_DESIGNER_TAG_AG_CYCLE_ACTION_KIND, UI_DESIGNER_TAG_AG_CYCLE_TRIGGER,
@@ -110,6 +111,15 @@ fn emit_sm_controls(
     )
     .on_click(|| remove_selected_state_node(graph, notifier));
     bar.add(
+        ToolbarButton::from_args(format_args!("From: {}", graph.edge_from_label()))
+            .tag(UI_DESIGNER_TAG_SM_EDGE_FROM)
+            .tooltip("Select source state for new transition edges (Any or specific node)"),
+    )
+    .on_click(|| {
+        graph.cycle_edge_from_node();
+        notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    bar.add(
         ToolbarButton::new("+ Edge")
             .tag(UI_DESIGNER_TAG_SM_ADD_EDGE)
             .tooltip("Add transition edge targeting the selected state"),
@@ -173,6 +183,13 @@ fn remove_selected_state_node(
     });
 }
 
+fn edge_source_state(graph: &UiStateMachineGraph) -> Option<ae_uidesign::UiVisualState> {
+    graph
+        .edge_from_node_idx
+        .and_then(|src| graph.nodes.get(src))
+        .map(|sn| sn.state.clone())
+}
+
 fn add_edge_to_selected_state(
     graph: &mut UiStateMachineGraph,
     notifier: &mut DeferredNotifier<PanelId>,
@@ -180,11 +197,11 @@ fn add_edge_to_selected_state(
     graph
         .selected_node_idx
         .and_then(|idx| graph.nodes.get(idx))
-        .map(|n| n.state.clone())
+        .map(|n| (edge_source_state(graph), n.state.clone()))
         .into_iter()
-        .for_each(|target| {
+        .for_each(|(from, target)| {
             graph
-                .add_transition(None, target, 0.14, UiEasing::CubicOut)
+                .add_transition(from, target, 0.14, UiEasing::CubicOut)
                 .ok()
                 .into_iter()
                 .for_each(|_| notifier.tag_redraw(PanelId::UiDesigner));

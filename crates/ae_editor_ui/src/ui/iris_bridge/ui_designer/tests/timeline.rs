@@ -142,3 +142,71 @@ fn test_anim_timeline_bind_track_add_key_easing_and_scrub() {
         "expected ~0.6 alpha, got {alpha}"
     );
 }
+
+#[test]
+fn test_authoring_controls_events_sm_source_vm_props_style_tokens_and_locale_overrides() {
+    let mut world = ae_ecs::World::new();
+    let ent = world.spawn((UiElement::default(), EntityGuid(0xA1B2)));
+    let mut h = DesignerTestHarness::new();
+
+    // Timeline event marker UI adds and removes a UiAnimEventMarker.
+    h.state.anim_editor.show_panel = true;
+    h.designer.drafts.anim_event_name.set_text("hit");
+    h.designer.drafts.anim_event_payload.set_text("sfx");
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_EVT_ADD, &world, &[ent]);
+    assert_eq!(h.state.anim_editor.clip.events.len(), 1);
+    assert_eq!(h.state.anim_editor.clip.events[0].event_name, "hit");
+    h.click_and_render(UI_DESIGNER_TAG_ANIM_EVT_DEL, &world, &[ent]);
+    assert!(h.state.anim_editor.clip.events.is_empty());
+
+    // State Machine source selector cycles away from AnyState before + Edge.
+    h.state.show_logic_pane = true;
+    h.state.active_logic_tab = ae_uidesign::UiLogicEditorTab::StateMachine;
+    h.state.state_machine_editor.selected_node_idx = Some(1);
+    h.click_and_render(UI_DESIGNER_TAG_SM_EDGE_FROM, &world, &[ent]);
+    assert_eq!(h.state.state_machine_editor.edge_from_node_idx, Some(0));
+    let before_edges = h.state.state_machine_editor.transitions.len();
+    h.click_and_render(UI_DESIGNER_TAG_SM_ADD_EDGE, &world, &[ent]);
+    assert_eq!(
+        h.state.state_machine_editor.transitions.len(),
+        before_edges + 1
+    );
+    assert_eq!(
+        h.state
+            .state_machine_editor
+            .transitions
+            .last()
+            .and_then(|t| t.from.as_ref()),
+        Some(&ae_uidesign::UiVisualState::Normal)
+    );
+
+    // Data & Tokens tab creates $token style rule and locale asset override.
+    h.state.active_logic_tab = ae_uidesign::UiLogicEditorTab::DataAndTokens;
+    h.designer.drafts.style_selector.set_text("UiPanel");
+    h.designer.drafts.style_value.set_text("$color.surface");
+    h.click_and_render(UI_DESIGNER_TAG_STYLE_ADD_RULE, &world, &[ent]);
+    assert_eq!(
+        h.state.theme_loc_editor.stylesheet.rules[0].declarations[0].value,
+        ae_uidesign::UiStyleDeclValue::TokenRef("color.surface".to_string())
+    );
+    h.click_and_render(make_style_decl_del_tag(0), &world, &[ent]);
+    assert!(
+        h.state.theme_loc_editor.stylesheet.rules[0]
+            .declarations
+            .is_empty()
+    );
+
+    h.designer.drafts.loc_ov_locale.set_text("tr-TR");
+    h.designer.drafts.loc_ov_base_guid.set_text("0x10");
+    h.designer.drafts.loc_ov_target_guid.set_text("0x20");
+    h.click_and_render(UI_DESIGNER_TAG_LOC_OV_SET, &world, &[ent]);
+    assert_eq!(
+        h.state
+            .theme_loc_editor
+            .asset_overrides
+            .resolve(ae_plugin_api::AssetGuid(0x10), "tr-TR"),
+        ae_plugin_api::AssetGuid(0x20)
+    );
+    h.click_and_render(make_loc_ov_del_tag(0), &world, &[ent]);
+    assert!(h.state.theme_loc_editor.asset_overrides.is_empty());
+}

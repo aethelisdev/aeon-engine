@@ -89,7 +89,15 @@ pub fn build_ui_designer_panel(
             build_live_debugger_pane(body, selected, &mut designer.debugger, action_bus, notifier);
         },
     );
-    build_anim_timeline_pane(scope, world, selected, state, action_bus, notifier);
+    build_anim_timeline_pane(
+        scope,
+        world,
+        selected,
+        state,
+        &mut designer.drafts,
+        action_bus,
+        notifier,
+    );
     build_logic_editors_pane(
         scope,
         world,

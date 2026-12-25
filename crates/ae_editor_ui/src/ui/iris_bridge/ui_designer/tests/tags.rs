@@ -380,6 +380,46 @@ fn all_static_designer_tags_are_unique_and_nonzero() {
         ("NINE_SLICE_TAG_LETTERBOX", NINE_SLICE_TAG_LETTERBOX),
         ("NINE_SLICE_TAG_BOARD", NINE_SLICE_TAG_BOARD),
         ("NINE_SLICE_TAG_RESET", NINE_SLICE_TAG_RESET),
+        (
+            "UI_DESIGNER_TAG_ANIM_WIDGET_TYPE",
+            UI_DESIGNER_TAG_ANIM_WIDGET_TYPE,
+        ),
+        (
+            "UI_DESIGNER_TAG_ANIM_WIDGET_PROP",
+            UI_DESIGNER_TAG_ANIM_WIDGET_PROP,
+        ),
+        (
+            "UI_DESIGNER_TAG_ANIM_EVT_NAME",
+            UI_DESIGNER_TAG_ANIM_EVT_NAME,
+        ),
+        (
+            "UI_DESIGNER_TAG_ANIM_EVT_PAYLOAD",
+            UI_DESIGNER_TAG_ANIM_EVT_PAYLOAD,
+        ),
+        ("UI_DESIGNER_TAG_ANIM_EVT_ADD", UI_DESIGNER_TAG_ANIM_EVT_ADD),
+        ("UI_DESIGNER_TAG_ANIM_EVT_SET", UI_DESIGNER_TAG_ANIM_EVT_SET),
+        ("UI_DESIGNER_TAG_ANIM_EVT_DEL", UI_DESIGNER_TAG_ANIM_EVT_DEL),
+        ("UI_DESIGNER_TAG_SM_EDGE_FROM", UI_DESIGNER_TAG_SM_EDGE_FROM),
+        ("UI_DESIGNER_TAG_AG_PROP_PATH", UI_DESIGNER_TAG_AG_PROP_PATH),
+        (
+            "UI_DESIGNER_TAG_AG_PROP_PATH_SET",
+            UI_DESIGNER_TAG_AG_PROP_PATH_SET,
+        ),
+        ("UI_DESIGNER_TAG_AG_VM_VALUE", UI_DESIGNER_TAG_AG_VM_VALUE),
+        (
+            "UI_DESIGNER_TAG_AG_VM_VALUE_SET",
+            UI_DESIGNER_TAG_AG_VM_VALUE_SET,
+        ),
+        (
+            "UI_DESIGNER_TAG_LOC_OV_LOCALE",
+            UI_DESIGNER_TAG_LOC_OV_LOCALE,
+        ),
+        ("UI_DESIGNER_TAG_LOC_OV_BASE", UI_DESIGNER_TAG_LOC_OV_BASE),
+        (
+            "UI_DESIGNER_TAG_LOC_OV_TARGET",
+            UI_DESIGNER_TAG_LOC_OV_TARGET,
+        ),
+        ("UI_DESIGNER_TAG_LOC_OV_SET", UI_DESIGNER_TAG_LOC_OV_SET),
     ];
     let mut seen: BTreeMap<u64, &str> = BTreeMap::new();
     for &(name, val) in tags {

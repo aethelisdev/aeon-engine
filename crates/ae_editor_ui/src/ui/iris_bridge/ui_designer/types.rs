@@ -214,10 +214,28 @@ pub struct UiDesignerDraftInputs {
     pub style_selector: TextInputState,
     /// Editable `.aeuistyle` rule declaration value input.
     pub style_value: TextInputState,
-    /// Editable hexadecimal/decimal `AssetGuid` input for `ExposedPropValue::Asset`.
-    pub exposed_asset_guid: TextInputState,
-    /// Editable hexadecimal/decimal `EntityGuid` input for `ExposedPropValue::Slot`.
-    pub exposed_slot_guid: TextInputState,
+    /// Editable per-property `AssetGuid` inputs for `ExposedPropValue::Asset`.
+    pub exposed_asset_guids: std::collections::BTreeMap<String, TextInputState>,
+    /// Editable per-property `EntityGuid` inputs for `ExposedPropValue::Slot`.
+    pub exposed_slot_guids: std::collections::BTreeMap<String, TextInputState>,
+    /// Editable ViewModel dotted property path input for `SetViewModelProp`.
+    pub action_prop_path: TextInputState,
+    /// Editable typed literal value input (`true`/`false`, int, float, or text) for `SetViewModelProp`.
+    pub action_vm_value: TextInputState,
+    /// Editable custom widget type name for `UiAnimTargetPreset::WidgetProperty`.
+    pub anim_widget_type: TextInputState,
+    /// Editable reflected property name for `UiAnimTargetPreset::WidgetProperty`.
+    pub anim_widget_prop: TextInputState,
+    /// Editable `.aeuianim` event marker name input.
+    pub anim_event_name: TextInputState,
+    /// Editable `.aeuianim` event marker payload input.
+    pub anim_event_payload: TextInputState,
+    /// Editable BCP-47 locale tag input for `LocaleAssetOverrideTable`.
+    pub loc_ov_locale: TextInputState,
+    /// Editable base `AssetGuid` input for `LocaleAssetOverrideTable`.
+    pub loc_ov_base_guid: TextInputState,
+    /// Editable replacement `AssetGuid` input for `LocaleAssetOverrideTable`.
+    pub loc_ov_target_guid: TextInputState,
 }
 
 /// Persistent panel cache storing the most recently resolved pan/zoom transformation and search input.

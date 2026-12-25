@@ -507,6 +507,10 @@ fn emit_tokens_loc_inner(
     emit_loc_exchange_row(col, action_bus, notifier);
     emit_locale_draft_row(col, theme_loc, drafts, notifier);
     emit_locale_scrollable_table(col, theme_loc, notifier);
+    col.divider_themed();
+    super::locale_overrides_section::emit_locale_asset_overrides_section(
+        col, theme_loc, drafts, notifier,
+    );
 }
 
 /// Renders the Data Binding / Theme Tokens / `.aeuiloc` body inside the Logic dock.

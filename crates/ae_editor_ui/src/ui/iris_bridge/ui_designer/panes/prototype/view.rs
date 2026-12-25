@@ -411,6 +411,25 @@ fn apply_slot_guid(
         });
 }
 
+fn emit_asset_guid_row(
+    s: &mut UiScope<'_>,
+    prop_name: &str,
+    entry: &mut UiTemplateCatalogEntry,
+    input: &mut TextInputState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    s.row(|r| {
+        r.add(
+            TextInputField::new(input)
+                .placeholder("0xAssetGuid")
+                .width(126.0)
+                .tag(UI_DESIGNER_TAG_PROTO_ASSET_INPUT),
+        );
+        r.add(ToolbarButton::new("Set").tag(UI_DESIGNER_TAG_PROTO_ASSET_SET))
+            .on_click(|| apply_asset_guid(entry, prop_name, input.text(), notifier));
+    });
+}
+
 fn emit_asset_exposed_editor(
     s: &mut UiScope<'_>,
     prop_name: &str,
@@ -426,17 +445,36 @@ fn emit_asset_exposed_editor(
         9.0,
         Color::rgba(0.76, 0.84, 0.94, 0.90),
     );
+    emit_asset_guid_row(
+        s,
+        prop_name,
+        entry,
+        drafts
+            .exposed_asset_guids
+            .entry(prop_name.to_string())
+            .or_default(),
+        notifier,
+    );
+}
+
+fn emit_slot_guid_row(
+    s: &mut UiScope<'_>,
+    prop_name: &str,
+    entry: &mut UiTemplateCatalogEntry,
+    input: &mut TextInputState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
     s.row(|r| {
         r.add(
-            TextInputField::new(&mut drafts.exposed_asset_guid)
-                .placeholder("0xAssetGuid")
-                .width(126.0)
-                .tag(UI_DESIGNER_TAG_PROTO_ASSET_INPUT),
+            TextInputField::new(input)
+                .placeholder("0xEntityGuid")
+                .width(110.0)
+                .tag(UI_DESIGNER_TAG_PROTO_SLOT_INPUT),
         );
-        r.add(ToolbarButton::new("Set").tag(UI_DESIGNER_TAG_PROTO_ASSET_SET))
-            .on_click(|| {
-                apply_asset_guid(entry, prop_name, drafts.exposed_asset_guid.text(), notifier)
-            });
+        r.add(ToolbarButton::new("Bind").tag(UI_DESIGNER_TAG_PROTO_SLOT_SET))
+            .on_click(|| apply_slot_guid(entry, prop_name, input.text(), notifier));
+        r.add(ToolbarButton::new("Clr").tag(UI_DESIGNER_TAG_PROTO_SLOT_CLR))
+            .on_click(|| apply_exposed(entry, prop_name, UiExposedPropValue::Slot(None), notifier));
     });
 }
 
@@ -455,20 +493,16 @@ fn emit_slot_exposed_editor(
         9.0,
         Color::rgba(0.76, 0.84, 0.94, 0.90),
     );
-    s.row(|r| {
-        r.add(
-            TextInputField::new(&mut drafts.exposed_slot_guid)
-                .placeholder("0xEntityGuid")
-                .width(110.0)
-                .tag(UI_DESIGNER_TAG_PROTO_SLOT_INPUT),
-        );
-        r.add(ToolbarButton::new("Bind").tag(UI_DESIGNER_TAG_PROTO_SLOT_SET))
-            .on_click(|| {
-                apply_slot_guid(entry, prop_name, drafts.exposed_slot_guid.text(), notifier)
-            });
-        r.add(ToolbarButton::new("Clr").tag(UI_DESIGNER_TAG_PROTO_SLOT_CLR))
-            .on_click(|| apply_exposed(entry, prop_name, UiExposedPropValue::Slot(None), notifier));
-    });
+    emit_slot_guid_row(
+        s,
+        prop_name,
+        entry,
+        drafts
+            .exposed_slot_guids
+            .entry(prop_name.to_string())
+            .or_default(),
+        notifier,
+    );
 }
 
 fn emit_exposed_prop_editor(

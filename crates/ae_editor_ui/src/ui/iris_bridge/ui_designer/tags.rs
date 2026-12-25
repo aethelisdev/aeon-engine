@@ -600,3 +600,72 @@ pub const NINE_SLICE_TAG_RESET: u64 = UiTag::from_str("ui_designer.nine_slice.re
 pub const fn make_nine_slice_edge_tag(edge: NineSliceEdge) -> u64 {
     NINE_SLICE_TAG_EDGE_BASE.indexed(edge as u64).raw()
 }
+
+// --- U9.11 authoring controls ---
+/// Tag for the `.aeuianim` `WidgetProperty` widget type text input.
+pub const UI_DESIGNER_TAG_ANIM_WIDGET_TYPE: u64 =
+    UiTag::from_str("ui_designer.anim.widget_type").raw();
+/// Tag for the `.aeuianim` `WidgetProperty` property name text input.
+pub const UI_DESIGNER_TAG_ANIM_WIDGET_PROP: u64 =
+    UiTag::from_str("ui_designer.anim.widget_prop").raw();
+/// Tag for the `.aeuianim` event marker name text input.
+pub const UI_DESIGNER_TAG_ANIM_EVT_NAME: u64 = UiTag::from_str("ui_designer.anim.evt_name").raw();
+/// Tag for the `.aeuianim` event marker payload text input.
+pub const UI_DESIGNER_TAG_ANIM_EVT_PAYLOAD: u64 =
+    UiTag::from_str("ui_designer.anim.evt_payload").raw();
+/// Tag adding a `UiAnimEventMarker` at the current scrub time.
+pub const UI_DESIGNER_TAG_ANIM_EVT_ADD: u64 = UiTag::from_str("ui_designer.anim.evt_add").raw();
+/// Tag updating the selected `UiAnimEventMarker`.
+pub const UI_DESIGNER_TAG_ANIM_EVT_SET: u64 = UiTag::from_str("ui_designer.anim.evt_set").raw();
+/// Tag removing the selected `UiAnimEventMarker`.
+pub const UI_DESIGNER_TAG_ANIM_EVT_DEL: u64 = UiTag::from_str("ui_designer.anim.evt_del").raw();
+/// Base tag for clickable `UiAnimEventMarker` timeline pills.
+pub const UI_DESIGNER_TAG_ANIM_EVT_BASE: UiTag = UiTag::from_str("ui_designer.anim.evt_pill");
+/// Tag cycling the State Machine `+ Edge` source state (`Any` or node index).
+pub const UI_DESIGNER_TAG_SM_EDGE_FROM: u64 = UiTag::from_str("ui_designer.sm.edge_from").raw();
+/// Tag for the `SetViewModelProp` dotted `property_path` text input.
+pub const UI_DESIGNER_TAG_AG_PROP_PATH: u64 = UiTag::from_str("ui_designer.ag.prop_path").raw();
+/// Tag applying the `SetViewModelProp` dotted `property_path` draft.
+pub const UI_DESIGNER_TAG_AG_PROP_PATH_SET: u64 =
+    UiTag::from_str("ui_designer.ag.prop_path_set").raw();
+/// Tag for the `SetViewModelProp` typed literal value text input.
+pub const UI_DESIGNER_TAG_AG_VM_VALUE: u64 = UiTag::from_str("ui_designer.ag.vm_value").raw();
+/// Tag applying the `SetViewModelProp` typed literal value draft.
+pub const UI_DESIGNER_TAG_AG_VM_VALUE_SET: u64 =
+    UiTag::from_str("ui_designer.ag.vm_value_set").raw();
+/// Base tag for deleting an individual `.aeuistyle` rule declaration.
+pub const UI_DESIGNER_TAG_STYLE_DECL_DEL_BASE: UiTag =
+    UiTag::from_str("ui_designer.style.decl_del");
+/// Tag for the `LocaleAssetOverrideTable` BCP-47 locale tag input.
+pub const UI_DESIGNER_TAG_LOC_OV_LOCALE: u64 = UiTag::from_str("ui_designer.loc_ov.locale").raw();
+/// Tag for the `LocaleAssetOverrideTable` base `AssetGuid` input.
+pub const UI_DESIGNER_TAG_LOC_OV_BASE: u64 = UiTag::from_str("ui_designer.loc_ov.base").raw();
+/// Tag for the `LocaleAssetOverrideTable` override `AssetGuid` input.
+pub const UI_DESIGNER_TAG_LOC_OV_TARGET: u64 = UiTag::from_str("ui_designer.loc_ov.target").raw();
+/// Tag adding or updating a `LocaleAssetOverrideTable` entry.
+pub const UI_DESIGNER_TAG_LOC_OV_SET: u64 = UiTag::from_str("ui_designer.loc_ov.set").raw();
+/// Base tag for deleting a `LocaleAssetOverrideTable` entry row.
+pub const UI_DESIGNER_TAG_LOC_OV_DEL_BASE: UiTag = UiTag::from_str("ui_designer.loc_ov.del");
+
+/// Deterministic tag selecting timeline event marker pill `idx`.
+#[inline]
+#[must_use]
+pub const fn make_anim_evt_tag(idx: usize) -> u64 {
+    UI_DESIGNER_TAG_ANIM_EVT_BASE.indexed(idx as u64).raw()
+}
+
+/// Deterministic tag deleting `.aeuistyle` declaration row `idx` within the selected rule.
+#[inline]
+#[must_use]
+pub const fn make_style_decl_del_tag(idx: usize) -> u64 {
+    UI_DESIGNER_TAG_STYLE_DECL_DEL_BASE
+        .indexed(idx as u64)
+        .raw()
+}
+
+/// Deterministic tag deleting `LocaleAssetOverrideTable` entry row `idx`.
+#[inline]
+#[must_use]
+pub const fn make_loc_ov_del_tag(idx: usize) -> u64 {
+    UI_DESIGNER_TAG_LOC_OV_DEL_BASE.indexed(idx as u64).raw()
+}

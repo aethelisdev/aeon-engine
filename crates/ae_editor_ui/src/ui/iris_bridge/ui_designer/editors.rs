@@ -6,8 +6,10 @@
 
 pub mod ag_inspector;
 pub mod anim_curve;
+mod anim_event_bar;
 pub mod anim_timeline;
 pub mod data_tokens_tab;
+mod locale_overrides_section;
 pub mod logic_editors;
 pub mod sm_canvas;
 pub mod sm_inspector;

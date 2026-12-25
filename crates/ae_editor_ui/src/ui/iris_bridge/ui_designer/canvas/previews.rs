@@ -24,6 +24,7 @@ pub(super) struct CanvasPreviewCtx<'a> {
     pub dpi_scale_curve: &'a UiDpiScaleCurve,
     pub theme: &'a UiThemeAsset,
     pub stylesheet: &'a UiStyleSheetAsset,
+    pub template_catalog: &'a ae_uidesign::UiTemplateCatalogState,
 }
 
 fn rect_to_bounds(rect: UiRect) -> [f32; 4] {
@@ -194,4 +195,43 @@ pub(super) fn emit_productivity_preview_overlays(
         ctx.dpi_scale_curve
             .evaluate(pz.transform().virtual_size.width),
     );
+    maybe_draw_template_variant_preview(pz, ctx.template_catalog);
+}
+
+fn format_variant_summary(entry: &ae_uidesign::UiTemplateCatalogEntry) -> StackString<128> {
+    entry.resolve_preview().map_or_else(
+        |err| StackString::<128>::from_args(format_args!("TPL ERR: {err}")),
+        |resolved| {
+            StackString::<128>::from_args(format_args!(
+                "TPL {} | {} axes | {} props | {} nodes",
+                entry.asset.name,
+                resolved.resolved_axes.len(),
+                resolved.resolved_exposed_props.len(),
+                resolved.nodes.len(),
+            ))
+        },
+    )
+}
+
+fn draw_resolved_variant_badge(
+    pz: &mut PanZoomScope<'_, '_>,
+    entry: &ae_uidesign::UiTemplateCatalogEntry,
+) {
+    pz.draw_text_virtual(
+        Point::new(10.0, 28.0),
+        format_variant_summary(entry).as_str(),
+        10.5,
+        Color::rgba(0.62, 0.90, 0.78, 0.95),
+        TextAlign::Left,
+    );
+}
+
+fn maybe_draw_template_variant_preview(
+    pz: &mut PanZoomScope<'_, '_>,
+    catalog: &ae_uidesign::UiTemplateCatalogState,
+) {
+    catalog
+        .selected()
+        .into_iter()
+        .for_each(|entry| draw_resolved_variant_badge(pz, entry));
 }
