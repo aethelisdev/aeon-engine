@@ -9,6 +9,7 @@ use ae_export::{BuildSizeBudget, CookCompressionProfile, ExportRequest, ExportTa
 use irisui::prelude::*;
 use irisui::widgets::declarative::ActionBarButton;
 use irisui::widgets::declarative::scope::ComboRowLayout;
+use irisui::winit::{SecondaryWindowId, SecondaryWindowSpec};
 use irisui::workbench::ActionBus;
 use std::path::PathBuf;
 
@@ -102,8 +103,20 @@ impl ExportDialogState {
     }
 }
 
-/// Semantic modal tag reserved for the `File -> Export Project...` dialog.
+/// Semantic modal tag reserved for the `File -> Export Project...` dialog trigger.
 pub const EXPORT_MODAL_TAG: UiTag = UiTag::from_str("modal.export_project");
+
+/// Stable secondary OS window handle hosting the detached `Export Project` tool window.
+pub const EXPORT_WINDOW_ID: SecondaryWindowId = SecondaryWindowId(0xE000_0001);
+
+/// Builds the OS window creation specification for the detached `Export Project` window.
+#[must_use]
+pub fn export_window_spec() -> SecondaryWindowSpec {
+    SecondaryWindowSpec::new(EXPORT_WINDOW_ID, "Export Project", 540.0, 500.0)
+        .min_size(440.0, 380.0)
+        .resizable(true)
+        .decorations(true)
+}
 
 const TARGET_LABELS: [&str; 4] = [
     "Linux (x86_64)",
@@ -146,6 +159,63 @@ const fn index_to_compression(idx: usize) -> CookCompressionProfile {
     }
 }
 
+/// Renders the declarative `Export Project` form body onto `scope` inside either a modal card
+/// or a detached OS secondary window. Invokes `on_close` when the user clicks `Close`.
+pub fn render_export_project_body(
+    card: &mut UiScope<'_>,
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    on_close: impl FnOnce(&mut UiScope<'_>),
+) {
+    card.prop_combobox_mapped_styled(
+        "Target Platform",
+        target_to_index(state.target),
+        &TARGET_LABELS,
+        ComboRowLayout::new(140.0, 240.0),
+        &mut state.target,
+        index_to_target,
+    );
+    card.prop_combobox_mapped_styled(
+        "Compression",
+        compression_to_index(state.compression),
+        &COMPRESSION_LABELS,
+        ComboRowLayout::new(140.0, 240.0),
+        &mut state.compression,
+        index_to_compression,
+    );
+    card.prop_text("Output Directory", &mut state.output_dir);
+    card.prop_checkbox("Compile Standalone Binary", &mut state.build_binary);
+    card.prop_text("Max Pak Bytes", &mut state.max_total_pak_bytes);
+    card.prop_text("Max Texture Bytes", &mut state.max_texture_bytes);
+    card.prop_text("Max UI Atlas Bytes", &mut state.max_ui_atlas_bytes);
+    card.prop_text("Max Hit Mask Bytes", &mut state.max_hit_mask_bytes);
+    card.divider(card.theme().card_border);
+    card.progress_bar_named(
+        "ExportProgressTrack",
+        "ExportProgressFill",
+        460.0,
+        12.0,
+        state.progress.clamp(0.0, 1.0),
+        Color::rgba(0.16, 0.52, 0.92, 1.0),
+    );
+    card.label_desc("ExportStatusMessage", &state.status_message);
+    card.dual_action_bar(
+        "ExportModalActions",
+        460.0,
+        ActionBarButton::new(
+            "ExportStartButton",
+            if state.is_running {
+                "Exporting..."
+            } else {
+                "Export Project"
+            },
+        ),
+        ActionBarButton::new("ExportCloseButton", "Close"),
+    )
+    .on_primary_click(|| emit_start_export_if_valid(state, action_bus))
+    .on_secondary_click(|| on_close(card));
+}
+
 /// Renders the `Export Project...` modal when [`EXPORT_MODAL_TAG`] is active in `UiScope`.
 ///
 /// Uses 100% pure declarative expressions with zero intermediate imperative `let` bindings.
@@ -158,54 +228,8 @@ pub fn render_export_project_modal(
         EXPORT_MODAL_TAG.raw(),
         ("Export Project", 500.0, 460.0),
         |card| {
-            card.prop_combobox_mapped_styled(
-                "Target Platform",
-                target_to_index(state.target),
-                &TARGET_LABELS,
-                ComboRowLayout::new(140.0, 240.0),
-                &mut state.target,
-                index_to_target,
-            );
-            card.prop_combobox_mapped_styled(
-                "Compression",
-                compression_to_index(state.compression),
-                &COMPRESSION_LABELS,
-                ComboRowLayout::new(140.0, 240.0),
-                &mut state.compression,
-                index_to_compression,
-            );
-            card.prop_text("Output Directory", &mut state.output_dir);
-            card.prop_checkbox("Compile Standalone Binary", &mut state.build_binary);
-            card.prop_text("Max Pak Bytes", &mut state.max_total_pak_bytes);
-            card.prop_text("Max Texture Bytes", &mut state.max_texture_bytes);
-            card.prop_text("Max UI Atlas Bytes", &mut state.max_ui_atlas_bytes);
-            card.prop_text("Max Hit Mask Bytes", &mut state.max_hit_mask_bytes);
-            card.divider(card.theme().card_border);
-            card.progress_bar_named(
-                "ExportProgressTrack",
-                "ExportProgressFill",
-                460.0,
-                12.0,
-                state.progress.clamp(0.0, 1.0),
-                Color::rgba(0.16, 0.52, 0.92, 1.0),
-            );
-            card.label_desc("ExportStatusMessage", &state.status_message);
-            card.dual_action_bar(
-                "ExportModalActions",
-                460.0,
-                ActionBarButton::new(
-                    "ExportStartButton",
-                    if state.is_running {
-                        "Exporting..."
-                    } else {
-                        "Export Project"
-                    },
-                ),
-                ActionBarButton::new("ExportCloseButton", "Close"),
-            )
-            .on_primary_click(|| emit_start_export_if_valid(state, action_bus))
-            .on_secondary_click(|| {
-                card.close_modal(EXPORT_MODAL_TAG.raw());
+            render_export_project_body(card, state, action_bus, |inner| {
+                inner.close_modal(EXPORT_MODAL_TAG.raw());
             });
         },
     );

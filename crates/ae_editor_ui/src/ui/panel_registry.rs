@@ -12,7 +12,6 @@ use crate::ui::iris_bridge::animator::AnimatorPanelState;
 use crate::ui::iris_bridge::assets::AssetsPanelState;
 use crate::ui::iris_bridge::console::ConsolePanelState;
 use crate::ui::iris_bridge::editor_dock_style_with_tokens;
-use crate::ui::iris_bridge::export_modal::render_export_project_modal;
 use crate::ui::iris_bridge::hierarchy::HierarchyPanelState;
 use crate::ui::iris_bridge::inspector::InspectorPanelState;
 use crate::ui::iris_bridge::material::MaterialPanelState;
@@ -69,7 +68,6 @@ fn draw_editor_chrome<'frame>(
         },
         ctx.action_bus,
     );
-    render_export_project_modal(scope, ctx.data.export_modal, ctx.action_bus);
     render_workbench_status_bar(scope, size.width, size.height, ctx.status_spans);
 }
 

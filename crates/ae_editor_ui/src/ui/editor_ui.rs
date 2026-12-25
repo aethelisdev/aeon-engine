@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! # Editor UI Consumer Facade (`EngineUi`)
-//!
-//! Thin engine-facing UI facade wrapping [`irisui::workbench::WorkbenchHost`] and
-//! owning only UI presentation/panel state (asset browser, UI designer canvas, export modal,
-//! and cached telemetry readouts).
+//! Thin engine-facing UI facade wrapping [`irisui::workbench::WorkbenchHost`].
 
 use crate::ui::iris_bridge::{
     VIEWPORT_TEXTURE_ID, assets::AssetsPanelState, console::ConsolePanelState,
@@ -37,6 +33,8 @@ pub struct EngineUi {
     pub ui_designer_state: ae_uidesign::UiDesignerState,
     pub(crate) export_modal: ExportDialogState,
     pub(crate) host: WorkbenchHost<EditorPanelApp>,
+    pub(crate) pending_secondary_commands: Vec<irisui::winit::SecondaryWindowCommand>,
+    pub(crate) promoted_dock_windows: crate::ui::secondary_windows::PromotedDockWindowSet,
     domain_sync: crate::ui::iris_bridge::hierarchy::panel::DomainRevisionTracker,
 }
 
@@ -54,6 +52,8 @@ impl EngineUi {
             asset_scanner: ae_assets::scanner::BackgroundAssetScanner::new(),
             ui_designer_state: ae_uidesign::UiDesignerState::default(),
             export_modal: ExportDialogState::default(),
+            pending_secondary_commands: Vec::new(),
+            promoted_dock_windows: std::collections::BTreeSet::new(),
             domain_sync: crate::ui::iris_bridge::hierarchy::panel::DomainRevisionTracker::default(),
         }
     }
@@ -113,6 +113,7 @@ impl EngineUi {
         }
         sync_inspector_live_changes(&mut self.host, &params);
         sync_viewport_play_hud(&mut self.host, &params);
+        self.sync_secondary_windows();
         self.ensure_asset_thumbnails(params.queue);
         self.host.set_external_texture(
             params.device,

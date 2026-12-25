@@ -14,6 +14,7 @@ pub mod panel_layout;
 pub mod panel_registry;
 pub mod physics_2d_types;
 pub mod scripting_types;
+pub mod secondary_windows;
 pub mod types;
 
 // Re-exports for engine consumption
@@ -24,6 +25,11 @@ pub use physics_2d_types::{EditorPhysics2DContext, Physics2DUiAction};
 pub use scripting_types::{
     CreateScriptLanguage, EditorScriptingContext, EditorScriptingStatus, ScriptDataInspectorEntry,
     ScriptInspectorAction,
+};
+pub use secondary_windows::{
+    DOCK_FLOATING_WINDOW_ID_BASE, SECONDARY_WIN_TAG_CLOSE, SECONDARY_WIN_TAG_DOCK_BACK,
+    SECONDARY_WIN_TAG_FULLSCREEN, SecondaryWindowFrameResult, SecondaryWindowHostData,
+    dock_floating_window_id, parse_dock_floating_window_id,
 };
 pub use types::{
     AnimatorUiAction, ConsoleEntry, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction,
