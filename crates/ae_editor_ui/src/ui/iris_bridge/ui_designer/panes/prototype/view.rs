@@ -13,7 +13,6 @@ use super::super::super::types::{
     UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction, UiDesignerState,
 };
 use super::super::audit::{label_text, side_pane_style};
-use super::super::live_debug::section_title;
 use super::usage_section::emit_import_and_usage_section;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
@@ -26,7 +25,51 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-const PROTO_PANE_WIDTH: f32 = 264.0;
+const PROTO_PANE_WIDTH: f32 = 304.0;
+
+pub(super) fn proto_card_style() -> Style {
+    Style::new()
+        .flex_col()
+        .gap(8.0)
+        .padding_insets(Insets::new(10.0, 10.0, 10.0, 10.0))
+        .background(Color::rgba(0.095, 0.105, 0.132, 0.96))
+        .border(1.0, Color::rgba(0.20, 0.24, 0.32, 0.72))
+        .border_radius(6.0)
+}
+
+fn proto_status_box_style() -> Style {
+    Style::new()
+        .flex_col()
+        .gap(4.0)
+        .padding_insets(Insets::new(8.0, 6.0, 8.0, 6.0))
+        .background(Color::rgba(0.055, 0.062, 0.078, 0.90))
+        .border(1.0, Color::rgba(0.16, 0.19, 0.26, 0.70))
+        .border_radius(4.0)
+}
+
+fn variant_strip_style() -> Style {
+    Style::new()
+        .flex_row()
+        .gap(4.0)
+        .padding_insets(Insets::new(3.0, 3.0, 3.0, 3.0))
+        .background(Color::rgba(0.060, 0.068, 0.086, 0.92))
+        .border(1.0, Color::rgba(0.17, 0.20, 0.28, 0.65))
+        .border_radius(4.0)
+}
+
+fn proto_header_style() -> Style {
+    Style::new()
+        .padding_insets(Insets::new(6.0, 3.0, 6.0, 3.0))
+        .background(Color::rgba(0.14, 0.22, 0.34, 0.55))
+        .border(1.0, Color::rgba(0.28, 0.58, 0.84, 0.45))
+        .border_radius(4.0)
+}
+
+pub(super) fn proto_section_header(s: &mut UiScope<'_>, name: &str, title: &str) {
+    s.container(proto_header_style(), |h| {
+        label_text(h, name, title, 10.5, Color::rgba(0.82, 0.89, 0.98, 0.98));
+    });
+}
 
 pub use crate::ui::iris_bridge::ui_designer::tags::{
     UI_DESIGNER_TAG_PROTO_ASSET_INPUT, UI_DESIGNER_TAG_PROTO_ASSET_SET,
@@ -51,8 +94,8 @@ fn emit_flow_controls(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    section_title(s, "UiProtoFlowHdr", "SCREEN FLOW PROTOTYPE");
-    s.row(|r| {
+    proto_section_header(s, "UiProtoFlowHdr", "SCREEN FLOW PROTOTYPE");
+    s.row_with().gap(6.0).show(|r| {
         r.add(
             ToolbarButton::new(toggle_run_label(flow.active))
                 .active(flow.active)
@@ -82,7 +125,7 @@ fn emit_flow_controls(
             notifier.tag_redraw(PanelId::UiDesigner);
         });
     });
-    s.row(|r| {
+    s.row_with().gap(6.0).show(|r| {
         emit_asset_btn(
             r,
             "Load Flow",
@@ -165,6 +208,12 @@ fn toggle_flow_active(flow: &mut UiFlowPrototypeState) {
 }
 
 fn emit_flow_stack_status(s: &mut UiScope<'_>, flow: &UiFlowPrototypeState) {
+    s.container(proto_status_box_style(), |box_s| {
+        emit_flow_status_lines(box_s, flow);
+    });
+}
+
+fn emit_flow_status_lines(s: &mut UiScope<'_>, flow: &UiFlowPrototypeState) {
     s.when(!flow.active, |inner| {
         label_text(
             inner,
@@ -267,18 +316,31 @@ fn emit_variant_axis_row(
     entry: &mut UiTemplateCatalogEntry,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    label_text(
-        s,
-        "UiProtoAxisLabel",
-        axis_name,
-        9.5,
-        Color::rgba(0.68, 0.76, 0.88, 0.95),
-    );
-    s.row(|r| {
-        for (opt_idx, opt) in options.iter().enumerate() {
-            emit_variant_option_btn(r, axis_idx, opt_idx, axis_name, opt, entry, notifier);
-        }
+    s.column_with().gap(4.0).show(|col| {
+        label_text(
+            col,
+            "UiProtoAxisLabel",
+            axis_name,
+            9.5,
+            Color::rgba(0.68, 0.76, 0.88, 0.92),
+        );
+        col.container(variant_strip_style(), |r| {
+            emit_variant_axis_options(r, axis_idx, axis_name, options, entry, notifier);
+        });
     });
+}
+
+fn emit_variant_axis_options(
+    r: &mut UiScope<'_>,
+    axis_idx: usize,
+    axis_name: &str,
+    options: &[String],
+    entry: &mut UiTemplateCatalogEntry,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    for (opt_idx, opt) in options.iter().enumerate() {
+        emit_variant_option_btn(r, axis_idx, opt_idx, axis_name, opt, entry, notifier);
+    }
 }
 
 fn emit_catalog_section(
@@ -288,8 +350,8 @@ fn emit_catalog_section(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    section_title(s, "UiProtoCatHdr", "TEMPLATE VARIANTS");
-    s.row(|r| {
+    proto_section_header(s, "UiProtoCatHdr", "TEMPLATE VARIANTS");
+    s.row_with().gap(6.0).show(|r| {
         emit_asset_btn(
             r,
             "Load Tpl",
@@ -589,7 +651,10 @@ fn emit_catalog_entry(
         .for_each(|(axis_idx, axis)| {
             emit_variant_axis_row(s, axis_idx, &axis.name, &axis.options, entry, notifier);
         });
-    emit_exposed_props(s, entry, drafts, notifier);
+    s.divider_themed();
+    s.column_with()
+        .gap(6.0)
+        .show(|props| emit_exposed_props(props, entry, drafts, notifier));
 }
 
 fn emit_prototype_scroll_body(
@@ -599,32 +664,55 @@ fn emit_prototype_scroll_body(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    emit_flow_controls(
-        scroll,
-        &mut state.flow_prototype,
-        &state.action_graph_editor.asset,
-        action_bus,
-        notifier,
-    );
-    emit_flow_stack_status(scroll, &state.flow_prototype);
-    emit_flow_routes(scroll, &mut state.flow_prototype, notifier);
-    scroll.divider_themed();
-    emit_catalog_section(
-        scroll,
-        &mut state.template_catalog,
-        drafts,
-        action_bus,
-        notifier,
-    );
-    scroll.divider_themed();
-    emit_import_and_usage_section(
-        scroll,
-        state.usage_scan_summary.as_ref(),
-        &mut state.usage_filter,
-        &mut state.usage_page,
-        action_bus,
-        notifier,
-    );
+    scroll.column_with().gap(10.0).show(|body| {
+        emit_flow_card(body, state, action_bus, notifier);
+        emit_catalog_card(body, state, drafts, action_bus, notifier);
+        emit_import_and_usage_section(
+            body,
+            state.usage_scan_summary.as_ref(),
+            &mut state.usage_filter,
+            &mut state.usage_page,
+            action_bus,
+            notifier,
+        );
+    });
+}
+
+fn emit_flow_card(
+    body: &mut UiScope<'_>,
+    state: &mut UiDesignerState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    body.container(proto_card_style(), |card| {
+        emit_flow_controls(
+            card,
+            &mut state.flow_prototype,
+            &state.action_graph_editor.asset,
+            action_bus,
+            notifier,
+        );
+        emit_flow_stack_status(card, &state.flow_prototype);
+        emit_flow_routes(card, &mut state.flow_prototype, notifier);
+    });
+}
+
+fn emit_catalog_card(
+    body: &mut UiScope<'_>,
+    state: &mut UiDesignerState,
+    drafts: &mut UiDesignerDraftInputs,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    body.container(proto_card_style(), |card| {
+        emit_catalog_section(
+            card,
+            &mut state.template_catalog,
+            drafts,
+            action_bus,
+            notifier,
+        );
+    });
 }
 
 /// Renders the right-hand Template Catalog & Clickable Screen Flow Prototype pane when

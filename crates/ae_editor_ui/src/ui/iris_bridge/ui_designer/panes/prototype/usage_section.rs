@@ -5,8 +5,7 @@
 
 use super::super::super::types::{UiAssetImportKind, UiDesignerHostAction};
 use super::super::audit::label_text;
-use super::super::live_debug::section_title;
-use super::view::emit_asset_btn;
+use super::view::{emit_asset_btn, proto_card_style, proto_section_header};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{UiUsageFilterMode, UiUsageScanSummary};
@@ -310,7 +309,25 @@ fn emit_usage_report(
     );
 }
 
-/// Emits the external UI importers row and interactive dependency/orphan reference scanner.
+fn emit_import_button_range(
+    r: &mut UiScope<'_>,
+    specs: &[ImportButtonSpec],
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    specs.iter().for_each(|spec| {
+        emit_asset_btn(
+            r,
+            spec.label,
+            make_ui_import_tag(spec.idx),
+            UiDesignerHostAction::ImportUiAssetDialog(spec.kind),
+            action_bus,
+            notifier,
+        )
+    });
+}
+
+/// Emits the external UI importers card with balanced 2x3 action rows and reference scanner.
 pub(super) fn emit_import_and_usage_section(
     scroll: &mut UiScope<'_>,
     usage: Option<&UiUsageScanSummary>,
@@ -319,28 +336,24 @@ pub(super) fn emit_import_and_usage_section(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    section_title(scroll, "UiProtoImportHdr", "IMPORT & REFERENCES");
-    scroll.row(|r| {
-        IMPORT_BUTTONS.iter().for_each(|spec| {
+    scroll.container(proto_card_style(), |card| {
+        proto_section_header(card, "UiProtoImportHdr", "IMPORT & REFERENCES");
+        card.row_with()
+            .gap(6.0)
+            .show(|r| emit_import_button_range(r, &IMPORT_BUTTONS[..3], action_bus, notifier));
+        card.row_with().gap(6.0).show(|r| {
+            emit_import_button_range(r, &IMPORT_BUTTONS[3..], action_bus, notifier);
             emit_asset_btn(
                 r,
-                spec.label,
-                make_ui_import_tag(spec.idx),
-                UiDesignerHostAction::ImportUiAssetDialog(spec.kind),
+                "Scan Refs",
+                UI_DESIGNER_TAG_PROTO_SCAN_USAGE,
+                UiDesignerHostAction::ScanUiAssetUsage,
                 action_bus,
                 notifier,
-            )
+            );
         });
-    });
-    emit_asset_btn(
-        scroll,
-        "Scan Refs",
-        UI_DESIGNER_TAG_PROTO_SCAN_USAGE,
-        UiDesignerHostAction::ScanUiAssetUsage,
-        action_bus,
-        notifier,
-    );
-    usage.into_iter().for_each(|rep| {
-        emit_usage_report(scroll, rep, active_filter, usage_page, action_bus, notifier);
+        usage.into_iter().for_each(|rep| {
+            emit_usage_report(card, rep, active_filter, usage_page, action_bus, notifier);
+        });
     });
 }
