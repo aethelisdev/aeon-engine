@@ -356,6 +356,7 @@ impl SecondaryWindowSurface {
             },
         };
         if let Some(root_node) = self.tree.get_mut(root) {
+            root_node.interactive = false;
             root_node.style = irisui_core::Style::new()
                 .flex_col()
                 .width(logical.width)
