@@ -17,7 +17,8 @@ use ae_ui_core::reflection::{UiPropertyValue, UiWidgetRegistry};
 use ae_ui_core::split_screen::{
     UiPlayerViewport, UiSplitScreenLayout, compute_split_screen_viewports,
 };
-use ae_ui_core::traits::UiTextMeasurer;
+use ae_ui_core::text_edit::{UiImeEvent, UiTextEditConfig, UiTextEditState, UiTextInputCommand};
+use ae_ui_core::traits::{MemoryClipboard, UiFeedbackQueue, UiTextMeasurer};
 use ae_ui_reactive::binding::{UiBindingEngine, UiBindingStepReport};
 
 /// Screen-stack transition operation executed by [`UiTestDriver::flow`].
@@ -221,9 +222,83 @@ impl UiTestDriver {
         (self.hit_test(start), self.hit_test(end))
     }
 
-    /// Applies UTF-8 IME `preedit` or finalized `commit` text onto `entity`'s [`UiText`].
+    /// Steps real [`UiTextEditState`] IME composition (`Preedit`, optional `Commit`) onto `entity`.
+    ///
+    /// Preserves committed text in `edit_state.text` while rendering uncommitted `preedit` in the
+    /// visual [`UiText`] label (and syncing committed text back onto `UiTextInput` when present).
+    /// Returns `false` when `entity` lacks both [`UiText`] and [`ae_plugin_api::UiTextInput`].
+    pub fn type_ime_composed(
+        &mut self,
+        entity: Entity,
+        edit_state: &mut UiTextEditState,
+        preedit: &str,
+        commit: Option<&str>,
+        config: &UiTextEditConfig,
+    ) -> bool {
+        if !self.world().has::<UiText>(entity)
+            && !self.world().has::<ae_plugin_api::UiTextInput>(entity)
+        {
+            return false;
+        }
+        let mut clipboard = MemoryClipboard::default();
+        let mut feedback = UiFeedbackQueue::default();
+        let cursor = (!preedit.is_empty()).then_some((0, preedit.len()));
+        let _ = edit_state.step(
+            UiTextInputCommand::Ime(UiImeEvent::Preedit {
+                text: preedit.to_string(),
+                cursor_bytes: cursor,
+            }),
+            config,
+            &mut clipboard,
+            &mut feedback,
+        );
+        if let Some(final_text) = commit {
+            let _ = edit_state.step(
+                UiTextInputCommand::Ime(UiImeEvent::Commit(final_text.to_string())),
+                config,
+                &mut clipboard,
+                &mut feedback,
+            );
+        }
+        let display = edit_state.render_display_text(config);
+        let mut changed = false;
+        if let Ok(ui_text) = self.world_mut().get_mut::<UiText>(entity) {
+            ui_text.text = display;
+            changed = true;
+        }
+        if let Ok(input) = self
+            .world_mut()
+            .get_mut::<ae_plugin_api::UiTextInput>(entity)
+        {
+            input.text.clone_from(&edit_state.text);
+            changed = true;
+        }
+        if changed {
+            let _ = self.mark_dirty(
+                entity,
+                UiDirtyFlags {
+                    layout_dirty: true,
+                    paint_dirty: true,
+                    ..UiDirtyFlags::clean()
+                },
+                DirtyReason::TextChanged,
+            );
+        }
+        changed
+    }
+
+    /// Applies UTF-8 IME `preedit` and optional `commit` onto `entity` via [`Self::type_ime_composed`],
+    /// seeding a transient [`UiTextEditState`] from the entity's current text buffer.
     pub fn type_ime(&mut self, entity: Entity, preedit: &str, commit: Option<&str>) -> bool {
-        self.type_text(entity, commit.unwrap_or(preedit))
+        let existing = self
+            .world()
+            .get_cloned::<ae_plugin_api::UiTextInput>(entity)
+            .map(|inp| inp.text)
+            .or_else(|_| self.world().get_cloned::<UiText>(entity).map(|t| t.text))
+            .unwrap_or_default();
+        let mut edit_state = UiTextEditState::with_text(existing);
+        let config = UiTextEditConfig::default();
+        self.type_ime_composed(entity, &mut edit_state, preedit, commit, &config)
     }
 
     /// Writes `value` into `engine`'s ViewModel `vm_name[key]` and runs binding evaluation.
@@ -240,10 +315,11 @@ impl UiTestDriver {
         engine.evaluate(world, registry, None)
     }
 
-    /// Applies a deterministic screen-stack operation onto `stack`, returning the active top ID.
+    /// Applies a lightweight DAG-safe screen-stack operation onto `stack`, returning the active top ID.
     ///
-    /// Note: full transition/lifecycle execution lives in `ae-ui-flow::UiScreenFlowController`
-    /// above `ae-ui-test` in the workspace dependency DAG.
+    /// Architectural boundary: `ae-ui-test` intentionally sits below `ae-ui-flow` in the workspace
+    /// DAG (zero circular dependency on runtime widgets/flow). For full transition, guard, and
+    /// lifecycle verification against `UiScreenFlowController`, use the integration tests in `ae_ui`.
     pub fn flow(&self, stack: &mut Vec<String>, op: UiDslFlowOp<'_>) -> Option<String> {
         match op {
             UiDslFlowOp::Push(screen_id) => stack.push(screen_id.to_string()),

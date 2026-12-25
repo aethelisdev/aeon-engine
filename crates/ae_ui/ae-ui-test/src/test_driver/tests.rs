@@ -154,11 +154,26 @@ fn test_dsl_interactions_focus_scroll_ime_viewmodel_flow_split_and_a11y() {
     );
     assert!((offset - 120.0).abs() <= 1e-3);
 
-    assert!(driver.type_ime(left, "pre", Some("Başla")));
+    // Real IME preedit stays uncommitted while visual display shows preedit at caret.
+    let mut ime_state = ae_ui_core::text_edit::UiTextEditState::with_text("Play ");
+    let ime_cfg = ae_ui_core::text_edit::UiTextEditConfig::default();
+    assert!(driver.type_ime_composed(left, &mut ime_state, "ba", None, &ime_cfg));
+    assert_eq!(ime_state.text, "Play ");
+    assert_eq!(ime_state.preedit.as_deref(), Some("ba"));
     assert_eq!(
         driver.accesskit(left).and_then(|snap| snap.label),
-        Some("Başla".to_string())
+        Some("Play ba".to_string())
     );
+    // Committing clears preedit and appends into committed text buffer.
+    assert!(driver.type_ime_composed(left, &mut ime_state, "ba", Some("Başla"), &ime_cfg));
+    assert_eq!(ime_state.text, "Play Başla");
+    assert_eq!(ime_state.preedit, None);
+    assert_eq!(
+        driver.accesskit(left).and_then(|snap| snap.label),
+        Some("Play Başla".to_string())
+    );
+    // Negative case: entity without UiText or UiTextInput returns false safely.
+    assert!(!driver.type_ime(right, "pre", Some("commit")));
 
     let mut bindings = UiBindingEngine::new();
     let reg = UiWidgetRegistry::new();
