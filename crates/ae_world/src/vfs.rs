@@ -155,6 +155,16 @@ impl VfsProvider for DiskVfsProvider {
     }
 }
 
+/// Directory names excluded during workspace [`DiskVfsProvider::list_entries`] traversal.
+const SKIPPED_VFS_DIRS: [&str; 6] = [
+    "target",
+    ".git",
+    "dist_export",
+    "Intermediate",
+    "node_modules",
+    ".cargo",
+];
+
 fn collect_disk_entries(root: &Path, dir: &Path, out: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -162,6 +172,13 @@ fn collect_disk_entries(root: &Path, dir: &Path, out: &mut Vec<String>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| SKIPPED_VFS_DIRS.contains(&name))
+            {
+                continue;
+            }
             collect_disk_entries(root, &path, out);
         } else if path.is_file()
             && let Ok(rel) = path.strip_prefix(root)
@@ -546,5 +563,30 @@ mod tests {
         });
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_disk_vfs_list_entries_skips_build_and_vcs_dirs() {
+        let root = unique_temp_dir("skip_dirs");
+        let _ = std::fs::remove_dir_all(&root);
+        for skipped in SKIPPED_VFS_DIRS {
+            let dir = root.join(skipped).join("nested");
+            std::fs::create_dir_all(&dir).expect("mkdir skipped");
+            std::fs::write(dir.join("ignored.txt"), b"skip").expect("write skipped");
+        }
+        std::fs::create_dir_all(root.join("Content/ui")).expect("mkdir content");
+        std::fs::write(root.join("Content/ui/hud.aeuitemplate"), b"{}").expect("write template");
+        std::fs::write(root.join("aeon_project.json"), b"{}").expect("write manifest");
+
+        let entries = DiskVfsProvider::new(&root).list_entries();
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(
+            entries,
+            vec![
+                "Content/ui/hud.aeuitemplate".to_string(),
+                "aeon_project.json".to_string()
+            ]
+        );
     }
 }
