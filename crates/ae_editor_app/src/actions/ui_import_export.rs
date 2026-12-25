@@ -512,7 +512,9 @@ pub(crate) fn export_locale_exchange(
     let body = match format {
         LocaleExchangeFormat::Csv => export_locale_csv(loc),
         LocaleExchangeFormat::Po => export_locale_po(loc),
-        LocaleExchangeFormat::Xliff => export_locale_xliff(loc, None),
+        LocaleExchangeFormat::Xliff => {
+            export_locale_xliff(loc, state.theme_loc_editor.source_locale.as_ref())
+        }
     };
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
