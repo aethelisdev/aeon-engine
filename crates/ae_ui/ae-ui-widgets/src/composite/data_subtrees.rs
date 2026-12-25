@@ -4,18 +4,19 @@
 //! Internal composition subtrees, row slot pooling/recycling, tree indentation syncing, and
 //! deterministic column sorting for [`UiVirtualList`], [`UiTreeView`], and [`UiTable`].
 
+use super::subtree_common::{emit_value_changed, ensure_host_style, set_visible};
 use crate::registry_builtin::BuiltinWidget;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    EntityGuid, Parent, UiAnchor, UiButton, UiDirtyFlags, UiElement, UiPanel, UiRadioOption,
-    UiTable, UiText, UiTreeView, UiVirtualList,
+    Parent, UiAnchor, UiButton, UiDirtyFlags, UiElement, UiPanel, UiRadioOption, UiTable, UiText,
+    UiTreeView, UiVirtualList,
 };
 use ae_ui_core::contract::trait_def::UiWidgetAdapter;
 use ae_ui_core::dirty::{DirtyReason, UiDirtyTracker};
 use ae_ui_core::virtual_list::{
     UiVirtualListController, VirtualListItemSizeMode, VirtualListOrientation, VirtualSlotAssignment,
 };
-use ae_ui_flow::action_graph::{UiActionEvent, UiActionTrigger};
+use ae_ui_flow::action_graph::UiActionEvent;
 use ae_ui_reactive::style::UiStyleRef;
 use serde::{Deserialize, Serialize};
 
@@ -456,53 +457,4 @@ fn position_virtual_slot(
             DirtyReason::TransformChanged,
         );
     }
-}
-
-fn ensure_host_style(world: &mut World, entity: Entity, element_type: &str, class: &str) {
-    if !world.has::<UiStyleRef>(entity) {
-        let _ = world.insert_one(entity, UiStyleRef::new(element_type).with_class(class));
-    }
-}
-
-fn set_visible(
-    world: &mut World,
-    entity: Entity,
-    visible: bool,
-    dirty: Option<&mut UiDirtyTracker>,
-) {
-    let changed = if let Ok(el) = world.get_mut::<UiElement>(entity) {
-        if el.visible == visible {
-            false
-        } else {
-            el.visible = visible;
-            true
-        }
-    } else {
-        false
-    };
-    if changed && let Some(tracker) = dirty {
-        let _ = tracker.mark_dirty(
-            world,
-            entity,
-            LAYOUT_AND_PAINT,
-            DirtyReason::HierarchyChanged,
-        );
-    }
-}
-
-fn emit_value_changed(
-    world: &World,
-    entity: Entity,
-    widget_type: &str,
-    property: &str,
-    events: &mut Vec<UiActionEvent>,
-) {
-    let guid = world.get_copied::<EntityGuid>(entity).ok();
-    events.push(UiActionEvent::new(
-        guid,
-        UiActionTrigger::ValueChanged {
-            widget_type: widget_type.to_string(),
-            property: property.to_string(),
-        },
-    ));
 }

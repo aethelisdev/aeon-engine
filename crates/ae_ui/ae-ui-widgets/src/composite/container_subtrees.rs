@@ -4,6 +4,7 @@
 //! Internal composition subtrees, synchronization helpers, and `UiLayerKind::Toast` presentation
 //! management for [`UiScrollBar`], [`UiScrollView`], [`UiSplitter`], and [`UiToast`].
 
+use super::subtree_common::{ensure_host_style, set_visible};
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
     Parent, UiAnchor, UiButton, UiDirtyFlags, UiElement, UiPanel, UiScrollBar, UiScrollOrientation,
@@ -534,38 +535,6 @@ pub fn step_toast_lifetime(
         let _ = world.insert_one(entity, sub);
     }
     true
-}
-
-fn ensure_host_style(world: &mut World, entity: Entity, element_type: &str, class: &str) {
-    if !world.has::<UiStyleRef>(entity) {
-        let _ = world.insert_one(entity, UiStyleRef::new(element_type).with_class(class));
-    }
-}
-
-fn set_visible(
-    world: &mut World,
-    entity: Entity,
-    visible: bool,
-    dirty: Option<&mut UiDirtyTracker>,
-) {
-    let changed = if let Ok(el) = world.get_mut::<UiElement>(entity) {
-        if el.visible == visible {
-            false
-        } else {
-            el.visible = visible;
-            true
-        }
-    } else {
-        false
-    };
-    if changed && let Some(tracker) = dirty {
-        let _ = tracker.mark_dirty(
-            world,
-            entity,
-            LAYOUT_AND_PAINT,
-            DirtyReason::HierarchyChanged,
-        );
-    }
 }
 
 fn set_rect(world: &mut World, entity: Entity, pos: [f32; 2], size: [f32; 2]) {

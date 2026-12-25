@@ -5,6 +5,7 @@
 //! interactive rebind workflows for [`UiVirtualJoystick`], [`UiActionBar`], and
 //! [`UiKeybindWidget`].
 
+use super::subtree_common::ensure_host_style;
 use crate::registry_builtin::BuiltinWidget;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
@@ -358,10 +359,4 @@ pub fn commit_keybind_capture(
         },
     ));
     true
-}
-
-fn ensure_host_style(world: &mut World, entity: Entity, element_type: &str, class: &str) {
-    if !world.has::<UiStyleRef>(entity) {
-        let _ = world.insert_one(entity, UiStyleRef::new(element_type).with_class(class));
-    }
 }

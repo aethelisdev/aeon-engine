@@ -5,25 +5,20 @@
 //! and semantic sub-node synchronization for [`UiDropdown`], [`UiTabs`], [`UiTooltip`],
 //! [`UiContextMenu`], and [`UiRadialMenu`].
 
+use super::subtree_common::{emit_value_changed, ensure_host_style, set_visible};
 use crate::registry_builtin::BuiltinWidget;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    EntityGuid, Parent, UiAnchor, UiButton, UiContextMenu, UiDirtyFlags, UiDropdown, UiElement,
-    UiLayoutGroup, UiLayoutType, UiPanel, UiRadialMenu, UiRadioOption, UiTabs, UiText, UiTextInput,
-    UiTooltip,
+    Parent, UiAnchor, UiButton, UiContextMenu, UiDirtyFlags, UiDropdown, UiElement, UiLayoutGroup,
+    UiLayoutType, UiPanel, UiRadialMenu, UiRadioOption, UiTabs, UiText, UiTextInput, UiTooltip,
 };
 use ae_ui_core::contract::trait_def::UiWidgetAdapter;
 use ae_ui_core::dirty::{DirtyReason, UiDirtyTracker};
-use ae_ui_flow::action_graph::{UiActionEvent, UiActionTrigger};
+use ae_ui_flow::action_graph::UiActionEvent;
 use ae_ui_flow::layers::{LocalPlayerId, UiLayerKind, UiLayerStack};
 use ae_ui_reactive::style::UiStyleRef;
 use serde::{Deserialize, Serialize};
 
-const LAYOUT_AND_PAINT: UiDirtyFlags = UiDirtyFlags {
-    layout_dirty: true,
-    paint_dirty: true,
-    ..UiDirtyFlags::clean()
-};
 const PAINT_ONLY: UiDirtyFlags = UiDirtyFlags {
     paint_dirty: true,
     ..UiDirtyFlags::clean()
@@ -642,53 +637,4 @@ pub fn dismiss_popups_on_outside_click(
     }
 
     dismissed.len()
-}
-
-fn ensure_host_style(world: &mut World, entity: Entity, element_type: &str, class: &str) {
-    if !world.has::<UiStyleRef>(entity) {
-        let _ = world.insert_one(entity, UiStyleRef::new(element_type).with_class(class));
-    }
-}
-
-fn set_visible(
-    world: &mut World,
-    entity: Entity,
-    visible: bool,
-    dirty: Option<&mut UiDirtyTracker>,
-) {
-    let changed = if let Ok(el) = world.get_mut::<UiElement>(entity) {
-        if el.visible == visible {
-            false
-        } else {
-            el.visible = visible;
-            true
-        }
-    } else {
-        false
-    };
-    if changed && let Some(tracker) = dirty {
-        let _ = tracker.mark_dirty(
-            world,
-            entity,
-            LAYOUT_AND_PAINT,
-            DirtyReason::HierarchyChanged,
-        );
-    }
-}
-
-fn emit_value_changed(
-    world: &World,
-    entity: Entity,
-    widget_type: &str,
-    property: &str,
-    events: &mut Vec<UiActionEvent>,
-) {
-    let guid = world.get_copied::<EntityGuid>(entity).ok();
-    events.push(UiActionEvent::new(
-        guid,
-        UiActionTrigger::ValueChanged {
-            widget_type: widget_type.to_string(),
-            property: property.to_string(),
-        },
-    ));
 }
