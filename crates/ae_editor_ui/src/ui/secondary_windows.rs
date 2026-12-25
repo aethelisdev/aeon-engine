@@ -229,7 +229,7 @@ struct DockPanelDrawArgs<'a, 'b> {
 
 fn emit_dock_panel_content(body: &mut UiScope<'_>, args: DockPanelDrawArgs<'_, '_>) {
     args.registry
-        .draw(
+        .draw_unconditional(
             &args.tab,
             body,
             &mut EditorPanelContext {
