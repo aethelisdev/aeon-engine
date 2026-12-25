@@ -451,6 +451,7 @@ impl RuntimeSession {
             gs.shadow_enabled,
             gs.bloom_enabled,
         );
+        self.sim.ui_runtime.quality_tier = ui_quality;
         let ui_hdr = ae_ui::ui_hdr_for_format(self.render.render_state.config.format);
 
         let hud_overlay = &mut self.hud_overlay;
