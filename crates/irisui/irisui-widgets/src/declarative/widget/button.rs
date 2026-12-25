@@ -348,7 +348,7 @@ impl Widget for Button {
             };
 
             node.text_color = self.text_color.unwrap_or(default_text);
-            node.hover_text_color = Some(Color::WHITE);
+            node.hover_text_color = Some(self.text_color.unwrap_or(Color::WHITE));
 
             if base_style.hover_background.is_none() {
                 let bg = base_style.background_color;
