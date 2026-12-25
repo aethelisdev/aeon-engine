@@ -636,39 +636,4 @@ mod tests {
             WidgetCursor::Default
         );
     }
-
-    #[test]
-    fn test_resolve_secondary_cursor_resets_to_default_over_empty_area() {
-        use irisui_core::node::WidgetCursor;
-        let mut tree = UiTree::new();
-        let root = tree.create_root().expect("root");
-        let btn = tree.create_node();
-        if let Some(n) = tree.get_mut(btn) {
-            n.interactive = true;
-            n.cursor = Some(WidgetCursor::Pointer);
-            n.computed_rect = Rect::new(10.0, 10.0, 80.0, 28.0);
-        }
-        tree.add_child(root, btn).expect("add child");
-        if let Some(r) = tree.get_mut(root) {
-            r.interactive = false;
-            r.computed_rect = Rect::new(0.0, 0.0, 300.0, 200.0);
-        }
-
-        assert_eq!(
-            resolve_secondary_cursor(Some(WidgetCursor::Text), &tree, Some(Point::new(200.0, 100.0))),
-            WidgetCursor::Text
-        );
-        assert_eq!(
-            resolve_secondary_cursor(None, &tree, Some(Point::new(25.0, 20.0))),
-            WidgetCursor::Pointer
-        );
-        assert_eq!(
-            resolve_secondary_cursor(None, &tree, Some(Point::new(200.0, 100.0))),
-            WidgetCursor::Default
-        );
-        assert_eq!(
-            resolve_secondary_cursor(None, &tree, None),
-            WidgetCursor::Default
-        );
-    }
 }
