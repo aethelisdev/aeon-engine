@@ -10,8 +10,9 @@ use super::super::panes::audit::shared_text_measurer;
 use ae_plugin_api::{UiElement, UiRect};
 use ae_ui::reactive::style::{UiStyleSheetAsset, UiThemeAsset};
 use ae_uidesign::{
-    UiDpiScaleCurve, UiPseudoStateLock, UiSizingMode, UiSizingReflowPreview,
-    resolve_locked_pseudo_style, solve_sizing_reflow_preview,
+    PrototypePreviewNode, UiDpiScaleCurve, UiFlowPrototypeState, UiPseudoStateLock, UiSizingMode,
+    UiSizingReflowPreview, resolve_active_prototype_preview, resolve_locked_pseudo_style,
+    solve_sizing_reflow_preview,
 };
 use irisui::prelude::*;
 
@@ -25,6 +26,7 @@ pub(super) struct CanvasPreviewCtx<'a> {
     pub theme: &'a UiThemeAsset,
     pub stylesheet: &'a UiStyleSheetAsset,
     pub template_catalog: &'a ae_uidesign::UiTemplateCatalogState,
+    pub flow_prototype: &'a UiFlowPrototypeState,
 }
 
 fn rect_to_bounds(rect: UiRect) -> [f32; 4] {
@@ -196,6 +198,81 @@ pub(super) fn emit_productivity_preview_overlays(
             .evaluate(pz.transform().virtual_size.width),
     );
     maybe_draw_template_variant_preview(pz, ctx.template_catalog);
+    maybe_draw_prototype_screen_preview(pz, ctx.flow_prototype, ctx.template_catalog);
+}
+
+fn draw_prototype_node(pz: &mut PanZoomScope<'_, '_>, node: &PrototypePreviewNode) {
+    pz.draw_filled_rect_virtual(
+        node.bounds,
+        node.fill
+            .map_or(Color::rgba(0.10, 0.16, 0.24, 0.82), to_iris_color),
+        Some(Color::rgba(0.42, 0.84, 0.98, 0.85)),
+        1.25,
+        3.0,
+    );
+    pz.draw_text_virtual(
+        Point::new(node.bounds[0] + 6.0, node.bounds[1] + 5.0),
+        node.label.as_str(),
+        10.0,
+        Color::rgba(0.92, 0.96, 1.0, 0.95),
+        TextAlign::Left,
+    );
+}
+
+fn draw_prototype_banner(
+    pz: &mut PanZoomScope<'_, '_>,
+    screen_id: &str,
+    tpl_guid: Option<ae_plugin_api::AssetGuid>,
+    node_count: usize,
+) {
+    pz.draw_filled_rect_virtual(
+        [
+            0.0,
+            0.0,
+            pz.transform().virtual_size.width,
+            pz.transform().virtual_size.height,
+        ],
+        Color::rgba(0.04, 0.06, 0.10, 0.28),
+        Some(Color::rgba(0.32, 0.82, 0.98, 0.85)),
+        2.0,
+        0.0,
+    );
+    pz.draw_filled_rect_virtual(
+        [24.0, 54.0, 380.0, 76.0],
+        Color::rgba(0.06, 0.10, 0.16, 0.92),
+        Some(Color::rgba(0.32, 0.82, 0.98, 0.75)),
+        1.0,
+        4.0,
+    );
+    pz.draw_text_virtual(
+        Point::new(32.0, 60.0),
+        StackString::<128>::from_args(format_args!(
+            "PROTO: {screen_id} | nodes={node_count} | asset={}",
+            tpl_guid.map_or(0, |g| g.0)
+        ))
+        .as_str(),
+        10.5,
+        Color::rgba(0.56, 0.90, 1.0, 0.96),
+        TextAlign::Left,
+    );
+}
+
+fn maybe_draw_prototype_screen_preview(
+    pz: &mut PanZoomScope<'_, '_>,
+    flow_proto: &UiFlowPrototypeState,
+    catalog: &ae_uidesign::UiTemplateCatalogState,
+) {
+    resolve_active_prototype_preview(
+        flow_proto,
+        catalog,
+        pz.transform().virtual_size.width,
+        pz.transform().virtual_size.height,
+    )
+    .into_iter()
+    .for_each(|(screen_id, tpl_guid, nodes)| {
+        draw_prototype_banner(pz, &screen_id, tpl_guid, nodes.len());
+        nodes.iter().for_each(|n| draw_prototype_node(pz, n));
+    });
 }
 
 fn format_variant_summary(entry: &ae_uidesign::UiTemplateCatalogEntry) -> StackString<128> {

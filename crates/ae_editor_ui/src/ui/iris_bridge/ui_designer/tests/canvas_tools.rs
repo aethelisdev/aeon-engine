@@ -192,7 +192,7 @@ fn test_multi_selection_group_gizmo_and_resize_smart_snap() {
             scope.finish_layout(panel_rect);
         };
 
-    // Multi-selection renders group move grip and all 8 group resize handles, omitting rotate.
+    // Multi-selection renders group move grip, 8 group resize handles, rotate, and pivot handles.
     render(
         &mut tree,
         &world,
@@ -207,9 +207,12 @@ fn test_multi_selection_group_gizmo_and_resize_smart_snap() {
             .any(|(_, n)| n.tag == UI_DESIGNER_TAG_GROUP_MOVE_HANDLE)
     );
     assert!(
-        !tree
-            .iter()
+        tree.iter()
             .any(|(_, n)| n.tag == UI_DESIGNER_TAG_ROTATE_HANDLE)
+    );
+    assert!(
+        tree.iter()
+            .any(|(_, n)| n.tag == UI_DESIGNER_TAG_PIVOT_HANDLE)
     );
     for handle in UiResizeHandle::ALL {
         assert!(

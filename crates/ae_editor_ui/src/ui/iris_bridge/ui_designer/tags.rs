@@ -735,3 +735,20 @@ pub const fn make_style_decl_edit_tag(idx: usize) -> u64 {
         .indexed(idx as u64)
         .raw()
 }
+
+/// Tag undoing the latest outliner lock toggle.
+pub const UI_DESIGNER_TAG_LOCK_UNDO: u64 = UiTag::from_str("ui_designer.outliner.lock_undo").raw();
+/// Tag redoing the latest outliner lock toggle.
+pub const UI_DESIGNER_TAG_LOCK_REDO: u64 = UiTag::from_str("ui_designer.outliner.lock_redo").raw();
+/// Tag undoing the latest animation clip edit.
+pub const UI_DESIGNER_TAG_ANIM_UNDO: u64 = UiTag::from_str("ui_designer.anim.undo").raw();
+/// Tag redoing the latest animation clip edit.
+pub const UI_DESIGNER_TAG_ANIM_REDO: u64 = UiTag::from_str("ui_designer.anim.redo").raw();
+/// Tag undoing the latest state machine / action graph edit.
+pub const UI_DESIGNER_TAG_LOGIC_UNDO: u64 = UiTag::from_str("ui_designer.logic.undo").raw();
+/// Tag redoing the latest state machine / action graph edit.
+pub const UI_DESIGNER_TAG_LOGIC_REDO: u64 = UiTag::from_str("ui_designer.logic.redo").raw();
+/// Tag undoing the latest data binding / theme / locale edit.
+pub const UI_DESIGNER_TAG_DATA_UNDO: u64 = UiTag::from_str("ui_designer.data.undo").raw();
+/// Tag redoing the latest data binding / theme / locale edit.
+pub const UI_DESIGNER_TAG_DATA_REDO: u64 = UiTag::from_str("ui_designer.data.redo").raw();

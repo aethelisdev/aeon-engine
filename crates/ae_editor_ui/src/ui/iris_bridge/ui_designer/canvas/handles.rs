@@ -653,6 +653,18 @@ fn emit_group_handles(
     for (handle, pos) in UiResizeHandle::positions(group_rect) {
         emit_one_resize_handle(pz, group_rect, items, parent_rect, handle, pos, ctx);
     }
+    items.first().copied().into_iter().for_each(|(ent, elem)| {
+        emit_rotate_handle(pz, ent, group_rect, pz.modifiers().shift, ctx);
+        emit_pivot_handle(
+            pz,
+            ent,
+            elem,
+            parent_rect,
+            group_rect,
+            pz.modifiers().shift,
+            ctx,
+        );
+    });
 }
 
 fn unlocked_selected_elements(

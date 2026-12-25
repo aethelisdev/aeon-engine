@@ -147,6 +147,26 @@ pub(super) fn emit_data_tokens_controls(
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     bar.add(
+        ToolbarButton::new("↶")
+            .tag(crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_DATA_UNDO)
+            .tooltip("Undo binding or theme/locale edit"),
+    )
+    .on_click(|| {
+        if bindings.undo() || theme_loc.undo() {
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
+    });
+    bar.add(
+        ToolbarButton::new("↷")
+            .tag(crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_DATA_REDO)
+            .tooltip("Redo binding or theme/locale edit"),
+    )
+    .on_click(|| {
+        if bindings.redo() || theme_loc.redo() {
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
+    });
+    bar.add(
         ToolbarButton::new("+ Bind")
             .tag(UI_DESIGNER_TAG_BIND_ADD)
             .tooltip("Bind selected entity property using the ViewModel and Path fields below"),

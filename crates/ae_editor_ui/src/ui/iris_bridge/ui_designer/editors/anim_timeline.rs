@@ -34,9 +34,10 @@ pub use crate::ui::iris_bridge::ui_designer::tags::{
     UI_DESIGNER_TAG_ANIM_BIND_GUID, UI_DESIGNER_TAG_ANIM_DEL_KEY, UI_DESIGNER_TAG_ANIM_DEL_TRACK,
     UI_DESIGNER_TAG_ANIM_DUR_MINUS, UI_DESIGNER_TAG_ANIM_DUR_PLUS, UI_DESIGNER_TAG_ANIM_EASING,
     UI_DESIGNER_TAG_ANIM_OPEN, UI_DESIGNER_TAG_ANIM_PANEL, UI_DESIGNER_TAG_ANIM_PLAY,
-    UI_DESIGNER_TAG_ANIM_RULER, UI_DESIGNER_TAG_ANIM_SAVE, UI_DESIGNER_TAG_ANIM_SCRUBBER,
-    UI_DESIGNER_TAG_ANIM_STOP, UI_DESIGNER_TAG_ANIM_TARGET_PRESET, UI_DESIGNER_TAG_ANIM_TOGGLE_BTN,
-    UI_DESIGNER_TAG_ANIM_WRAP, make_anim_key_tag, make_anim_track_tag,
+    UI_DESIGNER_TAG_ANIM_REDO, UI_DESIGNER_TAG_ANIM_RULER, UI_DESIGNER_TAG_ANIM_SAVE,
+    UI_DESIGNER_TAG_ANIM_SCRUBBER, UI_DESIGNER_TAG_ANIM_STOP, UI_DESIGNER_TAG_ANIM_TARGET_PRESET,
+    UI_DESIGNER_TAG_ANIM_TOGGLE_BTN, UI_DESIGNER_TAG_ANIM_UNDO, UI_DESIGNER_TAG_ANIM_WRAP,
+    make_anim_key_tag, make_anim_track_tag,
 };
 
 #[must_use]
@@ -221,11 +222,12 @@ fn emit_transport_buttons(
         notifier.tag_redraw(PanelId::UiDesigner);
     });
     emit_transport_authoring(tb, world, selected, editor, drafts, notifier);
-    emit_transport_io(tb, action_bus, notifier);
+    emit_transport_io(tb, editor, action_bus, notifier);
 }
 
 fn emit_transport_io(
     tb: &mut UiScope<'_>,
+    editor: &mut UiAnimEditorState,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -251,6 +253,26 @@ fn emit_transport_io(
             UiDesignerHostAction::OpenSaveDialog(UiDesignerAssetKind::Anim),
         ));
         notifier.tag_redraw(PanelId::UiDesigner);
+    });
+    tb.add(
+        ToolbarButton::new("↶")
+            .tag(UI_DESIGNER_TAG_ANIM_UNDO)
+            .tooltip("Undo animation clip edit"),
+    )
+    .on_click(|| {
+        if editor.undo() {
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
+    });
+    tb.add(
+        ToolbarButton::new("↷")
+            .tag(UI_DESIGNER_TAG_ANIM_REDO)
+            .tooltip("Redo animation clip edit"),
+    )
+    .on_click(|| {
+        if editor.redo() {
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
     });
     tb.add(
         ToolbarButton::new("Open")

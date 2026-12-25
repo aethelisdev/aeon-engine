@@ -150,6 +150,26 @@ fn emit_sm_controls(
         action_bus,
         notifier,
     );
+    bar.add(
+        ToolbarButton::new("↶")
+            .tag(crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_LOGIC_UNDO)
+            .tooltip("Undo state machine graph edit"),
+    )
+    .on_click(|| {
+        if graph.undo() {
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
+    });
+    bar.add(
+        ToolbarButton::new("↷")
+            .tag(crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_LOGIC_REDO)
+            .tooltip("Redo state machine graph edit"),
+    )
+    .on_click(|| {
+        if graph.redo() {
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
+    });
     emit_validation_pill(
         bar,
         "UiSmCompilePill",
@@ -262,6 +282,26 @@ fn emit_ag_controls(
             .tooltip("Append the selected action kind preset onto selected rule"),
     )
     .on_click(|| append_preset_action(world, selected, editor, notifier));
+    bar.add(
+        ToolbarButton::new("↶")
+            .tag(crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_LOGIC_UNDO)
+            .tooltip("Undo action graph edit"),
+    )
+    .on_click(|| {
+        if editor.undo() {
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
+    });
+    bar.add(
+        ToolbarButton::new("↷")
+            .tag(crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_LOGIC_REDO)
+            .tooltip("Redo action graph edit"),
+    )
+    .on_click(|| {
+        if editor.redo() {
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
+    });
     emit_ag_io_buttons(bar, action_bus, notifier);
     emit_validation_pill(
         bar,

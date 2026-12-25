@@ -7,6 +7,7 @@
 //! multi-selection (`Ctrl`/`Shift` click), undoable visibility toggles, and drag locks
 //! with zero `let` bindings and flat helper decomposition (`<= 4` indentation levels).
 
+use super::tags::{UI_DESIGNER_TAG_LOCK_REDO, UI_DESIGNER_TAG_LOCK_UNDO};
 use super::types::{
     UI_DESIGNER_TAG_OUTLINER_PANEL, UI_DESIGNER_TAG_OUTLINER_SCROLL,
     UI_DESIGNER_TAG_OUTLINER_SEARCH, UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR, UiDesignerPanelState,
@@ -287,7 +288,13 @@ pub fn build_ui_outliner_panel(
         WidgetRole::Default,
         UI_DESIGNER_TAG_OUTLINER_PANEL,
         |panel| {
-            emit_outliner_header(panel, world, state, &mut designer.outliner_search_input);
+            emit_outliner_header(
+                panel,
+                world,
+                state,
+                &mut designer.outliner_search_input,
+                notifier,
+            );
             emit_outliner_scroll(panel, world, selected, state, action_bus, notifier);
         },
     );
@@ -318,8 +325,9 @@ fn emit_outliner_search_field(wrap: &mut UiScope<'_>, search_input: &mut TextInp
 fn emit_outliner_header(
     panel: &mut UiScope<'_>,
     world: &ae_ecs::World,
-    state: &UiDesignerState,
+    state: &mut UiDesignerState,
     search_input: &mut TextInputState,
+    notifier: &mut DeferredNotifier<PanelId>,
 ) {
     panel.container_named("UiOutlinerHeader", outliner_header_style(), |hdr| {
         passive_label(
@@ -329,6 +337,26 @@ fn emit_outliner_header(
             11.0,
             Color::rgba(0.68, 0.74, 0.86, 0.95),
         );
+        hdr.add(
+            ToolbarButton::new("↶")
+                .tag(UI_DESIGNER_TAG_LOCK_UNDO)
+                .tooltip("Undo last outliner lock toggle"),
+        )
+        .on_click(|| {
+            if state.undo_lock() {
+                notifier.tag_redraw(PanelId::UiDesigner);
+            }
+        });
+        hdr.add(
+            ToolbarButton::new("↷")
+                .tag(UI_DESIGNER_TAG_LOCK_REDO)
+                .tooltip("Redo outliner lock toggle"),
+        )
+        .on_click(|| {
+            if state.redo_lock() {
+                notifier.tag_redraw(PanelId::UiDesigner);
+            }
+        });
         emit_outliner_count_badge(hdr, collect_ui_outliner_rows(world, state).len());
     });
     panel.container_named(

@@ -9,8 +9,8 @@ use super::super::types::UiDesignerDraftInputs;
 use crate::ui::iris_bridge::ui_designer::tags::make_style_decl_del_tag;
 use crate::ui::panel_layout::PanelId;
 use ae_uidesign::{
-    UiStyleDeclValue, UiThemeLocEditorState, parse_style_decl_value_text, parse_token_value_text,
-    style_property_label,
+    UiStyleDeclValue, UiThemeLocEditorState, parse_style_decl_value_for_property,
+    parse_token_value_text, style_property_label,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -58,7 +58,7 @@ fn add_style_rule_from_drafts(
     drafts: &UiDesignerDraftInputs,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    parse_style_decl_value_text(drafts.style_value.text())
+    parse_style_decl_value_for_property(drafts.style_value.text(), theme_loc.next_style_property)
         .into_iter()
         .for_each(|val| {
             commit_new_style_rule(theme_loc, drafts.style_selector.text(), val, notifier)
@@ -87,9 +87,12 @@ fn update_selected_style_rule(
         .into_iter()
         .for_each(|idx| {
             apply_style_selector(theme_loc, idx, drafts.style_selector.text());
-            parse_style_decl_value_text(drafts.style_value.text())
-                .into_iter()
-                .for_each(|val| apply_style_decl(theme_loc, idx, val));
+            parse_style_decl_value_for_property(
+                drafts.style_value.text(),
+                theme_loc.next_style_property,
+            )
+            .into_iter()
+            .for_each(|val| apply_style_decl(theme_loc, idx, val));
             notifier.tag_redraw(PanelId::UiDesigner);
         });
 }

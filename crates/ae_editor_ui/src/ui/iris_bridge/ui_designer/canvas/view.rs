@@ -82,6 +82,7 @@ struct DragEmitCtx<'a> {
     mock_vm: &'a MockViewModelPreview,
     binding_editor: &'a UiBindingEditorState,
     template_catalog: &'a ae_uidesign::UiTemplateCatalogState,
+    flow_prototype: &'a ae_uidesign::UiFlowPrototypeState,
     debugger: &'a ae_ui::UiDebuggerState,
     action_bus: &'a mut ActionBus<EngineUiAction>,
     notifier: &'a mut DeferredNotifier<PanelId>,
@@ -146,22 +147,12 @@ fn emit_snapped_pair(
     ));
 }
 
-fn snap_rect_for_drag(
-    drag: &UiDragState,
-    init: &UiElement,
-    total_delta: Point,
-    virtual_size: Size,
-    world: &ae_ecs::World,
-    smart_snap_threshold: f32,
-    snap_grid: Option<f32>,
-) -> ae_uidesign::SnapResult {
-    compute_smart_snap(
-        shifted_element(init, total_delta, None)
-            .compute_rect(virtual_size.width, virtual_size.height),
-        UiRect::new(0.0, 0.0, virtual_size.width, virtual_size.height),
-        &sibling_rects_excluding(world, &drag.initial_elements, virtual_size),
-        smart_snap_threshold,
-        snap_grid,
+fn shift_rect(rect: UiRect, delta: Point) -> UiRect {
+    UiRect::new(
+        rect.min_x + delta.x,
+        rect.min_y + delta.y,
+        rect.max_x + delta.x,
+        rect.max_y + delta.y,
     )
 }
 
@@ -173,20 +164,19 @@ fn compute_drag_snap(
     smart_snap_threshold: f32,
     snap_grid: Option<f32>,
 ) -> Option<ae_uidesign::SnapResult> {
-    drag.initial_elements
-        .iter()
-        .find(|(e, _)| *e == drag.entity)
-        .map(|(_, init)| {
-            snap_rect_for_drag(
-                drag,
-                init,
-                total_delta,
-                virtual_size,
-                world,
-                smart_snap_threshold,
-                snap_grid,
-            )
-        })
+    ae_uidesign::compute_group_bounds(
+        &drag.initial_elements,
+        UiRect::new(0.0, 0.0, virtual_size.width, virtual_size.height),
+    )
+    .map(|union| {
+        compute_smart_snap(
+            shift_rect(union, total_delta),
+            UiRect::new(0.0, 0.0, virtual_size.width, virtual_size.height),
+            &sibling_rects_excluding(world, &drag.initial_elements, virtual_size),
+            smart_snap_threshold,
+            snap_grid,
+        )
+    })
 }
 
 fn emit_all_drag_deltas(
@@ -631,6 +621,7 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
             theme: ctx.preview_theme,
             stylesheet: ctx.preview_stylesheet,
             template_catalog: ctx.template_catalog,
+            flow_prototype: ctx.flow_prototype,
         },
     );
     draw_smart_snap_guides(pz, ctx.active_snap_guides);
@@ -748,6 +739,7 @@ pub fn build_designer_canvas(
             mock_vm: &state.mock_vm,
             binding_editor: &state.binding_editor,
             template_catalog: &state.template_catalog,
+            flow_prototype: &state.flow_prototype,
             debugger,
             action_bus,
             notifier,
