@@ -150,6 +150,9 @@ pub(crate) fn spawn_ui_tree_into_world(world: &mut World, tree: &UiTreeAsset) ->
             let _ = world.insert_one(child, Parent(parent));
         }
     }
+    for &ent in &spawned {
+        let _ = ae_uidesign::attach_to_ui_canvas(world, ent);
+    }
     spawned
 }
 
@@ -424,6 +427,7 @@ pub(crate) fn import_ui_asset_from_path(
                 UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [svg.width, svg.height]),
                 svg.canvas,
             ));
+            let _ = ae_uidesign::attach_to_ui_canvas(&mut engine.core.world, ent);
             ae_editor::actions::record_spawn(&engine.core.world, &mut engine.editor, ent);
             Ok(format!(
                 "Imported SVG '{name}' ({:.0}x{:.0})",

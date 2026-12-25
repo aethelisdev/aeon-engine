@@ -38,6 +38,9 @@ pub(super) fn mutate_component_presence_with_undo(
         .and_then(|h| h.capture(&engine.core.world, ent));
     if add {
         ae_scene::components::add_component(&mut engine.core.world, ent, type_name);
+        if ae_uidesign::is_ui_scene_component(type_name) {
+            let _ = ae_uidesign::attach_to_ui_canvas(&mut engine.core.world, ent);
+        }
     } else {
         ae_scene::components::remove_component(&mut engine.core.world, ent, type_name);
     }

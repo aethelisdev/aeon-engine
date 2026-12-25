@@ -133,6 +133,28 @@ mod tests {
         assert_eq!(spawned.len(), 2);
         let root_ent = spawned[0];
         let child_ent = spawned[1];
+        // Imported root without UiCanvas is attached under a single UiCanvas root so Play renders it.
+        let canvases: Vec<_> = world
+            .query::<(ae_ecs::Entity, &ae_plugin_api::UiCanvas)>()
+            .iter()
+            .map(|(e, _)| e)
+            .collect();
+        assert_eq!(canvases.len(), 1);
+        assert_eq!(
+            world
+                .get_copied::<ae_plugin_api::Parent>(root_ent)
+                .expect("root attached to UiCanvas")
+                .0,
+            canvases[0]
+        );
+        assert_eq!(
+            world
+                .get_copied::<ae_plugin_api::Parent>(child_ent)
+                .expect("child stays parented to root")
+                .0,
+            root_ent
+        );
+        assert!(ae_ui::world_has_ui_canvas(&world));
         let root_el = world.get_copied::<UiElement>(root_ent).expect("UiElement");
         assert_eq!(root_el.size_delta, [400.0, 240.0]);
         assert_eq!(root_el.anchored_position, [16.0, 24.0]);
