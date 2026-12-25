@@ -32,6 +32,21 @@ pub fn is_ui_scene_component(type_name: &str) -> bool {
             | "UiSpinBox"
             | "UiColorPicker"
             | "UiRenderTargetSurface"
+            | "UiDropdown"
+            | "UiTabs"
+            | "UiTooltip"
+            | "UiContextMenu"
+            | "UiRadialMenu"
+            | "UiScrollBar"
+            | "UiScrollView"
+            | "UiSplitter"
+            | "UiToast"
+            | "UiVirtualList"
+            | "UiTreeView"
+            | "UiTable"
+            | "UiVirtualJoystick"
+            | "UiActionBar"
+            | "UiKeybindWidget"
     )
 }
 
@@ -145,6 +160,123 @@ pub fn spawn_ui_element(world: &mut World, ui_type: UiElementType) -> Entity {
             Parent(canvas),
             UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [180.0, 32.0]).with_z_index(10),
             UiTextInput::default(),
+        )),
+        UiElementType::Dropdown => world.spawn((
+            Name("UI Dropdown".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [180.0, 34.0]).with_z_index(15),
+            UiDropdown::default(),
+        )),
+        UiElementType::Tabs => world.spawn((
+            Name("UI Tabs".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [320.0, 200.0]).with_z_index(5),
+            UiTabs::default(),
+        )),
+        UiElementType::Tooltip => world.spawn((
+            Name("UI Tooltip".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [180.0, 44.0]).with_z_index(50),
+            UiTooltip::default(),
+        )),
+        UiElementType::ContextMenu => world.spawn((
+            Name("UI Context Menu".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [180.0, 140.0]).with_z_index(60),
+            UiContextMenu::default(),
+        )),
+        UiElementType::RadialMenu => world.spawn((
+            Name("UI Radial Menu".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [220.0, 220.0]).with_z_index(55),
+            UiRadialMenu::default(),
+        )),
+        UiElementType::ScrollBar => world.spawn((
+            Name("UI Scroll Bar".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [16.0, 200.0]).with_z_index(10),
+            UiScrollBar::default(),
+        )),
+        UiElementType::ScrollView => world.spawn((
+            Name("UI Scroll View".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [320.0, 240.0]).with_z_index(5),
+            UiScrollView::default(),
+        )),
+        UiElementType::Splitter => world.spawn((
+            Name("UI Splitter".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [400.0, 240.0]).with_z_index(5),
+            UiSplitter::default(),
+        )),
+        UiElementType::Toast => world.spawn((
+            Name("UI Toast".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::TopRight, [-24.0, 24.0], [280.0, 52.0])
+                .with_z_index(80),
+            UiToast::default(),
+        )),
+        UiElementType::VirtualList => world.spawn((
+            Name("UI Virtual List".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [280.0, 260.0]).with_z_index(5),
+            UiVirtualList::default(),
+        )),
+        UiElementType::TreeView => world.spawn((
+            Name("UI Tree View".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [260.0, 260.0]).with_z_index(5),
+            UiTreeView::default(),
+        )),
+        UiElementType::Table => world.spawn((
+            Name("UI Table".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [420.0, 260.0]).with_z_index(5),
+            UiTable::default(),
+        )),
+        UiElementType::ColorPicker => world.spawn((
+            Name("UI Color Picker".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [240.0, 220.0]).with_z_index(12),
+            UiColorPicker::default(),
+        )),
+        UiElementType::SpinBox => world.spawn((
+            Name("UI Spin Box".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [140.0, 32.0]).with_z_index(10),
+            UiSpinBox::default(),
+        )),
+        UiElementType::ToggleGroup => world.spawn((
+            Name("UI Toggle Group".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [220.0, 120.0]).with_z_index(8),
+            UiToggleGroup::default(),
+        )),
+        UiElementType::RadioOption => world.spawn((
+            Name("UI Radio Option".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [140.0, 24.0]).with_z_index(10),
+            UiRadioOption::default(),
+        )),
+        UiElementType::VirtualJoystick => world.spawn((
+            Name("UI Virtual Joystick".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::BottomLeft, [48.0, -48.0], [128.0, 128.0])
+                .with_z_index(20),
+            UiVirtualJoystick::default(),
+        )),
+        UiElementType::ActionBar => world.spawn((
+            Name("UI Action Bar".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::BottomCenter, [0.0, -28.0], [360.0, 56.0])
+                .with_z_index(20),
+            UiActionBar::default(),
+        )),
+        UiElementType::Keybind => world.spawn((
+            Name("UI Keybind".to_string()),
+            Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [240.0, 32.0]).with_z_index(10),
+            UiKeybindWidget::default(),
         )),
     }
 }

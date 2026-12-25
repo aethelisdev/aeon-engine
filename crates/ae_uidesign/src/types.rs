@@ -24,9 +24,78 @@ pub enum UiElementType {
     Checkbox,
     /// Single-line interactive text input field.
     TextInput,
+    /// Multi-item dropdown selector menu.
+    Dropdown,
+    /// Tab strip container with switchable pages.
+    Tabs,
+    /// Hover tooltip overlay container.
+    Tooltip,
+    /// Context menu popup list.
+    ContextMenu,
+    /// Radial pie-menu overlay.
+    RadialMenu,
+    /// Standalone scrollbar control.
+    ScrollBar,
+    /// Scrollable viewport container.
+    ScrollView,
+    /// Resizable split pane divider container.
+    Splitter,
+    /// Transient toast notification banner.
+    Toast,
+    /// Virtualized large list view.
+    VirtualList,
+    /// Hierarchical collapsible tree view.
+    TreeView,
+    /// Multi-column sortable data table.
+    Table,
+    /// HSV/RGB/Alpha color picker widget.
+    ColorPicker,
+    /// Numeric stepper spin-box control.
+    SpinBox,
+    /// Exclusive toggle/radio group container.
+    ToggleGroup,
+    /// Single radio button option inside a toggle group.
+    RadioOption,
+    /// Touch-friendly virtual thumbstick control.
+    VirtualJoystick,
+    /// Hotbar / ability action bar container.
+    ActionBar,
+    /// Interactive keybinding capture row.
+    Keybind,
 }
 
 impl UiElementType {
+    /// Complete ordered list of all basic and composite UI element variants.
+    pub const ALL: &'static [Self] = &[
+        Self::Panel,
+        Self::ProgressBar,
+        Self::Text,
+        Self::Button,
+        Self::Image,
+        Self::Slider,
+        Self::Checkbox,
+        Self::TextInput,
+        Self::Dropdown,
+        Self::Tabs,
+        Self::Tooltip,
+        Self::ContextMenu,
+        Self::RadialMenu,
+        Self::ScrollBar,
+        Self::ScrollView,
+        Self::Splitter,
+        Self::Toast,
+        Self::VirtualList,
+        Self::TreeView,
+        Self::Table,
+        Self::ColorPicker,
+        Self::SpinBox,
+        Self::ToggleGroup,
+        Self::RadioOption,
+        Self::VirtualJoystick,
+        Self::ActionBar,
+        Self::Keybind,
+    ];
+
     /// Returns human-readable label for editor menus.
     pub fn label(&self) -> &'static str {
         match self {
@@ -38,6 +107,25 @@ impl UiElementType {
             Self::Slider => "Numeric Slider",
             Self::Checkbox => "Toggle Checkbox",
             Self::TextInput => "Text Input Field",
+            Self::Dropdown => "Dropdown Menu",
+            Self::Tabs => "Tabs Container",
+            Self::Tooltip => "Tooltip Overlay",
+            Self::ContextMenu => "Context Menu",
+            Self::RadialMenu => "Radial Menu",
+            Self::ScrollBar => "Scroll Bar",
+            Self::ScrollView => "Scroll View",
+            Self::Splitter => "Splitter Pane",
+            Self::Toast => "Toast Banner",
+            Self::VirtualList => "Virtual List",
+            Self::TreeView => "Tree View",
+            Self::Table => "Data Table",
+            Self::ColorPicker => "Color Picker",
+            Self::SpinBox => "Spin Box",
+            Self::ToggleGroup => "Toggle Group",
+            Self::RadioOption => "Radio Option",
+            Self::VirtualJoystick => "Virtual Joystick",
+            Self::ActionBar => "Action Bar",
+            Self::Keybind => "Keybind Capture",
         }
     }
 
@@ -52,6 +140,25 @@ impl UiElementType {
             Self::Slider => "🎚️",
             Self::Checkbox => "☑️",
             Self::TextInput => "📝",
+            Self::Dropdown => "▾",
+            Self::Tabs => "📑",
+            Self::Tooltip => "💬",
+            Self::ContextMenu => "☰",
+            Self::RadialMenu => "◎",
+            Self::ScrollBar => "↕",
+            Self::ScrollView => "📜",
+            Self::Splitter => "⫿",
+            Self::Toast => "🔔",
+            Self::VirtualList => "📃",
+            Self::TreeView => "🌲",
+            Self::Table => "⊞",
+            Self::ColorPicker => "🎨",
+            Self::SpinBox => "±",
+            Self::ToggleGroup => "◉",
+            Self::RadioOption => "○",
+            Self::VirtualJoystick => "🕹️",
+            Self::ActionBar => "▦",
+            Self::Keybind => "⌨",
         }
     }
 }

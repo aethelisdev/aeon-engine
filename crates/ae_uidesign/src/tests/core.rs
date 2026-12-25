@@ -30,20 +30,11 @@ fn test_ui_designer_state_default() {
 
 #[test]
 fn test_ui_element_type_labels_and_icons() {
-    let types = [
-        UiElementType::Panel,
-        UiElementType::ProgressBar,
-        UiElementType::Text,
-        UiElementType::Button,
-        UiElementType::Image,
-        UiElementType::Slider,
-        UiElementType::Checkbox,
-        UiElementType::TextInput,
-    ];
-    for t in types {
+    for &t in UiElementType::ALL {
         assert!(!t.label().is_empty());
         assert!(!t.icon().is_empty());
     }
+    assert_eq!(UiElementType::ALL.len(), 27);
 }
 
 #[test]
@@ -82,6 +73,46 @@ fn test_spawn_ui_element_all_types() {
     // 10. TextInput
     let ent = spawn_ui_element(&mut world, UiElementType::TextInput);
     assert!(world.has::<UiTextInput>(ent));
+
+    // Composite widgets
+    let ent = spawn_ui_element(&mut world, UiElementType::Dropdown);
+    assert!(world.has::<UiDropdown>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::Tabs);
+    assert!(world.has::<UiTabs>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::Tooltip);
+    assert!(world.has::<UiTooltip>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::ContextMenu);
+    assert!(world.has::<UiContextMenu>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::RadialMenu);
+    assert!(world.has::<UiRadialMenu>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::ScrollBar);
+    assert!(world.has::<UiScrollBar>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::ScrollView);
+    assert!(world.has::<UiScrollView>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::Splitter);
+    assert!(world.has::<UiSplitter>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::Toast);
+    assert!(world.has::<UiToast>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::VirtualList);
+    assert!(world.has::<UiVirtualList>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::TreeView);
+    assert!(world.has::<UiTreeView>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::Table);
+    assert!(world.has::<UiTable>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::ColorPicker);
+    assert!(world.has::<UiColorPicker>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::SpinBox);
+    assert!(world.has::<UiSpinBox>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::ToggleGroup);
+    assert!(world.has::<UiToggleGroup>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::RadioOption);
+    assert!(world.has::<UiRadioOption>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::VirtualJoystick);
+    assert!(world.has::<UiVirtualJoystick>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::ActionBar);
+    assert!(world.has::<UiActionBar>(ent));
+    let ent = spawn_ui_element(&mut world, UiElementType::Keybind);
+    assert!(world.has::<UiKeybindWidget>(ent));
 
     // All spawned elements share exactly one authoritative UiCanvas root (Play-mode visible).
     let canvases: Vec<_> = world

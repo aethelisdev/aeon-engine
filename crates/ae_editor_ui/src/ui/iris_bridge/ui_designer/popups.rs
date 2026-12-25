@@ -44,7 +44,7 @@ pub const fn aspect_ratio_index(ratio: CanvasAspectRatio) -> usize {
     }
 }
 
-/// Ordered catalog of UI element types spawnable from the UI Designer palette.
+/// Ordered catalog of basic UI element types shown directly in the Add Element popup.
 pub const UI_ELEMENT_TYPES: [UiElementType; 8] = [
     UiElementType::Panel,
     UiElementType::ProgressBar,
@@ -54,6 +54,92 @@ pub const UI_ELEMENT_TYPES: [UiElementType; 8] = [
     UiElementType::Slider,
     UiElementType::Checkbox,
     UiElementType::TextInput,
+];
+
+const UI_COMPOSITE_CONTROLS: [UiElementType; 4] = [
+    UiElementType::ColorPicker,
+    UiElementType::SpinBox,
+    UiElementType::ToggleGroup,
+    UiElementType::RadioOption,
+];
+
+const UI_COMPOSITE_MENUS: [UiElementType; 5] = [
+    UiElementType::Dropdown,
+    UiElementType::Tabs,
+    UiElementType::Tooltip,
+    UiElementType::ContextMenu,
+    UiElementType::RadialMenu,
+];
+
+const UI_COMPOSITE_CONTAINERS: [UiElementType; 4] = [
+    UiElementType::ScrollBar,
+    UiElementType::ScrollView,
+    UiElementType::Splitter,
+    UiElementType::Toast,
+];
+
+const UI_COMPOSITE_DATA: [UiElementType; 3] = [
+    UiElementType::VirtualList,
+    UiElementType::TreeView,
+    UiElementType::Table,
+];
+
+const UI_COMPOSITE_DEVICE: [UiElementType; 3] = [
+    UiElementType::VirtualJoystick,
+    UiElementType::ActionBar,
+    UiElementType::Keybind,
+];
+
+struct PaletteSubmenu {
+    popup_name: &'static str,
+    label: &'static str,
+    icon: &'static str,
+    tag_idx: usize,
+    base_idx: usize,
+    items: &'static [UiElementType],
+}
+
+const COMPOSITE_SUBMENUS: &[PaletteSubmenu] = &[
+    PaletteSubmenu {
+        popup_name: "AddCompositeControls",
+        label: "Controls",
+        icon: "🎨",
+        tag_idx: 100,
+        base_idx: 8,
+        items: &UI_COMPOSITE_CONTROLS,
+    },
+    PaletteSubmenu {
+        popup_name: "AddCompositeMenus",
+        label: "Menus & Overlays",
+        icon: "☰",
+        tag_idx: 101,
+        base_idx: 12,
+        items: &UI_COMPOSITE_MENUS,
+    },
+    PaletteSubmenu {
+        popup_name: "AddCompositeContainers",
+        label: "Containers",
+        icon: "📜",
+        tag_idx: 102,
+        base_idx: 17,
+        items: &UI_COMPOSITE_CONTAINERS,
+    },
+    PaletteSubmenu {
+        popup_name: "AddCompositeData",
+        label: "Data Views",
+        icon: "⊞",
+        tag_idx: 103,
+        base_idx: 21,
+        items: &UI_COMPOSITE_DATA,
+    },
+    PaletteSubmenu {
+        popup_name: "AddCompositeDevice",
+        label: "Input & Device",
+        icon: "🕹️",
+        tag_idx: 104,
+        base_idx: 24,
+        items: &UI_COMPOSITE_DEVICE,
+    },
 ];
 
 fn emit_add_element_item(
@@ -76,6 +162,25 @@ fn emit_add_element_item(
     });
 }
 
+fn emit_composite_submenu(
+    menu: &mut UiScope<'_>,
+    group: &PaletteSubmenu,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    menu.submenu_named_with_ui_icon_inner(
+        group.popup_name,
+        group.label,
+        Some(UiIcon::Glyph(group.icon)),
+        UiTag(make_add_item_tag(group.tag_idx)),
+        |sub| {
+            group.items.iter().enumerate().for_each(|(offset, &t)| {
+                emit_add_element_item(sub, group.base_idx + offset, t, action_bus, notifier)
+            });
+        },
+    );
+}
+
 /// Builds the anchored `Add Element` palette popup when active in [`UiTree`](irisui_core::UiTree).
 ///
 /// Clicking an item emits [`EngineUiAction::SpawnUiElement`] directly onto `action_bus` and marks
@@ -88,13 +193,17 @@ pub fn build_add_element_popup(
     scope.scoped_popup_anchored_auto(
         "AddElementPopup",
         UI_DESIGNER_TAG_ADD_ELEMENT_BTN,
-        200.0,
+        220.0,
         PopupPlacement::Below,
         |menu| {
             UI_ELEMENT_TYPES
                 .iter()
                 .enumerate()
                 .for_each(|(idx, &t)| emit_add_element_item(menu, idx, t, action_bus, notifier));
+            menu.divider_themed();
+            COMPOSITE_SUBMENUS
+                .iter()
+                .for_each(|group| emit_composite_submenu(menu, group, action_bus, notifier));
         },
     );
 }

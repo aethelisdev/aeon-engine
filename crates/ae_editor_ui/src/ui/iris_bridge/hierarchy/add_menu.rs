@@ -14,6 +14,116 @@ use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
+const ADD_MENU_UI_CONTROLS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
+    CascadingMenuEntry::item_with_icon(
+        "Color Picker",
+        UiIcon::Glyph("🎨"),
+        EngineUiAction::SpawnUiElement(UiElementType::ColorPicker),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Spin Box",
+        UiIcon::Glyph("±"),
+        EngineUiAction::SpawnUiElement(UiElementType::SpinBox),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Toggle Group",
+        UiIcon::Glyph("◉"),
+        EngineUiAction::SpawnUiElement(UiElementType::ToggleGroup),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Radio Option",
+        UiIcon::Glyph("○"),
+        EngineUiAction::SpawnUiElement(UiElementType::RadioOption),
+    ),
+];
+
+const ADD_MENU_UI_MENUS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
+    CascadingMenuEntry::item_with_icon(
+        "Dropdown Menu",
+        UiIcon::Glyph("▾"),
+        EngineUiAction::SpawnUiElement(UiElementType::Dropdown),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Tabs Container",
+        UiIcon::Glyph("📑"),
+        EngineUiAction::SpawnUiElement(UiElementType::Tabs),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Tooltip Overlay",
+        UiIcon::Glyph("💬"),
+        EngineUiAction::SpawnUiElement(UiElementType::Tooltip),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Context Menu",
+        UiIcon::Glyph("☰"),
+        EngineUiAction::SpawnUiElement(UiElementType::ContextMenu),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Radial Menu",
+        UiIcon::Glyph("◎"),
+        EngineUiAction::SpawnUiElement(UiElementType::RadialMenu),
+    ),
+];
+
+const ADD_MENU_UI_CONTAINERS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
+    CascadingMenuEntry::item_with_icon(
+        "Scroll Bar",
+        UiIcon::Glyph("↕"),
+        EngineUiAction::SpawnUiElement(UiElementType::ScrollBar),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Scroll View",
+        UiIcon::Glyph("📜"),
+        EngineUiAction::SpawnUiElement(UiElementType::ScrollView),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Splitter Pane",
+        UiIcon::Glyph("⫿"),
+        EngineUiAction::SpawnUiElement(UiElementType::Splitter),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Toast Banner",
+        UiIcon::Glyph("🔔"),
+        EngineUiAction::SpawnUiElement(UiElementType::Toast),
+    ),
+];
+
+const ADD_MENU_UI_DATA: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
+    CascadingMenuEntry::item_with_icon(
+        "Virtual List",
+        UiIcon::Glyph("📃"),
+        EngineUiAction::SpawnUiElement(UiElementType::VirtualList),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Tree View",
+        UiIcon::Glyph("🌲"),
+        EngineUiAction::SpawnUiElement(UiElementType::TreeView),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Data Table",
+        UiIcon::Glyph("⊞"),
+        EngineUiAction::SpawnUiElement(UiElementType::Table),
+    ),
+];
+
+const ADD_MENU_UI_DEVICE: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
+    CascadingMenuEntry::item_with_icon(
+        "Virtual Joystick",
+        UiIcon::Glyph("🕹️"),
+        EngineUiAction::SpawnUiElement(UiElementType::VirtualJoystick),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Action Bar",
+        UiIcon::Glyph("▦"),
+        EngineUiAction::SpawnUiElement(UiElementType::ActionBar),
+    ),
+    CascadingMenuEntry::item_with_icon(
+        "Keybind Capture",
+        UiIcon::Glyph("⌨"),
+        EngineUiAction::SpawnUiElement(UiElementType::Keybind),
+    ),
+];
+
 const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::item_with_icon(
         "Panel / Canvas Box",
@@ -54,6 +164,37 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
         "Text Input Field",
         UiIcon::Glyph("📝"),
         EngineUiAction::SpawnUiElement(UiElementType::TextInput),
+    ),
+    CascadingMenuEntry::separator(),
+    CascadingMenuEntry::submenu(
+        "Controls",
+        Some(UiIcon::Glyph("🎨")),
+        UiTag::from_str("hierarchy.add.ui.controls"),
+        ADD_MENU_UI_CONTROLS,
+    ),
+    CascadingMenuEntry::submenu(
+        "Menus & Overlays",
+        Some(UiIcon::Glyph("☰")),
+        UiTag::from_str("hierarchy.add.ui.menus"),
+        ADD_MENU_UI_MENUS,
+    ),
+    CascadingMenuEntry::submenu(
+        "Containers",
+        Some(UiIcon::Glyph("📜")),
+        UiTag::from_str("hierarchy.add.ui.containers"),
+        ADD_MENU_UI_CONTAINERS,
+    ),
+    CascadingMenuEntry::submenu(
+        "Data Views",
+        Some(UiIcon::Glyph("⊞")),
+        UiTag::from_str("hierarchy.add.ui.data"),
+        ADD_MENU_UI_DATA,
+    ),
+    CascadingMenuEntry::submenu(
+        "Input & Device",
+        Some(UiIcon::Glyph("🕹️")),
+        UiTag::from_str("hierarchy.add.ui.device"),
+        ADD_MENU_UI_DEVICE,
     ),
 ];
 
