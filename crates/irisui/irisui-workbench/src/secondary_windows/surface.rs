@@ -175,6 +175,22 @@ pub const fn should_reconfigure_surface(
     next_w > 0 && next_h > 0 && (curr_w != next_w || curr_h != next_h)
 }
 
+/// Resolves the OS cursor icon for a secondary window, falling back to hit-testing `tree`
+/// (and ultimately [`irisui_core::node::WidgetCursor::Default`]) so button/input cursors
+/// never remain stuck after the pointer moves onto empty background regions.
+#[must_use]
+pub fn resolve_secondary_cursor(
+    dispatched: Option<irisui_core::node::WidgetCursor>,
+    tree: &UiTree,
+    cursor_pos: Option<Point>,
+) -> irisui_core::node::WidgetCursor {
+    dispatched.unwrap_or_else(|| {
+        cursor_pos.map_or(irisui_core::node::WidgetCursor::Default, |pos| {
+            tree.cursor_at(pos)
+        })
+    })
+}
+
 impl SecondaryWindowSurface {
     /// Creates and configures a GPU surface for an already-created OS `window`.
     pub fn new(
@@ -318,9 +334,20 @@ impl SecondaryWindowSurface {
         if let Some((w, h)) = outcome.resized {
             self.resize(device, w, h);
         }
-        if let Some(cursor) = outcome.dispatch.cursor
-            && !self.frameless_host.is_hovering_border()
+        if !self.frameless_host.is_hovering_border()
+            && (outcome.dispatch.cursor.is_some()
+                || matches!(
+                    event,
+                    WindowEvent::CursorMoved { .. }
+                        | WindowEvent::MouseInput { .. }
+                        | WindowEvent::MouseWheel { .. }
+                ))
         {
+            let cursor = resolve_secondary_cursor(
+                outcome.dispatch.cursor,
+                &self.tree,
+                self.winit_state.cursor_pos(),
+            );
             self.window.set_cursor(widget_cursor_to_winit(cursor));
         }
         if outcome.needs_redraw {
@@ -356,6 +383,14 @@ impl SecondaryWindowSurface {
         let scale = self.window.scale_factor().max(0.25) as f32;
         let logical = self.logical_size();
         self.tree.theme = self.theme;
+        // Capture previous hover tag BEFORE clear_children drops the previous frame's nodes,
+        // so declarative scope.is_tag_hovered(tag) reflects hover immediately on every frame.
+        let hovered_tag_before = self
+            .tree
+            .event_state
+            .hovered
+            .and_then(|id| self.tree.get(id).map(|n| n.tag))
+            .filter(|t| *t != 0);
         let root = match self.tree.root() {
             Some(r) => {
                 let _ = self.tree.clear_children(r);
@@ -398,7 +433,8 @@ impl SecondaryWindowSurface {
             window_action: SecondaryWindowAction::None,
         };
         {
-            let mut scope = UiScope::new(&mut self.tree, root);
+            let mut scope =
+                UiScope::with_tagged_interactions(&mut self.tree, root, &[], hovered_tag_before);
             build_fn(&mut scope, &mut frame_ctx);
             scope.finish_layout(Rect::new(0.0, 0.0, logical.width, logical.height));
         }
@@ -560,5 +596,79 @@ mod tests {
         assert!(!should_reconfigure_surface(1920, 1080, 1920, 1080));
         assert!(should_reconfigure_surface(720, 480, 1920, 1080));
         assert!(should_reconfigure_surface(1920, 1080, 1920, 1048));
+    }
+
+    #[test]
+    fn test_resolve_secondary_cursor_resets_to_default_over_empty_area() {
+        use irisui_core::node::WidgetCursor;
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root");
+        let btn = tree.create_node();
+        if let Some(n) = tree.get_mut(btn) {
+            n.interactive = true;
+            n.cursor = Some(WidgetCursor::Pointer);
+            n.computed_rect = Rect::new(10.0, 10.0, 80.0, 28.0);
+        }
+        tree.add_child(root, btn).expect("add child");
+        if let Some(r) = tree.get_mut(root) {
+            r.interactive = false;
+            r.computed_rect = Rect::new(0.0, 0.0, 300.0, 200.0);
+        }
+
+        assert_eq!(
+            resolve_secondary_cursor(
+                Some(WidgetCursor::Text),
+                &tree,
+                Some(Point::new(200.0, 100.0))
+            ),
+            WidgetCursor::Text
+        );
+        assert_eq!(
+            resolve_secondary_cursor(None, &tree, Some(Point::new(25.0, 20.0))),
+            WidgetCursor::Pointer
+        );
+        assert_eq!(
+            resolve_secondary_cursor(None, &tree, Some(Point::new(200.0, 100.0))),
+            WidgetCursor::Default
+        );
+        assert_eq!(
+            resolve_secondary_cursor(None, &tree, None),
+            WidgetCursor::Default
+        );
+    }
+
+    #[test]
+    fn test_resolve_secondary_cursor_resets_to_default_over_empty_area() {
+        use irisui_core::node::WidgetCursor;
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root");
+        let btn = tree.create_node();
+        if let Some(n) = tree.get_mut(btn) {
+            n.interactive = true;
+            n.cursor = Some(WidgetCursor::Pointer);
+            n.computed_rect = Rect::new(10.0, 10.0, 80.0, 28.0);
+        }
+        tree.add_child(root, btn).expect("add child");
+        if let Some(r) = tree.get_mut(root) {
+            r.interactive = false;
+            r.computed_rect = Rect::new(0.0, 0.0, 300.0, 200.0);
+        }
+
+        assert_eq!(
+            resolve_secondary_cursor(Some(WidgetCursor::Text), &tree, Some(Point::new(200.0, 100.0))),
+            WidgetCursor::Text
+        );
+        assert_eq!(
+            resolve_secondary_cursor(None, &tree, Some(Point::new(25.0, 20.0))),
+            WidgetCursor::Pointer
+        );
+        assert_eq!(
+            resolve_secondary_cursor(None, &tree, Some(Point::new(200.0, 100.0))),
+            WidgetCursor::Default
+        );
+        assert_eq!(
+            resolve_secondary_cursor(None, &tree, None),
+            WidgetCursor::Default
+        );
     }
 }
