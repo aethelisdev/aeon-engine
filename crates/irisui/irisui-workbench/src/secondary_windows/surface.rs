@@ -154,6 +154,16 @@ pub struct SecondaryWindowSurface {
     pub needs_redraw: bool,
 }
 
+/// Selects a non-blocking swapchain present mode for secondary OS windows so a secondary
+/// monitor's lower refresh rate never stalls the primary application window or FPS profiler.
+#[must_use]
+pub const fn select_secondary_present_mode(base_mode: wgpu::PresentMode) -> wgpu::PresentMode {
+    match base_mode {
+        wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate => base_mode,
+        _ => wgpu::PresentMode::AutoNoVsync,
+    }
+}
+
 impl SecondaryWindowSurface {
     /// Creates and configures a GPU surface for an already-created OS `window`.
     pub fn new(
@@ -168,7 +178,9 @@ impl SecondaryWindowSurface {
         let mut config = base_config.clone();
         config.width = phys.width.max(1);
         config.height = phys.height.max(1);
-        config.present_mode = wgpu::PresentMode::AutoVsync;
+        // Never force blocking VSync on secondary windows: a slower side monitor would
+        // throttle the single-threaded main loop and distort primary frame pacing.
+        config.present_mode = select_secondary_present_mode(base_config.present_mode);
         surface.configure(device, &config);
 
         let scale = window.scale_factor();
@@ -491,5 +503,30 @@ impl SecondaryWindowSurface {
             SecondaryWindowAction::None | SecondaryWindowAction::Close => {}
         }
         Ok(action)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_select_secondary_present_mode_never_blocks_on_vsync() {
+        assert_eq!(
+            select_secondary_present_mode(wgpu::PresentMode::AutoVsync),
+            wgpu::PresentMode::AutoNoVsync
+        );
+        assert_eq!(
+            select_secondary_present_mode(wgpu::PresentMode::Fifo),
+            wgpu::PresentMode::AutoNoVsync
+        );
+        assert_eq!(
+            select_secondary_present_mode(wgpu::PresentMode::Mailbox),
+            wgpu::PresentMode::Mailbox
+        );
+        assert_eq!(
+            select_secondary_present_mode(wgpu::PresentMode::Immediate),
+            wgpu::PresentMode::Immediate
+        );
     }
 }
