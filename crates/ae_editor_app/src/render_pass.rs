@@ -257,6 +257,7 @@ impl EditorSession {
         );
         let script_budget = self.sim.script_manager.budget_snapshot();
 
+        let prev_vp_rect = self.render.render_state.last_viewport_rect;
         let mut ui_actions = Vec::new();
         let ui = &mut self.ui;
         let runtime_ui_pass = &mut self.runtime_ui_pass;
@@ -485,7 +486,11 @@ impl EditorSession {
                     ui.scale_factor(),
                 );
             }
-            viewport_rect
+            if (viewport_rect.max_x - viewport_rect.min_x) < 1.0 && ui.is_any_viewport_detached() {
+                prev_vp_rect
+            } else {
+                viewport_rect
+            }
         };
 
         let params = ae_renderer::render::RenderFrameParams {

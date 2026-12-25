@@ -62,6 +62,21 @@ pub fn render_secondary_window(
     let mut emitted_actions = Vec::new();
     let device = &session.render.render_state.device;
     let queue = &session.render.render_state.queue;
+    if session.ui.is_viewport_secondary_window(id)
+        && let Some(ui_host) = manager.ui_host_mut(id)
+    {
+        let vp_view = session
+            .render
+            .render_state
+            .viewport_texture
+            .as_ref()
+            .map(|vt| &vt.view);
+        ui_host.set_external_texture(
+            device,
+            ae_editor_ui::ui::iris_bridge::VIEWPORT_TEXTURE_ID,
+            vp_view,
+        );
+    }
     let script_budget = session.sim.script_manager.budget_snapshot();
     let scripting = ae_editor_ui::ui::EditorScriptingContext {
         status: ae_editor_ui::ui::EditorScriptingStatus {
@@ -100,10 +115,27 @@ pub fn render_secondary_window(
         can_undo: !session.editor.undo_stack.is_empty(),
         can_redo: !session.editor.redo_stack.is_empty(),
     };
+    let mut vp_body_size: Option<(f32, f32)> = None;
     let ui = &mut session.ui;
     let render_res = manager.render_window(id, device, queue, |scope, frame_ctx| {
+        if ui.is_viewport_secondary_window(id) {
+            vp_body_size = Some((
+                frame_ctx.logical_size.width,
+                (frame_ctx.logical_size.height
+                    - ae_editor_ui::ui::secondary_windows::SECONDARY_TITLEBAR_HEIGHT)
+                    .max(1.0),
+            ));
+        }
         emitted_actions = ui.render_secondary_window(id, scope, frame_ctx, host_data);
     });
+    if let Some((w, h)) = vp_body_size {
+        session.render.render_state.last_viewport_rect = ae_camera::ViewportRect {
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: w,
+            max_y: h,
+        };
+    }
     let mut main_dirty = false;
     match render_res {
         Ok(SecondaryWindowAction::Close) => {

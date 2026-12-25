@@ -321,6 +321,9 @@ impl ApplicationHandler for EditorAppRunner {
                 self.secondary_windows
                     .mark_dirty(ae_editor_ui::ui::iris_bridge::export_modal::EXPORT_WINDOW_ID);
             }
+            let ui = &session.ui;
+            self.secondary_windows
+                .mark_dirty_where(|id| ui.is_live_secondary_window(id));
             self.secondary_windows.request_pending_redraws();
             if applied > 0 {
                 self.request_main_redraw();
