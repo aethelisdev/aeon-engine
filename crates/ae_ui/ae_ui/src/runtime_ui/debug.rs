@@ -528,7 +528,7 @@ impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
                 dirty_tracker: &self.dirty_tracker,
                 debugger: &mut self.debugger,
                 frame_stats: &mut self.frame_stats,
-                warnings: &[],
+                warnings: self.renderer.last_budget_warnings(),
             },
             world,
             logical_size,
