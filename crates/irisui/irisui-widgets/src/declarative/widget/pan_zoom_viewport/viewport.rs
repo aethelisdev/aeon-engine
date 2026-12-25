@@ -94,10 +94,15 @@ impl<'a> UiScope<'a> {
             view_changed = true;
         }
 
-        let viewport_rect = self
+        let resolved_anchor = self
             .resolve_anchor_rect(spec.tag)
-            .filter(|r| r.width > 1.0 && r.height > 1.0)
-            .unwrap_or_else(|| self.fallback_remaining_rect());
+            .filter(|r| r.width > 1.0 && r.height > 1.0);
+        let viewport_rect = resolved_anchor.unwrap_or_else(|| {
+            if spec.tag != 0 {
+                view_changed = true;
+            }
+            self.fallback_remaining_rect()
+        });
 
         let transform = PanZoomTransform::compute(
             viewport_rect,

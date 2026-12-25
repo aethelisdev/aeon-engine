@@ -469,7 +469,15 @@ impl<'a, 's> PanZoomScope<'a, 's> {
         self.scope
             .empty_box_passive_named("PanZoomAnchorPin", pin_style);
 
-        let label_y = if anchor_local.y > 24.0 {
+        let elem_top = spec.element_local_rect.y;
+        let elem_bottom = spec.element_local_rect.bottom();
+        let label_y = if anchor_local.y >= elem_top && anchor_local.y <= elem_bottom {
+            if elem_top > 20.0 {
+                elem_top - 18.0
+            } else {
+                elem_bottom + 4.0
+            }
+        } else if anchor_local.y > 24.0 {
             anchor_local.y - 16.0
         } else {
             anchor_local.y + 8.0

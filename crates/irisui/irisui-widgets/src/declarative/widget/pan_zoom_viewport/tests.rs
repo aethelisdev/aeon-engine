@@ -205,3 +205,97 @@ fn test_pan_zoom_draggable_box_and_pin_guide() {
         "Anchor pin guide must be emitted when pin_guide is called"
     );
 }
+
+#[test]
+fn test_pan_zoom_cold_frame_requests_redraw_and_center_anchor_label_clears_element() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let panel_rect = Rect::new(0.0, 0.0, 1200.0, 800.0);
+    let mut zoom = 1.0_f32;
+    let mut pan_offset = [0.0_f32; 2];
+    const VP_TAG: u64 = 9001;
+    const CANVAS_TAG: u64 = 9002;
+    const ELEM_TAG: u64 = 9003;
+
+    // Frame 0 (cold): no cached anchor rect yet -> view_changed must be true so host re-lays out.
+    let frame0_changed = {
+        let mut scope = UiScope::new(&mut tree, root);
+        let resp = scope.pan_zoom_viewport(
+            PanZoomSpec::new(
+                VP_TAG,
+                CANVAS_TAG,
+                Size::new(1920.0, 1080.0),
+                &mut zoom,
+                &mut pan_offset,
+            ),
+            |pz| {
+                let box_resp = pz.draggable_box(PanZoomBoxSpec::new(
+                    "CenterBtn",
+                    ELEM_TAG,
+                    [890.0, 522.0, 1030.0, 558.0],
+                    true,
+                ));
+                pz.pin_guide(PinGuideSpec::new(
+                    Point::new(960.0, 540.0),
+                    box_resp.local_rect,
+                    "Center",
+                ));
+            },
+        );
+        scope.finish_layout(panel_rect);
+        resp.view_changed
+    };
+    assert!(
+        frame0_changed,
+        "cold frame without anchor rect must request a follow-up redraw"
+    );
+
+    // Frame 1 (warm): anchor rect cached -> view_changed is false, and Center label sits above box.
+    let root2 = tree.create_node();
+    let (frame1_changed, elem_top, label_top) = {
+        let mut scope = UiScope::new(&mut tree, root2);
+        let mut elem_top = 0.0_f32;
+        let resp = scope.pan_zoom_viewport(
+            PanZoomSpec::new(
+                VP_TAG,
+                CANVAS_TAG,
+                Size::new(1920.0, 1080.0),
+                &mut zoom,
+                &mut pan_offset,
+            ),
+            |pz| {
+                let box_resp = pz.draggable_box(PanZoomBoxSpec::new(
+                    "CenterBtn",
+                    ELEM_TAG,
+                    [890.0, 522.0, 1030.0, 558.0],
+                    true,
+                ));
+                elem_top = box_resp.local_rect.y;
+                pz.pin_guide(PinGuideSpec::new(
+                    Point::new(960.0, 540.0),
+                    box_resp.local_rect,
+                    "Center",
+                ));
+            },
+        );
+        scope.finish_layout(panel_rect);
+        let label_id = scope
+            .tree()
+            .find_node_by_name("PanZoomAnchorLabel")
+            .expect("anchor label");
+        let label_top = scope
+            .tree()
+            .get(label_id)
+            .and_then(|n| n.style.inset_top)
+            .expect("label inset_top");
+        (resp.view_changed, elem_top, label_top)
+    };
+    assert!(
+        !frame1_changed,
+        "warm frame with cached anchor rect must not loop redraws"
+    );
+    assert!(
+        label_top < elem_top,
+        "Center anchor label ({label_top}) must sit above element top ({elem_top})"
+    );
+}
