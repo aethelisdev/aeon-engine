@@ -24,6 +24,9 @@ use irisui::workbench::{
 /// Height of Aeon's custom frameless titlebar on detached windows.
 pub const SECONDARY_TITLEBAR_HEIGHT: f32 = 32.0;
 
+/// Outer shell border thickness on detached custom frameless windows.
+pub const SECONDARY_SHELL_BORDER: f32 = 1.0;
+
 /// Width reserved for one frameless window control button.
 const CONTROL_BUTTON_WIDTH: f32 = 34.0;
 
@@ -44,7 +47,7 @@ fn frame_shell_style(theme: &Theme, size: Size) -> Style {
         .width(size.width)
         .height(size.height)
         .background(theme.panel_bg)
-        .border(1.0, theme.panel_border)
+        .border(SECONDARY_SHELL_BORDER, theme.panel_border)
 }
 
 fn titlebar_style(theme: &Theme) -> Style {
@@ -465,8 +468,11 @@ impl EngineUi {
                 viewport_rect: Rect::new(
                     0.0,
                     0.0,
-                    frame_ctx.logical_size.width,
-                    (frame_ctx.logical_size.height - SECONDARY_TITLEBAR_HEIGHT).max(1.0),
+                    (frame_ctx.logical_size.width - SECONDARY_SHELL_BORDER * 2.0).max(1.0),
+                    (frame_ctx.logical_size.height
+                        - SECONDARY_TITLEBAR_HEIGHT
+                        - SECONDARY_SHELL_BORDER * 2.0)
+                        .max(1.0),
                 ),
                 camera: host.camera,
                 world: host.world,
