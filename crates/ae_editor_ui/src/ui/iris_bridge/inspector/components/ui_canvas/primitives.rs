@@ -73,18 +73,6 @@ const fn index_to_slice_mode(index: usize) -> ae_plugin_api::UiSliceMode {
     }
 }
 
-/// Returns the static slice mode description label without runtime heap allocations.
-#[inline]
-const fn slice_mode_text(slice_mode: ae_plugin_api::UiSliceMode) -> &'static str {
-    match slice_mode {
-        ae_plugin_api::UiSliceMode::Stretch => "Stretch",
-        ae_plugin_api::UiSliceMode::Fit => "Fit",
-        ae_plugin_api::UiSliceMode::NineSlice => "NineSlice",
-        ae_plugin_api::UiSliceMode::Tile => "Tile",
-        ae_plugin_api::UiSliceMode::Radial360 => "Radial360",
-    }
-}
-
 /// Renders the declarative 2D Screen UI Element (RectTransform) component card.
 ///
 /// Handled as the primary 2D Screen Transform card at the top of the Inspector
@@ -258,11 +246,6 @@ fn draw_ui_image_fields(card: &mut UiScope<'_>, img: &mut ae_plugin_api::UiImage
         index_to_slice_mode,
     );
     fields::prop_color_rgba(card, "Tint", &mut img.tint);
-    card.label_desc_colored(
-        "UiImageMode",
-        slice_mode_text(img.slice_mode),
-        card.theme().text_muted,
-    );
     card.when(
         img.slice_mode == ae_plugin_api::UiSliceMode::NineSlice,
         |b| {
@@ -525,11 +508,10 @@ mod tests {
                 .any(|(_, n)| n.name.as_deref() == Some("UiImageCard")),
             "UiImageCard container must be rendered"
         );
-        let has_mode = tree.iter().any(|(_, n)| {
-            n.name.as_deref() == Some("UiImageMode")
-                && n.text.as_deref().is_some_and(|t| t.contains("NineSlice"))
-        });
-        assert!(has_mode, "UiImageMode label must display NineSlice");
+        let has_mode = tree
+            .iter()
+            .any(|(_, n)| n.text.as_deref().is_some_and(|t| t.contains("NineSlice")));
+        assert!(has_mode, "UiImage card must display NineSlice");
     }
 
     #[test]
@@ -544,18 +526,20 @@ mod tests {
         assert_eq!(index_to_alignment(99), UiTextAlignment::Right);
 
         assert_eq!(
-            slice_mode_text(ae_plugin_api::UiSliceMode::Stretch),
-            "Stretch"
+            index_to_slice_mode(slice_mode_to_index(ae_plugin_api::UiSliceMode::Stretch)),
+            ae_plugin_api::UiSliceMode::Stretch
         );
-        assert_eq!(slice_mode_text(ae_plugin_api::UiSliceMode::Fit), "Fit");
         assert_eq!(
-            slice_mode_text(ae_plugin_api::UiSliceMode::NineSlice),
-            "NineSlice"
+            index_to_slice_mode(slice_mode_to_index(ae_plugin_api::UiSliceMode::Fit)),
+            ae_plugin_api::UiSliceMode::Fit
         );
-        assert_eq!(slice_mode_text(ae_plugin_api::UiSliceMode::Tile), "Tile");
         assert_eq!(
-            slice_mode_text(ae_plugin_api::UiSliceMode::Radial360),
-            "Radial360"
+            index_to_slice_mode(slice_mode_to_index(ae_plugin_api::UiSliceMode::NineSlice)),
+            ae_plugin_api::UiSliceMode::NineSlice
+        );
+        assert_eq!(
+            index_to_slice_mode(slice_mode_to_index(ae_plugin_api::UiSliceMode::Tile)),
+            ae_plugin_api::UiSliceMode::Tile
         );
         assert_eq!(
             index_to_slice_mode(slice_mode_to_index(ae_plugin_api::UiSliceMode::Radial360)),
