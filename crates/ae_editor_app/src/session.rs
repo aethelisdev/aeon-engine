@@ -173,7 +173,7 @@ impl EditorSession {
         ui.on_window_resized(init_size.width, init_size.height);
         let mut runtime_ui_pass =
             ae_ui::UnifiedRuntimeUiPass::new(&render_state.device, &render_state.queue);
-        runtime_ui_pass.load_system_fonts();
+        ae_ui::preload_system_fonts_in_background();
         let shared_ui_registry = ae_app::simulation_host::ui::app_ui_widget_registry();
         ui.set_ui_widget_registry(Arc::clone(&shared_ui_registry));
         runtime_ui_pass.set_widget_registry(shared_ui_registry);

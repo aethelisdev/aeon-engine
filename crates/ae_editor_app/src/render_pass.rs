@@ -407,6 +407,7 @@ impl EditorSession {
                 );
                 self.sim.ui_runtime.quality_tier = ui_quality;
                 let ui_hdr = ae_ui::ui_hdr_for_format(vp_format);
+                runtime_ui_pass.load_system_fonts();
                 if let Err(err) = runtime_ui_pass.render_world(
                     frame.device,
                     frame.queue,
