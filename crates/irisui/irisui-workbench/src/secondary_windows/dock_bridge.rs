@@ -82,14 +82,15 @@ impl DetachedDockSync {
                 false
             }
         });
-        for win in &dock.floating_windows {
-            if self.promoted_dock_windows.insert(win.id) {
+        for idx in 0..dock.floating_windows.len() {
+            let win_id = dock.floating_windows[idx].id;
+            if self.promoted_dock_windows.insert(win_id) {
                 self.pending_commands
-                    .push(SecondaryWindowCommand::Open(spec_fn(win)));
+                    .push(SecondaryWindowCommand::Open(spec_fn(
+                        &dock.floating_windows[idx],
+                    )));
+                dock.set_floating_os_window(win_id, true);
             }
-        }
-        for dock_id in self.promoted_dock_windows.iter().copied() {
-            dock.set_floating_os_window(dock_id, true);
         }
     }
 
@@ -230,5 +231,40 @@ mod tests {
         // Negative case: closing unknown ID is a safe no-op.
         assert!(!sync.on_os_window_closed(&mut dock, SecondaryWindowId(0xE000_0001)));
         assert_eq!(sync.promoted_count(), 0);
+    }
+
+    #[test]
+    fn test_repeated_sync_does_not_cancel_active_or_pending_dock_tab_drag() {
+        let mut tree = DockTree::new();
+        let root = tree.create_leaf(vec!["Viewport", "Inspector"]);
+        tree.set_root(root);
+        let mut dock = DockState::new(tree);
+        let mut sync = DetachedDockSync::new();
+
+        let _pref_id = dock.open_or_focus_floating_tab(
+            "Preferences",
+            "Preferences",
+            Rect::new(0.0, 0.0, 720.0, 480.0),
+        );
+        sync.sync(&mut dock, |w| {
+            SecondaryWindowSpec::new(dock_floating_window_id(w.id), &w.title, 720.0, 480.0)
+        });
+        let _ = sync.take_commands();
+
+        // Simulate user starting a tab drag on a docked tab while Preferences OS window is open.
+        dock.pending_tab_drag = Some(irisui_dock::PendingTabDrag::new(
+            root,
+            1,
+            "Inspector",
+            irisui_core::Point::new(120.0, 14.0),
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+        ));
+        sync.sync(&mut dock, |w| {
+            SecondaryWindowSpec::new(dock_floating_window_id(w.id), &w.title, 720.0, 480.0)
+        });
+        assert!(
+            dock.pending_tab_drag.is_some(),
+            "subsequent sync() must never clear pending_tab_drag on unrelated docked tabs"
+        );
     }
 }

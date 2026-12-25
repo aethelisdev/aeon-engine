@@ -342,6 +342,23 @@ where
         if self.catalog.tab_skip_when_collapsed(tab) && scope.is_collapsed() {
             return Ok(());
         }
+        self.draw_unconditional(tab, scope, context)
+    }
+
+    /// Draws `tab` into `scope` without checking `scope.is_collapsed()`.
+    ///
+    /// Intended for freshly rebuilt detached OS window containers whose final `computed_rect`
+    /// is solved after `build_fn` finishes, preventing panels configured with
+    /// `with_skip_collapsed(true)` from being skipped as `0x0`.
+    ///
+    /// # Errors
+    /// Returns [`WorkbenchError::PanelNotFound`] if `tab` is not registered.
+    pub fn draw_unconditional<'frame>(
+        &mut self,
+        tab: &TabId,
+        scope: &mut UiScope<'_>,
+        context: &mut S::Context<'frame>,
+    ) -> WorkbenchResult<()> {
         if let Some(panel) = self.panels.get_mut(tab) {
             panel.render(scope, context);
             Ok(())
@@ -675,5 +692,32 @@ mod tests {
             .expect("state");
         assert_eq!(state.renders, 0);
         assert_eq!(state.refreshes, 0);
+    }
+
+    #[test]
+    fn draw_unconditional_renders_skip_collapsed_panel_on_zero_sized_node() {
+        let mut draws = 0;
+        let mut registry = ScopedPanelRegistry::<ScopedTab, TestScope>::new()
+            .with_stateful_panel::<CounterPanelState>(
+                PanelMetadata::new(ScopedTab::Stats, "Stats").with_skip_collapsed(true),
+                draw_counter_panel,
+            );
+        let mut tree = UiTree::new();
+        let fresh = tree.create_root().expect("root");
+        let mut ctx = BorrowedView {
+            label: "Stats",
+            draws: &mut draws,
+        };
+        {
+            let mut scope = UiScope::new(&mut tree, fresh);
+            registry
+                .draw(&ScopedTab::Stats, &mut scope, &mut ctx)
+                .expect("draw");
+            assert_eq!(*ctx.draws, 0);
+            registry
+                .draw_unconditional(&ScopedTab::Stats, &mut scope, &mut ctx)
+                .expect("draw_unconditional");
+            assert_eq!(*ctx.draws, 1);
+        }
     }
 }

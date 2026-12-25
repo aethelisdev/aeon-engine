@@ -367,6 +367,9 @@ impl SecondaryWindowSurface {
             build_fn(&mut scope, &mut frame_ctx);
             scope.finish_layout(Rect::new(0.0, 0.0, logical.width, logical.height));
         }
+        // Consume single-frame clicks immediately so resize/redraw passes never re-fire
+        // window controls (e.g. toggling fullscreen back off on the resulting Resized event).
+        self.tree.clear_frame_clicks();
         self.drag_region = frame_ctx.drag_region;
         self.drag_host.set_drag_rect(frame_ctx.drag_region);
 
