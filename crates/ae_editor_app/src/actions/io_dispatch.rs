@@ -24,6 +24,44 @@ fn run_asset_file_op<T, E: std::fmt::Display>(
     engine.ui.refresh_asset_browser(refresh_path);
 }
 
+/// Executes a component add/remove mutation and records an atomic Undo/Redo entry when presence
+/// or serialized component state changed.
+pub(super) fn mutate_component_presence_with_undo(
+    engine: &mut EditorSession,
+    ent: ae_ecs::Entity,
+    type_name: &'static str,
+    add: bool,
+) -> (bool, bool) {
+    let registry = ae_plugin_api::engine_component_registry();
+    let old_data = registry
+        .get_by_name(type_name)
+        .and_then(|h| h.capture(&engine.core.world, ent));
+    if add {
+        ae_scene::components::add_component(&mut engine.core.world, ent, type_name);
+    } else {
+        ae_scene::components::remove_component(&mut engine.core.world, ent, type_name);
+    }
+    let new_data = registry
+        .get_by_name(type_name)
+        .and_then(|h| h.capture(&engine.core.world, ent));
+    if old_data != new_data {
+        ae_editor::history::push_undo(
+            &mut engine.editor,
+            ae_editor::undo_redo::Command::Modify(
+                ent,
+                ae_editor::undo_redo::Property::ComponentPresence {
+                    type_name: type_name.to_owned(),
+                    old_data,
+                    new_data,
+                },
+            ),
+        );
+        engine.editor.redo_stack.clear();
+    }
+    engine.scripting.invalidate_inspector_cache();
+    (true, true)
+}
+
 /// Dispatches scene, prefab, asset browser, and script creation/watch actions.
 ///
 /// Returns `Some((physics_dirty, full_ui_invalidate))` when handled, or `None` for other variants.

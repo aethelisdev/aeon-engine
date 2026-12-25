@@ -592,14 +592,10 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             (false, true)
         }
         EngineUiAction::AddComponent(ent, type_name) => {
-            scene_comp::add_component(&mut engine.core.world, ent, type_name);
-            engine.scripting.invalidate_inspector_cache();
-            (true, true)
+            super::io_dispatch::mutate_component_presence_with_undo(engine, ent, type_name, true)
         }
         EngineUiAction::RemoveComponent(ent, type_name) => {
-            scene_comp::remove_component(&mut engine.core.world, ent, type_name);
-            engine.scripting.invalidate_inspector_cache();
-            (true, true)
+            super::io_dispatch::mutate_component_presence_with_undo(engine, ent, type_name, false)
         }
         EngineUiAction::ModifyComponent(ent, type_name, data) => {
             scene_comp::modify_component(&mut engine.core.world, ent, type_name, &data);
