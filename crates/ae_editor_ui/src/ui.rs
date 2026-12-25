@@ -27,9 +27,8 @@ pub use scripting_types::{
     ScriptInspectorAction,
 };
 pub use secondary_windows::{
-    DOCK_FLOATING_WINDOW_ID_BASE, SECONDARY_WIN_TAG_CLOSE, SECONDARY_WIN_TAG_DOCK_BACK,
-    SECONDARY_WIN_TAG_FULLSCREEN, SecondaryWindowFrameResult, SecondaryWindowHostData,
-    dock_floating_window_id, parse_dock_floating_window_id,
+    SECONDARY_WIN_TAG_CLOSE, SECONDARY_WIN_TAG_DOCK_BACK, SECONDARY_WIN_TAG_FULLSCREEN,
+    SECONDARY_WIN_TAG_MAXIMIZE, SECONDARY_WIN_TAG_MINIMIZE, SecondaryWindowHostData,
 };
 pub use types::{
     AnimatorUiAction, ConsoleEntry, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction,

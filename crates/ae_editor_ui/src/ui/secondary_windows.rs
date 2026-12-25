@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Secondary native OS window coordination promoting `Export Project` and every detached
-//! `irisui-dock` floating window into independent OS windows (moveable across monitors,
-//! resizable, maximizable, fullscreenable, and closable without exiting the main editor).
+//! Aeon Studio custom frameless chrome and declarative body wiring for detached secondary windows
+//! (`Export Project` and torn-off dock panes). Window lifecycle, ID namespacing, drag/resize,
+//! and GPU surface management live in `irisui-winit` and `irisui-workbench`.
 
 use crate::ui::editor_ui::EngineUi;
 use crate::ui::iris_bridge::export_modal::{
@@ -14,77 +14,105 @@ use crate::ui::panel_registry::EditorPanelContext;
 use crate::ui::types::{EditorFrameData, EngineUiAction};
 use irisui::dock::DockNode;
 use irisui::prelude::*;
-use irisui::winit::{SecondaryWindowCommand, SecondaryWindowId, SecondaryWindowSpec};
-use irisui::workbench::ActionBus;
-use std::collections::BTreeSet;
+use irisui::winit::{
+    SecondaryWindowCommand, SecondaryWindowId, SecondaryWindowSpec, WindowChromeMode,
+};
+use irisui::workbench::{
+    ActionBus, SecondaryWindowFrameCtx, dock_floating_window_id, parse_dock_floating_window_id,
+};
 
-/// High-bit namespace separating detached dock pane OS windows from tool windows (`EXPORT_WINDOW_ID`).
-pub const DOCK_FLOATING_WINDOW_ID_BASE: u64 = 0xD000_0000_0000_0000;
+/// Height of Aeon's custom frameless titlebar on detached windows.
+pub const SECONDARY_TITLEBAR_HEIGHT: f32 = 32.0;
 
-/// Tag for the secondary OS window header `Dock Back` button.
+/// Width reserved for one frameless window control button.
+const CONTROL_BUTTON_WIDTH: f32 = 34.0;
+
+/// Tag for the custom titlebar `Dock Back` control button.
 pub const SECONDARY_WIN_TAG_DOCK_BACK: u64 = UiTag::from_str("secondary_win.dock_back").raw();
-/// Tag for the secondary OS window header `Fullscreen` toggle button.
+/// Tag for the custom titlebar `Fullscreen` toggle control button.
 pub const SECONDARY_WIN_TAG_FULLSCREEN: u64 = UiTag::from_str("secondary_win.fullscreen").raw();
-/// Tag for the secondary OS window header `Close` button.
+/// Tag for the custom titlebar `Minimize` control button.
+pub const SECONDARY_WIN_TAG_MINIMIZE: u64 = UiTag::from_str("secondary_win.minimize").raw();
+/// Tag for the custom titlebar `Maximize / Restore` control button.
+pub const SECONDARY_WIN_TAG_MAXIMIZE: u64 = UiTag::from_str("secondary_win.maximize").raw();
+/// Tag for the custom titlebar `Close` control button.
 pub const SECONDARY_WIN_TAG_CLOSE: u64 = UiTag::from_str("secondary_win.close").raw();
 
-/// Maps a `irisui-dock` floating window ID into a collision-free [`SecondaryWindowId`].
-#[must_use]
-pub const fn dock_floating_window_id(dock_win_id: u64) -> SecondaryWindowId {
-    SecondaryWindowId(DOCK_FLOATING_WINDOW_ID_BASE | (dock_win_id & 0x0FFF_FFFF_FFFF_FFFF))
+fn frame_shell_style(theme: &Theme, size: Size) -> Style {
+    Style::new()
+        .flex_col()
+        .width(size.width)
+        .height(size.height)
+        .background(theme.panel_bg)
+        .border(1.0, theme.panel_border)
 }
 
-/// Extracts the underlying `irisui-dock` floating window ID when `id` belongs to a detached dock pane.
-#[must_use]
-pub const fn parse_dock_floating_window_id(id: SecondaryWindowId) -> Option<u64> {
-    if (id.0 & 0xF000_0000_0000_0000) == DOCK_FLOATING_WINDOW_ID_BASE {
-        Some(id.0 & 0x0FFF_FFFF_FFFF_FFFF)
-    } else {
-        None
-    }
-}
-
-/// Per-frame actions emitted while drawing a secondary OS window's UI tree.
-#[derive(Debug, Default)]
-pub struct SecondaryWindowFrameResult {
-    /// `true` when the user clicked the window header `Fullscreen` toggle button.
-    pub toggle_fullscreen: bool,
-    /// Domain actions emitted by the tool window or detached dock panel on this frame.
-    pub actions: Vec<EngineUiAction>,
-}
-
-fn secondary_header_style() -> Style {
+fn titlebar_style(theme: &Theme) -> Style {
     Style::new()
         .flex_row()
         .align_items(AlignItems::Center)
         .justify_content(JustifyContent::SpaceBetween)
-        .height(30.0)
+        .height(SECONDARY_TITLEBAR_HEIGHT)
         .flex_shrink(0.0)
-        .padding_insets(Insets::new(4.0, 10.0, 4.0, 10.0))
-        .background(Color::rgba(0.085, 0.095, 0.118, 0.98))
-        .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.72))
+        .padding_insets(Insets::new(0.0, 0.0, 0.0, 12.0))
+        .background(theme.toolbar_bg)
+        .border(1.0, theme.toolbar_border)
 }
 
-fn secondary_body_style() -> Style {
+fn control_btn_style(is_close: bool, hovered: bool, theme: &Theme) -> Style {
+    Style::new()
+        .flex_row()
+        .align_items(AlignItems::Center)
+        .justify_content(JustifyContent::Center)
+        .width(CONTROL_BUTTON_WIDTH)
+        .height(SECONDARY_TITLEBAR_HEIGHT - 2.0)
+        .background(if hovered && is_close {
+            Color::hex("#dc2626")
+        } else if hovered {
+            theme.button_hover_bg
+        } else {
+            Color::TRANSPARENT
+        })
+}
+
+fn dock_body_style(theme: &Theme) -> Style {
+    Style::new()
+        .flex_row()
+        .flex_grow(1.0)
+        .min_width(0.0)
+        .min_height(0.0)
+        .background(theme.panel_bg)
+}
+
+fn tool_body_style(theme: &Theme) -> Style {
     Style::new()
         .flex_col()
         .flex_grow(1.0)
+        .min_width(0.0)
         .min_height(0.0)
         .gap(8.0)
-        .padding_insets(Insets::new(12.0, 14.0, 12.0, 14.0))
-        .background(Color::rgba(0.068, 0.074, 0.092, 1.0))
+        .padding_insets(Insets::new(14.0, 16.0, 14.0, 16.0))
+        .background(theme.panel_bg)
+}
+
+fn sanitize_dim(value: f32, min_val: f32) -> f32 {
+    if value.is_finite() {
+        value.max(min_val)
+    } else {
+        min_val
+    }
 }
 
 fn floating_dock_spec(dock_win: &irisui::dock::FloatingWindow<PanelId>) -> SecondaryWindowSpec {
     SecondaryWindowSpec::new(
         dock_floating_window_id(dock_win.id),
         dock_win.title.clone(),
-        dock_win.rect.width.max(360.0),
-        dock_win.rect.height.max(260.0),
+        sanitize_dim(dock_win.rect.width, 720.0),
+        sanitize_dim(dock_win.rect.height, 480.0),
     )
-    .min_size(280.0, 200.0)
+    .min_size(420.0, 300.0)
     .resizable(true)
-    .decorations(true)
+    .chrome(WindowChromeMode::CustomFrameless)
 }
 
 fn active_tab_of(dock_win: &irisui::dock::FloatingWindow<PanelId>) -> Option<PanelId> {
@@ -94,122 +122,135 @@ fn active_tab_of(dock_win: &irisui::dock::FloatingWindow<PanelId>) -> Option<Pan
     })
 }
 
-fn emit_secondary_header_controls(
+fn emit_control_button(
     row: &mut UiScope<'_>,
-    show_dock_back: bool,
-    on_dock_back: &mut bool,
-    on_fullscreen: &mut bool,
-    on_close: &mut bool,
+    tag: u64,
+    glyph: &str,
+    is_close: bool,
+    on_click: impl FnOnce(),
 ) {
-    row.when(show_dock_back, |inner| {
-        inner
-            .add(
-                ToolbarButton::new("Dock Back")
-                    .tag(SECONDARY_WIN_TAG_DOCK_BACK)
-                    .tooltip("Return this detached panel back into the main editor layout"),
-            )
-            .on_click(|| *on_dock_back = true);
-    });
-    row.add(
-        ToolbarButton::new("Fullscreen")
-            .tag(SECONDARY_WIN_TAG_FULLSCREEN)
-            .tooltip("Toggle borderless fullscreen for this OS window"),
+    row.container_tagged_resp(
+        glyph,
+        control_btn_style(is_close, row.is_tag_hovered(tag), &row.theme()),
+        WidgetRole::Button,
+        tag,
+        |cell| {
+            cell.label_styled_passive(
+                glyph,
+                glyph,
+                11.0,
+                if is_close && cell.is_tag_hovered(tag) {
+                    Color::WHITE
+                } else {
+                    cell.theme().text_secondary
+                },
+                TextAlign::Center,
+                Style::new(),
+            );
+        },
     )
-    .on_click(|| *on_fullscreen = true);
-    row.add(
-        ToolbarButton::new("Close")
-            .tag(SECONDARY_WIN_TAG_CLOSE)
-            .tooltip("Close this window without exiting the main editor"),
-    )
-    .on_click(|| *on_close = true);
+    .on_click(on_click);
 }
 
-fn emit_secondary_header(
+fn emit_aeon_titlebar(
     scope: &mut UiScope<'_>,
     title: &str,
     show_dock_back: bool,
+    frame_ctx: &mut SecondaryWindowFrameCtx,
     on_dock_back: &mut bool,
-    on_fullscreen: &mut bool,
-    on_close: &mut bool,
 ) {
-    scope.container_named("SecondaryWinHeader", secondary_header_style(), |bar| {
-        bar.label_styled_passive(
-            "SecondaryWinTitle",
-            title,
-            11.5,
-            Color::rgba(0.86, 0.90, 0.96, 0.98),
-            TextAlign::Left,
-            Style::new(),
-        );
-        bar.row_with().gap(6.0).show(|r| {
-            emit_secondary_header_controls(
-                r,
-                show_dock_back,
-                on_dock_back,
-                on_fullscreen,
-                on_close,
+    frame_ctx.set_drag_region(Some(Rect::new(
+        0.0,
+        0.0,
+        (frame_ctx.logical_size.width
+            - CONTROL_BUTTON_WIDTH * if show_dock_back { 5.0 } else { 4.0 })
+        .max(0.0),
+        SECONDARY_TITLEBAR_HEIGHT,
+    )));
+    scope.container_named(
+        "AeonSecondaryTitleBar",
+        titlebar_style(&scope.theme()),
+        |bar| {
+            bar.label_styled_passive(
+                "AeonSecondaryTitle",
+                title,
+                11.5,
+                bar.theme().text_primary,
+                TextAlign::Left,
+                Style::new(),
             );
-        });
-    });
+            bar.row_with().gap(0.0).show(|r| {
+                r.when(show_dock_back, |inner| {
+                    emit_control_button(inner, SECONDARY_WIN_TAG_DOCK_BACK, "↙", false, || {
+                        *on_dock_back = true;
+                    });
+                });
+                emit_control_button(
+                    r,
+                    SECONDARY_WIN_TAG_FULLSCREEN,
+                    if frame_ctx.is_fullscreen {
+                        "🗗"
+                    } else {
+                        "⛶"
+                    },
+                    false,
+                    || frame_ctx.request_toggle_fullscreen(),
+                );
+                emit_control_button(r, SECONDARY_WIN_TAG_MINIMIZE, "—", false, || {
+                    frame_ctx.request_minimize();
+                });
+                emit_control_button(
+                    r,
+                    SECONDARY_WIN_TAG_MAXIMIZE,
+                    if frame_ctx.is_maximized { "❐" } else { "□" },
+                    false,
+                    || frame_ctx.request_toggle_maximize(),
+                );
+                emit_control_button(r, SECONDARY_WIN_TAG_CLOSE, "✕", true, || {
+                    frame_ctx.request_close();
+                });
+            });
+        },
+    );
 }
 
-fn emit_dock_panel_content(
-    body: &mut UiScope<'_>,
+struct DockPanelDrawArgs<'a, 'b> {
     tab: PanelId,
-    registry: &mut irisui::workbench::ScopedPanelRegistry<
+    registry: &'a mut irisui::workbench::ScopedPanelRegistry<
         PanelId,
         crate::ui::panel_registry::EditorPanelScope,
     >,
-    data: EditorFrameData<'_>,
-    action_bus: &mut ActionBus<EngineUiAction>,
-    dialog_host: &mut irisui::workbench::DialogHost<EngineUiAction>,
-    notifier: &mut irisui::dock::DeferredNotifier<PanelId>,
-) {
-    registry
+    data: EditorFrameData<'b>,
+    action_bus: &'a mut ActionBus<EngineUiAction>,
+    dialog_host: &'a mut irisui::workbench::DialogHost<EngineUiAction>,
+    notifier: &'a mut irisui::dock::DeferredNotifier<PanelId>,
+    frame_ctx: &'a SecondaryWindowFrameCtx,
+}
+
+fn emit_dock_panel_content(body: &mut UiScope<'_>, args: DockPanelDrawArgs<'_, '_>) {
+    args.registry
         .draw(
-            &tab,
+            &args.tab,
             body,
             &mut EditorPanelContext {
-                data,
-                action_bus,
-                dialog_host,
-                notifier,
-                blink_caret: false,
-                cursor_pos: Point::default(),
-                screen_size: Size::default(),
-                zoom_factor: 1.0,
+                data: args.data,
+                action_bus: args.action_bus,
+                dialog_host: args.dialog_host,
+                notifier: args.notifier,
+                blink_caret: args.frame_ctx.blink_caret,
+                cursor_pos: args.frame_ctx.cursor_pos,
+                screen_size: Size::new(
+                    args.frame_ctx.logical_size.width,
+                    (args.frame_ctx.logical_size.height - SECONDARY_TITLEBAR_HEIGHT).max(1.0),
+                ),
+                zoom_factor: args.frame_ctx.zoom_factor,
                 status_spans: None,
             },
         )
         .ok();
 }
 
-fn sync_dock_os_windows_state(
-    dock: &mut irisui::dock::DockState<PanelId>,
-    promoted: &mut BTreeSet<u64>,
-    commands: &mut Vec<SecondaryWindowCommand>,
-) {
-    promoted.retain(|dock_id| {
-        if dock.floating_windows.iter().any(|w| w.id == *dock_id) {
-            true
-        } else {
-            commands.push(SecondaryWindowCommand::Close(dock_floating_window_id(
-                *dock_id,
-            )));
-            false
-        }
-    });
-    for win in &dock.floating_windows {
-        if promoted.insert(win.id) {
-            commands.push(SecondaryWindowCommand::Open(floating_dock_spec(win)));
-        }
-    }
-    for dock_id in promoted.iter().copied() {
-        dock.set_floating_os_window(dock_id, true);
-    }
-}
-
-/// Lightweight read/write domain snapshot supplied to detached OS secondary windows.
+/// Borrowed domain snapshot supplied to detached secondary windows on redraw.
 pub struct SecondaryWindowHostData<'a> {
     /// Active simulation mode (`Edit` / `Play`).
     pub mode: &'a ae_core::modules::EngineMode,
@@ -243,14 +284,8 @@ pub struct SecondaryWindowHostData<'a> {
     pub can_redo: bool,
 }
 
-struct DockOsWinFlags {
-    dock_back: bool,
-    toggle_fs: bool,
-    close_req: bool,
-}
-
 impl EngineUi {
-    /// Returns the active Iris UI theme for synchronizing secondary OS window surfaces.
+    /// Returns the active Iris UI theme for synchronizing secondary window surfaces.
     #[must_use]
     pub fn active_theme(&self) -> Theme {
         self.host.workbench.tree.theme
@@ -262,14 +297,13 @@ impl EngineUi {
         self.export_modal.is_running
     }
 
-    /// Queues an OS window open/focus command for the detached `Export Project` tool window.
+    /// Queues an open/focus command for the detached `Export Project` tool window.
     pub fn open_export_window(&mut self) {
-        self.pending_secondary_commands
-            .push(SecondaryWindowCommand::Open(export_window_spec()));
+        self.secondary_windows.queue_open(export_window_spec());
     }
 
     /// Promotes any triggered `EXPORT_MODAL_TAG` modal and every detached `dock.floating_windows`
-    /// entry into real OS secondary windows, closing stale OS windows cleanly.
+    /// entry into custom frameless secondary windows via [`irisui::workbench::DetachedDockSync`].
     pub fn sync_secondary_windows(&mut self) {
         if self
             .host
@@ -280,121 +314,93 @@ impl EngineUi {
             self.host.workbench.tree.close_modal(EXPORT_MODAL_TAG.raw());
             self.open_export_window();
         }
-        self.sync_floating_dock_os_windows();
+        self.secondary_windows
+            .sync(self.host.workbench.dock_state_mut(), floating_dock_spec);
     }
 
-    fn sync_floating_dock_os_windows(&mut self) {
-        if self.host.workbench.dock_state().floating_windows.is_empty()
-            && self.promoted_dock_windows.is_empty()
-        {
-            return;
-        }
-        sync_dock_os_windows_state(
-            self.host.workbench.dock_state_mut(),
-            &mut self.promoted_dock_windows,
-            &mut self.pending_secondary_commands,
-        );
-    }
-
-    /// Drains all queued OS secondary window lifecycle commands for execution by `ApplicationHandler`.
+    /// Drains all queued secondary window lifecycle commands for the platform event loop.
     pub fn take_secondary_window_commands(&mut self) -> Vec<SecondaryWindowCommand> {
-        std::mem::take(&mut self.pending_secondary_commands)
+        self.secondary_windows.take_commands()
     }
 
     /// Handles an OS-level `CloseRequested` event on one secondary window without exiting the app.
     pub fn handle_secondary_window_closed(&mut self, id: SecondaryWindowId) {
-        parse_dock_floating_window_id(id)
-            .into_iter()
-            .for_each(|dock_id| {
-                self.promoted_dock_windows.remove(&dock_id);
-                drop(
-                    self.host
-                        .workbench
-                        .dock_state_mut()
-                        .close_floating_window(dock_id),
-                );
-                self.host.invalidate_all();
-            });
+        if self
+            .secondary_windows
+            .on_os_window_closed(self.host.workbench.dock_state_mut(), id)
+        {
+            self.host.invalidate_all();
+        }
     }
 
-    /// Returns `true` when `id` belongs to a detached dock panel whose OS window should stay live.
+    /// Returns `true` when `id` belongs to a live detached dock panel window.
     #[must_use]
     pub fn is_dock_secondary_window_open(&self, id: SecondaryWindowId) -> bool {
-        parse_dock_floating_window_id(id).is_some_and(|dock_id| {
-            self.host
-                .workbench
-                .dock_state()
-                .floating_windows
-                .iter()
-                .any(|w| w.id == dock_id)
-        })
+        irisui::workbench::DetachedDockSync::is_dock_window_open(
+            self.host.workbench.dock_state(),
+            id,
+        )
     }
 
-    /// Renders either the `Export Project` tool window or a detached dock panel into `scope`.
+    /// Renders Aeon's custom frameless titlebar plus either `Export Project` or a detached dock
+    /// panel into the empty root `UiScope` supplied by `irisui-workbench`.
     pub fn render_secondary_window(
         &mut self,
         id: SecondaryWindowId,
         scope: &mut UiScope<'_>,
-        _size: Size,
+        frame_ctx: &mut SecondaryWindowFrameCtx,
         host: SecondaryWindowHostData<'_>,
-    ) -> SecondaryWindowFrameResult {
+    ) -> Vec<EngineUiAction> {
         if id == EXPORT_WINDOW_ID {
-            return self.render_export_os_window(scope);
+            return self.render_export_window(scope, frame_ctx, &mut ActionBus::new());
         }
-        match parse_dock_floating_window_id(id) {
-            Some(dock_id) => self.render_dock_os_window(id, dock_id, scope, host),
-            None => SecondaryWindowFrameResult::default(),
-        }
+        parse_dock_floating_window_id(id)
+            .map(|dock_id| self.render_dock_window(id, dock_id, scope, frame_ctx, host))
+            .unwrap_or_default()
     }
 
-    fn render_export_os_window(&mut self, scope: &mut UiScope<'_>) -> SecondaryWindowFrameResult {
-        self.run_export_os_window(scope, &mut ActionBus::new(), &mut false, &mut false)
-    }
-
-    fn run_export_os_window(
+    fn render_export_window(
         &mut self,
         scope: &mut UiScope<'_>,
+        frame_ctx: &mut SecondaryWindowFrameCtx,
         bus: &mut ActionBus<EngineUiAction>,
-        toggle_fs: &mut bool,
-        close_req: &mut bool,
-    ) -> SecondaryWindowFrameResult {
-        emit_secondary_header(
-            scope,
-            "Export Project",
-            false,
-            &mut false,
-            toggle_fs,
-            close_req,
+    ) -> Vec<EngineUiAction> {
+        scope.container_named(
+            "AeonExportWindowShell",
+            frame_shell_style(&scope.theme(), frame_ctx.logical_size),
+            |shell| {
+                emit_aeon_titlebar(shell, "Export Project", false, frame_ctx, &mut false);
+                shell.container_named(
+                    "AeonExportWindowBody",
+                    tool_body_style(&shell.theme()),
+                    |body| {
+                        render_export_project_body(body, &mut self.export_modal, bus, |_| {
+                            frame_ctx.request_close();
+                        });
+                    },
+                );
+            },
         );
-        scope.container_named("ExportWinBody", secondary_body_style(), |body| {
-            render_export_project_body(body, &mut self.export_modal, bus, |_| *close_req = true);
-        });
-        if *close_req {
-            self.pending_secondary_commands
-                .push(SecondaryWindowCommand::Close(EXPORT_WINDOW_ID));
-        }
-        SecondaryWindowFrameResult {
-            toggle_fullscreen: *toggle_fs,
-            actions: bus.drain().collect(),
-        }
+        bus.drain().collect()
     }
 
-    fn render_dock_os_window(
+    fn render_dock_window(
         &mut self,
         id: SecondaryWindowId,
         dock_id: u64,
         scope: &mut UiScope<'_>,
+        frame_ctx: &mut SecondaryWindowFrameCtx,
         host: SecondaryWindowHostData<'_>,
-    ) -> SecondaryWindowFrameResult {
-        run_dock_os_window(
-            DockOsWinContext {
+    ) -> Vec<EngineUiAction> {
+        run_dock_window(
+            DockWindowCtx {
                 host: &mut self.host,
-                promoted: &mut self.promoted_dock_windows,
-                commands: &mut self.pending_secondary_commands,
+                sync: &mut self.secondary_windows,
                 id,
                 dock_id,
             },
             scope,
+            frame_ctx,
             EditorFrameData {
                 is_editing: *host.mode == ae_core::modules::EngineMode::Edit,
                 is_2d_mode: host.is_2d_mode,
@@ -424,96 +430,81 @@ impl EngineUi {
             },
             &mut ActionBus::new(),
             &mut irisui::dock::DeferredNotifier::new(),
-            &mut DockOsWinFlags {
-                dock_back: false,
-                toggle_fs: false,
-                close_req: false,
-            },
+            &mut false,
         )
     }
 }
 
-struct DockOsWinContext<'a> {
+struct DockWindowCtx<'a> {
     host: &'a mut irisui::workbench::WorkbenchHost<crate::ui::panel_registry::EditorPanelApp>,
-    promoted: &'a mut BTreeSet<u64>,
-    commands: &'a mut Vec<SecondaryWindowCommand>,
+    sync: &'a mut irisui::workbench::DetachedDockSync,
     id: SecondaryWindowId,
     dock_id: u64,
 }
 
-fn finish_dock_os_window(ctx: DockOsWinContext<'_>, dock_back: bool, close_req: bool) {
-    if dock_back {
-        ctx.promoted.remove(&ctx.dock_id);
-        ctx.host
-            .workbench
-            .dock_state_mut()
-            .dock_back_floating_window(ctx.dock_id)
-            .ok();
-        ctx.commands.push(SecondaryWindowCommand::Close(ctx.id));
-        ctx.host.invalidate_all();
-    } else if close_req {
-        ctx.promoted.remove(&ctx.dock_id);
-        drop(
-            ctx.host
-                .workbench
-                .dock_state_mut()
-                .close_floating_window(ctx.dock_id),
-        );
-        ctx.commands.push(SecondaryWindowCommand::Close(ctx.id));
-        ctx.host.invalidate_all();
-    }
-}
-
-fn run_dock_os_window(
-    ctx: DockOsWinContext<'_>,
+fn run_dock_window(
+    ctx: DockWindowCtx<'_>,
     scope: &mut UiScope<'_>,
+    frame_ctx: &mut SecondaryWindowFrameCtx,
     frame_data: EditorFrameData<'_>,
     bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut irisui::dock::DeferredNotifier<PanelId>,
-    flags: &mut DockOsWinFlags,
-) -> SecondaryWindowFrameResult {
-    emit_secondary_header(
-        scope,
-        ctx.host
-            .workbench
-            .dock_state()
-            .floating_windows
-            .iter()
-            .find(|w| w.id == ctx.dock_id)
-            .map_or("Detached Panel", |w| w.title.as_str()),
-        true,
-        &mut flags.dock_back,
-        &mut flags.toggle_fs,
-        &mut flags.close_req,
-    );
-    ctx.host
-        .workbench
-        .dock_state()
-        .floating_windows
-        .iter()
-        .find(|w| w.id == ctx.dock_id)
-        .and_then(active_tab_of)
-        .map(|tab| {
-            emit_dock_panel_content(
-                scope,
-                tab,
-                &mut ctx.host.registry,
-                frame_data,
-                bus,
-                &mut ctx.host.workbench.dialog_host,
-                notifier,
+    dock_back: &mut bool,
+) -> Vec<EngineUiAction> {
+    scope.container_named(
+        "AeonDockWindowShell",
+        frame_shell_style(&scope.theme(), frame_ctx.logical_size),
+        |shell| {
+            emit_aeon_titlebar(
+                shell,
+                ctx.host
+                    .workbench
+                    .dock_state()
+                    .floating_windows
+                    .iter()
+                    .find(|w| w.id == ctx.dock_id)
+                    .map_or("Detached Panel", |w| w.title.as_str()),
+                true,
+                frame_ctx,
+                dock_back,
             );
-        })
-        .unwrap_or(());
-    finish_dock_os_window(ctx, flags.dock_back, flags.close_req);
-    SecondaryWindowFrameResult {
-        toggle_fullscreen: flags.toggle_fs,
-        actions: bus.drain().collect(),
+            shell.container_named(
+                "AeonDockWindowBody",
+                dock_body_style(&shell.theme()),
+                |body| {
+                    ctx.host
+                        .workbench
+                        .dock_state()
+                        .floating_windows
+                        .iter()
+                        .find(|w| w.id == ctx.dock_id)
+                        .and_then(active_tab_of)
+                        .map(|tab| {
+                            emit_dock_panel_content(
+                                body,
+                                DockPanelDrawArgs {
+                                    tab,
+                                    registry: &mut ctx.host.registry,
+                                    data: frame_data,
+                                    action_bus: bus,
+                                    dialog_host: &mut ctx.host.workbench.dialog_host,
+                                    notifier,
+                                    frame_ctx,
+                                },
+                            );
+                        })
+                        .unwrap_or(());
+                },
+            );
+        },
+    );
+    if *dock_back {
+        ctx.sync
+            .dock_back(ctx.host.workbench.dock_state_mut(), ctx.id);
+        ctx.host.invalidate_all();
     }
+    bus.drain().collect()
 }
-
-/// Helper alias used by tests and `EngineUi`.
-pub(crate) type PromotedDockWindowSet = BTreeSet<u64>;
 
 #[cfg(test)]
 mod tests {
@@ -521,81 +512,14 @@ mod tests {
     use irisui::dock::{DockState, DockTree};
 
     #[test]
-    fn test_dock_floating_window_id_roundtrip_and_export_isolation() {
-        for raw in [0_u64, 1, 42, 0x0FFF_FFFF_FFFF_FFFF] {
-            let win_id = dock_floating_window_id(raw);
-            assert_ne!(win_id, EXPORT_WINDOW_ID);
-            assert_eq!(parse_dock_floating_window_id(win_id), Some(raw));
-        }
-        assert_eq!(parse_dock_floating_window_id(EXPORT_WINDOW_ID), None);
-        assert_eq!(parse_dock_floating_window_id(SecondaryWindowId(0)), None);
-        // High bits outside the 60-bit dock namespace are masked cleanly.
-        assert_eq!(
-            parse_dock_floating_window_id(dock_floating_window_id(u64::MAX)),
-            Some(0x0FFF_FFFF_FFFF_FFFF)
-        );
-    }
-
-    #[test]
-    fn test_sync_dock_os_windows_promotes_dedups_and_closes_stale() {
+    fn test_floating_dock_spec_is_frameless_and_sanitizes_nan() {
         let mut tree = DockTree::new();
-        let root = tree.create_leaf(vec![PanelId::Viewport]);
-        tree.set_root(root);
-        let mut dock = DockState::new(tree);
-        let mut promoted = PromotedDockWindowSet::new();
-        let mut commands = Vec::new();
-
-        // Empty state emits no commands.
-        sync_dock_os_windows_state(&mut dock, &mut promoted, &mut commands);
-        assert!(commands.is_empty());
-
-        // Detaching a panel queues exactly one Open and marks external OS ownership.
-        let win_id = dock.open_or_focus_floating_tab(
-            PanelId::Inspector,
-            "Inspector",
-            Rect::new(-10.0, -20.0, 0.0, -50.0),
-        );
-        sync_dock_os_windows_state(&mut dock, &mut promoted, &mut commands);
-        assert!(dock.is_floating_os_window(win_id));
-        assert_eq!(commands.len(), 1);
-        match &commands[0] {
-            SecondaryWindowCommand::Open(spec) => {
-                assert_eq!(spec.id, dock_floating_window_id(win_id));
-                assert_eq!(spec.title, "Inspector");
-                // Degenerate negative/zero rects are clamped to safe OS window minimums.
-                assert!(spec.width >= 360.0 && spec.height >= 260.0);
-                assert!(spec.min_width >= 280.0 && spec.min_height >= 200.0);
-                assert!(spec.resizable && spec.decorations);
-            }
-            other => panic!("expected Open command, got {other:?}"),
-        }
-
-        // Repeated sync must not duplicate Open commands.
-        commands.clear();
-        sync_dock_os_windows_state(&mut dock, &mut promoted, &mut commands);
-        assert!(commands.is_empty());
-
-        // Closing from dock state emits Close and drops promotion tracking.
-        assert!(dock.close_floating_window(win_id).is_some());
-        sync_dock_os_windows_state(&mut dock, &mut promoted, &mut commands);
-        assert_eq!(
-            commands,
-            vec![SecondaryWindowCommand::Close(dock_floating_window_id(
-                win_id
-            ))]
-        );
-        assert!(promoted.is_empty());
-    }
-
-    #[test]
-    fn test_floating_dock_spec_handles_nan_dimensions_safely() {
-        let mut tree = DockTree::new();
-        let root = tree.create_leaf(vec![PanelId::Console]);
+        let root = tree.create_leaf(vec![PanelId::Preferences]);
         tree.set_root(root);
         let mut dock = DockState::new(tree);
         let win_id = dock.open_or_focus_floating_tab(
-            PanelId::Console,
-            "Console",
+            PanelId::Preferences,
+            "Preferences",
             Rect::new(0.0, 0.0, f32::NAN, f32::INFINITY),
         );
         let win = dock
@@ -604,7 +528,57 @@ mod tests {
             .find(|w| w.id == win_id)
             .expect("floating window");
         let spec = floating_dock_spec(win);
-        assert!(spec.width.is_finite() && spec.width >= 280.0);
-        assert!(spec.height.is_finite() && spec.height >= 200.0);
+        assert_eq!(spec.chrome, WindowChromeMode::CustomFrameless);
+        assert!(!spec.decorations);
+        assert!(spec.width.is_finite() && spec.width >= 720.0);
+        assert!(spec.height.is_finite() && spec.height >= 480.0);
+    }
+
+    #[test]
+    fn test_custom_titlebar_stacks_above_row_body_and_excludes_controls_from_drag_rect() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root");
+        let logical = Size::new(800.0, 560.0);
+        let mut frame_ctx = SecondaryWindowFrameCtx::new(logical, 1.0, Point::default(), true);
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            let theme = scope.theme();
+            scope.container_named(
+                "AeonDockWindowShell",
+                frame_shell_style(&theme, logical),
+                |shell| {
+                    emit_aeon_titlebar(shell, "Preferences", true, &mut frame_ctx, &mut false);
+                    shell.container_named("AeonDockWindowBody", dock_body_style(&theme), |body| {
+                        body.empty_box_passive_named(
+                            "SidebarProbe",
+                            Style::new().width(160.0).flex_shrink(0.0),
+                        );
+                        body.empty_box_passive_named("ContentProbe", Style::new().flex_grow(1.0));
+                    });
+                },
+            );
+            scope.finish_layout(Rect::new(0.0, 0.0, logical.width, logical.height));
+        }
+
+        let rect_of = |name: &str| {
+            tree.iter()
+                .find(|(_, n)| n.name.as_deref() == Some(name))
+                .map(|(_, n)| n.computed_rect)
+                .expect(name)
+        };
+        let title_r = rect_of("AeonSecondaryTitleBar");
+        let body_r = rect_of("AeonDockWindowBody");
+        let sidebar_r = rect_of("SidebarProbe");
+        let content_r = rect_of("ContentProbe");
+
+        assert!((title_r.height - SECONDARY_TITLEBAR_HEIGHT).abs() < 2.0);
+        assert!(body_r.y >= title_r.y + title_r.height - 2.0);
+        assert!(body_r.height > 480.0);
+        assert!((sidebar_r.width - 160.0).abs() < 2.0);
+        assert!(content_r.x >= sidebar_r.x + sidebar_r.width - 2.0);
+        assert!(content_r.width > 500.0);
+        let drag = frame_ctx.drag_region().expect("drag region");
+        assert_eq!(drag.height, SECONDARY_TITLEBAR_HEIGHT);
+        assert!((drag.width - (800.0 - CONTROL_BUTTON_WIDTH * 5.0)).abs() < 0.5);
     }
 }

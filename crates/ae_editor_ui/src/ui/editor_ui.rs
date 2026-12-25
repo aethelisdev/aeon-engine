@@ -33,8 +33,7 @@ pub struct EngineUi {
     pub ui_designer_state: ae_uidesign::UiDesignerState,
     pub(crate) export_modal: ExportDialogState,
     pub(crate) host: WorkbenchHost<EditorPanelApp>,
-    pub(crate) pending_secondary_commands: Vec<irisui::winit::SecondaryWindowCommand>,
-    pub(crate) promoted_dock_windows: crate::ui::secondary_windows::PromotedDockWindowSet,
+    pub(crate) secondary_windows: irisui::workbench::DetachedDockSync,
     domain_sync: crate::ui::iris_bridge::hierarchy::panel::DomainRevisionTracker,
 }
 
@@ -52,8 +51,7 @@ impl EngineUi {
             asset_scanner: ae_assets::scanner::BackgroundAssetScanner::new(),
             ui_designer_state: ae_uidesign::UiDesignerState::default(),
             export_modal: ExportDialogState::default(),
-            pending_secondary_commands: Vec::new(),
-            promoted_dock_windows: std::collections::BTreeSet::new(),
+            secondary_windows: irisui::workbench::DetachedDockSync::new(),
             domain_sync: crate::ui::iris_bridge::hierarchy::panel::DomainRevisionTracker::default(),
         }
     }

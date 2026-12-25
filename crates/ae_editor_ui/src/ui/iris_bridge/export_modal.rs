@@ -109,13 +109,13 @@ pub const EXPORT_MODAL_TAG: UiTag = UiTag::from_str("modal.export_project");
 /// Stable secondary OS window handle hosting the detached `Export Project` tool window.
 pub const EXPORT_WINDOW_ID: SecondaryWindowId = SecondaryWindowId(0xE000_0001);
 
-/// Builds the OS window creation specification for the detached `Export Project` window.
+/// Builds the OS window creation specification for the detached `Export Project` tool window.
 #[must_use]
 pub fn export_window_spec() -> SecondaryWindowSpec {
-    SecondaryWindowSpec::new(EXPORT_WINDOW_ID, "Export Project", 540.0, 500.0)
-        .min_size(440.0, 380.0)
+    SecondaryWindowSpec::new(EXPORT_WINDOW_ID, "Export Project", 540.0, 520.0)
+        .min_size(440.0, 400.0)
         .resizable(true)
-        .decorations(true)
+        .chrome(irisui::winit::WindowChromeMode::CustomFrameless)
 }
 
 const TARGET_LABELS: [&str; 4] = [
