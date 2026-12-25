@@ -9,6 +9,7 @@ pub(crate) mod gpu_helpers;
 pub mod gpu_profiler;
 pub mod image_compare;
 pub mod parallel_paint;
+mod pass_encode;
 pub mod pass_plan;
 pub mod pass_splitter;
 #[cfg(test)]
