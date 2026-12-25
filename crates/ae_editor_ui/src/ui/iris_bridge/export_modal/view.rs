@@ -13,7 +13,7 @@ use super::tabs::{
 };
 use super::types::{
     EXPORT_MODAL_TAG, EXPORT_SIDEBAR_TABS, EXPORT_TAG_CONTENT_VIEW, EXPORT_TAG_SCROLLBAR_THUMB,
-    EXPORT_TAG_SCROLLBAR_TRACK, ExportDialogState,
+    EXPORT_TAG_SCROLLBAR_TRACK, ExportDialogState, ExportUiAction,
 };
 use crate::ui::iris_bridge::preferences::preferences_scroll_style;
 use crate::ui::types::EngineUiAction;
@@ -73,9 +73,15 @@ fn emit_start_export_if_valid(
         Ok(req)
             if state.run_after_export && state.target != ae_export::ExportTarget::AndroidArm64 =>
         {
-            action_bus.emit(EngineUiAction::StartProjectExportAndRun(req));
+            action_bus.emit(EngineUiAction::Export(ExportUiAction::Start {
+                req: Box::new(req),
+                run_after: true,
+            }));
         }
-        Ok(req) => action_bus.emit(EngineUiAction::StartProjectExport(req)),
+        Ok(req) => action_bus.emit(EngineUiAction::Export(ExportUiAction::Start {
+            req: Box::new(req),
+            run_after: false,
+        })),
         Err(err) => state.finish_error(&err),
     }
 }
@@ -128,19 +134,19 @@ fn render_export_footer(
     footer.container_passive_named("ExportModalActions", export_footer_actions_style(), |bar| {
         bar.container_passive_named("ExportFooterLeft", export_button_group_style(), |left| {
             compact_button(left, "Open Output", "export.open_output", || {
-                action_bus.emit(EngineUiAction::OpenExportOutputDir);
+                action_bus.emit(EngineUiAction::Export(ExportUiAction::OpenOutputDir));
             });
             compact_button(left, "Save Preset", "export.save_preset", || {
-                action_bus.emit(EngineUiAction::SaveExportPreset);
+                action_bus.emit(EngineUiAction::Export(ExportUiAction::SavePreset));
             });
             compact_button(left, "Load Preset", "export.load_preset", || {
-                action_bus.emit(EngineUiAction::LoadExportPreset);
+                action_bus.emit(EngineUiAction::Export(ExportUiAction::LoadPreset));
             });
         });
         bar.container_passive_named("ExportFooterRight", export_button_group_style(), |right| {
             right.when(state.is_running, |c| {
                 compact_button(c, "Cancel", "export.cancel", || {
-                    action_bus.emit(EngineUiAction::CancelProjectExport);
+                    action_bus.emit(EngineUiAction::Export(ExportUiAction::Cancel));
                 });
             });
             emit_footer_button(right, "Close", "export.close", false, false, |s| {
@@ -176,7 +182,7 @@ pub fn render_export_project_body(
 ) {
     if state.needs_env_refresh {
         state.needs_env_refresh = false;
-        action_bus.emit(EngineUiAction::RefreshExportEnvironment);
+        action_bus.emit(EngineUiAction::Export(ExportUiAction::RefreshEnvironment));
     }
     root.container_passive_named("ExportRoot", export_root_style(), |col| {
         col.container_passive_named("ExportSplit", export_split_style(), |split| {

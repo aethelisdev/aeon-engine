@@ -186,23 +186,46 @@ fn test_export_preset_and_metadata_round_trip_and_negative_version_code() {
         build_profile: ae_export::ExportBuildProfile::Debug,
         clean_before_build: true,
         app_name: "Aeon Demo".to_string(),
+        company_name: "Aeon Studio".to_string(),
         package_id: "com.aeon.demo".to_string(),
         version_name: "2.1.0".to_string(),
         version_code: "7".to_string(),
+        icon_path: "Content/icon.png".to_string(),
+        android_signing_enabled: true,
+        android_output_format: ae_export::AndroidOutputFormat::Aab,
+        android_keystore_path: "signing/release.jks".to_string(),
+        android_key_alias: "demo".to_string(),
+        android_store_password: "super-secret-password".to_string(),
+        android_key_password: "key-secret-password".to_string(),
         max_audio_bytes: "4096".to_string(),
         ..Default::default()
     };
 
     let preset = state.to_preset().expect("valid preset");
+    let json = serde_json::to_string(&preset).expect("serialize preset");
+    assert!(!json.contains("super-secret-password"));
+    assert!(!json.contains("key-secret-password"));
+
     let mut restored = ExportDialogState::default();
     restored.apply_preset(&preset);
     assert_eq!(restored.target, ExportTarget::AndroidArm64);
     assert_eq!(restored.build_profile, ae_export::ExportBuildProfile::Debug);
     assert!(restored.clean_before_build);
     assert_eq!(restored.app_name, "Aeon Demo");
+    assert_eq!(restored.company_name, "Aeon Studio");
     assert_eq!(restored.package_id, "com.aeon.demo");
     assert_eq!(restored.version_name, "2.1.0");
     assert_eq!(restored.version_code, "7");
+    assert_eq!(restored.icon_path, "Content/icon.png");
+    assert!(restored.android_signing_enabled);
+    assert_eq!(
+        restored.android_output_format,
+        ae_export::AndroidOutputFormat::Aab
+    );
+    assert_eq!(restored.android_keystore_path, "signing/release.jks");
+    assert_eq!(restored.android_key_alias, "demo");
+    assert!(restored.android_store_password.is_empty());
+    assert!(restored.android_key_password.is_empty());
     assert_eq!(restored.max_audio_bytes, "4096");
 
     state.version_code = "0".to_string();

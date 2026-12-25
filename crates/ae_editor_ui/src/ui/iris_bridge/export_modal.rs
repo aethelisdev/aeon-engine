@@ -14,6 +14,6 @@ mod tests;
 
 pub use types::{
     EXPORT_MODAL_TAG, EXPORT_WINDOW_ID, ExportDialogState, ExportReportSummary,
-    ExportToolchainSnapshot, ExportWorldOption, export_window_spec,
+    ExportToolchainSnapshot, ExportUiAction, ExportWorldOption, export_window_spec,
 };
 pub use view::{render_export_project_body, render_export_project_modal};

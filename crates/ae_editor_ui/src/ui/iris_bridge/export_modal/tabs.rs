@@ -10,8 +10,9 @@ use super::styles::{
     export_label_style,
 };
 use super::types::{
-    BUILD_PROFILE_LABELS, COMPRESSION_LABELS, ExportDialogState, ExportReportSummary,
-    ExportToolchainSnapshot, TARGET_LABELS, compression_to_index, index_to_compression,
+    ANDROID_FORMAT_LABELS, BUILD_PROFILE_LABELS, COMPRESSION_LABELS, ExportDialogState,
+    ExportReportSummary, ExportToolchainSnapshot, ExportUiAction, TARGET_LABELS,
+    android_format_to_index, compression_to_index, index_to_android_format, index_to_compression,
     index_to_profile, index_to_target, profile_to_index, target_texture_profile_label,
     target_to_index, write_formatted_bytes,
 };
@@ -113,7 +114,7 @@ pub(super) fn render_target_and_worlds_tab(
                 index_to_target,
                 |_| {
                     state.needs_env_refresh = true;
-                    action_bus.emit(EngineUiAction::RefreshExportEnvironment);
+                    action_bus.emit(EngineUiAction::Export(ExportUiAction::RefreshEnvironment));
                 },
             );
             body.container_passive_named("ExportPlatformMeta", export_kv_stack_style(), |meta| {
@@ -157,7 +158,7 @@ pub(super) fn render_target_and_worlds_tab(
                             &mut state.output_dir,
                         );
                         compact_button(wrap, "Browse...", "export.browse_output", || {
-                            action_bus.emit(EngineUiAction::PickExportOutputDir);
+                            action_bus.emit(EngineUiAction::Export(ExportUiAction::PickOutputDir));
                         });
                     },
                 );
@@ -186,6 +187,12 @@ pub(super) fn render_target_and_worlds_tab(
                 "From aeon_project.json",
             );
             body.prop_text_styled(
+                "Company Name",
+                &mut state.company_name,
+                Some(EXPORT_LABEL_WIDTH),
+                "Aeon Engine",
+            );
+            body.prop_text_styled(
                 "Package ID",
                 &mut state.package_id,
                 Some(EXPORT_LABEL_WIDTH),
@@ -203,8 +210,36 @@ pub(super) fn render_target_and_worlds_tab(
                 Some(EXPORT_LABEL_WIDTH),
                 "1",
             );
+            body.container_passive_named("ExportIconRow", export_form_row_style(), |row| {
+                row.label_styled_passive(
+                    "App Icon (PNG)",
+                    "App Icon (PNG)",
+                    11.5,
+                    row.theme().text_secondary,
+                    TextAlign::Left,
+                    export_label_style(),
+                );
+                row.container_passive_named("ExportIconWrap", export_field_flex_style(), |wrap| {
+                    wrap.text_input_with_width_tagged(
+                        "icon.png (optional)",
+                        UiTag::from_str("export.icon_path").raw(),
+                        0.0,
+                        &mut state.icon_path,
+                    );
+                    compact_button(wrap, "Browse...", "export.browse_icon", || {
+                        action_bus.emit(EngineUiAction::Export(ExportUiAction::PickIconPath));
+                    });
+                });
+            });
         });
     });
+
+    col.when(
+        state.target == ae_export::ExportTarget::AndroidArm64,
+        |android| {
+            render_android_signing_card(android, state, action_bus);
+        },
+    );
 
     col.titled_surface_card("Worlds to Package", |card| {
         card.container_passive_named("ExportWorldsBody", export_card_body_style(), |body| {
@@ -230,7 +265,8 @@ pub(super) fn render_target_and_worlds_tab(
                                 .for_each(|w| w.selected = w.is_entry);
                         });
                         compact_button(btns, "Refresh", "export.worlds_refresh", || {
-                            action_bus.emit(EngineUiAction::RefreshExportEnvironment);
+                            action_bus
+                                .emit(EngineUiAction::Export(ExportUiAction::RefreshEnvironment));
                         });
                     },
                 );
@@ -244,6 +280,88 @@ pub(super) fn render_target_and_worlds_tab(
             for world in &mut state.available_worlds {
                 body.prop_checkbox(&world.label, &mut world.selected);
             }
+        });
+    });
+}
+
+fn render_android_signing_card(
+    col: &mut UiScope<'_>,
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    col.titled_surface_card("Android Package & Release Signing", |card| {
+        card.container_passive_named("ExportAndroidBody", export_card_body_style(), |body| {
+            body.prop_combobox_mapped_styled(
+                "Output Format",
+                android_format_to_index(state.android_output_format),
+                &ANDROID_FORMAT_LABELS,
+                export_combo_layout(),
+                &mut state.android_output_format,
+                index_to_android_format,
+            );
+            body.prop_checkbox("Enable Release Signing", &mut state.android_signing_enabled);
+            body.label_desc(
+                "ExportSigningSecurityNote",
+                "Passwords stay in memory only and are never saved to export_presets.json (env fallback: AEON_ANDROID_STORE_PASSWORD).",
+            );
+            body.when(state.android_signing_enabled, |s| {
+                render_android_signing_fields(s, state, action_bus);
+            });
+        });
+    });
+}
+
+fn render_android_signing_fields(
+    body: &mut UiScope<'_>,
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    body.container_passive_named("ExportKsRow", export_form_row_style(), |row| {
+        row.label_styled_passive(
+            "Keystore Path",
+            "Keystore Path",
+            11.5,
+            row.theme().text_secondary,
+            TextAlign::Left,
+            export_label_style(),
+        );
+        row.container_passive_named("ExportKsWrap", export_field_flex_style(), |wrap| {
+            wrap.text_input_with_width_tagged(
+                "release.jks",
+                UiTag::from_str("export.android_keystore").raw(),
+                0.0,
+                &mut state.android_keystore_path,
+            );
+            compact_button(wrap, "Browse...", "export.browse_keystore", || {
+                action_bus.emit(EngineUiAction::Export(ExportUiAction::PickKeystorePath));
+            });
+        });
+    });
+    body.prop_text_styled(
+        "Key Alias",
+        &mut state.android_key_alias,
+        Some(EXPORT_LABEL_WIDTH),
+        "release",
+    );
+    body.prop_text_styled(
+        "Store Password",
+        &mut state.android_store_password,
+        Some(EXPORT_LABEL_WIDTH),
+        "Memory only / env fallback",
+    );
+    body.prop_text_styled(
+        "Key Password",
+        &mut state.android_key_password,
+        Some(EXPORT_LABEL_WIDTH),
+        "Blank reuses store password",
+    );
+    body.container_passive_named("ExportKeyGenRow", export_kv_row_style(), |bar| {
+        bar.label_desc(
+            "ExportKeyGenHint",
+            "No keystore yet? Generate a PKCS12 RSA-2048 keystore via JDK keytool.",
+        );
+        compact_button(bar, "Generate Keystore", "export.generate_keystore", || {
+            action_bus.emit(EngineUiAction::Export(ExportUiAction::GenerateKeystore));
         });
     });
 }
@@ -276,7 +394,7 @@ pub(super) fn render_packaging_and_budget_tab(
             body.container_passive_named("ExportCacheRow", export_kv_row_style(), |row| {
                 row.prop_checkbox("Clean Before Build", &mut state.clean_before_build);
                 compact_button(row, "Clean Cook Cache", "export.clean_cache", || {
-                    action_bus.emit(EngineUiAction::CleanExportCache);
+                    action_bus.emit(EngineUiAction::Export(ExportUiAction::CleanCache));
                 });
             });
         });
@@ -363,7 +481,7 @@ fn render_toolchain_card(
                     "Checks rustup target stdlib, linker, and Android SDK/NDK/JDK/Gradle availability.",
                 );
                 compact_button(bar, "Refresh Checks", "export.toolchain_refresh", || {
-                    action_bus.emit(EngineUiAction::RefreshExportEnvironment);
+                    action_bus.emit(EngineUiAction::Export(ExportUiAction::RefreshEnvironment));
                 });
             });
             render_toolchain_status_body(body, is_android, toolchain);

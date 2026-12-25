@@ -4,8 +4,9 @@
 //! State model, formatting helpers, and budget/request builders for the `Export Project` window.
 
 use ae_export::{
-    BuildSizeBudget, BuildSizeReport, CookCompressionProfile, CookSummary, ExportAppMetadata,
-    ExportBuildProfile, ExportOutcome, ExportPreset, ExportRequest, ExportTarget, PreflightReport,
+    AndroidOutputFormat, AndroidSigningConfig, AndroidSigningSecrets, BuildSizeBudget,
+    BuildSizeReport, CookCompressionProfile, CookSummary, ExportAppMetadata, ExportBuildProfile,
+    ExportOutcome, ExportPreset, ExportRequest, ExportTarget, PreflightReport,
 };
 use irisui::prelude::*;
 use irisui::winit::{SecondaryWindowId, SecondaryWindowSpec};
@@ -44,6 +45,9 @@ pub const COMPRESSION_LABELS: [&str; 2] = ["Fast LZ4 (64 KiB Blocks)", "Raw (Unc
 
 /// Display labels matching [`ExportBuildProfile`] discriminant order.
 pub const BUILD_PROFILE_LABELS: [&str; 2] = ["Release (Optimized)", "Debug (Fast Build)"];
+
+/// Display labels matching [`AndroidOutputFormat`] discriminant order.
+pub const ANDROID_FORMAT_LABELS: [&str; 2] = ["APK (Installable Package)", "AAB (App Bundle)"];
 
 /// Builds the OS window creation specification for the detached `Export Project` tool window.
 #[must_use]
@@ -115,6 +119,38 @@ impl From<&ExportOutcome> for ExportReportSummary {
     }
 }
 
+/// Sub-actions emitted by the `Export Project` window onto [`crate::ui::types::EngineUiAction::Export`].
+#[derive(Debug, Clone)]
+pub enum ExportUiAction {
+    /// Launches standalone project export with optional desktop auto-run on completion.
+    Start {
+        /// Fully populated export request parameters (boxed to keep enum size compact).
+        req: Box<ExportRequest>,
+        /// Launches the staged desktop executable when export completes cleanly.
+        run_after: bool,
+    },
+    /// Signals cooperative cancellation to the running export worker thread.
+    Cancel,
+    /// Removes the target-specific `Intermediate/<profile>` cook cache directory.
+    CleanCache,
+    /// Persists non-secret Export settings into `export_presets.json`.
+    SavePreset,
+    /// Reloads Export settings from `export_presets.json`.
+    LoadPreset,
+    /// Opens a native folder picker for the export destination directory.
+    PickOutputDir,
+    /// Opens a native PNG file picker for the app icon override.
+    PickIconPath,
+    /// Opens a native file picker for an Android signing keystore.
+    PickKeystorePath,
+    /// Generates a PKCS12 Android release keystore via JDK `keytool`.
+    GenerateKeystore,
+    /// Opens the configured export output directory in the OS file explorer.
+    OpenOutputDir,
+    /// Refreshes preflight toolchain checks and `.aeworld` discovery.
+    RefreshEnvironment,
+}
+
 /// UI state model backing the declarative `File -> Export Project...` window.
 #[derive(Debug, Clone)]
 pub struct ExportDialogState {
@@ -138,12 +174,28 @@ pub struct ExportDialogState {
     pub run_after_export: bool,
     /// Optional app display name override (blank uses `aeon_project.json`).
     pub app_name: String,
+    /// Optional company/publisher string embedded in Windows PE `VERSIONINFO`.
+    pub company_name: String,
     /// Optional reverse-DNS package/bundle ID override.
     pub package_id: String,
-    /// Optional human-readable version string (`versionName`).
+    /// Optional human-readable version string (`versionName` / `FileVersion`).
     pub version_name: String,
-    /// Optional positive integer version code (`versionCode`).
+    /// Optional positive integer version code (`versionCode` / PE build number).
     pub version_code: String,
+    /// Optional PNG app icon path override (relative to project root or absolute).
+    pub icon_path: String,
+    /// Non-secret Android release signing config (persisted in `export_presets.json`).
+    pub android_signing_enabled: bool,
+    /// Selected Android package output format (`APK` or `AAB`).
+    pub android_output_format: AndroidOutputFormat,
+    /// Android release keystore path (`.jks` / `.keystore`).
+    pub android_keystore_path: String,
+    /// Android release signing key alias.
+    pub android_key_alias: String,
+    /// Transient in-memory keystore password (never serialized to disk).
+    pub android_store_password: String,
+    /// Transient in-memory key password (blank reuses store password; never serialized).
+    pub android_key_password: String,
     /// Tracks whether `export_presets.json` has been auto-loaded once for this session.
     pub preset_autoloaded: bool,
     /// Optional total `.aepak` ceiling in bytes (blank disables limit).
@@ -191,9 +243,17 @@ impl Default for ExportDialogState {
             clean_before_build: false,
             run_after_export: false,
             app_name: String::new(),
+            company_name: String::new(),
             package_id: String::new(),
             version_name: String::new(),
             version_code: String::new(),
+            icon_path: String::new(),
+            android_signing_enabled: false,
+            android_output_format: AndroidOutputFormat::Apk,
+            android_keystore_path: String::new(),
+            android_key_alias: String::new(),
+            android_store_password: String::new(),
+            android_key_password: String::new(),
             preset_autoloaded: false,
             max_total_pak_bytes: String::new(),
             max_texture_bytes: String::new(),
@@ -280,16 +340,41 @@ impl ExportDialogState {
             build_profile: self.build_profile,
             clean_before_build: self.clean_before_build,
             app_metadata: self.parse_app_metadata()?,
+            android_signing: self.android_signing_config(),
+            android_signing_secrets: self.android_signing_secrets(),
         })
+    }
+
+    /// Builds non-secret [`AndroidSigningConfig`] safe to persist in `export_presets.json`.
+    #[must_use]
+    pub fn android_signing_config(&self) -> AndroidSigningConfig {
+        AndroidSigningConfig {
+            enabled: self.android_signing_enabled,
+            keystore_path: PathBuf::from(self.android_keystore_path.trim()),
+            key_alias: self.android_key_alias.trim().to_string(),
+            output_format: self.android_output_format,
+        }
+    }
+
+    /// Builds transient in-memory [`AndroidSigningSecrets`] (never written to disk).
+    #[must_use]
+    pub fn android_signing_secrets(&self) -> AndroidSigningSecrets {
+        AndroidSigningSecrets {
+            store_password: self.android_store_password.clone(),
+            key_password: self.android_key_password.clone(),
+        }
     }
 
     /// Parses optional app identity override fields into [`ExportAppMetadata`].
     pub fn parse_app_metadata(&self) -> Result<ExportAppMetadata, String> {
         Ok(ExportAppMetadata {
             app_name: self.app_name.trim().to_string(),
+            company_name: self.company_name.trim().to_string(),
             package_id: self.package_id.trim().to_string(),
             version_name: self.version_name.trim().to_string(),
             version_code: parse_optional_positive_u32("Version Code", &self.version_code)?,
+            icon_path: (!self.icon_path.trim().is_empty())
+                .then(|| PathBuf::from(self.icon_path.trim())),
         })
     }
 
@@ -305,6 +390,7 @@ impl ExportDialogState {
             selected_worlds: self.selected_world_paths(),
             budget: self.parse_budget()?,
             app_metadata: self.parse_app_metadata()?,
+            android_signing: self.android_signing_config(),
         })
     }
 
@@ -317,6 +403,8 @@ impl ExportDialogState {
         self.build_profile = preset.build_profile;
         self.clean_before_build = preset.clean_before_build;
         self.app_name.clone_from(&preset.app_metadata.app_name);
+        self.company_name
+            .clone_from(&preset.app_metadata.company_name);
         self.package_id.clone_from(&preset.app_metadata.package_id);
         self.version_name
             .clone_from(&preset.app_metadata.version_name);
@@ -324,6 +412,20 @@ impl ExportDialogState {
             .app_metadata
             .version_code
             .map_or_else(String::new, |v| v.to_string());
+        self.icon_path = preset
+            .app_metadata
+            .icon_path
+            .as_ref()
+            .map_or_else(String::new, |p| p.to_string_lossy().into_owned());
+        self.android_signing_enabled = preset.android_signing.enabled;
+        self.android_output_format = preset.android_signing.output_format;
+        self.android_keystore_path = preset
+            .android_signing
+            .keystore_path
+            .to_string_lossy()
+            .into_owned();
+        self.android_key_alias
+            .clone_from(&preset.android_signing.key_alias);
         self.clear_budgets();
         preset.budget.into_iter().for_each(|budget| {
             set_opt_u64(&mut self.max_total_pak_bytes, budget.max_total_pak_bytes);
@@ -413,6 +515,24 @@ impl ExportDialogState {
         }
         self.available_worlds = discovered;
         self.needs_window_redraw = true;
+    }
+}
+
+/// Converts an [`AndroidOutputFormat`] into its combobox index.
+#[must_use]
+pub const fn android_format_to_index(fmt: AndroidOutputFormat) -> usize {
+    match fmt {
+        AndroidOutputFormat::Apk => 0,
+        AndroidOutputFormat::Aab => 1,
+    }
+}
+
+/// Converts a combobox index into its [`AndroidOutputFormat`].
+#[must_use]
+pub const fn index_to_android_format(idx: usize) -> AndroidOutputFormat {
+    match idx {
+        1 => AndroidOutputFormat::Aab,
+        _ => AndroidOutputFormat::Apk,
     }
 }
 

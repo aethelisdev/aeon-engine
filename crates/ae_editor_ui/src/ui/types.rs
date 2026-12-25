@@ -214,24 +214,8 @@ pub enum EngineUiAction {
     ModifyLodThresholds(ae_ecs::Entity, f32, f32),
     ModifyLodModel(ae_ecs::Entity, u8, Option<ae_renderer::asset::AssetHandle>),
     SpawnPhase1TestSandbox,
-    /// Launches standalone project export using the configured request parameters.
-    StartProjectExport(ae_export::ExportRequest),
-    /// Launches standalone project export and runs the resulting desktop executable on success.
-    StartProjectExportAndRun(ae_export::ExportRequest),
-    /// Requests cancellation of the currently running background export pipeline.
-    CancelProjectExport,
-    /// Removes the target-specific `Intermediate/<profile>` cook cache directory.
-    CleanExportCache,
-    /// Persists the current Export window configuration into `export_presets.json`.
-    SaveExportPreset,
-    /// Reloads Export window configuration from `export_presets.json`.
-    LoadExportPreset,
-    /// Opens a native folder picker to update the export output directory.
-    PickExportOutputDir,
-    /// Opens the configured export output directory in the OS file explorer.
-    OpenExportOutputDir,
-    /// Refreshes export preflight toolchain checks and project `.aeworld` discovery.
-    RefreshExportEnvironment,
+    /// Dispatches a standalone project export, preset, signing, or picker action.
+    Export(crate::ui::iris_bridge::export_modal::ExportUiAction),
     /// Dispatches an Animator Studio controller/override authoring, live param, or scrub action.
     Animator(crate::ui::iris_bridge::animator::AnimatorUiAction),
     /// Dispatches a 2D physics settings, material library, debug overlay, or authoring tool action.
