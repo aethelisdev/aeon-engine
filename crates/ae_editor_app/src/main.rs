@@ -50,6 +50,7 @@ struct EditorAppRunner {
     cli_args: cli::CliArgs,
     session: Option<EditorSession>,
     secondary_windows: irisui::workbench::SecondaryWindowManager,
+    last_throttled_secondary_tick: std::time::Instant,
     frame_pacer: ae_time::FramePacer,
     redraw_pending: bool,
 }
@@ -60,6 +61,7 @@ impl EditorAppRunner {
             cli_args,
             session: None,
             secondary_windows: irisui::workbench::SecondaryWindowManager::new(),
+            last_throttled_secondary_tick: std::time::Instant::now(),
             frame_pacer: ae_time::FramePacer::new(),
             redraw_pending: false,
         }
@@ -322,8 +324,15 @@ impl ApplicationHandler for EditorAppRunner {
                     .mark_dirty(ae_editor_ui::ui::iris_bridge::export_modal::EXPORT_WINDOW_ID);
             }
             let ui = &session.ui;
-            self.secondary_windows
-                .mark_dirty_where(|id| ui.is_live_secondary_window(id));
+            let throttled_due = self.last_throttled_secondary_tick.elapsed()
+                >= std::time::Duration::from_millis(33);
+            if throttled_due {
+                self.last_throttled_secondary_tick = std::time::Instant::now();
+            }
+            self.secondary_windows.mark_dirty_where(|id| {
+                ui.is_viewport_secondary_window(id)
+                    || (throttled_due && ui.is_live_secondary_window(id))
+            });
             self.secondary_windows.request_pending_redraws();
             if applied > 0 {
                 self.request_main_redraw();
