@@ -7,11 +7,12 @@
 
 use std::collections::BTreeMap;
 
+use super::world_ray::{canvas_world_model_matrix, project_screen_to_world_canvas_px};
 use crate::unified_renderer::UiCanvasProjection;
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{
-    AssetGuid, GlobalTransform, Position, Rotation, Scale, UiCanvas, UiCanvasGroup,
-    UiCanvasRenderMode, UiRect,
+    AssetGuid, UiButton, UiCanvas, UiCanvasGroup, UiCanvasRenderMode, UiCheckbox, UiRadioOption,
+    UiRect, UiSlider, UiSpinBox, UiTextInput,
 };
 use ae_ui_core::{
     CpuAlphaHitMaskRegistry, SafeAreaInsets, SolvedCanvasLayout, StylusInputState, UiCursorShape,
@@ -21,10 +22,45 @@ use ae_ui_core::{
 use ae_ui_flow::{
     LocalPlayerId, UiAdvancedHitContext, UiAdvancedHitOutcome, UiEventControl, UiEventKind,
     UiEventPhase, UiEventTrace, UiFocusManager, UiInputDeviceId, UiLayerStack, UiPlayerInputRouter,
-    UiRoutedEvent, compute_hierarchy_transforms_2d, dispatch_dom_event, hit_test_advanced,
+    UiRoutedEvent, UiRoutedPlayerPointer, compute_hierarchy_transforms_2d, dispatch_dom_event,
+    hit_test_advanced,
 };
 
+fn is_interactive_control_disabled(world: &World, entity: Entity) -> bool {
+    world
+        .inspect::<UiButton, _>(entity, |b| !b.is_enabled)
+        .unwrap_or(false)
+        || world
+            .inspect::<UiCheckbox, _>(entity, |c| !c.is_enabled)
+            .unwrap_or(false)
+        || world
+            .inspect::<UiSlider, _>(entity, |s| !s.is_enabled)
+            .unwrap_or(false)
+        || world
+            .inspect::<UiSpinBox, _>(entity, |s| !s.is_enabled)
+            .unwrap_or(false)
+        || world
+            .inspect::<UiRadioOption, _>(entity, |r| !r.is_enabled)
+            .unwrap_or(false)
+        || world
+            .inspect::<UiTextInput, _>(entity, |t| !t.is_enabled)
+            .unwrap_or(false)
+}
+
 pub(super) fn default_dom_event_listener(world: &World, ev: &mut UiRoutedEvent) -> UiEventControl {
+    if matches!(ev.phase, UiEventPhase::Capture | UiEventPhase::Target)
+        && matches!(
+            ev.kind,
+            UiEventKind::PointerDown { .. }
+                | UiEventKind::PointerUp { .. }
+                | UiEventKind::Click { .. }
+                | UiEventKind::Submit
+        )
+        && is_interactive_control_disabled(world, ev.current_entity)
+    {
+        ev.default_prevented = true;
+        return UiEventControl::StopImmediatePropagation;
+    }
     if let Ok(group) = world.get_copied::<UiCanvasGroup>(ev.current_entity) {
         if !group.interactable && matches!(ev.phase, UiEventPhase::Capture | UiEventPhase::Target) {
             ev.default_prevented = true;
@@ -73,6 +109,7 @@ pub struct RuntimeUiInputState {
     pub(super) last_pointer_pos: Option<[f32; 2]>,
     shortcuts: UiShortcutManager,
     world_view_proj: Option<[f32; 16]>,
+    last_logical_size: [f32; 2],
 }
 
 impl Default for RuntimeUiInputState {
@@ -111,6 +148,7 @@ impl RuntimeUiInputState {
             last_pointer_pos: None,
             shortcuts: UiShortcutManager::new(),
             world_view_proj: None,
+            last_logical_size: [0.0, 0.0],
         }
     }
 
@@ -499,6 +537,7 @@ impl RuntimeUiInputState {
 
     /// Recomputes per-player sub-viewports for the active logical target dimensions.
     pub(crate) fn update_viewports(&mut self, logical_size: [f32; 2]) {
+        self.last_logical_size = logical_size;
         self.last_viewports =
             compute_split_screen_viewports(self.split_layout, logical_size, self.safe_area);
     }
@@ -613,37 +652,68 @@ impl RuntimeUiInputState {
             return None;
         }
 
-        let (player, local_pos) = if self.split_layout != UiSplitScreenLayout::Single {
+        let (owner, routed) = if self.split_layout != UiSplitScreenLayout::Single {
+            let owner = self.player_router.owner_of(device)?;
             let routed = self.player_router.route_pointer_to_player(
                 device,
                 screen_pos,
                 &self.last_viewports,
-            )?;
-            (routed.player, routed.local_pos)
+            );
+            (owner, routed)
         } else {
-            let player = self
+            let owner = self
                 .player_router
                 .owner_of(device)
                 .unwrap_or(LocalPlayerId(0));
-            (player, screen_pos)
+            (
+                owner,
+                Some(UiRoutedPlayerPointer {
+                    player: owner,
+                    local_pos: screen_pos,
+                }),
+            )
         };
 
         for &(_, _, canvas_entity, canvas) in canvas_order.iter().rev() {
-            if let Some(expected_player) = canvas.player_index
-                && expected_player != player.0
-            {
-                continue;
-            }
+            let (player, mut target_pos) = if let Some(expected_player) = canvas.player_index {
+                let Some(r) = routed else {
+                    continue;
+                };
+                if r.player.0 != expected_player {
+                    continue;
+                }
+                (r.player, r.local_pos)
+            } else {
+                // Shared overlays (`player_index == None`) accept any bound device in full screen
+                // coordinates so modal/HUD controls across split seams remain clickable.
+                (owner, screen_pos)
+            };
             let Some(layout) = self.last_layouts.get(&canvas_entity) else {
                 continue;
             };
-            let target_pos = if self.split_layout != UiSplitScreenLayout::Single
-                && canvas.player_index.is_none()
+            if let (
+                UiCanvasRenderMode::WorldSpace {
+                    pixels_per_unit, ..
+                },
+                Some(vp_col_major),
+            ) = (canvas.render_mode, self.world_view_proj)
             {
-                screen_pos
-            } else {
-                local_pos
-            };
+                let canvas_sz = layout
+                    .get(canvas_entity)
+                    .map(|n| [n.rect.width().max(1.0), n.rect.height().max(1.0)])
+                    .unwrap_or(self.last_logical_size);
+                let Some(canvas_px) = project_screen_to_world_canvas_px(
+                    screen_pos,
+                    self.last_logical_size,
+                    vp_col_major,
+                    canvas_world_model_matrix(world, canvas_entity),
+                    canvas_sz,
+                    pixels_per_unit,
+                ) else {
+                    continue;
+                };
+                target_pos = canvas_px;
+            }
             let transforms = compute_hierarchy_transforms_2d(layout);
             let outcome = hit_test_advanced(
                 world,
@@ -666,33 +736,4 @@ impl RuntimeUiInputState {
         self.last_hit_entity = None;
         None
     }
-}
-
-fn canvas_world_model_matrix(world: &World, canvas_entity: Entity) -> [f32; 16] {
-    if let Ok(global) = world.get_copied::<GlobalTransform>(canvas_entity) {
-        let m = global.0;
-        return [
-            m.x.x, m.x.y, m.x.z, m.x.w, m.y.x, m.y.y, m.y.z, m.y.w, m.z.x, m.z.y, m.z.z, m.z.w,
-            m.w.x, m.w.y, m.w.z, m.w.w,
-        ];
-    }
-    let pos = world
-        .get_copied::<Position>(canvas_entity)
-        .unwrap_or_default();
-    let rot = world
-        .get_copied::<Rotation>(canvas_entity)
-        .unwrap_or_default();
-    let scl = world.get_copied::<Scale>(canvas_entity).unwrap_or_default();
-    let quat = glam::Quat::from_xyzw(rot.x, rot.y, rot.z, rot.w);
-    let norm_quat = if quat.is_finite() && quat.length_squared() > 1e-6 {
-        quat.normalize()
-    } else {
-        glam::Quat::IDENTITY
-    };
-    glam::Mat4::from_scale_rotation_translation(
-        glam::Vec3::new(scl.x, scl.y, scl.z),
-        norm_quat,
-        glam::Vec3::new(pos.x, pos.y, pos.z),
-    )
-    .to_cols_array()
 }

@@ -13,6 +13,7 @@ mod input_tests;
 pub mod overlay;
 pub mod pass;
 pub mod stream_ctx;
+pub(crate) mod world_ray;
 
 pub use external_surfaces::LIVE_VIEWPORT_SURFACE_ID;
 pub use input::RuntimeUiInputState;

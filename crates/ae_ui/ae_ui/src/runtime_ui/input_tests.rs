@@ -209,4 +209,212 @@ mod tests {
             Some((disabled, UiEventPhase::Target))
         );
     }
+
+    #[test]
+    fn split_screen_shared_canvas_accepts_owner_click_across_seam_and_isolates_peer_canvas() {
+        let mut world = World::new();
+        let shared_canvas = world.spawn((UiCanvas::default(),));
+        let shared_right_btn = world.spawn((
+            ae_plugin_api::Parent(shared_canvas),
+            UiElement::from_anchor(UiAnchor::TopRight, [-20.0, 20.0], [100.0, 40.0]),
+            UiButton::default(),
+        ));
+        let p1_canvas_comp = UiCanvas {
+            player_index: Some(1),
+            ..Default::default()
+        };
+        let p1_canvas = world.spawn((p1_canvas_comp,));
+        let p1_btn = world.spawn((
+            ae_plugin_api::Parent(p1_canvas),
+            UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 20.0], [100.0, 40.0]),
+            UiButton::default(),
+        ));
+
+        let measurer = MonospaceMockTextMeasurer::default();
+        let mut solver = UiLayoutSolver::new();
+        let shared_layout = solver.solve_canvas(
+            &world,
+            shared_canvas,
+            &UiLayoutSolveContext {
+                viewport_rect: UiRect::new(0.0, 0.0, 800.0, 600.0),
+                safe_area: SafeAreaInsets::default(),
+                dpi_scale: 1.0,
+                default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+                text_measurer: &measurer,
+            },
+        );
+        let p1_layout = solver.solve_canvas(
+            &world,
+            p1_canvas,
+            &UiLayoutSolveContext {
+                viewport_rect: UiRect::new(0.0, 0.0, 400.0, 600.0),
+                safe_area: SafeAreaInsets::default(),
+                dpi_scale: 1.0,
+                default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+                text_measurer: &measurer,
+            },
+        );
+
+        let mut state = RuntimeUiInputState::new();
+        state.set_split_layout(ae_ui_core::UiSplitScreenLayout::Horizontal2);
+        state.update_viewports([800.0, 600.0]);
+        state.store_layout(shared_canvas, shared_layout);
+        state.store_layout(p1_canvas, p1_layout);
+        state
+            .player_router_mut()
+            .bind_keyboard_mouse(LocalPlayerId(0));
+
+        let order = [
+            (
+                0,
+                shared_canvas.to_bits().get(),
+                shared_canvas,
+                UiCanvas::default(),
+            ),
+            (1, p1_canvas.to_bits().get(), p1_canvas, p1_canvas_comp),
+        ];
+
+        // Shared button on the right half is clickable by bound player 0.
+        let hit_shared = state.hit_test_pointer(
+            &world,
+            &order,
+            UiInputDeviceId::KeyboardMouse,
+            [740.0, 35.0],
+        );
+        assert_eq!(
+            hit_shared.and_then(|(_, o)| o.hit_entity),
+            Some(shared_right_btn)
+        );
+
+        // Player 1's private canvas button on the right half rejects player 0's device.
+        let hit_p1 = state.hit_test_pointer(
+            &world,
+            &order,
+            UiInputDeviceId::KeyboardMouse,
+            [450.0, 35.0],
+        );
+        assert_ne!(hit_p1.and_then(|(_, o)| o.hit_entity), Some(p1_btn));
+
+        // Unbound device in split-screen mode is rejected even for shared canvases.
+        let hit_unbound =
+            state.hit_test_pointer(&world, &order, UiInputDeviceId::Gamepad(3), [740.0, 35.0]);
+        assert!(hit_unbound.is_none());
+    }
+
+    #[test]
+    fn world_space_canvas_hit_test_projects_screen_pointer_via_inverse_vp() {
+        let mut world = World::new();
+        let canvas_comp = UiCanvas {
+            render_mode: ae_plugin_api::UiCanvasRenderMode::WorldSpace {
+                pixels_per_unit: 100.0,
+                billboard_mode: ae_plugin_api::UiWorldSpaceBillboardMode::None,
+                depth_test: true,
+            },
+            ..Default::default()
+        };
+        let canvas = world.spawn((
+            canvas_comp,
+            ae_plugin_api::Position::new(0.0, 0.0, 0.0),
+            ae_plugin_api::Rotation::identity(),
+            ae_plugin_api::Scale::new(1.0, 1.0, 1.0),
+        ));
+        let btn = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [200.0, 80.0]),
+            UiButton::default(),
+        ));
+        let measurer = MonospaceMockTextMeasurer::default();
+        let mut solver = UiLayoutSolver::new();
+        let layout = solver.solve_canvas(
+            &world,
+            canvas,
+            &UiLayoutSolveContext {
+                viewport_rect: UiRect::new(0.0, 0.0, 400.0, 200.0),
+                safe_area: SafeAreaInsets::default(),
+                dpi_scale: 1.0,
+                default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+                text_measurer: &measurer,
+            },
+        );
+        let view = glam::camera::rh::view::look_at_mat4(
+            glam::Vec3::new(0.0, 0.0, 6.0),
+            glam::Vec3::ZERO,
+            glam::Vec3::Y,
+        );
+        let proj = glam::camera::rh::proj::directx::perspective(
+            60.0_f32.to_radians(),
+            16.0 / 9.0,
+            0.1,
+            100.0,
+        );
+        let mut state = RuntimeUiInputState::new();
+        state.update_viewports([800.0, 450.0]);
+        state.set_world_camera_view_proj(Some((proj * view).to_cols_array()));
+        state.store_layout(canvas, layout);
+        let order = [(0, canvas.to_bits().get(), canvas, canvas_comp)];
+
+        // Center of screen hits the centered WorldSpace button.
+        let hit_center = state.hit_test_pointer(
+            &world,
+            &order,
+            UiInputDeviceId::KeyboardMouse,
+            [400.0, 225.0],
+        );
+        assert_eq!(hit_center.and_then(|(_, o)| o.hit_entity), Some(btn));
+
+        // Far corner of screen misses the 4m x 2m world quad.
+        let hit_miss =
+            state.hit_test_pointer(&world, &order, UiInputDeviceId::KeyboardMouse, [10.0, 10.0]);
+        assert!(hit_miss.is_none());
+
+        // Singular view-projection matrix safely returns None without panicking.
+        state.set_world_camera_view_proj(Some([0.0; 16]));
+        assert!(
+            state
+                .hit_test_pointer(
+                    &world,
+                    &order,
+                    UiInputDeviceId::KeyboardMouse,
+                    [400.0, 225.0],
+                )
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn default_dom_listener_blocks_click_on_disabled_button() {
+        let mut world = World::new();
+        let disabled_btn = world.spawn((UiButton {
+            is_enabled: false,
+            ..Default::default()
+        },));
+        let trace = dispatch_dom_event(
+            &world,
+            disabled_btn,
+            UiEventKind::Click { button: 0 },
+            LocalPlayerId(0),
+            [5.0, 5.0],
+            |ev| default_dom_event_listener(&world, ev),
+        );
+        assert!(trace.default_prevented);
+        assert_eq!(
+            trace.propagation_stopped_at,
+            Some((disabled_btn, UiEventPhase::Target))
+        );
+
+        let enabled_btn = world.spawn((UiButton {
+            is_enabled: true,
+            ..Default::default()
+        },));
+        let ok_trace = dispatch_dom_event(
+            &world,
+            enabled_btn,
+            UiEventKind::Click { button: 0 },
+            LocalPlayerId(0),
+            [5.0, 5.0],
+            |ev| default_dom_event_listener(&world, ev),
+        );
+        assert!(!ok_trace.default_prevented);
+        assert_eq!(ok_trace.propagation_stopped_at, None);
+    }
 }
