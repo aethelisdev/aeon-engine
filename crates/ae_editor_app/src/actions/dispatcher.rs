@@ -97,6 +97,9 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
     } else if engine.window.mode == EngineMode::Play && mode == EngineMode::Edit {
         engine
             .runtime_ui_pass
+            .clear_external_surfaces(&engine.render.render_state.device);
+        engine
+            .runtime_ui_pass
             .clear_world_dirty_flags(&mut engine.core.world);
         engine.runtime_ui_pass.reset_for_mode_transition();
         ae_editor::actions::end_play_session(
