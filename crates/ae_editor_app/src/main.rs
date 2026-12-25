@@ -65,6 +65,13 @@ impl EditorAppRunner {
         }
     }
 
+    fn request_main_redraw(&mut self) {
+        if let Some(session) = self.session.as_ref() {
+            self.redraw_pending = true;
+            session.window.window.request_redraw();
+        }
+    }
+
     fn update_and_render(&mut self, event_loop: &ActiveEventLoop) {
         let Some(session) = self.session.as_mut() else {
             return;
@@ -235,7 +242,7 @@ impl ApplicationHandler for EditorAppRunner {
                 irisui::workbench::SecondaryWindowDispatch::CloseRequested(win_id) => {
                     self.secondary_windows.close(win_id);
                     session.ui.handle_secondary_window_closed(win_id);
-                    self.redraw_pending = true;
+                    self.request_main_redraw();
                     return;
                 }
                 irisui::workbench::SecondaryWindowDispatch::RedrawRequested(win_id) => {
@@ -244,7 +251,7 @@ impl ApplicationHandler for EditorAppRunner {
                         &mut self.secondary_windows,
                         win_id,
                     ) {
-                        self.redraw_pending = true;
+                        self.request_main_redraw();
                     }
                     return;
                 }
@@ -304,18 +311,20 @@ impl ApplicationHandler for EditorAppRunner {
             }
         }
         if let Some(session) = self.session.as_mut() {
-            if secondary_windows_host::process_secondary_window_commands(
+            self.secondary_windows.set_theme(&session.ui.active_theme());
+            let applied = secondary_windows_host::process_secondary_window_commands(
                 event_loop,
                 session,
                 &mut self.secondary_windows,
-            ) > 0
-            {
-                self.redraw_pending = true;
-            }
+            );
             if session.ui.is_export_running() {
-                self.secondary_windows.mark_all_dirty();
+                self.secondary_windows
+                    .mark_dirty(ae_editor_ui::ui::iris_bridge::export_modal::EXPORT_WINDOW_ID);
             }
             self.secondary_windows.request_pending_redraws();
+            if applied > 0 {
+                self.request_main_redraw();
+            }
         }
         if let Some(session) = self.session.as_ref() {
             if session.editor.should_exit {

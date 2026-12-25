@@ -2,13 +2,13 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Host bridge connecting [`irisui::workbench::SecondaryWindowManager`] to [`EditorSession`]
-//! so `Export Project` and every detached dock panel run in real OS windows.
+//! so `Export Project` and every detached dock panel run in custom frameless OS windows.
 
 use crate::actions::process_ui_actions;
 use crate::session::EditorSession;
-use ae_editor_ui::ui::{SecondaryWindowFrameResult, SecondaryWindowHostData};
+use ae_editor_ui::ui::SecondaryWindowHostData;
 use irisui::winit::SecondaryWindowId;
-use irisui::workbench::{SecondaryWindowGpuHandles, SecondaryWindowManager};
+use irisui::workbench::{SecondaryWindowAction, SecondaryWindowGpuHandles, SecondaryWindowManager};
 use winit::event_loop::ActiveEventLoop;
 
 /// Drains queued secondary window open/close/focus commands from `session.ui` and applies them
@@ -53,13 +53,13 @@ pub fn process_secondary_window_commands(
 }
 
 /// Renders one detached secondary OS window frame and dispatches any emitted domain actions.
-/// Returns `true` when emitted actions may require repainting the main window.
+/// Returns `true` when emitted actions or closing may require repainting the main window.
 pub fn render_secondary_window(
     session: &mut EditorSession,
     manager: &mut SecondaryWindowManager,
     id: SecondaryWindowId,
 ) -> bool {
-    let mut frame_result = SecondaryWindowFrameResult::default();
+    let mut emitted_actions = Vec::new();
     let device = &session.render.render_state.device;
     let queue = &session.render.render_state.queue;
     let script_budget = session.sim.script_manager.budget_snapshot();
@@ -101,18 +101,22 @@ pub fn render_secondary_window(
         can_redo: !session.editor.redo_stack.is_empty(),
     };
     let ui = &mut session.ui;
-    let render_res = manager.render_window(id, device, queue, |scope, size| {
-        frame_result = ui.render_secondary_window(id, scope, size, host_data);
+    let render_res = manager.render_window(id, device, queue, |scope, frame_ctx| {
+        emitted_actions = ui.render_secondary_window(id, scope, frame_ctx, host_data);
     });
-    if let Err(err) = render_res {
-        log::warn!("Secondary OS window render error ({id:?}): {err}");
+    let mut main_dirty = false;
+    match render_res {
+        Ok(SecondaryWindowAction::Close) => {
+            manager.close(id);
+            session.ui.handle_secondary_window_closed(id);
+            main_dirty = true;
+        }
+        Ok(_) => {}
+        Err(err) => log::warn!("Secondary OS window render error ({id:?}): {err}"),
     }
-    if frame_result.toggle_fullscreen {
-        manager.toggle_fullscreen(id);
+    if !emitted_actions.is_empty() {
+        let _ = process_ui_actions(session, emitted_actions);
+        main_dirty = true;
     }
-    let actions_emitted = !frame_result.actions.is_empty();
-    if actions_emitted {
-        let _ = process_ui_actions(session, frame_result.actions);
-    }
-    actions_emitted
+    main_dirty
 }
