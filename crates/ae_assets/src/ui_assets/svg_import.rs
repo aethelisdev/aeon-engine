@@ -8,6 +8,7 @@
 //! in one authoritative module. Malformed or unsupported elements produce non-fatal warnings
 //! without panicking.
 
+use super::svg_transform::{SvgAffine, parse_svg_transform};
 use ae_plugin_api::{UiVectorCanvas, UiVectorPathCmd, UiVectorShape};
 use ae_ui_core::vector::parse_svg_path;
 use std::path::Path;
@@ -38,8 +39,15 @@ pub fn import_svg_to_vector_canvas(svg: &str) -> Result<ImportedSvgCanvas, Strin
     let mut found_svg_root = false;
     let mut shapes = Vec::new();
     let mut warnings = Vec::new();
+    let mut xform_stack = vec![SvgAffine::IDENTITY];
 
-    for raw_tag in iter_open_tags(svg) {
+    for (is_close, is_self_closing, raw_tag) in iter_tags(svg) {
+        if is_close {
+            if raw_tag.trim().eq_ignore_ascii_case("g") && xform_stack.len() > 1 {
+                xform_stack.pop();
+            }
+            continue;
+        }
         let Some((name, attrs)) = split_tag_name_and_attrs(raw_tag) else {
             continue;
         };
@@ -50,12 +58,22 @@ pub fn import_svg_to_vector_canvas(svg: &str) -> Result<ImportedSvgCanvas, Strin
             height = h;
             continue;
         }
+        if name.eq_ignore_ascii_case("g") {
+            let parent = *xform_stack.last().unwrap_or(&SvgAffine::IDENTITY);
+            let local =
+                find_attr(attrs, "transform").map_or(SvgAffine::IDENTITY, parse_svg_transform);
+            if !is_self_closing {
+                xform_stack.push(parent.mul(local));
+            }
+            continue;
+        }
         if shapes.len() >= MAX_SVG_IMPORT_SHAPES {
             warnings.push(format!(
                 "Truncated SVG shapes at limit {MAX_SVG_IMPORT_SHAPES}"
             ));
             break;
         }
+        let before_len = shapes.len();
         match name.to_ascii_lowercase().as_str() {
             "path" => import_path_element(attrs, &mut shapes, &mut warnings),
             "rect" => import_rect_element(attrs, &mut shapes, &mut warnings),
@@ -64,8 +82,16 @@ pub fn import_svg_to_vector_canvas(svg: &str) -> Result<ImportedSvgCanvas, Strin
             "line" => import_line_element(attrs, &mut shapes, &mut warnings),
             "polygon" => import_poly_element(attrs, true, &mut shapes, &mut warnings),
             "polyline" => import_poly_element(attrs, false, &mut shapes, &mut warnings),
-            "g" | "defs" | "title" | "desc" | "metadata" => {}
+            "defs" | "title" | "desc" | "metadata" => {}
             other => warnings.push(format!("Skipped unsupported SVG element <{other}>")),
+        }
+        let parent = *xform_stack.last().unwrap_or(&SvgAffine::IDENTITY);
+        let local = find_attr(attrs, "transform").map_or(SvgAffine::IDENTITY, parse_svg_transform);
+        let combined = parent.mul(local);
+        if combined != SvgAffine::IDENTITY {
+            for shape in &mut shapes[before_len..] {
+                combined.apply_to_commands(&mut shape.commands);
+            }
         }
     }
 
@@ -101,7 +127,7 @@ pub fn import_svg_file(path: &Path) -> Result<ImportedSvgCanvas, String> {
     import_svg_to_vector_canvas(&raw)
 }
 
-fn iter_open_tags(src: &str) -> Vec<&str> {
+fn iter_tags(src: &str) -> Vec<(bool, bool, &str)> {
     let mut tags = Vec::new();
     let mut rest = src;
     while let Some(open_idx) = rest.find('<') {
@@ -117,13 +143,14 @@ fn iter_open_tags(src: &str) -> Vec<&str> {
             break;
         };
         let inner = after_open[..close_idx].trim();
+        let is_self_closing = inner.ends_with('/');
         let cleaned = inner.strip_suffix('/').unwrap_or(inner).trim();
-        if !cleaned.is_empty()
-            && !cleaned.starts_with('/')
-            && !cleaned.starts_with('?')
-            && !cleaned.starts_with('!')
-        {
-            tags.push(cleaned);
+        if !cleaned.is_empty() && !cleaned.starts_with('?') && !cleaned.starts_with('!') {
+            if let Some(name) = cleaned.strip_prefix('/') {
+                tags.push((true, false, name.trim()));
+            } else {
+                tags.push((false, is_self_closing, cleaned));
+            }
         }
         rest = &after_open[close_idx + 1..];
     }

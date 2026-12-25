@@ -13,6 +13,7 @@ pub mod locale_override;
 pub mod migration;
 pub mod psd_import;
 pub mod svg_import;
+mod svg_transform;
 pub mod vector_anim_import;
 
 pub use bake::{
