@@ -88,7 +88,8 @@ pub fn dispatch_ui_trigger_event(
     {
         sm.transition_to(next_state, runtime.reduce_motion);
     }
-    let prev_focus = runtime.focus.focused_entity(LocalPlayerId(0));
+    let prev_focus: [Option<Entity>; 4] =
+        std::array::from_fn(|p| runtime.focus.focused_entity(LocalPlayerId(p as u8)));
 
     let events = [UiActionEvent::new(source_guid, trigger)];
     let mut flow_opt = runtime.screen_flow.take();
@@ -108,30 +109,32 @@ pub fn dispatch_ui_trigger_event(
     };
     runtime.screen_flow = flow_opt;
 
-    let next_focus = runtime.focus.focused_entity(LocalPlayerId(0));
-    if prev_focus != next_focus {
-        #[cfg(feature = "scripting")]
-        {
-            if let Some(p) = prev_focus {
+    #[cfg(feature = "scripting")]
+    for (p, &prev_opt) in prev_focus.iter().enumerate() {
+        let next_p = runtime.focus.focused_entity(LocalPlayerId(p as u8));
+        if prev_opt != next_p {
+            if let Some(prev_ent) = prev_opt {
                 runtime
                     .pending_script_events
                     .push(UiScriptEvent::FocusChanged {
-                        entity_bits: p.to_bits().get(),
+                        entity_bits: prev_ent.to_bits().get(),
                         focused: false,
-                        player_index: 0,
+                        player_index: p as u8,
                     });
             }
-            if let Some(n) = next_focus {
+            if let Some(next_ent) = next_p {
                 runtime
                     .pending_script_events
                     .push(UiScriptEvent::FocusChanged {
-                        entity_bits: n.to_bits().get(),
+                        entity_bits: next_ent.to_bits().get(),
                         focused: true,
-                        player_index: 0,
+                        player_index: p as u8,
                     });
             }
         }
     }
+    #[cfg(not(feature = "scripting"))]
+    let _ = prev_focus;
 
     if let Some(flow) = runtime.screen_flow.as_mut() {
         let flow_events = flow.drain_events();

@@ -23,6 +23,40 @@ pub struct CustomCursorRgba {
     pub rgba: Vec<u8>,
 }
 
+/// Maps a `winit::event::Touch` event onto sanitized [`ae_ui::core::StylusInputState`],
+/// deriving tilt magnitude from calibrated `altitude_angle` when reported by the platform.
+#[must_use]
+pub fn to_stylus_input_state(touch: &winit::event::Touch) -> ae_ui::core::StylusInputState {
+    use ae_ui::core::{StylusInputState, StylusPointerKind};
+    let (kind, pressure, tilt_x) = match touch.force {
+        Some(winit::event::Force::Normalized(v)) => (StylusPointerKind::PenTip, v as f32, 0.0),
+        Some(winit::event::Force::Calibrated {
+            force,
+            max_possible_force,
+            altitude_angle,
+        }) if max_possible_force.is_finite() && max_possible_force > 0.0 => {
+            let tilt = altitude_angle.filter(|a| a.is_finite()).map_or(0.0, |a| {
+                (std::f64::consts::FRAC_PI_2 - a)
+                    .to_degrees()
+                    .clamp(-90.0, 90.0) as f32
+            });
+            (
+                StylusPointerKind::PenTip,
+                (force / max_possible_force) as f32,
+                tilt,
+            )
+        }
+        _ => {
+            let p = match touch.phase {
+                winit::event::TouchPhase::Started | winit::event::TouchPhase::Moved => 1.0,
+                winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => 0.0,
+            };
+            (StylusPointerKind::Touch, p, 0.0)
+        }
+    };
+    StylusInputState::sanitized(kind, pressure, tilt_x, 0.0, 0.0)
+}
+
 /// Maps a [`UiCursorShape`] descriptor onto a native `winit::window::CursorIcon`.
 ///
 /// [`UiCursorShape::Custom`] maps to [`CursorIcon::Default`] so callers fall back safely when
