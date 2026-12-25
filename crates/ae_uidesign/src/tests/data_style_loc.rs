@@ -227,3 +227,83 @@ fn token_parser_and_style_rule_crud_validate_inputs() {
     assert!(editor.remove_style_rule(idx));
     assert!(editor.stylesheet.rules.is_empty());
 }
+
+#[test]
+fn style_token_ref_decl_removal_mock_vm_converter_and_locale_overrides() {
+    use crate::editors::{UiBindingEditorState, parse_style_decl_value_text};
+    use crate::preview::MockViewModelPreview;
+    use ae_plugin_api::AssetGuid;
+    use ae_ui_reactive::binding::{UiConverterChain, UiValueConverter};
+
+    // TokenRef parsing accepts $key and rejects bare $.
+    assert_eq!(
+        parse_style_decl_value_text("$color.accent"),
+        Some(UiStyleDeclValue::TokenRef("color.accent".to_string()))
+    );
+    assert_eq!(parse_style_decl_value_text("$"), None);
+    assert_eq!(parse_style_decl_value_text("   "), None);
+
+    // Per-declaration removal keeps rule intact until explicitly removed.
+    let mut editor = UiThemeLocEditorState::default();
+    let idx = editor
+        .add_style_rule_decl(
+            "UiPanel",
+            UiStyleProperty::BackgroundColor,
+            UiStyleDeclValue::TokenRef("color.surface".to_string()),
+        )
+        .expect("token ref rule");
+    editor
+        .set_style_rule_decl(
+            idx,
+            UiStyleProperty::CornerRadius,
+            UiStyleDeclValue::Literal(UiTokenValue::Float(6.0)),
+        )
+        .expect("radius decl");
+    assert!(editor.remove_style_rule_decl(idx, UiStyleProperty::CornerRadius));
+    assert!(!editor.remove_style_rule_decl(idx, UiStyleProperty::CornerRadius));
+    assert_eq!(editor.stylesheet.rules[idx].declarations.len(), 1);
+
+    // MockViewModelPreview evaluates materialized UiViewModel + UiConverterChain.
+    let mut mock = MockViewModelPreview {
+        enabled: true,
+        values: Default::default(),
+    };
+    mock.set_value("player.hp", "0.75");
+    let chain =
+        UiConverterChain::from_stages(vec![UiValueConverter::FloatToPercentText { decimals: 0 }]);
+    assert_eq!(
+        mock.resolve_binding_text("HudVM", "player.hp", &chain, "0%"),
+        "75%"
+    );
+
+    // LocaleAssetOverrideTable add, remove, and disk round-trip.
+    let base = AssetGuid(0x100);
+    let tr = AssetGuid(0x200);
+    assert!(editor.set_asset_override(base, "tr_TR", tr));
+    assert!(!editor.set_asset_override(base, "   ", tr));
+    assert_eq!(editor.asset_overrides.resolve(base, "tr-TR"), tr);
+    let dir = std::env::temp_dir().join(format!("ae_uidesign_loc_ov_{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    let ov_path = dir.join("locale_overrides.json");
+    editor
+        .save_locale_overrides_to_path(&ov_path)
+        .expect("save overrides");
+    let mut reloaded = UiThemeLocEditorState::default();
+    reloaded
+        .load_locale_overrides_from_path(&ov_path)
+        .expect("load overrides");
+    assert_eq!(reloaded.asset_overrides.resolve(base, "tr-TR"), tr);
+    assert!(reloaded.remove_asset_override(base, "tr-tr"));
+    assert!(!reloaded.remove_asset_override(base, "tr-tr"));
+    assert_eq!(reloaded.asset_overrides.resolve(base, "tr-TR"), base);
+    // Wrong asset kind header rejected cleanly by UiBindingEditorState.
+    let mut bind_editor = UiBindingEditorState::default();
+    let bad_bind_path = dir.join("wrong_kind.aeuibind");
+    fs::write(
+        &bad_bind_path,
+        r#"{"header":{"kind":"Theme","schema_version":1},"bindings":[]}"#,
+    )
+    .expect("write wrong header");
+    assert!(bind_editor.load_from_path(&bad_bind_path).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}

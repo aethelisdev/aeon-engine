@@ -36,6 +36,12 @@ pub enum UiActionTriggerPreset {
     HoldCompleted,
     /// Drag payload dropped onto element.
     DragDropped,
+    /// Control value changed on matching `source_guid`.
+    ValueChanged,
+    /// Screen flow pushed/entered matching `screen_id`.
+    ScreenEntered,
+    /// Custom named event channel.
+    Custom,
 }
 
 impl UiActionTriggerPreset {
@@ -52,12 +58,15 @@ impl UiActionTriggerPreset {
             Self::Cancel => "Cancel",
             Self::HoldCompleted => "HoldCompleted",
             Self::DragDropped => "DragDropped",
+            Self::ValueChanged => "ValueChanged",
+            Self::ScreenEntered => "ScreenEntered",
+            Self::Custom => "Custom",
         }
     }
 
     /// Converts this preset into its runtime [`UiActionTrigger`].
     #[must_use]
-    pub const fn to_trigger(self) -> UiActionTrigger {
+    pub fn to_trigger(self) -> UiActionTrigger {
         match self {
             Self::Click => UiActionTrigger::Click,
             Self::HoverEnter => UiActionTrigger::HoverEnter,
@@ -68,6 +77,16 @@ impl UiActionTriggerPreset {
             Self::Cancel => UiActionTrigger::Cancel,
             Self::HoldCompleted => UiActionTrigger::HoldCompleted,
             Self::DragDropped => UiActionTrigger::DragDropped,
+            Self::ValueChanged => UiActionTrigger::ValueChanged {
+                widget_type: String::new(),
+                property: String::new(),
+            },
+            Self::ScreenEntered => UiActionTrigger::ScreenEntered {
+                screen_id: "menu".to_string(),
+            },
+            Self::Custom => UiActionTrigger::Custom {
+                name: "custom".to_string(),
+            },
         }
     }
 
@@ -83,11 +102,14 @@ impl UiActionTriggerPreset {
             Self::Submit => Self::Cancel,
             Self::Cancel => Self::HoldCompleted,
             Self::HoldCompleted => Self::DragDropped,
-            Self::DragDropped => Self::Click,
+            Self::DragDropped => Self::ValueChanged,
+            Self::ValueChanged => Self::ScreenEntered,
+            Self::ScreenEntered => Self::Custom,
+            Self::Custom => Self::Click,
         }
     }
 
-    /// Maps an existing [`UiActionTrigger`] onto its matching preset when parameterless.
+    /// Maps an existing [`UiActionTrigger`] onto its matching preset.
     #[must_use]
     pub const fn from_trigger(trigger: &UiActionTrigger) -> Self {
         match trigger {
@@ -100,9 +122,9 @@ impl UiActionTriggerPreset {
             UiActionTrigger::Cancel => Self::Cancel,
             UiActionTrigger::HoldCompleted => Self::HoldCompleted,
             UiActionTrigger::DragDropped => Self::DragDropped,
-            UiActionTrigger::ValueChanged { .. }
-            | UiActionTrigger::ScreenEntered { .. }
-            | UiActionTrigger::Custom { .. } => Self::Click,
+            UiActionTrigger::ValueChanged { .. } => Self::ValueChanged,
+            UiActionTrigger::ScreenEntered { .. } => Self::ScreenEntered,
+            UiActionTrigger::Custom { .. } => Self::Custom,
         }
     }
 }
@@ -258,12 +280,15 @@ pub fn action_param_summary(action: &UiNoCodeAction) -> String {
             let v = match value {
                 UiActionValueSource::Literal(UiPropertyValue::Bool(b)) => {
                     if *b {
-                        "true"
+                        "true".to_string()
                     } else {
-                        "false"
+                        "false".to_string()
                     }
                 }
-                _ => "expr",
+                UiActionValueSource::Literal(UiPropertyValue::Int(i)) => i.to_string(),
+                UiActionValueSource::Literal(UiPropertyValue::Float(f)) => format!("{f:.2}"),
+                UiActionValueSource::Literal(UiPropertyValue::Text(s)) => format!("\"{s}\""),
+                _ => "expr".to_string(),
             };
             format!("{view_model}.{property_path} = {v}")
         }
@@ -433,6 +458,48 @@ impl UiActionGraphEditorState {
         let ri = self.selected_rule_idx?;
         let ai = self.selected_action_idx?;
         self.asset.rules.get_mut(ri)?.actions.get_mut(ai)
+    }
+
+    /// Updates the dotted `property_path` on a selected [`UiNoCodeAction::SetViewModelProp`].
+    pub fn set_selected_action_property_path(&mut self, raw_path: &str) -> bool {
+        let Ok(parsed) = UiPropertyPath::parse(raw_path.trim()) else {
+            return false;
+        };
+        let Some(UiNoCodeAction::SetViewModelProp { property_path, .. }) =
+            self.selected_action_mut()
+        else {
+            return false;
+        };
+        *property_path = parsed;
+        true
+    }
+
+    /// Parses `raw` as `bool`, `i64`, finite `f32`, or fallback `Text` and stores it as a literal
+    /// value on a selected [`UiNoCodeAction::SetViewModelProp`].
+    pub fn set_selected_action_vm_value_text(&mut self, raw: &str) -> bool {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let parsed = if trimmed.eq_ignore_ascii_case("true") {
+            UiPropertyValue::Bool(true)
+        } else if trimmed.eq_ignore_ascii_case("false") {
+            UiPropertyValue::Bool(false)
+        } else if let Ok(i) = trimmed.parse::<i64>() {
+            UiPropertyValue::Int(i)
+        } else if let Ok(f) = trimmed.parse::<f32>()
+            && f.is_finite()
+        {
+            UiPropertyValue::Float(f)
+        } else {
+            UiPropertyValue::Text(trimmed.to_string())
+        };
+        let Some(UiNoCodeAction::SetViewModelProp { value, .. }) = self.selected_action_mut()
+        else {
+            return false;
+        };
+        *value = UiActionValueSource::Literal(parsed);
+        true
     }
 
     /// Updates the primary string parameter of the selected action (`screen_id`, `clip_name`,

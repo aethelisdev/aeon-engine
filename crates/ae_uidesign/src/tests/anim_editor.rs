@@ -191,3 +191,53 @@ fn anim_editor_reorders_dragged_key_time_edits_value_and_cycles_target() {
         UiAnimValue::Float(0.65)
     );
 }
+
+#[test]
+fn anim_editor_event_markers_and_widget_property_round_trip() {
+    use ae_ui_reactive::animation::UiAnimPropertyTarget;
+
+    let mut editor = UiAnimEditorState::default();
+    editor.set_scrub_time(0.75);
+    assert!(editor.add_event_marker_at_scrub("   ", "bad").is_none());
+    assert!(
+        editor
+            .add_event_marker_at_scrub("whoosh", "ui.sfx")
+            .is_some()
+    );
+    editor.set_scrub_time(0.25);
+    assert!(editor.add_event_marker_at_scrub("start", "").is_some());
+    assert_eq!(editor.clip.events[0].event_name, "start");
+    assert_eq!(editor.clip.events[1].event_name, "whoosh");
+    assert!(editor.select_event_marker(1));
+    assert!((editor.scrub_time_sec - 0.75).abs() < 1e-4);
+    assert!(editor.update_selected_event_marker("whoosh_loud", "vol=1"));
+    assert!(!editor.update_selected_event_marker("", "bad"));
+
+    // Custom WidgetProperty track rejects empty names and round-trips through JSON.
+    let guid = EntityGuid(0xBEEF);
+    assert!(
+        editor
+            .add_widget_property_track(guid, "", "value", UiAnimValue::Float(0.5))
+            .is_none()
+    );
+    let ti = editor
+        .add_widget_property_track(guid, "UiSpinBox", "value", UiAnimValue::Float(4.0))
+        .expect("widget prop track");
+    assert!(matches!(
+        &editor.clip.tracks[ti].property,
+        UiAnimPropertyTarget::WidgetProperty {
+            widget_type,
+            property_name,
+        } if widget_type == "UiSpinBox" && property_name == "value"
+    ));
+
+    let json = editor.to_aeuianim_json().expect("serialize");
+    let mut reloaded = UiAnimEditorState::default();
+    reloaded.load_aeuianim_json(&json).expect("reload");
+    assert_eq!(reloaded.clip.events.len(), 2);
+    assert_eq!(reloaded.clip.events[1].event_name, "whoosh_loud");
+    assert_eq!(reloaded.clip.events[1].payload, "vol=1");
+    assert!(reloaded.select_event_marker(0));
+    assert!(reloaded.remove_selected_event_marker());
+    assert_eq!(reloaded.clip.events.len(), 1);
+}

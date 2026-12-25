@@ -196,3 +196,53 @@ fn action_graph_edits_payload_and_removes_single_action() {
     assert_eq!(editor.asset.rules[r0].actions.len(), 1);
     assert_eq!(editor.selected_action_idx, Some(0));
 }
+
+#[test]
+fn sm_source_selector_and_action_graph_triggers_vm_value_editing() {
+    // State machine edge source cycles Any -> node 0 -> ... and clears if node removed.
+    let mut sm = UiStateMachineGraph::default();
+    assert_eq!(sm.edge_from_label(), "Any");
+    assert_eq!(sm.cycle_edge_from_node(), Some(0));
+    assert_eq!(sm.edge_from_label(), "Normal");
+    let last_idx = sm.nodes.len() - 1;
+    sm.edge_from_node_idx = Some(last_idx);
+    assert!(sm.remove_node(last_idx));
+    assert_eq!(sm.edge_from_node_idx, None);
+
+    // ActionGraph trigger presets cover ValueChanged, ScreenEntered, and Custom.
+    assert_eq!(
+        UiActionTriggerPreset::from_trigger(&UiActionTriggerPreset::ValueChanged.to_trigger()),
+        UiActionTriggerPreset::ValueChanged
+    );
+    assert_eq!(
+        UiActionTriggerPreset::from_trigger(&UiActionTriggerPreset::ScreenEntered.to_trigger()),
+        UiActionTriggerPreset::ScreenEntered
+    );
+    assert_eq!(
+        UiActionTriggerPreset::from_trigger(&UiActionTriggerPreset::Custom.to_trigger()),
+        UiActionTriggerPreset::Custom
+    );
+
+    // SetViewModelProp supports property_path edits and non-bool literal values.
+    use crate::{UiNoCodeActionPreset, action_param_summary};
+    let mut ag = UiActionGraphEditorState::default();
+    ag.add_rule(
+        None,
+        UiActionTriggerPreset::ValueChanged.to_trigger(),
+        UiNoCodeActionPreset::SetViewModelProp.build_default(None),
+    );
+    assert!(ag.set_selected_action_property_path("hud.score"));
+    assert!(!ag.set_selected_action_property_path("   "));
+    assert!(ag.set_selected_action_vm_value_text("42"));
+    assert!(action_param_summary(ag.selected_action().expect("action")).contains("hud.score = 42"));
+    assert!(ag.set_selected_action_vm_value_text("1.25"));
+    assert!(
+        action_param_summary(ag.selected_action().expect("action")).contains("hud.score = 1.25")
+    );
+    assert!(ag.set_selected_action_vm_value_text("Ready"));
+    assert!(
+        action_param_summary(ag.selected_action().expect("action"))
+            .contains("hud.score = \"Ready\"")
+    );
+    assert!(!ag.set_selected_action_vm_value_text("  "));
+}

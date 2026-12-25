@@ -50,8 +50,8 @@ pub use editors::{
     action_param_summary, action_primary_text, action_summary, bezier_handles, binding_mode_label,
     default_stylesheet, default_toggle_visible_action, format_target_label, next_binding_mode,
     next_builtin_theme_mode, next_standard_state, next_style_property, next_wrap_mode,
-    parse_token_value_text, pick_transition_at, resolve_entity_guid, style_property_label,
-    theme_mode_label, trigger_label, visual_state_label, wrap_mode_label,
+    parse_style_decl_value_text, parse_token_value_text, pick_transition_at, resolve_entity_guid,
+    style_property_label, theme_mode_label, trigger_label, visual_state_label, wrap_mode_label,
 };
 pub use layout_ops::{
     UiAlignOp, UiDistributeOp, UiResizeHandle, apply_group_resize_delta, apply_resize_handle_delta,

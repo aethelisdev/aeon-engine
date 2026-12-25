@@ -105,6 +105,8 @@ pub struct UiStateMachineGraph {
     pub selected_node_idx: Option<usize>,
     /// Currently selected transition index, if any.
     pub selected_transition_idx: Option<usize>,
+    /// Optional source state node index used when creating a new transition edge (`None` = `AnyState`).
+    pub edge_from_node_idx: Option<usize>,
     /// Next state candidate cycled when adding nodes quickly.
     pub next_state_kind: UiVisualState,
     /// Graph viewport zoom factor.
@@ -279,6 +281,7 @@ impl Default for UiStateMachineGraph {
             ],
             selected_node_idx: Some(0),
             selected_transition_idx: Some(0),
+            edge_from_node_idx: None,
             next_state_kind: UiVisualState::Focused,
             zoom: 1.0,
             pan: [0.0, 0.0],
@@ -325,6 +328,24 @@ impl UiStateMachineGraph {
         Ok(idx)
     }
 
+    /// Cycles [`Self::edge_from_node_idx`] through `None (AnyState) -> 0 -> 1 -> ... -> None`.
+    pub fn cycle_edge_from_node(&mut self) -> Option<usize> {
+        self.edge_from_node_idx = match self.edge_from_node_idx {
+            None => (!self.nodes.is_empty()).then_some(0),
+            Some(idx) if idx + 1 < self.nodes.len() => Some(idx + 1),
+            Some(_) => None,
+        };
+        self.edge_from_node_idx
+    }
+
+    /// Returns the label for the currently selected edge source state (`"Any"` when `None`).
+    #[must_use]
+    pub fn edge_from_label(&self) -> &str {
+        self.edge_from_node_idx
+            .and_then(|idx| self.nodes.get(idx))
+            .map_or("Any", |n| visual_state_label(&n.state))
+    }
+
     /// Removes the node at `idx` and prunes any transitions referencing that state.
     pub fn remove_node(&mut self, idx: usize) -> bool {
         if idx >= self.nodes.len() {
@@ -335,6 +356,7 @@ impl UiStateMachineGraph {
             .retain(|tr| tr.to != removed_state && tr.from.as_ref() != Some(&removed_state));
         self.selected_node_idx = (!self.nodes.is_empty()).then(|| idx.min(self.nodes.len() - 1));
         self.selected_transition_idx = (!self.transitions.is_empty()).then_some(0);
+        self.edge_from_node_idx = self.edge_from_node_idx.filter(|&i| i < self.nodes.len());
         true
     }
 
@@ -548,6 +570,7 @@ impl UiStateMachineGraph {
             transitions: doc.transitions,
             selected_node_idx: None,
             selected_transition_idx: None,
+            edge_from_node_idx: None,
             next_state_kind: self.next_state_kind.clone(),
             zoom: self.zoom,
             pan: self.pan,
@@ -558,6 +581,7 @@ impl UiStateMachineGraph {
         self.transitions = candidate.transitions;
         self.selected_node_idx = (!self.nodes.is_empty()).then_some(0);
         self.selected_transition_idx = (!self.transitions.is_empty()).then_some(0);
+        self.edge_from_node_idx = None;
         self.node_drag_origin = None;
         Ok(())
     }

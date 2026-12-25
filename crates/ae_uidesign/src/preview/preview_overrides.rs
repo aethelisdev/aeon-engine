@@ -139,4 +139,65 @@ impl MockViewModelPreview {
         }
         vm
     }
+
+    /// Evaluates `source_path` through a materialized [`UiViewModel`] and [`UiConverterChain`],
+    /// formatting the converted [`UiPropertyValue`] for live canvas preview display.
+    #[must_use]
+    pub fn resolve_binding_text(
+        &self,
+        vm_name: &str,
+        source_path: &str,
+        converters: &ae_ui_reactive::binding::UiConverterChain,
+        fallback: &str,
+    ) -> String {
+        if !self.enabled {
+            return fallback.to_string();
+        }
+        let vm = self.to_view_model(vm_name);
+        let raw_val = vm.get(source_path).cloned().unwrap_or_else(|| {
+            UiPropertyValue::Text(self.resolve_text(fallback, fallback).to_string())
+        });
+        if converters.stages.is_empty() {
+            return format_preview_property_value(&raw_val);
+        }
+        let coerced = coerce_mock_scalar(raw_val.clone());
+        let converted = converters.convert_forward(&coerced).unwrap_or(raw_val);
+        format_preview_property_value(&converted)
+    }
+}
+
+fn coerce_mock_scalar(val: UiPropertyValue) -> UiPropertyValue {
+    match val {
+        UiPropertyValue::Text(ref s) => {
+            let trimmed = s.trim();
+            if trimmed.eq_ignore_ascii_case("true") {
+                UiPropertyValue::Bool(true)
+            } else if trimmed.eq_ignore_ascii_case("false") {
+                UiPropertyValue::Bool(false)
+            } else if let Ok(i) = trimmed.parse::<i64>() {
+                UiPropertyValue::Int(i)
+            } else if let Ok(f) = trimmed.parse::<f32>()
+                && f.is_finite()
+            {
+                UiPropertyValue::Float(f)
+            } else {
+                val
+            }
+        }
+        other => other,
+    }
+}
+
+fn format_preview_property_value(val: &UiPropertyValue) -> String {
+    match val {
+        UiPropertyValue::Bool(b) => if *b { "true" } else { "false" }.to_string(),
+        UiPropertyValue::Int(i) => i.to_string(),
+        UiPropertyValue::Float(f) => format!("{f:.2}"),
+        UiPropertyValue::Text(s) => s.clone(),
+        UiPropertyValue::Color([r, g, b, a]) => format!("({r:.2}, {g:.2}, {b:.2}, {a:.2})"),
+        UiPropertyValue::Vec2([x, y]) => format!("[{x:.1}, {y:.1}]"),
+        UiPropertyValue::AssetGuid(g) => format!("asset:{:08x}", g.0),
+        UiPropertyValue::EntityGuid(g) => format!("entity:{:08x}", g.0),
+        UiPropertyValue::Enum { name, .. } => name.clone(),
+    }
 }

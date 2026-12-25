@@ -76,6 +76,18 @@ pub const fn next_style_property(prop: UiStyleProperty) -> UiStyleProperty {
     }
 }
 
+/// Parses a stylesheet declaration value: `$token.name` produces [`UiStyleDeclValue::TokenRef`],
+/// rejecting bare `"$"`; otherwise delegates to [`parse_token_value_text`].
+#[must_use]
+pub fn parse_style_decl_value_text(raw: &str) -> Option<UiStyleDeclValue> {
+    let trimmed = raw.trim();
+    if let Some(token_key) = trimmed.strip_prefix('$') {
+        let key = token_key.trim();
+        return (!key.is_empty()).then(|| UiStyleDeclValue::TokenRef(key.to_string()));
+    }
+    parse_token_value_text(trimmed).map(UiStyleDeclValue::Literal)
+}
+
 /// Parses a user-entered token literal (`#RRGGBB`, `#RRGGBBAA`, `true`/`false`, finite float,
 /// or fallback text). Returns `None` for empty strings or invalid hex tokens.
 #[must_use]
@@ -135,6 +147,8 @@ pub struct UiThemeLocEditorState {
     pub stylesheet: UiStyleSheetAsset,
     /// Active `.aeuiloc` localization string table asset.
     pub locale: UiLocaleAsset,
+    /// Locale-specific asset variant override registry (`Config/locale_overrides.json`).
+    pub asset_overrides: ae_ui_reactive::localization::LocaleAssetOverrideTable,
     /// Currently selected rule index inside [`Self::stylesheet`].
     pub selected_style_rule_idx: Option<usize>,
     /// Next property cycled when inserting or editing a stylesheet declaration.
@@ -152,6 +166,7 @@ impl Default for UiThemeLocEditorState {
             theme: UiThemeAsset::dark_default(),
             stylesheet: default_stylesheet(),
             locale: UiLocaleAsset::new("en-US"),
+            asset_overrides: ae_ui_reactive::localization::LocaleAssetOverrideTable::new(),
             selected_style_rule_idx: None,
             next_style_property: UiStyleProperty::BackgroundColor,
             dirty_revision: 1,
@@ -304,35 +319,45 @@ impl UiThemeLocEditorState {
         reloaded
     }
 
-    /// Validates `selector` and `value`, appends a new `.aeuistyle` rule, and selects it.
-    pub fn add_style_rule(
+    /// Validates `selector` and `value`, appends a new `.aeuistyle` rule accepting either a
+    /// literal token or a `$token.key` reference, and selects it.
+    pub fn add_style_rule_decl(
         &mut self,
         selector: &str,
         property: UiStyleProperty,
-        value: UiTokenValue,
+        value: UiStyleDeclValue,
     ) -> Result<usize, UiThemeError> {
         let trimmed = selector.trim();
         UiSelector::parse(trimmed).map_err(|e| UiThemeError::InvalidSelector {
             rule_index: self.stylesheet.rules.len(),
             detail: e.to_string(),
         })?;
-        if !value.is_finite_valid() {
+        if let UiStyleDeclValue::Literal(ref tok) = value
+            && !tok.is_finite_valid()
+        {
             return Err(UiThemeError::NonFiniteToken {
                 key: style_property_label(property).to_string(),
             });
         }
         self.stylesheet.rules.push(UiStyleRule {
             selector: trimmed.to_string(),
-            declarations: vec![UiStyleRuleDecl {
-                property,
-                value: UiStyleDeclValue::Literal(value),
-            }],
+            declarations: vec![UiStyleRuleDecl { property, value }],
         });
         let idx = self.stylesheet.rules.len() - 1;
         self.selected_style_rule_idx = Some(idx);
         self.stylesheet.revision = self.stylesheet.revision.saturating_add(1);
         self.bump_dirty();
         Ok(idx)
+    }
+
+    /// Validates `selector` and literal `value`, appends a new `.aeuistyle` rule, and selects it.
+    pub fn add_style_rule(
+        &mut self,
+        selector: &str,
+        property: UiStyleProperty,
+        value: UiTokenValue,
+    ) -> Result<usize, UiThemeError> {
+        self.add_style_rule_decl(selector, property, UiStyleDeclValue::Literal(value))
     }
 
     /// Updates rule `idx`'s selector after validating CSS/USS selector syntax.
@@ -382,6 +407,65 @@ impl UiThemeLocEditorState {
             rule.declarations.push(UiStyleRuleDecl { property, value });
         }
         self.stylesheet.revision = self.stylesheet.revision.saturating_add(1);
+        self.bump_dirty();
+        Ok(())
+    }
+
+    /// Removes a single property declaration from stylesheet rule `idx`.
+    pub fn remove_style_rule_decl(&mut self, idx: usize, property: UiStyleProperty) -> bool {
+        let Some(rule) = self.stylesheet.rules.get_mut(idx) else {
+            return false;
+        };
+        let prev = rule.declarations.len();
+        rule.declarations.retain(|d| d.property != property);
+        let removed = rule.declarations.len() != prev;
+        if removed {
+            self.stylesheet.revision = self.stylesheet.revision.saturating_add(1);
+            self.bump_dirty();
+        }
+        removed
+    }
+
+    /// Inserts or replaces a locale asset override mapping and bumps [`Self::dirty_revision`].
+    pub fn set_asset_override(
+        &mut self,
+        base_asset: ae_plugin_api::AssetGuid,
+        locale: &str,
+        override_asset: ae_plugin_api::AssetGuid,
+    ) -> bool {
+        let ok = self
+            .asset_overrides
+            .insert(base_asset, locale, override_asset);
+        if ok {
+            self.bump_dirty();
+        }
+        ok
+    }
+
+    /// Removes a locale asset override mapping and bumps [`Self::dirty_revision`].
+    pub fn remove_asset_override(
+        &mut self,
+        base_asset: ae_plugin_api::AssetGuid,
+        locale: &str,
+    ) -> bool {
+        let ok = self.asset_overrides.remove(base_asset, locale);
+        if ok {
+            self.bump_dirty();
+        }
+        ok
+    }
+
+    /// Saves [`Self::asset_overrides`] as pretty JSON to `path`.
+    pub fn save_locale_overrides_to_path(&self, path: &Path) -> Result<(), String> {
+        let json = self.asset_overrides.to_pretty_json()?;
+        write_text_file(path, &json)
+    }
+
+    /// Loads and validates [`Self::asset_overrides`] from `path`, keeping existing state on error.
+    pub fn load_locale_overrides_from_path(&mut self, path: &Path) -> Result<(), String> {
+        let raw = read_text_file(path)?;
+        let parsed = ae_ui_reactive::localization::LocaleAssetOverrideTable::from_json_str(&raw)?;
+        self.asset_overrides = parsed;
         self.bump_dirty();
         Ok(())
     }

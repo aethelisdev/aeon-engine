@@ -6,6 +6,7 @@
 
 pub mod action_graph_editor;
 pub mod anim_editor;
+mod anim_events;
 pub mod binding_editor;
 pub(crate) mod io;
 pub mod state_machine_editor;
@@ -29,5 +30,5 @@ pub use state_machine_editor::{
 };
 pub use theme_loc_editor::{
     UiThemeLocEditorState, default_stylesheet, next_builtin_theme_mode, next_style_property,
-    parse_token_value_text, style_property_label, theme_mode_label,
+    parse_style_decl_value_text, parse_token_value_text, style_property_label, theme_mode_label,
 };

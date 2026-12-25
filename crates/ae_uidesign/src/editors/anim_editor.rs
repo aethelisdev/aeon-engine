@@ -134,17 +134,20 @@ pub enum UiAnimTargetPreset {
     ElementAnchoredPosition,
     /// Size delta (`UiElement::size_delta`).
     ElementSizeDelta,
+    /// Arbitrary reflected widget property (`UiAnimPropertyTarget::WidgetProperty`).
+    WidgetProperty,
 }
 
 impl UiAnimTargetPreset {
     /// Canonical list of built-in target channel presets.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ElementAlpha,
         Self::RenderTranslation,
         Self::RenderScale,
         Self::RenderRotationDeg,
         Self::ElementAnchoredPosition,
         Self::ElementSizeDelta,
+        Self::WidgetProperty,
     ];
 
     /// Short display label used inside track rows.
@@ -157,6 +160,7 @@ impl UiAnimTargetPreset {
             Self::RenderRotationDeg => "Render Rot",
             Self::ElementAnchoredPosition => "Anchor Pos",
             Self::ElementSizeDelta => "Size Delta",
+            Self::WidgetProperty => "Widget Prop",
         }
     }
 
@@ -164,7 +168,7 @@ impl UiAnimTargetPreset {
     #[must_use]
     pub const fn default_value(self) -> UiAnimValue {
         match self {
-            Self::ElementAlpha => UiAnimValue::Float(1.0),
+            Self::ElementAlpha | Self::WidgetProperty => UiAnimValue::Float(1.0),
             Self::RenderTranslation | Self::ElementAnchoredPosition => {
                 UiAnimValue::Vec2([0.0, 0.0])
             }
@@ -176,7 +180,7 @@ impl UiAnimTargetPreset {
 
     /// Converts this preset into its runtime [`UiAnimPropertyTarget`].
     #[must_use]
-    pub const fn to_target(self) -> UiAnimPropertyTarget {
+    pub fn to_target(self) -> UiAnimPropertyTarget {
         match self {
             Self::ElementAlpha => UiAnimPropertyTarget::ElementAlpha,
             Self::RenderTranslation => UiAnimPropertyTarget::RenderTranslation,
@@ -184,6 +188,24 @@ impl UiAnimTargetPreset {
             Self::RenderRotationDeg => UiAnimPropertyTarget::RenderRotationDeg,
             Self::ElementAnchoredPosition => UiAnimPropertyTarget::ElementAnchoredPosition,
             Self::ElementSizeDelta => UiAnimPropertyTarget::ElementSizeDelta,
+            Self::WidgetProperty => UiAnimPropertyTarget::WidgetProperty {
+                widget_type: String::new(),
+                property_name: String::new(),
+            },
+        }
+    }
+
+    /// Converts this preset into a runtime [`UiAnimPropertyTarget`] using explicit widget metadata
+    /// when `self` is [`Self::WidgetProperty`].
+    #[must_use]
+    pub fn to_target_with(self, widget_type: &str, property_name: &str) -> UiAnimPropertyTarget {
+        if matches!(self, Self::WidgetProperty) {
+            UiAnimPropertyTarget::WidgetProperty {
+                widget_type: widget_type.trim().to_string(),
+                property_name: property_name.trim().to_string(),
+            }
+        } else {
+            self.to_target()
         }
     }
 
@@ -196,7 +218,8 @@ impl UiAnimTargetPreset {
             Self::RenderScale => Self::RenderRotationDeg,
             Self::RenderRotationDeg => Self::ElementAnchoredPosition,
             Self::ElementAnchoredPosition => Self::ElementSizeDelta,
-            Self::ElementSizeDelta => Self::ElementAlpha,
+            Self::ElementSizeDelta => Self::WidgetProperty,
+            Self::WidgetProperty => Self::ElementAlpha,
         }
     }
 }
@@ -274,6 +297,8 @@ pub struct UiAnimEditorState {
     pub selected_track_idx: Option<usize>,
     /// Currently selected keyframe index inside the selected track.
     pub selected_key_idx: Option<usize>,
+    /// Currently selected [`UiAnimEventMarker`](ae_ui_reactive::animation::UiAnimEventMarker) index.
+    pub selected_event_idx: Option<usize>,
     /// Active target channel preset used when spawning a new track.
     pub next_target_preset: UiAnimTargetPreset,
     /// Zoom scale for the normalized easing curve viewport.
@@ -293,6 +318,7 @@ impl Default for UiAnimEditorState {
             ping_pong_reverse: false,
             selected_track_idx: None,
             selected_key_idx: None,
+            selected_event_idx: None,
             next_target_preset: UiAnimTargetPreset::ElementAlpha,
             curve_zoom: 1.0,
             curve_pan: [0.0, 0.0],
