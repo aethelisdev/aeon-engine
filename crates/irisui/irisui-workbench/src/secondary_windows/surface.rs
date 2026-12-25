@@ -164,6 +164,17 @@ pub const fn select_secondary_present_mode(base_mode: wgpu::PresentMode) -> wgpu
     }
 }
 
+/// Returns `true` when `next_w x next_h` is valid and differs from the active swapchain extent.
+#[must_use]
+pub const fn should_reconfigure_surface(
+    curr_w: u32,
+    curr_h: u32,
+    next_w: u32,
+    next_h: u32,
+) -> bool {
+    next_w > 0 && next_h > 0 && (curr_w != next_w || curr_h != next_h)
+}
+
 impl SecondaryWindowSurface {
     /// Creates and configures a GPU surface for an already-created OS `window`.
     pub fn new(
@@ -235,19 +246,19 @@ impl SecondaryWindowSurface {
         self.window.set_maximized(!self.window.is_maximized());
     }
 
-    /// Toggles borderless fullscreen state on this OS window.
+    /// Toggles borderless fullscreen state on the monitor currently hosting this OS window.
     pub fn toggle_fullscreen(&self) {
         let next = if self.window.fullscreen().is_some() {
             None
         } else {
-            Some(Fullscreen::Borderless(None))
+            Some(Fullscreen::Borderless(self.window.current_monitor()))
         };
         self.window.set_fullscreen(next);
     }
 
-    /// Reconfigures the swapchain safely when the OS window resizes.
+    /// Reconfigures the swapchain safely only when the OS window dimensions actually changed.
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if width == 0 || height == 0 {
+        if !should_reconfigure_surface(self.config.width, self.config.height, width, height) {
             return;
         }
         self.config.width = width;
@@ -432,7 +443,10 @@ impl SecondaryWindowSurface {
             | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(device, &self.config);
-                return Ok(frame_ctx.take_window_action());
+                self.needs_redraw = true;
+                // Do not dispatch window transitions (fullscreen/maximize) on a lost swapchain.
+                let _ = frame_ctx.take_window_action();
+                return Ok(SecondaryWindowAction::None);
             }
             other => {
                 return Err(format!(
@@ -488,10 +502,18 @@ impl SecondaryWindowSurface {
         queue.present(output);
 
         let action = frame_ctx.take_window_action();
+        let is_wm_transition = matches!(
+            action,
+            SecondaryWindowAction::ToggleFullscreen
+                | SecondaryWindowAction::ToggleMaximize
+                | SecondaryWindowAction::Minimize
+        );
         // Hybrid declarative widgets mutate state / close popups while drawing the old frame.
         // Schedule an immediate settle frame whenever interaction or popup state changed so
         // highlights and dropdown closures reflect immediately without requiring mouse movement.
-        if needs_settle_frame || action != SecondaryWindowAction::None {
+        // Avoid racing async WM transitions (fullscreen/maximize) with an extra redraw request;
+        // the window manager delivers `Resized` once the transition commits.
+        if needs_settle_frame && !is_wm_transition {
             self.needs_redraw = true;
             self.window.request_redraw();
         } else {
@@ -529,5 +551,14 @@ mod tests {
             select_secondary_present_mode(wgpu::PresentMode::Immediate),
             wgpu::PresentMode::Immediate
         );
+    }
+
+    #[test]
+    fn test_should_reconfigure_surface_skips_zero_and_unchanged_sizes() {
+        assert!(!should_reconfigure_surface(1920, 1080, 0, 1080));
+        assert!(!should_reconfigure_surface(1920, 1080, 1920, 0));
+        assert!(!should_reconfigure_surface(1920, 1080, 1920, 1080));
+        assert!(should_reconfigure_surface(720, 480, 1920, 1080));
+        assert!(should_reconfigure_surface(1920, 1080, 1920, 1048));
     }
 }
