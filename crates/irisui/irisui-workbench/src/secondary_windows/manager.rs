@@ -4,7 +4,7 @@
 //! Multi-window OS manager owning all active detached [`SecondaryWindowSurface`] instances and
 //! routing `winit` events by `WindowId` without coupling callers to per-window GPU plumbing.
 
-use super::surface::SecondaryWindowSurface;
+use super::surface::{SecondaryWindowAction, SecondaryWindowFrameCtx, SecondaryWindowSurface};
 use irisui_core::Theme;
 use irisui_widgets::UiScope;
 use irisui_winit::{SecondaryWindowCommand, SecondaryWindowId, SecondaryWindowSpec};
@@ -198,12 +198,28 @@ impl SecondaryWindowManager {
         }
     }
 
-    /// Updates theme on all open secondary OS windows and marks them for redraw.
+    /// Updates theme on all open secondary OS windows when changed and marks them for redraw.
     pub fn set_theme(&mut self, theme: &Theme) {
         for win in self.windows.values_mut() {
-            win.theme = *theme;
+            if win.theme != *theme {
+                win.theme = *theme;
+                win.needs_redraw = true;
+                win.window.request_redraw();
+            }
+        }
+    }
+
+    /// Marks one specific open secondary window dirty for repaint.
+    pub fn mark_dirty(&mut self, id: SecondaryWindowId) {
+        if let Some(win) = self.windows.get_mut(&id) {
             win.needs_redraw = true;
-            win.window.request_redraw();
+        }
+    }
+
+    /// Marks every open secondary window dirty.
+    pub fn mark_all_dirty(&mut self) {
+        for win in self.windows.values_mut() {
+            win.needs_redraw = true;
         }
     }
 
@@ -213,13 +229,6 @@ impl SecondaryWindowManager {
             if win.needs_redraw {
                 win.window.request_redraw();
             }
-        }
-    }
-
-    /// Marks every open secondary window dirty so live progress bars/telemetry keep repainting.
-    pub fn mark_all_dirty(&mut self) {
-        for win in self.windows.values_mut() {
-            win.needs_redraw = true;
         }
     }
 
@@ -242,7 +251,6 @@ impl SecondaryWindowManager {
         } else if matches!(event, WindowEvent::RedrawRequested) {
             SecondaryWindowDispatch::RedrawRequested(id)
         } else {
-            let _ = outcome.dispatch;
             if outcome.needs_redraw {
                 win.window.request_redraw();
             }
@@ -251,18 +259,19 @@ impl SecondaryWindowManager {
     }
 
     /// Rebuilds and presents one frame for secondary window `id` via `build_fn`.
+    /// Returns any [`SecondaryWindowAction`] requested by the consumer.
     pub fn render_window<F>(
         &mut self,
         id: SecondaryWindowId,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         build_fn: F,
-    ) -> Result<(), String>
+    ) -> Result<SecondaryWindowAction, String>
     where
-        F: FnOnce(&mut UiScope<'_>, irisui_core::Size),
+        F: FnOnce(&mut UiScope<'_>, &mut SecondaryWindowFrameCtx),
     {
         let Some(win) = self.windows.get_mut(&id) else {
-            return Ok(());
+            return Ok(SecondaryWindowAction::None);
         };
         win.render_frame(device, queue, build_fn)
     }

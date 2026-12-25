@@ -1,25 +1,133 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Per-window GPU surface, retained [`UiTree`], and [`IrisSurfaceHost`] backing one detached OS
-//! window. Shares the host application's single `wgpu::Device` and `wgpu::Queue`.
+//! Per-window GPU surface, empty retained [`UiTree`], and optional frameless OS chrome host
+//! backing one detached window while sharing the host application's single `wgpu::Device`/`Queue`.
+//!
+//! Zero built-in headers, buttons, or widget chrome are injected: applications render their entire
+//! custom titlebar and content declaratively inside the blank flex-column root [`UiScope`].
 
-use irisui_core::{IrisSurfaceFrameFlags, Rect, Size, SurfaceRefreshMode, Theme, UiTree};
+use irisui_core::{IrisSurfaceFrameFlags, Point, Rect, Size, SurfaceRefreshMode, Theme, UiTree};
 use irisui_text::TextSystem;
 use irisui_wgpu::{IrisSurfaceHost, IrisSurfaceRenderParams};
 use irisui_widgets::UiScope;
 use irisui_winit::{
-    SecondaryWindowEventOutcome, SecondaryWindowId, SecondaryWindowSpec, WinitState,
-    dispatch_secondary_window_event, widget_cursor_to_winit,
+    FramelessWindowHost, SecondaryWindowEventOutcome, SecondaryWindowId, SecondaryWindowSpec,
+    WindowChromeMode, WindowDragHost, WinitState, dispatch_secondary_window_event,
+    widget_cursor_to_winit,
 };
 use std::sync::Arc;
 use winit::event::WindowEvent;
 use winit::window::{Fullscreen, Window};
 
-/// Independent OS window paired with its own `wgpu::Surface`, [`UiTree`], and [`IrisSurfaceHost`].
+/// Live per-frame context exposed to the consumer building a detached window's custom UI tree.
+#[derive(Debug, Clone)]
+pub struct SecondaryWindowFrameCtx {
+    /// Current logical viewport size `(width, height)` in UI points.
+    pub logical_size: Size,
+    /// Active HiDPI display scale factor applied to this OS window.
+    pub zoom_factor: f32,
+    /// Latest logical pointer position inside this window.
+    pub cursor_pos: Point,
+    /// Current caret blink visibility flag sampled from the window text system.
+    pub blink_caret: bool,
+    /// Whether this OS window is currently maximized.
+    pub is_maximized: bool,
+    /// Whether this OS window is currently in borderless fullscreen mode.
+    pub is_fullscreen: bool,
+    /// Whether this window uses application-drawn frameless chrome (`decorations = false`).
+    pub is_frameless: bool,
+    /// Optional draggable titlebar region (logical coordinates) used by `CustomFrameless` mode.
+    drag_region: Option<Rect>,
+    /// Optional window control request emitted declaratively during tree build.
+    window_action: SecondaryWindowAction,
+}
+
+/// Optional OS window lifecycle action requested declaratively inside a secondary window frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SecondaryWindowAction {
+    /// No window control action requested.
+    #[default]
+    None,
+    /// Minimizes the detached OS window.
+    Minimize,
+    /// Toggles maximized/restored state on the detached OS window.
+    ToggleMaximize,
+    /// Toggles borderless fullscreen mode on the detached OS window.
+    ToggleFullscreen,
+    /// Requests closing the detached OS window (never exits the main application).
+    Close,
+}
+
+impl SecondaryWindowFrameCtx {
+    /// Creates a frame context for a detached window pass (also usable in headless layout tests).
+    #[must_use]
+    pub const fn new(
+        logical_size: Size,
+        zoom_factor: f32,
+        cursor_pos: Point,
+        is_frameless: bool,
+    ) -> Self {
+        Self {
+            logical_size,
+            zoom_factor,
+            cursor_pos,
+            blink_caret: true,
+            is_maximized: false,
+            is_fullscreen: false,
+            is_frameless,
+            drag_region: None,
+            window_action: SecondaryWindowAction::None,
+        }
+    }
+
+    /// Registers the interactive titlebar drag rectangle (excluding control buttons) so left-click
+    /// drags move the frameless OS window across monitors and double-clicks toggle maximize.
+    pub fn set_drag_region(&mut self, rect: Option<Rect>) {
+        self.drag_region = rect;
+    }
+
+    /// Returns the registered drag region for this frame, if any.
+    #[must_use]
+    pub const fn drag_region(&self) -> Option<Rect> {
+        self.drag_region
+    }
+
+    /// Requests minimizing this OS window after the frame builds.
+    pub fn request_minimize(&mut self) {
+        self.window_action = SecondaryWindowAction::Minimize;
+    }
+
+    /// Requests toggling maximized state on this OS window after the frame builds.
+    pub fn request_toggle_maximize(&mut self) {
+        self.window_action = SecondaryWindowAction::ToggleMaximize;
+    }
+
+    /// Requests toggling borderless fullscreen mode on this OS window after the frame builds.
+    pub fn request_toggle_fullscreen(&mut self) {
+        self.window_action = SecondaryWindowAction::ToggleFullscreen;
+    }
+
+    /// Requests closing this OS window without exiting the main application.
+    pub fn request_close(&mut self) {
+        self.window_action = SecondaryWindowAction::Close;
+    }
+
+    /// Takes the pending window action requested during this frame build.
+    pub const fn take_window_action(&mut self) -> SecondaryWindowAction {
+        let action = self.window_action;
+        self.window_action = SecondaryWindowAction::None;
+        action
+    }
+}
+
+/// Independent OS window paired with its own `wgpu::Surface`, blank [`UiTree`], and
+/// [`IrisSurfaceHost`], plus optional frameless drag and 8-way resize hosts.
 pub struct SecondaryWindowSurface {
     /// Application-assigned stable window handle.
     pub id: SecondaryWindowId,
+    /// Selected chrome mode (`CustomFrameless` by default, or opt-in `NativeOs`).
+    pub chrome: WindowChromeMode,
     /// Native platform OS window instance.
     pub window: Arc<Window>,
     /// Dedicated swapchain surface sharing the host `wgpu::Device`.
@@ -34,7 +142,13 @@ pub struct SecondaryWindowSurface {
     pub text_system: TextSystem,
     /// Input, pointer, HiDPI scale, and modifier state for this OS window.
     pub winit_state: WinitState,
-    /// Active color/typography theme applied to root layout and clear pass.
+    /// 8-directional edge resize host active only in [`WindowChromeMode::CustomFrameless`].
+    frameless_host: FramelessWindowHost,
+    /// Titlebar drag / double-click maximize host active only in [`WindowChromeMode::CustomFrameless`].
+    drag_host: WindowDragHost,
+    /// Last custom titlebar drag rectangle registered by the consumer during rendering.
+    drag_region: Option<Rect>,
+    /// Active color/typography theme applied to root background and clear pass.
     pub theme: Theme,
     /// Whether this window should be re-rendered on the next redraw cycle.
     pub needs_redraw: bool,
@@ -63,8 +177,17 @@ impl SecondaryWindowSurface {
         let mut ui_host = IrisSurfaceHost::new(device, config.format);
         ui_host.set_surface_cache_enabled(false);
 
+        let is_frameless = matches!(spec.chrome, WindowChromeMode::CustomFrameless);
+        let frameless_host = FramelessWindowHost::new()
+            .with_enabled(is_frameless)
+            .with_scale_factor(scale);
+        let drag_host = WindowDragHost::new()
+            .with_enabled(is_frameless)
+            .with_scale_factor(scale);
+
         Self {
             id: spec.id,
+            chrome: spec.chrome,
             window,
             surface,
             config,
@@ -72,6 +195,9 @@ impl SecondaryWindowSurface {
             tree,
             text_system: TextSystem::new(),
             winit_state: WinitState::new(scale),
+            frameless_host,
+            drag_host,
+            drag_region: None,
             theme,
             needs_redraw: true,
         }
@@ -85,6 +211,11 @@ impl SecondaryWindowSurface {
     /// Requests keyboard/window focus on this OS window.
     pub fn focus(&self) {
         self.window.focus_window();
+    }
+
+    /// Minimizes this OS window.
+    pub fn minimize(&self) {
+        self.window.set_minimized(true);
     }
 
     /// Toggles maximized state on this OS window.
@@ -113,17 +244,60 @@ impl SecondaryWindowSurface {
         self.needs_redraw = true;
     }
 
-    /// Dispatches a platform [`WindowEvent`] against this window's [`UiTree`] and [`WinitState`].
+    /// Dispatches a platform [`WindowEvent`] against frameless chrome hosts (when enabled),
+    /// [`UiTree`], and [`WinitState`].
     pub fn handle_event(
         &mut self,
         device: &wgpu::Device,
         event: &WindowEvent,
     ) -> SecondaryWindowEventOutcome {
+        let logical_size = self.logical_size();
+        let is_frameless = matches!(self.chrome, WindowChromeMode::CustomFrameless)
+            && self.window.fullscreen().is_none();
+        self.frameless_host.enabled = is_frameless;
+        self.drag_host.enabled = is_frameless;
+
+        if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+            self.frameless_host.set_scale_factor(*scale_factor);
+            self.drag_host.set_scale_factor(*scale_factor);
+        }
+
+        if is_frameless {
+            let mut win_ref = Arc::clone(&self.window);
+            if self
+                .frameless_host
+                .handle_window_event(&mut win_ref, event, logical_size)
+            {
+                return SecondaryWindowEventOutcome {
+                    dispatch: irisui_core::dispatch::DispatchResult::ignored(),
+                    close_requested: false,
+                    resized: None,
+                    scale_factor_changed: None,
+                    needs_redraw: false,
+                };
+            }
+            let drag_rect = self.drag_region.unwrap_or_default();
+            if self
+                .drag_host
+                .handle_window_event(&mut win_ref, event, drag_rect)
+            {
+                return SecondaryWindowEventOutcome {
+                    dispatch: irisui_core::dispatch::DispatchResult::ignored(),
+                    close_requested: false,
+                    resized: None,
+                    scale_factor_changed: None,
+                    needs_redraw: true,
+                };
+            }
+        }
+
         let outcome = dispatch_secondary_window_event(&mut self.tree, &mut self.winit_state, event);
         if let Some((w, h)) = outcome.resized {
             self.resize(device, w, h);
         }
-        if let Some(cursor) = outcome.dispatch.cursor {
+        if let Some(cursor) = outcome.dispatch.cursor
+            && !self.frameless_host.is_hovering_border()
+        {
             self.window.set_cursor(widget_cursor_to_winit(cursor));
         }
         if outcome.needs_redraw {
@@ -142,19 +316,19 @@ impl SecondaryWindowSurface {
         )
     }
 
-    /// Rebuilds the secondary window's [`UiTree`] declaratively via `build_fn` and presents one
-    /// frame onto its independent swapchain surface.
+    /// Rebuilds this window's blank flex-column [`UiTree`] via `build_fn` and presents one frame
+    /// onto its swapchain. Returns any OS window control action requested by the consumer.
     pub fn render_frame<F>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         build_fn: F,
-    ) -> Result<(), String>
+    ) -> Result<SecondaryWindowAction, String>
     where
-        F: FnOnce(&mut UiScope<'_>, Size),
+        F: FnOnce(&mut UiScope<'_>, &mut SecondaryWindowFrameCtx),
     {
         if self.config.width == 0 || self.config.height == 0 {
-            return Ok(());
+            return Ok(SecondaryWindowAction::None);
         }
         let scale = self.window.scale_factor().max(0.25) as f32;
         let logical = self.logical_size();
@@ -166,14 +340,35 @@ impl SecondaryWindowSurface {
             }
             None => match self.tree.create_root() {
                 Ok(r) => r,
-                Err(_) => return Ok(()),
+                Err(_) => return Ok(SecondaryWindowAction::None),
             },
+        };
+        if let Some(root_node) = self.tree.get_mut(root) {
+            root_node.style = irisui_core::Style::new()
+                .flex_col()
+                .width(logical.width)
+                .height(logical.height)
+                .background(self.theme.panel_bg);
+        }
+
+        let mut frame_ctx = SecondaryWindowFrameCtx {
+            logical_size: logical,
+            zoom_factor: scale,
+            cursor_pos: self.winit_state.cursor_pos().unwrap_or_default(),
+            blink_caret: true,
+            is_maximized: self.window.is_maximized(),
+            is_fullscreen: self.window.fullscreen().is_some(),
+            is_frameless: matches!(self.chrome, WindowChromeMode::CustomFrameless),
+            drag_region: self.drag_region,
+            window_action: SecondaryWindowAction::None,
         };
         {
             let mut scope = UiScope::new(&mut self.tree, root);
-            build_fn(&mut scope, logical);
+            build_fn(&mut scope, &mut frame_ctx);
             scope.finish_layout(Rect::new(0.0, 0.0, logical.width, logical.height));
         }
+        self.drag_region = frame_ctx.drag_region;
+        self.drag_host.set_drag_rect(frame_ctx.drag_region);
 
         let hovered_tag = self
             .tree
@@ -202,7 +397,7 @@ impl SecondaryWindowSurface {
             | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(device, &self.config);
-                return Ok(());
+                return Ok(frame_ctx.take_window_action());
             }
             other => {
                 return Err(format!(
@@ -216,7 +411,7 @@ impl SecondaryWindowSurface {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("IrisSecondaryWindowEncoder"),
         });
-        let bg = self.theme.panel_bg;
+        let bg = self.theme.panel_bg.to_linear();
         {
             let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("IrisSecondaryWindowClear"),
@@ -257,6 +452,14 @@ impl SecondaryWindowSurface {
         queue.submit(std::iter::once(encoder.finish()));
         queue.present(output);
         self.needs_redraw = false;
-        Ok(())
+
+        let action = frame_ctx.take_window_action();
+        match action {
+            SecondaryWindowAction::Minimize => self.minimize(),
+            SecondaryWindowAction::ToggleMaximize => self.toggle_maximize(),
+            SecondaryWindowAction::ToggleFullscreen => self.toggle_fullscreen(),
+            SecondaryWindowAction::None | SecondaryWindowAction::Close => {}
+        }
+        Ok(action)
     }
 }

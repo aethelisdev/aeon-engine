@@ -67,8 +67,9 @@ pub use lifecycle::{
     route_event_invalidation, route_event_invalidation_with_fallback,
 };
 pub use secondary_windows::{
-    SecondaryWindowDispatch, SecondaryWindowGpuHandles, SecondaryWindowManager,
-    SecondaryWindowSurface,
+    DOCK_FLOATING_WINDOW_ID_BASE, DetachedDockSync, SecondaryWindowAction, SecondaryWindowDispatch,
+    SecondaryWindowFrameCtx, SecondaryWindowGpuHandles, SecondaryWindowManager,
+    SecondaryWindowSurface, dock_floating_window_id, parse_dock_floating_window_id,
 };
 pub use workbench::{
     HoverTargetResolution, PointerState, UiDumpFilter, UiInspectionSummary, UiNodeDump, UiTreeDump,
