@@ -128,13 +128,23 @@ fn resolve_override_component(asset: &ae_ui::reactive::UiTemplateAsset, comp_idx
         .map_or("UiText", String::as_str)
 }
 
+fn parse_finite_float_prop(s: &str) -> Option<UiPropertyValue> {
+    s.parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(UiPropertyValue::Float)
+}
+
 fn parse_override_value(raw: &str) -> UiPropertyValue {
     match raw.trim() {
         "true" => UiPropertyValue::Bool(true),
         "false" => UiPropertyValue::Bool(false),
-        s if s.parse::<i64>().is_ok() => UiPropertyValue::Int(s.parse().unwrap_or(0)),
-        s if s.parse::<f32>().is_ok() => UiPropertyValue::Float(s.parse().unwrap_or(0.0)),
-        s => UiPropertyValue::Text(s.to_owned()),
+        s => s
+            .parse::<i64>()
+            .ok()
+            .map(UiPropertyValue::Int)
+            .or_else(|| parse_finite_float_prop(s))
+            .unwrap_or_else(|| UiPropertyValue::Text(s.to_owned())),
     }
 }
 

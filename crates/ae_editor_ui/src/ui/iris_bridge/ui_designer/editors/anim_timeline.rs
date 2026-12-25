@@ -440,7 +440,7 @@ fn emit_key_pill(
             editor.selected_key_idx = Some(idx);
             editor.set_selected_key_time(time_sec + d.x * 0.005);
             action_bus.emit(EngineUiAction::UiDesigner(
-                UiDesignerHostAction::ApplyAnimPreview,
+                UiDesignerHostAction::ScrubAnimPreview,
             ));
             notifier.tag_redraw(PanelId::UiDesigner);
         });
