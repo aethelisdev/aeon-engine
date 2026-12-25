@@ -241,6 +241,13 @@ impl Command {
                     Property::Parent(old_parent, _) => {
                         apply_parent_state(world, *entity, *old_parent);
                     }
+                    Property::ComponentPresence {
+                        type_name,
+                        old_data,
+                        ..
+                    } => {
+                        apply_component_presence(world, registry, *entity, type_name, old_data);
+                    }
                     Property::Color(old, _) => {
                         let _ = world.insert(*entity, (*old, ae_plugin_api::VisualDirty));
                     }
@@ -320,6 +327,13 @@ impl Command {
                     Property::Parent(_, new_parent) => {
                         apply_parent_state(world, *entity, *new_parent);
                     }
+                    Property::ComponentPresence {
+                        type_name,
+                        new_data,
+                        ..
+                    } => {
+                        apply_component_presence(world, registry, *entity, type_name, new_data);
+                    }
                     Property::Color(_, new) => {
                         let _ = world.insert(*entity, (*new, ae_plugin_api::VisualDirty));
                     }
@@ -377,6 +391,27 @@ fn apply_parent_state(
     }
 }
 
+fn apply_component_presence(
+    world: &mut ae_ecs::World,
+    registry: &ComponentRegistry,
+    entity: ae_ecs::Entity,
+    type_name: &str,
+    data: &Option<Vec<u8>>,
+) {
+    let Some(handler) = registry.get_by_name(type_name) else {
+        return;
+    };
+    if let Some(bytes) = data {
+        let _ = handler.apply(world, entity, bytes);
+    } else {
+        let _ = handler.remove_component(world, entity);
+    }
+    let _ = world.insert(
+        entity,
+        (ae_plugin_api::TransformDirty, ae_plugin_api::VisualDirty),
+    );
+}
+
 /// Trackable entity property for single-field undo/redo.
 ///
 /// Each variant stores `(old_value, new_value)` to enable bidirectional
@@ -397,6 +432,12 @@ pub enum Property {
     Hidden(bool, bool),
     /// Updates hierarchy parenting (`old_parent`, `new_parent`).
     Parent(Option<ae_ecs::Entity>, Option<ae_ecs::Entity>),
+    /// Adds or removes a registered component (`old_data`, `new_data`).
+    ComponentPresence {
+        type_name: String,
+        old_data: Option<Vec<u8>>,
+        new_data: Option<Vec<u8>>,
+    },
     Light(Light, Light),
     Color(Color, Color),
 }
