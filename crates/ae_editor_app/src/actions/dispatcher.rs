@@ -4,14 +4,11 @@
 //! UI-action dispatcher wiring [`EngineUiAction`] onto [`ae_scene`], [`ae_editor`],
 //! [`ae_camera`], [`ae_assets`], and OS dialog handlers.
 
-use super::{
-    animator, asset_import, dialogs, physics_2d, scene_io, scripting, spawning, ui_designer,
-};
+use super::{animator, dialogs, physics_2d, scripting, spawning, ui_designer};
 use crate::session::EditorSession;
 use ae_core::modules::EngineMode;
 use ae_editor_ui::ui::{EngineUiAction, PanelId};
 use ae_scene::components as scene_comp;
-use std::path::Path;
 
 fn push_property_undo<F>(
     editor: &mut ae_editor::editor_state::EditorState,
@@ -162,22 +159,6 @@ fn resume_paused_game(engine: &mut EditorSession) {
         engine.set_cursor_grab(true);
     }
     engine.core.input.clear_mouse_delta();
-}
-
-fn run_asset_file_op<T, E: std::fmt::Display>(
-    engine: &mut EditorSession,
-    label: &str,
-    refresh_path: Option<&Path>,
-    res: Result<T, E>,
-) {
-    if let Err(err) = res {
-        log::warn!("{label} failed: {err}");
-        engine
-            .ui
-            .set_status_message(format!("{label}: {err}"), irisui::prelude::Color::RED);
-        return;
-    }
-    engine.ui.refresh_asset_browser(refresh_path);
 }
 
 /// Executes a batch of [`EngineUiAction`] commands against `engine`.
@@ -663,83 +644,27 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             (false, true)
         }
 
-        // --- SCENE, PREFAB & ASSET BROWSER I/O ACTIONS ---
-        EngineUiAction::OpenModelDialog => {
-            asset_import::handle_open_model_dialog(engine);
-            (false, false)
+        EngineUiAction::OpenModelDialog
+        | EngineUiAction::ImportDroppedFiles { .. }
+        | EngineUiAction::OpenLoadPrefabDialog
+        | EngineUiAction::OpenSaveSceneDialog
+        | EngineUiAction::SaveScene
+        | EngineUiAction::OpenLoadSceneDialog
+        | EngineUiAction::LoadScene
+        | EngineUiAction::SaveSceneToPath(_)
+        | EngineUiAction::LoadSceneFromPath(_)
+        | EngineUiAction::SaveEntityAsPrefab(_, _)
+        | EngineUiAction::InstantiatePrefab(_)
+        | EngineUiAction::Exit
+        | EngineUiAction::DeleteAssetOrFolder(_)
+        | EngineUiAction::CreateSubfolder { .. }
+        | EngineUiAction::RenameAssetOrFolder { .. }
+        | EngineUiAction::CreateScriptAsset { .. }
+        | EngineUiAction::CreateScriptDataAsset { .. }
+        | EngineUiAction::EvalScriptWatch { .. } => {
+            super::io_dispatch::try_dispatch_io_action(engine, action).unwrap_or((false, false))
         }
-        EngineUiAction::ImportDroppedFiles { paths, target } => {
-            asset_import::handle_import_dropped_files(engine, paths, target);
-            (true, true)
-        }
-        EngineUiAction::OpenLoadPrefabDialog => {
-            scene_io::handle_open_load_prefab_dialog(engine);
-            (false, false)
-        }
-        EngineUiAction::OpenSaveSceneDialog | EngineUiAction::SaveScene => {
-            scene_io::handle_open_save_scene_dialog(engine);
-            (false, false)
-        }
-        EngineUiAction::OpenLoadSceneDialog | EngineUiAction::LoadScene => {
-            scene_io::handle_open_load_scene_dialog(engine);
-            (false, false)
-        }
-        EngineUiAction::SaveSceneToPath(path) => {
-            scene_io::handle_save_scene_to_path(engine, path);
-            (false, true)
-        }
-        EngineUiAction::LoadSceneFromPath(path) => {
-            scene_io::handle_load_scene_from_path(engine, path);
-            (true, true)
-        }
-        EngineUiAction::SaveEntityAsPrefab(ent, path) => {
-            scene_io::handle_save_entity_as_prefab(engine, ent, path);
-            (false, false)
-        }
-        EngineUiAction::InstantiatePrefab(path) => {
-            scene_io::handle_instantiate_prefab(engine, path);
-            (true, true)
-        }
-        EngineUiAction::Exit => {
-            engine.editor.should_exit = true;
-            (false, false)
-        }
-        EngineUiAction::DeleteAssetOrFolder(path) => {
-            let res = ae_assets::file_ops::delete_asset_or_folder(&path);
-            run_asset_file_op(engine, "Delete asset", Some(path.as_path()), res);
-            (false, true)
-        }
-        EngineUiAction::CreateSubfolder { parent, name } => {
-            let res = ae_assets::file_ops::create_subfolder(&parent, &name);
-            run_asset_file_op(engine, "Create subfolder", None, res);
-            (false, true)
-        }
-        EngineUiAction::RenameAssetOrFolder { target, new_name } => {
-            let res = ae_assets::file_ops::rename_asset_or_folder(&target, &new_name);
-            run_asset_file_op(engine, "Rename asset", None, res);
-            (false, true)
-        }
-        EngineUiAction::CreateScriptAsset {
-            folder,
-            language,
-            name,
-        } => {
-            scripting::handle_create_script_asset(engine, &folder, language, &name);
-            (false, true)
-        }
-        EngineUiAction::CreateScriptDataAsset { folder, name } => {
-            let res = ae_assets::file_ops::create_script_data_asset(&folder, &name);
-            run_asset_file_op(engine, "Create .aedata", None, res);
-            (false, true)
-        }
-        EngineUiAction::EvalScriptWatch {
-            entity,
-            attachment_id,
-            expression,
-        } => {
-            scripting::handle_eval_script_watch(engine, entity, attachment_id, &expression);
-            (true, true)
-        }
+        // --- SUBSYSTEM ACTIONS ---
         EngineUiAction::ScriptInspector(script_action) => {
             scripting::handle_script_inspector_action(engine, script_action)
         }
