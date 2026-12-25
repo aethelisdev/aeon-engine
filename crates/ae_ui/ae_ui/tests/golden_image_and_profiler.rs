@@ -163,8 +163,73 @@ fn test_ssim_timestamp_math_and_quality_budget_warnings() {
 }
 
 #[test]
+fn test_real_prepare_and_render_emits_budget_warnings() {
+    let Some(gpu) = try_create_headless_gpu() else {
+        let msg = "SKIPPED test_real_prepare_and_render_emits_budget_warnings: no headless wgpu adapter available";
+        if std::env::var("REQUIRE_GPU_GOLDEN").is_ok_and(|v| v == "1") {
+            panic!("{msg}");
+        }
+        log::warn!("{msg}");
+        return;
+    };
+    let mut renderer = UnifiedUiRenderer::new(&gpu.device, &gpu.queue);
+    let target = OffscreenTarget::new(&gpu.device, 128, 96);
+
+    // Build an intentionally fragmented Low-tier frame wrapping each quad in a distinct
+    // rectangular scissor clip so batch coalescing cannot merge across scissor boundaries
+    // (Low tier max_draw_calls = 24).
+    let mut stream = ResolvedUiDrawStream::default();
+    for i in 0..32_u32 {
+        let x = ((i % 8) as f32) * 14.0;
+        let y = ((i / 8) as f32) * 14.0;
+        let bounds = UiRect::new(x, y, x + 12.0, y + 12.0);
+        stream.items.push(ResolvedUiDrawItem::PushClip {
+            node_bits: u64::from(i) * 2 + 1,
+            clip: ResolvedUiClipRect {
+                rect: bounds,
+                corner_radius: 0.0,
+                shape: UiMaskShape::Rect,
+            },
+        });
+        stream
+            .items
+            .push(quad(bounds, [0.2, 0.5, 0.9, 1.0], 0.0, 0.0));
+        stream.items.push(ResolvedUiDrawItem::PopClip);
+    }
+
+    let _ = render_scene_rgba8(
+        &gpu,
+        &mut renderer,
+        &target,
+        vec![UiFrameCanvasPacket {
+            stream,
+            projection: UiCanvasProjection::ScreenSpaceOverlay {
+                logical_size: [128.0, 96.0],
+            },
+        }],
+        UiQualityTier::Low,
+    );
+    let report = renderer.last_plan().report;
+    let warnings = renderer.last_budget_warnings();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.kind == UiBudgetWarningKind::DrawCallExceeded),
+        "expected real prepare_and_render Low-tier frame to emit DrawCallExceeded (batch_count={}, slices={}, culled={}), got: {warnings:?}",
+        report.batch_count,
+        report.pass_slice_count,
+        report.culled_empty_clip_items
+    );
+}
+
+#[test]
 fn test_headless_wgpu_golden_image_core_primitives_matrix() {
     let Some(gpu) = try_create_headless_gpu() else {
+        let msg = "SKIPPED test_headless_wgpu_golden_image_core_primitives_matrix: no headless wgpu adapter available";
+        if std::env::var("REQUIRE_GPU_GOLDEN").is_ok_and(|v| v == "1") {
+            panic!("{msg}");
+        }
+        log::warn!("{msg}");
         return;
     };
     let mut renderer = UnifiedUiRenderer::new(&gpu.device, &gpu.queue);
@@ -396,9 +461,11 @@ fn test_headless_wgpu_golden_image_core_primitives_matrix() {
     if profiler.is_supported() {
         let elapsed = profiler.last_elapsed_ms();
         assert!(
-            elapsed.is_finite() && elapsed >= 0.0,
-            "unexpected GPU profiler elapsed ms: {elapsed}"
+            elapsed.is_finite() && elapsed > 0.0,
+            "expected positive GPU profiler elapsed ms on supported adapter, got: {elapsed}"
         );
+    } else {
+        log::warn!("SKIPPED GPU timestamp assertion: adapter does not expose timestamp queries");
     }
 
     let golden_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
