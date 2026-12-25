@@ -110,7 +110,7 @@ impl UiOpenTypeFeatureSet {
 }
 
 /// Inline widget placeholder reserved inside a shaped text run.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct InlineWidgetSpan {
     /// Logical widget identifier bound by host composition.
     pub widget_id: String,
@@ -230,7 +230,7 @@ pub fn layout_ruby_pair(
 }
 
 /// Primary writing progression mode supporting horizontal and East Asian vertical text columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum UiWritingMode {
     /// Left-to-right lines progressing top-to-bottom.
     #[default]
