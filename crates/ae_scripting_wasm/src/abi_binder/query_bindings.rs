@@ -303,6 +303,7 @@ macro_rules! aeon_query_catalog {
                 (i32, "ae_ui_widget_get_bool", (entity_bits: u64, prop_ptr: i32, prop_len: i32), HostWorldQuery::Ui(HostUiQuery::WidgetGetBool { entity_bits, prop_ptr, prop_len })),
                 (i32, "ae_ui_widget_get_float", (entity_bits: u64, prop_ptr: i32, prop_len: i32, out_ptr: i32), HostWorldQuery::Ui(HostUiQuery::WidgetGetFloat { entity_bits, prop_ptr, prop_len, out_ptr })),
                 (i32, "ae_ui_widget_get_string", (entity_bits: u64, prop_ptr: i32, prop_len: i32, out_ptr: i32, out_cap: i32), HostWorldQuery::Ui(HostUiQuery::WidgetGetString { entity_bits, prop_ptr, prop_len, out_ptr, out_cap })),
+                (i32, "ae_ui_widget_get_color", (entity_bits: u64, prop_ptr: i32, prop_len: i32, out_ptr: i32), HostWorldQuery::Ui(HostUiQuery::WidgetGetColor { entity_bits, prop_ptr, prop_len, out_ptr })),
                 (i32, "ae_ui_theme_get", (out_ptr: i32, out_cap: i32), HostWorldQuery::Ui(HostUiQuery::ThemeGet { out_ptr, out_cap })),
                 (i32, "ae_ui_locale_get", (out_ptr: i32, out_cap: i32), HostWorldQuery::Ui(HostUiQuery::LocaleGet { out_ptr, out_cap })),
             }

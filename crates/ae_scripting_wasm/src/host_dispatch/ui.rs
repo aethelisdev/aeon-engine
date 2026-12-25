@@ -95,6 +95,13 @@ pub enum HostUiQuery {
         out_ptr: i32,
         out_cap: i32,
     },
+    /// Writes `[f32; 4]` RGBA color reflected widget property to `out_ptr` (`1`/`0`/`-2`).
+    WidgetGetColor {
+        entity_bits: u64,
+        prop_ptr: i32,
+        prop_len: i32,
+        out_ptr: i32,
+    },
     /// Writes active UI theme name UTF-8 bytes into `(out_ptr, out_cap)`.
     ThemeGet { out_ptr: i32, out_cap: i32 },
     /// Writes active UI locale UTF-8 bytes into `(out_ptr, out_cap)`.
@@ -776,6 +783,28 @@ pub(super) fn resolve_wasm_ui_query(
             let s = resolve_ui_widget_prop_ref(entity_bits, prop, cache, shadow)
                 .and_then(UiScriptValue::as_str);
             write_guest_str_opt(mem, s, out_ptr, out_cap)
+        }
+        HostUiQuery::WidgetGetColor {
+            entity_bits,
+            prop_ptr,
+            prop_len,
+            out_ptr,
+        } => {
+            if !has_valid_out_bounds(mem, out_ptr, 16) {
+                return HostQueryResult::I32(-2);
+            }
+            let Ok(prop) = read_guest_utf8(mem, prop_ptr, prop_len, MAX_UI_PATH_BYTES) else {
+                return HostQueryResult::I32(-2);
+            };
+            match resolve_ui_widget_prop_ref(entity_bits, prop, cache, shadow)
+                .and_then(UiScriptValue::as_color)
+            {
+                Some(c) => match write_guest_pod(mem, out_ptr, &c) {
+                    Ok(()) => HostQueryResult::I32(1),
+                    Err(_) => HostQueryResult::I32(-2),
+                },
+                None => HostQueryResult::I32(0),
+            }
         }
         HostUiQuery::ThemeGet { out_ptr, out_cap } => {
             let theme = resolve_ui_theme(cache, shadow);

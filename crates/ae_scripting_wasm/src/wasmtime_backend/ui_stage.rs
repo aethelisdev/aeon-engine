@@ -391,7 +391,8 @@ fn prepare_ui_scene_query(
     match query {
         HostUiQuery::WidgetGetBool { .. }
         | HostUiQuery::WidgetGetFloat { .. }
-        | HostUiQuery::WidgetGetString { .. } => {
+        | HostUiQuery::WidgetGetString { .. }
+        | HostUiQuery::WidgetGetColor { .. } => {
             prepare_ui_widget_query(query, guest_mem, staged_bytes, max_path, max_string_bytes)
         }
         HostUiQuery::FlowTop { out_ptr, out_cap } => stage_out_only(
@@ -525,6 +526,28 @@ fn prepare_ui_widget_query(
                 prop_len: a.1,
                 out_ptr: o,
                 out_cap: c,
+            },
+        ),
+        HostUiQuery::WidgetGetColor {
+            entity_bits,
+            prop_ptr,
+            prop_len,
+            out_ptr,
+        } => stage_paths_with_pod_out(
+            guest_mem,
+            staged_bytes,
+            query,
+            StagePathsPodSpec {
+                in_a: (prop_ptr, prop_len),
+                in_b: None,
+                out_pod: Some((out_ptr, 16)),
+                max_path_bytes: max_path,
+            },
+            |a, _, o| HostUiQuery::WidgetGetColor {
+                entity_bits,
+                prop_ptr: a.0,
+                prop_len: a.1,
+                out_ptr: o,
             },
         ),
         other => PreparedQuery {
