@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(spec.min_height, MIN_VALID_EXTENT);
         assert!(spec.resizable && !spec.decorations && !spec.maximized);
         assert_eq!(spec.chrome, WindowChromeMode::CustomFrameless);
-        let native = spec.clone().chrome(WindowChromeMode::NativeOs);
+        let native = spec.chrome(WindowChromeMode::NativeOs);
         assert!(native.decorations);
         assert_eq!(native.chrome, WindowChromeMode::NativeOs);
 
