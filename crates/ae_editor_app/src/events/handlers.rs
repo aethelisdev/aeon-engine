@@ -137,38 +137,8 @@ impl EditorSession {
             winit::event::TouchPhase::Ended => ae_ui::flow::UiTouchPhase::Up,
             winit::event::TouchPhase::Cancelled => ae_ui::flow::UiTouchPhase::Cancel,
         };
-        let (stylus_kind, pressure) = match touch.force {
-            Some(winit::event::Force::Normalized(v)) => {
-                (ae_ui::core::StylusPointerKind::PenTip, v as f32)
-            }
-            Some(winit::event::Force::Calibrated {
-                force,
-                max_possible_force,
-                ..
-            }) if max_possible_force.is_finite() && max_possible_force > 0.0 => (
-                ae_ui::core::StylusPointerKind::PenTip,
-                (force / max_possible_force) as f32,
-            ),
-            _ => (
-                ae_ui::core::StylusPointerKind::Touch,
-                if matches!(
-                    touch.phase,
-                    winit::event::TouchPhase::Started | winit::event::TouchPhase::Moved
-                ) {
-                    1.0
-                } else {
-                    0.0
-                },
-            ),
-        };
         self.runtime_ui_pass
-            .record_stylus(ae_ui::core::StylusInputState::sanitized(
-                stylus_kind,
-                pressure,
-                0.0,
-                0.0,
-                0.0,
-            ));
+            .record_stylus(ae_app::to_stylus_input_state(&touch));
         self.sim
             .ui_runtime
             .interaction
