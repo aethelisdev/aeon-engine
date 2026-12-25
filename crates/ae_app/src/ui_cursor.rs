@@ -101,6 +101,58 @@ pub fn set_custom_cursor(window: &Window, custom_cursor: Option<&CustomCursor>) 
     }
 }
 
+/// Discovers PNG cursor images under `Content/ui/cursors/` in `vfs`, validates RGBA8 dimensions,
+/// builds native [`CustomCursor`] handles via `event_loop`, and inserts them keyed by
+/// `asset_guid_from_virtual_path(path).as_u128() as u64`.
+#[cfg(feature = "rendering")]
+pub fn register_custom_cursors_from_vfs(
+    vfs: &dyn ae_world::VfsProvider,
+    event_loop: &ActiveEventLoop,
+    out: &mut std::collections::HashMap<u64, CustomCursor>,
+) -> usize {
+    let mut loaded = 0usize;
+    for entry in vfs.list_entries() {
+        let lower = entry.to_ascii_lowercase();
+        if !lower.contains("content/ui/cursors/") || !lower.ends_with(".png") {
+            continue;
+        }
+        let Ok(bytes) = vfs.read_bytes(&entry) else {
+            continue;
+        };
+        let Ok(cpu) = ae_renderer::ae_texture::parse_texture_bytes(
+            &bytes,
+            &entry,
+            ae_renderer::ae_texture::ColorSpace::Srgb,
+        ) else {
+            log::warn!("Skipping invalid custom cursor image '{entry}'");
+            continue;
+        };
+        let (Ok(w), Ok(h)) = (u16::try_from(cpu.width), u16::try_from(cpu.height)) else {
+            log::warn!(
+                "Skipping oversized custom cursor '{entry}' ({}x{})",
+                cpu.width,
+                cpu.height
+            );
+            continue;
+        };
+        let data = CustomCursorRgba {
+            width: w,
+            height: h,
+            hotspot_x: 0,
+            hotspot_y: 0,
+            rgba: cpu.bytes,
+        };
+        if let Some(cursor) = build_winit_custom_cursor(event_loop, &data) {
+            let guid = vfs
+                .entry_guid(&entry)
+                .unwrap_or_else(|| ae_world::asset_guid_from_virtual_path(&entry));
+            out.insert(guid.as_u128() as u64, cursor);
+            loaded += 1;
+        }
+    }
+    loaded
+}
+
 /// Resolves and applies `spec` onto `window`, using `custom_cursor` when available for
 /// [`UiCursorShape::Custom`] and falling back cleanly to [`CursorIcon::Default`] otherwise.
 pub fn apply_window_cursor(

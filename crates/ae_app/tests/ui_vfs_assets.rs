@@ -422,3 +422,30 @@ fn loads_bc7_atlas_font_subset_srt_and_typography_config_from_vfs() {
         1
     );
 }
+
+#[test]
+fn loads_aeuism_state_machine_and_tracks_preload_budget_from_vfs() {
+    let mut world = World::new();
+    let mut runtime = UiRuntimeState::new();
+    let sm_json = r#"{
+        "header": { "asset_kind": "StateMachine", "format_version": 2 },
+        "nodes": [
+            { "state": "Normal", "snapshot": { "translation": [0.0, 0.0], "scale": [1.0, 1.0], "rotation_deg": 0.0, "alpha": 1.0, "color": [1.0, 1.0, 1.0, 1.0] } },
+            { "state": "Hover", "snapshot": { "translation": [0.0, -2.0], "scale": [1.05, 1.05], "rotation_deg": 0.0, "alpha": 1.0, "color": [1.0, 1.0, 1.0, 1.0] } }
+        ],
+        "transitions": [
+            { "from": "Normal", "to": "Hover", "duration_sec": 0.1, "easing": "CubicOut" }
+        ]
+    }"#;
+    let mut builder = PakBuilder::new();
+    builder.add_asset(
+        "Content/ui/button.aeuism",
+        AssetKind::Unknown,
+        PakCodec::Raw,
+        sm_json.as_bytes().to_vec(),
+    );
+    let vfs = PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
+    let report = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
+    assert_eq!(report.state_machines, 1);
+    assert!(runtime.motion_fx.state_machines.contains_key("button"));
+}

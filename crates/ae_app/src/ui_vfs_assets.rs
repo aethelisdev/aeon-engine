@@ -133,6 +133,29 @@ pub struct RuntimeUiAssetMeta {
 }
 
 impl RuntimeUiAssetMeta {
+    /// Records preloaded asset GUIDs for `screen_id` and warns if the summed VRAM bytes exceed
+    /// `tier`'s `screen_preload_vram_budget_bytes`.
+    pub fn record_screen_preload_with_budget(
+        &mut self,
+        tier: ae_ui::core::UiQualityTier,
+        screen_id: String,
+        assets: Vec<ae_plugin_api::AssetGuid>,
+    ) {
+        let profile = ae_ui::core::UiQualityProfile::default_for(tier);
+        let existing = self.total_preloaded_bytes();
+        let incoming: u64 = assets
+            .iter()
+            .map(|g| self.vfs_asset_byte_sizes.get(g).copied().unwrap_or(0))
+            .sum();
+        if !profile.fits_preload_budget(existing, incoming) {
+            log::warn!(
+                "UI screen '{screen_id}' preload ({incoming}B + {existing}B) exceeds {tier:?} VRAM budget ({}B)",
+                profile.screen_preload_vram_budget_bytes
+            );
+        }
+        self.preloaded_screens.insert(screen_id, assets);
+    }
+
     /// Returns total summed byte size across all currently preloaded screen asset GUIDs.
     #[must_use]
     pub fn total_preloaded_bytes(&self) -> u64 {
@@ -158,6 +181,7 @@ pub struct UiVfsLoadReport {
     pub locales: usize,
     pub templates: usize,
     pub anim_clips: usize,
+    pub state_machines: usize,
     pub flows: usize,
     pub action_graphs: usize,
     pub bindings: usize,
@@ -244,6 +268,17 @@ pub fn load_runtime_ui_vfs_bundle(
         {
             runtime.anim_clips.insert(clip.name.clone(), clip);
             report.anim_clips += 1;
+        } else if entry.ends_with(".aeuism")
+            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::StateMachine))
+            && let Ok(sm) = ae_ui::reactive::UiStateMachine::from_json_str(&text)
+        {
+            let key = std::path::Path::new(&entry)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("state_machine")
+                .to_owned();
+            runtime.motion_fx.state_machines.insert(key, sm);
+            report.state_machines += 1;
         } else if entry.ends_with(".aeuiflow")
             && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Flow))
             && let Ok(flow) = ae_ui::flow::UiFlowAsset::from_json(&text)

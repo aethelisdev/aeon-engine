@@ -74,6 +74,20 @@ pub fn dispatch_ui_trigger_event(
         .push((entity_bits, label.clone()));
 
     let source_guid = source_entity.and_then(|ent| world.get_copied::<EntityGuid>(ent).ok());
+    if let Some(ent) = source_entity
+        && let Some(next_state) = match trigger {
+            UiActionTrigger::HoverEnter => Some(ae_ui::reactive::UiVisualState::Hover),
+            UiActionTrigger::HoverExit | UiActionTrigger::FocusExit => {
+                Some(ae_ui::reactive::UiVisualState::Normal)
+            }
+            UiActionTrigger::Click => Some(ae_ui::reactive::UiVisualState::Pressed),
+            UiActionTrigger::FocusEnter => Some(ae_ui::reactive::UiVisualState::Focused),
+            _ => None,
+        }
+        && let Some(sm) = runtime.motion_fx.entity_state_machines.get_mut(&ent)
+    {
+        sm.transition_to(next_state, runtime.reduce_motion);
+    }
     let prev_focus = runtime.focus.focused_entity(LocalPlayerId(0));
 
     let events = [UiActionEvent::new(source_guid, trigger)];

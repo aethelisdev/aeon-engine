@@ -59,6 +59,8 @@ pub struct UiRuntimeState {
     pub text_measurer: CosmicTextMeasurer,
     /// Accessibility / preference flag snapping UI timelines and ScreenFlow transitions.
     pub reduce_motion: bool,
+    /// Active UI quality tier enforcing screen preload VRAM budget checks.
+    pub quality_tier: ae_ui::core::UiQualityTier,
     /// Localization QA flag expanding layout/glyph text via pseudo-localization markers.
     pub pseudo_localization: bool,
     /// Queued audio/haptic cues produced by action rules.
@@ -150,6 +152,7 @@ impl UiRuntimeState {
             layout_solver: UiLayoutSolver::new(),
             text_measurer: CosmicTextMeasurer::new(),
             reduce_motion: false,
+            quality_tier: ae_ui::core::UiQualityTier::High,
             pseudo_localization: false,
             feedback_queue: UiFeedbackQueue::default(),
             default_viewport_rect: UiRect::new(0.0, 0.0, 1280.0, 720.0),
@@ -684,7 +687,11 @@ impl UiRuntimeState {
                 UiScreenLifecycleEvent::Activated { screen_id } => (screen_id, true),
                 UiScreenLifecycleEvent::Deactivated { screen_id } => (screen_id, false),
                 UiScreenLifecycleEvent::PreloadRequested { screen_id, assets } => {
-                    self.assets_meta.preloaded_screens.insert(screen_id, assets);
+                    self.assets_meta.record_screen_preload_with_budget(
+                        self.quality_tier,
+                        screen_id,
+                        assets,
+                    );
                     continue;
                 }
                 UiScreenLifecycleEvent::UnloadRequested { screen_id, .. } => {
