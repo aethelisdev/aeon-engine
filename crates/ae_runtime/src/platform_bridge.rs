@@ -246,31 +246,9 @@ pub const fn to_gesture_touch_phase(phase: winit::event::TouchPhase) -> ae_ui::f
 /// When hardware force metadata is present, classifies the contact as
 /// [`ae_ui::core::StylusPointerKind::PenTip`]; otherwise reports `Touch` with full contact
 /// pressure (`1.0` for `Started`/`Moved`, `0.0` for `Ended`/`Cancelled`).
-#[must_use]
-pub fn to_stylus_input_state(touch: &winit::event::Touch) -> ae_ui::core::StylusInputState {
-    use ae_ui::core::{StylusInputState, StylusPointerKind};
-    let (kind, pressure) = match touch.force {
-        Some(winit::event::Force::Normalized(v)) => (StylusPointerKind::PenTip, v as f32),
-        Some(winit::event::Force::Calibrated {
-            force,
-            max_possible_force,
-            ..
-        }) if max_possible_force.is_finite() && max_possible_force > 0.0 => (
-            StylusPointerKind::PenTip,
-            (force / max_possible_force) as f32,
-        ),
-        _ => {
-            let p = match touch.phase {
-                winit::event::TouchPhase::Started | winit::event::TouchPhase::Moved => 1.0,
-                winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => 0.0,
-            };
-            (StylusPointerKind::Touch, p)
-        }
-    };
-    StylusInputState::sanitized(kind, pressure, 0.0, 0.0, 0.0)
-}
-
-pub use ae_app::ui_cursor::{map_ui_cursor_icon, resolve_runtime_cursor_icon};
+pub use ae_app::ui_cursor::{
+    map_ui_cursor_icon, resolve_runtime_cursor_icon, to_stylus_input_state,
+};
 
 #[cfg(test)]
 mod tests {
