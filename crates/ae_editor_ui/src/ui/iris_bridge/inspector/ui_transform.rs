@@ -93,6 +93,22 @@ fn draw_ui_transform_fields(scope: &mut UiScope<'_>, u: &mut UiElement) {
     fields::prop_vec2(scope, "Offset", &mut u.anchored_position, ["X", "Y"], 1.0);
     fields::prop_vec2(scope, "Size", &mut u.size_delta, ["W", "H"], 1.0);
     fields::prop_vec2(scope, "Pivot", &mut u.pivot, ["X", "Y"], 0.05);
+    scope.edit_snapshot(
+        &[u.hit_test_padding[0], u.hit_test_padding[1]],
+        |s, lt| fields::prop_vec2(s, "Hit Pad LT", lt, ["L", "T"], 1.0),
+        |_, next| {
+            u.hit_test_padding[0] = next[0];
+            u.hit_test_padding[1] = next[1];
+        },
+    );
+    scope.edit_snapshot(
+        &[u.hit_test_padding[2], u.hit_test_padding[3]],
+        |s, rb| fields::prop_vec2(s, "Hit Pad RB", rb, ["R", "B"], 1.0),
+        |_, next| {
+            u.hit_test_padding[2] = next[0];
+            u.hit_test_padding[3] = next[1];
+        },
+    );
     fields::prop_i32(scope, "Layer (Z)", &mut u.z_index, -1000..=1000);
     fields::prop_f32(scope, "Alpha (α)", &mut u.alpha, 0.0..=1.0, 0.05);
     fields::prop_bool(scope, "Visible", &mut u.visible);

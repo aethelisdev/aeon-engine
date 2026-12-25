@@ -258,11 +258,11 @@ pub struct UiDesignerPaneWidths {
 impl Default for UiDesignerPaneWidths {
     fn default() -> Self {
         Self {
-            outliner: 212.0,
-            audit: 240.0,
-            prototype: 304.0,
-            diff: 280.0,
-            debugger: 264.0,
+            outliner: 196.0,
+            audit: 224.0,
+            prototype: 260.0,
+            diff: 244.0,
+            debugger: 240.0,
         }
     }
 }

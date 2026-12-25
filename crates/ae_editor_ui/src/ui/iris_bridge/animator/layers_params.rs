@@ -54,7 +54,7 @@ pub fn build_layers_params_sidebar(
         sidebar.container_tagged(
             "AnimatorLeftSidebar",
             Style::new()
-                .width(196.0)
+                .width(250.0)
                 .flex_shrink(0.0)
                 .min_height(0.0)
                 .flex_col()

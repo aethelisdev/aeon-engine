@@ -236,14 +236,14 @@ fn draw_prototype_banner(
         0.0,
     );
     pz.draw_filled_rect_virtual(
-        [24.0, 54.0, 380.0, 76.0],
+        [24.0, 62.0, 380.0, 84.0],
         Color::rgba(0.06, 0.10, 0.16, 0.92),
         Some(Color::rgba(0.32, 0.82, 0.98, 0.75)),
         1.0,
         4.0,
     );
     pz.draw_text_virtual(
-        Point::new(32.0, 60.0),
+        Point::new(32.0, 68.0),
         StackString::<128>::from_args(format_args!(
             "PROTO: {screen_id} | nodes={node_count} | asset={}",
             tpl_guid.map_or(0, |g| g.0)
@@ -293,14 +293,14 @@ fn draw_resolved_variant_badge(
     entry: &ae_uidesign::UiTemplateCatalogEntry,
 ) {
     pz.draw_filled_rect_virtual(
-        [24.0, 26.0, 320.0, 48.0],
+        [24.0, 34.0, 320.0, 56.0],
         Color::rgba(0.06, 0.08, 0.12, 0.86),
         Some(Color::rgba(0.28, 0.62, 0.50, 0.55)),
         1.0,
         4.0,
     );
     pz.draw_text_virtual(
-        Point::new(32.0, 32.0),
+        Point::new(32.0, 40.0),
         format_variant_summary(entry).as_str(),
         10.5,
         Color::rgba(0.62, 0.90, 0.78, 0.95),

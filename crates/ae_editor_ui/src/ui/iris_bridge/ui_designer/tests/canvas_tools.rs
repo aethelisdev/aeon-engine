@@ -658,6 +658,7 @@ fn test_audit_dropdown_fits_card_and_splitters_resize_side_panes() {
     }
 
     // Dragging Audit splitter left by 40px widens audit pane and its dropdown automatically.
+    let initial_audit_width = designer.pane_widths.audit;
     let audit_split_rect = tree
         .iter()
         .find(|(_, n)| n.tag == UI_DESIGNER_TAG_SPLIT_AUDIT)
@@ -683,8 +684,8 @@ fn test_audit_dropdown_fits_card_and_splitters_resize_side_panes() {
         &mut notifier,
     );
     assert!(
-        designer.pane_widths.audit > 270.0,
-        "expected audit width to grow, got {}",
+        designer.pane_widths.audit > initial_audit_width + 30.0,
+        "expected audit width to grow from {initial_audit_width}, got {}",
         designer.pane_widths.audit
     );
     let bp_rect_after = tree

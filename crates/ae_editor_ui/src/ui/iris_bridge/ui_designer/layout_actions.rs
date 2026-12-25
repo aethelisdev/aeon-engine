@@ -175,14 +175,14 @@ fn emit_pivot_keep_rect(new_pivot: [f32; 2], ctx: &mut LayoutActionCtx<'_>) {
 fn emit_strip_controls(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
     layout_btn(
         tb,
-        "A→C",
+        "→Corners",
         super::tags::UI_DESIGNER_TAG_ANCHORS_TO_CORNERS,
         "Convert anchors to corner offsets without moving bounds",
         || emit_anchor_conversion(false, ctx),
     );
     layout_btn(
         tb,
-        "C→A",
+        "→Anchors",
         super::tags::UI_DESIGNER_TAG_CORNERS_TO_ANCHORS,
         "Convert corner offsets to normalized anchors without moving bounds",
         || emit_anchor_conversion(true, ctx),
@@ -196,21 +196,21 @@ fn emit_strip_controls(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
 fn emit_pivot_buttons(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
     layout_btn(
         tb,
-        "P↖",
+        "P:TL",
         super::tags::UI_DESIGNER_TAG_PIVOT_TL,
         "Set pivot to top-left keeping visual rect",
         || emit_pivot_keep_rect([0.0, 0.0], ctx),
     );
     layout_btn(
         tb,
-        "P•",
+        "P:C",
         super::tags::UI_DESIGNER_TAG_PIVOT_CENTER,
         "Set pivot to center keeping visual rect",
         || emit_pivot_keep_rect([0.5, 0.5], ctx),
     );
     layout_btn(
         tb,
-        "P↘",
+        "P:BR",
         super::tags::UI_DESIGNER_TAG_PIVOT_BR,
         "Set pivot to bottom-right keeping visual rect",
         || emit_pivot_keep_rect([1.0, 1.0], ctx),
@@ -220,56 +220,56 @@ fn emit_pivot_buttons(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
 fn emit_align_buttons(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
     layout_btn(
         tb,
-        "L",
+        "Left",
         super::tags::UI_DESIGNER_TAG_ALIGN_LEFT,
         "Align left edges",
         || emit_align(UiAlignOp::Left, ctx),
     );
     layout_btn(
         tb,
-        "CH",
+        "Ctr H",
         super::tags::UI_DESIGNER_TAG_ALIGN_CENTER_H,
         "Align horizontal centers",
         || emit_align(UiAlignOp::CenterH, ctx),
     );
     layout_btn(
         tb,
-        "R",
+        "Right",
         super::tags::UI_DESIGNER_TAG_ALIGN_RIGHT,
         "Align right edges",
         || emit_align(UiAlignOp::Right, ctx),
     );
     layout_btn(
         tb,
-        "T",
+        "Top",
         super::tags::UI_DESIGNER_TAG_ALIGN_TOP,
         "Align top edges",
         || emit_align(UiAlignOp::Top, ctx),
     );
     layout_btn(
         tb,
-        "CV",
+        "Ctr V",
         super::tags::UI_DESIGNER_TAG_ALIGN_CENTER_V,
         "Align vertical centers",
         || emit_align(UiAlignOp::CenterV, ctx),
     );
     layout_btn(
         tb,
-        "B",
+        "Bot",
         super::tags::UI_DESIGNER_TAG_ALIGN_BOTTOM,
         "Align bottom edges",
         || emit_align(UiAlignOp::Bottom, ctx),
     );
     layout_btn(
         tb,
-        "DH",
+        "Dist H",
         super::tags::UI_DESIGNER_TAG_DIST_HORIZONTAL,
         "Distribute horizontally (3+ selected)",
         || emit_distribute(UiDistributeOp::Horizontal, ctx),
     );
     layout_btn(
         tb,
-        "DV",
+        "Dist V",
         super::tags::UI_DESIGNER_TAG_DIST_VERTICAL,
         "Distribute vertically (3+ selected)",
         || emit_distribute(UiDistributeOp::Vertical, ctx),
