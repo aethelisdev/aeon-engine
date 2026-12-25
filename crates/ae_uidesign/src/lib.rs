@@ -43,13 +43,14 @@ pub use anchors::{
 };
 pub use breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
 pub use editors::{
-    DEFAULT_ANIM_DURATION_SEC, STATE_NODE_SIZE, UiActionGraphEditorState, UiActionTriggerPreset,
-    UiAnimCurvePreset, UiAnimEditorState, UiAnimTargetPreset, UiBindingEditorState,
-    UiBindingTargetPreset, UiConverterPreset, UiNoCodeActionPreset, UiStateGraphBody,
-    UiStateMachineError, UiStateMachineGraph, UiStateNode, UiThemeLocEditorState,
-    action_param_summary, action_primary_text, action_summary, bezier_handles, binding_mode_label,
-    default_stylesheet, default_toggle_visible_action, format_target_label, next_binding_mode,
-    next_builtin_theme_mode, next_standard_state, next_style_property, next_wrap_mode,
+    DEFAULT_ANIM_DURATION_SEC, MAX_EDITOR_HISTORY_STEPS, STATE_NODE_SIZE, SnapshotHistory,
+    UiActionGraphEditorState, UiActionTriggerPreset, UiAnimCurvePreset, UiAnimEditorState,
+    UiAnimTargetPreset, UiBindingEditorState, UiBindingTargetPreset, UiConverterPreset,
+    UiNoCodeActionPreset, UiStateGraphBody, UiStateMachineError, UiStateMachineGraph, UiStateNode,
+    UiThemeLocEditorState, action_param_summary, action_primary_text, action_summary,
+    bezier_handles, binding_mode_label, default_stylesheet, default_toggle_visible_action,
+    format_target_label, next_binding_mode, next_builtin_theme_mode, next_standard_state,
+    next_style_property, next_wrap_mode, parse_style_decl_value_for_property,
     parse_style_decl_value_text, parse_token_value_text, pick_transition_at, resolve_entity_guid,
     style_property_label, theme_mode_label, trigger_label, visual_state_label, wrap_mode_label,
 };
@@ -69,15 +70,15 @@ pub use outliner::{
 pub use preview::{
     LIVE_PUSH_MAGIC, LIVE_PUSH_VERSION, LivePushTransport, LoopbackLivePushTransport,
     MAX_LCS_DIFF_LINES, MAX_PROTOTYPE_EVENTS, MAX_VARIANT_MATRIX_CELLS, MockViewModelPreview,
-    OverdrawHeatBucket, OverdrawHeatmap, TemplatePreviewSnapshot, UiDiffLine, UiDiffLineKind,
-    UiDpiScaleCurve, UiDpiScalePoint, UiFlowPrototypeState, UiLivePushPayload,
+    OverdrawHeatBucket, OverdrawHeatmap, PrototypePreviewNode, TemplatePreviewSnapshot, UiDiffLine,
+    UiDiffLineKind, UiDpiScaleCurve, UiDpiScalePoint, UiFlowPrototypeState, UiLivePushPayload,
     UiLocaleOverflowBadge, UiPseudoStateLock, UiSizingMode, UiSizingReflowPreview,
     UiTemplateCatalogEntry, UiTemplateCatalogState, UiTextDiffReport,
     apply_instance_override_and_preserve, compute_overdraw_heatmap, compute_text_diff_summary,
     decode_live_push_frame, default_demo_flow, encode_live_push_frame, evaluate_locale_overflow,
     flow_outcome_label, inspect_template_instance_preview, nav_mode_label,
-    pseudo_lock_to_interaction_state, resolve_axis_extent, resolve_locked_pseudo_style,
-    solve_sizing_reflow_preview,
+    pseudo_lock_to_interaction_state, resolve_active_prototype_preview, resolve_axis_extent,
+    resolve_locked_pseudo_style, solve_sizing_reflow_preview,
 };
 pub use snapping::{
     MeasureArrow, RulerTick, SnapAxis, SnapGuideLine, SnapResult, compute_alt_measure_arrows,

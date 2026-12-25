@@ -198,6 +198,8 @@ pub struct UiDesignerState {
     pub outliner_search: String,
     /// Entities locked against canvas selection dragging in the UI Designer.
     pub locked_entities: BTreeSet<Entity>,
+    /// Bounded Undo/Redo history for outliner entity lock toggles.
+    pub lock_history: crate::editors::SnapshotHistory<BTreeSet<Entity>>,
     /// Active single- or multi-element dragging state.
     pub drag_state: Option<UiDragState>,
     /// Active 8-point perimeter resize handle drag session.
@@ -258,6 +260,7 @@ impl Default for UiDesignerState {
             nine_slice_texture_id: None,
             outliner_search: String::new(),
             locked_entities: BTreeSet::new(),
+            lock_history: crate::editors::SnapshotHistory::default(),
             drag_state: None,
             resize_drag: None,
             rotate_drag: None,
@@ -325,12 +328,31 @@ impl UiDesignerState {
 
     /// Toggles the lock state for `entity` and returns the new locked flag (`true` = locked).
     pub fn toggle_lock(&mut self, entity: Entity) -> bool {
+        self.lock_history.record(self.locked_entities.clone());
         if self.locked_entities.remove(&entity) {
             false
         } else {
             self.locked_entities.insert(entity);
             true
         }
+    }
+
+    /// Reverts the most recent outliner lock toggle.
+    pub fn undo_lock(&mut self) -> bool {
+        let Some(prev) = self.lock_history.undo(self.locked_entities.clone()) else {
+            return false;
+        };
+        self.locked_entities = prev;
+        true
+    }
+
+    /// Reapplies the most recently undone outliner lock toggle.
+    pub fn redo_lock(&mut self) -> bool {
+        let Some(next) = self.lock_history.redo(self.locked_entities.clone()) else {
+            return false;
+        };
+        self.locked_entities = next;
+        true
     }
 
     /// Removes stale entity handles no longer present in `world`.

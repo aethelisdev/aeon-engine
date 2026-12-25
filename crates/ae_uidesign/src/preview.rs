@@ -15,8 +15,8 @@ pub use asset_diff::{
     MAX_LCS_DIFF_LINES, UiDiffLine, UiDiffLineKind, UiTextDiffReport, compute_text_diff_summary,
 };
 pub use flow_prototype::{
-    MAX_PROTOTYPE_EVENTS, UiFlowPrototypeState, default_demo_flow, flow_outcome_label,
-    nav_mode_label,
+    MAX_PROTOTYPE_EVENTS, PrototypePreviewNode, UiFlowPrototypeState, default_demo_flow,
+    flow_outcome_label, nav_mode_label, resolve_active_prototype_preview,
 };
 pub use live_preview::{
     UiSizingReflowPreview, pseudo_lock_to_interaction_state, resolve_locked_pseudo_style,

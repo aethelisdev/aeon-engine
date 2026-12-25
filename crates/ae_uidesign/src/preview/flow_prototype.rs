@@ -18,6 +18,97 @@ use ae_ui_flow::screen_flow::{
 /// Maximum lifecycle events retained inside [`UiFlowPrototypeState::recent_events`].
 pub const MAX_PROTOTYPE_EVENTS: usize = 16;
 
+/// Resolved drawable wireframe rectangle produced for a live prototype screen preview node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrototypePreviewNode {
+    /// Display name or text caption rendered inside the node box.
+    pub label: String,
+    /// Resolved virtual-canvas rectangle `[min_x, min_y, max_x, max_y]`.
+    pub bounds: [f32; 4],
+    /// Optional fill RGBA color extracted from `UiPanel` component defaults.
+    pub fill: Option<[f32; 4]>,
+}
+
+/// Resolves the active prototype screen's `.aeuitemplate`/`.aeuitree` nodes into drawable
+/// virtual-canvas rectangles without touching disk or entering Play mode.
+#[must_use]
+pub fn resolve_active_prototype_preview(
+    flow_proto: &UiFlowPrototypeState,
+    template_catalog: &crate::UiTemplateCatalogState,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> Option<(
+    String,
+    Option<ae_plugin_api::AssetGuid>,
+    Vec<PrototypePreviewNode>,
+)> {
+    if !flow_proto.active {
+        return None;
+    }
+    let screen_id = flow_proto.current_screen()?.to_owned();
+    let tpl_guid = flow_proto
+        .flow
+        .screens
+        .iter()
+        .find(|s| s.screen_id == screen_id)
+        .and_then(|s| s.template_asset);
+    let mut nodes_out = Vec::new();
+    if let Some(guid) = tpl_guid
+        && let Some(entry) = template_catalog
+            .entries
+            .iter()
+            .find(|e| e.asset.asset_guid == guid)
+        && let Ok(resolved) = entry.resolve_preview()
+    {
+        for (idx, (_, node)) in resolved.nodes.iter().enumerate() {
+            let elem_props = node.components.get("UiElement");
+            let pos = elem_props
+                .and_then(|m| m.get("anchored_position"))
+                .and_then(|v| match v {
+                    ae_ui_core::reflection::UiPropertyValue::Vec2(p) => Some(*p),
+                    _ => None,
+                })
+                .unwrap_or([24.0 + (idx as f32) * 18.0, 56.0 + (idx as f32) * 44.0]);
+            let sz = elem_props
+                .and_then(|m| m.get("size_delta"))
+                .and_then(|v| match v {
+                    ae_ui_core::reflection::UiPropertyValue::Vec2(s) => Some(*s),
+                    _ => None,
+                })
+                .unwrap_or([180.0_f32.min(canvas_w * 0.4), 36.0_f32.min(canvas_h * 0.2)]);
+            let x0 = pos[0].clamp(0.0, canvas_w.max(1.0));
+            let y0 = pos[1].clamp(0.0, canvas_h.max(1.0));
+            let x1 = (x0 + sz[0].max(24.0)).min(canvas_w.max(x0 + 24.0));
+            let y1 = (y0 + sz[1].max(20.0)).min(canvas_h.max(y0 + 20.0));
+            let label = node
+                .components
+                .get("UiText")
+                .and_then(|m| m.get("text"))
+                .and_then(|v| match v {
+                    ae_ui_core::reflection::UiPropertyValue::Text(t) if !t.is_empty() => {
+                        Some(t.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| format!("Node {:04x}", node.guid.0 & 0xFFFF));
+            let fill = node
+                .components
+                .get("UiPanel")
+                .and_then(|m| m.get("background_color"))
+                .and_then(|v| match v {
+                    ae_ui_core::reflection::UiPropertyValue::Color(c) => Some(*c),
+                    _ => None,
+                });
+            nodes_out.push(PrototypePreviewNode {
+                label,
+                bounds: [x0, y0, x1, y1],
+                fill,
+            });
+        }
+    }
+    Some((screen_id, tpl_guid, nodes_out))
+}
+
 /// Persistent in-editor live Screen Flow prototype session state.
 #[derive(Debug, Clone)]
 pub struct UiFlowPrototypeState {
@@ -384,4 +475,45 @@ pub fn default_demo_flow() -> UiFlowAsset {
         ..UiFlowTransitionSpec::default()
     };
     flow
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_active_prototype_preview_returns_none_when_inactive_and_nodes_when_active() {
+        let mut proto = UiFlowPrototypeState::default();
+        let mut catalog = crate::UiTemplateCatalogState::default();
+        assert!(resolve_active_prototype_preview(&proto, &catalog, 800.0, 600.0).is_none());
+
+        let tpl_guid = ae_plugin_api::AssetGuid::from_raw(0xABCD);
+        let root_guid = ae_plugin_api::EntityGuid::from_raw(0x1111);
+        let mut tpl = ae_ui_reactive::template::UiTemplateAsset::new(
+            tpl_guid, "MenuTpl", root_guid, "MenuRoot",
+        );
+        tpl.nodes[0].components.insert(
+            "UiText".to_owned(),
+            std::collections::BTreeMap::from([(
+                "text".to_owned(),
+                ae_ui_core::reflection::UiPropertyValue::Text("Play".to_owned()),
+            )]),
+        );
+        catalog
+            .entries
+            .push(crate::UiTemplateCatalogEntry::from_asset(tpl));
+
+        let mut screen = UiScreenDescriptor::new("main", UiLayerKind::Menu);
+        screen.template_asset = Some(tpl_guid);
+        let flow = UiFlowAsset::new("main", vec![screen], Vec::new());
+        proto.set_flow_asset(flow).expect("flow valid");
+        proto.enter().expect("enter prototype");
+
+        let (sid, asset, nodes) = resolve_active_prototype_preview(&proto, &catalog, 800.0, 600.0)
+            .expect("active preview");
+        assert_eq!(sid, "main");
+        assert_eq!(asset, Some(tpl_guid));
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].label, "Play");
+    }
 }

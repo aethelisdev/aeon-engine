@@ -185,6 +185,8 @@ pub struct UiBindingEditorState {
     pub target_preset: UiBindingTargetPreset,
     /// Monotonic unique binding identifier counter.
     next_id: u64,
+    /// Snapshot Undo/Redo stack over [`Self::bindings`].
+    pub history: super::SnapshotHistory<Vec<UiBinding>>,
 }
 
 impl Default for UiBindingEditorState {
@@ -194,11 +196,36 @@ impl Default for UiBindingEditorState {
             selected_idx: None,
             target_preset: UiBindingTargetPreset::default(),
             next_id: 1,
+            history: super::SnapshotHistory::default(),
         }
     }
 }
 
 impl UiBindingEditorState {
+    /// Captures the current binding list onto the Undo stack.
+    pub fn record_undo(&mut self) {
+        self.history.record(self.bindings.clone());
+    }
+
+    /// Reverts the most recent binding mutation.
+    pub fn undo(&mut self) -> bool {
+        let Some(prev) = self.history.undo(self.bindings.clone()) else {
+            return false;
+        };
+        self.bindings = prev;
+        self.selected_idx = self.selected_idx.filter(|&i| i < self.bindings.len());
+        true
+    }
+
+    /// Reapplies the most recently undone binding mutation.
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.history.redo(self.bindings.clone()) else {
+            return false;
+        };
+        self.bindings = next;
+        self.selected_idx = self.selected_idx.filter(|&i| i < self.bindings.len());
+        true
+    }
     /// Cycles [`Self::target_preset`] through common UI widget/property binding targets.
     pub fn cycle_target_preset(&mut self) -> UiBindingTargetPreset {
         self.target_preset = self.target_preset.next();
@@ -218,6 +245,7 @@ impl UiBindingEditorState {
         self.next_id = self.next_id.saturating_add(1);
         let mut binding = UiBinding::new(id, view_model, source_path, mode, target);
         binding.converters = converter.to_chain();
+        self.record_undo();
         self.bindings.push(binding);
         let idx = self.bindings.len() - 1;
         self.selected_idx = Some(idx);
@@ -226,6 +254,7 @@ impl UiBindingEditorState {
 
     /// Removes binding `idx` and keeps selection within bounds.
     pub fn remove_binding(&mut self, idx: usize) -> bool {
+        self.record_undo();
         if idx >= self.bindings.len() {
             return false;
         }

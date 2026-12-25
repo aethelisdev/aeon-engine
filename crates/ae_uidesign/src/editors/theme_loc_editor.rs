@@ -77,15 +77,111 @@ pub const fn next_style_property(prop: UiStyleProperty) -> UiStyleProperty {
 }
 
 /// Parses a stylesheet declaration value: `$token.name` produces [`UiStyleDeclValue::TokenRef`],
+/// `font:<hex>` produces [`UiStyleDeclValue::FontId`], `(l,t,r,b)` on padding properties produces
+/// [`UiStyleDeclValue::Padding`], `(r,g,b,a)` produces RGBA [`UiStyleDeclValue::Literal`],
 /// rejecting bare `"$"`; otherwise delegates to [`parse_token_value_text`].
 #[must_use]
 pub fn parse_style_decl_value_text(raw: &str) -> Option<UiStyleDeclValue> {
+    parse_style_decl_value_for_property(raw, UiStyleProperty::BackgroundColor)
+}
+
+/// Property-aware parser that round-trips every format emitted by `style_locale_section.rs`:
+/// `$token`, `font:<hex>`, `(l,t,r,b)` (`Padding` when `prop == Padding`, else RGBA `Color`),
+/// `#RRGGBB`/`#RRGGBBAA`, `true`/`false`, finite float, or fallback text.
+#[must_use]
+pub fn parse_style_decl_value_for_property(
+    raw: &str,
+    prop: UiStyleProperty,
+) -> Option<UiStyleDeclValue> {
     let trimmed = raw.trim();
     if let Some(token_key) = trimmed.strip_prefix('$') {
         let key = token_key.trim();
         return (!key.is_empty()).then(|| UiStyleDeclValue::TokenRef(key.to_string()));
     }
+    if let Some(hex_id) = trimmed.strip_prefix("font:") {
+        let id = u64::from_str_radix(hex_id.trim(), 16).ok()?;
+        return Some(UiStyleDeclValue::FontId(id));
+    }
+    if let Some(quad) = parse_paren_quad(trimmed) {
+        if prop == UiStyleProperty::Padding {
+            return Some(UiStyleDeclValue::Padding(ae_plugin_api::UiPadding {
+                left: quad[0],
+                top: quad[1],
+                right: quad[2],
+                bottom: quad[3],
+            }));
+        }
+        return Some(UiStyleDeclValue::Literal(UiTokenValue::Color([
+            quad[0].clamp(0.0, 1.0),
+            quad[1].clamp(0.0, 1.0),
+            quad[2].clamp(0.0, 1.0),
+            quad[3].clamp(0.0, 1.0),
+        ])));
+    }
     parse_token_value_text(trimmed).map(UiStyleDeclValue::Literal)
+}
+
+fn parse_paren_quad(raw: &str) -> Option<[f32; 4]> {
+    let inner = raw.strip_prefix('(')?.strip_suffix(')')?;
+    let mut vals = [0.0_f32; 4];
+    let mut count = 0usize;
+    for part in inner.split(',') {
+        if count >= 4 {
+            return None;
+        }
+        let v = part.trim().parse::<f32>().ok().filter(|v| v.is_finite())?;
+        vals[count] = v;
+        count += 1;
+    }
+    (count == 4).then_some(vals)
+}
+
+#[cfg(test)]
+mod roundtrip_tests {
+    use super::*;
+
+    #[test]
+    fn style_decl_value_round_trips_color_padding_font_and_rejects_malformed() {
+        assert_eq!(
+            parse_style_decl_value_for_property(
+                "(0.25,0.50,0.75,1.00)",
+                UiStyleProperty::BackgroundColor
+            ),
+            Some(UiStyleDeclValue::Literal(UiTokenValue::Color([
+                0.25, 0.5, 0.75, 1.0
+            ])))
+        );
+        assert_eq!(
+            parse_style_decl_value_for_property("(4,8,12,16)", UiStyleProperty::Padding),
+            Some(UiStyleDeclValue::Padding(ae_plugin_api::UiPadding {
+                left: 4.0,
+                top: 8.0,
+                right: 12.0,
+                bottom: 16.0,
+            }))
+        );
+        assert_eq!(
+            parse_style_decl_value_for_property("font:2a", UiStyleProperty::FontId),
+            Some(UiStyleDeclValue::FontId(0x2a))
+        );
+        assert_eq!(
+            parse_style_decl_value_for_property("$color.accent", UiStyleProperty::BackgroundColor),
+            Some(UiStyleDeclValue::TokenRef("color.accent".to_owned()))
+        );
+        // Negative / malformed inputs
+        assert_eq!(
+            parse_style_decl_value_for_property("font:zzz", UiStyleProperty::FontId),
+            None
+        );
+        assert_eq!(
+            parse_style_decl_value_for_property("$", UiStyleProperty::BackgroundColor),
+            None
+        );
+        assert!(matches!(
+            parse_style_decl_value_for_property("(1,2,3)", UiStyleProperty::BackgroundColor),
+            Some(UiStyleDeclValue::Literal(UiTokenValue::Text(_)))
+        ));
+    }
 }
 
 /// Parses a user-entered token literal (`#RRGGBB`, `#RRGGBBAA`, `true`/`false`, finite float,
@@ -147,6 +243,8 @@ pub struct UiThemeLocEditorState {
     pub stylesheet: UiStyleSheetAsset,
     /// Active `.aeuiloc` localization string table asset.
     pub locale: UiLocaleAsset,
+    /// Optional source-language `.aeuiloc` asset exported as `<source>` in XLIFF 1.2 documents.
+    pub source_locale: Option<UiLocaleAsset>,
     /// Locale-specific asset variant override registry (`Config/locale_overrides.json`).
     pub asset_overrides: ae_ui_reactive::localization::LocaleAssetOverrideTable,
     /// Currently selected rule index inside [`Self::stylesheet`].
@@ -155,6 +253,8 @@ pub struct UiThemeLocEditorState {
     pub next_style_property: UiStyleProperty,
     /// Monotonic revision bumped whenever any token, style, or localization entry changes.
     pub dirty_revision: u64,
+    /// Snapshot Undo/Redo stack over `(theme, stylesheet, locale)`.
+    pub history: super::SnapshotHistory<(UiThemeAsset, UiStyleSheetAsset, UiLocaleAsset)>,
     watched_theme: Option<(PathBuf, Option<SystemTime>)>,
     watched_style: Option<(PathBuf, Option<SystemTime>)>,
     watched_locale: Option<(PathBuf, Option<SystemTime>)>,
@@ -166,10 +266,12 @@ impl Default for UiThemeLocEditorState {
             theme: UiThemeAsset::dark_default(),
             stylesheet: default_stylesheet(),
             locale: UiLocaleAsset::new("en-US"),
+            source_locale: None,
             asset_overrides: ae_ui_reactive::localization::LocaleAssetOverrideTable::new(),
             selected_style_rule_idx: None,
             next_style_property: UiStyleProperty::BackgroundColor,
             dirty_revision: 1,
+            history: super::SnapshotHistory::default(),
             watched_theme: None,
             watched_style: None,
             watched_locale: None,
@@ -180,6 +282,49 @@ impl Default for UiThemeLocEditorState {
 impl UiThemeLocEditorState {
     fn bump_dirty(&mut self) {
         self.dirty_revision = self.dirty_revision.saturating_add(1);
+    }
+
+    /// Captures the current `(theme, stylesheet, locale)` tuple onto the Undo stack.
+    pub fn record_undo(&mut self) {
+        self.history.record((
+            self.theme.clone(),
+            self.stylesheet.clone(),
+            self.locale.clone(),
+        ));
+    }
+
+    /// Reverts the most recent theme, stylesheet, or locale mutation.
+    pub fn undo(&mut self) -> bool {
+        let current = (
+            self.theme.clone(),
+            self.stylesheet.clone(),
+            self.locale.clone(),
+        );
+        let Some((theme, stylesheet, locale)) = self.history.undo(current) else {
+            return false;
+        };
+        self.theme = theme;
+        self.stylesheet = stylesheet;
+        self.locale = locale;
+        self.bump_dirty();
+        true
+    }
+
+    /// Reapplies the most recently undone theme, stylesheet, or locale mutation.
+    pub fn redo(&mut self) -> bool {
+        let current = (
+            self.theme.clone(),
+            self.stylesheet.clone(),
+            self.locale.clone(),
+        );
+        let Some((theme, stylesheet, locale)) = self.history.redo(current) else {
+            return false;
+        };
+        self.theme = theme;
+        self.stylesheet = stylesheet;
+        self.locale = locale;
+        self.bump_dirty();
+        true
     }
 
     /// Replaces [`Self::theme`] with the built-in palette matching `mode`.
@@ -233,6 +378,7 @@ impl UiThemeLocEditorState {
 
     /// Removes a localization entry by key, returning `true` when deleted.
     pub fn remove_locale_entry(&mut self, key: &str) -> bool {
+        self.record_undo();
         let removed = self.locale.entries.remove(key).is_some();
         if removed {
             self.locale.revision = self.locale.revision.saturating_add(1);
@@ -339,6 +485,7 @@ impl UiThemeLocEditorState {
                 key: style_property_label(property).to_string(),
             });
         }
+        self.record_undo();
         self.stylesheet.rules.push(UiStyleRule {
             selector: trimmed.to_string(),
             declarations: vec![UiStyleRuleDecl { property, value }],
@@ -413,6 +560,7 @@ impl UiThemeLocEditorState {
 
     /// Removes a single property declaration from stylesheet rule `idx`.
     pub fn remove_style_rule_decl(&mut self, idx: usize, property: UiStyleProperty) -> bool {
+        self.record_undo();
         let Some(rule) = self.stylesheet.rules.get_mut(idx) else {
             return false;
         };
@@ -472,6 +620,7 @@ impl UiThemeLocEditorState {
 
     /// Removes the stylesheet rule at `idx` and keeps selection within bounds.
     pub fn remove_style_rule(&mut self, idx: usize) -> bool {
+        self.record_undo();
         if idx >= self.stylesheet.rules.len() {
             return false;
         }

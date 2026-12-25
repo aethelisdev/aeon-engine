@@ -307,6 +307,8 @@ pub struct UiAnimEditorState {
     pub curve_pan: [f32; 2],
     /// Whether the bottom `.aeuianim` timeline pane is visible in the UI Designer.
     pub show_panel: bool,
+    /// Snapshot Undo/Redo stack over [`Self::clip`].
+    pub history: super::SnapshotHistory<UiAnimClipAsset>,
 }
 
 impl Default for UiAnimEditorState {
@@ -323,14 +325,45 @@ impl Default for UiAnimEditorState {
             curve_zoom: 1.0,
             curve_pan: [0.0, 0.0],
             show_panel: false,
+            history: super::SnapshotHistory::default(),
         }
     }
 }
 
 impl UiAnimEditorState {
+    /// Captures the current [`Self::clip`] onto the Undo stack.
+    pub fn record_undo(&mut self) {
+        self.history.record(self.clip.clone());
+    }
+
+    /// Reverts the most recent clip edit.
+    pub fn undo(&mut self) -> bool {
+        let Some(prev) = self.history.undo(self.clip.clone()) else {
+            return false;
+        };
+        self.clip = prev;
+        self.scrub_time_sec = self
+            .scrub_time_sec
+            .clamp(0.0, self.clip.duration_sec.max(0.0));
+        true
+    }
+
+    /// Reapplies the most recently undone clip edit.
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.history.redo(self.clip.clone()) else {
+            return false;
+        };
+        self.clip = next;
+        self.scrub_time_sec = self
+            .scrub_time_sec
+            .clamp(0.0, self.clip.duration_sec.max(0.0));
+        true
+    }
+
     /// Updates clip duration, sanitizing non-finite or negative values to `0.0` and clamping
     /// [`Self::scrub_time_sec`].
     pub fn set_duration(&mut self, duration_sec: f32) {
+        self.record_undo();
         self.clip.duration_sec = if duration_sec.is_finite() {
             duration_sec.max(0.0)
         } else {
@@ -454,6 +487,7 @@ impl UiAnimEditorState {
 
     /// Removes a track by index and adjusts selection cleanly.
     pub fn remove_track(&mut self, track_idx: usize) -> bool {
+        self.record_undo();
         if track_idx >= self.clip.tracks.len() {
             return false;
         }
@@ -483,6 +517,10 @@ impl UiAnimEditorState {
             return None;
         }
         let clamped_time = time_sec.min(self.clip.duration_sec.max(time_sec));
+        if track_idx >= self.clip.tracks.len() {
+            return None;
+        }
+        self.record_undo();
         let track = self.clip.tracks.get_mut(track_idx)?;
         if let Some(existing_idx) = track
             .keyframes
@@ -514,6 +552,7 @@ impl UiAnimEditorState {
 
     /// Removes the currently selected keyframe, returning `true` when one was deleted.
     pub fn remove_selected_key(&mut self) -> bool {
+        self.record_undo();
         let (Some(ti), Some(ki)) = (self.selected_track_idx, self.selected_key_idx) else {
             return false;
         };

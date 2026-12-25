@@ -325,6 +325,8 @@ pub struct UiActionGraphEditorState {
     pub next_action_preset: UiNoCodeActionPreset,
     /// Monotonic counter generating deterministic unique rule identifiers.
     next_rule_seq: u64,
+    /// Snapshot Undo/Redo stack over [`Self::asset`].
+    pub history: super::SnapshotHistory<UiActionGraphAsset>,
 }
 
 impl Default for UiActionGraphEditorState {
@@ -335,11 +337,35 @@ impl Default for UiActionGraphEditorState {
             selected_action_idx: None,
             next_action_preset: UiNoCodeActionPreset::ToggleVisible,
             next_rule_seq: 1,
+            history: super::SnapshotHistory::default(),
         }
     }
 }
 
 impl UiActionGraphEditorState {
+    /// Captures the current `.aeuiaction` asset onto the Undo stack.
+    pub fn record_undo(&mut self) {
+        self.history.record(self.asset.clone());
+    }
+
+    /// Reverts the most recent action graph edit.
+    pub fn undo(&mut self) -> bool {
+        let Some(prev) = self.history.undo(self.asset.clone()) else {
+            return false;
+        };
+        self.asset = prev;
+        true
+    }
+
+    /// Reapplies the most recently undone action graph edit.
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.history.redo(self.asset.clone()) else {
+            return false;
+        };
+        self.asset = next;
+        true
+    }
+
     /// Appends a new unique `Trigger -> Action` rule, selects it, and returns its index.
     pub fn add_rule(
         &mut self,

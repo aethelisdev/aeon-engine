@@ -115,6 +115,8 @@ pub struct UiStateMachineGraph {
     pub pan: [f32; 2],
     /// Captured `(node_idx, origin_pos)` during interactive node dragging.
     pub node_drag_origin: Option<(usize, [f32; 2])>,
+    /// Snapshot Undo/Redo stack over `(nodes, transitions)`.
+    pub history: super::SnapshotHistory<(Vec<UiStateNode>, Vec<UiStateTransitionSpec>)>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -286,11 +288,51 @@ impl Default for UiStateMachineGraph {
             zoom: 1.0,
             pan: [0.0, 0.0],
             node_drag_origin: None,
+            history: super::SnapshotHistory::default(),
         }
     }
 }
 
 impl UiStateMachineGraph {
+    /// Captures the current `(nodes, transitions)` pair onto the Undo stack.
+    pub fn record_undo(&mut self) {
+        self.history
+            .record((self.nodes.clone(), self.transitions.clone()));
+    }
+
+    /// Reverts the most recent state machine graph mutation.
+    pub fn undo(&mut self) -> bool {
+        let Some((nodes, transitions)) = self
+            .history
+            .undo((self.nodes.clone(), self.transitions.clone()))
+        else {
+            return false;
+        };
+        self.nodes = nodes;
+        self.transitions = transitions;
+        self.selected_node_idx = self.selected_node_idx.filter(|&i| i < self.nodes.len());
+        self.selected_transition_idx = self
+            .selected_transition_idx
+            .filter(|&i| i < self.transitions.len());
+        true
+    }
+
+    /// Reapplies the most recently undone state machine graph mutation.
+    pub fn redo(&mut self) -> bool {
+        let Some((nodes, transitions)) = self
+            .history
+            .redo((self.nodes.clone(), self.transitions.clone()))
+        else {
+            return false;
+        };
+        self.nodes = nodes;
+        self.transitions = transitions;
+        self.selected_node_idx = self.selected_node_idx.filter(|&i| i < self.nodes.len());
+        self.selected_transition_idx = self
+            .selected_transition_idx
+            .filter(|&i| i < self.transitions.len());
+        true
+    }
     /// Adds a new state node, rejecting duplicate states or non-finite snapshot values.
     pub fn add_node(
         &mut self,
@@ -318,6 +360,7 @@ impl UiStateMachineGraph {
                 0.0
             },
         ];
+        self.record_undo();
         self.nodes.push(UiStateNode {
             state,
             snapshot,
@@ -637,6 +680,7 @@ impl UiStateMachineGraph {
             zoom: self.zoom,
             pan: self.pan,
             node_drag_origin: None,
+            history: super::SnapshotHistory::default(),
         };
         let _ = candidate.compile().map_err(|e| e.to_string())?;
         self.nodes = candidate.nodes;
