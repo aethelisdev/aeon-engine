@@ -109,6 +109,8 @@ pub fn draw_ui_panel_card(
         ),
         action_bus,
         |card, p| {
+            fields::prop_color_rgba(card, "Background", &mut p.background_color);
+            fields::prop_color_rgba(card, "Border", &mut p.border_color);
             fields::prop_f32(card, "Border Width", &mut p.border_width, 0.0..=50.0, 0.5);
             fields::prop_f32(
                 card,
@@ -145,6 +147,7 @@ pub fn draw_ui_text_card(
         |card, t| {
             fields::prop_text(card, "Text", &mut t.text, "Enter text...");
             fields::prop_f32(card, "Font Size", &mut t.font_size, 6.0..=128.0, 0.5);
+            fields::prop_color_rgba(card, "Color", &mut t.color);
             fields::prop_combobox(
                 card,
                 "Align",
@@ -188,6 +191,16 @@ pub fn draw_ui_progress_bar_card(
                 pb.min..=pb.max.max(pb.min),
                 1.0,
             );
+            fields::prop_color_rgba(card, "Fill Color", &mut pb.fill_color);
+            fields::prop_color_rgba(card, "Track Color", &mut pb.background_color);
+            fields::prop_color_rgba(card, "Border Color", &mut pb.border_color);
+            fields::prop_f32(
+                card,
+                "Corner Radius",
+                &mut pb.corner_radius,
+                0.0..=100.0,
+                0.5,
+            );
             card.progress_bar_named(
                 "MiniBarTrack",
                 "MiniBarFill",
@@ -221,7 +234,14 @@ pub fn draw_ui_button_card(
             Color::rgba(0.40, 0.75, 1.0, 1.0),
         ),
         action_bus,
-        |card, b| fields::prop_bool(card, "Enabled", &mut b.is_enabled),
+        |card, b| {
+            fields::prop_text(card, "Text", &mut b.text, "Button label...");
+            fields::prop_bool(card, "Enabled", &mut b.is_enabled);
+            fields::prop_color_rgba(card, "Normal Color", &mut b.normal_color);
+            fields::prop_color_rgba(card, "Hover Color", &mut b.hover_color);
+            fields::prop_color_rgba(card, "Pressed Color", &mut b.pressed_color);
+            fields::prop_color_rgba(card, "Disabled Color", &mut b.disabled_color);
+        },
     );
 }
 
@@ -407,8 +427,8 @@ mod tests {
             .filter(|(_, n)| n.name.as_deref() == Some("NumericDrag"))
             .count();
         assert_eq!(
-            numeric_pills, 3,
-            "UiProgressBar must emit 3 numeric pills (Min, Max, Value)"
+            numeric_pills, 4,
+            "UiProgressBar must emit 4 numeric pills (Min, Max, Value, Corner Radius)"
         );
         assert!(
             tree.iter()
@@ -485,6 +505,15 @@ mod tests {
         assert!(
             tree.iter().any(|(_, n)| n.role == WidgetRole::Checkbox),
             "UiButton checkbox must be rendered"
+        );
+        assert!(
+            tree.iter().any(|(_, n)| n.role == WidgetRole::TextInput),
+            "UiButton text input must be rendered"
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.text.as_deref() == Some("Normal Color")),
+            "UiButton Normal Color row must be rendered"
         );
     }
 

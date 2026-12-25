@@ -71,6 +71,9 @@ pub fn draw_ui_slider_card(
             fields::prop_f32(card, "Min", &mut s.min, -100_000.0..=100_000.0, 0.1);
             fields::prop_f32(card, "Max", &mut s.max, -100_000.0..=100_000.0, 0.1);
             fields::prop_f32(card, "Value", &mut s.value, s.min..=s.max.max(s.min), 0.05);
+            fields::prop_bool(card, "Enabled", &mut s.is_enabled);
+            fields::prop_color_rgba(card, "Track Color", &mut s.track_color);
+            fields::prop_color_rgba(card, "Thumb Color", &mut s.thumb_color);
         },
     );
 }
@@ -96,7 +99,13 @@ pub fn draw_ui_checkbox_card(
             Color::rgba(0.20, 0.85, 1.0, 1.0),
         ),
         action_bus,
-        |card, c| fields::prop_bool(card, "Checked", &mut c.is_checked),
+        |card, c| {
+            fields::prop_text(card, "Label", &mut c.label, "Option...");
+            fields::prop_bool(card, "Checked", &mut c.is_checked);
+            fields::prop_bool(card, "Enabled", &mut c.is_enabled);
+            fields::prop_color_rgba(card, "Box Color", &mut c.box_color);
+            fields::prop_color_rgba(card, "Check Color", &mut c.check_color);
+        },
     );
 }
 
@@ -122,12 +131,19 @@ pub fn draw_ui_text_input_card(
         ),
         action_bus,
         |card, input| {
+            fields::prop_text(card, "Text", &mut input.text, "Initial text...");
             fields::prop_text(
                 card,
                 "Placeholder",
                 &mut input.placeholder,
                 "Placeholder...",
-            )
+            );
+            fields::prop_f32(card, "Font Size", &mut input.font_size, 6.0..=128.0, 0.5);
+            fields::prop_bool(card, "Password", &mut input.is_password);
+            fields::prop_bool(card, "Multiline", &mut input.multiline);
+            fields::prop_bool(card, "Word Wrap", &mut input.word_wrap);
+            fields::prop_bool(card, "Read Only", &mut input.read_only);
+            fields::prop_bool(card, "Enabled", &mut input.is_enabled);
         },
     );
 }

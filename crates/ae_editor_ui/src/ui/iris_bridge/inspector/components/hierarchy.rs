@@ -54,7 +54,7 @@ pub fn draw_parent_card(
         |card| {
             card.prop_optional_action_row(
                 PropertyActionRow::reference_target(
-                    "Parent",
+                    "Parent: ",
                     parent_name(world, entity),
                     parent_entity_id(world, entity),
                     "Entity #",
