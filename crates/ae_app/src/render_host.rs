@@ -290,9 +290,12 @@ impl RenderHost {
     }
 
     /// Updates swapchain size and perspective aspect ratio for physical `(width, height)`.
+    ///
+    /// When an offscreen viewport render target is active, `camera.aspect` stays owned by
+    /// [`Self::sync_camera_aspect_to_viewport`] so resizing the main window cannot skew the viewport.
     pub fn resize_dimensions(&mut self, width: u32, height: u32) {
         self.render_state.resize_dimensions(width, height);
-        if width > 0 && height > 0 {
+        if width > 0 && height > 0 && self.render_state.viewport_texture.is_none() {
             self.camera.aspect = width as f32 / height as f32;
         }
     }
