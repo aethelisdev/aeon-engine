@@ -92,7 +92,7 @@ pub fn dispatch_ui_trigger_event(
         {
             sm.transition_to(next_state, runtime.reduce_motion);
         }
-        // Trigger lightweight 2D spring / additive feedback / scroll-driven / stagger FX on live input.
+        // Trigger lightweight non-destructive 2D hover spring feedback without corrupting layout rects.
         match trigger {
             UiActionTrigger::HoverEnter | UiActionTrigger::FocusEnter => {
                 runtime
@@ -109,72 +109,33 @@ pub fn dispatch_ui_trigger_event(
                 runtime
                     .motion_fx
                     .additive_alpha_offsets
+                    .retain(|(e, ..)| *e != ent);
+                runtime
+                    .motion_fx
+                    .additive_alpha_offsets
                     .push((ent, 0.08, 1.0));
             }
             UiActionTrigger::HoverExit | UiActionTrigger::FocusExit => {
                 if let Some(sp) = runtime.motion_fx.springs_2d.get_mut(&ent) {
                     sp.set_target([0.0, 0.0]);
                 }
-            }
-            UiActionTrigger::Click => {
-                if let Ok(el) = world.get_copied::<ae_plugin_api::UiElement>(ent) {
-                    let rect = el.compute_rect(
-                        runtime.default_viewport_rect.width(),
-                        runtime.default_viewport_rect.height(),
-                    );
-                    runtime.motion_fx.morphs.insert(
-                        ent,
-                        ae_ui::reactive::UiSharedElementMorph::new(
-                            rect,
-                            rect,
-                            0.12,
-                            ae_ui::reactive::UiEasing::CubicOut,
-                        ),
-                    );
-                }
-                if world.has::<ae_plugin_api::UiScrollView>(ent) {
-                    runtime.motion_fx.scroll_driven_tracks.push((
-                        ent,
-                        ent,
-                        ae_ui::reactive::ScrollDrivenAnimTrack {
-                            start_offset: 0.0,
-                            end_offset: 200.0,
-                            easing: ae_ui::reactive::UiEasing::CubicOut,
-                            from_value: [1.0, 0.0, 0.0, 0.0],
-                            to_value: [0.85, 0.0, 0.0, 0.0],
-                        },
-                    ));
-                }
-                if !runtime.motion_fx.stagger_targets.contains(&ent) {
-                    runtime.motion_fx.stagger_targets.push(ent);
-                    runtime
-                        .motion_fx
-                        .active_stagger
-                        .get_or_insert_with(ae_ui::reactive::UiStaggerConfig::default);
-                }
-                if let Some(path) = runtime
+                runtime
                     .motion_fx
-                    .motion_paths
-                    .iter_mut()
-                    .find(|(e, ..)| *e == ent)
-                {
-                    path.2 = 0.0;
-                } else {
-                    runtime.motion_fx.motion_paths.push((
-                        ent,
-                        ae_ui::reactive::UiMotionPathSampler::new(
-                            ae_ui::core::ArcLengthPath::from_polyline(&[
-                                [0.0, 0.0],
-                                [0.0, -4.0],
-                                [0.0, 0.0],
-                            ]),
-                            ae_ui::reactive::UiEasing::CubicOut,
-                            false,
-                        ),
-                        0.0,
-                        4.0,
-                    ));
-                }
+                    .additive_alpha_offsets
+                    .retain(|(e, ..)| *e != ent);
+            }
+            UiActionTrigger::Click if world.has::<ae_plugin_api::UiScrollView>(ent) => {
+                runtime.motion_fx.scroll_driven_tracks.push((
+                    ent,
+                    ent,
+                    ae_ui::reactive::ScrollDrivenAnimTrack {
+                        start_offset: 0.0,
+                        end_offset: 200.0,
+                        easing: ae_ui::reactive::UiEasing::CubicOut,
+                        from_value: [1.0, 0.0, 0.0, 0.0],
+                        to_value: [0.85, 0.0, 0.0, 0.0],
+                    },
+                ));
             }
             _ => {}
         }
@@ -767,5 +728,56 @@ mod tests {
             world.get_cloned::<UiText>(lbl).expect("text").text,
             "clicked"
         );
+    }
+
+    #[test]
+    fn clicking_anchored_button_preserves_anchored_position_and_bounds_hover_offsets() {
+        let mut world = World::new();
+        let canvas = world.spawn((ae_plugin_api::UiCanvas::default(),));
+        let mut el = UiElement::from_anchor(
+            ae_plugin_api::UiAnchor::BottomCenter,
+            [-130.0, -38.0],
+            [110.0, 44.0],
+        );
+        el.alpha = 1.0;
+        let btn = world.spawn((Parent(canvas), el, UiButton::new("[1] Bomb")));
+        let mut runtime = UiRuntimeState::new();
+        runtime.default_viewport_rect = ae_plugin_api::UiRect::new(0.0, 0.0, 1800.0, 1060.0);
+
+        // Hover twice must not accumulate duplicate additive alpha entries; HoverExit clears it.
+        process_pass_ui_events(
+            &mut world,
+            &mut runtime,
+            vec![],
+            vec![(btn, true, 0), (btn, true, 0)],
+            [700.0, 1020.0],
+        );
+        assert_eq!(runtime.motion_fx.additive_alpha_offsets.len(), 1);
+        process_pass_ui_events(
+            &mut world,
+            &mut runtime,
+            vec![],
+            vec![(btn, false, 0)],
+            [700.0, 1020.0],
+        );
+        assert!(runtime.motion_fx.additive_alpha_offsets.is_empty());
+
+        // Clicking an anchored button must never overwrite anchored_position with screen coords.
+        process_pass_ui_events(
+            &mut world,
+            &mut runtime,
+            vec![(btn, UiEventKind::Click { button: 0 }, 0)],
+            vec![],
+            [700.0, 1020.0],
+        );
+        runtime.motion_fx.step(&mut world, 0.016, false);
+        runtime.motion_fx.step(&mut world, 0.1, false);
+        let after = world.get_copied::<UiElement>(btn).expect("btn element");
+        assert_eq!(after.anchored_position, [-130.0, -38.0]);
+        assert_eq!(after.size_delta, [110.0, 44.0]);
+        assert!((after.alpha - 1.0).abs() < 1e-4);
+        assert!(runtime.motion_fx.morphs.is_empty());
+        assert!(runtime.motion_fx.motion_paths.is_empty());
+        assert!(runtime.motion_fx.stagger_targets.is_empty());
     }
 }
