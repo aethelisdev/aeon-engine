@@ -327,18 +327,25 @@ fn emit_debug_scroll_body(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scroll.when(selected.is_empty(), |s| {
-        label_text(
-            s,
-            "UiDbgNoSel",
-            "Select a UI element to inspect.",
-            10.0,
-            Color::rgba(0.58, 0.62, 0.70, 0.90),
-        );
-    });
-    selected.first().copied().into_iter().for_each(|ent| {
-        emit_selected_node_report(scroll, &debugger.inspect_node(ent));
-    });
+    scroll.when(
+        debugger.selected_entity.is_none() && selected.is_empty(),
+        |s| {
+            label_text(
+                s,
+                "UiDbgNoSel",
+                "Select a UI element to inspect.",
+                10.0,
+                Color::rgba(0.58, 0.62, 0.70, 0.90),
+            );
+        },
+    );
+    debugger
+        .selected_entity
+        .or_else(|| selected.first().copied())
+        .into_iter()
+        .for_each(|ent| {
+            emit_selected_node_report(scroll, &debugger.inspect_node(ent));
+        });
     scroll.divider_themed();
     section_title(scroll, "UiDbgBindHdr", "BINDING DIAGNOSTICS");
     scroll.when(debugger.binding_diagnostics.is_empty(), |s| {

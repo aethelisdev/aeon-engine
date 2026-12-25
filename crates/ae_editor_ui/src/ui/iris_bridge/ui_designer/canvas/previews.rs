@@ -218,7 +218,7 @@ fn draw_resolved_variant_badge(
     entry: &ae_uidesign::UiTemplateCatalogEntry,
 ) {
     pz.draw_text_virtual(
-        Point::new(10.0, 28.0),
+        Point::new(28.0, 34.0),
         format_variant_summary(entry).as_str(),
         10.5,
         Color::rgba(0.62, 0.90, 0.78, 0.95),

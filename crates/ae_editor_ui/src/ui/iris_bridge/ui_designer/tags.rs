@@ -601,7 +601,7 @@ pub const fn make_nine_slice_edge_tag(edge: NineSliceEdge) -> u64 {
     NINE_SLICE_TAG_EDGE_BASE.indexed(edge as u64).raw()
 }
 
-// --- U9.11 authoring controls ---
+// --- Designer authoring controls ---
 /// Tag for the `.aeuianim` `WidgetProperty` widget type text input.
 pub const UI_DESIGNER_TAG_ANIM_WIDGET_TYPE: u64 =
     UiTag::from_str("ui_designer.anim.widget_type").raw();
@@ -646,6 +646,42 @@ pub const UI_DESIGNER_TAG_LOC_OV_TARGET: u64 = UiTag::from_str("ui_designer.loc_
 pub const UI_DESIGNER_TAG_LOC_OV_SET: u64 = UiTag::from_str("ui_designer.loc_ov.set").raw();
 /// Base tag for deleting a `LocaleAssetOverrideTable` entry row.
 pub const UI_DESIGNER_TAG_LOC_OV_DEL_BASE: UiTag = UiTag::from_str("ui_designer.loc_ov.del");
+
+// --- layout_actions.rs & tokens scroll ---
+/// Tag for the Tokens/Style/Locale tab scroll container.
+pub const UI_DESIGNER_TAG_TOKENS_SCROLL: u64 = UiTag::from_str("ui_designer.tokens.scroll").raw();
+/// Tag converting anchors to corner offsets without moving bounds.
+pub const UI_DESIGNER_TAG_ANCHORS_TO_CORNERS: u64 =
+    UiTag::from_str("ui_designer.layout.anchors_to_corners").raw();
+/// Tag converting corner offsets to normalized anchors without moving bounds.
+pub const UI_DESIGNER_TAG_CORNERS_TO_ANCHORS: u64 =
+    UiTag::from_str("ui_designer.layout.corners_to_anchors").raw();
+/// Tag setting pivot to top-left while preserving visual rect.
+pub const UI_DESIGNER_TAG_PIVOT_TL: u64 = UiTag::from_str("ui_designer.pivot.tl").raw();
+/// Tag setting pivot to center while preserving visual rect.
+pub const UI_DESIGNER_TAG_PIVOT_CENTER: u64 = UiTag::from_str("ui_designer.pivot.center").raw();
+/// Tag setting pivot to bottom-right while preserving visual rect.
+pub const UI_DESIGNER_TAG_PIVOT_BR: u64 = UiTag::from_str("ui_designer.pivot.br").raw();
+/// Tag aligning selected elements to the left edge.
+pub const UI_DESIGNER_TAG_ALIGN_LEFT: u64 = UiTag::from_str("ui_designer.align.left").raw();
+/// Tag aligning selected elements to horizontal center.
+pub const UI_DESIGNER_TAG_ALIGN_CENTER_H: u64 = UiTag::from_str("ui_designer.align.center_h").raw();
+/// Tag aligning selected elements to the right edge.
+pub const UI_DESIGNER_TAG_ALIGN_RIGHT: u64 = UiTag::from_str("ui_designer.align.right").raw();
+/// Tag aligning selected elements to the top edge.
+pub const UI_DESIGNER_TAG_ALIGN_TOP: u64 = UiTag::from_str("ui_designer.align.top").raw();
+/// Tag aligning selected elements to vertical center.
+pub const UI_DESIGNER_TAG_ALIGN_CENTER_V: u64 = UiTag::from_str("ui_designer.align.center_v").raw();
+/// Tag aligning selected elements to the bottom edge.
+pub const UI_DESIGNER_TAG_ALIGN_BOTTOM: u64 = UiTag::from_str("ui_designer.align.bottom").raw();
+/// Tag distributing selected elements horizontally.
+pub const UI_DESIGNER_TAG_DIST_HORIZONTAL: u64 =
+    UiTag::from_str("ui_designer.dist.horizontal").raw();
+/// Tag distributing selected elements vertically.
+pub const UI_DESIGNER_TAG_DIST_VERTICAL: u64 = UiTag::from_str("ui_designer.dist.vertical").raw();
+/// Tag for the State Machine right-hand inspector scroll area.
+pub const UI_DESIGNER_TAG_SM_INSPECTOR_SCROLL: u64 =
+    UiTag::from_str("ui_designer.sm.inspector_scroll").raw();
 
 /// Deterministic tag selecting timeline event marker pill `idx`.
 #[inline]

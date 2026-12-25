@@ -147,13 +147,9 @@ fn strip_style() -> Style {
         .border(1.0, Color::rgba(0.16, 0.19, 0.25, 0.80))
 }
 
-fn layout_btn(tb: &mut UiScope<'_>, label: &str, tag_key: &str, tip: &str, on_tap: impl FnOnce()) {
-    tb.add(
-        ToolbarButton::new(label)
-            .tag(UiTag::from_str(tag_key).raw())
-            .tooltip(tip),
-    )
-    .on_click(on_tap);
+fn layout_btn(tb: &mut UiScope<'_>, label: &str, tag: u64, tip: &str, on_tap: impl FnOnce()) {
+    tb.add(ToolbarButton::new(label).tag(tag).tooltip(tip))
+        .on_click(on_tap);
 }
 
 fn pivot_diff_one(
@@ -180,14 +176,14 @@ fn emit_strip_controls(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
     layout_btn(
         tb,
         "A→C",
-        "ui_designer.layout.anchors_to_corners",
+        super::tags::UI_DESIGNER_TAG_ANCHORS_TO_CORNERS,
         "Convert anchors to corner offsets without moving bounds",
         || emit_anchor_conversion(false, ctx),
     );
     layout_btn(
         tb,
         "C→A",
-        "ui_designer.layout.corners_to_anchors",
+        super::tags::UI_DESIGNER_TAG_CORNERS_TO_ANCHORS,
         "Convert corner offsets to normalized anchors without moving bounds",
         || emit_anchor_conversion(true, ctx),
     );
@@ -201,21 +197,21 @@ fn emit_pivot_buttons(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
     layout_btn(
         tb,
         "P↖",
-        "ui_designer.pivot.tl",
+        super::tags::UI_DESIGNER_TAG_PIVOT_TL,
         "Set pivot to top-left keeping visual rect",
         || emit_pivot_keep_rect([0.0, 0.0], ctx),
     );
     layout_btn(
         tb,
         "P•",
-        "ui_designer.pivot.center",
+        super::tags::UI_DESIGNER_TAG_PIVOT_CENTER,
         "Set pivot to center keeping visual rect",
         || emit_pivot_keep_rect([0.5, 0.5], ctx),
     );
     layout_btn(
         tb,
         "P↘",
-        "ui_designer.pivot.br",
+        super::tags::UI_DESIGNER_TAG_PIVOT_BR,
         "Set pivot to bottom-right keeping visual rect",
         || emit_pivot_keep_rect([1.0, 1.0], ctx),
     );
@@ -225,52 +221,56 @@ fn emit_align_buttons(tb: &mut UiScope<'_>, ctx: &mut LayoutActionCtx<'_>) {
     layout_btn(
         tb,
         "L",
-        "ui_designer.align.left",
+        super::tags::UI_DESIGNER_TAG_ALIGN_LEFT,
         "Align left edges",
         || emit_align(UiAlignOp::Left, ctx),
     );
     layout_btn(
         tb,
         "CH",
-        "ui_designer.align.center_h",
+        super::tags::UI_DESIGNER_TAG_ALIGN_CENTER_H,
         "Align horizontal centers",
         || emit_align(UiAlignOp::CenterH, ctx),
     );
     layout_btn(
         tb,
         "R",
-        "ui_designer.align.right",
+        super::tags::UI_DESIGNER_TAG_ALIGN_RIGHT,
         "Align right edges",
         || emit_align(UiAlignOp::Right, ctx),
     );
-    layout_btn(tb, "T", "ui_designer.align.top", "Align top edges", || {
-        emit_align(UiAlignOp::Top, ctx)
-    });
+    layout_btn(
+        tb,
+        "T",
+        super::tags::UI_DESIGNER_TAG_ALIGN_TOP,
+        "Align top edges",
+        || emit_align(UiAlignOp::Top, ctx),
+    );
     layout_btn(
         tb,
         "CV",
-        "ui_designer.align.center_v",
+        super::tags::UI_DESIGNER_TAG_ALIGN_CENTER_V,
         "Align vertical centers",
         || emit_align(UiAlignOp::CenterV, ctx),
     );
     layout_btn(
         tb,
         "B",
-        "ui_designer.align.bottom",
+        super::tags::UI_DESIGNER_TAG_ALIGN_BOTTOM,
         "Align bottom edges",
         || emit_align(UiAlignOp::Bottom, ctx),
     );
     layout_btn(
         tb,
         "DH",
-        "ui_designer.dist.horizontal",
+        super::tags::UI_DESIGNER_TAG_DIST_HORIZONTAL,
         "Distribute horizontally (3+ selected)",
         || emit_distribute(UiDistributeOp::Horizontal, ctx),
     );
     layout_btn(
         tb,
         "DV",
-        "ui_designer.dist.vertical",
+        super::tags::UI_DESIGNER_TAG_DIST_VERTICAL,
         "Distribute vertically (3+ selected)",
         || emit_distribute(UiDistributeOp::Vertical, ctx),
     );

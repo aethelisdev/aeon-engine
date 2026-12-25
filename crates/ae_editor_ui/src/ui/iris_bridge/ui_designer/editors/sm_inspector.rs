@@ -155,8 +155,15 @@ pub(super) fn emit_sm_inspector(
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     row.container_named("UiSmInspector", inspector_style(), |col| {
-        emit_node_snapshot_controls(col, graph, notifier);
-        col.divider_themed();
-        emit_transition_controls(col, graph, notifier);
+        col.scroll_area(
+            "UiSmInspectorScroll",
+            super::super::tags::UI_DESIGNER_TAG_SM_INSPECTOR_SCROLL,
+            None,
+            |s| {
+                emit_node_snapshot_controls(s, graph, notifier);
+                s.divider_themed();
+                emit_transition_controls(s, graph, notifier);
+            },
+        );
     });
 }

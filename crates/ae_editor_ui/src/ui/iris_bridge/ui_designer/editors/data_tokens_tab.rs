@@ -476,7 +476,7 @@ fn emit_tokens_loc_column(
         |col| {
             col.scroll_area(
                 "UiTokensLocScroll",
-                UiTag::from_str("ui_designer.tokens.scroll").raw(),
+                crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_TOKENS_SCROLL,
                 None,
                 |s| emit_tokens_loc_inner(s, theme_loc, drafts, action_bus, notifier),
             );

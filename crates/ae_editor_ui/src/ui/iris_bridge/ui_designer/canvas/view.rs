@@ -476,10 +476,26 @@ fn emit_standalone_mock_texts(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'
     }
 }
 
-fn handle_element_click(ent: ae_ecs::Entity, multi_select: bool, ctx: &mut DragEmitCtx<'_>) {
+fn handle_element_click(
+    ent: ae_ecs::Entity,
+    ctrl_held: bool,
+    shift_held: bool,
+    ctx: &mut DragEmitCtx<'_>,
+) {
     *ctx.drag_state = None;
     ctx.active_snap_guides.clear();
-    ctx.action_bus.emit(if multi_select {
+    ctx.action_bus.emit(if shift_held {
+        EngineUiAction::SelectEntityRange {
+            ordered: ae_uidesign::collect_ui_outliner_rows(
+                ctx.world,
+                &ae_uidesign::UiDesignerState::default(),
+            )
+            .into_iter()
+            .map(|r| r.entity)
+            .collect(),
+            target: ent,
+        }
+    } else if ctrl_held {
         EngineUiAction::ToggleSelectEntity(ent)
     } else {
         EngineUiAction::SelectEntity(Some(ent))
@@ -528,7 +544,8 @@ fn emit_single_element_box(
     pz: &mut PanZoomScope<'_, '_>,
     ent: ae_ecs::Entity,
     elem: &UiElement,
-    multi_select: bool,
+    ctrl_held: bool,
+    shift_held: bool,
     ctx: &mut DragEmitCtx<'_>,
 ) {
     pz.draggable_box(build_element_box_spec(
@@ -538,7 +555,7 @@ fn emit_single_element_box(
         ctx.selected.contains(&ent),
         ctx.show_anchor_guides,
     ))
-    .on_click(|| handle_element_click(ent, multi_select, ctx))
+    .on_click(|| handle_element_click(ent, ctrl_held, shift_held, ctx))
     .on_drag_total_virtual(|d| handle_element_drag(ent, elem, d, pz.transform().virtual_size, ctx))
     .on_drag_end(|| {
         commit_active_drag(
@@ -581,7 +598,7 @@ fn emit_canvas_draw_commands(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'_
 
 fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
     emit_canvas_draw_commands(pz, ctx);
-    emit_canvas_elements(pz, pz.modifiers().ctrl || pz.modifiers().shift, ctx);
+    emit_canvas_elements(pz, pz.modifiers().ctrl, pz.modifiers().shift, ctx);
     emit_selection_transform_handles(
         pz,
         pz.transform().virtual_size,
@@ -634,12 +651,13 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
 
 fn emit_canvas_elements(
     pz: &mut PanZoomScope<'_, '_>,
-    multi_select: bool,
+    ctrl_held: bool,
+    shift_held: bool,
     ctx: &mut DragEmitCtx<'_>,
 ) {
     for (ent, elem) in ctx.world.query::<(ae_ecs::Entity, &UiElement)>().iter() {
         if elem.visible {
-            emit_single_element_box(pz, ent, elem, multi_select, ctx);
+            emit_single_element_box(pz, ent, elem, ctrl_held, shift_held, ctx);
         }
     }
 }
