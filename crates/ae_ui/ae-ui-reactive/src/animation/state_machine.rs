@@ -233,6 +233,35 @@ impl UiStateMachine {
         self.states.insert(state, snapshot);
     }
 
+    /// Serializes this machine into a versioned `.aeuism` JSON document accepted by
+    /// [`Self::from_json_str`].
+    ///
+    /// # Errors
+    /// Returns an error string when JSON serialization fails.
+    pub fn to_json_str(&self) -> Result<String, String> {
+        #[derive(Serialize)]
+        struct NodeEntry<'a> {
+            state: &'a UiVisualState,
+            snapshot: &'a UiStateSnapshot,
+        }
+        #[derive(Serialize)]
+        struct SmDoc<'a> {
+            header: ae_plugin_api::UiAssetHeader,
+            nodes: Vec<NodeEntry<'a>>,
+            transitions: &'a [UiStateTransitionSpec],
+        }
+        let doc = SmDoc {
+            header: ae_plugin_api::UiAssetHeader::new(ae_plugin_api::UiAssetKind::StateMachine),
+            nodes: self
+                .states
+                .iter()
+                .map(|(state, snapshot)| NodeEntry { state, snapshot })
+                .collect(),
+            transitions: &self.transitions,
+        };
+        serde_json::to_string_pretty(&doc).map_err(|e| format!("Failed to serialize .aeuism: {e}"))
+    }
+
     /// Compiles a `.aeuism` JSON document (`{ header?, nodes: [{ state, snapshot }], transitions }`)
     /// into a live [`UiStateMachine`].
     ///
