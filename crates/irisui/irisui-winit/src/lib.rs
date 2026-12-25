@@ -48,7 +48,7 @@ pub use winit::window::CursorIcon;
 pub use modifiers::ModifiersState;
 pub use secondary::{
     SecondaryWindowCommand, SecondaryWindowEventOutcome, SecondaryWindowId, SecondaryWindowSpec,
-    dispatch_secondary_window_event,
+    WindowChromeMode, dispatch_secondary_window_event,
 };
 pub use state::WinitState;
 pub use text_input::{

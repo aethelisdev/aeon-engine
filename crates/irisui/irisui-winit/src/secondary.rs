@@ -21,6 +21,17 @@ const DEFAULT_HEIGHT: f32 = 360.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SecondaryWindowId(pub u64);
 
+/// Visual window chrome strategy for a detached secondary OS window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowChromeMode {
+    /// Borderless OS window (`decorations = false`) whose titlebar, controls, and resize
+    /// borders are rendered and styled by the host application.
+    #[default]
+    CustomFrameless,
+    /// Platform-native OS titlebar and window frame (`decorations = true`).
+    NativeOs,
+}
+
 /// Creation descriptor for an independent secondary OS window (`winit::window::Window`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SecondaryWindowSpec {
@@ -40,6 +51,8 @@ pub struct SecondaryWindowSpec {
     pub resizable: bool,
     /// Opens maximized when `true`.
     pub maximized: bool,
+    /// Selects custom application-drawn frameless chrome (default) or native OS chrome.
+    pub chrome: WindowChromeMode,
     /// Displays native OS titlebar, minimize, maximize, and close chrome when `true`.
     pub decorations: bool,
 }
@@ -53,7 +66,11 @@ fn sanitize_extent(value: f32, fallback: f32) -> f32 {
 }
 
 impl SecondaryWindowSpec {
-    /// Constructs a resizable, OS-decorated secondary window specification.
+    /// Constructs a resizable, frameless custom-drawn secondary OS window specification.
+    ///
+    /// Defaults to [`WindowChromeMode::CustomFrameless`] so applications render their own
+    /// titlebar and controls while retaining full multi-monitor OS window behavior.
+    /// Use [`.chrome(WindowChromeMode::NativeOs)`](Self::chrome) for native OS chrome.
     #[must_use]
     pub fn new(id: SecondaryWindowId, title: impl Into<String>, width: f32, height: f32) -> Self {
         let safe_w = sanitize_extent(width, DEFAULT_WIDTH);
@@ -67,7 +84,8 @@ impl SecondaryWindowSpec {
             min_height: safe_h.clamp(MIN_VALID_EXTENT, 200.0),
             resizable: true,
             maximized: false,
-            decorations: true,
+            chrome: WindowChromeMode::CustomFrameless,
+            decorations: false,
         }
     }
 
@@ -95,10 +113,23 @@ impl SecondaryWindowSpec {
         self
     }
 
-    /// Controls native OS window frame decorations (`true` recommended across X11/Wayland/Win32/macOS).
+    /// Selects whether this window uses custom frameless chrome or native OS decorations.
+    #[must_use]
+    pub const fn chrome(mut self, chrome: WindowChromeMode) -> Self {
+        self.chrome = chrome;
+        self.decorations = matches!(chrome, WindowChromeMode::NativeOs);
+        self
+    }
+
+    /// Controls native OS window frame decorations (keeps [`Self::chrome`] synchronized).
     #[must_use]
     pub const fn decorations(mut self, decorations: bool) -> Self {
         self.decorations = decorations;
+        self.chrome = if decorations {
+            WindowChromeMode::NativeOs
+        } else {
+            WindowChromeMode::CustomFrameless
+        };
         self
     }
 
@@ -222,7 +253,11 @@ mod tests {
         assert_eq!(spec.height, DEFAULT_HEIGHT);
         assert_eq!(spec.min_width, MIN_VALID_EXTENT);
         assert_eq!(spec.min_height, MIN_VALID_EXTENT);
-        assert!(spec.resizable && spec.decorations && !spec.maximized);
+        assert!(spec.resizable && !spec.decorations && !spec.maximized);
+        assert_eq!(spec.chrome, WindowChromeMode::CustomFrameless);
+        let native = spec.clone().chrome(WindowChromeMode::NativeOs);
+        assert!(native.decorations);
+        assert_eq!(native.chrome, WindowChromeMode::NativeOs);
 
         let tight = SecondaryWindowSpec::new(SecondaryWindowId(8), "Small", 120.0, 100.0)
             .min_size(300.0, 240.0);
