@@ -106,6 +106,13 @@ pub fn refresh_export_environment(engine: &mut EditorSession) {
         android_gradle_ready: gradle,
     });
     modal.set_discovered_worlds(worlds);
+    if !modal.preset_autoloaded {
+        modal.preset_autoloaded = true;
+        if let Ok(Some(preset)) = ae_export::load_export_preset(&project_root) {
+            modal.apply_preset(&preset);
+            modal.status_message = "Loaded settings from export_presets.json.".to_string();
+        }
+    }
 }
 
 /// Spawns a non-blocking native OS folder picker to choose the export destination directory.
@@ -172,16 +179,118 @@ pub fn open_export_output_dir(engine: &mut EditorSession) {
 }
 
 /// Launches the background `ae_export` pipeline using user-selected worlds (falling back to the
-/// currently open world when none are checked).
-pub fn start_project_export(engine: &mut EditorSession, req: ExportRequest) {
+/// currently open world when none are checked), supporting cancellation and optional auto-run.
+pub fn start_project_export(engine: &mut EditorSession, req: ExportRequest, run_after: bool) {
     if engine.host_io.export_rx.is_some() {
         return;
     }
     let mut resolved_req = req;
     resolved_req.selected_worlds =
         crate::actions::dispatcher::resolve_export_worlds(engine, resolved_req.selected_worlds);
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     engine.ui.export_modal_mut().begin(&resolved_req.output_dir);
-    engine.host_io.export_rx = Some(ae_export::spawn_export_pipeline(resolved_req));
+    engine.host_io.export_cancel = Some(std::sync::Arc::clone(&cancel));
+    engine.host_io.export_run_after = run_after;
+    engine.host_io.export_rx = Some(ae_export::spawn_export_pipeline_cancellable(
+        resolved_req,
+        cancel,
+    ));
+}
+
+/// Signals cooperative cancellation to the running export worker thread.
+pub fn cancel_project_export(engine: &mut EditorSession) {
+    if let Some(ref cancel) = engine.host_io.export_cancel {
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let modal = engine.ui.export_modal_mut();
+        modal.set_progress(modal.progress, "Cancelling export...");
+    }
+}
+
+/// Deletes the target-specific `Intermediate/<target>` cook cache directory and reports status.
+pub fn clean_export_cache(engine: &mut EditorSession) {
+    let target = engine.ui.export_modal_mut().target;
+    let project_root = engine.ui.export_modal_mut().project_root.clone();
+    match ae_export::clean_intermediate_cache(&project_root, target) {
+        Ok(true) => {
+            engine.ui.export_modal_mut().status_message = format!(
+                "Cleaned cook cache for {} (next export cooks fresh).",
+                target.display_name()
+            );
+            engine.ui.export_modal_mut().needs_window_redraw = true;
+        }
+        Ok(false) => {
+            engine.ui.export_modal_mut().status_message =
+                "Cook cache is already empty.".to_string();
+            engine.ui.export_modal_mut().needs_window_redraw = true;
+        }
+        Err(err) => engine
+            .ui
+            .export_modal_mut()
+            .finish_error(&format!("Failed to clean cook cache: {err}")),
+    }
+}
+
+/// Persists current Export window settings to `<project_root>/export_presets.json`.
+pub fn save_export_preset(engine: &mut EditorSession) {
+    let project_root = engine.ui.export_modal_mut().project_root.clone();
+    let preset = match engine.ui.export_modal_mut().to_preset() {
+        Ok(p) => p,
+        Err(err) => {
+            engine.ui.export_modal_mut().finish_error(&err);
+            return;
+        }
+    };
+    match ae_export::save_export_preset(&project_root, &preset) {
+        Ok(path) => {
+            engine.ui.export_modal_mut().status_message =
+                format!("Saved preset to {}", path.display());
+            engine.ui.export_modal_mut().needs_window_redraw = true;
+        }
+        Err(err) => engine
+            .ui
+            .export_modal_mut()
+            .finish_error(&format!("Failed to save preset: {err}")),
+    }
+}
+
+/// Reloads Export window settings from `<project_root>/export_presets.json`.
+pub fn load_export_preset(engine: &mut EditorSession) {
+    let project_root = engine.ui.export_modal_mut().project_root.clone();
+    match ae_export::load_export_preset(&project_root) {
+        Ok(Some(preset)) => {
+            engine.ui.export_modal_mut().apply_preset(&preset);
+            engine.ui.export_modal_mut().status_message =
+                "Loaded settings from export_presets.json.".to_string();
+        }
+        Ok(None) => {
+            engine.ui.export_modal_mut().status_message =
+                "No export_presets.json found in project root.".to_string();
+            engine.ui.export_modal_mut().needs_window_redraw = true;
+        }
+        Err(err) => engine
+            .ui
+            .export_modal_mut()
+            .finish_error(&format!("Failed to load preset: {err}")),
+    }
+}
+
+/// Spawns a freshly exported desktop executable detached in its output directory.
+pub fn launch_exported_binary(outcome: &ae_export::ExportOutcome) -> Result<(), String> {
+    let Some(ref exe) = outcome.executable_path else {
+        return Err("No executable was built (enable Compile Standalone Binary).".to_string());
+    };
+    if exe
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("apk"))
+    {
+        return Err("Automatic launch is supported for desktop builds only.".to_string());
+    }
+    std::process::Command::new(exe)
+        .current_dir(&outcome.output_dir)
+        .args(["--pak", "game.aepak"])
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("Failed to launch {}: {err}", exe.display()))
 }
 
 #[cfg(test)]

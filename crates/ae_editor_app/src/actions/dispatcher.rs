@@ -192,7 +192,27 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             (true, true)
         }
         EngineUiAction::StartProjectExport(req) => {
-            crate::actions::export::start_project_export(engine, req);
+            crate::actions::export::start_project_export(engine, req, false);
+            (false, false)
+        }
+        EngineUiAction::StartProjectExportAndRun(req) => {
+            crate::actions::export::start_project_export(engine, req, true);
+            (false, false)
+        }
+        EngineUiAction::CancelProjectExport => {
+            crate::actions::export::cancel_project_export(engine);
+            (false, false)
+        }
+        EngineUiAction::CleanExportCache => {
+            crate::actions::export::clean_export_cache(engine);
+            (false, false)
+        }
+        EngineUiAction::SaveExportPreset => {
+            crate::actions::export::save_export_preset(engine);
+            (false, false)
+        }
+        EngineUiAction::LoadExportPreset => {
+            crate::actions::export::load_export_preset(engine);
             (false, false)
         }
         EngineUiAction::PickExportOutputDir => {

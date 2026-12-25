@@ -27,6 +27,10 @@ pub struct EditorHostIo {
     pub scene_rx: Option<Receiver<Result<ae_assets::PendingSceneData, String>>>,
     /// Async standalone project export event receiver.
     pub export_rx: Option<Receiver<ae_export::ExportPipelineEvent>>,
+    /// Cooperative cancellation flag shared with the running export worker thread.
+    pub export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// When `true`, launches the staged desktop runtime binary after export succeeds.
+    pub export_run_after: bool,
     /// Async OS folder picker receivers for the export output directory.
     pub export_folder_rx: Vec<Receiver<PathBuf>>,
     /// Live texture file modification watcher for Edit-mode hot reload.
@@ -258,6 +262,8 @@ impl EditorSession {
                 import_receivers: Vec::new(),
                 scene_rx: None,
                 export_rx: None,
+                export_cancel: None,
+                export_run_after: false,
                 export_folder_rx: Vec::new(),
                 texture_watcher: ae_texture::BackgroundTextureWatcher::default(),
                 saved_world_dir: None,

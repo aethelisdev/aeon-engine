@@ -519,6 +519,9 @@ pub fn run_project_export(
         build_binary: spec.build_binary,
         workspace_root: None,
         budget: None,
+        build_profile: ae_export::ExportBuildProfile::Release,
+        clean_before_build: false,
+        app_metadata: ae_export::ExportAppMetadata::default(),
     };
 
     let outcome =

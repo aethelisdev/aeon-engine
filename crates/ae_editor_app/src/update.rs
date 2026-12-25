@@ -424,6 +424,11 @@ impl EditorSession {
                 }
                 ae_export::ExportPipelineEvent::Finished(outcome) => {
                     self.ui.export_modal_mut().finish_outcome(&outcome);
+                    if self.host_io.export_run_after
+                        && let Err(err) = crate::actions::export::launch_exported_binary(&outcome)
+                    {
+                        self.ui.export_modal_mut().finish_error(&err);
+                    }
                     finished = true;
                 }
                 ae_export::ExportPipelineEvent::Error(err) => {
@@ -434,6 +439,8 @@ impl EditorSession {
         }
         if finished {
             self.host_io.export_rx = None;
+            self.host_io.export_cancel = None;
+            self.host_io.export_run_after = false;
         }
     }
 }
