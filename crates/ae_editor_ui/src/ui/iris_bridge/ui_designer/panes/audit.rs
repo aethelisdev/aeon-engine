@@ -137,7 +137,10 @@ const fn issue_badge_color(kind: UiA11yIssueKind) -> Color {
         UiA11yIssueKind::LowContrastText | UiA11yIssueKind::LowContrastButton => {
             Color::rgba(0.96, 0.62, 0.20, 1.0)
         }
-        UiA11yIssueKind::MissingButtonLabel => Color::rgba(0.95, 0.36, 0.36, 1.0),
+        UiA11yIssueKind::MissingButtonLabel | UiA11yIssueKind::MissingControlLabel => {
+            Color::rgba(0.95, 0.36, 0.36, 1.0)
+        }
+        UiA11yIssueKind::InvalidControlRange => Color::rgba(0.95, 0.45, 0.55, 1.0),
         UiA11yIssueKind::SmallTouchTarget => Color::rgba(0.92, 0.80, 0.26, 1.0),
     }
 }
@@ -148,6 +151,8 @@ const fn issue_kind_label(kind: UiA11yIssueKind) -> &'static str {
         UiA11yIssueKind::LowContrastText => "Low Text Contrast",
         UiA11yIssueKind::LowContrastButton => "Low Button Contrast",
         UiA11yIssueKind::MissingButtonLabel => "Missing Button Label",
+        UiA11yIssueKind::MissingControlLabel => "Missing Control Label",
+        UiA11yIssueKind::InvalidControlRange => "Invalid Control Range",
         UiA11yIssueKind::SmallTouchTarget => "Small Touch Target",
     }
 }

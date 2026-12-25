@@ -65,6 +65,7 @@ struct DragEmitCtx<'a> {
     pivot_drag: &'a mut Option<ae_uidesign::UiPivotDragState>,
     active_snap_guides: &'a mut Vec<SnapGuideLine>,
     locked_entities: &'a BTreeSet<ae_ecs::Entity>,
+    outliner_search: &'a str,
     snap_grid: Option<f32>,
     smart_snap_enabled: bool,
     smart_snap_threshold: f32,
@@ -486,9 +487,10 @@ fn handle_element_click(
     ctx.active_snap_guides.clear();
     ctx.action_bus.emit(if shift_held {
         EngineUiAction::SelectEntityRange {
-            ordered: ae_uidesign::collect_ui_outliner_rows(
+            ordered: ae_uidesign::collect_ui_outliner_rows_filtered(
                 ctx.world,
-                &ae_uidesign::UiDesignerState::default(),
+                ctx.outliner_search,
+                ctx.locked_entities,
             )
             .into_iter()
             .map(|r| r.entity)
@@ -729,6 +731,7 @@ pub fn build_designer_canvas(
             pivot_drag: &mut state.pivot_drag,
             active_snap_guides: &mut state.active_snap_guides,
             locked_entities: &state.locked_entities,
+            outliner_search: &state.outliner_search,
             snap_grid: state.snap_grid,
             smart_snap_enabled: state.smart_snap_enabled,
             smart_snap_threshold: state.smart_snap_threshold,
