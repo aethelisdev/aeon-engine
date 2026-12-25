@@ -14,7 +14,7 @@ use ae_ui::core::live_push::UiLivePushPayload;
 use ae_ui::core::reflection::UiPropWriteOutcome;
 use ae_ui::reactive::style::UiStyleRef;
 use ae_ui::reactive::template::UiTemplateNodeSnapshot;
-use ae_ui::reactive::{UiStyleSheetAsset, UiThemeAsset};
+use ae_ui::reactive::{UiLocaleAsset, UiStyleSheetAsset, UiThemeAsset};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -26,6 +26,8 @@ pub enum LivePushApplyKind {
     Theme,
     /// `.aeuistyle` stylesheet cascade rule update.
     StyleSheet,
+    /// `.aeuiloc` localization string table update.
+    Localization,
     /// `.aeuitree` UI node hierarchy update.
     Tree,
 }
@@ -72,6 +74,7 @@ pub fn apply_live_push_payload(
     match ext.as_str() {
         "aeuitheme" => apply_theme_payload(world, ui_runtime, payload),
         "aeuistyle" => apply_stylesheet_payload(world, ui_runtime, payload),
+        "aeuiloc" => apply_locale_payload(world, ui_runtime, payload),
         "aeuitree" => apply_tree_payload(world, ui_runtime, payload),
         other => Err(format!("Unsupported live push asset extension '.{other}'")),
     }
@@ -135,6 +138,35 @@ fn apply_stylesheet_payload(
     ui_runtime.layout_dirty = true;
     Ok(LivePushApplyOutcome {
         kind: LivePushApplyKind::StyleSheet,
+        virtual_path: payload.virtual_path.clone(),
+        updated_entities: report.entities_updated,
+    })
+}
+
+fn apply_locale_payload(
+    world: &mut World,
+    ui_runtime: &mut UiRuntimeState,
+    payload: &UiLivePushPayload,
+) -> Result<LivePushApplyOutcome, String> {
+    let upgraded = ae_ui::reactive::UiAssetMigrator::upgrade_json_str_if_header_present(
+        &payload.body_json,
+        Some(ae_plugin_api::UiAssetKind::Localization),
+    )
+    .map_err(|err| format!("Failed to migrate .aeuiloc live push: {err}"))?;
+    let table = UiLocaleAsset::from_json_str(&upgraded)
+        .map_err(|err| format!("Invalid .aeuiloc live push: {err}"))?;
+    ui_runtime
+        .localization
+        .upsert_table(table)
+        .map_err(|err| format!("Failed to upsert live pushed locale table: {err}"))?;
+    let report = ui_runtime.localization.apply_to_world(
+        world,
+        &ui_runtime.widget_registry,
+        Some(&mut ui_runtime.dirty_tracker),
+    );
+    ui_runtime.layout_dirty = true;
+    Ok(LivePushApplyOutcome {
+        kind: LivePushApplyKind::Localization,
         virtual_path: payload.virtual_path.clone(),
         updated_entities: report.entities_updated,
     })

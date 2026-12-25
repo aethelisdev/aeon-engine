@@ -16,6 +16,25 @@ use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch}
 use winit::keyboard::PhysicalKey;
 
 impl RuntimeSession {
+    pub(crate) fn load_custom_cursors(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        let Some(vfs) = self
+            .sim
+            .streaming
+            .as_ref()
+            .map(|s| std::sync::Arc::clone(s.vfs()))
+        else {
+            return;
+        };
+        let count = ae_app::register_custom_cursors_from_vfs(
+            vfs.as_ref(),
+            event_loop,
+            &mut self.custom_cursors,
+        );
+        if count > 0 {
+            log::info!("Loaded {count} custom OS cursor(s) from VFS");
+        }
+    }
+
     pub(crate) fn poll_live_push_inner(&mut self) -> usize {
         let Some(receiver) = self.live_push_receiver.as_mut() else {
             return 0;

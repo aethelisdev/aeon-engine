@@ -617,7 +617,7 @@ impl ApplicationHandler for DesktopPlayerApp {
                     session.platform_state.sync_from_android_app(android_app);
                     session.sync_platform_safe_area();
                 }
-                let _ = &mut session;
+                session.load_custom_cursors(event_loop);
                 self.session = Some(session);
                 self.frame_pacer.reset();
             }
