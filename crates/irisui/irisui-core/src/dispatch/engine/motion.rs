@@ -202,7 +202,7 @@ pub(crate) fn handle_mouse_move(tree: &mut UiTree, point: Point) -> DispatchResu
 
     let now = Instant::now();
     let mut next_timeout = None;
-    let mut needs_redraw = false;
+    let mut needs_redraw = hit_id != prev_hovered;
 
     if let Some(target_id) = hit_id {
         // Find cursor override traversing upward if child does not specify one

@@ -185,15 +185,24 @@ fn test_tooltip_hover_timer_and_activation() {
     btn_node.computed_rect = Rect::new(50.0, 50.0, 100.0, 30.0);
     btn_node.tag = 101;
 
-    // 1. Move cursor over button -> Hover initiated, tooltip pending
+    // 1. Move cursor over button -> Hover transition requests redraw immediately, tooltip pending
     let move_ev = UiEvent::MouseMove {
         point: Point::new(60.0, 60.0),
     };
     let res = tree.dispatch_event(&move_ev);
-    assert!(!res.needs_redraw);
+    assert!(
+        res.needs_redraw,
+        "Hover enter must immediately request a redraw so buttons light up without extra motion"
+    );
     assert_eq!(res.target, Some(btn));
     assert!(res.next_timeout.is_some());
     assert!(!tree.has_open_tooltip());
+
+    // Moving within the same hovered button must not trigger redundant redraws.
+    let same_res = tree.dispatch_event(&UiEvent::MouseMove {
+        point: Point::new(62.0, 62.0),
+    });
+    assert!(!same_res.needs_redraw);
 
     // 2. Before delay expires: tooltip is not open
     assert!(!tree.is_tooltip_open_for(btn, 101));
