@@ -498,6 +498,68 @@ impl UiStateMachineGraph {
         self.set_node_snapshot(idx, snap)
     }
 
+    /// Updates the selected node's snapshot translation `[tx, ty]` when finite.
+    pub fn set_selected_node_translation(
+        &mut self,
+        translation: [f32; 2],
+    ) -> Result<(), UiStateMachineError> {
+        let idx = self
+            .selected_node_idx
+            .ok_or_else(|| UiStateMachineError::MissingState("none".to_string()))?;
+        let mut snap = self
+            .nodes
+            .get(idx)
+            .ok_or_else(|| UiStateMachineError::MissingState(idx.to_string()))?
+            .snapshot;
+        if !translation[0].is_finite() || !translation[1].is_finite() {
+            return Err(UiStateMachineError::NonFiniteSnapshot);
+        }
+        snap.translation = translation;
+        self.set_node_snapshot(idx, snap)
+    }
+
+    /// Updates the selected node's snapshot rotation in degrees when finite.
+    pub fn set_selected_node_rotation_deg(
+        &mut self,
+        rotation_deg: f32,
+    ) -> Result<(), UiStateMachineError> {
+        let idx = self
+            .selected_node_idx
+            .ok_or_else(|| UiStateMachineError::MissingState("none".to_string()))?;
+        let mut snap = self
+            .nodes
+            .get(idx)
+            .ok_or_else(|| UiStateMachineError::MissingState(idx.to_string()))?
+            .snapshot;
+        if !rotation_deg.is_finite() {
+            return Err(UiStateMachineError::NonFiniteSnapshot);
+        }
+        snap.rotation_deg = rotation_deg;
+        self.set_node_snapshot(idx, snap)
+    }
+
+    /// Updates the selected node's snapshot RGBA tint color clamped to `[0.0, 1.0]`.
+    pub fn set_selected_node_color(&mut self, color: [f32; 4]) -> Result<(), UiStateMachineError> {
+        let idx = self
+            .selected_node_idx
+            .ok_or_else(|| UiStateMachineError::MissingState("none".to_string()))?;
+        let mut snap = self
+            .nodes
+            .get(idx)
+            .ok_or_else(|| UiStateMachineError::MissingState(idx.to_string()))?
+            .snapshot;
+        if color.iter().any(|c| !c.is_finite()) {
+            return Err(UiStateMachineError::NonFiniteSnapshot);
+        }
+        snap.color = [
+            color[0].clamp(0.0, 1.0),
+            color[1].clamp(0.0, 1.0),
+            color[2].clamp(0.0, 1.0),
+            color[3].clamp(0.0, 1.0),
+        ];
+        self.set_node_snapshot(idx, snap)
+    }
+
     /// Validates graph invariants and compiles nodes/transitions into a runtime [`UiStateMachine`].
     pub fn compile(&self) -> Result<UiStateMachine, UiStateMachineError> {
         let mut seen = BTreeSet::new();

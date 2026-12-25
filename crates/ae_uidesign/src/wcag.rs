@@ -7,7 +7,10 @@
 //! defined in a single authoritative location.
 
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{Parent, UiButton, UiElement, UiPanel, UiRect, UiText};
+use ae_plugin_api::{
+    Parent, UiButton, UiCheckbox, UiElement, UiPanel, UiProgressBar, UiRect, UiSlider, UiText,
+    UiTextInput,
+};
 use ae_ui_core::srgb_to_linear_channel;
 
 /// Default dark canvas backdrop assumed when no ancestor panel or button fills behind a widget.
@@ -185,6 +188,29 @@ fn check_text_contrast(
     }
 }
 
+fn check_touch_target(
+    entity: Entity,
+    elem: UiElement,
+    parent_rect: UiRect,
+    label: &str,
+    out: &mut Vec<UiA11yIssue>,
+) {
+    let rect = elem.compute_rect(parent_rect.width(), parent_rect.height());
+    let hit_w =
+        rect.width() + elem.hit_test_padding[0].max(0.0) + elem.hit_test_padding[2].max(0.0);
+    let hit_h =
+        rect.height() + elem.hit_test_padding[1].max(0.0) + elem.hit_test_padding[3].max(0.0);
+    if hit_w < DEFAULT_MIN_TOUCH_TARGET_PX || hit_h < DEFAULT_MIN_TOUCH_TARGET_PX {
+        out.push(UiA11yIssue {
+            entity,
+            kind: UiA11yIssueKind::SmallTouchTarget,
+            ratio: None,
+            required_ratio: None,
+            message: format!("{label} touch target {hit_w:.0}×{hit_h:.0}px < 44×44px"),
+        });
+    }
+}
+
 fn check_button_rules(
     world: &World,
     entity: Entity,
@@ -203,20 +229,7 @@ fn check_button_rules(
             message: "Button caption is empty".to_string(),
         });
     }
-    let rect = elem.compute_rect(parent_rect.width(), parent_rect.height());
-    let hit_w =
-        rect.width() + elem.hit_test_padding[0].max(0.0) + elem.hit_test_padding[2].max(0.0);
-    let hit_h =
-        rect.height() + elem.hit_test_padding[1].max(0.0) + elem.hit_test_padding[3].max(0.0);
-    if hit_w < DEFAULT_MIN_TOUCH_TARGET_PX || hit_h < DEFAULT_MIN_TOUCH_TARGET_PX {
-        out.push(UiA11yIssue {
-            entity,
-            kind: UiA11yIssueKind::SmallTouchTarget,
-            ratio: None,
-            required_ratio: None,
-            message: format!("Touch target {hit_w:.0}×{hit_h:.0}px < 44×44px"),
-        });
-    }
+    check_touch_target(entity, elem, parent_rect, "Button", out);
     if world.inspect::<UiText, _>(entity, |_| ()).is_err() {
         let parent_bg = resolve_backdrop_rgb(world, entity, canvas_backdrop_rgb, false);
         let btn_bg = blend_over_rgb(btn.normal_color, parent_bg);
@@ -267,6 +280,44 @@ pub fn audit_ui_accessibility(
                 canvas_backdrop_rgb,
                 &mut issues,
             );
+        });
+        let _ = world.inspect::<UiTextInput, _>(entity, |input| {
+            check_touch_target(entity, elem, parent_rect, "TextInput", &mut issues);
+            if input.placeholder.trim().is_empty() && input.text.trim().is_empty() {
+                issues.push(UiA11yIssue {
+                    entity,
+                    kind: UiA11yIssueKind::MissingButtonLabel,
+                    ratio: None,
+                    required_ratio: None,
+                    message: "TextInput lacks placeholder or label text".to_string(),
+                });
+            }
+        });
+        let _ = world.inspect::<UiCheckbox, _>(entity, |cb| {
+            check_touch_target(entity, elem, parent_rect, "Checkbox", &mut issues);
+            if cb.label.trim().is_empty() {
+                issues.push(UiA11yIssue {
+                    entity,
+                    kind: UiA11yIssueKind::MissingButtonLabel,
+                    ratio: None,
+                    required_ratio: None,
+                    message: "Checkbox label is empty".to_string(),
+                });
+            }
+        });
+        let _ = world.inspect::<UiSlider, _>(entity, |_| {
+            check_touch_target(entity, elem, parent_rect, "Slider", &mut issues);
+        });
+        let _ = world.inspect::<UiProgressBar, _>(entity, |bar| {
+            if !bar.min.is_finite() || !bar.max.is_finite() || bar.max <= bar.min {
+                issues.push(UiA11yIssue {
+                    entity,
+                    kind: UiA11yIssueKind::LowContrastButton,
+                    ratio: None,
+                    required_ratio: None,
+                    message: format!("ProgressBar has invalid range {}..{}", bar.min, bar.max),
+                });
+            }
         });
     }
     issues
