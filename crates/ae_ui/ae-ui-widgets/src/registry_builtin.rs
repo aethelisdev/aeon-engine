@@ -5,11 +5,12 @@
 //! helper wiring all 31 built-in ECS UI components into [`UiWidgetRegistry`].
 
 use ae_plugin_api::{
-    UiActionBar, UiButton, UiCheckbox, UiColorPicker, UiContextMenu, UiDropdown, UiElement,
-    UiImage, UiKeybindWidget, UiLayoutGroup, UiMask, UiPadding, UiPanel, UiProgressBar,
-    UiRadialMenu, UiRadioOption, UiScrollBar, UiScrollView, UiSlider, UiSpinBox, UiSplitter,
-    UiTable, UiTabs, UiText, UiTextInput, UiToast, UiToggleGroup, UiTooltip, UiTreeView,
-    UiVirtualJoystick, UiVirtualList,
+    UiActionBar, UiAspectRatio, UiButton, UiCanvas, UiCanvasGroup, UiCheckbox, UiColorPicker,
+    UiContextMenu, UiDirtyFlags, UiDropdown, UiElement, UiImage, UiKeybindWidget, UiLayoutGroup,
+    UiMask, UiPadding, UiPanel, UiPrefabInstanceLink, UiProgressBar, UiRadialMenu, UiRadioOption,
+    UiRelayoutBoundary, UiRenderTransform, UiSafeArea, UiScrollBar, UiScrollView, UiSizeConstraint,
+    UiSlider, UiSlot, UiSpinBox, UiSplitter, UiTable, UiTabs, UiText, UiTextInput, UiToast,
+    UiToggleGroup, UiTooltip, UiTreeView, UiVirtualJoystick, UiVirtualList, UiWorldAnchor,
 };
 use ae_ui_core::reflection::UiWidgetRegistry;
 use std::marker::PhantomData;
@@ -110,4 +111,36 @@ pub fn register_atomic_widgets(registry: &mut UiWidgetRegistry) {
     registry.register_adapter_default::<UiKeybindWidget, BuiltinWidget<UiKeybindWidget>>(
         ATOMIC_WIDGET_SCHEMA_VERSION,
     );
+    registry.register_adapter_default::<UiCanvas, BuiltinWidget<UiCanvas>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry.register_adapter_default::<UiSizeConstraint, BuiltinWidget<UiSizeConstraint>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry.register_adapter_default::<UiAspectRatio, BuiltinWidget<UiAspectRatio>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry.register_adapter_default::<UiRelayoutBoundary, BuiltinWidget<UiRelayoutBoundary>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry.register_adapter_default::<UiRenderTransform, BuiltinWidget<UiRenderTransform>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry.register_adapter_default::<UiCanvasGroup, BuiltinWidget<UiCanvasGroup>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry.register_adapter_default::<UiSafeArea, BuiltinWidget<UiSafeArea>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry.register_adapter_default::<UiWorldAnchor, BuiltinWidget<UiWorldAnchor>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry.register_adapter_default::<UiDirtyFlags, BuiltinWidget<UiDirtyFlags>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry.register_adapter_default::<UiPrefabInstanceLink, BuiltinWidget<UiPrefabInstanceLink>>(
+        ATOMIC_WIDGET_SCHEMA_VERSION,
+    );
+    registry
+        .register_adapter_default::<UiSlot, BuiltinWidget<UiSlot>>(ATOMIC_WIDGET_SCHEMA_VERSION);
 }
