@@ -82,6 +82,41 @@ impl InputArbiter {
                     );
                 }
             }
+            _ => self.dispatch_shared_input(session, event, consumed, false),
+        }
+        session.sync_viewport_cursor(true);
+    }
+
+    /// Dispatches input events arriving from a detached OS `Viewport` window into the shared
+    /// camera/picking/input pipeline without consulting the main window's UI hit-test state.
+    pub fn dispatch_detached_viewport(
+        &mut self,
+        session: &mut EditorSession,
+        event: &WindowEvent,
+        ui_consumed: bool,
+    ) {
+        let effective_consumed = if matches!(self.pointer_capture, PointerCapture::Viewport(_))
+            && matches!(
+                event,
+                WindowEvent::CursorMoved { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+            ) {
+            false
+        } else {
+            ui_consumed
+        };
+        self.dispatch_shared_input(session, event, effective_consumed, true);
+    }
+
+    fn dispatch_shared_input(
+        &mut self,
+        session: &mut EditorSession,
+        event: &WindowEvent,
+        consumed: bool,
+        from_detached_viewport: bool,
+    ) {
+        match event {
             WindowEvent::Ime(ime) => {
                 if session.window.mode == EngineMode::Play {
                     let mapped = match ime {
@@ -101,10 +136,15 @@ impl InputArbiter {
             WindowEvent::KeyboardInput {
                 event: key_event, ..
             } => {
-                self.handle_keyboard_input(session, key_event, consumed);
+                self.handle_keyboard_input_inner(
+                    session,
+                    key_event,
+                    consumed,
+                    from_detached_viewport,
+                );
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                self.handle_mouse_wheel(session, delta, consumed);
+                self.handle_mouse_wheel_inner(session, delta, consumed, from_detached_viewport);
             }
             WindowEvent::Touch(touch) => {
                 if !consumed && session.window.mode == EngineMode::Play {
@@ -112,7 +152,13 @@ impl InputArbiter {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                self.handle_mouse_input(session, *button, *state, consumed);
+                self.handle_mouse_input_inner(
+                    session,
+                    *button,
+                    *state,
+                    consumed,
+                    from_detached_viewport,
+                );
             }
             WindowEvent::CursorMoved { position, .. } => {
                 session
@@ -131,7 +177,6 @@ impl InputArbiter {
             }
             _ => {}
         }
-        session.sync_viewport_cursor(true);
     }
 
     fn determine_ui_consumption(&self, session: &mut EditorSession, event: &WindowEvent) -> bool {
@@ -276,11 +321,12 @@ impl InputArbiter {
         }
     }
 
-    fn handle_keyboard_input(
+    fn handle_keyboard_input_inner(
         &mut self,
         session: &mut EditorSession,
         key_event: &KeyEvent,
         consumed: bool,
+        from_detached_viewport: bool,
     ) {
         let PhysicalKey::Code(key) = key_event.physical_key else {
             return;
@@ -306,7 +352,8 @@ impl InputArbiter {
         }
 
         if !consumed
-            && (key == KeyCode::Escape
+            && (from_detached_viewport
+                || key == KeyCode::Escape
                 || session.window.mode == EngineMode::Play
                 || !session.ui.wants_keyboard_input())
         {
@@ -402,11 +449,12 @@ impl InputArbiter {
         }
     }
 
-    fn handle_mouse_wheel(
+    fn handle_mouse_wheel_inner(
         &self,
         session: &mut EditorSession,
         delta: &MouseScrollDelta,
         consumed: bool,
+        from_detached_viewport: bool,
     ) {
         if consumed || matches!(self.pointer_capture, PointerCapture::Ui(_)) {
             return;
@@ -424,7 +472,10 @@ impl InputArbiter {
                 session.runtime_ui_pass.hovered_entity(),
             );
         }
-        if session.window.mode == EngineMode::Play || !session.ui.wants_pointer_input() {
+        if from_detached_viewport
+            || session.window.mode == EngineMode::Play
+            || !session.ui.wants_pointer_input()
+        {
             session.handle_mouse_scroll(dy);
         }
     }
@@ -436,13 +487,26 @@ impl InputArbiter {
         state: ElementState,
         consumed: bool,
     ) {
+        self.handle_mouse_input_inner(session, button, state, consumed, false);
+    }
+
+    fn handle_mouse_input_inner(
+        &mut self,
+        session: &mut EditorSession,
+        button: MouseButton,
+        state: ElementState,
+        consumed: bool,
+        from_detached_viewport: bool,
+    ) {
         match state {
             ElementState::Pressed => {
                 if consumed {
                     self.pointer_capture = PointerCapture::Ui(button);
                     Self::clear_editor_pressed_state(session, button);
                 } else {
-                    let should_handle = if session.window.mode == EngineMode::Play {
+                    let should_handle = if from_detached_viewport {
+                        true
+                    } else if session.window.mode == EngineMode::Play {
                         session.window.is_cursor_grabbed || !session.ui.wants_pointer_input()
                     } else {
                         !session.ui.wants_pointer_input()
@@ -472,7 +536,9 @@ impl InputArbiter {
                 }
                 PointerCapture::None => {
                     Self::clear_editor_pressed_state(session, button);
-                    let should_handle = if session.window.mode == EngineMode::Play {
+                    let should_handle = if from_detached_viewport {
+                        true
+                    } else if session.window.mode == EngineMode::Play {
                         session.window.is_cursor_grabbed || !session.ui.wants_pointer_input()
                     } else {
                         !session.ui.wants_pointer_input()
@@ -526,6 +592,14 @@ impl EditorSession {
         self.screen_reader.process_event(&self.window.window, event);
         let mut arbiter = std::mem::take(&mut self.window.input_arbiter);
         arbiter.dispatch(self, event);
+        self.window.input_arbiter = arbiter;
+    }
+
+    /// Dispatches input events arriving from a detached OS `Viewport` window into the shared
+    /// camera, picking, gizmo, and keyboard input pipeline.
+    pub fn process_detached_viewport_event(&mut self, event: &WindowEvent, ui_consumed: bool) {
+        let mut arbiter = std::mem::take(&mut self.window.input_arbiter);
+        arbiter.dispatch_detached_viewport(self, event, ui_consumed);
         self.window.input_arbiter = arbiter;
     }
 }

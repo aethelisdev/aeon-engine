@@ -257,7 +257,18 @@ impl ApplicationHandler for EditorAppRunner {
                     }
                     return;
                 }
-                irisui::workbench::SecondaryWindowDispatch::Handled(_) => return,
+                irisui::workbench::SecondaryWindowDispatch::Handled {
+                    id: win_id,
+                    ui_consumed,
+                } => {
+                    if session.ui.is_viewport_secondary_window(win_id) {
+                        session.process_detached_viewport_event(&event, ui_consumed);
+                        if !ui_consumed {
+                            self.request_main_redraw();
+                        }
+                    }
+                    return;
+                }
                 irisui::workbench::SecondaryWindowDispatch::Unmatched => {}
             }
         }
