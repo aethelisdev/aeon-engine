@@ -32,7 +32,12 @@ pub enum SecondaryWindowDispatch {
     /// Event belonged to the main window or an unknown ID.
     Unmatched,
     /// Secondary window handled the event normally.
-    Handled(SecondaryWindowId),
+    Handled {
+        /// Owning detached secondary window ID.
+        id: SecondaryWindowId,
+        /// `true` when the secondary window's UI widgets/chrome consumed the event.
+        ui_consumed: bool,
+    },
     /// Secondary window requested closing (must not exit the main application).
     CloseRequested(SecondaryWindowId),
     /// Secondary window requested a frame repaint.
@@ -263,7 +268,10 @@ impl SecondaryWindowManager {
             if outcome.needs_redraw {
                 win.window.request_redraw();
             }
-            SecondaryWindowDispatch::Handled(id)
+            SecondaryWindowDispatch::Handled {
+                id,
+                ui_consumed: outcome.dispatch.is_consumed(),
+            }
         }
     }
 
