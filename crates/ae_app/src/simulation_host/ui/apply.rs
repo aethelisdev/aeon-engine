@@ -566,7 +566,7 @@ fn apply_set_visible(
                 paint_dirty: true,
                 ..Default::default()
             },
-            DirtyReason::TransformChanged,
+            DirtyReason::HierarchyChanged,
         );
     }
 }
@@ -700,7 +700,7 @@ fn apply_virtual_list_count(
                 paint_dirty: true,
                 ..Default::default()
             },
-            DirtyReason::TransformChanged,
+            DirtyReason::HierarchyChanged,
         );
     }
 }
