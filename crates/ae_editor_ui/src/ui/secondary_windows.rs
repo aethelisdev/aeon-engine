@@ -77,7 +77,7 @@ fn control_btn_style(is_close: bool, hovered: bool, theme: &Theme) -> Style {
 
 fn dock_body_style(theme: &Theme) -> Style {
     Style::new()
-        .flex_row()
+        .flex_col()
         .flex_grow(1.0)
         .min_width(0.0)
         .min_height(0.0)
@@ -229,7 +229,7 @@ struct DockPanelDrawArgs<'a, 'b> {
 
 fn emit_dock_panel_content(body: &mut UiScope<'_>, args: DockPanelDrawArgs<'_, '_>) {
     args.registry
-        .draw_unconditional(
+        .draw_detached(
             &args.tab,
             body,
             &mut EditorPanelContext {
@@ -342,6 +342,58 @@ impl EngineUi {
         )
     }
 
+    /// Returns `true` when `id` hosts a continuously animated/live panel (`Viewport`, `Stats`,
+    /// `AnimationTimeline`, or `Animator`).
+    #[must_use]
+    pub fn is_live_secondary_window(&self, id: SecondaryWindowId) -> bool {
+        parse_dock_floating_window_id(id)
+            .and_then(|dock_id| {
+                self.host
+                    .workbench
+                    .dock_state()
+                    .floating_windows
+                    .iter()
+                    .find(|w| w.id == dock_id)
+                    .and_then(active_tab_of)
+            })
+            .is_some_and(|tab| {
+                matches!(
+                    tab,
+                    PanelId::Viewport
+                        | PanelId::Stats
+                        | PanelId::AnimationTimeline
+                        | PanelId::Animator
+                )
+            })
+    }
+
+    /// Returns `true` when any detached OS window currently hosts [`PanelId::Viewport`].
+    #[must_use]
+    pub fn is_any_viewport_detached(&self) -> bool {
+        self.host
+            .workbench
+            .dock_state()
+            .floating_windows
+            .iter()
+            .any(|w| active_tab_of(w) == Some(PanelId::Viewport))
+    }
+
+    /// Returns `true` when `id` hosts the detached `Viewport` panel (requiring the live 3D RTT).
+    #[must_use]
+    pub fn is_viewport_secondary_window(&self, id: SecondaryWindowId) -> bool {
+        parse_dock_floating_window_id(id)
+            .and_then(|dock_id| {
+                self.host
+                    .workbench
+                    .dock_state()
+                    .floating_windows
+                    .iter()
+                    .find(|w| w.id == dock_id)
+                    .and_then(active_tab_of)
+            })
+            .is_some_and(|tab| tab == PanelId::Viewport)
+    }
+
     /// Renders Aeon's custom frameless titlebar plus either `Export Project` or a detached dock
     /// panel into the empty root `UiScope` supplied by `irisui-workbench`.
     pub fn render_secondary_window(
@@ -410,7 +462,12 @@ impl EngineUi {
                 can_undo: host.can_undo,
                 can_redo: host.can_redo,
                 has_viewport_texture: host.has_viewport_texture,
-                viewport_rect: Rect::default(),
+                viewport_rect: Rect::new(
+                    0.0,
+                    0.0,
+                    frame_ctx.logical_size.width,
+                    (frame_ctx.logical_size.height - SECONDARY_TITLEBAR_HEIGHT).max(1.0),
+                ),
                 camera: host.camera,
                 world: host.world,
                 editor_state: host.editor_state,
@@ -574,11 +631,59 @@ mod tests {
         assert!((title_r.height - SECONDARY_TITLEBAR_HEIGHT).abs() < 2.0);
         assert!(body_r.y >= title_r.y + title_r.height - 2.0);
         assert!(body_r.height > 480.0);
-        assert!((sidebar_r.width - 160.0).abs() < 2.0);
-        assert!(content_r.x >= sidebar_r.x + sidebar_r.width - 2.0);
-        assert!(content_r.width > 500.0);
+        // Detached dock shell is neutral flex_col so panels supply their own surface direction.
+        assert!(sidebar_r.width >= 158.0);
+        assert!(content_r.y >= sidebar_r.y - 1.0);
         let drag = frame_ctx.drag_region().expect("drag region");
         assert_eq!(drag.height, SECONDARY_TITLEBAR_HEIGHT);
         assert!((drag.width - (800.0 - CONTROL_BUTTON_WIDTH * 5.0)).abs() < 0.5);
+    }
+
+    #[test]
+    fn test_draw_detached_applies_panel_surface_direction_for_preferences_and_ui_designer() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("root");
+        let logical = Size::new(800.0, 560.0);
+        let pref_surface = PanelId::Preferences.surface().expect("preferences surface");
+        let designer_surface = PanelId::UiDesigner.surface().expect("ui designer surface");
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            scope.container_named(
+                "Shell",
+                Style::new().flex_col().width(800.0).height(560.0),
+                |s| {
+                    pref_surface.show(s, |p| {
+                        p.empty_box_passive_named(
+                            "PrefSide",
+                            Style::new().width(160.0).flex_shrink(0.0),
+                        );
+                        p.empty_box_passive_named("PrefMain", Style::new().flex_grow(1.0));
+                    });
+                    designer_surface.show(s, |d| {
+                        d.empty_box_passive_named(
+                            "DesBar",
+                            Style::new().height(34.0).flex_shrink(0.0),
+                        );
+                        d.empty_box_passive_named("DesCanvas", Style::new().flex_grow(1.0));
+                    });
+                },
+            );
+            scope.finish_layout(Rect::new(0.0, 0.0, logical.width, logical.height));
+        }
+        let rect_of = |name: &str| {
+            tree.iter()
+                .find(|(_, n)| n.name.as_deref() == Some(name))
+                .map(|(_, n)| n.computed_rect)
+                .expect(name)
+        };
+        // Preferences uses flex_row (sidebar beside content).
+        let pref_side = rect_of("PrefSide");
+        let pref_main = rect_of("PrefMain");
+        assert!(pref_main.x >= pref_side.x + pref_side.width - 2.0);
+        // UiDesigner uses flex_col (toolbar above canvas).
+        let des_bar = rect_of("DesBar");
+        let des_canvas = rect_of("DesCanvas");
+        assert!(des_canvas.y >= des_bar.y + des_bar.height - 2.0);
+        assert!(des_bar.height <= 38.0);
     }
 }
