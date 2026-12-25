@@ -20,6 +20,8 @@ pub mod interaction;
 /// `.aeuitemplate` instance resolution helpers.
 #[cfg(feature = "ui")]
 pub mod lifecycle;
+#[cfg(test)]
+mod lifecycle_tests;
 /// Live pointer drag updates (`UiSlider`, `UiScrollBar`, `UiSplitter`, `UiVirtualJoystick`),
 /// menu/toast/action-bar activations, keybind capture, and virtual list nav host helpers.
 #[cfg(feature = "ui")]
@@ -27,6 +29,7 @@ pub mod pointer_controls;
 /// Authoritative Play-session runtime UI subsystem state (`UiRuntimeState`).
 #[cfg(feature = "ui")]
 pub mod runtime;
+mod runtime_steps;
 #[cfg(all(feature = "ui", test))]
 mod runtime_tests;
 /// Headless read-cache extraction syncing runtime UI state into [`ae_scripting::UiReadCache`].
