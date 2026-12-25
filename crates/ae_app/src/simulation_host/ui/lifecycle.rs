@@ -196,6 +196,7 @@ impl UiMotionFxState {
         true
     }
 
+    /// Clears all motion state machines, snapshots, springs, morphs, paths, and text animators.
     pub fn clear(&mut self) {
         self.state_machines.clear();
         self.state_machine_snapshots.clear();
