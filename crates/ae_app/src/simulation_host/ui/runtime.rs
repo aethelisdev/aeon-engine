@@ -385,7 +385,7 @@ impl UiRuntimeState {
     /// Synchronizes authoritative `self.layers` and camera-projected `UiWorldAnchor` transforms
     /// into `pass` without per-frame heap allocations for matrix flattening.
     pub fn sync_pass_layer_and_anchors(
-        &self,
+        &mut self,
         world: &mut World,
         pass: &mut ae_ui::UnifiedRuntimeUiPass,
         view_proj_cols: [[f32; 4]; 4],
@@ -411,7 +411,12 @@ impl UiRuntimeState {
             view_proj_cols[3][3],
         ];
         pass.set_world_camera_view_proj(Some(flat));
-        ae_ui::UnifiedRuntimeUiPass::sync_world_anchors(world, flat, viewport_rect)
+        ae_ui::UnifiedRuntimeUiPass::sync_world_anchors_tracked(
+            world,
+            flat,
+            viewport_rect,
+            Some(&mut self.dirty_tracker),
+        )
     }
 
     /// Registers or replaces a runtime `.aeuitemplate` asset keyed by persistent [`ae_plugin_api::AssetGuid`].
@@ -527,6 +532,30 @@ impl UiRuntimeState {
             self.reduce_motion,
             Some(&mut self.dirty_tracker),
         );
+        let refreshed: Vec<ae_ecs::Entity> = self
+            .scroll_inertia
+            .axes
+            .iter_mut()
+            .filter_map(|(&ent, axis)| {
+                if axis.refresh == ae_ui::core::ScrollRefreshState::Refreshing {
+                    axis.finish_refresh();
+                    Some(ent)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for ent in refreshed {
+            super::widget_dispatch::dispatch_ui_trigger_event(
+                world,
+                self,
+                Some(ent),
+                ae_ui::flow::UiActionTrigger::Custom {
+                    name: "pull_to_refresh".to_owned(),
+                },
+                Some("pull_to_refresh".to_owned()),
+            );
+        }
         self.interaction.drag_drop.reconcile_alive(
             world,
             &mut self.interaction.drag_events,

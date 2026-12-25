@@ -68,8 +68,8 @@ pub struct UiInteractionHost {
     pub action_router: UiActionRouter,
     /// Per-player hold-to-confirm progress tracker.
     pub hold_tracker: HoldToConfirmTracker,
-    /// Gamepad-driven virtual pointer cursor.
-    pub virtual_cursor: UiVirtualCursor,
+    /// Gamepad-driven virtual pointer cursors indexed by local player (`0..4`).
+    pub virtual_cursors: [UiVirtualCursor; 4],
     /// Multi-touch gesture recognizer (`Tap`, `Swipe`, `LongPress`, `Pinch`).
     pub gestures: MultiTouchGestureRecognizer,
     /// Reusable gesture events emitted by the latest touch or step call.
@@ -110,7 +110,7 @@ impl UiInteractionHost {
         Self {
             action_router: UiActionRouter::new(),
             hold_tracker: HoldToConfirmTracker::new(),
-            virtual_cursor: UiVirtualCursor::default(),
+            virtual_cursors: std::array::from_fn(|_| UiVirtualCursor::default()),
             gestures: MultiTouchGestureRecognizer::default(),
             gesture_events: Vec::new(),
             drag_drop: UiDragDropController::new(),
@@ -266,7 +266,25 @@ impl UiInteractionHost {
         triggers
     }
 
-    /// Advances the gamepad-driven [`UiVirtualCursor`] with optional hover magnetism.
+    /// Advances the gamepad-driven [`UiVirtualCursor`] for `player` with optional hover magnetism.
+    pub fn step_virtual_cursor_for_player(
+        &mut self,
+        player: LocalPlayerId,
+        stick_xy: [f32; 2],
+        dt_sec: f32,
+        viewport: UiRect,
+        hover_ctx: Option<(&World, &SolvedCanvasLayout, &UiLayerStack)>,
+    ) -> [f32; 2] {
+        let idx = usize::from(player.0.min(3));
+        self.virtual_cursors[idx].step(
+            stick_xy,
+            dt_sec,
+            viewport,
+            hover_ctx.map(|(w, l, s)| (w, l, s, player)),
+        )
+    }
+
+    /// Advances the gamepad-driven [`UiVirtualCursor`] for `player` (defaults to `0`).
     pub fn step_virtual_cursor(
         &mut self,
         stick_xy: [f32; 2],
@@ -274,8 +292,11 @@ impl UiInteractionHost {
         viewport: UiRect,
         hover_ctx: Option<(&World, &SolvedCanvasLayout, &UiLayerStack, LocalPlayerId)>,
     ) -> [f32; 2] {
-        self.virtual_cursor
-            .step(stick_xy, dt_sec, viewport, hover_ctx)
+        let (player, ctx) = match hover_ctx {
+            Some((w, l, s, p)) => (p, Some((w, l, s))),
+            None => (LocalPlayerId(0), None),
+        };
+        self.step_virtual_cursor_for_player(player, stick_xy, dt_sec, viewport, ctx)
     }
 
     /// Drains buffered gesture events into typed action triggers (`Tap` -> `Click`,
@@ -446,9 +467,12 @@ impl UiInteractionHost {
         outcome
     }
 
-    /// Clears transient gestures, holds, drags, IME buffer, and prompt dirty state.
+    /// Clears transient gestures, holds, cursors, drags, IME buffer, and prompt dirty state.
     pub fn clear(&mut self) {
-        self.hold_tracker.reset(LocalPlayerId(0));
+        for p in 0..4_u8 {
+            self.hold_tracker.reset(LocalPlayerId(p));
+            self.virtual_cursors[usize::from(p)] = UiVirtualCursor::default();
+        }
         self.gesture_events.clear();
         self.drag_drop = UiDragDropController::new();
         self.drag_events.clear();

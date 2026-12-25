@@ -14,10 +14,9 @@ use ae_ecs::World;
 use ae_input::{InputManager, KeyCode};
 use ae_plugin_api::UiElement;
 use ae_ui::flow::{
-    HoldToConfirmConfig, HoldToConfirmPhase, LocalPlayerId, UiActionRoutingOutcome,
-    UiActionTrigger, UiEventKind, UiInputContextEntry, UiInputContextTier, UiInputDeviceId,
-    UiLayerKind, UiLogicalAction, UiNavDirection, UiShoulderDirection, step_directional_navigation,
-    step_shoulder_tab_cycle,
+    HoldToConfirmConfig, LocalPlayerId, UiActionRoutingOutcome, UiActionTrigger, UiEventKind,
+    UiInputContextEntry, UiInputContextTier, UiInputDeviceId, UiLayerKind, UiLogicalAction,
+    UiNavDirection, UiShoulderDirection, step_directional_navigation, step_shoulder_tab_cycle,
 };
 
 const MAX_LOCAL_PLAYERS: usize = 4;
@@ -317,12 +316,13 @@ pub fn step_navigation_and_action_router(
             )
         };
         if ax.abs() > 0.0 || ay.abs() > 0.0 {
-            runtime.interaction.virtual_cursor.active = true;
-            let pos = runtime.interaction.step_virtual_cursor(
+            runtime.interaction.virtual_cursors[0].active = true;
+            let pos = runtime.interaction.step_virtual_cursor_for_player(
+                LocalPlayerId(0),
                 [ax, ay],
                 dt_sec,
                 runtime.default_viewport_rect,
-                Some((world, &runtime.layout, &runtime.layers, LocalPlayerId(0))),
+                Some((world, &runtime.layout, &runtime.layers)),
             );
             let _ = pass.dispatch_pointer_event(
                 world,
@@ -390,11 +390,11 @@ pub fn sync_action_router_and_holds(
         let focused = runtime.focus.focused_entity(player);
         let (confirm_pressed, hold_held, step_left, step_right) =
             player_action_flags(input, player_idx);
-        if let HoldToConfirmPhase::Completed = runtime.interaction.hold_tracker.step(
+        if runtime.interaction.step_timers_for_player(
             player,
+            dt_sec,
             focused,
             hold_held,
-            dt_sec,
             &HoldToConfirmConfig::default(),
         ) && let Some(target) = focused
         {
@@ -412,7 +412,7 @@ pub fn sync_action_router_and_holds(
         {
             continue;
         }
-        let target_opt = if player_idx == 0 && runtime.interaction.virtual_cursor.active {
+        let target_opt = if runtime.interaction.virtual_cursors[usize::from(player_idx)].active {
             pass.hovered_entity().or(focused)
         } else {
             focused

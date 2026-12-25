@@ -32,6 +32,8 @@ pub struct UiMotionFxState {
     pub state_machines: BTreeMap<String, UiStateMachine>,
     /// Latest evaluated snapshot for each named machine in [`Self::state_machines`].
     pub state_machine_snapshots: BTreeMap<String, ae_ui::reactive::UiStateSnapshot>,
+    /// Entity-to-named-machine bindings applying [`Self::state_machine_snapshots`] every tick.
+    pub state_machine_bindings: BTreeMap<Entity, String>,
     /// Entity-bound [`UiStateMachine`] instances applying stepped snapshots onto `world`.
     pub entity_state_machines: BTreeMap<Entity, UiStateMachine>,
     /// Per-entity scalar springs driving `UiElement::alpha`.
@@ -99,6 +101,36 @@ impl UiMotionFxState {
         for (name, sm) in &mut self.state_machines {
             let snap = sm.step(dt_sec, reduce_motion);
             self.state_machine_snapshots.insert(name.clone(), snap);
+        }
+        self.state_machine_bindings.retain(|ent, name| {
+            world.contains(*ent) && self.state_machine_snapshots.contains_key(name)
+        });
+        for (&ent, name) in &self.state_machine_bindings {
+            if let Some(snap) = self.state_machine_snapshots.get(name) {
+                let _ = world.mutate::<UiElement, _>(ent, |el| {
+                    el.alpha = snap.alpha.clamp(0.0, 1.0);
+                });
+                let _ = world.mutate::<UiRenderTransform, _>(ent, |rt| {
+                    rt.translation = snap.translation;
+                    rt.scale = snap.scale;
+                    rt.rotation_deg = snap.rotation_deg;
+                });
+            }
+        }
+        self.state_machine_bindings.retain(|ent, name| {
+            world.contains(*ent) && self.state_machine_snapshots.contains_key(name)
+        });
+        for (&ent, name) in &self.state_machine_bindings {
+            if let Some(snap) = self.state_machine_snapshots.get(name) {
+                let _ = world.mutate::<UiElement, _>(ent, |el| {
+                    el.alpha = snap.alpha.clamp(0.0, 1.0);
+                });
+                let _ = world.mutate::<UiRenderTransform, _>(ent, |rt| {
+                    rt.translation = snap.translation;
+                    rt.scale = snap.scale;
+                    rt.rotation_deg = snap.rotation_deg;
+                });
+            }
         }
         self.entity_state_machines
             .retain(|ent, _| world.contains(*ent));
@@ -187,12 +219,15 @@ impl UiMotionFxState {
     }
 
     /// Clears all transient motion instances and resets the clock.
-    /// Clones a named loaded `.aeuism` template onto `entity` for live visual-state transitions.
+    /// Clones a named loaded `.aeuism` template onto `entity` for live visual-state transitions
+    /// and links `entity` to the named snapshot map for continuous playback updates.
     pub fn bind_entity_state_machine(&mut self, entity: Entity, template_name: &str) -> bool {
         let Some(template) = self.state_machines.get(template_name) else {
             return false;
         };
         self.entity_state_machines.insert(entity, template.clone());
+        self.state_machine_bindings
+            .insert(entity, template_name.to_owned());
         true
     }
 
@@ -200,6 +235,7 @@ impl UiMotionFxState {
     pub fn clear(&mut self) {
         self.state_machines.clear();
         self.state_machine_snapshots.clear();
+        self.state_machine_bindings.clear();
         self.entity_state_machines.clear();
         self.springs.clear();
         self.springs_2d.clear();

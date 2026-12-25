@@ -74,8 +74,13 @@ pub fn dispatch_ui_trigger_event(
         .push((entity_bits, label.clone()));
 
     let source_guid = source_entity.and_then(|ent| world.get_copied::<EntityGuid>(ent).ok());
-    if let Some(ent) = source_entity
-        && let Some(next_state) = match trigger {
+    if let Some(ent) = source_entity {
+        if !runtime.motion_fx.entity_state_machines.contains_key(&ent)
+            && let Some(first_key) = runtime.motion_fx.state_machines.keys().next().cloned()
+        {
+            runtime.motion_fx.bind_entity_state_machine(ent, &first_key);
+        }
+        if let Some(next_state) = match trigger {
             UiActionTrigger::HoverEnter => Some(ae_ui::reactive::UiVisualState::Hover),
             UiActionTrigger::HoverExit | UiActionTrigger::FocusExit => {
                 Some(ae_ui::reactive::UiVisualState::Normal)
@@ -83,10 +88,96 @@ pub fn dispatch_ui_trigger_event(
             UiActionTrigger::Click => Some(ae_ui::reactive::UiVisualState::Pressed),
             UiActionTrigger::FocusEnter => Some(ae_ui::reactive::UiVisualState::Focused),
             _ => None,
+        } && let Some(sm) = runtime.motion_fx.entity_state_machines.get_mut(&ent)
+        {
+            sm.transition_to(next_state, runtime.reduce_motion);
         }
-        && let Some(sm) = runtime.motion_fx.entity_state_machines.get_mut(&ent)
-    {
-        sm.transition_to(next_state, runtime.reduce_motion);
+        // Trigger lightweight 2D spring / additive feedback / scroll-driven / stagger FX on live input.
+        match trigger {
+            UiActionTrigger::HoverEnter | UiActionTrigger::FocusEnter => {
+                runtime
+                    .motion_fx
+                    .springs_2d
+                    .entry(ent)
+                    .or_insert_with(|| {
+                        ae_ui::reactive::UiSpring2D::new(
+                            [0.0, 0.0],
+                            ae_ui::reactive::UiSpringConfig::default(),
+                        )
+                    })
+                    .set_target([0.0, -2.0]);
+                runtime
+                    .motion_fx
+                    .additive_alpha_offsets
+                    .push((ent, 0.08, 1.0));
+            }
+            UiActionTrigger::HoverExit | UiActionTrigger::FocusExit => {
+                if let Some(sp) = runtime.motion_fx.springs_2d.get_mut(&ent) {
+                    sp.set_target([0.0, 0.0]);
+                }
+            }
+            UiActionTrigger::Click => {
+                if let Ok(el) = world.get_copied::<ae_plugin_api::UiElement>(ent) {
+                    let rect = el.compute_rect(
+                        runtime.default_viewport_rect.width(),
+                        runtime.default_viewport_rect.height(),
+                    );
+                    runtime.motion_fx.morphs.insert(
+                        ent,
+                        ae_ui::reactive::UiSharedElementMorph::new(
+                            rect,
+                            rect,
+                            0.12,
+                            ae_ui::reactive::UiEasing::CubicOut,
+                        ),
+                    );
+                }
+                if world.has::<ae_plugin_api::UiScrollView>(ent) {
+                    runtime.motion_fx.scroll_driven_tracks.push((
+                        ent,
+                        ent,
+                        ae_ui::reactive::ScrollDrivenAnimTrack {
+                            start_offset: 0.0,
+                            end_offset: 200.0,
+                            easing: ae_ui::reactive::UiEasing::CubicOut,
+                            from_value: [1.0, 0.0, 0.0, 0.0],
+                            to_value: [0.85, 0.0, 0.0, 0.0],
+                        },
+                    ));
+                }
+                if !runtime.motion_fx.stagger_targets.contains(&ent) {
+                    runtime.motion_fx.stagger_targets.push(ent);
+                    runtime
+                        .motion_fx
+                        .active_stagger
+                        .get_or_insert_with(ae_ui::reactive::UiStaggerConfig::default);
+                }
+                if let Some(path) = runtime
+                    .motion_fx
+                    .motion_paths
+                    .iter_mut()
+                    .find(|(e, ..)| *e == ent)
+                {
+                    path.2 = 0.0;
+                } else {
+                    runtime.motion_fx.motion_paths.push((
+                        ent,
+                        ae_ui::reactive::UiMotionPathSampler::new(
+                            ae_ui::core::ArcLengthPath::from_polyline(&[
+                                [0.0, 0.0],
+                                [0.0, -4.0],
+                                [0.0, 0.0],
+                            ]),
+                            ae_ui::reactive::UiEasing::CubicOut,
+                            false,
+                        ),
+                        0.0,
+                        4.0,
+                    ));
+                }
+            }
+            _ => {}
+        }
     }
     let prev_focus: [Option<Entity>; 4] =
         std::array::from_fn(|p| runtime.focus.focused_entity(LocalPlayerId(p as u8)));

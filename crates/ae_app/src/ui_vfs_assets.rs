@@ -214,7 +214,13 @@ fn read_migrated_utf8(
     expected_kind: Option<UiAssetKind>,
 ) -> Option<String> {
     let text = read_utf8(vfs, path)?;
-    UiAssetMigrator::upgrade_json_str_if_header_present(&text, expected_kind).ok()
+    match UiAssetMigrator::upgrade_json_str_if_header_present(&text, expected_kind) {
+        Ok(upgraded) => Some(upgraded),
+        Err(err) => {
+            log::warn!("Skipping UI asset '{path}': migration/header validation failed: {err}");
+            None
+        }
+    }
 }
 
 /// Loads all declarative UI assets, manifests, overrides, and WASM widgets from `vfs` into
