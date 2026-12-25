@@ -376,6 +376,10 @@ fn all_static_designer_tags_are_unique_and_nonzero() {
             "UI_DESIGNER_TAG_OUTLINER_SCROLL",
             UI_DESIGNER_TAG_OUTLINER_SCROLL,
         ),
+        ("NINE_SLICE_TAG_PANEL", NINE_SLICE_TAG_PANEL),
+        ("NINE_SLICE_TAG_LETTERBOX", NINE_SLICE_TAG_LETTERBOX),
+        ("NINE_SLICE_TAG_BOARD", NINE_SLICE_TAG_BOARD),
+        ("NINE_SLICE_TAG_RESET", NINE_SLICE_TAG_RESET),
     ];
     let mut seen: BTreeMap<u64, &str> = BTreeMap::new();
     for &(name, val) in tags {

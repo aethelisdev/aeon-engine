@@ -73,17 +73,24 @@ fn emit_single_diff_batch(
     bus.emit(EngineUiAction::CommitComponentModifyBatch(vec![diff]));
 }
 
+struct ResizeSnapArgs<'a> {
+    world: &'a ae_ecs::World,
+    snap_grid: Option<f32>,
+    smart_snap_enabled: bool,
+    smart_snap_threshold: f32,
+    active_snap_guides: &'a mut Vec<SnapGuideLine>,
+}
+
 fn snapped_resize_delta(
     drag: &UiResizeDragState,
     handle: UiResizeHandle,
     total_delta: Point,
-    ctx: &mut TransformHandleCtx<'_>,
+    snap: ResizeSnapArgs<'_>,
 ) -> [f32; 2] {
-    if !ctx.smart_snap_enabled {
-        ctx.active_snap_guides.clear();
+    snap.active_snap_guides.clear();
+    if !snap.smart_snap_enabled {
         return [total_delta.x, total_delta.y];
     }
-    ctx.active_snap_guides.clear();
     apply_resize_snap(
         compute_resize_smart_snap(
             compute_resized_rect(
@@ -95,15 +102,15 @@ fn snapped_resize_delta(
             handle,
             drag.parent_rect,
             &sibling_rects_excluding(
-                ctx.world,
+                snap.world,
                 &drag.initial_elements,
                 Size::new(drag.parent_rect.width(), drag.parent_rect.height()),
             ),
-            ctx.smart_snap_threshold,
-            ctx.snap_grid,
+            snap.smart_snap_threshold,
+            snap.snap_grid,
         ),
         total_delta,
-        ctx.active_snap_guides,
+        snap.active_snap_guides,
     )
 }
 
@@ -144,6 +151,34 @@ fn emit_resize_updates(
     .for_each(|(ent, next)| bus.emit(EngineUiAction::modify_component(ent, "UiElement", &next)));
 }
 
+fn apply_active_resize_drag(
+    drag: &UiResizeDragState,
+    handle: UiResizeHandle,
+    total_delta: Point,
+    ctx_world: &ae_ecs::World,
+    ctx_snap: (Option<f32>, bool, f32),
+    ctx_guides: &mut Vec<SnapGuideLine>,
+    ctx_bus: &mut ActionBus<EngineUiAction>,
+) {
+    emit_resize_updates(
+        drag,
+        handle,
+        snapped_resize_delta(
+            drag,
+            handle,
+            total_delta,
+            ResizeSnapArgs {
+                world: ctx_world,
+                snap_grid: ctx_snap.0,
+                smart_snap_enabled: ctx_snap.1,
+                smart_snap_threshold: ctx_snap.2,
+                active_snap_guides: ctx_guides,
+            },
+        ),
+        ctx_bus,
+    );
+}
+
 fn handle_resize_drag(
     handle: UiResizeHandle,
     group_rect: UiRect,
@@ -164,11 +199,18 @@ fn handle_resize_drag(
             parent_rect,
         });
     }
-    ctx.resize_drag.clone().into_iter().for_each(|drag| {
-        emit_resize_updates(
-            &drag,
+    ctx.resize_drag.as_ref().into_iter().for_each(|drag| {
+        apply_active_resize_drag(
+            drag,
             handle,
-            snapped_resize_delta(&drag, handle, total_delta, ctx),
+            total_delta,
+            ctx.world,
+            (
+                ctx.snap_grid,
+                ctx.smart_snap_enabled,
+                ctx.smart_snap_threshold,
+            ),
+            ctx.active_snap_guides,
             ctx.action_bus,
         )
     });

@@ -8,6 +8,7 @@
 
 pub mod add_menu;
 pub mod appearance;
+pub mod card_registry;
 pub mod color_picker_popup;
 pub mod component_edit;
 pub mod components;

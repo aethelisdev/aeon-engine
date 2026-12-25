@@ -6,7 +6,7 @@
 //! Consolidates static tag constants and indexed tag constructors into a single
 //! collision-tested module so all UI Designer panes share one authoritative namespace.
 
-use ae_uidesign::{UiA11yIssueKind, UiResizeHandle};
+use ae_uidesign::{NineSliceEdge, UiA11yIssueKind, UiResizeHandle};
 use irisui::prelude::UiTag;
 
 // --- canvas/handles.rs ---
@@ -580,4 +580,23 @@ pub const fn make_outliner_lock_tag(entity: ae_ecs::Entity) -> u64 {
     UI_DESIGNER_TAG_OUTLINER_LOCK_BASE
         .indexed(entity.to_bits().get())
         .raw()
+}
+
+// --- nine_slice_editor.rs ---
+/// Tag for the 9-slice border editor side panel container.
+pub const NINE_SLICE_TAG_PANEL: u64 = UiTag::from_str("ui_designer.nine_slice.panel").raw();
+/// Tag for the 9-slice preview letterbox pan/zoom viewport.
+pub const NINE_SLICE_TAG_LETTERBOX: u64 = UiTag::from_str("ui_designer.nine_slice.letterbox").raw();
+/// Tag for the scaled 9-slice preview texture board.
+pub const NINE_SLICE_TAG_BOARD: u64 = UiTag::from_str("ui_designer.nine_slice.board").raw();
+/// Base tag for draggable 9-slice border edge handles.
+pub const NINE_SLICE_TAG_EDGE_BASE: UiTag = UiTag::from_str("ui_designer.nine_slice.edge");
+/// Tag for resetting all 9-slice border insets to zero.
+pub const NINE_SLICE_TAG_RESET: u64 = UiTag::from_str("ui_designer.nine_slice.reset").raw();
+
+/// Stable semantic tag identifying one of the four draggable 9-slice border handles.
+#[inline]
+#[must_use]
+pub const fn make_nine_slice_edge_tag(edge: NineSliceEdge) -> u64 {
+    NINE_SLICE_TAG_EDGE_BASE.indexed(edge as u64).raw()
 }

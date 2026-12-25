@@ -9,6 +9,10 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
+pub use super::tags::make_nine_slice_edge_tag;
+use super::tags::{
+    NINE_SLICE_TAG_BOARD, NINE_SLICE_TAG_LETTERBOX, NINE_SLICE_TAG_PANEL, NINE_SLICE_TAG_RESET,
+};
 use super::types::UiDesignerState;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
@@ -21,20 +25,8 @@ use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 const NINE_SLICE_EDITOR_WIDTH: f32 = 220.0;
-const NINE_SLICE_TAG_PANEL: u64 = UiTag::from_str("ui_designer.nine_slice.panel").raw();
-const NINE_SLICE_TAG_LETTERBOX: u64 = UiTag::from_str("ui_designer.nine_slice.letterbox").raw();
-const NINE_SLICE_TAG_BOARD: u64 = UiTag::from_str("ui_designer.nine_slice.board").raw();
-const NINE_SLICE_TAG_EDGE_BASE: UiTag = UiTag::from_str("ui_designer.nine_slice.edge");
-const NINE_SLICE_TAG_RESET: u64 = UiTag::from_str("ui_designer.nine_slice.reset").raw();
 /// External texture slot reserved for the live 9-slice sprite preview image.
 pub const NINE_SLICE_PREVIEW_TEXTURE_ID: u64 = 9_100;
-
-/// Stable semantic tag identifying one of the four draggable 9-slice border handles.
-#[inline]
-#[must_use]
-pub const fn make_nine_slice_edge_tag(edge: NineSliceEdge) -> u64 {
-    NINE_SLICE_TAG_EDGE_BASE.indexed(edge as u64).raw()
-}
 
 struct NineSliceEmitCtx<'a> {
     entity: ae_ecs::Entity,
