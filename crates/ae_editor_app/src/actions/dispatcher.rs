@@ -79,6 +79,9 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
                     &engine.render.render_state.queue,
                 )),
             );
+            let _ =
+                ae_app::load_vfs_subtitles_into_audio(&ui_report, &mut engine.sim.audio_manager);
+            let _ = ae_app::load_vfs_subtitles_into_audio(&ui_report, &mut engine.sim.audio_manager);
             if let Some(cfg) = engine
                 .sim
                 .ui_runtime
