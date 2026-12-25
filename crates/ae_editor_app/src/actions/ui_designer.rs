@@ -192,22 +192,21 @@ pub(crate) fn apply_tokens_to_world_with_undo(engine: &mut EditorSession) -> usi
 
 struct AnimEntitySnapshot {
     entity: ae_ecs::Entity,
-    element: Option<UiElement>,
-    transform: Option<UiRenderTransform>,
-    panel: Option<UiPanel>,
-    text: Option<UiText>,
+    components: Vec<(&'static str, Vec<u8>)>,
 }
 
 fn capture_anim_snapshots(world: &ae_ecs::World) -> Vec<AnimEntitySnapshot> {
+    let comp_reg = ae_plugin_api::engine_component_registry();
     world
         .query::<(ae_ecs::Entity, &ae_plugin_api::EntityGuid)>()
         .iter()
         .map(|(entity, _)| AnimEntitySnapshot {
             entity,
-            element: world.get_copied::<UiElement>(entity).ok(),
-            transform: world.get_copied::<UiRenderTransform>(entity).ok(),
-            panel: world.get_copied::<UiPanel>(entity).ok(),
-            text: world.get_cloned::<UiText>(entity).ok(),
+            components: comp_reg
+                .handlers()
+                .iter()
+                .filter_map(|h| h.capture(world, entity).map(|bytes| (h.type_name(), bytes)))
+                .collect(),
         })
         .collect()
 }
@@ -225,44 +224,18 @@ pub(crate) fn apply_anim_preview_with_undo(engine: &mut EditorSession) -> usize 
     if updated == 0 {
         return 0;
     }
+    let comp_reg = ae_plugin_api::engine_component_registry();
     let mut diffs = Vec::new();
     for snap in before {
-        push_diff_entry(
-            &mut diffs,
-            snap.entity,
-            "UiElement",
-            snap.element,
-            engine.core.world.get_copied::<UiElement>(snap.entity).ok(),
-            EngineUiAction::commit_component_modify::<UiElement>,
-        );
-        push_diff_entry(
-            &mut diffs,
-            snap.entity,
-            "UiRenderTransform",
-            snap.transform,
-            engine
-                .core
-                .world
-                .get_copied::<UiRenderTransform>(snap.entity)
-                .ok(),
-            EngineUiAction::commit_component_modify::<UiRenderTransform>,
-        );
-        push_diff_entry(
-            &mut diffs,
-            snap.entity,
-            "UiPanel",
-            snap.panel,
-            engine.core.world.get_copied::<UiPanel>(snap.entity).ok(),
-            EngineUiAction::commit_component_modify::<UiPanel>,
-        );
-        push_diff_entry(
-            &mut diffs,
-            snap.entity,
-            "UiText",
-            snap.text,
-            engine.core.world.get_cloned::<UiText>(snap.entity).ok(),
-            EngineUiAction::commit_component_modify::<UiText>,
-        );
+        for (type_name, old_bytes) in snap.components {
+            if let Some(new_bytes) = comp_reg
+                .get_by_name(type_name)
+                .and_then(|h| h.capture(&engine.core.world, snap.entity))
+                && new_bytes != old_bytes
+            {
+                diffs.push((snap.entity, type_name, old_bytes, new_bytes));
+            }
+        }
     }
     if !diffs.is_empty() {
         ae_editor::actions::record_component_modify_batch(&mut engine.editor, diffs);
