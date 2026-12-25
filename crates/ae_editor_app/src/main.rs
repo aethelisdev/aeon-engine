@@ -252,6 +252,26 @@ impl ApplicationHandler for EditorAppRunner {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(session) = self.session.as_mut()
+            && session.window.pending_load_custom_cursors
+        {
+            session.window.pending_load_custom_cursors = false;
+            if let Some(vfs) = session
+                .sim
+                .streaming
+                .as_ref()
+                .map(|s| std::sync::Arc::clone(s.vfs()))
+            {
+                let count = ae_app::register_custom_cursors_from_vfs(
+                    vfs.as_ref(),
+                    event_loop,
+                    &mut session.window.custom_cursors,
+                );
+                if count > 0 {
+                    log::info!("Loaded {count} custom OS cursor(s) from VFS for Play mode");
+                }
+            }
+        }
         if let Some(session) = self.session.as_ref() {
             if session.editor.should_exit {
                 self.session = None;

@@ -396,6 +396,7 @@ impl EditorSession {
                     graphics_settings.shadow_enabled,
                     graphics_settings.bloom_enabled,
                 );
+                self.sim.ui_runtime.quality_tier = ui_quality;
                 let ui_hdr = ae_ui::ui_hdr_for_format(vp_format);
                 if let Err(err) = runtime_ui_pass.render_world(
                     frame.device,

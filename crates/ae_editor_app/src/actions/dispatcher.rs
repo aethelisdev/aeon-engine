@@ -81,8 +81,7 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
             );
             let _ =
                 ae_app::load_vfs_subtitles_into_audio(&ui_report, &mut engine.sim.audio_manager);
-            let _ =
-                ae_app::load_vfs_subtitles_into_audio(&ui_report, &mut engine.sim.audio_manager);
+            engine.window.pending_load_custom_cursors = true;
             if let Some(cfg) = engine
                 .sim
                 .ui_runtime
@@ -657,6 +656,11 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             (false, false)
         }
         EngineUiAction::UpdateGraphicsSettings(settings) => {
+            engine.sim.ui_runtime.quality_tier = ae_ui::ui_quality_tier_from_render_flags(
+                settings.msaa_samples,
+                settings.shadow_enabled,
+                settings.bloom_enabled,
+            );
             engine.render.render_state.graphics_settings = settings;
             (false, true)
         }

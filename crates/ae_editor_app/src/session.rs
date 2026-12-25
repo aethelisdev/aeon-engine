@@ -80,6 +80,8 @@ pub struct EditorWindowState {
     pub last_viewport_cursor: Option<winit::window::CursorIcon>,
     /// Optional registered OS custom bitmap cursors keyed by UI texture slot ID.
     pub custom_cursors: std::collections::HashMap<u64, winit::window::CustomCursor>,
+    /// Deferred flag requesting OS custom cursor registration on the next `about_to_wait`.
+    pub pending_load_custom_cursors: bool,
     /// Optional localhost JSON-RPC UI/world inspection server (`--inspect`).
     #[cfg(feature = "mcp")]
     pub mcp: Option<ae_mcp::McpSession>,
@@ -277,6 +279,7 @@ impl EditorSession {
                 is_cursor_grabbed: false,
                 last_viewport_cursor: None,
                 custom_cursors: std::collections::HashMap::new(),
+                pending_load_custom_cursors: false,
                 #[cfg(feature = "mcp")]
                 mcp,
             },
