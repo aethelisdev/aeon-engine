@@ -279,13 +279,42 @@ impl UiRuntimeState {
         true
     }
 
-    /// Synchronizes active split-screen topology (including automatic `Foldable` hinge splits)
-    /// and effective safe-area insets (`ConsoleSafeZone`, `Tv10Foot`, OS insets, soft keyboard)
-    /// into `pass`.
-    pub fn sync_split_and_safe_area_to_pass(&self, pass: &mut ae_ui::UnifiedRuntimeUiPass) {
+    /// Infers an automatic multi-player [`ae_ui::core::UiSplitScreenLayout`] when the world
+    /// contains distinct per-player [`ae_plugin_api::UiCanvas`] roots (`player_index: Some(0..=3)`).
+    #[must_use]
+    pub fn infer_split_layout_from_world(
+        world: &World,
+    ) -> Option<ae_ui::core::UiSplitScreenLayout> {
+        let mut mask = 0_u8;
+        for (_, canvas) in world
+            .query::<(ae_ecs::Entity, &ae_plugin_api::UiCanvas)>()
+            .iter()
+        {
+            if let Some(p) = canvas.player_index
+                && p <= 3
+            {
+                mask |= 1_u8 << p;
+            }
+        }
+        match mask.count_ones() {
+            0 | 1 => None,
+            2 => Some(ae_ui::core::UiSplitScreenLayout::Horizontal2),
+            _ => Some(ae_ui::core::UiSplitScreenLayout::Grid4),
+        }
+    }
+
+    /// Synchronizes active split-screen topology (including automatic `Foldable` hinge splits
+    /// and multi-player canvas inference) and effective safe-area insets (`ConsoleSafeZone`,
+    /// `Tv10Foot`, OS insets, soft keyboard) into `pass`.
+    pub fn sync_split_and_safe_area_to_pass(
+        &self,
+        world: &World,
+        pass: &mut ae_ui::UnifiedRuntimeUiPass,
+    ) {
         let effective_split = if self.split_layout == ae_ui::core::UiSplitScreenLayout::Single {
             self.display
                 .recommended_foldable_split()
+                .or_else(|| Self::infer_split_layout_from_world(world))
                 .unwrap_or(self.split_layout)
         } else {
             self.split_layout

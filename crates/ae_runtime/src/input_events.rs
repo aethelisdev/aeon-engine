@@ -68,7 +68,7 @@ impl RuntimeSession {
         self.sim.ui_runtime.display = self.platform_state.display;
         self.sim
             .ui_runtime
-            .sync_split_and_safe_area_to_pass(self.hud_overlay.unified_ui_mut());
+            .sync_split_and_safe_area_to_pass(&self.core.world, self.hud_overlay.unified_ui_mut());
     }
 
     pub(crate) fn set_cursor_grab(&mut self, grabbed: bool) {

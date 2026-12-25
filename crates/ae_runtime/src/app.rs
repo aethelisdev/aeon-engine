@@ -419,7 +419,7 @@ impl RuntimeSession {
         let sc = self.window.scale_factor().max(1e-4) as f32;
         self.sim
             .ui_runtime
-            .sync_split_and_safe_area_to_pass(self.hud_overlay.unified_ui_mut());
+            .sync_split_and_safe_area_to_pass(&self.core.world, self.hud_overlay.unified_ui_mut());
         self.sim
             .ui_runtime
             .sync_text_animators_to_pass(self.hud_overlay.unified_ui_mut());

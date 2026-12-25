@@ -101,6 +101,34 @@ fn split_screen_two_player_focus_isolation_and_foldable_profile() {
     );
     display.profile = PlatformUiProfile::Desktop;
     assert_eq!(display.recommended_foldable_split(), None);
+
+    // Automatic split-screen inference from per-player UiCanvas roots.
+    assert_eq!(UiRuntimeState::infer_split_layout_from_world(&world), None);
+    let mut mp_world = World::new();
+    mp_world.spawn((UiCanvas {
+        player_index: Some(0),
+        ..UiCanvas::default()
+    },));
+    assert_eq!(
+        UiRuntimeState::infer_split_layout_from_world(&mp_world),
+        None
+    );
+    mp_world.spawn((UiCanvas {
+        player_index: Some(1),
+        ..UiCanvas::default()
+    },));
+    assert_eq!(
+        UiRuntimeState::infer_split_layout_from_world(&mp_world),
+        Some(UiSplitScreenLayout::Horizontal2)
+    );
+    mp_world.spawn((UiCanvas {
+        player_index: Some(2),
+        ..UiCanvas::default()
+    },));
+    assert_eq!(
+        UiRuntimeState::infer_split_layout_from_world(&mp_world),
+        Some(UiSplitScreenLayout::Grid4)
+    );
 }
 
 #[test]

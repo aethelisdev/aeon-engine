@@ -127,7 +127,7 @@ impl EditorSession {
             );
             self.sim
                 .ui_runtime
-                .sync_split_and_safe_area_to_pass(&mut self.runtime_ui_pass);
+                .sync_split_and_safe_area_to_pass(&self.core.world, &mut self.runtime_ui_pass);
             let _ = self.sim.ui_runtime.sync_pass_layer_and_anchors(
                 &mut self.core.world,
                 &mut self.runtime_ui_pass,
