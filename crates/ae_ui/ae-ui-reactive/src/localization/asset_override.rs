@@ -88,6 +88,20 @@ impl LocaleAssetOverrideTable {
         base_asset
     }
 
+    /// Removes an override entry matching `(base_asset, locale)`.
+    ///
+    /// Returns `true` when an entry was removed, `false` if absent or `locale` is empty.
+    pub fn remove(&mut self, base_asset: AssetGuid, locale: &str) -> bool {
+        let normalized = normalize_locale_tag(locale);
+        if normalized.is_empty() {
+            return false;
+        }
+        let prev = self.overrides.len();
+        self.overrides
+            .retain(|e| !(e.base_asset == base_asset && e.locale == normalized));
+        self.overrides.len() != prev
+    }
+
     /// Returns `true` when zero overrides are registered.
     #[must_use]
     pub fn is_empty(&self) -> bool {
