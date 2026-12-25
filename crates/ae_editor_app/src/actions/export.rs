@@ -134,6 +134,117 @@ pub fn refresh_export_environment(engine: &mut EditorSession) {
     }
 }
 
+/// Edge size in pixels for the cached `Export Project` app icon GPU preview texture.
+pub const EXPORT_ICON_PREVIEW_SIZE: u32 = 64;
+
+/// Cache key identifying the source image backing the Export window app icon thumbnail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportIconPreviewKey {
+    /// Project root scanned for default `icon.png` candidates.
+    pub project_root: PathBuf,
+    /// Optional explicit PNG icon path override entered or picked by the user.
+    pub explicit_icon: Option<PathBuf>,
+}
+
+/// Cached GPU texture view preventing per-frame PNG decoding or GPU uploads in the Export window.
+#[derive(Default)]
+pub struct ExportIconPreviewCache {
+    key: Option<ExportIconPreviewKey>,
+    view: Option<wgpu::TextureView>,
+}
+
+impl ExportIconPreviewCache {
+    /// Releases the cached GPU texture view and invalidates the source key.
+    pub fn clear(&mut self) {
+        self.key = None;
+        self.view = None;
+    }
+
+    /// Returns `true` without allocating when the cached preview matches the current inputs.
+    #[must_use]
+    pub fn is_cached(&self, project_root: &Path, explicit_icon_raw: &str) -> bool {
+        let trimmed = explicit_icon_raw.trim();
+        let explicit = (!trimmed.is_empty()).then(|| Path::new(trimmed));
+        self.key.as_ref().is_some_and(|k| {
+            k.project_root == project_root && k.explicit_icon.as_deref() == explicit
+        })
+    }
+}
+
+/// Resolves and resizes the app icon (or procedural fallback emblem) to [`EXPORT_ICON_PREVIEW_SIZE`].
+pub fn decode_export_icon_preview_rgba(
+    project_root: &Path,
+    explicit_icon_raw: &str,
+) -> Result<image::RgbaImage, String> {
+    let trimmed = explicit_icon_raw.trim();
+    let explicit = (!trimmed.is_empty()).then(|| Path::new(trimmed));
+    let rgba = ae_export::targets::icon::resolve_app_icon_image(project_root, explicit)
+        .map_err(|err| err.to_string())?;
+    Ok(ae_export::targets::icon::resize_icon_square(
+        &rgba,
+        EXPORT_ICON_PREVIEW_SIZE,
+    ))
+}
+
+/// Synchronizes the cached GPU preview texture for `App Icon (PNG)` on key changes only.
+pub fn sync_export_icon_preview<'a>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    cache: &'a mut ExportIconPreviewCache,
+    modal: &mut ae_editor_ui::ui::iris_bridge::export_modal::ExportDialogState,
+) -> Option<&'a wgpu::TextureView> {
+    if cache.is_cached(&modal.project_root, &modal.icon_path) {
+        modal.has_icon_preview = cache.view.is_some();
+        return cache.view.as_ref();
+    }
+    let trimmed = modal.icon_path.trim();
+    cache.key = Some(ExportIconPreviewKey {
+        project_root: modal.project_root.clone(),
+        explicit_icon: (!trimmed.is_empty()).then(|| PathBuf::from(trimmed)),
+    });
+    match decode_export_icon_preview_rgba(&modal.project_root, &modal.icon_path) {
+        Ok(img) => {
+            let extent = wgpu::Extent3d {
+                width: img.width(),
+                height: img.height(),
+                depth_or_array_layers: 1,
+            };
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ExportIconPreview"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                img.as_raw(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * img.width()),
+                    rows_per_image: Some(img.height()),
+                },
+                extent,
+            );
+            cache.view = Some(tex.create_view(&wgpu::TextureViewDescriptor::default()));
+        }
+        Err(err) => {
+            log::warn!("Export app icon preview decode failed: {err}");
+            cache.view = None;
+        }
+    }
+    modal.has_icon_preview = cache.view.is_some();
+    cache.view.as_ref()
+}
+
 /// Identifies which Export window path field receives an async OS file/folder picker result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportPickerKind {
@@ -438,5 +549,49 @@ mod tests {
             .find(|w| w.path == Path::new("Worlds/bonus.aeworld"))
             .expect("bonus entry");
         assert!(!bonus.is_entry && !bonus.selected);
+    }
+
+    #[test]
+    fn test_decode_export_icon_preview_fallback_custom_and_corrupt_png() {
+        let base = std::env::temp_dir().join("aeon_export_icon_preview_test");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("mkdir");
+
+        // Fallback emblem when no project icon or explicit path is provided.
+        let fallback = decode_export_icon_preview_rgba(&base, "").expect("fallback icon");
+        assert_eq!(
+            fallback.dimensions(),
+            (EXPORT_ICON_PREVIEW_SIZE, EXPORT_ICON_PREVIEW_SIZE)
+        );
+
+        // Explicit valid PNG overrides fallback emblem colors.
+        let valid_png = base.join("custom.png");
+        let solid = image::RgbaImage::from_pixel(16, 16, [255, 0, 128, 255].into());
+        solid.save(&valid_png).expect("save custom png");
+        let decoded = decode_export_icon_preview_rgba(&base, "custom.png").expect("custom icon");
+        assert_eq!(
+            decoded.dimensions(),
+            (EXPORT_ICON_PREVIEW_SIZE, EXPORT_ICON_PREVIEW_SIZE)
+        );
+        assert_eq!(decoded.get_pixel(32, 32).0, [255, 0, 128, 255]);
+
+        // Corrupt PNG must fail cleanly instead of panicking.
+        let bad_png = base.join("corrupt.png");
+        std::fs::write(&bad_png, b"not a valid png").expect("write corrupt png");
+        assert!(decode_export_icon_preview_rgba(&base, "corrupt.png").is_err());
+
+        // Cache key matcher handles whitespace trimming and invalidation.
+        let cache = ExportIconPreviewCache {
+            key: Some(ExportIconPreviewKey {
+                project_root: base.clone(),
+                explicit_icon: Some(PathBuf::from("custom.png")),
+            }),
+            view: None,
+        };
+        assert!(cache.is_cached(&base, "  custom.png  "));
+        assert!(!cache.is_cached(&base, "other.png"));
+        assert!(!cache.is_cached(&base, ""));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

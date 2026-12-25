@@ -77,6 +77,21 @@ pub fn render_secondary_window(
             vp_view,
         );
     }
+    if id == ae_editor_ui::ui::iris_bridge::export_modal::EXPORT_WINDOW_ID
+        && let Some(ui_host) = manager.ui_host_mut(id)
+    {
+        let icon_view = crate::actions::export::sync_export_icon_preview(
+            device,
+            queue,
+            &mut session.host_io.export_icon_preview,
+            session.ui.export_modal_mut(),
+        );
+        ui_host.set_external_texture(
+            device,
+            ae_editor_ui::ui::iris_bridge::export_modal::EXPORT_ICON_PREVIEW_TEXTURE_ID,
+            icon_view,
+        );
+    }
     let script_budget = session.sim.script_manager.budget_snapshot();
     let scripting = ae_editor_ui::ui::EditorScriptingContext {
         status: ae_editor_ui::ui::EditorScriptingStatus {
@@ -140,6 +155,10 @@ pub fn render_secondary_window(
     let mut main_dirty = false;
     match render_res {
         Ok(SecondaryWindowAction::Close) => {
+            if id == ae_editor_ui::ui::iris_bridge::export_modal::EXPORT_WINDOW_ID {
+                session.host_io.export_icon_preview.clear();
+                session.ui.export_modal_mut().has_icon_preview = false;
+            }
             manager.close(id);
             session.ui.handle_secondary_window_closed(id);
             main_dirty = true;

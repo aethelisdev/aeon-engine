@@ -33,6 +33,8 @@ pub struct EditorHostIo {
     pub export_run_after: bool,
     /// Async OS file/folder picker receivers for export output dir, icon, and keystore paths.
     pub export_folder_rx: Vec<Receiver<(crate::actions::export::ExportPickerKind, PathBuf)>>,
+    /// Cached GPU texture preview for the detached Export window `App Icon (PNG)` slot.
+    pub export_icon_preview: crate::actions::export::ExportIconPreviewCache,
     /// Live texture file modification watcher for Edit-mode hot reload.
     pub texture_watcher: ae_texture::BackgroundTextureWatcher,
     /// Active partitioned `.aeworld` directory for differential `.aechunk` saves.
@@ -265,6 +267,7 @@ impl EditorSession {
                 export_cancel: None,
                 export_run_after: false,
                 export_folder_rx: Vec::new(),
+                export_icon_preview: crate::actions::export::ExportIconPreviewCache::default(),
                 texture_watcher: ae_texture::BackgroundTextureWatcher::default(),
                 saved_world_dir: None,
                 last_saved_cell_crcs: HashMap::new(),
