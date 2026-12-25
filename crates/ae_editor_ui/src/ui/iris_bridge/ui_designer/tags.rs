@@ -752,3 +752,13 @@ pub const UI_DESIGNER_TAG_LOGIC_REDO: u64 = UiTag::from_str("ui_designer.logic.r
 pub const UI_DESIGNER_TAG_DATA_UNDO: u64 = UiTag::from_str("ui_designer.data.undo").raw();
 /// Tag redoing the latest data binding / theme / locale edit.
 pub const UI_DESIGNER_TAG_DATA_REDO: u64 = UiTag::from_str("ui_designer.data.redo").raw();
+/// Tag for the draggable splitter resizing the UI Outliner pane.
+pub const UI_DESIGNER_TAG_SPLIT_OUTLINER: u64 = UiTag::from_str("ui_designer.split.outliner").raw();
+/// Tag for the draggable splitter resizing the Responsive/WCAG Audit pane.
+pub const UI_DESIGNER_TAG_SPLIT_AUDIT: u64 = UiTag::from_str("ui_designer.split.audit").raw();
+/// Tag for the draggable splitter resizing the Prototype/Template pane.
+pub const UI_DESIGNER_TAG_SPLIT_PROTO: u64 = UiTag::from_str("ui_designer.split.proto").raw();
+/// Tag for the draggable splitter resizing the Visual Git Diff pane.
+pub const UI_DESIGNER_TAG_SPLIT_DIFF: u64 = UiTag::from_str("ui_designer.split.diff").raw();
+/// Tag for the draggable splitter resizing the Live UI Debugger pane.
+pub const UI_DESIGNER_TAG_SPLIT_DEBUG: u64 = UiTag::from_str("ui_designer.split.debug").raw();

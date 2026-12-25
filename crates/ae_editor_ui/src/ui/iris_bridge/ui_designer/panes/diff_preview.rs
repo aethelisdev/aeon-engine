@@ -11,14 +11,14 @@
 use super::super::types::{UiDesignerHostAction, UiDesignerState};
 use super::audit::{label_text, side_card_style, side_pane_style, side_status_well_style};
 use super::live_debug::section_title;
+use super::splitter::emit_vertical_pane_splitter;
+use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_SPLIT_DIFF;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{UiDiffLine, UiDiffLineKind, UiTextDiffReport};
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
-
-const DIFF_PANE_WIDTH: f32 = 280.0;
 
 pub use crate::ui::iris_bridge::ui_designer::tags::{
     UI_DESIGNER_TAG_DIFF_CLEAR_BTN, UI_DESIGNER_TAG_DIFF_OPEN_BTN, UI_DESIGNER_TAG_DIFF_PANEL,
@@ -138,15 +138,23 @@ fn emit_diff_pane_body(
 pub fn build_diff_preview_pane(
     scope: &mut UiScope<'_>,
     state: &mut UiDesignerState,
+    pane_width: &mut f32,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     if !state.show_diff_pane {
         return;
     }
+    emit_vertical_pane_splitter(
+        scope,
+        UI_DESIGNER_TAG_SPLIT_DIFF,
+        pane_width,
+        true,
+        notifier,
+    );
     scope.container_tagged(
         "UiDesignerDiffPane",
-        side_pane_style(DIFF_PANE_WIDTH),
+        side_pane_style(*pane_width),
         WidgetRole::Default,
         UI_DESIGNER_TAG_DIFF_PANEL,
         |pane| emit_diff_pane_body(pane, &mut state.asset_diff_preview, action_bus, notifier),

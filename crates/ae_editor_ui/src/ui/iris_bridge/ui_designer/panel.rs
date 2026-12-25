@@ -12,6 +12,7 @@ use super::editors::{build_anim_timeline_pane, build_logic_editors_pane};
 use super::layout_actions::build_layout_action_strip;
 use super::nine_slice_editor::build_nine_slice_editor_panel;
 use super::outliner::build_ui_outliner_panel;
+use super::panes::audit::AuditPaneCtx;
 use super::panes::{
     build_designer_audit_pane, build_diff_preview_pane, build_live_debugger_pane,
     build_prototype_pane,
@@ -39,6 +40,29 @@ impl UiDesignerPanelState {
             ctx.notifier,
         );
     }
+}
+
+fn emit_audit_pane_in_body(
+    body: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    selected: &[ae_ecs::Entity],
+    state: &mut UiDesignerState,
+    designer: &mut UiDesignerPanelState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    build_designer_audit_pane(
+        body,
+        &mut AuditPaneCtx {
+            world,
+            selected,
+            state,
+            drafts: &mut designer.drafts,
+            pane_width: &mut designer.pane_widths.audit,
+            action_bus,
+            notifier,
+        },
+    );
 }
 
 /// Assembles the complete 2D Visual UI Designer panel tree (toolbar, outliner, canvas, popups).
@@ -75,18 +99,30 @@ pub fn build_ui_designer_panel(
                 notifier,
             );
             build_nine_slice_editor_panel(body, world, selected, state, action_bus, notifier);
-            build_designer_audit_pane(
+            emit_audit_pane_in_body(body, world, selected, state, designer, action_bus, notifier);
+            build_prototype_pane(
                 body,
-                world,
-                selected,
                 state,
                 &mut designer.drafts,
+                &mut designer.pane_widths.prototype,
                 action_bus,
                 notifier,
             );
-            build_prototype_pane(body, state, &mut designer.drafts, action_bus, notifier);
-            build_diff_preview_pane(body, state, action_bus, notifier);
-            build_live_debugger_pane(body, selected, &mut designer.debugger, action_bus, notifier);
+            build_diff_preview_pane(
+                body,
+                state,
+                &mut designer.pane_widths.diff,
+                action_bus,
+                notifier,
+            );
+            build_live_debugger_pane(
+                body,
+                selected,
+                &mut designer.debugger,
+                &mut designer.pane_widths.debugger,
+                action_bus,
+                notifier,
+            );
         },
     );
     build_anim_timeline_pane(

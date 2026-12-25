@@ -555,3 +555,143 @@ fn test_canvas_preview_uses_real_style_engine_and_taffy_reflow() {
     );
     assert!(bus.drain().next().is_none());
 }
+
+#[test]
+fn test_audit_dropdown_fits_card_and_splitters_resize_side_panes() {
+    use crate::ui::iris_bridge::ui_designer::panes::splitter::{
+        MAX_SIDE_PANE_WIDTH, MIN_SIDE_PANE_WIDTH, apply_pane_resize_delta,
+    };
+    use crate::ui::iris_bridge::ui_designer::tags::{
+        UI_DESIGNER_TAG_AUDIT_PANEL, UI_DESIGNER_TAG_BREAKPOINT_BTN, UI_DESIGNER_TAG_SPLIT_AUDIT,
+        UI_DESIGNER_TAG_SPLIT_DEBUG, UI_DESIGNER_TAG_SPLIT_DIFF, UI_DESIGNER_TAG_SPLIT_OUTLINER,
+        UI_DESIGNER_TAG_SPLIT_PROTO,
+    };
+
+    // Pure clamping & NaN boundary checks.
+    assert_eq!(apply_pane_resize_delta(240.0, -40.0, true), 280.0);
+    assert_eq!(apply_pane_resize_delta(212.0, 48.0, false), 260.0);
+    assert_eq!(
+        apply_pane_resize_delta(240.0, -900.0, true),
+        MAX_SIDE_PANE_WIDTH
+    );
+    assert_eq!(
+        apply_pane_resize_delta(240.0, 900.0, true),
+        MIN_SIDE_PANE_WIDTH
+    );
+    assert_eq!(apply_pane_resize_delta(240.0, f32::NAN, true), 240.0);
+    assert_eq!(
+        apply_pane_resize_delta(f32::NAN, 10.0, false),
+        MIN_SIDE_PANE_WIDTH
+    );
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let world = ae_ecs::World::new();
+    let mut state = UiDesignerState {
+        show_outliner: true,
+        show_audit_pane: true,
+        show_prototype_pane: true,
+        show_diff_pane: true,
+        ..UiDesignerState::default()
+    };
+    let mut designer = UiDesignerPanelState::default();
+    designer.debugger.enabled = true;
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+    let panel_rect = Rect::new(0.0, 0.0, 1920.0, 900.0);
+
+    let render =
+        |tree: &mut UiTree,
+         state: &mut UiDesignerState,
+         designer: &mut UiDesignerPanelState,
+         bus: &mut ActionBus<EngineUiAction>,
+         notifier: &mut DeferredNotifier<crate::ui::panel_layout::PanelId>| {
+            let _ = tree.clear_children(root);
+            let mut scope = UiScope::new(tree, root);
+            scope
+                .panel("UiDesignerHost")
+                .bounds(panel_rect)
+                .show(|p| build_ui_designer_panel(p, &world, &[], state, designer, bus, notifier));
+            scope.finish_layout(panel_rect);
+        };
+
+    render(
+        &mut tree,
+        &mut state,
+        &mut designer,
+        &mut bus,
+        &mut notifier,
+    );
+
+    // Auto (Aspect) dropdown stays strictly inside the Audit pane right edge.
+    let audit_rect = tree
+        .iter()
+        .find(|(_, n)| n.tag == UI_DESIGNER_TAG_AUDIT_PANEL)
+        .expect("audit pane")
+        .1
+        .computed_rect;
+    let bp_rect = tree
+        .iter()
+        .find(|(_, n)| n.tag == UI_DESIGNER_TAG_BREAKPOINT_BTN)
+        .expect("breakpoint dropdown")
+        .1
+        .computed_rect;
+    assert!(
+        bp_rect.x + bp_rect.width <= audit_rect.x + audit_rect.width - 8.0,
+        "Auto (Aspect) dropdown overflows Audit pane: bp={bp_rect:?} audit={audit_rect:?}"
+    );
+
+    // All 5 draggable splitters exist with ColResize hover cursor.
+    for tag in [
+        UI_DESIGNER_TAG_SPLIT_OUTLINER,
+        UI_DESIGNER_TAG_SPLIT_AUDIT,
+        UI_DESIGNER_TAG_SPLIT_PROTO,
+        UI_DESIGNER_TAG_SPLIT_DIFF,
+        UI_DESIGNER_TAG_SPLIT_DEBUG,
+    ] {
+        let node = tree
+            .iter()
+            .find(|(_, n)| n.tag == tag)
+            .expect("splitter node")
+            .1;
+        assert_eq!(node.cursor, Some(WidgetCursor::ColResize));
+    }
+
+    // Dragging Audit splitter left by 40px widens audit pane and its dropdown automatically.
+    let audit_split_rect = tree
+        .iter()
+        .find(|(_, n)| n.tag == UI_DESIGNER_TAG_SPLIT_AUDIT)
+        .expect("audit splitter")
+        .1
+        .computed_rect;
+    let start = Point::new(
+        audit_split_rect.x + audit_split_rect.width * 0.5,
+        audit_split_rect.y + 40.0,
+    );
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: start,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseMove {
+        point: Point::new(start.x - 40.0, start.y),
+    });
+    render(
+        &mut tree,
+        &mut state,
+        &mut designer,
+        &mut bus,
+        &mut notifier,
+    );
+    assert!(
+        designer.pane_widths.audit > 270.0,
+        "expected audit width to grow, got {}",
+        designer.pane_widths.audit
+    );
+    let bp_rect_after = tree
+        .iter()
+        .find(|(_, n)| n.tag == UI_DESIGNER_TAG_BREAKPOINT_BTN)
+        .expect("breakpoint dropdown after resize")
+        .1
+        .computed_rect;
+    assert!(bp_rect_after.width > bp_rect.width + 20.0);
+}

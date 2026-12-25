@@ -240,6 +240,33 @@ pub struct UiDesignerDraftInputs {
     pub loc_ov_target_guid: TextInputState,
 }
 
+/// Resizable logical widths (in pixels) for each UI Designer side pane.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiDesignerPaneWidths {
+    /// Width of the left-hand UI Outliner pane.
+    pub outliner: f32,
+    /// Width of the Responsive/WCAG Audit pane.
+    pub audit: f32,
+    /// Width of the Prototype/Template Variants pane.
+    pub prototype: f32,
+    /// Width of the Visual Git Diff pane.
+    pub diff: f32,
+    /// Width of the Live UI Debugger pane.
+    pub debugger: f32,
+}
+
+impl Default for UiDesignerPaneWidths {
+    fn default() -> Self {
+        Self {
+            outliner: 212.0,
+            audit: 240.0,
+            prototype: 304.0,
+            diff: 280.0,
+            debugger: 264.0,
+        }
+    }
+}
+
 /// Persistent panel cache storing the most recently resolved pan/zoom transformation and search input.
 #[derive(Debug, Default, Clone)]
 pub struct UiDesignerPanelState {
@@ -251,4 +278,6 @@ pub struct UiDesignerPanelState {
     pub drafts: UiDesignerDraftInputs,
     /// Live UI debugger snapshot, hit-test trace, and per-widget CPU profiler state.
     pub debugger: ae_ui::UiDebuggerState,
+    /// Draggable logical widths for all resizable side panes.
+    pub pane_widths: UiDesignerPaneWidths,
 }

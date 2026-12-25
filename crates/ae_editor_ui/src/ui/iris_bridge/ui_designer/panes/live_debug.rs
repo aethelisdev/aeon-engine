@@ -13,6 +13,8 @@
 use super::audit::{
     label_text, side_card_style, side_pane_style, side_section_header, side_status_well_style,
 };
+use super::splitter::emit_vertical_pane_splitter;
+use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_SPLIT_DEBUG;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_ui::{
@@ -23,7 +25,6 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-const DEBUG_PANE_WIDTH: f32 = 264.0;
 const TOP_COST_LIMIT: usize = 5;
 
 pub use crate::ui::iris_bridge::ui_designer::tags::{
@@ -434,15 +435,23 @@ pub fn build_live_debugger_pane(
     scope: &mut UiScope<'_>,
     selected: &[ae_ecs::Entity],
     debugger: &mut UiDebuggerState,
+    pane_width: &mut f32,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     if !debugger.enabled {
         return;
     }
+    emit_vertical_pane_splitter(
+        scope,
+        UI_DESIGNER_TAG_SPLIT_DEBUG,
+        pane_width,
+        true,
+        notifier,
+    );
     scope.container_tagged(
         "UiLiveDebugPane",
-        side_pane_style(DEBUG_PANE_WIDTH),
+        side_pane_style(*pane_width),
         WidgetRole::Default,
         UI_DESIGNER_TAG_DEBUG_PANEL,
         |pane| {

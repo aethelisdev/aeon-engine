@@ -9,6 +9,7 @@ pub mod audit_mock_tpl;
 pub mod diff_preview;
 pub mod live_debug;
 pub mod prototype;
+pub mod splitter;
 
 pub use audit::{
     UI_DESIGNER_TAG_AUDIT_PANEL, UI_DESIGNER_TAG_AUDIT_SCROLL, UI_DESIGNER_TAG_AUDIT_TOGGLE_BTN,

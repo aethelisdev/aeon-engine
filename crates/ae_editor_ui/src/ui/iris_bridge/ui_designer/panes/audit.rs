@@ -11,6 +11,8 @@
 
 use super::super::types::{UiDesignerDraftInputs, UiDesignerState};
 use super::audit_mock_tpl::{emit_mock_vm_editor, emit_template_override_section};
+use super::splitter::emit_vertical_pane_splitter;
+use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_SPLIT_AUDIT;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{UiElement, UiRect, UiText};
@@ -22,8 +24,6 @@ use ae_uidesign::{
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
-
-const AUDIT_PANE_WIDTH: f32 = 240.0;
 
 use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_BP_ITEM_BASE;
 pub use crate::ui::iris_bridge::ui_designer::tags::{
@@ -212,8 +212,14 @@ pub(in crate::ui::iris_bridge::ui_designer) fn label_text(
     scope.label_styled_passive(name, text, size, color, TextAlign::Left, Style::new());
 }
 
+#[must_use]
+fn audit_dropdown_width(pane_width: f32) -> f32 {
+    (pane_width - 38.0).clamp(120.0, 480.0)
+}
+
 fn emit_breakpoint_controls(
     pane: &mut UiScope<'_>,
+    pane_width: f32,
     state: &mut UiDesignerState,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
@@ -227,10 +233,10 @@ fn emit_breakpoint_controls(
                 None => "Auto (Aspect)",
             },
             trigger_style: SelectPillTriggerStyle::DropdownSized {
-                width: 220.0,
+                width: audit_dropdown_width(pane_width),
                 height: 24.0,
             },
-            popup_width: 220.0,
+            popup_width: audit_dropdown_width(pane_width),
             placement: PopupPlacement::Below,
             options: BREAKPOINT_OPTIONS,
             selected_index: state.active_breakpoint.map(UiBreakpointPreset::index),
@@ -553,48 +559,71 @@ fn emit_wcag_card(
     );
 }
 
-fn emit_audit_pane_body(
-    pane: &mut UiScope<'_>,
-    world: &ae_ecs::World,
-    selected: &[ae_ecs::Entity],
-    state: &mut UiDesignerState,
-    drafts: &mut UiDesignerDraftInputs,
-    action_bus: &mut ActionBus<EngineUiAction>,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
+/// Borrowed inputs for [`build_designer_audit_pane`], keeping its signature cohesive.
+pub struct AuditPaneCtx<'a> {
+    /// Active scene ECS world inspected for WCAG and template overrides.
+    pub world: &'a ae_ecs::World,
+    /// Currently selected UI entities.
+    pub selected: &'a [ae_ecs::Entity],
+    /// Designer state carrying breakpoints, guides, sizing preview, and mock VM state.
+    pub state: &'a mut UiDesignerState,
+    /// Editable draft input buffers backing mock VM and override fields.
+    pub drafts: &'a mut UiDesignerDraftInputs,
+    /// Draggable logical width of the Audit side pane.
+    pub pane_width: &'a mut f32,
+    /// Outbound editor action bus.
+    pub action_bus: &'a mut ActionBus<EngineUiAction>,
+    /// Deferred panel redraw notifier.
+    pub notifier: &'a mut DeferredNotifier<PanelId>,
+}
+
+fn emit_audit_pane_body(pane: &mut UiScope<'_>, ctx: &mut AuditPaneCtx<'_>) {
     pane.container(side_card_style(), |card| {
-        emit_breakpoint_controls(card, state, notifier);
-        emit_productivity_section(card, world, selected, state, notifier);
-        emit_preview_toggles(card, state, notifier);
-        emit_mock_vm_editor(card, &mut state.mock_vm, drafts, notifier);
+        emit_breakpoint_controls(card, *ctx.pane_width, ctx.state, ctx.notifier);
+        emit_productivity_section(card, ctx.world, ctx.selected, ctx.state, ctx.notifier);
+        emit_preview_toggles(card, ctx.state, ctx.notifier);
+        emit_mock_vm_editor(card, &mut ctx.state.mock_vm, ctx.drafts, ctx.notifier);
     });
     pane.container(side_card_style(), |card| {
-        emit_template_override_section(card, world, selected, state, drafts, action_bus, notifier);
+        emit_template_override_section(
+            card,
+            ctx.world,
+            ctx.selected,
+            ctx.state,
+            ctx.drafts,
+            ctx.action_bus,
+            ctx.notifier,
+        );
     });
     pane.container(side_card_style(), |card| {
-        emit_wcag_card(card, world, state.canvas_resolution(), action_bus, notifier);
+        emit_wcag_card(
+            card,
+            ctx.world,
+            ctx.state.canvas_resolution(),
+            ctx.action_bus,
+            ctx.notifier,
+        );
     });
 }
 
 /// Renders the right-hand responsive breakpoint, Mock ViewModel, and WCAG 2.1 audit pane when
-/// `state.show_audit_pane` is `true`.
-pub fn build_designer_audit_pane(
-    scope: &mut UiScope<'_>,
-    world: &ae_ecs::World,
-    selected: &[ae_ecs::Entity],
-    state: &mut UiDesignerState,
-    drafts: &mut UiDesignerDraftInputs,
-    action_bus: &mut ActionBus<EngineUiAction>,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    if !state.show_audit_pane {
+/// `ctx.state.show_audit_pane` is `true`.
+pub fn build_designer_audit_pane(scope: &mut UiScope<'_>, ctx: &mut AuditPaneCtx<'_>) {
+    if !ctx.state.show_audit_pane {
         return;
     }
+    emit_vertical_pane_splitter(
+        scope,
+        UI_DESIGNER_TAG_SPLIT_AUDIT,
+        ctx.pane_width,
+        true,
+        ctx.notifier,
+    );
     scope.container_tagged(
         "UiDesignerAuditPane",
-        side_pane_style(AUDIT_PANE_WIDTH),
+        side_pane_style(*ctx.pane_width),
         WidgetRole::Default,
         UI_DESIGNER_TAG_AUDIT_PANEL,
-        |pane| emit_audit_pane_body(pane, world, selected, state, drafts, action_bus, notifier),
+        |pane| emit_audit_pane_body(pane, ctx),
     );
 }

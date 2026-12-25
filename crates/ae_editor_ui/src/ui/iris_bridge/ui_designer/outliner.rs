@@ -8,7 +8,10 @@
 //! with zero `let` bindings and flat helper decomposition (`<= 4` indentation levels).
 
 use super::panes::audit::side_pane_style;
-use super::tags::{UI_DESIGNER_TAG_LOCK_REDO, UI_DESIGNER_TAG_LOCK_UNDO};
+use super::panes::splitter::emit_vertical_pane_splitter;
+use super::tags::{
+    UI_DESIGNER_TAG_LOCK_REDO, UI_DESIGNER_TAG_LOCK_UNDO, UI_DESIGNER_TAG_SPLIT_OUTLINER,
+};
 use super::types::{
     UI_DESIGNER_TAG_OUTLINER_PANEL, UI_DESIGNER_TAG_OUTLINER_SCROLL,
     UI_DESIGNER_TAG_OUTLINER_SEARCH, UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR, UiDesignerPanelState,
@@ -22,8 +25,6 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-const OUTLINER_WIDTH: f32 = 212.0;
-
 struct OutlinerEmitCtx<'a> {
     world: &'a ae_ecs::World,
     selected: &'a [ae_ecs::Entity],
@@ -33,8 +34,8 @@ struct OutlinerEmitCtx<'a> {
 }
 
 #[must_use]
-fn outliner_panel_style() -> Style {
-    side_pane_style(OUTLINER_WIDTH)
+fn outliner_panel_style(width: f32) -> Style {
+    side_pane_style(width)
 }
 
 #[must_use]
@@ -280,7 +281,7 @@ pub fn build_ui_outliner_panel(
         .push_str(designer.outliner_search_input.text());
     scope.container_tagged(
         "UiDesignerOutliner",
-        outliner_panel_style(),
+        outliner_panel_style(designer.pane_widths.outliner),
         WidgetRole::Default,
         UI_DESIGNER_TAG_OUTLINER_PANEL,
         |panel| {
@@ -293,6 +294,13 @@ pub fn build_ui_outliner_panel(
             );
             emit_outliner_scroll(panel, world, selected, state, action_bus, notifier);
         },
+    );
+    emit_vertical_pane_splitter(
+        scope,
+        UI_DESIGNER_TAG_SPLIT_OUTLINER,
+        &mut designer.pane_widths.outliner,
+        false,
+        notifier,
     );
 }
 

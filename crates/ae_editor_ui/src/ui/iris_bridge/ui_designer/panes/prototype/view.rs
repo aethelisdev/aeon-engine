@@ -15,7 +15,9 @@ use super::super::super::types::{
 use super::super::audit::{
     label_text, side_card_style, side_pane_style, side_section_header, side_status_well_style,
 };
+use super::super::splitter::emit_vertical_pane_splitter;
 use super::usage_section::emit_import_and_usage_section;
+use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_SPLIT_PROTO;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::{AssetGuid, EntityGuid};
@@ -26,8 +28,6 @@ use ae_uidesign::{
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
-
-const PROTO_PANE_WIDTH: f32 = 304.0;
 
 pub(super) fn proto_card_style() -> Style {
     side_card_style()
@@ -701,15 +701,23 @@ pub fn build_prototype_pane(
     scope: &mut UiScope<'_>,
     state: &mut UiDesignerState,
     drafts: &mut UiDesignerDraftInputs,
+    pane_width: &mut f32,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     if !state.show_prototype_pane {
         return;
     }
+    emit_vertical_pane_splitter(
+        scope,
+        UI_DESIGNER_TAG_SPLIT_PROTO,
+        pane_width,
+        true,
+        notifier,
+    );
     scope.container_tagged(
         "UiDesignerProtoPane",
-        side_pane_style(PROTO_PANE_WIDTH),
+        side_pane_style(*pane_width),
         WidgetRole::Default,
         UI_DESIGNER_TAG_PROTO_PANEL,
         |pane| {
