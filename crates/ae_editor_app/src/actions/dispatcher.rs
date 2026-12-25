@@ -81,7 +81,8 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
             );
             let _ =
                 ae_app::load_vfs_subtitles_into_audio(&ui_report, &mut engine.sim.audio_manager);
-            let _ = ae_app::load_vfs_subtitles_into_audio(&ui_report, &mut engine.sim.audio_manager);
+            let _ =
+                ae_app::load_vfs_subtitles_into_audio(&ui_report, &mut engine.sim.audio_manager);
             if let Some(cfg) = engine
                 .sim
                 .ui_runtime
@@ -95,6 +96,10 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
         }
         engine.ui.prepare_for_play_mode();
     } else if engine.window.mode == EngineMode::Play && mode == EngineMode::Edit {
+        engine
+            .runtime_ui_pass
+            .clear_world_dirty_flags(&mut engine.core.world);
+        engine.runtime_ui_pass.reset_for_mode_transition();
         ae_editor::actions::end_play_session(
             &mut engine.editor,
             &mut engine.core.world,
@@ -485,20 +490,61 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
 
         // --- PARENTING & HIERARCHY ACTIONS ---
         EngineUiAction::ParentEntity(child, parent) => {
+            let old_parent = engine
+                .core
+                .world
+                .get_copied::<ae_plugin_api::Parent>(child)
+                .ok()
+                .map(|p| p.0);
             let _ = ae_transform::parent_entity_keep_world_transform(
                 &mut engine.core.world,
                 child,
                 parent,
             );
+            if old_parent != Some(parent) {
+                ae_editor::history::push_undo(
+                    &mut engine.editor,
+                    ae_editor::undo_redo::Command::Modify(
+                        child,
+                        ae_editor::undo_redo::Property::Parent(old_parent, Some(parent)),
+                    ),
+                );
+                engine.editor.redo_stack.clear();
+            }
             (true, true)
         }
         EngineUiAction::UnparentEntity(child) => {
+            let old_parent = engine
+                .core
+                .world
+                .get_copied::<ae_plugin_api::Parent>(child)
+                .ok()
+                .map(|p| p.0);
             let _ =
                 ae_transform::unparent_entity_keep_world_transform(&mut engine.core.world, child);
+            if old_parent.is_some() {
+                ae_editor::history::push_undo(
+                    &mut engine.editor,
+                    ae_editor::undo_redo::Command::Modify(
+                        child,
+                        ae_editor::undo_redo::Property::Parent(old_parent, None),
+                    ),
+                );
+                engine.editor.redo_stack.clear();
+            }
             (true, true)
         }
         EngineUiAction::ToggleVisibility(ent) => {
+            let old_hidden = engine.core.world.has::<ae_plugin_api::Hidden>(ent);
             scene_comp::toggle_visibility(&mut engine.core.world, ent);
+            ae_editor::history::push_undo(
+                &mut engine.editor,
+                ae_editor::undo_redo::Command::Modify(
+                    ent,
+                    ae_editor::undo_redo::Property::Hidden(old_hidden, !old_hidden),
+                ),
+            );
+            engine.editor.redo_stack.clear();
             (false, true)
         }
 
