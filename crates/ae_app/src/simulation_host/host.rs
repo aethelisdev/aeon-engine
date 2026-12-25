@@ -81,6 +81,39 @@ pub struct SimulationHost {
     transform_scratch: HierarchyTransformScratch,
 }
 
+#[cfg(feature = "ui")]
+fn has_visible_ui_button(world: &World) -> bool {
+    const MAX_DEPTH: usize = 64;
+    for (ent, btn) in world.query::<(Entity, &ae_plugin_api::UiButton)>().iter() {
+        if !btn.is_enabled {
+            continue;
+        }
+        let mut cur = ent;
+        let mut visible = true;
+        let mut has_canvas = false;
+        for _ in 0..MAX_DEPTH {
+            if let Ok(el) = world.get_copied::<ae_plugin_api::UiElement>(cur)
+                && !el.visible
+            {
+                visible = false;
+                break;
+            }
+            if world.has::<ae_plugin_api::UiCanvas>(cur) {
+                has_canvas = true;
+                break;
+            }
+            match world.get_copied::<ae_plugin_api::Parent>(cur) {
+                Ok(parent) if parent.0 != cur => cur = parent.0,
+                _ => break,
+            }
+        }
+        if visible && has_canvas {
+            return true;
+        }
+    }
+    false
+}
+
 impl SimulationHost {
     /// Creates a new [`SimulationHost`] with default subsystems and derives `active_vfs`
     /// automatically when `streaming` is present.
@@ -203,14 +236,13 @@ impl SimulationHost {
 
     /// Returns `true` when the active Play-mode [`CameraRig`] (or default 3D mode fallback)
     /// expects OS cursor locking for mouselook.
+    ///
+    /// When no active [`CameraRig`] is present in 3D mode, scenes exposing a visible interactive
+    /// [`ae_plugin_api::UiButton`] keep the cursor unlocked so menus and HUD controls remain
+    /// hoverable and clickable without locking out the pointer on frame 1.
     #[must_use]
     pub fn camera_wants_cursor_lock(&self, world: &World, is_2d: bool) -> bool {
-        for (_, rig) in world.query::<(Entity, &CameraRig)>().iter() {
-            if rig.is_active {
-                return rig.lock_cursor;
-            }
-        }
-        !is_2d
+        camera_wants_cursor_lock_for_world(world, is_2d)
     }
 
     /// Runs accumulated fixed-timestep physics and player/FSM stepping when `run_play_simulation`
@@ -559,5 +591,65 @@ impl SimulationHost {
             .as_deref()
             .and_then(|v| v.read_bytes(path).ok())
             .or_else(|| std::fs::read(path).ok())
+    }
+}
+
+fn camera_wants_cursor_lock_for_world(world: &World, is_2d: bool) -> bool {
+    for (_, rig) in world.query::<(Entity, &CameraRig)>().iter() {
+        if rig.is_active {
+            return rig.lock_cursor;
+        }
+    }
+    #[cfg(feature = "ui")]
+    if !is_2d && has_visible_ui_button(world) {
+        return false;
+    }
+    !is_2d
+}
+
+#[cfg(all(test, feature = "ui"))]
+mod cursor_lock_tests {
+    use super::*;
+    use ae_plugin_api::{Parent, UiAnchor, UiButton, UiCanvas, UiElement};
+
+    #[test]
+    fn camera_wants_cursor_lock_unlocks_only_for_visible_enabled_ui_buttons() {
+        let mut world = World::new();
+        assert!(camera_wants_cursor_lock_for_world(&world, false));
+        assert!(!camera_wants_cursor_lock_for_world(&world, true));
+
+        let canvas = world.spawn((UiCanvas::default(),));
+        let mut panel_el = UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [200.0, 100.0]);
+        panel_el.visible = false;
+        let hidden_panel = world.spawn((Parent(canvas), panel_el));
+        let hidden_btn = world.spawn((
+            Parent(hidden_panel),
+            UiElement::from_anchor(UiAnchor::Center, [0.0, 0.0], [100.0, 40.0]),
+            UiButton::new("Hidden"),
+        ));
+        assert!(
+            camera_wants_cursor_lock_for_world(&world, false),
+            "Hidden UI buttons must not suppress 3D mouselook cursor lock"
+        );
+
+        let _ = world.mutate::<UiElement, _>(hidden_panel, |el| el.visible = true);
+        assert!(
+            !camera_wants_cursor_lock_for_world(&world, false),
+            "Visible enabled UI buttons must keep 3D Play cursor unlocked"
+        );
+
+        let _ = world.mutate::<UiButton, _>(hidden_btn, |b| b.is_enabled = false);
+        assert!(camera_wants_cursor_lock_for_world(&world, false));
+
+        let _ = world.mutate::<UiButton, _>(hidden_btn, |b| b.is_enabled = true);
+        world.spawn((CameraRig {
+            is_active: true,
+            lock_cursor: true,
+            ..Default::default()
+        },));
+        assert!(
+            camera_wants_cursor_lock_for_world(&world, false),
+            "Explicit active CameraRig lock_cursor must take precedence"
+        );
     }
 }
