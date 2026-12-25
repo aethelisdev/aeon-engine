@@ -34,6 +34,8 @@ pub struct PropertyTextOptions<'a> {
     pub undo_shortcuts_enabled: bool,
     /// Optional directional outer margin insets applied to the property text row.
     pub margin_insets: Option<Insets>,
+    /// Whether entered characters are masked with bullet glyphs while keeping the underlying buffer plaintext.
+    pub password: bool,
 }
 
 impl<'a> Default for PropertyTextOptions<'a> {
@@ -57,6 +59,7 @@ impl<'a> PropertyTextOptions<'a> {
             clipboard_shortcuts_enabled: true,
             undo_shortcuts_enabled: true,
             margin_insets: None,
+            password: false,
         }
     }
 
@@ -152,7 +155,7 @@ impl<'a> UiScope<'a> {
     /// Emits a standardized two-way bound text input property row modifying `value` in-place.
     ///
     /// Manages the label column, autonomous single-line text editing, cursor movement, selection,
-    /// and Enter/blur submission  via [`UiScope::text_input_with_width_tagged`].
+    /// and Enter/blur submission via [`UiScope::text_input_with_width_tagged`].
     ///
     /// # Arguments
     /// * `label` - Descriptive property caption displayed on the left.
@@ -213,12 +216,15 @@ impl<'a> UiScope<'a> {
             options.label_width,
             options.margin_insets,
             |slot| {
-                input_resp = slot.text_input_with_shortcut_options(
+                input_resp = slot.render_text_input(
                     options.placeholder,
-                    tag,
-                    0.0,
-                    options.clipboard_shortcuts_enabled,
-                    options.undo_shortcuts_enabled,
+                    crate::declarative::scope::input_box::rendering::TextInputConfig {
+                        tag,
+                        width: 0.0,
+                        clipboard_shortcuts: options.clipboard_shortcuts_enabled,
+                        undo_shortcuts: options.undo_shortcuts_enabled,
+                        mask_password: options.password,
+                    },
                     value,
                 );
             },

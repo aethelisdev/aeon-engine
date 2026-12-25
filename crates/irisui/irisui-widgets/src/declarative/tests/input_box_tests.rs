@@ -721,5 +721,105 @@ fn test_text_input_selection_replace_delete_and_capsule() {
     assert_eq!(selection5, None);
 }
 
+#[test]
+fn test_prop_text_password_masking_preserves_plaintext_and_maps_utf8_offsets() {
+    use crate::declarative::scope::PropertyTextOptions;
+    use irisui_core::{UiTag, WidgetRole};
+
+    let tag = UiTag::from_str("test.password").raw();
+    let mut secret = "aé🔑".to_owned();
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+
+    // Initial unfocused masked render must show 3 bullets while keeping plaintext intact.
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.prop_text_with_options(
+            "Store Password",
+            &mut secret,
+            PropertyTextOptions {
+                placeholder: "enter password",
+                custom_tag: Some(tag),
+                clipboard_shortcuts_enabled: false,
+                password: true,
+                ..PropertyTextOptions::new()
+            },
+        );
+    }
+    assert_eq!(secret, "aé🔑");
+    let (_, text_node) = tree
+        .iter()
+        .find(|(_, n)| {
+            n.text.is_some() && n.role == WidgetRole::Default && n.text.as_deref() == Some("•••")
+        })
+        .expect("masked bullet text node");
+    assert_eq!(text_node.text.as_deref(), Some("•••"));
+    assert!(!tree.iter().any(|(_, n)| n.text.as_deref() == Some("aé🔑")));
+
+    // Active focus with partial UTF-8 selection and caret renders capsule and caret using masked widths.
+    tree.event_state.start_text_edit(
+        None,
+        tag,
+        &secret,
+        "aé".len(),
+        Some(("a".len(), secret.len())),
+    );
+    let root2 = tree.create_node();
+    {
+        let mut scope = UiScope::new(&mut tree, root2);
+        scope.prop_text_with_options(
+            "Store Password",
+            &mut secret,
+            PropertyTextOptions {
+                custom_tag: Some(tag),
+                clipboard_shortcuts_enabled: false,
+                password: true,
+                ..PropertyTextOptions::new()
+            },
+        );
+    }
+    let session = tree.event_state.active_text_edit.as_ref().expect("session");
+    assert!(!session.allow_clipboard_shortcuts);
+    assert_eq!(session.buffer, "aé🔑");
+    let bullet_w = irisui_text::measure_text_advance("•", 11.0);
+    let two_bullet_w = irisui_text::measure_text_advance("••", 11.0);
+    let three_bullet_w = irisui_text::measure_text_advance("•••", 11.0);
+    let (_, sel_node) = tree
+        .iter()
+        .find(|(_, n)| n.name.as_deref() == Some("SelectionCapsule"))
+        .expect("selection capsule");
+    assert!(
+        (sel_node.style.inset_left.unwrap_or(0.0) - (8.0 + bullet_w)).abs() < 0.01
+            && (sel_node.style.width.unwrap_or(0.0) - (three_bullet_w - bullet_w).max(2.0)).abs()
+                < 0.01
+    );
+    let (_, caret_node) = tree
+        .iter()
+        .find(|(_, n)| n.name.as_deref() == Some("TextInputCaret"))
+        .expect("caret");
+    assert!((caret_node.style.inset_left.unwrap_or(0.0) - (8.0 + two_bullet_w)).abs() < 0.01);
+
+    // Empty password field displays placeholder rather than bullets.
+    let mut empty = String::new();
+    let root3 = tree.create_node();
+    {
+        let mut scope = UiScope::new(&mut tree, root3);
+        scope.prop_text_with_options(
+            "Empty Password",
+            &mut empty,
+            PropertyTextOptions {
+                placeholder: "blank placeholder",
+                custom_tag: Some(UiTag::from_str("test.password.empty").raw()),
+                password: true,
+                ..PropertyTextOptions::new()
+            },
+        );
+    }
+    assert!(
+        tree.iter()
+            .any(|(_, n)| n.text.as_deref() == Some("blank placeholder"))
+    );
+}
+
 mod selection;
 mod undo;

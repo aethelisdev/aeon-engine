@@ -12,6 +12,52 @@ use crate::declarative::types::WidgetResponse;
 use irisui_core::{Color, Style, TextAlign, WidgetCursor, WidgetRole};
 use irisui_text::measure_text_advance;
 
+const PASSWORD_BULLET: char = '•';
+
+/// Internal configuration passed to [`UiScope::render_text_input`].
+pub(crate) struct TextInputConfig {
+    pub tag: u64,
+    pub width: f32,
+    pub clipboard_shortcuts: bool,
+    pub undo_shortcuts: bool,
+    pub mask_password: bool,
+}
+
+fn mask_buffer(text: &str) -> String {
+    std::iter::repeat_n(PASSWORD_BULLET, text.chars().count()).collect()
+}
+
+fn orig_byte_to_masked_byte(orig: &str, byte_idx: usize) -> usize {
+    let clamped = byte_idx.min(orig.len());
+    let chars = orig
+        .char_indices()
+        .take_while(|(i, _)| *i < clamped)
+        .count();
+    chars * PASSWORD_BULLET.len_utf8()
+}
+
+fn masked_byte_to_orig_byte(orig: &str, masked_byte: usize) -> usize {
+    let target_chars = masked_byte / PASSWORD_BULLET.len_utf8();
+    orig.char_indices()
+        .nth(target_chars)
+        .map_or(orig.len(), |(i, _)| i)
+}
+
+fn cursor_idx_for_display(
+    text: &str,
+    display_text: &str,
+    mask_password: bool,
+    rel_x: f32,
+    font_size: f32,
+) -> usize {
+    let idx = find_cursor_idx_at_x(display_text, rel_x, font_size);
+    if mask_password {
+        masked_byte_to_orig_byte(text, idx)
+    } else {
+        idx
+    }
+}
+
 impl<'a> UiScope<'a> {
     /// Emits a single-line declarative text input field bound to a mutable string buffer in-place.
     pub fn text_input(
@@ -46,12 +92,6 @@ impl<'a> UiScope<'a> {
     }
 
     /// Emits a single-line declarative text input field with an explicit semantic tag and fixed width.
-    ///
-    /// Autonomous UX lifecycle:
-    /// 1. First click selects the entire text buffer with a blue selection capsule.
-    /// 2. Arrow keys or subsequent clicks deactivate all-selected mode and place the caret into cursor mode.
-    /// 3. Typing in all-selected mode replaces the selection buffer; Backspace clears it completely.
-    /// 4. Pressing Enter submits the input, clears focus, and emits [`WidgetResponse::submitted`].
     pub fn text_input_with_width_tagged(
         &mut self,
         placeholder: impl Into<String>,
@@ -72,6 +112,34 @@ impl<'a> UiScope<'a> {
         undo_shortcuts_enabled: bool,
         text: &mut String,
     ) -> WidgetResponse {
+        self.render_text_input(
+            placeholder,
+            TextInputConfig {
+                tag,
+                width,
+                clipboard_shortcuts: clipboard_shortcuts_enabled,
+                undo_shortcuts: undo_shortcuts_enabled,
+                mask_password: false,
+            },
+            text,
+        )
+    }
+
+    pub(crate) fn render_text_input(
+        &mut self,
+        placeholder: impl Into<String>,
+        config: TextInputConfig,
+        text: &mut String,
+    ) -> WidgetResponse {
+        let TextInputConfig {
+            tag,
+            width,
+            clipboard_shortcuts: clipboard_shortcuts_enabled,
+            undo_shortcuts: undo_shortcuts_enabled,
+            mask_password,
+        } = config;
+        let pre_masked = (mask_password && !text.is_empty()).then(|| mask_buffer(text));
+        let pre_display = pre_masked.as_deref().unwrap_or(text.as_str());
         let node_id = self.tree.create_node();
         let placeholder_str = placeholder.into();
         let parent_layer = self.tree.effective_layer(self.parent);
@@ -162,7 +230,8 @@ impl<'a> UiScope<'a> {
             {
                 let text_start_x = rect.x + 8.0;
                 let rel_x = (pos.x - text_start_x).max(0.0);
-                initial_cur = find_cursor_idx_at_x(text, rel_x, font_size);
+                initial_cur =
+                    cursor_idx_for_display(text, pre_display, mask_password, rel_x, font_size);
             }
             self.tree.event_state.text_drag_anchor = Some(initial_cur);
             self.tree
@@ -199,7 +268,8 @@ impl<'a> UiScope<'a> {
                 if let Some(rect) = node_rect {
                     let text_start_x = rect.x + 8.0;
                     let rel_x = (click_pos.x - text_start_x).max(0.0);
-                    cur = find_cursor_idx_at_x(text, rel_x, font_size);
+                    cur =
+                        cursor_idx_for_display(text, pre_display, mask_password, rel_x, font_size);
                 }
                 self.tree
                     .event_state
@@ -274,7 +344,8 @@ impl<'a> UiScope<'a> {
                 if is_drag_active && let Some(pointer_pos) = self.tree.event_state.last_pointer_pos
                 {
                     let rel_x = (pointer_pos.x - text_start_x).max(0.0);
-                    let target_cur = find_cursor_idx_at_x(text, rel_x, font_size);
+                    let target_cur =
+                        cursor_idx_for_display(text, pre_display, mask_password, rel_x, font_size);
                     cur = target_cur;
                     if let Some(anchor) = self.tree.event_state.text_drag_anchor {
                         if anchor != target_cur {
@@ -362,6 +433,15 @@ impl<'a> UiScope<'a> {
             node.set_style(box_style);
         }
 
+        let post_masked = if changed && mask_password && !text.is_empty() {
+            Some(mask_buffer(text))
+        } else if mask_password && !text.is_empty() {
+            pre_masked
+        } else {
+            None
+        };
+        let post_display = post_masked.as_deref().unwrap_or(text.as_str());
+
         if is_still_focused
             && let Some((s_idx, e_idx)) = active_selection
             && !text.is_empty()
@@ -371,8 +451,16 @@ impl<'a> UiScope<'a> {
             let min_b = s_safe.min(e_safe);
             let max_b = s_safe.max(e_safe);
             if min_b < max_b {
-                let start_offset = measure_text_advance(&text[..min_b], font_size);
-                let end_offset = measure_text_advance(&text[..max_b], font_size);
+                let (sel_start_b, sel_end_b) = if mask_password {
+                    (
+                        orig_byte_to_masked_byte(text, min_b),
+                        orig_byte_to_masked_byte(text, max_b),
+                    )
+                } else {
+                    (min_b, max_b)
+                };
+                let start_offset = measure_text_advance(&post_display[..sel_start_b], font_size);
+                let end_offset = measure_text_advance(&post_display[..sel_end_b], font_size);
                 let sel_w = (end_offset - start_offset).max(2.0);
                 let sel_x = 8.0 + start_offset;
                 let sel_id = self.tree.create_node();
@@ -401,7 +489,7 @@ impl<'a> UiScope<'a> {
             let display_str = if text.is_empty() {
                 placeholder_str.as_str()
             } else {
-                text.as_str()
+                post_display
             };
             node.set_text(display_str);
             node.font_size = font_size;
@@ -430,7 +518,12 @@ impl<'a> UiScope<'a> {
         let _ = self.tree.add_child(node_id, text_id);
 
         if is_still_focused {
-            let caret_offset = measure_text_advance(&text[..cursor_idx.min(text.len())], font_size);
+            let caret_b = if mask_password {
+                orig_byte_to_masked_byte(text, cursor_idx)
+            } else {
+                cursor_idx.min(text.len())
+            };
+            let caret_offset = measure_text_advance(&post_display[..caret_b], font_size);
             let caret_x = 8.0 + caret_offset;
             let caret_id = self.tree.create_node();
             let caret_color = self.theme().text_caret;
