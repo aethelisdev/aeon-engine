@@ -93,8 +93,6 @@ fn tool_body_style(theme: &Theme) -> Style {
         .flex_grow(1.0)
         .min_width(0.0)
         .min_height(0.0)
-        .gap(8.0)
-        .padding_insets(Insets::new(14.0, 16.0, 14.0, 16.0))
         .background(theme.panel_bg)
 }
 
@@ -300,8 +298,14 @@ impl EngineUi {
         self.export_modal.is_running
     }
 
+    /// Returns `true` and clears the pending redraw flag when export UI state changed off-frame.
+    pub fn take_export_window_dirty(&mut self) -> bool {
+        self.export_modal.is_running || self.export_modal.take_window_redraw()
+    }
+
     /// Queues an open/focus command for the detached `Export Project` tool window.
     pub fn open_export_window(&mut self) {
+        self.export_modal.needs_env_refresh = true;
         self.secondary_windows.queue_open(export_window_spec());
     }
 

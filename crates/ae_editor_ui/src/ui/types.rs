@@ -216,6 +216,12 @@ pub enum EngineUiAction {
     SpawnPhase1TestSandbox,
     /// Launches standalone project export using the configured request parameters.
     StartProjectExport(ae_export::ExportRequest),
+    /// Opens a native folder picker to update the export output directory.
+    PickExportOutputDir,
+    /// Opens the configured export output directory in the OS file explorer.
+    OpenExportOutputDir,
+    /// Refreshes export preflight toolchain checks and project `.aeworld` discovery.
+    RefreshExportEnvironment,
     /// Dispatches an Animator Studio controller/override authoring, live param, or scrub action.
     Animator(crate::ui::iris_bridge::animator::AnimatorUiAction),
     /// Dispatches a 2D physics settings, material library, debug overlay, or authoring tool action.

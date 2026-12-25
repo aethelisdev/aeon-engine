@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Root declarative layout for the detached `Export Project` window and modal wrapper.
+
+use super::styles::{
+    export_button_group_style, export_footer_actions_style, export_footer_btn_style,
+    export_footer_style, export_progress_track_style, export_root_style, export_sidebar_style,
+    export_split_style,
+};
+use super::tabs::{
+    compact_button, render_packaging_and_budget_tab, render_target_and_worlds_tab,
+    render_toolchain_and_report_tab,
+};
+use super::types::{
+    EXPORT_MODAL_TAG, EXPORT_SIDEBAR_TABS, EXPORT_TAG_CONTENT_VIEW, EXPORT_TAG_SCROLLBAR_THUMB,
+    EXPORT_TAG_SCROLLBAR_TRACK, ExportDialogState,
+};
+use crate::ui::iris_bridge::preferences::preferences_scroll_style;
+use crate::ui::types::EngineUiAction;
+use irisui::prelude::*;
+use irisui::workbench::ActionBus;
+
+fn emit_footer_button(
+    row: &mut UiScope<'_>,
+    label: &str,
+    tag_key: &str,
+    primary: bool,
+    disabled: bool,
+    on_click: impl FnOnce(&mut UiScope<'_>),
+) {
+    if row
+        .container_tagged_resp(
+            tag_key,
+            export_footer_btn_style(
+                &row.theme(),
+                primary,
+                row.is_tag_hovered(UiTag::from_str(tag_key).raw()),
+                disabled,
+            ),
+            WidgetRole::Button,
+            UiTag::from_str(tag_key).raw(),
+            |btn| {
+                btn.label_styled_passive(
+                    label,
+                    label,
+                    11.5,
+                    if disabled {
+                        btn.theme().text_muted
+                    } else if primary {
+                        Color::WHITE
+                    } else {
+                        btn.theme().text_primary
+                    },
+                    TextAlign::Center,
+                    Style::new(),
+                );
+            },
+        )
+        .clicked()
+        && !disabled
+    {
+        on_click(row);
+    }
+}
+
+fn emit_start_export_if_valid(
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    if state.is_running {
+        return;
+    }
+    match state.build_request() {
+        Ok(req) => action_bus.emit(EngineUiAction::StartProjectExport(req)),
+        Err(err) => state.finish_error(&err),
+    }
+}
+
+fn render_active_tab(
+    scroll_col: &mut UiScope<'_>,
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    match state.tab {
+        0 => render_target_and_worlds_tab(scroll_col, state, action_bus),
+        1 => render_packaging_and_budget_tab(scroll_col, state),
+        2 => render_toolchain_and_report_tab(scroll_col, state, action_bus),
+        _ => {}
+    }
+    scroll_col.empty_box_passive_named("ExportScrollBottomSpacer", Style::new().height(20.0));
+}
+
+fn render_export_footer(
+    footer: &mut UiScope<'_>,
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    on_close: impl FnOnce(&mut UiScope<'_>),
+) {
+    footer.container_passive_named(
+        "ExportProgressTrack",
+        export_progress_track_style(&footer.theme()),
+        |track| {
+            track.when(state.progress.clamp(0.0, 1.0) > 0.0, |inner| {
+                inner.empty_box_passive_named(
+                    "ExportProgressFill",
+                    Style::new()
+                        .height(6.0)
+                        .flex_grow(state.progress.clamp(0.0, 1.0))
+                        .min_width(0.0)
+                        .border_radius(3.0)
+                        .background(Color::rgba(0.16, 0.52, 0.92, 1.0)),
+                );
+                inner.empty_box_passive_named(
+                    "ExportProgressSpacer",
+                    Style::new()
+                        .height(6.0)
+                        .flex_grow((1.0 - state.progress.clamp(0.0, 1.0)).max(0.0))
+                        .min_width(0.0),
+                );
+            });
+        },
+    );
+    footer.label_desc("ExportStatusMessage", &state.status_message);
+    footer.container_passive_named("ExportModalActions", export_footer_actions_style(), |bar| {
+        bar.container_passive_named("ExportFooterLeft", export_button_group_style(), |left| {
+            compact_button(left, "Open Output", "export.open_output", || {
+                action_bus.emit(EngineUiAction::OpenExportOutputDir);
+            });
+        });
+        bar.container_passive_named("ExportFooterRight", export_button_group_style(), |right| {
+            emit_footer_button(right, "Close", "export.close", false, false, |s| {
+                on_close(s);
+            });
+            emit_footer_button(
+                right,
+                if state.is_running {
+                    "Exporting..."
+                } else {
+                    "Export Project"
+                },
+                "export.start",
+                true,
+                state.is_running,
+                |_| emit_start_export_if_valid(state, action_bus),
+            );
+        });
+    });
+}
+
+/// Renders the declarative `Export Project` body onto `scope` inside either a detached OS
+/// window or modal card. Invokes `on_close` when the user clicks `Close`.
+pub fn render_export_project_body(
+    root: &mut UiScope<'_>,
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    on_close: impl FnOnce(&mut UiScope<'_>),
+) {
+    if state.needs_env_refresh {
+        state.needs_env_refresh = false;
+        action_bus.emit(EngineUiAction::RefreshExportEnvironment);
+    }
+    root.container_passive_named("ExportRoot", export_root_style(), |col| {
+        col.container_passive_named("ExportSplit", export_split_style(), |split| {
+            split.container_passive_named("ExportSidebar", export_sidebar_style(), |sb| {
+                sb.sidebar_tabs(
+                    &EXPORT_SIDEBAR_TABS,
+                    &mut state.tab,
+                    Some(EXPORT_TAG_CONTENT_VIEW),
+                );
+            });
+            split.vertical_divider_fill_themed();
+            ScrollAreaView::new("ExportContentArea")
+                .tag(EXPORT_TAG_CONTENT_VIEW)
+                .padding(Insets::new(14.0, 18.0, 14.0, 18.0))
+                .gap(12.0)
+                .scrollbar_tags(EXPORT_TAG_SCROLLBAR_TRACK, EXPORT_TAG_SCROLLBAR_THUMB)
+                .scrollbar_style(preferences_scroll_style())
+                .scroll_key(u64::from(state.tab))
+                .show_scrolled(split, |scroll_col| {
+                    render_active_tab(scroll_col, state, action_bus);
+                });
+        });
+        col.divider(col.theme().card_border);
+        col.container_passive_named(
+            "ExportFooter",
+            export_footer_style(&col.theme()),
+            |footer| {
+                render_export_footer(footer, state, action_bus, on_close);
+            },
+        );
+    });
+}
+
+/// Renders the `Export Project...` modal when [`EXPORT_MODAL_TAG`] is active in `UiScope`.
+pub fn render_export_project_modal(
+    scope: &mut UiScope<'_>,
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    scope.modal_tagged(
+        EXPORT_MODAL_TAG.raw(),
+        ("Export Project", 760.0, 540.0),
+        |card| {
+            render_export_project_body(card, state, action_bus, |inner| {
+                inner.close_modal(EXPORT_MODAL_TAG.raw());
+            });
+        },
+    );
+}
