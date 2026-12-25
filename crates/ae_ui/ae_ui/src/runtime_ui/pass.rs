@@ -401,6 +401,21 @@ impl UnifiedRuntimeUiPass {
         self.input_state.cancel_active_press();
     }
 
+    /// Resets transient Play-session input, focus, IME, text-animator, live-region, and cached
+    /// report state when transitioning between Play and Edit modes.
+    pub fn reset_for_mode_transition(&mut self) {
+        self.input_state.cancel_active_press();
+        self.focused_entities.clear();
+        self.live_regions.clear();
+        self.last_a11y_update = None;
+        self.last_report = None;
+        self.last_step_instant = None;
+        self.text_animators.clear();
+        self.text_anim_elapsed_sec = 0.0;
+        self.stream_scratch.ime_preedit = None;
+        self.particle_pools.clear();
+    }
+
     /// Records sanitized stylus/pen pressure telemetry onto the runtime UI input state.
     pub fn record_stylus(&mut self, state: ae_ui_core::StylusInputState) {
         self.input_state.record_stylus(state);
@@ -710,33 +725,11 @@ impl UnifiedRuntimeUiPass {
             target.logical_size,
             dt_secs,
         );
-        let active_cursor = *self.input_state.active_cursor();
-        if let ae_ui_core::UiCursorShape::Custom(tex_id) = active_cursor.shape
-            && tex_id != 0
-            && active_cursor.visible
-            && let Some(ptr) = self.input_state.last_pointer_pos()
-            && let Some(last_pkt) = self.snapshot.canvases_mut().last_mut()
-        {
-            let x = ptr[0] - active_cursor.hotspot_px[0];
-            let y = ptr[1] - active_cursor.hotspot_px[1];
-            last_pkt
-                .stream
-                .items
-                .push(ae_ui_reactive::ResolvedUiDrawItem::Quad {
-                    node_bits: u64::MAX - 1,
-                    guid: None,
-                    z_index: i32::MAX,
-                    quad: ae_ui_reactive::ResolvedUiQuad {
-                        rect: ae_plugin_api::UiRect::new(x, y, x + 24.0, y + 24.0),
-                        uv: ae_plugin_api::UiRect::new(0.0, 0.0, 1.0, 1.0),
-                        color: [1.0, 1.0, 1.0, 1.0],
-                        border_color: [0.0; 4],
-                        border_width: 0.0,
-                        corner_radius: 0.0,
-                        texture_id: Some(tex_id),
-                    },
-                });
-        }
+        crate::runtime_ui_anchors::append_custom_cursor_quad(
+            *self.input_state.active_cursor(),
+            self.input_state.last_pointer_pos(),
+            &mut self.snapshot,
+        );
         self.input_state.retain_layouts(&self.canvas_order);
         self.particle_pools
             .retain(|ent, _| world.contains(*ent) && world.has::<UiParticleEmitter>(*ent));

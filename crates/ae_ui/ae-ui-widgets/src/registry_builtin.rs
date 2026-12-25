@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Built-in atomic and composite widget adapter marker ([`BuiltinWidget`]) and registration
-//! helper wiring all 27 built-in ECS UI components into [`UiWidgetRegistry`].
+//! helper wiring all 31 built-in ECS UI components into [`UiWidgetRegistry`].
 
 use ae_plugin_api::{
     UiActionBar, UiButton, UiCheckbox, UiColorPicker, UiContextMenu, UiDropdown, UiElement,

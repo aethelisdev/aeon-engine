@@ -60,3 +60,40 @@ pub(crate) fn sync_world_anchors(
     }
     updated
 }
+
+/// Appends a top-most 24×24 textured cursor quad onto the final canvas stream when a visible
+/// [`ae_ui_core::UiCursorShape::Custom`] cursor and pointer position are active.
+pub(crate) fn append_custom_cursor_quad(
+    active_cursor: ae_ui_core::UiCustomCursorSpec,
+    pointer: Option<[f32; 2]>,
+    snapshot: &mut crate::unified_renderer::UiFrameSnapshot,
+) {
+    let ae_ui_core::UiCursorShape::Custom(tex_id) = active_cursor.shape else {
+        return;
+    };
+    if tex_id == 0 || !active_cursor.visible {
+        return;
+    }
+    let (Some(ptr), Some(last_pkt)) = (pointer, snapshot.canvases_mut().last_mut()) else {
+        return;
+    };
+    let x = ptr[0] - active_cursor.hotspot_px[0];
+    let y = ptr[1] - active_cursor.hotspot_px[1];
+    last_pkt
+        .stream
+        .items
+        .push(ae_ui_reactive::ResolvedUiDrawItem::Quad {
+            node_bits: u64::MAX - 1,
+            guid: None,
+            z_index: i32::MAX,
+            quad: ae_ui_reactive::ResolvedUiQuad {
+                rect: ae_plugin_api::UiRect::new(x, y, x + 24.0, y + 24.0),
+                uv: ae_plugin_api::UiRect::new(0.0, 0.0, 1.0, 1.0),
+                color: [1.0, 1.0, 1.0, 1.0],
+                border_color: [0.0; 4],
+                border_width: 0.0,
+                corner_radius: 0.0,
+                texture_id: Some(tex_id),
+            },
+        });
+}

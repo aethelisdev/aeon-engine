@@ -233,6 +233,48 @@ impl UiStateMachine {
         self.states.insert(state, snapshot);
     }
 
+    /// Compiles a `.aeuism` JSON document (`{ header?, nodes: [{ state, snapshot }], transitions }`)
+    /// into a live [`UiStateMachine`].
+    ///
+    /// # Errors
+    /// Returns an error string when JSON is malformed, header validation fails, or `nodes` is empty.
+    pub fn from_json_str(raw: &str) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        struct NodeEntry {
+            state: UiVisualState,
+            snapshot: UiStateSnapshot,
+        }
+        #[derive(Deserialize)]
+        struct SmDoc {
+            header: Option<ae_plugin_api::UiAssetHeader>,
+            nodes: Vec<NodeEntry>,
+            #[serde(default)]
+            transitions: Vec<UiStateTransitionSpec>,
+        }
+        let doc: SmDoc = serde_json::from_str(raw).map_err(|e| format!("Invalid .aeuism: {e}"))?;
+        if let Some(header) = doc.header {
+            header
+                .validate(Some(ae_plugin_api::UiAssetKind::StateMachine))
+                .map_err(|e| format!("Invalid .aeuism header: {e}"))?;
+        }
+        if doc.nodes.is_empty() {
+            return Err(".aeuism contains no state nodes".to_owned());
+        }
+        let normal = doc
+            .nodes
+            .iter()
+            .find(|n| n.state == UiVisualState::Normal)
+            .map_or(doc.nodes[0].snapshot, |n| n.snapshot);
+        let mut sm = Self::new(normal);
+        for node in doc.nodes {
+            sm.define_state(node.state, node.snapshot);
+        }
+        for tr in doc.transitions {
+            sm.add_transition(tr);
+        }
+        Ok(sm)
+    }
+
     /// Registers a transition duration/curve override for `(from, to)`.
     pub fn add_transition(&mut self, spec: UiStateTransitionSpec) {
         self.transitions.push(spec);
