@@ -367,6 +367,7 @@ fn ui_widget_set_float(entity, widget_type, prop, val) {}
 fn ui_widget_get_float(entity, prop) {}
 fn ui_widget_set_string(entity, widget_type, prop, val) {}
 fn ui_widget_get_string(entity, prop) {}
+fn ui_widget_get_color(entity, prop) {}
 fn ui_widget_set_color(entity, widget_type, prop, r, g, b, a) {}
 fn ui_anim_play(entity, clip_name) {}
 fn ui_anim_stop(entity, clip_name) {}

@@ -533,6 +533,18 @@ fn register_ui_widget_scalars(engine: &mut Engine) {
             )?)
         },
     );
+    engine.register_fn(
+        "ui_widget_get_color",
+        |ctx: NativeCallContext, e: EntityHandle, prop: &str| {
+            expect_opt_vec4_array(ui_query(
+                &ctx,
+                RhaiUiQuery::WidgetGetColor {
+                    entity_bits: e.bits,
+                    prop: prop.to_owned(),
+                },
+            )?)
+        },
+    );
 }
 
 fn register_ui_widget_color_and_anim(engine: &mut Engine) {

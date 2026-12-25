@@ -126,6 +126,7 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "ui_widget_get_bool",
     "ui_widget_get_float",
     "ui_widget_get_string",
+    "ui_widget_get_color",
     "ui_theme_get",
     "ui_locale_get",
 ];

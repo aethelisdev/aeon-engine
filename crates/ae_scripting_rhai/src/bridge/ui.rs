@@ -91,6 +91,13 @@ pub enum RhaiUiQuery {
         /// Widget property name.
         prop: String,
     },
+    /// Reads widget RGBA color `[f32; 4]` reflected property `(entity_bits, prop)`.
+    WidgetGetColor {
+        /// Target widget entity bits.
+        entity_bits: u64,
+        /// Widget property name.
+        prop: String,
+    },
     /// Reads active UI theme preset identifier.
     ThemeGet,
     /// Reads active UI locale string.
@@ -157,6 +164,10 @@ pub(super) fn resolve_ui_query(
                 );
             RhaiHostQueryResult::OptText(val)
         }
+        RhaiUiQuery::WidgetGetColor { entity_bits, prop } => RhaiHostQueryResult::OptVec4(
+            resolve_ui_widget_prop_ref(entity_bits, &prop, cache, shadow)
+                .and_then(UiScriptValue::as_color),
+        ),
         RhaiUiQuery::ThemeGet => RhaiHostQueryResult::Text(resolve_ui_theme(cache, shadow)),
         RhaiUiQuery::LocaleGet => RhaiHostQueryResult::Text(resolve_ui_locale(cache, shadow)),
     }
