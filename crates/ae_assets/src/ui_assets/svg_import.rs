@@ -56,6 +56,12 @@ pub fn import_svg_to_vector_canvas(svg: &str) -> Result<ImportedSvgCanvas, Strin
             let (w, h) = parse_svg_dimensions(attrs);
             width = w;
             height = h;
+            if let Some(root_xform) = find_attr(attrs, "transform") {
+                let parsed = parse_svg_transform(root_xform);
+                if let Some(root) = xform_stack.first_mut() {
+                    *root = parsed;
+                }
+            }
             continue;
         }
         if name.eq_ignore_ascii_case("g") {

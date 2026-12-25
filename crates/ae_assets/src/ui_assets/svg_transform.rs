@@ -97,6 +97,12 @@ pub(super) fn parse_svg_transform(raw: &str) -> SvgAffine {
                     rot
                 }
             }
+            "skewx" if !args.is_empty() => {
+                SvgAffine([1.0, 0.0, args[0].to_radians().tan(), 1.0, 0.0, 0.0])
+            }
+            "skewy" if !args.is_empty() => {
+                SvgAffine([1.0, args[0].to_radians().tan(), 0.0, 1.0, 0.0, 0.0])
+            }
             "matrix" if args.len() == 6 => {
                 SvgAffine([args[0], args[1], args[2], args[3], args[4], args[5]])
             }
@@ -134,5 +140,18 @@ mod tests {
             parse_svg_transform("translate(NaN) broken("),
             SvgAffine::IDENTITY
         );
+
+        let root_skew = r##"<svg width="100" height="100" transform="translate(5, 0) skewX(45)">
+            <rect x="0" y="10" width="2" height="2" fill="#00ff00"/>
+        </svg>"##;
+        let out_skew = import_svg_to_vector_canvas(root_skew).expect("root skew svg parses");
+        match out_skew.canvas.shapes[0].commands[0] {
+            UiVectorPathCmd::MoveTo(p) => {
+                // x' = 0 + tan(45°)*10 + 5 = 15, y' = 10
+                assert!((p[0] - 15.0).abs() < 1e-3, "expected x=15, got {}", p[0]);
+                assert!((p[1] - 10.0).abs() < 1e-3, "expected y=10, got {}", p[1]);
+            }
+            other => panic!("expected MoveTo, got {other:?}"),
+        }
     }
 }
