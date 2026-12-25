@@ -78,6 +78,7 @@ impl RuntimeSession {
             (win_size.width, win_size.height),
             scale,
         );
+        hud_overlay.unified_ui_mut().load_system_fonts();
         hud_overlay
             .unified_ui_mut()
             .set_widget_registry(ae_app::simulation_host::ui::app_ui_widget_registry());
