@@ -13,6 +13,7 @@ pub mod queries;
 pub mod slab;
 pub mod sprite;
 pub mod ui;
+mod ui_queries;
 
 pub use animator::HostAnimatorQuery;
 pub use buffers::{HostStateBuffer, Vec3CommandKind};

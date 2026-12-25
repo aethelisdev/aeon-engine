@@ -8,7 +8,8 @@ use super::animator::{HostAnimatorQuery, resolve_wasm_animator_query};
 use super::buffers::HostStateBuffer;
 use super::physics_2d::{HostPhysics2DQuery, resolve_wasm_p2d_query};
 use super::sprite::{HostSpriteQuery, resolve_wasm_sprite_query};
-use super::ui::{HostUiQuery, resolve_wasm_ui_query};
+use super::ui::HostUiQuery;
+use super::ui_queries::resolve_wasm_ui_query;
 use crate::abi_contract::{
     encode_property_assignment, keycode_from_abi, mouse_button_from_abi, read_guest_bytes,
     read_guest_pod_vec, write_guest_bytes, write_guest_pod,
