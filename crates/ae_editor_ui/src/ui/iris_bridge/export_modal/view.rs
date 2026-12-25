@@ -4,9 +4,8 @@
 //! Root declarative layout for the detached `Export Project` window and modal wrapper.
 
 use super::styles::{
-    export_button_group_style, export_footer_actions_style, export_footer_btn_style,
-    export_footer_style, export_progress_track_style, export_root_style, export_sidebar_style,
-    export_split_style,
+    export_button_group_style, export_footer_actions_style, export_footer_style,
+    export_progress_track_style, export_root_style, export_sidebar_style, export_split_style,
 };
 use super::tabs::{
     compact_button, render_packaging_and_budget_tab, render_target_and_worlds_tab,
@@ -19,6 +18,7 @@ use super::types::{
 use crate::ui::iris_bridge::preferences::preferences_scroll_style;
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
+use irisui::widgets::declarative::Button;
 use irisui::workbench::ActionBus;
 
 fn emit_footer_button(
@@ -30,32 +30,30 @@ fn emit_footer_button(
     on_click: impl FnOnce(&mut UiScope<'_>),
 ) {
     if row
-        .container_tagged_resp(
-            tag_key,
-            export_footer_btn_style(
-                &row.theme(),
-                primary,
-                row.is_tag_hovered(UiTag::from_str(tag_key).raw()),
-                disabled,
-            ),
-            WidgetRole::Button,
-            UiTag::from_str(tag_key).raw(),
-            |btn| {
-                btn.label_styled_passive(
-                    label,
-                    label,
-                    11.5,
-                    if disabled {
-                        btn.theme().text_muted
-                    } else if primary {
-                        Color::WHITE
-                    } else {
-                        btn.theme().text_primary
-                    },
-                    TextAlign::Center,
-                    Style::new(),
-                );
-            },
+        .add(
+            Button::new(label)
+                .tag(UiTag::from_str(tag_key).raw())
+                .height(30.0)
+                .padding(Insets::new(4.0, 16.0, 4.0, 16.0))
+                .fill(if disabled {
+                    row.theme().panel_bg
+                } else if primary {
+                    row.theme().accent
+                } else {
+                    row.theme().button_idle_bg
+                })
+                .border_color(if primary && !disabled {
+                    row.theme().accent
+                } else {
+                    row.theme().button_border
+                })
+                .text_color(if disabled {
+                    row.theme().text_muted
+                } else if primary {
+                    Color::rgba(0.03, 0.07, 0.10, 1.0)
+                } else {
+                    row.theme().text_primary
+                }),
         )
         .clicked()
         && !disabled
@@ -200,7 +198,7 @@ pub fn render_export_project_modal(
 ) {
     scope.modal_tagged(
         EXPORT_MODAL_TAG.raw(),
-        ("Export Project", 760.0, 540.0),
+        ("Export Project", 800.0, 600.0),
         |card| {
             render_export_project_body(card, state, action_bus, |inner| {
                 inner.close_modal(EXPORT_MODAL_TAG.raw());

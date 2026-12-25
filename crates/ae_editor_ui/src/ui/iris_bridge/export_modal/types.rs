@@ -45,8 +45,8 @@ pub const COMPRESSION_LABELS: [&str; 2] = ["Fast LZ4 (64 KiB Blocks)", "Raw (Unc
 /// Builds the OS window creation specification for the detached `Export Project` tool window.
 #[must_use]
 pub fn export_window_spec() -> SecondaryWindowSpec {
-    SecondaryWindowSpec::new(EXPORT_WINDOW_ID, "Export Project", 780.0, 560.0)
-        .min_size(640.0, 440.0)
+    SecondaryWindowSpec::new(EXPORT_WINDOW_ID, "Export Project", 820.0, 620.0)
+        .min_size(700.0, 500.0)
         .resizable(true)
         .chrome(irisui::winit::WindowChromeMode::CustomFrameless)
 }

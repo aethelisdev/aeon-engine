@@ -112,60 +112,16 @@ pub fn export_button_group_style() -> Style {
         .gap(6.0)
 }
 
-/// Returns a subtle rounded button style used for compact utility triggers (`Browse`, `Refresh`).
+/// Returns the inner vertical stack style giving cards uniform breathing room between rows.
 #[must_use]
-pub fn export_compact_btn_style(theme: &Theme, hovered: bool) -> Style {
-    Style::new()
-        .flex_row()
-        .align_items(AlignItems::Center)
-        .justify_content(JustifyContent::Center)
-        .height(26.0)
-        .padding_insets(Insets::new(0.0, 10.0, 0.0, 10.0))
-        .border_radius(4.0)
-        .flex_shrink(0.0)
-        .background(if hovered {
-            theme.button_hover_bg
-        } else {
-            theme.button_idle_bg
-        })
-        .border(1.0, theme.button_border)
+pub fn export_card_body_style() -> Style {
+    Style::new().flex_col().gap(10.0).min_width(0.0)
 }
 
-/// Returns the primary or secondary footer button style.
+/// Returns the inner vertical stack style for denser key-value summary sections.
 #[must_use]
-pub fn export_footer_btn_style(
-    theme: &Theme,
-    primary: bool,
-    hovered: bool,
-    disabled: bool,
-) -> Style {
-    Style::new()
-        .flex_row()
-        .align_items(AlignItems::Center)
-        .justify_content(JustifyContent::Center)
-        .height(30.0)
-        .padding_insets(Insets::new(0.0, 16.0, 0.0, 16.0))
-        .border_radius(4.0)
-        .flex_shrink(0.0)
-        .background(if disabled {
-            theme.panel_bg
-        } else if primary && hovered {
-            theme.accent_hover
-        } else if primary {
-            theme.accent
-        } else if hovered {
-            theme.button_hover_bg
-        } else {
-            theme.button_idle_bg
-        })
-        .border(
-            1.0,
-            if primary && !disabled {
-                theme.accent
-            } else {
-                theme.button_border
-            },
-        )
+pub fn export_kv_stack_style() -> Style {
+    Style::new().flex_col().gap(6.0).min_width(0.0)
 }
 
 /// Returns a clean key-value status chip row style inside summary cards.
@@ -175,12 +131,13 @@ pub fn export_kv_row_style() -> Style {
         .flex_row()
         .align_items(AlignItems::Center)
         .justify_content(JustifyContent::SpaceBetween)
-        .gap(8.0)
+        .gap(12.0)
+        .min_height(20.0)
         .min_width(0.0)
 }
 
 /// Returns the combobox row layout matching [`EXPORT_LABEL_WIDTH`] cleanly.
 #[must_use]
 pub const fn export_combo_layout() -> ComboRowLayout {
-    ComboRowLayout::new(EXPORT_LABEL_WIDTH, 280.0)
+    ComboRowLayout::new(EXPORT_LABEL_WIDTH, 300.0)
 }
