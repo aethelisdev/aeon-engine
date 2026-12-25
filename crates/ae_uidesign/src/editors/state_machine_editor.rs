@@ -131,7 +131,10 @@ fn default_sm_header() -> ae_plugin_api::UiAssetHeader {
     ae_plugin_api::UiAssetHeader::new(ae_plugin_api::UiAssetKind::StateMachine)
 }
 
-fn node_center_pos(node: &UiStateNode) -> [f32; 2] {
+/// Returns the virtual canvas center coordinates `[cx, cy]` of a state-machine node.
+#[inline]
+#[must_use]
+pub fn state_node_center(node: &UiStateNode) -> [f32; 2] {
     [
         node.position[0] + STATE_NODE_SIZE[0] * 0.5,
         node.position[1] + STATE_NODE_SIZE[1] * 0.5,
@@ -173,8 +176,8 @@ pub fn pick_transition_at(
             .from
             .as_ref()
             .and_then(|s| nodes.iter().find(|n| &n.state == s))
-            .map_or([12.0, 80.0], node_center_pos);
-        let dist = point_to_segment_dist(point, src_pos, node_center_pos(dst));
+            .map_or([12.0, 80.0], state_node_center);
+        let dist = point_to_segment_dist(point, src_pos, state_node_center(dst));
         if dist <= max_dist_px && best.is_none_or(|(_, best_d)| dist < best_d) {
             best = Some((idx, dist));
         }

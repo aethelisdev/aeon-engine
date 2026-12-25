@@ -9,7 +9,7 @@ use crate::layers::{
     LocalPlayerId, UiFocusManager, UiLayerStack, is_candidate_valid as is_nav_target_valid,
 };
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{UiElement, UiRect};
+use ae_plugin_api::UiElement;
 use ae_ui_core::layout_solver::SolvedCanvasLayout;
 use ae_ui_core::virtual_list::{
     UiVirtualListController, VirtualListItemSizeMode, VirtualListOrientation, VirtualSlotAssignment,
@@ -251,7 +251,7 @@ pub fn step_directional_navigation(
     let Some(cur_node) = layout.get(current) else {
         return UiNavStepOutcome::Unchanged;
     };
-    let cur_center = rect_center(cur_node.rect);
+    let cur_center = cur_node.rect.center();
     let unit = dir.unit_vector();
 
     let mut best: Option<(f32, i32, u64, Entity)> = None;
@@ -262,7 +262,7 @@ pub fn step_directional_navigation(
         let Some(cand_node) = layout.get(cand) else {
             continue;
         };
-        let cand_center = rect_center(cand_node.rect);
+        let cand_center = cand_node.rect.center();
         let dx = cand_center[0] - cur_center[0];
         let dy = cand_center[1] - cur_center[1];
 
@@ -386,12 +386,4 @@ fn total_item_count(list: &UiVirtualListController, viewport_main_extent: f32) -
     // or check VirtualList::total_content_extent. Wait: let's add `item_count(&self) -> usize` onto UiVirtualListController!
     let _ = (list, viewport_main_extent);
     list.item_count()
-}
-
-#[inline]
-const fn rect_center(rect: UiRect) -> [f32; 2] {
-    [
-        (rect.min_x + rect.max_x) * 0.5,
-        (rect.min_y + rect.max_y) * 0.5,
-    ]
 }

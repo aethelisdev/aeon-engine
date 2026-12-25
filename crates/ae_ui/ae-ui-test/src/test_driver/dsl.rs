@@ -164,7 +164,7 @@ impl UiTestDriver {
         }
         let len = len_sq.sqrt();
         let dir = [direction[0] / len, direction[1] / len];
-        let origin = rect_center(self.node_rect(current)?);
+        let origin = self.node_rect(current)?.center();
         let mut best: Option<(Entity, f32)> = None;
         for &ent in self.last_layout().ordered_entities() {
             if ent == current {
@@ -181,7 +181,7 @@ impl UiTestDriver {
             {
                 continue;
             }
-            let c = rect_center(node.rect);
+            let c = node.rect.center();
             let dx = c[0] - origin[0];
             let dy = c[1] - origin[1];
             let proj = dx * dir[0] + dy * dir[1];
@@ -387,11 +387,4 @@ impl UiTestDriver {
         let actual = self.capture_golden_snapshot(frame_index, measurer);
         compare_golden_snapshots(expected, &actual, float_epsilon)
     }
-}
-
-const fn rect_center(rect: UiRect) -> [f32; 2] {
-    [
-        (rect.min_x + rect.max_x) * 0.5,
-        (rect.min_y + rect.max_y) * 0.5,
-    ]
 }

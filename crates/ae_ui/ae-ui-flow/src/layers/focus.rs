@@ -105,7 +105,7 @@ impl UiFocusManager {
             return self.focused_entity(player);
         }
 
-        let center = layout.get(candidate).map(|n| rect_center(n.rect));
+        let center = layout.get(candidate).map(|n| n.rect.center());
         let state = self.players.entry(player).or_default();
         if let Some(trap) = trap_root
             && let Some(prev) = state.focused_entity
@@ -141,7 +141,7 @@ impl UiFocusManager {
         let anchor = state.last_focus_center;
         let next = pick_fallback_candidate(world, layout, Some(trap_root), anchor);
         state.focused_entity = next;
-        state.last_focus_center = next.and_then(|e| layout.get(e).map(|n| rect_center(n.rect)));
+        state.last_focus_center = next.and_then(|e| layout.get(e).map(|n| n.rect.center()));
         state.last_reason = Some(if next.is_some() {
             UiFocusChangeReason::ModalTrap
         } else {
@@ -170,7 +170,7 @@ impl UiFocusManager {
             state.modal_restore_stack.pop();
             if is_candidate_valid(world, layout, restored, trap_root) {
                 state.focused_entity = Some(restored);
-                state.last_focus_center = layout.get(restored).map(|n| rect_center(n.rect));
+                state.last_focus_center = layout.get(restored).map(|n| n.rect.center());
                 state.last_reason = Some(UiFocusChangeReason::ModalRestored);
                 return Some(restored);
             }
@@ -198,13 +198,13 @@ impl UiFocusManager {
         if let Some(current) = state.focused_entity
             && is_candidate_valid(world, layout, current, trap_root)
         {
-            state.last_focus_center = layout.get(current).map(|n| rect_center(n.rect));
+            state.last_focus_center = layout.get(current).map(|n| n.rect.center());
             return Some(current);
         }
 
         let fallback = pick_fallback_candidate(world, layout, trap_root, state.last_focus_center);
         state.focused_entity = fallback;
-        state.last_focus_center = fallback.and_then(|e| layout.get(e).map(|n| rect_center(n.rect)));
+        state.last_focus_center = fallback.and_then(|e| layout.get(e).map(|n| n.rect.center()));
         state.last_reason = Some(if fallback.is_some() {
             UiFocusChangeReason::FallbackNearest
         } else {
@@ -298,14 +298,6 @@ pub fn is_node_focusable(world: &World, entity: Entity) -> bool {
     ae_ui_core::is_canvas_group_chain_interactable(world, entity)
 }
 
-#[inline]
-fn rect_center(rect: ae_plugin_api::UiRect) -> [f32; 2] {
-    [
-        (rect.min_x + rect.max_x) * 0.5,
-        (rect.min_y + rect.max_y) * 0.5,
-    ]
-}
-
 pub(crate) fn is_candidate_valid(
     world: &World,
     layout: &SolvedCanvasLayout,
@@ -345,7 +337,7 @@ fn pick_fallback_candidate(
         };
         let dist_sq = match reference_center {
             Some(ref_pt) => {
-                let c = rect_center(node.rect);
+                let c = node.rect.center();
                 let dx = c[0] - ref_pt[0];
                 let dy = c[1] - ref_pt[1];
                 let raw = dx * dx + dy * dy;

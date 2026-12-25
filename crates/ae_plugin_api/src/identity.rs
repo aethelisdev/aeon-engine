@@ -72,6 +72,21 @@ impl EntityGuid {
     }
 }
 
+/// Scans `world` for the first entity carrying an [`EntityGuid`] equal to `target`.
+///
+/// Returns `None` when `target` is [`EntityGuid::NIL`] or no matching entity exists.
+#[must_use]
+pub fn find_entity_by_guid(world: &ae_ecs::World, target: EntityGuid) -> Option<ae_ecs::Entity> {
+    if target.is_nil() {
+        return None;
+    }
+    world
+        .query::<(ae_ecs::Entity, &EntityGuid)>()
+        .iter()
+        .find(|(_, candidate)| **candidate == target)
+        .map(|(entity, _)| entity)
+}
+
 impl fmt::Display for EntityGuid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         format_u128_uuid(self.0, f)

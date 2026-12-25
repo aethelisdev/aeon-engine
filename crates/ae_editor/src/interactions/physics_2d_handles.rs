@@ -11,7 +11,7 @@ use ae_2d_physics::{
     update_joint_anchor_a_from_world, update_joint_anchor_b_from_world,
 };
 use ae_gizmos::{Physics2DGizmoTool, Physics2DHandleKind};
-use ae_plugin_api::{Collider2D, ColliderShape2D, EntityGuid, Joint2D};
+use ae_plugin_api::{Collider2D, ColliderShape2D, Joint2D};
 
 /// Intersects the viewport screen ray at `(mx, my)` with the `Z = 0` 2D world plane.
 #[must_use]
@@ -406,22 +406,13 @@ fn mutate_shape_vertex(
     }
 }
 
-/// Finds the active ECS entity owning persistent [`EntityGuid`], if present.
-#[must_use]
-pub fn find_entity_by_guid(world: &ae_ecs::World, target: EntityGuid) -> Option<ae_ecs::Entity> {
-    for (ent, guid) in world.query::<(ae_ecs::Entity, &EntityGuid)>().iter() {
-        if *guid == target {
-            return Some(ent);
-        }
-    }
-    None
-}
+pub use ae_plugin_api::find_entity_by_guid;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::history;
-    use ae_plugin_api::{JointKind2D, Position};
+    use ae_plugin_api::{EntityGuid, JointKind2D, Position};
 
     #[test]
     fn test_vertex_and_joint_anchor_drag_roundtrip_with_undo_and_nan_guard() {

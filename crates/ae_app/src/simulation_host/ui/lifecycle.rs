@@ -11,11 +11,9 @@ use ae_plugin_api::{
     AssetGuid, EntityGuid, Name, Parent, UiElement, UiPrefabInstanceLink, UiRenderTransform,
 };
 use ae_ui::core::dirty::UiDirtyTracker;
-use ae_ui::core::reflection::UiPropertyValue;
 use ae_ui::core::reflection::UiWidgetRegistry;
 use ae_ui::reactive::template::{
-    UiResolvedTemplateState, UiTemplateAsset, UiTemplateError, apply_template_to_world,
-    compute_property_override_diff, resolve_template_instance,
+    UiResolvedTemplateState, UiTemplateAsset, apply_template_to_world, resolve_template_instance,
 };
 use ae_ui::reactive::{
     ScrollDrivenAnimTrack, UiAnimPlayer, UiMotionPathSampler, UiPerGlyphSample,
@@ -543,23 +541,4 @@ pub fn apply_stale_world_template_instances(
         }
     }
     updated
-}
-
-/// Applies minimal override diff tracking onto a [`UiPrefabInstanceLink`] against `template`.
-pub fn record_template_override_diff(
-    template: &UiTemplateAsset,
-    link: &mut UiPrefabInstanceLink,
-    target_node_guid: EntityGuid,
-    component_name: &str,
-    property_name: &str,
-    edited_value: &UiPropertyValue,
-) -> Result<bool, UiTemplateError> {
-    compute_property_override_diff(
-        template,
-        link,
-        target_node_guid,
-        component_name,
-        property_name,
-        edited_value,
-    )
 }

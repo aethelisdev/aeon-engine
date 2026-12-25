@@ -7,7 +7,7 @@ use super::sm_inspector::emit_sm_inspector;
 use crate::ui::panel_layout::PanelId;
 use ae_uidesign::{
     STATE_NODE_SIZE, UiStateGraphBody, UiStateMachineGraph, UiStateNode, UiStateTransitionSpec,
-    pick_transition_at, visual_state_label,
+    pick_transition_at, state_node_center, visual_state_label,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -15,13 +15,6 @@ use irisui::prelude::*;
 const GRAPH_VIRTUAL_SIZE: Size = Size::new(560.0, 160.0);
 pub use crate::ui::iris_bridge::ui_designer::tags::make_sm_node_tag;
 use crate::ui::iris_bridge::ui_designer::tags::{UI_DESIGNER_TAG_SM_BOARD, UI_DESIGNER_TAG_SM_VP};
-
-fn node_center(node: &UiStateNode) -> [f32; 2] {
-    [
-        node.position[0] + STATE_NODE_SIZE[0] * 0.5,
-        node.position[1] + STATE_NODE_SIZE[1] * 0.5,
-    ]
-}
 
 fn draw_single_transition(
     pz: &mut PanZoomScope<'_, '_>,
@@ -47,8 +40,8 @@ fn draw_transition_from_source(
         tr.from
             .as_ref()
             .and_then(|src| nodes.iter().find(|n| &n.state == src))
-            .map_or([12.0, 80.0], node_center),
-        node_center(dst),
+            .map_or([12.0, 80.0], state_node_center),
+        state_node_center(dst),
         if is_selected {
             Color::rgba(0.98, 0.78, 0.24, 1.0)
         } else {

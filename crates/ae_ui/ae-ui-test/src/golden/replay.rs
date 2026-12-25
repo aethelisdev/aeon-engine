@@ -6,7 +6,7 @@
 
 use super::snapshot::{LayoutTreeSnapshot, UiGoldenSnapshot};
 use crate::test_driver::UiTestDriver;
-use ae_ecs::{Entity, World};
+use ae_ecs::Entity;
 use ae_plugin_api::{
     EntityGuid, UiButton, UiCheckbox, UiDirtyFlags, UiElement, UiLayoutDirection, UiProgressBar,
     UiSlider, UiText,
@@ -573,7 +573,7 @@ fn apply_recorded_event(
             *latest_hit = hit.map(|e| e.to_bits().get());
         }
         UiRecordedInputKind::SetElementVisible { target, visible } => {
-            if let Some(entity) = find_entity_by_guid(driver.world(), *target)
+            if let Some(entity) = ae_plugin_api::find_entity_by_guid(driver.world(), *target)
                 && driver
                     .world_mut()
                     .mutate::<UiElement, _>(entity, |elem| elem.visible = *visible)
@@ -586,7 +586,7 @@ fn apply_recorded_event(
             target,
             anchored_position,
         } => {
-            if let Some(entity) = find_entity_by_guid(driver.world(), *target)
+            if let Some(entity) = ae_plugin_api::find_entity_by_guid(driver.world(), *target)
                 && driver
                     .world_mut()
                     .mutate::<UiElement, _>(entity, |elem| {
@@ -599,7 +599,7 @@ fn apply_recorded_event(
             }
         }
         UiRecordedInputKind::SetProgressValue { target, value } => {
-            if let Some(entity) = find_entity_by_guid(driver.world(), *target)
+            if let Some(entity) = ae_plugin_api::find_entity_by_guid(driver.world(), *target)
                 && driver
                     .world_mut()
                     .mutate::<UiProgressBar, _>(entity, |bar| bar.value = *value)
@@ -609,7 +609,7 @@ fn apply_recorded_event(
             }
         }
         UiRecordedInputKind::SetSliderValue { target, value } => {
-            if let Some(entity) = find_entity_by_guid(driver.world(), *target)
+            if let Some(entity) = ae_plugin_api::find_entity_by_guid(driver.world(), *target)
                 && driver
                     .world_mut()
                     .mutate::<UiSlider, _>(entity, |slider| slider.value = *value)
@@ -619,7 +619,7 @@ fn apply_recorded_event(
             }
         }
         UiRecordedInputKind::SetCheckboxChecked { target, checked } => {
-            if let Some(entity) = find_entity_by_guid(driver.world(), *target)
+            if let Some(entity) = ae_plugin_api::find_entity_by_guid(driver.world(), *target)
                 && driver
                     .world_mut()
                     .mutate::<UiCheckbox, _>(entity, |cb| cb.is_checked = *checked)
@@ -629,7 +629,7 @@ fn apply_recorded_event(
             }
         }
         UiRecordedInputKind::SetButtonEnabled { target, enabled } => {
-            if let Some(entity) = find_entity_by_guid(driver.world(), *target)
+            if let Some(entity) = ae_plugin_api::find_entity_by_guid(driver.world(), *target)
                 && driver
                     .world_mut()
                     .mutate::<UiButton, _>(entity, |btn| btn.is_enabled = *enabled)
@@ -639,7 +639,7 @@ fn apply_recorded_event(
             }
         }
         UiRecordedInputKind::SetTextContent { target, text } => {
-            if let Some(entity) = find_entity_by_guid(driver.world(), *target)
+            if let Some(entity) = ae_plugin_api::find_entity_by_guid(driver.world(), *target)
                 && driver
                     .world_mut()
                     .mutate::<UiText, _>(entity, |txt| txt.text.clone_from(text))
@@ -649,14 +649,6 @@ fn apply_recorded_event(
             }
         }
     }
-}
-
-fn find_entity_by_guid(world: &World, guid: EntityGuid) -> Option<Entity> {
-    world
-        .query::<(Entity, &EntityGuid)>()
-        .iter()
-        .find(|(_, candidate)| **candidate == guid)
-        .map(|(entity, _)| entity)
 }
 
 fn build_interaction_map(

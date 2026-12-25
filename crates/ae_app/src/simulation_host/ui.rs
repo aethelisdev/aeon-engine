@@ -73,7 +73,7 @@ pub use interaction::{
 pub use lifecycle::{
     TemplateSyncContext, UiMotionFxState, apply_stale_world_template_instances,
     bind_template_instance_slot, compute_instance_link_digest, instantiate_template_into_world,
-    record_template_override_diff, resolve_world_template_instances,
+    resolve_world_template_instances,
 };
 #[cfg(feature = "ui")]
 pub use nav_router::{

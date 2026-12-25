@@ -37,17 +37,7 @@ const UI_SCAN_EXTENSIONS: &[&str] = &[
 ];
 
 fn pick_import_path(kind: UiAssetImportKind) -> Option<PathBuf> {
-    #[cfg(all(feature = "editor-dialogs", not(target_os = "android")))]
-    {
-        rfd::FileDialog::new()
-            .add_filter(kind.filter_label(), kind.extensions())
-            .pick_file()
-    }
-    #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
-    {
-        let _ = kind;
-        None
-    }
+    super::ui_dialogs::pick_ui_file(kind.filter_label(), kind.extensions())
 }
 
 pub(super) fn locale_format_ext(format: LocaleExchangeFormat) -> &'static str {
@@ -67,33 +57,13 @@ fn locale_format_label(format: LocaleExchangeFormat) -> &'static str {
 }
 
 fn pick_locale_save_path(format: LocaleExchangeFormat) -> Option<PathBuf> {
-    #[cfg(all(feature = "editor-dialogs", not(target_os = "android")))]
-    {
-        let ext = locale_format_ext(format);
-        rfd::FileDialog::new()
-            .add_filter(locale_format_label(format), &[ext])
-            .set_file_name(format!("locale.{ext}"))
-            .save_file()
-    }
-    #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
-    {
-        let _ = format;
-        None
-    }
+    let ext = locale_format_ext(format);
+    let name = format!("locale.{ext}");
+    super::ui_dialogs::save_ui_file(locale_format_label(format), &[ext], &name)
 }
 
 fn pick_locale_load_path(format: LocaleExchangeFormat) -> Option<PathBuf> {
-    #[cfg(all(feature = "editor-dialogs", not(target_os = "android")))]
-    {
-        rfd::FileDialog::new()
-            .add_filter(locale_format_label(format), &[locale_format_ext(format)])
-            .pick_file()
-    }
-    #[cfg(not(all(feature = "editor-dialogs", not(target_os = "android"))))]
-    {
-        let _ = format;
-        None
-    }
+    super::ui_dialogs::pick_ui_file(locale_format_label(format), &[locale_format_ext(format)])
 }
 
 fn sanitize_file_stem(raw: &str) -> String {

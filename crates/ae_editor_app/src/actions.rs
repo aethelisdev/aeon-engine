@@ -17,6 +17,7 @@ pub mod scene_io;
 pub mod scripting;
 pub mod spawning;
 pub mod ui_designer;
+mod ui_dialogs;
 pub mod ui_import_export;
 #[cfg(test)]
 mod ui_import_export_tests;

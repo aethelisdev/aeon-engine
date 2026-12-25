@@ -14,9 +14,10 @@ use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::UiPrefabInstanceLink;
 use ae_ui::core::reflection::UiPropertyValue;
+use ae_ui::reactive::template::compute_property_override_diff;
 use ae_uidesign::{
     MockViewModelPreview, TemplatePreviewSnapshot, UiTemplateCatalogState,
-    apply_instance_override_and_preserve, inspect_template_instance_preview,
+    inspect_template_instance_preview,
 };
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
@@ -160,7 +161,7 @@ fn apply_override_commit(
         return;
     }
     Some(old_link.clone()).into_iter().for_each(|mut updated| {
-        apply_instance_override_and_preserve(
+        compute_property_override_diff(
             &template.asset,
             &mut updated,
             template.asset.root_node_guid,

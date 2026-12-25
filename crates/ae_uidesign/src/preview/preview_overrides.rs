@@ -12,8 +12,7 @@ use ae_plugin_api::{EntityGuid, UiPrefabInstanceLink};
 use ae_ui_core::reflection::UiPropertyValue;
 use ae_ui_reactive::binding::UiViewModel;
 use ae_ui_reactive::template::{
-    UiResolvedTemplateState, UiTemplateAsset, UiTemplateError, compute_property_override_diff,
-    resolve_template_instance,
+    UiResolvedTemplateState, UiTemplateAsset, UiTemplateError, resolve_template_instance,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -59,29 +58,6 @@ pub fn inspect_template_instance_preview(
         overridden_node_fields,
         bound_slots,
     })
-}
-
-/// Applies an instance property edit onto `link`, delegating minimal override diffing directly
-/// to [`compute_property_override_diff`].
-///
-/// Returns `Ok(true)` when an override entry is retained, or `Ok(false)` when editing back to
-/// the effective master/variant default cleared the override.
-pub fn apply_instance_override_and_preserve(
-    template: &UiTemplateAsset,
-    link: &mut UiPrefabInstanceLink,
-    target_node_guid: EntityGuid,
-    component_name: &str,
-    property_name: &str,
-    edited_value: &UiPropertyValue,
-) -> Result<bool, UiTemplateError> {
-    compute_property_override_diff(
-        template,
-        link,
-        target_node_guid,
-        component_name,
-        property_name,
-        edited_value,
-    )
 }
 
 /// Design-time Mock ViewModel override bag enabling live UI binding previews without launching

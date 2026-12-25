@@ -6,9 +6,7 @@
 //! substitution, and WCAG 2.1 contrast / touch-target auditing.
 
 use crate::breakpoints::{UiBreakpointPreset, resolve_active_canvas_size};
-use crate::preview::preview_overrides::{
-    MockViewModelPreview, apply_instance_override_and_preserve, inspect_template_instance_preview,
-};
+use crate::preview::preview_overrides::{MockViewModelPreview, inspect_template_instance_preview};
 use crate::types::CanvasAspectRatio;
 use crate::wcag::{
     DEFAULT_CANVAS_BACKDROP_RGB, UiA11yIssueKind, WcagLevel, audit_ui_accessibility,
@@ -20,6 +18,7 @@ use ae_plugin_api::{
     UiPanel, UiPrefabInstanceLink, UiRect, UiSlot, UiText,
 };
 use ae_ui_core::reflection::UiPropertyValue;
+use ae_ui_reactive::template::compute_property_override_diff;
 use ae_ui_reactive::template::{
     UiExposedPropBindingTarget, UiExposedPropDef, UiExposedPropValue, UiTemplateAsset,
     UiTemplateNodeSnapshot, UiVariantAxis, UiVariantPatchOp, UiVariantRule,
@@ -183,7 +182,7 @@ fn test_slot_and_exposed_prop_overrides_survive_master_template_update() {
     assert_eq!(snap.overridden_prop_names, vec!["label".to_string()]);
 
     // Editing a node property creates a minimal override, and reverting to master clears it.
-    let added = apply_instance_override_and_preserve(
+    let added = compute_property_override_diff(
         &template,
         &mut link,
         label_guid,
@@ -195,7 +194,7 @@ fn test_slot_and_exposed_prop_overrides_survive_master_template_update() {
     assert!(added);
     assert_eq!(link.overrides.len(), 1);
 
-    let reverted = apply_instance_override_and_preserve(
+    let reverted = compute_property_override_diff(
         &template,
         &mut link,
         label_guid,

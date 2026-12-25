@@ -142,6 +142,16 @@ impl UiRect {
         (self.max_y - self.min_y).max(0.0)
     }
 
+    /// Computes the geometric midpoint `[cx, cy]` of the rectangle bounds.
+    #[inline]
+    #[must_use]
+    pub const fn center(self) -> [f32; 2] {
+        [
+            (self.min_x + self.max_x) * 0.5,
+            (self.min_y + self.max_y) * 0.5,
+        ]
+    }
+
     /// Checks whether a 2D point lies inclusively inside the rectangle bounds.
     #[must_use]
     pub fn contains(self, point: [f32; 2]) -> bool {

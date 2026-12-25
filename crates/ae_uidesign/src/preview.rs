@@ -23,8 +23,7 @@ pub use live_preview::{
     solve_sizing_reflow_preview,
 };
 pub use preview_overrides::{
-    MockViewModelPreview, TemplatePreviewSnapshot, apply_instance_override_and_preserve,
-    inspect_template_instance_preview,
+    MockViewModelPreview, TemplatePreviewSnapshot, inspect_template_instance_preview,
 };
 pub use productivity::{
     LIVE_PUSH_MAGIC, LIVE_PUSH_VERSION, LivePushTransport, LoopbackLivePushTransport,

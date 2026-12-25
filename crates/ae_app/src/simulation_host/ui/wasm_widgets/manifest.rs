@@ -37,17 +37,9 @@ pub struct WasmWidgetManifestReport {
     pub failed: usize,
 }
 
-fn find_entity_by_guid(world: &ae_ecs::World, guid: u128) -> Option<Entity> {
-    world
-        .query::<(Entity, &EntityGuid)>()
-        .iter()
-        .find(|(_, g)| g.0 == guid)
-        .map(|(e, _)| e)
-}
-
 fn resolve_or_spawn_root(world: &mut ae_ecs::World, entry: &WasmWidgetManifestEntry) -> Entity {
     if let Some(guid) = entry.target_entity_guid
-        && let Some(existing) = find_entity_by_guid(world, guid)
+        && let Some(existing) = ae_plugin_api::find_entity_by_guid(world, EntityGuid(guid))
     {
         return existing;
     }

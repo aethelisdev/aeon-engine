@@ -28,7 +28,7 @@ pub use binding_editor::{
 pub use history::{MAX_EDITOR_HISTORY_STEPS, SnapshotHistory};
 pub use state_machine_editor::{
     STATE_NODE_SIZE, UiStateGraphBody, UiStateMachineError, UiStateMachineGraph, UiStateNode,
-    next_standard_state, pick_transition_at, visual_state_label,
+    next_standard_state, pick_transition_at, state_node_center, visual_state_label,
 };
 pub use theme_loc_editor::{
     UiThemeLocEditorState, default_stylesheet, next_builtin_theme_mode, next_style_property,
