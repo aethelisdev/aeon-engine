@@ -498,6 +498,12 @@ impl PostProcessSystem {
         &self.scene_slot_0
     }
 
+    /// Returns the active `(width, height)` pixel dimensions of the HDR post-process targets.
+    #[must_use]
+    pub const fn target_size(&self) -> (u32, u32) {
+        (self.target_width, self.target_height)
+    }
+
     /// Returns `(color_view, resolve_target, depth_view)` for the main 3D forward pass.
     #[must_use]
     pub fn forward_targets(
