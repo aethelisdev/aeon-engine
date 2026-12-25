@@ -6,15 +6,16 @@
 
 use super::styles::{
     EXPORT_LABEL_WIDTH, export_button_group_style, export_card_body_style, export_combo_layout,
-    export_field_flex_style, export_form_row_style, export_kv_row_style, export_kv_stack_style,
-    export_label_style,
+    export_field_flex_style, export_form_row_style, export_icon_preview_box_style,
+    export_kv_row_style, export_kv_stack_style, export_label_style,
 };
 use super::types::{
-    ANDROID_FORMAT_LABELS, BUILD_PROFILE_LABELS, COMPRESSION_LABELS, ExportDialogState,
-    ExportReportSummary, ExportToolchainSnapshot, ExportUiAction, TARGET_LABELS,
-    android_format_to_index, compression_to_index, index_to_android_format, index_to_compression,
-    index_to_profile, index_to_target, profile_to_index, target_texture_profile_label,
-    target_to_index, write_formatted_bytes,
+    ANDROID_FORMAT_LABELS, BUILD_PROFILE_LABELS, COMPRESSION_LABELS,
+    EXPORT_ICON_PREVIEW_TEXTURE_ID, ExportDialogState, ExportReportSummary,
+    ExportToolchainSnapshot, ExportUiAction, TARGET_LABELS, android_format_to_index,
+    compression_to_index, index_to_android_format, index_to_compression, index_to_profile,
+    index_to_target, profile_to_index, target_texture_profile_label, target_to_index,
+    write_formatted_bytes,
 };
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
@@ -220,6 +221,15 @@ pub(super) fn render_target_and_worlds_tab(
                     export_label_style(),
                 );
                 row.container_passive_named("ExportIconWrap", export_field_flex_style(), |wrap| {
+                    wrap.container_passive_named(
+                        "ExportIconPreviewFrame",
+                        export_icon_preview_box_style(&wrap.theme()),
+                        |frame| {
+                            frame.when(state.has_icon_preview, |f| {
+                                f.external_texture(EXPORT_ICON_PREVIEW_TEXTURE_ID, 28.0, 28.0);
+                            });
+                        },
+                    );
                     wrap.text_input_with_width_tagged(
                         "icon.png (optional)",
                         UiTag::from_str("export.icon_path").raw(),
@@ -343,17 +353,27 @@ fn render_android_signing_fields(
         Some(EXPORT_LABEL_WIDTH),
         "release",
     );
-    body.prop_text_styled(
+    body.prop_text_with_options(
         "Store Password",
         &mut state.android_store_password,
-        Some(EXPORT_LABEL_WIDTH),
-        "Memory only / env fallback",
+        PropertyTextOptions {
+            placeholder: "Memory only / env fallback",
+            label_width: Some(EXPORT_LABEL_WIDTH),
+            clipboard_shortcuts_enabled: false,
+            password: true,
+            ..PropertyTextOptions::new()
+        },
     );
-    body.prop_text_styled(
+    body.prop_text_with_options(
         "Key Password",
         &mut state.android_key_password,
-        Some(EXPORT_LABEL_WIDTH),
-        "Blank reuses store password",
+        PropertyTextOptions {
+            placeholder: "Blank reuses store password",
+            label_width: Some(EXPORT_LABEL_WIDTH),
+            clipboard_shortcuts_enabled: false,
+            password: true,
+            ..PropertyTextOptions::new()
+        },
     );
     body.container_passive_named("ExportKeyGenRow", export_kv_row_style(), |bar| {
         bar.label_desc(

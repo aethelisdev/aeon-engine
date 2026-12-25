@@ -13,7 +13,8 @@ pub mod view;
 mod tests;
 
 pub use types::{
-    EXPORT_MODAL_TAG, EXPORT_WINDOW_ID, ExportDialogState, ExportReportSummary,
-    ExportToolchainSnapshot, ExportUiAction, ExportWorldOption, export_window_spec,
+    EXPORT_ICON_PREVIEW_TEXTURE_ID, EXPORT_MODAL_TAG, EXPORT_WINDOW_ID, ExportDialogState,
+    ExportReportSummary, ExportToolchainSnapshot, ExportUiAction, ExportWorldOption,
+    export_window_spec,
 };
 pub use view::{render_export_project_body, render_export_project_modal};

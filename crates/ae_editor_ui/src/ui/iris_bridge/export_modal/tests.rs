@@ -233,3 +233,53 @@ fn test_export_preset_and_metadata_round_trip_and_negative_version_code() {
     state.version_code = "abc".to_string();
     assert!(state.parse_app_metadata().is_err());
 }
+
+#[test]
+fn test_export_icon_preview_node_and_password_masking() {
+    let mut state = ExportDialogState {
+        target: ExportTarget::AndroidArm64,
+        android_signing_enabled: true,
+        android_store_password: "secret-store-pass".to_string(),
+        android_key_password: "secret-key-pass".to_string(),
+        has_icon_preview: true,
+        ..Default::default()
+    };
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let mut bus = ActionBus::new();
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        render_export_project_body(&mut scope, &mut state, &mut bus, |inner| {
+            inner.close_modal(EXPORT_MODAL_TAG.raw());
+        });
+    }
+
+    assert!(
+        tree.iter()
+            .any(|(_, n)| n.external_texture == Some(super::types::EXPORT_ICON_PREVIEW_TEXTURE_ID))
+    );
+    assert!(!tree.iter().any(|(_, n)| {
+        n.text.as_deref() == Some("secret-store-pass")
+            || n.text.as_deref() == Some("secret-key-pass")
+    }));
+    assert!(tree.iter().any(|(_, n)| {
+        n.text.as_deref().is_some_and(|t| t == "•••••••••••••••••")
+    }));
+
+    // Disabled preview flag omits the external texture node cleanly.
+    state.has_icon_preview = false;
+    let mut tree_no_icon = UiTree::new();
+    let root_no_icon = tree_no_icon.create_root().expect("root");
+    {
+        let mut scope = UiScope::new(&mut tree_no_icon, root_no_icon);
+        render_export_project_body(&mut scope, &mut state, &mut bus, |inner| {
+            inner.close_modal(EXPORT_MODAL_TAG.raw());
+        });
+    }
+    assert!(
+        !tree_no_icon
+            .iter()
+            .any(|(_, n)| n.external_texture == Some(super::types::EXPORT_ICON_PREVIEW_TEXTURE_ID))
+    );
+}

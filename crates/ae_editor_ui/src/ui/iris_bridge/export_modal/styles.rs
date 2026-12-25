@@ -136,6 +136,21 @@ pub fn export_kv_row_style() -> Style {
         .min_width(0.0)
 }
 
+/// Returns the fixed square frame wrapping the `App Icon (PNG)` preview thumbnail.
+#[must_use]
+pub fn export_icon_preview_box_style(theme: &Theme) -> Style {
+    Style::new()
+        .width(32.0)
+        .height(32.0)
+        .flex_shrink(0.0)
+        .align_items(AlignItems::Center)
+        .justify_content(JustifyContent::Center)
+        .border_radius(4.0)
+        .border(1.0, theme.card_border)
+        .background(theme.toolbar_bg)
+        .clip_children(true)
+}
+
 /// Returns the combobox row layout matching [`EXPORT_LABEL_WIDTH`] cleanly.
 #[must_use]
 pub const fn export_combo_layout() -> ComboRowLayout {

@@ -18,6 +18,9 @@ pub const EXPORT_MODAL_TAG: UiTag = UiTag::from_str("modal.export_project");
 /// Stable secondary OS window handle hosting the detached `Export Project` tool window.
 pub const EXPORT_WINDOW_ID: SecondaryWindowId = SecondaryWindowId(0xE000_0001);
 
+/// External GPU texture slot bound to the live `App Icon (PNG)` preview thumbnail.
+pub const EXPORT_ICON_PREVIEW_TEXTURE_ID: ExternalTextureId = ExternalTextureId(0xE001_0001);
+
 /// Scroll container tag for the export tab content pane.
 pub const EXPORT_TAG_CONTENT_VIEW: u64 = UiTag::from_str("export.content_view").raw();
 /// Scrollbar track tag for the export tab content pane.
@@ -222,6 +225,8 @@ pub struct ExportDialogState {
     pub needs_env_refresh: bool,
     /// Requests one redraw of the detached Export OS window when background updates arrive.
     pub needs_window_redraw: bool,
+    /// `true` while the host has bound a decoded RGBA preview texture to [`EXPORT_ICON_PREVIEW_TEXTURE_ID`].
+    pub has_icon_preview: bool,
     /// `true` while background export worker is active.
     pub is_running: bool,
     /// Normalized progress `[0.0, 1.0]` displayed by the live progress bar.
@@ -267,6 +272,7 @@ impl Default for ExportDialogState {
             last_report: None,
             needs_env_refresh: true,
             needs_window_redraw: false,
+            has_icon_preview: false,
             is_running: false,
             progress: 0.0,
             status_message: "Ready to package game.aepak and standalone runtime.".to_string(),
