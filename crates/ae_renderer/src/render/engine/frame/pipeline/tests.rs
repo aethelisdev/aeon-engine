@@ -192,3 +192,74 @@ fn test_resolve_surface_target_size_prevents_window_maximize_scissor_mismatch() 
         (1280, 720)
     );
 }
+
+#[test]
+fn test_viewport_target_dimensions_exact_pixels_and_bounds() {
+    // Non-multiple-of-64 fullscreen viewport body (1920x1080 minus 32px titlebar and 2px border)
+    // must keep exact 1:1 physical pixel size instead of stretching to a 1920x1088 bucket.
+    let fs_body = ae_camera::ViewportRect {
+        min_x: 1.0,
+        min_y: 33.0,
+        max_x: 1919.0,
+        max_y: 1079.0,
+    };
+    assert_eq!(viewport_target_dimensions(fs_body, 1.0), (1918, 1046));
+    assert_eq!(viewport_target_dimensions(fs_body, 1.25), (2398, 1308));
+
+    // Non-positive/non-finite scale falls back safely to 1.0; malformed rects collapse to (0, 0).
+    assert_eq!(viewport_target_dimensions(fs_body, f32::NAN), (1918, 1046));
+    assert_eq!(viewport_target_dimensions(fs_body, -2.0), (1918, 1046));
+    assert_eq!(
+        viewport_target_dimensions(
+            ae_camera::ViewportRect {
+                min_x: 100.0,
+                min_y: 100.0,
+                max_x: 50.0,
+                max_y: 100.0,
+            },
+            1.0,
+        ),
+        (0, 0)
+    );
+    assert_eq!(
+        viewport_target_dimensions(
+            ae_camera::ViewportRect {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: f32::INFINITY,
+                max_y: 100.0,
+            },
+            1.0,
+        ),
+        (0, 0)
+    );
+}
+
+#[test]
+fn test_needs_viewport_target_sync_detects_post_process_drift() {
+    assert!(needs_viewport_target_sync(
+        None,
+        Some((1918, 1046)),
+        (1918, 1046)
+    ));
+    assert!(needs_viewport_target_sync(
+        Some((1918, 1046)),
+        Some((1280, 720)),
+        (1918, 1046)
+    ));
+    assert!(needs_viewport_target_sync(
+        Some((720, 452)),
+        Some((720, 452)),
+        (1918, 1046)
+    ));
+    assert!(!needs_viewport_target_sync(
+        Some((1918, 1046)),
+        Some((1918, 1046)),
+        (1918, 1046)
+    ));
+    assert!(!needs_viewport_target_sync(
+        Some((1918, 1046)),
+        None,
+        (1918, 1046)
+    ));
+}

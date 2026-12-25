@@ -47,3 +47,33 @@ pub const fn resolve_surface_target_size(
         fallback_size
     }
 }
+
+/// Computes exact 1:1 physical pixel dimensions for a viewport render target from its logical
+/// rectangle and HiDPI scale factor, returning `(0, 0)` for collapsed or non-finite inputs.
+#[inline]
+#[must_use]
+pub fn viewport_target_dimensions(rect: ae_camera::ViewportRect, scale_factor: f32) -> (u32, u32) {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let raw_w = (rect.max_x - rect.min_x) * scale;
+    let raw_h = (rect.max_y - rect.min_y) * scale;
+    if !raw_w.is_finite() || !raw_h.is_finite() || raw_w <= 0.0 || raw_h <= 0.0 {
+        return (0, 0);
+    }
+    (raw_w.round() as u32, raw_h.round() as u32)
+}
+
+/// Returns `true` when the viewport texture or 3D post-process targets must be reallocated
+/// to match the requested exact physical `(vp_w, vp_h)` viewport dimensions.
+#[inline]
+#[must_use]
+pub fn needs_viewport_target_sync(
+    vt_size: Option<(u32, u32)>,
+    post_process_size: Option<(u32, u32)>,
+    target_size: (u32, u32),
+) -> bool {
+    vt_size != Some(target_size) || post_process_size.is_some_and(|pp| pp != target_size)
+}

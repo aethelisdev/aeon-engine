@@ -352,7 +352,9 @@ impl RenderState {
             if let Some(ref surface) = self.surface {
                 surface.configure(&self.device, &self.config);
             }
-            if let Some(ref mut r3d) = self.r3d {
+            if self.viewport_texture.is_none()
+                && let Some(ref mut r3d) = self.r3d
+            {
                 r3d.resize_surface_targets(&self.device, &self.config);
             }
         }
@@ -363,8 +365,22 @@ impl RenderState {
     /// Returns `Some(new_msaa_count)` when MSAA sample count changed, so the caller
     /// (engine) can rebuild external systems (e.g. overlay renderers) that depend on MSAA.
     pub fn apply_settings_changes(&mut self) -> Option<u32> {
+        let target_config = match self.viewport_texture.as_ref() {
+            Some(vt) => wgpu::SurfaceConfiguration {
+                usage: self.config.usage,
+                format: self.config.format,
+                width: vt.width.max(1),
+                height: vt.height.max(1),
+                present_mode: self.config.present_mode,
+                alpha_mode: self.config.alpha_mode,
+                view_formats: vec![],
+                desired_maximum_frame_latency: self.config.desired_maximum_frame_latency,
+                color_space: self.config.color_space,
+            },
+            None => self.config.clone(),
+        };
         let msaa_changed = self.r3d.as_mut().and_then(|r3d| {
-            r3d.apply_settings_changes(&self.device, &self.config, &self.graphics_settings)
+            r3d.apply_settings_changes(&self.device, &target_config, &self.graphics_settings)
         });
 
         let gs = &self.graphics_settings;

@@ -13,7 +13,10 @@ mod post_pass;
 mod surface;
 
 pub(crate) use surface::AcquiredFrameSurface;
-pub use surface::{VIEWPORT_BUCKET_SIZE, quantize_dimension, resolve_surface_target_size};
+pub use surface::{
+    VIEWPORT_BUCKET_SIZE, needs_viewport_target_sync, quantize_dimension,
+    resolve_surface_target_size, viewport_target_dimensions,
+};
 
 use super::super::gpu_profiler::GpuPassProfiler;
 use super::forward;
@@ -145,42 +148,42 @@ impl RenderState {
             return Ok(());
         }
 
-        // Resize viewport texture and post-process systems if the last known viewport rect size changed or is not yet initialized
-        let scale = if options.scale_factor > 0.0 {
-            options.scale_factor
-        } else {
-            1.0
-        };
-        let vp_w = ((self.last_viewport_rect.max_x - self.last_viewport_rect.min_x) * scale)
-            .max(0.0) as u32;
-        let vp_h = ((self.last_viewport_rect.max_y - self.last_viewport_rect.min_y) * scale)
-            .max(0.0) as u32;
+        // Keep viewport texture and post-process targets matched 1:1 to exact physical pixels
+        // so bilinear UI sampling never stretches 3D imagery, billboards, or 1px WGSL grid lines.
+        let (vp_w, vp_h) =
+            viewport_target_dimensions(self.last_viewport_rect, options.scale_factor);
         if vp_w > 0 && vp_h > 0 {
-            let bucket_w = quantize_dimension(vp_w, VIEWPORT_BUCKET_SIZE);
-            let bucket_h = quantize_dimension(vp_h, VIEWPORT_BUCKET_SIZE);
+            let vt_size = self
+                .viewport_texture
+                .as_ref()
+                .map(|vt| (vt.width, vt.height));
+            let pp_size = self.r3d.as_ref().map(|r3d| r3d.post_process.target_size());
+            let target_size = (vp_w, vp_h);
+            let needs_vt_alloc = vt_size != Some(target_size);
 
-            let needs_resize = match &self.viewport_texture {
-                Some(vt) => vt.width != bucket_w || vt.height != bucket_h,
-                None => true,
-            };
-            if needs_resize {
-                self.viewport_texture = Some(ViewportTexture::new(
-                    &self.device,
-                    bucket_w,
-                    bucket_h,
-                    vp_w,
-                    vp_h,
-                    self.config.format,
-                    "Viewport Texture",
-                ));
+            if needs_viewport_target_sync(vt_size, pp_size, target_size) {
+                if needs_vt_alloc {
+                    self.viewport_texture = Some(ViewportTexture::new(
+                        &self.device,
+                        vp_w,
+                        vp_h,
+                        vp_w,
+                        vp_h,
+                        self.config.format,
+                        "Viewport Texture",
+                    ));
+                }
 
-                // Re-configure 3D post-process & outline targets only when 3D state is provisioned.
-                if let Some(ref mut r3d) = self.r3d {
+                // Re-configure 3D post-process targets whenever viewport or post-process diverged
+                // (e.g. after a main swapchain resize while the viewport texture remained active).
+                if let Some(ref mut r3d) = self.r3d
+                    && r3d.post_process.target_size() != target_size
+                {
                     let vp_config = wgpu::SurfaceConfiguration {
                         usage: self.config.usage,
                         format: self.config.format,
-                        width: bucket_w,
-                        height: bucket_h,
+                        width: vp_w,
+                        height: vp_h,
                         present_mode: self.config.present_mode,
                         alpha_mode: self.config.alpha_mode,
                         view_formats: vec![],
@@ -199,10 +202,9 @@ impl RenderState {
                 vt.logical_height = vp_h;
             }
             if let Some(ref mut r3d) = self.r3d
-                && (r3d.outline.width != bucket_w || r3d.outline.height != bucket_h)
+                && (r3d.outline.width != vp_w || r3d.outline.height != vp_h)
             {
-                r3d.outline
-                    .resize(&self.device, &self.queue, bucket_w, bucket_h);
+                r3d.outline.resize(&self.device, &self.queue, vp_w, vp_h);
             }
         }
 

@@ -9,9 +9,9 @@ pub struct ViewportTexture {
     pub texture: wgpu::Texture,
     /// The default TextureView (sRGB format matching configuration).
     pub view: wgpu::TextureView,
-    /// Allocated physical width of this texture in GPU memory (quantized to bucket granularity).
+    /// Allocated physical width of this texture in GPU memory.
     pub width: u32,
-    /// Allocated physical height of this texture in GPU memory (quantized to bucket granularity).
+    /// Allocated physical height of this texture in GPU memory.
     pub height: u32,
     /// Logical width of the active viewport content in physical pixels.
     pub logical_width: u32,
