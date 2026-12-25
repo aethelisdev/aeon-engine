@@ -371,7 +371,17 @@ fn assign_children(tree: &mut UiTree, parent_id: WidgetId, inner: Rect) {
                 unconstrained_count += 1;
             }
         }
-        if (flex_grow_sum > 0.0 || justify == JustifyContent::SpaceBetween)
+        let has_non_shrinking_unconstrained = children.iter().any(|cid| {
+            tree.get(*cid).is_some_and(|n| {
+                n.style.flex_grow == 0.0
+                    && n.style.flex_shrink == 0.0
+                    && n.style.width.is_none()
+                    && n.text.is_none()
+            })
+        });
+        if (flex_grow_sum > 0.0
+            || justify == JustifyContent::SpaceBetween
+            || has_non_shrinking_unconstrained)
             && unconstrained_count > 0
         {
             unconstrained_count = 0;
@@ -435,7 +445,10 @@ fn assign_children(tree: &mut UiTree, parent_id: WidgetId, inner: Rect) {
             } else if let Some(text) = tree.get(*child_id).and_then(|n| n.text.as_ref()) {
                 let fs = tree.get(*child_id).map_or(11.0, |n| n.font_size);
                 irisui_text::measure_text_advance(text, fs).ceil() + pad_h
-            } else if flex_grow_sum > 0.0 || justify == JustifyContent::SpaceBetween {
+            } else if flex_grow_sum > 0.0
+                || justify == JustifyContent::SpaceBetween
+                || has_non_shrinking_unconstrained
+            {
                 let measured = measure_width(tree, *child_id);
                 if measured > 0.0 {
                     measured

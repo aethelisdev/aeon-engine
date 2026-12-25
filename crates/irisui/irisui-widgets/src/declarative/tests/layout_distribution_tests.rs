@@ -438,3 +438,64 @@ fn test_declarative_text_wrap_multi_line_height_measurement() {
     );
     assert_eq!(node.computed_rect.width, 150.0);
 }
+
+#[test]
+fn test_row_measures_non_shrinking_unconstrained_containers_intrinsically() {
+    use irisui_core::{Color, Insets, Style, TextAlign, WidgetId};
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let mut short_id = WidgetId::default();
+    let mut long_id = WidgetId::default();
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.container_passive_named("BtnRow", Style::new().flex_row().gap(6.0), |row| {
+            short_id = row
+                .container_passive_named(
+                    "Short",
+                    Style::new()
+                        .flex_row()
+                        .flex_shrink(0.0)
+                        .padding_insets(Insets::new(0.0, 10.0, 0.0, 10.0)),
+                    |c| {
+                        c.label_styled_passive(
+                            "ShortLbl",
+                            "All",
+                            11.0,
+                            Color::WHITE,
+                            TextAlign::Center,
+                            Style::new(),
+                        );
+                    },
+                )
+                .response
+                .id;
+            long_id = row
+                .container_passive_named(
+                    "Long",
+                    Style::new()
+                        .flex_row()
+                        .flex_shrink(0.0)
+                        .padding_insets(Insets::new(0.0, 10.0, 0.0, 10.0)),
+                    |c| {
+                        c.label_styled_passive(
+                            "LongLbl",
+                            "Export Project",
+                            11.0,
+                            Color::WHITE,
+                            TextAlign::Center,
+                            Style::new(),
+                        );
+                    },
+                )
+                .response
+                .id;
+        });
+    }
+    layout_subtree(&mut tree, root, Rect::new(0.0, 0.0, 320.0, 40.0));
+    let short_w = tree.get(short_id).expect("short").computed_rect.width;
+    let long_w = tree.get(long_id).expect("long").computed_rect.width;
+    assert!(
+        long_w > short_w + 30.0,
+        "Non-shrinking containers must size intrinsically instead of splitting 50/50 (short={short_w}, long={long_w})"
+    );
+}
