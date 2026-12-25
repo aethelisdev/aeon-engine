@@ -13,6 +13,14 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_PORT: u16 = 7878;
 
+/// Canonical MCP resource URI serving the embedded `aeon-mcp` skill guide.
+pub const MCP_SKILL_URI: &str = "aeon://skills/aeon-mcp";
+
+/// Embedded English skill guide compiled directly from `crates/ae_mcp/skills/aeon-mcp/SKILL.md`.
+pub const MCP_SKILL_MARKDOWN: &str = include_str!("../skills/aeon-mcp/SKILL.md");
+
+const MCP_SERVER_INSTRUCTIONS: &str = "Use aeon_health to verify connectivity before calling remote tools (or aeon_launch to start ae_editor_app with --inspect). Prefer compact aeon_ui_dump filters (summary, name_filter, tag, only_popups, max_depth) and semantic tag/name click targets (hex tags must omit underscores, e.g. 0xDA000001). Do not overlap multi-frame aeon_ui_drag or aeon_ui_key/aeon_ui_type calls. Verify UI/scene state with aeon_screenshot and aeon_engine_logs. Read MCP resource aeon://skills/aeon-mcp for the full tool reference.";
+
 /// Stateful MCP stdio bridge owning any launched child engine process.
 pub struct McpServerRuntime {
     workspace_root: PathBuf,
@@ -83,13 +91,53 @@ impl McpServerRuntime {
                     "id": req_id,
                     "result": {
                         "protocolVersion": proto,
-                        "capabilities": { "tools": {} },
+                        "capabilities": { "tools": {}, "resources": {} },
                         "serverInfo": { "name": "ae-mcp-server", "version": env!("CARGO_PKG_VERSION") },
+                        "instructions": MCP_SERVER_INSTRUCTIONS,
                     }
                 }))
             }
             "notifications/initialized" => None,
             "ping" => Some(json!({ "jsonrpc": "2.0", "id": req_id, "result": {} })),
+            "resources/list" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "resources": [
+                        {
+                            "uri": MCP_SKILL_URI,
+                            "name": "aeon-mcp",
+                            "description": "Complete English reference and live inspection workflow for Aeon Engine MCP tools.",
+                            "mimeType": "text/markdown",
+                        }
+                    ]
+                },
+            })),
+            "resources/read" => {
+                let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+                if uri == MCP_SKILL_URI {
+                    Some(json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "contents": [
+                                {
+                                    "uri": MCP_SKILL_URI,
+                                    "mimeType": "text/markdown",
+                                    "text": MCP_SKILL_MARKDOWN,
+                                }
+                            ]
+                        },
+                    }))
+                } else {
+                    let id_val = req_id?;
+                    Some(json!({
+                        "jsonrpc": "2.0",
+                        "id": id_val,
+                        "error": { "code": -32002, "message": format!("Resource not found: {uri}") },
+                    }))
+                }
+            }
             "tools/list" => Some(json!({
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -448,6 +496,12 @@ mod tests {
             }))
             .expect("initialize reply");
         assert_eq!(init["result"]["serverInfo"]["name"], "ae-mcp-server");
+        assert!(init["result"]["capabilities"].get("resources").is_some());
+        let instructions = init["result"]["instructions"]
+            .as_str()
+            .expect("instructions");
+        assert!(instructions.contains("aeon_health"));
+        assert!(instructions.contains(MCP_SKILL_URI));
 
         let list = rt
             .handle_mcp_message(&json!({
@@ -459,6 +513,64 @@ mod tests {
             .expect("tools/list reply");
         let tools = list["result"]["tools"].as_array().expect("tools array");
         assert_eq!(tools.len(), 33);
+    }
+
+    #[test]
+    fn test_mcp_skill_resource_and_tool_catalog_sync() {
+        let mut rt = McpServerRuntime::from_env();
+        let res_list = rt
+            .handle_mcp_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "resources/list",
+                "params": {}
+            }))
+            .expect("resources/list reply");
+        let resources = res_list["result"]["resources"]
+            .as_array()
+            .expect("resources array");
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0]["uri"], MCP_SKILL_URI);
+
+        let res_read = rt
+            .handle_mcp_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "resources/read",
+                "params": { "uri": MCP_SKILL_URI }
+            }))
+            .expect("resources/read reply");
+        let skill_text = res_read["result"]["contents"][0]["text"]
+            .as_str()
+            .expect("skill markdown");
+        assert_eq!(skill_text, MCP_SKILL_MARKDOWN);
+
+        // Every tool and mapped HTTP RPC method must be documented in the embedded SKILL.md.
+        let defs = tool_definitions(DEFAULT_PORT);
+        for tool in defs.as_array().expect("tools array") {
+            let name = tool["name"].as_str().expect("tool name");
+            assert!(
+                skill_text.contains(name),
+                "SKILL.md is missing tool '{name}'"
+            );
+            if let Some(rpc) = map_tool_to_rpc(name) {
+                assert!(
+                    skill_text.contains(rpc),
+                    "SKILL.md is missing RPC route '{rpc}' for '{name}'"
+                );
+            }
+        }
+
+        // Unknown URI must return JSON-RPC -32002 Resource not found error.
+        let missing = rt
+            .handle_mcp_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "resources/read",
+                "params": { "uri": "aeon://skills/nonexistent" }
+            }))
+            .expect("missing resource reply");
+        assert_eq!(missing["error"]["code"], -32002);
     }
 
     #[test]

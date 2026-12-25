@@ -3,13 +3,19 @@
 
 //! Standalone stdio Model Context Protocol (MCP) server binary for Aeon Engine live inspection.
 
-use ae_mcp::stdio_rpc::McpServerRuntime;
+use ae_mcp::stdio_rpc::{MCP_SKILL_MARKDOWN, McpServerRuntime};
 use serde_json::Value;
 use std::io::{self, Write};
 
 fn main() -> io::Result<()> {
     let mut runtime = McpServerRuntime::from_env();
     let args: Vec<String> = std::env::args().skip(1).collect();
+
+    if args.len() == 1 && args[0] == "--print-skill" {
+        let mut out = io::stdout().lock();
+        out.write_all(MCP_SKILL_MARKDOWN.as_bytes())?;
+        return out.flush();
+    }
 
     if args.len() >= 2 && args[0] == "--call" {
         let tool = &args[1];
