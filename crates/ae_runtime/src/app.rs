@@ -78,7 +78,7 @@ impl RuntimeSession {
             (win_size.width, win_size.height),
             scale,
         );
-        hud_overlay.unified_ui_mut().load_system_fonts();
+        ae_ui::preload_system_fonts_in_background();
         hud_overlay
             .unified_ui_mut()
             .set_widget_registry(ae_app::simulation_host::ui::app_ui_widget_registry());
@@ -458,6 +458,7 @@ impl RuntimeSession {
         let hud_overlay = &mut self.hud_overlay;
         let world_ref = &self.core.world;
         let mut ui_cb = |frame: ae_renderer::render::UiRenderFrameInfo<'_>| {
+            hud_overlay.unified_ui_mut().load_system_fonts();
             hud_overlay.render(
                 frame.device,
                 frame.queue,
