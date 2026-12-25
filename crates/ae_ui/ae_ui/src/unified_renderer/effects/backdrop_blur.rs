@@ -137,7 +137,10 @@ impl UiBackdropBlurHost {
         });
 
         let align = device.limits().min_uniform_buffer_offset_alignment.max(32);
-        let uniform_stride = align_up(std::mem::size_of::<KawaseUniforms>() as u32, align);
+        let uniform_stride = crate::unified_renderer::pass::pipeline::align_up(
+            std::mem::size_of::<KawaseUniforms>() as u32,
+            align,
+        );
         let initial_bytes = u64::from(uniform_stride) * 32;
         let uniform_buffer = create_uniform_buffer(device, initial_bytes);
         let uniform_bind_group = create_uniform_bg(device, &uniform_bgl, &uniform_buffer);
@@ -574,14 +577,6 @@ fn create_kawase_pipeline(
         multiview_mask: None,
         cache: None,
     })
-}
-
-const fn align_up(v: u32, a: u32) -> u32 {
-    if a == 0 {
-        return v;
-    }
-    let rem = v % a;
-    if rem == 0 { v } else { v + (a - rem) }
 }
 
 fn create_uniform_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
