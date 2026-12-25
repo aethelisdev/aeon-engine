@@ -84,7 +84,9 @@ pub use snapping::{
     MeasureArrow, RulerTick, SnapAxis, SnapGuideLine, SnapResult, compute_alt_measure_arrows,
     compute_resize_smart_snap, compute_ruler_ticks, compute_smart_snap,
 };
-pub use spawning::spawn_ui_element;
+pub use spawning::{
+    attach_to_ui_canvas, ensure_ui_canvas, is_ui_scene_component, spawn_ui_element,
+};
 pub use state::{
     UiDesignerState, UiLogicEditorTab, UiPivotDragState, UiResizeDragState, UiRotateDragState,
     UiUsageFilterMode, UiUsageScanSummary, capture_drag_start,

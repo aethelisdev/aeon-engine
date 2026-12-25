@@ -51,9 +51,9 @@ fn test_spawn_ui_element_all_types() {
     let mut world = World::new();
 
     // 1. Panel
-    let ent = spawn_ui_element(&mut world, UiElementType::Panel);
-    assert!(world.has::<UiPanel>(ent));
-    assert!(world.has::<UiElement>(ent));
+    let panel = spawn_ui_element(&mut world, UiElementType::Panel);
+    assert!(world.has::<UiPanel>(panel));
+    assert!(world.has::<UiElement>(panel));
 
     // 2. ProgressBar
     let ent = spawn_ui_element(&mut world, UiElementType::ProgressBar);
@@ -82,6 +82,31 @@ fn test_spawn_ui_element_all_types() {
     // 10. TextInput
     let ent = spawn_ui_element(&mut world, UiElementType::TextInput);
     assert!(world.has::<UiTextInput>(ent));
+
+    // All spawned elements share exactly one authoritative UiCanvas root (Play-mode visible).
+    let canvases: Vec<_> = world
+        .query::<(ae_ecs::Entity, &ae_plugin_api::UiCanvas)>()
+        .iter()
+        .map(|(e, _)| e)
+        .collect();
+    assert_eq!(canvases.len(), 1);
+    let canvas = canvases[0];
+    assert_eq!(
+        world.get_copied::<Parent>(panel).expect("canvas parent").0,
+        canvas
+    );
+    assert!(!world.has::<UiElement>(canvas));
+
+    // Negative & idempotent boundary checks for attach_to_ui_canvas.
+    assert_eq!(crate::attach_to_ui_canvas(&mut world, canvas), Some(canvas));
+    let non_ui_parent = world.spawn((Name("Mesh".to_string()),));
+    let non_ui_child = world.spawn((Name("Sub".to_string()), Parent(non_ui_parent)));
+    assert_eq!(crate::attach_to_ui_canvas(&mut world, non_ui_child), None);
+    let missing = ae_ecs::Entity::from_bits(0xDEAD_BEEF_CAFE_0001).expect("entity bits");
+    assert_eq!(crate::attach_to_ui_canvas(&mut world, missing), None);
+    assert!(crate::is_ui_scene_component("UiImage"));
+    assert!(crate::is_ui_scene_component("UiPanel"));
+    assert!(!crate::is_ui_scene_component("RigidBody"));
 }
 
 #[test]
