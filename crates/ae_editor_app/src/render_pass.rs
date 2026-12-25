@@ -400,12 +400,7 @@ impl EditorSession {
                 && let Some(vp_px) = vp_logical_size
             {
                 let scale = ui.scale_factor().max(1e-4);
-                let ui_quality = ae_ui::ui_quality_tier_from_render_flags(
-                    graphics_settings.msaa_samples,
-                    graphics_settings.shadow_enabled,
-                    graphics_settings.bloom_enabled,
-                );
-                self.sim.ui_runtime.quality_tier = ui_quality;
+                let ui_quality = self.sim.ui_runtime.quality_tier;
                 let ui_hdr = ae_ui::ui_hdr_for_format(vp_format);
                 runtime_ui_pass.load_system_fonts();
                 if let Err(err) = runtime_ui_pass.render_world(

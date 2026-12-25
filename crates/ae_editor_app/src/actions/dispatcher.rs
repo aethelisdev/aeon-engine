@@ -41,6 +41,11 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
             &engine.render.camera,
         );
         let vp = engine.render.render_state.last_viewport_rect;
+        engine.sim.ui_runtime.quality_tier = ae_ui::ui_quality_tier_from_render_flags(
+            engine.render.render_state.graphics_settings.msaa_samples,
+            engine.render.render_state.graphics_settings.shadow_enabled,
+            engine.render.render_state.graphics_settings.bloom_enabled,
+        );
         engine.sim.ui_runtime.sync_viewport_and_dpi(
             ae_plugin_api::UiRect::new(vp.min_x, vp.min_y, vp.max_x, vp.max_y),
             engine.ui.scale_factor(),
