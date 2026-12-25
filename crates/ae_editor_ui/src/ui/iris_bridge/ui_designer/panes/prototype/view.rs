@@ -12,7 +12,9 @@
 use super::super::super::types::{
     UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction, UiDesignerState,
 };
-use super::super::audit::{label_text, side_pane_style};
+use super::super::audit::{
+    label_text, side_card_style, side_pane_style, side_section_header, side_status_well_style,
+};
 use super::usage_section::emit_import_and_usage_section;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
@@ -28,23 +30,11 @@ use irisui::workbench::ActionBus;
 const PROTO_PANE_WIDTH: f32 = 304.0;
 
 pub(super) fn proto_card_style() -> Style {
-    Style::new()
-        .flex_col()
-        .gap(8.0)
-        .padding_insets(Insets::new(10.0, 10.0, 10.0, 10.0))
-        .background(Color::rgba(0.095, 0.105, 0.132, 0.96))
-        .border(1.0, Color::rgba(0.20, 0.24, 0.32, 0.72))
-        .border_radius(6.0)
+    side_card_style()
 }
 
 fn proto_status_box_style() -> Style {
-    Style::new()
-        .flex_col()
-        .gap(4.0)
-        .padding_insets(Insets::new(8.0, 6.0, 8.0, 6.0))
-        .background(Color::rgba(0.055, 0.062, 0.078, 0.90))
-        .border(1.0, Color::rgba(0.16, 0.19, 0.26, 0.70))
-        .border_radius(4.0)
+    side_status_well_style()
 }
 
 fn variant_strip_style() -> Style {
@@ -52,23 +42,13 @@ fn variant_strip_style() -> Style {
         .flex_row()
         .gap(4.0)
         .padding_insets(Insets::new(3.0, 3.0, 3.0, 3.0))
-        .background(Color::rgba(0.060, 0.068, 0.086, 0.92))
-        .border(1.0, Color::rgba(0.17, 0.20, 0.28, 0.65))
-        .border_radius(4.0)
-}
-
-fn proto_header_style() -> Style {
-    Style::new()
-        .padding_insets(Insets::new(6.0, 3.0, 6.0, 3.0))
-        .background(Color::rgba(0.14, 0.22, 0.34, 0.55))
-        .border(1.0, Color::rgba(0.28, 0.58, 0.84, 0.45))
+        .background(Color::rgba(0.056, 0.063, 0.080, 0.82))
+        .border(1.0, Color::rgba(0.16, 0.19, 0.25, 0.40))
         .border_radius(4.0)
 }
 
 pub(super) fn proto_section_header(s: &mut UiScope<'_>, name: &str, title: &str) {
-    s.container(proto_header_style(), |h| {
-        label_text(h, name, title, 10.5, Color::rgba(0.82, 0.89, 0.98, 0.98));
-    });
+    side_section_header(s, name, title);
 }
 
 pub use crate::ui::iris_bridge::ui_designer::tags::{

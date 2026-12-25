@@ -9,7 +9,7 @@
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use super::super::types::{UiDesignerHostAction, UiDesignerState};
-use super::audit::{label_text, side_pane_style};
+use super::audit::{label_text, side_card_style, side_pane_style, side_status_well_style};
 use super::live_debug::section_title;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
@@ -50,7 +50,7 @@ fn emit_diff_header(
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     section_title(pane, "UiDiffHeader", "VISUAL GIT DIFF");
-    pane.row(|r| {
+    pane.row_with().gap(6.0).show(|r| {
         label_text(
             r,
             "UiDiffCounts",
@@ -115,6 +115,25 @@ fn emit_diff_lines(scroll: &mut UiScope<'_>, report: &UiTextDiffReport) {
     }
 }
 
+fn emit_diff_pane_body(
+    pane: &mut UiScope<'_>,
+    report: &mut UiTextDiffReport,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    pane.container(side_card_style(), |card| {
+        emit_diff_header(card, report, action_bus, notifier);
+    });
+    pane.container(side_status_well_style(), |well| {
+        well.scroll_area(
+            "UiDesignerDiffScroll",
+            UI_DESIGNER_TAG_DIFF_SCROLL,
+            None,
+            |scroll| emit_diff_lines(scroll, report),
+        );
+    });
+}
+
 /// Renders the right-hand Visual Git Diff preview pane when `state.show_diff_pane` is `true`.
 pub fn build_diff_preview_pane(
     scope: &mut UiScope<'_>,
@@ -130,15 +149,6 @@ pub fn build_diff_preview_pane(
         side_pane_style(DIFF_PANE_WIDTH),
         WidgetRole::Default,
         UI_DESIGNER_TAG_DIFF_PANEL,
-        |pane| {
-            emit_diff_header(pane, &mut state.asset_diff_preview, action_bus, notifier);
-            pane.divider_themed();
-            pane.scroll_area(
-                "UiDesignerDiffScroll",
-                UI_DESIGNER_TAG_DIFF_SCROLL,
-                None,
-                |scroll| emit_diff_lines(scroll, &state.asset_diff_preview),
-            );
-        },
+        |pane| emit_diff_pane_body(pane, &mut state.asset_diff_preview, action_bus, notifier),
     );
 }

@@ -114,10 +114,46 @@ pub(in crate::ui::iris_bridge::ui_designer) fn side_pane_style(width: f32) -> St
         .width(width)
         .flex_shrink(0.0)
         .flex_col()
-        .gap(6.0)
+        .gap(8.0)
         .padding_insets(Insets::new(8.0, 8.0, 8.0, 8.0))
-        .background(Color::rgba(0.070, 0.076, 0.096, 0.98))
-        .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.85))
+        .background(Color::rgba(0.068, 0.074, 0.092, 0.98))
+        .border(1.0, Color::rgba(0.16, 0.19, 0.25, 0.72))
+}
+
+#[must_use]
+pub(in crate::ui::iris_bridge::ui_designer) fn side_card_style() -> Style {
+    Style::new()
+        .flex_col()
+        .gap(8.0)
+        .padding_insets(Insets::new(10.0, 10.0, 10.0, 10.0))
+        .background(Color::rgba(0.098, 0.108, 0.135, 0.90))
+        .border(1.0, Color::rgba(0.22, 0.26, 0.34, 0.32))
+        .border_radius(6.0)
+}
+
+#[must_use]
+pub(in crate::ui::iris_bridge::ui_designer) fn side_status_well_style() -> Style {
+    Style::new()
+        .flex_col()
+        .gap(4.0)
+        .padding_insets(Insets::new(8.0, 6.0, 8.0, 6.0))
+        .background(Color::rgba(0.056, 0.063, 0.080, 0.82))
+        .border(1.0, Color::rgba(0.16, 0.19, 0.25, 0.40))
+        .border_radius(4.0)
+}
+
+pub(in crate::ui::iris_bridge::ui_designer) fn side_section_header(
+    scope: &mut UiScope<'_>,
+    name: &str,
+    title: &str,
+) {
+    label_text(
+        scope,
+        name,
+        title,
+        10.5,
+        Color::rgba(0.80, 0.86, 0.96, 0.96),
+    );
 }
 
 #[must_use]
@@ -181,13 +217,7 @@ fn emit_breakpoint_controls(
     state: &mut UiDesignerState,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    label_text(
-        pane,
-        "UiBpHeader",
-        "RESPONSIVE PREVIEW",
-        10.0,
-        Color::rgba(0.68, 0.74, 0.86, 0.95),
-    );
+    side_section_header(pane, "UiBpHeader", "RESPONSIVE PREVIEW");
     pane.anchored_select_pill(
         AnchoredSelectPillSpec {
             popup_name: "UiBreakpointPopup",
@@ -309,13 +339,7 @@ fn emit_wcag_section(
             .align_items(AlignItems::Center)
             .justify_content(JustifyContent::SpaceBetween),
         |hdr| {
-            label_text(
-                hdr,
-                "UiWcagTitle",
-                "WCAG 2.1 AUDIT",
-                10.0,
-                Color::rgba(0.68, 0.74, 0.86, 0.95),
-            );
+            side_section_header(hdr, "UiWcagTitle", "WCAG 2.1 AUDIT");
             hdr.status_pill(
                 "UiWcagCountPill",
                 "UiWcagCountText",
@@ -510,6 +534,25 @@ fn emit_productivity_section(
     );
 }
 
+fn emit_wcag_card(
+    card: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    canvas_res: [f32; 2],
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    emit_wcag_section(
+        card,
+        &audit_ui_accessibility(
+            world,
+            UiRect::new(0.0, 0.0, canvas_res[0], canvas_res[1]),
+            DEFAULT_CANVAS_BACKDROP_RGB,
+        ),
+        action_bus,
+        notifier,
+    );
+}
+
 fn emit_audit_pane_body(
     pane: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -519,30 +562,18 @@ fn emit_audit_pane_body(
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    emit_breakpoint_controls(pane, state, notifier);
-    pane.divider_themed();
-    emit_productivity_section(pane, world, selected, state, notifier);
-    pane.divider_themed();
-    emit_preview_toggles(pane, state, notifier);
-    emit_mock_vm_editor(pane, &mut state.mock_vm, drafts, notifier);
-    pane.divider_themed();
-    emit_template_override_section(pane, world, selected, state, drafts, action_bus, notifier);
-    pane.divider_themed();
-    emit_wcag_section(
-        pane,
-        &audit_ui_accessibility(
-            world,
-            UiRect::new(
-                0.0,
-                0.0,
-                state.canvas_resolution()[0],
-                state.canvas_resolution()[1],
-            ),
-            DEFAULT_CANVAS_BACKDROP_RGB,
-        ),
-        action_bus,
-        notifier,
-    );
+    pane.container(side_card_style(), |card| {
+        emit_breakpoint_controls(card, state, notifier);
+        emit_productivity_section(card, world, selected, state, notifier);
+        emit_preview_toggles(card, state, notifier);
+        emit_mock_vm_editor(card, &mut state.mock_vm, drafts, notifier);
+    });
+    pane.container(side_card_style(), |card| {
+        emit_template_override_section(card, world, selected, state, drafts, action_bus, notifier);
+    });
+    pane.container(side_card_style(), |card| {
+        emit_wcag_card(card, world, state.canvas_resolution(), action_bus, notifier);
+    });
 }
 
 /// Renders the right-hand responsive breakpoint, Mock ViewModel, and WCAG 2.1 audit pane when

@@ -10,7 +10,9 @@
 //!
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
-use super::audit::{label_text, side_pane_style};
+use super::audit::{
+    label_text, side_card_style, side_pane_style, side_section_header, side_status_well_style,
+};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_ui::{
@@ -95,7 +97,7 @@ pub(in crate::ui::iris_bridge::ui_designer) fn section_title(
     name: &str,
     title: &str,
 ) {
-    label_text(s, name, title, 10.0, Color::rgba(0.68, 0.74, 0.86, 0.95));
+    side_section_header(s, name, title);
 }
 
 fn emit_debug_controls(
@@ -104,7 +106,7 @@ fn emit_debug_controls(
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     section_title(pane, "UiDbgHeader", "LIVE UI DEBUGGER");
-    pane.row(|r| {
+    pane.row_with().gap(6.0).show(|r| {
         r.add(
             ToolbarButton::new("Hit Overlay")
                 .active(debugger.show_hit_test_overlay)
@@ -320,35 +322,36 @@ fn emit_budget_warnings(scroll: &mut UiScope<'_>, debugger: &UiDebuggerState) {
     });
 }
 
-fn emit_debug_scroll_body(
-    scroll: &mut UiScope<'_>,
+fn emit_dbg_empty_sel_label(s: &mut UiScope<'_>) {
+    label_text(
+        s,
+        "UiDbgNoSel",
+        "Select a UI element to inspect.",
+        10.0,
+        Color::rgba(0.58, 0.62, 0.70, 0.90),
+    );
+}
+
+fn emit_debug_inspector_card(
+    body: &mut UiScope<'_>,
     selected: &[ae_ecs::Entity],
     debugger: &UiDebuggerState,
-    action_bus: &mut ActionBus<EngineUiAction>,
-    notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scroll.when(
-        debugger.selected_entity.is_none() && selected.is_empty(),
-        |s| {
-            label_text(
-                s,
-                "UiDbgNoSel",
-                "Select a UI element to inspect.",
-                10.0,
-                Color::rgba(0.58, 0.62, 0.70, 0.90),
-            );
-        },
-    );
-    debugger
-        .selected_entity
-        .or_else(|| selected.first().copied())
-        .into_iter()
-        .for_each(|ent| {
-            emit_selected_node_report(scroll, &debugger.inspect_node(ent));
-        });
-    scroll.divider_themed();
-    section_title(scroll, "UiDbgBindHdr", "BINDING DIAGNOSTICS");
-    scroll.when(debugger.binding_diagnostics.is_empty(), |s| {
+    body.container(side_card_style(), |card| {
+        card.when(
+            debugger.selected_entity.is_none() && selected.is_empty(),
+            emit_dbg_empty_sel_label,
+        );
+        debugger
+            .selected_entity
+            .or_else(|| selected.first().copied())
+            .into_iter()
+            .for_each(|ent| emit_selected_node_report(card, &debugger.inspect_node(ent)));
+    });
+}
+
+fn emit_dbg_binding_well(well: &mut UiScope<'_>, debugger: &UiDebuggerState) {
+    well.when(debugger.binding_diagnostics.is_empty(), |s| {
         label_text(
             s,
             "UiDbgBindClean",
@@ -359,17 +362,27 @@ fn emit_debug_scroll_body(
     });
     debugger.binding_diagnostics.iter().for_each(|diag| {
         label_text(
-            scroll,
+            well,
             "UiDbgBindItem",
             diag.message.as_str(),
             9.5,
             Color::rgba(0.96, 0.48, 0.42, 0.95),
         );
     });
-    scroll.divider_themed();
-    section_title(scroll, "UiDbgStatsHdr", "FRAME STATS");
+}
+
+fn emit_debug_binding_card(body: &mut UiScope<'_>, debugger: &UiDebuggerState) {
+    body.container(side_card_style(), |card| {
+        section_title(card, "UiDbgBindHdr", "BINDING DIAGNOSTICS");
+        card.container(side_status_well_style(), |well| {
+            emit_dbg_binding_well(well, debugger);
+        });
+    });
+}
+
+fn emit_dbg_stats_well(well: &mut UiScope<'_>, debugger: &UiDebuggerState) {
     label_text(
-        scroll,
+        well,
         "UiDbgFrameStats",
         StackString::<64>::from_args(format_args!(
             "Q:{} T:{} G:{} L:{}",
@@ -382,15 +395,38 @@ fn emit_debug_scroll_body(
         9.5,
         Color::rgba(0.68, 0.82, 0.96, 0.95),
     );
-    scroll.divider_themed();
-    emit_budget_warnings(scroll, debugger);
-    scroll.divider_themed();
-    section_title(scroll, "UiDbgTopHdr", "TOP WIDGET CPU");
-    debugger
-        .cpu_profiler
-        .top_costliest(TOP_COST_LIMIT)
-        .into_iter()
-        .for_each(|(bits, cost)| emit_top_cost_row(scroll, bits, cost, action_bus, notifier));
+}
+
+fn emit_debug_perf_card(body: &mut UiScope<'_>, debugger: &UiDebuggerState) {
+    body.container(side_card_style(), |card| {
+        section_title(card, "UiDbgStatsHdr", "FRAME STATS");
+        card.container(side_status_well_style(), |well| {
+            emit_dbg_stats_well(well, debugger);
+        });
+        emit_budget_warnings(card, debugger);
+    });
+}
+
+fn emit_debug_scroll_body(
+    scroll: &mut UiScope<'_>,
+    selected: &[ae_ecs::Entity],
+    debugger: &UiDebuggerState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scroll.column_with().gap(8.0).show(|body| {
+        emit_debug_inspector_card(body, selected, debugger);
+        emit_debug_binding_card(body, debugger);
+        emit_debug_perf_card(body, debugger);
+        body.container(side_card_style(), |card| {
+            section_title(card, "UiDbgTopHdr", "TOP WIDGET CPU");
+            debugger
+                .cpu_profiler
+                .top_costliest(TOP_COST_LIMIT)
+                .into_iter()
+                .for_each(|(bits, cost)| emit_top_cost_row(card, bits, cost, action_bus, notifier));
+        });
+    });
 }
 
 /// Renders the right-hand Live UI Debugger side pane when `debugger.enabled` is `true`.
@@ -410,8 +446,9 @@ pub fn build_live_debugger_pane(
         WidgetRole::Default,
         UI_DESIGNER_TAG_DEBUG_PANEL,
         |pane| {
-            emit_debug_controls(pane, debugger, notifier);
-            pane.divider_themed();
+            pane.container(side_card_style(), |card| {
+                emit_debug_controls(card, debugger, notifier);
+            });
             pane.scroll_area(
                 "UiLiveDebugScroll",
                 UI_DESIGNER_TAG_DEBUG_SCROLL,

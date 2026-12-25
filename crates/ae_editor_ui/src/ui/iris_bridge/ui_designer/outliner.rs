@@ -7,6 +7,7 @@
 //! multi-selection (`Ctrl`/`Shift` click), undoable visibility toggles, and drag locks
 //! with zero `let` bindings and flat helper decomposition (`<= 4` indentation levels).
 
+use super::panes::audit::side_pane_style;
 use super::tags::{UI_DESIGNER_TAG_LOCK_REDO, UI_DESIGNER_TAG_LOCK_UNDO};
 use super::types::{
     UI_DESIGNER_TAG_OUTLINER_PANEL, UI_DESIGNER_TAG_OUTLINER_SCROLL,
@@ -33,12 +34,7 @@ struct OutlinerEmitCtx<'a> {
 
 #[must_use]
 fn outliner_panel_style() -> Style {
-    Style::new()
-        .width(OUTLINER_WIDTH)
-        .flex_shrink(0.0)
-        .flex_col()
-        .background(Color::rgba(0.070, 0.076, 0.096, 0.98))
-        .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.85))
+    side_pane_style(OUTLINER_WIDTH)
 }
 
 #[must_use]
@@ -334,8 +330,8 @@ fn emit_outliner_header(
             hdr,
             "UiOutlinerTitle",
             "UI OUTLINER",
-            11.0,
-            Color::rgba(0.68, 0.74, 0.86, 0.95),
+            10.5,
+            Color::rgba(0.80, 0.86, 0.96, 0.96),
         );
         hdr.add(
             ToolbarButton::new("↶")
