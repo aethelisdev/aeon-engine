@@ -20,6 +20,7 @@ pub mod dispatch;
 pub mod events;
 pub mod frameless;
 pub mod modifiers;
+pub mod secondary;
 pub mod state;
 pub mod text_input;
 
@@ -45,6 +46,10 @@ pub use glam::Vec2;
 pub use winit::window::CursorIcon;
 
 pub use modifiers::ModifiersState;
+pub use secondary::{
+    SecondaryWindowCommand, SecondaryWindowEventOutcome, SecondaryWindowId, SecondaryWindowSpec,
+    dispatch_secondary_window_event,
+};
 pub use state::WinitState;
 pub use text_input::{
     TextInputActionResult, handle_focused_text_input, handle_key_stroke, handle_text_input_event,
