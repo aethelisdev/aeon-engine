@@ -130,6 +130,8 @@ fn parse_export_cli_args(
         build_profile: ae_export::ExportBuildProfile::Release,
         clean_before_build: false,
         app_metadata: ae_export::ExportAppMetadata::default(),
+        android_signing: ae_export::AndroidSigningConfig::default(),
+        android_signing_secrets: ae_export::AndroidSigningSecrets::default(),
     })
 }
 

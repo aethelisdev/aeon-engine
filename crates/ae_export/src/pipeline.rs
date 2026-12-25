@@ -9,8 +9,8 @@ use crate::cooker::{CookCompressionProfile, CookSummary, cook_and_pack_project};
 use crate::dependency_graph::collect_project_dependencies;
 use crate::error::{ExportError, ExportResult};
 use crate::targets::android::{AndroidBundleRequest, stage_android_bundle};
-use crate::targets::linux::stage_linux_bundle;
-use crate::targets::windows::stage_windows_bundle;
+use crate::targets::linux::{LinuxBundleRequest, stage_linux_bundle};
+use crate::targets::windows::{WindowsBundleRequest, stage_windows_bundle};
 use crate::targets::{ExportTarget, preflight_check};
 use ae_world::open_pak_file;
 use std::path::{Path, PathBuf};
@@ -82,6 +82,10 @@ pub struct ExportRequest {
     pub clean_before_build: bool,
     /// Optional app identity overrides (blank fields fall back to `aeon_project.json`).
     pub app_metadata: crate::preset::ExportAppMetadata,
+    /// Non-secret Android release signing config (output format, keystore path, alias).
+    pub android_signing: crate::preset::AndroidSigningConfig,
+    /// Transient in-memory Android signing passwords (never persisted).
+    pub android_signing_secrets: crate::preset::AndroidSigningSecrets,
 }
 
 /// Final artifact summary produced by a successful [`run_export_pipeline`] execution.
@@ -190,23 +194,40 @@ pub fn run_export_pipeline_cancellable(
     let workspace_root_owned = resolve_workspace_root(req.workspace_root.as_deref());
     let workspace_root = workspace_root_owned.as_path();
 
+    let fallback_app_name =
+        serde_json::from_slice::<crate::dependency_graph::ExportProjectManifest>(
+            &graph.project_config_bytes,
+        )
+        .ok()
+        .map(|m| m.name)
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "Aeon Game".to_string());
+
     let mut extra_warnings = Vec::new();
     let executable_path = match req.target {
-        ExportTarget::LinuxX86_64 => stage_linux_bundle(
+        ExportTarget::LinuxX86_64 => stage_linux_bundle(&LinuxBundleRequest {
+            project_root: &req.project_root,
             workspace_root,
-            &req.output_dir,
-            &pak_path,
-            req.build_binary,
-            req.build_profile,
-        )?,
-        ExportTarget::WindowsX86_64Gnu | ExportTarget::WindowsX86_64Msvc => stage_windows_bundle(
-            workspace_root,
-            &req.output_dir,
-            &pak_path,
-            req.target,
-            req.build_binary,
-            req.build_profile,
-        )?,
+            output_dir: &req.output_dir,
+            pak_path: &pak_path,
+            build_binary: req.build_binary,
+            profile: req.build_profile,
+            app_metadata: &req.app_metadata,
+            fallback_app_name: &fallback_app_name,
+        })?,
+        ExportTarget::WindowsX86_64Gnu | ExportTarget::WindowsX86_64Msvc => {
+            stage_windows_bundle(&WindowsBundleRequest {
+                project_root: &req.project_root,
+                workspace_root,
+                output_dir: &req.output_dir,
+                pak_path: &pak_path,
+                target: req.target,
+                build_binary: req.build_binary,
+                profile: req.build_profile,
+                app_metadata: &req.app_metadata,
+                fallback_app_name: &fallback_app_name,
+            })?
+        }
         ExportTarget::AndroidArm64 => {
             let android_outcome = stage_android_bundle(&AndroidBundleRequest {
                 project_root: &req.project_root,
@@ -217,6 +238,8 @@ pub fn run_export_pipeline_cancellable(
                 build_binary: req.build_binary,
                 build_profile: req.build_profile,
                 app_metadata: &req.app_metadata,
+                signing: &req.android_signing,
+                signing_secrets: &req.android_signing_secrets,
             })?;
             extra_warnings.extend(android_outcome.warnings);
             android_outcome.primary_artifact
@@ -351,12 +374,16 @@ mod tests {
             build_profile: crate::preset::ExportBuildProfile::Release,
             clean_before_build: false,
             app_metadata: crate::preset::ExportAppMetadata::default(),
+            android_signing: crate::preset::AndroidSigningConfig::default(),
+            android_signing_secrets: crate::preset::AndroidSigningSecrets::default(),
         };
         let mut stages = Vec::new();
         let outcome = run_export_pipeline(&linux_req, |p| stages.push(p.stage))
             .expect("linux package export must succeed");
         assert!(outcome.pak_path.is_file());
         assert!(linux_out.join("run_game.sh").is_file());
+        assert!(linux_out.join("icon.png").is_file());
+        assert!(linux_out.join("pipetest.desktop").is_file());
         assert_eq!(stages.first().copied(), Some(ExportStage::Preflight));
         assert_eq!(stages.last().copied(), Some(ExportStage::Completed));
 
@@ -487,6 +514,8 @@ mod tests {
                 build_profile: crate::preset::ExportBuildProfile::Release,
                 clean_before_build: false,
                 app_metadata: crate::preset::ExportAppMetadata::default(),
+                android_signing: crate::preset::AndroidSigningConfig::default(),
+                android_signing_secrets: crate::preset::AndroidSigningSecrets::default(),
             },
             |_| {},
         )
@@ -522,6 +551,8 @@ mod tests {
                 build_profile: crate::preset::ExportBuildProfile::Release,
                 clean_before_build: false,
                 app_metadata: crate::preset::ExportAppMetadata::default(),
+                android_signing: crate::preset::AndroidSigningConfig::default(),
+                android_signing_secrets: crate::preset::AndroidSigningSecrets::default(),
             },
             &cancelled,
             |_| {},

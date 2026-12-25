@@ -45,21 +45,65 @@ impl ExportBuildProfile {
     }
 }
 
-/// Optional application identity overrides injected into packaged target metadata (Android manifest/Gradle).
+/// Android packaged output artifact format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum AndroidOutputFormat {
+    /// Installable Android Package (`.apk`).
+    #[default]
+    Apk,
+    /// Android App Bundle (`.aab`) for store distribution.
+    Aab,
+}
+
+/// Non-secret Android release signing settings safe to persist inside `export_presets.json`.
+/// Passwords are never stored in this struct or written to disk.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AndroidSigningConfig {
+    /// When `true`, signs the release build with the configured keystore via env vars.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Path to the `.jks`/`.keystore` archive on disk.
+    #[serde(default)]
+    pub keystore_path: PathBuf,
+    /// Signing key alias inside the keystore.
+    #[serde(default)]
+    pub key_alias: String,
+    /// Desired Android package output format (`APK` or `AAB`).
+    #[serde(default)]
+    pub output_format: AndroidOutputFormat,
+}
+
+/// Transient in-memory Android signing passwords (intentionally non-serializable).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AndroidSigningSecrets {
+    /// Password protecting the keystore archive (blank falls back to `AEON_ANDROID_STORE_PASSWORD`).
+    pub store_password: String,
+    /// Password protecting the signing key (blank falls back to `AEON_ANDROID_KEY_PASSWORD` or `store_password`).
+    pub key_password: String,
+}
+
+/// Optional application identity overrides injected into packaged target metadata
+/// (Android manifest/Gradle, Windows PE `VERSIONINFO`/`RT_ICON`, Linux `.desktop`/icon).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ExportAppMetadata {
     /// Display name override (blank falls back to `aeon_project.json` name).
     #[serde(default)]
     pub app_name: String,
+    /// Publisher/company name embedded in Windows PE `VERSIONINFO`.
+    #[serde(default)]
+    pub company_name: String,
     /// Reverse-DNS Android/bundle identifier override (blank auto-derives from project name).
     #[serde(default)]
     pub package_id: String,
-    /// Human-readable version string (`versionName`, blank defaults to `"1.0.0"`).
+    /// Human-readable version string (`versionName` / `FileVersion`, blank defaults to `"1.0.0"`).
     #[serde(default)]
     pub version_name: String,
     /// Positive integer version code (`versionCode`, `None` defaults to `1`).
     #[serde(default)]
     pub version_code: Option<u32>,
+    /// Optional PNG app icon path relative to `project_root` (or absolute).
+    #[serde(default)]
+    pub icon_path: Option<PathBuf>,
 }
 
 /// Serializable export configuration persisted to `<project_root>/export_presets.json`.
@@ -88,6 +132,9 @@ pub struct ExportPreset {
     /// Optional app metadata overrides for packaged bundles.
     #[serde(default)]
     pub app_metadata: ExportAppMetadata,
+    /// Non-secret Android release signing config (passwords never persisted).
+    #[serde(default)]
+    pub android_signing: AndroidSigningConfig,
 }
 
 /// Saves `preset` as formatted JSON at `<project_root>/export_presets.json`.
@@ -156,9 +203,17 @@ mod tests {
             }),
             app_metadata: ExportAppMetadata {
                 app_name: "Skyline".to_string(),
+                company_name: "Aeon Studio".to_string(),
                 package_id: "com.aeon.skyline".to_string(),
                 version_name: "1.2.3".to_string(),
                 version_code: Some(42),
+                icon_path: Some(PathBuf::from("Content/icon.png")),
+            },
+            android_signing: AndroidSigningConfig {
+                enabled: true,
+                keystore_path: PathBuf::from("signing/release.jks"),
+                key_alias: "skyline".to_string(),
+                output_format: AndroidOutputFormat::Aab,
             },
         };
         save_export_preset(&root, &preset).expect("save");

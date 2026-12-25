@@ -29,7 +29,15 @@ pub use pipeline::{
     spawn_export_pipeline_cancellable,
 };
 pub use preset::{
-    EXPORT_PRESETS_FILENAME, ExportAppMetadata, ExportBuildProfile, ExportPreset,
-    clean_intermediate_cache, load_export_preset, save_export_preset,
+    AndroidOutputFormat, AndroidSigningConfig, AndroidSigningSecrets, EXPORT_PRESETS_FILENAME,
+    ExportAppMetadata, ExportBuildProfile, ExportPreset, clean_intermediate_cache,
+    load_export_preset, save_export_preset,
+};
+pub use targets::android_signing::{
+    ENV_KEY_ALIAS, ENV_KEY_PASSWORD, ENV_KEYSTORE_PATH, ENV_STORE_PASSWORD, KeystoreGenRequest,
+    generate_android_keystore,
+};
+pub use targets::pe_resources::{
+    PeVersionMetadata, embed_pe_icon_and_version, patch_pe32_plus_resources,
 };
 pub use targets::{ExportTarget, PreflightReport, preflight_check};

@@ -7,10 +7,15 @@
 
 use crate::dependency_graph::ExportProjectManifest;
 use crate::error::{ExportError, ExportResult};
+use crate::targets::android_signing::{
+    ENV_KEY_ALIAS, ENV_KEY_PASSWORD, ENV_KEYSTORE_PATH, ENV_STORE_PASSWORD, gradle_task_and_output,
+    render_release_signing_gradle_block, validate_release_signing,
+};
 use crate::targets::android_toolchain::{
     ANDROID_GRADLE_PLUGIN_VERSION, AndroidToolchain, detect_android_toolchain,
     detect_compile_sdk_version, ensure_gradle_executable, resolve_or_build_android_so,
 };
+use crate::targets::icon::resolve_app_icon_image;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,6 +38,10 @@ pub struct AndroidBundleRequest<'a> {
     pub build_profile: crate::preset::ExportBuildProfile,
     /// Optional app identity overrides (blank fields fall back to `aeon_project.json`).
     pub app_metadata: &'a crate::preset::ExportAppMetadata,
+    /// Non-secret Android release signing config (output format + keystore path/alias).
+    pub signing: &'a crate::preset::AndroidSigningConfig,
+    /// Transient in-memory signing passwords (never persisted to disk).
+    pub signing_secrets: &'a crate::preset::AndroidSigningSecrets,
 }
 
 /// Output summary returned after staging an Android bundle.
@@ -117,15 +126,19 @@ pub fn stage_android_bundle(req: &AndroidBundleRequest<'_>) -> ExportResult<Andr
         AndroidVersionInfo {
             name: version_name,
             code: version_code,
+            enable_release_signing: req.signing.enabled,
         },
         &toolchain,
     )?;
     write_android_manifest_and_sources(
-        &main_dir,
-        &java_pkg_dir,
-        &res_values_dir,
-        &res_mipmap_dir,
-        req.project_root,
+        AndroidManifestPaths {
+            main_dir: &main_dir,
+            java_pkg_dir: &java_pkg_dir,
+            res_values_dir: &res_values_dir,
+            res_mipmap_dir: &res_mipmap_dir,
+            project_root: req.project_root,
+            explicit_icon: req.app_metadata.icon_path.as_deref(),
+        },
         raw_name,
         &package_id,
     )?;
@@ -163,10 +176,28 @@ pub fn stage_android_bundle(req: &AndroidBundleRequest<'_>) -> ExportResult<Andr
         }
     };
 
+    let signing_passwords = if req.signing.enabled {
+        Some(validate_release_signing(req.signing, req.signing_secrets)?)
+    } else {
+        None
+    };
+    let (gradle_task, rel_artifact, out_suffix) = gradle_task_and_output(
+        req.build_profile,
+        req.signing.enabled,
+        req.signing.output_format,
+    );
+
     let mut gradle_cmd = Command::new(&gradle_bin);
     gradle_cmd
         .current_dir(&gradle_root)
-        .args(["assembleDebug", "--no-daemon"]);
+        .args([gradle_task, "--no-daemon"]);
+    if let Some((ref store_pass, ref key_pass)) = signing_passwords {
+        gradle_cmd
+            .env(ENV_KEYSTORE_PATH, &req.signing.keystore_path)
+            .env(ENV_KEY_ALIAS, req.signing.key_alias.trim())
+            .env(ENV_STORE_PASSWORD, store_pass)
+            .env(ENV_KEY_PASSWORD, key_pass);
+    }
     if let Some(ref java_home) = toolchain.java_home {
         gradle_cmd.env("JAVA_HOME", java_home);
     }
@@ -176,29 +207,24 @@ pub fn stage_android_bundle(req: &AndroidBundleRequest<'_>) -> ExportResult<Andr
     let status = gradle_cmd.status()?;
     if !status.success() {
         return Err(ExportError::CargoBuildFailed(format!(
-            "gradle assembleDebug exited with {status} in {}",
+            "gradle {gradle_task} exited with {status} in {}",
             gradle_root.display()
         )));
     }
 
-    let built_apk = app_dir
-        .join("build")
-        .join("outputs")
-        .join("apk")
-        .join("debug")
-        .join("app-debug.apk");
-    if !built_apk.is_file() {
+    let built_artifact = app_dir.join("build").join(rel_artifact);
+    if !built_artifact.is_file() {
         return Err(ExportError::CargoBuildFailed(format!(
-            "Gradle finished but debug APK was not found at {}",
-            built_apk.display()
+            "Gradle finished but output artifact was not found at {}",
+            built_artifact.display()
         )));
     }
 
-    let final_apk = req.output_dir.join(format!("{slug}-debug.apk"));
-    std::fs::copy(&built_apk, &final_apk)?;
+    let final_artifact = req.output_dir.join(format!("{slug}{out_suffix}"));
+    std::fs::copy(&built_artifact, &final_artifact)?;
 
     Ok(AndroidBundleOutcome {
-        primary_artifact: Some(final_apk),
+        primary_artifact: Some(final_artifact),
         warnings,
     })
 }
@@ -267,6 +293,7 @@ fn sanitize_file_slug(name: &str) -> String {
 struct AndroidVersionInfo<'a> {
     name: &'a str,
     code: u32,
+    enable_release_signing: bool,
 }
 
 fn write_gradle_template_files(
@@ -322,6 +349,11 @@ android.nonTransitiveRClass=true\n";
     let safe_app_name = app_name.replace('"', "'");
     let ver_code = ver.code;
     let ver_name = ver.name.replace('"', "'");
+    let signing_block = if ver.enable_release_signing {
+        render_release_signing_gradle_block()
+    } else {
+        ""
+    };
     let app_build = format!(
         "// Auto-generated by Aeon Engine Exporter for {safe_app_name}\n\
 plugins {{\n\
@@ -340,7 +372,7 @@ android {{\n\
             abiFilters += \"arm64-v8a\"\n\
         }}\n\
     }}\n\n\
-    buildFeatures {{\n\
+{signing_block}    buildFeatures {{\n\
         prefab = true\n\
     }}\n\n\
     androidResources {{\n\
@@ -365,15 +397,28 @@ dependencies {{\n\
     Ok(())
 }
 
+struct AndroidManifestPaths<'a> {
+    main_dir: &'a Path,
+    java_pkg_dir: &'a Path,
+    res_values_dir: &'a Path,
+    res_mipmap_dir: &'a Path,
+    project_root: &'a Path,
+    explicit_icon: Option<&'a Path>,
+}
+
 fn write_android_manifest_and_sources(
-    main_dir: &Path,
-    java_pkg_dir: &Path,
-    res_values_dir: &Path,
-    res_mipmap_dir: &Path,
-    project_root: &Path,
+    paths: AndroidManifestPaths<'_>,
     app_name: &str,
     package_id: &str,
 ) -> ExportResult<()> {
+    let AndroidManifestPaths {
+        main_dir,
+        java_pkg_dir,
+        res_values_dir,
+        res_mipmap_dir,
+        project_root,
+        explicit_icon,
+    } = paths;
     let manifest_xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
 <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n\
     <uses-feature android:glEsVersion=\"0x00030000\" android:required=\"true\" />\n\
@@ -446,35 +491,20 @@ public class AeonGameActivity extends GameActivity {{\n\
 </resources>\n";
     std::fs::write(res_values_dir.join("themes.xml"), themes_xml)?;
 
-    write_launcher_icon(project_root, &res_mipmap_dir.join("ic_launcher.png"))?;
+    write_launcher_icon(
+        project_root,
+        explicit_icon,
+        &res_mipmap_dir.join("ic_launcher.png"),
+    )?;
     Ok(())
 }
 
-fn write_launcher_icon(project_root: &Path, dst_png: &Path) -> ExportResult<()> {
-    for candidate in [
-        project_root.join("icon.png"),
-        project_root.join("Content").join("icon.png"),
-        project_root.join("ProjectIcon.png"),
-    ] {
-        if candidate.is_file() {
-            std::fs::copy(candidate, dst_png)?;
-            return Ok(());
-        }
-    }
-
-    let size = 192u32;
-    let img = image::RgbaImage::from_fn(size, size, |x, y| {
-        let dx = x as f32 - 96.0;
-        let dy = y as f32 - 96.0;
-        let dist = (dx * dx + dy * dy).sqrt();
-        if dist < 56.0 && dist > 38.0 {
-            [56, 189, 248, 255].into()
-        } else if dist < 24.0 {
-            [248, 250, 252, 255].into()
-        } else {
-            [18, 24, 38, 255].into()
-        }
-    });
+fn write_launcher_icon(
+    project_root: &Path,
+    explicit_icon: Option<&Path>,
+    dst_png: &Path,
+) -> ExportResult<()> {
+    let img = resolve_app_icon_image(project_root, explicit_icon)?;
     img.save(dst_png)
         .map_err(|e| ExportError::Io(std::io::Error::other(format!("Icon encode failed: {e}"))))?;
     Ok(())
@@ -521,10 +551,19 @@ mod tests {
             build_profile: crate::preset::ExportBuildProfile::Release,
             app_metadata: &crate::preset::ExportAppMetadata {
                 app_name: "Runner Custom".to_string(),
+                company_name: "Aeon Studio".to_string(),
                 package_id: "com.custom.runner".to_string(),
                 version_name: "2.5.0".to_string(),
                 version_code: Some(9),
+                icon_path: None,
             },
+            signing: &crate::preset::AndroidSigningConfig {
+                enabled: true,
+                keystore_path: PathBuf::new(),
+                key_alias: "runner".to_string(),
+                output_format: crate::preset::AndroidOutputFormat::Aab,
+            },
+            signing_secrets: &crate::preset::AndroidSigningSecrets::default(),
         };
 
         let outcome = stage_android_bundle(&req).expect("stage android gradle template");
@@ -538,6 +577,8 @@ mod tests {
         assert!(build_kts.contains("applicationId = \"com.custom.runner\""));
         assert!(build_kts.contains("versionCode = 9"));
         assert!(build_kts.contains("versionName = \"2.5.0\""));
+        assert!(build_kts.contains("signingConfigs"));
+        assert!(build_kts.contains(ENV_KEYSTORE_PATH));
         assert!(
             gradle_dir
                 .join("app/src/main/AndroidManifest.xml")

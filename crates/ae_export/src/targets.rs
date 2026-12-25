@@ -6,8 +6,11 @@
 //! (`aarch64-linux-android` + `GameActivity`).
 
 pub mod android;
+pub mod android_signing;
 pub mod android_toolchain;
+pub mod icon;
 pub mod linux;
+pub mod pe_resources;
 pub mod windows;
 
 use crate::error::{ExportError, ExportResult};

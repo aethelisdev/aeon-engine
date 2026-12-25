@@ -92,6 +92,8 @@ fn export_pipeline_bakes_opt_in_hit_mask_for_runtime_vfs_sampling() {
         build_profile: ae_export::ExportBuildProfile::Release,
         clean_before_build: false,
         app_metadata: ae_export::ExportAppMetadata::default(),
+        android_signing: ae_export::AndroidSigningConfig::default(),
+        android_signing_secrets: ae_export::AndroidSigningSecrets::default(),
     };
 
     let outcome = run_export_pipeline(&req, |_| {}).expect("export with hitmask");
@@ -133,6 +135,8 @@ fn export_pipeline_rejects_over_budget_pak_without_overwriting_existing_archive(
         build_profile: ae_export::ExportBuildProfile::Release,
         clean_before_build: false,
         app_metadata: ae_export::ExportAppMetadata::default(),
+        android_signing: ae_export::AndroidSigningConfig::default(),
+        android_signing_secrets: ae_export::AndroidSigningSecrets::default(),
     };
 
     let first = run_export_pipeline(&base_req, |_| {}).expect("baseline export");
