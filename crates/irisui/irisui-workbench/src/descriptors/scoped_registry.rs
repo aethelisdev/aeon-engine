@@ -370,6 +370,33 @@ where
         }
     }
 
+    /// Draws `tab` wrapped in its registered [`crate::descriptors::PanelSurfaceStyle`] (Single
+    /// Source of Truth for `flex_direction`, background, border, and semantic tag) without
+    /// skipping on `scope.is_collapsed()`.
+    ///
+    /// Intended for detached secondary OS windows whose freshly rebuilt containers have `0x0`
+    /// `computed_rect` until layout completes, guaranteeing identical layout and styling to
+    /// docked panels (`Row` for `Preferences`, `Column` for `UiDesigner`, etc.).
+    ///
+    /// # Errors
+    /// Returns [`WorkbenchError::PanelNotFound`] if `tab` is not registered.
+    pub fn draw_detached<'frame>(
+        &mut self,
+        tab: &TabId,
+        scope: &mut UiScope<'_>,
+        context: &mut S::Context<'frame>,
+    ) -> WorkbenchResult<()> {
+        if let Some(surface) = self.catalog.tab_surface(tab) {
+            surface
+                .show(scope, |panel_scope| {
+                    self.draw_unconditional(tab, panel_scope, context)
+                })
+                .inner
+        } else {
+            self.draw_unconditional(tab, scope, context)
+        }
+    }
+
     /// Draws `tab` into a dock leaf container and seals it as an Invalidation Boundary.
     ///
     /// # Errors

@@ -216,6 +216,15 @@ impl SecondaryWindowManager {
         }
     }
 
+    /// Marks every open secondary window matching `predicate` dirty (zero heap allocations).
+    pub fn mark_dirty_where(&mut self, mut predicate: impl FnMut(SecondaryWindowId) -> bool) {
+        for (&id, win) in &mut self.windows {
+            if predicate(id) {
+                win.needs_redraw = true;
+            }
+        }
+    }
+
     /// Marks every open secondary window dirty.
     pub fn mark_all_dirty(&mut self) {
         for win in self.windows.values_mut() {

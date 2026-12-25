@@ -351,6 +351,17 @@ impl SecondaryWindowSurface {
                 .background(self.theme.panel_bg);
         }
 
+        let had_interaction = self.tree.event_state.frame_clicked_tag.is_some()
+            || self.tree.event_state.frame_popups_dismissed
+            || self.tree.event_state.frame_key.is_some()
+            || self.tree.event_state.frame_scrolled_tag.is_some()
+            || self.tree.event_state.last_completed_text_edit.is_some();
+        let popup_before = self
+            .tree
+            .event_state
+            .active_context_menu
+            .map(|p| (p.owner_id, p.owner_tag));
+        let hovered_before = self.tree.event_state.hovered;
         let mut frame_ctx = SecondaryWindowFrameCtx {
             logical_size: logical,
             zoom_factor: scale,
@@ -367,6 +378,14 @@ impl SecondaryWindowSurface {
             build_fn(&mut scope, &mut frame_ctx);
             scope.finish_layout(Rect::new(0.0, 0.0, logical.width, logical.height));
         }
+        let popup_after = self
+            .tree
+            .event_state
+            .active_context_menu
+            .map(|p| (p.owner_id, p.owner_tag));
+        let needs_settle_frame = had_interaction
+            || popup_before != popup_after
+            || hovered_before != self.tree.event_state.hovered;
         // Consume single-frame clicks immediately so resize/redraw passes never re-fire
         // window controls (e.g. toggling fullscreen back off on the resulting Resized event).
         self.tree.clear_frame_clicks();
@@ -454,9 +473,17 @@ impl SecondaryWindowSurface {
         );
         queue.submit(std::iter::once(encoder.finish()));
         queue.present(output);
-        self.needs_redraw = false;
 
         let action = frame_ctx.take_window_action();
+        // Hybrid declarative widgets mutate state / close popups while drawing the old frame.
+        // Schedule an immediate settle frame whenever interaction or popup state changed so
+        // highlights and dropdown closures reflect immediately without requiring mouse movement.
+        if needs_settle_frame || action != SecondaryWindowAction::None {
+            self.needs_redraw = true;
+            self.window.request_redraw();
+        } else {
+            self.needs_redraw = false;
+        }
         match action {
             SecondaryWindowAction::Minimize => self.minimize(),
             SecondaryWindowAction::ToggleMaximize => self.toggle_maximize(),
