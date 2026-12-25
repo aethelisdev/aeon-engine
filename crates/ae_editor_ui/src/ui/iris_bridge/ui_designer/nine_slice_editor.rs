@@ -99,12 +99,14 @@ fn handle_edge_drag(edge: NineSliceEdge, total_delta: Point, ctx: &mut NineSlice
 
 fn commit_edge_drag(ctx: &mut NineSliceEmitCtx<'_>) {
     ctx.drag_state.take().into_iter().for_each(|drag| {
-        ctx.action_bus.emit(EngineUiAction::commit_component_modify(
-            drag.entity,
-            "UiImage",
-            &drag.initial_image,
-            &drag.latest_image,
-        ));
+        if drag.initial_image != drag.latest_image {
+            ctx.action_bus.emit(EngineUiAction::commit_component_modify(
+                drag.entity,
+                "UiImage",
+                &drag.initial_image,
+                &drag.latest_image,
+            ));
+        }
         ctx.notifier.tag_redraw(PanelId::UiDesigner);
     });
 }

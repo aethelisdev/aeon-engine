@@ -72,6 +72,40 @@ fn emit_node_snapshot_controls(
             graph.set_selected_node_scale([snap.scale[0], v]).ok();
             notifier.tag_redraw(PanelId::UiDesigner);
         });
+        col.prop_f32_val("Move X", snap.translation[0], -2000.0..=2000.0, 1.0, |v| {
+            graph
+                .set_selected_node_translation([v, snap.translation[1]])
+                .ok();
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+        col.prop_f32_val("Move Y", snap.translation[1], -2000.0..=2000.0, 1.0, |v| {
+            graph
+                .set_selected_node_translation([snap.translation[0], v])
+                .ok();
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+        col.prop_f32_val("Rot°", snap.rotation_deg, -360.0..=360.0, 1.0, |v| {
+            graph.set_selected_node_rotation_deg(v).ok();
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+        col.prop_f32_val("Tint R", snap.color[0], 0.0..=1.0, 0.02, |v| {
+            graph
+                .set_selected_node_color([v, snap.color[1], snap.color[2], snap.color[3]])
+                .ok();
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+        col.prop_f32_val("Tint G", snap.color[1], 0.0..=1.0, 0.02, |v| {
+            graph
+                .set_selected_node_color([snap.color[0], v, snap.color[2], snap.color[3]])
+                .ok();
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
+        col.prop_f32_val("Tint B", snap.color[2], 0.0..=1.0, 0.02, |v| {
+            graph
+                .set_selected_node_color([snap.color[0], snap.color[1], v, snap.color[3]])
+                .ok();
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
     });
 }
 
