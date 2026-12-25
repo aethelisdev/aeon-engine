@@ -177,6 +177,10 @@ pub fn load_runtime_ui_vfs_metadata(
     }
     let ui_report = ae_app::load_runtime_ui_vfs_bundle(vfs.as_ref(), world, &mut sim.ui_runtime);
     ae_app::register_vfs_atlas_on_pass(&ui_report, hud_overlay.unified_ui_mut(), Some(gpu));
+    let subs_loaded = ae_app::load_vfs_subtitles_into_audio(&ui_report, &mut sim.audio_manager);
+    if subs_loaded > 0 {
+        log::info!("Loaded {subs_loaded} subtitle track(s) from VFS");
+    }
     if ui_report.wasm_widgets_loaded > 0 || ui_report.wasm_widgets_failed > 0 {
         log::info!(
             "Loaded {} WASM UI widget(s) from VFS ({} failed)",
