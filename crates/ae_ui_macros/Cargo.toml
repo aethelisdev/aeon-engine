@@ -1,6 +1,6 @@
 [package]
 name = "ae_ui_macros"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Zero-unsafe procedural derive macro crate generating UiWidget reflection, semantics, and explicit registry registration for static Rust UI widgets"

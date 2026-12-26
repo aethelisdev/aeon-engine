@@ -1,6 +1,6 @@
 [package]
 name = "ae_pbr"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Aeon Engine - 3D PBR, cascaded shadow mapping, procedural sky, infinite grid, and sprite WGPU pipelines, scene uniforms, and GPU vertex layouts"

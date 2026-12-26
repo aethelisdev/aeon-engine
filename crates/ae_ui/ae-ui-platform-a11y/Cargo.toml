@@ -1,6 +1,6 @@
 [package]
 name = "ae-ui-platform-a11y"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Desktop OS accessibility bridge (accesskit_winit + tts) isolated from headless ae_ui"

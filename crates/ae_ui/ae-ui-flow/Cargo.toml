@@ -1,6 +1,6 @@
 [package]
 name = "ae-ui-flow"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Runtime UI layer stack, per-player focus, ScreenFlow transitions, affine/3D DOM events, gamepad/gesture navigation, drag-drop, and no-code action graphs"

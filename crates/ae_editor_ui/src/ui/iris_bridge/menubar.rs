@@ -95,7 +95,7 @@ pub fn about_engine_descriptor() -> irisui::workbench::InfoCardDialogDescriptor<
         .with_icon("ℹ")
         .with_app_name("Aeon Engine")
         .with_app_name_color(Color::rgba(0.0, 0.90, 1.0, 1.0))
-        .with_version("v0.9.0")
+        .with_version(concat!("v", env!("CARGO_PKG_VERSION")))
         .with_description("Modern Data-Oriented 3D Game Engine & Autonomous Iris IDE")
         .with_copyright("Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.")
         .with_link(

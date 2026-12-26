@@ -1,6 +1,6 @@
 [package]
 name = "ae_world"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Binary world archive, spatial partition chunks, block-compressed asset pak, VFS, and atomic delta savegame core"

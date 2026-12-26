@@ -1,6 +1,6 @@
 [package]
 name = "ae_app"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Modular application lifecycle, schedule phases, plugin registry, and optional runtime subsystem hosts for Aeon Engine apps"

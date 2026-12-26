@@ -1,6 +1,6 @@
 [package]
 name = "ae_scripting_wasm"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Sandboxed WebAssembly scripting runtime for Aeon Engine with zero-copy FrameContext slab, batch transforms, and trap diagnostics"

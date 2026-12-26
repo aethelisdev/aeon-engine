@@ -1,6 +1,6 @@
 [package]
 name = "ae-2d-core"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 authors = ["AethelisDEV <contact@aethelis.dev>"]
 description = "Core 2D camera, transform, sorting, and ECS components for Aeon Engine."

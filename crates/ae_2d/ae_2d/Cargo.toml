@@ -1,6 +1,6 @@
 [package]
 name = "ae_2d"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 authors = ["AethelisDEV <contact@aethelis.dev>"]
 description = "High-performance, instanced 2D sprite rendering and 2D game subsystem for Aeon Engine."

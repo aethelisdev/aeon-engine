@@ -1,6 +1,6 @@
 [package]
 name = "ae-ui-widgets"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Built-in atomic and composite UI widgets implementing UiWidget semantics, reflection, cascade styling, and pooled ECS subtrees"

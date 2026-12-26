@@ -19,7 +19,7 @@ pub struct ProjectConfig {
     /// Active dimension mode: `"2D"` or `"3D"`.
     pub dimension_mode: String,
 
-    /// Engine version compatibility identifier (e.g., `"0.9.0"`).
+    /// Engine version compatibility identifier (e.g., `"0.10.0"`).
     pub engine_version: String,
 
     /// Initial world manifest path relative to the project root (e.g., `"Worlds/MainWorld/world.aeworld"`).
@@ -35,7 +35,7 @@ impl Default for ProjectConfig {
             name: "New Aeon Project".to_string(),
             path: String::new(),
             dimension_mode: "3D".to_string(),
-            engine_version: "0.9.0".to_string(),
+            engine_version: env!("CARGO_PKG_VERSION").to_string(),
             entry_scene: ae_world::ProjectWorkspaceLayout::DEFAULT_ENTRY_WORLD_REL.to_string(),
             last_opened: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -132,7 +132,7 @@ impl ProjectRegistry {
             name: sanitized_name.to_string(),
             path: project_dir.to_string_lossy().to_string(),
             dimension_mode: dimension_mode.to_string(),
-            engine_version: "0.9.0".to_string(),
+            engine_version: env!("CARGO_PKG_VERSION").to_string(),
             entry_scene,
             last_opened: SystemTime::now()
                 .duration_since(UNIX_EPOCH)

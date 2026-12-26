@@ -13,7 +13,7 @@ fn test_project_config_serialization_roundtrip() {
         name: "Test2DGame".to_string(),
         path: "/tmp/test_project".to_string(),
         dimension_mode: "2D".to_string(),
-        engine_version: "0.9.0".to_string(),
+        engine_version: "0.10.0".to_string(),
         entry_scene: "scenes/main.aee".to_string(),
         last_opened: 1726000000,
     };

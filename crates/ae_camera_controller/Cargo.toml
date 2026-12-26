@@ -1,6 +1,6 @@
 [package]
 name = "ae_camera_controller"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "Aeon Engine - Free-fly editor navigation, orthographic pan/zoom, entity focusing, and play-mode follow camera controllers"
 

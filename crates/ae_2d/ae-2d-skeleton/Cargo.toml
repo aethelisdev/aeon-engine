@@ -1,6 +1,6 @@
 [package]
 name = "ae-2d-skeleton"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 authors = ["AethelisDEV <contact@aethelis.dev>"]
 description = "2D planar skeletal hierarchy, layered clip blending, analytic 2D IK/FABRIK solvers, and triangulated 2D mesh skinning for Aeon Engine."

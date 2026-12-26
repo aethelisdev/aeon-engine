@@ -1,6 +1,6 @@
 [package]
 name = "ae_scripting_rhai"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Sandboxed, thread-safe Rhai gameplay scripting backend for Aeon Engine with AST caching, Entity/Vec3/BatchTransform APIs, and isolated per-entity Scope"

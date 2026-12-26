@@ -1,6 +1,6 @@
 [package]
 name = "ae_mcp"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "Autonomous live UI inspection, visual feedback overlay, and MCP server for Iris UI hosts"
 

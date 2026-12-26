@@ -1,6 +1,6 @@
 [package]
 name = "ae-ui-core"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Foundational headless UI contracts, Taffy/RectTransform solver, rich text, text editing buffer, Fenwick virtual list, geometry, and reflection registry"

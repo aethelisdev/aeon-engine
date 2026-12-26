@@ -1,6 +1,6 @@
 [package]
 name = "ae_ui"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Aeon Engine - Unified runtime UI facade, GPU render pass integration, gameplay HUD resolver, and standalone runtime overlay"

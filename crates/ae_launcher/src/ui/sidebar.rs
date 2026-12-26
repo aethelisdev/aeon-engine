@@ -126,7 +126,7 @@ fn render_sidebar_footer(scope: &mut UiScope<'_>) {
             );
             footer.label_styled_passive(
                 "SidebarVersionText",
-                "Aeon Core v0.9.0",
+                concat!("Aeon Core v", env!("CARGO_PKG_VERSION")),
                 10.0,
                 Color::hex("#525866"),
                 TextAlign::Left,

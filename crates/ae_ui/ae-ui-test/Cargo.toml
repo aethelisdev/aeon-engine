@@ -1,6 +1,6 @@
 [package]
 name = "ae-ui-test"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Headless deterministic UI test driver, golden draw-stream snapshot comparison, input replay, and property fuzzing harness"

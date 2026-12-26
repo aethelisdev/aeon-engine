@@ -1,6 +1,6 @@
 [package]
 name = "ae_export"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Asset dependency scanner, parallel Intermediate cooker, 16-byte aligned .aepak packer, and standalone desktop export pipeline"

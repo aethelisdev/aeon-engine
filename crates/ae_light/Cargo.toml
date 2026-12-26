@@ -1,6 +1,6 @@
 [package]
 name = "ae_light"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 license = "MPL-2.0"
 description = "Aeon Engine - GPU-free lighting components, shadow cascade math, procedural atmosphere/fog evaluation, and aligned GPU uniform layouts"
