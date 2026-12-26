@@ -30,7 +30,7 @@ pub struct SelectionCardConfig<'a> {
     pub selected: bool,
     /// Persistent 64-bit semantic tag for click detection.
     pub tag: u64,
-    /// Card fixed width in logical pixels (defaults to `204.0`).
+    /// Card fixed width in logical pixels (defaults to `240.0`).
     pub width: f32,
     /// Card fixed height in logical pixels (defaults to `84.0`).
     pub height: f32,
@@ -50,7 +50,7 @@ impl<'a> SelectionCardConfig<'a> {
             badge_color: None,
             selected: false,
             tag: 0,
-            width: 204.0,
+            width: 240.0,
             height: 84.0,
         }
     }
@@ -174,6 +174,7 @@ impl SelectionCardExt for UiScope<'_> {
                         .flex_row()
                         .align_items(AlignItems::Center)
                         .justify_content(JustifyContent::SpaceBetween)
+                        .gap(6.0)
                         .width(config.width - 28.0),
                     |header| {
                         header.container_named(
@@ -181,6 +182,7 @@ impl SelectionCardExt for UiScope<'_> {
                             Style::new()
                                 .flex_row()
                                 .align_items(AlignItems::Center)
+                                .flex_grow(1.0)
                                 .gap(6.0),
                             |lead| {
                                 if let Some(uv) = config.atlas_icon {
@@ -196,7 +198,7 @@ impl SelectionCardExt for UiScope<'_> {
                                         theme.text_secondary
                                     },
                                     TextAlign::Left,
-                                    Style::new().width(88.0).height(18.0),
+                                    Style::new().flex_grow(1.0).height(18.0),
                                 );
                             },
                         );

@@ -4,20 +4,23 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use irisui::core::geometry::{Point, Size};
+use irisui::core::geometry::{Point, Rect, Size};
 use irisui::core::tree::UiTree;
 use irisui::layout::LayoutEngine;
 use irisui::text::{TextRenderer, TextSection, TextSystem};
 use irisui::wgpu_backend::{DrawCommandList, IrisRenderer};
+use irisui::winit::{FramelessWindowHost, WindowDragHost, WindowInterface};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-use crate::project::ProjectRegistry;
+use crate::project::{
+    ProjectRegistry, load_project_config, open_in_file_manager, validate_new_project_form,
+};
 use crate::spawner::launch_engine_and_exit;
-use crate::ui::{LauncherAction, LauncherUiState, build_launcher_ui};
+use crate::ui::{LAUNCHER_TITLE_BAR_HEIGHT, LauncherAction, LauncherUiState, build_launcher_ui};
 
 /// Main application controller managing Winit event loop, WGPU surface, and Iris UI rendering for the launcher.
 pub struct LauncherApp {
@@ -41,6 +44,9 @@ pub struct LauncherApp {
     state: LauncherUiState,
     start_time: std::time::Instant,
     winit_state: irisui::winit::state::WinitState,
+    frameless_host: FramelessWindowHost,
+    drag_host: WindowDragHost,
+    pending_exit: bool,
 }
 
 impl Default for LauncherApp {
@@ -66,6 +72,9 @@ impl Default for LauncherApp {
             state: LauncherUiState::default(),
             start_time: std::time::Instant::now(),
             winit_state: irisui::winit::state::WinitState::new(1.0),
+            frameless_host: FramelessWindowHost::new(),
+            drag_host: WindowDragHost::new(),
+            pending_exit: false,
         }
     }
 }
@@ -241,40 +250,92 @@ impl LauncherApp {
     fn handle_action(&mut self, action: LauncherAction) {
         match action {
             LauncherAction::None => {}
+            LauncherAction::MinimizeWindow => {
+                if let Some(ref mut win) = self.window {
+                    WindowInterface::minimize(win);
+                }
+            }
+            LauncherAction::ToggleMaximizeWindow => {
+                if let Some(ref mut win) = self.window {
+                    WindowInterface::toggle_maximize(win);
+                    self.state.is_maximized = WindowInterface::is_maximized(win);
+                }
+            }
+            LauncherAction::CloseWindow => {
+                self.pending_exit = true;
+            }
             LauncherAction::SwitchTab(tab) => {
                 self.state.active_tab = tab;
                 self.state.is_name_focused = false;
+                self.state.projects_status_message = None;
+                self.state.status_message = None;
             }
             LauncherAction::BrowseDirectory => {
                 if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                     self.state.new_project_dir = folder.to_string_lossy().to_string();
+                    self.state.status_message = None;
                 }
             }
-            LauncherAction::OpenProject(path, mode) => {
-                self.registry.add_or_touch(crate::project::ProjectConfig {
-                    name: path
-                        .file_name()
-                        .map_or("Project".into(), |n| n.to_string_lossy().into()),
-                    path: path.to_string_lossy().into(),
-                    dimension_mode: mode.clone(),
-                    ..Default::default()
-                });
-                let _ = launch_engine_and_exit(&path, &mode);
+            LauncherAction::OpenExistingProject => {
+                if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                    match load_project_config(&folder) {
+                        Ok(config) => {
+                            let mode = config.dimension_mode.clone();
+                            self.state.projects_status_message = None;
+                            self.registry.add_or_touch(config);
+                            let _ = launch_engine_and_exit(&folder, &mode);
+                        }
+                        Err(err) => {
+                            self.state.projects_status_message = Some(err);
+                        }
+                    }
+                }
             }
+            LauncherAction::RevealInFolder(path) => {
+                if let Err(err) = open_in_file_manager(&path) {
+                    self.state.projects_status_message = Some(format!("Cannot open folder: {err}"));
+                } else {
+                    self.state.projects_status_message = None;
+                }
+            }
+            LauncherAction::OpenProject(path, mode) => match load_project_config(&path) {
+                Ok(config) => {
+                    let launch_mode = config.dimension_mode.clone();
+                    self.state.projects_status_message = None;
+                    self.registry.add_or_touch(config);
+                    let _ = launch_engine_and_exit(&path, &launch_mode);
+                }
+                Err(_) if !path.join("aeon_project.json").is_file() => {
+                    self.state.projects_status_message = Some(format!(
+                        "Project not found on disk ({}). Remove it or locate its folder.",
+                        path.display()
+                    ));
+                }
+                Err(err) => {
+                    self.state.projects_status_message = Some(format!("{err} ({mode})"));
+                }
+            },
             LauncherAction::CreateAndLaunch {
                 name,
                 parent_dir,
                 mode,
-            } => match ProjectRegistry::create_project(&name, &parent_dir, &mode) {
-                Ok(config) => {
-                    self.registry.add_or_touch(config.clone());
-                    let path = PathBuf::from(&config.path);
-                    let _ = launch_engine_and_exit(&path, &config.dimension_mode);
+            } => {
+                if let Err(err) = validate_new_project_form(&name, &parent_dir) {
+                    self.state.status_message = Some(err);
+                    return;
                 }
-                Err(e) => {
-                    self.state.status_message = Some(format!("Error: {}", e));
+                match ProjectRegistry::create_project(&name, &parent_dir, &mode) {
+                    Ok(config) => {
+                        self.state.status_message = None;
+                        self.registry.add_or_touch(config.clone());
+                        let path = PathBuf::from(&config.path);
+                        let _ = launch_engine_and_exit(&path, &config.dimension_mode);
+                    }
+                    Err(e) => {
+                        self.state.status_message = Some(format!("Error: {e}"));
+                    }
                 }
-            },
+            }
             LauncherAction::FocusNameInput(focused) => {
                 self.state.is_name_focused = focused;
                 self.state.cursor_blink_visible = true;
@@ -288,6 +349,7 @@ impl LauncherApp {
             }
             LauncherAction::RemoveRecent(path) => {
                 self.registry.remove(&path);
+                self.state.projects_status_message = None;
             }
         }
     }
@@ -433,6 +495,7 @@ impl ApplicationHandler for LauncherApp {
 
         let attributes = Window::default_attributes()
             .with_title("Aeon Engine Hub")
+            .with_decorations(false)
             .with_inner_size(LogicalSize::new(920.0, 580.0))
             .with_min_inner_size(LogicalSize::new(800.0, 500.0))
             .with_window_icon(icon);
@@ -464,6 +527,10 @@ impl ApplicationHandler for LauncherApp {
                 .create_window(attributes)
                 .expect("Failed to create launcher window"),
         );
+        let scale = window.scale_factor();
+        self.frameless_host.set_scale_factor(scale);
+        self.drag_host.set_scale_factor(scale);
+        self.state.is_maximized = window.is_maximized();
         self.init_wgpu(window.clone());
         window.request_redraw();
     }
@@ -474,8 +541,29 @@ impl ApplicationHandler for LauncherApp {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        let ui_event = self.winit_state.on_window_event(&event);
-        if let Some(ref ui_ev) = ui_event {
+        let mut frameless_consumed = false;
+        let mut drag_consumed = false;
+        let is_over_button = matches!(
+            self.tree.hit_test_target(self.cursor_pos),
+            Some(target) if target.role == irisui::core::WidgetRole::Button
+        );
+
+        if let Some(ref mut win) = self.window {
+            frameless_consumed = self
+                .frameless_host
+                .handle_window_event_for_window(win, &event);
+            if !frameless_consumed {
+                let logical_size = WindowInterface::logical_size(win);
+                let drag_rect = Rect::new(0.0, 0.0, logical_size.width, LAUNCHER_TITLE_BAR_HEIGHT);
+                if matches!(event, WindowEvent::MouseInput { .. }) && is_over_button {
+                    drag_consumed = false;
+                } else {
+                    drag_consumed = self.drag_host.handle_window_event(win, &event, drag_rect);
+                }
+            }
+        }
+
+        if let Some(ref ui_ev) = self.winit_state.on_window_event(&event) {
             let dispatch = self.tree.dispatch_event(ui_ev);
             if (dispatch.is_consumed() || self.tree.event_state.active_text_edit.is_some())
                 && let Some(ref win) = self.window
@@ -487,6 +575,10 @@ impl ApplicationHandler for LauncherApp {
         match event {
             WindowEvent::CloseRequested => {
                 event_loop.exit();
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.frameless_host.set_scale_factor(scale_factor);
+                self.drag_host.set_scale_factor(scale_factor);
             }
             WindowEvent::Resized(physical_size) => {
                 if physical_size.width > 0 && physical_size.height > 0 {
@@ -504,15 +596,20 @@ impl ApplicationHandler for LauncherApp {
                         surface.configure(device, config);
                     }
                     if let Some(ref win) = self.window {
+                        self.state.is_maximized = win.is_maximized();
                         win.request_redraw();
                     }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = Point::new(position.x as f32, position.y as f32);
-                let cursor_icon = self.compute_cursor_icon();
+                if !frameless_consumed {
+                    let cursor_icon = self.compute_cursor_icon();
+                    if let Some(ref win) = self.window {
+                        Window::set_cursor(win, cursor_icon);
+                    }
+                }
                 if let Some(ref win) = self.window {
-                    win.set_cursor(cursor_icon);
                     win.request_redraw();
                 }
             }
@@ -521,15 +618,34 @@ impl ApplicationHandler for LauncherApp {
                 button: MouseButton::Left,
                 ..
             } => {
-                self.handle_click();
-                let cursor_icon = self.compute_cursor_icon();
+                if !frameless_consumed && !drag_consumed {
+                    self.handle_click();
+                }
+                if !frameless_consumed {
+                    let cursor_icon = self.compute_cursor_icon();
+                    if let Some(ref win) = self.window {
+                        Window::set_cursor(win, cursor_icon);
+                    }
+                }
                 if let Some(ref win) = self.window {
-                    win.set_cursor(cursor_icon);
+                    win.request_redraw();
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let Some(ref win) = self.window {
+                    self.state.is_maximized = win.is_maximized();
                     win.request_redraw();
                 }
             }
             WindowEvent::RedrawRequested => {
                 self.render();
+                if self.pending_exit {
+                    event_loop.exit();
+                }
             }
             _ => {}
         }
@@ -592,7 +708,8 @@ fn populate_commands_and_text<'a>(
             sections.push(
                 TextSection::new(text, rect)
                     .with_font_size(node.font_size, node.line_height.max(node.font_size * 1.2))
-                    .with_color(node.text_color),
+                    .with_color(node.text_color)
+                    .with_align(node.text_align),
             );
         }
     }

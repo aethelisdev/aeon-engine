@@ -75,13 +75,16 @@ fn render_sidebar_header(scope: &mut UiScope<'_>) {
 
 /// Renders navigation rail items using declarative [`NavItemConfig`] builders.
 fn render_sidebar_navigation(scope: &mut UiScope<'_>, state: &LauncherUiState) {
+    let accent = scope.theme().accent;
+    let active_bg = Color::hex("#182530");
     scope.container_named("SidebarNavGroup", Style::new().flex_col().gap(6.0), |nav| {
         nav.nav_item(
             "NavRecentProjects",
             NavItemConfig::new("Recent Projects")
                 .atlas_icon(ICON_FOLDER)
                 .active(state.active_tab == LauncherTab::RecentProjects)
-                .active_color(Color::hex("#ffd166"))
+                .active_color(accent)
+                .active_bg(active_bg)
                 .tag(TAG_NAV_RECENT_PROJECTS),
         );
         nav.nav_item(
@@ -89,7 +92,8 @@ fn render_sidebar_navigation(scope: &mut UiScope<'_>, state: &LauncherUiState) {
             NavItemConfig::new("New Project")
                 .atlas_icon(ICON_PLUS)
                 .active(state.active_tab == LauncherTab::NewProject)
-                .active_color(Color::hex("#00e5ff"))
+                .active_color(accent)
+                .active_bg(active_bg)
                 .tag(TAG_NAV_NEW_PROJECT),
         );
     });
@@ -121,14 +125,14 @@ fn render_sidebar_footer(scope: &mut UiScope<'_>) {
             footer.icon_named(
                 "SidebarVersionIcon",
                 ICON_WIREFRAME,
-                Color::hex("#525866"),
+                Color::hex("#8a92a6"),
                 14.0,
             );
             footer.label_styled_passive(
                 "SidebarVersionText",
                 concat!("Aeon Core v", env!("CARGO_PKG_VERSION")),
                 10.0,
-                Color::hex("#525866"),
+                Color::hex("#8a92a6"),
                 TextAlign::Left,
                 Style::new().width(150.0).height(16.0),
             );

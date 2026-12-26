@@ -12,12 +12,18 @@ use std::path::PathBuf;
 
 use irisui::prelude::*;
 
-use crate::icons::{ICON_CUBE, ICON_FOLDER, ICON_PLUS};
+use crate::icons::{ICON_CUBE, ICON_FOLDER, ICON_PLUS, ICON_WIREFRAME};
 use crate::ui::components::{
     LabeledInputButton, LabeledInputConfig, LabeledInputExt, PrimaryButtonConfig, PrimaryButtonExt,
     SelectionCardConfig, SelectionCardExt,
 };
 use crate::ui::types::{LauncherAction, LauncherUiState};
+
+/// Width of the New Project form column matching two 240px mode cards plus a 16px gap.
+const NEW_PROJECT_FORM_WIDTH: f32 = 496.0;
+
+/// Width of each dimension mode selection card in logical pixels.
+const MODE_CARD_WIDTH: f32 = 240.0;
 
 /// Semantic tag assigned to the project name input text box.
 pub const TAG_NAME_INPUT: u64 = 0xD001;
@@ -90,20 +96,20 @@ fn render_name_input_section(scope: &mut UiScope<'_>, state: &mut LauncherUiStat
         "PROJECT NAME",
         &mut state.new_project_name,
         TAG_NAME_INPUT,
-        420.0,
+        NEW_PROJECT_FORM_WIDTH,
     );
 }
 
 /// Renders the project location input and folder browser picker button.
 fn render_location_input_section(scope: &mut UiScope<'_>, state: &LauncherUiState) {
+    let icon_tint = scope.theme().text_secondary;
     scope.labeled_input(
         "ProjectLocationField",
         LabeledInputConfig::new("PROJECT LOCATION", &state.new_project_dir)
             .tag(TAG_BROWSE_DIR)
-            .width(420.0)
+            .width(NEW_PROJECT_FORM_WIDTH)
             .trailing_button(
-                LabeledInputButton::new(ICON_FOLDER, TAG_BROWSE_DIR)
-                    .icon_tint(scope.theme().warning),
+                LabeledInputButton::new(ICON_FOLDER, TAG_BROWSE_DIR).icon_tint(icon_tint),
             ),
     );
 }
@@ -138,12 +144,12 @@ fn render_mode_2d_card(scope: &mut UiScope<'_>, is_selected: bool) {
             "2D Sprite Engine",
             "Open Beta: 2D sprites,\nskeletal IK & 2D physics.",
         )
-        .atlas_icon(ICON_FOLDER)
+        .atlas_icon(ICON_WIREFRAME)
         .badge("BETA")
         .badge_color(scope.theme().accent)
         .selected(is_selected)
         .tag(TAG_MODE_2D)
-        .width(204.0)
+        .width(MODE_CARD_WIDTH)
         .height(84.0),
     );
 }
@@ -159,7 +165,7 @@ fn render_mode_3d_card(scope: &mut UiScope<'_>, is_selected: bool) {
         .atlas_icon(ICON_CUBE)
         .selected(is_selected)
         .tag(TAG_MODE_3D)
-        .width(204.0)
+        .width(MODE_CARD_WIDTH)
         .height(84.0),
     );
 }
@@ -171,7 +177,7 @@ fn render_create_button_section(scope: &mut UiScope<'_>, state: &LauncherUiState
         PrimaryButtonConfig::new("Create & Launch Project")
             .atlas_icon(ICON_PLUS)
             .tag(TAG_CREATE_PROJECT)
-            .width(420.0)
+            .width(NEW_PROJECT_FORM_WIDTH)
             .height(42.0)
             .status_message(state.status_message.as_deref()),
     );

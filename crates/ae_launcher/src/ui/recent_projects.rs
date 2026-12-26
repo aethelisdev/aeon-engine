@@ -10,10 +10,13 @@ use std::path::PathBuf;
 
 use irisui::prelude::*;
 
-use crate::icons::{ICON_CUBE, ICON_FOLDER, ICON_SELECT};
-use crate::project::{ProjectConfig, ProjectRegistry};
-use crate::ui::components::{ActionCardConfig, ActionCardExt};
-use crate::ui::types::LauncherAction;
+use crate::icons::{ICON_CUBE, ICON_FOLDER, ICON_SELECT, ICON_WIREFRAME};
+use crate::project::{ProjectConfig, ProjectRegistry, current_unix_secs, format_relative_age};
+use crate::ui::components::{ActionCardConfig, ActionCardExt, ActionCardSecondaryButton};
+use crate::ui::types::{LauncherAction, LauncherUiState};
+
+/// Semantic tag for the "Open Existing..." folder picker button.
+pub const TAG_OPEN_EXISTING: u64 = 0xAF01;
 
 /// Semantic tag base offset for project card click triggers.
 pub const TAG_PROJECT_CARD_BASE: u64 = 0xB000;
@@ -21,10 +24,30 @@ pub const TAG_PROJECT_CARD_BASE: u64 = 0xB000;
 /// Semantic tag base offset for explicit project open button click triggers.
 pub const TAG_PROJECT_OPEN_BASE: u64 = 0xC000;
 
-/// Builds the Recent Projects tab content view into the declarative [`UiScope`].
+/// Semantic tag base offset for revealing a project directory in the OS file manager.
+pub const TAG_PROJECT_REVEAL_BASE: u64 = 0xC400;
+
+/// Semantic tag base offset for removing a project entry from the recent projects list.
+pub const TAG_PROJECT_REMOVE_BASE: u64 = 0xC800;
+
+/// Maximum number of recent project entries displayed on screen at once.
+const MAX_VISIBLE_PROJECTS: usize = 10;
+
+/// Builds the Recent Projects tab content view using the current UNIX timestamp.
 pub fn build_recent_projects_view(
     scope: &mut UiScope<'_>,
+    state: &LauncherUiState,
     registry: &ProjectRegistry,
+) -> Option<LauncherAction> {
+    build_recent_projects_view_at(scope, state, registry, current_unix_secs())
+}
+
+/// Builds the Recent Projects tab content view using an explicit UNIX timestamp for deterministic testing.
+pub fn build_recent_projects_view_at(
+    scope: &mut UiScope<'_>,
+    state: &LauncherUiState,
+    registry: &ProjectRegistry,
+    now_secs: u64,
 ) -> Option<LauncherAction> {
     scope.container_named(
         "RecentProjectsContent",
@@ -34,41 +57,109 @@ pub fn build_recent_projects_view(
             .gap(16.0),
         |view| {
             render_projects_header(view);
-            render_projects_list(view, registry);
+            if let Some(ref msg) = state.projects_status_message {
+                render_status_banner(view, msg);
+            }
+            render_projects_list(view, registry, now_secs);
         },
     );
 
     eval_projects_action(scope, registry)
 }
 
-/// Renders section heading and description typography.
+/// Renders section heading, description typography, and the "Open Existing..." action button.
 fn render_projects_header(scope: &mut UiScope<'_>) {
+    let theme = scope.theme();
     scope.container_named(
-        "ProjectsHeaderGroup",
-        Style::new().flex_col().gap(6.0),
-        |header| {
-            header.label_styled_passive(
-                "ProjectsTitle",
-                "Projects",
-                20.0,
-                header.theme().text_primary,
-                TextAlign::Left,
-                Style::new().width(200.0).height(28.0),
+        "ProjectsHeaderRow",
+        Style::new()
+            .flex_row()
+            .align_items(AlignItems::Center)
+            .justify_content(JustifyContent::SpaceBetween)
+            .gap(16.0),
+        |row| {
+            row.container_named(
+                "ProjectsHeaderGroup",
+                Style::new().flex_col().gap(6.0).flex_grow(1.0),
+                |header| {
+                    header.label_styled_passive(
+                        "ProjectsTitle",
+                        "Projects",
+                        20.0,
+                        theme.text_primary,
+                        TextAlign::Left,
+                        Style::new().width(200.0).height(28.0),
+                    );
+                    header.label_styled_passive(
+                        "ProjectsSubtitle",
+                        "Select a recent project or open an existing folder.",
+                        11.5,
+                        theme.text_secondary,
+                        TextAlign::Left,
+                        Style::new().width(360.0).height(20.0),
+                    );
+                },
             );
-            header.label_styled_passive(
-                "ProjectsSubtitle",
-                "Select a recent project to launch the editor.",
-                11.5,
-                header.theme().text_secondary,
+
+            row.container_tagged(
+                "OpenExistingButton",
+                Style::new()
+                    .flex_row()
+                    .align_items(AlignItems::Center)
+                    .justify_content(JustifyContent::Center)
+                    .gap(8.0)
+                    .height(32.0)
+                    .padding_insets(Insets::new(0.0, 14.0, 0.0, 14.0))
+                    .background(theme.card_bg)
+                    .hover_background(theme.button_hover_bg)
+                    .border(1.0, theme.card_border)
+                    .border_radius(theme.corner_radius_sm)
+                    .flex_shrink(0.0),
+                WidgetRole::Button,
+                TAG_OPEN_EXISTING,
+                |btn| {
+                    btn.icon_named("OpenExistingIcon", ICON_FOLDER, theme.text_secondary, 14.0);
+                    btn.label_styled_passive(
+                        "OpenExistingLabel",
+                        "Open Existing...",
+                        11.0,
+                        theme.text_primary,
+                        TextAlign::Center,
+                        Style::new().width(102.0).height(16.0),
+                    );
+                },
+            );
+        },
+    );
+}
+
+/// Renders an inline error banner when opening or locating a project fails.
+fn render_status_banner(scope: &mut UiScope<'_>, message: &str) {
+    let danger = scope.theme().danger;
+    scope.container_named(
+        "ProjectsStatusBanner",
+        Style::new()
+            .flex_row()
+            .align_items(AlignItems::Center)
+            .padding_insets(Insets::new(8.0, 12.0, 8.0, 12.0))
+            .background(Color::rgba(0.95, 0.28, 0.30, 0.12))
+            .border(1.0, Color::rgba(0.95, 0.28, 0.30, 0.45))
+            .border_radius(scope.theme().corner_radius_sm),
+        |banner| {
+            banner.label_styled_passive(
+                "ProjectsStatusText",
+                message,
+                11.0,
+                danger,
                 TextAlign::Left,
-                Style::new().width(400.0).height(20.0),
+                Style::new().flex_grow(1.0).height(16.0),
             );
         },
     );
 }
 
 /// Renders the list of recent project cards or an empty state placeholder.
-fn render_projects_list(scope: &mut UiScope<'_>, registry: &ProjectRegistry) {
+fn render_projects_list(scope: &mut UiScope<'_>, registry: &ProjectRegistry, now_secs: u64) {
     if registry.recent_projects.is_empty() {
         render_empty_state(scope);
         return;
@@ -78,8 +169,13 @@ fn render_projects_list(scope: &mut UiScope<'_>, registry: &ProjectRegistry) {
         "ProjectsCardList",
         Style::new().flex_col().gap(10.0),
         |list| {
-            for (idx, project) in registry.recent_projects.iter().take(10).enumerate() {
-                render_project_card(list, idx, project);
+            for (idx, project) in registry
+                .recent_projects
+                .iter()
+                .take(MAX_VISIBLE_PROJECTS)
+                .enumerate()
+            {
+                render_project_card(list, idx, project, now_secs);
             }
         },
     );
@@ -89,32 +185,69 @@ fn render_projects_list(scope: &mut UiScope<'_>, registry: &ProjectRegistry) {
 fn render_empty_state(scope: &mut UiScope<'_>) {
     scope.label_styled_passive(
         "EmptyProjectsLabel",
-        "No recent projects found. Click 'New Project' to create one.",
+        "No recent projects found. Click 'New Project' or 'Open Existing...' to get started.",
         12.0,
         scope.theme().text_muted,
         TextAlign::Left,
-        Style::new().width(500.0).height(24.0),
+        Style::new().width(540.0).height(24.0),
     );
 }
 
 /// Renders an individual project card using the declarative [`ActionCardConfig`] primitive.
-fn render_project_card(scope: &mut UiScope<'_>, idx: usize, project: &ProjectConfig) {
-    scope.action_card(
-        "ProjectCard",
-        ActionCardConfig::new(&project.name)
-            .subtitle(format_project_detail(project))
-            .atlas_icon(project_mode_icon(project))
-            .icon_tint(project_mode_tint(project, &scope.theme()))
-            .tag(TAG_PROJECT_CARD_BASE + idx as u64)
-            .action_button("Open", ICON_SELECT, TAG_PROJECT_OPEN_BASE + idx as u64),
-    );
+fn render_project_card(
+    scope: &mut UiScope<'_>,
+    idx: usize,
+    project: &ProjectConfig,
+    now_secs: u64,
+) {
+    let theme = scope.theme();
+    let is_missing = !project.exists_on_disk();
+    let mut config = ActionCardConfig::new(&project.name)
+        .subtitle(format_project_detail(project, now_secs))
+        .atlas_icon(project_mode_icon(project))
+        .icon_tint(if is_missing {
+            theme.text_muted
+        } else {
+            project_mode_tint(project, &theme)
+        })
+        .tag(TAG_PROJECT_CARD_BASE + idx as u64)
+        .secondary_button(ActionCardSecondaryButton {
+            name: "ProjectRevealButton",
+            atlas_icon: Some(ICON_FOLDER),
+            text_glyph: None,
+            tag: TAG_PROJECT_REVEAL_BASE + idx as u64,
+            tint: Some(theme.text_secondary),
+            hover_bg: Some(theme.button_hover_bg),
+        })
+        .secondary_button(ActionCardSecondaryButton {
+            name: "ProjectRemoveButton",
+            atlas_icon: None,
+            text_glyph: Some("×"),
+            tag: TAG_PROJECT_REMOVE_BASE + idx as u64,
+            tint: Some(theme.text_muted),
+            hover_bg: Some(Color::rgba(0.95, 0.28, 0.30, 0.35)),
+        });
+
+    if is_missing {
+        config = config.badge("MISSING", theme.danger).action_button_styled(
+            "Open",
+            ICON_SELECT,
+            TAG_PROJECT_OPEN_BASE + idx as u64,
+            Color::hex("#252a36"),
+            theme.text_muted,
+        );
+    } else {
+        config = config.action_button("Open", ICON_SELECT, TAG_PROJECT_OPEN_BASE + idx as u64);
+    }
+
+    scope.action_card("ProjectCard", config);
 }
 
 /// Resolves the GPU SDF atlas icon coordinates matching the project dimension mode.
 #[inline]
 fn project_mode_icon(project: &ProjectConfig) -> [f32; 4] {
     if project.dimension_mode.eq_ignore_ascii_case("2D") {
-        ICON_FOLDER
+        ICON_WIREFRAME
     } else {
         ICON_CUBE
     }
@@ -130,35 +263,56 @@ fn project_mode_tint(project: &ProjectConfig, theme: &Theme) -> Color {
     }
 }
 
-/// Evaluates card and open button clicks across the recent projects list.
+/// Evaluates button and card clicks across the recent projects header and list.
+///
+/// Checks specific action buttons (Remove, Reveal, Open Existing, Open) before outer card clicks
+/// so secondary icons never accidentally trigger launching the project.
 pub fn eval_projects_action(
     scope: &mut UiScope<'_>,
     registry: &ProjectRegistry,
 ) -> Option<LauncherAction> {
+    if scope.tag_clicked(TAG_OPEN_EXISTING) {
+        return Some(LauncherAction::OpenExistingProject);
+    }
+
     registry
         .recent_projects
         .iter()
-        .take(10)
+        .take(MAX_VISIBLE_PROJECTS)
         .enumerate()
         .find_map(|(idx, project)| {
-            (scope.tag_clicked(TAG_PROJECT_CARD_BASE + idx as u64)
-                || scope.tag_clicked(TAG_PROJECT_OPEN_BASE + idx as u64))
-            .then(|| {
-                LauncherAction::OpenProject(
+            let i = idx as u64;
+            if scope.tag_clicked(TAG_PROJECT_REMOVE_BASE + i) {
+                Some(LauncherAction::RemoveRecent(project.path.clone()))
+            } else if scope.tag_clicked(TAG_PROJECT_REVEAL_BASE + i) {
+                Some(LauncherAction::RevealInFolder(PathBuf::from(&project.path)))
+            } else if scope.tag_clicked(TAG_PROJECT_OPEN_BASE + i)
+                || scope.tag_clicked(TAG_PROJECT_CARD_BASE + i)
+            {
+                Some(LauncherAction::OpenProject(
                     PathBuf::from(&project.path),
                     project.dimension_mode.clone(),
-                )
-            })
+                ))
+            } else {
+                None
+            }
         })
 }
 
-/// Formats the project detail description string with dimension tag and absolute path.
-fn format_project_detail(project: &ProjectConfig) -> String {
-    if project.dimension_mode.eq_ignore_ascii_case("2D") {
-        format!("[2D Sprite] • {}", project.path)
+/// Formats the project detail description string with dimension tag, version, relative age, and path.
+pub fn format_project_detail(project: &ProjectConfig, now_secs: u64) -> String {
+    let mode_tag = if project.dimension_mode.eq_ignore_ascii_case("2D") {
+        "2D Sprite"
     } else {
-        format!("[3D Spatial] • {}", project.path)
-    }
+        "3D Spatial"
+    };
+    let version = if project.engine_version.trim().is_empty() {
+        env!("CARGO_PKG_VERSION")
+    } else {
+        project.engine_version.trim()
+    };
+    let age = format_relative_age(project.last_opened, now_secs);
+    format!("[{mode_tag}] • v{version} • {age} • {}", project.path)
 }
 
 #[cfg(test)]
@@ -166,57 +320,79 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_build_recent_projects_view_renders_cards() {
+    fn test_build_recent_projects_view_renders_cards_and_missing_badge() {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("root node");
+        let state = LauncherUiState::default();
         let mut registry = ProjectRegistry::default();
         registry.recent_projects.push(ProjectConfig {
             name: "AlphaProject".to_string(),
-            path: "/tmp/alpha".to_string(),
-            dimension_mode: "3D".to_string(),
-            last_opened: 100,
+            path: "/nonexistent/alpha_missing_proj".to_string(),
+            dimension_mode: "2D".to_string(),
+            engine_version: "0.10.0".to_string(),
+            last_opened: 1_000,
             ..Default::default()
         });
 
-        let action = build_recent_projects_view(&mut UiScope::new(&mut tree, root), &registry);
+        let action = build_recent_projects_view_at(
+            &mut UiScope::new(&mut tree, root),
+            &state,
+            &registry,
+            4_600,
+        );
 
         assert_eq!(action, None);
-
-        let has_content = tree
-            .iter()
-            .any(|(_, n)| n.name.as_deref() == Some("RecentProjectsContent"));
-        let has_card = tree
-            .iter()
-            .any(|(_, n)| n.name.as_deref() == Some("ProjectCard"));
-        let has_name = tree
-            .iter()
-            .any(|(_, n)| n.text.as_deref() == Some("AlphaProject"));
-
-        assert!(has_content, "RecentProjectsContent container must exist");
-        assert!(has_card, "ProjectCard container must exist");
-        assert!(has_name, "AlphaProject name label must exist");
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.name.as_deref() == Some("RecentProjectsContent"))
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.name.as_deref() == Some("OpenExistingButton"))
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.name.as_deref() == Some("ProjectCard"))
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.text.as_deref() == Some("AlphaProject"))
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.text.as_deref() == Some("MISSING"))
+        );
+        assert!(tree.iter().any(|(_, n)| {
+            n.text
+                .as_deref()
+                .is_some_and(|t| t.contains("[2D Sprite]") && t.contains("1h ago"))
+        }));
     }
 
     #[test]
     fn test_build_recent_projects_view_empty_state() {
         let mut tree = UiTree::new();
         let root = tree.create_root().expect("root node");
+        let state = LauncherUiState::default();
         let registry = ProjectRegistry::default();
 
-        let action = build_recent_projects_view(&mut UiScope::new(&mut tree, root), &registry);
+        let action = build_recent_projects_view_at(
+            &mut UiScope::new(&mut tree, root),
+            &state,
+            &registry,
+            500,
+        );
 
         assert_eq!(action, None);
-
-        let has_empty = tree
-            .iter()
-            .any(|(_, n)| n.name.as_deref() == Some("EmptyProjectsLabel"));
-        assert!(has_empty, "EmptyProjectsLabel must exist when empty");
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.name.as_deref() == Some("EmptyProjectsLabel"))
+        );
     }
 
     #[test]
-    fn test_eval_projects_action_click_dispatches_open_project() {
-        let mut tree = UiTree::new();
-        let root = tree.create_root().expect("root node");
+    fn test_eval_projects_action_dispatches_open_reveal_remove_and_existing() {
+        let state = LauncherUiState::default();
         let mut registry = ProjectRegistry::default();
         registry.recent_projects.push(ProjectConfig {
             name: "BetaProject".to_string(),
@@ -226,16 +402,33 @@ mod tests {
             ..Default::default()
         });
 
-        tree.event_state.frame_clicked_tag = Some(TAG_PROJECT_OPEN_BASE);
+        let cases = [
+            (TAG_OPEN_EXISTING, LauncherAction::OpenExistingProject),
+            (
+                TAG_PROJECT_OPEN_BASE,
+                LauncherAction::OpenProject(PathBuf::from("/tmp/beta"), "3D".to_string()),
+            ),
+            (
+                TAG_PROJECT_REVEAL_BASE,
+                LauncherAction::RevealInFolder(PathBuf::from("/tmp/beta")),
+            ),
+            (
+                TAG_PROJECT_REMOVE_BASE,
+                LauncherAction::RemoveRecent("/tmp/beta".to_string()),
+            ),
+        ];
 
-        let action = build_recent_projects_view(&mut UiScope::new(&mut tree, root), &registry);
-
-        assert_eq!(
-            action,
-            Some(LauncherAction::OpenProject(
-                PathBuf::from("/tmp/beta"),
-                "3D".to_string(),
-            ))
-        );
+        for (tag, expected) in cases {
+            let mut tree = UiTree::new();
+            let root = tree.create_root().expect("root node");
+            tree.event_state.frame_clicked_tag = Some(tag);
+            let action = build_recent_projects_view_at(
+                &mut UiScope::new(&mut tree, root),
+                &state,
+                &registry,
+                300,
+            );
+            assert_eq!(action, Some(expected));
+        }
     }
 }

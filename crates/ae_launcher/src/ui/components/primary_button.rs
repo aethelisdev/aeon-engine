@@ -111,7 +111,8 @@ impl PrimaryButtonExt for UiScope<'_> {
         config: PrimaryButtonConfig<'_>,
     ) -> WidgetResponse {
         let theme = self.theme();
-        let status_color = config.status_color.unwrap_or(theme.warning);
+        let status_color = config.status_color.unwrap_or(theme.danger);
+        let button_fg = Color::hex("#0b0f17");
 
         self.column_with()
             .name(node_name)
@@ -126,23 +127,22 @@ impl PrimaryButtonExt for UiScope<'_> {
                         .width(config.width)
                         .height(config.height)
                         .gap(8.0)
-                        .background(theme.button_idle_bg)
-                        .hover_background(theme.button_hover_bg)
-                        .border_radius(theme.corner_radius_md)
-                        .border(1.5, theme.accent),
+                        .background(theme.accent)
+                        .hover_background(theme.accent_hover)
+                        .border_radius(theme.corner_radius_md),
                     WidgetRole::Button,
                     config.tag,
                     |btn| {
                         if let Some(uv) = config.atlas_icon {
-                            btn.icon_named("PrimaryButtonIcon", uv, theme.accent, 16.0);
+                            btn.icon_named("PrimaryButtonIcon", uv, button_fg, 16.0);
                         }
                         btn.label_styled_passive(
                             "PrimaryButtonText",
                             config.label,
                             13.0,
-                            theme.text_primary,
+                            button_fg,
                             TextAlign::Center,
-                            Style::new().width(180.0).height(20.0),
+                            Style::new().width(166.0).height(20.0),
                         );
                     },
                 );

@@ -35,13 +35,28 @@ pub enum LauncherAction {
     /// Launches an existing project and exits the launcher process.
     OpenProject(PathBuf, String),
 
+    /// Opens a native folder picker to import and launch an existing Aeon project.
+    OpenExistingProject,
+
+    /// Reveals the specified project directory in the host operating system's file manager.
+    RevealInFolder(PathBuf),
+
+    /// Minimizes the frameless launcher window.
+    MinimizeWindow,
+
+    /// Toggles the frameless launcher window between maximized and restored states.
+    ToggleMaximizeWindow,
+
+    /// Closes the frameless launcher window and exits the launcher.
+    CloseWindow,
+
     /// Creates a new project from template, launches it, and exits the launcher.
     CreateAndLaunch {
         /// Display name of the new project directory.
         name: String,
         /// Parent directory path where project will be generated.
         parent_dir: PathBuf,
-        /// Active dimension mode (`"3D"`).
+        /// Active dimension mode (`"2D"` or `"3D"`).
         mode: String,
     },
 
@@ -86,8 +101,14 @@ pub struct LauncherUiState {
     /// Blink phase state for drawing the vertical text cursor.
     pub cursor_blink_visible: bool,
 
-    /// Status message or error notice to display in the footer.
+    /// Status message or error notice to display in the New Project view.
     pub status_message: Option<String>,
+
+    /// Status message or error notice to display in the Recent Projects view.
+    pub projects_status_message: Option<String>,
+
+    /// Whether the frameless launcher window is currently maximized.
+    pub is_maximized: bool,
 }
 
 impl Default for LauncherUiState {
@@ -105,6 +126,8 @@ impl Default for LauncherUiState {
             is_name_focused: false,
             cursor_blink_visible: false,
             status_message: None,
+            projects_status_message: None,
+            is_maximized: false,
         }
     }
 }

@@ -9,7 +9,7 @@ pub mod nav_item;
 pub mod primary_button;
 pub mod selection_card;
 
-pub use action_card::{ActionCardConfig, ActionCardExt};
+pub use action_card::{ActionCardConfig, ActionCardExt, ActionCardSecondaryButton};
 pub use labeled_input::{LabeledInputButton, LabeledInputConfig, LabeledInputExt};
 pub use nav_item::{NavItemConfig, NavItemExt};
 pub use primary_button::{PrimaryButtonConfig, PrimaryButtonExt};

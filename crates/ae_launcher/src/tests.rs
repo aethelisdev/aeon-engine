@@ -4,7 +4,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::project::{ProjectConfig, ProjectRegistry};
+use crate::project::{
+    ProjectConfig, ProjectRegistry, format_relative_age, load_project_config,
+    validate_new_project_form,
+};
 use crate::ui::{LauncherTab, LauncherUiState};
 
 #[test]
@@ -26,6 +29,14 @@ fn test_project_config_serialization_roundtrip() {
 
 #[test]
 fn test_project_registry_add_and_touch() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "ae_test_registry_{}_{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let registry_path = temp_dir.join("recent_projects.json");
+
     let mut registry = ProjectRegistry::default();
     assert!(registry.recent_projects.is_empty());
 
@@ -43,20 +54,95 @@ fn test_project_registry_add_and_touch() {
         ..Default::default()
     };
 
-    registry.add_or_touch(p1.clone());
-    registry.add_or_touch(p2.clone());
+    registry.add_or_touch_in_memory(p1.clone(), 100);
+    registry.add_or_touch_in_memory(p2.clone(), 200);
+    registry.save_to_path(&registry_path);
 
-    assert_eq!(registry.recent_projects.len(), 2);
-    assert_eq!(registry.recent_projects[0].path, "/tmp/beta");
+    let reloaded = ProjectRegistry::load_from_path(&registry_path);
+    assert_eq!(reloaded.recent_projects.len(), 2);
+    assert_eq!(reloaded.recent_projects[0].path, "/tmp/beta");
 
     // Touching p1 moves it to the top
-    registry.add_or_touch(p1);
+    registry.add_or_touch_in_memory(p1, 300);
     assert_eq!(registry.recent_projects[0].path, "/tmp/alpha");
     assert_eq!(registry.recent_projects.len(), 2);
 
-    registry.remove("/tmp/alpha");
+    registry.remove_in_memory("/tmp/alpha");
     assert_eq!(registry.recent_projects.len(), 1);
     assert_eq!(registry.recent_projects[0].path, "/tmp/beta");
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_format_relative_age_boundaries() {
+    assert_eq!(format_relative_age(0, 10_000), "Unknown");
+    assert_eq!(format_relative_age(10_500, 10_000), "Just now");
+    assert_eq!(format_relative_age(9_980, 10_000), "Just now");
+    assert_eq!(format_relative_age(9_700, 10_000), "5m ago");
+    assert_eq!(format_relative_age(2_800, 10_000), "2h ago");
+    assert_eq!(format_relative_age(100_000, 100_000 + 3 * 86_400), "3d ago");
+    assert_eq!(
+        format_relative_age(100_000, 100_000 + 2 * 604_800),
+        "2w ago"
+    );
+    assert_eq!(
+        format_relative_age(100_000, 100_000 + 4 * 2_592_000),
+        "4mo ago"
+    );
+    assert_eq!(format_relative_age(100_000, 100_000 + 31_536_000), "1y ago");
+}
+
+#[test]
+fn test_validate_new_project_form_rejects_invalid_and_existing_targets() {
+    let temp_dir = std::env::temp_dir().join(format!("ae_test_validate_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+
+    assert!(validate_new_project_form("", &temp_dir).is_err());
+    assert!(validate_new_project_form("   ", &temp_dir).is_err());
+    assert!(validate_new_project_form("../escape", &temp_dir).is_err());
+    assert!(validate_new_project_form("a/b", &temp_dir).is_err());
+    assert!(validate_new_project_form("a\\b", &temp_dir).is_err());
+    assert!(validate_new_project_form("ValidName", &temp_dir.join("missing_parent")).is_err());
+
+    let existing_proj = temp_dir.join("Existing");
+    fs::create_dir_all(&existing_proj).unwrap();
+    fs::write(existing_proj.join("aeon_project.json"), "{}").unwrap();
+    assert!(validate_new_project_form("Existing", &temp_dir).is_err());
+
+    let file_collision = temp_dir.join("FileCollision");
+    fs::write(&file_collision, "x").unwrap();
+    assert!(validate_new_project_form("FileCollision", &temp_dir).is_err());
+
+    assert_eq!(
+        validate_new_project_form("FreshGame", &temp_dir),
+        Ok(temp_dir.join("FreshGame"))
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_load_project_config_handles_valid_missing_and_malformed() {
+    let temp_dir = std::env::temp_dir().join(format!("ae_test_load_cfg_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+
+    assert!(load_project_config(&temp_dir).is_err());
+
+    fs::write(temp_dir.join("aeon_project.json"), "{ not json").unwrap();
+    assert!(load_project_config(&temp_dir).is_err());
+
+    let created = ProjectRegistry::create_project("Loadable", &temp_dir, "2D")
+        .expect("project creation should succeed");
+    let loaded = load_project_config(&PathBuf::from(&created.path))
+        .expect("created project manifest must load");
+    assert_eq!(loaded.name, "Loadable");
+    assert_eq!(loaded.dimension_mode, "2D");
+    assert!(loaded.exists_on_disk());
+
+    let _ = fs::remove_dir_all(&temp_dir);
 }
 
 #[test]

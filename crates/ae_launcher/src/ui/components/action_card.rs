@@ -22,6 +22,25 @@ pub struct ActionCardButton<'a> {
     pub tag: u64,
     /// Optional custom background color override.
     pub bg_color: Option<Color>,
+    /// Optional custom foreground text and icon color override.
+    pub fg_color: Option<Color>,
+}
+
+/// Descriptor for a compact secondary trailing action button on an [`ActionCardConfig`].
+#[derive(Debug, Clone, Copy)]
+pub struct ActionCardSecondaryButton<'a> {
+    /// Node name assigned for semantic inspection and testing.
+    pub name: &'a str,
+    /// Optional GPU SDF atlas icon coordinates.
+    pub atlas_icon: Option<[f32; 4]>,
+    /// Optional compact fallback text glyph (e.g., `"×"`).
+    pub text_glyph: Option<&'a str>,
+    /// Persistent 64-bit semantic tag for click detection.
+    pub tag: u64,
+    /// Optional icon/text tint color override.
+    pub tint: Option<Color>,
+    /// Optional hover background color override.
+    pub hover_bg: Option<Color>,
 }
 
 /// Configuration options for emitting an interactive action card list item.
@@ -29,6 +48,8 @@ pub struct ActionCardButton<'a> {
 pub struct ActionCardConfig<'a> {
     /// Primary title text displayed on the card.
     pub title: &'a str,
+    /// Optional inline status badge label and accent color rendered beside the title.
+    pub badge: Option<(&'a str, Color)>,
     /// Optional secondary detail or path subtitle text.
     pub subtitle: Option<String>,
     /// Optional GPU SDF atlas icon coordinates (`[u_min, v_min, u_max, layer]`).
@@ -39,9 +60,11 @@ pub struct ActionCardConfig<'a> {
     pub icon_size: f32,
     /// Optional 64-bit semantic tag for the outer card container.
     pub tag: Option<u64>,
-    /// Optional trailing action button descriptor.
+    /// Optional trailing primary action button descriptor.
     pub action_button: Option<ActionCardButton<'a>>,
-    /// Fixed card height in logical pixels (defaults to `56.0`).
+    /// Compact secondary icon buttons rendered beside the primary action button.
+    pub secondary_buttons: Vec<ActionCardSecondaryButton<'a>>,
+    /// Fixed card height in logical pixels (defaults to `60.0`).
     pub height: f32,
 }
 
@@ -52,14 +75,24 @@ impl<'a> ActionCardConfig<'a> {
     pub const fn new(title: &'a str) -> Self {
         Self {
             title,
+            badge: None,
             subtitle: None,
             atlas_icon: None,
             icon_tint: None,
             icon_size: 20.0,
             tag: None,
             action_button: None,
-            height: 56.0,
+            secondary_buttons: Vec::new(),
+            height: 60.0,
         }
+    }
+
+    /// Attaches an inline status badge (e.g., `"MISSING"`) beside the primary title.
+    #[inline]
+    #[must_use]
+    pub const fn badge(mut self, label: &'a str, color: Color) -> Self {
+        self.badge = Some((label, color));
+        self
     }
 
     /// Sets the secondary detail or path subtitle text.
@@ -111,7 +144,37 @@ impl<'a> ActionCardConfig<'a> {
             atlas_icon: Some(atlas_icon),
             tag,
             bg_color: None,
+            fg_color: None,
         });
+        self
+    }
+
+    /// Configures a trailing action button with explicit background and foreground color overrides.
+    #[inline]
+    #[must_use]
+    pub const fn action_button_styled(
+        mut self,
+        label: &'a str,
+        atlas_icon: [f32; 4],
+        tag: u64,
+        bg_color: Color,
+        fg_color: Color,
+    ) -> Self {
+        self.action_button = Some(ActionCardButton {
+            label,
+            atlas_icon: Some(atlas_icon),
+            tag,
+            bg_color: Some(bg_color),
+            fg_color: Some(fg_color),
+        });
+        self
+    }
+
+    /// Appends a compact secondary trailing action button.
+    #[inline]
+    #[must_use]
+    pub fn secondary_button(mut self, btn: ActionCardSecondaryButton<'a>) -> Self {
+        self.secondary_buttons.push(btn);
         self
     }
 
@@ -169,6 +232,7 @@ impl ActionCardExt for UiScope<'_> {
                     Style::new()
                         .flex_row()
                         .align_items(AlignItems::Center)
+                        .flex_grow(1.0)
                         .gap(14.0),
                     |info| {
                         if let Some(uv) = config.atlas_icon {
@@ -177,15 +241,35 @@ impl ActionCardExt for UiScope<'_> {
 
                         info.container_named(
                             "CardTextGroup",
-                            Style::new().flex_col().gap(2.0).width(400.0),
+                            Style::new().flex_col().gap(3.0).flex_grow(1.0),
                             |text_col| {
-                                text_col.label_styled_passive(
-                                    "CardTitle",
-                                    config.title,
-                                    13.0,
-                                    theme.text_primary,
-                                    TextAlign::Left,
-                                    Style::new().width(400.0).height(18.0),
+                                text_col.container_named(
+                                    "CardTitleRow",
+                                    Style::new()
+                                        .flex_row()
+                                        .align_items(AlignItems::Center)
+                                        .gap(8.0),
+                                    |title_row| {
+                                        title_row.label_styled_passive(
+                                            "CardTitle",
+                                            config.title,
+                                            13.0,
+                                            theme.text_primary,
+                                            TextAlign::Left,
+                                            if config.badge.is_some() {
+                                                let title_w = (config.title.chars().count() as f32
+                                                    * 7.8
+                                                    + 8.0)
+                                                    .clamp(48.0, 360.0);
+                                                Style::new().width(title_w).height(18.0)
+                                            } else {
+                                                Style::new().flex_grow(1.0).height(18.0)
+                                            },
+                                        );
+                                        if let Some((badge_label, badge_color)) = config.badge {
+                                            title_row.badge(badge_label, badge_color);
+                                        }
+                                    },
                                 );
 
                                 if let Some(ref subtitle) = config.subtitle {
@@ -195,7 +279,7 @@ impl ActionCardExt for UiScope<'_> {
                                         10.5,
                                         theme.text_muted,
                                         TextAlign::Left,
-                                        Style::new().width(400.0).height(16.0),
+                                        Style::new().height(16.0),
                                     );
                                 }
                             },
@@ -203,36 +287,95 @@ impl ActionCardExt for UiScope<'_> {
                     },
                 );
 
-                // Right: Trailing Action Button
-                if let Some(btn) = config.action_button {
-                    let btn_bg = btn.bg_color.unwrap_or(theme.accent);
-                    let btn_style = Style::new()
-                        .flex_row()
-                        .align_items(AlignItems::Center)
-                        .gap(6.0)
-                        .padding_insets(Insets::new(0.0, 14.0, 0.0, 14.0))
-                        .height(28.0)
-                        .background(btn_bg)
-                        .hover_background(theme.accent_hover)
-                        .border_radius(theme.corner_radius_sm);
-
-                    card.container_tagged(
-                        "CardActionButton",
-                        btn_style,
-                        WidgetRole::Button,
-                        btn.tag,
-                        |btn_scope| {
-                            if let Some(uv) = btn.atlas_icon {
-                                btn_scope.icon_named("ActionButtonIcon", uv, theme.panel_bg, 14.0);
+                // Right: Primary & Secondary Trailing Action Buttons
+                if config.action_button.is_some() || !config.secondary_buttons.is_empty() {
+                    card.container_named(
+                        "CardActionsGroup",
+                        Style::new()
+                            .flex_row()
+                            .align_items(AlignItems::Center)
+                            .flex_grow(0.0)
+                            .flex_shrink(0.0)
+                            .gap(6.0),
+                        |actions| {
+                            for sec in &config.secondary_buttons {
+                                let tint = sec.tint.unwrap_or(theme.text_secondary);
+                                let hover_bg = sec.hover_bg.unwrap_or(theme.button_idle_bg);
+                                actions.container_tagged(
+                                    sec.name,
+                                    Style::new()
+                                        .flex_row()
+                                        .align_items(AlignItems::Center)
+                                        .justify_content(JustifyContent::Center)
+                                        .width(28.0)
+                                        .height(28.0)
+                                        .background(Color::hex("#161922"))
+                                        .hover_background(hover_bg)
+                                        .border(1.0, theme.card_border)
+                                        .border_radius(theme.corner_radius_sm),
+                                    WidgetRole::Button,
+                                    sec.tag,
+                                    |sec_scope| {
+                                        if let Some(uv) = sec.atlas_icon {
+                                            sec_scope.icon_named(
+                                                "SecondaryActionIcon",
+                                                uv,
+                                                tint,
+                                                14.0,
+                                            );
+                                        } else if let Some(glyph) = sec.text_glyph {
+                                            sec_scope.label_styled_passive(
+                                                "SecondaryActionGlyph",
+                                                glyph,
+                                                14.0,
+                                                tint,
+                                                TextAlign::Center,
+                                                Style::new().width(16.0).height(16.0),
+                                            );
+                                        }
+                                    },
+                                );
                             }
-                            btn_scope.label_styled_passive(
-                                "ActionButtonLabel",
-                                btn.label,
-                                11.0,
-                                theme.panel_bg,
-                                TextAlign::Left,
-                                Style::new().width(40.0).height(16.0),
-                            );
+
+                            if let Some(btn) = config.action_button {
+                                let btn_bg = btn.bg_color.unwrap_or(theme.accent);
+                                let btn_fg = btn.fg_color.unwrap_or(Color::hex("#0b0f17"));
+                                let btn_style = Style::new()
+                                    .flex_row()
+                                    .align_items(AlignItems::Center)
+                                    .justify_content(JustifyContent::Center)
+                                    .gap(6.0)
+                                    .padding_insets(Insets::new(0.0, 12.0, 0.0, 12.0))
+                                    .height(28.0)
+                                    .background(btn_bg)
+                                    .hover_background(theme.accent_hover)
+                                    .border_radius(theme.corner_radius_sm);
+
+                                actions.container_tagged(
+                                    "CardActionButton",
+                                    btn_style,
+                                    WidgetRole::Button,
+                                    btn.tag,
+                                    |btn_scope| {
+                                        if let Some(uv) = btn.atlas_icon {
+                                            btn_scope.icon_named(
+                                                "ActionButtonIcon",
+                                                uv,
+                                                btn_fg,
+                                                13.0,
+                                            );
+                                        }
+                                        btn_scope.label_styled_passive(
+                                            "ActionButtonLabel",
+                                            btn.label,
+                                            11.0,
+                                            btn_fg,
+                                            TextAlign::Center,
+                                            Style::new().width(34.0).height(16.0),
+                                        );
+                                    },
+                                );
+                            }
                         },
                     );
                 }
