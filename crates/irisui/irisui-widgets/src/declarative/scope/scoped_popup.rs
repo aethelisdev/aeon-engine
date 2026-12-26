@@ -243,13 +243,12 @@ pub(super) fn resolve_viewport_extent(scope: &UiScope<'_>) -> (f32, f32) {
 /// without heap allocation.
 pub(crate) fn remove_popup_cards_by_name(tree: &mut irisui_core::UiTree, name: &'static str) {
     let name_tag = crate::declarative::types::hash_label(name);
-    let Some(root_anchor) = tree.root() else {
-        return;
-    };
-    while let Some(stale_id) = tree.get(root_anchor).and_then(|root_node| {
-        root_node.children.iter().copied().find(|&cid| {
-            tree.get(cid)
-                .is_some_and(|n| n.layer == UiLayer::Popup && n.tag == name_tag)
+    let Some(root) = tree.root() else { return };
+    while let Some(stale_id) = tree.get(root).and_then(|r| {
+        r.children.iter().copied().find(|&cid| {
+            tree.get(cid).is_some_and(|n| {
+                n.layer == UiLayer::Popup && (n.tag == name_tag || n.name.as_deref() == Some(name))
+            })
         })
     }) {
         tree.remove_subtree(stale_id);

@@ -368,6 +368,99 @@ fn test_switching_hovered_submenu_removes_previous_sibling_card() {
 }
 
 #[test]
+fn test_submenu_after_divider_themed_tracks_exact_row_without_lag() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let parent_tag = crate::declarative::types::hash_label("AddElementPopup");
+    let build_menu = |tree: &mut UiTree, root_id| {
+        let mut scope = UiScope::new(tree, root_id);
+        scope.dropdown_menu_card_named("AddElementPopup", 100.0, 95.0, 220.0, |menu| {
+            let _ = menu.dropdown_item(1, "", "Panel", None, true);
+            let _ = menu.dropdown_item(2, "", "Button", None, true);
+            menu.divider_themed();
+            let _ = menu.submenu_named("AddCompositeControls", "Controls", None, 100, |sub| {
+                let _ = sub.dropdown_item(10, "", "Color Picker", None, true);
+            });
+            let _ = menu.submenu_named("AddCompositeMenus", "Menus & Overlays", None, 101, |sub| {
+                let _ = sub.dropdown_item(11, "", "Dropdown Menu", None, true);
+            });
+        });
+    };
+
+    build_menu(&mut tree, root);
+    let controls_rect = tree
+        .get(tree.find_node_by_tag(100).expect("Controls row"))
+        .expect("Controls node")
+        .computed_rect;
+    let menus_rect = tree
+        .get(tree.find_node_by_tag(101).expect("Menus row"))
+        .expect("Menus node")
+        .computed_rect;
+
+    // Hover the exact vertical center of Controls (must open Controls immediately, not lag).
+    tree.clear();
+    let root2 = tree.create_root().expect("root2");
+    tree.set_cursor_position(Point::new(
+        controls_rect.x + 20.0,
+        controls_rect.y + controls_rect.height * 0.5,
+    ));
+    build_menu(&mut tree, root2);
+    assert_eq!(tree.active_submenu(parent_tag), Some(100));
+    let ctrl_popup = tree
+        .get(
+            tree.find_node_by_name("AddCompositeControls")
+                .expect("AddCompositeControls must open immediately on Controls hover"),
+        )
+        .expect("ctrl popup node")
+        .computed_rect;
+    assert!(
+        (ctrl_popup.y - (controls_rect.y - 4.0)).abs() < 0.5,
+        "Submenu Y ({}) must align with Controls Y - 4.0 ({})",
+        ctrl_popup.y,
+        controls_rect.y - 4.0
+    );
+
+    // Move hover down to Menus & Overlays (must switch cleanly to Menus & Overlays).
+    tree.clear();
+    let root3 = tree.create_root().expect("root3");
+    tree.set_cursor_position(Point::new(
+        menus_rect.x + 20.0,
+        menus_rect.y + menus_rect.height * 0.5,
+    ));
+    build_menu(&mut tree, root3);
+    assert_eq!(tree.active_submenu(parent_tag), Some(101));
+    assert!(tree.find_node_by_name("AddCompositeControls").is_none());
+    assert!(tree.find_node_by_name("AddCompositeMenus").is_some());
+}
+
+#[test]
+fn test_rebuilding_open_submenu_does_not_stack_duplicate_cards() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let parent_tag = crate::declarative::types::hash_label("AddElementPopup");
+    tree.set_active_submenu(parent_tag, 101);
+    for _ in 0..3 {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.dropdown_menu_card_named("AddElementPopup", 0.0, 0.0, 200.0, |menu| {
+            let _ = menu.submenu_named("AddCompositeMenus", "Menus & Overlays", None, 101, |sub| {
+                let _ = sub.dropdown_item(2, "", "Dropdown Menu", None, true);
+            });
+        });
+    }
+    let menu_card_count = tree
+        .get(root)
+        .expect("root")
+        .children
+        .iter()
+        .filter(|&&cid| {
+            tree.get(cid)
+                .is_some_and(|n| n.name.as_deref() == Some("AddCompositeMenus"))
+        })
+        .count();
+    assert_eq!(menu_card_count, 1);
+}
+
+#[test]
 fn test_declarative_submenu_smart_placement_auto_flip_left() {
     let mut tree = UiTree::new();
     let root = tree.create_root().expect("Root node creation failed");

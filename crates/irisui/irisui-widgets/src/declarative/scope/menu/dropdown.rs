@@ -176,16 +176,16 @@ impl<'a> UiScope<'a> {
         }
         let (parent_rect, cur_y) = if let Some(parent_node) = self.tree.get(self.parent) {
             let p_rect = parent_node.computed_rect;
-            let mut y_offset = p_rect.y + 4.0;
-            for child_id in &parent_node.children {
-                if let Some(child) = self.tree.get(*child_id) {
-                    if child.role == WidgetRole::Separator {
-                        y_offset += 7.0;
-                    } else {
-                        y_offset += 24.0;
-                    }
-                }
-            }
+            let y_offset = parent_node
+                .children
+                .iter()
+                .filter_map(|&cid| self.tree.get(cid))
+                .fold(p_rect.y + 4.0, |acc, child| {
+                    acc + child.style.height.unwrap_or(match child.role {
+                        WidgetRole::Separator => 7.0,
+                        _ => 24.0,
+                    })
+                });
             (p_rect, y_offset)
         } else {
             (Rect::ZERO, 0.0)
