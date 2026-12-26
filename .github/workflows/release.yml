@@ -15,7 +15,7 @@ jobs:
   build-release:
     name: Build (${{ matrix.os_name }})
     runs-on: ${{ matrix.os }}
-    if: github.repository == 'AethelisDEV/aeon-engine'
+    if: github.repository == 'aethelisdev/aeon-engine'
 
     strategy:
       fail-fast: false
@@ -44,7 +44,14 @@ jobs:
       uses: actions/checkout@v4
 
     - name: Install Rust Toolchain (stable)
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: stable
+
+    - name: Cache Cargo Dependencies
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: "aeon-engine-release-${{ runner.os }}"
 
     - name: Install Linux System Dependencies
       if: runner.os == 'Linux'
@@ -62,38 +69,60 @@ jobs:
           libxcursor-dev
 
     - name: Build Engine & Launcher (Release Mode)
-      run: cargo build --release --workspace
+      run: cargo build --release --bin ae_editor_app --bin ae_launcher
 
     - name: Package Release Archive (Linux / macOS)
       if: runner.os != 'Windows'
       run: |
+        set -euo pipefail
         TAG_NAME="${{ github.ref_name }}"
         PKG_DIR="${{ matrix.artifact_name }}-${TAG_NAME}"
         mkdir -p "${PKG_DIR}"
-        cp target/release/ae_editor_app "${PKG_DIR}/" 2>/dev/null || true
-        cp target/release/ae_launcher "${PKG_DIR}/" 2>/dev/null || true
+        test -f target/release/ae_editor_app
+        test -f target/release/ae_launcher
+        cp target/release/ae_editor_app "${PKG_DIR}/"
+        cp target/release/ae_launcher "${PKG_DIR}/"
+        chmod +x "${PKG_DIR}/ae_editor_app" "${PKG_DIR}/ae_launcher"
+        cp LICENSE "${PKG_DIR}/LICENSE"
+        cp README.md "${PKG_DIR}/README.md"
         if [ "${{ matrix.archive_ext }}" = "tar.gz" ]; then
-          tar -czvf "${PKG_DIR}.tar.gz" "${PKG_DIR}"
-          echo "RELEASE_ARCHIVE=${PKG_DIR}.tar.gz" >> $GITHUB_ENV
+          ARCHIVE="${PKG_DIR}.tar.gz"
+          tar -czvf "${ARCHIVE}" "${PKG_DIR}"
+          sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
         else
-          zip -r "${PKG_DIR}.zip" "${PKG_DIR}"
-          echo "RELEASE_ARCHIVE=${PKG_DIR}.zip" >> $GITHUB_ENV
+          ARCHIVE="${PKG_DIR}.zip"
+          zip -r "${ARCHIVE}" "${PKG_DIR}"
+          shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
         fi
+        echo "RELEASE_ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
+        echo "RELEASE_CHECKSUM=${ARCHIVE}.sha256" >> "$GITHUB_ENV"
 
     - name: Package Release Archive (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
+        $ErrorActionPreference = 'Stop'
         $tag = "${{ github.ref_name }}"
         $pkgDir = "${{ matrix.artifact_name }}-$tag"
         New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
-        if (Test-Path "target\release\ae_editor_app.exe") { Copy-Item "target\release\ae_editor_app.exe" -Destination "$pkgDir\" }
-        if (Test-Path "target\release\ae_launcher.exe") { Copy-Item "target\release\ae_launcher.exe" -Destination "$pkgDir\" }
-        Compress-Archive -Path "$pkgDir\*" -DestinationPath "$pkgDir.zip" -Force
-        "RELEASE_ARCHIVE=$pkgDir.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+        if (-not (Test-Path "target\release\ae_editor_app.exe")) { throw "Missing ae_editor_app.exe" }
+        if (-not (Test-Path "target\release\ae_launcher.exe")) { throw "Missing ae_launcher.exe" }
+        Copy-Item "target\release\ae_editor_app.exe" -Destination "$pkgDir\"
+        Copy-Item "target\release\ae_launcher.exe" -Destination "$pkgDir\"
+        Copy-Item "LICENSE" -Destination "$pkgDir\LICENSE"
+        Copy-Item "README.md" -Destination "$pkgDir\README.md"
+        $archive = "$pkgDir.zip"
+        Compress-Archive -Path "$pkgDir\*" -DestinationPath $archive -Force
+        $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLower()
+        "$hash  $archive" | Out-File -FilePath "$archive.sha256" -Encoding ascii
+        "RELEASE_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "RELEASE_CHECKSUM=$archive.sha256" | Out-File -FilePath $env:GITHUB_ENV -Append
 
     - name: Upload to GitHub Release
       uses: softprops/action-gh-release@v2
       with:
-        files: ${{ env.RELEASE_ARCHIVE }}
+        files: |
+          ${{ env.RELEASE_ARCHIVE }}
+          ${{ env.RELEASE_CHECKSUM }}
+        prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
         generate_release_notes: true
