@@ -617,6 +617,7 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
         pz.transform().virtual_size,
         &mut TransformHandleCtx {
             world: ctx.world,
+            active_canvas: ae_uidesign::default_designer_canvas(ctx.world, ctx.selected),
             selected: ctx.selected,
             locked_entities: ctx.locked_entities,
             drag_state: ctx.drag_state,

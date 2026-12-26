@@ -37,6 +37,7 @@ pub use crate::ui::iris_bridge::ui_designer::tags::{
 /// Borrowed state needed to emit and commit transform-handle manipulations.
 pub(super) struct TransformHandleCtx<'a> {
     pub world: &'a ae_ecs::World,
+    pub active_canvas: Option<ae_ecs::Entity>,
     pub selected: &'a [ae_ecs::Entity],
     pub locked_entities: &'a BTreeSet<ae_ecs::Entity>,
     pub drag_state: &'a mut Option<UiDragState>,
@@ -669,13 +670,17 @@ fn emit_group_handles(
 
 fn unlocked_selected_elements(
     world: &ae_ecs::World,
+    active_canvas: Option<ae_ecs::Entity>,
     selected: &[ae_ecs::Entity],
     locked: &BTreeSet<ae_ecs::Entity>,
 ) -> Vec<(ae_ecs::Entity, UiElement)> {
     selected
         .iter()
         .copied()
-        .filter(|ent| !locked.contains(ent))
+        .filter(|ent| {
+            !locked.contains(ent)
+                && ae_uidesign::should_draw_in_designer_canvas(world, *ent, active_canvas)
+        })
         .filter_map(|ent| world.get_copied::<UiElement>(ent).ok().map(|el| (ent, el)))
         .collect()
 }
@@ -708,7 +713,12 @@ pub(super) fn emit_selection_transform_handles(
 ) {
     dispatch_selection_handles(
         pz,
-        &unlocked_selected_elements(ctx.world, ctx.selected, ctx.locked_entities),
+        &unlocked_selected_elements(
+            ctx.world,
+            ctx.active_canvas,
+            ctx.selected,
+            ctx.locked_entities,
+        ),
         UiRect::new(0.0, 0.0, virtual_size.width, virtual_size.height),
         ctx,
     );
