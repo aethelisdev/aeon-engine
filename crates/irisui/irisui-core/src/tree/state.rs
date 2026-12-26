@@ -431,6 +431,41 @@ impl UiTree {
         false
     }
 
+    /// Returns the currently active submenu tag branching from `parent_tag`, if any.
+    #[inline]
+    #[must_use]
+    pub fn active_submenu(&self, parent_tag: u64) -> Option<u64> {
+        self.active_submenus.get(&parent_tag).copied()
+    }
+
+    /// Removes any floating `DropdownPopup` root child carrying `stale_tag` so sibling submenus
+    /// cannot remain stacked during hover transitions.
+    pub fn remove_submenu_card(&mut self, stale_tag: u64) {
+        if stale_tag == 0 {
+            return;
+        }
+        let Some(root_id) = self.root() else {
+            return;
+        };
+        let stale_ids: Vec<crate::WidgetId> = self
+            .get(root_id)
+            .map(|root| {
+                root.children
+                    .iter()
+                    .copied()
+                    .filter(|&cid| {
+                        self.get(cid).is_some_and(|n| {
+                            n.role == crate::WidgetRole::DropdownPopup && n.tag == stale_tag
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for sid in stale_ids {
+            let _ = self.remove_subtree(sid);
+        }
+    }
+
     /// Returns whether the submenu identified by semantic `submenu_tag` branching from `parent_tag` is currently opened.
     #[inline]
     #[must_use]

@@ -97,9 +97,11 @@ impl<'a> UiScope<'a> {
             0
         };
 
-        let resp = self.render_dropdown_item_impl(tag, icon, &label_str, Some("▶"), true);
+        let prev_sub = self.tree.active_submenu(parent_tag);
+        let resp = self.render_dropdown_item_impl(tag, icon, &label_str, Some("▶"), true, false);
 
         let is_hovered = resp.hovered()
+            || resp.clicked()
             || self.tree.cursor_position().is_some_and(|c| {
                 self.tree
                     .get(resp.id)
@@ -107,6 +109,11 @@ impl<'a> UiScope<'a> {
             });
 
         if is_hovered {
+            if let Some(stale) = prev_sub
+                && stale != tag
+            {
+                self.tree.remove_submenu_card(stale);
+            }
             self.tree.set_active_submenu(parent_tag, tag);
         }
 

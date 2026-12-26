@@ -193,10 +193,30 @@ pub(crate) fn handle_mouse_move(tree: &mut UiTree, point: Point) -> DispatchResu
     tree.event_state.hovered = hit_id;
     if hit_id != prev_hovered {
         if let Some(old_id) = prev_hovered {
-            tree.mark_dirty(old_id, crate::dirty::DirtyFlags::PAINT);
+            let flags = if tree
+                .get(old_id)
+                .is_some_and(|n| n.role == WidgetRole::DropdownItem)
+            {
+                crate::dirty::DirtyFlags::PAINT
+                    | crate::dirty::DirtyFlags::LAYOUT
+                    | crate::dirty::DirtyFlags::CHILDREN
+            } else {
+                crate::dirty::DirtyFlags::PAINT
+            };
+            tree.mark_dirty(old_id, flags);
         }
         if let Some(new_id) = hit_id {
-            tree.mark_dirty(new_id, crate::dirty::DirtyFlags::PAINT);
+            let flags = if tree
+                .get(new_id)
+                .is_some_and(|n| n.role == WidgetRole::DropdownItem)
+            {
+                crate::dirty::DirtyFlags::PAINT
+                    | crate::dirty::DirtyFlags::LAYOUT
+                    | crate::dirty::DirtyFlags::CHILDREN
+            } else {
+                crate::dirty::DirtyFlags::PAINT
+            };
+            tree.mark_dirty(new_id, flags);
         }
     }
 

@@ -334,6 +334,40 @@ fn test_declarative_submenu_hover_and_smart_placement() {
 }
 
 #[test]
+fn test_switching_hovered_submenu_removes_previous_sibling_card() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let parent_tag = crate::declarative::types::hash_label("AddElementPopup");
+    tree.set_active_submenu(parent_tag, 100);
+    // Hover over Menus & Overlays (second submenu row: y = 32..52).
+    tree.event_state.last_pointer_pos = Some(Point::new(50.0, 40.0));
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.dropdown_menu_card_named("AddElementPopup", 0.0, 0.0, 200.0, |menu| {
+            let _ = menu.submenu_named("AddCompositeControls", "Controls", None, 100, |sub| {
+                let _ = sub.dropdown_item(1, "", "Color Picker", None, true);
+            });
+            let _ = menu.submenu_named("AddCompositeMenus", "Menus & Overlays", None, 101, |sub| {
+                let _ = sub.dropdown_item(2, "", "Dropdown Menu", None, true);
+            });
+        });
+    }
+    assert_eq!(tree.active_submenu(parent_tag), Some(101));
+    let open_cards: Vec<&str> = tree
+        .get(root)
+        .expect("root")
+        .children
+        .iter()
+        .filter_map(|&cid| {
+            let n = tree.get(cid)?;
+            (n.role == WidgetRole::DropdownPopup && n.name.as_deref() != Some("AddElementPopup"))
+                .then(|| n.name.as_deref().unwrap_or(""))
+        })
+        .collect();
+    assert_eq!(open_cards, vec!["AddCompositeMenus"]);
+}
+
+#[test]
 fn test_declarative_submenu_smart_placement_auto_flip_left() {
     let mut tree = UiTree::new();
     let root = tree.create_root().expect("Root node creation failed");

@@ -104,7 +104,7 @@ impl<'a> UiScope<'a> {
         } else {
             DropdownIcon::Text(icon)
         };
-        self.render_dropdown_item_impl(tag, icon_val, label, shortcut, enabled)
+        self.render_dropdown_item_impl(tag, icon_val, label, shortcut, enabled, true)
     }
 
     /// Emits an interactive item row inside an elevated dropdown menu card using a unified [`irisui_core::UiIcon`].
@@ -116,7 +116,7 @@ impl<'a> UiScope<'a> {
         shortcut: Option<&str>,
         enabled: bool,
     ) -> WidgetResponse {
-        self.render_dropdown_item_impl(tag.raw(), icon.into(), label, shortcut, enabled)
+        self.render_dropdown_item_impl(tag.raw(), icon.into(), label, shortcut, enabled, true)
     }
 
     /// Emits a [`irisui_core::UiIcon`]-backed dropdown item that autonomously closes all open popups when clicked.
@@ -148,7 +148,7 @@ impl<'a> UiScope<'a> {
         shortcut: Option<&str>,
         enabled: bool,
     ) -> WidgetResponse {
-        self.render_dropdown_item_impl(tag, icon.into(), label, shortcut, enabled)
+        self.render_dropdown_item_impl(tag, icon.into(), label, shortcut, enabled, true)
     }
 
     /// Internal shared rendering implementation for dropdown item rows.
@@ -159,6 +159,7 @@ impl<'a> UiScope<'a> {
         label: &str,
         shortcut: Option<&str>,
         enabled: bool,
+        close_sibling_submenu: bool,
     ) -> WidgetResponse {
         let node_id = self.tree.create_node();
         if let Some(node) = self.tree.get_mut(node_id) {
@@ -216,7 +217,7 @@ impl<'a> UiScope<'a> {
             hovered = true;
         }
 
-        if hovered && enabled {
+        if hovered && enabled && close_sibling_submenu {
             let parent_tag = if let Some(n) = self.tree.get(self.parent) {
                 if n.tag != 0 {
                     n.tag
@@ -227,6 +228,9 @@ impl<'a> UiScope<'a> {
             } else {
                 0
             };
+            if let Some(stale) = self.tree.active_submenu(parent_tag) {
+                self.tree.remove_submenu_card(stale);
+            }
             self.tree.close_submenu(parent_tag);
         }
 
