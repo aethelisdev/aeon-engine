@@ -170,17 +170,45 @@ fn render_mode_3d_card(scope: &mut UiScope<'_>, is_selected: bool) {
     );
 }
 
-/// Renders the primary "Create & Launch Project" button and status feedback label.
+/// Renders the right-aligned "Create & Launch Project" button and full-width status feedback label.
 fn render_create_button_section(scope: &mut UiScope<'_>, state: &LauncherUiState) {
-    scope.primary_button(
-        "CreateProjectButton",
-        PrimaryButtonConfig::new("Create & Launch Project")
-            .atlas_icon(ICON_PLUS)
-            .tag(TAG_CREATE_PROJECT)
-            .width(MODE_CARD_WIDTH)
-            .height(38.0)
-            .status_width(NEW_PROJECT_FORM_WIDTH)
-            .status_message(state.status_message.as_deref()),
+    let danger = scope.theme().danger;
+    scope.container_named(
+        "CreateProjectSection",
+        Style::new()
+            .flex_col()
+            .gap(10.0)
+            .width(NEW_PROJECT_FORM_WIDTH),
+        |section| {
+            section.container_named(
+                "CreateProjectActionRow",
+                Style::new()
+                    .flex_row()
+                    .justify_content(JustifyContent::FlexEnd)
+                    .width(NEW_PROJECT_FORM_WIDTH),
+                |row| {
+                    row.primary_button(
+                        "CreateProjectButton",
+                        PrimaryButtonConfig::new("Create & Launch Project")
+                            .atlas_icon(ICON_PLUS)
+                            .tag(TAG_CREATE_PROJECT)
+                            .width(MODE_CARD_WIDTH)
+                            .height(38.0),
+                    );
+                },
+            );
+
+            if let Some(ref status_text) = state.status_message {
+                section.label_styled_passive(
+                    "PrimaryButtonStatus",
+                    status_text,
+                    11.0,
+                    danger,
+                    TextAlign::Left,
+                    Style::new().width(NEW_PROJECT_FORM_WIDTH).height(18.0),
+                );
+            }
+        },
     );
 }
 

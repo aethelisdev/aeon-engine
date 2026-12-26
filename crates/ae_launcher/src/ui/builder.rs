@@ -236,5 +236,19 @@ mod tests {
             mode_2d_title.width >= 110.0,
             "2D Sprite Engine must have ample width: {mode_2d_title:?}"
         );
+        let mode_3d_card = tree
+            .iter()
+            .find(|(_, n)| n.name.as_deref() == Some("ModeCard3D"))
+            .map(|(_, n)| n.computed_rect)
+            .expect("ModeCard3D must exist");
+        let create_btn = tree
+            .iter()
+            .find(|(_, n)| n.name.as_deref() == Some("PrimaryButtonInteractive"))
+            .map(|(_, n)| n.computed_rect)
+            .expect("PrimaryButtonInteractive must exist");
+        assert!(
+            ((create_btn.x + create_btn.width) - (mode_3d_card.x + mode_3d_card.width)).abs() < 1.0,
+            "Create button right edge must align with ModeCard3D: create={create_btn:?}, card={mode_3d_card:?}"
+        );
     }
 }
