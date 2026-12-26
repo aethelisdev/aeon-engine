@@ -65,8 +65,10 @@ pub use nine_slice::{
     nine_slice_line_positions,
 };
 pub use outliner::{
-    UiOutlinerRow, collect_ui_outliner_rows, collect_ui_outliner_rows_filtered,
-    detect_ui_element_kind, matches_outliner_query,
+    UiOutlinerRow, collect_designer_canvas_elements, collect_ui_outliner_rows,
+    collect_ui_outliner_rows_filtered, default_designer_canvas, detect_ui_element_kind,
+    is_ui_element_effectively_visible, matches_outliner_query, owning_ui_canvas,
+    should_draw_in_designer_canvas,
 };
 pub use preview::{
     LIVE_PUSH_MAGIC, LIVE_PUSH_VERSION, LivePushTransport, LoopbackLivePushTransport,
