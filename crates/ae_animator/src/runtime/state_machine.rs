@@ -689,7 +689,11 @@ fn weighted_duration(
             sum_d += w * slot_duration(slot, overrides);
         }
     }
-    (sum_w > 1e-4).then(|| sum_d / sum_w)
+    if sum_w > 1e-4 {
+        Some(sum_d / sum_w)
+    } else {
+        None
+    }
 }
 
 /// Computes effective playback speed (`instance_speed * st.speed * speed_param`), returning `0.0`
