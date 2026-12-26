@@ -303,7 +303,64 @@ pub fn eval_projects_action(
         })
 }
 
-/// Formats the project detail description string with dimension tag, version, relative age, and path.
+/// Maximum display length for shortened project paths inside the subtitle row.
+const MAX_DISPLAY_PATH_CHARS: usize = 36;
+
+/// Shortens a filesystem path for compact single-line display by collapsing `home` to `~`
+/// and applying middle ellipsis while preserving the trailing project folder name.
+///
+/// Pure and deterministic for straightforward unit testing.
+#[must_use]
+pub fn shorten_path_for_display(path: &str, home: Option<&str>, max_chars: usize) -> String {
+    let display = if let Some(home_dir) = home.filter(|h| !h.is_empty()) {
+        let trimmed_home = home_dir.trim_end_matches(['/', '\\']);
+        if path == trimmed_home {
+            "~".to_string()
+        } else if let Some(rest) = path
+            .strip_prefix(trimmed_home)
+            .filter(|r| r.starts_with('/') || r.starts_with('\\'))
+        {
+            format!("~{rest}")
+        } else {
+            path.to_string()
+        }
+    } else {
+        path.to_string()
+    };
+
+    if max_chars == 0 || display.chars().count() <= max_chars {
+        return display;
+    }
+
+    let sep = if display.contains('\\') && !display.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    let tail = display.rsplit(sep).next().unwrap_or(&display);
+    let prefix = if display.starts_with('~') {
+        format!("~{sep}…{sep}")
+    } else {
+        format!("…{sep}")
+    };
+    let candidate = format!("{prefix}{tail}");
+    if candidate.chars().count() <= max_chars {
+        return candidate;
+    }
+
+    let keep_tail = max_chars.saturating_sub(1);
+    let tail_chars: String = display
+        .chars()
+        .rev()
+        .take(keep_tail)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("…{tail_chars}")
+}
+
+/// Formats the project detail description string with dimension tag, version, relative age, and shortened path.
 pub fn format_project_detail(project: &ProjectConfig, now_secs: u64) -> String {
     let mode_tag = if project.dimension_mode.eq_ignore_ascii_case("2D") {
         "2D Sprite"
@@ -316,7 +373,12 @@ pub fn format_project_detail(project: &ProjectConfig, now_secs: u64) -> String {
         project.engine_version.trim()
     };
     let age = format_relative_age(project.last_opened, now_secs);
-    format!("[{mode_tag}] • v{version} • {age} • {}", project.path)
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok();
+    let short_path =
+        shorten_path_for_display(&project.path, home.as_deref(), MAX_DISPLAY_PATH_CHARS);
+    format!("[{mode_tag}] • v{version} • {age} • {short_path}")
 }
 
 #[cfg(test)]
@@ -434,5 +496,39 @@ mod tests {
             );
             assert_eq!(action, Some(expected));
         }
+    }
+
+    #[test]
+    fn test_shorten_path_for_display_replaces_home_and_applies_ellipsis() {
+        assert_eq!(
+            shorten_path_for_display(
+                "/home/aethelis/I use arch btw/Aethelis",
+                Some("/home/aethelis"),
+                36
+            ),
+            "~/I use arch btw/Aethelis"
+        );
+        assert_eq!(
+            shorten_path_for_display(
+                "/home/aethelis/very/deep/nested/folder/Aethelis",
+                Some("/home/aethelis"),
+                24
+            ),
+            "~/…/Aethelis"
+        );
+        assert_eq!(
+            shorten_path_for_display("/home/aethelis_other/project", Some("/home/aethelis"), 36),
+            "/home/aethelis_other/project"
+        );
+        assert_eq!(
+            shorten_path_for_display(
+                "/opt/extremely/long/folder/name/SuperLongProjectDirectoryName",
+                None,
+                16
+            )
+            .chars()
+            .count(),
+            16
+        );
     }
 }

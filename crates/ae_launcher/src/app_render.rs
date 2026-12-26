@@ -8,6 +8,7 @@
 //! pointer hit target without mutating node styles.
 
 use irisui::core::color::Color;
+use irisui::core::geometry::Rect;
 use irisui::core::id::WidgetId;
 use irisui::core::tree::UiTree;
 use irisui::text::TextSection;
@@ -69,11 +70,15 @@ pub(crate) fn populate_commands_and_text<'a>(
         }
 
         if let Some(ref text) = node.text {
+            // Clip horizontally to the laid-out rect so long paths never bleed over sibling buttons,
+            // while adding 2px vertical margin so font ascenders/descenders are not shaved.
+            let text_clip = Rect::new(rect.x, rect.y - 2.0, rect.width, rect.height + 4.0);
             sections.push(
                 TextSection::new(text, rect)
                     .with_font_size(node.font_size, node.line_height.max(node.font_size * 1.2))
                     .with_color(node.text_color)
-                    .with_align(node.text_align),
+                    .with_align(node.text_align)
+                    .with_clip(Some(text_clip)),
             );
         }
     }
@@ -204,6 +209,20 @@ mod tests {
         assert!(
             remove_highlighted,
             "ProjectRemoveButton must emit translucent red hover quad"
+        );
+        let subtitle_clip = hover_sections
+            .iter()
+            .find(|s| s.text.contains("/nonexistent/alpha"))
+            .and_then(|s| s.clip_bounds)
+            .expect("CardSubtitle text section must carry horizontal clip bounds");
+        let reveal_rect = tree
+            .iter()
+            .find(|(_, n)| n.name.as_deref() == Some("ProjectRevealButton"))
+            .map(|(_, n)| n.computed_rect)
+            .expect("ProjectRevealButton must exist");
+        assert!(
+            subtitle_clip.x + subtitle_clip.width <= reveal_rect.x,
+            "subtitle clip ({subtitle_clip:?}) must end before ProjectRevealButton ({reveal_rect:?})"
         );
     }
 }

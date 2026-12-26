@@ -220,6 +220,7 @@ impl ActionCardExt for UiScope<'_> {
             .flex_row()
             .align_items(AlignItems::Center)
             .justify_content(JustifyContent::SpaceBetween)
+            .gap(16.0)
             .height(config.height)
             .padding_insets(Insets::new(0.0, 16.0, 0.0, 16.0))
             .background(theme.card_bg)
@@ -241,6 +242,7 @@ impl ActionCardExt for UiScope<'_> {
                         .flex_row()
                         .align_items(AlignItems::Center)
                         .flex_grow(1.0)
+                        .flex_shrink(1.0)
                         .gap(14.0),
                     |info| {
                         if let Some(uv) = config.atlas_icon {
@@ -249,7 +251,11 @@ impl ActionCardExt for UiScope<'_> {
 
                         info.container_named(
                             "CardTextGroup",
-                            Style::new().flex_col().gap(3.0).flex_grow(1.0),
+                            Style::new()
+                                .flex_col()
+                                .gap(3.0)
+                                .flex_grow(1.0)
+                                .flex_shrink(1.0),
                             |text_col| {
                                 text_col.container_named(
                                     "CardTitleRow",
