@@ -9,7 +9,7 @@
 
 use super::types::{
     HIERARCHY_TAG_FOLDOUT_BASE, HIERARCHY_TAG_ROW_BASE, HIERARCHY_TAG_SCROLLBAR_THUMB,
-    HIERARCHY_TAG_SCROLLBAR_TRACK, HIERARCHY_TAG_VIEWPORT, make_eye_tag,
+    HIERARCHY_TAG_SCROLLBAR_TRACK, HIERARCHY_TAG_VIEWPORT, HierarchyFilter, make_eye_tag,
 };
 use crate::ui::iris_bridge::icons::*;
 use crate::ui::types::EngineUiAction;
@@ -28,7 +28,24 @@ pub const HIERARCHY_ROW_STRIDE: f32 = HIERARCHY_ROW_HEIGHT + HIERARCHY_ROW_GAP;
 
 /// Swappable [`TreeDataSource`] adapter projecting an ECS [`ae_ecs::World`] scene graph
 /// into Iris UI's generic cached [`TreeModel`].
-pub struct SceneHierarchySource<'a>(pub &'a ae_ecs::World);
+pub struct SceneHierarchySource<'a> {
+    /// Active ECS world projected into the hierarchy tree.
+    pub world: &'a ae_ecs::World,
+    /// Domain filter (`All` / `Scene` / `Ui`).
+    pub filter: HierarchyFilter,
+}
+
+fn is_ui_entity(ent_ref: &ae_ecs::EntityRef<'_>) -> bool {
+    ent_ref.has::<ae_plugin_api::UiCanvas>() || ent_ref.has::<ae_plugin_api::UiElement>()
+}
+
+fn entity_matches_filter(filter: HierarchyFilter, ent_ref: &ae_ecs::EntityRef<'_>) -> bool {
+    match filter {
+        HierarchyFilter::All => true,
+        HierarchyFilter::Scene => !is_ui_entity(ent_ref),
+        HierarchyFilter::Ui => is_ui_entity(ent_ref),
+    }
+}
 
 impl TreeDataSource for SceneHierarchySource<'_> {
     type Id = ae_ecs::Entity;
@@ -42,23 +59,29 @@ impl TreeDataSource for SceneHierarchySource<'_> {
     }
 
     fn collect_nodes(&self, collector: &mut TreeNodeCollector<Self::Id>) {
-        collector.reserve(self.0.len() as usize);
-        for ent_ref in self.0.iter() {
-            if ent_ref.has::<ae_ui::PauseMenuUiTag>() {
+        collector.reserve(self.world.len() as usize);
+        for ent_ref in self.world.iter() {
+            if ent_ref.has::<ae_ui::PauseMenuUiTag>()
+                || !entity_matches_filter(self.filter, &ent_ref)
+            {
                 continue;
             }
             collector.push_node(
                 ent_ref.entity(),
-                ent_ref
-                    .get_copied::<ae_plugin_api::Parent>()
-                    .and_then(|p| self.0.contains(p.0).then_some(p.0)),
+                ent_ref.get_copied::<ae_plugin_api::Parent>().and_then(|p| {
+                    self.world
+                        .entity(p.0)
+                        .ok()
+                        .filter(|parent_ref| entity_matches_filter(self.filter, parent_ref))
+                        .map(|_| p.0)
+                }),
             );
         }
     }
 
     fn search_text(&self, id: Self::Id, out: &mut String) {
         if self
-            .0
+            .world
             .inspect::<ae_plugin_api::Name, _>(id, |name| out.push_str(&name.0))
             .is_err()
         {
@@ -262,12 +285,13 @@ pub fn build_hierarchy_rows(
     world: &ae_ecs::World,
     revision: u64,
     search_query: &str,
+    filter: HierarchyFilter,
     selected_entity: Option<ae_ecs::Entity>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) -> usize {
     scope
         .virtual_tree_retained(
-            &SceneHierarchySource(world),
+            &SceneHierarchySource { world, filter },
             revision,
             world.len() as usize,
             search_query,
@@ -438,7 +462,10 @@ mod tests {
             ae_plugin_api::Parent(child_1),
         ));
 
-        let src = SceneHierarchySource(&world);
+        let src = SceneHierarchySource {
+            world: &world,
+            filter: HierarchyFilter::All,
+        };
         let mut model = TreeModel::new();
 
         // 1. Fully expanded
@@ -461,6 +488,63 @@ mod tests {
         assert_eq!(model.rows()[0].depth, 0);
         assert_eq!(model.rows()[1].depth, 1);
         assert!(!model.rows()[1].is_expanded);
+    }
+
+    #[test]
+    fn test_hierarchy_filter_isolates_scene_and_ui_entities() {
+        let mut world = ae_ecs::World::new();
+        let cube = world.spawn((ae_plugin_api::Name("Cube".into()),));
+        let canvas = world.spawn((
+            ae_plugin_api::Name("HudCanvas".into()),
+            ae_plugin_api::UiCanvas::default(),
+        ));
+        let btn = world.spawn((
+            ae_plugin_api::Name("StartBtn".into()),
+            ae_plugin_api::Parent(canvas),
+            ae_plugin_api::UiElement::default(),
+            ae_plugin_api::UiButton::default(),
+        ));
+        let state = TreeState::expanded_by_default();
+        let mut model = TreeModel::new();
+
+        model.sync(
+            &SceneHierarchySource {
+                world: &world,
+                filter: HierarchyFilter::All,
+            },
+            &state,
+            1,
+            3,
+            "",
+        );
+        assert_eq!(model.visible_count(), 3);
+
+        model.sync(
+            &SceneHierarchySource {
+                world: &world,
+                filter: HierarchyFilter::Scene,
+            },
+            &state,
+            2,
+            3,
+            "",
+        );
+        assert_eq!(model.visible_count(), 1);
+        assert_eq!(model.rows()[0].id, cube);
+
+        model.sync(
+            &SceneHierarchySource {
+                world: &world,
+                filter: HierarchyFilter::Ui,
+            },
+            &state,
+            3,
+            3,
+            "",
+        );
+        assert_eq!(model.visible_count(), 2);
+        assert_eq!(model.rows()[0].id, canvas);
+        assert_eq!(model.rows()[1].id, btn);
     }
 
     #[test]
@@ -492,7 +576,15 @@ mod tests {
 
         let total = {
             let mut scope = UiScope::new(&mut tree, root);
-            build_hierarchy_rows(&mut scope, &world, 1, "", None, &mut bus)
+            build_hierarchy_rows(
+                &mut scope,
+                &world,
+                1,
+                "",
+                HierarchyFilter::All,
+                None,
+                &mut bus,
+            )
         };
         assert_eq!(total, 4);
 
@@ -539,7 +631,15 @@ mod tests {
 
         let total = {
             let mut scope = UiScope::new(&mut tree, root);
-            build_hierarchy_rows(&mut scope, &world, 1, "", None, &mut bus)
+            build_hierarchy_rows(
+                &mut scope,
+                &world,
+                1,
+                "",
+                HierarchyFilter::All,
+                None,
+                &mut bus,
+            )
         };
         assert_eq!(total, 3);
 

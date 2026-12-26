@@ -8,7 +8,7 @@
 
 use super::types::{
     HIERARCHY_TAG_ADD_BUTTON, HIERARCHY_TAG_DELETE_BUTTON, HIERARCHY_TAG_SEARCH_CLEAR,
-    HIERARCHY_TAG_SEARCH_INPUT,
+    HIERARCHY_TAG_SEARCH_INPUT, HierarchyFilter,
 };
 use crate::ui::iris_bridge::icons::ICON_PLUS;
 use crate::ui::types::EngineUiAction;
@@ -68,10 +68,11 @@ fn hierarchy_delete_button_style(has_selection: bool) -> Style {
 }
 
 /// Builds the declarative Scene Hierarchy header toolbar containing search bar,
-/// Add entity menu trigger, and Delete selected entity button.
+/// Add entity menu trigger, Delete selected entity button, and `All`/`3D`/`UI` filter strip.
 pub fn build_hierarchy_header(
     scope: &mut UiScope<'_>,
     search_input: &mut TextInputState,
+    filter: &mut HierarchyFilter,
     selected_entity: Option<ae_ecs::Entity>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
@@ -128,6 +129,78 @@ pub fn build_hierarchy_header(
             });
         },
     );
+    build_hierarchy_filter_bar(scope, filter);
+}
+
+#[must_use]
+fn hierarchy_filter_chip_style(active: bool) -> Style {
+    Style::new()
+        .height(20.0)
+        .flex_grow(1.0)
+        .align_items(AlignItems::Center)
+        .justify_content(JustifyContent::Center)
+        .border_radius(3.0)
+        .background(if active {
+            Color::rgba(0.0, 0.35, 0.50, 0.90)
+        } else {
+            Color::rgba(0.11, 0.125, 0.16, 0.85)
+        })
+        .border(
+            1.0,
+            if active {
+                Color::rgba(0.0, 0.85, 1.0, 0.85)
+            } else {
+                Color::rgba(0.24, 0.27, 0.34, 0.55)
+            },
+        )
+        .hover_background(Color::rgba(0.18, 0.22, 0.30, 0.95))
+}
+
+fn build_hierarchy_filter_bar(scope: &mut UiScope<'_>, filter: &mut HierarchyFilter) {
+    scope.container_named(
+        "HierarchyFilterBar",
+        Style::new()
+            .flex_row()
+            .align_items(AlignItems::Center)
+            .gap(4.0)
+            .padding_insets(Insets::new(0.0, 6.0, 4.0, 6.0)),
+        |row| {
+            for mode in HierarchyFilter::ALL {
+                emit_hierarchy_filter_chip(row, mode, filter);
+            }
+        },
+    );
+}
+
+fn emit_hierarchy_filter_chip(
+    row: &mut UiScope<'_>,
+    mode: HierarchyFilter,
+    filter: &mut HierarchyFilter,
+) {
+    row.container_tagged(
+        "HierarchyFilterChip",
+        hierarchy_filter_chip_style(*filter == mode),
+        WidgetRole::Button,
+        mode.tag().raw(),
+        |chip| {
+            chip.label_styled_passive(
+                "HierarchyFilterLabel",
+                mode.label(),
+                10.5,
+                if *filter == mode {
+                    Color::rgba(0.88, 0.98, 1.0, 1.0)
+                } else {
+                    Color::rgba(0.70, 0.74, 0.82, 0.92)
+                },
+                TextAlign::Center,
+                Style::new(),
+            );
+        },
+    )
+    .response
+    .on_click(|| {
+        *filter = mode;
+    });
 }
 
 fn render_delete_icon(del_btn: &mut UiScope<'_>, has_selection: bool) {

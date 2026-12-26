@@ -18,13 +18,14 @@ fn test_hierarchy_add_button_toggle_actions() {
     let mut tree = UiTree::new();
     let root_id = tree.create_root().expect("Root node must be created");
     let mut search_input = TextInputState::default();
+    let mut filter = super::types::HierarchyFilter::All;
     let mut bus = ActionBus::new();
 
     // 1. Clicking '+' activates HIERARCHY_TAG_ADD_BUTTON in UiTree SSOT
     tree.event_state.frame_clicked_tag = Some(HIERARCHY_TAG_ADD_BUTTON.raw());
     {
         let mut scope = UiScope::new(&mut tree, root_id);
-        build_hierarchy_header(&mut scope, &mut search_input, None, &mut bus);
+        build_hierarchy_header(&mut scope, &mut search_input, &mut filter, None, &mut bus);
     }
     assert!(tree.is_popup_tag_active(HIERARCHY_TAG_ADD_BUTTON.raw()));
 
@@ -32,7 +33,7 @@ fn test_hierarchy_add_button_toggle_actions() {
     tree.event_state.frame_clicked_tag = Some(HIERARCHY_TAG_ADD_BUTTON.raw());
     {
         let mut scope = UiScope::new(&mut tree, root_id);
-        build_hierarchy_header(&mut scope, &mut search_input, None, &mut bus);
+        build_hierarchy_header(&mut scope, &mut search_input, &mut filter, None, &mut bus);
     }
     assert!(!tree.is_popup_tag_active(HIERARCHY_TAG_ADD_BUTTON.raw()));
 }

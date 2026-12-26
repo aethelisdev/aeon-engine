@@ -97,6 +97,43 @@ pub const fn make_foldout_tag(row_idx: usize) -> u64 {
     HIERARCHY_TAG_FOLDOUT_BASE.indexed(row_idx as u64).raw()
 }
 
+/// Domain filter controlling which entities are listed in the Scene Hierarchy tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum HierarchyFilter {
+    /// Displays both scene (`3D`/`2D`) and UI (`UiCanvas`/`UiElement`) entities.
+    #[default]
+    All,
+    /// Displays non-UI scene entities only.
+    Scene,
+    /// Displays `UiCanvas` and `UiElement` entities only.
+    Ui,
+}
+
+impl HierarchyFilter {
+    /// Ordered filter chips shown in the Hierarchy filter strip.
+    pub const ALL: [Self; 3] = [Self::All, Self::Scene, Self::Ui];
+
+    /// Short display label rendered on the filter chip.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Scene => "3D",
+            Self::Ui => "UI",
+        }
+    }
+
+    /// Deterministic [`UiTag`] identifying this filter chip.
+    #[must_use]
+    pub const fn tag(self) -> UiTag {
+        match self {
+            Self::All => UiTag::from_str("ae.hierarchy.filter.all"),
+            Self::Scene => UiTag::from_str("ae.hierarchy.filter.scene"),
+            Self::Ui => UiTag::from_str("ae.hierarchy.filter.ui"),
+        }
+    }
+}
+
 /// Persistent UI state owned by the Scene Hierarchy panel.
 ///
 /// Popup visibility, expansion state, selection, and flattened DFS row caches are all
@@ -105,6 +142,8 @@ pub const fn make_foldout_tag(row_idx: usize) -> u64 {
 pub struct HierarchyPanelState {
     /// Search input text state managing filter buffer, cursor, and selection.
     pub search_input: TextInputState,
+    /// Active domain filter (`All` / `3D` / `UI`).
+    pub filter: HierarchyFilter,
 }
 
 /// Semantic alias for [`HierarchyPanelState`].

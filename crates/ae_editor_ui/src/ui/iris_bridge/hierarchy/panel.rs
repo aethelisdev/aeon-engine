@@ -91,13 +91,20 @@ pub fn build_hierarchy_panel(
     state: &mut HierarchyPanelState,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    build_hierarchy_header(scope, &mut state.search_input, selected_entity, action_bus);
+    build_hierarchy_header(
+        scope,
+        &mut state.search_input,
+        &mut state.filter,
+        selected_entity,
+        action_bus,
+    );
     build_hierarchy_footer(
         build_hierarchy_rows(
             scope,
             world,
-            revision,
+            revision ^ (state.filter as u64).wrapping_mul(0x517C_C1B7_2722_0A95),
             state.search_input.text(),
+            state.filter,
             selected_entity,
             action_bus,
         ),
