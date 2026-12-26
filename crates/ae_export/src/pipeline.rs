@@ -52,7 +52,7 @@ pub enum ExportPipelineEvent {
     /// Incremental progress update.
     Progress(ExportProgress),
     /// Pipeline completed successfully with final bundle summary.
-    Finished(ExportOutcome),
+    Finished(Box<ExportOutcome>),
     /// Pipeline failed with a descriptive error message.
     Error(String),
 }
@@ -322,7 +322,7 @@ pub fn spawn_export_pipeline_cancellable(
         });
         match result {
             Ok(outcome) => {
-                let _ = tx.send(ExportPipelineEvent::Finished(outcome));
+                let _ = tx.send(ExportPipelineEvent::Finished(Box::new(outcome)));
             }
             Err(err) => {
                 let _ = tx.send(ExportPipelineEvent::Error(err.to_string()));

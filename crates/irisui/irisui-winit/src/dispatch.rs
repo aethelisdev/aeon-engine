@@ -226,13 +226,21 @@ mod tests {
         node.interactive = true;
         node.computed_rect = Rect::new(50.0, 50.0, 100.0, 30.0);
 
-        // Move over button
+        // First move entering button requests a redraw for the hover transition.
         let move_ev = WindowEvent::CursorMoved {
             device_id: DeviceId::dummy(),
             position: PhysicalPosition::new(60.0, 60.0),
         };
         let res = dispatch_winit_event(&mut tree, &mut state, &move_ev);
-        assert!(!res.needs_redraw);
+        assert!(res.needs_redraw);
+
+        // Moving within the same button before the hover delay does not request another redraw.
+        let same_ev = WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: PhysicalPosition::new(65.0, 60.0),
+        };
+        let res_same = dispatch_winit_event(&mut tree, &mut state, &same_ev);
+        assert!(!res_same.needs_redraw);
 
         // Fast forward time past 400ms delay threshold and poll timers
         let target_time = std::time::Instant::now() + std::time::Duration::from_millis(450);

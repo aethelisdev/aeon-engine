@@ -136,54 +136,6 @@ fn parse_paren_quad(raw: &str) -> Option<[f32; 4]> {
     (count == 4).then_some(vals)
 }
 
-#[cfg(test)]
-mod roundtrip_tests {
-    use super::*;
-
-    #[test]
-    fn style_decl_value_round_trips_color_padding_font_and_rejects_malformed() {
-        assert_eq!(
-            parse_style_decl_value_for_property(
-                "(0.25,0.50,0.75,1.00)",
-                UiStyleProperty::BackgroundColor
-            ),
-            Some(UiStyleDeclValue::Literal(UiTokenValue::Color([
-                0.25, 0.5, 0.75, 1.0
-            ])))
-        );
-        assert_eq!(
-            parse_style_decl_value_for_property("(4,8,12,16)", UiStyleProperty::Padding),
-            Some(UiStyleDeclValue::Padding(ae_plugin_api::UiPadding {
-                left: 4.0,
-                top: 8.0,
-                right: 12.0,
-                bottom: 16.0,
-            }))
-        );
-        assert_eq!(
-            parse_style_decl_value_for_property("font:2a", UiStyleProperty::FontId),
-            Some(UiStyleDeclValue::FontId(0x2a))
-        );
-        assert_eq!(
-            parse_style_decl_value_for_property("$color.accent", UiStyleProperty::BackgroundColor),
-            Some(UiStyleDeclValue::TokenRef("color.accent".to_owned()))
-        );
-        // Negative / malformed inputs
-        assert_eq!(
-            parse_style_decl_value_for_property("font:zzz", UiStyleProperty::FontId),
-            None
-        );
-        assert_eq!(
-            parse_style_decl_value_for_property("$", UiStyleProperty::BackgroundColor),
-            None
-        );
-        assert!(matches!(
-            parse_style_decl_value_for_property("(1,2,3)", UiStyleProperty::BackgroundColor),
-            Some(UiStyleDeclValue::Literal(UiTokenValue::Text(_)))
-        ));
-    }
-}
-
 /// Parses a user-entered token literal (`#RRGGBB`, `#RRGGBBAA`, `true`/`false`, finite float,
 /// or fallback text). Returns `None` for empty strings or invalid hex tokens.
 #[must_use]
@@ -784,5 +736,53 @@ fn token_float(theme: &UiThemeAsset, key: &str) -> Option<f32> {
     match theme.get_token(key) {
         Some(UiTokenValue::Float(v)) if v.is_finite() => Some(*v),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod roundtrip_tests {
+    use super::*;
+
+    #[test]
+    fn style_decl_value_round_trips_color_padding_font_and_rejects_malformed() {
+        assert_eq!(
+            parse_style_decl_value_for_property(
+                "(0.25,0.50,0.75,1.00)",
+                UiStyleProperty::BackgroundColor
+            ),
+            Some(UiStyleDeclValue::Literal(UiTokenValue::Color([
+                0.25, 0.5, 0.75, 1.0
+            ])))
+        );
+        assert_eq!(
+            parse_style_decl_value_for_property("(4,8,12,16)", UiStyleProperty::Padding),
+            Some(UiStyleDeclValue::Padding(ae_plugin_api::UiPadding {
+                left: 4.0,
+                top: 8.0,
+                right: 12.0,
+                bottom: 16.0,
+            }))
+        );
+        assert_eq!(
+            parse_style_decl_value_for_property("font:2a", UiStyleProperty::FontId),
+            Some(UiStyleDeclValue::FontId(0x2a))
+        );
+        assert_eq!(
+            parse_style_decl_value_for_property("$color.accent", UiStyleProperty::BackgroundColor),
+            Some(UiStyleDeclValue::TokenRef("color.accent".to_owned()))
+        );
+        // Negative / malformed inputs
+        assert_eq!(
+            parse_style_decl_value_for_property("font:zzz", UiStyleProperty::FontId),
+            None
+        );
+        assert_eq!(
+            parse_style_decl_value_for_property("$", UiStyleProperty::BackgroundColor),
+            None
+        );
+        assert!(matches!(
+            parse_style_decl_value_for_property("(1,2,3)", UiStyleProperty::BackgroundColor),
+            Some(UiStyleDeclValue::Literal(UiTokenValue::Text(_)))
+        ));
     }
 }

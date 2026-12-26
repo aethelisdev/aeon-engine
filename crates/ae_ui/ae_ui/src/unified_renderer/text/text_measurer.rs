@@ -74,6 +74,14 @@ pub fn load_fonts_from_dir(db: &mut fontdb::Database, dir: &std::path::Path) -> 
 pub(crate) fn create_bundled_font_system() -> FontSystem {
     let mut db = fontdb::Database::new();
     db.load_font_source(fontdb::Source::Binary(Arc::new(BUNDLED_SANS_FONT)));
+    let family = db
+        .faces()
+        .next()
+        .and_then(|f| f.families.first())
+        .map(|(name, _)| name.clone());
+    if let Some(family) = family {
+        db.set_sans_serif_family(family);
+    }
     FontSystem::new_with_locale_and_db("en-US".to_string(), db)
 }
 
@@ -478,6 +486,38 @@ mod tests {
         let not_a_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         assert_eq!(load_fonts_from_dir(&mut db, &not_a_dir), 0);
         assert_eq!(db.faces().count(), bundled_faces);
+    }
+
+    #[test]
+    fn bundled_font_system_pins_sans_serif_family_against_os_fonts() {
+        let mut fs = create_bundled_font_system();
+        let bundled_family = fs
+            .db()
+            .faces()
+            .next()
+            .and_then(|f| f.families.first())
+            .map(|(name, _)| name.clone())
+            .expect("bundled font must declare a family name");
+        assert_eq!(
+            fs.db().family_name(&Family::SansSerif),
+            bundled_family.as_str()
+        );
+        // Appending a fake system font named "Arial" (matching Windows default) must not shadow it.
+        fs.db_mut().push_face_info(fontdb::FaceInfo {
+            id: fontdb::ID::dummy(),
+            source: fontdb::Source::Binary(Arc::new(BUNDLED_SANS_FONT)),
+            index: 0,
+            families: vec![("Arial".to_string(), fontdb::Language::English_UnitedStates)],
+            post_script_name: "Arial".to_string(),
+            style: fontdb::Style::Normal,
+            weight: fontdb::Weight::NORMAL,
+            stretch: fontdb::Stretch::Normal,
+            monospaced: false,
+        });
+        assert_eq!(
+            fs.db().family_name(&Family::SansSerif),
+            bundled_family.as_str()
+        );
     }
 
     #[test]

@@ -118,12 +118,12 @@ fn payload_to_viewport_drop_action(
     is_2d_mode: bool,
 ) -> Option<EngineUiAction> {
     match payload.category {
-        AssetCategory::Models3D => Some(payload.model_handle.map_or_else(
-            || EngineUiAction::SpawnModelPathAt(payload.path, world_pos),
+        AssetCategory::Models3D => Some(payload.model_handle.map_or(
+            EngineUiAction::SpawnModelPathAt(payload.path, world_pos),
             |handle| EngineUiAction::SpawnModelAt(handle, world_pos),
         )),
-        AssetCategory::Textures2D => Some(payload.texture_handle.map_or_else(
-            || EngineUiAction::SpawnSpritePathAt(payload.path, world_pos),
+        AssetCategory::Textures2D => Some(payload.texture_handle.map_or(
+            EngineUiAction::SpawnSpritePathAt(payload.path, world_pos),
             |handle| EngineUiAction::SpawnSpriteAt(handle, world_pos),
         )),
         AssetCategory::Scenes => {
