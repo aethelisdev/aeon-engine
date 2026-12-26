@@ -93,7 +93,12 @@ impl UiLayoutResolver {
         _mouse_clicked: bool,
     ) -> Vec<UiDrawCommand> {
         Self::resolve_draw_commands_with_standalone_texts(
-            world, screen_w, screen_h, mouse_pos, true,
+            world,
+            screen_w,
+            screen_h,
+            mouse_pos,
+            true,
+            |_| true,
         )
     }
 
@@ -107,7 +112,33 @@ impl UiLayoutResolver {
         mouse_pos: Option<[f32; 2]>,
     ) -> Vec<UiDrawCommand> {
         Self::resolve_draw_commands_with_standalone_texts(
-            world, screen_w, screen_h, mouse_pos, false,
+            world,
+            screen_w,
+            screen_h,
+            mouse_pos,
+            false,
+            |_| true,
+        )
+    }
+
+    /// Resolves active UI primitives filtered by `predicate` (e.g. ancestor visibility and active
+    /// `UiCanvas` isolation in the UI Designer) and sorted ascending by `z_index`.
+    #[must_use]
+    pub fn resolve_draw_commands_filtered(
+        world: &World,
+        screen_w: f32,
+        screen_h: f32,
+        mouse_pos: Option<[f32; 2]>,
+        include_standalone_texts: bool,
+        predicate: impl Fn(ae_ecs::Entity) -> bool,
+    ) -> Vec<UiDrawCommand> {
+        Self::resolve_draw_commands_with_standalone_texts(
+            world,
+            screen_w,
+            screen_h,
+            mouse_pos,
+            include_standalone_texts,
+            predicate,
         )
     }
 
@@ -117,29 +148,46 @@ impl UiLayoutResolver {
         screen_h: f32,
         mouse_pos: Option<[f32; 2]>,
         include_standalone_texts: bool,
+        predicate: impl Fn(ae_ecs::Entity) -> bool,
     ) -> Vec<UiDrawCommand> {
         if !screen_w.is_finite() || !screen_h.is_finite() || screen_w <= 0.0 || screen_h <= 0.0 {
             return Vec::new();
         }
 
         let mut commands = Vec::new();
-        Self::emit_panels(world, screen_w, screen_h, &mut commands);
-        Self::emit_buttons(world, screen_w, screen_h, mouse_pos, &mut commands);
-        Self::emit_progress_bars(world, screen_w, screen_h, &mut commands);
-        Self::emit_sliders(world, screen_w, screen_h, &mut commands);
-        Self::emit_checkboxes(world, screen_w, screen_h, &mut commands);
+        Self::emit_panels(world, screen_w, screen_h, &predicate, &mut commands);
+        Self::emit_buttons(
+            world,
+            screen_w,
+            screen_h,
+            mouse_pos,
+            &predicate,
+            &mut commands,
+        );
+        Self::emit_progress_bars(world, screen_w, screen_h, &predicate, &mut commands);
+        Self::emit_sliders(world, screen_w, screen_h, &predicate, &mut commands);
+        Self::emit_checkboxes(world, screen_w, screen_h, &predicate, &mut commands);
         if include_standalone_texts {
-            Self::emit_texts(world, screen_w, screen_h, &mut commands);
+            Self::emit_texts(world, screen_w, screen_h, &predicate, &mut commands);
         }
-        Self::emit_images(world, screen_w, screen_h, &mut commands);
-        Self::emit_text_inputs(world, screen_w, screen_h, &mut commands);
+        Self::emit_images(world, screen_w, screen_h, &predicate, &mut commands);
+        Self::emit_text_inputs(world, screen_w, screen_h, &predicate, &mut commands);
         commands.sort_by_key(UiDrawCommand::z_index);
         commands
     }
 
-    fn emit_panels(world: &World, screen_w: f32, screen_h: f32, out: &mut Vec<UiDrawCommand>) {
-        for (elem, panel) in world.query::<(&UiElement, &UiPanel)>().iter() {
-            if !elem.visible {
+    fn emit_panels(
+        world: &World,
+        screen_w: f32,
+        screen_h: f32,
+        predicate: &dyn Fn(ae_ecs::Entity) -> bool,
+        out: &mut Vec<UiDrawCommand>,
+    ) {
+        for (ent, elem, panel) in world
+            .query::<(ae_ecs::Entity, &UiElement, &UiPanel)>()
+            .iter()
+        {
+            if !elem.visible || !predicate(ent) {
                 continue;
             }
             out.push(UiDrawCommand::Rect {
@@ -158,10 +206,14 @@ impl UiLayoutResolver {
         screen_w: f32,
         screen_h: f32,
         mouse_pos: Option<[f32; 2]>,
+        predicate: &dyn Fn(ae_ecs::Entity) -> bool,
         out: &mut Vec<UiDrawCommand>,
     ) {
-        for (elem, btn) in world.query::<(&UiElement, &UiButton)>().iter() {
-            if !elem.visible {
+        for (ent, elem, btn) in world
+            .query::<(ae_ecs::Entity, &UiElement, &UiButton)>()
+            .iter()
+        {
+            if !elem.visible || !predicate(ent) {
                 continue;
             }
             let rect = elem.compute_rect(screen_w, screen_h);
@@ -201,10 +253,14 @@ impl UiLayoutResolver {
         world: &World,
         screen_w: f32,
         screen_h: f32,
+        predicate: &dyn Fn(ae_ecs::Entity) -> bool,
         out: &mut Vec<UiDrawCommand>,
     ) {
-        for (elem, bar) in world.query::<(&UiElement, &UiProgressBar)>().iter() {
-            if !elem.visible {
+        for (ent, elem, bar) in world
+            .query::<(ae_ecs::Entity, &UiElement, &UiProgressBar)>()
+            .iter()
+        {
+            if !elem.visible || !predicate(ent) {
                 continue;
             }
             let rect = elem.compute_rect(screen_w, screen_h);
@@ -231,9 +287,18 @@ impl UiLayoutResolver {
         }
     }
 
-    fn emit_sliders(world: &World, screen_w: f32, screen_h: f32, out: &mut Vec<UiDrawCommand>) {
-        for (elem, slider) in world.query::<(&UiElement, &UiSlider)>().iter() {
-            if !elem.visible {
+    fn emit_sliders(
+        world: &World,
+        screen_w: f32,
+        screen_h: f32,
+        predicate: &dyn Fn(ae_ecs::Entity) -> bool,
+        out: &mut Vec<UiDrawCommand>,
+    ) {
+        for (ent, elem, slider) in world
+            .query::<(ae_ecs::Entity, &UiElement, &UiSlider)>()
+            .iter()
+        {
+            if !elem.visible || !predicate(ent) {
                 continue;
             }
             let rect = elem.compute_rect(screen_w, screen_h);
@@ -272,9 +337,18 @@ impl UiLayoutResolver {
         }
     }
 
-    fn emit_checkboxes(world: &World, screen_w: f32, screen_h: f32, out: &mut Vec<UiDrawCommand>) {
-        for (elem, chk) in world.query::<(&UiElement, &UiCheckbox)>().iter() {
-            if !elem.visible {
+    fn emit_checkboxes(
+        world: &World,
+        screen_w: f32,
+        screen_h: f32,
+        predicate: &dyn Fn(ae_ecs::Entity) -> bool,
+        out: &mut Vec<UiDrawCommand>,
+    ) {
+        for (ent, elem, chk) in world
+            .query::<(ae_ecs::Entity, &UiElement, &UiCheckbox)>()
+            .iter()
+        {
+            if !elem.visible || !predicate(ent) {
                 continue;
             }
             let rect = elem.compute_rect(screen_w, screen_h);
@@ -313,9 +387,18 @@ impl UiLayoutResolver {
         }
     }
 
-    fn emit_texts(world: &World, screen_w: f32, screen_h: f32, out: &mut Vec<UiDrawCommand>) {
-        for (elem, text) in world.query::<(&UiElement, &UiText)>().iter() {
-            if !elem.visible {
+    fn emit_texts(
+        world: &World,
+        screen_w: f32,
+        screen_h: f32,
+        predicate: &dyn Fn(ae_ecs::Entity) -> bool,
+        out: &mut Vec<UiDrawCommand>,
+    ) {
+        for (ent, elem, text) in world
+            .query::<(ae_ecs::Entity, &UiElement, &UiText)>()
+            .iter()
+        {
+            if !elem.visible || !predicate(ent) {
                 continue;
             }
             let rect = elem.compute_rect(screen_w, screen_h);
@@ -339,9 +422,18 @@ impl UiLayoutResolver {
         }
     }
 
-    fn emit_images(world: &World, screen_w: f32, screen_h: f32, out: &mut Vec<UiDrawCommand>) {
-        for (elem, img) in world.query::<(&UiElement, &UiImage)>().iter() {
-            if !elem.visible {
+    fn emit_images(
+        world: &World,
+        screen_w: f32,
+        screen_h: f32,
+        predicate: &dyn Fn(ae_ecs::Entity) -> bool,
+        out: &mut Vec<UiDrawCommand>,
+    ) {
+        for (ent, elem, img) in world
+            .query::<(ae_ecs::Entity, &UiElement, &UiImage)>()
+            .iter()
+        {
+            if !elem.visible || !predicate(ent) {
                 continue;
             }
             out.push(UiDrawCommand::Image {
@@ -354,9 +446,18 @@ impl UiLayoutResolver {
         }
     }
 
-    fn emit_text_inputs(world: &World, screen_w: f32, screen_h: f32, out: &mut Vec<UiDrawCommand>) {
-        for (elem, input) in world.query::<(&UiElement, &UiTextInput)>().iter() {
-            if !elem.visible {
+    fn emit_text_inputs(
+        world: &World,
+        screen_w: f32,
+        screen_h: f32,
+        predicate: &dyn Fn(ae_ecs::Entity) -> bool,
+        out: &mut Vec<UiDrawCommand>,
+    ) {
+        for (ent, elem, input) in world
+            .query::<(ae_ecs::Entity, &UiElement, &UiTextInput)>()
+            .iter()
+        {
+            if !elem.visible || !predicate(ent) {
                 continue;
             }
             let rect = elem.compute_rect(screen_w, screen_h);
