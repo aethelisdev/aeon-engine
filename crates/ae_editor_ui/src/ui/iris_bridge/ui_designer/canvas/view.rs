@@ -455,13 +455,17 @@ fn emit_single_mock_text(
     );
 }
 
-fn emit_standalone_mock_texts(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'_>) {
+fn emit_standalone_mock_texts(
+    pz: &mut PanZoomScope<'_, '_>,
+    active_canvas: Option<ae_ecs::Entity>,
+    ctx: &DragEmitCtx<'_>,
+) {
     for (ent, elem, text) in ctx
         .world
         .query::<(ae_ecs::Entity, &UiElement, &UiText)>()
         .iter()
     {
-        if elem.visible {
+        if ae_uidesign::should_draw_in_designer_canvas(ctx.world, ent, active_canvas) {
             emit_single_mock_text(pz, ent, elem, text, ctx);
         }
     }
@@ -560,27 +564,34 @@ fn emit_single_element_box(
     });
 }
 
-fn emit_canvas_draw_commands(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'_>) {
+fn emit_canvas_draw_commands(
+    pz: &mut PanZoomScope<'_, '_>,
+    active_canvas: Option<ae_ecs::Entity>,
+    ctx: &DragEmitCtx<'_>,
+) {
     if ctx.mock_vm.enabled {
-        for cmd in UiLayoutResolver::resolve_non_text_entity_draw_commands(
+        for cmd in UiLayoutResolver::resolve_draw_commands_filtered(
             ctx.world,
             pz.transform().virtual_size.width,
             pz.transform().virtual_size.height,
             pz.pointer_virtual_pos().map(|p| [p.x, p.y]),
+            false,
+            |ent| ae_uidesign::should_draw_in_designer_canvas(ctx.world, ent, active_canvas),
         )
         .iter()
         {
             emit_draw_command_with_mock(pz, cmd, ctx.mock_vm);
         }
-        emit_standalone_mock_texts(pz, ctx);
+        emit_standalone_mock_texts(pz, active_canvas, ctx);
         return;
     }
-    for cmd in UiLayoutResolver::resolve_draw_commands(
+    for cmd in UiLayoutResolver::resolve_draw_commands_filtered(
         ctx.world,
         pz.transform().virtual_size.width,
         pz.transform().virtual_size.height,
         pz.pointer_virtual_pos().map(|p| [p.x, p.y]),
-        false,
+        true,
+        |ent| ae_uidesign::should_draw_in_designer_canvas(ctx.world, ent, active_canvas),
     )
     .iter()
     {
@@ -589,8 +600,18 @@ fn emit_canvas_draw_commands(pz: &mut PanZoomScope<'_, '_>, ctx: &DragEmitCtx<'_
 }
 
 fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
-    emit_canvas_draw_commands(pz, ctx);
-    emit_canvas_elements(pz, pz.modifiers().ctrl, pz.modifiers().shift, ctx);
+    emit_canvas_draw_commands(
+        pz,
+        ae_uidesign::default_designer_canvas(ctx.world, ctx.selected),
+        ctx,
+    );
+    emit_canvas_elements(
+        pz,
+        pz.modifiers().ctrl,
+        pz.modifiers().shift,
+        ae_uidesign::default_designer_canvas(ctx.world, ctx.selected),
+        ctx,
+    );
     emit_selection_transform_handles(
         pz,
         pz.transform().virtual_size,
@@ -646,12 +667,11 @@ fn emit_canvas_elements(
     pz: &mut PanZoomScope<'_, '_>,
     ctrl_held: bool,
     shift_held: bool,
+    active_canvas: Option<ae_ecs::Entity>,
     ctx: &mut DragEmitCtx<'_>,
 ) {
-    for (ent, elem) in ctx.world.query::<(ae_ecs::Entity, &UiElement)>().iter() {
-        if elem.visible {
-            emit_single_element_box(pz, ent, elem, ctrl_held, shift_held, ctx);
-        }
+    for (ent, elem) in ae_uidesign::collect_designer_canvas_elements(ctx.world, active_canvas) {
+        emit_single_element_box(pz, ent, &elem, ctrl_held, shift_held, ctx);
     }
 }
 

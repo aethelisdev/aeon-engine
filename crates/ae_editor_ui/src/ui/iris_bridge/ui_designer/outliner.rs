@@ -17,6 +17,7 @@ use super::types::{
     UI_DESIGNER_TAG_OUTLINER_SEARCH, UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR, UiDesignerPanelState,
     UiDesignerState, make_outliner_eye_tag, make_outliner_lock_tag, make_outliner_row_tag,
 };
+use crate::ui::iris_bridge::icons::{ICON_EYE_CLOSED, ICON_EYE_OPEN};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::UiElement;
@@ -49,27 +50,38 @@ fn outliner_header_style() -> Style {
 }
 
 #[must_use]
-fn outliner_row_style(is_selected: bool, depth: usize) -> Style {
+fn outliner_row_style(is_selected: bool, row_index: usize, depth: usize) -> Style {
     Style::new()
         .flex_row()
         .align_items(AlignItems::Center)
         .height(24.0)
         .gap(4.0)
         .padding_insets(Insets::new(
-            2.0,
+            0.0,
             6.0,
-            2.0,
+            0.0,
             6.0 + (depth.min(8) as f32) * 12.0,
         ))
-        .border_radius(3.0)
-        .background(outliner_row_bg(is_selected))
+        .border(1.0, outliner_row_border(is_selected))
+        .background(outliner_row_bg(is_selected, row_index))
         .hover_background(outliner_row_hover_bg(is_selected))
 }
 
 #[must_use]
-const fn outliner_row_bg(is_selected: bool) -> Color {
+const fn outliner_row_bg(is_selected: bool, row_index: usize) -> Color {
     if is_selected {
-        Color::rgba(0.12, 0.34, 0.50, 0.85)
+        Color::rgba(0.0, 0.35, 0.50, 0.75)
+    } else if row_index.is_multiple_of(2) {
+        Color::rgba(0.045, 0.050, 0.065, 0.70)
+    } else {
+        Color::rgba(0.080, 0.090, 0.120, 0.90)
+    }
+}
+
+#[must_use]
+const fn outliner_row_border(is_selected: bool) -> Color {
+    if is_selected {
+        Color::rgba(0.0, 0.85, 1.0, 0.80)
     } else {
         Color::rgba(0.0, 0.0, 0.0, 0.0)
     }
@@ -78,9 +90,43 @@ const fn outliner_row_bg(is_selected: bool) -> Color {
 #[must_use]
 const fn outliner_row_hover_bg(is_selected: bool) -> Color {
     if is_selected {
-        Color::rgba(0.15, 0.40, 0.58, 0.95)
+        Color::rgba(0.04, 0.42, 0.60, 0.88)
     } else {
-        Color::rgba(0.18, 0.21, 0.28, 0.55)
+        Color::rgba(0.14, 0.18, 0.26, 0.65)
+    }
+}
+
+#[must_use]
+fn outliner_left_group_style() -> Style {
+    Style::new()
+        .flex_row()
+        .align_items(AlignItems::Center)
+        .gap(5.0)
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .min_width(0.0)
+        .clip_children(true)
+}
+
+#[must_use]
+fn outliner_actions_style() -> Style {
+    Style::new()
+        .flex_row()
+        .align_items(AlignItems::Center)
+        .gap(2.0)
+        .flex_shrink(0.0)
+}
+
+#[must_use]
+const fn outliner_kind_color(item: &UiOutlinerRow) -> Color {
+    if item.is_world_space_canvas {
+        Color::rgba(0.95, 0.72, 0.28, 0.95)
+    } else if item.is_canvas {
+        Color::rgba(0.28, 0.86, 0.98, 0.95)
+    } else if item.effectively_visible {
+        Color::rgba(0.52, 0.64, 0.80, 0.88)
+    } else {
+        Color::rgba(0.40, 0.44, 0.52, 0.65)
     }
 }
 
@@ -119,6 +165,24 @@ fn passive_label(scope: &mut UiScope<'_>, name: &str, text: &str, size: f32, col
     scope.label_styled_passive(name, text, size, color, TextAlign::Left, Style::new());
 }
 
+#[must_use]
+const fn eye_icon_uv(visible: bool) -> [f32; 4] {
+    if visible {
+        ICON_EYE_OPEN
+    } else {
+        ICON_EYE_CLOSED
+    }
+}
+
+#[must_use]
+const fn eye_icon_color(effectively_visible: bool) -> Color {
+    if !effectively_visible {
+        Color::rgba(0.48, 0.52, 0.62, 0.58)
+    } else {
+        Color::rgba(0.86, 0.90, 0.96, 0.92)
+    }
+}
+
 fn emit_visibility_toggle(
     row: &mut UiScope<'_>,
     item: &UiOutlinerRow,
@@ -129,15 +193,17 @@ fn emit_visibility_toggle(
         outliner_icon_btn_style(!item.visible),
         WidgetRole::Button,
         make_outliner_eye_tag(item.entity),
-        |btn| passive_label(btn, "Eye", eye_glyph(item.visible), 11.0, Color::WHITE),
+        |btn| {
+            btn.icon_hover(
+                eye_icon_uv(item.visible),
+                eye_icon_color(item.effectively_visible),
+                Color::WHITE,
+                14.0,
+            );
+        },
     )
     .response
     .on_click(|| emit_toggle_ui_visibility(item.entity, ctx));
-}
-
-#[must_use]
-const fn eye_glyph(visible: bool) -> &'static str {
-    if visible { "👁" } else { "🚫" }
 }
 
 #[must_use]
@@ -184,6 +250,7 @@ fn emit_lock_toggle(row: &mut UiScope<'_>, item: &UiOutlinerRow, ctx: &mut Outli
 fn emit_outliner_row(
     scope: &mut UiScope<'_>,
     item: &UiOutlinerRow,
+    row_index: usize,
     ctrl_held: bool,
     shift_held: bool,
     ctx: &mut OutlinerEmitCtx<'_>,
@@ -191,7 +258,7 @@ fn emit_outliner_row(
     scope
         .container_tagged(
             "UiOutlinerRow",
-            outliner_row_style(ctx.selected.contains(&item.entity), item.depth),
+            outliner_row_style(ctx.selected.contains(&item.entity), row_index, item.depth),
             WidgetRole::Button,
             make_outliner_row_tag(item.entity),
             |row| emit_outliner_row_body(row, item, ctx),
@@ -200,27 +267,37 @@ fn emit_outliner_row(
         .on_click(|| emit_outliner_select(item.entity, ctrl_held, shift_held, ctx));
 }
 
+fn emit_outliner_row_left(row: &mut UiScope<'_>, item: &UiOutlinerRow) {
+    row.container_named("UiOutlinerLeft", outliner_left_group_style(), |left| {
+        passive_label(
+            left,
+            "UiOutlinerName",
+            item.name.as_str(),
+            12.0,
+            outliner_row_text_color(item.effectively_visible),
+        );
+        passive_label(
+            left,
+            "UiOutlinerKind",
+            item.kind_label,
+            10.0,
+            outliner_kind_color(item),
+        );
+    });
+}
+
 fn emit_outliner_row_body(
     row: &mut UiScope<'_>,
     item: &UiOutlinerRow,
     ctx: &mut OutlinerEmitCtx<'_>,
 ) {
-    passive_label(
-        row,
-        "UiOutlinerName",
-        item.name.as_str(),
-        12.0,
-        outliner_row_text_color(item.visible),
-    );
-    passive_label(
-        row,
-        "UiOutlinerKind",
-        item.kind_label,
-        10.0,
-        Color::rgba(0.52, 0.64, 0.80, 0.90),
-    );
-    emit_visibility_toggle(row, item, ctx);
-    emit_lock_toggle(row, item, ctx);
+    emit_outliner_row_left(row, item);
+    if !item.is_canvas {
+        row.container_named("UiOutlinerActions", outliner_actions_style(), |acts| {
+            emit_visibility_toggle(acts, item, ctx);
+            emit_lock_toggle(acts, item, ctx);
+        });
+    }
 }
 
 fn emit_outliner_select(
@@ -246,10 +323,14 @@ fn emit_outliner_select(
 }
 
 fn emit_outliner_rows(scope: &mut UiScope<'_>, ctx: &mut OutlinerEmitCtx<'_>) {
-    for item in collect_ui_outliner_rows(ctx.world, ctx.state) {
+    for (row_index, item) in collect_ui_outliner_rows(ctx.world, ctx.state)
+        .into_iter()
+        .enumerate()
+    {
         emit_outliner_row(
             scope,
             &item,
+            row_index,
             scope.modifiers().ctrl,
             scope.modifiers().shift,
             ctx,
@@ -342,7 +423,8 @@ fn emit_outliner_header(
             Color::rgba(0.80, 0.86, 0.96, 0.96),
         );
         hdr.add(
-            ToolbarButton::new("↶")
+            ToolbarButton::new("<")
+                .width(22.0)
                 .tag(UI_DESIGNER_TAG_LOCK_UNDO)
                 .tooltip("Undo last outliner lock toggle"),
         )
@@ -352,7 +434,8 @@ fn emit_outliner_header(
             }
         });
         hdr.add(
-            ToolbarButton::new("↷")
+            ToolbarButton::new(">")
+                .width(22.0)
                 .tag(UI_DESIGNER_TAG_LOCK_REDO)
                 .tooltip("Redo outliner lock toggle"),
         )
