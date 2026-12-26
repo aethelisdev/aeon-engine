@@ -4,28 +4,75 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Locates a precompiled `ae_editor_app` binary placed directly beside the current executable.
+pub fn find_sibling_engine_binary() -> Option<PathBuf> {
+    let current_exe = std::env::current_exe().ok()?;
+    let parent = current_exe.parent()?;
+    [
+        parent.join("ae_editor_app"),
+        parent.join("ae_editor_app.exe"),
+    ]
+    .into_iter()
+    .find(|cand| cand.is_file())
+}
+
+fn is_cargo_target_binary(binary: &Path) -> bool {
+    let Some(profile_dir) = binary.parent() else {
+        return false;
+    };
+    let Some(target_dir) = profile_dir.parent() else {
+        return false;
+    };
+    let is_profile = profile_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "debug" || n == "release");
+    let is_target = target_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "target");
+    is_profile && is_target
+}
+
+fn should_launch_sibling_directly(sibling_binary: &Path, dev_ws_root: Option<&Path>) -> bool {
+    dev_ws_root.is_none() || !is_cargo_target_binary(sibling_binary)
+}
+
+fn spawn_binary_and_exit(
+    binary: &Path,
+    project_path: &Path,
+    dimension_mode: &str,
+) -> std::io::Result<()> {
+    let mut command = Command::new(binary);
+    command.arg("--project").arg(project_path);
+    command.arg("--mode").arg(dimension_mode);
+    let status = match command.status() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[AE_LAUNCHER ERROR] Failed to execute Aeon Engine binary: {e}");
+            return Err(e);
+        }
+    };
+    log::info!("Aeon Engine process terminated with status: {status:?}. Exiting launcher.");
+    std::process::exit(status.code().unwrap_or(0));
+}
+
 /// Locates the `ae_editor_app` binary in the filesystem.
 ///
 /// Searches relative to the current executable directory, then checks `target/release` and `target/debug`.
 pub fn find_engine_binary() -> Option<PathBuf> {
+    if let Some(sibling) = find_sibling_engine_binary() {
+        return Some(sibling);
+    }
     if let Ok(current_exe) = std::env::current_exe()
-        && let Some(parent) = current_exe.parent()
+        && let Some(grandparent) = current_exe.parent().and_then(|p| p.parent())
     {
-        let immediate_candidates = [
-            parent.join("ae_editor_app"),
-            parent.join("ae_editor_app.exe"),
-            parent
-                .parent()
-                .map(|p| p.join("ae_editor_app"))
-                .unwrap_or_default(),
-            parent
-                .parent()
-                .map(|p| p.join("ae_editor_app.exe"))
-                .unwrap_or_default(),
-        ];
-        for cand in &immediate_candidates {
+        for cand in [
+            grandparent.join("ae_editor_app"),
+            grandparent.join("ae_editor_app.exe"),
+        ] {
             if cand.is_file() {
-                return Some(cand.clone());
+                return Some(cand);
             }
         }
     }
@@ -126,9 +173,21 @@ pub fn launch_engine_and_exit(project_path: &Path, dimension_mode: &str) -> std:
         dimension_mode
     );
 
+    let dev_ws_root = detect_dev_workspace_root();
+
+    // Deployed bundles ship `ae_editor_app` directly beside `ae_launcher`. Always launch it
+    // directly (even if extracted inside a directory tree containing an unrelated `Cargo.toml`),
+    // while keeping incremental `cargo run` active for local `target/{debug,release}` dev builds.
+    if let Some(sibling) = find_sibling_engine_binary()
+        && should_launch_sibling_directly(&sibling, dev_ws_root.as_deref())
+    {
+        log::info!("Launching bundled Aeon Studio binary directly: {sibling:?}");
+        return spawn_binary_and_exit(&sibling, project_path, dimension_mode);
+    }
+
     // If running in a development workspace tree, force incremental build & launch via Cargo
     // to guarantee the editor binary is always 100% fresh and up to date.
-    if let Some(ws_root) = detect_dev_workspace_root() {
+    if let Some(ws_root) = dev_ws_root {
         let cargo_bin = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
         let mut cmd = Command::new(cargo_bin);
         cmd.current_dir(ws_root);
@@ -154,24 +213,21 @@ pub fn launch_engine_and_exit(project_path: &Path, dimension_mode: &str) -> std:
         log::warn!("Cargo invocation failed; falling back to direct binary resolution.");
     }
 
-    let mut command = if let Some(binary) = find_engine_binary() {
-        let mut cmd = Command::new(binary);
-        cmd.arg("--project").arg(project_path);
-        cmd.arg("--mode").arg(dimension_mode);
-        cmd
-    } else {
-        // Fallback: Run via cargo if binary not yet compiled directly in target
-        let mut cmd = Command::new("cargo");
-        cmd.arg("run")
-            .arg("--bin")
-            .arg("ae_editor_app")
-            .arg("--")
-            .arg("--project")
-            .arg(project_path)
-            .arg("--mode")
-            .arg(dimension_mode);
-        cmd
-    };
+    if let Some(binary) = find_engine_binary() {
+        return spawn_binary_and_exit(&binary, project_path, dimension_mode);
+    }
+
+    // Fallback: Run via cargo if binary not yet compiled directly in target
+    let mut command = Command::new("cargo");
+    command
+        .arg("run")
+        .arg("--bin")
+        .arg("ae_editor_app")
+        .arg("--")
+        .arg("--project")
+        .arg(project_path)
+        .arg("--mode")
+        .arg(dimension_mode);
 
     // Run child process synchronously and wait for it to complete so that
     // terminal input/output stays cleanly attached to the foreground process.
@@ -219,5 +275,37 @@ mod tests {
             root.join("Cargo.toml").exists(),
             "Resolved workspace root must contain Cargo.toml"
         );
+    }
+
+    #[test]
+    fn test_should_launch_sibling_directly_prefers_bundled_binary_over_unrelated_cargo_toml() {
+        let ws = Path::new("/home/user/my_rust_app");
+        // Bundled release extracted inside another Rust project tree must launch directly.
+        assert!(should_launch_sibling_directly(
+            Path::new("/home/user/my_rust_app/aeon-engine/ae_editor_app"),
+            Some(ws)
+        ));
+        assert!(should_launch_sibling_directly(
+            Path::new("/home/user/Downloads/aeon-engine/ae_editor_app.exe"),
+            None
+        ));
+        // Local dev builds inside `target/{debug,release}` keep incremental `cargo run`.
+        assert!(!should_launch_sibling_directly(
+            Path::new("/home/user/aeon/target/debug/ae_editor_app"),
+            Some(ws)
+        ));
+        assert!(!should_launch_sibling_directly(
+            Path::new("/home/user/aeon/target/release/ae_editor_app.exe"),
+            Some(ws)
+        ));
+        // Without a detected workspace, even a `target/release` path launches directly.
+        assert!(should_launch_sibling_directly(
+            Path::new("/opt/target/release/ae_editor_app"),
+            None
+        ));
+        // Boundary/degenerate paths never panic.
+        assert!(!is_cargo_target_binary(Path::new("")));
+        assert!(!is_cargo_target_binary(Path::new("/")));
+        assert!(!is_cargo_target_binary(Path::new("ae_editor_app")));
     }
 }
