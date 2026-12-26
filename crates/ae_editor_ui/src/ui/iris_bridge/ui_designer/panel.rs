@@ -86,7 +86,11 @@ pub fn build_ui_designer_panel(
     build_layout_action_strip(scope, world, selected, state, action_bus, notifier);
     scope.container_named(
         "UiDesignerBodyRow",
-        Style::new().flex_row().flex_grow(1.0).min_height(0.0),
+        Style::new()
+            .flex_row()
+            .flex_grow(1.0)
+            .min_height(0.0)
+            .clip_children(true),
         |body| {
             build_ui_outliner_panel(body, world, selected, state, designer, action_bus, notifier);
             designer.last_transform = build_designer_canvas(

@@ -81,13 +81,13 @@ pub(super) fn emit_mock_vm_editor(
         r.add(
             TextInputField::new(&mut drafts.mock_key)
                 .placeholder("key")
-                .width(84.0)
+                .width(64.0)
                 .tag(UI_DESIGNER_TAG_MOCK_KEY_INPUT),
         );
         r.add(
             TextInputField::new(&mut drafts.mock_value)
                 .placeholder("value")
-                .width(84.0)
+                .width(64.0)
                 .tag(UI_DESIGNER_TAG_MOCK_VAL_INPUT),
         );
         r.add(
@@ -97,16 +97,45 @@ pub(super) fn emit_mock_vm_editor(
         )
         .on_click(|| upsert_mock_entry(mock_vm, drafts, notifier));
     });
-    pane.scroll_area("UiMockFullScroll", UI_DESIGNER_TAG_MOCK_SCROLL, None, |s| {
-        mock_vm
-            .values
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .enumerate()
-            .for_each(|(idx, (k, v))| emit_mock_entry_row(s, idx, k, v, mock_vm, drafts, notifier));
+    pane.when(!mock_vm.values.is_empty(), |wrap| {
+        emit_mock_vm_scroll(wrap, mock_vm, drafts, notifier);
     });
+}
+
+fn emit_mock_vm_scroll(
+    wrap: &mut UiScope<'_>,
+    mock_vm: &mut MockViewModelPreview,
+    drafts: &mut UiDesignerDraftInputs,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    wrap.container(
+        Style::new()
+            .height(88.0)
+            .flex_shrink(0.0)
+            .flex_col()
+            .clip_children(true),
+        |box_s| {
+            box_s.scroll_area("UiMockFullScroll", UI_DESIGNER_TAG_MOCK_SCROLL, None, |s| {
+                emit_mock_vm_scroll_rows(s, mock_vm, drafts, notifier)
+            });
+        },
+    );
+}
+
+fn emit_mock_vm_scroll_rows(
+    s: &mut UiScope<'_>,
+    mock_vm: &mut MockViewModelPreview,
+    drafts: &mut UiDesignerDraftInputs,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    mock_vm
+        .values
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .enumerate()
+        .for_each(|(idx, (k, v))| emit_mock_entry_row(s, idx, k, v, mock_vm, drafts, notifier));
 }
 
 fn find_matching_template<'a>(

@@ -113,11 +113,22 @@ pub(in crate::ui::iris_bridge::ui_designer) fn side_pane_style(width: f32) -> St
     Style::new()
         .width(width)
         .flex_shrink(0.0)
+        .min_height(0.0)
+        .clip_children(true)
         .flex_col()
         .gap(8.0)
         .padding_insets(Insets::new(8.0, 8.0, 8.0, 8.0))
         .background(Color::rgba(0.068, 0.074, 0.092, 0.98))
         .border(1.0, Color::rgba(0.16, 0.19, 0.25, 0.72))
+}
+
+#[must_use]
+fn wcag_card_style() -> Style {
+    side_card_style()
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .min_height(0.0)
+        .clip_children(true)
 }
 
 #[must_use]
@@ -578,13 +589,13 @@ pub struct AuditPaneCtx<'a> {
 }
 
 fn emit_audit_pane_body(pane: &mut UiScope<'_>, ctx: &mut AuditPaneCtx<'_>) {
-    pane.container(side_card_style(), |card| {
+    pane.container(side_card_style().flex_shrink(0.0), |card| {
         emit_breakpoint_controls(card, *ctx.pane_width, ctx.state, ctx.notifier);
         emit_productivity_section(card, ctx.world, ctx.selected, ctx.state, ctx.notifier);
         emit_preview_toggles(card, ctx.state, ctx.notifier);
         emit_mock_vm_editor(card, &mut ctx.state.mock_vm, ctx.drafts, ctx.notifier);
     });
-    pane.container(side_card_style(), |card| {
+    pane.container(side_card_style().flex_shrink(0.0), |card| {
         emit_template_override_section(
             card,
             ctx.world,
@@ -595,7 +606,7 @@ fn emit_audit_pane_body(pane: &mut UiScope<'_>, ctx: &mut AuditPaneCtx<'_>) {
             ctx.notifier,
         );
     });
-    pane.container(side_card_style(), |card| {
+    pane.container(wcag_card_style(), |card| {
         emit_wcag_card(
             card,
             ctx.world,
