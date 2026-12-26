@@ -22,6 +22,8 @@ pub struct ActionCardButton<'a> {
     pub tag: u64,
     /// Optional custom background color override.
     pub bg_color: Option<Color>,
+    /// Optional custom hover background color override.
+    pub hover_bg_color: Option<Color>,
     /// Optional custom foreground text and icon color override.
     pub fg_color: Option<Color>,
 }
@@ -41,6 +43,8 @@ pub struct ActionCardSecondaryButton<'a> {
     pub tint: Option<Color>,
     /// Optional hover background color override.
     pub hover_bg: Option<Color>,
+    /// Optional custom hover border color override.
+    pub hover_border: Option<Color>,
 }
 
 /// Configuration options for emitting an interactive action card list item.
@@ -144,6 +148,7 @@ impl<'a> ActionCardConfig<'a> {
             atlas_icon: Some(atlas_icon),
             tag,
             bg_color: None,
+            hover_bg_color: None,
             fg_color: None,
         });
         self
@@ -158,6 +163,7 @@ impl<'a> ActionCardConfig<'a> {
         atlas_icon: [f32; 4],
         tag: u64,
         bg_color: Color,
+        hover_bg_color: Color,
         fg_color: Color,
     ) -> Self {
         self.action_button = Some(ActionCardButton {
@@ -165,6 +171,7 @@ impl<'a> ActionCardConfig<'a> {
             atlas_icon: Some(atlas_icon),
             tag,
             bg_color: Some(bg_color),
+            hover_bg_color: Some(hover_bg_color),
             fg_color: Some(fg_color),
         });
         self
@@ -218,7 +225,8 @@ impl ActionCardExt for UiScope<'_> {
             .background(theme.card_bg)
             .border(1.0, theme.card_border)
             .border_radius(theme.corner_radius_lg)
-            .hover_background(theme.button_hover_bg);
+            .hover_background(Color::hex("#181e2a"))
+            .hover_border(1.0, Color::hex("#364259"));
 
         self.container_tagged(
             node_name,
@@ -301,6 +309,8 @@ impl ActionCardExt for UiScope<'_> {
                             for sec in &config.secondary_buttons {
                                 let tint = sec.tint.unwrap_or(theme.text_secondary);
                                 let hover_bg = sec.hover_bg.unwrap_or(theme.button_idle_bg);
+                                let hover_border =
+                                    sec.hover_border.unwrap_or(Color::hex("#3b4a66"));
                                 actions.container_tagged(
                                     sec.name,
                                     Style::new()
@@ -312,6 +322,7 @@ impl ActionCardExt for UiScope<'_> {
                                         .background(Color::hex("#161922"))
                                         .hover_background(hover_bg)
                                         .border(1.0, theme.card_border)
+                                        .hover_border(1.0, hover_border)
                                         .border_radius(theme.corner_radius_sm),
                                     WidgetRole::Button,
                                     sec.tag,
@@ -338,8 +349,16 @@ impl ActionCardExt for UiScope<'_> {
                             }
 
                             if let Some(btn) = config.action_button {
-                                let btn_bg = btn.bg_color.unwrap_or(theme.accent);
-                                let btn_fg = btn.fg_color.unwrap_or(Color::hex("#0b0f17"));
+                                let is_default_style = btn.bg_color.is_none();
+                                let btn_bg = btn.bg_color.unwrap_or(Color::hex("#124e63"));
+                                let btn_hover_bg =
+                                    btn.hover_bg_color.unwrap_or(Color::hex("#176580"));
+                                let btn_fg = btn.fg_color.unwrap_or(Color::hex("#e8f6fb"));
+                                let (btn_border, btn_hover_border) = if is_default_style {
+                                    (Color::hex("#1d7f9e"), Color::hex("#2899bd"))
+                                } else {
+                                    (theme.card_border, Color::hex("#3b4a66"))
+                                };
                                 let btn_style = Style::new()
                                     .flex_row()
                                     .align_items(AlignItems::Center)
@@ -348,7 +367,9 @@ impl ActionCardExt for UiScope<'_> {
                                     .padding_insets(Insets::new(0.0, 12.0, 0.0, 12.0))
                                     .height(28.0)
                                     .background(btn_bg)
-                                    .hover_background(theme.accent_hover)
+                                    .hover_background(btn_hover_bg)
+                                    .border(1.0, btn_border)
+                                    .hover_border(1.0, btn_hover_border)
                                     .border_radius(theme.corner_radius_sm);
 
                                 actions.container_tagged(

@@ -111,8 +111,9 @@ fn render_projects_header(scope: &mut UiScope<'_>) {
                     .height(32.0)
                     .padding_insets(Insets::new(0.0, 14.0, 0.0, 14.0))
                     .background(theme.card_bg)
-                    .hover_background(theme.button_hover_bg)
+                    .hover_background(Color::hex("#1d2433"))
                     .border(1.0, theme.card_border)
+                    .hover_border(1.0, Color::hex("#3b4a66"))
                     .border_radius(theme.corner_radius_sm)
                     .flex_shrink(0.0),
                 WidgetRole::Button,
@@ -217,7 +218,8 @@ fn render_project_card(
             text_glyph: None,
             tag: TAG_PROJECT_REVEAL_BASE + idx as u64,
             tint: Some(theme.text_secondary),
-            hover_bg: Some(theme.button_hover_bg),
+            hover_bg: Some(Color::hex("#1f2636")),
+            hover_border: Some(Color::hex("#3b4a66")),
         })
         .secondary_button(ActionCardSecondaryButton {
             name: "ProjectRemoveButton",
@@ -226,6 +228,7 @@ fn render_project_card(
             tag: TAG_PROJECT_REMOVE_BASE + idx as u64,
             tint: Some(theme.text_muted),
             hover_bg: Some(Color::rgba(0.95, 0.28, 0.30, 0.35)),
+            hover_border: Some(Color::rgba(0.95, 0.28, 0.30, 0.70)),
         });
 
     if is_missing {
@@ -234,6 +237,7 @@ fn render_project_card(
             ICON_SELECT,
             TAG_PROJECT_OPEN_BASE + idx as u64,
             Color::hex("#252a36"),
+            Color::hex("#32394a"),
             theme.text_muted,
         );
     } else {

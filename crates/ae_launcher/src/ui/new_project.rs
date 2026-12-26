@@ -177,8 +177,9 @@ fn render_create_button_section(scope: &mut UiScope<'_>, state: &LauncherUiState
         PrimaryButtonConfig::new("Create & Launch Project")
             .atlas_icon(ICON_PLUS)
             .tag(TAG_CREATE_PROJECT)
-            .width(NEW_PROJECT_FORM_WIDTH)
-            .height(42.0)
+            .width(MODE_CARD_WIDTH)
+            .height(38.0)
+            .status_width(NEW_PROJECT_FORM_WIDTH)
             .status_message(state.status_message.as_deref()),
     );
 }

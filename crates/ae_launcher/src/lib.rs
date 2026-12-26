@@ -9,6 +9,7 @@
 
 pub mod adapter;
 pub mod app;
+mod app_render;
 pub mod icon;
 pub mod icons;
 pub mod project;

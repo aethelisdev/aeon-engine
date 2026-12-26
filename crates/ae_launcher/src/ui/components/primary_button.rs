@@ -19,13 +19,15 @@ pub struct PrimaryButtonConfig<'a> {
     pub atlas_icon: Option<[f32; 4]>,
     /// Persistent 64-bit semantic tag for click detection.
     pub tag: u64,
-    /// Total button width in logical pixels (defaults to `420.0`).
+    /// Total button width in logical pixels (defaults to `240.0`).
     pub width: f32,
-    /// Total button height in logical pixels (defaults to `42.0`).
+    /// Total button height in logical pixels (defaults to `38.0`).
     pub height: f32,
     /// Optional inline status message text rendered below the button.
     pub status_message: Option<&'a str>,
-    /// Optional status message text color (defaults to `theme.warning`).
+    /// Optional width for the inline status feedback label (defaults to `width`).
+    pub status_width: Option<f32>,
+    /// Optional status message text color (defaults to `theme.danger`).
     pub status_color: Option<Color>,
 }
 
@@ -38,9 +40,10 @@ impl<'a> PrimaryButtonConfig<'a> {
             label,
             atlas_icon: None,
             tag: 0,
-            width: 420.0,
-            height: 42.0,
+            width: 240.0,
+            height: 38.0,
             status_message: None,
+            status_width: None,
             status_color: None,
         }
     }
@@ -85,6 +88,14 @@ impl<'a> PrimaryButtonConfig<'a> {
         self
     }
 
+    /// Sets an explicit width for the inline status feedback label below the button.
+    #[inline]
+    #[must_use]
+    pub const fn status_width(mut self, width: f32) -> Self {
+        self.status_width = Some(width);
+        self
+    }
+
     /// Sets a custom text color for the inline status feedback message.
     #[inline]
     #[must_use]
@@ -112,7 +123,12 @@ impl PrimaryButtonExt for UiScope<'_> {
     ) -> WidgetResponse {
         let theme = self.theme();
         let status_color = config.status_color.unwrap_or(theme.danger);
-        let button_fg = Color::hex("#0b0f17");
+        let status_width = config.status_width.unwrap_or(config.width);
+        let button_bg = Color::hex("#124e63");
+        let button_hover_bg = Color::hex("#176580");
+        let button_border = Color::hex("#1d7f9e");
+        let button_hover_border = Color::hex("#2899bd");
+        let button_fg = Color::hex("#e8f6fb");
 
         self.column_with()
             .name(node_name)
@@ -127,22 +143,24 @@ impl PrimaryButtonExt for UiScope<'_> {
                         .width(config.width)
                         .height(config.height)
                         .gap(8.0)
-                        .background(theme.accent)
-                        .hover_background(theme.accent_hover)
+                        .background(button_bg)
+                        .hover_background(button_hover_bg)
+                        .border(1.0, button_border)
+                        .hover_border(1.0, button_hover_border)
                         .border_radius(theme.corner_radius_md),
                     WidgetRole::Button,
                     config.tag,
                     |btn| {
                         if let Some(uv) = config.atlas_icon {
-                            btn.icon_named("PrimaryButtonIcon", uv, button_fg, 16.0);
+                            btn.icon_named("PrimaryButtonIcon", uv, button_fg, 15.0);
                         }
                         btn.label_styled_passive(
                             "PrimaryButtonText",
                             config.label,
-                            13.0,
+                            12.5,
                             button_fg,
                             TextAlign::Center,
-                            Style::new().width(166.0).height(20.0),
+                            Style::new().width(164.0).height(18.0),
                         );
                     },
                 );
@@ -154,7 +172,7 @@ impl PrimaryButtonExt for UiScope<'_> {
                         11.0,
                         status_color,
                         TextAlign::Left,
-                        Style::new().width(config.width).height(18.0),
+                        Style::new().width(status_width).height(18.0),
                     );
                 }
             })

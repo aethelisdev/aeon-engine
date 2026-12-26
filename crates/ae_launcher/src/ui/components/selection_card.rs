@@ -150,6 +150,12 @@ impl SelectionCardExt for UiScope<'_> {
         });
         let badge_color = config.badge_color.unwrap_or(theme.warning);
 
+        let hover_border_color = if config.selected {
+            theme.accent_hover
+        } else {
+            Color::hex("#3b4a66")
+        };
+
         let card_style = Style::new()
             .flex_col()
             .width(config.width)
@@ -159,7 +165,8 @@ impl SelectionCardExt for UiScope<'_> {
             .background(theme.card_bg)
             .border(border_width, border_color)
             .border_radius(theme.corner_radius_md)
-            .hover_background(theme.button_hover_bg);
+            .hover_background(Color::hex("#181e2a"))
+            .hover_border(border_width, hover_border_color);
 
         self.container_tagged(
             node_name,

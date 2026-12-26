@@ -7,7 +7,7 @@ use std::sync::Arc;
 use irisui::core::geometry::{Point, Rect, Size};
 use irisui::core::tree::UiTree;
 use irisui::layout::LayoutEngine;
-use irisui::text::{TextRenderer, TextSection, TextSystem};
+use irisui::text::{TextRenderer, TextSystem};
 use irisui::wgpu_backend::{DrawCommandList, IrisRenderer};
 use irisui::winit::{FramelessWindowHost, WindowDragHost, WindowInterface};
 use winit::application::ApplicationHandler;
@@ -16,6 +16,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
+use crate::app_render::populate_commands_and_text;
 use crate::project::{
     ProjectRegistry, load_project_config, open_in_file_manager, validate_new_project_form,
 };
@@ -423,11 +424,21 @@ impl LauncherApp {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        // Collect quads and text sections
+        // Collect quads and text sections with live hover state resolved after layout.
         self.command_list.clear();
+        let hovered_target = self.tree.hit_test_target(self.cursor_pos);
+        let hovered_id = hovered_target.as_ref().map(|t| t.id);
+        let hovered_tag = hovered_target.map(|t| t.tag).filter(|&tag| tag != 0);
         let mut sections = Vec::new();
         if let Some(root_id) = self.tree.root() {
-            populate_commands_and_text(&self.tree, root_id, &mut self.command_list, &mut sections);
+            populate_commands_and_text(
+                &self.tree,
+                root_id,
+                hovered_id,
+                hovered_tag,
+                &mut self.command_list,
+                &mut sections,
+            );
         }
 
         let screen_dim = [self.screen_size.x, self.screen_size.y];
@@ -601,6 +612,12 @@ impl ApplicationHandler for LauncherApp {
                     }
                 }
             }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor_pos = Point::new(-1000.0, -1000.0);
+                if let Some(ref win) = self.window {
+                    win.request_redraw();
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = Point::new(position.x as f32, position.y as f32);
                 if !frameless_consumed {
@@ -666,55 +683,5 @@ impl ApplicationHandler for LauncherApp {
         } else {
             event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
         }
-    }
-}
-
-fn populate_commands_and_text<'a>(
-    tree: &'a UiTree,
-    node_id: irisui::core::id::WidgetId,
-    cmd_list: &mut DrawCommandList,
-    sections: &mut Vec<TextSection<'a>>,
-) {
-    let Some(node) = tree.get(node_id) else {
-        return;
-    };
-
-    let rect = node.computed_rect;
-    if rect.width > 0.0 && rect.height > 0.0 {
-        let has_border = (node.style.border.width.top > 0.0
-            || node.style.border.width.bottom > 0.0
-            || node.style.border.width.left > 0.0
-            || node.style.border.width.right > 0.0)
-            && node.style.border.color.a > 0.0;
-
-        if node.style.background_color.a > 0.0 || has_border || node.style.box_shadow.is_some() {
-            let quad = irisui::wgpu_backend::QuadInstance::from_style(rect, &node.style, None);
-            cmd_list.push_quad(quad);
-        }
-
-        if let Some(uv) = node.texture_uv {
-            let tint = node
-                .texture_tint
-                .unwrap_or(irisui::core::color::Color::WHITE);
-            cmd_list.push_texture_quad(irisui::wgpu_backend::TextureQuadInstance {
-                rect: [rect.x, rect.y, rect.width, rect.height],
-                uv_rect: uv,
-                tint: [tint.r, tint.g, tint.b, tint.a],
-                clip_rect: [0.0, 0.0, 0.0, 0.0],
-            });
-        }
-
-        if let Some(ref text) = node.text {
-            sections.push(
-                TextSection::new(text, rect)
-                    .with_font_size(node.font_size, node.line_height.max(node.font_size * 1.2))
-                    .with_color(node.text_color)
-                    .with_align(node.text_align),
-            );
-        }
-    }
-
-    for &child_id in &node.children {
-        populate_commands_and_text(tree, child_id, cmd_list, sections);
     }
 }
