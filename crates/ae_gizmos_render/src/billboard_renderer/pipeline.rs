@@ -177,27 +177,16 @@ impl BillboardPipeline {
         })
     }
 
-    /// Loads the embedded 64x64 icon atlas from [`ae_icons`] as an isolated 2D texture array into GPU memory.
+    /// Rasterizes the 3D billboard SVG icons (`Light`, `Camera`, `Audio`) at 128x128 with
+    /// linear-light alpha-weighted mipmaps into an isolated `Rgba8UnormSrgb` `Texture2DArray`.
     fn create_texture_atlas(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         bgl: &wgpu::BindGroupLayout,
     ) -> (wgpu::TextureView, wgpu::BindGroup) {
-        let img = image::load_from_memory(ae_icons::EDITOR_ATLAS_BYTES)
-            .expect("Failed to decode embedded editor_atlas.png");
-        let rgba = img.to_rgba8();
-        let (width, height) = rgba.dimensions();
-        let raw_rgba = rgba.as_raw();
-
-        let tile_size = ae_icons::EDITOR_ATLAS_TILE_SIZE;
-        let cols = width / tile_size;
-        let rows = height / tile_size;
-        let layer_count = (cols * rows).max(16);
-        let mip_level_count = if tile_size == 0 {
-            1
-        } else {
-            tile_size.ilog2() + 1
-        };
+        let tile_size = 128u32;
+        let layer_count = 16u32;
+        let mip_level_count = tile_size.ilog2() + 1;
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Billboard Atlas Texture Array"),
@@ -209,61 +198,52 @@ impl BillboardPipeline {
             mip_level_count,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
 
-        let mut tile_pixels = Vec::with_capacity((tile_size * tile_size * 4) as usize);
+        let entries = [
+            (ae_icons::ICON_LIGHT_LAYER, ae_icons::IconId::Light),
+            (ae_icons::ICON_CAMERA_LAYER, ae_icons::IconId::Camera),
+            (ae_icons::ICON_AUDIO_LAYER, ae_icons::IconId::Audio),
+        ];
+
         let mut mip_a = Vec::new();
         let mut mip_b = Vec::new();
+        for (layer, icon_id) in entries {
+            let Some(tile_pixels) = rasterize_billboard_svg(icon_id.svg_bytes(), tile_size) else {
+                log::warn!("Failed to rasterize billboard SVG icon {:?}", icon_id);
+                continue;
+            };
+            write_atlas_mip(
+                queue,
+                &texture,
+                layer,
+                0,
+                tile_size,
+                tile_size,
+                &tile_pixels,
+            );
 
-        // Copy each 64x64 icon tile and its alpha-weighted mip chain into its array layer.
-        for r in 0..rows {
-            for c in 0..cols {
-                let layer = r * cols + c;
-                if layer >= layer_count {
-                    break;
-                }
-
-                tile_pixels.clear();
-                for y in 0..tile_size {
-                    let src_y = r * tile_size + y;
-                    let src_x_start = c * tile_size;
-                    let start_idx = ((src_y * width + src_x_start) * 4) as usize;
-                    let end_idx = start_idx + (tile_size * 4) as usize;
-                    tile_pixels.extend_from_slice(&raw_rgba[start_idx..end_idx]);
-                }
-
-                write_atlas_mip(
-                    queue,
-                    &texture,
-                    layer,
-                    0,
-                    tile_size,
-                    tile_size,
-                    &tile_pixels,
-                );
-
-                let mut cur_w = tile_size;
-                let mut cur_h = tile_size;
-                let mut using_a = false;
-                for mip_level in 1..mip_level_count {
-                    let (next_w, next_h) = if mip_level == 1 {
-                        using_a = true;
-                        downsample_rgba_2x2(&tile_pixels, cur_w, cur_h, &mut mip_a)
-                    } else if using_a {
-                        using_a = false;
-                        downsample_rgba_2x2(&mip_a, cur_w, cur_h, &mut mip_b)
-                    } else {
-                        using_a = true;
-                        downsample_rgba_2x2(&mip_b, cur_w, cur_h, &mut mip_a)
-                    };
-                    let bytes = if using_a { &mip_a } else { &mip_b };
-                    write_atlas_mip(queue, &texture, layer, mip_level, next_w, next_h, bytes);
-                    cur_w = next_w;
-                    cur_h = next_h;
-                }
+            let mut cur_w = tile_size;
+            let mut cur_h = tile_size;
+            let mut using_a = false;
+            for mip_level in 1..mip_level_count {
+                let (next_w, next_h) = if mip_level == 1 {
+                    using_a = true;
+                    downsample_rgba_2x2(&tile_pixels, cur_w, cur_h, &mut mip_a)
+                } else if using_a {
+                    using_a = false;
+                    downsample_rgba_2x2(&mip_a, cur_w, cur_h, &mut mip_b)
+                } else {
+                    using_a = true;
+                    downsample_rgba_2x2(&mip_b, cur_w, cur_h, &mut mip_a)
+                };
+                let bytes = if using_a { &mip_a } else { &mip_b };
+                write_atlas_mip(queue, &texture, layer, mip_level, next_w, next_h, bytes);
+                cur_w = next_w;
+                cur_h = next_h;
             }
         }
 
@@ -337,10 +317,59 @@ fn write_atlas_mip(
     );
 }
 
-/// Downsamples an RGBA8 tile by 2x using alpha-weighted RGB averaging into `dst`.
-///
-/// Prevents fully transparent white/black padding texels from bleeding halo fringes into
-/// semi-transparent billboard icon silhouettes during minification.
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(c: f32) -> f32 {
+    let clamped = c.clamp(0.0, 1.0);
+    if clamped <= 0.003_130_8 {
+        clamped * 12.92
+    } else {
+        1.055 * clamped.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn rasterize_billboard_svg(svg_bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+    if svg_bytes.is_empty() || size == 0 {
+        return None;
+    }
+    let tree = resvg::usvg::Tree::from_data(
+        svg_bytes,
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    )
+    .ok()?;
+    let src = tree.size();
+    if src.width() <= 0.0 || src.height() <= 0.0 {
+        return None;
+    }
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
+    let scale = (size as f32 / src.width()).min(size as f32 / src.height());
+    let tx = (size as f32 - src.width() * scale) * 0.5;
+    let ty = (size as f32 - src.height() * scale) * 0.5;
+    let xform = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
+    resvg::render(&tree, xform, &mut pixmap.as_mut());
+
+    let mut out = Vec::with_capacity((size as usize) * (size as usize) * 4);
+    for px in pixmap.data().as_chunks::<4>().0 {
+        if px[3] == 0 {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            let unpre = |c: u8| -> u8 {
+                ((f32::from(c) / f32::from(px[3])).clamp(0.0, 1.0) * 255.0).round() as u8
+            };
+            out.extend_from_slice(&[unpre(px[0]), unpre(px[1]), unpre(px[2]), px[3]]);
+        }
+    }
+    Some(out)
+}
+
+/// Downsamples a straight-alpha sRGB RGBA8 tile by 2x using alpha-weighted linear-light averaging.
 fn downsample_rgba_2x2(src: &[u8], src_w: u32, src_h: u32, dst: &mut Vec<u8>) -> (u32, u32) {
     dst.clear();
     if src_w == 0 || src_h == 0 || src.len() < (src_w as usize) * (src_h as usize) * 4 {
@@ -363,21 +392,25 @@ fn downsample_rgba_2x2(src: &[u8], src_w: u32, src_h: u32, dst: &mut Vec<u8>) ->
                 ((y1 * src_w + x1) * 4) as usize,
             ];
 
-            let mut rgb_sum = [0u32; 3];
-            let mut alpha_sum = 0u32;
+            let mut rgb_sum = [0.0_f64; 3];
+            let mut alpha_sum = 0.0_f64;
             for off in offsets {
-                let a = u32::from(src[off + 3]);
+                let a = f64::from(src[off + 3]) / 255.0;
                 alpha_sum += a;
-                rgb_sum[0] += u32::from(src[off]) * a;
-                rgb_sum[1] += u32::from(src[off + 1]) * a;
-                rgb_sum[2] += u32::from(src[off + 2]) * a;
+                rgb_sum[0] += f64::from(srgb_to_linear(f32::from(src[off]) / 255.0)) * a;
+                rgb_sum[1] += f64::from(srgb_to_linear(f32::from(src[off + 1]) / 255.0)) * a;
+                rgb_sum[2] += f64::from(srgb_to_linear(f32::from(src[off + 2]) / 255.0)) * a;
             }
-            if let Some(div) = std::num::NonZeroU32::new(alpha_sum) {
-                let d = div.get();
-                dst.push((rgb_sum[0] / d) as u8);
-                dst.push((rgb_sum[1] / d) as u8);
-                dst.push((rgb_sum[2] / d) as u8);
-                dst.push((alpha_sum / 4) as u8);
+            if alpha_sum > 0.0 {
+                let enc = |s: f64| -> u8 {
+                    (linear_to_srgb((s / alpha_sum) as f32) * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                dst.push(enc(rgb_sum[0]));
+                dst.push(enc(rgb_sum[1]));
+                dst.push(enc(rgb_sum[2]));
+                dst.push(((alpha_sum / 4.0) * 255.0).round().clamp(0.0, 255.0) as u8);
             } else {
                 dst.extend_from_slice(&[0, 0, 0, 0]);
             }
@@ -389,22 +422,39 @@ fn downsample_rgba_2x2(src: &[u8], src_w: u32, src_h: u32, dst: &mut Vec<u8>) ->
 
 #[cfg(test)]
 mod tests {
-    use super::downsample_rgba_2x2;
+    use super::{downsample_rgba_2x2, rasterize_billboard_svg};
 
     #[test]
-    fn test_downsample_rgba_2x2_weights_rgb_by_alpha_and_handles_edge_sizes() {
+    fn test_downsample_rgba_2x2_weights_rgb_by_alpha_and_linear_light() {
         let src = [
             // One opaque red pixel + three transparent white pixels.
             255, 0, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0,
         ];
         let mut dst = Vec::new();
         assert_eq!(downsample_rgba_2x2(&src, 2, 2, &mut dst), (1, 1));
-        assert_eq!(dst, vec![255, 0, 0, 63]);
+        assert_eq!(dst, vec![255, 0, 0, 64]);
+
+        let bw = [
+            0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255,
+        ];
+        assert_eq!(downsample_rgba_2x2(&bw, 2, 2, &mut dst), (1, 1));
+        assert!((dst[0] as i32 - 188).abs() <= 1);
 
         assert_eq!(downsample_rgba_2x2(&[], 0, 0, &mut dst), (0, 0));
         assert!(dst.is_empty());
 
         let short = [0u8; 4];
         assert_eq!(downsample_rgba_2x2(&short, 2, 2, &mut dst), (0, 0));
+    }
+
+    #[test]
+    fn test_rasterize_billboard_svg_handles_valid_and_invalid_inputs() {
+        let ok = rasterize_billboard_svg(ae_icons::IconId::Light.svg_bytes(), 32)
+            .expect("light billboard svg");
+        assert_eq!(ok.len(), 32 * 32 * 4);
+        assert!(ok.as_chunks::<4>().0.iter().any(|px| px[3] > 200));
+
+        assert!(rasterize_billboard_svg(&[], 32).is_none());
+        assert!(rasterize_billboard_svg(ae_icons::IconId::Light.svg_bytes(), 0).is_none());
     }
 }

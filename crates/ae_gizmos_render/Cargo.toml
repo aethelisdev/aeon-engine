@@ -19,6 +19,7 @@ cgmath = "0.18"
 bytemuck = { workspace = true }
 image = "0.25.10"
 log = { workspace = true }
+resvg = { workspace = true }
 
 [lints]
 workspace = true
