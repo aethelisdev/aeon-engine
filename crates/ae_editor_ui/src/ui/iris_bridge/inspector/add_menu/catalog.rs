@@ -7,7 +7,8 @@
 //! and GPU texture atlas UVs for the cascading Add Component menu without duplicating ECS logic.
 
 use crate::ui::iris_bridge::icons::{
-    ICON_AUDIO, ICON_CUBE, ICON_EYE_OPEN, ICON_GEAR, ICON_LIGHT, ICON_ROTATE, ICON_WIREFRAME,
+    ICON_AUDIO, ICON_CAMERA, ICON_CUBE, ICON_EYE_OPEN, ICON_FOLDER, ICON_GEAR, ICON_LIGHT,
+    ICON_ROTATE, ICON_SPARKLE, ICON_WIREFRAME,
 };
 pub use ae_scene::{BUILTIN_COMPONENTS, BuiltinComponentSpec, find_builtin_component};
 use irisui::widgets::cascading_menu::CascadingMenuIcon;
@@ -37,9 +38,9 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"DestructibleTarget" => CascadingMenuIcon::Text("🎯"),
         b"ScriptStack" => CascadingMenuIcon::Text("📜"),
         b"ScriptTag" => CascadingMenuIcon::Text("🏷"),
-        b"CameraRig" => CascadingMenuIcon::Text("📷"),
+        b"CameraRig" => CascadingMenuIcon::Texture(ICON_CAMERA),
         b"Light" => CascadingMenuIcon::Texture(ICON_LIGHT),
-        b"Emissive" => CascadingMenuIcon::Text("✨"),
+        b"Emissive" => CascadingMenuIcon::Texture(ICON_SPARKLE),
         b"PbrMaterial" => CascadingMenuIcon::Text("🎨"),
         b"ReflectionProbe" => CascadingMenuIcon::Text("🔮"),
         b"ModelId" => CascadingMenuIcon::Texture(ICON_CUBE),
@@ -59,7 +60,7 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"UiTextInput" => CascadingMenuIcon::Text("📝"),
         b"UiLayoutGroup" => CascadingMenuIcon::Text("🗂️"),
         b"UiCanvas" => CascadingMenuIcon::Text("🖼️"),
-        b"UiCanvasGroup" => CascadingMenuIcon::Text("📁"),
+        b"UiCanvasGroup" => CascadingMenuIcon::Texture(ICON_FOLDER),
         b"UiSafeArea" => CascadingMenuIcon::Text("📱"),
         b"UiWorldAnchor" => CascadingMenuIcon::Text("📍"),
         b"UiPadding" => CascadingMenuIcon::Text("⬜"),
