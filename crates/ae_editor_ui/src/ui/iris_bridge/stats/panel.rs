@@ -92,29 +92,45 @@ pub fn build_stats_panel(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     scope.scroll_area("StatsViewport", STATS_TAG_VIEWPORT, None, |vp_scope| {
-        vp_scope.telemetry_card("📈", "Frame Pacing & Stutter Analyzer", |card_scope| {
-            build_frame_pacing_content(
-                card_scope,
-                &telemetry.frame_pacing,
-                &telemetry.frame_pacing_stats,
-            );
-        });
-        vp_scope.telemetry_card("⏱", "CPU Thread & Synchronization", |card_scope| {
-            build_cpu_breakdown_content(card_scope, &telemetry.cpu_timings);
-        });
-        vp_scope.telemetry_card("📜", "Scripting Budget (Per-File)", |card_scope| {
-            build_script_budget_content(card_scope, script_budget);
-        });
-        vp_scope.telemetry_card("⚡", "GPU Render Passes", |card_scope| {
-            build_gpu_breakdown_content_for_mode(
-                card_scope,
-                &telemetry.pass_recording_timings,
-                &telemetry.gpu_timings,
-                gpu_adapter_name,
-                gpu_backend,
-                overlays.is_2d_mode,
-            );
-        });
+        vp_scope.telemetry_card(
+            crate::ui::iris_bridge::icons::ICON_STATS,
+            "Frame Pacing & Stutter Analyzer",
+            |card_scope| {
+                build_frame_pacing_content(
+                    card_scope,
+                    &telemetry.frame_pacing,
+                    &telemetry.frame_pacing_stats,
+                );
+            },
+        );
+        vp_scope.telemetry_card(
+            crate::ui::iris_bridge::icons::ICON_CLOCK,
+            "CPU Thread & Synchronization",
+            |card_scope| {
+                build_cpu_breakdown_content(card_scope, &telemetry.cpu_timings);
+            },
+        );
+        vp_scope.telemetry_card(
+            crate::ui::iris_bridge::icons::ICON_SCRIPT,
+            "Scripting Budget (Per-File)",
+            |card_scope| {
+                build_script_budget_content(card_scope, script_budget);
+            },
+        );
+        vp_scope.telemetry_card(
+            crate::ui::iris_bridge::icons::ICON_LIGHTNING,
+            "GPU Render Passes",
+            |card_scope| {
+                build_gpu_breakdown_content_for_mode(
+                    card_scope,
+                    &telemetry.pass_recording_timings,
+                    &telemetry.gpu_timings,
+                    gpu_adapter_name,
+                    gpu_backend,
+                    overlays.is_2d_mode,
+                );
+            },
+        );
         if !overlays.is_2d_mode {
             vp_scope.telemetry_card("📐", "Scene & Geometry Metrics", |card_scope| {
                 build_scene_geometry_content(
@@ -129,8 +145,12 @@ pub fn build_stats_panel(
         vp_scope.telemetry_card("💾", "Video RAM & Memory Allocations", |card_scope| {
             build_vram_breakdown_content(card_scope, &telemetry.vram_stats);
         });
-        vp_scope.telemetry_card("🎛", "Viewport Overlays", |card_scope| {
-            build_viewport_overlays_content(card_scope, overlays, action_bus);
-        });
+        vp_scope.telemetry_card(
+            crate::ui::iris_bridge::icons::ICON_SLIDERS,
+            "Viewport Overlays",
+            |card_scope| {
+                build_viewport_overlays_content(card_scope, overlays, action_bus);
+            },
+        );
     });
 }

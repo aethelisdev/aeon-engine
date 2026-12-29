@@ -93,7 +93,7 @@ const UI_COMPOSITE_DEVICE: [UiElementType; 3] = [
 struct PaletteSubmenu {
     popup_name: &'static str,
     label: &'static str,
-    icon: &'static str,
+    icon: UiIcon,
     tag_idx: usize,
     base_idx: usize,
     items: &'static [UiElementType],
@@ -103,7 +103,7 @@ const COMPOSITE_SUBMENUS: &[PaletteSubmenu] = &[
     PaletteSubmenu {
         popup_name: "AddCompositeControls",
         label: "Controls",
-        icon: "🎨",
+        icon: UiIcon::Glyph("🎨"),
         tag_idx: 100,
         base_idx: 8,
         items: &UI_COMPOSITE_CONTROLS,
@@ -111,7 +111,7 @@ const COMPOSITE_SUBMENUS: &[PaletteSubmenu] = &[
     PaletteSubmenu {
         popup_name: "AddCompositeMenus",
         label: "Menus & Overlays",
-        icon: "☰",
+        icon: UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIST),
         tag_idx: 101,
         base_idx: 12,
         items: &UI_COMPOSITE_MENUS,
@@ -119,7 +119,7 @@ const COMPOSITE_SUBMENUS: &[PaletteSubmenu] = &[
     PaletteSubmenu {
         popup_name: "AddCompositeContainers",
         label: "Containers",
-        icon: "📜",
+        icon: UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SCRIPT),
         tag_idx: 102,
         base_idx: 17,
         items: &UI_COMPOSITE_CONTAINERS,
@@ -127,7 +127,7 @@ const COMPOSITE_SUBMENUS: &[PaletteSubmenu] = &[
     PaletteSubmenu {
         popup_name: "AddCompositeData",
         label: "Data Views",
-        icon: "⊞",
+        icon: UiIcon::Glyph("⊞"),
         tag_idx: 103,
         base_idx: 21,
         items: &UI_COMPOSITE_DATA,
@@ -135,7 +135,7 @@ const COMPOSITE_SUBMENUS: &[PaletteSubmenu] = &[
     PaletteSubmenu {
         popup_name: "AddCompositeDevice",
         label: "Input & Device",
-        icon: "🕹️",
+        icon: UiIcon::Glyph("🕹️"),
         tag_idx: 104,
         base_idx: 24,
         items: &UI_COMPOSITE_DEVICE,
@@ -171,7 +171,7 @@ fn emit_composite_submenu(
     menu.submenu_named_with_ui_icon_inner(
         group.popup_name,
         group.label,
-        Some(UiIcon::Glyph(group.icon)),
+        Some(group.icon),
         UiTag(make_add_item_tag(group.tag_idx)),
         |sub| {
             group.items.iter().enumerate().for_each(|(offset, &t)| {
