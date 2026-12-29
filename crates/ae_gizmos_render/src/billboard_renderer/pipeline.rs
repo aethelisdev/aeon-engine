@@ -28,9 +28,6 @@ pub fn billboard_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
-/// Embedded 64x64x16 Editor Texture Array atlas containing viewport and entity icons.
-const TOOLS_ICON_BYTES: &[u8] = include_bytes!("../../../../assets/icons/editor_atlas.png");
-
 /// Manages WGPU pipeline and texture bindings for billboard badge rendering.
 pub struct BillboardPipeline {
     /// Active render pipeline configured for alpha blending and MSAA.
@@ -180,19 +177,19 @@ impl BillboardPipeline {
         })
     }
 
-    /// Loads the embedded 64x64 icon atlas as an isolated 2D texture array into GPU memory.
+    /// Loads the embedded 64x64 icon atlas from [`ae_icons`] as an isolated 2D texture array into GPU memory.
     fn create_texture_atlas(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         bgl: &wgpu::BindGroupLayout,
     ) -> (wgpu::TextureView, wgpu::BindGroup) {
-        let img = image::load_from_memory(TOOLS_ICON_BYTES)
+        let img = image::load_from_memory(ae_icons::EDITOR_ATLAS_BYTES)
             .expect("Failed to decode embedded editor_atlas.png");
         let rgba = img.to_rgba8();
         let (width, height) = rgba.dimensions();
         let raw_rgba = rgba.as_raw();
 
-        let tile_size = 64u32;
+        let tile_size = ae_icons::EDITOR_ATLAS_TILE_SIZE;
         let cols = width / tile_size;
         let rows = height / tile_size;
         let layer_count = (cols * rows).max(16);

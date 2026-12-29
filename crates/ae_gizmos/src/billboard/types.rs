@@ -66,12 +66,12 @@ pub enum BillboardIconType {
 }
 
 impl BillboardIconType {
-    /// Returns the canonical 2D texture array layer index in `editor_atlas.png`.
+    /// Returns the canonical 2D texture array layer index from [`ae_icons`].
     pub fn layer_index(&self) -> f32 {
         match self {
-            BillboardIconType::Light => 8.0,
-            BillboardIconType::Camera => 9.0,
-            BillboardIconType::AudioSource => 15.0,
+            BillboardIconType::Light => ae_icons::ICON_LIGHT_LAYER as f32,
+            BillboardIconType::Camera => ae_icons::ICON_CAMERA_LAYER as f32,
+            BillboardIconType::AudioSource => ae_icons::ICON_AUDIO_LAYER as f32,
         }
     }
 

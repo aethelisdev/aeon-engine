@@ -525,6 +525,7 @@ dependencies = [
  "ae_editor",
  "ae_export",
  "ae_gizmos",
+ "ae_icons",
  "ae_light",
  "ae_mesh",
  "ae_plugin_api",
@@ -574,6 +575,7 @@ name = "ae_gizmos"
 version = "0.10.0"
 dependencies = [
  "ae_camera",
+ "ae_icons",
  "bytemuck",
  "cgmath",
 ]
@@ -586,6 +588,7 @@ dependencies = [
  "ae_audio",
  "ae_ecs",
  "ae_gizmos",
+ "ae_icons",
  "ae_light",
  "ae_plugin_api",
  "ae_renderer",
@@ -596,6 +599,10 @@ dependencies = [
  "log",
  "wgpu",
 ]
+
+[[package]]
+name = "ae_icons"
+version = "0.10.0"
 
 [[package]]
 name = "ae_input"
@@ -610,6 +617,7 @@ dependencies = [
 name = "ae_launcher"
 version = "0.10.0"
 dependencies = [
+ "ae_icons",
  "ae_world",
  "env_logger",
  "glam 0.33.12",
