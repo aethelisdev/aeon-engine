@@ -189,37 +189,33 @@ fn draw_header_icon(scope: &mut UiScope<'_>, desc: SectionDesc<'_>) {
 }
 
 fn draw_collapse_trigger(scope: &mut UiScope<'_>, desc: SectionDesc<'_>, is_open: bool) {
-    scope
-        .container_tagged_resp(
-            "SectionCollapseBtn",
-            section_collapse_btn_style(),
-            WidgetRole::Button,
-            section_collapse_tag(desc.component_name),
-            |btn| {
-                btn.icon_named(
-                    "SectionChevron",
-                    if is_open {
-                        ICON_CHEVRON_DOWN
-                    } else {
-                        ICON_PLAY
-                    },
-                    btn.theme().text_muted,
-                    10.0,
-                );
-                draw_header_icon(btn, desc);
-                btn.label_styled_passive(
-                    "CardTitle",
-                    desc.title,
-                    11.5,
-                    btn.theme().text_primary,
-                    TextAlign::Left,
-                    Style::new().height(18.0),
-                );
-            },
-        )
-        .on_click(|| {
-            scope.set_collapsing_open(section_collapse_tag(desc.component_name), !is_open);
-        });
+    scope.container_tagged(
+        "SectionCollapseBtn",
+        section_collapse_btn_style(),
+        WidgetRole::Button,
+        section_collapse_tag(desc.component_name),
+        |btn| {
+            btn.icon_named(
+                "SectionChevron",
+                if is_open {
+                    ICON_CHEVRON_DOWN
+                } else {
+                    ICON_PLAY
+                },
+                btn.theme().text_muted,
+                10.0,
+            );
+            draw_header_icon(btn, desc);
+            btn.label_styled_passive(
+                "CardTitle",
+                desc.title,
+                11.5,
+                btn.theme().text_primary,
+                TextAlign::Left,
+                Style::new().height(18.0),
+            );
+        },
+    );
 }
 
 fn draw_menu_trigger(scope: &mut UiScope<'_>, desc: SectionDesc<'_>) {
@@ -299,6 +295,32 @@ fn finish_with_divider<R>(out: R, scope: &mut UiScope<'_>) -> R {
     out
 }
 
+/// Commits any pending click toggle on a collapsing header's semantic `tag` prior to drawing.
+///
+/// Running this step before header and body construction guarantees the chevron icon, header
+/// background fill, and body visibility all read the exact same state within a single frame.
+#[inline]
+pub(super) fn commit_collapsing_toggle(scope: &mut UiScope<'_>, tag: u64, default_open: bool) {
+    if scope.is_tag_clicked(tag) {
+        scope.set_collapsing_open(tag, !scope.is_collapsing_open(tag, default_open));
+    }
+}
+
+fn draw_section_for_state<Out>(
+    sec: &mut UiScope<'_>,
+    desc: SectionDesc<'_>,
+    is_open: bool,
+    body: impl FnOnce(&mut UiScope<'_>) -> Out,
+) -> Option<Out> {
+    draw_section_header(sec, desc, is_open);
+    finish_with_divider(
+        sec.when(is_open, |content| {
+            content.container_named("SectionBody", section_body_style(), body)
+        }),
+        sec,
+    )
+}
+
 /// Renders a full-width collapsible Inspector section with header, `⋮` options popup,
 /// and `1px` bottom divider using only existing [`UiScope`] primitives.
 ///
@@ -309,16 +331,17 @@ where
     F: FnOnce(&mut UiScope<'_>),
 {
     scope.container_named(desc.card_name, section_root_style(scope), |sec| {
-        draw_section_header(
+        commit_collapsing_toggle(
+            sec,
+            section_collapse_tag(desc.component_name),
+            desc.default_open,
+        );
+        draw_section_for_state(
             sec,
             desc,
             sec.is_collapsing_open(section_collapse_tag(desc.component_name), desc.default_open),
+            body,
         );
-        sec.when(
-            sec.is_collapsing_open(section_collapse_tag(desc.component_name), desc.default_open),
-            |content| content.container_named("SectionBody", section_body_style(), body),
-        );
-        sec.divider_themed();
     });
     draw_section_popup_menu(scope, desc)
 }
@@ -331,20 +354,16 @@ pub fn draw_static_section<Out>(
     body: impl FnOnce(&mut UiScope<'_>) -> Out,
 ) -> Option<Out> {
     scope.container_named(desc.card_name, section_root_style(scope), |sec| {
-        draw_section_header(
+        commit_collapsing_toggle(
+            sec,
+            section_collapse_tag(desc.component_name),
+            desc.default_open,
+        );
+        draw_section_for_state(
             sec,
             desc,
             sec.is_collapsing_open(section_collapse_tag(desc.component_name), desc.default_open),
-        );
-        finish_with_divider(
-            sec.when(
-                sec.is_collapsing_open(
-                    section_collapse_tag(desc.component_name),
-                    desc.default_open,
-                ),
-                |content| content.container_named("SectionBody", section_body_style(), body),
-            ),
-            sec,
+            body,
         )
     })
 }
@@ -398,10 +417,76 @@ mod tests {
         assert!(tree.find_node_by_name("SectionMenuBtn").is_some());
         assert!(!initial_reset);
 
-        // Collapse via CollapseBtn click.
+        // Collapse via CollapseBtn click — header chevron, header fill, and body must update on the SAME frame.
+        tree.clear();
+        let root = tree.create_root().expect("root");
+        let closed_bg = tree.theme.panel_bg;
+        let open_bg = tree.theme.card_header_bg;
+        tree.event_state.frame_clicked_tag = Some(section_collapse_tag("TestComp"));
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            draw_component_section(&mut scope, desc, |body| {
+                body.label_desc("InnerBodyLabel", "Visible when expanded");
+            });
+        }
+        assert!(
+            tree.find_node_by_name("InnerBodyLabel").is_none(),
+            "Collapsed section body must be hidden on the click frame"
+        );
+        let collapsed_chev = tree
+            .find_node_by_name("SectionChevron")
+            .and_then(|id| tree.get(id))
+            .expect("SectionChevron must exist");
+        assert_eq!(
+            collapsed_chev.texture_uv,
+            Some(ICON_PLAY),
+            "Chevron must flip to ICON_PLAY on the exact collapse click frame"
+        );
+        let collapsed_hdr = tree
+            .find_node_by_name("CardHeader")
+            .and_then(|id| tree.get(id))
+            .expect("CardHeader must exist");
+        assert_eq!(
+            collapsed_hdr.style.background_color, closed_bg,
+            "Header background must flip to panel_bg on the exact collapse click frame"
+        );
+
+        // Re-expand via CollapseBtn click — header chevron, header fill, and body must flip open on the SAME frame.
         tree.clear();
         let root = tree.create_root().expect("root");
         tree.event_state.frame_clicked_tag = Some(section_collapse_tag("TestComp"));
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            draw_component_section(&mut scope, desc, |body| {
+                body.label_desc("InnerBodyLabel", "Visible when expanded");
+            });
+        }
+        assert!(
+            tree.find_node_by_name("InnerBodyLabel").is_some(),
+            "Expanded section body must appear on the exact expand click frame"
+        );
+        let expanded_chev = tree
+            .find_node_by_name("SectionChevron")
+            .and_then(|id| tree.get(id))
+            .expect("SectionChevron must exist");
+        assert_eq!(
+            expanded_chev.texture_uv,
+            Some(ICON_CHEVRON_DOWN),
+            "Chevron must flip to ICON_CHEVRON_DOWN on the exact expand click frame"
+        );
+        let expanded_hdr = tree
+            .find_node_by_name("CardHeader")
+            .and_then(|id| tree.get(id))
+            .expect("CardHeader must exist");
+        assert_eq!(
+            expanded_hdr.style.background_color, open_bg,
+            "Header background must flip to card_header_bg on the exact expand click frame"
+        );
+
+        // Collapse again for steady-state verification.
+        tree.event_state.frame_clicked_tag = Some(section_collapse_tag("TestComp"));
+        tree.clear();
+        let root = tree.create_root().expect("root");
         {
             let mut scope = UiScope::new(&mut tree, root);
             draw_component_section(&mut scope, desc, |body| {
@@ -419,7 +504,7 @@ mod tests {
         }
         assert!(
             tree.find_node_by_name("InnerBodyLabel").is_none(),
-            "Collapsed section body must be hidden"
+            "Collapsed section body must remain hidden on steady frames"
         );
 
         // Open ⋮ popup menu and click Reset.

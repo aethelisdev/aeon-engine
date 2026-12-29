@@ -229,77 +229,75 @@ pub fn sub_foldout(
     default_open: bool,
     body: impl FnOnce(&mut UiScope<'_>),
 ) {
-    draw_foldout_toggle(
+    super::section::commit_collapsing_toggle(
+        scope,
+        UiScope::action_tag(key) ^ FOLDOUT_TAG_SALT,
+        default_open,
+    );
+    draw_foldout_for_state(
         scope,
         key,
         title,
         scope.is_collapsing_open(UiScope::action_tag(key) ^ FOLDOUT_TAG_SALT, default_open),
-        default_open,
-    );
-    scope.when(
-        scope.is_collapsing_open(UiScope::action_tag(key) ^ FOLDOUT_TAG_SALT, default_open),
-        |inner| {
-            inner.container_named(
-                "SubFoldoutBody",
-                Style::new()
-                    .flex_col()
-                    .align_items(AlignItems::Stretch)
-                    .padding_insets(Insets::new(2.0, 0.0, 4.0, 10.0))
-                    .gap(2.0),
-                body,
-            );
-        },
+        body,
     );
 }
 
-fn draw_foldout_toggle(
+fn draw_foldout_for_state(
     scope: &mut UiScope<'_>,
     key: &str,
     title: &str,
     is_open: bool,
-    default_open: bool,
+    body: impl FnOnce(&mut UiScope<'_>),
 ) {
-    scope
-        .container_tagged_resp(
-            "SubFoldoutHeader",
+    draw_foldout_toggle(scope, key, title, is_open);
+    scope.when(is_open, |inner| {
+        inner.container_named(
+            "SubFoldoutBody",
             Style::new()
-                .flex_row()
-                .align_items(AlignItems::Center)
-                .height(21.0)
-                .gap(4.0)
-                .padding_insets(Insets::new(0.0, 4.0, 0.0, 2.0))
-                .border_radius(3.0)
-                .background(scope.theme().panel_bg),
-            WidgetRole::Button,
-            UiScope::action_tag(key) ^ FOLDOUT_TAG_SALT,
-            |hdr| {
-                hdr.icon_named(
-                    "SubFoldoutArrow",
-                    if is_open {
-                        ICON_CHEVRON_DOWN
-                    } else {
-                        ICON_PLAY
-                    },
-                    hdr.theme().text_muted,
-                    9.5,
-                );
-                hdr.label_styled_passive(
-                    "SubFoldoutTitle",
-                    title,
-                    11.0,
-                    hdr.theme().text_secondary,
-                    TextAlign::Left,
-                    Style::new().height(16.0),
-                );
-            },
-        )
-        .on_click(|| {
-            scope.set_collapsing_open(
-                UiScope::action_tag(key) ^ FOLDOUT_TAG_SALT,
-                !scope
-                    .is_collapsing_open(UiScope::action_tag(key) ^ FOLDOUT_TAG_SALT, default_open),
+                .flex_col()
+                .align_items(AlignItems::Stretch)
+                .padding_insets(Insets::new(2.0, 0.0, 4.0, 10.0))
+                .gap(2.0),
+            body,
+        );
+    });
+}
+
+fn draw_foldout_toggle(scope: &mut UiScope<'_>, key: &str, title: &str, is_open: bool) {
+    scope.container_tagged(
+        "SubFoldoutHeader",
+        Style::new()
+            .flex_row()
+            .align_items(AlignItems::Center)
+            .height(21.0)
+            .gap(4.0)
+            .padding_insets(Insets::new(0.0, 4.0, 0.0, 2.0))
+            .border_radius(3.0)
+            .background(scope.theme().panel_bg),
+        WidgetRole::Button,
+        UiScope::action_tag(key) ^ FOLDOUT_TAG_SALT,
+        |hdr| {
+            hdr.icon_named(
+                "SubFoldoutArrow",
+                if is_open {
+                    ICON_CHEVRON_DOWN
+                } else {
+                    ICON_PLAY
+                },
+                hdr.theme().text_muted,
+                9.5,
             );
-        });
+            hdr.label_styled_passive(
+                "SubFoldoutTitle",
+                title,
+                11.0,
+                hdr.theme().text_secondary,
+                TextAlign::Left,
+                Style::new().height(16.0),
+            );
+        },
+    );
 }
 
 #[cfg(test)]
@@ -368,7 +366,7 @@ mod tests {
         }
         assert!(tree.find_node_by_name("FoldoutChild").is_none());
 
-        // Click to open.
+        // Click to open — arrow icon and body must flip synchronously on the SAME frame.
         tree.clear();
         let root = tree.create_root().expect("root");
         tree.event_state.frame_clicked_tag = Some(UiScope::action_tag("Extra") ^ FOLDOUT_TAG_SALT);
@@ -378,15 +376,18 @@ mod tests {
                 s.label_desc("FoldoutChild", "Hidden initially");
             });
         }
-        tree.event_state.frame_clicked_tag = None;
-        tree.clear();
-        let root = tree.create_root().expect("root");
-        {
-            let mut scope = UiScope::new(&mut tree, root);
-            sub_foldout(&mut scope, "Extra", "Additional Settings", false, |s| {
-                s.label_desc("FoldoutChild", "Hidden initially");
-            });
-        }
-        assert!(tree.find_node_by_name("FoldoutChild").is_some());
+        assert!(
+            tree.find_node_by_name("FoldoutChild").is_some(),
+            "Foldout body must appear on the exact open click frame"
+        );
+        let arrow = tree
+            .find_node_by_name("SubFoldoutArrow")
+            .and_then(|id| tree.get(id))
+            .expect("SubFoldoutArrow must exist");
+        assert_eq!(
+            arrow.texture_uv,
+            Some(ICON_CHEVRON_DOWN),
+            "SubFoldoutArrow must flip to ICON_CHEVRON_DOWN on the exact open click frame"
+        );
     }
 }
