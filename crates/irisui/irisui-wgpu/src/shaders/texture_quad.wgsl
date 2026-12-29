@@ -6,7 +6,8 @@
 
 struct Uniforms {
     screen_size: vec2<f32>,
-    padding: vec2<f32>,
+    sdf_layer_mask: u32,
+    padding: u32,
 };
 
 @group(0) @binding(0)
@@ -16,6 +17,8 @@ var<uniform> u_globals: Uniforms;
 var t_diffuse: texture_2d_array<f32>;
 @group(1) @binding(1)
 var s_diffuse: sampler;
+@group(1) @binding(2)
+var t_sdf: texture_2d_array<f32>;
 
 struct VertexInput {
     @location(0) position: vec2<f32>, // Unit quad [0.0 .. 1.0]
@@ -70,5 +73,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let sampled = textureSample(t_diffuse, s_diffuse, in.uv, in.layer_index);
+    let sdf_layer = min(in.layer_index, 31u);
+    let sdf_dist = textureSampleLevel(t_sdf, s_diffuse, in.uv, sdf_layer, 0.0).r - 0.5;
+    let sdf_aa = max(fwidth(sdf_dist) * 0.75, 0.001);
+    let sdf_alpha = smoothstep(-sdf_aa, sdf_aa, sdf_dist);
+    let use_sdf = in.layer_index < 32u && ((u_globals.sdf_layer_mask >> sdf_layer) & 1u) != 0u;
+    if (use_sdf) {
+        return vec4<f32>(in.tint.rgb, in.tint.a * sdf_alpha);
+    }
     return sampled * in.tint;
 }

@@ -18,6 +18,7 @@ pub mod layer_cache;
 pub mod quad;
 pub mod renderer;
 pub mod scissor;
+pub mod sdf_icon;
 pub mod surface;
 pub mod surface_cache;
 #[cfg(test)]
@@ -36,6 +37,7 @@ pub use renderer::{
     CommandListRenderMode, IrisRenderer, IrisTreePrepareParams, compile_tree_for_frame,
 };
 pub use scissor::ScissorStack;
+pub use sdf_icon::{ICON_SDF_SPREAD_TEXELS, generate_tile_sdf_r8, is_monochrome_white_tile};
 pub use surface::{
     IrisSurfaceFrameFlags, IrisSurfaceHost, IrisSurfaceRenderParams, SurfaceRefreshMode,
 };
