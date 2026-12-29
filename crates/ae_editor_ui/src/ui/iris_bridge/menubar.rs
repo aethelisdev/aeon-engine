@@ -128,7 +128,7 @@ pub fn build_workbench_menubar_descriptor(
             .with_height(MENUBAR_HEIGHT)
             .with_branding(MenuBarBrandingDescriptor::new(
                 super::icons::ICON_AEON_LOGO,
-                Color::hex("#E4E7EB"),
+                Color::WHITE,
                 28.0,
             ))
             .with_menu(file_menu_descriptor())
