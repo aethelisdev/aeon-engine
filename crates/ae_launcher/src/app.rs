@@ -156,23 +156,6 @@ impl LauncherApp {
         renderer.set_icon_bind_group(Some(svg_icon_cache.bind_group().clone()));
         self.svg_icon_cache = Some(svg_icon_cache);
 
-        // Legacy 64×64 sprite sheet retained until UI icon call sites move to `IconId`.
-        if let Ok(img) = image::load_from_memory(ae_icons::EDITOR_ATLAS_BYTES) {
-            let rgba = img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            let tile_size = ae_icons::EDITOR_ATLAS_TILE_SIZE;
-            let layer_count = (w / tile_size) * (h / tile_size);
-            let atlas = irisui::wgpu_backend::TextureArrayAtlas::new(
-                &device,
-                &renderer.texture_pipeline,
-                tile_size,
-                layer_count,
-                Some("Launcher Icon Texture Array"),
-            );
-            let _ = atlas.upload_sprite_sheet_tiles(&queue, w, h, rgba.as_raw(), 0);
-            renderer.set_texture_bind_group(Some(atlas.bind_group().clone()));
-        }
-
         let text_renderer = TextRenderer::new(&device, &queue, format);
 
         self.screen_size = glam::Vec2::new(width as f32, height as f32);
@@ -401,6 +384,38 @@ impl LauncherApp {
         }
 
         let screen_dim = [self.screen_size.x, self.screen_size.y];
+        let (phys_w, phys_h) = self
+            .surface_config
+            .as_ref()
+            .map(|c| (c.width, c.height))
+            .unwrap_or((self.screen_size.x as u32, self.screen_size.y as u32));
+        let dpi_scale = self
+            .window
+            .as_ref()
+            .map(|w| w.scale_factor() as f32)
+            .unwrap_or(1.0);
+        let target_is_srgb = self
+            .surface_config
+            .as_ref()
+            .is_some_and(|c| c.format.is_srgb());
+        if let Some(cache) = self.svg_icon_cache.as_mut() {
+            let grew = irisui::wgpu_backend::resolve_svg_icons_in_command_list(
+                device,
+                queue,
+                &renderer.icon_pipeline,
+                cache,
+                &mut self.command_list,
+                irisui::wgpu_backend::IconResolveParams {
+                    dpi_scale,
+                    static_icon_layer_limit: ae_icons::FIRST_THUMBNAIL_LAYER,
+                    target_is_srgb,
+                },
+            );
+            if grew {
+                renderer.set_icon_bind_group(Some(cache.bind_group().clone()));
+            }
+        }
+        renderer.update_icon_physical_screen_size(queue, [phys_w as f32, phys_h as f32]);
         renderer.prepare_command_list(device, queue, screen_dim, &self.command_list);
         text_renderer.prepare(
             device,
