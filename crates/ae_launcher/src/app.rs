@@ -139,13 +139,12 @@ impl LauncherApp {
 
         let mut renderer = IrisRenderer::new(&device, format);
 
-        // Upload canonical 16-layer editor icon texture array (`editor_atlas.png`)
-        const ATLAS_BYTES: &[u8] = include_bytes!("../../../assets/icons/editor_atlas.png");
-        if let Ok(img) = image::load_from_memory(ATLAS_BYTES) {
+        // Upload canonical 64×64×24 editor icon texture array from `ae_icons`.
+        if let Ok(img) = image::load_from_memory(ae_icons::EDITOR_ATLAS_BYTES) {
             let rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();
             let raw = rgba.as_raw();
-            let tile_size = 64u32;
+            let tile_size = ae_icons::EDITOR_ATLAS_TILE_SIZE;
             let cols = w / tile_size;
             let rows = h / tile_size;
             let layer_count = cols * rows;
