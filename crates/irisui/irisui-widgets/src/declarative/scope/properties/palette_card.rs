@@ -7,7 +7,7 @@
 //! for rendering an integrated card containing an interactive color swatch,
 //! live hex input, and quick-select palette grid in a single declarative call.
 
-use irisui_core::Color;
+use irisui_core::{Color, UiIcon};
 
 use crate::declarative::scope::core::UiScope;
 use crate::declarative::scope::properties::swatch_row::PropertyColorSwatchRowConfig;
@@ -19,6 +19,8 @@ pub struct ColorPaletteCardConfig<'a> {
     pub title: &'a str,
     /// Semantic node name assigned to the container card.
     pub card_name: &'a str,
+    /// Optional header icon (atlas UV quad or unicode glyph) rendered beside `title`.
+    pub icon: Option<UiIcon>,
     /// Currently active color rendered inside the swatch and used as default addition.
     pub current_color: Color,
     /// Hex-formatted string displayed inside the text input box.
@@ -45,6 +47,7 @@ impl<'a> ColorPaletteCardConfig<'a> {
         Self {
             card_name,
             title,
+            icon: None,
             current_color,
             hex,
             default_palette,
@@ -53,8 +56,7 @@ impl<'a> ColorPaletteCardConfig<'a> {
         }
     }
 
-    /// Constructs a new [`ColorPaletteCardConfig`] whose hex text is auto-formatted
-    /// from `current_color` inside the framework without requiring a consumer string buffer.
+    /// Constructs a config whose hex text is auto-formatted from `current_color`.
     #[inline]
     #[must_use]
     pub const fn with_auto_hex(
@@ -128,7 +130,7 @@ impl<'a> UiScope<'a> {
             }
         };
 
-        self.card_named(config.card_name, config.title, |card| {
+        self.show_palette_card_with_icon(config, |card| {
             card.prop_color_swatch_row_scoped(row_config)
                 .then_palette_map_scoped(
                     card,
@@ -138,7 +140,30 @@ impl<'a> UiScope<'a> {
                     |c| c,
                 )
         })
-        .inner
+    }
+
+    fn show_palette_card_with_icon<R>(
+        &mut self,
+        config: ColorPaletteCardConfig<'_>,
+        body: impl FnOnce(&mut UiScope<'_>) -> R,
+    ) -> R {
+        match config.icon {
+            Some(UiIcon::Atlas(uv)) => {
+                self.card_builder(config.title)
+                    .name(config.card_name)
+                    .atlas_icon(uv)
+                    .show(body)
+                    .inner
+            }
+            Some(UiIcon::Glyph(glyph)) => {
+                self.card_builder(config.title)
+                    .name(config.card_name)
+                    .icon(glyph)
+                    .show(body)
+                    .inner
+            }
+            None => self.card_named(config.card_name, config.title, body).inner,
+        }
     }
 
     fn render_color_palette_card_impl<F>(
@@ -163,7 +188,7 @@ impl<'a> UiScope<'a> {
             }
         };
 
-        self.card_named(config.card_name, config.title, |card| {
+        self.show_palette_card_with_icon(config, |card| {
             emit_row(card, row_config).then_palette_map(
                 card,
                 "Add to Palette:",
@@ -172,7 +197,6 @@ impl<'a> UiScope<'a> {
                 |c| c,
             )
         })
-        .inner
     }
 }
 
@@ -192,7 +216,7 @@ mod tests {
         let color = Color::rgba(1.0, 0.5, 0.0, 1.0);
         let mut scope = UiScope::new(&mut tree, root);
         let picked = scope.color_palette_card_tree_scoped(
-            ColorPaletteCardConfig::with_auto_hex("PalTest", "🎨 Test", color, &palette)
+            ColorPaletteCardConfig::with_auto_hex("PalTest", "Test", color, &palette)
                 .with_tags(0xDEAD_BEEF, 0xDEAD_BEF0),
         );
         scope.finish_layout(Rect::new(0.0, 0.0, 320.0, 300.0));

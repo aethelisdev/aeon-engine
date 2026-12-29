@@ -8,7 +8,7 @@
 //! (`cached_color_hsv`), live two-way color mutation, and fluent commit/close callbacks.
 
 use irisui_core::geometry::Rect;
-use irisui_core::{AlignItems, Color, JustifyContent, Style, TextAlign, WidgetRole};
+use irisui_core::{AlignItems, Color, JustifyContent, Style, TextAlign, UiIcon, WidgetRole};
 
 use crate::color_picker::HsvColorPickerState;
 use crate::declarative::scope::core::UiScope;
@@ -97,10 +97,11 @@ impl ColorPickerPopupTags {
 /// Configuration descriptor for rendering a floating 2D HSV Color Picker popup card.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorPickerPopupConfig<'a> {
+    /// Optional header icon (atlas UV quad or unicode glyph) rendered before `title`.
+    pub icon: Option<UiIcon>,
     /// Header title text displayed at the top of the popup card.
     pub title: &'a str,
     /// Optional bounding rectangle used to clamp popup screen coordinates.
-    /// When `None`, automatically clamps against [`UiScope::screen_bounds`].
     pub bounds: Option<Rect>,
     /// Optional fallback HSV `[hue, saturation, value]` used before an active session is cached.
     pub initial_hsv: Option<[f32; 3]>,
@@ -118,6 +119,7 @@ impl<'a> ColorPickerPopupConfig<'a> {
     #[must_use]
     pub const fn new(title: &'a str, bounds: Rect, tags: ColorPickerPopupTags) -> Self {
         Self {
+            icon: None,
             title,
             bounds: Some(bounds),
             initial_hsv: None,
@@ -127,11 +129,12 @@ impl<'a> ColorPickerPopupConfig<'a> {
         }
     }
 
-    /// Constructs a new [`ColorPickerPopupConfig`] that clamps automatically against [`UiScope::screen_bounds`].
+    /// Constructs a config that clamps automatically against [`UiScope::screen_bounds`].
     #[inline]
     #[must_use]
     pub const fn new_auto(title: &'a str, tags: ColorPickerPopupTags) -> Self {
         Self {
+            icon: None,
             title,
             bounds: None,
             initial_hsv: None,
@@ -439,13 +442,26 @@ impl<'a> UiScope<'a> {
                             .height(20.0);
 
                         card.container_named("ColorPickerHeaderRow", header_style, |header| {
-                            header.label_styled_passive(
-                                "ColorPickerHeaderLabel",
-                                config.title,
-                                11.5,
-                                theme.text_primary,
-                                TextAlign::Left,
-                                Style::new().height(18.0),
+                            header.container_named(
+                                "ColorPickerTitleGroup",
+                                Style::new()
+                                    .flex_row()
+                                    .align_items(AlignItems::Center)
+                                    .gap(5.0)
+                                    .height(18.0),
+                                |grp| {
+                                    if let Some(icon) = config.icon {
+                                        grp.ui_icon(icon, theme.text_primary, 13.0);
+                                    }
+                                    grp.label_styled_passive(
+                                        "ColorPickerHeaderLabel",
+                                        config.title,
+                                        11.5,
+                                        theme.text_primary,
+                                        TextAlign::Left,
+                                        Style::new().height(18.0),
+                                    );
+                                },
                             );
 
                             let close_size = 16.0;
@@ -596,7 +612,7 @@ mod tests {
             let mut scope = UiScope::new(&mut tree, root);
             let resp = scope.color_picker_popup_rgba(
                 (&mut r, &mut g, &mut b, &mut a),
-                ColorPickerPopupConfig::new("🎨 Color Picker", bounds, tags),
+                ColorPickerPopupConfig::new("Color Picker", bounds, tags),
             );
             assert!(!resp.changed);
             assert!(resp.committed.is_none());
@@ -619,7 +635,7 @@ mod tests {
             let mut scope = UiScope::new(&mut tree, root);
             let resp = scope.color_picker_popup_rgba(
                 (&mut r, &mut g, &mut b, &mut a),
-                ColorPickerPopupConfig::new("🎨 Color Picker", bounds, tags),
+                ColorPickerPopupConfig::new("Color Picker", bounds, tags),
             );
             assert!(resp.changed);
             assert!(
@@ -639,7 +655,7 @@ mod tests {
             let mut scope = UiScope::new(&mut tree, root);
             let resp = scope.color_picker_popup_rgba(
                 (&mut r, &mut g, &mut b, &mut a),
-                ColorPickerPopupConfig::new("🎨 Color Picker", bounds, tags),
+                ColorPickerPopupConfig::new("Color Picker", bounds, tags),
             );
             assert!(resp.changed);
             assert!(
@@ -662,7 +678,7 @@ mod tests {
             let mut scope = UiScope::new(&mut tree, root);
             let resp = scope.color_picker_popup_rgba(
                 (&mut r, &mut g, &mut b, &mut a),
-                ColorPickerPopupConfig::new("🎨 Color Picker", bounds, tags),
+                ColorPickerPopupConfig::new("Color Picker", bounds, tags),
             );
             assert_eq!(resp.committed, Some((initial_color, dragged_color)));
         }

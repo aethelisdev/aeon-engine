@@ -656,6 +656,7 @@ fn test_floating_row_surface_panel_preserves_horizontal_layout_and_scroll_paddin
                 .scroll_key(u64::from(*active_tab))
                 .show_scrolled(body, |col| {
                     col.section_heading(
+                        None,
                         "General & Interface",
                         "Global engine settings, display scaling, theme, and viewport synchronization.",
                     );
