@@ -5,10 +5,12 @@
 
 use super::panel::build_assets_panel;
 use super::types::{
-    ASSETS_TAG_SEARCH_CLEAR, ASSETS_TAG_SEARCH_INPUT, AssetClickTracker, AssetPreviewModalState,
-    AssetsPanelState, encode_breadcrumb_tag, encode_item_tag, truncate_display_name,
+    ASSETS_TAG_SEARCH_CLEAR, ASSETS_TAG_SEARCH_INPUT, ASSETS_TAG_VIEW_GRID, ASSETS_TAG_VIEW_LIST,
+    AssetClickTracker, AssetPreviewModalState, AssetsPanelState, encode_breadcrumb_tag,
+    encode_item_tag, truncate_display_name,
 };
-use ae_assets::types::{AssetBrowserState, AssetCategory, AssetItem, AssetSource};
+use crate::ui::iris_bridge::icons::ICON_SNAP_GRID;
+use ae_assets::types::{AssetBrowserState, AssetCategory, AssetItem, AssetSource, AssetViewMode};
 use irisui::prelude::*;
 use irisui::widgets::modal::ModalDialogAction;
 use std::path::PathBuf;
@@ -483,4 +485,100 @@ fn test_assets_toolbar_width_and_search_ux() {
         .find_node_by_name("AssetsTopToolbar")
         .expect("AssetsTopToolbar node must exist in UiTree");
     assert_eq!(tree.get(toolbar_id).unwrap().computed_rect.width, 960.0);
+}
+
+fn collect_texture_uvs_recursive(tree: &UiTree, root: WidgetId, out: &mut Vec<[f32; 4]>) {
+    let Some(node) = tree.get(root) else {
+        return;
+    };
+    if let Some(uv) = node.texture_uv {
+        out.push(uv);
+    }
+    for &child in &node.children {
+        collect_texture_uvs_recursive(tree, child, out);
+    }
+}
+
+#[test]
+fn test_assets_view_mode_toggle_list_has_no_duplicate_atlas_icon() {
+    for view_mode in [AssetViewMode::Grid, AssetViewMode::List] {
+        let mut tree = UiTree::new();
+        let root_id = tree.create_root().expect("Root node creation failed");
+
+        let asset_browser = AssetBrowserState {
+            view_mode,
+            ..Default::default()
+        };
+        let mut panel_state = AssetsPanelState::default();
+        let mut actions = Vec::new();
+        build_in_host(&mut tree, root_id, Rect::new(0.0, 0.0, 960.0, 480.0), |s| {
+            crate::ui::panel_layout::PanelId::Assets
+                .surface()
+                .expect("Assets surface")
+                .show(s, |panel_scope| {
+                    build_assets_panel(
+                        panel_scope,
+                        &asset_browser,
+                        false,
+                        &mut panel_state,
+                        &mut actions,
+                    );
+                });
+        });
+
+        let list_id = tree
+            .find_node_by_tag(ASSETS_TAG_VIEW_LIST)
+            .expect("List toggle button must exist in UiTree");
+        let mut list_uvs = Vec::new();
+        collect_texture_uvs_recursive(&tree, list_id, &mut list_uvs);
+        assert!(
+            list_uvs.is_empty(),
+            "List toggle must not emit an unrelated atlas icon alongside its fallback glyph (mode={view_mode:?}), found: {list_uvs:?}"
+        );
+
+        let grid_id = tree
+            .find_node_by_tag(ASSETS_TAG_VIEW_GRID)
+            .expect("Grid toggle button must exist in UiTree");
+        let mut grid_uvs = Vec::new();
+        collect_texture_uvs_recursive(&tree, grid_id, &mut grid_uvs);
+        assert_eq!(
+            grid_uvs,
+            vec![ICON_SNAP_GRID],
+            "Grid toggle must retain ICON_SNAP_GRID (mode={view_mode:?})"
+        );
+    }
+
+    // Boundary check: collapsed 0x0 host must still build toggle buttons without panic or wrong icons.
+    let mut collapsed_tree = UiTree::new();
+    let collapsed_root = collapsed_tree
+        .create_root()
+        .expect("Root node creation failed");
+    let collapsed_browser = AssetBrowserState::default();
+    let mut collapsed_state = AssetsPanelState::default();
+    let mut collapsed_actions = Vec::new();
+    build_in_host(
+        &mut collapsed_tree,
+        collapsed_root,
+        Rect::new(0.0, 0.0, 0.0, 0.0),
+        |s| {
+            crate::ui::panel_layout::PanelId::Assets
+                .surface()
+                .expect("Assets surface")
+                .show(s, |panel_scope| {
+                    build_assets_panel(
+                        panel_scope,
+                        &collapsed_browser,
+                        false,
+                        &mut collapsed_state,
+                        &mut collapsed_actions,
+                    );
+                });
+        },
+    );
+    let collapsed_list = collapsed_tree
+        .find_node_by_tag(ASSETS_TAG_VIEW_LIST)
+        .expect("List toggle must exist even inside a 0x0 container");
+    let mut collapsed_uvs = Vec::new();
+    collect_texture_uvs_recursive(&collapsed_tree, collapsed_list, &mut collapsed_uvs);
+    assert!(collapsed_uvs.is_empty());
 }

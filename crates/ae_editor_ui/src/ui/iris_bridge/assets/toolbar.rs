@@ -84,9 +84,9 @@ pub fn build_asset_toolbar_scope(
                     build_mode_toggle_btn(
                         right,
                         ModeToggleBtnProps {
-                            icon_uv: Some(ICON_SNAP_GRID),
+                            icon_uv: None,
                             label: "☰ List",
-                            width: 46.0,
+                            width: 52.0,
                             is_active: asset_browser.view_mode == AssetViewMode::List,
                             tag: ASSETS_TAG_VIEW_LIST,
                             action: AssetsPanelAction::SetViewMode(AssetViewMode::List),
