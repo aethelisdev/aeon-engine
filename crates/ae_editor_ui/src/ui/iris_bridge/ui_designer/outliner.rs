@@ -177,7 +177,7 @@ const fn eye_icon_uv(visible: bool) -> [f32; 4] {
 #[must_use]
 const fn eye_icon_color(effectively_visible: bool) -> Color {
     if !effectively_visible {
-        Color::rgba(0.48, 0.52, 0.62, 0.58)
+        Color::WHITE
     } else {
         Color::rgba(0.86, 0.90, 0.96, 0.92)
     }

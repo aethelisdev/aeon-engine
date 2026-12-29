@@ -429,7 +429,7 @@ fn render_eye_button(
                         ICON_EYE_CLOSED
                     },
                     if !is_visible {
-                        Color::rgba(0.55, 0.60, 0.72, 0.65)
+                        Color::WHITE
                     } else if is_selected {
                         Color::rgba(0.0, 0.95, 1.0, 1.0)
                     } else {

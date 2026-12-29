@@ -7,7 +7,7 @@
 //! registers all 10 built-in editor panels onto [`ScopedPanelRegistry`], and builds the
 //! configured [`WorkbenchHost<EditorPanelApp>`] with declarative shell chrome.
 
-use crate::ui::icons::register_editor_icon_atlas;
+use crate::ui::icons::register_editor_svg_icons;
 use crate::ui::iris_bridge::animator::AnimatorPanelState;
 use crate::ui::iris_bridge::assets::AssetsPanelState;
 use crate::ui::iris_bridge::console::ConsolePanelState;
@@ -129,7 +129,9 @@ pub fn create_editor_panel_registry() -> ScopedPanelRegistry<PanelId, EditorPane
 #[must_use]
 pub(crate) fn build_editor_workbench_host(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
     output_color_format: wgpu::TextureFormat,
+    dpi_scale: f32,
 ) -> WorkbenchHost<EditorPanelApp> {
     with_initial_theme(
         ThemePreset::default().tokens(),
@@ -156,7 +158,7 @@ pub(crate) fn build_editor_workbench_host(
             create_editor_panel_registry(),
             IrisSurfaceHost::new(device, output_color_format),
         )
-        .with_surface_init(|surface| register_editor_icon_atlas(surface, device))
+        .with_surface_init(|surface| register_editor_svg_icons(surface, device, queue, dpi_scale))
         .with_chrome_builder(draw_editor_chrome)
         .with_numeric_undo_enabled(false),
     )

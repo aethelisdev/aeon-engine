@@ -40,9 +40,14 @@ pub struct EngineUi {
 impl EngineUi {
     /// Initializes the editor UI subsystem backed by Iris UI's retained [`WorkbenchHost`].
     #[must_use]
-    pub fn new(device: &wgpu::Device, output_color_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        output_color_format: wgpu::TextureFormat,
+        dpi_scale: f32,
+    ) -> Self {
         Self {
-            host: build_editor_workbench_host(device, output_color_format),
+            host: build_editor_workbench_host(device, queue, output_color_format, dpi_scale),
             telemetry: EditorTelemetrySnapshot::default(),
             gpu_adapter_name: String::new(),
             gpu_backend: String::new(),
