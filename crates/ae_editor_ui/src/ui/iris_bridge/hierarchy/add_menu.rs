@@ -55,7 +55,7 @@ const ADD_MENU_UI_MENUS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Context Menu",
-        UiIcon::Glyph("☰"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIST),
         EngineUiAction::SpawnUiElement(UiElementType::ContextMenu),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -73,7 +73,7 @@ const ADD_MENU_UI_CONTAINERS: &[CascadingMenuEntry<'static, EngineUiAction>] = &
     ),
     CascadingMenuEntry::item_with_icon(
         "Scroll View",
-        UiIcon::Glyph("📜"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SCRIPT),
         EngineUiAction::SpawnUiElement(UiElementType::ScrollView),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -132,7 +132,7 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Text Label",
-        UiIcon::Glyph("🔤"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_TEXT),
         EngineUiAction::SpawnUiElement(UiElementType::Text),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -152,12 +152,12 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Numeric Slider",
-        UiIcon::Glyph("🎚️"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SLIDERS),
         EngineUiAction::SpawnUiElement(UiElementType::Slider),
     ),
     CascadingMenuEntry::item_with_icon(
         "Toggle Checkbox",
-        UiIcon::Glyph("☑️"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_CHECKBOX),
         EngineUiAction::SpawnUiElement(UiElementType::Checkbox),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -174,13 +174,13 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::submenu(
         "Menus & Overlays",
-        Some(UiIcon::Glyph("☰")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIST)),
         UiTag::from_str("hierarchy.add.ui.menus"),
         ADD_MENU_UI_MENUS,
     ),
     CascadingMenuEntry::submenu(
         "Containers",
-        Some(UiIcon::Glyph("📜")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SCRIPT)),
         UiTag::from_str("hierarchy.add.ui.containers"),
         ADD_MENU_UI_CONTAINERS,
     ),
@@ -224,7 +224,7 @@ const ADD_MENU_2D_OBJECTS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Empty 2D Object",
-        UiIcon::Glyph("📦"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PACKAGE),
         EngineUiAction::SpawnEmpty2D,
     ),
 ];

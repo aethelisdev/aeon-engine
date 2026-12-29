@@ -141,9 +141,10 @@ pub fn draw_ui_text_card(
             "UiTextCard",
             "UiText",
             "UI Text Label",
-            "🔤",
+            "",
             Color::rgba(0.20, 0.85, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_TEXT),
         action_bus,
         |card, t| {
             fields::prop_text(card, "Text", &mut t.text, "Enter text...");

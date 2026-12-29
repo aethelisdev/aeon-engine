@@ -8,7 +8,7 @@
 //! declarative [`irisui::workbench::MenuBarDescriptor`] and [`irisui::workbench::ActionBus`].
 
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
-use crate::ui::iris_bridge::icons::{ICON_INFO_PANEL, ICON_REDO, ICON_UNDO};
+use crate::ui::iris_bridge::icons::{ICON_INFO_PANEL, ICON_PACKAGE, ICON_REDO, ICON_UNDO};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::{EditorScriptingStatus, EngineUiAction};
 use irisui::prelude::*;
@@ -159,7 +159,7 @@ fn file_menu_descriptor() -> MenuSectionDescriptor<EngineUiAction> {
         )
         .with_separator()
         .with_modal_trigger(
-            Some(UiIcon::Glyph("📦")),
+            Some(UiIcon::Atlas(ICON_PACKAGE)),
             "Export Project...",
             None::<&str>,
             EXPORT_MODAL_TAG,

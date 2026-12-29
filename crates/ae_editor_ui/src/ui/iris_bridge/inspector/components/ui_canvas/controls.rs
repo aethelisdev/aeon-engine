@@ -63,9 +63,10 @@ pub fn draw_ui_slider_card(
             "UiSliderCard",
             "UiSlider",
             "UI Numeric Slider",
-            "🎚️",
+            "",
             Color::rgba(0.20, 0.85, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_SLIDERS),
         action_bus,
         |card, s| {
             fields::prop_f32(card, "Min", &mut s.min, -100_000.0..=100_000.0, 0.1);
@@ -95,9 +96,10 @@ pub fn draw_ui_checkbox_card(
             "UiCheckboxCard",
             "UiCheckbox",
             "UI Checkbox",
-            "☑️",
+            "",
             Color::rgba(0.20, 0.85, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_CHECKBOX),
         action_bus,
         |card, c| {
             fields::prop_text(card, "Label", &mut c.label, "Option...");

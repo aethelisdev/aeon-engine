@@ -208,13 +208,13 @@ fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bo
     } else if ent_ref.has::<ae_plugin_api::UiButton>() {
         EntityIcon::Text("🔘")
     } else if ent_ref.has::<ae_plugin_api::UiText>() {
-        EntityIcon::Text("🔤")
+        EntityIcon::Texture(ICON_TEXT, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiImage>() {
         EntityIcon::Texture(ICON_IMAGE, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiSlider>() {
-        EntityIcon::Text("🎚️")
+        EntityIcon::Texture(ICON_SLIDERS, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiCheckbox>() {
-        EntityIcon::Text("☑️")
+        EntityIcon::Texture(ICON_CHECKBOX, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiTextInput>() {
         EntityIcon::Text("📝")
     } else if ent_ref.has::<ae_plugin_api::PlayerTag>() {

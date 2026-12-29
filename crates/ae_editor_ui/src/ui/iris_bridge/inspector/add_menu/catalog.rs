@@ -7,9 +7,10 @@
 //! and GPU texture atlas UVs for the cascading Add Component menu without duplicating ECS logic.
 
 use crate::ui::iris_bridge::icons::{
-    ICON_ANIMATION, ICON_AUDIO, ICON_CAMERA, ICON_CUBE, ICON_EYE_OPEN, ICON_FOLDER, ICON_GEAR,
-    ICON_IMAGE, ICON_LIGHT, ICON_LIGHTNING, ICON_MATERIAL, ICON_ROTATE, ICON_SCRIPT, ICON_SPARKLE,
-    ICON_STATS, ICON_UI_PANEL, ICON_USER, ICON_WIREFRAME,
+    ICON_ANIMATION, ICON_AUDIO, ICON_CAMERA, ICON_CHECKBOX, ICON_CUBE, ICON_EYE_OPEN, ICON_FOLDER,
+    ICON_GEAR, ICON_IMAGE, ICON_LIGHT, ICON_LIGHTNING, ICON_MATERIAL, ICON_PACKAGE, ICON_ROTATE,
+    ICON_SCRIPT, ICON_SLIDERS, ICON_SPARKLE, ICON_STATS, ICON_TEXT, ICON_UI_PANEL, ICON_USER,
+    ICON_WIREFRAME,
 };
 pub use ae_scene::{BUILTIN_COMPONENTS, BuiltinComponentSpec, find_builtin_component};
 use irisui::widgets::cascading_menu::CascadingMenuIcon;
@@ -52,12 +53,12 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"AudioListener" => CascadingMenuIcon::Text("👂"),
         b"UiElement" => CascadingMenuIcon::Text("📐"),
         b"UiPanel" => CascadingMenuIcon::Texture(ICON_UI_PANEL),
-        b"UiText" => CascadingMenuIcon::Text("🔤"),
+        b"UiText" => CascadingMenuIcon::Texture(ICON_TEXT),
         b"UiProgressBar" => CascadingMenuIcon::Texture(ICON_STATS),
         b"UiButton" => CascadingMenuIcon::Text("🔘"),
         b"UiImage" => CascadingMenuIcon::Texture(ICON_IMAGE),
-        b"UiSlider" => CascadingMenuIcon::Text("🎚️"),
-        b"UiCheckbox" => CascadingMenuIcon::Text("☑️"),
+        b"UiSlider" => CascadingMenuIcon::Texture(ICON_SLIDERS),
+        b"UiCheckbox" => CascadingMenuIcon::Texture(ICON_CHECKBOX),
         b"UiTextInput" => CascadingMenuIcon::Text("📝"),
         b"UiLayoutGroup" => CascadingMenuIcon::Text("🗂️"),
         b"UiCanvas" => CascadingMenuIcon::Texture(ICON_IMAGE),
@@ -71,7 +72,7 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"UiRenderTransform" => CascadingMenuIcon::Text("🔄"),
         b"UiDirtyFlags" => CascadingMenuIcon::Text("🚩"),
         b"UiPrefabInstanceLink" => CascadingMenuIcon::Text("🔗"),
-        b"UiSlot" => CascadingMenuIcon::Text("📦"),
+        b"UiSlot" => CascadingMenuIcon::Texture(ICON_PACKAGE),
         _ => CascadingMenuIcon::Text("🧩"),
     }
 }
