@@ -9,6 +9,18 @@
 
 pub use ae_icons::*;
 
+/// Initializes the `Texture2D` SVG icon shelf atlas on `surface` and registers every
+/// [`IconId`] from [`ae_icons`] for lazy, DPI-aware physical-pixel rasterization.
+pub fn register_editor_svg_icons(
+    surface: &mut irisui::IrisSurfaceHost,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    dpi_scale: f32,
+) {
+    let cache = surface.init_svg_icon_cache(device, queue, dpi_scale);
+    cache.register_catalog(IconId::ALL.iter().map(|&id| (id as u32, id.svg_bytes())));
+}
+
 /// Initializes the editor's managed GPU texture array atlas on `surface` once at startup
 /// and stages embedded PNG icon sheets from [`ae_icons`] for automatic GPU upload on the
 /// first render pass.
