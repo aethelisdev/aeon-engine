@@ -17,7 +17,7 @@ use super::types::{
     UI_DESIGNER_TAG_OUTLINER_SEARCH, UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR, UiDesignerPanelState,
     UiDesignerState, make_outliner_eye_tag, make_outliner_lock_tag, make_outliner_row_tag,
 };
-use crate::ui::iris_bridge::icons::{ICON_EYE_CLOSED, ICON_EYE_OPEN};
+use crate::ui::iris_bridge::icons::{ICON_EYE_CLOSED, ICON_EYE_OPEN, ICON_LOCK, ICON_UNLOCK};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_plugin_api::UiElement;
@@ -207,8 +207,8 @@ fn emit_visibility_toggle(
 }
 
 #[must_use]
-const fn lock_glyph(locked: bool) -> &'static str {
-    if locked { "🔒" } else { "🔓" }
+const fn lock_icon_uv(locked: bool) -> [f32; 4] {
+    if locked { ICON_LOCK } else { ICON_UNLOCK }
 }
 
 fn emit_toggle_ui_visibility(entity: ae_ecs::Entity, ctx: &mut OutlinerEmitCtx<'_>) {
@@ -238,7 +238,15 @@ fn emit_lock_toggle(row: &mut UiScope<'_>, item: &UiOutlinerRow, ctx: &mut Outli
         outliner_icon_btn_style(item.locked),
         WidgetRole::Button,
         make_outliner_lock_tag(item.entity),
-        |btn| passive_label(btn, "Lock", lock_glyph(item.locked), 11.0, Color::WHITE),
+        |btn| {
+            btn.icon_hover_named(
+                "Lock",
+                lock_icon_uv(item.locked),
+                eye_icon_color(!item.locked),
+                Color::WHITE,
+                12.0,
+            );
+        },
     )
     .response
     .on_click(|| {

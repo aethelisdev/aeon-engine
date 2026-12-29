@@ -429,7 +429,12 @@ fn test_engine_and_sidebar_vector_icons() {
     let side_id = tree
         .find_node_by_name("SidebarToggleButton")
         .expect("SidebarToggleButton node must be present");
-    assert_eq!(tree.get(side_id).unwrap().text.as_deref(), Some("◀"));
+    let mut side_uvs = Vec::new();
+    collect_texture_uvs_recursive(&tree, side_id, &mut side_uvs);
+    assert_eq!(
+        side_uvs,
+        vec![crate::ui::iris_bridge::icons::ICON_PLAY_REVERSE]
+    );
 }
 
 #[test]

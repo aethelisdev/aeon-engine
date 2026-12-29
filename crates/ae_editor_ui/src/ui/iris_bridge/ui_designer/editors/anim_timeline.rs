@@ -16,6 +16,7 @@ use super::super::types::{
 };
 use super::anim_curve::{emit_curve_preview, emit_selected_key_editor};
 use super::anim_event_bar::{emit_event_marker_strip, emit_widget_prop_inputs};
+use crate::ui::iris_bridge::icons::{ICON_PAUSE, ICON_PLAY, ICON_STOP, ICON_UNDO};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
@@ -191,7 +192,12 @@ fn emit_transport_buttons(
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     tb.add(
-        ToolbarButton::new(if editor.playing { "⏸" } else { "▶" })
+        ToolbarButton::new("")
+            .icon(if editor.playing {
+                ICON_PAUSE
+            } else {
+                ICON_PLAY
+            })
             .active(editor.playing)
             .tag(UI_DESIGNER_TAG_ANIM_PLAY)
             .tooltip("Toggle preview playback"),
@@ -201,7 +207,8 @@ fn emit_transport_buttons(
         notifier.tag_redraw(PanelId::UiDesigner);
     });
     tb.add(
-        ToolbarButton::new("■")
+        ToolbarButton::new("")
+            .icon(ICON_STOP)
             .tag(UI_DESIGNER_TAG_ANIM_STOP)
             .tooltip("Stop and rewind to 0.00s"),
     )
@@ -255,7 +262,8 @@ fn emit_transport_io(
         notifier.tag_redraw(PanelId::UiDesigner);
     });
     tb.add(
-        ToolbarButton::new("↶")
+        ToolbarButton::new("")
+            .icon(ICON_UNDO)
             .tag(UI_DESIGNER_TAG_ANIM_UNDO)
             .tooltip("Undo animation clip edit"),
     )

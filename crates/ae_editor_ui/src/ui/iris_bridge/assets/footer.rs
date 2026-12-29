@@ -10,7 +10,7 @@
 
 use super::panel::ASSETS_FOOTER_HEIGHT;
 use super::types::{ASSETS_TAG_TOGGLE_SIDEBAR, AssetsPanelAction};
-use crate::ui::iris_bridge::icons::ICON_FOLDER;
+use crate::ui::iris_bridge::icons::{ICON_FOLDER, ICON_PLAY, ICON_PLAY_REVERSE};
 use ae_assets::types::AssetBrowserState;
 use irisui::prelude::*;
 
@@ -41,15 +41,23 @@ pub fn build_asset_footer_scope(
                     .align_items(AlignItems::Center)
                     .gap(8.0),
                 |left| {
-                    left.add(
-                        Button::new(if asset_browser.sidebar_collapsed {
-                            "▶"
-                        } else {
-                            "◀"
-                        })
-                        .name("SidebarToggleButton")
-                        .style(sidebar_toggle_button_style())
-                        .tag(ASSETS_TAG_TOGGLE_SIDEBAR),
+                    left.container_tagged_resp(
+                        "SidebarToggleButton",
+                        sidebar_toggle_button_style(),
+                        WidgetRole::Button,
+                        ASSETS_TAG_TOGGLE_SIDEBAR,
+                        |btn| {
+                            btn.icon_hover(
+                                if asset_browser.sidebar_collapsed {
+                                    ICON_PLAY
+                                } else {
+                                    ICON_PLAY_REVERSE
+                                },
+                                Color::rgba(0.75, 0.80, 0.88, 1.0),
+                                Color::WHITE,
+                                10.0,
+                            );
+                        },
                     )
                     .on_click(|| {
                         actions.push(AssetsPanelAction::ToggleSidebar);
@@ -93,6 +101,9 @@ fn sidebar_toggle_button_style() -> Style {
     Style::new()
         .width(26.0)
         .height(20.0)
+        .flex_row()
+        .align_items(AlignItems::Center)
+        .justify_content(JustifyContent::Center)
         .background(Color::rgba(0.12, 0.14, 0.18, 0.80))
         .hover_background(Color::rgba(0.20, 0.24, 0.32, 1.0))
         .border_radius(3.0)

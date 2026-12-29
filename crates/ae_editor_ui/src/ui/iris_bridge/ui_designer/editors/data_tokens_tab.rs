@@ -15,6 +15,7 @@ pub use super::style_locale_section::make_loc_del_tag;
 use super::style_locale_section::{
     emit_locale_scrollable_table, emit_style_rule_editor, emit_token_editor_row,
 };
+use crate::ui::iris_bridge::icons::ICON_UNDO;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
@@ -147,7 +148,8 @@ pub(super) fn emit_data_tokens_controls(
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     bar.add(
-        ToolbarButton::new("↶")
+        ToolbarButton::new("")
+            .icon(ICON_UNDO)
             .tag(crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_DATA_UNDO)
             .tooltip("Undo binding or theme/locale edit"),
     )

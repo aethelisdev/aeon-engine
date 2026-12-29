@@ -14,6 +14,7 @@ use super::types::{
     TIMELINE_TAG_TOGGLE_RM_GIZMO, TimelinePanelState, TimelineViewMode, emit_player_mutation,
     timeline_tag,
 };
+use crate::ui::iris_bridge::icons::{ICON_PAUSE, ICON_PLAY, ICON_STOP};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use irisui::dock::DeferredNotifier;
@@ -67,13 +68,13 @@ pub fn build_transport_toolbar(
                 });
             });
 
-            render_transport_button(
+            render_transport_icon_button(
                 row,
                 "TimelinePlayPauseBtn",
                 if player.state == ae_animation::AnimationState::Playing {
-                    "⏸"
+                    ICON_PAUSE
                 } else {
-                    "▶"
+                    ICON_PLAY
                 },
                 TIMELINE_TAG_PLAY_PAUSE,
                 player.state == ae_animation::AnimationState::Playing,
@@ -95,10 +96,10 @@ pub fn build_transport_toolbar(
                 });
             });
 
-            render_transport_button(
+            render_transport_icon_button(
                 row,
                 "TimelineStopBtn",
-                "⏹",
+                ICON_STOP,
                 TIMELINE_TAG_STOP,
                 false,
                 row.theme().button_idle_bg,
@@ -158,6 +159,66 @@ pub fn build_transport_toolbar(
     );
 }
 
+fn render_transport_icon_button(
+    scope: &mut UiScope<'_>,
+    name: &'static str,
+    icon_uv: [f32; 4],
+    tag: u64,
+    is_active: bool,
+    active_bg: Color,
+    active_border: Color,
+) -> WidgetResponse {
+    scope
+        .container_tagged(
+            name,
+            transport_button_style(scope, is_active, active_bg, active_border),
+            WidgetRole::Button,
+            tag,
+            |btn| {
+                btn.icon(
+                    icon_uv,
+                    if is_active {
+                        btn.theme().text_primary
+                    } else {
+                        btn.theme().text_secondary
+                    },
+                    12.0,
+                );
+            },
+        )
+        .response
+}
+
+#[inline]
+fn transport_button_style(
+    scope: &UiScope<'_>,
+    is_active: bool,
+    active_bg: Color,
+    active_border: Color,
+) -> Style {
+    Style::new()
+        .width(26.0)
+        .height(24.0)
+        .background(if is_active {
+            active_bg
+        } else {
+            scope.theme().button_idle_bg
+        })
+        .border(
+            1.0,
+            if is_active {
+                active_border
+            } else {
+                scope.theme().button_border
+            },
+        )
+        .border_radius(4.0)
+        .flex_row()
+        .align_items(AlignItems::Center)
+        .justify_content(JustifyContent::Center)
+        .flex_shrink(0.0)
+}
+
 /// Renders a fixed-size transport icon button (`26x24px`) with explicit active colors and tag.
 pub fn render_transport_button(
     scope: &mut UiScope<'_>,
@@ -171,27 +232,7 @@ pub fn render_transport_button(
     scope
         .container_tagged(
             name,
-            Style::new()
-                .width(26.0)
-                .height(24.0)
-                .background(if is_active {
-                    active_bg
-                } else {
-                    scope.theme().button_idle_bg
-                })
-                .border(
-                    1.0,
-                    if is_active {
-                        active_border
-                    } else {
-                        scope.theme().button_border
-                    },
-                )
-                .border_radius(4.0)
-                .flex_row()
-                .align_items(AlignItems::Center)
-                .justify_content(JustifyContent::Center)
-                .flex_shrink(0.0),
+            transport_button_style(scope, is_active, active_bg, active_border),
             WidgetRole::Button,
             tag,
             |btn| {
