@@ -20,6 +20,7 @@ use irisui_text::{
 use crate::command::DrawCommandList;
 use crate::renderer::{CommandListRenderMode, IrisRenderer};
 use crate::surface_cache::{StaticUiSurfaceCache, SurfaceCacheFrameAction};
+use crate::svg_icon_cache::SvgIconCache;
 use crate::texture_array_atlas::TextureArrayAtlas;
 use crate::tree_compiler::TreeCompilerOptions;
 use crate::tree_compiler_patch::{
@@ -89,8 +90,10 @@ pub struct IrisSurfaceHost {
     pub compiler_scratch: TreeCompilerScratch,
     /// Surface pixel format configured on the WGPU swapchain/render target.
     pub target_format: wgpu::TextureFormat,
-    /// Optional mipmapped 2D texture array atlas bound for icon sheets and dynamic thumbnails.
+    /// Optional mipmapped `Texture2DArray` atlas dedicated to asset thumbnails and legacy sheets.
     pub texture_atlas: Option<TextureArrayAtlas>,
+    /// Optional `Texture2D` shelf atlas cache for crisp runtime-rasterized SVG UI icons.
+    pub svg_icon_cache: Option<SvgIconCache>,
     pending_atlas_uploads: Vec<PendingAtlasUpload>,
     /// Offscreen rasterization cache and 1-quad blit pipeline for dormant UI frames.
     pub surface_cache: StaticUiSurfaceCache,
@@ -117,6 +120,7 @@ impl IrisSurfaceHost {
             compiler_scratch: TreeCompilerScratch::default(),
             target_format,
             texture_atlas: None,
+            svg_icon_cache: None,
             pending_atlas_uploads: Vec::new(),
             surface_cache: StaticUiSurfaceCache::new(device, target_format),
             last_frame_mode: SurfaceRefreshMode::StructuralRebuild {
@@ -197,6 +201,24 @@ impl IrisSurfaceHost {
         self.texture_atlas
             .as_ref()
             .unwrap_or_else(|| unreachable!("texture_atlas initialized immediately above"))
+    }
+
+    /// Initializes the `Texture2D` [`SvgIconCache`] shelf atlas and binds it to
+    /// [`IrisRenderer::icon_pipeline`] (completely separate from `texture_atlas`).
+    pub fn init_svg_icon_cache(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        dpi_scale: f32,
+    ) -> &mut SvgIconCache {
+        let cache = SvgIconCache::new(device, queue, &self.renderer.icon_pipeline, dpi_scale);
+        self.renderer
+            .set_icon_bind_group(Some(cache.bind_group().clone()));
+        self.svg_icon_cache = Some(cache);
+        self.invalidate_surface_cache();
+        self.svg_icon_cache
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("svg_icon_cache initialized immediately above"))
     }
 
     /// Initializes the surface's [`TextureArrayAtlas`] once on `device` with `reserved_static_layers`

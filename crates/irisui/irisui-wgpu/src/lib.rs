@@ -20,10 +20,13 @@ pub mod layer_cache;
 pub mod quad;
 pub mod renderer;
 pub mod scissor;
+pub mod shelf_packer;
 pub mod surface;
 pub mod surface_cache;
 #[cfg(test)]
 mod surface_tests;
+pub mod svg_icon_cache;
+pub mod svg_raster;
 pub mod texture_array_atlas;
 pub mod texture_pipeline;
 pub mod tree_compiler;
@@ -39,10 +42,19 @@ pub use renderer::{
     CommandListRenderMode, IrisRenderer, IrisTreePrepareParams, compile_tree_for_frame,
 };
 pub use scissor::ScissorStack;
+pub use shelf_packer::{ShelfPacker, ShelfRect};
 pub use surface::{
     IrisSurfaceFrameFlags, IrisSurfaceHost, IrisSurfaceRenderParams, SurfaceRefreshMode,
 };
 pub use surface_cache::{StaticUiSurfaceCache, SurfaceCacheFrameAction, SurfaceCacheState};
+pub use svg_icon_cache::{
+    ICON_ATLAS_PADDING, INITIAL_ICON_ATLAS_SIZE, MAX_CACHED_ICON_DIM, MAX_ICON_ATLAS_SIZE,
+    SvgIconCache, SvgIconKey,
+};
+pub use svg_raster::{
+    RasterizedIcon, compute_fit_contain_transform, rasterize_svg_for_atlas, rasterize_svg_pixmap,
+    rasterize_svg_straight_srgb,
+};
 pub use texture_array_atlas::{TextureArrayAtlas, compute_mip_level_count};
 pub use texture_pipeline::{TextureQuadInstance, TextureQuadPipeline};
 pub use tree_compiler::{
@@ -63,11 +75,12 @@ pub mod prelude {
         ExternalTexturePipeline, ExternalTextureQuadInstance, ExternalTextures, IconAtlasFormat,
         IconQuadInstance, IconQuadPipeline, InstanceBufferTarget, IrisRenderer,
         IrisSurfaceFrameFlags, IrisSurfaceHost, IrisSurfaceRenderParams, IrisTreePrepareParams,
-        QuadInstance, ScissorStack, StaticUiSurfaceCache, SurfaceCacheFrameAction,
-        SurfaceCacheState, SurfaceRefreshMode, TextureArrayAtlas, TextureQuadInstance,
-        TextureQuadPipeline, TreeCompilerOptions, TreeCompilerScratch, compile_tree_draw_commands,
-        compile_tree_draw_commands_into, compile_tree_draw_commands_with_scratch,
-        compile_tree_for_frame, patch_dirty_boundaries_with_scratch,
+        QuadInstance, ScissorStack, ShelfPacker, ShelfRect, StaticUiSurfaceCache,
+        SurfaceCacheFrameAction, SurfaceCacheState, SurfaceRefreshMode, SvgIconCache, SvgIconKey,
+        TextureArrayAtlas, TextureQuadInstance, TextureQuadPipeline, TreeCompilerOptions,
+        TreeCompilerScratch, compile_tree_draw_commands, compile_tree_draw_commands_into,
+        compile_tree_draw_commands_with_scratch, compile_tree_for_frame,
+        patch_dirty_boundaries_with_scratch,
     };
 }
 
