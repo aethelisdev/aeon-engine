@@ -17,7 +17,7 @@ pub const EDITOR_ATLAS_LAYERS: u32 = 256;
 /// Number of static SVG icon slots (`0..64`) routed to the `Texture2D` SVG shelf atlas.
 pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 64;
 
-/// Numeric slot index carrying the isometric cube mark (`logo_cube.svg`).
+/// Numeric slot index carrying the primary Aeon brand mark (`aeon_logo.svg`).
 pub const EDITOR_LOGO_LAYER: u32 = 20;
 
 /// Starting layer index above static icon slots (`0..64`) reserved for dynamic thumbnails.
@@ -145,7 +145,7 @@ pub const ICON_CHEVRON_UP: [f32; 4] = layer_uv(ICON_CHEVRON_UP_LAYER);
 
 // ── Row 5: Application Branding & Snap Toggles (Layers 20..23) ─────────────────
 
-/// Engine branding cube mark icon (`logo_cube.svg`) - Slot 20.
+/// Engine branding mark icon (`aeon_logo.svg`) - Slot 20.
 pub const ICON_AEON_LOGO: [f32; 4] = layer_uv(EDITOR_LOGO_LAYER);
 
 /// Layer index for grid snap toggle icon.

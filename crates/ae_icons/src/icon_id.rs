@@ -54,8 +54,8 @@ pub enum IconId {
     ChevronDown = 18,
     /// Up-pointing triangle chevron.
     ChevronUp = 19,
-    /// Nested isometric cube emblem mark.
-    LogoCube = 20,
+    /// Full-scale vector Aeon brand mark mapped to `EDITOR_LOGO_LAYER` (slot 20).
+    AeonLogo = 20,
     /// 3x3 grid snapping toggle icon.
     SnapGrid = 21,
     /// Circular rotation snapping toggle icon.
@@ -142,8 +142,8 @@ pub enum IconId {
     TextInput = 62,
     /// Outlined jigsaw puzzle plugin/module icon.
     Plugin = 63,
-    /// Full-scale vector Aeon brand mark (non-16x16 viewBox).
-    AeonLogo = 64,
+    /// Nested isometric cube emblem mark.
+    LogoCube = 64,
 }
 
 macro_rules! icon_manifest {
@@ -224,7 +224,7 @@ icon_manifest! {
     Sparkle => ("sparkle", false, Some(16)),
     ChevronDown => ("chevron_down", false, Some(16)),
     ChevronUp => ("chevron_up", false, Some(16)),
-    LogoCube => ("logo_cube", false, Some(16)),
+    AeonLogo => ("aeon_logo", true, None),
     SnapGrid => ("snap_grid", false, Some(16)),
     SnapRotate => ("snap_rotate", false, Some(16)),
     FolderOpen => ("folder_open", false, Some(16)),
@@ -268,5 +268,5 @@ icon_manifest! {
     Button => ("button", false, Some(16)),
     TextInput => ("text_input", false, Some(16)),
     Plugin => ("plugin", false, Some(16)),
-    AeonLogo => ("aeon_logo", true, None),
+    LogoCube => ("logo_cube", false, Some(16)),
 }
