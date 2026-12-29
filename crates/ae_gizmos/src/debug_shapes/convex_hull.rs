@@ -9,6 +9,45 @@
 
 use std::collections::HashMap;
 
+/// Hard upper bound on QuickHull expansion steps to prevent pathological stalls on degenerate meshes.
+const MAX_HULL_ITERATIONS: usize = 8_192;
+
+/// Reusable scratch buffers for QuickHull expansion to avoid per-iteration heap churn.
+struct HullScratch {
+    visible: Vec<usize>,
+    edge_counts: HashMap<(usize, usize), usize>,
+    horizon: Vec<(usize, usize)>,
+    orphans: Vec<usize>,
+    new_faces: Vec<usize>,
+    free_slots: Vec<usize>,
+    orphan_stamp: Vec<u32>,
+    stamp_epoch: u32,
+}
+
+impl HullScratch {
+    fn new(point_count: usize) -> Self {
+        Self {
+            visible: Vec::with_capacity(64),
+            edge_counts: HashMap::with_capacity(128),
+            horizon: Vec::with_capacity(64),
+            orphans: Vec::with_capacity(128),
+            new_faces: Vec::with_capacity(64),
+            free_slots: Vec::with_capacity(64),
+            orphan_stamp: vec![0; point_count],
+            stamp_epoch: 0,
+        }
+    }
+
+    fn next_epoch(&mut self) -> u32 {
+        self.stamp_epoch = self.stamp_epoch.wrapping_add(1);
+        if self.stamp_epoch == 0 {
+            self.orphan_stamp.fill(0);
+            self.stamp_epoch = 1;
+        }
+        self.stamp_epoch
+    }
+}
+
 /// Precomputed local-space boundary edge segments of a 3D convex hull.
 #[derive(Debug, Clone, Default)]
 pub struct ConvexHullWireframe {
@@ -284,75 +323,23 @@ pub fn build_convex_hull_wireframe(raw_points: &[[f32; 3]]) -> ConvexHullWirefra
         .collect();
     assign_points_to_faces(&pts, &mut faces, &[0, 1, 2, 3], &remaining, eps);
 
-    let max_iterations = pts.len().saturating_mul(4).max(64);
+    let mut scratch = HullScratch::new(pts.len());
+    let max_iterations = pts.len().saturating_mul(2).clamp(64, MAX_HULL_ITERATIONS);
     for _ in 0..max_iterations {
         let Some((seed_face_idx, apex_idx)) = pick_furthest_conflict(&faces) else {
             break;
         };
-        let apex = pts[apex_idx];
-
-        let mut visible_indices: Vec<usize> = faces
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, f)| {
-                if !f.alive {
-                    return None;
-                }
-                let dist = dot(sub(apex, pts[f.verts[0]]), f.normal);
-                (dist > eps).then_some(idx)
-            })
-            .collect();
-        if visible_indices.is_empty() {
-            visible_indices.push(seed_face_idx);
+        if !expand_hull_with_apex(
+            &pts,
+            &mut faces,
+            &mut scratch,
+            seed_face_idx,
+            apex_idx,
+            centroid,
+            eps,
+        ) {
+            remove_conflict_point(&mut faces[seed_face_idx], apex_idx);
         }
-
-        let mut edge_counts: HashMap<(usize, usize), usize> = HashMap::new();
-        for &idx in &visible_indices {
-            let v = faces[idx].verts;
-            for &(a, b) in &[(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
-                *edge_counts.entry(edge_key(a, b)).or_insert(0) += 1;
-            }
-        }
-
-        let mut horizon_edges: Vec<(usize, usize)> = Vec::new();
-        for &idx in &visible_indices {
-            let v = faces[idx].verts;
-            for &(a, b) in &[(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
-                if edge_counts.get(&edge_key(a, b)).copied() == Some(1) {
-                    horizon_edges.push((a, b));
-                }
-            }
-        }
-        if horizon_edges.len() < 3 {
-            if let Some(last_pos) = faces[seed_face_idx]
-                .outside
-                .iter()
-                .position(|&(p, _)| p == apex_idx)
-            {
-                faces[seed_face_idx].outside.swap_remove(last_pos);
-            }
-            continue;
-        }
-
-        let mut orphaned_points: Vec<usize> = Vec::new();
-        for &idx in &visible_indices {
-            faces[idx].alive = false;
-            for &(p_idx, _) in &faces[idx].outside {
-                if p_idx != apex_idx {
-                    orphaned_points.push(p_idx);
-                }
-            }
-            faces[idx].outside.clear();
-        }
-
-        let new_start = faces.len();
-        for (a, b) in horizon_edges {
-            if let Some(new_face) = make_oriented_face(&pts, [a, b, apex_idx], centroid) {
-                faces.push(new_face);
-            }
-        }
-        let new_indices: Vec<usize> = (new_start..faces.len()).collect();
-        assign_points_to_faces(&pts, &mut faces, &new_indices, &orphaned_points, eps);
     }
 
     let mut edge_normals: HashMap<(usize, usize), Vec<[f32; 3]>> = HashMap::new();
@@ -376,6 +363,98 @@ pub fn build_convex_hull_wireframe(raw_points: &[[f32; 3]]) -> ConvexHullWirefra
     }
 
     ConvexHullWireframe { edges }
+}
+
+fn remove_conflict_point(face: &mut HullFace, apex_idx: usize) {
+    if let Some(pos) = face.outside.iter().position(|&(p, _)| p == apex_idx) {
+        face.outside.swap_remove(pos);
+    }
+}
+
+fn expand_hull_with_apex(
+    pts: &[[f32; 3]],
+    faces: &mut Vec<HullFace>,
+    scratch: &mut HullScratch,
+    seed_face_idx: usize,
+    apex_idx: usize,
+    centroid: [f32; 3],
+    eps: f32,
+) -> bool {
+    let apex = pts[apex_idx];
+
+    scratch.visible.clear();
+    for (idx, f) in faces.iter().enumerate() {
+        if !f.alive {
+            continue;
+        }
+        let dist = dot(sub(apex, pts[f.verts[0]]), f.normal);
+        if dist > eps {
+            scratch.visible.push(idx);
+        }
+    }
+    if scratch.visible.is_empty() {
+        scratch.visible.push(seed_face_idx);
+    }
+
+    scratch.edge_counts.clear();
+    for &idx in &scratch.visible {
+        let v = faces[idx].verts;
+        for &(a, b) in &[(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+            *scratch.edge_counts.entry(edge_key(a, b)).or_insert(0) += 1;
+        }
+    }
+
+    scratch.horizon.clear();
+    for &idx in &scratch.visible {
+        let v = faces[idx].verts;
+        for &(a, b) in &[(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+            if scratch.edge_counts.get(&edge_key(a, b)).copied() == Some(1) {
+                scratch.horizon.push((a, b));
+            }
+        }
+    }
+    if scratch.horizon.len() < 3 {
+        return false;
+    }
+
+    scratch.orphans.clear();
+    let epoch = scratch.next_epoch();
+    for &idx in &scratch.visible {
+        let face = &mut faces[idx];
+        face.alive = false;
+        let outside = std::mem::take(&mut face.outside);
+        for (p_idx, _) in outside {
+            if p_idx != apex_idx
+                && let Some(slot) = scratch.orphan_stamp.get_mut(p_idx)
+                && *slot != epoch
+            {
+                *slot = epoch;
+                scratch.orphans.push(p_idx);
+            }
+        }
+        scratch.free_slots.push(idx);
+    }
+
+    scratch.new_faces.clear();
+    for &(a, b) in &scratch.horizon {
+        if let Some(new_face) = make_oriented_face(pts, [a, b, apex_idx], centroid) {
+            let slot_idx = if let Some(reused) = scratch.free_slots.pop() {
+                faces[reused] = new_face;
+                reused
+            } else {
+                let idx = faces.len();
+                faces.push(new_face);
+                idx
+            };
+            scratch.new_faces.push(slot_idx);
+        }
+    }
+    if scratch.new_faces.is_empty() {
+        return false;
+    }
+
+    assign_points_to_faces(pts, faces, &scratch.new_faces, &scratch.orphans, eps);
+    true
 }
 
 fn pick_furthest_conflict(faces: &[HullFace]) -> Option<(usize, usize)> {
@@ -444,5 +523,48 @@ mod tests {
             [-1.0, 0.0, 1.0],
         ];
         assert_eq!(build_convex_hull_wireframe(&coplanar).edges.len(), 12);
+    }
+
+    #[test]
+    fn test_convex_hull_dense_sphere_with_duplicates_and_interior_points_stays_bounded() {
+        let mut pts = Vec::with_capacity(2_500);
+        let lat_steps = 20;
+        let lon_steps = 24;
+        for lat in 0..=lat_steps {
+            let theta = std::f32::consts::PI * (lat as f32 / lat_steps as f32);
+            for lon in 0..lon_steps {
+                let phi = 2.0 * std::f32::consts::PI * (lon as f32 / lon_steps as f32);
+                let p = [
+                    theta.sin() * phi.cos(),
+                    theta.cos(),
+                    theta.sin() * phi.sin(),
+                ];
+                pts.push(p);
+                pts.push(p);
+                pts.push([p[0] * 0.4, p[1] * 0.4, p[2] * 0.4]);
+            }
+        }
+        pts.push([f32::NAN, 0.0, 0.0]);
+        pts.push([f32::INFINITY, 1.0, 0.0]);
+
+        let hull = build_convex_hull_wireframe(&pts);
+        assert!(
+            !hull.edges.is_empty(),
+            "dense sphere hull must emit boundary edges"
+        );
+        assert!(
+            hull.edges.len() <= 2_500,
+            "hull edge count should stay bounded on deduplicated sphere: {}",
+            hull.edges.len()
+        );
+        for (a, b) in &hull.edges {
+            assert!(a.iter().all(|v| v.is_finite()) && b.iter().all(|v| v.is_finite()));
+            let ra = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+            let rb = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
+            assert!(
+                ra > 0.9 && rb > 0.9,
+                "interior points (r=0.4) must never survive as hull vertices: ra={ra}, rb={rb}"
+            );
+        }
     }
 }
