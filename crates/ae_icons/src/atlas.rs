@@ -3,7 +3,7 @@
 
 //! Canonical editor icon atlas bytes, texture-array layout metadata, and layer UV constants.
 //!
-//! Maps directly to the 256×768 (`4×12` grid of `64×64` tiles, 48 static layers `0..=47`)
+//! Maps directly to the 256×832 (`4×13` grid of `64×64` tiles, 52 static layers `0..=51`)
 //! sprite sheet at `assets/icons/editor_atlas.png` and the cropped branding mark at
 //! `assets/icons/aeon_logo.png`.
 
@@ -19,8 +19,8 @@ pub const EDITOR_ATLAS_TILE_SIZE: u32 = 64;
 /// Total static + dynamic array capacity reserved on the editor GPU texture array.
 pub const EDITOR_ATLAS_LAYERS: u32 = 256;
 
-/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×12` grid).
-pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 48;
+/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×13` grid).
+pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 52;
 
 /// Array layer index carrying the cropped application branding mark (`aeon_logo.png`).
 pub const EDITOR_LOGO_LAYER: u32 = 20;
@@ -303,6 +303,28 @@ pub const ICON_HELP_LAYER: u32 = 47;
 /// Question mark icon representing help overlays, tooltips, and unknown entries - Layer 47.
 pub const ICON_HELP: [f32; 4] = layer_uv(ICON_HELP_LAYER);
 
+// ── Row 12: List, Redo, Animation & Material (Layers 48..51) ──────────────────
+
+/// Layer index for list view toggle icon.
+pub const ICON_LIST_LAYER: u32 = 48;
+/// Three-row horizontal list icon representing tabular or list view modes - Layer 48.
+pub const ICON_LIST: [f32; 4] = layer_uv(ICON_LIST_LAYER);
+
+/// Layer index for redo history action icon.
+pub const ICON_REDO_LAYER: u32 = 49;
+/// Curved right arrow icon mirroring [`ICON_UNDO`] for redo operations - Layer 49.
+pub const ICON_REDO: [f32; 4] = layer_uv(ICON_REDO_LAYER);
+
+/// Layer index for animation clapperboard icon.
+pub const ICON_ANIMATION_LAYER: u32 = 50;
+/// Clapperboard icon with play cutout representing timelines and animation assets - Layer 50.
+pub const ICON_ANIMATION: [f32; 4] = layer_uv(ICON_ANIMATION_LAYER);
+
+/// Layer index for material shader sphere icon.
+pub const ICON_MATERIAL_LAYER: u32 = 51;
+/// Monochrome quadrant-shaded sphere representing materials and shader authoring - Layer 51.
+pub const ICON_MATERIAL: [f32; 4] = layer_uv(ICON_MATERIAL_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,6 +405,10 @@ mod tests {
             ICON_TRASH_LAYER,
             ICON_WARNING_LAYER,
             ICON_HELP_LAYER,
+            ICON_LIST_LAYER,
+            ICON_REDO_LAYER,
+            ICON_ANIMATION_LAYER,
+            ICON_MATERIAL_LAYER,
         ];
         assert_eq!(layers.len(), EDITOR_ATLAS_STATIC_ICON_COUNT as usize);
 
