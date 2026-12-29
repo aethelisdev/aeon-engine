@@ -78,7 +78,8 @@ pub fn build_modules_tab_for_mode(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     scope.section_heading(
-        "🧩  System Modules",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PLUGIN)),
+        "System Modules",
         "Enable or disable core systems to optimize performance or isolate systems. Disabled modules consume zero background CPU/GPU cycles.",
     );
 

@@ -36,7 +36,8 @@ const VIEWPORT_GESTURES: [(&str, &str, &str); 4] = [
 /// Builds the Input preferences tab content declaratively using [`UiScope`].
 pub fn build_input_tab(scope: &mut UiScope<'_>, editor_config: &mut EditorConfig) {
     scope.section_heading(
-        "🖱  Input & Controls",
+        Some(UiIcon::Glyph("🖱")),
+        "Input & Controls",
         "Configure mouse sensitivity, viewport interaction hotkeys, and pointer behaviors.",
     );
 

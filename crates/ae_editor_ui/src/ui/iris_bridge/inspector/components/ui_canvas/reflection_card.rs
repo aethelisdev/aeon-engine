@@ -295,12 +295,13 @@ fn emit_widget_props_card(
     {
         return;
     }
-    scope.card(
-        widget_type,
-        Some("🧩"),
-        Some(Color::rgba(0.32, 0.78, 0.96, 1.0)),
-        |card| emit_widget_props_body(card, world, entity, registry, widget_type, action_bus),
-    );
+    scope
+        .card_builder(widget_type)
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_PLUGIN)
+        .color(Color::rgba(0.32, 0.78, 0.96, 1.0))
+        .show(|card| {
+            emit_widget_props_body(card, world, entity, registry, widget_type, action_bus)
+        });
 }
 
 fn emit_widget_props_body(

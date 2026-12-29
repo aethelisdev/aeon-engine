@@ -40,16 +40,19 @@ const fn to_ecs_color(color: Color) -> ae_plugin_api::Color {
 /// Constructs the [`ColorPickerPopupConfig`] for the Inspector floating 2D HSV Color Picker popup.
 #[must_use]
 pub fn inspector_color_picker_config() -> ColorPickerPopupConfig<'static> {
-    ColorPickerPopupConfig::new_auto(
-        "🎨 Color Picker",
-        ColorPickerPopupTags::new(
-            appearance_color_swatch_tag(),
-            TAG_INSPECTOR_COLOR_PICKER_CARD,
-            TAG_INSPECTOR_COLOR_PICKER_CLOSE,
-            TAG_INSPECTOR_COLOR_PICKER_SV_BOX,
-            TAG_INSPECTOR_COLOR_PICKER_HUE_BAR,
-        ),
-    )
+    ColorPickerPopupConfig {
+        icon: Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE)),
+        ..ColorPickerPopupConfig::new_auto(
+            "Color Picker",
+            ColorPickerPopupTags::new(
+                appearance_color_swatch_tag(),
+                TAG_INSPECTOR_COLOR_PICKER_CARD,
+                TAG_INSPECTOR_COLOR_PICKER_CLOSE,
+                TAG_INSPECTOR_COLOR_PICKER_SV_BOX,
+                TAG_INSPECTOR_COLOR_PICKER_HUE_BAR,
+            ),
+        )
+    }
 }
 
 /// Renders the floating 2D HSV Color Picker popup bound read-only to `color` when active in

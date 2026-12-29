@@ -99,6 +99,7 @@ pub(super) fn render_target_and_worlds_tab(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     col.section_heading(
+        None,
         "Target & Output",
         "Select deployment platform, texture profile, and output folder.",
     );
@@ -393,6 +394,7 @@ pub(super) fn render_packaging_and_budget_tab(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     col.section_heading(
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PACKAGE)),
         "Packaging & Size Budgets",
         "Configure .aepak block compression and fail-fast byte ceilings enforced during cooking.",
     );
@@ -719,6 +721,7 @@ pub(super) fn render_toolchain_and_report_tab(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     col.section_heading(
+        None,
         "Toolchain & Report",
         "Verify compiler readiness and inspect the full cook summary and warnings.",
     );

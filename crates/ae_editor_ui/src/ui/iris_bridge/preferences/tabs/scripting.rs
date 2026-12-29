@@ -49,7 +49,8 @@ pub fn build_scripting_tab(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     scope.section_heading(
-        "📜  Scripting Runtime & Sandboxes",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SCRIPT)),
+        "Scripting Runtime & Sandboxes",
         "Configure the polyglot Rust WASM + Rhai runtime backends, execution safety toggle, and JIT availability.",
     );
 

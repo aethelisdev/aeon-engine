@@ -13,7 +13,8 @@ use irisui::widgets::declarative::scope::PropertySliderOptions;
 /// Builds the Navigation preferences tab content declaratively using [`UiScope`].
 pub fn build_navigation_tab(scope: &mut UiScope<'_>, editor_config: &mut EditorConfig) {
     scope.section_heading(
-        "🧭  Navigation",
+        Some(UiIcon::Glyph("🧭")),
+        "Navigation",
         "Configure camera movement speeds, zoom curves, and 3D viewport flight controls.",
     );
 

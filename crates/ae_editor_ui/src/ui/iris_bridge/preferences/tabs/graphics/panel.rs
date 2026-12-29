@@ -29,6 +29,11 @@ pub fn build_graphics_tab_for_mode(
     is_2d_mode: bool,
 ) {
     scope.section_heading(
+        Some(UiIcon::Atlas(if is_2d_mode {
+            crate::ui::iris_bridge::icons::ICON_IMAGE
+        } else {
+            crate::ui::iris_bridge::icons::ICON_MATERIAL
+        })),
         if is_2d_mode {
             "2D Graphics Settings"
         } else {

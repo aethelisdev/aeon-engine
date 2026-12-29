@@ -40,7 +40,8 @@ const SYSTEM_DIAGNOSTICS: [DiagnosticItem; 4] = [
 /// Builds the System preferences tab content declaratively using [`UiScope`].
 pub fn build_system_tab(scope: &mut UiScope<'_>) {
     scope.section_heading(
-        "⚙  System & Hardware Diagnostics",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_GEAR)),
+        "System & Hardware Diagnostics",
         "Runtime hardware capabilities, graphics API backend, and thread scheduler telemetry.",
     );
 

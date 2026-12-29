@@ -3,7 +3,7 @@
 
 //! # Experimental Preferences Tab
 //!
-//! Renders preview cards for  engine features under active development
+//! Renders preview cards for engine features under active development
 //! declaratively using [`UiScope`].
 
 use irisui::prelude::*;
@@ -47,7 +47,8 @@ const EXPERIMENTAL_FEATURES: [ExperimentalFeature; 3] = [
 /// Builds the Experimental preferences tab content declaratively using [`UiScope`].
 pub fn build_experimental_tab(scope: &mut UiScope<'_>) {
     scope.section_heading(
-        "🧪  Experimental Technologies",
+        Some(UiIcon::Glyph("🧪")),
+        "Experimental Technologies",
         "Preview bleeding-edge engine features and next-generation graphics pipelines.",
     );
 

@@ -217,7 +217,8 @@ const KEYMAP_GROUPS_2D: [KeymapGroup; 4] = [
 /// Builds the Keymap preferences tab content declaratively for either 2D or 3D editor mode.
 pub fn build_keymap_tab_for_mode(scope: &mut UiScope<'_>, is_2d_mode: bool) {
     scope.section_heading(
-        "⌨  Keymap & Shortcuts",
+        Some(UiIcon::Glyph("⌨")),
+        "Keymap & Shortcuts",
         if is_2d_mode {
             "Essential keyboard shortcuts, 2D gizmo hotkeys, and viewport navigation gestures."
         } else {

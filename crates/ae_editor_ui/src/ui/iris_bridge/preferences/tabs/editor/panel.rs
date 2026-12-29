@@ -22,6 +22,9 @@ pub fn build_editor_tab(
     enable_live_updates: &mut bool,
 ) {
     scope.section_heading(
+        Some(UiIcon::Atlas(
+            crate::ui::iris_bridge::icons::ICON_UI_PANEL,
+        )),
         "Editor Settings",
         "Configure viewport snapping, undo history depth, periodic auto-save, physics update rate, and live reloading.",
     );

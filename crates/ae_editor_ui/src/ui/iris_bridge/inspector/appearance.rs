@@ -85,7 +85,7 @@ pub const fn to_ecs_color(c: Color) -> ae_plugin_api::Color {
     }
 }
 
-/// Renders the `🎨 Appearance` card declaratively and maps any committed color change to
+/// Renders the `Appearance` card declaratively and maps any committed color change to
 /// [`EngineUiAction::CommitComponentModify`] for `"Color"`.
 pub fn render_appearance_card(
     scope: &mut UiScope<'_>,
@@ -93,15 +93,16 @@ pub fn render_appearance_card(
     entity: ae_ecs::Entity,
 ) -> Option<EngineUiAction> {
     scope
-        .color_palette_card_tree_scoped(
-            ColorPaletteCardConfig::with_auto_hex(
+        .color_palette_card_tree_scoped(ColorPaletteCardConfig {
+            icon: Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE)),
+            ..ColorPaletteCardConfig::with_auto_hex(
                 "AppearanceCard",
-                "🎨 Appearance",
+                "Appearance",
                 to_iris_color(current_col),
                 &DEFAULT_PALETTE,
             )
-            .with_tags(appearance_color_swatch_tag(), appearance_hex_input_tag()),
-        )
+            .with_tags(appearance_color_swatch_tag(), appearance_hex_input_tag())
+        })
         .and_then(|new_col| {
             postcard::to_stdvec(&current_col)
                 .ok()
@@ -216,17 +217,21 @@ mod tests {
 
         {
             let mut scope = UiScope::new(&mut tree, WidgetId::default());
-            scope.card_named("AppearanceCard", "🎨 Appearance", |card| {
-                let resp = card.prop_color_palette_tree_scoped(
-                    appearance_color_swatch_tag(),
-                    PropertyPaletteConfig::new(
-                        "Add to Palette:",
-                        Color::rgba(0.25, 0.50, 0.75, 1.0),
-                        &DEFAULT_PALETTE,
-                    ),
-                );
-                assert_eq!(resp.selected_color, None);
-            });
+            scope
+                .card_builder("Appearance")
+                .name("AppearanceCard")
+                .atlas_icon(crate::ui::iris_bridge::icons::ICON_PALETTE)
+                .show(|card| {
+                    let resp = card.prop_color_palette_tree_scoped(
+                        appearance_color_swatch_tag(),
+                        PropertyPaletteConfig::new(
+                            "Add to Palette:",
+                            Color::rgba(0.25, 0.50, 0.75, 1.0),
+                            &DEFAULT_PALETTE,
+                        ),
+                    );
+                    assert_eq!(resp.selected_color, None);
+                });
         }
 
         assert_eq!(tree.custom_palette(appearance_color_swatch_tag()).len(), 0);

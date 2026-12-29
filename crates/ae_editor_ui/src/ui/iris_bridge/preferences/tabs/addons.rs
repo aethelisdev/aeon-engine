@@ -54,7 +54,8 @@ const ENGINE_ADDONS: [AddonItem; 4] = [
 /// Builds the Add-ons preferences tab content declaratively using [`UiScope`].
 pub fn build_addons_tab(scope: &mut UiScope<'_>) {
     scope.section_heading(
-        "📦  Add-ons & Plugins",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PACKAGE)),
+        "Add-ons & Plugins",
         "Manage installed engine extensions, format importers, and runtime subsystems.",
     );
 

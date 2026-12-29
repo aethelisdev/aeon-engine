@@ -46,6 +46,7 @@ pub fn build_general_tab(
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     scope.section_heading(
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SLIDERS)),
         "General & Interface",
         "Global engine settings, display scaling, theme, and viewport synchronization.",
     );
