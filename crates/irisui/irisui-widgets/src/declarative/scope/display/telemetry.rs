@@ -7,7 +7,7 @@
 //! backed by zero-heap [`StackString`] formatting so consumer diagnostics and profiler
 //! panels require no manual width subtraction (`panel_rect.width - 12.0`) or `format!`.
 
-use irisui_core::{AlignItems, Color, Insets, StackString, Style, TextAlign};
+use irisui_core::{AlignItems, Color, Insets, StackString, Style, TextAlign, UiIcon};
 
 use super::super::UiScope;
 use super::live::LiveTextProps;
@@ -16,7 +16,7 @@ impl UiScope<'_> {
     /// Emits a full-width dark telemetry card container with an icon, title header, and child slot.
     ///
     /// Uses `width_percent(100.0)` flex sizing to eliminate manual parent-width subtraction.
-    pub fn telemetry_card<F>(&mut self, icon: &str, title: &str, build_body: F)
+    pub fn telemetry_card<F>(&mut self, icon: impl Into<UiIcon>, title: &str, build_body: F)
     where
         F: FnOnce(&mut UiScope<'_>),
     {
@@ -35,7 +35,7 @@ impl UiScope<'_> {
                 .gap(6.0)
                 .height(18.0);
             card.container(header_style, |header| {
-                header.text_colored(icon, Color::rgba(0.86, 0.88, 0.92, 1.0));
+                header.ui_icon(icon.into(), Color::rgba(0.86, 0.88, 0.92, 1.0), 13.0);
                 header.text_colored(title, Color::rgba(0.86, 0.88, 0.92, 1.0));
             });
             build_body(card);
