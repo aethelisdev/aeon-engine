@@ -128,9 +128,10 @@ pub fn draw_ui_text_input_card(
             "UiTextInputCard",
             "UiTextInput",
             "UI Text Input Field",
-            "📝",
+            "",
             Color::rgba(0.20, 0.85, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_TEXT_INPUT),
         action_bus,
         |card, input| {
             fields::prop_text(card, "Text", &mut input.text, "Initial text...");

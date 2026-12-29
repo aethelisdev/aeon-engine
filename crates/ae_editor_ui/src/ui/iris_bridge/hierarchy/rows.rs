@@ -206,7 +206,7 @@ fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bo
     } else if ent_ref.has::<ae_plugin_api::UiProgressBar>() {
         EntityIcon::Texture(ICON_STATS, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiButton>() {
-        EntityIcon::Text("🔘")
+        EntityIcon::Texture(ICON_BUTTON, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiText>() {
         EntityIcon::Texture(ICON_TEXT, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiImage>() {
@@ -216,7 +216,7 @@ fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bo
     } else if ent_ref.has::<ae_plugin_api::UiCheckbox>() {
         EntityIcon::Texture(ICON_CHECKBOX, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiTextInput>() {
-        EntityIcon::Text("📝")
+        EntityIcon::Texture(ICON_TEXT_INPUT, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::PlayerTag>() {
         EntityIcon::Texture(ICON_USER, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::Rotator>() {

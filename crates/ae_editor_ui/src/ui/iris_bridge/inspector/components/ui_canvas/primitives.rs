@@ -233,9 +233,10 @@ pub fn draw_ui_button_card(
             "UiButtonCard",
             "UiButton",
             "Interactive Button",
-            "🔘",
+            "",
             Color::rgba(0.40, 0.75, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_BUTTON),
         action_bus,
         |card, b| {
             fields::prop_text(card, "Text", &mut b.text, "Button label...");

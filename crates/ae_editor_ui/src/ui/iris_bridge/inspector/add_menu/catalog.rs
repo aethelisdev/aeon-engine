@@ -7,10 +7,10 @@
 //! and GPU texture atlas UVs for the cascading Add Component menu without duplicating ECS logic.
 
 use crate::ui::iris_bridge::icons::{
-    ICON_ANIMATION, ICON_AUDIO, ICON_CAMERA, ICON_CHECKBOX, ICON_CUBE, ICON_EYE_OPEN, ICON_FOLDER,
-    ICON_GEAR, ICON_IMAGE, ICON_LIGHT, ICON_LIGHTNING, ICON_MATERIAL, ICON_PACKAGE, ICON_ROTATE,
-    ICON_SCRIPT, ICON_SLIDERS, ICON_SPARKLE, ICON_STATS, ICON_TEXT, ICON_UI_PANEL, ICON_USER,
-    ICON_WIREFRAME,
+    ICON_ANIMATION, ICON_AUDIO, ICON_BUTTON, ICON_CAMERA, ICON_CHECKBOX, ICON_CUBE, ICON_EYE_OPEN,
+    ICON_FOLDER, ICON_GEAR, ICON_IMAGE, ICON_LIGHT, ICON_LIGHTNING, ICON_MATERIAL, ICON_PACKAGE,
+    ICON_PLUGIN, ICON_ROTATE, ICON_SCRIPT, ICON_SLIDERS, ICON_SPARKLE, ICON_STATS, ICON_TEXT,
+    ICON_TEXT_INPUT, ICON_UI_PANEL, ICON_USER, ICON_WIREFRAME,
 };
 pub use ae_scene::{BUILTIN_COMPONENTS, BuiltinComponentSpec, find_builtin_component};
 use irisui::widgets::cascading_menu::CascadingMenuIcon;
@@ -55,11 +55,11 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"UiPanel" => CascadingMenuIcon::Texture(ICON_UI_PANEL),
         b"UiText" => CascadingMenuIcon::Texture(ICON_TEXT),
         b"UiProgressBar" => CascadingMenuIcon::Texture(ICON_STATS),
-        b"UiButton" => CascadingMenuIcon::Text("🔘"),
+        b"UiButton" => CascadingMenuIcon::Texture(ICON_BUTTON),
         b"UiImage" => CascadingMenuIcon::Texture(ICON_IMAGE),
         b"UiSlider" => CascadingMenuIcon::Texture(ICON_SLIDERS),
         b"UiCheckbox" => CascadingMenuIcon::Texture(ICON_CHECKBOX),
-        b"UiTextInput" => CascadingMenuIcon::Text("📝"),
+        b"UiTextInput" => CascadingMenuIcon::Texture(ICON_TEXT_INPUT),
         b"UiLayoutGroup" => CascadingMenuIcon::Text("🗂️"),
         b"UiCanvas" => CascadingMenuIcon::Texture(ICON_IMAGE),
         b"UiCanvasGroup" => CascadingMenuIcon::Texture(ICON_FOLDER),
@@ -73,7 +73,7 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"UiDirtyFlags" => CascadingMenuIcon::Text("🚩"),
         b"UiPrefabInstanceLink" => CascadingMenuIcon::Text("🔗"),
         b"UiSlot" => CascadingMenuIcon::Texture(ICON_PACKAGE),
-        _ => CascadingMenuIcon::Text("🧩"),
+        _ => CascadingMenuIcon::Texture(ICON_PLUGIN),
     }
 }
 
@@ -86,14 +86,14 @@ mod tests {
         for spec in BUILTIN_COMPONENTS {
             let icon = menu_icon_for_component(spec.component_name);
             assert!(
-                !matches!(icon, CascadingMenuIcon::Text("🧩")),
+                !matches!(icon, CascadingMenuIcon::Texture(uv) if uv == ICON_PLUGIN),
                 "Built-in component '{}' must define an explicit menu icon",
                 spec.component_name
             );
         }
         assert!(matches!(
             menu_icon_for_component("UnknownCustomComponent"),
-            CascadingMenuIcon::Text("🧩")
+            CascadingMenuIcon::Texture(uv) if uv == ICON_PLUGIN
         ));
     }
 }

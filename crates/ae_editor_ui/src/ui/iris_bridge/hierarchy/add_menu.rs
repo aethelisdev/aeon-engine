@@ -137,7 +137,7 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Interactive Button",
-        UiIcon::Glyph("🔘"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_BUTTON),
         EngineUiAction::SpawnUiElement(UiElementType::Button),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -162,13 +162,13 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Text Input Field",
-        UiIcon::Glyph("📝"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_TEXT_INPUT),
         EngineUiAction::SpawnUiElement(UiElementType::TextInput),
     ),
     CascadingMenuEntry::separator(),
     CascadingMenuEntry::submenu(
         "Controls",
-        Some(UiIcon::Glyph("🎨")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE)),
         UiTag::from_str("hierarchy.add.ui.controls"),
         ADD_MENU_UI_CONTROLS,
     ),
@@ -295,7 +295,7 @@ const ADD_MENU_ROOT_2D: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::submenu(
         "UI & Canvas",
-        Some(UiIcon::Glyph("🎨")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE)),
         AddSubmenuId::UiCanvas.tag(),
         ADD_MENU_UI_CANVAS,
     ),
@@ -316,7 +316,7 @@ const ADD_MENU_ROOT_3D: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::submenu(
         "UI & Canvas",
-        Some(UiIcon::Glyph("🎨")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE)),
         AddSubmenuId::UiCanvas.tag(),
         ADD_MENU_UI_CANVAS,
     ),

@@ -103,7 +103,7 @@ const COMPOSITE_SUBMENUS: &[PaletteSubmenu] = &[
     PaletteSubmenu {
         popup_name: "AddCompositeControls",
         label: "Controls",
-        icon: UiIcon::Glyph("🎨"),
+        icon: UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE),
         tag_idx: 100,
         base_idx: 8,
         items: &UI_COMPOSITE_CONTROLS,

@@ -135,7 +135,7 @@ fn get_custom_dynamic_child_items(
         .map(|h| {
             CascadingMenuItem::item_with_icon(
                 h.type_name(),
-                CascadingMenuIcon::Text("🧩"),
+                CascadingMenuIcon::Texture(crate::ui::iris_bridge::icons::ICON_PLUGIN),
                 component_name_to_tag(h.type_name()),
             )
         })
