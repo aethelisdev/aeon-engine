@@ -162,7 +162,7 @@ pub enum ComponentDimensionScope {
     Both,
     /// Strictly 3D feature; hidden in 2D mode.
     Only3D,
-    /// 2D physics/rendering feature (visible in 2D mode, and preserved in 3D mode for hybrid 2D puzzles).
+    /// 2D physics/rendering feature; visible in 2D mode and hidden in 3D mode.
     Only2D,
 }
 
@@ -188,11 +188,16 @@ pub struct BuiltinComponentSpec {
 impl BuiltinComponentSpec {
     /// Returns `true` when this component should be displayed for the active editor dimension (`is_2d`).
     ///
-    /// In 3D mode (`is_2d == false`), every component stays visible so 3D scenes can mix 2D mechanics.
+    /// Hides [`ComponentDimensionScope::Only3D`] entries in 2D mode and
+    /// [`ComponentDimensionScope::Only2D`] entries in 3D mode while preserving `Both` entries.
     #[inline]
     #[must_use]
     pub const fn is_visible_in_mode(self, is_2d: bool) -> bool {
-        !is_2d || !matches!(self.dimension, ComponentDimensionScope::Only3D)
+        if is_2d {
+            !matches!(self.dimension, ComponentDimensionScope::Only3D)
+        } else {
+            !matches!(self.dimension, ComponentDimensionScope::Only2D)
+        }
     }
 }
 
@@ -725,11 +730,20 @@ mod tests {
     #[test]
     fn test_component_dimension_visibility_2d_vs_3d() {
         for spec in BUILTIN_COMPONENTS {
-            assert!(
-                spec.is_visible_in_mode(false),
-                "3D mode must preserve every component including 2D mechanics: {}",
-                spec.component_name
-            );
+            match spec.dimension {
+                ComponentDimensionScope::Only2D => {
+                    assert!(spec.is_visible_in_mode(true));
+                    assert!(!spec.is_visible_in_mode(false));
+                }
+                ComponentDimensionScope::Only3D => {
+                    assert!(!spec.is_visible_in_mode(true));
+                    assert!(spec.is_visible_in_mode(false));
+                }
+                ComponentDimensionScope::Both => {
+                    assert!(spec.is_visible_in_mode(true));
+                    assert!(spec.is_visible_in_mode(false));
+                }
+            }
         }
         assert!(!is_component_visible_in_2d("RigidBody"));
         assert!(!is_component_visible_in_2d("Collider"));

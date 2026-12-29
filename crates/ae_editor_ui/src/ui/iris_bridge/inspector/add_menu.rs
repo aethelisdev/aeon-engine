@@ -488,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn test_add_component_menu_hides_3d_components_in_2d_but_preserves_3d_mode() {
+    fn test_add_component_menu_filters_3d_and_2d_components_by_mode() {
         let world = ae_ecs::World::new();
         let items_2d = get_add_component_menu_items_for_mode(&world, None, true);
         let items_3d = get_add_component_menu_items_for_mode(&world, None, false);
@@ -509,8 +509,23 @@ mod tests {
         assert!(contains_tag(&items_2d, "Collider2D"));
         assert!(contains_tag(&items_2d, "CharacterController2D"));
 
-        // 3D mode stays untouched and preserves both 3D and 2D entries.
+        // 3D mode shows 3D components and hides 2D-only physics components.
         assert!(contains_tag(&items_3d, "Collider"));
-        assert!(contains_tag(&items_3d, "Collider2D"));
+        assert!(contains_tag(&items_3d, "RigidBody"));
+        assert!(contains_tag(&items_3d, "PhysicsMaterial"));
+        for comp_2d in [
+            "RigidBody2D",
+            "Collider2D",
+            "Velocity2D",
+            "ConstantForce2D",
+            "Joint2D",
+            "Effector2D",
+            "CharacterController2D",
+        ] {
+            assert!(
+                !contains_tag(&items_3d, comp_2d),
+                "2D component {comp_2d} must be hidden in 3D mode"
+            );
+        }
     }
 }
