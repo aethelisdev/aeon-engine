@@ -95,7 +95,7 @@ impl PanelId {
                 irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_UI_PANEL)
             }
             Self::Preferences => {
-                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_GEAR)
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SLIDERS)
             }
         }
     }

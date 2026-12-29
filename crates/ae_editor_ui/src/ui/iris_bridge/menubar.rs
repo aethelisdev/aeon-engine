@@ -8,7 +8,9 @@
 //! declarative [`irisui::workbench::MenuBarDescriptor`] and [`irisui::workbench::ActionBus`].
 
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
-use crate::ui::iris_bridge::icons::{ICON_INFO_PANEL, ICON_PACKAGE, ICON_REDO, ICON_UNDO};
+use crate::ui::iris_bridge::icons::{
+    ICON_INFO_PANEL, ICON_PACKAGE, ICON_REDO, ICON_SLIDERS, ICON_UNDO,
+};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::{EditorScriptingStatus, EngineUiAction};
 use irisui::prelude::*;
@@ -176,7 +178,7 @@ fn edit_menu_descriptor(can_undo: bool, can_redo: bool) -> MenuSectionDescriptor
     )
     .with_separator()
     .with_command_full(
-        "⚙",
+        UiIcon::Atlas(ICON_SLIDERS),
         "Preferences...",
         Some("Ctrl ,"),
         EngineUiAction::OpenPreferences,
