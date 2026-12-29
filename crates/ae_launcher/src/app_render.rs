@@ -61,12 +61,12 @@ pub(crate) fn populate_commands_and_text<'a>(
 
         if let Some(uv) = node.texture_uv {
             let tint = node.texture_tint.unwrap_or(Color::WHITE);
-            cmd_list.push_texture_quad(TextureQuadInstance {
-                rect: [rect.x, rect.y, rect.width, rect.height],
-                uv_rect: uv,
-                tint: [tint.r, tint.g, tint.b, tint.a],
-                clip_rect: [0.0, 0.0, 0.0, 0.0],
-            });
+            cmd_list.push_texture_quad(TextureQuadInstance::from_legacy_layer_uv(
+                [rect.x, rect.y, rect.width, rect.height],
+                uv,
+                [tint.r, tint.g, tint.b, tint.a],
+                [0.0, 0.0, 0.0, 0.0],
+            ));
         }
 
         if let Some(ref text) = node.text {
