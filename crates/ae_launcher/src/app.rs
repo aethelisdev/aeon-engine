@@ -139,78 +139,24 @@ impl LauncherApp {
 
         let mut renderer = IrisRenderer::new(&device, format);
 
-        // Upload canonical 64×64×24 editor icon texture array from `ae_icons`.
+        // Upload canonical 64×64×24 editor icon atlas via `TextureArrayAtlas` (mipmaps + SDF).
         if let Ok(img) = image::load_from_memory(ae_icons::EDITOR_ATLAS_BYTES) {
             let rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();
-            let raw = rgba.as_raw();
             let tile_size = ae_icons::EDITOR_ATLAS_TILE_SIZE;
-            let cols = w / tile_size;
-            let rows = h / tile_size;
-            let layer_count = cols * rows;
-
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("Launcher Icon Texture Array"),
-                size: wgpu::Extent3d {
-                    width: tile_size,
-                    height: tile_size,
-                    depth_or_array_layers: layer_count,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-
-            for layer in 0..layer_count {
-                let r = layer / cols;
-                let c = layer % cols;
-                let mut tile = Vec::with_capacity((tile_size * tile_size * 4) as usize);
-                for y in 0..tile_size {
-                    let sy = r * tile_size + y;
-                    let sx = c * tile_size;
-                    let start = ((sy * w + sx) * 4) as usize;
-                    let end = start + (tile_size * 4) as usize;
-                    tile.extend_from_slice(&raw[start..end]);
-                }
-
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: 0,
-                            y: 0,
-                            z: layer,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &tile,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(4 * tile_size),
-                        rows_per_image: Some(tile_size),
-                    },
-                    wgpu::Extent3d {
-                        width: tile_size,
-                        height: tile_size,
-                        depth_or_array_layers: 1,
-                    },
-                );
-            }
-
-            let view = texture.create_view(&wgpu::TextureViewDescriptor {
-                label: Some("Launcher Icon Texture Array View"),
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            });
-
-            let bind_group = renderer
+            let layer_count = (w / tile_size) * (h / tile_size);
+            let mut atlas = irisui::wgpu_backend::TextureArrayAtlas::new(
+                &device,
+                &renderer.texture_pipeline,
+                tile_size,
+                layer_count,
+                Some("Launcher Icon Texture Array"),
+            );
+            let _ = atlas.upload_sprite_sheet_tiles(&queue, w, h, rgba.as_raw(), 0);
+            renderer
                 .texture_pipeline
-                .create_texture_bind_group(&device, &view);
-            renderer.set_texture_bind_group(Some(bind_group));
+                .set_sdf_layer_mask(atlas.sdf_layer_mask());
+            renderer.set_texture_bind_group(Some(atlas.bind_group().clone()));
         }
 
         let text_renderer = TextRenderer::new(&device, &queue, format);
