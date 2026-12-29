@@ -8,6 +8,7 @@
 //! declarative [`irisui::workbench::MenuBarDescriptor`] and [`irisui::workbench::ActionBus`].
 
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
+use crate::ui::iris_bridge::icons::{ICON_INFO_PANEL, ICON_UNDO};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::{EditorScriptingStatus, EngineUiAction};
 use irisui::prelude::*;
@@ -188,9 +189,14 @@ fn attach_undo_action(
     can_undo: bool,
 ) -> MenuSectionDescriptor<EngineUiAction> {
     if can_undo {
-        menu.with_command_full("↩", "Undo", Some("Ctrl Z"), EngineUiAction::Undo)
+        menu.with_command_full(
+            UiIcon::Atlas(ICON_UNDO),
+            "Undo",
+            Some("Ctrl Z"),
+            EngineUiAction::Undo,
+        )
     } else {
-        menu.with_disabled(Some(UiIcon::Glyph("↩")), "Undo", Some("Ctrl Z"))
+        menu.with_disabled(Some(UiIcon::Atlas(ICON_UNDO)), "Undo", Some("Ctrl Z"))
     }
 }
 
@@ -242,7 +248,7 @@ fn window_menu_descriptor(view_panel_mask: u64) -> MenuSectionDescriptor<EngineU
 /// Constructs the declarative 'Help' menu section descriptor.
 fn help_menu_descriptor() -> MenuSectionDescriptor<EngineUiAction> {
     MenuSectionDescriptor::titled("Help").with_modal_trigger(
-        Some(UiIcon::Glyph("ℹ")),
+        Some(UiIcon::Atlas(ICON_INFO_PANEL)),
         "About Aeon Engine",
         Some("F1"),
         ABOUT_MODAL_TAG,

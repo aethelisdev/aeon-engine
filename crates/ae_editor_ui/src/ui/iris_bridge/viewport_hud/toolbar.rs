@@ -19,7 +19,8 @@ use super::types::{
     view_modes_group_width,
 };
 use crate::ui::iris_bridge::icons::{
-    ICON_LOCAL, ICON_ROTATE, ICON_SCALE, ICON_SELECT, ICON_SNAP_GRID, ICON_TRANSLATE, ICON_WORLD,
+    ICON_HAND, ICON_LOCAL, ICON_ROTATE, ICON_SCALE, ICON_SELECT, ICON_SNAP_GRID, ICON_TRANSLATE,
+    ICON_WORLD,
 };
 use crate::ui::iris_bridge::inspector::component_edit::emit_action_opt;
 use crate::ui::types::EngineUiAction;
@@ -135,7 +136,8 @@ fn build_gizmo_group(
             .transparent(),
         |gg| {
             gg.add(
-                ToolbarButton::new("✋")
+                ToolbarButton::new("")
+                    .icon(ICON_HAND)
                     .tag(TAG_GIZMO_PAN)
                     .active(gizmo_mode == GizmoMode::Pan)
                     .width(32.0)

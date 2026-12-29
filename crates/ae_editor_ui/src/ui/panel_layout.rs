@@ -64,19 +64,33 @@ impl PanelId {
     #[must_use]
     pub fn ui_icon(&self) -> irisui::prelude::UiIcon {
         match self {
-            Self::Viewport => irisui::prelude::UiIcon::Glyph("🎥"),
-            Self::Hierarchy => irisui::prelude::UiIcon::Glyph("🏗️"),
-            Self::Stats => irisui::prelude::UiIcon::Glyph("📊"),
-            Self::Inspector => irisui::prelude::UiIcon::Glyph("⚙️"),
+            Self::Viewport => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_VIDEO_CAMERA)
+            }
+            Self::Hierarchy => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_HIERARCHY)
+            }
+            Self::Stats => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_STATS)
+            }
+            Self::Inspector => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_GEAR)
+            }
             Self::MaterialEditor => irisui::prelude::UiIcon::Glyph("🌐"),
             Self::Assets => {
                 irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_FOLDER)
             }
-            Self::Console => irisui::prelude::UiIcon::Glyph("📜"),
+            Self::Console => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_TERMINAL)
+            }
             Self::AnimationTimeline => irisui::prelude::UiIcon::Glyph("🎬"),
             Self::Animator => irisui::prelude::UiIcon::Glyph("🧬"),
-            Self::UiDesigner => irisui::prelude::UiIcon::Glyph("📐"),
-            Self::Preferences => irisui::prelude::UiIcon::Glyph("⚙️"),
+            Self::UiDesigner => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_UI_PANEL)
+            }
+            Self::Preferences => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_GEAR)
+            }
         }
     }
 
