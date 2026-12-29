@@ -3,7 +3,7 @@
 
 //! Canonical editor icon atlas bytes, texture-array layout metadata, and layer UV constants.
 //!
-//! Maps directly to the 256×832 (`4×13` grid of `64×64` tiles, 52 static layers `0..=51`)
+//! Maps directly to the 256×896 (`4×14` grid of `64×64` tiles, 56 static layers `0..=55`)
 //! sprite sheet at `assets/icons/editor_atlas.png` and the cropped branding mark at
 //! `assets/icons/aeon_logo.png`.
 
@@ -19,8 +19,8 @@ pub const EDITOR_ATLAS_TILE_SIZE: u32 = 64;
 /// Total static + dynamic array capacity reserved on the editor GPU texture array.
 pub const EDITOR_ATLAS_LAYERS: u32 = 256;
 
-/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×13` grid).
-pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 52;
+/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×14` grid).
+pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 56;
 
 /// Array layer index carrying the cropped application branding mark (`aeon_logo.png`).
 pub const EDITOR_LOGO_LAYER: u32 = 20;
@@ -325,6 +325,28 @@ pub const ICON_MATERIAL_LAYER: u32 = 51;
 /// Monochrome quadrant-shaded sphere representing materials and shader authoring - Layer 51.
 pub const ICON_MATERIAL: [f32; 4] = layer_uv(ICON_MATERIAL_LAYER);
 
+// ── Row 13: Animator, Image, Script & Lightning (Layers 52..55) ───────────────
+
+/// Layer index for animator state-graph icon.
+pub const ICON_ANIMATOR_LAYER: u32 = 52;
+/// Connected state nodes representing animation graphs and state machines - Layer 52.
+pub const ICON_ANIMATOR: [f32; 4] = layer_uv(ICON_ANIMATOR_LAYER);
+
+/// Layer index for framed image/sprite icon.
+pub const ICON_IMAGE_LAYER: u32 = 53;
+/// Framed landscape picture representing images, textures, and 2D sprites - Layer 53.
+pub const ICON_IMAGE: [f32; 4] = layer_uv(ICON_IMAGE_LAYER);
+
+/// Layer index for script code document icon.
+pub const ICON_SCRIPT_LAYER: u32 = 54;
+/// Folded document with punched angle brackets representing scripts and source files - Layer 54.
+pub const ICON_SCRIPT: [f32; 4] = layer_uv(ICON_SCRIPT_LAYER);
+
+/// Layer index for lightning bolt icon.
+pub const ICON_LIGHTNING_LAYER: u32 = 55;
+/// Bold lightning bolt representing velocity, forces, triggers, and runtime bursts - Layer 55.
+pub const ICON_LIGHTNING: [f32; 4] = layer_uv(ICON_LIGHTNING_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,6 +431,10 @@ mod tests {
             ICON_REDO_LAYER,
             ICON_ANIMATION_LAYER,
             ICON_MATERIAL_LAYER,
+            ICON_ANIMATOR_LAYER,
+            ICON_IMAGE_LAYER,
+            ICON_SCRIPT_LAYER,
+            ICON_LIGHTNING_LAYER,
         ];
         assert_eq!(layers.len(), EDITOR_ATLAS_STATIC_ICON_COUNT as usize);
 
