@@ -26,6 +26,7 @@ pub mod surface_cache;
 #[cfg(test)]
 mod surface_tests;
 pub mod svg_icon_cache;
+pub mod svg_icon_resolve;
 pub mod svg_raster;
 pub mod texture_array_atlas;
 pub mod texture_pipeline;
@@ -50,6 +51,9 @@ pub use surface_cache::{StaticUiSurfaceCache, SurfaceCacheFrameAction, SurfaceCa
 pub use svg_icon_cache::{
     ICON_ATLAS_PADDING, INITIAL_ICON_ATLAS_SIZE, MAX_CACHED_ICON_DIM, MAX_ICON_ATLAS_SIZE,
     SvgIconCache, SvgIconKey,
+};
+pub use svg_icon_resolve::{
+    IconResolveParams, is_static_icon_quad, prepare_icon_tint, resolve_svg_icons_in_command_list,
 };
 pub use svg_raster::{
     RasterizedIcon, compute_fit_contain_transform, rasterize_svg_for_atlas, rasterize_svg_pixmap,

@@ -94,6 +94,7 @@ pub struct IrisSurfaceHost {
     pub texture_atlas: Option<TextureArrayAtlas>,
     /// Optional `Texture2D` shelf atlas cache for crisp runtime-rasterized SVG UI icons.
     pub svg_icon_cache: Option<SvgIconCache>,
+    static_icon_layer_limit: u32,
     pending_atlas_uploads: Vec<PendingAtlasUpload>,
     /// Offscreen rasterization cache and 1-quad blit pipeline for dormant UI frames.
     pub surface_cache: StaticUiSurfaceCache,
@@ -121,6 +122,7 @@ impl IrisSurfaceHost {
             target_format,
             texture_atlas: None,
             svg_icon_cache: None,
+            static_icon_layer_limit: 0,
             pending_atlas_uploads: Vec::new(),
             surface_cache: StaticUiSurfaceCache::new(device, target_format),
             last_frame_mode: SurfaceRefreshMode::StructuralRebuild {
@@ -205,16 +207,21 @@ impl IrisSurfaceHost {
 
     /// Initializes the `Texture2D` [`SvgIconCache`] shelf atlas and binds it to
     /// [`IrisRenderer::icon_pipeline`] (completely separate from `texture_atlas`).
+    ///
+    /// Icons encoded with `layer < static_icon_layer_limit` and full `[0, 0, 1, 1]` UV bounds are
+    /// automatically routed to crisp `DrawIcon` commands using physical pixel snapping.
     pub fn init_svg_icon_cache(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         dpi_scale: f32,
+        static_icon_layer_limit: u32,
     ) -> &mut SvgIconCache {
         let cache = SvgIconCache::new(device, queue, &self.renderer.icon_pipeline, dpi_scale);
         self.renderer
             .set_icon_bind_group(Some(cache.bind_group().clone()));
         self.svg_icon_cache = Some(cache);
+        self.static_icon_layer_limit = static_icon_layer_limit;
         self.invalidate_surface_cache();
         self.svg_icon_cache
             .as_mut()
@@ -620,6 +627,7 @@ impl IrisSurfaceHost {
                     tree,
                     logical_screen_size,
                     params.physical_screen_size,
+                    zoom,
                     params.device,
                     params.queue,
                 );
@@ -664,6 +672,7 @@ impl IrisSurfaceHost {
                     tree,
                     logical_screen_size,
                     params.physical_screen_size,
+                    zoom,
                     params.device,
                     params.queue,
                 );
@@ -788,11 +797,30 @@ impl IrisSurfaceHost {
         tree: &UiTree,
         logical_screen_size: (u32, u32),
         physical_screen_size: (u32, u32),
+        dpi_scale: f32,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) {
         if !self.has_quads() {
             return;
+        }
+        if let Some(cache) = self.svg_icon_cache.as_mut() {
+            let grew = crate::svg_icon_resolve::resolve_svg_icons_in_command_list(
+                device,
+                queue,
+                &self.renderer.icon_pipeline,
+                cache,
+                &mut self.command_list,
+                crate::svg_icon_resolve::IconResolveParams {
+                    dpi_scale,
+                    static_icon_layer_limit: self.static_icon_layer_limit,
+                    target_is_srgb: self.target_format.is_srgb(),
+                },
+            );
+            if grew {
+                self.renderer
+                    .set_icon_bind_group(Some(cache.bind_group().clone()));
+            }
         }
         let dirty_boundaries = if self.needs_full_quad_upload {
             None
