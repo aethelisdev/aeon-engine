@@ -9,6 +9,7 @@
 
 use std::ops::RangeInclusive;
 
+use crate::ui::iris_bridge::icons::{ICON_CHEVRON_DOWN, ICON_PLAY};
 use irisui::prelude::*;
 use irisui::widgets::declarative::scope::ComboRowLayout;
 
@@ -272,13 +273,15 @@ fn draw_foldout_toggle(
             WidgetRole::Button,
             UiScope::action_tag(key) ^ FOLDOUT_TAG_SALT,
             |hdr| {
-                hdr.label_styled_passive(
+                hdr.icon_named(
                     "SubFoldoutArrow",
-                    if is_open { "▾" } else { "▸" },
-                    10.0,
+                    if is_open {
+                        ICON_CHEVRON_DOWN
+                    } else {
+                        ICON_PLAY
+                    },
                     hdr.theme().text_muted,
-                    TextAlign::Center,
-                    Style::new().width(12.0).height(15.0),
+                    9.5,
                 );
                 hdr.label_styled_passive(
                     "SubFoldoutTitle",

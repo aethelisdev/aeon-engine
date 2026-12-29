@@ -8,7 +8,7 @@
 //! `container_tagged_popup_toggle`, `scoped_popup_anchored_auto`, `dropdown_item_autoclose`,
 //! and `UiTree` collapsible state) with zero intermediate `let` bindings and shallow nesting.
 
-use crate::ui::iris_bridge::icons::{ICON_MORE_VERT, ICON_TRASH};
+use crate::ui::iris_bridge::icons::{ICON_CHEVRON_DOWN, ICON_MORE_VERT, ICON_PLAY, ICON_TRASH};
 use irisui::prelude::*;
 
 /// Semantic XOR salt deriving per-component collapse toggle tags.
@@ -196,13 +196,15 @@ fn draw_collapse_trigger(scope: &mut UiScope<'_>, desc: SectionDesc<'_>, is_open
             WidgetRole::Button,
             section_collapse_tag(desc.component_name),
             |btn| {
-                btn.label_styled_passive(
+                btn.icon_named(
                     "SectionChevron",
-                    if is_open { "▾" } else { "▸" },
-                    10.0,
+                    if is_open {
+                        ICON_CHEVRON_DOWN
+                    } else {
+                        ICON_PLAY
+                    },
                     btn.theme().text_muted,
-                    TextAlign::Center,
-                    Style::new().width(12.0).height(16.0),
+                    10.0,
                 );
                 draw_header_icon(btn, desc);
                 btn.label_styled_passive(
