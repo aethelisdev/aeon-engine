@@ -145,7 +145,7 @@ impl LauncherApp {
             let (w, h) = rgba.dimensions();
             let tile_size = ae_icons::EDITOR_ATLAS_TILE_SIZE;
             let layer_count = (w / tile_size) * (h / tile_size);
-            let mut atlas = irisui::wgpu_backend::TextureArrayAtlas::new(
+            let atlas = irisui::wgpu_backend::TextureArrayAtlas::new(
                 &device,
                 &renderer.texture_pipeline,
                 tile_size,
@@ -153,9 +153,6 @@ impl LauncherApp {
                 Some("Launcher Icon Texture Array"),
             );
             let _ = atlas.upload_sprite_sheet_tiles(&queue, w, h, rgba.as_raw(), 0);
-            renderer
-                .texture_pipeline
-                .set_sdf_layer_mask(atlas.sdf_layer_mask());
             renderer.set_texture_bind_group(Some(atlas.bind_group().clone()));
         }
 
