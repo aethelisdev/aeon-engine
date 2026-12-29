@@ -210,14 +210,14 @@ fn render_delete_icon(del_btn: &mut UiScope<'_>, has_selection: bool) {
             ICON_TRASH,
             Color::rgba(0.85, 0.88, 0.95, 1.0),
             Color::WHITE,
-            14.0,
+            16.0,
         );
     } else {
         del_btn.icon_named(
             "DeleteSelectedIcon",
             ICON_TRASH,
-            Color::rgba(0.55, 0.58, 0.66, 0.70),
-            14.0,
+            Color::rgba(0.68, 0.72, 0.80, 0.82),
+            16.0,
         );
     }
 }
