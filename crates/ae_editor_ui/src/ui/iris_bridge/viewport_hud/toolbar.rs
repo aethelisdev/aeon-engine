@@ -135,20 +135,8 @@ fn build_gizmo_group(
             .gap(4.0)
             .transparent(),
         |gg| {
-            gg.add(
-                ToolbarButton::new("")
-                    .icon(ICON_HAND)
-                    .tag(TAG_GIZMO_PAN)
-                    .active(gizmo_mode == GizmoMode::Pan)
-                    .width(32.0)
-                    .height(32.0)
-                    .tooltip(if is_2d {
-                        "Hand / Pan View (Q / H)"
-                    } else {
-                        "Hand / Pan View (H)"
-                    }),
-            )
-            .on_click(|| action_bus.emit(EngineUiAction::SetGizmoMode(GizmoMode::Pan)));
+            gg.selectable_tool_tagged(gizmo_mode == GizmoMode::Pan, ICON_HAND, TAG_GIZMO_PAN)
+                .on_click(|| action_bus.emit(EngineUiAction::SetGizmoMode(GizmoMode::Pan)));
 
             if !is_2d {
                 gg.selectable_tool_tagged(
