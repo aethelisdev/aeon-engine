@@ -276,7 +276,7 @@ impl IrisSurfaceHost {
         if self.pending_atlas_uploads.is_empty() {
             return;
         }
-        let Some(atlas) = self.texture_atlas.as_mut() else {
+        let Some(atlas) = self.texture_atlas.as_ref() else {
             return;
         };
         for upload in self.pending_atlas_uploads.drain(..) {
@@ -305,30 +305,18 @@ impl IrisSurfaceHost {
                 }
             }
         }
-        let sdf_mask = atlas.sdf_layer_mask();
-        self.renderer.texture_pipeline.set_sdf_layer_mask(sdf_mask);
         self.pending_atlas_uploads.shrink_to_fit();
     }
 
     /// Uploads a single `tile_size x tile_size` RGBA8 image into `layer` of [`Self::texture_atlas`]
-    /// along with its full 2x2 box-filtered mipmap chain and updates the linear SDF layer mask.
+    /// along with its full 2x2 box-filtered mipmap chain.
     ///
     /// Returns `false` if no texture atlas is initialized or the layer/buffer bounds are invalid.
-    pub fn upload_atlas_rgba_layer(
-        &mut self,
-        queue: &wgpu::Queue,
-        layer: u32,
-        rgba: &[u8],
-    ) -> bool {
-        let Some(atlas) = self.texture_atlas.as_mut() else {
+    pub fn upload_atlas_rgba_layer(&self, queue: &wgpu::Queue, layer: u32, rgba: &[u8]) -> bool {
+        let Some(atlas) = &self.texture_atlas else {
             return false;
         };
-        let ok = atlas.upload_rgba_layer(queue, layer, rgba);
-        if ok {
-            let sdf_mask = atlas.sdf_layer_mask();
-            self.renderer.texture_pipeline.set_sdf_layer_mask(sdf_mask);
-        }
-        ok
+        atlas.upload_rgba_layer(queue, layer, rgba)
     }
 
     /// Registers or removes an external texture view binding on [`IrisRenderer`] for

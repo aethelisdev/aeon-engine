@@ -6,11 +6,7 @@
 //! Encapsulates WGPU `D2Array` texture allocation, sampler bind-group creation, and CPU-side 2x2
 //! box-filtered mipmap generation/upload for sprite sheets and dynamic UI thumbnail layers.
 
-use crate::sdf_icon::{ICON_SDF_SPREAD_TEXELS, generate_tile_sdf_r8, is_monochrome_white_tile};
 use crate::texture_pipeline::TextureQuadPipeline;
-
-/// Maximum number of static atlas layers tracked by the 32-bit SDF layer bitmask.
-const MAX_SDF_STATIC_LAYERS: u32 = 32;
 
 /// Computes the full mipmap chain depth (`floor(log2(tile_size)) + 1`) down to `1x1`.
 #[inline]
@@ -190,9 +186,6 @@ pub(crate) fn resample_cropped_rgba_box(
 pub struct TextureArrayAtlas {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    sdf_texture: wgpu::Texture,
-    sdf_layer_count: u32,
-    sdf_layer_mask: u32,
     bind_group: wgpu::BindGroup,
     tile_size: u32,
     layer_count: u32,
@@ -236,36 +229,11 @@ impl TextureArrayAtlas {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-
-        let sdf_layer_count = layer_count.clamp(1, MAX_SDF_STATIC_LAYERS);
-        let sdf_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Iris UI SDF Icon Texture Array"),
-            size: wgpu::Extent3d {
-                width: tile_size,
-                height: tile_size,
-                depth_or_array_layers: sdf_layer_count,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let sdf_view = sdf_texture.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("Iris UI SDF Icon Texture Array View"),
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
-
-        let bind_group = pipeline.create_texture_bind_group_with_sdf(device, &view, &sdf_view);
+        let bind_group = pipeline.create_texture_bind_group(device, &view);
 
         Self {
             texture,
             view,
-            sdf_texture,
-            sdf_layer_count,
-            sdf_layer_mask: 0,
             bind_group,
             tile_size,
             layer_count,
@@ -345,21 +313,11 @@ impl TextureArrayAtlas {
         &self.bind_group
     }
 
-    /// Returns the 32-bit bitmask of static layers (`0..32`) backed by linear `R8Unorm` SDF tiles.
-    ///
-    /// Consumers sync this mask into [`TextureQuadPipeline::set_sdf_layer_mask`] after uploads.
-    #[inline]
-    #[must_use]
-    pub const fn sdf_layer_mask(&self) -> u32 {
-        self.sdf_layer_mask
-    }
-
     /// Uploads a single `tile_size x tile_size` RGBA8 image into `layer` along with its full
-    /// 2x2 box-filtered mipmap chain. Pure monochrome white tiles within `0..32` automatically
-    /// receive a linear `R8Unorm` signed distance field companion slice.
+    /// 2x2 box-filtered mipmap chain.
     ///
     /// Returns `false` if `layer >= self.layer_count` or `rgba.len() != tile_size * tile_size * 4`.
-    pub fn upload_rgba_layer(&mut self, queue: &wgpu::Queue, layer: u32, rgba: &[u8]) -> bool {
+    pub fn upload_rgba_layer(&self, queue: &wgpu::Queue, layer: u32, rgba: &[u8]) -> bool {
         let expected_len = (self.tile_size as usize) * (self.tile_size as usize) * 4;
         if layer >= self.layer_count || rgba.len() != expected_len {
             log::warn!(
@@ -372,48 +330,6 @@ impl TextureArrayAtlas {
         }
 
         self.write_mip_level(queue, layer, 0, self.tile_size, self.tile_size, rgba);
-
-        if layer < self.sdf_layer_count {
-            let bit = 1u32 << layer;
-            if is_monochrome_white_tile(rgba, self.tile_size, self.tile_size) {
-                let sdf = generate_tile_sdf_r8(
-                    rgba,
-                    self.tile_size,
-                    self.tile_size,
-                    ICON_SDF_SPREAD_TEXELS,
-                );
-                if sdf.len() == (self.tile_size as usize) * (self.tile_size as usize) {
-                    queue.write_texture(
-                        wgpu::TexelCopyTextureInfo {
-                            texture: &self.sdf_texture,
-                            mip_level: 0,
-                            origin: wgpu::Origin3d {
-                                x: 0,
-                                y: 0,
-                                z: layer,
-                            },
-                            aspect: wgpu::TextureAspect::All,
-                        },
-                        &sdf,
-                        wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(self.tile_size),
-                            rows_per_image: Some(self.tile_size),
-                        },
-                        wgpu::Extent3d {
-                            width: self.tile_size,
-                            height: self.tile_size,
-                            depth_or_array_layers: 1,
-                        },
-                    );
-                    self.sdf_layer_mask |= bit;
-                } else {
-                    self.sdf_layer_mask &= !bit;
-                }
-            } else {
-                self.sdf_layer_mask &= !bit;
-            }
-        }
 
         let mut cur_w = self.tile_size;
         let mut cur_h = self.tile_size;
@@ -448,7 +364,7 @@ impl TextureArrayAtlas {
     /// Crops `crop_rect` (`[x, y, width, height]`) from a raw RGBA8 source image, box-resamples
     /// it to `tile_size x tile_size`, and uploads it into `layer` with full mipmaps.
     pub fn upload_cropped_rgba_layer(
-        &mut self,
+        &self,
         queue: &wgpu::Queue,
         layer: u32,
         src_width: u32,
@@ -469,7 +385,7 @@ impl TextureArrayAtlas {
     ///
     /// Returns the number of uploaded tile layers.
     pub fn upload_sprite_sheet_tiles(
-        &mut self,
+        &self,
         queue: &wgpu::Queue,
         sheet_width: u32,
         sheet_height: u32,

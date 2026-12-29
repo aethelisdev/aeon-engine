@@ -12,8 +12,7 @@ use wgpu::util::DeviceExt;
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct GlobalUniforms {
     screen_size: [f32; 2],
-    sdf_layer_mask: u32,
-    _padding: u32,
+    _padding: [f32; 2],
 }
 
 /// Unit vertex for unit quad mesh.
@@ -46,9 +45,7 @@ pub struct TextureQuadPipeline {
     index_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
     bind_group_layout_tex: wgpu::BindGroupLayout,
-    sdf_stub_view: wgpu::TextureView,
     screen_size: [f32; 2],
-    sdf_layer_mask: u32,
     uniforms_dirty: bool,
 }
 
@@ -130,38 +127,8 @@ impl TextureQuadPipeline {
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                         count: None,
                     },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2Array,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
                 ],
             });
-
-        let sdf_stub_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Iris UI SDF Icon Stub Texture"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let sdf_stub_view = sdf_stub_texture.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("Iris UI SDF Icon Stub View"),
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Iris UI Texture Bilinear Sampler"),
@@ -274,29 +241,16 @@ impl TextureQuadPipeline {
             index_buffer,
             sampler,
             bind_group_layout_tex,
-            sdf_stub_view,
             screen_size: [0.0, 0.0],
-            sdf_layer_mask: 0,
             uniforms_dirty: true,
         }
     }
 
-    /// Creates a texture bind group binding `view` alongside the fallback zero SDF stub array.
+    /// Creates a new texture bind group binding the specified texture view.
     pub fn create_texture_bind_group(
         &self,
         device: &wgpu::Device,
         view: &wgpu::TextureView,
-    ) -> wgpu::BindGroup {
-        self.create_texture_bind_group_with_sdf(device, view, &self.sdf_stub_view)
-    }
-
-    /// Creates a texture bind group binding both an sRGB RGBA array (`view`) and a companion
-    /// linear `R8Unorm` signed distance field icon array (`sdf_view`).
-    pub fn create_texture_bind_group_with_sdf(
-        &self,
-        device: &wgpu::Device,
-        view: &wgpu::TextureView,
-        sdf_view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Iris UI Texture Bind Group"),
@@ -310,24 +264,11 @@ impl TextureQuadPipeline {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(sdf_view),
-                },
             ],
         })
     }
 
-    /// Updates the 32-bit bitmask identifying which static atlas layers (`0..32`) sample from the
-    /// linear `R8Unorm` SDF texture array instead of the sRGB RGBA array.
-    pub fn set_sdf_layer_mask(&mut self, mask: u32) {
-        if self.sdf_layer_mask != mask {
-            self.sdf_layer_mask = mask;
-            self.uniforms_dirty = true;
-        }
-    }
-
-    /// Updates screen dimensions uniform buffer only when dimensions or SDF mask changed.
+    /// Updates screen dimensions uniform buffer only when dimensions changed or marked dirty.
     pub fn update_globals(&mut self, queue: &wgpu::Queue, screen_size: [f32; 2]) {
         let size_changed = (self.screen_size[0] - screen_size[0]).abs() > f32::EPSILON
             || (self.screen_size[1] - screen_size[1]).abs() > f32::EPSILON;
@@ -336,8 +277,7 @@ impl TextureQuadPipeline {
         }
         let uniforms = GlobalUniforms {
             screen_size,
-            sdf_layer_mask: self.sdf_layer_mask,
-            _padding: 0,
+            _padding: [0.0, 0.0],
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
         self.screen_size = screen_size;
