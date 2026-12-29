@@ -7,7 +7,7 @@ description = "Aeon Engine - WGPU renderers for transform gizmos, collider debug
 [dependencies]
 ae-2d-physics = { workspace = true }
 ae_gizmos = { workspace = true }
-ae_icons = { workspace = true }
+ae_icons = { workspace = true, features = ["svg-raster"] }
 ae_ecs = { workspace = true }
 ae_light = { workspace = true }
 ae_plugin_api = { path = "../ae_plugin_api" }
@@ -17,9 +17,7 @@ ae_audio = { path = "../ae_audio" }
 wgpu = { workspace = true }
 cgmath = "0.18"
 bytemuck = { workspace = true }
-image = "0.25.10"
 log = { workspace = true }
-resvg = { workspace = true }
 
 [lints]
 workspace = true
