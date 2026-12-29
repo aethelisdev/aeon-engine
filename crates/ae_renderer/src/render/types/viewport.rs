@@ -89,8 +89,13 @@ pub struct RenderFrameParams<'a> {
 /// Render error type for surface acquisition failures.
 #[derive(Debug)]
 pub enum RenderError {
+    /// Swapchain surface was lost or became outdated and has been reconfigured.
     SurfaceLost,
+    /// Compositor did not release a swapchain texture within the acquire timeout; skip this frame.
+    Timeout,
+    /// Graphics device ran out of allocatable memory.
     OutOfMemory,
+    /// Other backend-specific surface acquisition failure.
     Other(String),
 }
 

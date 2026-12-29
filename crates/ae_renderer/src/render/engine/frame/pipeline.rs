@@ -727,6 +727,7 @@ fn acquire_surface_frame_parts(
             surface.configure(device, config);
             return Err(RenderError::SurfaceLost);
         }
+        wgpu::CurrentSurfaceTexture::Timeout => return Err(RenderError::Timeout),
         other => return Err(RenderError::Other(format!("{:?}", other))),
     };
     let acquire_wait = acquire_start.elapsed();
