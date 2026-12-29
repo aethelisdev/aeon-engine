@@ -67,11 +67,14 @@ impl ComponentCategory {
     #[must_use]
     pub const fn atlas_icon(self) -> Option<[f32; 4]> {
         match self {
+            Self::Animation => Some(crate::ui::iris_bridge::icons::ICON_ANIMATION),
             Self::Audio => Some(crate::ui::iris_bridge::icons::ICON_AUDIO),
             Self::Physics => Some(crate::ui::iris_bridge::icons::ICON_GEAR),
             Self::Rendering => Some(crate::ui::iris_bridge::icons::ICON_LIGHT),
             Self::Hierarchy => Some(crate::ui::iris_bridge::icons::ICON_FOLDER),
-            _ => None,
+            Self::UiHud => Some(crate::ui::iris_bridge::icons::ICON_PALETTE),
+            Self::CustomDynamic => Some(crate::ui::iris_bridge::icons::ICON_LIGHTNING),
+            Self::Gameplay => None,
         }
     }
 

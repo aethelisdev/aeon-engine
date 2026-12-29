@@ -13,10 +13,15 @@ use irisui::widgets::declarative::scope::WrappedLabelDescriptor;
 use irisui::workbench::ActionBus;
 use std::collections::HashSet;
 
+use crate::ui::iris_bridge::icons::{
+    ICON_AUDIO, ICON_EYE_OPEN, ICON_GEAR, ICON_IMAGE, ICON_SCRIPT,
+};
+
 struct ModuleCardData {
     module: EngineModule,
     name: &'static str,
     desc: &'static str,
+    icon_uv: [f32; 4],
     detail: &'static str,
     color: Color,
 }
@@ -26,35 +31,40 @@ const MODULES: [ModuleCardData; 5] = [
         module: EngineModule::Physics,
         name: "Physics",
         desc: "Runs position/velocity integration, collisions, and character controller updates. Disabling halts all physical simulations and saves CPU cycles.",
-        detail: "⚙ FixedUpdate Loop",
+        icon_uv: ICON_GEAR,
+        detail: "FixedUpdate Loop",
         color: Color::rgba(0.92, 0.45, 0.23, 1.0),
     },
     ModuleCardData {
         module: EngineModule::Scripting,
         name: "Scripting",
         desc: "Executes sandboxed Rust WASM and Rhai gameplay behaviors, host timers, and collision hooks. Disable to freeze script execution.",
-        detail: "📜 WASM + Rhai VM",
+        icon_uv: ICON_SCRIPT,
+        detail: "WASM + Rhai VM",
         color: Color::rgba(0.0, 0.78, 0.96, 1.0),
     },
     ModuleCardData {
         module: EngineModule::Audio,
         name: "Audio",
         desc: "Processes sound playback and environmental effects. Disabling stops all audio processing.",
-        detail: "🔊 Audio Pipeline",
+        icon_uv: ICON_AUDIO,
+        detail: "Audio Pipeline",
         color: Color::rgba(0.23, 0.65, 0.92, 1.0),
     },
     ModuleCardData {
         module: EngineModule::Render,
         name: "3D Render",
         desc: "Renders 3D geometry, shadows, skybox, and post-processing. Disable to bypass the 3D render pipeline.",
-        detail: "👁 3D Viewport Pass",
+        icon_uv: ICON_EYE_OPEN,
+        detail: "3D Viewport Pass",
         color: Color::rgba(0.45, 0.92, 0.23, 1.0),
     },
     ModuleCardData {
         module: EngineModule::Render2D,
         name: "2D Render",
         desc: "Renders 2D sprites, sprite batching, tiles, and sorting layers. Disable to bypass the 2D sprite pipeline.",
-        detail: "🖼 2D Sprite Pass",
+        icon_uv: ICON_IMAGE,
+        detail: "2D Sprite Pass",
         color: Color::rgba(0.18, 0.80, 0.44, 1.0),
     },
 ];
@@ -118,13 +128,16 @@ pub fn build_modules_tab_for_mode(
                                 Style::new().margin_insets(Insets::new(0.0, 14.0, 0.0, 0.0)),
                             );
 
+                            row.icon(card_data.icon_uv, Color::rgba(0.55, 0.60, 0.72, 1.0), 11.0);
                             row.label_styled_passive(
                                 "ModuleDetail",
                                 card_data.detail,
                                 10.0,
                                 Color::rgba(0.50, 0.54, 0.65, 1.0),
                                 TextAlign::Left,
-                                Style::new().flex_grow(1.0),
+                                Style::new()
+                                    .flex_grow(1.0)
+                                    .margin_insets(Insets::new(0.0, 0.0, 0.0, 4.0)),
                             );
 
                             row.label_styled_passive(

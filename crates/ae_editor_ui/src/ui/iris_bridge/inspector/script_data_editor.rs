@@ -84,7 +84,12 @@ fn render_data_header_card(
 ) {
     scope.card_panel("ScriptDataHeaderCard", |hdr| {
         hdr.row(|r| {
-            r.text_colored("📊 Script Data (.aedata)", Color::rgba(0.0, 0.85, 1.0, 1.0));
+            r.icon(
+                crate::ui::iris_bridge::icons::ICON_STATS,
+                Color::rgba(0.0, 0.85, 1.0, 1.0),
+                13.0,
+            );
+            r.text_colored("Script Data (.aedata)", Color::rgba(0.0, 0.85, 1.0, 1.0));
             r.spacer();
             r.button(if has_selected_entity {
                 "← Entity"
