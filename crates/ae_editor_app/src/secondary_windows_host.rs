@@ -43,7 +43,12 @@ pub fn process_secondary_window_commands(
                 if let Some(win_id) = opening_id
                     && let Some(ui_host) = manager.ui_host_mut(win_id)
                 {
-                    ae_editor_ui::ui::icons::register_editor_icon_atlas(ui_host, gpu.device);
+                    ae_editor_ui::ui::icons::register_editor_svg_icons(
+                        ui_host,
+                        gpu.device,
+                        gpu.queue,
+                        session.window.window.scale_factor() as f32,
+                    );
                 }
             }
             Err(err) => log::warn!("Secondary OS window command failed: {err}"),

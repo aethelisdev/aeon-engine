@@ -168,8 +168,12 @@ impl EditorSession {
             enable_3d,
         )
         .await?;
-        let mut ui =
-            ae_editor_ui::ui::EngineUi::new(&render_state.device, render_state.config.format);
+        let mut ui = ae_editor_ui::ui::EngineUi::new(
+            &render_state.device,
+            &render_state.queue,
+            render_state.config.format,
+            window.scale_factor() as f32,
+        );
         ui.on_window_resized(init_size.width, init_size.height);
         let mut runtime_ui_pass =
             ae_ui::UnifiedRuntimeUiPass::new(&render_state.device, &render_state.queue);
