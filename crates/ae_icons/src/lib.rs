@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Shared icon atlas single source of truth (`ae_icons`) for Aeon Engine.
+//! Shared icon catalog single source of truth (`ae_icons`) for Aeon Engine.
 //!
-//! Centralizes embedded PNG bytes, array layer indices, and `[u_min, v_min, u_max, layer]`
-//! UV coordinates so the editor UI, project launcher, and 3D viewport billboards share one
-//! authoritative manifest with zero external dependencies.
+//! Centralizes standalone normalized SVG sources ([`icon_id::IconId`]) alongside legacy
+//! embedded PNG atlas metadata ([`atlas`]) so editor UI, project launcher, and viewport
+//! billboards share one authoritative zero-dependency manifest.
 
 pub mod atlas;
+pub mod icon_id;
 
 pub use atlas::*;
+pub use icon_id::IconId;
