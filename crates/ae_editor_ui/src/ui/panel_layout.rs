@@ -76,14 +76,18 @@ impl PanelId {
             Self::Inspector => {
                 irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_GEAR)
             }
-            Self::MaterialEditor => irisui::prelude::UiIcon::Glyph("🌐"),
+            Self::MaterialEditor => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_MATERIAL)
+            }
             Self::Assets => {
                 irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_FOLDER)
             }
             Self::Console => {
                 irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_TERMINAL)
             }
-            Self::AnimationTimeline => irisui::prelude::UiIcon::Glyph("🎬"),
+            Self::AnimationTimeline => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_ANIMATION)
+            }
             Self::Animator => irisui::prelude::UiIcon::Glyph("🧬"),
             Self::UiDesigner => {
                 irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_UI_PANEL)

@@ -16,7 +16,7 @@ use super::super::types::{
 };
 use super::anim_curve::{emit_curve_preview, emit_selected_key_editor};
 use super::anim_event_bar::{emit_event_marker_strip, emit_widget_prop_inputs};
-use crate::ui::iris_bridge::icons::{ICON_PAUSE, ICON_PLAY, ICON_STOP, ICON_UNDO};
+use crate::ui::iris_bridge::icons::{ICON_PAUSE, ICON_PLAY, ICON_REDO, ICON_STOP, ICON_UNDO};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
@@ -273,7 +273,8 @@ fn emit_transport_io(
         }
     });
     tb.add(
-        ToolbarButton::new("↷")
+        ToolbarButton::new("")
+            .icon(ICON_REDO)
             .tag(UI_DESIGNER_TAG_ANIM_REDO)
             .tooltip("Redo animation clip edit"),
     )

@@ -17,7 +17,7 @@ use super::types::{
     ASSETS_TAG_SEARCH_CLEAR, ASSETS_TAG_SEARCH_INPUT, ASSETS_TAG_VIEW_GRID, ASSETS_TAG_VIEW_LIST,
     AssetsPanelAction,
 };
-use crate::ui::iris_bridge::icons::{ICON_GEAR, ICON_PLUS, ICON_SNAP_GRID};
+use crate::ui::iris_bridge::icons::{ICON_GEAR, ICON_LIST, ICON_PLUS, ICON_SNAP_GRID};
 use ae_assets::types::{AssetBrowserState, AssetViewMode};
 use irisui::prelude::*;
 
@@ -84,8 +84,8 @@ pub fn build_asset_toolbar_scope(
                     build_mode_toggle_btn(
                         right,
                         ModeToggleBtnProps {
-                            icon_uv: None,
-                            label: "☰ List",
+                            icon_uv: Some(ICON_LIST),
+                            label: "List",
                             width: 52.0,
                             is_active: asset_browser.view_mode == AssetViewMode::List,
                             tag: ASSETS_TAG_VIEW_LIST,

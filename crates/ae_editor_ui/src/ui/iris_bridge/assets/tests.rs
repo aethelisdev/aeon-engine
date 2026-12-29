@@ -9,7 +9,7 @@ use super::types::{
     AssetClickTracker, AssetPreviewModalState, AssetsPanelState, encode_breadcrumb_tag,
     encode_item_tag, truncate_display_name,
 };
-use crate::ui::iris_bridge::icons::ICON_SNAP_GRID;
+use crate::ui::iris_bridge::icons::{ICON_LIST, ICON_SNAP_GRID};
 use ae_assets::types::{AssetBrowserState, AssetCategory, AssetItem, AssetSource, AssetViewMode};
 use irisui::prelude::*;
 use irisui::widgets::modal::ModalDialogAction;
@@ -536,9 +536,10 @@ fn test_assets_view_mode_toggle_list_has_no_duplicate_atlas_icon() {
             .expect("List toggle button must exist in UiTree");
         let mut list_uvs = Vec::new();
         collect_texture_uvs_recursive(&tree, list_id, &mut list_uvs);
-        assert!(
-            list_uvs.is_empty(),
-            "List toggle must not emit an unrelated atlas icon alongside its fallback glyph (mode={view_mode:?}), found: {list_uvs:?}"
+        assert_eq!(
+            list_uvs,
+            vec![ICON_LIST],
+            "List toggle must use ICON_LIST atlas icon (mode={view_mode:?})"
         );
 
         let grid_id = tree
@@ -585,5 +586,5 @@ fn test_assets_view_mode_toggle_list_has_no_duplicate_atlas_icon() {
         .expect("List toggle must exist even inside a 0x0 container");
     let mut collapsed_uvs = Vec::new();
     collect_texture_uvs_recursive(&collapsed_tree, collapsed_list, &mut collapsed_uvs);
-    assert!(collapsed_uvs.is_empty());
+    assert_eq!(collapsed_uvs, vec![ICON_LIST]);
 }

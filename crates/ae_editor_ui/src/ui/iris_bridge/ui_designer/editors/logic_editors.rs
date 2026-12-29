@@ -19,7 +19,7 @@ use super::data_tokens_tab::{
 };
 use super::sm_canvas::emit_sm_tab_body;
 pub use super::sm_canvas::make_sm_node_tag;
-use crate::ui::iris_bridge::icons::ICON_UNDO;
+use crate::ui::iris_bridge::icons::{ICON_REDO, ICON_UNDO};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
@@ -163,7 +163,8 @@ fn emit_sm_controls(
         }
     });
     bar.add(
-        ToolbarButton::new("↷")
+        ToolbarButton::new("")
+            .icon(ICON_REDO)
             .tag(crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_LOGIC_REDO)
             .tooltip("Redo state machine graph edit"),
     )
@@ -296,7 +297,8 @@ fn emit_ag_controls(
         }
     });
     bar.add(
-        ToolbarButton::new("↷")
+        ToolbarButton::new("")
+            .icon(ICON_REDO)
             .tag(crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_LOGIC_REDO)
             .tooltip("Redo action graph edit"),
     )

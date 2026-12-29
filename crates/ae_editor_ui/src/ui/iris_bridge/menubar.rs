@@ -8,7 +8,7 @@
 //! declarative [`irisui::workbench::MenuBarDescriptor`] and [`irisui::workbench::ActionBus`].
 
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
-use crate::ui::iris_bridge::icons::{ICON_INFO_PANEL, ICON_UNDO};
+use crate::ui::iris_bridge::icons::{ICON_INFO_PANEL, ICON_REDO, ICON_UNDO};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::{EditorScriptingStatus, EngineUiAction};
 use irisui::prelude::*;
@@ -206,9 +206,14 @@ fn attach_redo_action(
     can_redo: bool,
 ) -> MenuSectionDescriptor<EngineUiAction> {
     if can_redo {
-        menu.with_command_full("↪", "Redo", Some("Ctrl Y"), EngineUiAction::Redo)
+        menu.with_command_full(
+            UiIcon::Atlas(ICON_REDO),
+            "Redo",
+            Some("Ctrl Y"),
+            EngineUiAction::Redo,
+        )
     } else {
-        menu.with_disabled(Some(UiIcon::Glyph("↪")), "Redo", Some("Ctrl Y"))
+        menu.with_disabled(Some(UiIcon::Atlas(ICON_REDO)), "Redo", Some("Ctrl Y"))
     }
 }
 
