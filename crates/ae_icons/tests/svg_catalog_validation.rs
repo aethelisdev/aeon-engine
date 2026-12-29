@@ -68,7 +68,7 @@ fn validate_ui_svg(svg: &str, multicolor: bool, grid: u32) -> Result<(), String>
 
 #[test]
 fn test_icon_catalog_uniqueness_and_lookup_roundtrip() {
-    assert_eq!(IconId::ALL.len(), 77);
+    assert_eq!(IconId::ALL.len(), 89);
 
     let mut seen_discriminants = HashSet::new();
     let mut seen_names = HashSet::new();

@@ -168,6 +168,30 @@ pub enum IconId {
     Magnet = 75,
     /// Meridian globe localization/web icon.
     Globe = 76,
+    /// Right-triangle drafting set square icon.
+    SetSquare = 77,
+    /// Split heraldic shield collider/security icon.
+    Shield = 78,
+    /// Horizontal measurement ruler icon.
+    Ruler = 79,
+    /// Classic game controller input icon.
+    Gamepad = 80,
+    /// Running figure locomotion/character-controller icon.
+    Runner = 81,
+    /// Angled metadata/entity tag icon.
+    Tag = 82,
+    /// Desktop display monitor hardware icon.
+    Monitor = 83,
+    /// Standalone check mark confirmation icon.
+    Check = 84,
+    /// Concentric bullseye target/anchor icon.
+    Target = 85,
+    /// Arcade/virtual joystick analog control icon.
+    Joystick = 86,
+    /// Solid droplet opacity/alpha/fluid icon.
+    Droplet = 87,
+    /// Stacked diamond layers/Z-order icon.
+    Layers = 88,
 }
 
 macro_rules! icon_manifest {
@@ -305,4 +329,16 @@ icon_manifest! {
     Filter => ("filter", false, Some(16)),
     Magnet => ("magnet", false, Some(16)),
     Globe => ("globe", false, Some(16)),
+    SetSquare => ("set_square", false, Some(16)),
+    Shield => ("shield", false, Some(16)),
+    Ruler => ("ruler", false, Some(16)),
+    Gamepad => ("gamepad", false, Some(16)),
+    Runner => ("runner", false, Some(16)),
+    Tag => ("tag", false, Some(16)),
+    Monitor => ("monitor", false, Some(16)),
+    Check => ("check", false, Some(16)),
+    Target => ("target", false, Some(16)),
+    Joystick => ("joystick", false, Some(16)),
+    Droplet => ("droplet", false, Some(16)),
+    Layers => ("layers", false, Some(16)),
 }

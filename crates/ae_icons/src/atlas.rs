@@ -450,6 +450,68 @@ pub const ICON_GLOBE_LAYER: u32 = 76;
 /// Meridian globe localization/web icon - Slot 76.
 pub const ICON_GLOBE: [f32; 4] = layer_uv(ICON_GLOBE_LAYER);
 
+// ── Extended SVG Icon Slots (Slots 77..88) ────────────────────────────────────
+
+/// Slot index for the right-triangle set square icon (`set_square.svg`).
+pub const ICON_SET_SQUARE_LAYER: u32 = 77;
+/// Right-triangle drafting set square icon - Slot 77.
+pub const ICON_SET_SQUARE: [f32; 4] = layer_uv(ICON_SET_SQUARE_LAYER);
+
+/// Slot index for the split shield icon (`shield.svg`).
+pub const ICON_SHIELD_LAYER: u32 = 78;
+/// Split heraldic shield collider/security icon - Slot 78.
+pub const ICON_SHIELD: [f32; 4] = layer_uv(ICON_SHIELD_LAYER);
+
+/// Slot index for the horizontal ruler icon (`ruler.svg`).
+pub const ICON_RULER_LAYER: u32 = 79;
+/// Horizontal measurement ruler icon - Slot 79.
+pub const ICON_RULER: [f32; 4] = layer_uv(ICON_RULER_LAYER);
+
+/// Slot index for the gamepad controller icon (`gamepad.svg`).
+pub const ICON_GAMEPAD_LAYER: u32 = 80;
+/// Classic game controller input icon - Slot 80.
+pub const ICON_GAMEPAD: [f32; 4] = layer_uv(ICON_GAMEPAD_LAYER);
+
+/// Slot index for the running figure icon (`runner.svg`).
+pub const ICON_RUNNER_LAYER: u32 = 81;
+/// Running figure locomotion/character-controller icon - Slot 81.
+pub const ICON_RUNNER: [f32; 4] = layer_uv(ICON_RUNNER_LAYER);
+
+/// Slot index for the angled metadata tag icon (`tag.svg`).
+pub const ICON_TAG_LAYER: u32 = 82;
+/// Angled metadata/entity tag icon - Slot 82.
+pub const ICON_TAG: [f32; 4] = layer_uv(ICON_TAG_LAYER);
+
+/// Slot index for the desktop monitor icon (`monitor.svg`).
+pub const ICON_MONITOR_LAYER: u32 = 83;
+/// Desktop display monitor hardware icon - Slot 83.
+pub const ICON_MONITOR: [f32; 4] = layer_uv(ICON_MONITOR_LAYER);
+
+/// Slot index for the bare check mark icon (`check.svg`).
+pub const ICON_CHECK_LAYER: u32 = 84;
+/// Standalone check mark confirmation icon - Slot 84.
+pub const ICON_CHECK: [f32; 4] = layer_uv(ICON_CHECK_LAYER);
+
+/// Slot index for the concentric target icon (`target.svg`).
+pub const ICON_TARGET_LAYER: u32 = 85;
+/// Concentric bullseye target/anchor icon - Slot 85.
+pub const ICON_TARGET: [f32; 4] = layer_uv(ICON_TARGET_LAYER);
+
+/// Slot index for the arcade joystick icon (`joystick.svg`).
+pub const ICON_JOYSTICK_LAYER: u32 = 86;
+/// Arcade/virtual joystick analog control icon - Slot 86.
+pub const ICON_JOYSTICK: [f32; 4] = layer_uv(ICON_JOYSTICK_LAYER);
+
+/// Slot index for the solid droplet icon (`droplet.svg`).
+pub const ICON_DROPLET_LAYER: u32 = 87;
+/// Solid droplet opacity/alpha/fluid icon - Slot 87.
+pub const ICON_DROPLET: [f32; 4] = layer_uv(ICON_DROPLET_LAYER);
+
+/// Slot index for the stacked layers icon (`layers.svg`).
+pub const ICON_LAYERS_LAYER: u32 = 88;
+/// Stacked diamond layers/Z-order icon - Slot 88.
+pub const ICON_LAYERS: [f32; 4] = layer_uv(ICON_LAYERS_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;
