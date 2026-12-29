@@ -3,7 +3,7 @@
 
 //! Canonical editor icon atlas bytes, texture-array layout metadata, and layer UV constants.
 //!
-//! Maps directly to the 256×896 (`4×14` grid of `64×64` tiles, 56 static layers `0..=55`)
+//! Maps directly to the 256×960 (`4×15` grid of `64×64` tiles, 60 static layers `0..=59`)
 //! sprite sheet at `assets/icons/editor_atlas.png` and the cropped branding mark at
 //! `assets/icons/aeon_logo.png`.
 
@@ -19,8 +19,8 @@ pub const EDITOR_ATLAS_TILE_SIZE: u32 = 64;
 /// Total static + dynamic array capacity reserved on the editor GPU texture array.
 pub const EDITOR_ATLAS_LAYERS: u32 = 256;
 
-/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×14` grid).
-pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 56;
+/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×15` grid).
+pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 60;
 
 /// Array layer index carrying the cropped application branding mark (`aeon_logo.png`).
 pub const EDITOR_LOGO_LAYER: u32 = 20;
@@ -347,6 +347,28 @@ pub const ICON_LIGHTNING_LAYER: u32 = 55;
 /// Bold lightning bolt representing velocity, forces, triggers, and runtime bursts - Layer 55.
 pub const ICON_LIGHTNING: [f32; 4] = layer_uv(ICON_LIGHTNING_LAYER);
 
+// ── Row 14: Sliders, Text, Checkbox & Package (Layers 56..59) ─────────────────
+
+/// Layer index for horizontal sliders icon.
+pub const ICON_SLIDERS_LAYER: u32 = 56;
+/// Three horizontal range sliders representing numeric tuning and UI sliders - Layer 56.
+pub const ICON_SLIDERS: [f32; 4] = layer_uv(ICON_SLIDERS_LAYER);
+
+/// Layer index for typography `T` icon.
+pub const ICON_TEXT_LAYER: u32 = 57;
+/// Bold `T` glyph representing text labels, headings, and typography controls - Layer 57.
+pub const ICON_TEXT: [f32; 4] = layer_uv(ICON_TEXT_LAYER);
+
+/// Layer index for checked box icon.
+pub const ICON_CHECKBOX_LAYER: u32 = 58;
+/// Solid rounded square with punched checkmark representing boolean toggles and checkboxes - Layer 58.
+pub const ICON_CHECKBOX: [f32; 4] = layer_uv(ICON_CHECKBOX_LAYER);
+
+/// Layer index for isometric package box icon.
+pub const ICON_PACKAGE_LAYER: u32 = 59;
+/// Isometric shipping box representing exports, bundles, slots, and packaged prefabs - Layer 59.
+pub const ICON_PACKAGE: [f32; 4] = layer_uv(ICON_PACKAGE_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,6 +457,10 @@ mod tests {
             ICON_IMAGE_LAYER,
             ICON_SCRIPT_LAYER,
             ICON_LIGHTNING_LAYER,
+            ICON_SLIDERS_LAYER,
+            ICON_TEXT_LAYER,
+            ICON_CHECKBOX_LAYER,
+            ICON_PACKAGE_LAYER,
         ];
         assert_eq!(layers.len(), EDITOR_ATLAS_STATIC_ICON_COUNT as usize);
 

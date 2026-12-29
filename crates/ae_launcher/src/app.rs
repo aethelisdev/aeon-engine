@@ -139,7 +139,7 @@ impl LauncherApp {
 
         let mut renderer = IrisRenderer::new(&device, format);
 
-        // Upload canonical 64×64×56 editor icon atlas via `TextureArrayAtlas` (mipmaps).
+        // Upload canonical 64×64×60 editor icon atlas via `TextureArrayAtlas` (mipmaps).
         if let Ok(img) = image::load_from_memory(ae_icons::EDITOR_ATLAS_BYTES) {
             let rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();
