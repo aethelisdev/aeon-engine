@@ -3,7 +3,7 @@
 
 //! Canonical editor icon atlas bytes, texture-array layout metadata, and layer UV constants.
 //!
-//! Maps directly to the 256×960 (`4×15` grid of `64×64` tiles, 60 static layers `0..=59`)
+//! Maps directly to the 256×1024 (`4×16` grid of `64×64` tiles, 64 static layers `0..=63`)
 //! sprite sheet at `assets/icons/editor_atlas.png` and the cropped branding mark at
 //! `assets/icons/aeon_logo.png`.
 
@@ -19,8 +19,8 @@ pub const EDITOR_ATLAS_TILE_SIZE: u32 = 64;
 /// Total static + dynamic array capacity reserved on the editor GPU texture array.
 pub const EDITOR_ATLAS_LAYERS: u32 = 256;
 
-/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×15` grid).
-pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 60;
+/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×16` grid).
+pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 64;
 
 /// Array layer index carrying the cropped application branding mark (`aeon_logo.png`).
 pub const EDITOR_LOGO_LAYER: u32 = 20;
@@ -369,6 +369,28 @@ pub const ICON_PACKAGE_LAYER: u32 = 59;
 /// Isometric shipping box representing exports, bundles, slots, and packaged prefabs - Layer 59.
 pub const ICON_PACKAGE: [f32; 4] = layer_uv(ICON_PACKAGE_LAYER);
 
+// ── Row 15: Palette, Button, Text Input & Plugin (Layers 60..63) ──────────────
+
+/// Layer index for painter's palette icon.
+pub const ICON_PALETTE_LAYER: u32 = 60;
+/// Solid palette with paint wells representing styling, themes, and UI canvas controls - Layer 60.
+pub const ICON_PALETTE: [f32; 4] = layer_uv(ICON_PALETTE_LAYER);
+
+/// Layer index for interactive UI button icon.
+pub const ICON_BUTTON_LAYER: u32 = 61;
+/// Rounded pill frame with centered bar representing interactive UI buttons - Layer 61.
+pub const ICON_BUTTON: [f32; 4] = layer_uv(ICON_BUTTON_LAYER);
+
+/// Layer index for text input field icon.
+pub const ICON_TEXT_INPUT_LAYER: u32 = 62;
+/// Input box containing a vertical I-beam caret representing editable text fields - Layer 62.
+pub const ICON_TEXT_INPUT: [f32; 4] = layer_uv(ICON_TEXT_INPUT_LAYER);
+
+/// Layer index for plugin/custom component puzzle icon.
+pub const ICON_PLUGIN_LAYER: u32 = 63;
+/// Jigsaw puzzle piece representing plugins, extensions, and custom dynamic components - Layer 63.
+pub const ICON_PLUGIN: [f32; 4] = layer_uv(ICON_PLUGIN_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,6 +483,10 @@ mod tests {
             ICON_TEXT_LAYER,
             ICON_CHECKBOX_LAYER,
             ICON_PACKAGE_LAYER,
+            ICON_PALETTE_LAYER,
+            ICON_BUTTON_LAYER,
+            ICON_TEXT_INPUT_LAYER,
+            ICON_PLUGIN_LAYER,
         ];
         assert_eq!(layers.len(), EDITOR_ATLAS_STATIC_ICON_COUNT as usize);
 

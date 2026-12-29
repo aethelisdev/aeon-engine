@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="256"
+   height="64"
+   viewBox="0 0 256 64"
+   version="1.1"
+   id="svg_aeoneditor10"
+   xmlns="http://www.w3.org/2000/svg">
+  <!-- Tile 0 (Layer 60): ICON_PALETTE (solid artist palette with punched paint wells) -->
+  <g id="icon_palette" fill="#ffffff" fill-rule="evenodd">
+    <path d="M 32,6 C 17,6 5,17 5,31 C 5,45 16,56 30,56 C 35,56 38,53 38,49 C 38,47 37,45 37,43 C 37,39 40,36 44,36 H 49 C 55,36 59,32 59,26 C 59,15 47,6 32,6 Z
+             M 21,20 A 4.2,4.2 0 1 0 21,28.4 A 4.2,4.2 0 1 0 21,20 Z
+             M 31,13 A 4.2,4.2 0 1 0 31,21.4 A 4.2,4.2 0 1 0 31,13 Z
+             M 43,19 A 4.2,4.2 0 1 0 43,27.4 A 4.2,4.2 0 1 0 43,19 Z
+             M 17,33 A 4.2,4.2 0 1 0 17,41.4 A 4.2,4.2 0 1 0 17,33 Z" />
+  </g>
+
+  <!-- Tile 1 (Layer 61): ICON_BUTTON (interactive pill button with centered click indicator) -->
+  <g id="icon_button" fill="#ffffff" transform="translate(64, 0)">
+    <rect x="5" y="15" width="54" height="34" rx="10" fill="none" stroke="#ffffff" stroke-width="5" />
+    <rect x="17" y="27" width="30" height="10" rx="5" />
+  </g>
+
+  <!-- Tile 2 (Layer 62): ICON_TEXT_INPUT (input box with bold I-beam caret) -->
+  <g id="icon_text_input" fill="#ffffff" transform="translate(128, 0)">
+    <rect x="5" y="14" width="54" height="36" rx="6" fill="none" stroke="#ffffff" stroke-width="5" />
+    <!-- I-beam text caret -->
+    <rect x="18" y="22" width="5" height="20" rx="1.5" />
+    <rect x="14" y="21" width="13" height="3.5" rx="1.5" />
+    <rect x="14" y="39.5" width="13" height="3.5" rx="1.5" />
+    <!-- Subtle placeholder bar -->
+    <rect x="31" y="29" width="17" height="6" rx="3" fill-opacity="0.72" />
+  </g>
+
+  <!-- Tile 3 (Layer 63): ICON_PLUGIN (classic jigsaw puzzle piece) -->
+  <g id="icon_plugin" fill="#ffffff" fill-rule="evenodd" transform="translate(192, 0)">
+    <path d="M 22,19 A 7.5,7.5 0 1 1 36,19 H 44 A 4,4 0 0 1 48,23 V 30 A 7.5,7.5 0 1 1 48,44 V 52 A 4,4 0 0 1 44,56 H 14 A 4,4 0 0 1 10,52 V 43 A 7,7 0 0 0 10,31 V 23 A 4,4 0 0 1 14,19 Z" />
+  </g>
+</svg>
