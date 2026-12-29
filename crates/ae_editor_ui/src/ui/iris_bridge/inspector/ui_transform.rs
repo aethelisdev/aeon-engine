@@ -125,9 +125,10 @@ pub fn draw_ui_transform_card(scope: &mut UiScope<'_>, u: &mut UiElement) {
             "UiTransformCard",
             UI_ELEMENT_COMPONENT_NAME,
             "2D Screen Transform",
-            "📐",
+            "",
             scope.theme().accent,
         )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_UI_PANEL)
         .resettable(false),
         |body| draw_ui_transform_fields(body, u),
     );
@@ -148,9 +149,10 @@ pub fn build_ui_transform_card(
             "UiTransformCard",
             UI_ELEMENT_COMPONENT_NAME,
             "2D Screen Transform",
-            "📐",
+            "",
             scope.theme().accent,
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_UI_PANEL),
         action_bus,
         draw_ui_transform_fields,
     );

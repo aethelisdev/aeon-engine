@@ -11,7 +11,7 @@ use ae_plugin_api::{SpriteDrawMode, SpriteRenderer};
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-use crate::ui::iris_bridge::icons::ICON_SPARKLE;
+use crate::ui::iris_bridge::icons::ICON_IMAGE;
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
 use crate::ui::iris_bridge::inspector::section::SectionDesc;
@@ -121,10 +121,10 @@ pub fn draw_sprite_renderer_card(
             "SpriteRendererCard",
             "SpriteRenderer",
             "Sprite Renderer",
-            "🖼",
+            "",
             Color::rgba(0.35, 0.78, 0.98, 1.0),
         )
-        .atlas_icon(ICON_SPARKLE),
+        .atlas_icon(ICON_IMAGE),
         action_bus,
         draw_sprite_renderer_body,
     );

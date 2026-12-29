@@ -9,7 +9,7 @@ use ae_plugin_api::ConstantForce2D;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-use crate::ui::iris_bridge::icons::ICON_SPARKLE;
+use crate::ui::iris_bridge::icons::ICON_LIGHTNING;
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
 use crate::ui::iris_bridge::inspector::section::SectionDesc;
@@ -37,10 +37,10 @@ pub fn draw_constant_force_2d_card(
             "ConstantForce2DCard",
             "ConstantForce2D",
             "ConstantForce2D",
-            "⚡",
+            "",
             Color::rgba(0.95, 0.68, 0.25, 1.0),
         )
-        .atlas_icon(ICON_SPARKLE),
+        .atlas_icon(ICON_LIGHTNING),
         action_bus,
         draw_constant_force_2d_body,
     );

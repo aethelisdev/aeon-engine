@@ -95,9 +95,10 @@ fn script_stack_section_desc() -> SectionDesc<'static> {
         "ScriptStackCard",
         "ScriptStack",
         "Script Stack",
-        "📜",
+        "",
         Color::rgba(0.0, 0.78, 0.96, 1.0),
     )
+    .atlas_icon(crate::ui::iris_bridge::icons::ICON_SCRIPT)
 }
 
 /// Renders the declarative [`ScriptStack`] component card for `ctx.entity` if attached.

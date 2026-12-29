@@ -197,9 +197,10 @@ pub fn draw_pbr_material_card(
             "PbrMaterialCard",
             "PbrMaterial",
             "PBR Material",
-            "🎨",
+            "",
             Color::rgba(0.95, 0.55, 0.25, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_MATERIAL),
         action_bus,
         draw_pbr_material_properties,
     );

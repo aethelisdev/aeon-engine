@@ -97,9 +97,10 @@ pub fn draw_animation_player_card(
                 "AnimationPlayerCard",
                 "AnimationPlayer",
                 "Animation Player",
-                "🎬",
+                "",
                 Color::rgba(0.95, 0.45, 0.70, 1.0),
-            ),
+            )
+            .atlas_icon(crate::ui::iris_bridge::icons::ICON_ANIMATION),
             |card| draw_animation_player_body(card, world, entity, player, action_bus),
         ) {
             emit_component_modify(

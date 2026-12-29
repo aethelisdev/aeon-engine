@@ -151,9 +151,10 @@ pub fn draw_camera_rig_card_for_mode(
             "CameraRigCard",
             "CameraRig",
             "Camera Rig",
-            "📷",
+            "",
             Color::rgba(0.35, 0.78, 0.98, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_CAMERA),
         action_bus,
         |card, rig| draw_camera_rig_body(card, rig, is_2d_mode),
     );
@@ -283,9 +284,10 @@ pub fn draw_emissive_card(
             "EmissiveCard",
             "Emissive",
             "Emissive HDR Glow",
-            "✨",
+            "",
             Color::rgba(1.0, 0.65, 0.25, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_SPARKLE),
         action_bus,
         draw_emissive_body,
     );

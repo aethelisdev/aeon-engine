@@ -74,9 +74,10 @@ pub fn draw_audio_source_card_for_mode(
             "AudioSourceCard",
             "AudioSource",
             "Audio Source",
-            "🔊",
+            "",
             Color::rgba(0.22, 0.74, 0.97, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_AUDIO),
         action_bus,
         |card, audio| draw_audio_source_body(card, audio, is_2d_mode),
     );

@@ -135,9 +135,10 @@ pub fn draw_transform_card(
             "TransformCard",
             "Transform",
             "Transform",
-            "📐",
+            "",
             Color::rgba(0.32, 0.85, 0.78, 1.0),
         )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_TRANSLATE)
         .removable(false)
         .resettable(false),
         |body| draw_transform_3d_fields(body, pos, rot, scale),
@@ -149,9 +150,10 @@ fn transform_section_desc() -> super::section::SectionDesc<'static> {
         "TransformCard",
         "Transform",
         "Transform",
-        "📐",
+        "",
         Color::rgba(0.32, 0.85, 0.78, 1.0),
     )
+    .atlas_icon(crate::ui::iris_bridge::icons::ICON_TRANSLATE)
     .removable(false)
 }
 

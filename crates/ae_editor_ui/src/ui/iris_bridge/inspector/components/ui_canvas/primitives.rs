@@ -104,9 +104,10 @@ pub fn draw_ui_panel_card(
             "UiPanelCard",
             "UiPanel",
             "UI Background Panel",
-            "🔲",
+            "",
             Color::rgba(0.20, 0.85, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_UI_PANEL),
         action_bus,
         |card, p| {
             fields::prop_color_rgba(card, "Background", &mut p.background_color);
@@ -304,9 +305,10 @@ pub fn draw_ui_image_card(
             "UiImageCard",
             "UiImage",
             "UI Sprite Image",
-            "🖼️",
+            "",
             Color::rgba(0.20, 0.85, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_IMAGE),
         action_bus,
         draw_ui_image_fields,
     );

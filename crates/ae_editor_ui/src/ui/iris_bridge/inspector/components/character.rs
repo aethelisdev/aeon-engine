@@ -140,9 +140,10 @@ pub fn draw_player_tag_card(
             "PlayerTagCard",
             "PlayerTag",
             "PlayerTag",
-            "🎮",
+            "",
             Color::rgba(0.96, 0.62, 0.15, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_USER),
         |card, _tag| {
             card.label_desc(
                 "PlayerTagDesc",

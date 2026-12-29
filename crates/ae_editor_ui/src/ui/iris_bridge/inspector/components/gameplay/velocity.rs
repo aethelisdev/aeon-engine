@@ -29,9 +29,10 @@ pub fn draw_velocity_card(
             "VelocityCard",
             "Velocity",
             "Velocity",
-            "📎",
+            "",
             Color::rgba(0.22, 0.74, 0.98, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_LIGHTNING),
         action_bus,
         |card, v| {
             card.prop_vec3_xyz(

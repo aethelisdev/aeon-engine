@@ -30,9 +30,10 @@ pub fn draw_rotator_card(
             "RotatorCard",
             "Rotator",
             "Rotator (Continuous Spin)",
-            "🔄",
+            "",
             Color::rgba(0.35, 0.85, 0.90, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_ROTATE),
         action_bus,
         |card, r| {
             fields::prop_f32(card, "Speed (rad/s)", &mut r.speed, -100.0..=100.0, 0.05);
