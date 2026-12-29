@@ -144,6 +144,30 @@ pub enum IconId {
     Plugin = 63,
     /// Nested isometric cube emblem mark.
     LogoCube = 64,
+    /// Navigation compass icon.
+    Compass = 65,
+    /// Keyboard shortcuts icon.
+    Keyboard = 66,
+    /// Computer mouse input controls icon.
+    Mouse = 67,
+    /// Experimental laboratory flask icon.
+    Flask = 68,
+    /// Magnifying glass search icon.
+    Search = 69,
+    /// Floppy disk save action icon.
+    Save = 70,
+    /// Circular reload/refresh arrow icon.
+    Refresh = 71,
+    /// Stacked document copy/duplicate icon.
+    Copy = 72,
+    /// Diagonal cross close/dismiss icon.
+    Close = 73,
+    /// Funnel filter icon.
+    Filter = 74,
+    /// Horseshoe snapping magnet icon.
+    Magnet = 75,
+    /// Meridian globe localization/web icon.
+    Globe = 76,
 }
 
 macro_rules! icon_manifest {
@@ -269,4 +293,16 @@ icon_manifest! {
     TextInput => ("text_input", false, Some(16)),
     Plugin => ("plugin", false, Some(16)),
     LogoCube => ("logo_cube", false, Some(16)),
+    Compass => ("compass", false, Some(16)),
+    Keyboard => ("keyboard", false, Some(16)),
+    Mouse => ("mouse", false, Some(16)),
+    Flask => ("flask", false, Some(16)),
+    Search => ("search", false, Some(16)),
+    Save => ("save", false, Some(16)),
+    Refresh => ("refresh", false, Some(16)),
+    Copy => ("copy", false, Some(16)),
+    Close => ("close", false, Some(16)),
+    Filter => ("filter", false, Some(16)),
+    Magnet => ("magnet", false, Some(16)),
+    Globe => ("globe", false, Some(16)),
 }

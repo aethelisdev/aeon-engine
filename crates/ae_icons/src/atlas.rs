@@ -20,8 +20,8 @@ pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 64;
 /// Numeric slot index carrying the primary Aeon brand mark (`aeon_logo.svg`).
 pub const EDITOR_LOGO_LAYER: u32 = 20;
 
-/// Starting layer index above static icon slots (`0..64`) reserved for dynamic thumbnails.
-pub const FIRST_THUMBNAIL_LAYER: u32 = 64;
+/// Starting layer index above static icon slots (`0..128`) reserved for dynamic thumbnails.
+pub const FIRST_THUMBNAIL_LAYER: u32 = 128;
 
 /// Encodes a full-tile `[u_min, v_min, u_max, layer]` UV descriptor for a texture array layer.
 ///
@@ -380,8 +380,75 @@ pub const ICON_TEXT_INPUT: [f32; 4] = layer_uv(ICON_TEXT_INPUT_LAYER);
 
 /// Layer index for plugin/custom component puzzle icon.
 pub const ICON_PLUGIN_LAYER: u32 = 63;
-/// Jigsaw puzzle piece representing plugins, extensions, and custom dynamic components - Layer 63.
+/// Outlined jigsaw puzzle piece representing plugins, extensions, and custom dynamic components - Layer 63.
 pub const ICON_PLUGIN: [f32; 4] = layer_uv(ICON_PLUGIN_LAYER);
+
+// ── Extended SVG Icon Slots (Slots 64..76) ────────────────────────────────────
+
+/// Slot index for the nested isometric cube emblem (`logo_cube.svg`).
+pub const ICON_LOGO_CUBE_LAYER: u32 = 64;
+/// Nested isometric cube emblem icon - Slot 64.
+pub const ICON_LOGO_CUBE: [f32; 4] = layer_uv(ICON_LOGO_CUBE_LAYER);
+
+/// Slot index for the navigation compass icon (`compass.svg`).
+pub const ICON_COMPASS_LAYER: u32 = 65;
+/// Navigation compass icon - Slot 65.
+pub const ICON_COMPASS: [f32; 4] = layer_uv(ICON_COMPASS_LAYER);
+
+/// Slot index for the keyboard shortcuts icon (`keyboard.svg`).
+pub const ICON_KEYBOARD_LAYER: u32 = 66;
+/// Keyboard shortcuts icon - Slot 66.
+pub const ICON_KEYBOARD: [f32; 4] = layer_uv(ICON_KEYBOARD_LAYER);
+
+/// Slot index for the computer mouse input icon (`mouse.svg`).
+pub const ICON_MOUSE_LAYER: u32 = 67;
+/// Computer mouse input controls icon - Slot 67.
+pub const ICON_MOUSE: [f32; 4] = layer_uv(ICON_MOUSE_LAYER);
+
+/// Slot index for the experimental flask icon (`flask.svg`).
+pub const ICON_FLASK_LAYER: u32 = 68;
+/// Experimental laboratory flask icon - Slot 68.
+pub const ICON_FLASK: [f32; 4] = layer_uv(ICON_FLASK_LAYER);
+
+/// Slot index for the search magnifying glass icon (`search.svg`).
+pub const ICON_SEARCH_LAYER: u32 = 69;
+/// Magnifying glass search icon - Slot 69.
+pub const ICON_SEARCH: [f32; 4] = layer_uv(ICON_SEARCH_LAYER);
+
+/// Slot index for the floppy disk save icon (`save.svg`).
+pub const ICON_SAVE_LAYER: u32 = 70;
+/// Floppy disk save action icon - Slot 70.
+pub const ICON_SAVE: [f32; 4] = layer_uv(ICON_SAVE_LAYER);
+
+/// Slot index for the circular refresh arrow icon (`refresh.svg`).
+pub const ICON_REFRESH_LAYER: u32 = 71;
+/// Circular reload/refresh arrow icon - Slot 71.
+pub const ICON_REFRESH: [f32; 4] = layer_uv(ICON_REFRESH_LAYER);
+
+/// Slot index for the stacked copy/duplicate icon (`copy.svg`).
+pub const ICON_COPY_LAYER: u32 = 72;
+/// Stacked document copy/duplicate icon - Slot 72.
+pub const ICON_COPY: [f32; 4] = layer_uv(ICON_COPY_LAYER);
+
+/// Slot index for the close cross icon (`close.svg`).
+pub const ICON_CLOSE_LAYER: u32 = 73;
+/// Diagonal cross close/dismiss icon - Slot 73.
+pub const ICON_CLOSE: [f32; 4] = layer_uv(ICON_CLOSE_LAYER);
+
+/// Slot index for the funnel filter icon (`filter.svg`).
+pub const ICON_FILTER_LAYER: u32 = 74;
+/// Funnel filter icon - Slot 74.
+pub const ICON_FILTER: [f32; 4] = layer_uv(ICON_FILTER_LAYER);
+
+/// Slot index for the snapping magnet icon (`magnet.svg`).
+pub const ICON_MAGNET_LAYER: u32 = 75;
+/// Horseshoe snapping magnet icon - Slot 75.
+pub const ICON_MAGNET: [f32; 4] = layer_uv(ICON_MAGNET_LAYER);
+
+/// Slot index for the meridian globe icon (`globe.svg`).
+pub const ICON_GLOBE_LAYER: u32 = 76;
+/// Meridian globe localization/web icon - Slot 76.
+pub const ICON_GLOBE: [f32; 4] = layer_uv(ICON_GLOBE_LAYER);
 
 #[cfg(test)]
 mod tests {
