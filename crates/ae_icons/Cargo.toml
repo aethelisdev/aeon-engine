@@ -1,0 +1,12 @@
+[package]
+name = "ae_icons"
+version.workspace = true
+edition = "2024"
+authors = ["AethelisDEV <contact@aethelis.dev>"]
+description = "Shared icon atlas bytes, layer indices, and UV constants for Aeon Engine UI and viewport billboards."
+license = "MPL-2.0"
+
+[dependencies]
+
+[lints]
+workspace = true
