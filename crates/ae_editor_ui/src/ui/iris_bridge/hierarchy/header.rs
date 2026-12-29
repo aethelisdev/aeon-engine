@@ -10,7 +10,7 @@ use super::types::{
     HIERARCHY_TAG_ADD_BUTTON, HIERARCHY_TAG_DELETE_BUTTON, HIERARCHY_TAG_SEARCH_CLEAR,
     HIERARCHY_TAG_SEARCH_INPUT, HierarchyFilter,
 };
-use crate::ui::iris_bridge::icons::ICON_PLUS;
+use crate::ui::iris_bridge::icons::{ICON_PLUS, ICON_TRASH};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -205,21 +205,19 @@ fn emit_hierarchy_filter_chip(
 
 fn render_delete_icon(del_btn: &mut UiScope<'_>, has_selection: bool) {
     if has_selection {
-        del_btn.label_styled_hover_passive(
+        del_btn.icon_hover_named(
             "DeleteSelectedIcon",
-            "🗑",
-            11.0,
-            (Color::rgba(0.85, 0.88, 0.95, 1.0), Color::WHITE),
-            TextAlign::Center,
-            Style::new().width(24.0),
+            ICON_TRASH,
+            Color::rgba(0.85, 0.88, 0.95, 1.0),
+            Color::WHITE,
+            13.0,
         );
     } else {
-        del_btn.label_with_width(
-            "🗑",
-            24.0,
-            11.0,
+        del_btn.icon_named(
+            "DeleteSelectedIcon",
+            ICON_TRASH,
             Color::rgba(0.55, 0.58, 0.66, 0.70),
-            TextAlign::Center,
+            13.0,
         );
     }
 }

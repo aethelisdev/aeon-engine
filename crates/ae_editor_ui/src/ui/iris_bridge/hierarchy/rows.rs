@@ -200,11 +200,11 @@ fn resolve_component_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bool) ->
 
 fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bool) -> EntityIcon {
     if ent_ref.has::<ae_plugin_api::UiPanel>() {
-        EntityIcon::Text("🔲")
+        EntityIcon::Texture(ICON_UI_PANEL, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::DestructibleTarget>() {
         EntityIcon::Text("🎯")
     } else if ent_ref.has::<ae_plugin_api::UiProgressBar>() {
-        EntityIcon::Text("📊")
+        EntityIcon::Texture(ICON_STATS, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiButton>() {
         EntityIcon::Text("🔘")
     } else if ent_ref.has::<ae_plugin_api::UiText>() {
@@ -218,7 +218,7 @@ fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bo
     } else if ent_ref.has::<ae_plugin_api::UiTextInput>() {
         EntityIcon::Text("📝")
     } else if ent_ref.has::<ae_plugin_api::PlayerTag>() {
-        EntityIcon::Text("🎮")
+        EntityIcon::Texture(ICON_USER, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::Rotator>() {
         EntityIcon::Text("🔄")
     } else if ent_ref.has::<ae_plugin_api::MovingPlatform>() {

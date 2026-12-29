@@ -147,7 +147,7 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Progress Bar",
-        UiIcon::Glyph("📊"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_STATS),
         EngineUiAction::SpawnUiElement(UiElementType::ProgressBar),
     ),
     CascadingMenuEntry::item_with_icon(
