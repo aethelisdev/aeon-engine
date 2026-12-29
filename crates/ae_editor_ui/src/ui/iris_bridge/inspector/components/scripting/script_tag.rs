@@ -31,7 +31,8 @@ pub fn draw_script_tag_card(
             "Script Tag",
             "🏷",
             Color::rgba(0.22, 0.84, 0.72, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_TAG),
         action_bus,
         |card, tag| {
             fields::prop_text(card, "Tag", &mut tag.tag, "e.g. enemy, pickup...");

@@ -192,7 +192,8 @@ pub fn draw_ui_layout_group_card(
             "UI Layout Group",
             "🗂️",
             Color::rgba(0.20, 0.85, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_LAYERS),
         action_bus,
         draw_layout_group_fields,
     );

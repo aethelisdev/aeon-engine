@@ -47,7 +47,7 @@ const EXPERIMENTAL_FEATURES: [ExperimentalFeature; 3] = [
 /// Builds the Experimental preferences tab content declaratively using [`UiScope`].
 pub fn build_experimental_tab(scope: &mut UiScope<'_>) {
     scope.section_heading(
-        Some(UiIcon::Glyph("🧪")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_FLASK)),
         "Experimental Technologies",
         "Preview bleeding-edge engine features and next-generation graphics pipelines.",
     );

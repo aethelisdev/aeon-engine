@@ -7,7 +7,7 @@
 //! extended clear-coat/anisotropy/detail lobes) and all 7 `@group(3)` GPU texture channel
 //! slot bindings cleanly with zero imperative `let` plumbing.
 
-use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_FOLDER, ICON_PLUS, ICON_WORLD};
+use crate::ui::iris_bridge::icons::{ICON_CLOSE, ICON_CUBE, ICON_FOLDER, ICON_PLUS, ICON_WORLD};
 use crate::ui::iris_bridge::inspector::component_edit::emit_component_modify;
 use crate::ui::iris_bridge::inspector::components::pbr::draw_pbr_material_properties;
 use crate::ui::iris_bridge::inspector::section::inspect_component;
@@ -106,11 +106,48 @@ fn render_pbr_slot_row(
             action_bus.emit(EngineUiAction::PickAndSetPbrMaterialTexture(entity, slot));
         });
         row.when(bound.is_some(), |clear_scope| {
-            clear_scope.add(Button::new("✕").small()).on_click(|| {
+            draw_clear_texture_button(clear_scope, clear_scope.tag_for("ClearPbrTex"), || {
                 action_bus.emit(EngineUiAction::ClearPbrMaterialTexture(entity, slot));
             });
         });
     });
+}
+
+/// Renders a compact icon-only clear button backed by [`ICON_CLOSE`] for material texture slots.
+///
+/// Shared between [`draw_pbr_texture_slot_row`] and the 3D submesh texture slot table.
+pub(super) fn draw_clear_texture_button(
+    scope: &mut UiScope<'_>,
+    tag: u64,
+    on_click: impl FnOnce(),
+) {
+    scope
+        .container_tagged_resp(
+            "ClearTexBtn",
+            Style::new()
+                .flex_row()
+                .align_items(AlignItems::Center)
+                .justify_content(JustifyContent::Center)
+                .width(22.0)
+                .height(22.0)
+                .border_radius(4.0)
+                .background(Color::rgba(0.12, 0.14, 0.18, 0.90))
+                .hover_background(Color::rgba(0.55, 0.16, 0.18, 0.90))
+                .border(1.0, Color::rgba(0.20, 0.24, 0.30, 0.85))
+                .hover_border(1.0, Color::rgba(0.95, 0.38, 0.38, 0.95)),
+            WidgetRole::Button,
+            tag,
+            |btn| {
+                btn.icon_hover_named(
+                    "ClearTexIcon",
+                    ICON_CLOSE,
+                    Color::rgba(0.75, 0.78, 0.85, 1.0),
+                    Color::WHITE,
+                    12.0,
+                );
+            },
+        )
+        .on_click(on_click);
 }
 
 /// Prompts the user to attach a [`PbrMaterial`] override onto a primitive geometry entity.

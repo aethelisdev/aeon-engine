@@ -91,15 +91,27 @@ fn render_data_header_card(
             );
             r.text_colored("Script Data (.aedata)", Color::rgba(0.0, 0.85, 1.0, 1.0));
             r.spacer();
-            r.button(if has_selected_entity {
-                "← Entity"
-            } else {
-                "✕ Close"
-            })
-            .on_click(|| {
-                action_bus.emit(EngineUiAction::ScriptInspector(
-                    ScriptInspectorAction::CloseScriptDataInspector,
-                ));
+            r.when(has_selected_entity, |back| {
+                back.button("← Entity").on_click(|| {
+                    action_bus.emit(EngineUiAction::ScriptInspector(
+                        ScriptInspectorAction::CloseScriptDataInspector,
+                    ));
+                });
+            });
+            r.when(!has_selected_entity, |close| {
+                close
+                    .button_with_icon_styled_tagged(
+                        crate::ui::iris_bridge::icons::ICON_CLOSE,
+                        Color::rgba(0.85, 0.88, 0.94, 1.0),
+                        "Close",
+                        Some(68.0),
+                        close.tag_for("ScriptDataCloseBtn"),
+                    )
+                    .on_click(|| {
+                        action_bus.emit(EngineUiAction::ScriptInspector(
+                            ScriptInspectorAction::CloseScriptDataInspector,
+                        ));
+                    });
             });
         });
         hdr.label_desc(
@@ -149,12 +161,34 @@ fn render_schema_meta_card(vp: &mut UiScope<'_>, asset: &mut ScriptDataAsset) {
     vp.card_panel("ScriptDataMetaCard", |meta| {
         meta.prop_text_styled("Schema:", &mut asset.schema_name, Some(68.0), "schema_name");
         match asset.validate() {
-            Ok(()) => meta.status_pill(
-                "ScriptDataValidPill",
-                "ScriptDataValidText",
-                "✓ Schema Valid",
-                meta.theme().success,
-            ),
+            Ok(()) => {
+                meta.container_named(
+                    "ScriptDataValidPill",
+                    Style::new()
+                        .flex_row()
+                        .align_items(AlignItems::Center)
+                        .gap(4.0)
+                        .padding_insets(Insets::symmetric(2.0, 8.0))
+                        .border_radius(4.0)
+                        .background(meta.theme().success.with_alpha(0.16))
+                        .border(1.0, meta.theme().success.with_alpha(0.45)),
+                    |pill| {
+                        pill.icon(
+                            crate::ui::iris_bridge::icons::ICON_CHECK,
+                            pill.theme().success,
+                            12.0,
+                        );
+                        pill.label_styled_passive(
+                            "ScriptDataValidText",
+                            "Schema Valid",
+                            11.0,
+                            pill.theme().success,
+                            TextAlign::Left,
+                            Style::new(),
+                        );
+                    },
+                );
+            }
             Err(err) => {
                 meta.status_pill(
                     "ScriptDataInvalidPill",
@@ -174,12 +208,15 @@ fn render_fields_map_card(
     world: &ae_ecs::World,
 ) {
     vp.card_panel("ScriptDataFieldsCard", |fields_card| {
-        fields_card.card_header_desc(UiScope::comp_card_desc(
-            "ScriptDataFields",
-            "Fields",
-            "🗂",
-            Color::rgba(0.32, 0.80, 0.96, 1.0),
-        ));
+        fields_card.card_header_desc(
+            UiScope::comp_card_desc(
+                "ScriptDataFields",
+                "Fields",
+                "🗂",
+                Color::rgba(0.32, 0.80, 0.96, 1.0),
+            )
+            .atlas_icon(crate::ui::iris_bridge::icons::ICON_LAYERS),
+        );
         fields_card.when(asset.fields.is_empty(), |empty| {
             empty.label_desc("EmptyScriptDataFields", "No fields yet. Add a field below.");
         });
@@ -229,14 +266,22 @@ fn render_save_footer(
         return;
     }
     vp.row(|footer| {
-        footer.button("💾 Save .aedata").on_click(|| {
-            action_bus.emit(EngineUiAction::ScriptInspector(
-                ScriptInspectorAction::SaveScriptDataAsset {
-                    path: draft_path.to_path_buf(),
-                    asset: asset.clone(),
-                },
-            ));
-        });
+        footer
+            .button_with_icon_styled_tagged(
+                crate::ui::iris_bridge::icons::ICON_SAVE,
+                Color::rgba(0.35, 0.85, 0.98, 1.0),
+                "Save .aedata",
+                Some(108.0),
+                footer.tag_for("SaveScriptDataBtn"),
+            )
+            .on_click(|| {
+                action_bus.emit(EngineUiAction::ScriptInspector(
+                    ScriptInspectorAction::SaveScriptDataAsset {
+                        path: draft_path.to_path_buf(),
+                        asset: asset.clone(),
+                    },
+                ));
+            });
     });
 }
 

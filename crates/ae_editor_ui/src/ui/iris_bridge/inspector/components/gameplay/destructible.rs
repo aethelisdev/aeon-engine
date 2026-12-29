@@ -50,7 +50,8 @@ pub fn draw_destructible_target_card(
             "Destructible Target",
             "🎯",
             Color::rgba(0.95, 0.35, 0.35, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_TARGET),
         action_bus,
         |card, target| {
             fields::prop_f32(card, "Health", &mut target.health, 0.0..=100_000.0, 1.0);

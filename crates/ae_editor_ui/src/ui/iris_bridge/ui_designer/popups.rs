@@ -135,7 +135,7 @@ const COMPOSITE_SUBMENUS: &[PaletteSubmenu] = &[
     PaletteSubmenu {
         popup_name: "AddCompositeDevice",
         label: "Input & Device",
-        icon: UiIcon::Glyph("🕹️"),
+        icon: UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_JOYSTICK),
         tag_idx: 104,
         base_idx: 24,
         items: &UI_COMPOSITE_DEVICE,

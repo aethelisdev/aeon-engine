@@ -69,12 +69,12 @@ impl ComponentCategory {
         match self {
             Self::Animation => Some(crate::ui::iris_bridge::icons::ICON_ANIMATION),
             Self::Audio => Some(crate::ui::iris_bridge::icons::ICON_AUDIO),
-            Self::Physics => Some(crate::ui::iris_bridge::icons::ICON_GEAR),
+            Self::Physics => Some(crate::ui::iris_bridge::icons::ICON_SHIELD),
             Self::Rendering => Some(crate::ui::iris_bridge::icons::ICON_LIGHT),
             Self::Hierarchy => Some(crate::ui::iris_bridge::icons::ICON_FOLDER),
             Self::UiHud => Some(crate::ui::iris_bridge::icons::ICON_PALETTE),
             Self::CustomDynamic => Some(crate::ui::iris_bridge::icons::ICON_LIGHTNING),
-            Self::Gameplay => None,
+            Self::Gameplay => Some(crate::ui::iris_bridge::icons::ICON_GAMEPAD),
         }
     }
 

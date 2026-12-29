@@ -12,7 +12,7 @@ use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 use super::common::draw_layer_mask_row;
-use crate::ui::iris_bridge::icons::ICON_PLUS;
+use crate::ui::iris_bridge::icons::ICON_RUNNER;
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
 use crate::ui::iris_bridge::inspector::section::SectionDesc;
@@ -150,7 +150,7 @@ pub fn draw_character_controller_2d_card(
             "🏃",
             Color::rgba(0.95, 0.55, 0.32, 1.0),
         )
-        .atlas_icon(ICON_PLUS),
+        .atlas_icon(ICON_RUNNER),
         action_bus,
         draw_kcc_2d_body,
     );

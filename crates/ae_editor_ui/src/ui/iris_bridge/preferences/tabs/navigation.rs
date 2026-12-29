@@ -6,14 +6,76 @@
 //! Renders hardware-accelerated configuration cards for viewport camera flight speeds,
 //! Shift boost multipliers, zoom curves, and orbit navigation declaratively using [`UiScope`].
 
+use crate::ui::iris_bridge::icons::{ICON_COMPASS, ICON_SEARCH};
 use ae_editor::editor_state::EditorConfig;
 use irisui::prelude::*;
 use irisui::widgets::declarative::scope::PropertySliderOptions;
 
+struct NavInfoCardSpec {
+    card_name: &'static str,
+    title_name: &'static str,
+    primary_name: &'static str,
+    desc_name: &'static str,
+    icon: [f32; 4],
+    title: &'static str,
+    primary: &'static str,
+    desc: &'static str,
+    bottom_margin: f32,
+}
+
+fn draw_nav_info_card(body: &mut UiScope<'_>, spec: &NavInfoCardSpec) {
+    body.container_named(
+        spec.card_name,
+        Style::new()
+            .flex_col()
+            .background(Color::rgba(0.09, 0.10, 0.14, 0.85))
+            .border(1.0, Color::rgba(0.18, 0.20, 0.28, 0.90))
+            .border_radius(6.0)
+            .padding_insets(Insets::new(10.0, 14.0, 10.0, 14.0))
+            .margin_insets(Insets::new(0.0, 0.0, spec.bottom_margin, 0.0)),
+        |card| {
+            card.container(
+                Style::new()
+                    .flex_row()
+                    .align_items(AlignItems::Center)
+                    .gap(6.0)
+                    .margin_insets(Insets::new(0.0, 0.0, 4.0, 0.0)),
+                |hdr| {
+                    hdr.icon(spec.icon, Color::rgba(0.82, 0.86, 0.94, 1.0), 14.0);
+                    hdr.label_styled_passive(
+                        spec.title_name,
+                        spec.title,
+                        12.5,
+                        Color::rgba(1.0, 1.0, 1.0, 1.0),
+                        TextAlign::Left,
+                        Style::new(),
+                    );
+                },
+            );
+            card.label_styled_passive(
+                spec.primary_name,
+                spec.primary,
+                11.5,
+                Color::rgba(0.0, 0.85, 1.0, 1.0),
+                TextAlign::Left,
+                Style::new().margin_insets(Insets::new(0.0, 0.0, 4.0, 0.0)),
+            );
+            card.label_styled_passive(
+                spec.desc_name,
+                spec.desc,
+                11.0,
+                Color::rgba(0.65, 0.68, 0.76, 1.0),
+                TextAlign::Left,
+                Style::new(),
+            );
+        },
+    );
+}
+
 /// Builds the Navigation preferences tab content declaratively using [`UiScope`].
 pub fn build_navigation_tab(scope: &mut UiScope<'_>, editor_config: &mut EditorConfig) {
     scope.section_heading(
-        Some(UiIcon::Glyph("🧭")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_COMPASS)),
         "Navigation",
         "Configure camera movement speeds, zoom curves, and 3D viewport flight controls.",
     );
@@ -55,76 +117,32 @@ pub fn build_navigation_tab(scope: &mut UiScope<'_>, editor_config: &mut EditorC
         "🔄  Orbit & Viewport Orientation",
         true,
         |body| {
-            body.container_named(
-                "NavInfoCard",
-                Style::new()
-                    .flex_col()
-                    .background(Color::rgba(0.09, 0.10, 0.14, 0.85))
-                    .border(1.0, Color::rgba(0.18, 0.20, 0.28, 0.90))
-                    .border_radius(6.0)
-                    .padding_insets(Insets::new(10.0, 14.0, 10.0, 14.0))
-                    .margin_insets(Insets::new(0.0, 0.0, 10.0, 0.0)),
-                |card| {
-                    card.label_styled_passive(
-                        "NavOrbitTitle",
-                        "🧭 Viewport Orbit Mode",
-                        12.5,
-                        Color::rgba(1.0, 1.0, 1.0, 1.0),
-                        TextAlign::Left,
-                        Style::new().margin_insets(Insets::new(0.0, 0.0, 4.0, 0.0)),
-                    );
-                    card.label_styled_passive(
-                        "NavOrbitPrimary",
-                        "Turntable (Z-up aligned)",
-                        11.5,
-                        Color::rgba(0.0, 0.85, 1.0, 1.0),
-                        TextAlign::Left,
-                        Style::new().margin_insets(Insets::new(0.0, 0.0, 4.0, 0.0)),
-                    );
-                    card.label_styled_passive(
-                        "NavOrbitDesc",
-                        "Maintains stable orbital rotation without unconstrained roll deviation.",
-                        11.0,
-                        Color::rgba(0.65, 0.68, 0.76, 1.0),
-                        TextAlign::Left,
-                        Style::new(),
-                    );
+            draw_nav_info_card(
+                body,
+                &NavInfoCardSpec {
+                    card_name: "NavInfoCard",
+                    title_name: "NavOrbitTitle",
+                    primary_name: "NavOrbitPrimary",
+                    desc_name: "NavOrbitDesc",
+                    icon: ICON_COMPASS,
+                    title: "Viewport Orbit Mode",
+                    primary: "Turntable (Z-up aligned)",
+                    desc: "Maintains stable orbital rotation without unconstrained roll deviation.",
+                    bottom_margin: 10.0,
                 },
             );
-
-            body.container_named(
-                "NavZoomCard",
-                Style::new()
-                    .flex_col()
-                    .background(Color::rgba(0.09, 0.10, 0.14, 0.85))
-                    .border(1.0, Color::rgba(0.18, 0.20, 0.28, 0.90))
-                    .border_radius(6.0)
-                    .padding_insets(Insets::new(10.0, 14.0, 10.0, 14.0)),
-                |card| {
-                    card.label_styled_passive(
-                        "NavZoomTitle",
-                        "🔍 Zoom Acceleration",
-                        12.5,
-                        Color::rgba(1.0, 1.0, 1.0, 1.0),
-                        TextAlign::Left,
-                        Style::new().margin_insets(Insets::new(0.0, 0.0, 4.0, 0.0)),
-                    );
-                    card.label_styled_passive(
-                        "NavZoomPrimary",
-                        "Smooth Exponential Distance Scaling",
-                        11.5,
-                        Color::rgba(0.0, 0.85, 1.0, 1.0),
-                        TextAlign::Left,
-                        Style::new().margin_insets(Insets::new(0.0, 0.0, 4.0, 0.0)),
-                    );
-                    card.label_styled_passive(
-                        "NavZoomDesc",
-                        "Scales zoom step distance smoothly relative to focal target distance.",
-                        11.0,
-                        Color::rgba(0.65, 0.68, 0.76, 1.0),
-                        TextAlign::Left,
-                        Style::new(),
-                    );
+            draw_nav_info_card(
+                body,
+                &NavInfoCardSpec {
+                    card_name: "NavZoomCard",
+                    title_name: "NavZoomTitle",
+                    primary_name: "NavZoomPrimary",
+                    desc_name: "NavZoomDesc",
+                    icon: ICON_SEARCH,
+                    title: "Zoom Acceleration",
+                    primary: "Smooth Exponential Distance Scaling",
+                    desc: "Scales zoom step distance smoothly relative to focal target distance.",
+                    bottom_margin: 0.0,
                 },
             );
         },

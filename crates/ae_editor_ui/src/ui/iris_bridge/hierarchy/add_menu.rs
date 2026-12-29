@@ -109,7 +109,7 @@ const ADD_MENU_UI_DATA: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
 const ADD_MENU_UI_DEVICE: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::item_with_icon(
         "Virtual Joystick",
-        UiIcon::Glyph("🕹️"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_JOYSTICK),
         EngineUiAction::SpawnUiElement(UiElementType::VirtualJoystick),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -119,7 +119,7 @@ const ADD_MENU_UI_DEVICE: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Keybind Capture",
-        UiIcon::Glyph("⌨"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_KEYBOARD),
         EngineUiAction::SpawnUiElement(UiElementType::Keybind),
     ),
 ];
@@ -192,7 +192,7 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::submenu(
         "Input & Device",
-        Some(UiIcon::Glyph("🕹️")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_JOYSTICK)),
         UiTag::from_str("hierarchy.add.ui.device"),
         ADD_MENU_UI_DEVICE,
     ),
@@ -219,7 +219,7 @@ const ADD_MENU_2D_OBJECTS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Player Sprite",
-        UiIcon::Glyph("🏃"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_RUNNER),
         EngineUiAction::SpawnPlayerSprite,
     ),
     CascadingMenuEntry::item_with_icon(
@@ -242,7 +242,7 @@ const ADD_MENU_3D_OBJECTS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Cylinder",
-        UiIcon::Glyph("🧪"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_FLASK),
         EngineUiAction::SpawnShape(ae_plugin_api::Shape::Cylinder),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -257,7 +257,7 @@ const ADD_MENU_3D_OBJECTS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Triangle",
-        UiIcon::Glyph("📐"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SET_SQUARE),
         EngineUiAction::SpawnShape(ae_plugin_api::Shape::Triangle),
     ),
 ];
@@ -329,7 +329,7 @@ const ADD_MENU_ROOT_3D: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::separator(),
     CascadingMenuEntry::item_with_icon(
         "Phase 1 Test Sandbox",
-        UiIcon::Glyph("🎮"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_GAMEPAD),
         EngineUiAction::SpawnPhase1TestSandbox,
     ),
     CascadingMenuEntry::submenu(

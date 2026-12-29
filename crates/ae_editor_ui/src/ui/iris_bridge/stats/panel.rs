@@ -132,19 +132,27 @@ pub fn build_stats_panel(
             },
         );
         if !overlays.is_2d_mode {
-            vp_scope.telemetry_card("📐", "Scene & Geometry Metrics", |card_scope| {
-                build_scene_geometry_content(
-                    card_scope,
-                    &telemetry.draw_call_stats,
-                    telemetry.render_triangles,
-                    telemetry.render_vertices,
-                    active_entities_count,
-                );
-            });
+            vp_scope.telemetry_card(
+                crate::ui::iris_bridge::icons::ICON_SET_SQUARE,
+                "Scene & Geometry Metrics",
+                |card_scope| {
+                    build_scene_geometry_content(
+                        card_scope,
+                        &telemetry.draw_call_stats,
+                        telemetry.render_triangles,
+                        telemetry.render_vertices,
+                        active_entities_count,
+                    );
+                },
+            );
         }
-        vp_scope.telemetry_card("💾", "Video RAM & Memory Allocations", |card_scope| {
-            build_vram_breakdown_content(card_scope, &telemetry.vram_stats);
-        });
+        vp_scope.telemetry_card(
+            crate::ui::iris_bridge::icons::ICON_SAVE,
+            "Video RAM & Memory Allocations",
+            |card_scope| {
+                build_vram_breakdown_content(card_scope, &telemetry.vram_stats);
+            },
+        );
         vp_scope.telemetry_card(
             crate::ui::iris_bridge::icons::ICON_SLIDERS,
             "Viewport Overlays",

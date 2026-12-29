@@ -6,7 +6,7 @@
 //! Declarative inspector for active 3D model geometry, submesh slot alpha blending,
 //! material parameters, and texture slot bindings using [`UiScope`].
 
-use super::pbr_view::build_pbr_override_section;
+use super::pbr_view::{build_pbr_override_section, draw_clear_texture_button};
 use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_FOLDER, ICON_WORLD};
 use crate::ui::types::EngineUiAction;
 use ae_mesh::{ModelSubmesh, SubmeshAlphaMode};
@@ -302,7 +302,7 @@ fn render_submesh_slot_texture_row(
         row.when(
             submesh_slot_texture_index(ctx.submesh, slot).is_some(),
             |cs| {
-                cs.add(Button::new("✕").small()).on_click(|| {
+                draw_clear_texture_button(cs, cs.tag_for("ClearSubmeshTex"), || {
                     action_bus.emit(EngineUiAction::ClearSubmeshTextureSlot(
                         ctx.model_handle,
                         ctx.idx,

@@ -231,10 +231,22 @@ fn test_script_data_inspector_renders_edits_validates_and_emits_save() {
     }
 
     assert!(tree.find_node_by_name("ScriptDataValidPill").is_some());
+    assert!(
+        tree.iter()
+            .any(|(_, n)| n.texture_uv == Some(crate::ui::iris_bridge::icons::ICON_CHECK)),
+        "Valid schema pill must render ICON_CHECK"
+    );
+    assert!(
+        tree.iter()
+            .any(|(_, n)| n.texture_uv == Some(crate::ui::iris_bridge::icons::ICON_LAYERS)),
+        "Fields card header must render ICON_LAYERS"
+    );
     let save_tag = tree
         .iter()
-        .find(|(_, n)| n.text.as_deref() == Some("💾 Save .aedata"))
-        .map(|(_, n)| n.tag)
+        .find(|(_, n)| n.text.as_deref() == Some("Save .aedata"))
+        .and_then(|(id, _)| tree.get(id).and_then(|n| n.parent))
+        .and_then(|pid| tree.get(pid))
+        .map(|n| n.tag)
         .expect("Save button must appear when schema is valid");
 
     // Click save emits SaveScriptDataAsset.
@@ -283,7 +295,7 @@ fn test_script_data_inspector_renders_edits_validates_and_emits_save() {
     assert!(
         !invalid_tree
             .iter()
-            .any(|(_, n)| n.text.as_deref() == Some("💾 Save .aedata")),
+            .any(|(_, n)| n.text.as_deref() == Some("Save .aedata")),
         "Save button must be hidden while .aedata schema is invalid"
     );
 }

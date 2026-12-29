@@ -3,7 +3,7 @@
 
 //! # Inspector Bottom Action Bar Builder
 //!
-//! Renders `➕ Add Component` and `💾 Save as Prefab` action buttons using declarative [`UiScope::dual_action_bar`].
+//! Renders `Add Component` and `Save as Prefab` action buttons using declarative [`UiScope::dual_action_bar`].
 
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
@@ -39,7 +39,7 @@ pub fn prefab_file_path_for_entity(
 }
 
 /// Builds the Inspector bottom action bar declaratively into the parent [`UiScope`],
-/// returning [`EngineUiAction::SaveEntityAsPrefab`] directly when the `💾 Save as Prefab`
+/// returning [`EngineUiAction::SaveEntityAsPrefab`] directly when the `Save as Prefab`
 /// button is clicked.
 pub fn build_inspector_footer(
     scope: &mut UiScope<'_>,
@@ -59,7 +59,8 @@ pub fn build_inspector_footer(
                 .with_padding(Insets::new(0.0, 6.0, 0.0, 6.0))
                 .with_tag(TAG_INSPECTOR_ADD_COMPONENT)
                 .with_popup_toggle(TAG_INSPECTOR_ADD_COMPONENT),
-            ActionBarButton::new("SavePrefabBtn", "💾 Save as Prefab")
+            ActionBarButton::new("SavePrefabBtn", "Save as Prefab")
+                .with_icon("SavePrefabIcon", crate::ui::iris_bridge::icons::ICON_SAVE)
                 .with_text_name("SavePrefabBtnText")
                 .with_text_align(TextAlign::Center),
         )

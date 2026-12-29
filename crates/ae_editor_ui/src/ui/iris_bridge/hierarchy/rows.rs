@@ -202,7 +202,10 @@ fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bo
     if ent_ref.has::<ae_plugin_api::UiPanel>() {
         EntityIcon::Texture(ICON_UI_PANEL, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::DestructibleTarget>() {
-        EntityIcon::Text("🎯")
+        EntityIcon::Texture(
+            crate::ui::iris_bridge::icons::ICON_TARGET,
+            selection_accent(is_selected),
+        )
     } else if ent_ref.has::<ae_plugin_api::UiProgressBar>() {
         EntityIcon::Texture(ICON_STATS, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiButton>() {
@@ -220,7 +223,10 @@ fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bo
     } else if ent_ref.has::<ae_plugin_api::PlayerTag>() {
         EntityIcon::Texture(ICON_USER, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::Rotator>() {
-        EntityIcon::Text("🔄")
+        EntityIcon::Texture(
+            crate::ui::iris_bridge::icons::ICON_REFRESH,
+            selection_accent(is_selected),
+        )
     } else if ent_ref.has::<ae_plugin_api::MovingPlatform>() {
         EntityIcon::Text("🚡")
     } else if ent_ref.has::<ae_plugin_api::TriggerZone>() {

@@ -9,7 +9,7 @@
 
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
 use crate::ui::iris_bridge::icons::{
-    ICON_INFO_PANEL, ICON_PACKAGE, ICON_REDO, ICON_SLIDERS, ICON_UNDO,
+    ICON_INFO_PANEL, ICON_PACKAGE, ICON_REDO, ICON_SAVE, ICON_SLIDERS, ICON_UNDO,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::{EditorScriptingStatus, EngineUiAction};
@@ -152,9 +152,14 @@ fn file_menu_descriptor() -> MenuSectionDescriptor<EngineUiAction> {
             EngineUiAction::OpenLoadSceneDialog,
         )
         .with_separator()
-        .with_command_full("🖫", "Save Scene", Some("Ctrl S"), EngineUiAction::SaveScene)
         .with_command_full(
-            "🖫",
+            UiIcon::Atlas(ICON_SAVE),
+            "Save Scene",
+            Some("Ctrl S"),
+            EngineUiAction::SaveScene,
+        )
+        .with_command_full(
+            UiIcon::Atlas(ICON_SAVE),
             "Save Scene As",
             Some("Ctrl Shift S"),
             EngineUiAction::OpenSaveSceneDialog,
