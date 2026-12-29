@@ -32,8 +32,8 @@
     <rect x="31" y="29" width="17" height="6" rx="3" fill-opacity="0.72" />
   </g>
 
-  <!-- Tile 3 (Layer 63): ICON_PLUGIN (classic jigsaw puzzle piece) -->
-  <g id="icon_plugin" fill="#ffffff" fill-rule="evenodd" transform="translate(192, 0)">
-    <path d="M 22,19 A 7.5,7.5 0 1 1 36,19 H 44 A 4,4 0 0 1 48,23 V 30 A 7.5,7.5 0 1 1 48,44 V 52 A 4,4 0 0 1 44,56 H 14 A 4,4 0 0 1 10,52 V 43 A 7,7 0 0 0 10,31 V 23 A 4,4 0 0 1 14,19 Z" />
+  <!-- Tile 3 (Layer 63): ICON_PLUGIN (bold outlined jigsaw puzzle piece) -->
+  <g id="icon_plugin" fill="none" stroke="#ffffff" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round" transform="translate(192, 0)">
+    <path d="M 11,21 H 22 C 22,18 19,16.5 19,12 A 7.5,7.5 0 1 1 34,12 C 34,16.5 31,18 31,21 H 42 A 2,2 0 0 1 44,23 V 32 C 47,32 48.5,29 53,29 A 7.5,7.5 0 1 1 53,44 C 48.5,44 47,41 44,41 V 52 A 2,2 0 0 1 42,54 H 11 A 2,2 0 0 1 9,52 V 41 C 12,41 13.5,44 18,44 A 6.5,6.5 0 1 0 18,30 C 13.5,30 12,33 9,33 V 23 A 2,2 0 0 1 11,21 Z" />
   </g>
 </svg>
