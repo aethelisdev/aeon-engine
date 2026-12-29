@@ -210,7 +210,7 @@ fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bo
     } else if ent_ref.has::<ae_plugin_api::UiText>() {
         EntityIcon::Text("🔤")
     } else if ent_ref.has::<ae_plugin_api::UiImage>() {
-        EntityIcon::Text("🖼️")
+        EntityIcon::Texture(ICON_IMAGE, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::UiSlider>() {
         EntityIcon::Text("🎚️")
     } else if ent_ref.has::<ae_plugin_api::UiCheckbox>() {
@@ -224,11 +224,11 @@ fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bo
     } else if ent_ref.has::<ae_plugin_api::MovingPlatform>() {
         EntityIcon::Text("🚡")
     } else if ent_ref.has::<ae_plugin_api::TriggerZone>() {
-        EntityIcon::Text("⚡")
+        EntityIcon::Texture(ICON_LIGHTNING, selection_accent(is_selected))
     } else if ent_ref.has::<ae_plugin_api::CharacterAction>() {
         EntityIcon::Text("🔫")
     } else if ent_ref.has::<ae_plugin_api::SpriteId>() {
-        EntityIcon::Text("🖼")
+        EntityIcon::Texture(ICON_IMAGE, selection_accent(is_selected))
     } else {
         folder_icon(is_selected)
     }

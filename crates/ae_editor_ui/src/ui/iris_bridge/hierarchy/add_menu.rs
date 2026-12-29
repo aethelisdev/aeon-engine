@@ -142,7 +142,7 @@ const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Image / Icon",
-        UiIcon::Glyph("🖼️"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_IMAGE),
         EngineUiAction::SpawnUiElement(UiElementType::Image),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -214,7 +214,7 @@ const ADD_MENU_ASSETS_PREFABS: &[CascadingMenuEntry<'static, EngineUiAction>] = 
 const ADD_MENU_2D_OBJECTS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::item_with_icon(
         "Sprite",
-        UiIcon::Glyph("🖼️"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_IMAGE),
         EngineUiAction::SpawnDefaultSprite,
     ),
     CascadingMenuEntry::item_with_icon(
@@ -270,17 +270,17 @@ const ADD_MENU_STRESS_BENCHMARKS: &[CascadingMenuEntry<'static, EngineUiAction>]
     ),
     CascadingMenuEntry::item_with_icon(
         "10,000 Entities",
-        UiIcon::Glyph("⚡"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIGHTNING),
         EngineUiAction::StressTest(10_000),
     ),
     CascadingMenuEntry::item_with_icon(
         "100,000 Entities",
-        UiIcon::Glyph("⚡"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIGHTNING),
         EngineUiAction::StressTest(100_000),
     ),
     CascadingMenuEntry::item_with_icon(
         "10,000,000 Universe",
-        UiIcon::Glyph("⚡"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIGHTNING),
         EngineUiAction::StressTest(10_000_000),
     ),
     CascadingMenuEntry::item_with_icon("Explode!", UiIcon::Glyph("💥"), EngineUiAction::Explode),
@@ -289,7 +289,7 @@ const ADD_MENU_STRESS_BENCHMARKS: &[CascadingMenuEntry<'static, EngineUiAction>]
 const ADD_MENU_ROOT_2D: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::submenu(
         "2D Objects",
-        Some(UiIcon::Glyph("🖼️")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_IMAGE)),
         AddSubmenuId::Objects2D.tag(),
         ADD_MENU_2D_OBJECTS,
     ),
@@ -334,7 +334,7 @@ const ADD_MENU_ROOT_3D: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::submenu(
         "Stress Benchmarks",
-        Some(UiIcon::Glyph("⚡")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIGHTNING)),
         AddSubmenuId::StressBenchmarks.tag(),
         ADD_MENU_STRESS_BENCHMARKS,
     ),

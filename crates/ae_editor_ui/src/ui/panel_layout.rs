@@ -88,7 +88,9 @@ impl PanelId {
             Self::AnimationTimeline => {
                 irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_ANIMATION)
             }
-            Self::Animator => irisui::prelude::UiIcon::Glyph("🧬"),
+            Self::Animator => {
+                irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_ANIMATOR)
+            }
             Self::UiDesigner => {
                 irisui::prelude::UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_UI_PANEL)
             }
