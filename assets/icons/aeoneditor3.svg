@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="127.99999"
+   height="31.999998"
+   viewBox="0 0 33.866664 8.466666"
+   version="1.1"
+   id="svg1"
+   inkscape:export-filename="aeoneditor3.svg"
+   inkscape:export-xdpi="192"
+   inkscape:export-ydpi="192"
+   inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
+   sodipodi:docname="çizim-4.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#505050"
+     bordercolor="#eeeeee"
+     borderopacity="1"
+     inkscape:showpageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="true"
+     inkscape:deskcolor="#505050"
+     inkscape:document-units="px"
+     showgrid="true"
+     inkscape:zoom="8.3027497"
+     inkscape:cx="75.577372"
+     inkscape:cy="13.429286"
+     inkscape:window-width="2516"
+     inkscape:window-height="1416"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1">
+    <inkscape:grid
+       id="grid1"
+       units="px"
+       originx="0"
+       originy="0"
+       spacingx="0.26458333"
+       spacingy="0.26458333"
+       empcolor="#0099e5"
+       empopacity="0.30196078"
+       color="#0099e5"
+       opacity="0.14901961"
+       empspacing="32"
+       enabled="true"
+       visible="true" />
+    <inkscape:page
+       x="0"
+       y="0"
+       width="33.866665"
+       height="8.4666662"
+       id="page2"
+       margin="0"
+       bleed="0" />
+  </sodipodi:namedview>
+  <defs
+     id="defs1" />
+  <rect
+     style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:0.657377;stroke-linecap:square;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+     id="rect11"
+     width="1.6824861"
+     height="1.6824861"
+     x="3.4200008"
+     y="0.52146953" />
+  <rect
+     style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:0.657377;stroke-linecap:square;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+     id="rect11-6"
+     width="1.6824861"
+     height="1.6824861"
+     x="3.4200008"
+     y="6.3089681" />
+  <rect
+     style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:0.657377;stroke-linecap:square;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+     id="rect11-4"
+     width="1.6824861"
+     height="1.6824861"
+     x="3.4200008"
+     y="3.4152188" />
+  <path
+     sodipodi:type="star"
+     style="fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:0.426347;stroke-linecap:square;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+     id="path12"
+     inkscape:flatsided="false"
+     sodipodi:sides="3"
+     sodipodi:cx="17.609804"
+     sodipodi:cy="1.8139337"
+     sodipodi:r1="2.7573893"
+     sodipodi:r2="1.3786947"
+     sodipodi:arg1="1.0394866"
+     sodipodi:arg2="2.0866841"
+     inkscape:rounded="-3.469447e-18"
+     inkscape:randomized="0"
+     d="M 19.006871,4.191201 16.929684,3.0131983 14.852497,1.8351956 16.911271,0.62530014 18.970044,-0.58459541 18.988458,1.8033027 Z"
+     inkscape:transform-center-x="0.45192352"
+     inkscape:transform-center-y="-0.0019528367"
+     transform="matrix(0.65802628,0.00365761,-0.00365761,0.65802628,3.9292392,3.0003888)" />
+  <rect
+     style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:0.846667;stroke-linecap:square;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+     id="rect12"
+     width="4.8897343"
+     height="3.6616676"
+     x="8.8556023"
+     y="2.4256279"
+     rx="0.34395832"
+     ry="0.34395832" />
+  <path
+     id="rect14"
+     style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:0.295275;stroke-linecap:square;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+     d="m 17.762223,1.2933353 c -0.190553,0 -0.344165,0.1536121 -0.344165,0.344165 v 5.2379231 c 0,0.1905529 0.153612,0.344165 0.344165,0.344165 h 6.838342 c 0.190553,0 0.343648,-0.1536121 0.343648,-0.344165 V 1.6375003 c 0,-0.1905529 -0.153095,-0.344165 -0.343648,-0.344165 z m 0.420129,1.0681518 h 5.959326 c 0.190553,0 0.343649,0.1530954 0.343649,0.3436483 v 3.7625609 c 0,0.1905529 -0.153096,0.3441651 -0.343649,0.3441651 h -5.959326 c -0.190553,0 -0.344165,-0.1536122 -0.344165,-0.3441651 V 2.7051354 c 0,-0.1905529 0.153612,-0.3436483 0.344165,-0.3436483 z" />
+  <rect
+     style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:0.284826;stroke-linecap:square;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+     id="rect15"
+     width="2.095252"
+     height="0.66123927"
+     x="21.366793"
+     y="5.3217812" />
+  <path
+     id="path16"
+     style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:0.416195;stroke-linecap:square;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+     d="m 18.728744,2.6850249 0.0057,0.5834624 0.32246,0.1885937 1.320333,0.772056 -1.305347,0.7993809 -0.318842,0.1955593 0.0057,0.6038215 1.305348,-0.7993805 1.304829,-0.7993809 -1.319815,-0.772056 z" />
+  <path
+     sodipodi:type="star"
+     style="fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:0.797983;stroke-linecap:square;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+     id="path17"
+     inkscape:flatsided="false"
+     sodipodi:sides="5"
+     sodipodi:cx="27.533047"
+     sodipodi:cy="2.2784872"
+     sodipodi:r1="3.4703169"
+     sodipodi:r2="1.7351584"
+     sodipodi:arg1="0.92545867"
+     sodipodi:arg2="1.5537772"
+     inkscape:rounded="-3.469447e-18"
+     inkscape:randomized="0"
+     d="M 29.620332,5.050912 27.562576,4.0133944 25.541321,5.1203399 25.892177,2.8426872 24.214807,1.262424 26.489404,0.89227481 27.473988,-1.1913271 28.52891,0.85756086 30.814786,1.1500873 29.192167,2.7865188 Z"
+     inkscape:transform-center-x="0.018250204"
+     inkscape:transform-center-y="-0.31398081"
+     transform="translate(2.1032188,2.2919473)" />
+</svg>

@@ -3,7 +3,7 @@
 
 //! Canonical editor icon atlas bytes, texture-array layout metadata, and layer UV constants.
 //!
-//! Maps directly to the 256×384 (`4×6` grid of `64×64` tiles, 24 static layers `0..=23`)
+//! Maps directly to the 256×768 (`4×12` grid of `64×64` tiles, 48 static layers `0..=47`)
 //! sprite sheet at `assets/icons/editor_atlas.png` and the cropped branding mark at
 //! `assets/icons/aeon_logo.png`.
 
@@ -19,8 +19,8 @@ pub const EDITOR_ATLAS_TILE_SIZE: u32 = 64;
 /// Total static + dynamic array capacity reserved on the editor GPU texture array.
 pub const EDITOR_ATLAS_LAYERS: u32 = 256;
 
-/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×6` grid).
-pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 24;
+/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×12` grid).
+pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 48;
 
 /// Array layer index carrying the cropped application branding mark (`aeon_logo.png`).
 pub const EDITOR_LOGO_LAYER: u32 = 20;
@@ -28,8 +28,8 @@ pub const EDITOR_LOGO_LAYER: u32 = 20;
 /// Source crop rectangle `[x, y, width, height]` extracted from `aeon_logo.png` into layer `20`.
 pub const EDITOR_LOGO_CROP_RECT: [u32; 4] = [56, 52, 936, 936];
 
-/// Starting layer index above static icon slots (`0..32`) reserved for dynamic thumbnails.
-pub const FIRST_THUMBNAIL_LAYER: u32 = 32;
+/// Starting layer index above static icon slots (`0..64`) reserved for dynamic thumbnails.
+pub const FIRST_THUMBNAIL_LAYER: u32 = 64;
 
 /// Encodes a full-tile `[u_min, v_min, u_max, layer]` UV descriptor for a texture array layer.
 ///
@@ -171,6 +171,138 @@ pub const ICON_FOLDER_OPEN_LAYER: u32 = 23;
 /// Open folder icon representing expanded directory nodes - Layer 23.
 pub const ICON_FOLDER_OPEN: [f32; 4] = layer_uv(ICON_FOLDER_OPEN_LAYER);
 
+// ── Row 6: Playback Transport Controls (Layers 24..27) ────────────────────────
+
+/// Layer index for forward play transport icon.
+pub const ICON_PLAY_LAYER: u32 = 24;
+/// Right-pointing triangle icon for starting playback or simulation - Layer 24.
+pub const ICON_PLAY: [f32; 4] = layer_uv(ICON_PLAY_LAYER);
+
+/// Layer index for reverse play transport icon.
+pub const ICON_PLAY_REVERSE_LAYER: u32 = 25;
+/// Left-pointing triangle icon for reverse playback or step-back actions - Layer 25.
+pub const ICON_PLAY_REVERSE: [f32; 4] = layer_uv(ICON_PLAY_REVERSE_LAYER);
+
+/// Layer index for pause transport icon.
+pub const ICON_PAUSE_LAYER: u32 = 26;
+/// Double vertical bar icon for pausing active playback or simulation - Layer 26.
+pub const ICON_PAUSE: [f32; 4] = layer_uv(ICON_PAUSE_LAYER);
+
+/// Layer index for stop transport icon.
+pub const ICON_STOP_LAYER: u32 = 27;
+/// Solid square icon for stopping active playback or simulation - Layer 27.
+pub const ICON_STOP: [f32; 4] = layer_uv(ICON_STOP_LAYER);
+
+// ── Row 7: Pan, Undo & Lock Controls (Layers 28..31) ──────────────────────────
+
+/// Layer index for hand pan tool icon.
+pub const ICON_HAND_LAYER: u32 = 28;
+/// Open palm icon representing viewport pan and grab navigation - Layer 28.
+pub const ICON_HAND: [f32; 4] = layer_uv(ICON_HAND_LAYER);
+
+/// Layer index for undo history action icon.
+pub const ICON_UNDO_LAYER: u32 = 29;
+/// Curved left arrow icon representing undo and revert operations - Layer 29.
+pub const ICON_UNDO: [f32; 4] = layer_uv(ICON_UNDO_LAYER);
+
+/// Layer index for closed padlock icon.
+pub const ICON_LOCK_LAYER: u32 = 30;
+/// Closed padlock icon representing locked entities, axes, or panels - Layer 30.
+pub const ICON_LOCK: [f32; 4] = layer_uv(ICON_LOCK_LAYER);
+
+/// Layer index for open padlock icon.
+pub const ICON_UNLOCK_LAYER: u32 = 31;
+/// Open padlock icon representing unlocked editable entities, axes, or panels - Layer 31.
+pub const ICON_UNLOCK: [f32; 4] = layer_uv(ICON_UNLOCK_LAYER);
+
+// ── Row 8: Overflow, Capture, Terminal & Favorite (Layers 32..35) ─────────────
+
+/// Layer index for vertical overflow menu icon.
+pub const ICON_MORE_VERT_LAYER: u32 = 32;
+/// Three vertically stacked squares representing secondary menus and options - Layer 32.
+pub const ICON_MORE_VERT: [f32; 4] = layer_uv(ICON_MORE_VERT_LAYER);
+
+/// Layer index for video camera icon.
+pub const ICON_VIDEO_CAMERA_LAYER: u32 = 33;
+/// Compact video camera icon representing capture, recording, or cinematic tracks - Layer 33.
+pub const ICON_VIDEO_CAMERA: [f32; 4] = layer_uv(ICON_VIDEO_CAMERA_LAYER);
+
+/// Layer index for terminal console icon.
+pub const ICON_TERMINAL_LAYER: u32 = 34;
+/// Framed prompt window (`>_`) representing developer console and script output - Layer 34.
+pub const ICON_TERMINAL: [f32; 4] = layer_uv(ICON_TERMINAL_LAYER);
+
+/// Layer index for star favorite icon.
+pub const ICON_STAR_LAYER: u32 = 35;
+/// Five-pointed star icon representing favorites, bookmarks, or featured items - Layer 35.
+pub const ICON_STAR: [f32; 4] = layer_uv(ICON_STAR_LAYER);
+
+// ── Row 9: Editor Panels & Diagnostics (Layers 36..39) ────────────────────────
+
+/// Layer index for UI designer panel icon.
+pub const ICON_UI_PANEL_LAYER: u32 = 36;
+/// Framed window labeled `UI` representing interface design views and HUD tools - Layer 36.
+pub const ICON_UI_PANEL: [f32; 4] = layer_uv(ICON_UI_PANEL_LAYER);
+
+/// Layer index for scene hierarchy tree icon.
+pub const ICON_HIERARCHY_LAYER: u32 = 37;
+/// Branching node diagram representing scene hierarchy and outliner trees - Layer 37.
+pub const ICON_HIERARCHY: [f32; 4] = layer_uv(ICON_HIERARCHY_LAYER);
+
+/// Layer index for statistics bar chart icon.
+pub const ICON_STATS_LAYER: u32 = 38;
+/// Framed bar chart icon representing profiler metrics and telemetry panels - Layer 38.
+pub const ICON_STATS: [f32; 4] = layer_uv(ICON_STATS_LAYER);
+
+/// Layer index for info inspector panel icon.
+pub const ICON_INFO_PANEL_LAYER: u32 = 39;
+/// Framed window displaying `i` representing inspector details and documentation - Layer 39.
+pub const ICON_INFO_PANEL: [f32; 4] = layer_uv(ICON_INFO_PANEL_LAYER);
+
+// ── Row 10: Focus, Profile, Time & Layout (Layers 40..43) ─────────────────────
+
+/// Layer index for fullscreen focus frame icon.
+pub const ICON_FULLSCREEN_LAYER: u32 = 40;
+/// Four corner bracket frame representing fullscreen, focus, or bounds framing - Layer 40.
+pub const ICON_FULLSCREEN: [f32; 4] = layer_uv(ICON_FULLSCREEN_LAYER);
+
+/// Layer index for user profile icon.
+pub const ICON_USER_LAYER: u32 = 41;
+/// Circular person silhouette representing player profiles, owners, or accounts - Layer 41.
+pub const ICON_USER: [f32; 4] = layer_uv(ICON_USER_LAYER);
+
+/// Layer index for clock history icon.
+pub const ICON_CLOCK_LAYER: u32 = 42;
+/// Clock face with hands representing recent history, timestamps, or timelines - Layer 42.
+pub const ICON_CLOCK: [f32; 4] = layer_uv(ICON_CLOCK_LAYER);
+
+/// Layer index for split view layout icon.
+pub const ICON_SPLIT_VIEW_LAYER: u32 = 43;
+/// Vertically split window icon representing dual-pane and split-screen layouts - Layer 43.
+pub const ICON_SPLIT_VIEW: [f32; 4] = layer_uv(ICON_SPLIT_VIEW_LAYER);
+
+// ── Row 11: Add Grid, Delete, Warning & Help (Layers 44..47) ──────────────────
+
+/// Layer index for add-item grid icon.
+pub const ICON_APPS_ADD_LAYER: u32 = 44;
+/// Two-by-two grid with plus sign representing adding widgets, modules, or assets - Layer 44.
+pub const ICON_APPS_ADD: [f32; 4] = layer_uv(ICON_APPS_ADD_LAYER);
+
+/// Layer index for trash delete icon.
+pub const ICON_TRASH_LAYER: u32 = 45;
+/// Trash bin icon representing delete, remove, and clear actions - Layer 45.
+pub const ICON_TRASH: [f32; 4] = layer_uv(ICON_TRASH_LAYER);
+
+/// Layer index for warning triangle icon.
+pub const ICON_WARNING_LAYER: u32 = 46;
+/// Exclamation triangle icon representing warnings, cautions, and validation alerts - Layer 46.
+pub const ICON_WARNING: [f32; 4] = layer_uv(ICON_WARNING_LAYER);
+
+/// Layer index for help question mark icon.
+pub const ICON_HELP_LAYER: u32 = 47;
+/// Question mark icon representing help overlays, tooltips, and unknown entries - Layer 47.
+pub const ICON_HELP: [f32; 4] = layer_uv(ICON_HELP_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +359,30 @@ mod tests {
             ICON_SNAP_GRID_LAYER,
             ICON_SNAP_ROTATE_LAYER,
             ICON_FOLDER_OPEN_LAYER,
+            ICON_PLAY_LAYER,
+            ICON_PLAY_REVERSE_LAYER,
+            ICON_PAUSE_LAYER,
+            ICON_STOP_LAYER,
+            ICON_HAND_LAYER,
+            ICON_UNDO_LAYER,
+            ICON_LOCK_LAYER,
+            ICON_UNLOCK_LAYER,
+            ICON_MORE_VERT_LAYER,
+            ICON_VIDEO_CAMERA_LAYER,
+            ICON_TERMINAL_LAYER,
+            ICON_STAR_LAYER,
+            ICON_UI_PANEL_LAYER,
+            ICON_HIERARCHY_LAYER,
+            ICON_STATS_LAYER,
+            ICON_INFO_PANEL_LAYER,
+            ICON_FULLSCREEN_LAYER,
+            ICON_USER_LAYER,
+            ICON_CLOCK_LAYER,
+            ICON_SPLIT_VIEW_LAYER,
+            ICON_APPS_ADD_LAYER,
+            ICON_TRASH_LAYER,
+            ICON_WARNING_LAYER,
+            ICON_HELP_LAYER,
         ];
         assert_eq!(layers.len(), EDITOR_ATLAS_STATIC_ICON_COUNT as usize);
 
@@ -242,6 +398,7 @@ mod tests {
         const {
             assert!(EDITOR_LOGO_CROP_RECT[2] == EDITOR_LOGO_CROP_RECT[3]);
             assert!(EDITOR_LOGO_CROP_RECT[2] > 0);
+            assert!(EDITOR_ATLAS_STATIC_ICON_COUNT <= FIRST_THUMBNAIL_LAYER);
             assert!(FIRST_THUMBNAIL_LAYER < EDITOR_ATLAS_LAYERS);
             assert!(EDITOR_LOGO_LAYER < FIRST_THUMBNAIL_LAYER);
         }

@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="127.99999"
+   height="31.999998"
+   viewBox="0 0 33.866664 8.466666"
+   version="1.1"
+   id="svg1"
+   inkscape:export-filename="aeoneditor.svg"
+   inkscape:export-xdpi="192"
+   inkscape:export-ydpi="192"
+   inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
+   sodipodi:docname="çizim-4.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#505050"
+     bordercolor="#eeeeee"
+     borderopacity="1"
+     inkscape:showpageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="true"
+     inkscape:deskcolor="#505050"
+     inkscape:document-units="px"
+     showgrid="true"
+     inkscape:zoom="8.3027497"
+     inkscape:cx="75.577372"
+     inkscape:cy="13.429286"
+     inkscape:window-width="2516"
+     inkscape:window-height="1416"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1">
+    <inkscape:grid
+       id="grid1"
+       units="px"
+       originx="0"
+       originy="0"
+       spacingx="0.26458333"
+       spacingy="0.26458333"
+       empcolor="#0099e5"
+       empopacity="0.30196078"
+       color="#0099e5"
+       opacity="0.14901961"
+       empspacing="32"
+       enabled="true"
+       visible="true" />
+    <inkscape:page
+       x="0"
+       y="0"
+       width="33.866665"
+       height="8.4666662"
+       id="page2"
+       margin="0"
+       bleed="0" />
+  </sodipodi:namedview>
+  <defs
+     id="defs1" />
+  <g
+     inkscape:label="Katman 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <path
+       sodipodi:type="star"
+       style="fill:#ffffff;fill-opacity:0.85098;stroke:#ffffff;stroke-width:0.3;stroke-linecap:square;stroke-linejoin:miter;stroke-dasharray:none;paint-order:stroke fill markers"
+       id="path7"
+       inkscape:flatsided="false"
+       sodipodi:sides="3"
+       sodipodi:cx="18.801502"
+       sodipodi:cy="1.5296137"
+       sodipodi:r1="2.6650853"
+       sodipodi:r2="1.3325427"
+       sodipodi:arg1="0.89979019"
+       sodipodi:arg2="1.9469877"
+       inkscape:rounded="0"
+       inkscape:randomized="0"
+       d="M 20.458584,3.6168992 18.311952,2.7689725 16.165319,1.9210458 17.972961,0.48597106 19.780604,-0.94910371 20.119594,1.3338977 Z"
+       inkscape:transform-center-x="-1.0362018"
+       inkscape:transform-center-y="-0.0035517778"
+       transform="matrix(0.97195898,-1.2200065,1.2200065,0.97195898,-16.975833,25.688519)" />
+    <path
+       sodipodi:type="star"
+       style="fill:#ffffff;fill-opacity:0.85098;stroke:#ffffff;stroke-width:0.3;stroke-linecap:square;stroke-linejoin:miter;stroke-dasharray:none;paint-order:stroke fill markers"
+       id="path7-6"
+       inkscape:flatsided="false"
+       sodipodi:sides="3"
+       sodipodi:cx="18.801502"
+       sodipodi:cy="1.5296137"
+       sodipodi:r1="2.6650853"
+       sodipodi:r2="1.3325427"
+       sodipodi:arg1="0.89979019"
+       sodipodi:arg2="1.9469877"
+       inkscape:rounded="0"
+       inkscape:randomized="0"
+       d="M 20.458584,3.6168992 18.311952,2.7689725 16.165319,1.9210458 17.972961,0.48597106 19.780604,-0.94910371 20.119594,1.3338977 Z"
+       inkscape:transform-center-x="1.0269749"
+       inkscape:transform-center-y="-0.014180542"
+       transform="matrix(-0.97818426,-1.2150209,-1.2150209,0.97818426,34.087454,25.597084)" />
+    <rect
+       style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:9.11765;stroke-linecap:square;stroke-linejoin:round"
+       id="rect1"
+       width="2.1968353"
+       x="18.004827"
+       y="0.69522536"
+       height="7.0762157" />
+    <rect
+       style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:9.11765;stroke-linecap:square;stroke-linejoin:round"
+       id="rect1-3"
+       width="2.1968353"
+       x="22.05134"
+       y="0.69522536"
+       height="7.0762157" />
+    <rect
+       style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:7.88458;stroke-linecap:square;stroke-linejoin:round"
+       id="rect2"
+       width="6.2777896"
+       height="6.2777896"
+       x="26.509352"
+       y="1.0944384" />
+  </g>
+</svg>
