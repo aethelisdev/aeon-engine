@@ -6,7 +6,12 @@ authors = ["AethelisDEV <contact@aethelis.dev>"]
 description = "Shared icon atlas bytes, layer indices, and UV constants for Aeon Engine UI and viewport billboards."
 license = "MPL-2.0"
 
+[features]
+default = []
+svg-raster = ["dep:resvg"]
+
 [dependencies]
+resvg = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -1,32 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Canonical editor icon atlas bytes, texture-array layout metadata, and layer UV constants.
+//! Canonical editor icon layer indices, thumbnail array metadata, and UV slot constants.
 //!
-//! Maps directly to the 256×1024 (`4×16` grid of `64×64` tiles, 64 static layers `0..=63`)
-//! sprite sheet at `assets/icons/editor_atlas.png` and the cropped branding mark at
-//! `assets/icons/aeon_logo.png`.
+//! Static icon geometry lives exclusively in normalized `16×16` SVG files under
+//! `assets/icons/src/` and is registered by [`crate::icon_id::IconId`]. This module retains the
+//! shared numeric layer constants consumed across UI panels, viewport gizmos, and the separate
+//! asset browser thumbnail `Texture2DArray`.
 
-/// Raw embedded PNG bytes for the canonical 64×64×24 icon sprite sheet (`editor_atlas.png`).
-pub const EDITOR_ATLAS_BYTES: &[u8] = include_bytes!("../../../assets/icons/editor_atlas.png");
-
-/// Raw embedded PNG bytes for the application branding mark (`aeon_logo.png`).
-pub const AEON_LOGO_BYTES: &[u8] = include_bytes!("../../../assets/icons/aeon_logo.png");
-
-/// Square pixel resolution of each layer in the icon 2D texture array atlas.
+/// Square pixel resolution of each layer in the dynamic asset thumbnail texture array.
 pub const EDITOR_ATLAS_TILE_SIZE: u32 = 64;
 
-/// Total static + dynamic array capacity reserved on the editor GPU texture array.
+/// Total static + dynamic array capacity reserved on the editor thumbnail GPU texture array.
 pub const EDITOR_ATLAS_LAYERS: u32 = 256;
 
-/// Number of static icon tiles currently packed in `editor_atlas.png` (`4×16` grid).
+/// Number of static SVG icon slots (`0..64`) routed to the `Texture2D` SVG shelf atlas.
 pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 64;
 
-/// Array layer index carrying the cropped application branding mark (`aeon_logo.png`).
+/// Numeric slot index carrying the isometric cube mark (`logo_cube.svg`).
 pub const EDITOR_LOGO_LAYER: u32 = 20;
-
-/// Source crop rectangle `[x, y, width, height]` extracted from `aeon_logo.png` into layer `20`.
-pub const EDITOR_LOGO_CROP_RECT: [u32; 4] = [56, 52, 936, 936];
 
 /// Starting layer index above static icon slots (`0..64`) reserved for dynamic thumbnails.
 pub const FIRST_THUMBNAIL_LAYER: u32 = 64;
@@ -153,7 +145,7 @@ pub const ICON_CHEVRON_UP: [f32; 4] = layer_uv(ICON_CHEVRON_UP_LAYER);
 
 // ── Row 5: Application Branding & Snap Toggles (Layers 20..23) ─────────────────
 
-/// Engine branding cube logo icon (populated from `AEON_LOGO_BYTES`) - Layer 20.
+/// Engine branding cube mark icon (`logo_cube.svg`) - Slot 20.
 pub const ICON_AEON_LOGO: [f32; 4] = layer_uv(EDITOR_LOGO_LAYER);
 
 /// Layer index for grid snap toggle icon.
@@ -395,31 +387,6 @@ pub const ICON_PLUGIN: [f32; 4] = layer_uv(ICON_PLUGIN_LAYER);
 mod tests {
     use super::*;
 
-    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
-
-    #[test]
-    fn test_embedded_assets_have_valid_png_signatures_and_expected_ihdr_dimensions() {
-        assert!(EDITOR_ATLAS_BYTES.starts_with(&PNG_SIGNATURE));
-        assert!(AEON_LOGO_BYTES.starts_with(&PNG_SIGNATURE));
-
-        let width = u32::from_be_bytes([
-            EDITOR_ATLAS_BYTES[16],
-            EDITOR_ATLAS_BYTES[17],
-            EDITOR_ATLAS_BYTES[18],
-            EDITOR_ATLAS_BYTES[19],
-        ]);
-        let height = u32::from_be_bytes([
-            EDITOR_ATLAS_BYTES[20],
-            EDITOR_ATLAS_BYTES[21],
-            EDITOR_ATLAS_BYTES[22],
-            EDITOR_ATLAS_BYTES[23],
-        ]);
-        assert_eq!(width % EDITOR_ATLAS_TILE_SIZE, 0);
-        assert_eq!(height % EDITOR_ATLAS_TILE_SIZE, 0);
-        let tile_count = (width / EDITOR_ATLAS_TILE_SIZE) * (height / EDITOR_ATLAS_TILE_SIZE);
-        assert_eq!(tile_count, EDITOR_ATLAS_STATIC_ICON_COUNT);
-    }
-
     #[test]
     fn test_static_icon_layers_are_unique_and_below_thumbnail_range() {
         let layers = [
@@ -498,10 +465,8 @@ mod tests {
     }
 
     #[test]
-    fn test_logo_crop_rect_and_layer_capacity_boundaries() {
+    fn test_layer_capacity_boundaries() {
         const {
-            assert!(EDITOR_LOGO_CROP_RECT[2] == EDITOR_LOGO_CROP_RECT[3]);
-            assert!(EDITOR_LOGO_CROP_RECT[2] > 0);
             assert!(EDITOR_ATLAS_STATIC_ICON_COUNT <= FIRST_THUMBNAIL_LAYER);
             assert!(FIRST_THUMBNAIL_LAYER < EDITOR_ATLAS_LAYERS);
             assert!(EDITOR_LOGO_LAYER < FIRST_THUMBNAIL_LAYER);

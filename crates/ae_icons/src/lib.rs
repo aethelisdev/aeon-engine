@@ -9,6 +9,8 @@
 
 pub mod atlas;
 pub mod icon_id;
+#[cfg(feature = "svg-raster")]
+pub mod raster;
 
 pub use atlas::*;
 pub use icon_id::IconId;
