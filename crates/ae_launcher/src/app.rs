@@ -34,6 +34,7 @@ pub struct LauncherApp {
     tree: UiTree,
     layout_engine: LayoutEngine,
     renderer: Option<IrisRenderer>,
+    svg_icon_cache: Option<irisui::wgpu_backend::SvgIconCache>,
     text_system: TextSystem,
     text_renderer: Option<TextRenderer>,
     command_list: DrawCommandList,
@@ -62,6 +63,7 @@ impl Default for LauncherApp {
             tree: UiTree::new(),
             layout_engine: LayoutEngine::new(),
             renderer: None,
+            svg_icon_cache: None,
             text_system: TextSystem::new(),
             text_renderer: None,
             command_list: DrawCommandList::new(),
@@ -137,9 +139,24 @@ impl LauncherApp {
         };
         surface.configure(&device, &config);
 
-        let mut renderer = IrisRenderer::new(&device, format);
+        let icon_format = irisui::wgpu_backend::IconAtlasFormat::select_for_adapter(&adapter);
+        let mut renderer = IrisRenderer::new_with_icon_format(&device, format, icon_format);
+        let dpi_scale = window.scale_factor() as f32;
+        let mut svg_icon_cache = irisui::wgpu_backend::SvgIconCache::new(
+            &device,
+            &queue,
+            &renderer.icon_pipeline,
+            dpi_scale,
+        );
+        svg_icon_cache.register_catalog(
+            ae_icons::IconId::ALL
+                .iter()
+                .map(|&id| (id as u32, id.svg_bytes())),
+        );
+        renderer.set_icon_bind_group(Some(svg_icon_cache.bind_group().clone()));
+        self.svg_icon_cache = Some(svg_icon_cache);
 
-        // Upload canonical 64×64×64 editor icon atlas via `TextureArrayAtlas` (mipmaps).
+        // Legacy 64×64 sprite sheet retained until UI icon call sites move to `IconId`.
         if let Ok(img) = image::load_from_memory(ae_icons::EDITOR_ATLAS_BYTES) {
             let rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();
