@@ -597,6 +597,7 @@ impl IrisSurfaceHost {
                 self.prepare_quads_for_render(
                     tree,
                     logical_screen_size,
+                    params.physical_screen_size,
                     params.device,
                     params.queue,
                 );
@@ -640,6 +641,7 @@ impl IrisSurfaceHost {
                 self.prepare_quads_for_render(
                     tree,
                     logical_screen_size,
+                    params.physical_screen_size,
                     params.device,
                     params.queue,
                 );
@@ -763,6 +765,7 @@ impl IrisSurfaceHost {
         &mut self,
         tree: &UiTree,
         logical_screen_size: (u32, u32),
+        physical_screen_size: (u32, u32),
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) {
@@ -774,6 +777,10 @@ impl IrisSurfaceHost {
         } else {
             Some(tree.dirty_boundaries())
         };
+        self.renderer.update_icon_physical_screen_size(
+            queue,
+            [physical_screen_size.0 as f32, physical_screen_size.1 as f32],
+        );
         self.renderer.prepare_command_list_with_dirty_boundaries(
             device,
             queue,

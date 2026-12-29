@@ -386,17 +386,17 @@ pub(crate) fn populate_layer_commands(
                 None => [0.0, 0.0, 0.0, 0.0],
             };
             target_list.push_texture_quad_with_boundary(
-                TextureQuadInstance {
-                    rect: [
+                TextureQuadInstance::from_legacy_layer_uv(
+                    [
                         node.computed_rect.x,
                         node.computed_rect.y,
                         node.computed_rect.width,
                         node.computed_rect.height,
                     ],
-                    uv_rect: uv,
-                    tint: [tint.r, tint.g, tint.b, tint.a],
-                    clip_rect: clip_arr,
-                },
+                    uv,
+                    [tint.r, tint.g, tint.b, tint.a],
+                    clip_arr,
+                ),
                 effective_boundary,
             );
         }

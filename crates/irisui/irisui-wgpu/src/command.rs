@@ -4,6 +4,7 @@
 //! Draw command stream for interleaved Z-ordered UI compositing and hardware scissor clipping.
 
 use crate::external_texture_pipeline::ExternalTextureQuadInstance;
+use crate::icon_pipeline::IconQuadInstance;
 use crate::quad::QuadInstance;
 use crate::texture_pipeline::TextureQuadInstance;
 use irisui_core::node::ExternalTextureId;
@@ -18,9 +19,14 @@ pub enum DrawCommand {
         /// Number of quads to draw in this batch.
         count: u32,
     },
-    /// Draw a textured quad (e.g. 3D engine viewport, image, or thumbnail).
+    /// Draw a textured quad from the `Texture2DArray` atlas (e.g. thumbnails, mipmapped sheets).
     DrawTexture {
         /// Index of the texture instance in the texture quad buffer.
+        instance_index: u32,
+    },
+    /// Draw a crisp physical-pixel-snapped UI icon from the `Texture2D` shelf atlas.
+    DrawIcon {
+        /// Index of the icon instance in the icon quad buffer.
         instance_index: u32,
     },
     /// Draw an externally owned 2D texture (e.g. 3D engine viewport render target).
@@ -61,14 +67,18 @@ pub struct DrawCommandList {
     pub commands: Vec<DrawCommand>,
     /// Flattened SDF quad instances.
     pub quads: Vec<QuadInstance>,
-    /// Flattened texture quad instances.
+    /// Flattened texture quad instances (`Texture2DArray`).
     pub texture_quads: Vec<TextureQuadInstance>,
+    /// Flattened crisp UI icon quad instances (`Texture2D` shelf atlas, physical pixels).
+    pub icon_quads: Vec<IconQuadInstance>,
     /// Flattened external texture quad instances.
     pub external_texture_quads: Vec<ExternalTextureQuadInstance>,
     /// Slices of instanced quads mapped to invalidation boundaries for partial GPU uploads.
     pub boundary_slices: Vec<(irisui_core::WidgetId, BoundarySlice)>,
     /// Slices of atlas texture quads mapped to invalidation boundaries for in-place patching.
     pub texture_boundary_slices: Vec<(irisui_core::WidgetId, BoundarySlice)>,
+    /// Slices of crisp icon quads mapped to invalidation boundaries for in-place patching.
+    pub icon_boundary_slices: Vec<(irisui_core::WidgetId, BoundarySlice)>,
     /// Slices of external texture quads mapped to invalidation boundaries for in-place patching.
     pub external_boundary_slices: Vec<(irisui_core::WidgetId, BoundarySlice)>,
 }
@@ -84,9 +94,11 @@ impl DrawCommandList {
         self.commands.clear();
         self.quads.clear();
         self.texture_quads.clear();
+        self.icon_quads.clear();
         self.external_texture_quads.clear();
         self.boundary_slices.clear();
         self.texture_boundary_slices.clear();
+        self.icon_boundary_slices.clear();
         self.external_boundary_slices.clear();
     }
 
@@ -187,6 +199,23 @@ impl DrawCommandList {
         Self::record_boundary_slice(&mut self.texture_boundary_slices, instance_index, boundary);
     }
 
+    /// Appends a crisp physical-pixel-snapped UI icon draw command (`Texture2D` shelf atlas).
+    pub fn push_icon_quad(&mut self, icon_quad: IconQuadInstance) {
+        self.push_icon_quad_with_boundary(icon_quad, None);
+    }
+
+    /// Appends a crisp UI icon draw command attributed to an invalidation boundary.
+    pub fn push_icon_quad_with_boundary(
+        &mut self,
+        icon_quad: IconQuadInstance,
+        boundary: Option<irisui_core::WidgetId>,
+    ) {
+        let instance_index = self.icon_quads.len() as u32;
+        self.icon_quads.push(icon_quad);
+        self.commands.push(DrawCommand::DrawIcon { instance_index });
+        Self::record_boundary_slice(&mut self.icon_boundary_slices, instance_index, boundary);
+    }
+
     /// Appends an external texture quad drawing command.
     pub fn push_external_texture_quad(
         &mut self,
@@ -232,6 +261,7 @@ impl DrawCommandList {
         self.commands.is_empty()
             && self.quads.is_empty()
             && self.texture_quads.is_empty()
+            && self.icon_quads.is_empty()
             && self.external_texture_quads.is_empty()
     }
 
@@ -248,10 +278,12 @@ impl DrawCommandList {
     pub fn append_drain(&mut self, other: &mut DrawCommandList) {
         let quad_offset = self.quads.len() as u32;
         let tex_offset = self.texture_quads.len() as u32;
+        let icon_offset = self.icon_quads.len() as u32;
         let ext_offset = self.external_texture_quads.len() as u32;
 
         self.quads.append(&mut other.quads);
         self.texture_quads.append(&mut other.texture_quads);
+        self.icon_quads.append(&mut other.icon_quads);
         self.external_texture_quads
             .append(&mut other.external_texture_quads);
 
@@ -266,6 +298,11 @@ impl DrawCommandList {
             tex_offset,
         );
         Self::rebase_slices_drain(
+            &mut self.icon_boundary_slices,
+            &mut other.icon_boundary_slices,
+            icon_offset,
+        );
+        Self::rebase_slices_drain(
             &mut self.external_boundary_slices,
             &mut other.external_boundary_slices,
             ext_offset,
@@ -275,6 +312,7 @@ impl DrawCommandList {
             match &mut cmd {
                 DrawCommand::DrawSdfQuads { start, .. } => *start += quad_offset,
                 DrawCommand::DrawTexture { instance_index } => *instance_index += tex_offset,
+                DrawCommand::DrawIcon { instance_index } => *instance_index += icon_offset,
                 DrawCommand::DrawExternalTexture { instance_index, .. } => {
                     *instance_index += ext_offset
                 }
@@ -332,12 +370,7 @@ mod tests {
         let initial_cap = scratch.quads.capacity();
         scratch.push_quad_with_boundary(QuadInstance::default(), Some(b1));
         scratch.push_texture_quad_with_boundary(
-            TextureQuadInstance {
-                rect: [0.0; 4],
-                uv_rect: [0.0; 4],
-                tint: [1.0; 4],
-                clip_rect: [0.0; 4],
-            },
+            TextureQuadInstance::new([0.0; 4], [0.0; 4], 0, [1.0; 4], [0.0; 4]),
             Some(b2),
         );
 

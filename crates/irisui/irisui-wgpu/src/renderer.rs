@@ -45,13 +45,20 @@ pub struct IrisRenderer {
     instance_count: u32,
     screen_size: [f32; 2],
     uniform_buffer_dirty: bool,
-    /// Dedicated texture quad pipeline for rendering images, icons, and embedded viewports.
+    /// Dedicated texture quad pipeline for rendering `Texture2DArray` thumbnails and sheets.
     pub texture_pipeline: crate::texture_pipeline::TextureQuadPipeline,
     texture_instance_buffer: Option<wgpu::Buffer>,
     texture_instance_capacity: usize,
     uploaded_texture_quads: Vec<crate::texture_pipeline::TextureQuadInstance>,
-    /// Active texture bind group used for textured quad draw commands.
+    /// Active `Texture2DArray` bind group used for thumbnail/sheet draw commands.
     pub texture_bind_group: Option<wgpu::BindGroup>,
+    /// Dedicated `Texture2D` shelf-atlas pipeline for crisp pixel-snapped UI icons.
+    pub icon_pipeline: crate::icon_pipeline::IconQuadPipeline,
+    icon_instance_buffer: Option<wgpu::Buffer>,
+    icon_instance_capacity: usize,
+    uploaded_icon_quads: Vec<crate::icon_pipeline::IconQuadInstance>,
+    /// Active `Texture2D` bind group for the crisp UI icon shelf atlas.
+    pub icon_bind_group: Option<wgpu::BindGroup>,
     /// Dedicated external texture pipeline for compositing host-owned 2D render targets.
     pub external_pipeline: crate::external_texture_pipeline::ExternalTexturePipeline,
     /// Persistent resource table managing external texture registrations and bind groups.
@@ -80,8 +87,23 @@ impl IrisRenderer {
     /// Unit quad index list (2 triangles = 6 indices).
     const UNIT_INDICES: &'static [u16] = &[0, 1, 2, 0, 2, 3];
 
-    /// Creates a new `IrisRenderer` instance for the given WGPU device and target surface format.
+    /// Creates a new `IrisRenderer` instance for the given WGPU device and target surface format,
+    /// defaulting the UI icon shelf pipeline to [`crate::icon_pipeline::IconAtlasFormat::LinearPremulF16`].
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        Self::new_with_icon_format(
+            device,
+            target_format,
+            crate::icon_pipeline::IconAtlasFormat::LinearPremulF16,
+        )
+    }
+
+    /// Creates a new `IrisRenderer` using an explicit [`crate::icon_pipeline::IconAtlasFormat`]
+    /// selected from the active GPU adapter's format capabilities.
+    pub fn new_with_icon_format(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        icon_format: crate::icon_pipeline::IconAtlasFormat,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Iris UI SDF Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/sdf_quad.wgsl").into()),
@@ -181,6 +203,8 @@ impl IrisRenderer {
 
         let texture_pipeline =
             crate::texture_pipeline::TextureQuadPipeline::new(device, target_format);
+        let icon_pipeline =
+            crate::icon_pipeline::IconQuadPipeline::new(device, target_format, icon_format);
 
         let external_pipeline =
             crate::external_texture_pipeline::ExternalTexturePipeline::new(device, target_format);
@@ -202,16 +226,38 @@ impl IrisRenderer {
             texture_instance_capacity: 0,
             uploaded_texture_quads: Vec::new(),
             texture_bind_group: None,
+            icon_pipeline,
+            icon_instance_buffer: None,
+            icon_instance_capacity: 0,
+            uploaded_icon_quads: Vec::new(),
+            icon_bind_group: None,
             external_pipeline,
             external_textures,
             layer_cache: crate::layer_cache::BoundaryLayerCache::new(),
         }
     }
 
-    /// Sets the active texture bind group to be used for textured quad draw commands.
+    /// Sets the active `Texture2DArray` bind group for thumbnail/sheet draw commands.
     #[inline]
     pub fn set_texture_bind_group(&mut self, bind_group: Option<wgpu::BindGroup>) {
         self.texture_bind_group = bind_group;
+    }
+
+    /// Sets the active `Texture2D` shelf-atlas bind group for crisp pixel-snapped UI icons.
+    #[inline]
+    pub fn set_icon_bind_group(&mut self, bind_group: Option<wgpu::BindGroup>) {
+        self.icon_bind_group = bind_group;
+    }
+
+    /// Updates the physical framebuffer dimensions used directly by [`Self::icon_pipeline`] NDC math.
+    #[inline]
+    pub fn update_icon_physical_screen_size(
+        &mut self,
+        queue: &wgpu::Queue,
+        physical_screen_size: [f32; 2],
+    ) {
+        self.icon_pipeline
+            .update_globals(queue, physical_screen_size);
     }
 
     /// Prepares buffers and uploads instance data to the GPU before rendering.
@@ -308,36 +354,24 @@ impl IrisRenderer {
         );
 
         self.texture_pipeline.update_globals(queue, screen_size);
-
-        if !command_list.texture_quads.is_empty() {
-            let needed_capacity = command_list.texture_quads.len();
-            let mut buffer_reallocated = false;
-            if self.texture_instance_capacity < needed_capacity {
-                let new_capacity = (needed_capacity * 2).max(16);
-                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Iris UI Instanced Texture Quad Buffer"),
-                    size: (new_capacity
-                        * std::mem::size_of::<crate::texture_pipeline::TextureQuadInstance>())
-                        as u64,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                self.texture_instance_buffer = Some(buffer);
-                self.texture_instance_capacity = new_capacity;
-                buffer_reallocated = true;
-            }
-
-            if let Some(ref buffer) = self.texture_instance_buffer
-                && (buffer_reallocated
-                    || self.uploaded_texture_quads.as_slice()
-                        != command_list.texture_quads.as_slice())
-            {
-                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&command_list.texture_quads));
-                self.uploaded_texture_quads.clear();
-                self.uploaded_texture_quads
-                    .extend_from_slice(&command_list.texture_quads);
-            }
-        }
+        upload_instanced_buffer(
+            device,
+            queue,
+            "Iris UI Instanced Texture Quad Buffer",
+            &command_list.texture_quads,
+            &mut self.texture_instance_buffer,
+            &mut self.texture_instance_capacity,
+            &mut self.uploaded_texture_quads,
+        );
+        upload_instanced_buffer(
+            device,
+            queue,
+            "Iris UI Instanced Icon Quad Buffer",
+            &command_list.icon_quads,
+            &mut self.icon_instance_buffer,
+            &mut self.icon_instance_capacity,
+            &mut self.uploaded_icon_quads,
+        );
 
         self.external_pipeline.prepare_instances(
             device,
@@ -375,6 +409,7 @@ impl IrisRenderer {
             None,
             Sdf,
             Texture,
+            Icon,
             ExternalTexture,
         }
 
@@ -431,8 +466,17 @@ impl IrisRenderer {
                     idx += 1;
                 }
                 crate::command::DrawCommand::DrawTexture { instance_index } => {
-                    let (end, next_idx) =
-                        consecutive_texture_batch_end(commands, idx + 1, instance_index + 1);
+                    let (end, next_idx) = consecutive_indexed_batch_end(
+                        commands,
+                        idx + 1,
+                        instance_index + 1,
+                        |cmd| match cmd {
+                            crate::command::DrawCommand::DrawTexture { instance_index } => {
+                                Some(instance_index)
+                            }
+                            _ => None,
+                        },
+                    );
                     idx = next_idx;
                     if mode != CommandListRenderMode::ExternalTexturesOnly
                         && let (Some(tex_buf), Some(tex_bg)) =
@@ -456,6 +500,43 @@ impl IrisRenderer {
                                 wgpu::IndexFormat::Uint16,
                             );
                             active_pipe = ActivePipeline::Texture;
+                        }
+                        render_pass.draw_indexed(0..6, 0, instance_index..end);
+                    }
+                }
+                crate::command::DrawCommand::DrawIcon { instance_index } => {
+                    let (end, next_idx) = consecutive_indexed_batch_end(
+                        commands,
+                        idx + 1,
+                        instance_index + 1,
+                        |cmd| match cmd {
+                            crate::command::DrawCommand::DrawIcon { instance_index } => {
+                                Some(instance_index)
+                            }
+                            _ => None,
+                        },
+                    );
+                    idx = next_idx;
+                    if mode != CommandListRenderMode::ExternalTexturesOnly
+                        && let (Some(icon_buf), Some(icon_bg)) =
+                            (&self.icon_instance_buffer, &self.icon_bind_group)
+                    {
+                        if active_pipe != ActivePipeline::Icon {
+                            render_pass.set_pipeline(self.icon_pipeline.pipeline());
+                            render_pass.set_bind_group(
+                                0,
+                                self.icon_pipeline.bind_group_globals(),
+                                &[],
+                            );
+                            render_pass.set_bind_group(1, icon_bg, &[]);
+                            render_pass
+                                .set_vertex_buffer(0, self.icon_pipeline.vertex_buffer().slice(..));
+                            render_pass.set_vertex_buffer(1, icon_buf.slice(..));
+                            render_pass.set_index_buffer(
+                                self.icon_pipeline.index_buffer().slice(..),
+                                wgpu::IndexFormat::Uint16,
+                            );
+                            active_pipe = ActivePipeline::Icon;
                         }
                         render_pass.draw_indexed(0..6, 0, instance_index..end);
                     }
@@ -550,18 +631,48 @@ pub fn compile_tree_for_frame(
     true
 }
 
+fn upload_instanced_buffer<T: bytemuck::Pod + PartialEq>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    items: &[T],
+    buffer_slot: &mut Option<wgpu::Buffer>,
+    capacity: &mut usize,
+    uploaded: &mut Vec<T>,
+) {
+    if items.is_empty() {
+        return;
+    }
+    let mut reallocated = false;
+    if *capacity < items.len() {
+        let new_capacity = (items.len() * 2).max(16);
+        *buffer_slot = Some(device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: (new_capacity * std::mem::size_of::<T>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+        *capacity = new_capacity;
+        reallocated = true;
+    }
+    if let Some(buffer) = buffer_slot.as_ref()
+        && (reallocated || uploaded.as_slice() != items)
+    {
+        queue.write_buffer(buffer, 0, bytemuck::cast_slice(items));
+        uploaded.clear();
+        uploaded.extend_from_slice(items);
+    }
+}
+
 #[inline]
-fn consecutive_texture_batch_end(
+fn consecutive_indexed_batch_end(
     commands: &[crate::command::DrawCommand],
     mut idx: usize,
     mut end: u32,
+    extract: impl Fn(crate::command::DrawCommand) -> Option<u32>,
 ) -> (u32, usize) {
     while idx < commands.len() {
-        if let crate::command::DrawCommand::DrawTexture {
-            instance_index: next_index,
-        } = commands[idx]
-            && next_index == end
-        {
+        if extract(commands[idx]) == Some(end) {
             end += 1;
             idx += 1;
         } else {
@@ -573,22 +684,33 @@ fn consecutive_texture_batch_end(
 
 #[cfg(test)]
 mod tests {
-    use super::{compile_tree_for_frame, consecutive_texture_batch_end};
+    use super::{compile_tree_for_frame, consecutive_indexed_batch_end};
     use crate::command::{DrawCommand, DrawCommandList};
     use crate::tree_compiler::TreeCompilerOptions;
     use irisui_core::{Color, DirtyFlags, Rect, Style, UiTree};
 
     #[test]
-    fn test_consecutive_texture_batch_end_coalesces_contiguous_runs() {
+    fn test_consecutive_batch_end_coalesces_texture_and_icon_runs() {
         let cmds = [
             DrawCommand::DrawTexture { instance_index: 0 },
             DrawCommand::DrawTexture { instance_index: 1 },
             DrawCommand::DrawTexture { instance_index: 2 },
             DrawCommand::DrawTexture { instance_index: 4 },
+            DrawCommand::DrawIcon { instance_index: 0 },
+            DrawCommand::DrawIcon { instance_index: 1 },
             DrawCommand::ResetScissor,
         ];
-        assert_eq!(consecutive_texture_batch_end(&cmds, 1, 1), (3, 3));
-        assert_eq!(consecutive_texture_batch_end(&cmds, 4, 5), (5, 4));
+        let tex_fn = |c| match c {
+            DrawCommand::DrawTexture { instance_index } => Some(instance_index),
+            _ => None,
+        };
+        let icon_fn = |c| match c {
+            DrawCommand::DrawIcon { instance_index } => Some(instance_index),
+            _ => None,
+        };
+        assert_eq!(consecutive_indexed_batch_end(&cmds, 1, 1, tex_fn), (3, 3));
+        assert_eq!(consecutive_indexed_batch_end(&cmds, 4, 5, tex_fn), (5, 4));
+        assert_eq!(consecutive_indexed_batch_end(&cmds, 5, 1, icon_fn), (2, 6));
     }
 
     #[test]

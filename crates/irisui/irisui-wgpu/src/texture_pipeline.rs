@@ -28,12 +28,61 @@ struct UnitVertex {
 pub struct TextureQuadInstance {
     /// Bounding rectangle in pixels `[x, y, width, height]`.
     pub rect: [f32; 4],
-    /// UV coordinate rectangle and layer index `[min_u, min_v, max_u, layer_index]`.
+    /// Full normalized UV coordinate rectangle `[u0, v0, u1, v1]`.
     pub uv_rect: [f32; 4],
     /// Color multiplier `[r, g, b, a]`.
     pub tint: [f32; 4],
     /// Scissor clipping rectangle `[min_x, min_y, max_x, max_y]`.
     pub clip_rect: [f32; 4],
+    /// Texture array layer index sampled from `Texture2DArray`.
+    pub layer: u32,
+    /// Padding keeping instance stride 16-byte aligned (80 bytes total).
+    pub _pad: [u32; 3],
+}
+
+impl TextureQuadInstance {
+    /// Constructs a [`TextureQuadInstance`] with full `[u0, v0, u1, v1]` UV coordinates and layer.
+    #[inline]
+    #[must_use]
+    pub const fn new(
+        rect: [f32; 4],
+        uv_rect: [f32; 4],
+        layer: u32,
+        tint: [f32; 4],
+        clip_rect: [f32; 4],
+    ) -> Self {
+        Self {
+            rect,
+            uv_rect,
+            tint,
+            clip_rect,
+            layer,
+            _pad: [0; 3],
+        }
+    }
+
+    /// Unpacks a legacy `[u0, v0, u1, layer_index]` descriptor into full UV bounds and `layer`.
+    #[inline]
+    #[must_use]
+    pub fn from_legacy_layer_uv(
+        rect: [f32; 4],
+        legacy_uv: [f32; 4],
+        tint: [f32; 4],
+        clip_rect: [f32; 4],
+    ) -> Self {
+        let layer = if legacy_uv[3].is_finite() && legacy_uv[3] >= 0.0 {
+            legacy_uv[3].round() as u32
+        } else {
+            0
+        };
+        Self::new(
+            rect,
+            [legacy_uv[0], legacy_uv[1], legacy_uv[2], legacy_uv[2]],
+            layer,
+            tint,
+            clip_rect,
+        )
+    }
 }
 
 /// Dedicated WGPU pipeline for rendering 2D textured rectangles and engine viewports.
@@ -184,9 +233,16 @@ impl TextureQuadPipeline {
                     offset: 48,
                     shader_location: 4,
                 },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Uint32,
+                    offset: 64,
+                    shader_location: 5,
+                },
             ],
         };
 
+        // TextureArrayAtlas stores straight-alpha Rgba8UnormSrgb thumbnails; keep ALPHA_BLENDING
+        // so transparent PNG asset previews do not glow at soft edges.
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Iris UI Texture Render Pipeline"),
             layout: Some(&pipeline_layout),
@@ -298,12 +354,12 @@ impl TextureQuadPipeline {
             None => [0.0, 0.0, 0.0, 0.0],
         };
 
-        let instance = TextureQuadInstance {
-            rect: [rect.x, rect.y, rect.width, rect.height],
+        let instance = TextureQuadInstance::from_legacy_layer_uv(
+            [rect.x, rect.y, rect.width, rect.height],
             uv_rect,
-            tint: [tint.r, tint.g, tint.b, tint.a],
-            clip_rect: clip_arr,
-        };
+            [tint.r, tint.g, tint.b, tint.a],
+            clip_arr,
+        );
 
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Iris UI Texture Instance Buffer"),

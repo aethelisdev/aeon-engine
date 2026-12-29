@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-// Iris UI GPU Textured Quad Shader
-// Renders 2D texture array views (editor icon layers, textures) inside UI bounds.
+// Iris UI GPU Textured Quad Shader (`Texture2DArray` asset thumbnails & mipmapped sheets)
+// Samples straight-alpha `Rgba8UnormSrgb` layers with `BlendState::ALPHA_BLENDING` so transparent
+// PNG asset previews never glow or bloom at soft edges. Crisp UI icons use `icon_quad.wgsl`.
 
 struct Uniforms {
     screen_size: vec2<f32>,
@@ -23,9 +24,10 @@ struct VertexInput {
 
 struct InstanceInput {
     @location(1) rect: vec4<f32>,        // [x, y, width, height]
-    @location(2) uv_rect: vec4<f32>,     // [min_u, min_v, max_u, layer_index]
+    @location(2) uv_rect: vec4<f32>,     // Full UV bounds [u0, v0, u1, v1]
     @location(3) tint: vec4<f32>,        // Tint RGBA
     @location(4) clip_rect: vec4<f32>,   // [min_x, min_y, max_x, max_y]
+    @location(5) layer: u32,             // Texture2DArray layer index
 };
 
 struct VertexOutput {
@@ -49,12 +51,11 @@ fn vs_main(
     let ndc_y = 1.0 - (pixel_pos.y / u_globals.screen_size.y) * 2.0;
 
     out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
-    let uv_max = vec2<f32>(instance.uv_rect.z, instance.uv_rect.z);
-    out.uv = mix(instance.uv_rect.xy, uv_max, vertex.position);
+    out.uv = mix(instance.uv_rect.xy, instance.uv_rect.zw, vertex.position);
     out.tint = instance.tint;
     out.screen_pos = pixel_pos;
     out.clip_bounds = instance.clip_rect;
-    out.layer_index = u32(round(instance.uv_rect.w));
+    out.layer_index = instance.layer;
 
     return out;
 }

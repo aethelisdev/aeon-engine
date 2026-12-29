@@ -11,9 +11,11 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod color_space;
 pub mod command;
 pub mod external_texture_pipeline;
 pub mod external_textures;
+pub mod icon_pipeline;
 pub mod layer_cache;
 pub mod quad;
 pub mod renderer;
@@ -30,6 +32,7 @@ mod tree_compiler_patch;
 pub use command::{BoundarySlice, DrawCommand, DrawCommandList};
 pub use external_texture_pipeline::{ExternalTexturePipeline, ExternalTextureQuadInstance};
 pub use external_textures::ExternalTextures;
+pub use icon_pipeline::{IconAtlasFormat, IconQuadInstance, IconQuadPipeline};
 pub use layer_cache::{BoundaryLayerCache, InstanceBufferTarget};
 pub use quad::QuadInstance;
 pub use renderer::{
@@ -57,14 +60,14 @@ pub use tree_compiler_patch::{
 pub mod prelude {
     pub use crate::{
         BoundarySlice, CommandListRenderMode, CustomDrawCallback, DrawCommand, DrawCommandList,
-        ExternalTexturePipeline, ExternalTextureQuadInstance, ExternalTextures,
-        InstanceBufferTarget, IrisRenderer, IrisSurfaceFrameFlags, IrisSurfaceHost,
-        IrisSurfaceRenderParams, IrisTreePrepareParams, QuadInstance, ScissorStack,
-        StaticUiSurfaceCache, SurfaceCacheFrameAction, SurfaceCacheState, SurfaceRefreshMode,
-        TextureArrayAtlas, TextureQuadInstance, TextureQuadPipeline, TreeCompilerOptions,
-        TreeCompilerScratch, compile_tree_draw_commands, compile_tree_draw_commands_into,
-        compile_tree_draw_commands_with_scratch, compile_tree_for_frame,
-        patch_dirty_boundaries_with_scratch,
+        ExternalTexturePipeline, ExternalTextureQuadInstance, ExternalTextures, IconAtlasFormat,
+        IconQuadInstance, IconQuadPipeline, InstanceBufferTarget, IrisRenderer,
+        IrisSurfaceFrameFlags, IrisSurfaceHost, IrisSurfaceRenderParams, IrisTreePrepareParams,
+        QuadInstance, ScissorStack, StaticUiSurfaceCache, SurfaceCacheFrameAction,
+        SurfaceCacheState, SurfaceRefreshMode, TextureArrayAtlas, TextureQuadInstance,
+        TextureQuadPipeline, TreeCompilerOptions, TreeCompilerScratch, compile_tree_draw_commands,
+        compile_tree_draw_commands_into, compile_tree_draw_commands_with_scratch,
+        compile_tree_for_frame, patch_dirty_boundaries_with_scratch,
     };
 }
 
@@ -96,12 +99,13 @@ mod tests {
         assert!(list.commands.is_empty());
         assert!(list.texture_quads.is_empty());
 
-        let tq = TextureQuadInstance {
-            rect: [10.0, 10.0, 24.0, 24.0],
-            uv_rect: [0.0, 0.0, 0.25, 1.0],
-            tint: [1.0, 1.0, 1.0, 1.0],
-            clip_rect: [0.0, 0.0, 0.0, 0.0],
-        };
+        let tq = TextureQuadInstance::new(
+            [10.0, 10.0, 24.0, 24.0],
+            [0.0, 0.0, 1.0, 1.0],
+            1,
+            [1.0, 1.0, 1.0, 1.0],
+            [0.0, 0.0, 0.0, 0.0],
+        );
         list.push_texture_quad(tq);
 
         assert_eq!(list.texture_quads.len(), 1);
