@@ -8,6 +8,7 @@
 //! `container_tagged_popup_toggle`, `scoped_popup_anchored_auto`, `dropdown_item_autoclose`,
 //! and `UiTree` collapsible state) with zero intermediate `let` bindings and shallow nesting.
 
+use crate::ui::iris_bridge::icons::{ICON_MORE_VERT, ICON_TRASH};
 use irisui::prelude::*;
 
 /// Semantic XOR salt deriving per-component collapse toggle tags.
@@ -233,17 +234,15 @@ fn draw_menu_trigger(scope: &mut UiScope<'_>, desc: SectionDesc<'_>) {
         section_menu_tag(desc.component_name),
         section_menu_tag(desc.component_name),
         |btn, active| {
-            btn.label_styled_passive(
+            btn.icon_named(
                 "SectionMenuDots",
-                "⋮",
-                12.0,
+                ICON_MORE_VERT,
                 if active {
                     btn.theme().accent
                 } else {
                     btn.theme().text_muted
                 },
-                TextAlign::Center,
-                Style::new().width(14.0).height(16.0),
+                12.0,
             );
         },
     );
@@ -267,9 +266,9 @@ fn render_section_menu_items(menu: &mut UiScope<'_>, desc: SectionDesc<'_>) -> b
         );
     });
     menu.when(desc.removable, |m| {
-        m.dropdown_item_autoclose(
-            UiScope::action_tag(desc.component_name),
-            "🗑",
+        m.dropdown_item_autoclose_ui_icon(
+            UiTag::new(UiScope::action_tag(desc.component_name)),
+            Some(UiIcon::Atlas(ICON_TRASH)),
             "Remove Component",
             None,
             true,

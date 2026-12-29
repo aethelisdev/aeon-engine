@@ -8,7 +8,7 @@
 
 use crate::ui::iris_bridge::icons::{
     ICON_AUDIO, ICON_CAMERA, ICON_CUBE, ICON_EYE_OPEN, ICON_FOLDER, ICON_GEAR, ICON_LIGHT,
-    ICON_ROTATE, ICON_SPARKLE, ICON_WIREFRAME,
+    ICON_ROTATE, ICON_SPARKLE, ICON_STATS, ICON_UI_PANEL, ICON_USER, ICON_WIREFRAME,
 };
 pub use ae_scene::{BUILTIN_COMPONENTS, BuiltinComponentSpec, find_builtin_component};
 use irisui::widgets::cascading_menu::CascadingMenuIcon;
@@ -30,7 +30,7 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"CharacterController2D" => CascadingMenuIcon::Text("🏃"),
         b"CharacterController" => CascadingMenuIcon::Text("🚶"),
         b"CharacterAction" => CascadingMenuIcon::Text("💨"),
-        b"PlayerTag" => CascadingMenuIcon::Text("👤"),
+        b"PlayerTag" => CascadingMenuIcon::Texture(ICON_USER),
         b"Velocity" => CascadingMenuIcon::Text("⚡"),
         b"Rotator" => CascadingMenuIcon::Texture(ICON_ROTATE),
         b"MovingPlatform" => CascadingMenuIcon::Text("🚡"),
@@ -50,9 +50,9 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"AudioSource" => CascadingMenuIcon::Texture(ICON_AUDIO),
         b"AudioListener" => CascadingMenuIcon::Text("👂"),
         b"UiElement" => CascadingMenuIcon::Text("📐"),
-        b"UiPanel" => CascadingMenuIcon::Text("🔲"),
+        b"UiPanel" => CascadingMenuIcon::Texture(ICON_UI_PANEL),
         b"UiText" => CascadingMenuIcon::Text("🔤"),
-        b"UiProgressBar" => CascadingMenuIcon::Text("📊"),
+        b"UiProgressBar" => CascadingMenuIcon::Texture(ICON_STATS),
         b"UiButton" => CascadingMenuIcon::Text("🔘"),
         b"UiImage" => CascadingMenuIcon::Text("🖼️"),
         b"UiSlider" => CascadingMenuIcon::Text("🎚️"),

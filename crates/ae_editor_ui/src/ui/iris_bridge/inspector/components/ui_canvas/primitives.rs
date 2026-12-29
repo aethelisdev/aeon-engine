@@ -177,9 +177,10 @@ pub fn draw_ui_progress_bar_card(
             "UiProgressBarCard",
             "UiProgressBar",
             "UI Progress Bar",
-            "📊",
+            "",
             Color::rgba(0.20, 0.85, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_STATS),
         action_bus,
         |card, pb| {
             fields::prop_f32(card, "Min", &mut pb.min, -100_000.0..=100_000.0, 1.0);

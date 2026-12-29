@@ -76,9 +76,10 @@ pub fn draw_lod_group_card(
             "LodGroupCard",
             "LodGroup",
             "LOD Group",
-            "📊",
+            "",
             Color::rgba(0.20, 0.85, 0.65, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_STATS),
         action_bus,
         draw_lod_group_body,
     );
