@@ -378,18 +378,9 @@ impl ApplicationHandler for EditorAppRunner {
 }
 
 fn build_event_loop() -> Result<EventLoop<()>, winit::error::EventLoopError> {
-    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
-    {
-        use winit::platform::x11::EventLoopBuilderExtX11;
-        EventLoop::builder()
-            .with_x11()
-            .build()
-            .or_else(|_| EventLoop::new())
-    }
-    #[cfg(not(all(unix, not(target_os = "macos"), not(target_os = "android"))))]
-    {
-        EventLoop::new()
-    }
+    // Use winit's default platform selection so Wayland sessions run natively instead of XWayland,
+    // while pure X11 sessions continue to select X11 automatically.
+    EventLoop::new()
 }
 
 fn main() {
