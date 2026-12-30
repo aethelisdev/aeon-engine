@@ -10,6 +10,7 @@
 pub mod billboard;
 pub mod debug_shapes;
 pub mod gizmo_2d;
+pub mod line_edit;
 pub mod physics_2d_handles;
 pub mod scene_view;
 pub mod transform_gizmo;
@@ -20,6 +21,10 @@ pub use debug_shapes::{
     DebugShapes2D, RootMotionTrailPoint, RootMotionWarpGizmoMarker, build_convex_hull_wireframe,
 };
 pub use gizmo_2d::{ActiveAxis2D, Gizmo2D, Gizmo2DDelta, Gizmo2DScreenMetrics};
+pub use line_edit::{
+    LineEditMode, LineEditTool, LineHandle, LineOverlayParams, build_line_edit_overlay,
+    build_line_selection_outline,
+};
 pub use physics_2d_handles::{Physics2DGizmoTool, Physics2DHandle, Physics2DHandleKind};
 pub use scene_view::{SceneNavigationGizmo, SceneViewSnap};
 pub use transform_gizmo::{
