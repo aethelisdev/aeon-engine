@@ -359,4 +359,70 @@ fn test_regression_audit_fixes_picking_ortho_snap_closed_delete_and_2d_sorting()
     };
     crate::interactions::selection::try_select_entity(&mut ed3, &mut w3d, None, &inp, &seg_ray);
     assert_eq!(ed3.selected_entities, vec![far_line]);
+
+    // 7. raycast_surface_point uses Collider::Box bounds even when BoundingBox is absent.
+    let mut w_surf = World::new();
+    let _wide_floor = w_surf.spawn((
+        Position::new(0.0, -2.0, 0.0),
+        ae_plugin_api::Collider {
+            shape: ae_plugin_api::ColliderShape::Box {
+                half_extents: [10.0, 0.5, 10.0],
+            },
+            ..Default::default()
+        },
+    ));
+    let far_down_ray = Ray {
+        origin: Point3::new(6.0, 5.0, 0.0),
+        direction: Vector3::new(0.0, -1.0, 0.0),
+        max_dist: 50.0,
+    };
+    let hit_wide = raycast_surface_point(&w_surf, &far_down_ray, None).expect("hits wide collider");
+    assert!((hit_wide[1] - (-1.5)).abs() < 1e-4);
+
+    // 8. ScreenPixels width_multiplier does not inflate world pick radius.
+    let mut w_px = World::new();
+    let _px_line = w_px.spawn((LineRenderer {
+        space: LineSpace::World,
+        width_mode: ae_plugin_api::LineWidthMode::ScreenPixels,
+        width_multiplier: 20.0,
+        points: vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0]],
+        ..Default::default()
+    },));
+    let offset_ray = Ray {
+        origin: Point3::new(2.0, 5.0, 5.0),
+        direction: Vector3::new(0.0, 0.0, -1.0),
+        max_dist: 50.0,
+    };
+    assert!(pick_line_entity(&w_px, &offset_ray, 0.2).is_none());
+
+    // 9. Combined SpriteRenderer + foreground LineRenderer on same entity picks LineRenderer rank.
+    let mut w_combo = World::new();
+    let combo_ent = w_combo.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        SpriteRenderer::default()
+            .with_size(4.0, 4.0)
+            .with_sorting(0, 0),
+        LineRenderer {
+            space: LineSpace::World,
+            sorting_layer: 5,
+            order_in_layer: 1,
+            points: vec![[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            ..Default::default()
+        },
+    ));
+    let _fg_mid_sprite = w_combo.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        SpriteRenderer::default()
+            .with_size(4.0, 4.0)
+            .with_sorting(2, 0),
+    ));
+    assert_eq!(
+        crate::interactions::selection_2d::pick_entity_2d(
+            &cam,
+            &w_combo,
+            (800, 800),
+            (400.0, 400.0)
+        ),
+        Some(combo_ent)
+    );
 }

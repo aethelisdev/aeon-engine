@@ -293,38 +293,7 @@ pub fn try_select_entity(
             }
             let gt_valid = gt.filter(|_| dirty.is_none());
             let model = ae_transform::resolve_world_matrix(gt_valid, pos, rot, scale);
-            let (min, max) = if let Some(b) = bbox {
-                (b.min, b.max)
-            } else if let Some(shape) = shape_opt {
-                match shape {
-                    ae_plugin_api::Shape::Capsule => ([-0.35, -0.5, -0.35], [0.35, 0.5, 0.35]),
-                    ae_plugin_api::Shape::Torus => ([-0.5, -0.15, -0.5], [0.5, 0.15, 0.5]),
-                    _ => ([-0.5; 3], [0.5; 3]),
-                }
-            } else if let Some(col) = col_opt {
-                match col.shape {
-                    ae_plugin_api::ColliderShape::Box { half_extents } => (
-                        [-half_extents[0], -half_extents[1], -half_extents[2]],
-                        [half_extents[0], half_extents[1], half_extents[2]],
-                    ),
-                    ae_plugin_api::ColliderShape::Sphere { radius } => {
-                        ([-radius, -radius, -radius], [radius, radius, radius])
-                    }
-                    ae_plugin_api::ColliderShape::Capsule {
-                        half_height,
-                        radius,
-                        center_y,
-                    } => (
-                        [-radius, -half_height - radius + center_y, -radius],
-                        [radius, half_height + radius + center_y, radius],
-                    ),
-                    _ => ([-0.5; 3], [0.5; 3]),
-                }
-            } else if let Some(col2d) = col2d_opt {
-                collider_2d_local_bounds(col2d)
-            } else {
-                ([-0.5; 3], [0.5; 3])
-            };
+            let (min, max) = entity_local_bounds(bbox, shape_opt, col_opt, col2d_opt);
 
             if let Some(t_world) = intersect_model_aabb(ray, model, min, max)
                 && t_world < closest_dist
@@ -363,6 +332,48 @@ pub fn try_select_entity(
     }
 
     apply_entity_selection(editor, input, selected);
+}
+
+/// Computes local-space axis-aligned bounds from `BoundingBox`, `Shape`, `Collider`, or
+/// `Collider2D` components without allocating.
+pub(crate) fn entity_local_bounds(
+    bbox: Option<&ae_plugin_api::BoundingBox>,
+    shape_opt: Option<&ae_plugin_api::Shape>,
+    col_opt: Option<&ae_plugin_api::Collider>,
+    col2d_opt: Option<&ae_plugin_api::Collider2D>,
+) -> ([f32; 3], [f32; 3]) {
+    if let Some(b) = bbox {
+        (b.min, b.max)
+    } else if let Some(shape) = shape_opt {
+        match shape {
+            ae_plugin_api::Shape::Capsule => ([-0.35, -0.5, -0.35], [0.35, 0.5, 0.35]),
+            ae_plugin_api::Shape::Torus => ([-0.5, -0.15, -0.5], [0.5, 0.15, 0.5]),
+            _ => ([-0.5; 3], [0.5; 3]),
+        }
+    } else if let Some(col) = col_opt {
+        match col.shape {
+            ae_plugin_api::ColliderShape::Box { half_extents } => (
+                [-half_extents[0], -half_extents[1], -half_extents[2]],
+                [half_extents[0], half_extents[1], half_extents[2]],
+            ),
+            ae_plugin_api::ColliderShape::Sphere { radius } => {
+                ([-radius, -radius, -radius], [radius, radius, radius])
+            }
+            ae_plugin_api::ColliderShape::Capsule {
+                half_height,
+                radius,
+                center_y,
+            } => (
+                [-radius, -half_height - radius + center_y, -radius],
+                [radius, half_height + radius + center_y, radius],
+            ),
+            _ => ([-0.5; 3], [0.5; 3]),
+        }
+    } else if let Some(col2d) = col2d_opt {
+        collider_2d_local_bounds(col2d)
+    } else {
+        ([-0.5; 3], [0.5; 3])
+    }
 }
 
 /// Parameters for processing left-click release events in the viewport.

@@ -86,7 +86,12 @@ pub fn raycast_surface_point(
             continue;
         }
         let model = ae_transform::resolve_world_matrix(gt_valid, pos, rot, scale);
-        let (min, max) = bbox.map_or(([-0.5; 3], [0.5; 3]), |b| (b.min, b.max));
+        let (min, max) = crate::interactions::selection::entity_local_bounds(
+            bbox,
+            world.get_copied::<Shape>(ent).ok().as_ref(),
+            world.get_copied::<Collider>(ent).ok().as_ref(),
+            world.get_cloned::<Collider2D>(ent).ok().as_ref(),
+        );
         if let Some(t) = intersect_model_aabb(ray, model, min, max)
             && best_t.is_none_or(|cur| t < cur)
         {

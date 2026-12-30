@@ -302,19 +302,22 @@ pub fn pick_entity_2d(
         let candidate_rank = if let Some(sprite) = sprite_opt
             && let Some(raw_size) = is_sprite_pickable(sprite, scale_opt, gt_valid.is_some())
         {
-            let draw_seq = sprite_draw_seq;
+            let sprite_seq = sprite_draw_seq;
             sprite_draw_seq += 1;
-            let hit = world_to_entity_local_xy(&model, world_xy).is_some_and(|[lx, ly]| {
+            let sprite_hit = world_to_entity_local_xy(&model, world_xy).is_some_and(|[lx, ly]| {
                 lx.abs() <= 0.5 * raw_size[0] && ly.abs() <= 0.5 * raw_size[1]
             });
-            if hit {
-                Some(HitRank2D::Sprite {
-                    sort_key: SpriteSortKey::from_sprite(sprite).0,
-                    draw_seq,
-                })
-            } else if let Some(line) = line_opt
+            let sprite_rank = sprite_hit.then(|| HitRank2D::Sprite {
+                sort_key: SpriteSortKey::from_sprite(sprite).0,
+                draw_seq: sprite_seq,
+            });
+            let line_rank = if let Some(line) = line_opt
+                && line.enabled
+                && line.points.len() >= 2
                 && hit_test_line_2d(world, ent, line, world_xy, marker_radius, &mut line_scratch)
             {
+                let line_seq = sprite_draw_seq;
+                sprite_draw_seq += 1;
                 Some(HitRank2D::Sprite {
                     sort_key: SpriteSortKey::from_layer_order_texture(
                         line.sorting_layer,
@@ -322,16 +325,23 @@ pub fn pick_entity_2d(
                         0,
                     )
                     .0,
-                    draw_seq,
+                    draw_seq: line_seq,
                 })
-            } else if let Some(col2d) = col2d_opt
-                && hit_test_collider_2d(&model, col2d, world_xy)
-            {
-                Some(HitRank2D::ColliderOnly { query_seq })
             } else {
                 None
+            };
+            match (sprite_rank, line_rank) {
+                (Some(s), Some(l)) => Some(if is_candidate_in_front(l, s) { l } else { s }),
+                (Some(s), None) => Some(s),
+                (None, Some(l)) => Some(l),
+                (None, None) => col2d_opt
+                    .filter(|c| hit_test_collider_2d(&model, c, world_xy))
+                    .map(|_| HitRank2D::ColliderOnly { query_seq }),
             }
-        } else if let Some(line) = line_opt {
+        } else if let Some(line) = line_opt
+            && line.enabled
+            && line.points.len() >= 2
+        {
             let draw_seq = sprite_draw_seq;
             sprite_draw_seq += 1;
             if hit_test_line_2d(world, ent, line, world_xy, marker_radius, &mut line_scratch) {

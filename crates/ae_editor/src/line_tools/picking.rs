@@ -23,7 +23,8 @@ fn vec3_finite(v: [f32; 3]) -> bool {
 /// Resolves an entity's world matrix while ignoring stale `GlobalTransform` when `TransformDirty`
 /// is present.
 #[inline]
-pub(crate) fn resolve_fresh_world_matrix(world: &World, entity: Entity) -> Matrix4<f32> {
+#[must_use]
+pub fn resolve_fresh_world_matrix(world: &World, entity: Entity) -> Matrix4<f32> {
     let dirty = world.has::<TransformDirty>(entity);
     let gt = (!dirty)
         .then(|| world.get_copied::<GlobalTransform>(entity).ok())
@@ -127,6 +128,9 @@ pub(crate) fn line_effective_pick_radius(
     line: &LineRenderer,
     base_radius: f32,
 ) -> f32 {
+    if line.width_mode == ae_plugin_api::LineWidthMode::ScreenPixels {
+        return base_radius;
+    }
     let scale_factor = if line.space == LineSpace::Local && line.scale_width_with_transform {
         world
             .get_copied::<Scale>(entity)

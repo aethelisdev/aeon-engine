@@ -18,7 +18,7 @@ pub use editing::{
 };
 pub use picking::{
     pick_line_entity, pick_line_point, project_point_to_screen, ray_segment_distance,
-    select_points_in_screen_box, unproject_screen_to_world, world_points_for_line,
-    world_points_into,
+    resolve_fresh_world_matrix, select_points_in_screen_box, unproject_screen_to_world,
+    world_points_for_line, world_points_into,
 };
 pub use simplify::{apply_simplify_with_undo, compute_simplify_removed_indices};
