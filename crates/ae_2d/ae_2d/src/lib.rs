@@ -51,9 +51,10 @@ pub use ae_2d_skeleton::{
     TwoBoneIk2D,
 };
 pub use overlay::{
-    Grid2DOverlay, Interleaved2DItem, Interleaved2DKind, Prepare2DFrameParams, Sprite2DOverlay,
-    Sprite2DSystem, build_interleaved_2d_queue, collect_world_lines_2d,
-    collect_world_skinned_meshes, collect_world_sprites, configure_2d_camera,
+    Grid2DOverlay, Interleaved2DItem, Interleaved2DKind, Line2DStaticCache, Prepare2DFrameParams,
+    Sprite2DOverlay, Sprite2DSystem, build_interleaved_2d_queue, collect_world_lines_2d,
+    collect_world_lines_2d_cached, collect_world_skinned_meshes, collect_world_sprites,
+    configure_2d_camera,
 };
 
 /// Convenient common imports for 2D development with Aeon Engine.
