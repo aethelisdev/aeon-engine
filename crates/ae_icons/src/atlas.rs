@@ -14,7 +14,7 @@ pub const EDITOR_ATLAS_TILE_SIZE: u32 = 64;
 /// Total static + dynamic array capacity reserved on the editor thumbnail GPU texture array.
 pub const EDITOR_ATLAS_LAYERS: u32 = 256;
 
-/// Number of static SVG icon slots (`0..64`) routed to the `Texture2D` SVG shelf atlas.
+/// Legacy static icon count constant; runtime SVG slots span `0..FIRST_THUMBNAIL_LAYER` (`0..160`).
 pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 64;
 
 /// Numeric slot index carrying the primary Aeon brand mark (`aeon_logo.svg`).

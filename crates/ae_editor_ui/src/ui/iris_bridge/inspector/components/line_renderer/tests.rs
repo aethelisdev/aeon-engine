@@ -105,7 +105,62 @@ fn test_line_renderer_card_skips_absent_and_renders_editors_and_conditional_fiel
         tree.iter()
             .any(|(_, n)| n.texture_uv == Some(ICON_LINE_RENDERER))
     );
+    assert!(texts.iter().any(|t| t == "P0"));
+    assert!(texts.iter().any(|t| t == "P1"));
     assert!(bus.is_empty());
+}
+
+#[test]
+fn test_line_renderer_preserves_single_probe_slots_and_stop_hdr_alpha_fields() {
+    use super::mapping;
+    use ae_plugin_api::{AssetHandle, EntityGuid, LineReflectionProbeMode};
+
+    let guid = EntityGuid(0xDEAD_BEEF_1234_5678);
+    assert_eq!(
+        mapping::probe_to_idx(&LineReflectionProbeMode::Single(guid)),
+        2
+    );
+    assert_eq!(
+        mapping::idx_to_probe_preserving(2, LineReflectionProbeMode::Single(guid)),
+        LineReflectionProbeMode::Single(guid)
+    );
+
+    let mut world = World::new();
+    let ent = world.spawn((LineRenderer {
+        texture: Some(AssetHandle::default()),
+        custom_shader: Some(AssetHandle::default()),
+        material_source: Some(guid),
+        reflection_probe_mode: LineReflectionProbeMode::Single(guid),
+        ..Default::default()
+    },));
+    let mut bus = ActionBus::<EngineUiAction>::new();
+    let mut state = LineRendererEditorState::default();
+    state.gradient_state.selected_stop = Some(0);
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let foldout_salt = 0x464F_4C44_4F55_5400_u64;
+    tree.event_state.frame_clicked_tag = Some(UiScope::action_tag("line_tex_sort") ^ foldout_salt);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        draw_line_renderer_card_with_state(&mut scope, &world, ent, &mut state, &mut bus);
+    }
+    tree.event_state.frame_clicked_tag =
+        Some(UiScope::action_tag("line_depth_mask") ^ foldout_salt);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        draw_line_renderer_card_with_state(&mut scope, &world, ent, &mut state, &mut bus);
+    }
+    let texts = collect_node_texts(&tree);
+    assert!(texts.iter().any(|t| t == "Stop Color"));
+    assert!(texts.iter().any(|t| t == "Stop HDR"));
+    assert!(texts.iter().any(|t| t == "Stop Alpha"));
+    assert!(texts.iter().any(|t| t == "Texture"));
+    assert!(texts.iter().any(|t| t == "Custom Shader"));
+    assert!(texts.iter().any(|t| t == "Mat Source"));
+    let expected_slot = format!("Asset #{}", AssetHandle::default().as_ffi_u32());
+    assert!(texts.iter().any(|t| t == &expected_slot));
+    assert!(texts.iter().any(|t| t == "12345678"));
 }
 
 #[test]
@@ -120,6 +175,14 @@ fn test_line_renderer_bake_button_emits_line_ui_action() {
 
     let mut tree = UiTree::new();
     let root = tree.create_root().expect("root");
+    let foldout_salt = 0x464F_4C44_4F55_5400_u64;
+    tree.event_state.frame_clicked_tag = Some(UiScope::action_tag("line_tex_sort") ^ foldout_salt);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        draw_line_renderer_card_with_state(&mut scope, &world, ent, &mut state, &mut bus);
+    }
+    tree.event_state.frame_clicked_tag =
+        Some(UiScope::action_tag("line_depth_mask") ^ foldout_salt);
     {
         let mut scope = UiScope::new(&mut tree, root);
         draw_line_renderer_card_with_state(&mut scope, &world, ent, &mut state, &mut bus);

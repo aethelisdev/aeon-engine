@@ -7,9 +7,10 @@
 //! space helper decomposition). All mutations emit deferred undo/redo intents onto `action_bus`.
 
 use ae_plugin_api::{
-    LineAlignment, LineCapStyle, LineCornerStyle, LineRenderMode, LineRenderer, LineSubdivision,
-    LineTextureMode,
+    EntityGuid, LineAlignment, LineCapStyle, LineCornerStyle, LineReflectionProbeMode,
+    LineRenderMode, LineRenderer, LineSubdivision, LineTextureMode,
 };
+use irisui::core::StackString;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
@@ -171,7 +172,71 @@ fn draw_u8_field(
     );
 }
 
+fn draw_slot_row<T: Copy>(
+    scope: &mut UiScope<'_>,
+    label: &str,
+    clear_tag: &'static str,
+    slot: &mut Option<T>,
+    fmt_fn: fn(T) -> StackString<32>,
+) {
+    scope.property_row_styled(label, Some(105.0), |col| {
+        col.row_with()
+            .gap(4.0)
+            .align_items(AlignItems::Center)
+            .show(|row| draw_slot_row_inner(row, clear_tag, slot, fmt_fn));
+    });
+}
+
+fn draw_slot_row_inner<T: Copy>(
+    row: &mut UiScope<'_>,
+    clear_tag: &'static str,
+    slot: &mut Option<T>,
+    fmt_fn: fn(T) -> StackString<32>,
+) {
+    row.label_styled_passive(
+        "LineSlotValue",
+        slot.map_or_else(|| StackString::from_args(format_args!("None")), fmt_fn)
+            .as_str(),
+        10.5,
+        row.theme().text_muted,
+        TextAlign::Left,
+        Style::new().height(18.0),
+    );
+    row.when(slot.is_some(), |r| {
+        r.button(clear_tag).on_click(|| *slot = None);
+    });
+}
+
+fn fmt_asset_handle(h: ae_plugin_api::AssetHandle) -> StackString<32> {
+    StackString::from_args(format_args!("Asset #{}", h.as_ffi_u32()))
+}
+
+fn fmt_entity_guid(g: EntityGuid) -> StackString<32> {
+    StackString::from_args(format_args!("{:08x}", (g.0 & 0xFFFF_FFFF) as u32))
+}
+
 fn draw_texture_and_sorting(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+    draw_slot_row(
+        scope,
+        "Texture",
+        "Clear##line_clr_tex",
+        &mut line.texture,
+        fmt_asset_handle,
+    );
+    draw_slot_row(
+        scope,
+        "Custom Shader",
+        "Clear##line_clr_shd",
+        &mut line.custom_shader,
+        fmt_asset_handle,
+    );
+    draw_slot_row(
+        scope,
+        "Mat Source",
+        "Clear##line_clr_mat",
+        &mut line.material_source,
+        fmt_entity_guid,
+    );
     fields::prop_bool(scope, "Tex Premul", &mut line.texture_is_premultiplied);
     fields::prop_vec2(
         scope,
@@ -247,14 +312,45 @@ fn draw_depth_and_mask_fields(scope: &mut UiScope<'_>, line: &mut LineRenderer) 
         &mut line.mask_interaction,
         mapping::idx_to_mask,
     );
+    draw_probe_mode_combo(
+        scope,
+        line.reflection_probe_mode,
+        &mut line.reflection_probe_mode,
+    );
+    draw_probe_guid_readout(scope, line.reflection_probe_mode);
+}
+
+fn draw_probe_mode_combo(
+    scope: &mut UiScope<'_>,
+    previous: LineReflectionProbeMode,
+    target: &mut LineReflectionProbeMode,
+) {
     fields::prop_combobox(
         scope,
         "Probe Mode",
-        mapping::probe_to_idx(&line.reflection_probe_mode),
+        mapping::probe_to_idx(&previous),
         &mapping::PROBE_LABELS,
-        &mut line.reflection_probe_mode,
-        mapping::idx_to_probe,
+        target,
+        |idx| mapping::idx_to_probe_preserving(idx, previous),
     );
+}
+
+fn draw_probe_guid_readout(scope: &mut UiScope<'_>, mode: LineReflectionProbeMode) {
+    match mode {
+        LineReflectionProbeMode::Single(guid) => {
+            scope.property_row_styled("Probe GUID", Some(105.0), |col| {
+                col.label_styled_passive(
+                    "LineProbeGuid",
+                    fmt_entity_guid(guid).as_str(),
+                    10.5,
+                    col.theme().text_muted,
+                    TextAlign::Left,
+                    Style::new().height(18.0),
+                );
+            });
+        }
+        LineReflectionProbeMode::Off | LineReflectionProbeMode::BlendProbes => {}
+    }
 }
 
 fn draw_bake_actions(
@@ -266,17 +362,23 @@ fn draw_bake_actions(
         .row_with()
         .gap(6.0)
         .align_items(AlignItems::Center)
-        .show(|row| {
-            row.button("Bake to Model##line_bake_model").on_click(|| {
-                action_bus.emit(EngineUiAction::Line(LineUiAction::BakeToModel(entity)));
-            });
-            row.button("Bake Collider2D##line_bake_col2d").on_click(|| {
-                action_bus.emit(EngineUiAction::Line(LineUiAction::BakeToCollider2D {
-                    entity,
-                    tolerance: DEFAULT_BAKE_COLLIDER_TOLERANCE,
-                }));
-            });
-        });
+        .show(|row| draw_bake_buttons(row, entity, action_bus));
+}
+
+fn draw_bake_buttons(
+    row: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    row.button("Bake to Model##line_bake_model").on_click(|| {
+        action_bus.emit(EngineUiAction::Line(LineUiAction::BakeToModel(entity)));
+    });
+    row.button("Bake Collider2D##line_bake_col2d").on_click(|| {
+        action_bus.emit(EngineUiAction::Line(LineUiAction::BakeToCollider2D {
+            entity,
+            tolerance: DEFAULT_BAKE_COLLIDER_TOLERANCE,
+        }));
+    });
 }
 
 fn draw_line_renderer_body(
@@ -335,10 +437,10 @@ fn draw_line_renderer_body(
     );
     draw_points_controls(card, line);
     fields::sub_foldout(card, "line_width_curve", "Width Curve", true, |s| {
-        draw_width_curve_editor(s, line, ui_state);
+        draw_width_curve_editor(s, entity, line, ui_state);
     });
     fields::sub_foldout(card, "line_color_grad", "Color Gradient", true, |s| {
-        draw_color_gradient_editor(s, line, ui_state);
+        draw_color_gradient_editor(s, entity, line, ui_state);
     });
     fields::sub_foldout(
         card,

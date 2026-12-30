@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Declarative `CurveEditor`, `GradientEditor`, and control-point list controls for
-//! [`ae_plugin_api::LineRenderer`] with zero imperative `let` statements and flat nesting.
+//! Declarative `CurveEditor`, `GradientEditor`, HDR/sRGB stop editing, and control-point list
+//! controls for [`ae_plugin_api::LineRenderer`] with zero `let` statements and `<= 16` spaces.
 
 use ae_plugin_api::{ColorStop, LineRenderer, WidthKey};
+use irisui::core::StackString;
 use irisui::prelude::*;
 
 use crate::ui::iris_bridge::inspector::fields;
@@ -12,75 +13,104 @@ use crate::ui::line_renderer_types::LineRendererEditorState;
 
 const TAG_LINE_WIDTH_CURVE: u64 = UiTag::from_str("ae.inspector.line.width_curve").raw();
 const TAG_LINE_COLOR_GRADIENT: u64 = UiTag::from_str("ae.inspector.line.color_gradient").raw();
+const MAX_INLINE_POINT_ROWS: usize = 16;
 
-/// Binds [`CurveEditor`] with presets onto `line.width_curve` and bumps revision on change.
+/// Binds responsive [`CurveEditor`] with presets onto `line.width_curve` and bumps revision on edit.
 pub(crate) fn draw_width_curve_editor(
     scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
     line: &mut LineRenderer,
     ui_state: &mut LineRendererEditorState,
 ) {
     scope.edit_snapshot(
-        &line
-            .width_curve
-            .keys
-            .iter()
-            .map(|k| CurveEditorKey::with_tangents(k.t, k.value, k.in_tangent, k.out_tangent))
-            .collect::<Vec<_>>(),
-        |s, draft| {
-            s.add(
-                CurveEditor::new(draft, &mut ui_state.curve_state)
-                    .size(226.0, 96.0)
-                    .value_range(0.0, 2.0)
-                    .tag(TAG_LINE_WIDTH_CURVE),
-            );
-        },
-        |_, updated| {
-            line.width_curve.keys = updated
-                .into_iter()
-                .map(|k| WidthKey {
-                    t: k.t,
-                    value: k.value,
-                    in_tangent: k.in_tangent,
-                    out_tangent: k.out_tangent,
-                })
-                .collect();
-            line.width_curve.sanitize();
-            line.bump_revision();
-        },
+        &collect_curve_keys(line),
+        |s, draft| draw_curve_widget(s, entity, draft, ui_state),
+        |_, updated| apply_curve_keys(line, updated),
     );
 }
 
-/// Binds [`GradientEditor`] onto `line.color_gradient` and renders a swatch editor for the
-/// currently selected stop when present.
+fn draw_curve_widget(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    draft: &mut Vec<CurveEditorKey>,
+    ui_state: &mut LineRendererEditorState,
+) {
+    scope.add(
+        CurveEditor::new(draft, &mut ui_state.curve_state)
+            .fill_width(96.0)
+            .value_range(0.0, 2.0)
+            .tag(TAG_LINE_WIDTH_CURVE ^ entity.to_bits().get()),
+    );
+}
+
+#[inline]
+fn collect_curve_keys(line: &LineRenderer) -> Vec<CurveEditorKey> {
+    line.width_curve
+        .keys
+        .iter()
+        .map(|k| CurveEditorKey::with_tangents(k.t, k.value, k.in_tangent, k.out_tangent))
+        .collect()
+}
+
+fn apply_curve_keys(line: &mut LineRenderer, updated: Vec<CurveEditorKey>) {
+    line.width_curve.keys = updated
+        .into_iter()
+        .map(|k| WidthKey {
+            t: k.t,
+            value: k.value,
+            in_tangent: k.in_tangent,
+            out_tangent: k.out_tangent,
+        })
+        .collect();
+    line.width_curve.sanitize();
+    line.bump_revision();
+}
+
+/// Binds responsive [`GradientEditor`] onto `line.color_gradient` and renders sRGB-aligned color,
+/// HDR intensity, and alpha controls for the currently selected stop.
 pub(crate) fn draw_color_gradient_editor(
     scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
     line: &mut LineRenderer,
     ui_state: &mut LineRendererEditorState,
 ) {
     scope.edit_snapshot(
-        &line
-            .color_gradient
-            .stops
-            .iter()
-            .map(|s| GradientEditorStop::new(s.t, s.color))
-            .collect::<Vec<_>>(),
-        |s, draft| {
-            s.add(
-                GradientEditor::new(draft, &mut ui_state.gradient_state)
-                    .size(226.0, 22.0)
-                    .tag(TAG_LINE_COLOR_GRADIENT),
-            );
-        },
-        |_, updated| {
-            line.color_gradient.stops = updated
-                .into_iter()
-                .map(|st| ColorStop::new(st.t, st.color))
-                .collect();
-            line.color_gradient.sanitize();
-            line.bump_revision();
-        },
+        &collect_gradient_stops(line),
+        |s, draft| draw_gradient_widget(s, entity, draft, ui_state),
+        |_, updated| apply_gradient_stops(line, updated),
     );
     draw_selected_gradient_stop(scope, line, ui_state);
+}
+
+fn draw_gradient_widget(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    draft: &mut Vec<GradientEditorStop>,
+    ui_state: &mut LineRendererEditorState,
+) {
+    scope.add(
+        GradientEditor::new(draft, &mut ui_state.gradient_state)
+            .fill_width(22.0)
+            .tag(TAG_LINE_COLOR_GRADIENT ^ entity.to_bits().get()),
+    );
+}
+
+#[inline]
+fn collect_gradient_stops(line: &LineRenderer) -> Vec<GradientEditorStop> {
+    line.color_gradient
+        .stops
+        .iter()
+        .map(|s| GradientEditorStop::new(s.t, s.color))
+        .collect()
+}
+
+fn apply_gradient_stops(line: &mut LineRenderer, updated: Vec<GradientEditorStop>) {
+    line.color_gradient.stops = updated
+        .into_iter()
+        .map(|st| ColorStop::new(st.t, st.color))
+        .collect();
+    line.color_gradient.sanitize();
+    line.bump_revision();
 }
 
 fn draw_selected_gradient_stop(
@@ -93,41 +123,156 @@ fn draw_selected_gradient_stop(
             .gradient_state
             .selected_stop
             .and_then(|idx| line.color_gradient.stops.get_mut(idx)),
-        |s, stop| {
-            fields::prop_color_rgba(s, "Stop Color", &mut stop.color);
-        },
+        draw_stop_color_hdr_alpha,
     );
 }
 
-/// Renders compact control-point count readout and `+ Add Point` / `- Pop` editing controls.
+fn draw_stop_color_hdr_alpha(scope: &mut UiScope<'_>, stop: &mut ColorStop) {
+    edit_stop_srgb_base(scope, stop, linear_peak(stop.color));
+    scope.edit_snapshot(
+        &linear_peak(stop.color),
+        |s, draft| fields::prop_f32(s, "Stop HDR", draft, 0.0..=20.0, 0.05),
+        |old_peak, new_peak| scale_stop_peak(stop, *old_peak, new_peak),
+    );
+    fields::prop_f32(scope, "Stop Alpha", &mut stop.color[3], 0.0..=1.0, 0.01);
+}
+
+fn edit_stop_srgb_base(scope: &mut UiScope<'_>, stop: &mut ColorStop, peak: f32) {
+    scope.edit_snapshot(
+        &linear_to_srgb_arr(stop.color, peak.max(1.0)),
+        |s, draft| fields::prop_color_rgba(s, "Stop Color", draft),
+        |_, next| apply_srgb_base_to_linear(stop, next, peak.max(1.0)),
+    );
+}
+
+#[inline]
+#[must_use]
+fn linear_peak(c: [f32; 4]) -> f32 {
+    c[0].max(c[1]).max(c[2]).max(0.0)
+}
+
+#[inline]
+#[must_use]
+fn linear_to_srgb_arr(c: [f32; 4], scale: f32) -> [f32; 4] {
+    [
+        Color::rgba(
+            (c[0] / scale).clamp(0.0, 1.0),
+            (c[1] / scale).clamp(0.0, 1.0),
+            (c[2] / scale).clamp(0.0, 1.0),
+            c[3].clamp(0.0, 1.0),
+        )
+        .to_srgb()
+        .r,
+        Color::rgba(0.0, (c[1] / scale).clamp(0.0, 1.0), 0.0, 1.0)
+            .to_srgb()
+            .g,
+        Color::rgba(0.0, 0.0, (c[2] / scale).clamp(0.0, 1.0), 1.0)
+            .to_srgb()
+            .b,
+        c[3].clamp(0.0, 1.0),
+    ]
+}
+
+fn apply_srgb_base_to_linear(stop: &mut ColorStop, srgb: [f32; 4], scale: f32) {
+    stop.color[0] = Color::rgba(srgb[0], srgb[1], srgb[2], srgb[3])
+        .to_linear()
+        .r
+        * scale;
+    stop.color[1] = Color::rgba(srgb[0], srgb[1], srgb[2], srgb[3])
+        .to_linear()
+        .g
+        * scale;
+    stop.color[2] = Color::rgba(srgb[0], srgb[1], srgb[2], srgb[3])
+        .to_linear()
+        .b
+        * scale;
+}
+
+fn scale_stop_peak(stop: &mut ColorStop, old_peak: f32, new_peak: f32) {
+    if old_peak > 1e-5 {
+        stop.color[0] = (stop.color[0] / old_peak * new_peak).max(0.0);
+        stop.color[1] = (stop.color[1] / old_peak * new_peak).max(0.0);
+        stop.color[2] = (stop.color[2] / old_peak * new_peak).max(0.0);
+    } else {
+        stop.color[0] = new_peak.max(0.0);
+        stop.color[1] = new_peak.max(0.0);
+        stop.color[2] = new_peak.max(0.0);
+    }
+}
+
+/// Renders compact control-point readout, `+ Point` / `- Pop` / `Clear`, and inline XYZ editors
+/// for the first 16 points (bumping `geometry_revision` on every mutation).
 pub(crate) fn draw_points_controls(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+    draw_points_toolbar(scope, line);
+    line.points
+        .iter_mut()
+        .enumerate()
+        .take(MAX_INLINE_POINT_ROWS)
+        .for_each(|(idx, pt)| draw_point_row(scope, idx, pt));
+    scope.when(line.points.len() > MAX_INLINE_POINT_ROWS, |s| {
+        s.label_styled_passive(
+            "LinePointsTruncated",
+            "Showing first 16 pts",
+            10.5,
+            s.theme().text_muted,
+            TextAlign::Left,
+            Style::new().height(16.0),
+        );
+    });
+}
+
+fn draw_points_toolbar(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
     scope
         .row_with()
-        .gap(6.0)
+        .gap(4.0)
         .align_items(AlignItems::Center)
-        .show(|row| {
-            draw_points_count_badge(row, line.points.len());
-            row.button("+ Point##line_add_pt").on_click(|| {
-                line.points.push(next_point_offset(&line.points));
-                line.bump_revision();
-            });
-            row.button("- Pop##line_pop_pt").on_click(|| {
-                if line.points.pop().is_some() {
-                    line.bump_revision();
-                }
-            });
-        });
+        .show(|row| draw_points_toolbar_items(row, line));
+}
+
+fn draw_points_toolbar_items(row: &mut UiScope<'_>, line: &mut LineRenderer) {
+    draw_points_count_badge(row, line.points.len());
+    row.button("+ Point##line_add_pt").on_click(|| {
+        line.points.push(next_point_offset(&line.points));
+        line.bump_revision();
+    });
+    row.button("- Pop##line_pop_pt").on_click(|| {
+        if line.points.pop().is_some() {
+            line.bump_revision();
+        }
+    });
+    row.button("Clear##line_clear_pt").on_click(|| {
+        if !line.points.is_empty() {
+            line.points.clear();
+            line.bump_revision();
+        }
+    });
+}
+
+fn draw_point_row(scope: &mut UiScope<'_>, idx: usize, point: &mut [f32; 3]) {
+    scope.with_id(idx, |s| {
+        fields::prop_vec3(s, format_point_label(idx).as_str(), point, 0.05, None);
+    });
 }
 
 fn draw_points_count_badge(scope: &mut UiScope<'_>, count: usize) {
     scope.label_styled_passive(
         "LinePointCount",
-        format!("{count} pts").as_str(),
+        format_count_label(count).as_str(),
         11.0,
         scope.theme().text_muted,
         TextAlign::Left,
-        Style::new().width(64.0).height(18.0),
+        Style::new().width(56.0).height(18.0),
     );
+}
+
+#[inline]
+fn format_count_label(count: usize) -> StackString<24> {
+    StackString::from_args(format_args!("{count} pts"))
+}
+
+#[inline]
+fn format_point_label(idx: usize) -> StackString<16> {
+    StackString::from_args(format_args!("P{idx}"))
 }
 
 #[inline]

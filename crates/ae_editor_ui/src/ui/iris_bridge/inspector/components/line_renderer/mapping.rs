@@ -34,7 +34,7 @@ pub(crate) const SUBDIVISION_LABELS: [&str; 2] = ["None", "CatmullRom"];
 /// Combobox labels for [`LineMaskInteraction`].
 pub(crate) const MASK_LABELS: [&str; 3] = ["None", "InsideMask", "OutsideMask"];
 /// Combobox labels for [`LineReflectionProbeMode`].
-pub(crate) const PROBE_LABELS: [&str; 2] = ["Off", "BlendProbes"];
+pub(crate) const PROBE_LABELS: [&str; 3] = ["Off", "BlendProbes", "Single"];
 
 /// Maps [`LineSpace`] to its combobox index.
 #[inline]
@@ -293,16 +293,27 @@ pub(crate) const fn idx_to_mask(idx: usize) -> LineMaskInteraction {
 pub(crate) const fn probe_to_idx(mode: &LineReflectionProbeMode) -> usize {
     match mode {
         LineReflectionProbeMode::Off => 0,
-        LineReflectionProbeMode::BlendProbes | LineReflectionProbeMode::Single(_) => 1,
+        LineReflectionProbeMode::BlendProbes => 1,
+        LineReflectionProbeMode::Single(_) => 2,
     }
 }
 
-/// Maps a combobox index back to [`LineReflectionProbeMode`].
+/// Maps a combobox index back to [`LineReflectionProbeMode`], preserving an existing `Single`
+/// probe GUID whenever `idx == 2`.
 #[inline]
 #[must_use]
-pub(crate) const fn idx_to_probe(idx: usize) -> LineReflectionProbeMode {
+pub(crate) const fn idx_to_probe_preserving(
+    idx: usize,
+    previous: LineReflectionProbeMode,
+) -> LineReflectionProbeMode {
     match idx {
         0 => LineReflectionProbeMode::Off,
+        2 => match previous {
+            LineReflectionProbeMode::Single(guid) => LineReflectionProbeMode::Single(guid),
+            LineReflectionProbeMode::Off | LineReflectionProbeMode::BlendProbes => {
+                LineReflectionProbeMode::Single(ae_plugin_api::EntityGuid(0))
+            }
+        },
         _ => LineReflectionProbeMode::BlendProbes,
     }
 }

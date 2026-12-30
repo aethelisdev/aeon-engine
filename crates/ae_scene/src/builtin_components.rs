@@ -215,7 +215,7 @@ macro_rules! builtin_entry {
     };
 }
 
-/// Canonical catalog of all 31 built-in attachable ECS components.
+/// Canonical catalog of all 54 built-in attachable ECS components.
 pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
     // 1. Physics Components
     BuiltinComponentSpec {
