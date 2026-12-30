@@ -18,8 +18,8 @@ use std::collections::HashSet;
 pub const SCENE_ASSET_BINDING_TYPE: &str = "ae_world::SceneAssetBinding";
 
 /// Current `postcard` schema version for [`SceneAssetBinding`] (`1` = model/sprite/LOD,
-/// `2` = adds `line_texture_path` and `line_shader_path`).
-pub const SCENE_ASSET_BINDING_SCHEMA_VERSION: u16 = 2;
+/// `2` = adds `line_texture_path` and `line_shader_path`, `3` = adds `line_uv1_texture_path`).
+pub const SCENE_ASSET_BINDING_SCHEMA_VERSION: u16 = 3;
 
 /// Serialized asset paths for an entity's multi-tier Level of Detail group.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -55,12 +55,14 @@ pub struct SceneAssetBinding {
     pub lod_group: Option<SavedLodPaths>,
     /// Optional virtual path to a `LineRenderer` diffuse/mask texture asset.
     pub line_texture_path: Option<String>,
+    /// Optional virtual path to a `LineRenderer` secondary `uv1` texture asset.
+    pub line_uv1_texture_path: Option<String>,
     /// Optional virtual path to a `LineRenderer` custom WGSL shader asset.
     pub line_shader_path: Option<String>,
 }
 
 impl SceneAssetBinding {
-    /// Decodes a [`SceneAssetBinding`] record honoring `schema_ver` migration (`v1` → `v2`).
+    /// Decodes a [`SceneAssetBinding`] record honoring `schema_ver` migration (`v1`/`v2` → `v3`).
     ///
     /// # Errors
     /// Returns [`WorldIoError::Serialization`] if the `postcard` payload is malformed.
@@ -72,12 +74,32 @@ impl SceneAssetBinding {
                 sprite_path: v1.sprite_path,
                 lod_group: v1.lod_group,
                 line_texture_path: None,
+                line_uv1_texture_path: None,
                 line_shader_path: None,
+            })
+        } else if record.schema_ver == 2 {
+            let v2: SceneAssetBindingV2 = record.decode_as()?;
+            Ok(Self {
+                model_path: v2.model_path,
+                sprite_path: v2.sprite_path,
+                lod_group: v2.lod_group,
+                line_texture_path: v2.line_texture_path,
+                line_uv1_texture_path: None,
+                line_shader_path: v2.line_shader_path,
             })
         } else {
             record.decode_as()
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct SceneAssetBindingV2 {
+    model_path: Option<String>,
+    sprite_path: Option<String>,
+    lod_group: Option<SavedLodPaths>,
+    line_texture_path: Option<String>,
+    line_shader_path: Option<String>,
 }
 
 /// Self-framed binary payload for a single ECS component attached to an entity.

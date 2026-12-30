@@ -418,6 +418,9 @@ pub(crate) fn release_entity_assets(
         if let Some(tex) = line.texture {
             asset_manager.release_texture(tex);
         }
+        if let Some(uv1_tex) = line.uv1.texture {
+            asset_manager.release_texture(uv1_tex);
+        }
         if let Some(shader) = line.custom_shader {
             asset_manager.release_shader(shader);
         }
@@ -583,6 +586,21 @@ pub fn bind_entity_assets_from_binding(
         if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
             line.texture = resolved_tex;
         }
+    } else if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
+        // Clear raw serialized AssetHandle when no binding path exists to avoid aliasing.
+        line.texture = None;
+    }
+
+    if let Some(ref lutp) = binding.line_uv1_texture_path {
+        let resolved_uv1 = resolve_texture(asset_manager, lutp);
+        if let Some(tid) = resolved_uv1 {
+            asset_manager.retain_texture(tid);
+        }
+        if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
+            line.uv1.texture = resolved_uv1;
+        }
+    } else if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
+        line.uv1.texture = None;
     }
 
     if let Some(ref lsp) = binding.line_shader_path {
@@ -608,6 +626,8 @@ pub fn bind_entity_assets_from_binding(
         if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
             line.custom_shader = sh_opt;
         }
+    } else if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
+        line.custom_shader = None;
     }
 }
 

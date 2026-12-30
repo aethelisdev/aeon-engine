@@ -179,6 +179,7 @@ mod tests {
             model_path: Some("assets/models/hero.glb".to_string()),
             sprite_path: Some("assets/textures/albedo.png".to_string()),
             line_texture_path: None,
+            line_uv1_texture_path: None,
             line_shader_path: None,
             lod_group: Some(SavedLodPaths {
                 lod_0_path: "assets/models/hero.glb".to_string(),
@@ -207,6 +208,7 @@ mod tests {
             model_path: Some("../../etc/passwd".to_string()),
             sprite_path: None,
             line_texture_path: None,
+            line_uv1_texture_path: None,
             line_shader_path: None,
             lod_group: None,
         };

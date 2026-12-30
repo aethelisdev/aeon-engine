@@ -602,6 +602,7 @@ mod tests {
                     model_path: None,
                     sprite_path: Some("Content/textures/crate.png".to_string()),
                     line_texture_path: None,
+                    line_uv1_texture_path: None,
                     line_shader_path: None,
                     lod_group: None,
                 },

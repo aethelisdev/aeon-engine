@@ -124,9 +124,15 @@ fn extract_and_register_asset_binding(
         .ok()
         .flatten();
 
-    let (line_texture_path, line_shader_path) = world
+    let (line_texture_path, line_uv1_texture_path, line_shader_path) = world
         .inspect::<ae_plugin_api::LineRenderer, _>(entity, |line| {
             let tex = line
+                .texture
+                .and_then(|tid| asset_manager.textures.get(tid))
+                .map(|asset| asset.source_path.clone())
+                .filter(|p| !p.is_empty());
+            let uv1_tex = line
+                .uv1
                 .texture
                 .and_then(|tid| asset_manager.textures.get(tid))
                 .map(|asset| asset.source_path.clone())
@@ -136,10 +142,10 @@ fn extract_and_register_asset_binding(
                 .and_then(|sid| asset_manager.shaders.get(sid))
                 .map(|asset| asset.source_path.clone())
                 .filter(|p| !p.is_empty());
-            (tex, sh)
+            (tex, uv1_tex, sh)
         })
         .ok()
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, None));
 
     if let Some(ref mp) = model_path {
         world_doc
@@ -154,6 +160,11 @@ fn extract_and_register_asset_binding(
     if let Some(ref ltp) = line_texture_path {
         world_doc
             .register_asset_ref(asset_guid_from_virtual_path(ltp), AssetKind::Texture, ltp)
+            .map_err(std::io::Error::other)?;
+    }
+    if let Some(ref lutp) = line_uv1_texture_path {
+        world_doc
+            .register_asset_ref(asset_guid_from_virtual_path(lutp), AssetKind::Texture, lutp)
             .map_err(std::io::Error::other)?;
     }
     if let Some(ref lsp) = line_shader_path {
@@ -185,6 +196,7 @@ fn extract_and_register_asset_binding(
         && sprite_path.is_none()
         && lod_group.is_none()
         && line_texture_path.is_none()
+        && line_uv1_texture_path.is_none()
         && line_shader_path.is_none()
     {
         return Ok(None);
@@ -195,6 +207,7 @@ fn extract_and_register_asset_binding(
         sprite_path,
         lod_group,
         line_texture_path,
+        line_uv1_texture_path,
         line_shader_path,
     }))
 }
@@ -532,6 +545,7 @@ mod tests {
                 threshold_2: 75.0,
             }),
             line_texture_path: Some("assets/textures/rope.png".to_string()),
+            line_uv1_texture_path: Some("assets/textures/energy.png".to_string()),
             line_shader_path: Some("assets/shaders/laser.wgsl".to_string()),
         };
 
@@ -543,6 +557,29 @@ mod tests {
         .expect("encode asset binding");
         let decoded = SceneAssetBinding::decode_record(&rec).expect("decode asset binding");
         assert_eq!(decoded, binding);
+
+        // Verify v2 -> v3 migration preserves line_texture_path and line_shader_path.
+        #[derive(serde::Serialize)]
+        struct LegacyBindingV2 {
+            model_path: Option<String>,
+            sprite_path: Option<String>,
+            lod_group: Option<SavedLodPaths>,
+            line_texture_path: Option<String>,
+            line_shader_path: Option<String>,
+        }
+        let v2 = LegacyBindingV2 {
+            model_path: None,
+            sprite_path: None,
+            lod_group: None,
+            line_texture_path: Some("assets/textures/rope.png".to_string()),
+            line_shader_path: Some("assets/shaders/laser.wgsl".to_string()),
+        };
+        let v2_rec =
+            ComponentRecord::from_value(SCENE_ASSET_BINDING_TYPE, 2, &v2).expect("encode v2");
+        let upgraded = SceneAssetBinding::decode_record(&v2_rec).expect("decode v2");
+        assert_eq!(upgraded.line_texture_path, v2.line_texture_path);
+        assert_eq!(upgraded.line_uv1_texture_path, None);
+        assert_eq!(upgraded.line_shader_path, v2.line_shader_path);
     }
 
     #[test]
