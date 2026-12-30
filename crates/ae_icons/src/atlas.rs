@@ -20,8 +20,8 @@ pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 64;
 /// Numeric slot index carrying the primary Aeon brand mark (`aeon_logo.svg`).
 pub const EDITOR_LOGO_LAYER: u32 = 20;
 
-/// Starting layer index above static icon slots (`0..128`) reserved for dynamic thumbnails.
-pub const FIRST_THUMBNAIL_LAYER: u32 = 128;
+/// Starting layer index above static icon slots (`0..160`) reserved for dynamic thumbnails.
+pub const FIRST_THUMBNAIL_LAYER: u32 = 160;
 
 /// Encodes a full-tile `[u_min, v_min, u_max, layer]` UV descriptor for a texture array layer.
 ///
@@ -691,6 +691,61 @@ pub const ICON_CAPSULE: [f32; 4] = layer_uv(ICON_CAPSULE_LAYER);
 pub const ICON_TORUS_LAYER: u32 = 124;
 /// Isometric ring torus primitive icon - Slot 124.
 pub const ICON_TORUS: [f32; 4] = layer_uv(ICON_TORUS_LAYER);
+
+/// Slot index for the moving platform icon (`platform.svg`).
+pub const ICON_PLATFORM_LAYER: u32 = 125;
+/// Moving platform with horizontal travel arrows icon - Slot 125.
+pub const ICON_PLATFORM: [f32; 4] = layer_uv(ICON_PLATFORM_LAYER);
+
+/// Slot index for the side-view weapon/blaster icon (`gun.svg`).
+pub const ICON_GUN_LAYER: u32 = 126;
+/// Side-view weapon/shoot action icon - Slot 126.
+pub const ICON_GUN: [f32; 4] = layer_uv(ICON_GUN_LAYER);
+
+/// Slot index for the explosion starburst icon (`explosion.svg`).
+pub const ICON_EXPLOSION_LAYER: u32 = 127;
+/// Multi-point explosion starburst icon - Slot 127.
+pub const ICON_EXPLOSION: [f32; 4] = layer_uv(ICON_EXPLOSION_LAYER);
+
+/// Slot index for the recessed cavity/AO icon (`cavity.svg`).
+pub const ICON_CAVITY_LAYER: u32 = 128;
+/// Recessed cavity ambient-occlusion icon - Slot 128.
+pub const ICON_CAVITY: [f32; 4] = layer_uv(ICON_CAVITY_LAYER);
+
+/// Slot index for the UI padding box icon (`padding.svg`).
+pub const ICON_PADDING_LAYER: u32 = 129;
+/// Dashed outer frame with inner box UI padding icon - Slot 129.
+pub const ICON_PADDING: [f32; 4] = layer_uv(ICON_PADDING_LAYER);
+
+/// Slot index for the solid opaque square icon (`opaque.svg`).
+pub const ICON_OPAQUE_LAYER: u32 = 130;
+/// Solid square opaque surface mode icon - Slot 130.
+pub const ICON_OPAQUE: [f32; 4] = layer_uv(ICON_OPAQUE_LAYER);
+
+/// Slot index for the inset block icon (`block.svg`).
+pub const ICON_BLOCK_LAYER: u32 = 131;
+/// Framed inset solid block icon - Slot 131.
+pub const ICON_BLOCK: [f32; 4] = layer_uv(ICON_BLOCK_LAYER);
+
+/// Slot index for the castle turret preset icon (`castle.svg`).
+pub const ICON_CASTLE_LAYER: u32 = 132;
+/// Castle battlements scene preset icon - Slot 132.
+pub const ICON_CASTLE: [f32; 4] = layer_uv(ICON_CASTLE_LAYER);
+
+/// Slot index for the window minimize line icon (`window_minimize.svg`).
+pub const ICON_WINDOW_MINIMIZE_LAYER: u32 = 133;
+/// Window minimize horizontal bar icon - Slot 133.
+pub const ICON_WINDOW_MINIMIZE: [f32; 4] = layer_uv(ICON_WINDOW_MINIMIZE_LAYER);
+
+/// Slot index for the window maximize square icon (`window_maximize.svg`).
+pub const ICON_WINDOW_MAXIMIZE_LAYER: u32 = 134;
+/// Window maximize square frame icon - Slot 134.
+pub const ICON_WINDOW_MAXIMIZE: [f32; 4] = layer_uv(ICON_WINDOW_MAXIMIZE_LAYER);
+
+/// Slot index for the window restore overlapping squares icon (`window_restore.svg`).
+pub const ICON_WINDOW_RESTORE_LAYER: u32 = 135;
+/// Window restore overlapping frames icon - Slot 135.
+pub const ICON_WINDOW_RESTORE: [f32; 4] = layer_uv(ICON_WINDOW_RESTORE_LAYER);
 
 #[cfg(test)]
 mod tests {

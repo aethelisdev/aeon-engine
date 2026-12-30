@@ -264,6 +264,28 @@ pub enum IconId {
     Capsule = 123,
     /// Isometric ring torus primitive icon.
     Torus = 124,
+    /// Moving platform with horizontal travel arrows icon.
+    Platform = 125,
+    /// Side-view weapon/shoot action icon.
+    Gun = 126,
+    /// Multi-point explosion starburst icon.
+    Explosion = 127,
+    /// Recessed cavity ambient-occlusion icon.
+    Cavity = 128,
+    /// Dashed outer frame with inner box UI padding icon.
+    Padding = 129,
+    /// Solid square opaque surface mode icon.
+    Opaque = 130,
+    /// Framed inset solid block icon.
+    Block = 131,
+    /// Castle battlements scene preset icon.
+    Castle = 132,
+    /// Window minimize horizontal bar icon.
+    WindowMinimize = 133,
+    /// Window maximize square frame icon.
+    WindowMaximize = 134,
+    /// Window restore overlapping frames icon.
+    WindowRestore = 135,
 }
 
 macro_rules! icon_manifest {
@@ -449,4 +471,15 @@ icon_manifest! {
     Foldable => ("foldable", false, Some(16)),
     Capsule => ("capsule", false, Some(16)),
     Torus => ("torus", false, Some(16)),
+    Platform => ("platform", false, Some(16)),
+    Gun => ("gun", false, Some(16)),
+    Explosion => ("explosion", false, Some(16)),
+    Cavity => ("cavity", false, Some(16)),
+    Padding => ("padding", false, Some(16)),
+    Opaque => ("opaque", false, Some(16)),
+    Block => ("block", false, Some(16)),
+    Castle => ("castle", false, Some(16)),
+    WindowMinimize => ("window_minimize", false, Some(16)),
+    WindowMaximize => ("window_maximize", false, Some(16)),
+    WindowRestore => ("window_restore", false, Some(16)),
 }
