@@ -103,12 +103,14 @@ impl ExtensionReadRegistry {
 #[derive(Default)]
 pub struct ExtensionCommandQueue {
     queues: HashMap<TypeId, Box<dyn Any + Send>>,
+    pools: HashMap<TypeId, Box<dyn Any + Send>>,
 }
 
 impl fmt::Debug for ExtensionCommandQueue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExtensionCommandQueue")
             .field("queue_count", &self.queues.len())
+            .field("pool_count", &self.pools.len())
             .finish()
     }
 }
@@ -150,8 +152,45 @@ impl ExtensionCommandQueue {
             .unwrap_or_default()
     }
 
-    /// Clears all queued extension buckets (typically only on Play-session stop/reset).
+    /// Pops a recycled buffer `T` from the type-keyed pool, or returns `T::default()` if empty.
+    pub fn take_buffer<T: Any + Send + Default>(&mut self) -> T {
+        self.pools
+            .get_mut(&TypeId::of::<T>())
+            .and_then(|slot| slot.downcast_mut::<Vec<T>>())
+            .and_then(Vec::pop)
+            .unwrap_or_default()
+    }
+
+    /// Returns a caller-cleared backing buffer `T` to the type-keyed pool when retained count is
+    /// strictly below `max_retained`. Passing `max_retained == 0` drops `buf` immediately without
+    /// allocating a pool bucket.
+    pub fn recycle_buffer<T: Any + Send>(&mut self, buf: T, max_retained: usize) {
+        if max_retained == 0 {
+            return;
+        }
+        let slot = self
+            .pools
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Box::new(Vec::<T>::new()));
+        if let Some(vec) = slot.downcast_mut::<Vec<T>>()
+            && vec.len() < max_retained
+        {
+            vec.push(buf);
+        }
+    }
+
+    /// Returns the number of recycled buffers of type `T` currently retained in the pool.
+    #[must_use]
+    pub fn buffer_pool_len<T: Any + Send>(&self) -> usize {
+        self.pools
+            .get(&TypeId::of::<T>())
+            .and_then(|slot| slot.downcast_ref::<Vec<T>>())
+            .map_or(0, Vec::len)
+    }
+
+    /// Clears all queued extension buckets and recycled buffer pools (typically only on Play-session stop/reset).
     pub fn clear(&mut self) {
         self.queues.clear();
+        self.pools.clear();
     }
 }

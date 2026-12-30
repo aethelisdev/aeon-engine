@@ -8,6 +8,10 @@ use ae_plugin_api::LineRenderer;
 /// Maximum polyline points accepted in a single contiguous `line_set_points*` call.
 pub const MAX_LINE_POINTS_PER_CALL: usize = 4096;
 
+/// Maximum recycled `Vec<[f32; 2]>` / `Vec<[f32; 3]>` backing buffers retained per type in
+/// [`crate::ExtensionCommandQueue`] or sharded worker pools.
+pub const MAX_RECYCLED_LINE_POINT_BUFFERS: usize = 256;
+
 /// Read-only `Copy` snapshot of script-visible scalar [`LineRenderer`] metadata.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineSnapshot {

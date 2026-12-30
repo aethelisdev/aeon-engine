@@ -13,7 +13,10 @@ use ae_scene::{
     bake_line_to_collider_2d_component, baked_line_to_cooked_mesh_with_mode,
     line_cooked_alpha_mode, replace_entity_model_refcounted,
 };
-use ae_scripting::{LineReadCache, LineScriptCommand, LineSnapshot};
+use ae_scripting::{
+    ExtensionCommandQueue, LineReadCache, LineScriptCommand, LineSnapshot,
+    MAX_RECYCLED_LINE_POINT_BUFFERS,
+};
 use ae_transform::get_world_matrix;
 use glam::{Mat4, Vec3};
 
@@ -43,13 +46,23 @@ pub fn populate_line_read_cache(world: &World, cache: &mut LineReadCache) {
     cache.finish_populate();
 }
 
+fn recycle_points<T: 'static + Send>(pool: &mut ExtensionCommandQueue, mut buf: Vec<T>) {
+    if buf.capacity() > 0 {
+        buf.clear();
+        pool.recycle_buffer(buf, MAX_RECYCLED_LINE_POINT_BUFFERS);
+    }
+}
+
 /// Applies owned drained [`LineScriptCommand`] packets in exact FIFO order onto ECS
-/// [`LineRenderer`], avoiding `Vec` clones on `SetPoints`, executing `BakeToCollider2D`
-/// immediately, and queuing valid `BakeToModel` jobs into `pending_bakes`.
+/// [`LineRenderer`], avoiding `Vec` clones on `SetPoints`, reusing `LineRenderer::points`
+/// capacity on `SetPoints2D`, returning consumed backing `Vec`s into `recycle_pool` for
+/// steady-state host reuse, executing `BakeToCollider2D` immediately, and queuing valid
+/// `BakeToModel` jobs into `pending_bakes`.
 pub fn apply_line_commands(
     world: &mut World,
     cmds: Vec<LineScriptCommand>,
     pending_bakes: &mut Vec<PendingLineBake>,
+    recycle_pool: &mut ExtensionCommandQueue,
 ) -> usize {
     let mut applied = 0usize;
     for cmd in cmds {
@@ -68,14 +81,28 @@ pub fn apply_line_commands(
             }
             LineScriptCommand::SetPoints {
                 entity_bits,
-                points,
+                mut points,
             } => {
+                let mut returned = None;
                 if let Some(e) = Entity::from_bits(entity_bits)
                     && world
-                        .mutate::<LineRenderer, _>(e, |l| l.set_points(points))
+                        .mutate::<LineRenderer, _>(e, |l| {
+                            let incoming = std::mem::take(&mut points);
+                            let old = std::mem::replace(&mut l.points, incoming);
+                            if l.point_attributes.len() != l.points.len() {
+                                l.point_attributes.clear();
+                            }
+                            l.bump_revision();
+                            returned = Some(old);
+                        })
                         .is_ok()
                 {
                     applied += 1;
+                }
+                if let Some(old) = returned {
+                    recycle_points(recycle_pool, old);
+                } else {
+                    recycle_points(recycle_pool, points);
                 }
             }
             LineScriptCommand::SetPoints2D {
@@ -86,14 +113,21 @@ pub fn apply_line_commands(
                 if let Some(e) = Entity::from_bits(entity_bits)
                     && world
                         .mutate::<LineRenderer, _>(e, |l| {
-                            let expanded: Vec<[f32; 3]> =
-                                points.into_iter().map(|p| [p[0], p[1], z]).collect();
-                            l.set_points(expanded);
+                            l.points.clear();
+                            l.points.reserve(points.len());
+                            for &[x, y] in &points {
+                                l.points.push([x, y, z]);
+                            }
+                            if l.point_attributes.len() != l.points.len() {
+                                l.point_attributes.clear();
+                            }
+                            l.bump_revision();
                         })
                         .is_ok()
                 {
                     applied += 1;
                 }
+                recycle_points(recycle_pool, points);
             }
             LineScriptCommand::SetPoint {
                 entity_bits,

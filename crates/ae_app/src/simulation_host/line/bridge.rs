@@ -38,7 +38,12 @@ impl LineScriptBridge {
     pub fn end_script_scope(&mut self, world: &mut World, script_manager: &mut ScriptManager) {
         let cmds = script_manager.drain_extension_commands::<LineScriptCommand>();
         if !cmds.is_empty() {
-            apply_line_commands(world, cmds, &mut self.pending_model_bakes);
+            apply_line_commands(
+                world,
+                cmds,
+                &mut self.pending_model_bakes,
+                script_manager.extension_commands_mut(),
+            );
             let cache = script_manager
                 .extensions_mut()
                 .get_or_default_mut::<LineReadCache>();

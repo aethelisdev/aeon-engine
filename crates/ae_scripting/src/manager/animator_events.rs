@@ -6,7 +6,7 @@
 
 use super::coordinator::ScriptManager;
 use super::state::ScriptTickInputs;
-use crate::extensions::ExtensionReadRegistry;
+use crate::extensions::{ExtensionCommandQueue, ExtensionReadRegistry};
 use std::any::Any;
 
 impl ScriptManager {
@@ -19,6 +19,12 @@ impl ScriptManager {
     /// Returns mutable access to the heterogeneous extension read-cache registry exposed to scripts.
     pub fn extensions_mut(&mut self) -> &mut ExtensionReadRegistry {
         &mut self.extensions
+    }
+
+    /// Returns mutable access to the coordinator's [`ExtensionCommandQueue`] so owning bridges can
+    /// return recycled backing buffers after consuming drained commands.
+    pub fn extension_commands_mut(&mut self) -> &mut ExtensionCommandQueue {
+        &mut self.host.ext_commands
     }
 
     /// Resolves an interned [`crate::SymbolId`] string slice from the coordinator's symbol table.

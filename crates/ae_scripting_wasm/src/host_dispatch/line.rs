@@ -8,26 +8,63 @@ use super::buffers::HostStateBuffer;
 use crate::abi_contract::read_guest_pod_into;
 use ae_ecs::Entity;
 use ae_scripting::{
-    LineScriptCommand, MAX_LINE_POINTS_PER_CALL, sanitize_line_emissive, sanitize_line_point,
-    sanitize_line_tolerance, sanitize_line_uv_scroll, sanitize_line_width, validate_line_points_2d,
-    validate_line_points_3d,
+    LineScriptCommand, MAX_LINE_POINTS_PER_CALL, MAX_RECYCLED_LINE_POINT_BUFFERS,
+    sanitize_line_emissive, sanitize_line_point, sanitize_line_tolerance, sanitize_line_uv_scroll,
+    sanitize_line_width, validate_line_points_2d, validate_line_points_3d,
 };
 
 impl HostStateBuffer {
-    /// Returns consumed `SetPoints` / `SetPoints2D` backing `Vec`s to the host pool so
-    /// subsequent steady-state ticks reuse existing heap allocations.
-    pub fn recycle_line_points_2d(&mut self, mut points: Vec<[f32; 2]>) {
-        if self.line_points_2d_pool.len() < 256 {
-            points.clear();
-            self.line_points_2d_pool.push(points);
+    fn take_line_points_2d(&mut self) -> Vec<[f32; 2]> {
+        if self.sharded {
+            self.line_points_2d_pool.pop().unwrap_or_default()
+        } else {
+            self.ext_commands.take_buffer::<Vec<[f32; 2]>>()
         }
     }
 
-    /// Returns a consumed 3D point `Vec` to the host pool for zero-allocation reuse.
+    fn take_line_points_3d(&mut self) -> Vec<[f32; 3]> {
+        if self.sharded {
+            self.line_points_3d_pool.pop().unwrap_or_default()
+        } else {
+            self.ext_commands.take_buffer::<Vec<[f32; 3]>>()
+        }
+    }
+
+    /// Returns a consumed `SetPoints2D` backing `Vec` to the host extension pool (Direct mode) or
+    /// worker-local pool (Sharded mode) so steady-state ticks reuse existing heap allocations.
+    ///
+    /// Zero-capacity buffers are dropped immediately to avoid wasting pool slots.
+    pub fn recycle_line_points_2d(&mut self, mut points: Vec<[f32; 2]>) {
+        if points.capacity() == 0 {
+            return;
+        }
+        points.clear();
+        if self.sharded {
+            if self.line_points_2d_pool.len() < MAX_RECYCLED_LINE_POINT_BUFFERS {
+                self.line_points_2d_pool.push(points);
+            }
+        } else {
+            self.ext_commands
+                .recycle_buffer(points, MAX_RECYCLED_LINE_POINT_BUFFERS);
+        }
+    }
+
+    /// Returns a consumed 3D point `Vec` to the host extension pool (Direct mode) or worker-local
+    /// pool (Sharded mode) for zero-allocation steady-state reuse.
+    ///
+    /// Zero-capacity buffers are dropped immediately to avoid wasting pool slots.
     pub fn recycle_line_points_3d(&mut self, mut points: Vec<[f32; 3]>) {
-        if self.line_points_3d_pool.len() < 256 {
-            points.clear();
-            self.line_points_3d_pool.push(points);
+        if points.capacity() == 0 {
+            return;
+        }
+        points.clear();
+        if self.sharded {
+            if self.line_points_3d_pool.len() < MAX_RECYCLED_LINE_POINT_BUFFERS {
+                self.line_points_3d_pool.push(points);
+            }
+        } else {
+            self.ext_commands
+                .recycle_buffer(points, MAX_RECYCLED_LINE_POINT_BUFFERS);
         }
     }
 
@@ -56,7 +93,7 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_none() {
             return 0;
         }
-        let mut points = self.line_points_3d_pool.pop().unwrap_or_default();
+        let mut points = self.take_line_points_3d();
         if read_guest_pod_into::<[f32; 3]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL, &mut points)
             .is_err()
             || !validate_line_points_3d(&points, MAX_LINE_POINTS_PER_CALL)
@@ -84,7 +121,7 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_none() {
             return 0;
         }
-        let mut points = self.line_points_2d_pool.pop().unwrap_or_default();
+        let mut points = self.take_line_points_2d();
         if read_guest_pod_into::<[f32; 2]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL, &mut points)
             .is_err()
             || !validate_line_points_2d(&points, z, MAX_LINE_POINTS_PER_CALL)

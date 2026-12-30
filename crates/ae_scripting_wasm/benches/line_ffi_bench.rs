@@ -119,7 +119,7 @@ fn main() {
     );
     let _ = writeln!(
         out,
-        "Alloc note: 0 Box allocs + pooled Vec<[f32;2]> reuse via HostStateBuffer::recycle_line_points_2d (pool_len={}).",
-        host.line_points_2d_pool.len()
+        "Alloc note: 0 Box allocs + pooled Vec<[f32;2]> reuse via ExtensionCommandQueue buffer pool (pool_len={}).",
+        host.ext_commands.buffer_pool_len::<Vec<[f32; 2]>>()
     );
 }
