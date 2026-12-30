@@ -7,6 +7,7 @@ mod animator;
 mod gameplay;
 mod helpers;
 mod input_names;
+pub(crate) mod line;
 mod physics_2d;
 mod physics_2d_ext;
 mod sprite;
@@ -27,5 +28,6 @@ pub fn register_aeon_api(engine: &mut Engine) {
     physics_2d::register_physics_2d(engine);
     physics_2d_ext::register_physics_2d_ext(engine);
     sprite::register_sprite(engine);
+    line::register_line(engine);
     ui::register_ui(engine);
 }

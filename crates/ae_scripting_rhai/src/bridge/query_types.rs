@@ -117,6 +117,8 @@ pub enum RhaiHostQuery {
     Physics2D(RhaiPhysics2DQuery),
     /// Routes query envelope onto [`RhaiSpriteQuery`].
     Sprite(RhaiSpriteQuery),
+    /// Routes query envelope onto [`crate::api::line::RhaiLineQuery`].
+    Line(crate::api::line::RhaiLineQuery),
     /// Routes query envelope onto [`RhaiUiQuery`].
     Ui(RhaiUiQuery),
 }

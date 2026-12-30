@@ -112,6 +112,9 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "sprite_get_sorting_layer",
     "sprite_get_order_in_layer",
     "sprite_get_uv_rect",
+    "line_get_enabled",
+    "line_get_point_count",
+    "line_get_width_multiplier",
     "is_audio_channel_playing",
     "ui_vm_get_bool",
     "ui_vm_get_int",
@@ -559,6 +562,29 @@ fn execute_host_query(
                 resolve_sprite_query(sq, ctx, guard.sprite_shadow_mut())
             } else {
                 resolve_sprite_query(sq, ctx, &mut SpriteWriteShadow::default())
+            }
+        }
+        RhaiHostQuery::Line(lq) => {
+            let cache = ctx
+                .read
+                .extensions
+                .and_then(|ext| ext.get::<ae_scripting::LineReadCache>());
+            match lq {
+                crate::api::line::RhaiLineQuery::Enabled(e) => RhaiHostQueryResult::OptBool(
+                    cache.and_then(|c| c.snapshot(e)).map(|s| s.enabled),
+                ),
+                crate::api::line::RhaiLineQuery::PointCount(e) => RhaiHostQueryResult::Int(
+                    cache
+                        .and_then(|c| c.snapshot(e))
+                        .map_or(-1, |s| s.point_count as i64),
+                ),
+                crate::api::line::RhaiLineQuery::WidthMultiplier(e) => {
+                    RhaiHostQueryResult::OptFloat(
+                        cache
+                            .and_then(|c| c.snapshot(e))
+                            .map(|s| s.width_multiplier),
+                    )
+                }
             }
         }
         RhaiHostQuery::Ui(uq) => {

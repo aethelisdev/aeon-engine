@@ -8,10 +8,10 @@ pub use super::query_types::{ActionQueryMode, RhaiHostQuery, RhaiHostQueryResult
 use crate::timers::{RhaiTimerAction, RhaiTimerRegistry};
 use crate::types::BatchTransform;
 use ae_scripting::{
-    AnimatorWriteShadow, AudioScriptCommand, AudioWriteShadow, Physics2DScriptCommand,
-    Physics2DWriteShadow, ScriptHostContext, ScriptLogLevel, SpriteScriptCommand,
-    SpriteWriteShadow, SymbolId, UiScriptCommand, UiWriteShadow, animator_name_hash,
-    sanitize_audio_pitch, sanitize_audio_volume,
+    AnimatorWriteShadow, AudioScriptCommand, AudioWriteShadow, LineScriptCommand,
+    Physics2DScriptCommand, Physics2DWriteShadow, ScriptHostContext, ScriptLogLevel,
+    SpriteScriptCommand, SpriteWriteShadow, SymbolId, UiScriptCommand, UiWriteShadow,
+    animator_name_hash, sanitize_audio_pitch, sanitize_audio_volume,
 };
 
 /// Deferred write/log/messaging operations accumulated safely inside a callback and drained in
@@ -213,6 +213,8 @@ pub enum RhaiDeferredOp {
     Physics2D(Physics2DScriptCommand),
     /// Deferred `SpriteRenderer` command routed into [`ae_scripting::ExtensionCommandQueue`].
     Sprite(SpriteScriptCommand),
+    /// Deferred `LineRenderer` command routed into [`ae_scripting::ExtensionCommandQueue`].
+    Line(LineScriptCommand),
     /// Deferred UI extension command routed into [`ae_scripting::ExtensionCommandQueue`].
     Ui(UiScriptCommand),
 }
@@ -237,6 +239,7 @@ impl RhaiCommandSink {
         match op {
             RhaiDeferredOp::Physics2D(ref cmd) => self.physics_2d_shadow.record_command(cmd),
             RhaiDeferredOp::Sprite(ref cmd) => self.sprite_shadow.record_command(cmd),
+            RhaiDeferredOp::Line(_) => {}
             RhaiDeferredOp::Ui(ref cmd) => self.ui_shadow.record_command(cmd),
             RhaiDeferredOp::AnimSetFloat {
                 entity_bits,
@@ -659,6 +662,7 @@ fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
         }
         RhaiDeferredOp::Physics2D(cmd) => ctx.push_extension_command(cmd),
         RhaiDeferredOp::Sprite(cmd) => ctx.push_extension_command(cmd),
+        RhaiDeferredOp::Line(cmd) => ctx.push_extension_command(cmd),
         RhaiDeferredOp::Ui(cmd) => ctx.push_extension_command(cmd),
     }
 }
