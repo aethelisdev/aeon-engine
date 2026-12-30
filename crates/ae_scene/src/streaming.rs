@@ -8,7 +8,6 @@
 use ae_ecs::{Entity, EntityCommandBuffer, World, component_type_hash};
 use ae_plugin_api::{
     BoundingRadius, Children, EntityGuid, LodGroup, ModelId, Parent, Position, SpriteId,
-    TransformDirty,
 };
 use ae_renderer::asset::AssetManager;
 use ae_renderer::camera::FloatingOrigin;
@@ -57,6 +56,7 @@ pub struct RuntimeStreamingManager {
     save_delta: Option<WorldDeltaSnapshot>,
     known_hashes: HashSet<u64>,
     pending_parent_links: HashMap<EntityGuid, Vec<Entity>>,
+    scene_handle: Option<ae_plugin_api::SceneHandle>,
 }
 
 impl RuntimeStreamingManager {
@@ -83,7 +83,21 @@ impl RuntimeStreamingManager {
             save_delta: None,
             known_hashes,
             pending_parent_links: HashMap::new(),
+            scene_handle: None,
         }
+    }
+
+    /// Assigns the owning [`ae_plugin_api::SceneHandle`] so streamed-in chunk entities
+    /// automatically receive matching [`ae_plugin_api::SceneMembership`].
+    pub fn set_scene_handle(&mut self, scene: ae_plugin_api::SceneHandle) {
+        self.scene_handle = scene.is_valid().then_some(scene);
+    }
+
+    /// Returns the owning [`ae_plugin_api::SceneHandle`], if configured.
+    #[inline]
+    #[must_use]
+    pub const fn scene_handle(&self) -> Option<ae_plugin_api::SceneHandle> {
+        self.scene_handle
     }
 
     /// Creates a streaming manager rooted at a partitioned world directory (`Worlds/<Name>/`)
@@ -324,41 +338,22 @@ impl RuntimeStreamingManager {
                 rec.guid
             };
             let entity = world.spawn((entity_guid,));
+            if let Some(scene) = self.scene_handle {
+                let _ = world.insert_one(entity, ae_plugin_api::SceneMembership::new(scene));
+            }
             self.guid_to_entity.insert(entity_guid, entity);
             self.entity_to_guid.insert(entity, entity_guid);
             spawned_guids.push(entity_guid);
 
-            let mut has_physics = false;
-            let mut deferred_binding: Option<SceneAssetBinding> = None;
-            for comp in &rec.components {
-                if comp.type_hash == binding_hash {
-                    if let Ok(binding) = SceneAssetBinding::decode_record(comp) {
-                        deferred_binding = Some(binding);
-                    }
-                    continue;
-                }
-                if let Some(handler) = registry.get_by_type_hash(comp.type_hash)
-                    && handler
-                        .apply_versioned(world, entity, comp.schema_ver, &comp.payload)
-                        .is_ok()
-                    && matches!(
-                        handler.type_name(),
-                        "RigidBody" | "Collider" | "CharacterController"
-                    )
-                {
-                    has_physics = true;
-                }
-            }
-            if let Some(binding) = deferred_binding {
-                on_asset_binding(world, asset_manager, entity, &binding);
-            } else if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
-                line.texture = None;
-                line.uv1.texture = None;
-                line.custom_shader = None;
-            }
-            if has_physics {
-                let _ = world.insert_one(entity, TransformDirty);
-            }
+            crate::scene_scope::decode_and_bind_entity_record(
+                registry,
+                binding_hash,
+                &rec,
+                world,
+                asset_manager,
+                entity,
+                on_asset_binding,
+            );
             if let Some(parent_guid) = rec.parent_guid {
                 self.attach_or_defer_parent(world, entity, parent_guid);
             }
@@ -400,7 +395,7 @@ impl RuntimeStreamingManager {
     }
 }
 
-fn link_parent_child(world: &mut World, child: Entity, parent: Entity) {
+pub(crate) fn link_parent_child(world: &mut World, child: Entity, parent: Entity) {
     let _ = world.insert_one(child, Parent(parent));
     if let Ok(list) = world.get_mut::<Children>(parent) {
         if !list.0.contains(&child) {
@@ -411,11 +406,9 @@ fn link_parent_child(world: &mut World, child: Entity, parent: Entity) {
     }
 }
 
-pub(crate) fn release_entity_assets(
-    world: &World,
-    asset_manager: &mut AssetManager,
-    entity: Entity,
-) {
+/// Releases all GPU asset reference counts (`ModelId`, `SpriteId`, and `LineRenderer` texture,
+/// `uv1.texture`, and `custom_shader` slots) held by `entity` before despawn.
+pub fn release_entity_assets(world: &World, asset_manager: &mut AssetManager, entity: Entity) {
     if let Ok(model_id) = world.get_copied::<ModelId>(entity) {
         asset_manager.release_model(model_id.0);
     }

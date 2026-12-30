@@ -8,7 +8,7 @@ use crate::serialization::DEFAULT_WORLD_CELL_SIZE;
 use crate::streaming::{RuntimeStreamingManager, bind_entity_assets_from_binding};
 use ae_assets::{PendingSceneData, SceneAssetParseRequest};
 use ae_ecs::{Entity, World, component_type_hash};
-use ae_plugin_api::{Children, EntityGuid, Parent, TransformDirty};
+use ae_plugin_api::EntityGuid;
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
 use ae_transform::update_hierarchy_transforms;
@@ -263,39 +263,19 @@ pub fn spawn_world_records(
         let _ = world.insert_one(ent, entity_guid);
         guid_to_entity.insert(entity_guid, ent);
 
-        let mut has_physics = false;
-        let mut deferred_binding: Option<SceneAssetBinding> = None;
-        for comp in &rec.components {
-            if comp.type_hash == binding_hash {
-                if let Ok(binding) = SceneAssetBinding::decode_record(comp) {
-                    deferred_binding = Some(binding);
-                }
-                continue;
-            }
-            if let Some(handler) = registry.get_by_type_hash(comp.type_hash)
-                && handler
-                    .apply_versioned(world, ent, comp.schema_ver, &comp.payload)
-                    .is_ok()
-                && matches!(
-                    handler.type_name(),
-                    "RigidBody" | "Collider" | "CharacterController"
-                )
-            {
-                has_physics = true;
-            }
-        }
-        // Apply asset bindings after all components decode (order-independent) and clear raw
-        // serialized LineRenderer handles even when no binding record exists.
-        if let Some(binding) = deferred_binding {
-            bind_entity_assets_from_binding(world, render_state, asset_manager, vfs, ent, &binding);
-        } else if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(ent) {
-            line.texture = None;
-            line.uv1.texture = None;
-            line.custom_shader = None;
-        }
-        if has_physics {
-            let _ = world.insert_one(ent, TransformDirty);
-        }
+        let mut on_binding =
+            |w: &mut World, am: &mut AssetManager, e: Entity, b: &SceneAssetBinding| {
+                bind_entity_assets_from_binding(w, render_state, am, vfs, e, b);
+            };
+        crate::scene_scope::decode_and_bind_entity_record(
+            registry,
+            binding_hash,
+            &rec,
+            world,
+            asset_manager,
+            ent,
+            &mut on_binding,
+        );
         if let Some(parent_guid) = rec.parent_guid {
             pending_parents.push((ent, parent_guid));
         }
@@ -303,14 +283,7 @@ pub fn spawn_world_records(
 
     for (child, parent_guid) in pending_parents {
         if let Some(&parent) = guid_to_entity.get(&parent_guid) {
-            let _ = world.insert_one(child, Parent(parent));
-            if let Ok(children) = world.get_mut::<Children>(parent) {
-                if !children.0.contains(&child) {
-                    children.0.push(child);
-                }
-            } else {
-                let _ = world.insert_one(parent, Children(vec![child]));
-            }
+            crate::streaming::link_parent_child(world, child, parent);
         }
     }
 }

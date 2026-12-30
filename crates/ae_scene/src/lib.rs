@@ -14,6 +14,7 @@ pub mod defaults;
 pub mod loader;
 pub mod prefab;
 pub mod registry;
+pub mod scene_scope;
 pub mod serialization;
 pub mod spawning;
 pub mod streaming;
@@ -41,6 +42,12 @@ pub use loader::{
 };
 pub use prefab::{PREFAB_FORMAT_VERSION, PREFAB_MAGIC, Prefab};
 pub use registry::scene_component_registry;
+pub use scene_scope::{
+    MAX_SCENE_HIERARCHY_DEPTH, SceneDespawnTarget, SceneSpawnReport,
+    collect_persistent_subtree_entities, despawn_scene_entities, move_entity_subtree_to_scene,
+    remap_scene_entity_guids, set_persist_across_scenes_subtree, spawn_scene_records_scoped,
+    spawn_scene_records_scoped_with_binder,
+};
 pub use serialization::{
     DEFAULT_WORLD_CELL_SIZE, SavedWorldOutcome, WorldSaveRequest, capture_world_document,
     ensure_world_entity_guids, save_partitioned_world,
@@ -54,5 +61,6 @@ pub use spawning::{
 };
 pub use streaming::{
     RuntimeStreamingManager, StreamingStepReport, bind_entity_assets_from_binding,
+    release_entity_assets,
 };
 pub use ui_migration::{UiAssetMigrationError, UiAssetMigrator};
