@@ -356,7 +356,48 @@ fn test_scoped_panel_live_refresh_scheduler_throttles_and_resets_on_rebuild() {
             |_s, _c, _sz| {},
         )
         .expect("frame 4 post-reset");
-    assert_eq!((every_ticks, throttled_ticks), (3, 2));
+    // Frame 4 rebuilt Inspector granularly (resetting its throttle -> 2), while unrelated
+    // EveryFrame live panel (Viewport) kept ticking without starvation (3 -> 4).
+    assert_eq!((every_ticks, throttled_ticks), (4, 2));
+
+    // Marking ONLY Inspector dirty triggers GranularPanels([Inspector]):
+    // unrelated EveryFrame live panel (Viewport) must NOT be starved.
+    wb.notifier.tag_redraw(FrameTab::Inspector);
+    let mut ctx5 = LiveBorrow {
+        every_frame_ticks: &mut every_ticks,
+        throttled_ticks: &mut throttled_ticks,
+        label_text: "DuringGranular",
+    };
+    let out5 = wb
+        .update_frame_with_registry(
+            WorkbenchOwnedFrameParams {
+                scale_factor: 1.0,
+                selection_id: None,
+                domain_revision: 0,
+                is_cursor_occluded: false,
+            },
+            WorkbenchExternalContext {
+                registry: &mut registry,
+                context: &mut ctx5,
+            },
+            |i| i,
+            |_s, _c, _sz| {},
+        )
+        .expect("frame 5 granular");
+    assert_eq!(
+        out5.lifecycle_branch,
+        LifecycleBranch::GranularPanels(vec![FrameTab::Inspector])
+    );
+    assert_eq!(
+        every_ticks, 5,
+        "GranularPanels([Inspector]) must still tick unrelated EveryFrame live panel (Viewport)"
+    );
+    assert_eq!(
+        wb.tree
+            .node_tagged(LIVE_LABEL_TAG)
+            .and_then(|n| n.text.as_deref()),
+        Some("DuringGranular")
+    );
 }
 
 #[test]

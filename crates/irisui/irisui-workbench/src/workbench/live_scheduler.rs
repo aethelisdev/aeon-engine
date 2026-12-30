@@ -83,12 +83,30 @@ impl<TabId: Eq + Hash + Copy> LivePanelScheduler<TabId> {
     ) where
         R: PanelRegistryTarget<TabId, Ctx> + ?Sized,
     {
+        self.dispatch_excluding(scope, dock_frame, registry, context, &[]);
+    }
+
+    /// Dispatches `refresh_live` for active live panels not present in `excluded`, preventing
+    /// granular rebuilds of unrelated panels from starving live readouts and timelines.
+    pub(super) fn dispatch_excluding<Ctx, R>(
+        &mut self,
+        scope: &mut UiScope<'_>,
+        dock_frame: Option<&DockChromeFrame<TabId>>,
+        registry: &mut R,
+        context: &mut Ctx,
+        excluded: &[TabId],
+    ) where
+        R: PanelRegistryTarget<TabId, Ctx> + ?Sized,
+    {
         self.scratch.clear();
         self.scratch
             .extend_from_slice(registry.catalog().live_panels());
         let now = Instant::now();
         for idx in 0..self.scratch.len() {
             let (tab, interval) = self.scratch[idx];
+            if excluded.contains(&tab) {
+                continue;
+            }
             if let Some(df) = dock_frame
                 && df.leaf_container(tab).is_none()
             {

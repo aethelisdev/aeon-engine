@@ -194,10 +194,28 @@ impl<TabId: Eq + Hash + Copy + Debug + Send + Sync + 'static> WorkbenchDomSlice<
                         dock_frame_ref.and_then(|df| df.tab_for_leaf_container(boundary_id))
                     },
                 )?;
+                let _ = self.tree.take_live_refresh_flags();
+                if let Some(root) = self.tree.root() {
+                    let mut scope = UiScope::new(self.tree, root);
+                    self.live_scheduler.dispatch_excluding(
+                        &mut scope,
+                        self.dock_frame.as_ref(),
+                        target.registry,
+                        target.context,
+                        tabs,
+                    );
+                }
+                let (live_text, live_quad) = self.tree.take_live_refresh_flags();
+                if live_text {
+                    self.dual_layout.mark_needs_text_prepare();
+                }
                 Ok((
-                    rebuilt > 0,
-                    rebuilt > 0 || self.tree.has_dirty_boundaries(),
-                    VolatileRefreshResult::none(),
+                    rebuilt > 0 || live_text,
+                    rebuilt > 0 || live_quad || self.tree.has_dirty_boundaries(),
+                    VolatileRefreshResult {
+                        needs_text_prepare: live_text,
+                        needs_quad_reupload: live_quad,
+                    },
                 ))
             }
             LifecycleBranch::InPlaceRefresh => {
