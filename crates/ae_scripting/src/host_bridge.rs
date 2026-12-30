@@ -6,6 +6,7 @@
 pub mod animator;
 pub mod audio;
 pub mod commands;
+pub mod line;
 pub mod physics_2d;
 pub mod read_queries;
 pub(crate) mod sorted_table;
@@ -26,6 +27,11 @@ pub use audio::{
     resolve_audio_channel_playing, sanitize_audio_pitch, sanitize_audio_volume,
 };
 pub use commands::{PlayerLookupCache, ScriptCommand, ScriptPropertyLookup, ScriptReadView};
+pub use line::{
+    LineReadCache, LineScriptCommand, LineSnapshot, MAX_LINE_POINTS_PER_CALL,
+    sanitize_line_emissive, sanitize_line_point, sanitize_line_points_2d, sanitize_line_points_3d,
+    sanitize_line_tolerance, sanitize_line_uv_scroll, sanitize_line_width,
+};
 pub use physics_2d::{
     DynamicJointKind2D, DynamicJointScriptSpec2D, MAX_DYNAMIC_JOINT_EPOCH, MAX_DYNAMIC_JOINT_LANE,
     MAX_DYNAMIC_JOINT_SEQ, Physics2DBodyShadow, Physics2DBodySnapshot, Physics2DColliderShadow,
