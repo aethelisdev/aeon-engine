@@ -120,6 +120,7 @@ pub struct AssetManager {
     pub shader_path_map: std::collections::HashMap<std::path::PathBuf, AssetHandle>,
     model_ref_counts: std::collections::HashMap<AssetHandle, u32>,
     texture_ref_counts: std::collections::HashMap<AssetHandle, u32>,
+    shader_ref_counts: std::collections::HashMap<AssetHandle, u32>,
 }
 
 impl Default for AssetManager {
@@ -144,7 +145,59 @@ impl AssetManager {
             shader_path_map: std::collections::HashMap::new(),
             model_ref_counts: std::collections::HashMap::new(),
             texture_ref_counts: std::collections::HashMap::new(),
+            shader_ref_counts: std::collections::HashMap::new(),
         }
+    }
+
+    /// Increments the active entity reference count for a custom WGSL shader handle.
+    pub fn retain_shader(&mut self, handle: AssetHandle) {
+        if self.shaders.get(handle).is_some() {
+            let count = self.shader_ref_counts.entry(handle).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+    }
+
+    /// Returns the active reference count for a custom WGSL shader handle (`0` if unretained).
+    #[must_use]
+    pub fn shader_ref_count(&self, handle: AssetHandle) -> u32 {
+        self.shader_ref_counts.get(&handle).copied().unwrap_or(0)
+    }
+
+    /// Decrements a shader's reference count, unloading it and pruning `shader_path_map` at `0`.
+    pub fn release_shader(&mut self, handle: AssetHandle) -> bool {
+        let Some(count) = self.shader_ref_counts.get_mut(&handle) else {
+            return false;
+        };
+        if *count > 1 {
+            *count -= 1;
+            return false;
+        }
+        self.shader_ref_counts.remove(&handle);
+        self.shaders.remove(handle);
+        self.shader_path_map.retain(|_, &mut h| h != handle);
+        true
+    }
+
+    /// Sweeps unreferenced custom WGSL shaders and prunes stale `shader_path_map` / ref-count entries.
+    pub fn sweep_unused_shaders(
+        &mut self,
+        used_shaders: &std::collections::HashSet<AssetHandle>,
+    ) -> usize {
+        let unused: Vec<_> = self
+            .shaders
+            .iter()
+            .map(|(handle, _)| handle)
+            .filter(|h| !used_shaders.contains(h))
+            .collect();
+        let removed = unused.len();
+        for handle in unused {
+            self.shaders.remove(handle);
+        }
+        self.shader_ref_counts
+            .retain(|&h, _| self.shaders.get(h).is_some());
+        self.shader_path_map
+            .retain(|_, &mut h| self.shaders.get(h).is_some());
+        removed
     }
 
     /// Increments the active chunk/entity reference count for a GPU model handle.
@@ -331,14 +384,25 @@ impl AssetManager {
                 referenced_textures.insert(tex);
             }
         }
+        let mut referenced_shaders = HashSet::new();
+        for line in world.query::<&ae_plugin_api::LineRenderer>().iter() {
+            for tex in line.texture_slots().into_iter().flatten() {
+                referenced_textures.insert(tex);
+            }
+            if let Some(sh) = line.custom_shader {
+                referenced_shaders.insert(sh);
+            }
+        }
 
         let (removed_models_count, removed_textures_count) =
             self.sweep_unused(&referenced_models, &mut referenced_textures);
+        let removed_shaders_count = self.sweep_unused_shaders(&referenced_shaders);
 
         log::info!(
-            "[Asset GC] Swept unused assets. Unloaded {} models and {} textures.",
+            "[Asset GC] Swept unused assets. Unloaded {} models, {} textures, and {} shaders.",
             removed_models_count,
-            removed_textures_count
+            removed_textures_count,
+            removed_shaders_count
         );
     }
 }
