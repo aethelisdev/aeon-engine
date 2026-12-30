@@ -304,6 +304,9 @@ fn test_line_renderer_truncation_notices_for_profile_and_point_attrs() {
     let mut scope = UiScope::new(&mut tree, root);
     draw_line_renderer_card_with_state(&mut scope, &world, ent, &mut state, &mut bus);
     let texts = collect_node_texts(&tree);
-    assert!(texts.iter().any(|t| t == "Showing first 16 verts"));
-    assert!(texts.iter().any(|t| t == "Showing first 16 attrs"));
+    assert_eq!(
+        texts.iter().filter(|t| t.as_str() == "1-16 / 18").count(),
+        2,
+        "both CustomProfile and point_attributes must render pagination controls"
+    );
 }

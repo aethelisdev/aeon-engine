@@ -79,6 +79,12 @@ pub struct LineRendererEditorState {
     pub twist_curve_state: CurveEditorState,
     /// Active stop selection and drag tracking state for `color_gradient`.
     pub gradient_state: GradientEditorState,
+    /// Active pagination page (`0`-based, 16 rows/page) for `points`.
+    pub points_page: usize,
+    /// Active pagination page (`0`-based, 16 rows/page) for `CustomProfile` vertices.
+    pub profile_page: usize,
+    /// Active pagination page (`0`-based, 16 rows/page) for `point_attributes`.
+    pub attrs_page: usize,
     /// Mirrored viewport authoring mode (`Off`, `SelectPoints`, `ContinuousAppend`).
     pub edit_mode: LineEditMode,
     /// Mirrored grid-snap toggle for line authoring.
@@ -97,6 +103,9 @@ impl Default for LineRendererEditorState {
             curve_state: CurveEditorState::default(),
             twist_curve_state: CurveEditorState::default(),
             gradient_state: GradientEditorState::default(),
+            points_page: 0,
+            profile_page: 0,
+            attrs_page: 0,
             edit_mode: LineEditMode::Off,
             snap_to_grid: false,
             snap_to_surface: false,

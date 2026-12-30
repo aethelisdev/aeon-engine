@@ -257,30 +257,103 @@ fn scale_rgba_peak(rgba: &mut [f32; 4], old_peak: f32, new_peak: f32) {
     }
 }
 
-/// Renders a muted truncation warning when an inline list exceeds its display cap.
-pub(crate) fn draw_truncation_notice(scope: &mut UiScope<'_>, id: &str, text: &str) {
-    scope.label_styled_passive(
-        id,
-        text,
-        10.5,
-        scope.theme().text_muted,
-        TextAlign::Left,
-        Style::new().height(16.0),
+#[inline]
+#[must_use]
+fn clamped_page_slice(total: usize, page_size: usize, page: &mut usize) -> (usize, usize, usize) {
+    *page = (*page).min(total.saturating_sub(1) / page_size.max(1));
+    (
+        *page * page_size,
+        ((*page + 1) * page_size).min(total),
+        total.div_ceil(page_size.max(1)).max(1),
+    )
+}
+
+#[inline]
+fn fmt_page_label(start: usize, end: usize, total: usize) -> StackString<32> {
+    StackString::from_args(format_args!("{}-{} / {total}", start + 1, end))
+}
+
+#[inline]
+fn fmt_paged_btn(prefix: &str, id_suffix: &str) -> StackString<32> {
+    StackString::from_args(format_args!("{prefix}##{id_suffix}"))
+}
+
+/// Renders compact `<`, `start-end / total`, `>` pagination controls when `total > page_size`,
+/// clamps `*page` cleanly to valid bounds, and invokes `render_range(scope, start, end)` with
+/// zero imperative `let` bindings.
+pub(crate) fn draw_paginated(
+    scope: &mut UiScope<'_>,
+    id_prefix: &str,
+    total: usize,
+    page_size: usize,
+    page: &mut usize,
+    render_range: impl FnOnce(&mut UiScope<'_>, usize, usize),
+) {
+    scope.when(total > page_size, |s| {
+        s.row_with()
+            .gap(4.0)
+            .align_items(AlignItems::Center)
+            .show(|row| {
+                draw_paginator_buttons(
+                    row,
+                    id_prefix,
+                    clamped_page_slice(total, page_size, page),
+                    total,
+                    page,
+                );
+            });
+    });
+    render_range(
+        scope,
+        clamped_page_slice(total, page_size, page).0,
+        clamped_page_slice(total, page_size, page).1,
     );
 }
 
-/// Renders compact control-point readout, `+ Point` / `- Pop` / `Clear`, and inline XYZ editors
-/// for the first 16 points (bumping `geometry_revision` on every mutation).
-pub(crate) fn draw_points_controls(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+fn draw_paginator_buttons(
+    row: &mut UiScope<'_>,
+    id_prefix: &str,
+    (start, end, page_count): (usize, usize, usize),
+    total: usize,
+    page: &mut usize,
+) {
+    row.small_button(fmt_paged_btn("< Prev", &fmt_paged_btn(id_prefix, "prev")).as_str())
+        .on_click(|| *page = page.saturating_sub(1));
+    row.label_styled_passive(
+        id_prefix,
+        fmt_page_label(start, end, total).as_str(),
+        10.5,
+        row.theme().text_muted,
+        TextAlign::Center,
+        Style::new().height(16.0).flex_grow(1.0),
+    );
+    row.small_button(fmt_paged_btn("Next >", &fmt_paged_btn(id_prefix, "next")).as_str())
+        .on_click(|| *page = (*page + 1).min(page_count.saturating_sub(1)));
+}
+
+/// Renders compact control-point readout, `+ Point` / `- Pop` / `Clear`, paginated inline XYZ
+/// editors (`16` rows per page), bumping `geometry_revision` on every mutation.
+pub(crate) fn draw_points_controls(
+    scope: &mut UiScope<'_>,
+    line: &mut LineRenderer,
+    page: &mut usize,
+) {
     draw_points_toolbar(scope, line);
-    line.points
-        .iter_mut()
-        .enumerate()
-        .take(MAX_INLINE_POINT_ROWS)
-        .for_each(|(idx, pt)| draw_point_row(scope, idx, pt));
-    scope.when(line.points.len() > MAX_INLINE_POINT_ROWS, |s| {
-        draw_truncation_notice(s, "LinePointsTruncated", "Showing first 16 pts");
-    });
+    draw_paginated(
+        scope,
+        "LinePointsPage",
+        line.points.len(),
+        MAX_INLINE_POINT_ROWS,
+        page,
+        |s, start, end| {
+            line.points
+                .iter_mut()
+                .enumerate()
+                .take(end)
+                .skip(start)
+                .for_each(|(idx, pt)| draw_point_row(s, idx, pt));
+        },
+    );
 }
 
 fn draw_points_toolbar(scope: &mut UiScope<'_>, line: &mut LineRenderer) {

@@ -164,7 +164,7 @@ fn test_script_stack_card_renders_groups_schema_fault_reset_and_paused_snapshots
     // Paused snapshot numeric drag emits UpdatePausedField with updated Int value.
     let hp_tag = tree
         .iter()
-        .find(|(_, n)| n.role == WidgetRole::NumericInput && n.text.as_deref() == Some("80.0"))
+        .find(|(_, n)| n.role == WidgetRole::NumericInput && n.text.as_deref() == Some("80"))
         .map(|(_, n)| n.tag)
         .expect("paused numeric input must be tagged");
     let mut paused_tree = UiTree::new();

@@ -619,7 +619,7 @@ fn draw_line_renderer_body(
         &mut line.closed_loop,
     );
     draw_alignment_fields(card, &mut line.alignment);
-    super::advanced::draw_cross_section_fields(card, line);
+    super::advanced::draw_cross_section_fields(card, line, &mut ui_state.profile_page);
     fields::prop_combobox(
         card,
         "Width Mode",
@@ -649,7 +649,7 @@ fn draw_line_renderer_body(
         0.0..=20.0,
         0.05,
     );
-    draw_points_controls(card, line);
+    draw_points_controls(card, line, &mut ui_state.points_page);
     super::advanced::draw_twist_and_attrs_section(card, entity, line, ui_state);
     super::advanced::draw_uv1_section(card, entity, line, action_bus);
     fields::sub_foldout(card, "line_width_curve", "Width Curve", true, |s| {

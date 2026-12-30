@@ -16,7 +16,7 @@ use irisui::workbench::ActionBus;
 use super::card::{draw_asset_handle_slot, draw_u8_field};
 use super::editors::{
     apply_curve_keys_to, collect_curve_keys_from, draw_curve_widget, draw_hdr_rgba_fields,
-    draw_truncation_notice,
+    draw_paginated,
 };
 use super::mapping;
 use crate::ui::iris_bridge::inspector::fields;
@@ -36,7 +36,11 @@ fn fmt_indexed_label(prefix: &str, idx: usize) -> StackString<16> {
 }
 
 /// Draws the `"Cross Section"` selector and active parameter controls.
-pub(crate) fn draw_cross_section_fields(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+pub(crate) fn draw_cross_section_fields(
+    scope: &mut UiScope<'_>,
+    line: &mut LineRenderer,
+    profile_page: &mut usize,
+) {
     fields::prop_combobox(
         scope,
         "Cross Sec",
@@ -53,37 +57,53 @@ pub(crate) fn draw_cross_section_fields(scope: &mut UiScope<'_>, line: &mut Line
         LineCrossSection::Tube { sides } => {
             draw_u8_field(scope, "Tube Sides", sides, 3..=32);
         }
-        LineCrossSection::CustomProfile(_) => draw_custom_profile_editor(scope, line),
+        LineCrossSection::CustomProfile(_) => draw_custom_profile_editor(scope, line, profile_page),
     }
 }
 
-fn draw_custom_profile_editor(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+fn draw_custom_profile_editor(
+    scope: &mut UiScope<'_>,
+    line: &mut LineRenderer,
+    profile_page: &mut usize,
+) {
     scope
         .row_with()
         .gap(4.0)
         .align_items(AlignItems::Center)
         .show(|row| draw_profile_toolbar(row, line));
     match &mut line.cross_section {
-        LineCrossSection::CustomProfile(pts) => draw_profile_vertex_rows(scope, pts),
+        LineCrossSection::CustomProfile(pts) => {
+            draw_profile_vertex_rows(scope, pts, profile_page);
+        }
         LineCrossSection::Planar
         | LineCrossSection::MultiPlane { .. }
         | LineCrossSection::Tube { .. } => {}
     }
 }
 
-fn draw_profile_vertex_rows(scope: &mut UiScope<'_>, pts: &mut [[f32; 2]]) {
-    for (idx, pt) in pts.iter_mut().enumerate().take(MAX_INLINE_PROFILE_ROWS) {
-        fields::prop_vec2(
-            scope,
-            fmt_indexed_label("V", idx).as_str(),
-            pt,
-            ["S", "N"],
-            0.02,
-        );
-    }
-    scope.when(pts.len() > MAX_INLINE_PROFILE_ROWS, |s| {
-        draw_truncation_notice(s, "LineProfileTruncated", "Showing first 16 verts");
-    });
+fn draw_profile_vertex_rows(
+    scope: &mut UiScope<'_>,
+    pts: &mut [[f32; 2]],
+    profile_page: &mut usize,
+) {
+    draw_paginated(
+        scope,
+        "LineProfilePage",
+        pts.len(),
+        MAX_INLINE_PROFILE_ROWS,
+        profile_page,
+        |s, start, end| {
+            for (idx, pt) in pts.iter_mut().enumerate().take(end).skip(start) {
+                fields::prop_vec2(
+                    s,
+                    fmt_indexed_label("V", idx).as_str(),
+                    pt,
+                    ["S", "N"],
+                    0.02,
+                );
+            }
+        },
+    );
 }
 
 fn push_profile_vertex(line: &mut LineRenderer) {
@@ -148,7 +168,7 @@ pub(crate) fn draw_twist_and_attrs_section(
         false,
         |s| {
             draw_twist_curve_editor(s, entity, line, ui_state);
-            draw_point_attr_section(s, line);
+            draw_point_attr_section(s, line, &mut ui_state.attrs_page);
         },
     );
 }
@@ -195,18 +215,34 @@ fn draw_twist_curve_editor(
     );
 }
 
-fn draw_point_attr_section(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+fn draw_point_attr_section(
+    scope: &mut UiScope<'_>,
+    line: &mut LineRenderer,
+    attrs_page: &mut usize,
+) {
     scope
         .row_with()
         .gap(6.0)
         .align_items(AlignItems::Center)
         .show(|row| draw_point_attr_toolbar(row, line));
-    for idx in 0..line.point_attributes.len().min(MAX_INLINE_ATTR_ROWS) {
-        draw_single_point_attr(scope, idx, &mut line.point_attributes[idx]);
-    }
-    scope.when(line.point_attributes.len() > MAX_INLINE_ATTR_ROWS, |s| {
-        draw_truncation_notice(s, "LineAttrsTruncated", "Showing first 16 attrs");
-    });
+    draw_paginated(
+        scope,
+        "LineAttrsPage",
+        line.point_attributes.len(),
+        MAX_INLINE_ATTR_ROWS,
+        attrs_page,
+        |s, start, end| {
+            for (idx, attr) in line
+                .point_attributes
+                .iter_mut()
+                .enumerate()
+                .take(end)
+                .skip(start)
+            {
+                draw_single_point_attr(s, idx, attr);
+            }
+        },
+    );
 }
 
 fn draw_point_attr_toolbar(row: &mut UiScope<'_>, line: &mut LineRenderer) {
