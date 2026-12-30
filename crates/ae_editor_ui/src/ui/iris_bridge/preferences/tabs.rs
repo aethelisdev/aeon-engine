@@ -33,4 +33,4 @@ pub use system::build_system_tab;
 
 /// Shared aligned column layout for dropdown selectors across all Preferences tabs.
 pub(crate) const PREF_COMBO_LAYOUT: irisui::prelude::ComboRowLayout =
-    irisui::prelude::ComboRowLayout::new(170.0, 180.0);
+    irisui::prelude::ComboRowLayout::new(170.0, 260.0);
