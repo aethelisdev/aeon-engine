@@ -5,6 +5,23 @@
 
 use crate::vertex::{Instance, PBR_DEPTH_FORMAT, sprite_vertex_buffer_layout};
 
+/// Returns the read-only depth/stencil state used by alpha-blended 3D billboard sprites.
+///
+/// Depth writes are strictly disabled so sprites execute inside the shared read-only-depth
+/// transparent pass alongside transparent models and `LineRenderer` ribbons without violating
+/// WGPU read-only depth constraints or occluding farther blended geometry written later.
+#[inline]
+#[must_use]
+pub(crate) fn sprite_depth_stencil_state() -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: PBR_DEPTH_FORMAT,
+        depth_write_enabled: Some(false),
+        depth_compare: Some(wgpu::CompareFunction::Less),
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
+}
+
 /// Creates the alpha-blended 3D billboard quad sprite rendering pipeline.
 pub(crate) fn create_sprite_pipeline(
     device: &wgpu::Device,
@@ -50,13 +67,7 @@ pub(crate) fn create_sprite_pipeline(
             front_face: wgpu::FrontFace::Ccw,
             ..Default::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: PBR_DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Less),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        depth_stencil: Some(sprite_depth_stencil_state()),
         multisample: wgpu::MultisampleState {
             count: msaa_samples,
             ..Default::default()
@@ -64,4 +75,17 @@ pub(crate) fn create_sprite_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sprite_pipeline_disables_depth_writes_for_readonly_transparent_pass() {
+        let state = sprite_depth_stencil_state();
+        assert_eq!(state.format, PBR_DEPTH_FORMAT);
+        assert_eq!(state.depth_write_enabled, Some(false));
+        assert_eq!(state.depth_compare, Some(wgpu::CompareFunction::Less));
+    }
 }
