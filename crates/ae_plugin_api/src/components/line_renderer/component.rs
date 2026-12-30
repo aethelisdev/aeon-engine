@@ -267,6 +267,12 @@ impl LineRenderer {
         self.bump_revision();
     }
 
+    /// Sets the lighting shading mode (`Unlit` vs `Lit`) and bumps [`Self::geometry_revision`].
+    pub fn set_lighting_mode(&mut self, mode: LineLightingMode) {
+        self.lighting_mode = mode;
+        self.bump_revision();
+    }
+
     /// Sets the width unit mode and bumps [`Self::geometry_revision`].
     pub fn set_width_mode(&mut self, mode: LineWidthMode) {
         self.width_mode = mode;
