@@ -269,6 +269,14 @@ impl RenderState {
             return (id, min, max);
         }
 
+        if let Ok(bytes) = std::fs::read(&canonical_path)
+            && bytes.starts_with(&ae_world::COOKED_MESH_MAGIC)
+            && let Ok(cooked) = ae_world::CookedMesh::decode(&bytes)
+            && let Ok(res) = self.upload_cooked_mesh(assets, canonical_path, path, &cooked)
+        {
+            return res;
+        }
+
         match parse_gltf_file(path, String::new()) {
             Ok(data) => self.upload_model_data(assets, data),
             Err(e) => {

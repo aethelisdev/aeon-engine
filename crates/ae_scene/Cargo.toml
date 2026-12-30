@@ -17,12 +17,15 @@ ae_world = { workspace = true }
 ae_assets = { workspace = true }
 ae_audio = { path = "../ae_audio" }
 ae_light = { workspace = true }
+ae_line = { workspace = true }
 ae_mesh = { workspace = true }
 ae_renderer = { path = "../ae_renderer" }
 ae_animation = { path = "../ae_animation" }
 ae_2d = { workspace = true }
 ae_ui = { workspace = true }
+bytemuck = { version = "1.25.0", features = ["derive"] }
 cgmath = "0.18"
+glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 postcard = { workspace = true }

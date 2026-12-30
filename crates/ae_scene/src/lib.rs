@@ -7,6 +7,7 @@
 
 pub mod asset_spawning;
 pub mod autosave;
+pub mod baked_line;
 pub mod builtin_components;
 pub mod components;
 pub mod defaults;
@@ -22,6 +23,11 @@ pub use asset_spawning::{spawn_model_from_path, spawn_parsed_model_at, spawn_spr
 pub use autosave::{
     AUTOSAVE_ROTATING_SLOTS, AutosavePollContext, DEFAULT_AUTOSAVE_INTERVAL_SECS,
     EditorAutosaveState, resolve_autosave_target, write_autosave_if_changed,
+};
+pub use baked_line::{
+    BAKED_LINES_DIR, BakeLineModelRequest, bake_line_to_collider_2d_component,
+    bake_line_to_model_persistent, baked_line_relative_path, baked_line_to_cooked_mesh,
+    baked_line_to_parsed_model, save_baked_line_to_disk,
 };
 pub use builtin_components::{
     BUILTIN_COMPONENTS, BuiltinComponentCategory, BuiltinComponentSpec, ComponentDimensionScope,
