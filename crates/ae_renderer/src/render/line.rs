@@ -7,10 +7,14 @@
 pub mod bindings;
 #[cfg(test)]
 mod gpu_tests;
+pub mod mesh_cache;
 pub mod pipeline_cache;
 pub mod shader_source;
+pub mod shadow_prep;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cache;
 pub mod uniforms;
 
 pub use bindings::{
@@ -18,10 +22,19 @@ pub use bindings::{
     LineShadowCutoutBindGroupDesc, create_line_draw_bind_group,
     create_line_shadow_cutout_bind_group, resolve_line_pbr_material_uniform,
 };
+pub use mesh_cache::{
+    LineGpuBuffers, LineMeshCache, LineMeshCacheStats, LinePrepareDesc, LineStaticCacheKey,
+    LineViewId,
+};
 pub use pipeline_cache::{LinePipelineCache, LinePipelineLayouts};
 pub use shader_source::{
     CustomShaderValidationError, LINE_SHADOW_SHADER_SOURCE, build_line_shader_source,
     validate_custom_line_shader,
+};
+pub use shadow_prep::{
+    ExtractedLineItem, LineShadowDraw, LineShadowPrepContext, LineShadowPrepScratch,
+    extract_lines_from_world, prepare_line_shadow_draws, record_line_shadow_draws_for_cascade,
+    shadow_view_params_for_cascade, should_render_in_color_pass,
 };
 pub use uniforms::{
     LineDepthMode, LineDrawUniform, LinePassKind, LinePipelineKey, LineRenderModeKey,

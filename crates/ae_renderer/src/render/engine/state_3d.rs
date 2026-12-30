@@ -145,6 +145,12 @@ pub struct Render3DState {
     pub shadow: ae_pbr::ShadowSystem,
     /// Cached WGSL shader bank, dual samplers, and color/`ShadowDepth` pipelines for `LineRenderer`.
     pub line_pipelines: crate::render::line::LinePipelineCache,
+    /// Static dirty-flag and per-view dynamic GPU mesh cache for `LineRenderer` ribbons.
+    pub line_cache: crate::render::line::LineMeshCache,
+    /// Reusable per-cascade shadow draw lists and cutout bind groups for `LineRenderer`.
+    pub line_shadow_scratch: crate::render::line::LineShadowPrepScratch,
+    /// Accumulated elapsed time in seconds driving GPU-side `LineRenderer` UV scrolling.
+    pub line_elapsed_time: f32,
     pub outline: ae_post_process::SelectionOutlinePass,
     /// Persistent frame scratch buffers for zero-allocation 3D rendering in hot paths.
     pub frame_scratch: RenderFrameScratch,
@@ -284,6 +290,9 @@ impl Render3DState {
             post_process,
             shadow,
             line_pipelines,
+            line_cache: crate::render::line::LineMeshCache::new(),
+            line_shadow_scratch: crate::render::line::LineShadowPrepScratch::default(),
+            line_elapsed_time: 0.0,
             outline,
             frame_scratch: RenderFrameScratch::default(),
             last_screen_space_gen: 0,

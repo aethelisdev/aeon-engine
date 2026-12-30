@@ -128,7 +128,9 @@ pub struct RenderScene {
     pub material_overrides: Vec<ae_plugin_api::PbrMaterial>,
     /// Active local [`ae_plugin_api::ReflectionProbe`] volumes indexed by `RenderInstanceItem::probe_id - 1`.
     pub reflection_probes: Vec<ExtractedReflectionProbe>,
-    /// List of entity IDs that were determined to be visible within the camera's frustum during the culling pass.
+    /// Enabled [`ae_plugin_api::LineRenderer`] entities extracted for shadow/forward rendering.
+    pub lines: Vec<crate::render::line::ExtractedLineItem>,
+    /// Visible entity IDs surviving camera frustum culling during extraction.
     pub visible_entities: Vec<ae_ecs::Entity>,
     /// Total number of world entities culled from the camera frustum during extraction.
     pub culled_entities_count: u32,
@@ -154,6 +156,7 @@ impl RenderScene {
         self.selected_model_instances.clear();
         self.material_overrides.clear();
         self.reflection_probes.clear();
+        self.lines.clear();
         self.visible_entities.clear();
         self.culled_entities_count = 0;
     }
@@ -500,6 +503,7 @@ impl RenderScene {
             &mut scratch.point_light_scratch,
             &mut self.light_uniform,
         );
+        crate::render::line::extract_lines_from_world(world, &mut self.lines);
     }
 
     fn count_spatial_candidates(

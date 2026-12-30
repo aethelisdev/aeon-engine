@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! ECS extraction, view-aligned CSM shadow cascade preparation, and shadow draw recording
+//! for [`ae_plugin_api::LineRenderer`] ribbons.
+
+use super::bindings::{LineShadowCutoutBindGroupDesc, create_line_shadow_cutout_bind_group};
+use super::mesh_cache::{LineMeshCache, LinePrepareDesc, LineViewId};
+use super::pipeline_cache::LinePipelineCache;
+use super::uniforms::{LineDrawUniform, LinePipelineKey, LineSamplerMode};
+use crate::asset::{AssetHandle, AssetStorage};
+use crate::render::resources::PbrFallbackTextures;
+use crate::render::types::TextureAsset;
+use ae_line::{LineProjection, LineViewParams};
+use ae_pbr::ShadowCascadePass;
+use ae_plugin_api::{GlobalTransform, LineRenderer, PbrMaterial};
+use glam::{Mat4, Vec3};
+use std::collections::HashMap;
+use wgpu::util::DeviceExt;
+
+/// Extracted [`LineRenderer`] entity snapshot collected during scene extraction.
+#[derive(Debug, Clone)]
+pub struct ExtractedLineItem {
+    /// Stable ECS entity identifier bits.
+    pub entity_id: u64,
+    /// Entity world transform matrix (identity if entity lacks `GlobalTransform`).
+    pub world_matrix: Mat4,
+    /// Component data snapshot (`points`, curves, modes, revision).
+    pub line: LineRenderer,
+    /// Optional owning entity `PbrMaterial` snapshot (used by lit ribbons).
+    pub pbr_material: Option<PbrMaterial>,
+}
+
+/// Returns `true` when `line` should execute during color rendering passes.
+///
+/// Disabled lines and [`ae_plugin_api::LineShadowMode::ShadowsOnly`] lines are excluded from
+/// color passes while `ShadowsOnly` continues casting into `ShadowDepth` cascades.
+#[inline]
+#[must_use]
+pub const fn should_render_in_color_pass(line: &LineRenderer) -> bool {
+    line.enabled && !line.shadow_mode.is_shadows_only()
+}
+
+/// Constructs orthographic directional [`LineViewParams`] oriented perpendicular to the active
+/// shadow cascade's light direction so `View`-aligned cables cast full-width shadows.
+#[must_use]
+pub fn shadow_view_params_for_cascade(
+    light_direction_to_sun: Vec3,
+    resolution: u32,
+) -> LineViewParams {
+    let to_sun = light_direction_to_sun.normalize_or(Vec3::Y);
+    let forward = -to_sun;
+    let fallback_up = if forward.y.abs() > 0.95 {
+        Vec3::X
+    } else {
+        Vec3::Y
+    };
+    LineViewParams {
+        camera_pos: to_sun * 100.0,
+        camera_forward: forward,
+        camera_up: fallback_up,
+        viewport_height_px: resolution.max(1) as f32,
+        projection: LineProjection::Orthographic {
+            ortho_height: 100.0,
+        },
+        directional_billboard: true,
+    }
+}
+
+/// Extracts all enabled [`LineRenderer`] entities from `world` into reusable `out`.
+pub fn extract_lines_from_world(world: &ae_ecs::World, out: &mut Vec<ExtractedLineItem>) {
+    out.clear();
+    for (entity, line) in world.query::<(ae_ecs::Entity, &LineRenderer)>().iter() {
+        if !line.enabled || line.points.len() < 2 {
+            continue;
+        }
+        let world_matrix =
+            world
+                .get_copied::<GlobalTransform>(entity)
+                .map_or(Mat4::IDENTITY, |gt| {
+                    let cols: [[f32; 4]; 4] = gt.0.into();
+                    Mat4::from_cols_array_2d(&cols)
+                });
+        let pbr_material = world.get_copied::<PbrMaterial>(entity).ok();
+        out.push(ExtractedLineItem {
+            entity_id: entity.to_bits().get(),
+            world_matrix,
+            line: line.clone(),
+            pbr_material,
+        });
+    }
+}
+
+/// Prepared draw record for one shadow-casting ribbon inside a single CSM cascade.
+#[derive(Debug, Clone, Copy)]
+pub struct LineShadowDraw {
+    /// Owning entity ID used to fetch GPU buffers from [`LineMeshCache`].
+    pub entity_id: u64,
+    /// CSM cascade view identifier (`LineViewId::ShadowCascade(cascade_idx)`).
+    pub view_id: LineViewId,
+    /// Normalized `ShadowDepth` pipeline key (deduplicated across non-cutout modes).
+    pub pipeline_key: LinePipelineKey,
+    /// True when the cutout fragment shader and `@group(1)` cutout bind group are required.
+    pub is_cutout: bool,
+    /// Prepared `LineDrawUniform` uploaded to the reusable uniform buffer for cutout passes.
+    pub uniform: LineDrawUniform,
+    /// Sampler wrap policy matching `line.requires_repeat_u_sampler()`.
+    pub sampler_mode: LineSamplerMode,
+    /// Optional line albedo/mask texture handle (`None` uses shared white fallback).
+    pub texture: Option<AssetHandle>,
+}
+
+/// Reusable scratch storage and uniform/bind-group cache for shadow-casting ribbons.
+#[derive(Default)]
+pub struct LineShadowPrepScratch {
+    /// Per-cascade prepared draw lists (`[cascade_0 ..= cascade_3]`).
+    pub cascade_draws: [Vec<LineShadowDraw>; 4],
+    cutout_uniform_buffers: HashMap<u64, wgpu::Buffer>,
+    cutout_bind_groups: HashMap<(u64, Option<AssetHandle>, u64, LineSamplerMode), wgpu::BindGroup>,
+}
+
+impl LineShadowPrepScratch {
+    /// Clears per-cascade draw lists while preserving heap capacity.
+    pub fn clear_draws(&mut self) {
+        for list in &mut self.cascade_draws {
+            list.clear();
+        }
+    }
+
+    /// Returns `true` when any active cascade (`0..cascade_count`) contains at least one line shadow draw.
+    #[must_use]
+    pub fn has_any_for_cascades(&self, cascade_count: u32) -> bool {
+        let count = (cascade_count as usize).min(4);
+        self.cascade_draws[..count].iter().any(|l| !l.is_empty())
+    }
+}
+
+/// Bundled context for preparing all active CSM cascade line shadow draws.
+pub struct LineShadowPrepContext<'a> {
+    /// Target GPU device used for buffer/pipeline/bind-group creation on cache miss.
+    pub device: &'a wgpu::Device,
+    /// GPU queue used for uniform & vertex uploads.
+    pub queue: &'a wgpu::Queue,
+    /// Persistent ribbon mesh cache storing static and per-cascade dynamic buffers.
+    pub mesh_cache: &'a mut LineMeshCache,
+    /// Ribbon pipeline cache holding compiled `ShadowDepth` pipelines.
+    pub pipelines: &'a mut LinePipelineCache,
+    /// Resident shader storage (passed to `LinePipelineCache::get_or_create`).
+    pub shaders: &'a AssetStorage<crate::asset::ShaderAsset>,
+    /// Resident texture storage for resolving cutout alpha masks.
+    pub textures: &'a AssetStorage<TextureAsset>,
+    /// Shared 1x1 neutral fallback textures.
+    pub fallbacks: &'a PbrFallbackTextures,
+    /// Normalized world-space vector pointing toward the directional light source.
+    pub light_dir_to_sun: Vec3,
+    /// Active directional shadow cascade count (`1..=4`).
+    pub cascade_count: u32,
+    /// Shadow-map cascade texel resolution.
+    pub shadow_resolution: u32,
+    /// Frame elapsed time in seconds (for scrolling cutout textures).
+    pub elapsed_time: f32,
+}
+
+/// Tessellates/reuses buffers and compiles `ShadowDepth` pipelines for every shadow-casting
+/// ribbon across all active CSM cascades (`LineViewId::ShadowCascade(0..cascade_count)`).
+pub fn prepare_line_shadow_draws(
+    ctx: &mut LineShadowPrepContext<'_>,
+    lines: &[ExtractedLineItem],
+    scratch: &mut LineShadowPrepScratch,
+) {
+    scratch.clear_draws();
+    let cascades = (ctx.cascade_count as usize).min(4);
+    if cascades == 0 || lines.is_empty() {
+        return;
+    }
+
+    let view = shadow_view_params_for_cascade(ctx.light_dir_to_sun, ctx.shadow_resolution);
+    for item in lines {
+        let Some(pipeline_key) = LinePipelineKey::for_shadow(&item.line) else {
+            continue;
+        };
+        let is_cutout = item.line.render_mode.cutout_threshold().is_some();
+        let sampler_mode = LineSamplerMode::from_component(&item.line);
+        let uniform = LineDrawUniform::from_component(&item.line, ctx.elapsed_time, false);
+        let _ = ctx
+            .pipelines
+            .get_or_create(ctx.device, pipeline_key, None, ctx.shaders);
+
+        if is_cutout {
+            let u_buf = scratch
+                .cutout_uniform_buffers
+                .entry(item.entity_id)
+                .or_insert_with(|| {
+                    ctx.device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Line Shadow Cutout Uniform"),
+                            contents: bytemuck::bytes_of(&uniform),
+                            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                        })
+                });
+            ctx.queue
+                .write_buffer(u_buf, 0, bytemuck::bytes_of(&uniform));
+            let tex_rev = item
+                .line
+                .texture
+                .and_then(|h| ctx.textures.get(h).map(|t| t.revision))
+                .unwrap_or(0);
+            let bg_key = (item.entity_id, item.line.texture, tex_rev, sampler_mode);
+            if let std::collections::hash_map::Entry::Vacant(slot) =
+                scratch.cutout_bind_groups.entry(bg_key)
+            {
+                let albedo_view = item
+                    .line
+                    .texture
+                    .and_then(|h| ctx.textures.get(h))
+                    .map_or(&ctx.fallbacks.white_albedo, |t| &t.view);
+                let bg = create_line_shadow_cutout_bind_group(
+                    ctx.device,
+                    LineShadowCutoutBindGroupDesc {
+                        layout: &ctx.pipelines.layouts.shadow_cutout_bgl,
+                        line_uniform_buffer: u_buf,
+                        albedo_view,
+                        sampler: ctx.pipelines.samplers.get(sampler_mode),
+                    },
+                );
+                slot.insert(bg);
+            }
+        }
+
+        for cascade_idx in 0..cascades {
+            let view_id = LineViewId::ShadowCascade(cascade_idx as u8);
+            let _ = ctx.mesh_cache.prepare_entry(
+                ctx.device,
+                ctx.queue,
+                &LinePrepareDesc {
+                    entity_id: item.entity_id,
+                    view_id,
+                    line: &item.line,
+                    world_matrix: item.world_matrix,
+                    view: &view,
+                    force_lighting: false,
+                },
+            );
+            scratch.cascade_draws[cascade_idx].push(LineShadowDraw {
+                entity_id: item.entity_id,
+                view_id,
+                pipeline_key,
+                is_cutout,
+                uniform,
+                sampler_mode,
+                texture: item.line.texture,
+            });
+            // Static lines share one buffer across all cascades; dynamic lines stay isolated per cascade.
+            if item.line.is_static_cacheable() {
+                for (rem, list) in scratch
+                    .cascade_draws
+                    .iter_mut()
+                    .enumerate()
+                    .take(cascades)
+                    .skip(cascade_idx + 1)
+                {
+                    list.push(LineShadowDraw {
+                        entity_id: item.entity_id,
+                        view_id: LineViewId::ShadowCascade(rem as u8),
+                        pipeline_key,
+                        is_cutout,
+                        uniform,
+                        sampler_mode,
+                        texture: item.line.texture,
+                    });
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// Records all prepared line shadow draws for the currently active CSM cascade pass.
+pub fn record_line_shadow_draws_for_cascade<'a>(
+    cascade_pass: &mut ShadowCascadePass<'a, '_>,
+    mesh_cache: &'a LineMeshCache,
+    pipelines: &'a LinePipelineCache,
+    textures: &AssetStorage<TextureAsset>,
+    scratch: &'a LineShadowPrepScratch,
+) {
+    let idx = cascade_pass.cascade_index().min(3);
+    for draw in &scratch.cascade_draws[idx] {
+        let Some(entry) = mesh_cache.get_entry(draw.entity_id, draw.view_id) else {
+            continue;
+        };
+        if entry.index_count == 0 {
+            continue;
+        }
+        let Some(pipeline) = pipelines.get_builtin(draw.pipeline_key) else {
+            continue;
+        };
+        let cutout_bg = if draw.is_cutout {
+            let tex_rev = draw
+                .texture
+                .and_then(|h| textures.get(h).map(|t| t.revision))
+                .unwrap_or(0);
+            scratch.cutout_bind_groups.get(&(
+                draw.entity_id,
+                draw.texture,
+                tex_rev,
+                draw.sampler_mode,
+            ))
+        } else {
+            None
+        };
+        cascade_pass.draw_indexed_with_pipeline(
+            pipeline,
+            entry.vertex_buffer.slice(..),
+            entry.index_buffer.slice(..),
+            cutout_bg,
+            entry.index_count,
+        );
+    }
+}

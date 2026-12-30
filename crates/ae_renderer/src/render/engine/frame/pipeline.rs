@@ -457,6 +457,36 @@ impl RenderState {
 
         let shadow_timer = std::time::Instant::now();
         if shading_mode == super::forward::ForwardShadingMode::Lit {
+            r3d.line_elapsed_time += if options.delta_time.is_finite() && options.delta_time > 0.0 {
+                options.delta_time
+            } else {
+                0.0
+            };
+            r3d.line_cache.begin_frame();
+            if shadow_enabled && !scene.lines.is_empty() {
+                let sun_dir = glam::Vec3::from_array(scene.light_uniform.direction);
+                let mut prep_ctx = crate::render::line::LineShadowPrepContext {
+                    device: &self.device,
+                    queue: &self.queue,
+                    mesh_cache: &mut r3d.line_cache,
+                    pipelines: &mut r3d.line_pipelines,
+                    shaders: &asset_manager.shaders,
+                    textures: &asset_manager.textures,
+                    fallbacks: r3d.material_cache.fallbacks(),
+                    light_dir_to_sun: sun_dir,
+                    cascade_count: shadow_cascades,
+                    shadow_resolution: shadow_res,
+                    elapsed_time: r3d.line_elapsed_time,
+                };
+                crate::render::line::prepare_line_shadow_draws(
+                    &mut prep_ctx,
+                    &scene.lines,
+                    &mut r3d.line_shadow_scratch,
+                );
+            } else {
+                r3d.line_shadow_scratch.clear_draws();
+            }
+            r3d.line_cache.prune_stale(120);
             GpuPassProfiler::begin_span_opt(&self.gpu_profiler, &mut encoder, gpu_slot, 0);
             r3d.execute_shadow_passes(
                 &mut encoder,

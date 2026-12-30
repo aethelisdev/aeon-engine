@@ -100,7 +100,10 @@ impl Render3DState {
         ];
 
         let has_indirect = indirect.as_ref().is_some_and(IndirectDrawSources::has_any);
-        let has_casters = offsets.all_instances_count > 0 || has_indirect;
+        let has_line_shadows = self
+            .line_shadow_scratch
+            .has_any_for_cascades(shadow_cascades);
+        let has_casters = offsets.all_instances_count > 0 || has_indirect || has_line_shadows;
         let stride_prim = std::mem::size_of::<crate::render::gpu_scene::DrawIndirectCmd>() as u64;
         let stride_model =
             std::mem::size_of::<crate::render::gpu_scene::DrawIndexedIndirectCmd>() as u64;
@@ -111,6 +114,16 @@ impl Render3DState {
             shadow_cascades,
             has_casters,
             |cascade_pass| {
+                crate::render::line::record_line_shadow_draws_for_cascade(
+                    cascade_pass,
+                    &self.line_cache,
+                    &self.line_pipelines,
+                    &asset_manager.textures,
+                    &self.line_shadow_scratch,
+                );
+                if offsets.all_instances_count == 0 && !has_indirect {
+                    return;
+                }
                 if let Some(ind) = indirect
                     && ind.has_any()
                 {
