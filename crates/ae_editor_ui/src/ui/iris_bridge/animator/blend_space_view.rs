@@ -13,6 +13,9 @@ use super::types::{
     AnimatorPanelState, AnimatorUiAction, indexed_tag,
 };
 use crate::ui::iris_bridge::inspector::component_edit::emit_action_opt;
+use crate::ui::iris_bridge::ui_designer::panes::splitter::{
+    PaneSplitterSpec, emit_vertical_pane_splitter_for_panel,
+};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_animator::{
@@ -73,7 +76,12 @@ pub fn build_blend_space_2d_view(
                 |layout| {
                     layout.container_named(
                         "AnimatorBlend2DLeftCol",
-                        Style::new().width(244.0).flex_col().min_height(0.0),
+                        Style::new()
+                            .width(state.blend2d_sidebar_width)
+                            .flex_shrink(0.0)
+                            .flex_col()
+                            .min_height(0.0)
+                            .clip_children(true),
                         |left| {
                             render_blend2d_controls(
                                 left,
@@ -89,6 +97,19 @@ pub fn build_blend_space_2d_view(
                                 },
                             );
                         },
+                    );
+                    emit_vertical_pane_splitter_for_panel(
+                        layout,
+                        PaneSplitterSpec {
+                            name: "AnimatorBlend2DSplitter",
+                            tag: indexed_tag("animator.splitter.blend2d", 1),
+                            min_width: 220.0,
+                            max_width: 520.0,
+                            grow_on_left_drag: false,
+                            panel_id: PanelId::Animator,
+                        },
+                        &mut state.blend2d_sidebar_width,
+                        notifier,
                     );
 
                     render_blend2d_canvas(layout, state, m_idx, s_idx, action_bus, notifier);
@@ -154,11 +175,11 @@ fn render_blend2d_controls(
     scope.container_tagged(
         "AnimatorBlend2DControls",
         Style::new()
-            .width(244.0)
             .flex_grow(1.0)
+            .min_width(0.0)
             .flex_col()
             .gap(6.0)
-            .padding(8.0)
+            .padding(10.0)
             .background(scope.theme().panel_bg)
             .border(1.0, scope.theme().card_border),
         WidgetRole::Default,

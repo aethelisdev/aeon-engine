@@ -54,12 +54,13 @@ pub fn build_layers_params_sidebar(
         sidebar.container_tagged(
             "AnimatorLeftSidebar",
             Style::new()
-                .width(250.0)
+                .width(state.layers_sidebar_width)
                 .flex_shrink(0.0)
                 .min_height(0.0)
                 .flex_col()
                 .gap(8.0)
                 .padding(8.0)
+                .clip_children(true)
                 .background(sidebar.theme().panel_bg)
                 .border(1.0, sidebar.theme().card_border),
             WidgetRole::Default,
@@ -497,7 +498,8 @@ fn render_float_param(
             110.0,
             TextAlign::Left,
         );
-        r.prop_f32_val("Val", val, -100.0..=100.0, 0.02, |next| {
+        r.empty_box(Style::new().flex_grow(1.0));
+        r.prop_f32_val("", val, -100.0..=100.0, 0.02, |next| {
             state.controller.parameters[idx].default_value = ParameterDefault::Float {
                 default: next,
                 damp_time,

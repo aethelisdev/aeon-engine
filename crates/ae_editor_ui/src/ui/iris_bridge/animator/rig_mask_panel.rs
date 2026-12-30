@@ -11,6 +11,9 @@
 //!    mapping updating `RigAvatar::from_mappings` and live `root_scale` preview.
 
 use super::types::{AnimatorPanelState, AnimatorUiAction, HUMANOID_MAPPING_ROLES, indexed_tag};
+use crate::ui::iris_bridge::ui_designer::panes::splitter::{
+    PaneSplitterSpec, emit_vertical_pane_splitter_for_panel,
+};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_animation::{HumanoidBoneRole, JointMask, RigBoneMapping, Skeleton};
@@ -90,18 +93,32 @@ pub fn build_overrides_view(
     );
 }
 
+fn table_row_style(stripe: bool, theme: Theme) -> Style {
+    Style::new()
+        .flex_row()
+        .align_items(AlignItems::Center)
+        .gap(8.0)
+        .padding_insets(Insets::new(3.0, 8.0, 3.0, 8.0))
+        .border_radius(4.0)
+        .background(if stripe {
+            theme.card_bg
+        } else {
+            Color::TRANSPARENT
+        })
+}
+
 fn render_override_slot_row(
     scope: &mut UiScope<'_>,
     state: &mut AnimatorPanelState,
     slot_idx: usize,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.row(|r| {
+    scope.container(table_row_style(slot_idx % 2 == 1, scope.theme()), |r| {
         r.label_fixed(
             state.controller.clip_slots[slot_idx].name.as_str(),
             11.0,
             r.theme().text_primary,
-            150.0,
+            160.0,
             TextAlign::Left,
         );
         r.label_fixed(
@@ -111,7 +128,7 @@ fn render_override_slot_row(
             ),
             11.0,
             r.theme().text_muted,
-            120.0,
+            150.0,
             TextAlign::Left,
         );
         r.edit_snapshot(
@@ -179,6 +196,19 @@ pub fn build_rig_mask_view(
             .min_width(0.0),
         |columns| {
             render_joint_mask_column(columns, state, notifier);
+            emit_vertical_pane_splitter_for_panel(
+                columns,
+                PaneSplitterSpec {
+                    name: "AnimatorRigMaskSplitter",
+                    tag: indexed_tag("animator.splitter.rig_mask", 1),
+                    min_width: 280.0,
+                    max_width: 760.0,
+                    grow_on_left_drag: false,
+                    panel_id: PanelId::Animator,
+                },
+                &mut state.rig_mask_left_width,
+                notifier,
+            );
             render_rig_avatar_column(columns, state, notifier);
         },
     );
@@ -192,10 +222,13 @@ fn render_joint_mask_column(
     scope.container_tagged(
         "AnimatorJointMaskCol",
         Style::new()
-            .flex_grow(1.0)
+            .width(state.rig_mask_left_width)
+            .flex_shrink(0.0)
+            .min_width(0.0)
             .flex_col()
             .gap(6.0)
             .padding(10.0)
+            .clip_children(true)
             .background(scope.theme().panel_bg)
             .border(1.0, scope.theme().card_border),
         WidgetRole::Default,
@@ -234,6 +267,38 @@ fn render_joint_mask_column(
             panel.when(state.active_skeleton.is_empty(), |s| {
                 s.empty_notice("EmptySkeleton", "No skeleton joints present.");
             });
+
+            panel.container(
+                Style::new()
+                    .flex_row()
+                    .align_items(AlignItems::Center)
+                    .gap(8.0)
+                    .padding_insets(Insets::new(0.0, 8.0, 2.0, 8.0)),
+                |hdr| {
+                    hdr.label_fixed(
+                        "Joint",
+                        10.0,
+                        hdr.theme().text_muted,
+                        100.0,
+                        TextAlign::Left,
+                    );
+                    hdr.empty_box(Style::new().flex_grow(1.0));
+                    hdr.label_fixed(
+                        "Weight",
+                        10.0,
+                        hdr.theme().text_muted,
+                        64.0,
+                        TextAlign::Center,
+                    );
+                    hdr.label_fixed(
+                        "Action",
+                        10.0,
+                        hdr.theme().text_muted,
+                        60.0,
+                        TextAlign::Center,
+                    );
+                },
+            );
 
             ScrollAreaView::new("AnimatorSkeletonScroll")
                 .scroll_key(indexed_tag("animator.skeleton.scroll", 1))
@@ -274,8 +339,12 @@ fn render_skeleton_joint_row(
     j_idx: usize,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.row(|r| {
-        r.empty_box(Style::new().width((joint_depth(&state.active_skeleton, j_idx) as f32) * 14.0));
+    scope.container(table_row_style(j_idx % 2 == 1, scope.theme()), |r| {
+        r.empty_box(
+            Style::new()
+                .width((joint_depth(&state.active_skeleton, j_idx) as f32) * 14.0)
+                .flex_shrink(0.0),
+        );
         r.add(
             ToolbarButton::new(state.active_skeleton.joints[j_idx].name.as_str())
                 .active(state.selected_joint_idx == Some(j_idx))
@@ -287,18 +356,27 @@ fn render_skeleton_joint_row(
         });
         r.empty_box(Style::new().flex_grow(1.0));
         r.when(state.selected_mask_idx < state.joint_masks.len(), |ms| {
-            ms.prop_f32_val(
-                "",
-                state.joint_masks[state.selected_mask_idx].1.weight(j_idx),
-                0.0..=1.0,
-                0.02,
-                |w| {
-                    ensure_mask_len(
-                        &mut state.joint_masks[state.selected_mask_idx].1,
-                        state.active_skeleton.len(),
+            ms.container(
+                Style::new()
+                    .width(64.0)
+                    .flex_shrink(0.0)
+                    .align_items(AlignItems::Center),
+                |ws| {
+                    ws.prop_f32_val(
+                        "",
+                        state.joint_masks[state.selected_mask_idx].1.weight(j_idx),
+                        0.0..=1.0,
+                        0.02,
+                        |w| {
+                            ensure_mask_len(
+                                &mut state.joint_masks[state.selected_mask_idx].1,
+                                state.active_skeleton.len(),
+                            );
+                            state.joint_masks[state.selected_mask_idx].1.weights[j_idx] =
+                                w.clamp(0.0, 1.0);
+                            notifier.tag_redraw(PanelId::Animator);
+                        },
                     );
-                    state.joint_masks[state.selected_mask_idx].1.weights[j_idx] = w.clamp(0.0, 1.0);
-                    notifier.tag_redraw(PanelId::Animator);
                 },
             );
             ms.add(
@@ -330,9 +408,11 @@ fn render_rig_avatar_column(
         "AnimatorRigAvatarCol",
         Style::new()
             .flex_grow(1.0)
+            .min_width(280.0)
             .flex_col()
             .gap(6.0)
             .padding(10.0)
+            .clip_children(true)
             .background(scope.theme().panel_bg)
             .border(1.0, scope.theme().card_border),
         WidgetRole::Default,
@@ -358,6 +438,19 @@ fn render_rig_avatar_column(
             );
             panel.divider_themed();
 
+            panel.container(
+                Style::new()
+                    .flex_row()
+                    .align_items(AlignItems::Center)
+                    .gap(8.0)
+                    .padding_insets(Insets::new(0.0, 8.0, 2.0, 8.0)),
+                |hdr| {
+                    hdr.label_fixed("Humanoid Role", 10.0, hdr.theme().text_muted, 130.0, TextAlign::Left);
+                    hdr.label_fixed("Bound Joint", 10.0, hdr.theme().text_muted, 140.0, TextAlign::Left);
+                    hdr.label_fixed("Action", 10.0, hdr.theme().text_muted, 64.0, TextAlign::Left);
+                },
+            );
+
             ScrollAreaView::new("AnimatorRigAvatarScroll")
                 .scroll_key(indexed_tag("animator.rig.scroll", 1))
                 .show_scrolled(panel, |list| {
@@ -379,18 +472,19 @@ fn render_humanoid_role_row(
     label: &str,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.row(|r| {
-        r.label_fixed(label, 11.0, Color::WHITE, 140.0, TextAlign::Left);
-        r.add(
-            ToolbarButton::new(find_mapped_joint_name(state, role).unwrap_or("Unmapped"))
-                .active(find_mapped_joint_name(state, role).is_some())
-                .tag(indexed_tag("animator.rig.cycle_joint", r_idx as u64)),
-        )
-        .on_click(|| {
-            cycle_role_joint_binding(state, role);
-            notifier.tag_redraw(PanelId::Animator);
+    scope.container(table_row_style(r_idx % 2 == 1, scope.theme()), |r| {
+        r.label_fixed(label, 11.0, Color::WHITE, 130.0, TextAlign::Left);
+        r.container(Style::new().width(140.0).flex_shrink(0.0), |js| {
+            js.add(
+                ToolbarButton::new(find_mapped_joint_name(state, role).unwrap_or("Unmapped"))
+                    .active(find_mapped_joint_name(state, role).is_some())
+                    .tag(indexed_tag("animator.rig.cycle_joint", r_idx as u64)),
+            )
+            .on_click(|| {
+                cycle_role_joint_binding(state, role);
+                notifier.tag_redraw(PanelId::Animator);
+            });
         });
-        r.empty_box(Style::new().flex_grow(1.0));
         r.when_some(state.selected_joint_idx, |bs, j_idx| {
             bs.add(
                 ToolbarButton::new("Bind Sel")

@@ -14,7 +14,10 @@ use super::inspector_side::build_animator_inspector_sidebar;
 use super::layers_params::build_layers_params_sidebar;
 use super::rig_mask_panel::{build_overrides_view, build_rig_mask_view};
 use super::toolbar::build_animator_toolbar;
-use super::types::{AnimatorPanelState, AnimatorSubView};
+use super::types::{AnimatorPanelState, AnimatorSelection, AnimatorSubView, indexed_tag};
+use crate::ui::iris_bridge::ui_designer::panes::splitter::{
+    PaneSplitterSpec, emit_vertical_pane_splitter_for_panel,
+};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::panel_registry::EditorPanelContext;
 use crate::ui::types::EngineUiAction;
@@ -142,8 +145,42 @@ fn render_body(
                         action_bus,
                         notifier,
                     );
+                    body.when(state.show_layers_panel, |s| {
+                        emit_vertical_pane_splitter_for_panel(
+                            s,
+                            PaneSplitterSpec {
+                                name: "AnimatorLayersSplitter",
+                                tag: indexed_tag("animator.splitter.layers", 1),
+                                min_width: 240.0,
+                                max_width: 540.0,
+                                grow_on_left_drag: false,
+                                panel_id: PanelId::Animator,
+                            },
+                            &mut state.layers_sidebar_width,
+                            notifier,
+                        );
+                    });
                     build_animator_graph_canvas(
                         body, state, live_anim, is_editing, action_bus, notifier,
+                    );
+                    body.when(
+                        state.show_inspector_panel
+                            || !matches!(state.selection, AnimatorSelection::None),
+                        |s| {
+                            emit_vertical_pane_splitter_for_panel(
+                                s,
+                                PaneSplitterSpec {
+                                    name: "AnimatorInspectorSplitter",
+                                    tag: indexed_tag("animator.splitter.inspector", 1),
+                                    min_width: 220.0,
+                                    max_width: 540.0,
+                                    grow_on_left_drag: true,
+                                    panel_id: PanelId::Animator,
+                                },
+                                &mut state.inspector_sidebar_width,
+                                notifier,
+                            );
+                        },
                     );
                     build_animator_inspector_sidebar(
                         body,

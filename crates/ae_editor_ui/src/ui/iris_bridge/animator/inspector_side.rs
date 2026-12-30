@@ -137,12 +137,13 @@ pub fn build_animator_inspector_sidebar(
             sidebar.container_tagged(
                 "AnimatorRightInspector",
                 Style::new()
-                    .width(220.0)
+                    .width(state.inspector_sidebar_width)
                     .flex_shrink(0.0)
                     .min_height(0.0)
                     .flex_col()
                     .gap(8.0)
                     .padding(8.0)
+                    .clip_children(true)
                     .background(sidebar.theme().panel_bg)
                     .border(1.0, sidebar.theme().card_border),
                 WidgetRole::Default,

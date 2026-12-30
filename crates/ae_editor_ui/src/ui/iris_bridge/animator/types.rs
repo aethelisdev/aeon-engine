@@ -295,6 +295,14 @@ pub struct AnimatorPanelState {
     pub show_layers_panel: bool,
     /// When `true` (or when an item is selected), the right Inspector sidebar is visible in `StateGraph` view.
     pub show_inspector_panel: bool,
+    /// Resizable width of the left Layers & Parameters sidebar in `StateGraph` view.
+    pub layers_sidebar_width: f32,
+    /// Resizable width of the right contextual Inspector sidebar in `StateGraph` view.
+    pub inspector_sidebar_width: f32,
+    /// Resizable width of the left controls sidebar in `BlendSpace2D` view.
+    pub blend2d_sidebar_width: f32,
+    /// Resizable width of the left Skeleton Tree & JointMask column in `RigAndMasks` view.
+    pub rig_mask_left_width: f32,
     /// When `true`, Play mode automatically follows the active entity's `AnimatorInstance`.
     pub play_live_link: bool,
     /// Live Edit-mode scene scrubber playback position in seconds.
@@ -375,6 +383,10 @@ impl AnimatorPanelState {
             pending_frame_all: false,
             show_layers_panel: true,
             show_inspector_panel: false,
+            layers_sidebar_width: 300.0,
+            inspector_sidebar_width: 290.0,
+            blend2d_sidebar_width: 280.0,
+            rig_mask_left_width: 440.0,
             play_live_link: true,
             edit_scrub_time: 0.0,
             next_guid_counter: 0x1000,

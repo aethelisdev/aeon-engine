@@ -698,3 +698,118 @@ fn test_animator_graph_hub_nodes_are_freely_draggable_and_selectable() {
         }
     );
 }
+
+#[test]
+fn test_animator_resizable_splitters_across_tabs() {
+    let mut state = AnimatorPanelState {
+        show_inspector_panel: true,
+        ..Default::default()
+    };
+    let world = ae_ecs::World::new();
+    let panel_rect = Rect::new(0.0, 0.0, 1280.0, 720.0);
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+
+    // 1. StateGraph view exposes both draggable side splitters with ColResize cursor.
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("AnimatorHost").bounds(panel_rect).show(|p| {
+            build_animator_panel(p, &mut state, &world, None, true, &mut bus, &mut notifier);
+        });
+        scope.finish_layout(panel_rect);
+    }
+    let layers_tag = indexed_tag("animator.splitter.layers", 1);
+    let insp_tag = indexed_tag("animator.splitter.inspector", 1);
+    for (tag, name) in [
+        (layers_tag, "AnimatorLayersSplitter"),
+        (insp_tag, "AnimatorInspectorSplitter"),
+    ] {
+        let node = tree
+            .iter()
+            .find(|(_, n)| n.tag == tag)
+            .map(|(_, n)| n)
+            .unwrap_or_else(|| panic!("Missing splitter {name}"));
+        assert_eq!(node.name.as_deref(), Some(name));
+        assert_eq!(node.cursor, Some(WidgetCursor::ColResize));
+    }
+
+    // Dragging the left Layers splitter right by 60px widens layers_sidebar_width.
+    let start_w = state.layers_sidebar_width;
+    let splitter_rect = tree
+        .tag_rects
+        .get(&layers_tag)
+        .copied()
+        .expect("layers rect");
+    let p0 = Point::new(splitter_rect.x + 3.0, splitter_rect.y + 40.0);
+    let p1 = Point::new(p0.x + 60.0, p0.y);
+    tree.clear_frame_clicks();
+    let _ = tree.dispatch_event(&UiEvent::MouseMove { point: p0 });
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: p0,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseMove { point: p1 });
+    let _ = tree.clear_children(root);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("AnimatorHost").bounds(panel_rect).show(|p| {
+            build_animator_panel(p, &mut state, &world, None, true, &mut bus, &mut notifier);
+        });
+        scope.finish_layout(panel_rect);
+    }
+    let _ = tree.dispatch_event(&UiEvent::MouseUp {
+        button: MouseButton::Left,
+        point: p1,
+    });
+    assert!(
+        (state.layers_sidebar_width - (start_w + 60.0)).abs() < 1.0,
+        "Expected layers_sidebar_width={}, got {}",
+        start_w + 60.0,
+        state.layers_sidebar_width
+    );
+
+    // 2. BlendSpace2D and RigAndMasks expose draggable splitters with ColResize cursor.
+    for (view, tag_key, name) in [
+        (
+            AnimatorSubView::BlendSpace2D,
+            "animator.splitter.blend2d",
+            "AnimatorBlend2DSplitter",
+        ),
+        (
+            AnimatorSubView::RigAndMasks,
+            "animator.splitter.rig_mask",
+            "AnimatorRigMaskSplitter",
+        ),
+    ] {
+        state.active_view = view;
+        let _ = tree.clear_children(root);
+        {
+            let mut scope = UiScope::new(&mut tree, root);
+            scope.panel("AnimatorHost").bounds(panel_rect).show(|p| {
+                build_animator_panel(p, &mut state, &world, None, true, &mut bus, &mut notifier);
+            });
+            scope.finish_layout(panel_rect);
+        }
+        let splitter_tag = indexed_tag(tag_key, 1);
+        let node = tree
+            .iter()
+            .find(|(_, n)| n.tag == splitter_tag)
+            .map(|(_, n)| n)
+            .unwrap_or_else(|| panic!("Missing splitter {name}"));
+        assert_eq!(node.name.as_deref(), Some(name));
+        assert_eq!(node.cursor, Some(WidgetCursor::ColResize));
+    }
+
+    // Boundary check: non-finite drag delta preserves clamped width safely.
+    let clamped =
+        crate::ui::iris_bridge::ui_designer::panes::splitter::apply_pane_resize_delta_clamped(
+            f32::NAN,
+            100.0,
+            false,
+            280.0,
+            760.0,
+        );
+    assert_eq!(clamped, 280.0);
+}
