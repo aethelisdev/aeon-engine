@@ -393,7 +393,7 @@ fn test_engine_and_sidebar_vector_icons() {
     assert_eq!(ICON_SPARKLE, [0.0, 0.0, 1.0, 17.0]);
     assert_eq!(ICON_CHEVRON_DOWN, [0.0, 0.0, 1.0, 18.0]);
     assert_eq!(ICON_CHEVRON_UP, [0.0, 0.0, 1.0, 19.0]);
-    assert_eq!(FIRST_THUMBNAIL_LAYER, 128);
+    assert_eq!(FIRST_THUMBNAIL_LAYER, 160);
 
     let mut tree = UiTree::new();
     let root_id = tree.create_root().expect("Root node must be created");
