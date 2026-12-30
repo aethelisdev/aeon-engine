@@ -391,14 +391,19 @@ impl RuntimeSession {
             .hud_overlay
             .prepare_and_poll_action(&self.core.world, is_paused);
 
+        let sz = self.window.inner_size();
         let sprite_overlay = prepare_2d_overlay(
             self.render.sprite_2d.as_mut(),
             &self.render.render_state,
             &self.core.world,
             &self.render.camera,
             &self.render.asset_manager,
-            prepared.render_enabled,
-            prepared.is_2d,
+            ae_app::Prepare2DOverlayOptions::without_grid(
+                prepared.render_enabled,
+                prepared.is_2d,
+                self.core.time.delta_time,
+                sz.height.max(1),
+            ),
         );
 
         let mut overlays: Vec<&dyn OverlayRenderer> = Vec::new();
@@ -415,7 +420,6 @@ impl RuntimeSession {
             is_2d_mode: prepared.is_2d,
         };
 
-        let sz = self.window.inner_size();
         let sc = self.window.scale_factor().max(1e-4) as f32;
         self.sim
             .ui_runtime

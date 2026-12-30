@@ -197,6 +197,13 @@ impl EditorSession {
 
         self.sync_ui_telemetry();
 
+        let vp_height_px = self
+            .render
+            .render_state
+            .viewport_texture
+            .as_ref()
+            .map_or(self.render.render_state.config.height, |vt| vt.height)
+            .max(1);
         let prepared_2d = ae_app::prepare_2d_overlays_with_grid(
             self.render.sprite_2d.as_mut(),
             &self.render.render_state,
@@ -208,6 +215,8 @@ impl EditorSession {
                 is_2d,
                 grid_scale: (self.editor.grid_enabled && self.window.mode == EngineMode::Edit)
                     .then_some(self.editor.snapping.grid_size),
+                delta_time: self.core.time.delta_time,
+                viewport_height_px: vp_height_px,
             },
         );
 

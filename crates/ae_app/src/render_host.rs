@@ -8,7 +8,8 @@
 
 #[cfg(feature = "2d")]
 use ae_2d::{
-    ActiveDimensionMode, Grid2DOverlay, Sprite2DOverlay, Sprite2DSystem, configure_2d_camera,
+    ActiveDimensionMode, Grid2DOverlay, Prepare2DFrameParams, Sprite2DOverlay, Sprite2DSystem,
+    configure_2d_camera,
 };
 use ae_camera::Camera;
 use ae_core::Resources;
@@ -84,7 +85,7 @@ pub struct PreparedRenderScene {
     pub scene_extract_ms: f32,
 }
 
-/// Options configuring 2D sprite and optional Edit-mode grid overlay preparation.
+/// Options configuring 2D sprite, skinned mesh, ribbon line, and optional Edit-mode grid preparation.
 #[cfg(feature = "2d")]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prepare2DOverlayOptions {
@@ -94,9 +95,34 @@ pub struct Prepare2DOverlayOptions {
     pub is_2d: bool,
     /// Optional Edit-mode snap grid spacing; `None` omits the 2D XY grid overlay.
     pub grid_scale: Option<f32>,
+    /// Frame delta time in seconds accumulated for GPU `uv_scroll` animation.
+    pub delta_time: f32,
+    /// Active 2D viewport height in physical pixels for `ScreenPixels` and `min_screen_width_px`.
+    pub viewport_height_px: u32,
 }
 
-/// Prepares both the 2D sprite batch overlay and optional analytical XY viewport grid when enabled.
+#[cfg(feature = "2d")]
+impl Prepare2DOverlayOptions {
+    /// Constructs runtime/player options with no Edit-mode snap grid overlay.
+    #[inline]
+    #[must_use]
+    pub const fn without_grid(
+        render_enabled: bool,
+        is_2d: bool,
+        delta_time: f32,
+        viewport_height_px: u32,
+    ) -> Self {
+        Self {
+            render_enabled,
+            is_2d,
+            grid_scale: None,
+            delta_time,
+            viewport_height_px,
+        }
+    }
+}
+
+/// Prepares both the interleaved 2D overlay and optional analytical XY viewport grid when enabled.
 ///
 /// Taking `sprite_2d` separately keeps the mutable borrow disjoint from `render_state`, `camera`,
 /// and `asset_manager` during [`RenderState::render`].
@@ -114,19 +140,23 @@ pub fn prepare_2d_overlays_with_grid<'a>(
         .then_some(())
         .and_then(|()| {
             sprite_2d.map(|sprite_sys| {
-                sprite_sys.prepare_overlays_with_grid(
+                sprite_sys.prepare_overlays_with_params(
                     &render_state.device,
                     &render_state.queue,
                     world,
                     camera,
                     &asset_manager.textures,
-                    options.grid_scale,
+                    Prepare2DFrameParams {
+                        grid_scale: options.grid_scale,
+                        delta_time: options.delta_time,
+                        viewport_height_px: options.viewport_height_px,
+                    },
                 )
             })
         })
 }
 
-/// Prepares the 2D instanced sprite batch overlay when `render_enabled && is_2d`.
+/// Prepares the interleaved 2D sprite/mesh/line overlay when `options.render_enabled && options.is_2d`.
 ///
 /// Taking `sprite_2d` separately keeps the mutable borrow disjoint from `render_state`, `camera`,
 /// and `asset_manager` during [`RenderState::render`].
@@ -138,8 +168,7 @@ pub fn prepare_2d_overlay<'a>(
     world: &World,
     camera: &Camera,
     asset_manager: &'a AssetManager,
-    render_enabled: bool,
-    is_2d: bool,
+    options: Prepare2DOverlayOptions,
 ) -> Option<Sprite2DOverlay<'a>> {
     prepare_2d_overlays_with_grid(
         sprite_2d,
@@ -148,9 +177,8 @@ pub fn prepare_2d_overlay<'a>(
         camera,
         asset_manager,
         Prepare2DOverlayOptions {
-            render_enabled,
-            is_2d,
             grid_scale: None,
+            ..options
         },
     )
     .map(|(sprites, _)| sprites)
