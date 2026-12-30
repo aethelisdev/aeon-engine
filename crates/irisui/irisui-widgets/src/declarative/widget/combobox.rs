@@ -11,7 +11,7 @@
 use std::ops::Deref;
 
 use irisui_core::{
-    AlignItems, Color, Insets, JustifyContent, Rect, Style, TextAlign, WidgetCursor,
+    AlignItems, Color, Insets, JustifyContent, Rect, Style, TextAlign, TextWrap, WidgetCursor,
     WidgetResponse, WidgetRole,
 };
 
@@ -276,7 +276,8 @@ impl<'a, S: AsRef<str>> Widget for ComboBox<'a, S> {
             .padding_insets(Insets::new(0.0, 8.0, 0.0, 8.0))
             .background(bg)
             .border(1.0, border)
-            .border_radius(5.0);
+            .border_radius(5.0)
+            .clip_children(true);
 
         if let Some(node) = row_scope.tree.get_mut(pill_id) {
             node.set_style(pill_style);
@@ -284,18 +285,30 @@ impl<'a, S: AsRef<str>> Widget for ComboBox<'a, S> {
 
         {
             let mut pill_scope = row_scope.child_scope(pill_id);
-            pill_scope.label_styled_passive(
-                "ComboText",
-                self.selected_text,
-                10.5,
-                if is_active {
+            let text_id = pill_scope.tree.create_node();
+            if let Some(node) = pill_scope.tree.get_mut(text_id) {
+                node.set_name("ComboText");
+                node.role = WidgetRole::Default;
+                node.interactive = false;
+                node.set_text(self.selected_text);
+                node.text_color = if is_active {
                     theme.text_primary
                 } else {
                     theme.text_secondary
-                },
-                TextAlign::Left,
-                Style::new().flex_grow(1.0),
-            );
+                };
+                node.font_size = 10.5;
+                node.line_height = 22.0;
+                node.text_align = TextAlign::Left;
+                node.set_text_wrap(TextWrap::None);
+                node.set_style(
+                    Style::new()
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .min_width(0.0)
+                        .height(22.0),
+                );
+            }
+            let _ = pill_scope.tree.add_child(pill_id, text_id);
 
             if let Some(ref ind) = self.indicator {
                 ind(&mut pill_scope, is_active);
@@ -313,7 +326,7 @@ impl<'a, S: AsRef<str>> Widget for ComboBox<'a, S> {
                     8.0,
                     chevron_tint,
                     TextAlign::Right,
-                    Style::new().width(10.0),
+                    Style::new().width(10.0).flex_shrink(0.0),
                 );
             }
         }
@@ -508,5 +521,31 @@ mod tests {
         assert!(!unchanged_called);
         assert_eq!(resp_unchanged.map_change(|| 42), None);
         assert_eq!(resp_unchanged.map_select(|i| i * 10), None);
+    }
+
+    #[test]
+    fn test_combobox_pill_clips_and_keeps_label_single_line() {
+        let mut tree = UiTree::new();
+        let root = tree.create_root().expect("Root node must exist");
+        let long_label = "Auto (Wasmtime Desktop / Wasmi Mobile)";
+        let options = [long_label, "Wasmi"];
+
+        let resp = {
+            let mut scope = UiScope::new(&mut tree, root);
+            scope.add(ComboBox::new(long_label, &options).width(60.0))
+        };
+
+        let pill = tree.get(resp.id).expect("ComboPill node must exist");
+        assert!(
+            pill.style.clip_children,
+            "ComboPill must clip overflowing text"
+        );
+        let text_node = tree.get(pill.children[0]).expect("ComboText child");
+        assert_eq!(text_node.name.as_deref(), Some("ComboText"));
+        assert_eq!(text_node.text_wrap, TextWrap::None);
+        assert_eq!(text_node.style.min_width, Some(0.0));
+        let chevron_node = tree.get(pill.children[1]).expect("ComboChevron child");
+        assert_eq!(chevron_node.name.as_deref(), Some("ComboChevron"));
+        assert_eq!(chevron_node.style.flex_shrink, 0.0);
     }
 }
