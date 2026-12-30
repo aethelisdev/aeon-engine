@@ -63,7 +63,19 @@ fn draw_editor_chrome<'frame>(
             view_panel_mask: ctx.data.view_panel_mask,
             can_undo: ctx.data.can_undo,
             can_redo: ctx.data.can_redo,
+            has_selection: !ctx.data.editor_state.selected_entities.is_empty(),
             is_editing: ctx.data.is_editing,
+            is_2d_mode: ctx.data.is_2d_mode,
+            grid_enabled: ctx.data.editor_state.grid_enabled,
+            wireframe_enabled: ctx.data.editor_state.wireframe_enabled,
+            show_all_colliders: ctx.data.editor_state.show_all_colliders,
+            live_updates_enabled: ctx.data.enable_live_updates,
+            is_orthographic: ctx.data.camera.mode == ae_camera::ProjectionMode::Orthographic,
+            is_local_gizmo_space: ctx.data.editor_state.gizmo_space == ae_gizmos::GizmoSpace::Local,
+            is_lit_shading: !ctx.data.editor_state.wireframe_enabled
+                && ctx.data.graphics_settings.pbr.debug_view
+                    == ae_renderer::graphics_settings::PbrDebugView::Lit,
+            ui_scale_percent: (ctx.zoom_factor * 100.0).round().clamp(60.0, 200.0) as u32,
             scripting_status: ctx.data.scripting.status,
         },
         ctx.action_bus,
@@ -175,6 +187,18 @@ fn with_initial_theme(
 }
 
 impl crate::ui::EngineUi {
+    /// Opens or focuses the Preferences panel and switches directly to sidebar tab `tab`.
+    ///
+    /// Marks the Preferences panel dirty so the newly selected tab renders on the next frame.
+    pub fn open_preferences_tab(&mut self, tab: u8) {
+        self.host
+            .panel_state_mut::<PreferencesDialogState>(&PanelId::Preferences)
+            .into_iter()
+            .for_each(|prefs| prefs.tab = tab);
+        self.host.open_or_focus_panel(PanelId::Preferences);
+        self.host.tag_redraw(PanelId::Preferences);
+    }
+
     /// Mutably borrows the UI Designer Live Debugger panel state, if registered.
     pub fn ui_designer_debugger_mut(&mut self) -> Option<&mut ae_ui::UiDebuggerState> {
         self.host

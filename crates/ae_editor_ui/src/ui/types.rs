@@ -94,6 +94,10 @@ pub enum EngineUiAction {
     ResetLayout,
     /// Opens the editor global preferences and configuration modal window.
     OpenPreferences,
+    /// Opens the Preferences panel focused directly on the specified sidebar tab index.
+    OpenPreferencesTab(u8),
+    /// Opens an external documentation or issue tracker URL via the platform browser launcher.
+    OpenExternalUrl(&'static str),
     SetUiScale(f32),
     /// Updates the workspace color elevation theme preset cleanly via the workbench action bus.
     SetThemePreset(crate::ui::iris_bridge::theme::ThemePreset),

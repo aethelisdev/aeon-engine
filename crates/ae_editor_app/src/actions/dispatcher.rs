@@ -267,6 +267,14 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             engine.ui.open_or_focus_panel(PanelId::Preferences);
             (false, true)
         }
+        EngineUiAction::OpenPreferencesTab(tab) => {
+            engine.ui.open_preferences_tab(tab);
+            (false, true)
+        }
+        EngineUiAction::OpenExternalUrl(url) => {
+            let _ = irisui::core::platform::open_url(url);
+            (false, false)
+        }
         EngineUiAction::SetUiScale(scale) => {
             engine.ui.set_ui_scale(scale);
             let size = engine.render.render_state.size;
