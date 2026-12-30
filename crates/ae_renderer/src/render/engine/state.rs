@@ -181,7 +181,7 @@ mod tests {
             scratch
                 .transparent_model_draws
                 .push(TransparentSubmeshDraw {
-                    distance_sq: (i as f32) * 2.0,
+                    sort_key: (i as f32) * 2.0,
                     handle,
                     submesh_index: 0,
                     buffer_offset: i,

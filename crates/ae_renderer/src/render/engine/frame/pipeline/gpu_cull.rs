@@ -247,13 +247,14 @@ impl Render3DState {
                     let dy = item.world_position[1] - cam_pos.y;
                     let dz = item.world_position[2] - cam_pos.z;
                     let dist_sq = dx * dx + dy * dy + dz * dz;
+                    let linear_dist = dist_sq.sqrt();
 
                     for (submesh_index, submesh) in model.submeshes.iter().enumerate() {
                         if submesh.alpha_mode == ae_mesh::SubmeshAlphaMode::Blend {
                             scratch
                                 .transparent_model_draws
                                 .push(TransparentSubmeshDraw {
-                                    distance_sq: dist_sq,
+                                    sort_key: linear_dist,
                                     handle: *handle,
                                     submesh_index,
                                     buffer_offset,

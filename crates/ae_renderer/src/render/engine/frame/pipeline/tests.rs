@@ -46,7 +46,7 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
     scratch
         .transparent_model_draws
         .push(forward::TransparentSubmeshDraw {
-            distance_sq: 42.0,
+            sort_key: 42.0,
             handle: handle_a,
             submesh_index: 0,
             buffer_offset: 0,
@@ -57,13 +57,13 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
         });
     scratch.sort_transparent_model_draws();
     assert_eq!(scratch.transparent_model_draws.len(), 1);
-    assert_eq!(scratch.transparent_model_draws[0].distance_sq, 42.0);
+    assert_eq!(scratch.transparent_model_draws[0].sort_key, 42.0);
 
     // 3. Multi-instance and multi-submesh draw ordering (Back-to-Front / Descending distance)
     scratch
         .transparent_model_draws
         .push(forward::TransparentSubmeshDraw {
-            distance_sq: 15.0,
+            sort_key: 15.0,
             handle: handle_a,
             submesh_index: 1,
             buffer_offset: 0,
@@ -75,7 +75,7 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
     scratch
         .transparent_model_draws
         .push(forward::TransparentSubmeshDraw {
-            distance_sq: 150.0,
+            sort_key: 150.0,
             handle: handle_b,
             submesh_index: 0,
             buffer_offset: 10,
@@ -87,7 +87,7 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
     scratch
         .transparent_model_draws
         .push(forward::TransparentSubmeshDraw {
-            distance_sq: 0.5,
+            sort_key: 0.5,
             handle: handle_b,
             submesh_index: 1,
             buffer_offset: 10,
@@ -99,7 +99,7 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
     scratch
         .transparent_model_draws
         .push(forward::TransparentSubmeshDraw {
-            distance_sq: 42.0, // Equal distance submesh draw
+            sort_key: 42.0, // Equal distance submesh draw
             handle: handle_b,
             submesh_index: 2,
             buffer_offset: 10,
@@ -112,17 +112,17 @@ fn test_render_frame_scratch_sort_transparent_model_draws_invariants() {
     scratch.sort_transparent_model_draws();
 
     assert_eq!(scratch.transparent_model_draws.len(), 5);
-    assert_eq!(scratch.transparent_model_draws[0].distance_sq, 150.0);
-    assert_eq!(scratch.transparent_model_draws[1].distance_sq, 42.0);
-    assert_eq!(scratch.transparent_model_draws[2].distance_sq, 42.0);
-    assert_eq!(scratch.transparent_model_draws[3].distance_sq, 15.0);
-    assert_eq!(scratch.transparent_model_draws[4].distance_sq, 0.5);
+    assert_eq!(scratch.transparent_model_draws[0].sort_key, 150.0);
+    assert_eq!(scratch.transparent_model_draws[1].sort_key, 42.0);
+    assert_eq!(scratch.transparent_model_draws[2].sort_key, 42.0);
+    assert_eq!(scratch.transparent_model_draws[3].sort_key, 15.0);
+    assert_eq!(scratch.transparent_model_draws[4].sort_key, 0.5);
 
     // Invariant: strictly monotonically non-increasing (farthest first)
     for i in 1..scratch.transparent_model_draws.len() {
         assert!(
-            scratch.transparent_model_draws[i - 1].distance_sq
-                >= scratch.transparent_model_draws[i].distance_sq
+            scratch.transparent_model_draws[i - 1].sort_key
+                >= scratch.transparent_model_draws[i].sort_key
         );
     }
 }
@@ -146,7 +146,7 @@ fn test_render_frame_scratch_sort_extreme_floats_and_infinities() {
         scratch
             .transparent_model_draws
             .push(forward::TransparentSubmeshDraw {
-                distance_sq: val,
+                sort_key: val,
                 handle,
                 submesh_index: 0,
                 buffer_offset: 0,
@@ -163,8 +163,8 @@ fn test_render_frame_scratch_sort_extreme_floats_and_infinities() {
 
     // In total_cmp ordering, positive infinity is greater than real numbers, and real numbers are greater than -inf
     assert!(
-        scratch.transparent_model_draws[0].distance_sq.is_nan()
-            || scratch.transparent_model_draws[0].distance_sq.is_infinite()
+        scratch.transparent_model_draws[0].sort_key.is_nan()
+            || scratch.transparent_model_draws[0].sort_key.is_infinite()
     );
 }
 

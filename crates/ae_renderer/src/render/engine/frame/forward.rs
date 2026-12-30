@@ -9,7 +9,6 @@
 use crate::render::engine::Render3DState;
 use crate::render::types::FrameRenderStats;
 use ae_mesh::SubmeshAlphaMode;
-use ae_pbr::INSTANCE_SIZE;
 
 pub(crate) use super::forward_types::{
     ActivePipeline, ForwardShadingMode, IndirectDrawSources, PrimitiveBatchSpec, RenderPassTracker,
@@ -78,7 +77,7 @@ impl Render3DState {
         tracker.set_pipeline(pass, kind, pipeline);
     }
 
-    fn bind_surface_material<'a>(
+    pub(crate) fn bind_surface_material<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         tracker: &mut RenderPassTracker,
@@ -87,8 +86,9 @@ impl Render3DState {
     ) {
         self.bind_surface_material_at(pass, tracker, ctx, 3, query);
     }
-    /// Executes the main forward render pass:
-    /// Skybox → Grid → Opaque Primitives & Models → Cutout Models → Wireframe → Transparent Models → Sprites → Overlays.
+    /// Executes the split main forward pass (writable depth: skybox, grid, opaque/cutout models,
+    /// opaque/cutout `LineRenderer` ribbons, or wireframe) followed by the dedicated read-only
+    /// depth transparent pass (unified sorted models, sprites, transparent ribbons, and overlays).
     pub(crate) fn execute_main_forward_pass(
         &self,
         queue: &wgpu::Queue,
@@ -99,12 +99,19 @@ impl Render3DState {
         let mut stats = FrameRenderStats::default();
 
         let (color_view, resolve_target, depth_view) = self.post_process.forward_targets();
+        let needs_transparent_pass =
+            !ctx.unified_transparent_queue.is_empty() || !ctx.overlays.is_empty();
+        let pass1_resolve = if needs_transparent_pass {
+            None
+        } else {
+            resolve_target
+        };
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Main Forward Pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: color_view,
-                resolve_target,
+                resolve_target: pass1_resolve,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(clear_rgb),
                     store: wgpu::StoreOp::Store,
@@ -138,6 +145,7 @@ impl Render3DState {
         // Restore global light/IBL group for geometry passes
         tracker.reset_light_probe();
         tracker.bind_light_probe(&mut pass, 0, &self.uniforms.light_bind_group);
+        tracker.mark_scene_groups_bound();
 
         // --- GRID ---
         if ctx.options.grid_enabled {
@@ -158,8 +166,11 @@ impl Render3DState {
             .indirect
             .as_ref()
             .is_some_and(IndirectDrawSources::has_any);
+        let has_opaque_lines = self.line_color_scratch.has_opaque();
 
-        if ctx.all_instances_len > 0 || (shading_mode == ForwardShadingMode::Lit && has_indirect) {
+        if ctx.all_instances_len > 0
+            || (shading_mode == ForwardShadingMode::Lit && (has_indirect || has_opaque_lines))
+        {
             match shading_mode {
                 ForwardShadingMode::Lit => {
                     if let Some(ind) = ctx.indirect
@@ -215,18 +226,10 @@ impl Render3DState {
                                 &mut stats,
                             );
                         }
-
-                        // --- PASS 2: TRANSPARENT SUBMESHES (BACK-TO-FRONT SORTED) ---
-                        if !ctx.transparent_model_draws.is_empty() {
-                            self.draw_transparent_submeshes(
-                                &mut pass,
-                                ctx.transparent_model_draws,
-                                &mut tracker,
-                                &ctx,
-                                &mut stats,
-                            );
-                        }
                     }
+
+                    // --- PASS 1c: OPAQUE & CUTOUT LINE RENDERER RIBBONS (depth_write: true) ---
+                    self.draw_opaque_cutout_lines(&mut pass, &mut tracker, &mut stats);
                 }
                 ForwardShadingMode::Wireframe => {
                     // --- WIREFRAME SHADING PASS (replaces solid PBR/transparent passes) ---
@@ -235,17 +238,23 @@ impl Render3DState {
             }
         }
 
-        // --- SPRITES (BACK-TO-FRONT SORTED) ---
-        if !ctx.transparent_objs.is_empty() {
-            self.draw_sprites(&mut pass, &ctx, &mut tracker, &mut stats);
-        }
-
-        // --- EDITOR OVERLAYS ---
-        for ov in ctx.overlays {
-            ov.draw_overlay(queue, &mut pass);
-        }
-
         drop(pass);
+
+        // --- PASS 2: TRANSPARENT PASS (read-only depth, unified sort, zero COPY_SRC) ---
+        if needs_transparent_pass {
+            self.execute_transparent_pass(
+                queue,
+                encoder,
+                super::forward_transparent::TransparentPassTargets {
+                    color_view,
+                    resolve_target,
+                    depth_view,
+                },
+                &ctx,
+                &mut stats,
+            );
+        }
+
         stats
     }
 
@@ -572,105 +581,6 @@ impl Render3DState {
                         );
                     }
                 }
-            }
-        }
-    }
-
-    /// Renders transparent 3D model submeshes in back-to-front sorted depth order.
-    fn draw_transparent_submeshes<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        draws: &'a [TransparentSubmeshDraw],
-        tracker: &mut RenderPassTracker,
-        ctx: &ForwardPassContext<'a>,
-        stats: &mut FrameRenderStats,
-    ) {
-        tracker.set_pipeline(
-            pass,
-            ActivePipeline::Transparent,
-            &self.pipelines.transparent_pipeline,
-        );
-
-        for draw in draws {
-            let Some(model) = ctx.asset_manager.models.get(draw.handle) else {
-                continue;
-            };
-            tracker.bind_model_buffers(pass, draw.handle, model);
-
-            if draw.submesh_index >= model.submeshes.len() {
-                continue;
-            }
-            let submesh = &model.submeshes[draw.submesh_index];
-            tracker.bind_light_probe(
-                pass,
-                draw.probe_id,
-                self.probe_cache.bind_group_for_probe_id(
-                    draw.probe_id,
-                    ctx.reflection_probes,
-                    &self.uniforms.light_bind_group,
-                ),
-            );
-            self.bind_surface_material(
-                pass,
-                tracker,
-                ctx,
-                SurfaceMaterialQuery {
-                    model: Some(model),
-                    submesh: Some(submesh),
-                    override_tex: draw.override_tex,
-                    material_id: draw.material_id,
-                },
-            );
-
-            self.geometry
-                .bind_instance_streams(pass, draw.buffer_offset + draw.instance_index);
-            pass.draw_indexed(
-                submesh.start_index..(submesh.start_index + submesh.index_count),
-                0,
-                0..1,
-            );
-
-            record_draw_stats(
-                stats,
-                1,
-                submesh.index_count as u64 / 3,
-                model.raw_vertices.len() as u64,
-            );
-        }
-    }
-
-    /// Renders billboard quad sprites sorted back-to-front.
-    fn draw_sprites<'a>(
-        &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
-        ctx: &ForwardPassContext<'a>,
-        tracker: &mut RenderPassTracker,
-        stats: &mut FrameRenderStats,
-    ) {
-        tracker.reset_model_buffers();
-        tracker.set_pipeline(
-            pass,
-            ActivePipeline::Sprite,
-            &self.pipelines.sprite_pipeline,
-        );
-        pass.set_bind_group(2, &self.uniforms.light_bind_group, &[]);
-        pass.set_vertex_buffer(0, self.geometry.quad_vertex_buffer.slice(..));
-
-        let mut cur = 0;
-        while cur < ctx.transparent_objs.len() {
-            let start = cur;
-            let tid = ctx.transparent_objs[cur].1;
-            while cur < ctx.transparent_objs.len() && ctx.transparent_objs[cur].1 == tid {
-                cur += 1;
-            }
-            let count = (cur - start) as u32;
-            if let Some(t) = ctx.asset_manager.textures.get(tid) {
-                pass.set_bind_group(1, &t.bind_group, &[]);
-                let offset_bytes = ((ctx.sprite_start + start) * INSTANCE_SIZE) as u64;
-                pass.set_vertex_buffer(1, self.geometry.instance_buffer.slice(offset_bytes..));
-                pass.draw(0..6, 0..count);
-
-                record_draw_stats(stats, count, 2, 4);
             }
         }
     }

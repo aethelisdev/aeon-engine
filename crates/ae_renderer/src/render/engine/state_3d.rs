@@ -33,6 +33,8 @@ pub struct RenderFrameScratch {
     pub model_starts: std::collections::HashMap<crate::asset::AssetHandle, usize>,
     /// Sorted transparent model submesh draw operations.
     pub transparent_model_draws: Vec<TransparentSubmeshDraw>,
+    /// Reusable unified back-to-front transparent queue mixing models, sprites, and ribbons.
+    pub unified_transparent_queue: Vec<super::frame::forward_types::UnifiedTransparentItem>,
     /// Reusable model index counts scratch passed to [`crate::render::gpu_scene::GpuCullingSystem`].
     pub model_index_counts: Vec<u32>,
 }
@@ -50,6 +52,7 @@ impl RenderFrameScratch {
         self.model_batches.clear();
         self.model_starts.clear();
         self.transparent_model_draws.clear();
+        self.unified_transparent_queue.clear();
         self.model_index_counts.clear();
     }
 
@@ -58,7 +61,7 @@ impl RenderFrameScratch {
     pub fn sort_transparent_model_draws(&mut self) {
         if self.transparent_model_draws.len() > 1 {
             self.transparent_model_draws
-                .sort_unstable_by(|a, b| b.distance_sq.total_cmp(&a.distance_sq));
+                .sort_unstable_by(|a, b| b.sort_key.total_cmp(&a.sort_key));
         }
     }
 
@@ -149,6 +152,8 @@ pub struct Render3DState {
     pub line_cache: crate::render::line::LineMeshCache,
     /// Reusable per-cascade shadow draw lists and cutout bind groups for `LineRenderer`.
     pub line_shadow_scratch: crate::render::line::LineShadowPrepScratch,
+    /// Reusable opaque/transparent color draw lists and `@group(3)` bind groups for `LineRenderer`.
+    pub line_color_scratch: crate::render::line::LineColorPrepScratch,
     /// Accumulated elapsed time in seconds driving GPU-side `LineRenderer` UV scrolling.
     pub line_elapsed_time: f32,
     pub outline: ae_post_process::SelectionOutlinePass,
@@ -292,6 +297,7 @@ impl Render3DState {
             line_pipelines,
             line_cache: crate::render::line::LineMeshCache::new(),
             line_shadow_scratch: crate::render::line::LineShadowPrepScratch::default(),
+            line_color_scratch: crate::render::line::LineColorPrepScratch::default(),
             line_elapsed_time: 0.0,
             outline,
             frame_scratch: RenderFrameScratch::default(),

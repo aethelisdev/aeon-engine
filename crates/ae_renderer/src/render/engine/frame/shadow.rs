@@ -46,6 +46,7 @@ pub(crate) struct PrepareLineShadowsDesc<'a> {
     pub queue: &'a wgpu::Queue,
     pub asset_manager: &'a crate::asset::AssetManager,
     pub scene: &'a crate::render::types::RenderScene,
+    pub camera: &'a ae_camera::Camera,
     pub shadow_enabled: bool,
     pub shadow_cascades: u32,
     pub shadow_res: u32,
@@ -54,21 +55,60 @@ pub(crate) struct PrepareLineShadowsDesc<'a> {
 }
 
 impl Render3DState {
-    /// Updates ribbon shadow buffers using the authoritative `self.uniforms.light_uniform.direction`
-    /// and evicts idle GPU caches cleanly when rendering in `Lit` shading mode.
+    /// Updates ribbon shadow buffers, color-pass `@group(3)` bind groups, and the unified
+    /// back-to-front transparent queue, pruning stale GPU caches once per frame after both
+    /// shadow and color preparation have stamped active entries.
     pub(crate) fn prepare_line_shadows(&mut self, desc: PrepareLineShadowsDesc<'_>) {
-        if desc.shading_mode != super::forward::ForwardShadingMode::Lit {
-            return;
-        }
-        if desc.delta_time.is_finite() && desc.delta_time > 0.0 {
-            self.line_elapsed_time += desc.delta_time;
-        }
-        self.line_cache.begin_frame();
-        if desc.shadow_enabled && !desc.scene.lines.is_empty() {
-            let sun_dir = glam::Vec3::from_array(self.uniforms.light_uniform.direction);
-            let splits = self.shadow.light_space_uniform.cascade_splits;
-            let cascade_ortho_heights = splits.map(|s| if s > 1.0 { s * 2.0 } else { 100.0 });
-            let mut prep_ctx = crate::render::line::LineShadowPrepContext {
+        let is_lit = desc.shading_mode == super::forward::ForwardShadingMode::Lit;
+        if is_lit {
+            if desc.delta_time.is_finite() && desc.delta_time > 0.0 {
+                self.line_elapsed_time += desc.delta_time;
+            }
+            self.line_cache.begin_frame();
+            if desc.shadow_enabled && !desc.scene.lines.is_empty() {
+                let sun_dir = glam::Vec3::from_array(self.uniforms.light_uniform.direction);
+                let splits = self.shadow.light_space_uniform.cascade_splits;
+                let cascade_ortho_heights = splits.map(|s| if s > 1.0 { s * 2.0 } else { 100.0 });
+                let mut prep_ctx = crate::render::line::LineShadowPrepContext {
+                    device: desc.device,
+                    queue: desc.queue,
+                    mesh_cache: &mut self.line_cache,
+                    pipelines: &mut self.line_pipelines,
+                    shaders: &desc.asset_manager.shaders,
+                    textures: &desc.asset_manager.textures,
+                    fallbacks: self.material_cache.fallbacks(),
+                    light_dir_to_sun: sun_dir,
+                    cascade_count: desc.shadow_cascades,
+                    shadow_resolution: desc.shadow_res,
+                    cascade_ortho_heights,
+                    elapsed_time: self.line_elapsed_time,
+                };
+                crate::render::line::prepare_line_shadow_draws(
+                    &mut prep_ctx,
+                    &desc.scene.lines,
+                    &mut self.line_shadow_scratch,
+                );
+            } else {
+                self.line_shadow_scratch.clear_draws();
+            }
+
+            let (_, _, forward_depth_view) = self.post_process.forward_targets();
+            let (target_w, target_h) = self.post_process.target_size();
+            let msaa_samples = self.post_process.msaa_samples;
+            let prepass_target = self.post_process.screen_space.prepass_depth_target();
+            let (prepass_depth_view, prepass_gen) = prepass_target
+                .filter(|&(_, dw, dh, _)| dw == target_w && dh == target_h)
+                .map_or((None, 0), |(view, _, _, pgen)| (Some(view), pgen));
+            let depth_target_key = crate::render::line::LineDepthTargetKey {
+                width: target_w,
+                height: target_h,
+                msaa_samples,
+                has_resolved_1x_depth: prepass_depth_view.is_some(),
+                prepass_generation: prepass_gen,
+            };
+            let view_params =
+                crate::render::line::line_view_params_from_camera(desc.camera, target_h);
+            let mut color_ctx = crate::render::line::LineColorPrepContext {
                 device: desc.device,
                 queue: desc.queue,
                 mesh_cache: &mut self.line_cache,
@@ -76,22 +116,45 @@ impl Render3DState {
                 shaders: &desc.asset_manager.shaders,
                 textures: &desc.asset_manager.textures,
                 fallbacks: self.material_cache.fallbacks(),
-                light_dir_to_sun: sun_dir,
-                cascade_count: desc.shadow_cascades,
-                shadow_resolution: desc.shadow_res,
-                cascade_ortho_heights,
+                view_id: crate::render::line::LineViewId::Main,
+                view_params,
+                scene_format: self.post_process.scene_format,
+                msaa_samples,
+                prepass_depth_view,
+                forward_depth_view,
+                depth_target_key,
                 elapsed_time: self.line_elapsed_time,
             };
-            crate::render::line::prepare_line_shadow_draws(
-                &mut prep_ctx,
+            crate::render::line::prepare_line_color_draws(
+                &mut color_ctx,
                 &desc.scene.lines,
-                &mut self.line_shadow_scratch,
+                &mut self.line_color_scratch,
             );
+
+            self.line_cache.prune_stale(120);
+            self.line_shadow_scratch.prune_stale(120);
+            self.line_color_scratch.prune_stale(120);
         } else {
             self.line_shadow_scratch.clear_draws();
+            self.line_color_scratch.clear_draws();
         }
-        self.line_cache.prune_stale(120);
-        self.line_shadow_scratch.prune_stale(120);
+
+        let model_slice = if is_lit {
+            self.frame_scratch.transparent_model_draws.as_slice()
+        } else {
+            &[]
+        };
+        let line_slice = if is_lit {
+            self.line_color_scratch.transparent_draws.as_slice()
+        } else {
+            &[]
+        };
+        super::forward_types::build_unified_transparent_queue(
+            model_slice,
+            &desc.scene.transparent_objs,
+            line_slice,
+            &mut self.frame_scratch.unified_transparent_queue,
+        );
     }
 
     /// Executes all active directional shadow cascade passes against current scene geometry.

@@ -30,10 +30,13 @@ pub struct PreparedModelBatch {
 }
 
 /// Pre-sorted transparent submesh draw call element for back-to-front depth ordering.
+///
+/// Uses linear Euclidean camera distance (`+ sorting_fudge` when applicable) so models, billboard
+/// sprites, and `LineRenderer` ribbons interleave consistently at every distance.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct TransparentSubmeshDraw {
-    /// Squared Euclidean distance from camera eye to instance world translation.
-    pub distance_sq: f32,
+    /// Linear camera distance (`+ sorting_fudge`) used in the unified transparent queue.
+    pub sort_key: f32,
     /// Handle of the resident 3D model asset.
     pub handle: crate::asset::AssetHandle,
     /// Index of the blended submesh within `model.submeshes`.
@@ -142,8 +145,10 @@ pub struct ForwardPassContext<'a> {
     pub model_batches: &'a [PreparedModelBatch],
     /// Flattened slice of model instance items for texture and reflection indexing.
     pub model_instances: &'a [RenderInstanceItem],
-    /// Pre-sorted transparent model submesh draws ordered back-to-front by camera distance.
+    /// Pre-sorted transparent model submesh draws ordered back-to-front by linear camera distance.
     pub transparent_model_draws: &'a [TransparentSubmeshDraw],
+    /// Unified back-to-front transparent queue interleaving models, sprites, and ribbons.
+    pub unified_transparent_queue: &'a [UnifiedTransparentItem],
     /// Per-entity ECS [`ae_plugin_api::PbrMaterial`] overrides indexed by `material_id - 1`.
     pub material_overrides: &'a [ae_plugin_api::PbrMaterial],
     /// Baked local reflection probes ordered by priority (`probe_id = 0` uses global sky IBL).
@@ -178,16 +183,205 @@ pub(crate) enum ActivePipeline {
     PrepassCutoutDoubleSided,
 }
 
-/// Tracks currently bound GPU render pass state to eliminate redundant driver commands.
+/// High-level draw category executed inside the unified read-only-depth transparent pass.
+///
+/// Used by [`RenderPassTracker`] to explicitly restore `@group(1)` and `@group(2)` whenever
+/// switching across `Model`, `Sprite`, and `Line` pipelines (`draw_sprites` clobbers both slots).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RenderDrawKind {
+    /// PBR 3D mesh/primitive draw (`@group(1)` light/probe, `@group(2)` shadow, `@group(3)` PBR mat).
+    Model,
+    /// 3D billboard sprite draw (`@group(1)` sprite texture, `@group(2)` global light).
+    Sprite,
+    /// `LineRenderer` ribbon draw (`@group(1)` global light, `@group(2)` shadow, `@group(3)` line).
+    Line,
+}
+
+/// Discriminator describing one entry in the unified back-to-front transparent draw queue.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum UnifiedTransparentKind {
+    /// Index into `ForwardPassContext::transparent_model_draws`.
+    ModelSubmesh(u32),
+    /// Index into `ForwardPassContext::transparent_objs` (and `sprite_start + idx`).
+    Sprite(u32),
+    /// Index into `Render3DState::line_color_scratch.transparent_draws`.
+    Line(u32),
+}
+
+/// Single entry in the unified 3D transparent queue sorted strictly by linear distance + fudge.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct UnifiedTransparentItem {
+    /// Linear camera distance plus optional `sorting_fudge` (descending = back-to-front).
+    pub sort_key: f32,
+    /// Concrete draw kind and index into its source slice.
+    pub kind: UnifiedTransparentKind,
+}
+
+/// Sanitizes non-finite sort keys to `0.0` so `total_cmp` ordering stays deterministic across queues.
+#[inline]
+#[must_use]
+fn sanitize_sort_key(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0.0 }
+}
+
+/// Populates `out` with all transparent model submeshes, billboard sprites, and `LineRenderer`
+/// ribbons sorted back-to-front by `sort_key = linear_distance + sorting_fudge`.
+///
+/// Reuses `out`'s existing heap capacity across frames for zero steady-state allocations.
+pub fn build_unified_transparent_queue(
+    model_draws: &[TransparentSubmeshDraw],
+    sprites: &[(f32, crate::asset::AssetHandle, Instance)],
+    line_draws: &[crate::render::line::LineColorDraw],
+    out: &mut Vec<UnifiedTransparentItem>,
+) {
+    out.clear();
+    let total = model_draws
+        .len()
+        .saturating_add(sprites.len())
+        .saturating_add(line_draws.len());
+    out.reserve(total.saturating_sub(out.capacity()));
+
+    for (idx, draw) in model_draws.iter().enumerate() {
+        out.push(UnifiedTransparentItem {
+            sort_key: sanitize_sort_key(draw.sort_key),
+            kind: UnifiedTransparentKind::ModelSubmesh(idx as u32),
+        });
+    }
+    for (idx, sprite) in sprites.iter().enumerate() {
+        out.push(UnifiedTransparentItem {
+            sort_key: sanitize_sort_key(sprite.0),
+            kind: UnifiedTransparentKind::Sprite(idx as u32),
+        });
+    }
+    for (idx, line) in line_draws.iter().enumerate() {
+        out.push(UnifiedTransparentItem {
+            sort_key: sanitize_sort_key(line.sort_key),
+            kind: UnifiedTransparentKind::Line(idx as u32),
+        });
+    }
+    if out.len() > 1 {
+        out.sort_unstable_by(|a, b| b.sort_key.total_cmp(&a.sort_key));
+    }
+}
+
+/// Tracks currently bound GPU render pass state to eliminate redundant driver commands and
+/// enforce bind-group restoration across `Model`, `Sprite`, and `Line` transitions.
 #[derive(Default)]
 pub(crate) struct RenderPassTracker {
     pipeline: Option<ActivePipeline>,
+    active_draw_kind: Option<RenderDrawKind>,
     bound_light_probe: Option<u32>,
+    bound_shadow_group: bool,
     bound_material_id: Option<u64>,
     bound_model: Option<crate::asset::AssetHandle>,
 }
 
+/// Actions required to restore bind groups when switching [`RenderDrawKind`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BindGroupRestorePlan {
+    /// True when `@group(2)` must be explicitly re-bound to `shadow_bind_group`.
+    pub rebind_shadow_group_2: bool,
+    /// True when `@group(1)` must be explicitly re-bound to `global_light_bind_group` (`probe_id = 0`).
+    pub rebind_global_light_group_1: bool,
+    /// True when cached `@group(3)` material and vertex buffer bindings were invalidated.
+    pub invalidated_material_and_buffers: bool,
+}
+
 impl RenderPassTracker {
+    /// Transitions internal state to `next_kind` and returns which scene bind groups must be
+    /// explicitly re-bound on the active [`wgpu::RenderPass`].
+    pub(crate) fn plan_draw_kind_transition(
+        &mut self,
+        next_kind: RenderDrawKind,
+    ) -> BindGroupRestorePlan {
+        let prev = self.active_draw_kind;
+        if prev == Some(next_kind) {
+            return BindGroupRestorePlan {
+                rebind_shadow_group_2: false,
+                rebind_global_light_group_1: false,
+                invalidated_material_and_buffers: false,
+            };
+        }
+        self.active_draw_kind = Some(next_kind);
+        self.pipeline = None;
+        self.bound_material_id = None;
+        self.bound_model = None;
+
+        match next_kind {
+            RenderDrawKind::Sprite => {
+                // `draw_sprites` overwrites `@group(1)` (sprite texture) and `@group(2)` (light).
+                self.bound_light_probe = None;
+                self.bound_shadow_group = false;
+                BindGroupRestorePlan {
+                    rebind_shadow_group_2: false,
+                    rebind_global_light_group_1: false,
+                    invalidated_material_and_buffers: true,
+                }
+            }
+            RenderDrawKind::Model => {
+                let rebind_shadow =
+                    !self.bound_shadow_group || prev == Some(RenderDrawKind::Sprite);
+                // Force `@group(1)` re-bind after `Sprite` or `Line` transitions.
+                if rebind_shadow || prev == Some(RenderDrawKind::Line) {
+                    self.bound_light_probe = None;
+                }
+                if rebind_shadow {
+                    self.bound_shadow_group = true;
+                }
+                BindGroupRestorePlan {
+                    rebind_shadow_group_2: rebind_shadow,
+                    rebind_global_light_group_1: false,
+                    invalidated_material_and_buffers: true,
+                }
+            }
+            RenderDrawKind::Line => {
+                let rebind_shadow =
+                    !self.bound_shadow_group || prev == Some(RenderDrawKind::Sprite);
+                let rebind_light = self.bound_light_probe != Some(0);
+                self.bound_shadow_group = true;
+                self.bound_light_probe = Some(0);
+                BindGroupRestorePlan {
+                    rebind_shadow_group_2: rebind_shadow,
+                    rebind_global_light_group_1: rebind_light,
+                    invalidated_material_and_buffers: true,
+                }
+            }
+        }
+    }
+
+    /// Prepares `pass` for drawing `next_kind`, restoring `@group(1)` and `@group(2)` whenever
+    /// switching across `Model`, `Sprite`, and `Line` boundaries.
+    #[inline]
+    pub(crate) fn prepare_draw_kind<'a>(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'a>,
+        next_kind: RenderDrawKind,
+        global_light_bg: &'a wgpu::BindGroup,
+        shadow_bg: &'a wgpu::BindGroup,
+    ) -> BindGroupRestorePlan {
+        let plan = self.plan_draw_kind_transition(next_kind);
+        if plan.rebind_global_light_group_1 {
+            pass.set_bind_group(1, global_light_bg, &[]);
+        }
+        if plan.rebind_shadow_group_2 {
+            pass.set_bind_group(2, shadow_bg, &[]);
+        }
+        plan
+    }
+
+    /// Marks the pass's initial scene bind groups (`@group(1)` = global light, `@group(2)` = shadow)
+    /// as already bound after pass setup.
+    #[inline]
+    pub(crate) fn mark_scene_groups_bound(&mut self) {
+        self.bound_light_probe = Some(0);
+        self.bound_shadow_group = true;
+    }
+
+    /// Clears all cached pipeline and bind-group tracking after an external overlay or pass split.
+    #[inline]
+    pub(crate) fn reset_all(&mut self) {
+        *self = Self::default();
+    }
     #[inline]
     pub(crate) fn set_pipeline<'a>(
         &mut self,
