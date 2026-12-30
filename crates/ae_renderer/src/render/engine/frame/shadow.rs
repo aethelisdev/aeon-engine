@@ -66,6 +66,8 @@ impl Render3DState {
         self.line_cache.begin_frame();
         if desc.shadow_enabled && !desc.scene.lines.is_empty() {
             let sun_dir = glam::Vec3::from_array(self.uniforms.light_uniform.direction);
+            let splits = self.shadow.light_space_uniform.cascade_splits;
+            let cascade_ortho_heights = splits.map(|s| if s > 1.0 { s * 2.0 } else { 100.0 });
             let mut prep_ctx = crate::render::line::LineShadowPrepContext {
                 device: desc.device,
                 queue: desc.queue,
@@ -77,6 +79,7 @@ impl Render3DState {
                 light_dir_to_sun: sun_dir,
                 cascade_count: desc.shadow_cascades,
                 shadow_resolution: desc.shadow_res,
+                cascade_ortho_heights,
                 elapsed_time: self.line_elapsed_time,
             };
             crate::render::line::prepare_line_shadow_draws(

@@ -77,3 +77,27 @@ pub fn needs_viewport_target_sync(
 ) -> bool {
     vt_size != Some(target_size) || post_process_size.is_some_and(|pp| pp != target_size)
 }
+
+/// Submits a completed frame command encoder, retires old Hi-Z pyramids, presents the swapchain
+/// surface, and accumulates combined frame wait latency into `last_present_wait_secs`.
+pub(crate) fn submit_and_present_parts(
+    queue: &wgpu::Queue,
+    last_present_wait_secs: &mut f32,
+    hiz: Option<&mut crate::render::gpu_scene::GpuOcclusionHiz>,
+    encoder: wgpu::CommandEncoder,
+    output: wgpu::SurfaceTexture,
+    acquire_wait: std::time::Duration,
+) {
+    let submit_start = std::time::Instant::now();
+    queue.submit(std::iter::once(encoder.finish()));
+    if let Some(hiz_pass) = hiz {
+        hiz_pass.flush_retired();
+    }
+    let submit_wait = submit_start.elapsed();
+
+    let present_start = std::time::Instant::now();
+    queue.present(output);
+    let present_wait = present_start.elapsed();
+
+    *last_present_wait_secs = (acquire_wait + submit_wait + present_wait).as_secs_f32();
+}

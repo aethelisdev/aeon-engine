@@ -33,8 +33,9 @@ pub use shader_source::{
 };
 pub use shadow_prep::{
     ExtractedLineItem, LineShadowDraw, LineShadowPrepContext, LineShadowPrepScratch,
-    extract_lines_from_world, prepare_line_shadow_draws, record_line_shadow_draws_for_cascade,
-    shadow_view_params_for_cascade, should_render_in_color_pass,
+    extract_lines_from_world, extract_lines_from_world_culled, prepare_line_shadow_draws,
+    record_line_shadow_draws_for_cascade, shadow_view_params_for_cascade,
+    should_render_in_color_pass,
 };
 pub use uniforms::{
     LineDepthMode, LineDrawUniform, LinePassKind, LinePipelineKey, LineRenderModeKey,

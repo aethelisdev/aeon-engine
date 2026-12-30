@@ -107,9 +107,7 @@ pub struct ExtractedReflectionProbe {
 }
 
 /// Abstract representation of the scene to decouple RenderState from ECS.
-///
-/// Constructed by `extract()` or reused in place via `extract_into_with_scratch()` each frame —
-/// performs frustum culling and sorts transparent objects back-to-front for correct alpha blending.
+/// Constructed by `extract()` or reused in place via `extract_into_with_scratch()` each frame.
 #[derive(Default)]
 pub struct RenderScene {
     pub light_uniform: LightUniform,
@@ -503,7 +501,14 @@ impl RenderScene {
             &mut scratch.point_light_scratch,
             &mut self.light_uniform,
         );
-        crate::render::line::extract_lines_from_world(world, &mut self.lines);
+        let frustum = ae_camera::Frustum::from_matrix(
+            camera.build_projection_matrix() * camera.build_view_matrix(),
+        );
+        crate::render::line::extract_lines_from_world_culled(
+            world,
+            Some(&frustum),
+            &mut self.lines,
+        );
     }
 
     fn count_spatial_candidates(

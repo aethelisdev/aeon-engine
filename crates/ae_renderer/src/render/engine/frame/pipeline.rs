@@ -12,7 +12,7 @@ mod post_pass;
 #[path = "pipeline/surface.rs"]
 mod surface;
 
-pub(crate) use surface::AcquiredFrameSurface;
+pub(crate) use surface::{AcquiredFrameSurface, submit_and_present_parts};
 pub use surface::{
     VIEWPORT_BUCKET_SIZE, needs_viewport_target_sync, quantize_dimension,
     resolve_surface_target_size, viewport_target_dimensions,
@@ -757,28 +757,6 @@ fn acquire_surface_frame_parts(
         surface_size,
         acquire_wait,
     })
-}
-
-fn submit_and_present_parts(
-    queue: &wgpu::Queue,
-    last_present_wait_secs: &mut f32,
-    hiz: Option<&mut crate::render::gpu_scene::GpuOcclusionHiz>,
-    encoder: wgpu::CommandEncoder,
-    output: wgpu::SurfaceTexture,
-    acquire_wait: std::time::Duration,
-) {
-    let submit_start = std::time::Instant::now();
-    queue.submit(std::iter::once(encoder.finish()));
-    if let Some(hiz_pass) = hiz {
-        hiz_pass.flush_retired();
-    }
-    let submit_wait = submit_start.elapsed();
-
-    let present_start = std::time::Instant::now();
-    queue.present(output);
-    let present_wait = present_start.elapsed();
-
-    *last_present_wait_secs = (acquire_wait + submit_wait + present_wait).as_secs_f32();
 }
 
 #[cfg(test)]

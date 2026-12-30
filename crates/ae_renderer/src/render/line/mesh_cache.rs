@@ -197,6 +197,10 @@ impl LineGpuBuffers {
                 self.lighting_capacity_bytes = cap;
                 uploaded += l_bytes.len() as u64;
             }
+        } else if self.lighting_buffer.is_some() {
+            // Reclaim lighting stream VRAM immediately on Lit -> Unlit transitions.
+            self.lighting_buffer = None;
+            self.lighting_capacity_bytes = 0;
         }
         self.index_count = scratch.indices.len() as u32;
         self.aabb = aabb;

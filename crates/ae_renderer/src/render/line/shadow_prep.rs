@@ -44,10 +44,14 @@ pub const fn should_render_in_color_pass(line: &LineRenderer) -> bool {
 
 /// Constructs orthographic directional [`LineViewParams`] oriented perpendicular to the active
 /// shadow cascade's light direction so `View`-aligned cables cast full-width shadows.
+///
+/// `ortho_height` specifies the active cascade's world-space vertical span (`>= 1.0`, falling
+/// back to `100.0` when non-finite or non-positive).
 #[must_use]
 pub fn shadow_view_params_for_cascade(
     light_direction_to_sun: Vec3,
     resolution: u32,
+    ortho_height: f32,
 ) -> LineViewParams {
     let to_sun = light_direction_to_sun.normalize_or(Vec3::Y);
     let forward = -to_sun;
@@ -56,23 +60,65 @@ pub fn shadow_view_params_for_cascade(
     } else {
         Vec3::Y
     };
+    let span = if ortho_height.is_finite() && ortho_height > 0.0 {
+        ortho_height.max(1.0)
+    } else {
+        100.0
+    };
     LineViewParams {
-        camera_pos: to_sun * 100.0,
+        camera_pos: to_sun * (span * 0.5),
         camera_forward: forward,
         camera_up: fallback_up,
         viewport_height_px: resolution.max(1) as f32,
-        projection: LineProjection::Orthographic {
-            ortho_height: 100.0,
-        },
+        projection: LineProjection::Orthographic { ortho_height: span },
         directional_billboard: true,
     }
+}
+
+/// Computes a conservative world-space bounding sphere `(center, radius)` over `line.points`
+/// inflated by `width_multiplier` for cheap pre-clone frustum culling.
+fn line_world_bounding_sphere(line: &LineRenderer, world_matrix: Mat4) -> Option<(Vec3, f32)> {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    let is_local = matches!(line.space, ae_plugin_api::LineSpace::Local);
+    for p in &line.points {
+        let v = Vec3::from_array(*p);
+        if !v.is_finite() {
+            continue;
+        }
+        let wp = if is_local {
+            world_matrix.transform_point3(v)
+        } else {
+            v
+        };
+        if wp.is_finite() {
+            min = min.min(wp);
+            max = max.max(wp);
+        }
+    }
+    if min.x > max.x || !min.is_finite() || !max.is_finite() {
+        return None;
+    }
+    let center = (min + max) * 0.5;
+    let pad = if line.width_multiplier.is_finite() {
+        line.width_multiplier.max(0.0)
+    } else {
+        0.0
+    };
+    let radius = (max - center).length() + pad;
+    Some((center, radius.max(0.01)))
 }
 
 /// Extracts all enabled, non-[`Hidden`] [`LineRenderer`] entities from `world` into reusable `out`.
 ///
 /// Resolves world transforms via [`ae_transform::get_world_matrix`] so entities without a cached
-/// `GlobalTransform` still honor local `Position` / `Rotation` / `Scale`.
-pub fn extract_lines_from_world(world: &ae_ecs::World, out: &mut Vec<ExtractedLineItem>) {
+/// `GlobalTransform` still honor local `Position` / `Rotation` / `Scale`. When `frustum` is
+/// supplied, non-shadow-casting lines outside the camera frustum are skipped prior to cloning.
+pub fn extract_lines_from_world_culled(
+    world: &ae_ecs::World,
+    frustum: Option<&ae_camera::Frustum>,
+    out: &mut Vec<ExtractedLineItem>,
+) {
     out.clear();
     for (entity, line) in world.query::<(ae_ecs::Entity, &LineRenderer)>().iter() {
         if !line.enabled || line.points.len() < 2 || world.has::<Hidden>(entity) {
@@ -80,6 +126,14 @@ pub fn extract_lines_from_world(world: &ae_ecs::World, out: &mut Vec<ExtractedLi
         }
         let cols: [[f32; 4]; 4] = ae_transform::get_world_matrix(world, entity).into();
         let world_matrix = Mat4::from_cols_array_2d(&cols);
+        // Cull non-shadow-casting lines before cloning `Vec<points>` on off-screen entities.
+        if let Some(f) = frustum
+            && !line.shadow_mode.casts_shadows()
+            && let Some((center, radius)) = line_world_bounding_sphere(line, world_matrix)
+            && !f.is_sphere_visible(cgmath::Vector3::new(center.x, center.y, center.z), radius)
+        {
+            continue;
+        }
         let pbr_material = world.get_copied::<PbrMaterial>(entity).ok();
         out.push(ExtractedLineItem {
             entity_id: entity.to_bits().get(),
@@ -88,6 +142,11 @@ pub fn extract_lines_from_world(world: &ae_ecs::World, out: &mut Vec<ExtractedLi
             pbr_material,
         });
     }
+}
+
+/// Extracts all enabled, non-[`Hidden`] [`LineRenderer`] entities without frustum culling.
+pub fn extract_lines_from_world(world: &ae_ecs::World, out: &mut Vec<ExtractedLineItem>) {
+    extract_lines_from_world_culled(world, None, out);
 }
 
 /// Prepared draw record for one shadow-casting ribbon inside a single CSM cascade.
@@ -180,6 +239,8 @@ pub struct LineShadowPrepContext<'a> {
     pub cascade_count: u32,
     /// Shadow-map cascade texel resolution.
     pub shadow_resolution: u32,
+    /// World-space vertical span per cascade (`ortho_height`), driving `ScreenPixels` shadow widths.
+    pub cascade_ortho_heights: [f32; 4],
     /// Frame elapsed time in seconds (for scrolling cutout textures).
     pub elapsed_time: f32,
 }
@@ -198,7 +259,6 @@ pub fn prepare_line_shadow_draws(
     }
 
     let now = scratch.frame_index;
-    let view = shadow_view_params_for_cascade(ctx.light_dir_to_sun, ctx.shadow_resolution);
     for item in lines {
         let Some(pipeline_key) = LinePipelineKey::for_shadow(&item.line) else {
             continue;
@@ -262,6 +322,11 @@ pub fn prepare_line_shadow_draws(
 
         for cascade_idx in 0..cascades {
             let view_id = LineViewId::ShadowCascade(cascade_idx as u8);
+            let cascade_view = shadow_view_params_for_cascade(
+                ctx.light_dir_to_sun,
+                ctx.shadow_resolution,
+                ctx.cascade_ortho_heights[cascade_idx],
+            );
             let _ = ctx.mesh_cache.prepare_entry(
                 ctx.device,
                 ctx.queue,
@@ -270,7 +335,7 @@ pub fn prepare_line_shadow_draws(
                     view_id,
                     line: &item.line,
                     world_matrix: item.world_matrix,
-                    view: &view,
+                    view: &cascade_view,
                     force_lighting: false,
                 },
             );

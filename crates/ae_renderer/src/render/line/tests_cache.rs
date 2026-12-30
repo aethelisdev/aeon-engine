@@ -95,10 +95,54 @@ fn test_shadow_mode_color_and_view_param_contracts() {
     line.enabled = false;
     assert!(!should_render_in_color_pass(&line));
 
-    let view = shadow_view_params_for_cascade(Vec3::new(0.0, 1.0, 0.0), 2048);
+    let view = shadow_view_params_for_cascade(Vec3::new(0.0, 1.0, 0.0), 2048, 40.0);
     assert!(view.directional_billboard);
     assert_eq!(view.viewport_height_px, 2048.0);
+    assert_eq!(
+        view.projection,
+        LineProjection::Orthographic { ortho_height: 40.0 }
+    );
     assert!((view.camera_forward - Vec3::NEG_Y).length() < 1e-5);
+    let bad_view = shadow_view_params_for_cascade(Vec3::Y, 512, f32::NAN);
+    assert_eq!(
+        bad_view.projection,
+        LineProjection::Orthographic {
+            ortho_height: 100.0
+        }
+    );
+}
+
+#[test]
+fn test_extract_lines_frustum_culls_non_shadow_but_keeps_shadow_casters() {
+    let cam = Camera {
+        position: cgmath::Point3::new(0.0, 0.0, 0.0),
+        yaw: cgmath::Rad(-std::f32::consts::FRAC_PI_2),
+        pitch: cgmath::Rad(0.0),
+        aspect: 1.0,
+        fovy: 60.0,
+        znear: 0.2,
+        zfar: 20.0,
+        mode: ProjectionMode::Perspective,
+        ortho_scale: 10.0,
+        target: cgmath::Point3::new(0.0, 0.0, -10.0),
+    };
+    let frustum =
+        ae_camera::Frustum::from_matrix(cam.build_projection_matrix() * cam.build_view_matrix());
+
+    let mut world = ae_ecs::World::new();
+    let mut offscreen_no_shadow = LineRenderer::default();
+    offscreen_no_shadow.set_points(vec![[0.0, 0.0, 50.0], [1.0, 0.0, 50.0]]);
+    offscreen_no_shadow.shadow_mode = LineShadowMode::Off;
+    let mut offscreen_shadow = offscreen_no_shadow.clone();
+    offscreen_shadow.shadow_mode = LineShadowMode::On;
+
+    world.spawn((offscreen_no_shadow,));
+    world.spawn((offscreen_shadow,));
+
+    let mut culled = Vec::new();
+    extract_lines_from_world_culled(&world, Some(&frustum), &mut culled);
+    assert_eq!(culled.len(), 1);
+    assert_eq!(culled[0].line.shadow_mode, LineShadowMode::On);
 }
 
 #[test]
@@ -303,6 +347,7 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
         light_dir_to_sun: Vec3::new(0.2, 0.9, 0.3),
         cascade_count: 2,
         shadow_resolution: 512,
+        cascade_ortho_heights: [16.0, 48.0, 100.0, 200.0],
         elapsed_time: 0.0,
     };
     prepare_line_shadow_draws(&mut prep_ctx, &extracted, &mut scratch);
@@ -311,10 +356,60 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
     assert!(scratch.has_any_for_cascades(2));
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let prim_geo = crate::render::primitives::GeometrySystem::new(&device);
+    let prim_inst_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("test_shadow_prim_inst"),
+        size: ae_pbr::INSTANCE_SIZE as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     shadow.execute_pass(&mut encoder, true, 2, true, |cascade_pass| {
+        // Standard opaque primitive runs first, then line shadow draws run last (no pipeline clobber).
+        cascade_pass.draw_vertices(
+            prim_geo.cube_vertex_buffer.slice(..),
+            prim_inst_buf.slice(..),
+            0..36,
+            0..1,
+        );
         record_line_shadow_draws_for_cascade(cascade_pass, &cache, &pipelines, &textures, &scratch);
     });
     queue.submit([encoder.finish()]);
+
+    // Verify Lit -> Unlit releases the secondary lighting_buffer immediately.
+    let mut lit_flip = LineRenderer {
+        lighting_mode: ae_plugin_api::LineLightingMode::Lit,
+        ..LineRenderer::default()
+    };
+    lit_flip.set_points(vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]);
+    lit_flip.set_alignment(LineAlignment::FixedNormal([0.0, 0.0, 1.0]));
+    let entry_lit = cache.prepare_entry(
+        &device,
+        &queue,
+        &LinePrepareDesc {
+            entity_id: 99,
+            view_id: LineViewId::Main,
+            line: &lit_flip,
+            world_matrix: Mat4::IDENTITY,
+            view: &view_main,
+            force_lighting: false,
+        },
+    );
+    assert!(entry_lit.lighting_buffer.is_some());
+    lit_flip.lighting_mode = ae_plugin_api::LineLightingMode::Unlit;
+    lit_flip.bump_revision();
+    let entry_unlit = cache.prepare_entry(
+        &device,
+        &queue,
+        &LinePrepareDesc {
+            entity_id: 99,
+            view_id: LineViewId::Main,
+            line: &lit_flip,
+            world_matrix: Mat4::IDENTITY,
+            view: &view_main,
+            force_lighting: false,
+        },
+    );
+    assert!(entry_unlit.lighting_buffer.is_none());
 
     // 4. Static -> dynamic -> static transition reclaims prior bucket immediately.
     let mut flip = LineRenderer::default();
