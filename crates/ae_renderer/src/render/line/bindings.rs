@@ -16,6 +16,21 @@ use ae_plugin_api::PbrMaterial;
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
+/// Resolves `(handle, revision)` for cache keys guarding texture hot-reloads and replacements.
+///
+/// Shared across shadow, prepass, and color-pass bind-group caches to eliminate duplicated lookups.
+#[inline]
+#[must_use]
+pub(crate) fn texture_revision(
+    textures: &AssetStorage<TextureAsset>,
+    handle: Option<AssetHandle>,
+) -> (Option<AssetHandle>, u64) {
+    let rev = handle
+        .and_then(|h| textures.get(h).map(|t| t.revision))
+        .unwrap_or(0);
+    (handle, rev)
+}
+
 /// Inserts or updates a cached GPU uniform buffer keyed by `key`, skipping `queue.write_buffer`
 /// whenever the serialized value matches the last uploaded snapshot.
 ///

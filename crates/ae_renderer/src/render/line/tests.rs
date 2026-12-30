@@ -109,6 +109,22 @@ fn test_all_builtin_line_wgsl_variants_validate_with_naga_and_match_abi() {
     ] {
         assert!(shadow_mod.entry_points.iter().any(|ep| ep.name == name));
     }
+
+    let prepass_mod = validate_wgsl_module(LINE_PREPASS_SHADER_SOURCE, "ZPrepass");
+    assert_eq!(
+        wgsl_struct_size(&prepass_mod, "LinePrepassUniform") as usize,
+        core::mem::size_of::<LineDrawUniform>()
+    );
+    for name in [
+        "vs_line_prepass_unlit",
+        "vs_line_prepass_lit",
+        "fs_line_prepass_opaque_unlit",
+        "fs_line_prepass_opaque_lit",
+        "fs_line_prepass_cutout_unlit",
+        "fs_line_prepass_cutout_lit",
+    ] {
+        assert!(prepass_mod.entry_points.iter().any(|ep| ep.name == name));
+    }
 }
 
 #[test]

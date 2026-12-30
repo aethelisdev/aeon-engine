@@ -41,6 +41,7 @@ fn dummy_line_draw(sort_key: f32) -> LineColorDraw {
         ),
         custom_shader_key: None,
         is_lit: false,
+        is_cutout: false,
         linear_distance: sort_key,
         sort_key,
         bg_key: LineDrawBindGroupKey {
@@ -49,6 +50,7 @@ fn dummy_line_draw(sort_key: f32) -> LineColorDraw {
             sampler_mode: LineSamplerMode::ClampUV,
             texture_revs: [(None, 0); 5],
         },
+        prepass_bg_key: None,
     }
 }
 
@@ -493,6 +495,10 @@ fn run_split_pass_validation(msaa_samples: u32) {
         UnifiedTransparentKind::Line(_)
     ));
     assert!(matches!(
+        r3d.frame_scratch.unified_transparent_queue[3].kind,
+        UnifiedTransparentKind::Line(_)
+    ));
+    assert!(matches!(
         r3d.frame_scratch.unified_transparent_queue[4].kind,
         UnifiedTransparentKind::ModelSubmesh(1)
     ));
@@ -571,4 +577,148 @@ fn test_split_forward_and_readonly_depth_transparent_pass_msaa_1() {
 #[test]
 fn test_split_forward_and_readonly_depth_transparent_pass_msaa_4() {
     run_split_pass_validation(4);
+}
+
+#[test]
+fn test_z_prepass_with_opaque_cutout_lines_and_msaa4_transparent_pass() {
+    let Some((device, queue)) = try_create_test_device() else {
+        return;
+    };
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format: wgpu::TextureFormat::Bgra8UnormSrgb,
+        width: 16,
+        height: 16,
+        present_mode: wgpu::PresentMode::Fifo,
+        alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+        view_formats: vec![],
+        desired_maximum_frame_latency: 2,
+        color_space: wgpu::SurfaceColorSpace::Srgb,
+    };
+    let settings = GraphicsSettings {
+        msaa_samples: 4,
+        ..Default::default()
+    };
+    let camera = test_camera(
+        cgmath::Point3::new(0.0, 0.0, 10.0),
+        ProjectionMode::Perspective,
+        10.0,
+    );
+    let mut r3d = Render3DState::new(Render3DCreateParams {
+        device: &device,
+        queue: &queue,
+        config: &config,
+        scene_format: wgpu::TextureFormat::Rgba16Float,
+        graphics_settings: &settings,
+        camera: &camera,
+    });
+    let ss_cfg = ae_post_process::ScreenSpaceConfig {
+        gtao_enabled: true,
+        ssr_enabled: true,
+        ..Default::default()
+    };
+    r3d.post_process.sync_screen_space(&device, ss_cfg);
+
+    let mut world = ae_ecs::World::new();
+    let mut opaque_lit = LineRenderer {
+        render_mode: LineRenderMode::Opaque,
+        lighting_mode: ae_plugin_api::LineLightingMode::Lit,
+        ..Default::default()
+    };
+    opaque_lit.set_points(vec![[-2.0, 0.0, -4.0], [2.0, 0.0, -4.0]]);
+    let mut cutout_unlit = LineRenderer {
+        render_mode: LineRenderMode::Cutout { alpha_cutoff: 0.4 },
+        ..Default::default()
+    };
+    cutout_unlit.set_points(vec![[-2.0, 1.0, -5.0], [2.0, 1.0, -5.0]]);
+    let mut alpha_line = LineRenderer {
+        render_mode: LineRenderMode::Alpha,
+        depth_fade_distance: 0.5,
+        ..Default::default()
+    };
+    alpha_line.set_points(vec![[-2.0, -1.0, -6.0], [2.0, -1.0, -6.0]]);
+    world.spawn((opaque_lit,));
+    world.spawn((cutout_unlit,));
+    world.spawn((alpha_line,));
+
+    let mut scene = RenderScene::default();
+    extract_lines_from_world(&world, &mut scene.lines);
+    let assets = AssetManager::default();
+    let options = RenderOptions {
+        grid_enabled: false,
+        grid_scale: 1.0,
+        wireframe_enabled: false,
+        scale_factor: 1.0,
+        delta_time: 0.016,
+        is_2d_mode: false,
+    };
+
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    r3d.prepare_line_shadows(PrepareLineShadowsDesc {
+        device: &device,
+        queue: &queue,
+        asset_manager: &assets,
+        scene: &scene,
+        camera: &camera,
+        shadow_enabled: false,
+        shadow_cascades: 1,
+        shadow_res: 256,
+        shading_mode: ForwardShadingMode::Lit,
+        delta_time: 0.016,
+    });
+    assert_eq!(r3d.line_color_scratch.opaque_draws.len(), 2);
+    assert_eq!(r3d.line_color_scratch.transparent_draws.len(), 1);
+    assert_eq!(
+        r3d.line_color_scratch.transparent_draws[0]
+            .pipeline_key
+            .depth_mode,
+        LineDepthMode::SingleSample
+    );
+
+    let fwd_ctx = ForwardPassContext {
+        options: &options,
+        indirect: None,
+        all_instances_len: 0,
+        triangle_instances: &[],
+        tri_start: 0,
+        cube_instances: &[],
+        cube_start: 0,
+        sphere_instances: &[],
+        sphere_start: 0,
+        cylinder_instances: &[],
+        cylinder_start: 0,
+        capsule_instances: &[],
+        capsule_start: 0,
+        torus_instances: &[],
+        torus_start: 0,
+        transparent_objs: &[],
+        sprite_start: 0,
+        model_batches: &[],
+        model_instances: &[],
+        transparent_model_draws: &[],
+        unified_transparent_queue: &r3d.frame_scratch.unified_transparent_queue,
+        material_overrides: &[],
+        reflection_probes: &[],
+        overlays: &[],
+        asset_manager: &assets,
+    };
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("Phase 5 Z-Prepass + MSAA4 Test"),
+    });
+    let (prepass_depth, prepass_normal) = r3d
+        .post_process
+        .screen_space
+        .prepass_targets()
+        .expect("prepass targets enabled");
+    r3d.execute_depth_normal_prepass(&mut encoder, prepass_depth, prepass_normal, &fwd_ctx);
+    let stats = r3d.execute_main_forward_pass(&queue, wgpu::Color::BLACK, &mut encoder, fwd_ctx);
+    assert!(stats.draw_calls >= 3);
+    queue.submit([encoder.finish()]);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+    let err = block_immediate(scope.pop());
+    assert!(
+        err.is_none(),
+        "MSAA=4 + Z-prepass with Opaque/Cutout lines produced WGPU validation error: {err:?}"
+    );
 }

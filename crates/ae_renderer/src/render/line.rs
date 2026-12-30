@@ -8,6 +8,8 @@ pub mod bindings;
 pub mod color_prep;
 #[cfg(test)]
 mod gpu_tests;
+#[cfg(test)]
+mod gpu_tests_lit;
 pub mod mesh_cache;
 pub mod pipeline_cache;
 pub mod shader_source;
@@ -26,8 +28,8 @@ pub use bindings::{
 };
 pub use color_prep::{
     LineColorDraw, LineColorPrepContext, LineColorPrepScratch, LineDepthTargetKey,
-    LineDrawBindGroupKey, line_view_params_from_camera, prepare_line_color_draws,
-    record_single_line_color_draw, resolve_line_draw_sort_key,
+    LineDrawBindGroupKey, LinePrepassBgKey, line_view_params_from_camera, prepare_line_color_draws,
+    record_opaque_cutout_line_prepass, record_single_line_color_draw, resolve_line_draw_sort_key,
 };
 pub use mesh_cache::{
     LineGpuBuffers, LineMeshCache, LineMeshCacheStats, LinePrepareDesc, LineStaticCacheKey,
@@ -35,8 +37,8 @@ pub use mesh_cache::{
 };
 pub use pipeline_cache::{LinePipelineCache, LinePipelineLayouts};
 pub use shader_source::{
-    CustomShaderValidationError, LINE_SHADOW_SHADER_SOURCE, build_line_shader_source,
-    validate_custom_line_shader,
+    CustomShaderValidationError, LINE_PREPASS_SHADER_SOURCE, LINE_SHADOW_SHADER_SOURCE,
+    build_line_shader_source, validate_custom_line_shader,
 };
 pub use shadow_prep::{
     ExtractedLineItem, LineShadowDraw, LineShadowPrepContext, LineShadowPrepScratch,

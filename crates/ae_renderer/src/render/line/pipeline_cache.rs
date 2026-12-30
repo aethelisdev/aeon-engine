@@ -6,8 +6,8 @@
 
 use super::bindings::{LineBindGroupLayouts, LineSamplers};
 use super::shader_source::{
-    LINE_SHADOW_SHADER_SOURCE, build_line_shader_source, line_color_entry_points,
-    validate_custom_line_shader,
+    LINE_PREPASS_SHADER_SOURCE, LINE_SHADOW_SHADER_SOURCE, build_line_shader_source,
+    line_color_entry_points, validate_custom_line_shader,
 };
 use super::uniforms::{
     LineDepthMode, LinePassKind, LinePipelineKey, LineRenderModeKey, line_blend_state,
@@ -66,10 +66,14 @@ pub struct LinePipelineCache {
     color_layout_msaa: wgpu::PipelineLayout,
     shadow_opaque_layout: wgpu::PipelineLayout,
     shadow_cutout_layout: wgpu::PipelineLayout,
+    prepass_opaque_layout: wgpu::PipelineLayout,
+    prepass_cutout_layout: wgpu::PipelineLayout,
     builtin_no_depth_shader: wgpu::ShaderModule,
     builtin_single_shader: wgpu::ShaderModule,
     builtin_msaa_shader: wgpu::ShaderModule,
     builtin_shadow_shader: wgpu::ShaderModule,
+    builtin_prepass_shader: wgpu::ShaderModule,
+    prepass_pipelines: [Option<wgpu::RenderPipeline>; 4],
     pipelines: HashMap<PipelineCacheKey, wgpu::RenderPipeline>,
     /// Memoizes both accepted (`true`) and rejected (`false`) custom shaders to avoid re-running
     /// `naga` parsing/validation on subsequent frames.
@@ -124,6 +128,18 @@ impl LinePipelineCache {
             ],
             immediate_size: 0,
         });
+        let prepass_opaque_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Line Prepass Opaque Pipeline Layout"),
+                bind_group_layouts: &[Some(external.camera_bgl), Some(&layouts.shadow_uniform_bgl)],
+                immediate_size: 0,
+            });
+        let prepass_cutout_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Line Prepass Cutout Pipeline Layout"),
+                bind_group_layouts: &[Some(external.camera_bgl), Some(&layouts.shadow_cutout_bgl)],
+                immediate_size: 0,
+            });
 
         let builtin_no_depth_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Line Ribbon Shader (No Depth)"),
@@ -147,6 +163,10 @@ impl LinePipelineCache {
             label: Some("Line Shadow Depth Shader"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(LINE_SHADOW_SHADER_SOURCE)),
         });
+        let builtin_prepass_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Line Z-Prepass Shader"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(LINE_PREPASS_SHADER_SOURCE)),
+        });
 
         Self {
             layouts,
@@ -156,10 +176,14 @@ impl LinePipelineCache {
             color_layout_msaa,
             shadow_opaque_layout,
             shadow_cutout_layout,
+            prepass_opaque_layout,
+            prepass_cutout_layout,
             builtin_no_depth_shader,
             builtin_single_shader,
             builtin_msaa_shader,
             builtin_shadow_shader,
+            builtin_prepass_shader,
+            prepass_pipelines: [None, None, None, None],
             pipelines: HashMap::new(),
             custom_shader_states: HashMap::new(),
         }
@@ -252,6 +276,109 @@ impl LinePipelineCache {
         self.pipelines
             .retain(|k, _| k.custom_shader.is_none_or(|(h, _)| h != handle));
         self.custom_shader_states.retain(|k, _| k.handle != handle);
+    }
+
+    /// Prunes any cached custom-shader pipelines and validation entries whose [`AssetHandle`]
+    /// is no longer resident in `shaders` (covers GC sweeps and direct removals automatically).
+    pub fn prune_missing_custom_shaders(&mut self, shaders: &AssetStorage<ShaderAsset>) {
+        if self.custom_shader_states.is_empty() {
+            return;
+        }
+        self.pipelines.retain(|k, _| {
+            k.custom_shader
+                .is_none_or(|(h, _)| shaders.get(h).is_some())
+        });
+        self.custom_shader_states
+            .retain(|k, _| shaders.get(k.handle).is_some());
+    }
+
+    /// Ensures the `1x` Depth + Normal/Roughness Z-Prepass pipeline matching `(is_cutout, is_lit)`
+    /// is compiled and cached.
+    pub fn ensure_prepass_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        is_cutout: bool,
+        is_lit: bool,
+    ) {
+        let slot = (usize::from(is_cutout) << 1) | usize::from(is_lit);
+        if self.prepass_pipelines[slot].is_some() {
+            return;
+        }
+        let layout = if is_cutout {
+            &self.prepass_cutout_layout
+        } else {
+            &self.prepass_opaque_layout
+        };
+        let vs_entry = if is_lit {
+            "vs_line_prepass_lit"
+        } else {
+            "vs_line_prepass_unlit"
+        };
+        let fs_entry = match (is_cutout, is_lit) {
+            (false, false) => "fs_line_prepass_opaque_unlit",
+            (false, true) => "fs_line_prepass_opaque_lit",
+            (true, false) => "fs_line_prepass_cutout_unlit",
+            (true, true) => "fs_line_prepass_cutout_lit",
+        };
+        let unlit_buffers = [Some(line_vertex_layout())];
+        let lit_buffers = [
+            Some(line_vertex_layout()),
+            Some(line_lighting_vertex_layout()),
+        ];
+        let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] =
+            if is_lit { &lit_buffers } else { &unlit_buffers };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Line Z-Prepass Pipeline"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: &self.builtin_prepass_shader,
+                entry_point: Some(vs_entry),
+                buffers,
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.builtin_prepass_shader,
+                entry_point: Some(fs_entry),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: ae_pbr::PREPASS_NORMAL_FORMAT,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: ae_pbr::PBR_DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+        self.prepass_pipelines[slot] = Some(pipeline);
+    }
+
+    /// Looks up a previously compiled Z-Prepass pipeline matching `(is_cutout, is_lit)`.
+    #[inline]
+    #[must_use]
+    pub fn get_prepass_pipeline(
+        &self,
+        is_cutout: bool,
+        is_lit: bool,
+    ) -> Option<&wgpu::RenderPipeline> {
+        let slot = (usize::from(is_cutout) << 1) | usize::from(is_lit);
+        self.prepass_pipelines[slot].as_ref()
     }
 
     /// Returns the number of memoized custom shader validation records currently cached.

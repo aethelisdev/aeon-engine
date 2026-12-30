@@ -10,6 +10,9 @@ use ae_plugin_api::LineLightingMode;
 /// Standalone WGSL source for opaque depth-only and cutout `ShadowDepth` line pipelines.
 pub const LINE_SHADOW_SHADER_SOURCE: &str = include_str!("../../shaders/line_shadow.wgsl");
 
+/// Standalone WGSL source for `1x` Depth + Octahedral Normal/Roughness Z-Prepass line pipelines.
+pub const LINE_PREPASS_SHADER_SOURCE: &str = include_str!("../../shaders/line_prepass.wgsl");
+
 const LINE_COLOR_NO_DEPTH_SOURCE: &str = concat!(
     include_str!("../../shaders/line_common.wgsl"),
     "\n",

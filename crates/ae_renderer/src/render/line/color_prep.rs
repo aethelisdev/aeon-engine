@@ -12,8 +12,10 @@
 //! zero `COPY_SRC` depth copies.
 
 use super::bindings::{
-    LineDrawBindGroupDesc, LineMaterialTextures, create_line_draw_bind_group,
-    resolve_line_pbr_material_uniform, upsert_cached_uniform,
+    LineDrawBindGroupDesc, LineMaterialTextures, LineShadowCutoutBindGroupDesc,
+    create_line_draw_bind_group, create_line_shadow_cutout_bind_group,
+    create_line_shadow_uniform_bind_group, resolve_line_pbr_material_uniform, texture_revision,
+    upsert_cached_uniform,
 };
 use super::mesh_cache::{LineMeshCache, LinePrepareDesc, LineViewId};
 use super::pipeline_cache::LinePipelineCache;
@@ -63,6 +65,9 @@ pub struct LineDrawBindGroupKey {
     pub texture_revs: [(Option<AssetHandle>, u64); 5],
 }
 
+/// Lookup key for the `@group(1)` bind group used by `Opaque`/`Cutout` Z-Prepass ribbon draws.
+pub type LinePrepassBgKey = (u64, Option<AssetHandle>, u64, LineSamplerMode);
+
 /// Prepared draw record for one ribbon rendered inside either the opaque/cutout forward pass
 /// or the unified read-only-depth transparent pass.
 #[derive(Debug, Clone, Copy)]
@@ -77,12 +82,16 @@ pub struct LineColorDraw {
     pub custom_shader_key: Option<(AssetHandle, u64)>,
     /// True when vertex stream `1` (`LineLightingVertex`) must be bound for `Lit` shading.
     pub is_lit: bool,
+    /// True when this draw uses alpha-tested `Cutout` discard semantics.
+    pub is_cutout: bool,
     /// Linear Euclidean distance from the camera eye to the ribbon's world-space AABB center.
     pub linear_distance: f32,
     /// Unified transparent sort key (`linear_distance + sorting_fudge`).
     pub sort_key: f32,
     /// Lookup key for the pre-built `@group(3)` bind group inside [`LineColorPrepScratch`].
     pub bg_key: LineDrawBindGroupKey,
+    /// Lookup key for the pre-built `@group(1)` Z-prepass bind group (`Some` for opaque/cutout).
+    pub prepass_bg_key: Option<LinePrepassBgKey>,
 }
 
 /// Converts an engine [`Camera`] and viewport pixel height into [`LineViewParams`].
@@ -155,6 +164,8 @@ pub struct LineColorPrepScratch {
     material_uniform_buffers: HashMap<u64, (wgpu::Buffer, PbrMaterialUniform, u64)>,
     opaque_bind_groups: HashMap<LineDrawBindGroupKey, (wgpu::BindGroup, u64)>,
     transparent_bind_groups: HashMap<LineDrawBindGroupKey, (wgpu::BindGroup, u64)>,
+    prepass_uniform_bgs: HashMap<u64, (wgpu::BindGroup, u64)>,
+    prepass_cutout_bgs: HashMap<LinePrepassBgKey, (wgpu::BindGroup, u64)>,
     last_depth_key: Option<LineDepthTargetKey>,
     frame_index: u64,
 }
@@ -200,6 +211,10 @@ impl LineColorPrepScratch {
         self.opaque_bind_groups
             .retain(|_, (_, stamp)| now.saturating_sub(*stamp) <= max_idle_frames);
         self.transparent_bind_groups
+            .retain(|_, (_, stamp)| now.saturating_sub(*stamp) <= max_idle_frames);
+        self.prepass_uniform_bgs
+            .retain(|_, (_, stamp)| now.saturating_sub(*stamp) <= max_idle_frames);
+        self.prepass_cutout_bgs
             .retain(|_, (_, stamp)| now.saturating_sub(*stamp) <= max_idle_frames);
     }
 
@@ -262,18 +277,6 @@ pub struct LineColorPrepContext<'a> {
     pub depth_target_key: LineDepthTargetKey,
     /// Accumulated elapsed time in seconds driving GPU UV scroll.
     pub elapsed_time: f32,
-}
-
-fn tex_rev(
-    textures: &AssetStorage<TextureAsset>,
-    handle: Option<AssetHandle>,
-) -> (Option<AssetHandle>, u64) {
-    (
-        handle,
-        handle
-            .and_then(|h| textures.get(h).map(|t| t.revision))
-            .unwrap_or(0),
-    )
 }
 
 /// Prepares mesh buffers, compiled pipelines (including `custom_shader`), uniform buffers, and
@@ -367,26 +370,29 @@ pub fn prepare_line_color_draws(
         );
 
         let sampler_mode = LineSamplerMode::from_component(&item.line);
+        let is_transparent = pipeline_key.render_mode.is_transparent();
+        let is_lit = matches!(item.line.lighting_mode, LineLightingMode::Lit);
+        let is_cutout = item.line.render_mode.cutout_threshold().is_some();
         let albedo_handle = item
             .line
             .texture
             .or_else(|| mat_ref.and_then(|m| m.albedo_texture));
+        let albedo_rev = texture_revision(ctx.textures, albedo_handle);
         let bg_key = LineDrawBindGroupKey {
             entity_id: item.entity_id,
             depth_mode: pipeline_key.depth_mode,
             sampler_mode,
             texture_revs: [
-                tex_rev(ctx.textures, albedo_handle),
-                tex_rev(ctx.textures, mat_ref.and_then(|m| m.normal_texture)),
-                tex_rev(
+                albedo_rev,
+                texture_revision(ctx.textures, mat_ref.and_then(|m| m.normal_texture)),
+                texture_revision(
                     ctx.textures,
                     mat_ref.and_then(|m| m.metallic_roughness_texture),
                 ),
-                tex_rev(ctx.textures, mat_ref.and_then(|m| m.emissive_texture)),
-                tex_rev(ctx.textures, mat_ref.and_then(|m| m.ao_texture)),
+                texture_revision(ctx.textures, mat_ref.and_then(|m| m.emissive_texture)),
+                texture_revision(ctx.textures, mat_ref.and_then(|m| m.ao_texture)),
             ],
         };
-        let is_transparent = pipeline_key.render_mode.is_transparent();
         let bg_map = if is_transparent {
             &mut scratch.transparent_bind_groups
         } else {
@@ -419,21 +425,115 @@ pub fn prepare_line_color_draws(
             }
         }
 
+        let prepass_bg_key = if !is_transparent {
+            ctx.pipelines
+                .ensure_prepass_pipeline(ctx.device, is_cutout, is_lit);
+            let p_key = (item.entity_id, albedo_handle, albedo_rev.1, sampler_mode);
+            if is_cutout {
+                match scratch.prepass_cutout_bgs.entry(p_key) {
+                    Entry::Occupied(mut occ) => {
+                        occ.get_mut().1 = now;
+                    }
+                    Entry::Vacant(slot) => {
+                        let albedo_view = albedo_handle
+                            .and_then(|h| ctx.textures.get(h))
+                            .map_or(&ctx.fallbacks.white_albedo, |t| &t.view);
+                        let bg = create_line_shadow_cutout_bind_group(
+                            ctx.device,
+                            LineShadowCutoutBindGroupDesc {
+                                layout: &ctx.pipelines.layouts.shadow_cutout_bgl,
+                                line_uniform_buffer: line_u_buf,
+                                albedo_view,
+                                sampler: ctx.pipelines.samplers.get(sampler_mode),
+                            },
+                        );
+                        slot.insert((bg, now));
+                    }
+                }
+            } else {
+                match scratch.prepass_uniform_bgs.entry(item.entity_id) {
+                    Entry::Occupied(mut occ) => {
+                        occ.get_mut().1 = now;
+                    }
+                    Entry::Vacant(slot) => {
+                        let bg = create_line_shadow_uniform_bind_group(
+                            ctx.device,
+                            &ctx.pipelines.layouts.shadow_uniform_bgl,
+                            line_u_buf,
+                        );
+                        slot.insert((bg, now));
+                    }
+                }
+            }
+            Some(p_key)
+        } else {
+            None
+        };
+
         let draw = LineColorDraw {
             entity_id: item.entity_id,
             view_id: ctx.view_id,
             pipeline_key,
             custom_shader_key,
-            is_lit: matches!(item.line.lighting_mode, LineLightingMode::Lit),
+            is_lit,
+            is_cutout,
             linear_distance,
             sort_key,
             bg_key,
+            prepass_bg_key,
         };
         if is_transparent {
             scratch.transparent_draws.push(draw);
         } else {
             scratch.opaque_draws.push(draw);
         }
+    }
+}
+
+/// Records all `Opaque` and `Cutout` ribbon draws into the `1x` Depth + Normal Z-Prepass.
+///
+/// Assumes `@group(0)` (`camera_bgl`) is already bound on `pass`. Call after standard opaque and
+/// cutout model pre-pass batches because this replaces `@group(1)` and the active pipeline.
+pub fn record_opaque_cutout_line_prepass<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    mesh_cache: &'a LineMeshCache,
+    pipelines: &'a LinePipelineCache,
+    scratch: &'a LineColorPrepScratch,
+) {
+    for draw in &scratch.opaque_draws {
+        let Some(p_key) = draw.prepass_bg_key else {
+            continue;
+        };
+        let Some(entry) = mesh_cache.get_entry(draw.entity_id, draw.view_id) else {
+            continue;
+        };
+        if entry.index_count == 0 || (draw.is_lit && entry.lighting_buffer.is_none()) {
+            continue;
+        }
+        let Some(pipeline) = pipelines.get_prepass_pipeline(draw.is_cutout, draw.is_lit) else {
+            continue;
+        };
+        let group1_bg = if draw.is_cutout {
+            scratch.prepass_cutout_bgs.get(&p_key).map(|(bg, _)| bg)
+        } else {
+            scratch
+                .prepass_uniform_bgs
+                .get(&draw.entity_id)
+                .map(|(bg, _)| bg)
+        };
+        let Some(bg) = group1_bg else {
+            continue;
+        };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, bg, &[]);
+        pass.set_vertex_buffer(0, entry.vertex_buffer.slice(..));
+        if draw.is_lit
+            && let Some(ref l_buf) = entry.lighting_buffer
+        {
+            pass.set_vertex_buffer(1, l_buf.slice(..));
+        }
+        pass.set_index_buffer(entry.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..entry.index_count, 0, 0..1);
     }
 }
 

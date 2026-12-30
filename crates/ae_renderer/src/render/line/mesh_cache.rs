@@ -105,15 +105,25 @@ pub struct LineGpuBuffers {
     pub is_local_space: bool,
     /// Monotonic frame stamp for idle eviction via [`LineMeshCache::prune_stale`].
     pub last_used_frame: u64,
+    /// Debug-only structural hash catching direct `LineRenderer` field mutations lacking `bump_revision()`.
+    #[cfg(debug_assertions)]
+    pub cached_geometry_hash: u64,
+}
+
+#[derive(Clone, Copy)]
+struct LineUploadMeta {
+    aabb: LineAabb,
+    is_local_space: bool,
+    frame: u64,
+    #[cfg(debug_assertions)]
+    geometry_hash: u64,
 }
 
 impl LineGpuBuffers {
     fn from_scratch(
         device: &wgpu::Device,
         scratch: &LineScratchBuffer,
-        aabb: LineAabb,
-        is_local_space: bool,
-        frame: u64,
+        meta: LineUploadMeta,
     ) -> Self {
         let v_bytes: &[u8] = bytemuck::cast_slice(&scratch.vertices);
         let i_bytes: &[u8] = bytemuck::cast_slice(&scratch.indices);
@@ -158,9 +168,11 @@ impl LineGpuBuffers {
             index_capacity_bytes,
             index_count: scratch.indices.len() as u32,
             vertex_count: scratch.vertices.len() as u32,
-            aabb,
-            is_local_space,
-            last_used_frame: frame,
+            aabb: meta.aabb,
+            is_local_space: meta.is_local_space,
+            last_used_frame: meta.frame,
+            #[cfg(debug_assertions)]
+            cached_geometry_hash: meta.geometry_hash,
         }
     }
 
@@ -169,9 +181,7 @@ impl LineGpuBuffers {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scratch: &LineScratchBuffer,
-        aabb: LineAabb,
-        is_local_space: bool,
-        frame: u64,
+        meta: LineUploadMeta,
     ) -> u64 {
         let mut uploaded = 0u64;
         let v_bytes: &[u8] = bytemuck::cast_slice(&scratch.vertices);
@@ -225,9 +235,13 @@ impl LineGpuBuffers {
         }
         self.index_count = scratch.indices.len() as u32;
         self.vertex_count = scratch.vertices.len() as u32;
-        self.aabb = aabb;
-        self.is_local_space = is_local_space;
-        self.last_used_frame = frame;
+        self.aabb = meta.aabb;
+        self.is_local_space = meta.is_local_space;
+        self.last_used_frame = meta.frame;
+        #[cfg(debug_assertions)]
+        {
+            self.cached_geometry_hash = meta.geometry_hash;
+        }
         uploaded
     }
 }
@@ -404,6 +418,13 @@ impl LineMeshCache {
             if let Some(entry) = self.static_entries.get_mut(&key) {
                 let needs_lighting = wants_lighting && entry.lighting_buffer.is_none();
                 if !needs_lighting {
+                    #[cfg(debug_assertions)]
+                    debug_assert_eq!(
+                        entry.cached_geometry_hash,
+                        desc.line.structural_geometry_hash(),
+                        "LineRenderer entity {} mutated geometry fields without calling bump_revision()",
+                        desc.entity_id
+                    );
                     entry.last_used_frame = self.frame_index;
                     self.stats.static_hits += 1;
                     // Return immutable reference from map after marking frame stamp.
@@ -440,25 +461,19 @@ impl LineMeshCache {
             if reused.is_none() {
                 reused = self.static_entries.remove(&key);
             }
+            let meta = LineUploadMeta {
+                aabb: stats.aabb,
+                is_local_space: use_gpu_local,
+                frame: self.frame_index,
+                #[cfg(debug_assertions)]
+                geometry_hash: desc.line.structural_geometry_hash(),
+            };
             let uploaded = if let Some(mut buf) = reused {
-                let bytes = buf.upload_from_scratch(
-                    device,
-                    queue,
-                    &self.scratch,
-                    stats.aabb,
-                    use_gpu_local,
-                    self.frame_index,
-                );
+                let bytes = buf.upload_from_scratch(device, queue, &self.scratch, meta);
                 self.static_entries.insert(key, buf);
                 bytes
             } else {
-                let buf = LineGpuBuffers::from_scratch(
-                    device,
-                    &self.scratch,
-                    stats.aabb,
-                    use_gpu_local,
-                    self.frame_index,
-                );
+                let buf = LineGpuBuffers::from_scratch(device, &self.scratch, meta);
                 let bytes = (core::mem::size_of_val(self.scratch.vertices.as_slice())
                     + core::mem::size_of_val(self.scratch.indices.as_slice())
                     + core::mem::size_of_val(self.scratch.lighting_vertices.as_slice()))
@@ -487,23 +502,17 @@ impl LineMeshCache {
             desc.view,
             &mut self.scratch,
         );
+        let dyn_meta = LineUploadMeta {
+            aabb: tess_stats.aabb,
+            is_local_space: false,
+            frame: self.frame_index,
+            #[cfg(debug_assertions)]
+            geometry_hash: desc.line.structural_geometry_hash(),
+        };
         if let Some(entry) = self.dynamic_entries.get_mut(&dyn_key) {
-            entry.upload_from_scratch(
-                device,
-                queue,
-                &self.scratch,
-                tess_stats.aabb,
-                false,
-                self.frame_index,
-            );
+            entry.upload_from_scratch(device, queue, &self.scratch, dyn_meta);
         } else {
-            let entry = LineGpuBuffers::from_scratch(
-                device,
-                &self.scratch,
-                tess_stats.aabb,
-                false,
-                self.frame_index,
-            );
+            let entry = LineGpuBuffers::from_scratch(device, &self.scratch, dyn_meta);
             self.dynamic_entries.insert(dyn_key, entry);
         }
         self.stats.dynamic_uploads += 1;

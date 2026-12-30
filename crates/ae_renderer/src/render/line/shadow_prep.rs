@@ -6,7 +6,7 @@
 
 use super::bindings::{
     LineShadowCutoutBindGroupDesc, create_line_shadow_cutout_bind_group,
-    create_line_shadow_uniform_bind_group, upsert_cached_uniform,
+    create_line_shadow_uniform_bind_group, texture_revision, upsert_cached_uniform,
 };
 use super::mesh_cache::{LineMeshCache, LinePrepareDesc, LineViewId};
 use super::pipeline_cache::LinePipelineCache;
@@ -102,8 +102,31 @@ fn line_world_bounding_sphere(line: &LineRenderer, world_matrix: Mat4) -> Option
         return None;
     }
     let center = (min + max) * 0.5;
+    let max_curve = line
+        .width_curve
+        .keys
+        .iter()
+        .fold(0.0_f32, |acc, k| {
+            if k.value.is_finite() {
+                acc.max(k.value.max(0.0))
+            } else {
+                acc
+            }
+        })
+        .max(1.0);
+    let max_scale = if is_local {
+        world_matrix
+            .x_axis
+            .truncate()
+            .length()
+            .max(world_matrix.y_axis.truncate().length())
+            .max(world_matrix.z_axis.truncate().length())
+            .max(1.0)
+    } else {
+        1.0
+    };
     let pad = if line.width_multiplier.is_finite() {
-        line.width_multiplier.max(0.0)
+        line.width_multiplier.max(0.0) * max_curve * max_scale
     } else {
         0.0
     };
@@ -116,12 +139,15 @@ fn line_world_bounding_sphere(line: &LineRenderer, world_matrix: Mat4) -> Option
 /// Resolves world transforms via [`ae_transform::get_world_matrix`] so entities without a cached
 /// `GlobalTransform` still honor local `Position` / `Rotation` / `Scale`. When `frustum` is
 /// supplied, non-shadow-casting lines outside the camera frustum are skipped prior to cloning.
+/// Resolves `material_source` via a lazily constructed single-pass `EntityGuid -> Entity` map
+/// so scenes with many lines avoid `O(L * N)` scans.
 pub fn extract_lines_from_world_culled(
     world: &ae_ecs::World,
     frustum: Option<&ae_camera::Frustum>,
     out: &mut Vec<ExtractedLineItem>,
 ) {
     out.clear();
+    let mut guid_map: Option<HashMap<ae_plugin_api::EntityGuid, ae_ecs::Entity>> = None;
     for (entity, line) in world.query::<(ae_ecs::Entity, &LineRenderer)>().iter() {
         if !line.enabled || line.points.len() < 2 || world.has::<Hidden>(entity) {
             continue;
@@ -137,9 +163,16 @@ pub fn extract_lines_from_world_culled(
             continue;
         }
         let pbr_material = world.get_copied::<PbrMaterial>(entity).ok().or_else(|| {
-            line.material_source
-                .and_then(|guid| ae_plugin_api::find_entity_by_guid(world, guid))
-                .and_then(|src| world.get_copied::<PbrMaterial>(src).ok())
+            let guid = line.material_source?;
+            let map = guid_map.get_or_insert_with(|| {
+                world
+                    .query::<(ae_ecs::Entity, &ae_plugin_api::EntityGuid)>()
+                    .iter()
+                    .map(|(e, g)| (*g, e))
+                    .collect()
+            });
+            map.get(&guid)
+                .and_then(|&src| world.get_copied::<PbrMaterial>(src).ok())
         });
         out.push(ExtractedLineItem {
             entity_id: entity.to_bits().get(),
@@ -302,11 +335,7 @@ pub fn prepare_line_shadow_draws(
         );
 
         if is_cutout {
-            let tex_rev = item
-                .line
-                .texture
-                .and_then(|h| ctx.textures.get(h).map(|t| t.revision))
-                .unwrap_or(0);
+            let (_, tex_rev) = texture_revision(ctx.textures, item.line.texture);
             let bg_key = (item.entity_id, item.line.texture, tex_rev, sampler_mode);
             match scratch.cutout_bind_groups.entry(bg_key) {
                 Entry::Occupied(mut occ) => {
@@ -420,10 +449,7 @@ pub fn record_line_shadow_draws_for_cascade<'a>(
             continue;
         };
         let group1_bg = if draw.is_cutout {
-            let tex_rev = draw
-                .texture
-                .and_then(|h| textures.get(h).map(|t| t.revision))
-                .unwrap_or(0);
+            let (_, tex_rev) = texture_revision(textures, draw.texture);
             scratch
                 .cutout_bind_groups
                 .get(&(draw.entity_id, draw.texture, tex_rev, draw.sampler_mode))

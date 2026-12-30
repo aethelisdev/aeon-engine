@@ -53,11 +53,16 @@ fn vs_unlit(v: LineVertexInput) -> LineUnlitOutput {
 @fragment
 fn fs_unlit(in: LineUnlitOutput) -> @location(0) vec4<f32> {
     let scrolled_uv = line_scrolled_uv(in.uv);
-    let edge_alpha = select(line_sdf_edge_alpha(in.sdf_edge), 1.0, line_u.pass_flags.x > 0.5 && line_u.pass_flags.y <= 0.5);
+    let sdf_edge_alpha = line_sdf_edge_alpha(in.sdf_edge);
+    let edge_alpha = select(
+        sdf_edge_alpha,
+        1.0,
+        line_u.pass_flags.x > 0.5 && line_u.pass_flags.y <= 0.5,
+    );
     let base_sample = textureSample(line_texture, line_sampler, scrolled_uv);
 
     if line_u.pass_flags.y > 0.5
-        && (base_sample.a * in.color.a * line_sdf_edge_alpha(in.sdf_edge)) < max(line_u.mode_flags.x, 0.01)
+        && (base_sample.a * in.color.a * sdf_edge_alpha) < max(line_u.mode_flags.x, 0.01)
     {
         discard;
     }

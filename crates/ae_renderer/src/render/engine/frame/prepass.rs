@@ -279,7 +279,8 @@ impl Render3DState {
             .indirect
             .as_ref()
             .is_some_and(IndirectDrawSources::has_any);
-        if ctx.all_instances_len == 0 && !has_indirect {
+        let has_opaque_lines = self.line_color_scratch.has_opaque();
+        if ctx.all_instances_len == 0 && !has_indirect && !has_opaque_lines {
             return;
         }
 
@@ -292,35 +293,43 @@ impl Render3DState {
             self.draw_prepass_indirect(&mut pass, &ind, ctx, &mut tracker);
         }
 
-        if ctx.all_instances_len == 0 {
-            return;
-        }
-
-        self.draw_prepass_primitives(&mut pass, ctx, &mut tracker);
-        self.draw_prepass_model_batches(
-            &mut pass,
-            ctx.model_batches,
-            SubmeshAlphaMode::Opaque,
-            false,
-            &mut tracker,
-            ctx,
-        );
-        let has_cutout = ctx.model_batches.iter().any(|b| {
-            ctx.asset_manager.models.get(b.handle).is_some_and(|m| {
-                m.submeshes
-                    .iter()
-                    .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
-            })
-        });
-        if has_cutout {
+        if ctx.all_instances_len > 0 {
+            self.draw_prepass_primitives(&mut pass, ctx, &mut tracker);
             self.draw_prepass_model_batches(
                 &mut pass,
                 ctx.model_batches,
-                SubmeshAlphaMode::Mask,
-                true,
+                SubmeshAlphaMode::Opaque,
+                false,
                 &mut tracker,
                 ctx,
             );
+            let has_cutout = ctx.model_batches.iter().any(|b| {
+                ctx.asset_manager.models.get(b.handle).is_some_and(|m| {
+                    m.submeshes
+                        .iter()
+                        .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
+                })
+            });
+            if has_cutout {
+                self.draw_prepass_model_batches(
+                    &mut pass,
+                    ctx.model_batches,
+                    SubmeshAlphaMode::Mask,
+                    true,
+                    &mut tracker,
+                    ctx,
+                );
+            }
+        }
+
+        if has_opaque_lines {
+            crate::render::line::record_opaque_cutout_line_prepass(
+                &mut pass,
+                &self.line_cache,
+                &self.line_pipelines,
+                &self.line_color_scratch,
+            );
+            tracker.reset_all();
         }
     }
 

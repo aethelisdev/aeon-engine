@@ -134,6 +134,8 @@ impl Render3DState {
             self.line_cache.prune_stale(120);
             self.line_shadow_scratch.prune_stale(120);
             self.line_color_scratch.prune_stale(120);
+            self.line_pipelines
+                .prune_missing_custom_shaders(&desc.asset_manager.shaders);
         } else {
             self.line_shadow_scratch.clear_draws();
             self.line_color_scratch.clear_draws();
