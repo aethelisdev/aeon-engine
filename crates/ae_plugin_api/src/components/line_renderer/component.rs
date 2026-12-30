@@ -4,11 +4,11 @@
 //! Primary [`LineRenderer`] ECS component definition, sanitization, cache revision tracking,
 //! and structural hashing shared across CPU tessellation, GPU pipelines, scripting, and UI.
 
-use super::curves::{LineColorGradient, LineWidthCurve};
+use super::curves::{LineColorGradient, LineTwistCurve, LineWidthCurve};
 use super::types::{
-    LineAlignment, LineCapStyle, LineCornerStyle, LineLightingMode, LineMaskInteraction,
-    LineReflectionProbeMode, LineRenderMode, LineShadowMode, LineSpace, LineSubdivision,
-    LineTextureMode, LineWidthMode,
+    LineAlignment, LineCapStyle, LineCornerStyle, LineCrossSection, LineLightingMode,
+    LineMaskInteraction, LinePointAttributes, LineReflectionProbeMode, LineRenderMode,
+    LineShadowMode, LineSpace, LineSubdivision, LineTextureMode, LineUvChannel, LineWidthMode,
 };
 use crate::components::ui::element::sanitize_finite;
 use crate::{AssetHandle, EntityGuid};
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// deserialization, any breaking field addition, removal, or reordering MUST increment this
 /// constant and register a matching `with_migration::<LineRendererVn>(prev_ver, ...)` handler
 /// in `crate::registry::register_engine_components`.
-pub const LINE_RENDERER_SCHEMA_VERSION: u16 = 1;
+pub const LINE_RENDERER_SCHEMA_VERSION: u16 = 2;
 
 const DEFAULT_WIDTH_MULTIPLIER: f32 = 0.1;
 const DEFAULT_SHADOW_BIAS: f32 = 0.002;
@@ -132,6 +132,18 @@ pub struct LineRenderer {
     pub mask_interaction: LineMaskInteraction,
     /// Reflection probe sampling policy for lit 3D ribbons.
     pub reflection_probe_mode: LineReflectionProbeMode,
+    /// Cross-section geometry swept along the spine (`Planar`, `MultiPlane`, `Tube`, `CustomProfile`).
+    #[serde(default)]
+    pub cross_section: LineCrossSection,
+    /// Optional per-control-point overrides aligned with `points` (width multiplier, tint, twist).
+    #[serde(default)]
+    pub point_attributes: Vec<LinePointAttributes>,
+    /// Global signed twist angle curve (radians) evaluated along normalized arc length `t ∈ [0, 1]`.
+    #[serde(default)]
+    pub twist_curve: LineTwistCurve,
+    /// Independent secondary UV channel (`uv1`) configuration and optional secondary texture.
+    #[serde(default)]
+    pub uv1: LineUvChannel,
     /// Monotonic revision counter bumped whenever geometry-affecting fields change.
     /// Excluded from serialization; static mesh caches key off `(entity, revision, world_bits)`.
     #[serde(skip)]
@@ -176,6 +188,10 @@ impl Default for LineRenderer {
             edge_softness_px: 1.0,
             mask_interaction: LineMaskInteraction::None,
             reflection_probe_mode: LineReflectionProbeMode::BlendProbes,
+            cross_section: LineCrossSection::Planar,
+            point_attributes: Vec::new(),
+            twist_curve: LineTwistCurve::default(),
+            uv1: LineUvChannel::default(),
             geometry_revision: 0,
         }
     }
@@ -190,9 +206,17 @@ impl LineRenderer {
     #[inline]
     #[must_use]
     pub fn is_static_cacheable(&self) -> bool {
+        let adaptive_view_dep = matches!(
+            self.subdivision,
+            LineSubdivision::Adaptive {
+                max_screen_error_px,
+                ..
+            } if max_screen_error_px > 0.0
+        );
         !matches!(self.alignment, LineAlignment::View)
             && matches!(self.width_mode, LineWidthMode::World)
             && self.min_screen_width_px <= 0.0
+            && !adaptive_view_dep
     }
 
     /// Returns `true` when this line's sampler must repeat along the `U` texture axis.
@@ -204,11 +228,11 @@ impl LineRenderer {
         self.texture_mode.requires_repeat_u() || self.uv_scroll[0].abs() > 1e-6
     }
 
-    /// Returns the optional texture asset handle referenced by this line for GC retention.
+    /// Returns optional texture asset handles referenced by this line (`uv0`, `uv1`) for GC retention.
     #[inline]
     #[must_use]
-    pub const fn texture_slots(&self) -> [Option<AssetHandle>; 1] {
-        [self.texture]
+    pub const fn texture_slots(&self) -> [Option<AssetHandle>; 2] {
+        [self.texture, self.uv1.texture]
     }
 
     /// Increments [`Self::geometry_revision`] using wrapping arithmetic to invalidate static caches.
@@ -360,6 +384,35 @@ impl LineRenderer {
         self.bump_revision();
     }
 
+    /// Replaces the cross-section geometry (sanitizing counts and profile coordinates) and bumps revision.
+    pub fn set_cross_section(&mut self, section: LineCrossSection) {
+        self.cross_section = section.sanitized();
+        self.bump_revision();
+    }
+
+    /// Replaces per-control-point attribute overrides (sanitizing lanes) and bumps revision.
+    pub fn set_point_attributes(&mut self, mut attrs: Vec<LinePointAttributes>) {
+        for a in &mut attrs {
+            a.sanitize();
+        }
+        self.point_attributes = attrs;
+        self.bump_revision();
+    }
+
+    /// Replaces the global signed twist curve (radians), sanitizes it, and bumps revision.
+    pub fn set_twist_curve(&mut self, mut curve: LineTwistCurve) {
+        curve.sanitize();
+        self.twist_curve = curve;
+        self.bump_revision();
+    }
+
+    /// Replaces independent `uv1` channel settings (sanitizing values) and bumps revision.
+    pub fn set_uv1(&mut self, mut uv1: LineUvChannel) {
+        uv1.sanitize();
+        self.uv1 = uv1;
+        self.bump_revision();
+    }
+
     /// Sanitizes all scalar fields, alignment normals, enums, curves, and gradients in place.
     ///
     /// Leaves `points` untouched to preserve caller indices (non-finite and duplicate spans are
@@ -401,6 +454,12 @@ impl LineRenderer {
         self.cap_style = sanitize_cap_style(self.cap_style);
         self.texture_mode = sanitize_texture_mode(self.texture_mode);
         self.subdivision = sanitize_subdivision(self.subdivision);
+        self.cross_section = self.cross_section.sanitized();
+        for a in &mut self.point_attributes {
+            a.sanitize();
+        }
+        self.twist_curve.sanitize();
+        self.uv1.sanitize();
         self.width_curve.sanitize();
         self.color_gradient.sanitize();
         if self.structural_geometry_hash() != prev_hash {
@@ -428,7 +487,24 @@ impl LineRenderer {
         hash_corner(&mut h, self.corner_style);
         hash_cap(&mut h, self.cap_style);
         hash_texture_mode(&mut h, self.texture_mode);
+        hash_texture_mode(&mut h, self.uv1.texture_mode);
         hash_subdivision(&mut h, self.subdivision);
+        hash_cross_section(&mut h, &self.cross_section);
+        hash_u64(&mut h, self.point_attributes.len() as u64);
+        for a in &self.point_attributes {
+            hash_f32(&mut h, a.width_scale);
+            for c in a.color {
+                hash_f32(&mut h, c);
+            }
+            hash_f32(&mut h, a.twist_rad);
+        }
+        hash_u64(&mut h, self.twist_curve.keys.len() as u64);
+        for k in &self.twist_curve.keys {
+            hash_f32(&mut h, k.t);
+            hash_f32(&mut h, k.value);
+            hash_f32(&mut h, k.in_tangent);
+            hash_f32(&mut h, k.out_tangent);
+        }
         hash_u64(&mut h, self.points.len() as u64);
         for p in &self.points {
             hash_f32(&mut h, p[0]);
@@ -516,7 +592,38 @@ fn sanitize_subdivision(subdivision: LineSubdivision) -> LineSubdivision {
             subdivisions_per_segment: subdivisions_per_segment.clamp(1, 32),
             alpha: sanitize_finite(alpha, 0.5).clamp(0.0, 1.0),
         },
+        LineSubdivision::Adaptive {
+            max_angle_deg,
+            max_screen_error_px,
+            max_depth,
+        } => LineSubdivision::Adaptive {
+            max_angle_deg: sanitize_finite(max_angle_deg, 12.0).clamp(0.5, 90.0),
+            max_screen_error_px: sanitize_non_neg_finite(max_screen_error_px, 0.0),
+            max_depth: max_depth.clamp(1, 8),
+        },
         LineSubdivision::None => LineSubdivision::None,
+    }
+}
+
+fn hash_cross_section(h: &mut u64, section: &LineCrossSection) {
+    match section {
+        LineCrossSection::Planar => hash_byte(h, 0),
+        LineCrossSection::MultiPlane { planes } => {
+            hash_byte(h, 1);
+            hash_byte(h, *planes);
+        }
+        LineCrossSection::Tube { sides } => {
+            hash_byte(h, 2);
+            hash_byte(h, *sides);
+        }
+        LineCrossSection::CustomProfile(pts) => {
+            hash_byte(h, 3);
+            hash_u64(h, pts.len() as u64);
+            for p in pts {
+                hash_f32(h, p[0]);
+                hash_f32(h, p[1]);
+            }
+        }
     }
 }
 
@@ -589,6 +696,16 @@ fn hash_subdivision(h: &mut u64, sub: LineSubdivision) {
             hash_byte(h, 1);
             hash_byte(h, subdivisions_per_segment);
             hash_f32(h, alpha);
+        }
+        LineSubdivision::Adaptive {
+            max_angle_deg,
+            max_screen_error_px,
+            max_depth,
+        } => {
+            hash_byte(h, 2);
+            hash_f32(h, max_angle_deg);
+            hash_f32(h, max_screen_error_px);
+            hash_byte(h, max_depth);
         }
     }
 }

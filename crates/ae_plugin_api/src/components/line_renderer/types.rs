@@ -278,4 +278,183 @@ pub enum LineSubdivision {
         /// Knot parameterization exponent (`0.0` uniform, `0.5` centripetal, `1.0` chordal).
         alpha: f32,
     },
+    /// Adaptively subdivides curved spans by tangent-angle deviation and screen-space chord error.
+    ///
+    /// Dense on tight bends and near the camera; sparse on straight or distant segments. Setting
+    /// `max_screen_error_px > 0.0` makes tessellation view-dependent (disables static caching).
+    Adaptive {
+        /// Maximum allowed turn angle in degrees between consecutive subdivided segments (`0.5..=90.0`).
+        max_angle_deg: f32,
+        /// Maximum allowed midpoint deviation in screen pixels (`0.0` disables view-error split).
+        max_screen_error_px: f32,
+        /// Maximum recursive binary split depth per control span (`1..=8`).
+        max_depth: u8,
+    },
+}
+
+/// Cross-section geometry swept along a [`crate::LineRenderer`] spine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub enum LineCrossSection {
+    /// Classic single flat ribbon aligned to the active frame.
+    #[default]
+    Planar,
+    /// `planes` (`2..=4`) intersecting flat ribbons rotated evenly around the spine tangent.
+    MultiPlane {
+        /// Number of intersecting ribbon planes clamped to `2..=4`.
+        planes: u8,
+    },
+    /// Closed cylindrical 3D pipe/cable with outward radial vertex normals.
+    Tube {
+        /// Number of circumferential sides clamped to `3..=32`.
+        sides: u8,
+    },
+    /// Sweeps a custom 2D cross-section `[side, normal]` profile along the spine.
+    ///
+    /// Profiles with `>= 3` finite vertices automatically close into a solid ring; profiles
+    /// with `2` vertices sweep an open strip. Empty/malformed profiles safely fall back to `Planar`.
+    CustomProfile(Vec<[f32; 2]>),
+}
+
+impl LineCrossSection {
+    /// Returns a sanitized copy with clamped plane/side counts and finite profile coordinates.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        match self {
+            Self::Planar => Self::Planar,
+            Self::MultiPlane { planes } => Self::MultiPlane {
+                planes: (*planes).clamp(2, 4),
+            },
+            Self::Tube { sides } => Self::Tube {
+                sides: (*sides).clamp(3, 32),
+            },
+            Self::CustomProfile(pts) => Self::CustomProfile(
+                pts.iter()
+                    .copied()
+                    .filter(|p| p[0].is_finite() && p[1].is_finite())
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// Optional per-control-point attribute overrides aligned parallel to `LineRenderer::points`.
+///
+/// Multiplies `width_curve` and `color_gradient` samples and adds a local roll angle in radians
+/// on top of `twist_curve`. Missing tail entries behave identically to [`Self::default`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LinePointAttributes {
+    /// Multiplicative width factor applied after `width_curve` (`>= 0.0`, default `1.0`).
+    pub width_scale: f32,
+    /// Multiplicative linear HDR RGBA tint applied after `color_gradient` (default white).
+    pub color: [f32; 4],
+    /// Additive local roll angle around the spine tangent in radians (default `0.0`).
+    pub twist_rad: f32,
+}
+
+impl Default for LinePointAttributes {
+    fn default() -> Self {
+        Self {
+            width_scale: 1.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            twist_rad: 0.0,
+        }
+    }
+}
+
+impl LinePointAttributes {
+    /// Sanitizes non-finite or negative lanes in place.
+    pub fn sanitize(&mut self) {
+        self.width_scale = if self.width_scale.is_finite() && self.width_scale >= 0.0 {
+            self.width_scale
+        } else {
+            1.0
+        };
+        for (i, c) in self.color.iter_mut().enumerate() {
+            *c = if c.is_finite() {
+                if i == 3 {
+                    c.clamp(0.0, 1.0)
+                } else {
+                    c.max(0.0)
+                }
+            } else {
+                1.0
+            };
+        }
+        self.twist_rad = sanitize_finite(self.twist_rad, 0.0);
+    }
+}
+
+/// Independent secondary UV channel (`uv1`) configuration for dual-layer ribbon shading.
+///
+/// Enables combining a stationary base wrap (e.g. braided cable normal/albedo on `uv0`) with an
+/// independently scaled and scrolled energy/wear layer on `uv1`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LineUvChannel {
+    /// Longitudinal coordinate generation rule for `uv1`.
+    pub texture_mode: LineTextureMode,
+    /// GPU-side UV1 scale multiplier `[u_scale, v_scale]`.
+    pub texture_scale: [f32; 2],
+    /// GPU-side UV1 scroll velocity in UV units per second.
+    pub uv_scroll: [f32; 2],
+    /// Optional secondary texture asset handle residing in `AssetManager::textures`.
+    pub texture: Option<crate::AssetHandle>,
+}
+
+impl Default for LineUvChannel {
+    fn default() -> Self {
+        Self {
+            texture_mode: LineTextureMode::Stretch,
+            texture_scale: [1.0, 1.0],
+            uv_scroll: [0.0, 0.0],
+            texture: None,
+        }
+    }
+}
+
+impl LineUvChannel {
+    /// Returns `true` when `uv1` uses a non-default mapping, scale, scroll, or secondary texture.
+    #[inline]
+    #[must_use]
+    pub fn is_custom(&self) -> bool {
+        self.texture.is_some()
+            || !matches!(self.texture_mode, LineTextureMode::Stretch)
+            || self.texture_scale != [1.0, 1.0]
+            || self.uv_scroll != [0.0, 0.0]
+    }
+
+    /// Returns `true` when the `uv1` sampler must repeat along the `U` axis.
+    #[inline]
+    #[must_use]
+    pub fn requires_repeat_u_sampler(&self) -> bool {
+        self.texture_mode.requires_repeat_u() || self.uv_scroll[0].abs() > 1e-6
+    }
+
+    /// Sanitizes repeat distances, scale, and scroll velocity.
+    pub fn sanitize(&mut self) {
+        self.texture_mode = match self.texture_mode {
+            LineTextureMode::Tile { units_per_repeat } => LineTextureMode::Tile {
+                units_per_repeat: if units_per_repeat.is_finite() && units_per_repeat > 1e-6 {
+                    units_per_repeat
+                } else {
+                    1.0
+                },
+            },
+            LineTextureMode::RepeatPerSegment { repeats } => LineTextureMode::RepeatPerSegment {
+                repeats: if repeats.is_finite() && repeats > 1e-6 {
+                    repeats
+                } else {
+                    1.0
+                },
+            },
+            other => other,
+        };
+        self.texture_scale = [
+            sanitize_finite(self.texture_scale[0], 1.0),
+            sanitize_finite(self.texture_scale[1], 1.0),
+        ];
+        self.uv_scroll = [
+            sanitize_finite(self.uv_scroll[0], 0.0),
+            sanitize_finite(self.uv_scroll[1], 0.0),
+        ];
+    }
 }

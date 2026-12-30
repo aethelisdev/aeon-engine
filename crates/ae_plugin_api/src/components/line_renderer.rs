@@ -11,9 +11,9 @@ pub mod types;
 mod tests;
 
 pub use component::{LINE_RENDERER_SCHEMA_VERSION, LineRenderer};
-pub use curves::{ColorStop, LineColorGradient, LineWidthCurve, WidthKey};
+pub use curves::{ColorStop, LineColorGradient, LineTwistCurve, LineWidthCurve, WidthKey};
 pub use types::{
-    LineAlignment, LineCapStyle, LineCornerStyle, LineLightingMode, LineMaskInteraction,
-    LineReflectionProbeMode, LineRenderMode, LineShadowMode, LineSpace, LineSubdivision,
-    LineTextureMode, LineWidthMode,
+    LineAlignment, LineCapStyle, LineCornerStyle, LineCrossSection, LineLightingMode,
+    LineMaskInteraction, LinePointAttributes, LineReflectionProbeMode, LineRenderMode,
+    LineShadowMode, LineSpace, LineSubdivision, LineTextureMode, LineUvChannel, LineWidthMode,
 };

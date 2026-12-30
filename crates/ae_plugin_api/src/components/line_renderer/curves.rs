@@ -50,6 +50,18 @@ impl WidthKey {
             out_tangent: sanitize_finite(self.out_tangent, 0.0),
         }
     }
+
+    /// Sanitizes `t` into `[0.0, 1.0]` while keeping `value` signed (for angular twist curves).
+    #[inline]
+    #[must_use]
+    pub const fn sanitized_signed(self) -> Self {
+        Self {
+            t: sanitize_finite(self.t, 0.0).clamp(0.0, 1.0),
+            value: sanitize_finite(self.value, 0.0),
+            in_tangent: sanitize_finite(self.in_tangent, 0.0),
+            out_tangent: sanitize_finite(self.out_tangent, 0.0),
+        }
+    }
 }
 
 /// Normalized width profile evaluated across a [`crate::LineRenderer`] ribbon.
@@ -103,49 +115,93 @@ impl LineWidthCurve {
     /// or non-finite values. Assumes `keys` is sorted (call [`Self::sanitize`] after mutations).
     #[must_use]
     pub fn sample(&self, t: f32) -> f32 {
-        let clamped_t = sanitize_finite(t, 0.0).clamp(0.0, 1.0);
-        let Some(first) = self.keys.first() else {
-            return 1.0;
-        };
-        let Some(last) = self.keys.last() else {
-            return 1.0;
-        };
-        let first_s = first.sanitized();
-        let last_s = last.sanitized();
-        if self.keys.len() == 1 || clamped_t <= first_s.t {
-            return first_s.value;
-        }
-        if clamped_t >= last_s.t {
-            return last_s.value;
-        }
-
-        let idx = self.keys.partition_point(|k| k.sanitized().t <= clamped_t);
-        if idx == 0 {
-            return first_s.value;
-        }
-        if idx >= self.keys.len() {
-            return last_s.value;
-        }
-        let k0 = self.keys[idx - 1].sanitized();
-        let k1 = self.keys[idx].sanitized();
-        let dt = k1.t - k0.t;
-        if dt <= 1e-6 {
-            return k0.value;
-        }
-        let u = (clamped_t - k0.t) / dt;
-        let sampled = if k0.out_tangent == 0.0 && k1.in_tangent == 0.0 {
-            k0.value + (k1.value - k0.value) * u
-        } else {
-            let u2 = u * u;
-            let u3 = u2 * u;
-            let h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
-            let h10 = u3 - 2.0 * u2 + u;
-            let h01 = -2.0 * u3 + 3.0 * u2;
-            let h11 = u3 - u2;
-            h00 * k0.value + h10 * dt * k0.out_tangent + h01 * k1.value + h11 * dt * k1.in_tangent
-        };
-        sanitize_finite(sampled, k0.value).max(0.0)
+        sample_hermite_keys(&self.keys, t, 1.0, true)
     }
+}
+
+/// Signed cubic Hermite twist angle curve (radians) evaluated along `t ∈ [0.0, 1.0]`.
+///
+/// Shares [`sample_hermite_keys`] with [`LineWidthCurve`] while permitting negative angles.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LineTwistCurve {
+    /// Sorted keyframes `[t ∈ [0.0, 1.0], value = twist_rad]`.
+    pub keys: Vec<WidthKey>,
+}
+
+impl Default for LineTwistCurve {
+    fn default() -> Self {
+        Self {
+            keys: vec![WidthKey::new(0.0, 0.0), WidthKey::new(1.0, 0.0)],
+        }
+    }
+}
+
+impl LineTwistCurve {
+    /// Sanitizes and sorts all twist keyframes while preserving signed radian values.
+    pub fn sanitize(&mut self) {
+        for key in &mut self.keys {
+            *key = key.sanitized_signed();
+        }
+        self.keys.sort_by(|a, b| a.t.total_cmp(&b.t));
+    }
+
+    /// Samples signed twist angle in radians at normalized arc length `t ∈ [0.0, 1.0]`.
+    #[must_use]
+    pub fn sample(&self, t: f32) -> f32 {
+        sample_hermite_keys(&self.keys, t, 0.0, false)
+    }
+}
+
+fn sample_hermite_keys(keys: &[WidthKey], t: f32, default_value: f32, clamp_non_neg: bool) -> f32 {
+    let san = |k: WidthKey| {
+        if clamp_non_neg {
+            k.sanitized()
+        } else {
+            k.sanitized_signed()
+        }
+    };
+    let clamped_t = sanitize_finite(t, 0.0).clamp(0.0, 1.0);
+    let Some(first) = keys.first() else {
+        return default_value;
+    };
+    let Some(last) = keys.last() else {
+        return default_value;
+    };
+    let first_s = san(*first);
+    let last_s = san(*last);
+    if keys.len() == 1 || clamped_t <= first_s.t {
+        return first_s.value;
+    }
+    if clamped_t >= last_s.t {
+        return last_s.value;
+    }
+    let idx = keys.partition_point(|k| san(*k).t <= clamped_t);
+    if idx == 0 {
+        return first_s.value;
+    }
+    if idx >= keys.len() {
+        return last_s.value;
+    }
+    let k0 = san(keys[idx - 1]);
+    let k1 = san(keys[idx]);
+    let dt = k1.t - k0.t;
+    if dt <= 1e-6 {
+        return k0.value;
+    }
+    let u = (clamped_t - k0.t) / dt;
+    let sampled = if k0.out_tangent == 0.0 && k1.in_tangent == 0.0 {
+        k0.value + (k1.value - k0.value) * u
+    } else {
+        let u2 = u * u;
+        let u3 = u2 * u;
+        let h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
+        let h10 = u3 - 2.0 * u2 + u;
+        let h01 = -2.0 * u3 + 3.0 * u2;
+        let h11 = u3 - u2;
+        h00 * k0.value + h10 * dt * k0.out_tangent + h01 * k1.value + h11 * dt * k1.in_tangent
+    };
+    let fin = sanitize_finite(sampled, k0.value);
+    if clamp_non_neg { fin.max(0.0) } else { fin }
 }
 
 /// Linear RGBA stop inside a [`LineColorGradient`] at normalized position `t ∈ [0.0, 1.0]`.
