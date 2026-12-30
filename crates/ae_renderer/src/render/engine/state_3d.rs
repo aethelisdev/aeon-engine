@@ -143,6 +143,8 @@ pub struct Render3DState {
     pub probe_cache: crate::render::resources::ReflectionProbeCache,
     pub post_process: ae_post_process::PostProcessSystem,
     pub shadow: ae_pbr::ShadowSystem,
+    /// Cached WGSL shader bank, dual samplers, and color/`ShadowDepth` pipelines for `LineRenderer`.
+    pub line_pipelines: crate::render::line::LinePipelineCache,
     pub outline: ae_post_process::SelectionOutlinePass,
     /// Persistent frame scratch buffers for zero-allocation 3D rendering in hot paths.
     pub frame_scratch: RenderFrameScratch,
@@ -258,6 +260,15 @@ impl Render3DState {
             queue,
             &uniforms.material_bind_group_layout,
         );
+        let line_pipelines = crate::render::line::LinePipelineCache::new(
+            device,
+            crate::render::line::LinePipelineLayouts {
+                camera_bgl: &uniforms.camera_bind_group_layout,
+                light_bgl: &uniforms.light_bind_group_layout,
+                shadow_bgl: &shadow.shadow_bind_group_layout,
+                light_space_vs_bgl: &shadow.light_space_bgl_vs,
+            },
+        );
         let probe_cache = crate::render::resources::ReflectionProbeCache::new();
 
         Self {
@@ -272,6 +283,7 @@ impl Render3DState {
             probe_cache,
             post_process,
             shadow,
+            line_pipelines,
             outline,
             frame_scratch: RenderFrameScratch::default(),
             last_screen_space_gen: 0,

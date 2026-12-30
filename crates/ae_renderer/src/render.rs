@@ -5,6 +5,7 @@
 
 pub mod engine;
 pub mod gpu_scene;
+pub mod line;
 pub mod primitives;
 pub mod resources;
 pub mod setup;
