@@ -53,7 +53,7 @@ impl<'s, 'tree, 'title> TitleBarBuilder<'s, 'tree, 'title> {
     /// * `icon` - Icon glyph, symbol, or emoji displayed before the window title label.
     #[inline]
     #[must_use]
-    pub fn icon(mut self, icon: &'title str) -> Self {
+    pub fn icon(mut self, icon: irisui_core::UiIcon) -> Self {
         self.title_bar = self.title_bar.icon(icon);
         self
     }

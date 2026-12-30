@@ -51,7 +51,11 @@ fn test_dropdown_host_show_and_layer_hierarchy() {
     host.open(anchor);
 
     let items = [
-        DropdownItem::item_with_icon(TestAction::ItemA, "📁", "Open File"),
+        DropdownItem::item_with_icon(
+            TestAction::ItemA,
+            irisui_core::UiIcon::Glyph("📁"),
+            "Open File",
+        ),
         DropdownItem::item(TestAction::ItemB, "Save File").with_shortcut("Ctrl+S"),
         DropdownItem::separator(TestAction::DummySeparator),
         DropdownItem::item(TestAction::Delete, "Delete").destructive(),

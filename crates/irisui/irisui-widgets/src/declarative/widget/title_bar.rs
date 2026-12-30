@@ -161,7 +161,7 @@ impl TitleBarResponse {
 #[derive(Debug, Clone, Copy)]
 pub struct TitleBar<'a> {
     title: &'a str,
-    icon: Option<&'a str>,
+    icon: Option<irisui_core::UiIcon>,
     height: f32,
     is_maximized: bool,
     tag: u64,
@@ -204,7 +204,7 @@ impl<'a> TitleBar<'a> {
     /// * `icon` - Icon glyph or emoji displayed before the window title.
     #[inline]
     #[must_use]
-    pub fn icon(mut self, icon: &'a str) -> Self {
+    pub const fn icon(mut self, icon: irisui_core::UiIcon) -> Self {
         self.icon = Some(icon);
         self
     }
@@ -403,7 +403,12 @@ fn resolve_base_tag(scope: &UiScope<'_>, tag: u64, title: &str) -> u64 {
 pub use crate::declarative::scope::title_bar::TitleBarBuilder;
 
 /// Renders the leading left section of the title bar containing an optional icon and title text.
-fn render_left_section(bar: &mut UiScope<'_>, icon: Option<&str>, title: &str, text_color: Color) {
+fn render_left_section(
+    bar: &mut UiScope<'_>,
+    icon: Option<irisui_core::UiIcon>,
+    title: &str,
+    text_color: Color,
+) {
     let left_style = Style::new()
         .flex_row()
         .align_items(AlignItems::Center)
@@ -412,15 +417,22 @@ fn render_left_section(bar: &mut UiScope<'_>, icon: Option<&str>, title: &str, t
         .flex_shrink(0.0);
 
     bar.container_passive_named("TitleBarLeft", left_style, |left| {
-        if let Some(icon_glyph) = icon {
-            left.label_styled_passive(
-                "TitleBarIcon",
-                icon_glyph,
-                13.0,
-                text_color,
-                TextAlign::Left,
-                Style::new(),
-            );
+        if let Some(ui_icon) = icon {
+            match ui_icon {
+                irisui_core::UiIcon::Glyph(icon_glyph) => {
+                    left.label_styled_passive(
+                        "TitleBarIcon",
+                        icon_glyph,
+                        13.0,
+                        text_color,
+                        TextAlign::Left,
+                        Style::new(),
+                    );
+                }
+                irisui_core::UiIcon::Atlas(uv) => {
+                    left.icon_named("TitleBarIcon", uv, text_color, 14.0);
+                }
+            }
         }
 
         left.label_styled_passive(

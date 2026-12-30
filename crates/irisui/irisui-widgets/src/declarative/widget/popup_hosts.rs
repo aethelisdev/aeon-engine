@@ -25,8 +25,8 @@ pub struct DropdownItem<T> {
     pub value: T,
     /// Primary text label displayed on the menu row.
     pub label: String,
-    /// Optional leading visual icon or emoji text glyph.
-    pub icon: Option<String>,
+    /// Optional leading visual icon (`Glyph` or `Atlas`).
+    pub icon: Option<irisui_core::UiIcon>,
     /// Optional right-aligned keyboard shortcut annotation string.
     pub shortcut: Option<String>,
     /// Whether this row represents a destructive action styled with danger cues.
@@ -53,14 +53,14 @@ impl<T> DropdownItem<T> {
         }
     }
 
-    /// Constructs an actionable menu item with a leading icon glyph, value, and label.
+    /// Constructs an actionable menu item with a leading [`UiIcon`], value, and label.
     #[must_use]
     #[inline]
-    pub fn item_with_icon(value: T, icon: impl Into<String>, label: impl Into<String>) -> Self {
+    pub fn item_with_icon(value: T, icon: irisui_core::UiIcon, label: impl Into<String>) -> Self {
         Self {
             value,
             label: label.into(),
-            icon: Some(icon.into()),
+            icon: Some(icon),
             shortcut: None,
             is_destructive: false,
             is_separator: false,
@@ -251,11 +251,10 @@ impl<T: Clone + PartialEq> DropdownHost<T> {
                             POPUP_HOST_ITEM_SEED,
                             idx as u64 + 1,
                         );
-                        let icon_str = item.icon.as_deref().unwrap_or("");
                         let shortcut_str = item.shortcut.as_deref();
-                        let resp = menu.dropdown_item(
-                            item_tag,
-                            icon_str,
+                        let resp = menu.dropdown_item_with_ui_icon(
+                            irisui_core::UiTag(item_tag),
+                            item.icon,
                             &item.label,
                             shortcut_str,
                             item.is_enabled,
@@ -427,11 +426,10 @@ impl<T: Clone + PartialEq> ContextMenuHost<T> {
                             POPUP_HOST_ITEM_SEED ^ 0x0F0F,
                             idx as u64 + 1,
                         );
-                        let icon_str = item.icon.as_deref().unwrap_or("");
                         let shortcut_str = item.shortcut.as_deref();
-                        let resp = menu.dropdown_item(
-                            item_tag,
-                            icon_str,
+                        let resp = menu.dropdown_item_with_ui_icon(
+                            irisui_core::UiTag(item_tag),
+                            item.icon,
                             &item.label,
                             shortcut_str,
                             item.is_enabled,

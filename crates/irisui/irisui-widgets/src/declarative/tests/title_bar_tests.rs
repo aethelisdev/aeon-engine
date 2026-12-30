@@ -42,7 +42,7 @@ fn test_title_bar_with_icon() {
     let root = tree.create_root().expect("Root node must exist");
     let mut scope = UiScope::new(&mut tree, root);
 
-    let _ = scope.add(TitleBar::new("Aeon Engine").icon("⚙"));
+    let _ = scope.add(TitleBar::new("Aeon Engine").icon(irisui_core::UiIcon::Glyph("⚙")));
 
     assert!(tree.has_node_named("TitleBarIcon"));
     tree.assert_node_text("TitleBarIcon", "⚙");
@@ -357,7 +357,10 @@ fn test_title_bar_icon_click_triggers_drag_area() {
     let mut tree = UiTree::new();
     let root = tree.create_root().expect("Root node");
     let mut scope = UiScope::new(&mut tree, root);
-    let _ = scope.title_bar("Aeon Engine").icon("🚀").show();
+    let _ = scope
+        .title_bar("Aeon Engine")
+        .icon(irisui_core::UiIcon::Glyph("🚀"))
+        .show();
     let icon_id = tree
         .iter()
         .find(|(_, n)| n.name.as_deref() == Some("TitleBarIcon"))
@@ -368,7 +371,10 @@ fn test_title_bar_icon_click_triggers_drag_area() {
     let root2 = tree2.create_root().expect("Root node");
     tree2.event_state.frame_clicked_id = Some(icon_id);
     let mut scope2 = UiScope::new(&mut tree2, root2);
-    let resp = scope2.title_bar("Aeon Engine").icon("🚀").show();
+    let resp = scope2
+        .title_bar("Aeon Engine")
+        .icon(irisui_core::UiIcon::Glyph("🚀"))
+        .show();
 
     assert_eq!(resp.action(), None);
     assert!(resp.clicked());
