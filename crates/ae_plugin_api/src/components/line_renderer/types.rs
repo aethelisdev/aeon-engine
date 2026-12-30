@@ -117,14 +117,22 @@ impl LineShadowMode {
 }
 
 /// Stencil mask visibility contract for 2D/3D mask layers.
+///
+/// Hardware stencil masking requires a stencil-bearing depth attachment
+/// (`Depth24PlusStencil8` or `Depth32FloatStencil8`). When the renderer uses stencil-free
+/// `Depth32Float` (`PBR_DEPTH_FORMAT`), `VisibleInsideMask` and `VisibleOutsideMask` cannot
+/// execute hardware stencil tests in 3D passes. Any read-only transparent pass opened over a
+/// stencil-bearing attachment must set both `depth_ops: None` and `stencil_ops: None`
+/// (implicit `depth_read_only: true` + `stencil_read_only: true` in `wgpu 30.0.2`) to avoid
+/// WGPU validation errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum LineMaskInteraction {
     /// Ignores active stencil masks.
     #[default]
     None,
-    /// Visible only inside pixels stamped by a matching mask.
+    /// Visible only inside pixels stamped by a matching stencil mask (`Depth*Stencil8` required).
     VisibleInsideMask,
-    /// Visible only outside pixels stamped by a matching mask.
+    /// Visible only outside pixels stamped by a matching stencil mask (`Depth*Stencil8` required).
     VisibleOutsideMask,
 }
 
