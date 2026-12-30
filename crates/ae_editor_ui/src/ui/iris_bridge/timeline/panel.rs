@@ -27,7 +27,11 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-fn refresh_timeline_selected(scope: &mut UiScope<'_>, ctx: &mut EditorPanelContext<'_>) {
+fn refresh_timeline_selected(
+    scope: &mut UiScope<'_>,
+    state: &TimelinePanelState,
+    ctx: &mut EditorPanelContext<'_>,
+) {
     ctx.data
         .editor_state
         .primary_selected()
@@ -35,13 +39,14 @@ fn refresh_timeline_selected(scope: &mut UiScope<'_>, ctx: &mut EditorPanelConte
             ctx.data
                 .world
                 .inspect::<ae_animation::AnimationPlayer, _>(ent, |player| {
-                    refresh_timeline_with_player(scope, ctx, Some(ent), Some(player));
+                    refresh_timeline_with_player(scope, state, ctx, Some(ent), Some(player));
                 })
                 .ok()
         })
         .unwrap_or_else(|| {
             refresh_timeline_with_player(
                 scope,
+                state,
                 ctx,
                 ctx.data.editor_state.primary_selected(),
                 None,
@@ -106,7 +111,7 @@ impl TimelinePanelState {
         scope: &mut UiScope<'_>,
         ctx: &mut EditorPanelContext<'_>,
     ) {
-        refresh_timeline_selected(scope, ctx);
+        refresh_timeline_selected(scope, self, ctx);
     }
 }
 
@@ -335,6 +340,7 @@ fn render_studio_split_body(
 
 fn refresh_timeline_with_player(
     scope: &mut UiScope<'_>,
+    state: &TimelinePanelState,
     ctx: &mut EditorPanelContext<'_>,
     entity: Option<ae_ecs::Entity>,
     player: Option<&ae_animation::AnimationPlayer>,
@@ -343,7 +349,12 @@ fn refresh_timeline_with_player(
         scope,
         TIMELINE_TAG_PANEL_ROOT,
         PanelId::AnimationTimeline,
-        timeline_structural_hash(entity, player),
+        studio_structural_hash(
+            state,
+            entity,
+            player,
+            has_entity_animator(ctx.data.world, entity),
+        ),
         timeline_live_hash(player),
         |live_scope| {
             live_scope.when_some(player, |refresh_scope, p| {

@@ -626,3 +626,76 @@ fn test_timeline_studio_ruler_and_dope_sheet_share_exact_horizontal_bounds() {
         dope_sheet_rect.width
     );
 }
+
+#[test]
+fn test_timeline_studio_structural_hash_matches_refresh_live_without_rebuild() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("Root node creation failed");
+    let mut world = ae_ecs::World::new();
+    let mut player = ae_animation::AnimationPlayer::new();
+    player.current_clip = Some(ae_animation::AnimationClip::new("Take 001", 5.0));
+    player.current_time = 1.0;
+    let entity = world.spawn((player,));
+    let mut state = TimelinePanelState::default();
+    let mut bus = ActionBus::<EngineUiAction>::new();
+    let mut notifier = irisui::dock::DeferredNotifier::<crate::ui::panel_layout::PanelId>::new();
+    let panel_rect = irisui::prelude::Rect::new(0.0, 0.0, 1280.0, 320.0);
+
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("TimelineStudio").bounds(panel_rect).show(|p| {
+            build_timeline_studio_panel(
+                p,
+                &mut state,
+                &world,
+                Some(entity),
+                &mut bus,
+                &mut notifier,
+            );
+        });
+        scope.finish_layout(panel_rect);
+    }
+
+    world
+        .get_mut::<ae_animation::AnimationPlayer>(entity)
+        .expect("player")
+        .current_time = 2.5;
+
+    world
+        .inspect::<ae_animation::AnimationPlayer, _>(entity, |player_ref| {
+            let mut scope = UiScope::new(&mut tree, root);
+            let status = scope.sync_retained_revision(
+                TIMELINE_TAG_PANEL_ROOT,
+                types::studio_structural_hash(
+                    &state,
+                    Some(entity),
+                    Some(player_ref),
+                    world.get_cloned::<ae_plugin_api::Animator>(entity).is_ok(),
+                ),
+                types::timeline_live_hash(Some(player_ref)),
+            );
+            assert_eq!(
+                status,
+                irisui::prelude::RetainedRevisionStatus::RefreshLive,
+                "Timeline studio refresh must match the exact structural hash recorded on build"
+            );
+        })
+        .expect("inspect player");
+
+    // Confirm the legacy un-studio hash actually diverged (root cause regression check).
+    world
+        .inspect::<ae_animation::AnimationPlayer, _>(entity, |player_ref| {
+            let mut scope = UiScope::new(&mut tree, root);
+            let legacy_status = scope.sync_retained_revision(
+                TIMELINE_TAG_PANEL_ROOT,
+                types::timeline_structural_hash(Some(entity), Some(player_ref)),
+                types::timeline_live_hash(Some(player_ref)),
+            );
+            assert_eq!(
+                legacy_status,
+                irisui::prelude::RetainedRevisionStatus::Rebuild,
+                "Mismatched hash must force Rebuild, proving why studio hash parity is mandatory"
+            );
+        })
+        .expect("inspect player");
+}
