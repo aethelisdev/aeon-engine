@@ -63,6 +63,8 @@ fn build_fixture_project(tag: &str, generate_hit_mask: bool) -> (PathBuf, String
             &SceneAssetBinding {
                 model_path: None,
                 sprite_path: Some(tex_rel.clone()),
+                line_texture_path: None,
+                line_shader_path: None,
                 lod_group: None,
             },
         )

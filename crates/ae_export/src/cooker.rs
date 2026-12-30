@@ -609,6 +609,8 @@ mod tests {
                 &SceneAssetBinding {
                     model_path: None,
                     sprite_path: Some(tex_rel.to_string()),
+                    line_texture_path: None,
+                    line_shader_path: None,
                     lod_group: None,
                 },
             )

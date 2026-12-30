@@ -178,6 +178,8 @@ mod tests {
         let binding_a = SceneAssetBinding {
             model_path: Some("assets/models/hero.glb".to_string()),
             sprite_path: Some("assets/textures/albedo.png".to_string()),
+            line_texture_path: None,
+            line_shader_path: None,
             lod_group: Some(SavedLodPaths {
                 lod_0_path: "assets/models/hero.glb".to_string(),
                 lod_1_path: Some("assets/models/hero_lod1.glb".to_string()),
@@ -204,6 +206,8 @@ mod tests {
         let unsafe_binding = SceneAssetBinding {
             model_path: Some("../../etc/passwd".to_string()),
             sprite_path: None,
+            line_texture_path: None,
+            line_shader_path: None,
             lod_group: None,
         };
         let bad_rec = EntityRecord {
