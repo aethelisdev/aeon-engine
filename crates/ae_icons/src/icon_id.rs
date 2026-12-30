@@ -192,6 +192,30 @@ pub enum IconId {
     Droplet = 87,
     /// Stacked diamond layers/Z-order icon.
     Layers = 88,
+    /// Interlocking chain link parenting/joint icon.
+    Link = 89,
+    /// Diagonal pencil edit/notes icon.
+    Edit = 90,
+    /// Sweeping broom clear/reset icon.
+    Clear = 91,
+    /// Single-frame step forward transport icon.
+    StepForward = 92,
+    /// Jump to timeline start transport icon.
+    SkipStart = 93,
+    /// Upright rocket speed/launch icon.
+    Rocket = 94,
+    /// Open circle power/exit icon.
+    Power = 95,
+    /// Folded document with plus sign new-file icon.
+    FileNew = 96,
+    /// Desktop window frame icon.
+    Window = 97,
+    /// Atmospheric cloud/sky environment icon.
+    Cloud = 98,
+    /// Half-filled contrast/shadow circle icon.
+    Shadow = 99,
+    /// Nautical anchor layout constraint icon.
+    Anchor = 100,
 }
 
 macro_rules! icon_manifest {
@@ -341,4 +365,16 @@ icon_manifest! {
     Joystick => ("joystick", false, Some(16)),
     Droplet => ("droplet", false, Some(16)),
     Layers => ("layers", false, Some(16)),
+    Link => ("link", false, Some(16)),
+    Edit => ("edit", false, Some(16)),
+    Clear => ("clear", false, Some(16)),
+    StepForward => ("step_forward", false, Some(16)),
+    SkipStart => ("skip_start", false, Some(16)),
+    Rocket => ("rocket", false, Some(16)),
+    Power => ("power", false, Some(16)),
+    FileNew => ("file_new", false, Some(16)),
+    Window => ("window", false, Some(16)),
+    Cloud => ("cloud", false, Some(16)),
+    Shadow => ("shadow", false, Some(16)),
+    Anchor => ("anchor", false, Some(16)),
 }

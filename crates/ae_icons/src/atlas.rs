@@ -512,6 +512,66 @@ pub const ICON_LAYERS_LAYER: u32 = 88;
 /// Stacked diamond layers/Z-order icon - Slot 88.
 pub const ICON_LAYERS: [f32; 4] = layer_uv(ICON_LAYERS_LAYER);
 
+/// Slot index for the interlocking chain link icon (`link.svg`).
+pub const ICON_LINK_LAYER: u32 = 89;
+/// Interlocking chain link parenting/joint icon - Slot 89.
+pub const ICON_LINK: [f32; 4] = layer_uv(ICON_LINK_LAYER);
+
+/// Slot index for the diagonal pencil edit icon (`edit.svg`).
+pub const ICON_EDIT_LAYER: u32 = 90;
+/// Diagonal pencil edit/notes icon - Slot 90.
+pub const ICON_EDIT: [f32; 4] = layer_uv(ICON_EDIT_LAYER);
+
+/// Slot index for the sweeping broom clear icon (`clear.svg`).
+pub const ICON_CLEAR_LAYER: u32 = 91;
+/// Sweeping broom clear/reset icon - Slot 91.
+pub const ICON_CLEAR: [f32; 4] = layer_uv(ICON_CLEAR_LAYER);
+
+/// Slot index for the step-forward transport icon (`step_forward.svg`).
+pub const ICON_STEP_FORWARD_LAYER: u32 = 92;
+/// Single-frame step forward transport icon - Slot 92.
+pub const ICON_STEP_FORWARD: [f32; 4] = layer_uv(ICON_STEP_FORWARD_LAYER);
+
+/// Slot index for the skip-to-start transport icon (`skip_start.svg`).
+pub const ICON_SKIP_START_LAYER: u32 = 93;
+/// Jump to timeline start transport icon - Slot 93.
+pub const ICON_SKIP_START: [f32; 4] = layer_uv(ICON_SKIP_START_LAYER);
+
+/// Slot index for the rocket launch/speed icon (`rocket.svg`).
+pub const ICON_ROCKET_LAYER: u32 = 94;
+/// Upright rocket speed/launch icon - Slot 94.
+pub const ICON_ROCKET: [f32; 4] = layer_uv(ICON_ROCKET_LAYER);
+
+/// Slot index for the power/exit icon (`power.svg`).
+pub const ICON_POWER_LAYER: u32 = 95;
+/// Open circle power/exit icon - Slot 95.
+pub const ICON_POWER: [f32; 4] = layer_uv(ICON_POWER_LAYER);
+
+/// Slot index for the new-file document icon (`file_new.svg`).
+pub const ICON_FILE_NEW_LAYER: u32 = 96;
+/// Folded document with plus sign new-file icon - Slot 96.
+pub const ICON_FILE_NEW: [f32; 4] = layer_uv(ICON_FILE_NEW_LAYER);
+
+/// Slot index for the desktop window icon (`window.svg`).
+pub const ICON_WINDOW_LAYER: u32 = 97;
+/// Desktop window frame icon - Slot 97.
+pub const ICON_WINDOW: [f32; 4] = layer_uv(ICON_WINDOW_LAYER);
+
+/// Slot index for the cloud/sky environment icon (`cloud.svg`).
+pub const ICON_CLOUD_LAYER: u32 = 98;
+/// Atmospheric cloud/sky environment icon - Slot 98.
+pub const ICON_CLOUD: [f32; 4] = layer_uv(ICON_CLOUD_LAYER);
+
+/// Slot index for the half-filled shadow/contrast icon (`shadow.svg`).
+pub const ICON_SHADOW_LAYER: u32 = 99;
+/// Half-filled contrast/shadow circle icon - Slot 99.
+pub const ICON_SHADOW: [f32; 4] = layer_uv(ICON_SHADOW_LAYER);
+
+/// Slot index for the nautical anchor constraint icon (`anchor.svg`).
+pub const ICON_ANCHOR_LAYER: u32 = 100;
+/// Nautical anchor layout constraint icon - Slot 100.
+pub const ICON_ANCHOR: [f32; 4] = layer_uv(ICON_ANCHOR_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;
