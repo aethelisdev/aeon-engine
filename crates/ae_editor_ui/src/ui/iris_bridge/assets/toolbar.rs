@@ -6,7 +6,7 @@
 //! Provides a declarative Taffy flexbox toolbar containing:
 //! - Canonical vector folder logo (`ICON_FOLDER`) and breadcrumb hierarchy navigation buttons
 //! - "Engine" content toggle button with vector gear icon (`ICON_GEAR`)
-//! - Action buttons: "+ Import" (`ICON_PLUS`), "Reveal", and "Clean" (sweeping unreferenced VRAM assets)
+//! - Action buttons: "+ Import" (`ICON_PLUS`), icon-only "Reveal" (`ICON_FOLDER_OPEN`), and icon-only "Clean" (`ICON_BROOM`)
 //! - View mode toggles: "⊞ Grid" vs "☰ List"
 //! - Search input box with live query filter, blinking caret, and "✖" clear button
 
@@ -17,7 +17,9 @@ use super::types::{
     ASSETS_TAG_SEARCH_CLEAR, ASSETS_TAG_SEARCH_INPUT, ASSETS_TAG_VIEW_GRID, ASSETS_TAG_VIEW_LIST,
     AssetsPanelAction,
 };
-use crate::ui::iris_bridge::icons::{ICON_GEAR, ICON_LIST, ICON_PLUS, ICON_SNAP_GRID};
+use crate::ui::iris_bridge::icons::{
+    ICON_BROOM, ICON_FOLDER_OPEN, ICON_GEAR, ICON_LIST, ICON_PLUS, ICON_SNAP_GRID,
+};
 use ae_assets::types::{AssetBrowserState, AssetViewMode};
 use irisui::prelude::*;
 
@@ -51,7 +53,7 @@ pub fn build_asset_toolbar_scope(
                 Style::new()
                     .flex_row()
                     .align_items(AlignItems::Center)
-                    .width(564.0)
+                    .width(496.0)
                     .gap(6.0),
                 |right| {
                     // "Engine" Content Visibility Toggle Button
@@ -60,21 +62,23 @@ pub fn build_asset_toolbar_scope(
                     // "+ Import" Action Button
                     build_import_btn(right, actions);
 
-                    // "Reveal" Action Button
-                    build_action_btn(
+                    // "Reveal" Icon-Only Action Button
+                    build_icon_action_btn(
                         right,
-                        "Reveal",
-                        60.0,
+                        "RevealBtnIcon",
+                        ICON_FOLDER_OPEN,
+                        "Reveal folder in file explorer",
                         ASSETS_TAG_REVEAL,
                         actions,
                         AssetsPanelAction::RevealFolder(asset_browser.current_folder.clone()),
                     );
 
-                    // "Clean" Action Button
-                    build_action_btn(
+                    // "Clean" Icon-Only Action Button
+                    build_icon_action_btn(
                         right,
-                        "Clean",
-                        56.0,
+                        "CleanBtnIcon",
+                        ICON_BROOM,
+                        "Clean unused VRAM assets",
                         ASSETS_TAG_CLEAN_VRAM,
                         actions,
                         AssetsPanelAction::CleanVram,
@@ -140,25 +144,29 @@ fn build_search_box(
 }
 
 #[inline]
-fn action_btn_style(width: f32) -> Style {
+fn icon_action_btn_style() -> Style {
     Style::new()
         .flex_row()
         .align_items(AlignItems::Center)
         .justify_content(JustifyContent::Center)
-        .width(width)
+        .width(24.0)
         .height(24.0)
-        .background(Color::rgba(0.10, 0.12, 0.16, 0.90))
-        .hover_background(Color::rgba(0.18, 0.22, 0.30, 1.0))
+        .background(Color::rgba(0.08, 0.09, 0.12, 0.60))
+        .hover_background(Color::rgba(0.14, 0.16, 0.22, 0.80))
         .border_radius(4.0)
-        .border(1.0, Color::rgba(0.18, 0.22, 0.30, 0.60))
-        .hover_border(1.0, Color::rgba(0.0, 0.85, 1.0, 0.70))
+        .border(1.0, Color::rgba(0.16, 0.18, 0.24, 0.40))
+        .hover_border(1.0, Color::rgba(0.30, 0.35, 0.45, 0.60))
 }
 
-/// Helper to render an action button in the toolbar.
-fn build_action_btn(
+/// Renders a compact neutral icon-only toolbar action button with a hover tooltip.
+///
+/// Matches the secondary button palette of `Engine`, `List`, and `Grid` so `+ Import`
+/// remains the sole primary accent action in the Asset Browser toolbar.
+fn build_icon_action_btn(
     scope: &mut UiScope<'_>,
-    label: &'static str,
-    width: f32,
+    icon_name: &'static str,
+    icon_uv: [f32; 4],
+    tooltip: &'static str,
     tag: u64,
     actions: &mut Vec<AssetsPanelAction>,
     action_to_emit: AssetsPanelAction,
@@ -166,20 +174,20 @@ fn build_action_btn(
     scope
         .container_tagged_resp(
             "ActionBtn",
-            action_btn_style(width),
+            icon_action_btn_style(),
             WidgetRole::Button,
             tag,
             |btn| {
-                btn.label_styled_hover_passive(
-                    "ActionBtnText",
-                    label,
-                    11.0,
-                    (Color::rgba(0.0, 0.85, 1.0, 0.95), Color::WHITE),
-                    TextAlign::Center,
-                    Style::new(),
+                btn.icon_hover_named(
+                    icon_name,
+                    icon_uv,
+                    Color::rgba(0.65, 0.70, 0.80, 1.0),
+                    Color::WHITE,
+                    14.0,
                 );
             },
         )
+        .tooltip(scope, tooltip)
         .on_click(move || {
             actions.push(action_to_emit);
         });

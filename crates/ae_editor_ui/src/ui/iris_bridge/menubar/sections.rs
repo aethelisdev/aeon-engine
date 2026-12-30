@@ -11,10 +11,10 @@ use super::bar::{ABOUT_MODAL_TAG, TopMenuBarState};
 use crate::ui::UiElementType;
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
 use crate::ui::iris_bridge::icons::{
-    ICON_BLOCK, ICON_BUTTON, ICON_CAPSULE, ICON_CUBE, ICON_FILE_NEW, ICON_FLASK, ICON_FOLDER,
-    ICON_FOLDER_OPEN, ICON_HELP, ICON_IMAGE, ICON_INFO_PANEL, ICON_KEYBOARD, ICON_LINK,
-    ICON_PACKAGE, ICON_POWER, ICON_REDO, ICON_REFRESH, ICON_RUNNER, ICON_SAVE, ICON_SET_SQUARE,
-    ICON_SLIDERS, ICON_SPHERE, ICON_TEXT, ICON_TORUS, ICON_TRASH, ICON_UNDO,
+    ICON_BLOCK, ICON_BROOM, ICON_BUTTON, ICON_CAPSULE, ICON_CUBE, ICON_FILE_NEW, ICON_FLASK,
+    ICON_FOLDER, ICON_FOLDER_OPEN, ICON_HELP, ICON_IMAGE, ICON_INFO_PANEL, ICON_KEYBOARD,
+    ICON_LINK, ICON_PACKAGE, ICON_POWER, ICON_REDO, ICON_REFRESH, ICON_RUNNER, ICON_SAVE,
+    ICON_SET_SQUARE, ICON_SLIDERS, ICON_SPHERE, ICON_TEXT, ICON_TORUS, ICON_TRASH, ICON_UNDO,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
@@ -123,7 +123,7 @@ pub(super) fn edit_menu_descriptor(
     )
     .with_separator()
     .with_command_with_icon(
-        UiIcon::Atlas(ICON_REFRESH),
+        UiIcon::Atlas(ICON_BROOM),
         "Garbage Collect",
         EngineUiAction::GarbageCollect,
     )

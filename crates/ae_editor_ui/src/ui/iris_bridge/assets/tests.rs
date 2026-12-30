@@ -588,3 +588,79 @@ fn test_assets_view_mode_toggle_list_has_no_duplicate_atlas_icon() {
     collect_texture_uvs_recursive(&collapsed_tree, collapsed_list, &mut collapsed_uvs);
     assert_eq!(collapsed_uvs, vec![ICON_LIST]);
 }
+
+#[test]
+fn test_assets_toolbar_reveal_and_clean_are_icon_only() {
+    use crate::ui::iris_bridge::assets::types::{
+        ASSETS_TAG_CLEAN_VRAM, ASSETS_TAG_REVEAL, AssetsPanelAction,
+    };
+    use crate::ui::iris_bridge::icons::{ICON_BROOM, ICON_FOLDER_OPEN};
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("Root node creation failed");
+    let asset_browser = AssetBrowserState::default();
+    let mut state = AssetsPanelState::default();
+    let mut actions = Vec::new();
+
+    build_in_host(&mut tree, root, Rect::new(0.0, 0.0, 1280.0, 320.0), |s| {
+        crate::ui::panel_layout::PanelId::Assets
+            .surface()
+            .expect("Assets surface")
+            .show(s, |panel_scope| {
+                build_assets_panel(panel_scope, &asset_browser, false, &mut state, &mut actions);
+            });
+    });
+
+    let reveal_id = tree
+        .find_node_by_tag(ASSETS_TAG_REVEAL)
+        .expect("Reveal button must exist");
+    let clean_id = tree
+        .find_node_by_tag(ASSETS_TAG_CLEAN_VRAM)
+        .expect("Clean button must exist");
+
+    let mut reveal_uvs = Vec::new();
+    collect_texture_uvs_recursive(&tree, reveal_id, &mut reveal_uvs);
+    assert_eq!(reveal_uvs, vec![ICON_FOLDER_OPEN]);
+
+    let mut clean_uvs = Vec::new();
+    collect_texture_uvs_recursive(&tree, clean_id, &mut clean_uvs);
+    assert_eq!(clean_uvs, vec![ICON_BROOM]);
+
+    assert!(
+        !tree
+            .iter()
+            .any(|(_, n)| matches!(n.text.as_deref(), Some("Reveal") | Some("Clean"))),
+        "Reveal and Clean toolbar buttons must render as icon-only without text labels"
+    );
+
+    let mut click_tree = UiTree::new();
+    let click_root = click_tree.create_root().expect("Root node creation failed");
+    click_tree.event_state.frame_clicked_tag = Some(ASSETS_TAG_CLEAN_VRAM);
+    let mut click_state = AssetsPanelState::default();
+    let mut click_actions = Vec::new();
+    build_in_host(
+        &mut click_tree,
+        click_root,
+        Rect::new(0.0, 0.0, 1280.0, 320.0),
+        |s| {
+            crate::ui::panel_layout::PanelId::Assets
+                .surface()
+                .expect("Assets surface")
+                .show(s, |panel_scope| {
+                    build_assets_panel(
+                        panel_scope,
+                        &asset_browser,
+                        false,
+                        &mut click_state,
+                        &mut click_actions,
+                    );
+                });
+        },
+    );
+    assert!(
+        click_actions
+            .iter()
+            .any(|a| matches!(a, AssetsPanelAction::CleanVram)),
+        "Clicking Clean icon button must emit AssetsPanelAction::CleanVram"
+    );
+}
