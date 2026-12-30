@@ -43,6 +43,7 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"DestructibleTarget" => CascadingMenuIcon::Texture(ICON_TARGET),
         b"ScriptStack" => CascadingMenuIcon::Texture(ICON_SCRIPT),
         b"ScriptTag" => CascadingMenuIcon::Texture(ICON_TAG),
+        b"PersistAcrossScenes" => CascadingMenuIcon::Texture(ICON_PIN),
         b"CameraRig" => CascadingMenuIcon::Texture(ICON_CAMERA),
         b"Light" => CascadingMenuIcon::Texture(ICON_LIGHT),
         b"Emissive" => CascadingMenuIcon::Texture(ICON_SPARKLE),
