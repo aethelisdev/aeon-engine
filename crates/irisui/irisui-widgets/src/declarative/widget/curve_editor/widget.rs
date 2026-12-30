@@ -16,7 +16,8 @@ use irisui_core::{
 
 use super::super::button::Button;
 use super::super::curve_gradient_common::{
-    resolve_canvas_rect, sanitize_extent, sanitize_finite, sanitize_range,
+    resolve_canvas_rect, resolve_default_widget_tag, sanitize_extent, sanitize_finite,
+    sanitize_range,
 };
 use super::interaction::{
     CurveInteractionParams, key_to_canvas, plot_rect, process_curve_interaction,
@@ -242,6 +243,113 @@ struct CurveDrawParams<'a> {
     palette: CurvePalette,
 }
 
+/// Draws one Hermite tangent whisker from `key` preserving exact visual slope at plot bounds.
+fn draw_tangent_whisker(
+    canvas: &mut ImmediateCanvas<'_>,
+    key: CurveEditorKey,
+    dir_dt: f32,
+    slope: f32,
+    plot: Rect,
+    params: &CurveDrawParams<'_>,
+) {
+    if slope.abs() <= 1e-4 {
+        return;
+    }
+    let target_t = (key.t + dir_dt).clamp(0.0, 1.0);
+    let mut dt = target_t - key.t;
+    if dt.abs() <= 1e-5 {
+        return;
+    }
+    let mut dv = slope * dt;
+    let target_val = key.value + dv;
+    if target_val > params.max_val && dv.abs() > 1e-6 {
+        let scale = ((params.max_val - key.value) / dv).clamp(0.0, 1.0);
+        dt *= scale;
+        dv *= scale;
+    } else if target_val < params.min_val && dv.abs() > 1e-6 {
+        let scale = ((params.min_val - key.value) / dv).clamp(0.0, 1.0);
+        dt *= scale;
+        dv *= scale;
+    }
+    let start = key_to_canvas(key.t, key.value, plot, params.min_val, params.max_val);
+    let end = key_to_canvas(
+        key.t + dt,
+        key.value + dv,
+        plot,
+        params.min_val,
+        params.max_val,
+    );
+    canvas.draw_line(start, end, params.palette.tangent, 1.25);
+}
+
+/// Returns `true` when `keys` currently match `preset` within floating-point tolerance.
+fn preset_matches(
+    keys: &[CurveEditorKey],
+    preset: CurvePreset,
+    min_val: f32,
+    max_val: f32,
+) -> bool {
+    let mut expected = Vec::with_capacity(3);
+    preset.apply(min_val, max_val, &mut expected);
+    if keys.len() != expected.len() {
+        return false;
+    }
+    keys.iter().zip(expected.iter()).all(|(a, b)| {
+        (a.t - b.t).abs() <= 1e-3
+            && (a.value - b.value).abs() <= 1e-3
+            && (a.in_tangent - b.in_tangent).abs() <= 1e-2
+            && (a.out_tangent - b.out_tangent).abs() <= 1e-2
+    })
+}
+
+/// Grouped layout and domain configuration for [`render_preset_strip`].
+struct PresetStripParams<'a> {
+    base_tag: u64,
+    width: f32,
+    presets: &'a [CurvePreset],
+    min_val: f32,
+    max_val: f32,
+}
+
+/// Renders the optional wrapping preset button row and returns the clicked preset, if any.
+fn render_preset_strip(
+    col_scope: &mut UiScope<'_>,
+    params: &PresetStripParams<'_>,
+    keys: &mut Vec<CurveEditorKey>,
+    state: &mut CurveEditorState,
+) -> Option<CurvePreset> {
+    if params.presets.is_empty() {
+        return None;
+    }
+    let mut applied = None;
+    let preset_row_style = Style::new()
+        .flex_row()
+        .flex_wrap(FlexWrap::Wrap)
+        .align_items(AlignItems::Center)
+        .gap(3.0)
+        .width(params.width);
+    col_scope.container(preset_row_style, |row| {
+        for (idx, &preset) in params.presets.iter().enumerate() {
+            let p_tag = combine_seeds(params.base_tag, 100 + idx as u64);
+            let is_active = preset_matches(keys, preset, params.min_val, params.max_val);
+            let resp = row.add(
+                Button::new(preset.label())
+                    .tag(p_tag)
+                    .active(is_active)
+                    .small()
+                    .height(18.0)
+                    .padding(Insets::symmetric(5.0, 1.0)),
+            );
+            if resp.clicked() {
+                preset.apply(params.min_val, params.max_val, keys);
+                state.reset_interaction();
+                applied = Some(preset);
+            }
+        }
+    });
+    applied
+}
+
 /// Renders the curve grid, polyline, optional Hermite tangent whiskers, and keyframe handles.
 fn draw_curve_canvas(canvas: &mut ImmediateCanvas<'_>, params: &CurveDrawParams<'_>) {
     let CurveDrawParams {
@@ -275,19 +383,21 @@ fn draw_curve_canvas(canvas: &mut ImmediateCanvas<'_>, params: &CurveDrawParams<
         );
     }
 
-    // Min/max range labels inside top-left and bottom-left corners.
-    canvas.draw_text(
-        Point::new(plot.x + 2.0, plot.y + 1.0),
-        format!("{max_val:.2}"),
-        9.5,
-        palette.label,
-    );
-    canvas.draw_text(
-        Point::new(plot.x + 2.0, (plot.y + plot.height - 11.0).max(plot.y)),
-        format!("{min_val:.2}"),
-        9.5,
-        palette.label,
-    );
+    // Min/max range labels inside top-left and bottom-left corners (hidden on tiny plots).
+    if plot.height >= 28.0 {
+        canvas.draw_text(
+            Point::new(plot.x + 2.0, plot.y + 1.0),
+            format!("{max_val:.2}"),
+            9.5,
+            palette.label,
+        );
+        canvas.draw_text(
+            Point::new(plot.x + 2.0, (plot.y + plot.height - 11.0).max(plot.y)),
+            format!("{min_val:.2}"),
+            9.5,
+            palette.label,
+        );
+    }
 
     // Sampled curve polyline.
     let step_count = samples.max(2);
@@ -305,29 +415,8 @@ fn draw_curve_canvas(canvas: &mut ImmediateCanvas<'_>, params: &CurveDrawParams<
     // Tangent preview whiskers for the currently selected key when non-zero slopes exist.
     if let Some(sel) = state.selected_key.filter(|&i| i < keys.len()) {
         let key = keys[sel];
-        let center = key_to_canvas(key.t, key.value, plot, min_val, max_val);
-        if key.in_tangent.abs() > 1e-4 {
-            let dt = -0.10_f32;
-            let end = key_to_canvas(
-                (key.t + dt).clamp(0.0, 1.0),
-                key.value + key.in_tangent * dt,
-                plot,
-                min_val,
-                max_val,
-            );
-            canvas.draw_line(center, end, palette.tangent, 1.25);
-        }
-        if key.out_tangent.abs() > 1e-4 {
-            let dt = 0.10_f32;
-            let end = key_to_canvas(
-                (key.t + dt).clamp(0.0, 1.0),
-                key.value + key.out_tangent * dt,
-                plot,
-                min_val,
-                max_val,
-            );
-            canvas.draw_line(center, end, palette.tangent, 1.25);
-        }
+        draw_tangent_whisker(canvas, key, -0.10, key.in_tangent, plot, params);
+        draw_tangent_whisker(canvas, key, 0.10, key.out_tangent, plot, params);
     }
 
     // Keyframe handles drawn last so they stay legible over grid and curve strokes.
@@ -358,7 +447,7 @@ impl<'a> Widget for CurveEditor<'a> {
     type Response = CurveEditorResponse;
 
     fn ui(self, scope: &mut UiScope<'_>) -> CurveEditorResponse {
-        let base_tag = self.tag.unwrap_or_else(|| scope.tag_for("CurveEditor"));
+        let base_tag = resolve_default_widget_tag(scope, self.name, self.tag);
         let canvas_tag = combine_seeds(base_tag, 1);
         let (min_val, max_val) = sanitize_range(self.min_val, self.max_val);
         let width = self.width;
@@ -383,12 +472,7 @@ impl<'a> Widget for CurveEditor<'a> {
         }
 
         let mut col_scope = scope.child_scope(root_id);
-        let mut changed = false;
-        let mut committed = false;
-        let mut applied_preset = None;
-
-        // 1. Reserve and evaluate interactive immediate canvas node.
-        let canvas_style = Style::new().width(width).height(height);
+        let canvas_style = Style::new().width(width).height(height).clip_children(true);
         let canvas_spec = ImmediateCanvasSpec::new("CurveEditorCanvas", canvas_tag, canvas_style)
             .origin(CanvasOrigin::NodeTopLeft)
             .cursor(WidgetCursor::Crosshair);
@@ -411,49 +495,38 @@ impl<'a> Widget for CurveEditor<'a> {
         };
         let outcome =
             process_curve_interaction(&col_scope, &canvas_resp, &params, self.keys, self.state);
-        changed |= outcome.changed;
-        committed |= outcome.committed;
-
-        // 2. Optional preset strip beneath the graph.
-        if self.show_presets && !self.presets.is_empty() {
-            let preset_row_style = Style::new()
-                .flex_row()
-                .flex_wrap(FlexWrap::Wrap)
-                .align_items(AlignItems::Center)
-                .gap(3.0)
-                .width(width);
-            col_scope.container(preset_row_style, |row| {
-                for (idx, &preset) in self.presets.iter().enumerate() {
-                    let p_tag = combine_seeds(base_tag, 100 + idx as u64);
-                    let resp = row.add(
-                        Button::new(preset.label())
-                            .tag(p_tag)
-                            .small()
-                            .height(18.0)
-                            .padding(Insets::symmetric(5.0, 1.0)),
-                    );
-                    if resp.clicked() {
-                        preset.apply(min_val, max_val, self.keys);
-                        self.state.reset_interaction();
-                        applied_preset = Some(preset);
-                        changed = true;
-                        committed = true;
-                    }
-                }
-            });
+        let mut changed = outcome.changed;
+        let mut committed = outcome.committed;
+        let applied_preset = if self.show_presets {
+            render_preset_strip(
+                &mut col_scope,
+                &PresetStripParams {
+                    base_tag,
+                    width,
+                    presets: self.presets,
+                    min_val,
+                    max_val,
+                },
+                self.keys,
+                self.state,
+            )
+        } else {
+            None
+        };
+        if applied_preset.is_some() {
+            changed = true;
+            committed = true;
         }
 
-        // 3. Draw volatile curve primitives using post-interaction keyframe state.
-        let keys_snapshot = self.keys.as_slice();
-        let state_snapshot = *self.state;
         let local_outer = Rect::new(0.0, 0.0, width, height);
+        let state_snapshot = *self.state;
         col_scope.tree.clear_canvas_primitives_for(canvas_resp.id);
         let mut canvas = ImmediateCanvas::new(col_scope.tree, canvas_resp.id, local_outer);
         draw_curve_canvas(
             &mut canvas,
             &CurveDrawParams {
                 local_outer,
-                keys: keys_snapshot,
+                keys: self.keys.as_slice(),
                 state: state_snapshot,
                 min_val,
                 max_val,

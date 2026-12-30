@@ -50,6 +50,8 @@ pub struct GradientEditorState {
     pub selected_stop: Option<usize>,
     /// Stop index actively being dragged with pointer capture.
     pub dragging_stop: Option<usize>,
+    /// Whether the active drag actually moved the stop (prevents no-op click commits).
+    pub(crate) dragging_dirty: bool,
 }
 
 impl GradientEditorState {
@@ -58,6 +60,7 @@ impl GradientEditorState {
     pub fn reset_interaction(&mut self) {
         self.selected_stop = None;
         self.dragging_stop = None;
+        self.dragging_dirty = false;
     }
 
     /// Clamps persisted indices safely after external stop-list mutations.
@@ -72,6 +75,7 @@ impl GradientEditorState {
         }
         if self.dragging_stop.is_some_and(|i| i >= len) {
             self.dragging_stop = None;
+            self.dragging_dirty = false;
         }
     }
 }

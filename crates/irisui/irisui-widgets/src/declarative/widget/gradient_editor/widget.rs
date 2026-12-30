@@ -12,7 +12,8 @@ use std::ops::Deref;
 use irisui_core::{CanvasOrigin, Color, Rect, Size, Style, WidgetCursor, WidgetResponse};
 
 use super::super::curve_gradient_common::{
-    linear_rgba_to_display_color, resolve_canvas_rect, sanitize_extent, sanitize_finite,
+    linear_rgba_to_display_color, resolve_canvas_rect, resolve_default_widget_tag, sanitize_extent,
+    sanitize_finite,
 };
 use super::interaction::{
     GradientInteractionParams, process_gradient_interaction, ramp_rect, stop_t_to_x,
@@ -172,43 +173,51 @@ fn draw_gradient_canvas(
     let checker_a = Color::rgba(0.28, 0.28, 0.31, 1.0);
     let checker_b = Color::rgba(0.18, 0.18, 0.21, 1.0);
 
-    // Checkerboard backing visible wherever gradient alpha < 1.0.
-    let cell = 6.0_f32;
-    let cols = (color_rect.width / cell).ceil().max(1.0) as usize;
-    let rows = (color_rect.height / cell).ceil().max(1.0) as usize;
-    for r in 0..rows {
-        let cy = color_rect.y + r as f32 * cell;
-        let ch = (color_rect.y + color_rect.height - cy).min(cell);
-        for c in 0..cols {
-            let cx = color_rect.x + c as f32 * cell;
-            let cw = (color_rect.x + color_rect.width - cx).min(cell);
-            let bg = if (r + c) % 2 == 0 {
-                checker_a
-            } else {
-                checker_b
-            };
-            canvas.fill_rect(Rect::new(cx, cy, cw, ch), bg, 0.0);
+    // Checkerboard backing rendered only when at least one stop carries translucency.
+    if stops.iter().any(|s| s.color[3] < 0.999) {
+        let cell = 6.0_f32;
+        let cols = (color_rect.width / cell).ceil().max(1.0) as usize;
+        let rows = (color_rect.height / cell).ceil().max(1.0) as usize;
+        for r in 0..rows {
+            let cy = color_rect.y + r as f32 * cell;
+            let ch = (color_rect.y + color_rect.height - cy).min(cell);
+            for c in 0..cols {
+                let cx = color_rect.x + c as f32 * cell;
+                let cw = (color_rect.x + color_rect.width - cx).min(cell);
+                let bg = if (r + c) % 2 == 0 {
+                    checker_a
+                } else {
+                    checker_b
+                };
+                canvas.fill_rect(Rect::new(cx, cy, cw, ch), bg, 0.0);
+            }
         }
     }
 
-    // Live gradient ramp strips + optional grayscale alpha bar.
+    // Exact non-overlapping gradient ramp strips + optional grayscale alpha bar.
     let seg_count = segments.max(2);
-    let seg_w = color_rect.width / seg_count as f32;
     let alpha_y = color_rect.y + bar_height;
+    let right_edge = color_rect.x + color_rect.width;
     for i in 0..seg_count {
         let t = (i as f32 + 0.5) / seg_count as f32;
         let sampled = sample_gradient(stops, t);
-        let sx = color_rect.x + i as f32 * seg_w;
+        let x0 = color_rect.x + (i as f32 / seg_count as f32) * color_rect.width;
+        let x1 = if i + 1 == seg_count {
+            right_edge
+        } else {
+            color_rect.x + ((i + 1) as f32 / seg_count as f32) * color_rect.width
+        };
+        let sw = (x1 - x0).max(0.0);
         canvas.fill_rect(
-            Rect::new(sx, color_rect.y, seg_w + 0.4, bar_height),
+            Rect::new(x0, color_rect.y, sw, bar_height),
             linear_rgba_to_display_color(sampled),
             0.0,
         );
         if show_alpha_bar {
             let a = sampled[3].clamp(0.0, 1.0);
             canvas.fill_rect(
-                Rect::new(sx, alpha_y, seg_w + 0.4, ALPHA_STRIP_HEIGHT),
-                Color::rgba(a, a, a, 1.0),
+                Rect::new(x0, alpha_y, sw, ALPHA_STRIP_HEIGHT),
+                Color::rgba(a, a, a, 1.0).to_srgb(),
                 0.0,
             );
         }
@@ -253,7 +262,7 @@ impl<'a> Widget for GradientEditor<'a> {
     type Response = GradientEditorResponse;
 
     fn ui(self, scope: &mut UiScope<'_>) -> GradientEditorResponse {
-        let tag = self.tag.unwrap_or_else(|| scope.tag_for("GradientEditor"));
+        let tag = resolve_default_widget_tag(scope, self.name, self.tag);
         let width = self.width;
         let bar_height = self.bar_height;
         let show_alpha_bar = self.show_alpha_bar;

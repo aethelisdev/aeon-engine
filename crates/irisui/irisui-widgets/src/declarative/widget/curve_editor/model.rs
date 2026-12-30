@@ -163,6 +163,8 @@ pub struct CurveEditorState {
     pub selected_key: Option<usize>,
     /// Keyframe index actively being dragged with pointer capture.
     pub dragging_key: Option<usize>,
+    /// Whether the active drag actually moved the keyframe (prevents no-op click commits).
+    pub(crate) dragging_dirty: bool,
 }
 
 impl CurveEditorState {
@@ -171,6 +173,7 @@ impl CurveEditorState {
     pub fn reset_interaction(&mut self) {
         self.selected_key = None;
         self.dragging_key = None;
+        self.dragging_dirty = false;
     }
 
     /// Clamps persisted indices safely after external key-list mutations.
@@ -185,6 +188,7 @@ impl CurveEditorState {
         }
         if self.dragging_key.is_some_and(|i| i >= len) {
             self.dragging_key = None;
+            self.dragging_dirty = false;
         }
     }
 }
@@ -200,17 +204,19 @@ pub fn sanitize_and_sort_keys(keys: &mut [CurveEditorKey], min_val: f32, max_val
 /// Evaluates a sorted curve slice at normalized coordinate `t` with zero heap allocations.
 ///
 /// Uses cubic Hermite interpolation when either adjacent key carries a non-zero tangent slope,
-/// and linear interpolation otherwise. Returns `max_val` for empty slices and always clamps the
-/// result into `[min_val, max_val]`.
+/// and linear interpolation otherwise. Returns `1.0_f32.clamp(min_val, max_val)` for empty slices
+/// to align with runtime width curves (`1.0` default) while keeping values inside the plot range.
+/// Hermite overshoot is clamped to `[min_val, max_val]` for bounded UI plotting.
 #[must_use]
 pub fn sample_curve(keys: &[CurveEditorKey], t: f32, min_val: f32, max_val: f32) -> f32 {
     let (lo, hi) = sanitize_range(min_val, max_val);
     let clamped_t = sanitize_unit(t, 0.0);
+    let empty_default = 1.0_f32.clamp(lo, hi);
     let Some(first) = keys.first() else {
-        return hi;
+        return empty_default;
     };
     let Some(last) = keys.last() else {
-        return hi;
+        return empty_default;
     };
     let first_s = first.sanitized(lo, hi);
     let last_s = last.sanitized(lo, hi);

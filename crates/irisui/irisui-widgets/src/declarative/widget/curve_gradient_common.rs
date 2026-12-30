@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Shared finite-value clamping, pointer-state resolution, and sort-index tracking helpers
-//! for [`super::curve_editor`] and [`super::gradient_editor`].
+//! Shared finite-value clamping, pointer-state resolution, sRGB conversion, and zero-allocation
+//! sort-index tracking helpers for [`super::curve_editor`] and [`super::gradient_editor`].
 
 use std::cmp::Ordering;
 
-use irisui_core::{Point, Rect, Size, WidgetId, WidgetResponse};
+use irisui_core::{Color, MouseButton, Point, Rect, Size, WidgetId, WidgetResponse};
 
 use crate::declarative::scope::core::UiScope;
+use crate::declarative::types::combine_seeds;
 
 /// Replaces non-finite floats with `fallback`.
 #[inline]
@@ -53,14 +54,32 @@ pub(crate) fn sanitize_range(min_val: f32, max_val: f32) -> (f32, f32) {
 #[inline]
 #[must_use]
 pub(crate) fn sanitize_extent(value: f32, min_extent: f32, fallback: f32) -> f32 {
-    let v = sanitize_finite(value, fallback);
-    v.max(min_extent)
+    sanitize_finite(value, fallback).max(min_extent)
 }
 
-/// Sorts `items` deterministically using `cmp` while returning the post-sort index of `tracked`.
+/// Resolves a deterministic widget root tag, avoiding collisions between multiple untagged
+/// sibling editors inside the same [`UiScope`].
+///
+/// Explicit `.tag(...)` always wins for stable retention across sibling reordering. When omitted,
+/// hashes `name` combined with the parent container's current child count so two untagged editors
+/// in the same scope never overwrite each other's `tag_rects` or preset buttons.
+#[inline]
+pub(crate) fn resolve_default_widget_tag(
+    scope: &UiScope<'_>,
+    name: &str,
+    explicit_tag: Option<u64>,
+) -> u64 {
+    explicit_tag.unwrap_or_else(|| {
+        let sibling_index = scope.tree.get(scope.parent).map_or(0, |n| n.children.len());
+        combine_seeds(scope.tag_for(name), sibling_index as u64)
+    })
+}
+
+/// Stably sorts `items` in-place via insertion sort with zero heap allocations while returning the
+/// post-sort index of `tracked`.
 ///
 /// Prevents dragging or selection handles from jumping onto a neighbor when a keyframe or stop is
-/// dragged past another entry.
+/// dragged past another entry. Linear in the common nearly-sorted drag case.
 pub(crate) fn sort_and_track_index<T, F>(
     items: &mut [T],
     tracked: Option<usize>,
@@ -73,35 +92,29 @@ where
     if len == 0 {
         return None;
     }
-    if let Some(target) = tracked.filter(|&i| i < len) {
-        let mut order: Vec<usize> = (0..len).collect();
-        order.sort_by(|&a, &b| cmp(&items[a], &items[b]).then_with(|| a.cmp(&b)));
-        let new_pos = order.iter().position(|&orig| orig == target);
-        // Apply permutation in-place via swaps to avoid cloning `T`.
-        let mut current: Vec<usize> = (0..len).collect();
-        let mut inv: Vec<usize> = (0..len).collect();
-        for dst in 0..len {
-            let wanted = order[dst];
-            let src = inv[wanted];
-            if src != dst {
-                items.swap(dst, src);
-                let displaced = current[dst];
-                current.swap(dst, src);
-                inv[wanted] = dst;
-                inv[displaced] = src;
+    let mut pos = tracked.filter(|&i| i < len);
+    for i in 1..len {
+        let mut j = i;
+        while j > 0 && cmp(&items[j], &items[j - 1]).is_lt() {
+            items.swap(j, j - 1);
+            if let Some(t) = pos {
+                if t == j {
+                    pos = Some(j - 1);
+                } else if t == j - 1 {
+                    pos = Some(j);
+                }
             }
+            j -= 1;
         }
-        new_pos
-    } else {
-        items.sort_by(cmp);
-        None
     }
+    pos
 }
 
 /// Resolves the best available screen-space rectangle for an interactive canvas widget.
 ///
 /// Prefers the retained `tag_rect`, then a non-empty `computed_rect`, and falls back to the
-/// parent scope's screen origin combined with `fallback_size` on first-frame or headless test passes.
+/// parent scope's screen origin combined with `fallback_size` before layout runs. Note that the
+/// pre-layout fallback does not account for uncomputed sibling offsets.
 pub(crate) fn resolve_canvas_rect(
     scope: &UiScope<'_>,
     node_id: WidgetId,
@@ -130,7 +143,8 @@ pub(crate) fn resolve_canvas_rect(
         })
 }
 
-/// Returns `true` while the pointer is actively dragging, pressing, or capturing `node_id`/`tag`.
+/// Returns `true` only while the primary (left) pointer button is actively dragging or pressing
+/// `node_id`/`tag`. Secondary and middle button holds never initiate drag edits.
 #[inline]
 pub(crate) fn is_widget_drag_active(
     scope: &UiScope<'_>,
@@ -139,10 +153,16 @@ pub(crate) fn is_widget_drag_active(
     tag: u64,
 ) -> bool {
     let es = &scope.tree.event_state;
-    resp.dragged()
-        || scope.is_pressed(node_id)
-        || es.pointer_capture == Some(node_id)
-        || (tag != 0 && es.pointer_capture_tag == Some(tag))
+    if matches!(
+        es.pressed_button,
+        Some(MouseButton::Right | MouseButton::Middle)
+    ) {
+        return false;
+    }
+    let captured =
+        es.pointer_capture == Some(node_id) || (tag != 0 && es.pointer_capture_tag == Some(tag));
+    let left_pressed = scope.is_pressed(node_id) && es.pressed_button == Some(MouseButton::Left);
+    resp.dragged() || captured || left_pressed
 }
 
 /// Returns `true` if a drag gesture bound to `node_id` or `tag` ended during this frame.
@@ -159,24 +179,40 @@ pub(crate) fn is_widget_drag_released(
         || (tag != 0 && es.frame_drag_released_tag == Some(tag))
 }
 
-/// Resolves the most relevant pointer screen coordinate for the active frame interaction.
+/// Resolves the most relevant finite pointer screen coordinate for the active frame interaction.
+///
+/// Prefers live `last_pointer_pos` over stale `frame_clicked_pos` while a press or pointer capture
+/// is active so dragging never snaps back to the initial click coordinate.
 #[inline]
 pub(crate) fn resolve_pointer_pos(scope: &UiScope<'_>, resp: &WidgetResponse) -> Option<Point> {
     let es = &scope.tree.event_state;
-    resp.pointer_pos
-        .or(es.last_pointer_pos)
-        .or(es.frame_clicked_pos)
-        .filter(|p| p.x.is_finite() && p.y.is_finite())
+    let preferred =
+        if es.pointer_capture.is_some() || es.pointer_capture_tag.is_some() || es.pressed.is_some()
+        {
+            es.last_pointer_pos
+                .or(resp.pointer_pos)
+                .or(es.frame_clicked_pos)
+        } else {
+            resp.pointer_pos
+                .or(es.last_pointer_pos)
+                .or(es.frame_clicked_pos)
+        };
+    preferred.filter(|p| p.x.is_finite() && p.y.is_finite())
 }
 
-/// Clamps linear RGB values into `[0.0, 1.0]` for LDR UI swatch display without mutating source HDR data.
+/// Clamps linear RGB values into `[0.0, 1.0]` and encodes them as sRGB for `irisui-wgpu` display.
+///
+/// `QuadInstance::from_style` decodes `Color` values from sRGB back to linear space during GPU
+/// upload; skipping `.to_srgb()` would apply double-gamma darkening to linear gradient stops.
+/// Alpha remains linear.
 #[inline]
 #[must_use]
-pub(crate) fn linear_rgba_to_display_color(rgba: [f32; 4]) -> irisui_core::Color {
-    irisui_core::Color::rgba(
+pub(crate) fn linear_rgba_to_display_color(rgba: [f32; 4]) -> Color {
+    Color::rgba(
         sanitize_unit(rgba[0], 1.0),
         sanitize_unit(rgba[1], 1.0),
         sanitize_unit(rgba[2], 1.0),
         sanitize_unit(rgba[3], 1.0),
     )
+    .to_srgb()
 }

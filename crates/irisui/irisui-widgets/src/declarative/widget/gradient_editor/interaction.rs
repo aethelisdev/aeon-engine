@@ -48,7 +48,8 @@ pub fn x_to_stop_t(x: f32, bar: Rect) -> f32 {
     }
 }
 
-/// Returns the index of the nearest stop handle within `hit_radius` horizontal pixels of `pos`.
+/// Returns the index of the nearest stop handle within `hit_radius` horizontal pixels of `pos`
+/// and inside the vertical bounds of `bar` expanded by `hit_radius` (when `bar.height > 0.0`).
 #[must_use]
 pub fn hit_test_stop(
     stops: &[GradientEditorStop],
@@ -60,6 +61,9 @@ pub fn hit_test_stop(
         return None;
     }
     let radius = sanitize_finite(hit_radius, 9.0).max(1.0);
+    if bar.height > 0.0 && (pos.y < bar.y - radius || pos.y > bar.y + bar.height + radius) {
+        return None;
+    }
     let mut best: Option<(usize, f32)> = None;
     for (idx, stop) in stops.iter().enumerate() {
         let dx = (pos.x - stop_t_to_x(stop.t, bar)).abs();
@@ -89,7 +93,8 @@ pub(crate) struct GradientInteractionOutcome {
 /// Handles click-to-select/add, drag-to-reposition, secondary-click delete, and release commit.
 ///
 /// Clicking directly over an existing stop selects it; clicking an empty position on the strip
-/// inserts a new stop initialized to the live sampled RGBA color at that position.
+/// inserts a new stop initialized to the live sampled RGBA color at that position. Double-clicks
+/// are intentionally treated as normal primary clicks (first click adds/selects, second selects).
 pub(crate) fn process_gradient_interaction(
     scope: &UiScope<'_>,
     resp: &WidgetResponse,
@@ -110,6 +115,7 @@ pub(crate) fn process_gradient_interaction(
         stops.remove(idx);
         state.selected_stop = None;
         state.dragging_stop = None;
+        state.dragging_dirty = false;
         outcome.changed = true;
         outcome.committed = true;
         return outcome;
@@ -130,41 +136,54 @@ pub(crate) fn process_gradient_interaction(
                 sort_and_track_index(stops, Some(inserted_idx), |a, b| a.t.total_cmp(&b.t));
             state.selected_stop = tracked;
             state.dragging_stop = None;
+            state.dragging_dirty = false;
             outcome.changed = true;
             outcome.committed = true;
         }
     }
 
-    // 3. Active drag moves the captured stop horizontally while keeping its identity across resorts.
+    // 3. Active left-button drag moves the captured stop horizontally across resorts.
     let active = is_widget_drag_active(scope, resp, params.widget_id, params.widget_tag);
-    if active && let Some(pos) = pointer {
-        if state.dragging_stop.is_none() {
-            let hit = hit_test_stop(stops, pos, bar, params.hit_radius);
-            state.dragging_stop = hit;
-            if hit.is_some() {
-                state.selected_stop = hit;
+    if active {
+        if let Some(pos) = pointer {
+            if state.dragging_stop.is_none() {
+                let hit = hit_test_stop(stops, pos, bar, params.hit_radius);
+                state.dragging_stop = hit;
+                state.dragging_dirty = false;
+                if hit.is_some() {
+                    state.selected_stop = hit;
+                }
+            }
+            if let Some(drag_idx) = state.dragging_stop.filter(|&i| i < stops.len()) {
+                let nt = x_to_stop_t(pos.x, bar);
+                let old = stops[drag_idx];
+                if (old.t - nt).abs() > 1e-4 {
+                    stops[drag_idx] = GradientEditorStop::new(nt, old.color).sanitized();
+                    let new_idx =
+                        sort_and_track_index(stops, Some(drag_idx), |a, b| a.t.total_cmp(&b.t));
+                    state.dragging_stop = new_idx;
+                    state.selected_stop = new_idx;
+                    state.dragging_dirty = true;
+                    outcome.changed = true;
+                }
             }
         }
-        if let Some(drag_idx) = state.dragging_stop.filter(|&i| i < stops.len()) {
-            let nt = x_to_stop_t(pos.x, bar);
-            let old = stops[drag_idx];
-            if (old.t - nt).abs() > 1e-4 {
-                stops[drag_idx] = GradientEditorStop::new(nt, old.color).sanitized();
-                let new_idx =
-                    sort_and_track_index(stops, Some(drag_idx), |a, b| a.t.total_cmp(&b.t));
-                state.dragging_stop = new_idx;
-                state.selected_stop = new_idx;
-                outcome.changed = true;
+        if is_widget_drag_released(scope, resp, params.widget_id, params.widget_tag) {
+            if state.dragging_dirty {
+                outcome.committed = true;
             }
+            state.dragging_stop = None;
+            state.dragging_dirty = false;
         }
-    }
-
-    // 4. Drag release commits the gesture and clears active drag tracking.
-    if is_widget_drag_released(scope, resp, params.widget_id, params.widget_tag) {
-        if state.dragging_stop.is_some() {
+    } else if state.dragging_stop.is_some()
+        || is_widget_drag_released(scope, resp, params.widget_id, params.widget_tag)
+    {
+        // Clear stuck drag state on plain click release, outside release, or missed release event.
+        if state.dragging_dirty {
             outcome.committed = true;
         }
         state.dragging_stop = None;
+        state.dragging_dirty = false;
     }
 
     outcome

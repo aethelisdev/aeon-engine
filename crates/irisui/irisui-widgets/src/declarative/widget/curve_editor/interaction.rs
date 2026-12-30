@@ -140,12 +140,14 @@ pub(crate) fn process_curve_interaction(
         keys.remove(idx);
         state.selected_key = None;
         state.dragging_key = None;
+        state.dragging_dirty = false;
         outcome.changed = true;
         outcome.committed = true;
         return outcome;
     }
 
     // 2. Double-click inserts a new key at the pointer's `(t, value)` position.
+    //    On Hermite curves, initialize tangents from a central finite difference to prevent kinks.
     if resp.double_clicked()
         && let Some(pos) = pointer
     {
@@ -164,11 +166,31 @@ pub(crate) fn process_curve_interaction(
         } else {
             nv
         };
-        keys.push(CurveEditorKey::new(nt, new_val).sanitized(params.min_val, params.max_val));
+        let has_hermite = keys
+            .iter()
+            .any(|k| k.in_tangent.abs() > 1e-5 || k.out_tangent.abs() > 1e-5);
+        let new_key = if has_hermite && keys.len() >= 2 {
+            let eps = 0.01_f32;
+            let t0 = (nt - eps).max(0.0);
+            let t1 = (nt + eps).min(1.0);
+            let dt = t1 - t0;
+            let slope = if dt > 1e-5 {
+                (sample_curve(keys, t1, params.min_val, params.max_val)
+                    - sample_curve(keys, t0, params.min_val, params.max_val))
+                    / dt
+            } else {
+                0.0
+            };
+            CurveEditorKey::with_tangents(nt, new_val, slope, slope)
+        } else {
+            CurveEditorKey::new(nt, new_val)
+        };
+        keys.push(new_key.sanitized(params.min_val, params.max_val));
         let inserted_idx = keys.len() - 1;
         let tracked = sort_and_track_index(keys, Some(inserted_idx), |a, b| a.t.total_cmp(&b.t));
         state.selected_key = tracked;
         state.dragging_key = None;
+        state.dragging_dirty = false;
         outcome.changed = true;
         outcome.committed = true;
         return outcome;
@@ -188,49 +210,62 @@ pub(crate) fn process_curve_interaction(
         );
     }
 
-    // 4. Active drag moves the captured key (auto-acquiring the nearest key on drag start).
+    // 4. Active left-button drag moves the captured key (auto-acquiring the nearest key on start).
     let active = is_widget_drag_active(scope, resp, params.canvas_id, params.canvas_tag);
-    if active && let Some(pos) = pointer {
-        if state.dragging_key.is_none() {
-            let hit = hit_test_key(
-                keys,
-                pos,
-                plot,
-                params.min_val,
-                params.max_val,
-                params.hit_radius,
-            );
-            state.dragging_key = hit;
-            if hit.is_some() {
-                state.selected_key = hit;
-            }
-        }
-        if let Some(drag_idx) = state.dragging_key.filter(|&i| i < keys.len()) {
-            let (nt, nv) = canvas_to_key(pos, plot, params.min_val, params.max_val);
-            let old = keys[drag_idx];
-            if (old.t - nt).abs() > 1e-4 || (old.value - nv).abs() > 1e-4 {
-                keys[drag_idx] = CurveEditorKey {
-                    t: nt,
-                    value: nv,
-                    in_tangent: old.in_tangent,
-                    out_tangent: old.out_tangent,
+    if active {
+        if let Some(pos) = pointer {
+            if state.dragging_key.is_none() {
+                let hit = hit_test_key(
+                    keys,
+                    pos,
+                    plot,
+                    params.min_val,
+                    params.max_val,
+                    params.hit_radius,
+                );
+                state.dragging_key = hit;
+                state.dragging_dirty = false;
+                if hit.is_some() {
+                    state.selected_key = hit;
                 }
-                .sanitized(params.min_val, params.max_val);
-                let new_idx =
-                    sort_and_track_index(keys, Some(drag_idx), |a, b| a.t.total_cmp(&b.t));
-                state.dragging_key = new_idx;
-                state.selected_key = new_idx;
-                outcome.changed = true;
+            }
+            if let Some(drag_idx) = state.dragging_key.filter(|&i| i < keys.len()) {
+                let (nt, nv) = canvas_to_key(pos, plot, params.min_val, params.max_val);
+                let old = keys[drag_idx];
+                if (old.t - nt).abs() > 1e-4 || (old.value - nv).abs() > 1e-4 {
+                    keys[drag_idx] = CurveEditorKey {
+                        t: nt,
+                        value: nv,
+                        in_tangent: old.in_tangent,
+                        out_tangent: old.out_tangent,
+                    }
+                    .sanitized(params.min_val, params.max_val);
+                    let new_idx =
+                        sort_and_track_index(keys, Some(drag_idx), |a, b| a.t.total_cmp(&b.t));
+                    state.dragging_key = new_idx;
+                    state.selected_key = new_idx;
+                    state.dragging_dirty = true;
+                    outcome.changed = true;
+                }
             }
         }
-    }
-
-    // 5. Drag release commits the gesture and clears active drag tracking.
-    if is_widget_drag_released(scope, resp, params.canvas_id, params.canvas_tag) {
-        if state.dragging_key.is_some() {
+        if is_widget_drag_released(scope, resp, params.canvas_id, params.canvas_tag) {
+            if state.dragging_dirty {
+                outcome.committed = true;
+            }
+            state.dragging_key = None;
+            state.dragging_dirty = false;
+        }
+    } else if state.dragging_key.is_some()
+        || is_widget_drag_released(scope, resp, params.canvas_id, params.canvas_tag)
+    {
+        // Always release stuck drags when pointer is no longer active (plain click, lost release,
+        // or pointer move clearing `frame_drag_released_*` in the same frame).
+        if state.dragging_dirty {
             outcome.committed = true;
         }
         state.dragging_key = None;
+        state.dragging_dirty = false;
     }
 
     outcome
