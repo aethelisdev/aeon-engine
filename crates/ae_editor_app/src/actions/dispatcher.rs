@@ -391,6 +391,16 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
             log::info!(
                 "🧹 Asset GC swept {removed_models} unused model(s) and {removed_textures} texture(s)."
             );
+            engine.ui.set_status_message(
+                if removed_models == 0 && removed_textures == 0 {
+                    "No unused VRAM assets found".to_string()
+                } else {
+                    format!(
+                        "Cleaned {removed_models} unused model(s), {removed_textures} texture(s)"
+                    )
+                },
+                irisui::prelude::Color::rgb(0.35, 0.85, 0.65),
+            );
             (false, true)
         }
 

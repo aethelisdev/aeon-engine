@@ -19,8 +19,10 @@ impl RenderState {
         assets: &mut crate::asset::AssetManager,
         data: ParsedModelData,
     ) -> (crate::asset::AssetHandle, [f32; 3], [f32; 3]) {
-        // If it was loaded while we were parsing
-        if let Some(&id) = assets.model_path_map.get(&data.canonical_path) {
+        // If it was loaded while we were parsing (and has not been evicted)
+        if let Some(&id) = assets.model_path_map.get(&data.canonical_path)
+            && assets.models.get(id).is_some()
+        {
             return (id, data.min, data.max);
         }
 

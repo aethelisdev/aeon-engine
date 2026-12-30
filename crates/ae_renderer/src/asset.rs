@@ -243,21 +243,80 @@ impl AssetManager {
         (models_bytes, textures_bytes)
     }
 
-    /// Scans the ECS [`ae_ecs::World`] for all active `ModelId` and `SpriteId` components,
-    /// and unloads any loaded models and textures that are no longer referenced.
+    /// Sweeps unreferenced models and textures, prunes stale path/ref-count lookup entries,
+    /// and preserves embedded/default textures referenced by surviving [`crate::render::ModelAsset`] entries.
     ///
-    /// This sweeps both `models` and `textures` storages, automatically releasing their
-    /// CPU memory and GPU/VRAM resources, and cleans up the path-to-handle lookup maps.
+    /// This is the single authoritative eviction entrypoint ensuring path-deduplication maps never
+    /// retain dangling handles that would break subsequent re-imports of the same file.
+    ///
+    /// Returns `(removed_models, removed_textures)`.
+    pub fn sweep_unused(
+        &mut self,
+        used_models: &std::collections::HashSet<AssetHandle>,
+        used_textures: &mut std::collections::HashSet<AssetHandle>,
+    ) -> (usize, usize) {
+        let unused_models: Vec<_> = self
+            .models
+            .iter()
+            .map(|(handle, _)| handle)
+            .filter(|h| !used_models.contains(h))
+            .collect();
+        let removed_models = unused_models.len();
+        for handle in unused_models {
+            self.models.remove(handle);
+        }
+        self.model_ref_counts
+            .retain(|&h, _| self.models.get(h).is_some());
+        self.model_path_map
+            .retain(|_, &mut h| self.models.get(h).is_some());
+
+        // Keep textures owned by surviving models alive even when not directly attached to entities.
+        for (_, model) in self.models.iter() {
+            if let Some(tex) = model.default_texture {
+                used_textures.insert(tex);
+            }
+            for &tex in &model.embedded_textures {
+                used_textures.insert(tex);
+            }
+        }
+
+        let unused_textures: Vec<_> = self
+            .textures
+            .iter()
+            .map(|(handle, _)| handle)
+            .filter(|h| !used_textures.contains(h))
+            .collect();
+        let removed_textures = unused_textures.len();
+        for handle in unused_textures {
+            self.textures.remove(handle);
+        }
+        self.texture_ref_counts
+            .retain(|&h, _| self.textures.get(h).is_some());
+        self.texture_path_map
+            .retain(|_, &mut h| self.textures.get(h).is_some());
+
+        (removed_models, removed_textures)
+    }
+
+    /// Scans the ECS [`ae_ecs::World`] for all active asset component references and delegates
+    /// eviction and lookup-map pruning to [`Self::sweep_unused`].
     pub fn unload_unused_assets(&mut self, world: &ae_ecs::World) {
         use std::collections::HashSet;
 
-        // Collect all referenced model handles in the active ECS entities.
         let mut referenced_models = HashSet::new();
         for model_id in world.query::<&ae_plugin_api::ModelId>().iter() {
             referenced_models.insert(model_id.0);
         }
+        for lod in world.query::<&ae_plugin_api::LodGroup>().iter() {
+            referenced_models.insert(lod.lod_0);
+            if let Some(h) = lod.lod_1 {
+                referenced_models.insert(h);
+            }
+            if let Some(h) = lod.lod_2 {
+                referenced_models.insert(h);
+            }
+        }
 
-        // Collect all referenced texture handles in the active ECS entities.
         let mut referenced_textures = HashSet::new();
         for sprite_id in world.query::<&ae_plugin_api::SpriteId>().iter() {
             referenced_textures.insert(sprite_id.0);
@@ -267,43 +326,14 @@ impl AssetManager {
                 referenced_textures.insert(tex);
             }
         }
-        for sr in world.query::<&ae_plugin_api::SpriteRenderer>().iter() {
-            if let Some(tex) = sr.texture {
+        for mat in world.query::<&ae_plugin_api::PbrMaterial>().iter() {
+            for tex in mat.texture_slots().into_iter().flatten() {
                 referenced_textures.insert(tex);
             }
         }
 
-        // --- SWEEP MODELS ---
-        let mut models_to_remove = Vec::new();
-        for (handle, _) in self.models.iter() {
-            if !referenced_models.contains(&handle) {
-                models_to_remove.push(handle);
-            }
-        }
-        let removed_models_count = models_to_remove.len();
-        for handle in models_to_remove {
-            self.models.remove(handle);
-        }
-
-        // Clean up model path map: retain only paths whose handles are still in `models`
-        self.model_path_map
-            .retain(|_, &mut handle| self.models.get(handle).is_some());
-
-        // --- SWEEP TEXTURES ---
-        let mut textures_to_remove = Vec::new();
-        for (handle, _) in self.textures.iter() {
-            if !referenced_textures.contains(&handle) {
-                textures_to_remove.push(handle);
-            }
-        }
-        let removed_textures_count = textures_to_remove.len();
-        for handle in textures_to_remove {
-            self.textures.remove(handle);
-        }
-
-        // Clean up texture path map: retain only paths whose handles are still in `textures`
-        self.texture_path_map
-            .retain(|_, &mut handle| self.textures.get(handle).is_some());
+        let (removed_models_count, removed_textures_count) =
+            self.sweep_unused(&referenced_models, &mut referenced_textures);
 
         log::info!(
             "[Asset GC] Swept unused assets. Unloaded {} models and {} textures.",

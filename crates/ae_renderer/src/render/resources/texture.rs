@@ -64,7 +64,11 @@ impl RenderState {
                 return crate::asset::AssetHandle::default();
             }
         };
-        let is_loaded = assets.texture_path_map.get(&canonical_path).copied();
+        let is_loaded = assets
+            .texture_path_map
+            .get(&canonical_path)
+            .copied()
+            .filter(|&id| assets.textures.get(id).is_some());
         if let Some(id) = is_loaded {
             if let Ok(cpu_data) = ae_texture::parse_texture_file(path, color_space) {
                 self.reload_cpu_texture_data(assets, &canonical_path, cpu_data);

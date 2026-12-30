@@ -601,7 +601,8 @@ pub fn spawn_phase1_sandbox(world: &mut World) -> Entity {
 }
 
 /// Collects all referenced model and texture [`AssetHandle`] sets across live [`ModelId`],
-/// [`SpriteId`], and [`LodGroup`] components in `world`.
+/// [`SpriteId`], [`ae_2d::components::SpriteRenderer`], [`ae_plugin_api::PbrMaterial`],
+/// and [`LodGroup`] components in `world`.
 #[must_use]
 pub fn collect_used_asset_handles(
     world: &World,
@@ -626,6 +627,14 @@ pub fn collect_used_asset_handles(
             used_textures.insert(tex);
         }
     }
+    for (_ent, mat) in world
+        .query::<(Entity, &ae_plugin_api::PbrMaterial)>()
+        .iter()
+    {
+        for tex in mat.texture_slots().into_iter().flatten() {
+            used_textures.insert(tex);
+        }
+    }
     for (_ent, lod) in world.query::<(Entity, &LodGroup)>().iter() {
         used_models.insert(lod.lod_0);
         if let Some(h) = lod.lod_1 {
@@ -640,38 +649,16 @@ pub fn collect_used_asset_handles(
 }
 
 /// Sweeps [`AssetManager`] slots and removes models and textures that are no longer referenced
-/// by any live [`ModelId`], [`SpriteId`], or [`LodGroup`] component in `world`.
+/// by any live component in `world`, delegating storage/path-map/ref-count cleanup to
+/// [`AssetManager::sweep_unused`].
 ///
 /// Returns `(removed_models, removed_textures)`.
 pub fn garbage_collect_unused_assets(
     world: &World,
     asset_manager: &mut AssetManager,
 ) -> (usize, usize) {
-    let (used_models, used_textures) = collect_used_asset_handles(world);
-
-    let unused_models: Vec<_> = asset_manager
-        .models
-        .iter()
-        .map(|(handle, _)| handle)
-        .filter(|h| !used_models.contains(h))
-        .collect();
-    let removed_models = unused_models.len();
-    for handle in unused_models {
-        asset_manager.models.remove(handle);
-    }
-
-    let unused_textures: Vec<_> = asset_manager
-        .textures
-        .iter()
-        .map(|(handle, _)| handle)
-        .filter(|h| !used_textures.contains(h))
-        .collect();
-    let removed_textures = unused_textures.len();
-    for handle in unused_textures {
-        asset_manager.textures.remove(handle);
-    }
-
-    (removed_models, removed_textures)
+    let (used_models, mut used_textures) = collect_used_asset_handles(world);
+    asset_manager.sweep_unused(&used_models, &mut used_textures)
 }
 
 #[cfg(test)]

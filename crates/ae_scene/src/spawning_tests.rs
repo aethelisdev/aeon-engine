@@ -82,6 +82,74 @@ fn test_resolve_unique_entity_name_deduplicates_and_handles_empty_base() {
 }
 
 #[test]
+fn test_collect_used_asset_handles_preserves_pbr_material_slots() {
+    let mut handle_pool = AssetStorage::<()>::new();
+    let tex_albedo = handle_pool.insert(());
+    let tex_normal = handle_pool.insert(());
+    let tex_mr = handle_pool.insert(());
+    let tex_ao = handle_pool.insert(());
+    let tex_emissive = handle_pool.insert(());
+    let tex_detail_albedo = handle_pool.insert(());
+    let tex_detail_normal = handle_pool.insert(());
+
+    let mut world = World::new();
+    world.spawn((ae_plugin_api::PbrMaterial {
+        albedo_texture: Some(tex_albedo),
+        normal_texture: Some(tex_normal),
+        metallic_roughness_texture: Some(tex_mr),
+        ao_texture: Some(tex_ao),
+        emissive_texture: Some(tex_emissive),
+        detail_albedo_texture: Some(tex_detail_albedo),
+        detail_normal_texture: Some(tex_detail_normal),
+        ..Default::default()
+    },));
+
+    let (_used_models, used_textures) = collect_used_asset_handles(&world);
+    for tex in [
+        tex_albedo,
+        tex_normal,
+        tex_mr,
+        tex_ao,
+        tex_emissive,
+        tex_detail_albedo,
+        tex_detail_normal,
+    ] {
+        assert!(
+            used_textures.contains(&tex),
+            "Active PbrMaterial texture handle must be retained by GC"
+        );
+    }
+    assert_eq!(used_textures.len(), 7);
+}
+
+#[test]
+fn test_garbage_collect_prunes_stale_path_maps() {
+    let mut pool = AssetStorage::<()>::new();
+    let dead_model = pool.insert(());
+    let dead_tex = pool.insert(());
+
+    let mut manager = AssetManager::new();
+    manager
+        .model_path_map
+        .insert(std::path::PathBuf::from("assets/dead.glb"), dead_model);
+    manager
+        .texture_path_map
+        .insert(std::path::PathBuf::from("assets/dead.png"), dead_tex);
+
+    let world = World::new();
+    let _ = garbage_collect_unused_assets(&world, &mut manager);
+
+    assert!(
+        manager.model_path_map.is_empty(),
+        "GC must remove stale model_path_map entries pointing to missing handles"
+    );
+    assert!(
+        manager.texture_path_map.is_empty(),
+        "GC must remove stale texture_path_map entries pointing to missing handles"
+    );
+}
+
+#[test]
 fn test_spawn_sprite_entity_attaches_sprite_id_and_sprite_renderer() {
     let mut textures = AssetStorage::<()>::new();
     let tex = textures.insert(());
