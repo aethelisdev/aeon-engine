@@ -10,7 +10,7 @@
 
 use irisui::prelude::*;
 
-use crate::icons::ICON_WORLD;
+use crate::icons::ICON_AEON_LOGO;
 use crate::ui::types::{LauncherAction, LauncherUiState};
 
 /// Fixed height of the custom frameless title bar in logical pixels.
@@ -84,7 +84,7 @@ fn render_title_bar_identity(scope: &mut UiScope<'_>) {
             .gap(8.0)
             .padding_insets(Insets::new(0.0, 0.0, 0.0, 12.0)),
         |id| {
-            id.icon_named("TitleBarLogo", ICON_WORLD, Color::hex("#00e5ff"), 14.0);
+            id.icon_named("TitleBarLogo", ICON_AEON_LOGO, Color::WHITE, 16.0);
             id.label_styled_passive(
                 "TitleBarText",
                 "Aeon Engine Hub",
@@ -225,6 +225,12 @@ mod tests {
         assert_eq!(
             build_title_bar(&mut UiScope::new(&mut tree, root), &state),
             None
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.name.as_deref() == Some("TitleBarLogo")
+                    && n.texture_uv == Some(ICON_AEON_LOGO)
+                    && n.texture_tint == Some(Color::WHITE))
         );
         assert!(
             tree.iter()

@@ -8,7 +8,7 @@
 
 use irisui::prelude::*;
 
-use crate::icons::{ICON_FOLDER, ICON_PLUS, ICON_WIREFRAME, ICON_WORLD};
+use crate::icons::{ICON_AEON_LOGO, ICON_FOLDER, ICON_PLUS};
 use crate::ui::builder::LAUNCHER_SIDEBAR_WIDTH;
 use crate::ui::components::{NavItemConfig, NavItemExt};
 use crate::ui::types::{LauncherAction, LauncherTab, LauncherUiState};
@@ -50,7 +50,7 @@ pub fn build_sidebar(scope: &mut UiScope<'_>, state: &LauncherUiState) -> Option
     eval_sidebar_action(scope)
 }
 
-/// Renders the sidebar header badge containing the world icon and product title.
+/// Renders the sidebar header badge containing the Aeon logo and product title.
 fn render_sidebar_header(scope: &mut UiScope<'_>) {
     scope.container_named(
         "SidebarHeader",
@@ -60,7 +60,7 @@ fn render_sidebar_header(scope: &mut UiScope<'_>) {
             .gap(10.0)
             .padding_insets(Insets::new(0.0, 4.0, 6.0, 4.0)),
         |header| {
-            header.icon_named("SidebarLogoIcon", ICON_WORLD, Color::hex("#00e5ff"), 20.0);
+            header.icon_named("SidebarLogoIcon", ICON_AEON_LOGO, Color::WHITE, 20.0);
             header.label_styled_passive(
                 "SidebarTitle",
                 "AEON HUB",
@@ -112,7 +112,7 @@ pub fn eval_sidebar_action(scope: &mut UiScope<'_>) -> Option<LauncherAction> {
         })
 }
 
-/// Renders the engine version and wireframe icon footer at the bottom of the rail.
+/// Renders the engine version and Aeon logo footer at the bottom of the rail.
 fn render_sidebar_footer(scope: &mut UiScope<'_>) {
     scope.container_named(
         "SidebarFooter",
@@ -122,12 +122,7 @@ fn render_sidebar_footer(scope: &mut UiScope<'_>) {
             .gap(8.0)
             .padding_insets(Insets::new(0.0, 4.0, 0.0, 4.0)),
         |footer| {
-            footer.icon_named(
-                "SidebarVersionIcon",
-                ICON_WIREFRAME,
-                Color::hex("#8a92a6"),
-                14.0,
-            );
+            footer.icon_named("SidebarVersionIcon", ICON_AEON_LOGO, Color::WHITE, 16.0);
             footer.label_styled_passive(
                 "SidebarVersionText",
                 concat!("Aeon Core v", env!("CARGO_PKG_VERSION")),
@@ -179,6 +174,20 @@ mod tests {
         assert!(has_recent_btn, "NavRecentProjects button must exist");
         assert!(has_new_btn, "NavNewProject button must exist");
         assert!(has_footer, "SidebarFooter must exist");
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.name.as_deref() == Some("SidebarLogoIcon")
+                    && n.texture_uv == Some(ICON_AEON_LOGO)
+                    && n.texture_tint == Some(Color::WHITE)),
+            "SidebarLogoIcon must use ICON_AEON_LOGO with original colors (Color::WHITE)"
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.name.as_deref() == Some("SidebarVersionIcon")
+                    && n.texture_uv == Some(ICON_AEON_LOGO)
+                    && n.texture_tint == Some(Color::WHITE)),
+            "SidebarVersionIcon must use ICON_AEON_LOGO with original colors (Color::WHITE)"
+        );
     }
 
     #[test]
