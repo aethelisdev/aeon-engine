@@ -17,7 +17,9 @@ pub mod vertex;
 #[cfg(test)]
 mod tests;
 
-pub use bake::{BakedLineMesh, bake_to_model_data, bake_to_polyline_collider_2d};
+pub use bake::{
+    BakedLineMesh, bake_to_model_data, bake_to_model_data_in_space, bake_to_polyline_collider_2d,
+};
 pub use frame::{
     RibbonFrameInput, RibbonFrameOutputs, build_ribbon_frames, redistribute_closed_loop_twist,
 };

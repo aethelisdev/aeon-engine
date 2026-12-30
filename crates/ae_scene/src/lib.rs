@@ -27,7 +27,8 @@ pub use autosave::{
 pub use baked_line::{
     BAKED_LINES_DIR, BakeLineModelRequest, bake_line_to_collider_2d_component,
     bake_line_to_model_persistent, baked_line_relative_path, baked_line_to_cooked_mesh,
-    baked_line_to_parsed_model, save_baked_line_to_disk,
+    baked_line_to_cooked_mesh_with_mode, line_cooked_alpha_mode, replace_entity_model_refcounted,
+    save_baked_line_to_disk, write_cooked_line_to_disk,
 };
 pub use builtin_components::{
     BUILTIN_COMPONENTS, BuiltinComponentCategory, BuiltinComponentSpec, ComponentDimensionScope,

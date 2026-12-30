@@ -110,7 +110,9 @@ impl RenderState {
         virtual_path: &str,
         cooked: &ae_world::CookedMesh,
     ) -> Result<(crate::asset::AssetHandle, [f32; 3], [f32; 3]), String> {
-        if let Some(&id) = assets.model_path_map.get(&canonical_key) {
+        if let Some(&id) = assets.model_path_map.get(&canonical_key)
+            && assets.models.get(id).is_some()
+        {
             return Ok((id, cooked.min, cooked.max));
         }
         let vertices = cooked
@@ -256,7 +258,9 @@ impl RenderState {
             }
         };
 
-        if let Some(&id) = assets.model_path_map.get(&canonical_path) {
+        if let Some(&id) = assets.model_path_map.get(&canonical_path)
+            && assets.models.get(id).is_some()
+        {
             log::info!(
                 "Model already loaded, returning existing ID: {:?}",
                 canonical_path
@@ -269,12 +273,24 @@ impl RenderState {
             return (id, min, max);
         }
 
-        if let Ok(bytes) = std::fs::read(&canonical_path)
-            && bytes.starts_with(&ae_world::COOKED_MESH_MAGIC)
-            && let Ok(cooked) = ae_world::CookedMesh::decode(&bytes)
-            && let Ok(res) = self.upload_cooked_mesh(assets, canonical_path, path, &cooked)
-        {
-            return res;
+        if has_cooked_mesh_magic(&canonical_path) {
+            let bytes = match std::fs::read(&canonical_path) {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!("Failed to read cooked mesh '{}': {e}", path);
+                    return (crate::asset::AssetHandle::default(), [0.0; 3], [0.0; 3]);
+                }
+            };
+            return match ae_world::CookedMesh::decode(&bytes).and_then(|cooked| {
+                self.upload_cooked_mesh(assets, canonical_path, path, &cooked)
+                    .map_err(ae_world::WorldIoError::InvalidLayout)
+            }) {
+                Ok(res) => res,
+                Err(e) => {
+                    log::error!("Failed to decode/upload cooked mesh '{path}': {e}");
+                    (crate::asset::AssetHandle::default(), [0.0; 3], [0.0; 3])
+                }
+            };
         }
 
         match parse_gltf_file(path, String::new()) {
@@ -286,6 +302,15 @@ impl RenderState {
             }
         }
     }
+}
+
+fn has_cooked_mesh_magic(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 8];
+    file.read_exact(&mut magic).is_ok() && magic == ae_world::COOKED_MESH_MAGIC
 }
 
 fn build_model_deformation_gpu(

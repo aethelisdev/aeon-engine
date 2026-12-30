@@ -466,13 +466,25 @@ pub fn bind_entity_assets_from_binding(
     binding: &SceneAssetBinding,
 ) {
     let resolve_model = |am: &mut AssetManager, p: &str| {
+        if let Some(&mid) = am.model_path_map.get(std::path::Path::new(p))
+            && am.models.get(mid).is_some()
+        {
+            return Some(mid);
+        }
         if let Ok(canon) = std::fs::canonicalize(p)
             && let Some(&mid) = am.model_path_map.get(&canon)
+            && am.models.get(mid).is_some()
         {
             return Some(mid);
         }
         if let Some(provider) = vfs {
             let (mid, _, _) = render_state.load_model_from_vfs(am, provider, p);
+            if am.models.get(mid).is_some() {
+                return Some(mid);
+            }
+        }
+        if std::path::Path::new(p).is_file() {
+            let (mid, _, _) = render_state.load_model(am, p);
             if am.models.get(mid).is_some() {
                 return Some(mid);
             }

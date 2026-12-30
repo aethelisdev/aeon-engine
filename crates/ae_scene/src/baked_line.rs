@@ -9,9 +9,11 @@
 
 use ae_2d::{Collider2D, ColliderShape2D};
 use ae_ecs::{Entity, World};
-use ae_line::{BakedLineMesh, LineViewParams, bake_to_model_data, bake_to_polyline_collider_2d};
-use ae_mesh::{ModelSubmesh, MorphTargetSet, ParsedModelData, Vertex};
-use ae_plugin_api::{EntityGuid, LineRenderer, ModelId};
+use ae_line::{
+    BakedLineMesh, LineViewParams, bake_to_model_data_in_space, bake_to_polyline_collider_2d,
+};
+use ae_mesh::Vertex;
+use ae_plugin_api::{BoundingRadius, EntityGuid, LineRenderer, ModelId};
 use ae_renderer::asset::{AssetHandle, AssetManager};
 use ae_renderer::render::RenderState;
 use ae_world::{AlignedBuffer, CookedAlphaMode, CookedMesh, CookedSubmesh};
@@ -43,32 +45,28 @@ fn baked_to_vertices(baked: &BakedLineMesh) -> Option<(Vec<Vertex>, [f32; 3], [f
         let n_vec = Vec3::from_array(raw_n).normalize_or(Vec3::Z);
         let uv = baked.uvs.get(idx).copied().unwrap_or([0.0, 0.0]);
         let c = baked.colors.get(idx).copied().unwrap_or([1.0; 4]);
-        let ref_axis = if n_vec.x.abs() < 0.9 {
-            Vec3::X
-        } else {
-            Vec3::Y
-        };
-        let t_vec = n_vec.cross(ref_axis).normalize_or(Vec3::X);
-
-        for axis in 0..3 {
-            let v = if pos[axis].is_finite() {
-                pos[axis]
+        let tangent = baked.tangents.get(idx).copied().unwrap_or_else(|| {
+            let ref_axis = if n_vec.x.abs() < 0.9 {
+                Vec3::X
             } else {
-                0.0
+                Vec3::Y
             };
-            min[axis] = min[axis].min(v);
-            max[axis] = max[axis].max(v);
-        }
+            let t = n_vec.cross(ref_axis).normalize_or(Vec3::X);
+            [t.x, t.y, t.z, 1.0]
+        });
+
+        let px = if pos[0].is_finite() { pos[0] } else { 0.0 };
+        let py = if pos[1].is_finite() { pos[1] } else { 0.0 };
+        let pz = if pos[2].is_finite() { pos[2] } else { 0.0 };
+        min = [min[0].min(px), min[1].min(py), min[2].min(pz)];
+        max = [max[0].max(px), max[1].max(py), max[2].max(pz)];
+
         vertices.push(Vertex {
-            position: [
-                if pos[0].is_finite() { pos[0] } else { 0.0 },
-                if pos[1].is_finite() { pos[1] } else { 0.0 },
-                if pos[2].is_finite() { pos[2] } else { 0.0 },
-            ],
+            position: [px, py, pz],
             color: [c[0].max(0.0), c[1].max(0.0), c[2].max(0.0)],
             normal: n_vec.to_array(),
             uv,
-            tangent: [t_vec.x, t_vec.y, t_vec.z, 1.0],
+            tangent,
             uv1: uv,
         });
     }
@@ -80,9 +78,14 @@ fn baked_to_vertices(baked: &BakedLineMesh) -> Option<(Vec<Vertex>, [f32; 3], [f
 
 /// Converts a [`BakedLineMesh`] into a zero-parse [`CookedMesh`] (`AECKM001`) envelope payload.
 ///
-/// Returns `None` for empty or degenerate ribbon geometry.
+/// Honors `alpha_mode` (`Opaque` / `Mask` / `Blend`) so transparent gradient lines preserve
+/// blending semantics when converted to standalone models. Returns `None` for degenerate meshes.
 #[must_use]
-pub fn baked_line_to_cooked_mesh(baked: &BakedLineMesh) -> Option<CookedMesh> {
+pub fn baked_line_to_cooked_mesh_with_mode(
+    baked: &BakedLineMesh,
+    alpha_mode: CookedAlphaMode,
+    alpha_cutoff: f32,
+) -> Option<CookedMesh> {
     let (vertices, min, max) = baked_to_vertices(baked)?;
     let tri_indices_len = (baked.indices.len() / 3) * 3;
     let indices = &baked.indices[..tri_indices_len];
@@ -98,8 +101,12 @@ pub fn baked_line_to_cooked_mesh(baked: &BakedLineMesh) -> Option<CookedMesh> {
         emissive_texture_index: None,
         emissive_factor: [0.0; 3],
         base_color: [1.0; 4],
-        alpha_mode: CookedAlphaMode::Opaque,
-        alpha_cutoff: 0.5,
+        alpha_mode,
+        alpha_cutoff: if alpha_cutoff.is_finite() {
+            alpha_cutoff.clamp(0.01, 0.99)
+        } else {
+            0.5
+        },
         metallic_factor: 0.0,
         roughness_factor: 0.55,
         reflectance: 0.5,
@@ -119,69 +126,35 @@ pub fn baked_line_to_cooked_mesh(baked: &BakedLineMesh) -> Option<CookedMesh> {
     })
 }
 
-/// Converts a [`BakedLineMesh`] into a CPU [`ParsedModelData`] ready for runtime GPU upload.
+/// Converts a [`BakedLineMesh`] into an opaque [`CookedMesh`] (`AECKM001`) payload.
 #[must_use]
-pub fn baked_line_to_parsed_model(
-    baked: &BakedLineMesh,
-    canonical_path: PathBuf,
-    final_name: String,
-) -> Option<ParsedModelData> {
-    let (all_vertices, min, max) = baked_to_vertices(baked)?;
-    let tri_indices_len = (baked.indices.len() / 3) * 3;
-    let all_indices = baked.indices[..tri_indices_len].to_vec();
-    let raw_positions = all_vertices.iter().map(|v| v.position).collect();
-    let original_path = canonical_path.to_string_lossy().into_owned();
-    let submeshes = vec![ModelSubmesh {
-        start_index: 0,
-        index_count: all_indices.len() as u32,
-        texture_index: None,
-        normal_texture_index: None,
-        normal_scale: 1.0,
-        metallic_roughness_texture_index: None,
-        occlusion_texture_index: None,
-        occlusion_strength: 1.0,
-        emissive_texture_index: None,
-        emissive_factor: [0.0; 3],
-        base_color: [1.0; 4],
-        alpha_mode: ae_mesh::SubmeshAlphaMode::Opaque,
-        alpha_cutoff: 0.5,
-        metallic_factor: 0.0,
-        roughness_factor: 0.55,
-        reflectance: 0.5,
-        double_sided: true,
-        uv_scale: [1.0, 1.0],
-        uv1_mask: 0,
-    }];
-    Some(ParsedModelData {
-        all_vertices,
-        all_indices,
-        raw_positions,
-        raw_skin_vertices: Vec::new(),
-        morph_targets: MorphTargetSet::default(),
-        min,
-        max,
-        canonical_path,
-        original_path,
-        final_name,
-        skeleton: None,
-        animations: Vec::new(),
-        default_texture: None,
-        embedded_textures: Vec::new(),
-        submeshes,
-    })
+pub fn baked_line_to_cooked_mesh(baked: &BakedLineMesh) -> Option<CookedMesh> {
+    baked_line_to_cooked_mesh_with_mode(baked, CookedAlphaMode::Opaque, 0.5)
 }
 
-/// Serializes `baked` as `Assets/BakedLines/<guid>.aemesh` under `project_root`.
+/// Resolves the [`CookedAlphaMode`] and cutoff matching a [`LineRenderer`]'s render mode.
+#[must_use]
+pub fn line_cooked_alpha_mode(line: &LineRenderer) -> (CookedAlphaMode, f32) {
+    match line.render_mode {
+        ae_plugin_api::LineRenderMode::Opaque => (CookedAlphaMode::Opaque, 0.5),
+        ae_plugin_api::LineRenderMode::Cutout { alpha_cutoff } => {
+            (CookedAlphaMode::Mask, alpha_cutoff)
+        }
+        ae_plugin_api::LineRenderMode::Alpha
+        | ae_plugin_api::LineRenderMode::Premultiplied
+        | ae_plugin_api::LineRenderMode::Additive => (CookedAlphaMode::Blend, 0.5),
+    }
+}
+
+/// Writes a pre-encoded [`CookedMesh`] to `Assets/BakedLines/<guid>.aemesh` under `project_root`.
 ///
 /// # Errors
-/// Returns an error if the mesh is degenerate, encoding fails, or disk I/O fails.
-pub fn save_baked_line_to_disk(
+/// Returns an error if encoding or disk I/O fails.
+pub fn write_cooked_line_to_disk(
     project_root: &Path,
     guid: EntityGuid,
-    baked: &BakedLineMesh,
+    cooked: &CookedMesh,
 ) -> Result<(String, PathBuf), String> {
-    let cooked =
-        baked_line_to_cooked_mesh(baked).ok_or_else(|| "baked line mesh is empty".to_owned())?;
     let bytes = cooked
         .encode()
         .map_err(|e| format!("failed to encode baked line CookedMesh: {e}"))?;
@@ -200,24 +173,63 @@ pub fn save_baked_line_to_disk(
     Ok((rel_path, full_path))
 }
 
+/// Serializes `baked` as `Assets/BakedLines/<guid>.aemesh` under `project_root`.
+///
+/// # Errors
+/// Returns an error if the mesh is degenerate, encoding fails, or disk I/O fails.
+pub fn save_baked_line_to_disk(
+    project_root: &Path,
+    guid: EntityGuid,
+    baked: &BakedLineMesh,
+) -> Result<(String, PathBuf), String> {
+    let cooked =
+        baked_line_to_cooked_mesh(baked).ok_or_else(|| "baked line mesh is empty".to_owned())?;
+    write_cooked_line_to_disk(project_root, guid, &cooked)
+}
+
 /// Descriptor grouping inputs for [`bake_line_to_model_persistent`].
 pub struct BakeLineModelRequest<'a> {
     /// Project root directory containing `Assets/BakedLines/`.
     pub project_root: &'a Path,
     /// Source ribbon component to tessellate.
     pub source_line: &'a LineRenderer,
-    /// World transform matrix applied when baking `LineSpace::Local` points.
-    pub world_matrix: Mat4,
+    /// Source entity world transform matrix.
+    pub source_world_matrix: Mat4,
+    /// Target entity world transform matrix (vertices are baked in target-local space to avoid
+    /// double-transformation when `ModelId` renders with the target's `GlobalTransform`).
+    pub target_world_matrix: Mat4,
     /// Active camera view parameters for `LineAlignment::View` ribbons.
     pub view: &'a LineViewParams,
-    /// Target entity receiving the uploaded `ModelId`.
+    /// Target entity receiving the uploaded `ModelId` and updated `BoundingRadius`.
     pub target: Entity,
     /// Persistent GUID naming `Assets/BakedLines/<guid>.aemesh`.
     pub target_guid: EntityGuid,
 }
 
-/// Bakes a [`LineRenderer`] to disk (`Assets/BakedLines/<guid>.aemesh`), uploads it into
-/// `asset_manager.models`, registers `model_path_map`, and assigns [`ModelId`] onto `target`.
+/// Replaces `target`'s `ModelId` using proper refcount tracking so shared GPU buffers used by
+/// other entities are never evicted prematurely.
+pub fn replace_entity_model_refcounted(
+    world: &mut World,
+    asset_manager: &mut AssetManager,
+    target: Entity,
+    new_handle: AssetHandle,
+    bounds: ([f32; 3], [f32; 3]),
+) {
+    let old_handle = world.get_copied::<ModelId>(target).ok().map(|m| m.0);
+    asset_manager.retain_model(new_handle);
+    let _ = world.insert_one(target, ModelId(new_handle));
+    let radius = ae_mesh::compute_aabb_bounding_radius(bounds.0, bounds.1);
+    let _ = world.insert_one(target, BoundingRadius(radius));
+    if let Some(old) = old_handle
+        && old != new_handle
+    {
+        asset_manager.release_model(old);
+    }
+}
+
+/// Bakes a [`LineRenderer`] into `target`-local space, writes `Assets/BakedLines/<guid>.aemesh`,
+/// registers it under its relative virtual path in `model_path_map`, updates refcounts safely,
+/// and assigns [`ModelId`] + [`BoundingRadius`] onto `target`.
 ///
 /// # Errors
 /// Returns an error if baking, encoding, disk I/O, or GPU upload fails.
@@ -227,18 +239,24 @@ pub fn bake_line_to_model_persistent(
     asset_manager: &mut AssetManager,
     req: BakeLineModelRequest<'_>,
 ) -> Result<(AssetHandle, String), String> {
-    let baked = bake_to_model_data(req.source_line, req.world_matrix, req.view);
-    let cooked =
-        baked_line_to_cooked_mesh(&baked).ok_or_else(|| "baked line mesh is empty".to_owned())?;
-    let (rel_path, full_path) = save_baked_line_to_disk(req.project_root, req.target_guid, &baked)?;
-    let canon = std::fs::canonicalize(&full_path).unwrap_or(full_path);
-    // Force overwrite if a previous bake already registered the same target GUID path.
-    if let Some(old_handle) = asset_manager.model_path_map.remove(&canon) {
-        asset_manager.models.remove(old_handle);
-    }
-    let (handle, _min, _max) =
-        render_state.upload_cooked_mesh(asset_manager, canon, &rel_path, &cooked)?;
-    let _ = world.insert_one(req.target, ModelId(handle));
+    let baked = bake_to_model_data_in_space(
+        req.source_line,
+        req.source_world_matrix,
+        req.target_world_matrix,
+        req.view,
+    );
+    let (alpha_mode, cutoff) = line_cooked_alpha_mode(req.source_line);
+    let cooked = baked_line_to_cooked_mesh_with_mode(&baked, alpha_mode, cutoff)
+        .ok_or_else(|| "baked line mesh is empty".to_owned())?;
+    let (rel_path, _full_path) =
+        write_cooked_line_to_disk(req.project_root, req.target_guid, &cooked)?;
+    let map_key = PathBuf::from(&rel_path);
+    // Drop the stale path-map pointer so the newly baked mesh uploads cleanly without destroying
+    // any GPU buffer still retained by another entity.
+    asset_manager.model_path_map.remove(&map_key);
+    let (handle, min, max) =
+        render_state.upload_cooked_mesh(asset_manager, map_key, &rel_path, &cooked)?;
+    replace_entity_model_refcounted(world, asset_manager, req.target, handle, (min, max));
     Ok((handle, rel_path))
 }
 
@@ -272,65 +290,5 @@ pub fn bake_line_to_collider_2d_component(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ae_plugin_api::LineSpace;
-
-    #[test]
-    fn test_baked_line_cooked_mesh_disk_round_trip_and_collider_2d() {
-        let line = LineRenderer {
-            points: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0]],
-            space: LineSpace::World,
-            width_multiplier: 0.4,
-            closed_loop: false,
-            ..Default::default()
-        };
-        let view = LineViewParams::default();
-        let baked = bake_to_model_data(&line, Mat4::IDENTITY, &view);
-        assert!(!baked.positions.is_empty());
-        assert!(!baked.indices.is_empty());
-
-        let guid = EntityGuid::from_raw(0xABCD_1234_5678_90EF_1122_3344_5566_7788);
-        let tmp_dir = std::env::temp_dir().join(format!("aeon_baked_line_test_{:x}", guid.0));
-        let (rel, full) = save_baked_line_to_disk(&tmp_dir, guid, &baked).expect("save baked line");
-        assert!(rel.starts_with(BAKED_LINES_DIR) && rel.ends_with(".aemesh"));
-        assert!(full.exists());
-
-        let raw = std::fs::read(&full).expect("read baked file");
-        assert!(raw.starts_with(&ae_world::COOKED_MESH_MAGIC));
-        let decoded = CookedMesh::decode(&raw).expect("decode CookedMesh");
-        let verts = decoded.vertices_as::<Vertex>().expect("cast vertices");
-        let idxs = decoded.indices_as_u32().expect("cast indices");
-        assert_eq!(verts.len(), baked.positions.len());
-        assert_eq!(idxs.len(), (baked.indices.len() / 3) * 3);
-        assert_eq!(decoded.submeshes.len(), 1);
-        assert!(decoded.min[0] <= decoded.max[0]);
-
-        let col = bake_line_to_collider_2d_component(&line, Mat4::IDENTITY, f32::NAN)
-            .expect("bake collider 2d");
-        match col.shape {
-            ColliderShape2D::Polyline {
-                vertices,
-                closed,
-                edge_radius,
-            } => {
-                assert_eq!(vertices.len(), 3);
-                assert!(!closed);
-                assert_eq!(edge_radius, 0.0);
-            }
-            other => panic!("expected Polyline, got {other:?}"),
-        }
-
-        // Negative boundary: single-point line produces no mesh and no collider.
-        let empty_line = LineRenderer {
-            points: vec![[0.0, 0.0, 0.0]],
-            ..Default::default()
-        };
-        let empty_baked = bake_to_model_data(&empty_line, Mat4::IDENTITY, &view);
-        assert!(baked_line_to_cooked_mesh(&empty_baked).is_none());
-        assert!(save_baked_line_to_disk(&tmp_dir, guid, &empty_baked).is_err());
-        assert!(bake_line_to_collider_2d_component(&empty_line, Mat4::IDENTITY, 0.1).is_none());
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-    }
-}
+#[path = "baked_line_tests.rs"]
+mod tests;
