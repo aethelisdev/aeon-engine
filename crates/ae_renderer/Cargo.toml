@@ -30,5 +30,10 @@ ae_texture = { path = "../ae_texture" }
 ae_animation = { path = "../ae_animation" }
 ae_world = { workspace = true }
 
+[[bench]]
+name = "line_submit_bench"
+path = "benches/line_submit_bench.rs"
+harness = false
+
 [lints]
 workspace = true
