@@ -109,16 +109,17 @@ pub(crate) fn texture_revision(
 ///
 /// Shared by shadow-cutout and color-pass line preparation caches to avoid duplicated buffer
 /// lifecycle logic.
-pub(crate) fn upsert_cached_uniform<'a, T>(
-    cache: &'a mut HashMap<u64, (wgpu::Buffer, T, u64)>,
+pub(crate) fn upsert_cached_uniform<'a, K, T>(
+    cache: &'a mut HashMap<K, (wgpu::Buffer, T, u64)>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    key: u64,
+    key: K,
     value: T,
     frame_stamp: u64,
     label: &str,
 ) -> &'a wgpu::Buffer
 where
+    K: Copy + Eq + std::hash::Hash,
     T: Copy + PartialEq + bytemuck::Pod,
 {
     let (buf, prev, stamp) = cache.entry(key).or_insert_with(|| {

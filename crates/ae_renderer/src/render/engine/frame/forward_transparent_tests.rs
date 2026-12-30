@@ -46,6 +46,7 @@ fn dummy_line_draw(sort_key: f32) -> LineColorDraw {
         sort_key,
         bg_key: LineDrawBindGroupKey {
             entity_id: 1,
+            view_id: LineViewId::Main,
             depth_mode: LineDepthMode::SingleSample,
             sampler_mode: LineSamplerMode::ClampUV,
             uv1_sampler_mode: LineSamplerMode::ClampUV,

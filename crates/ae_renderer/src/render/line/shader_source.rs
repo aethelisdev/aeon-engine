@@ -275,6 +275,14 @@ fn matches_binding_kind(
     }
 }
 
+fn expected_uniform_size(group: u32, binding: u32) -> Option<u32> {
+    match (group, binding) {
+        (3, 0) => Some(core::mem::size_of::<super::uniforms::LineDrawUniform>() as u32),
+        (3, 4) => Some(core::mem::size_of::<ae_pbr::PbrMaterialUniform>() as u32),
+        _ => None,
+    }
+}
+
 fn validate_global_bindings(
     module: &naga::Module,
     depth_mode: LineDepthMode,
@@ -298,6 +306,17 @@ fn validate_global_bindings(
                     rb.group, rb.binding
                 ),
             });
+        }
+        if let Some(expected_bytes) = expected_uniform_size(rb.group, rb.binding) {
+            let actual_bytes = module.types[global.ty].inner.size(module.to_ctx());
+            if actual_bytes != expected_bytes {
+                return Err(CustomShaderValidationError {
+                    message: format!(
+                        "uniform @group({}) @binding({}) size mismatch: shader declares {actual_bytes} B, expected {expected_bytes} B",
+                        rb.group, rb.binding
+                    ),
+                });
+            }
         }
     }
     Ok(())

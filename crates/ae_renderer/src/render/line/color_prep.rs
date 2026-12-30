@@ -56,6 +56,8 @@ pub struct LineDepthTargetKey {
 pub struct LineDrawBindGroupKey {
     /// Owning entity ID bits.
     pub entity_id: u64,
+    /// Camera view identifier isolating per-view uniform buffers when multi-view passes run.
+    pub view_id: LineViewId,
     /// Selected depth binding variant (`Disabled`, `SingleSample`, or `Multisampled`).
     pub depth_mode: LineDepthMode,
     /// Selected U/V sampler wrap policy for `uv0`.
@@ -158,7 +160,7 @@ pub struct LineColorPrepScratch {
     pub opaque_draws: Vec<LineColorDraw>,
     /// Prepared `Alpha`, `Premultiplied`, and `Additive` draws rendered in the transparent pass.
     pub transparent_draws: Vec<LineColorDraw>,
-    line_uniform_buffers: HashMap<u64, (wgpu::Buffer, LineDrawUniform, u64)>,
+    line_uniform_buffers: HashMap<(u64, LineViewId), (wgpu::Buffer, LineDrawUniform, u64)>,
     material_uniform_buffers: HashMap<u64, (wgpu::Buffer, PbrMaterialUniform, u64)>,
     opaque_bind_groups: HashMap<LineDrawBindGroupKey, (wgpu::BindGroup, u64)>,
     transparent_bind_groups: HashMap<LineDrawBindGroupKey, (wgpu::BindGroup, u64)>,
@@ -358,7 +360,7 @@ pub fn prepare_line_color_draws(
             &mut scratch.line_uniform_buffers,
             ctx.device,
             ctx.queue,
-            item.entity_id,
+            (item.entity_id, ctx.view_id),
             line_uniform,
             now,
             "Line Draw Uniform",
@@ -386,6 +388,7 @@ pub fn prepare_line_color_draws(
         let albedo_rev = texture_revision(ctx.textures, albedo_handle);
         let bg_key = LineDrawBindGroupKey {
             entity_id: item.entity_id,
+            view_id: ctx.view_id,
             depth_mode: pipeline_key.depth_mode,
             sampler_mode,
             uv1_sampler_mode,
