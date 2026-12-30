@@ -6,53 +6,95 @@
 //! Serves as the single source of truth shared between the editor host and standalone runtime
 //! player for 2D orthographic camera setup, ECS sprite extraction, batch upload, and overlay drawing.
 
+pub mod lines_2d;
 pub mod sprite_quads;
 
 use ae_2d_core::components::{SpriteRenderer, SpriteSortKey};
 use ae_2d_render::{
-    Grid2DPipeline, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatcher,
-    SpriteInstance,
+    Grid2DPipeline, Line2DBatcher, Line2DPipeline, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex,
+    Sprite2DPipeline, SpriteBatcher, SpriteInstance,
 };
 use ae_2d_skeleton::MeshSkin2D;
 use ae_camera::{Camera, ProjectionMode};
 use ae_ecs::World;
+use ae_line::LineScratchBuffer;
 use ae_plugin_api::{GlobalTransform, Hidden, Position, Rotation, Scale, TransformDirty};
 use ae_renderer::asset::{AssetHandle, AssetStorage};
 use ae_renderer::render::{OverlayRenderer, TextureAsset};
 use ae_transform::compose_local_matrix;
+pub use lines_2d::{
+    Interleaved2DItem, Interleaved2DKind, build_interleaved_2d_queue, collect_world_lines_2d,
+    is_renderable_2d_line, line_2d_blend_mode, line_2d_uniform_from_component, line_2d_view_params,
+    split_line_2d_transform,
+};
 pub use sprite_quads::{SpriteTransform2D, emit_sprite_draw_items};
 
-/// Owns the GPU 2D sprite pipeline, triangulated mesh pipeline, and dynamic batchers.
+/// Per-frame timing and viewport inputs for preparing 2D sprites, skinned meshes, and ribbons.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Prepare2DFrameParams {
+    /// Optional Edit-mode snap grid spacing; `None` omits the analytical XY viewport grid.
+    pub grid_scale: Option<f32>,
+    /// Frame delta time in seconds accumulated for GPU `uv_scroll` animation.
+    pub delta_time: f32,
+    /// Active 2D viewport height in physical pixels for `ScreenPixels` and `min_screen_width_px`.
+    pub viewport_height_px: u32,
+}
+
+impl Default for Prepare2DFrameParams {
+    fn default() -> Self {
+        Self {
+            grid_scale: None,
+            delta_time: 0.0,
+            viewport_height_px: 1080,
+        }
+    }
+}
+
+/// Owns the GPU 2D sprite, triangulated mesh, ribbon line, and analytical grid pipelines.
 pub struct Sprite2DSystem {
     /// Compiled WGPU pipeline for textured 2D quad instancing.
     pub pipeline: Sprite2DPipeline,
-    /// Dynamic vertex/instance batcher partitioned by texture handle.
+    /// Dynamic vertex/instance batcher partitioned by `(layer, order, texture)`.
     pub batcher: SpriteBatcher,
     /// Compiled WGPU pipeline for triangulated deformed 2D skeletal meshes.
     pub mesh_pipeline: Mesh2DPipeline,
     /// Zero-steady-state-allocation indexed triangle batcher for deformed 2D meshes.
     pub mesh_batcher: Mesh2DBatcher,
+    /// Compiled WGPU pipeline bank for all 5 blend modes of 2D [`ae_plugin_api::LineRenderer`] ribbons.
+    pub line_pipeline: Line2DPipeline,
+    /// Reusable dynamic vertex/index batcher and cached uniform bind groups for 2D ribbons.
+    pub line_batcher: Line2DBatcher,
     /// Analytical anti-aliased XY viewport grid pipeline rendered in Edit mode.
     pub grid_pipeline: Grid2DPipeline,
     mesh_vertex_scratch: Vec<Mesh2DVertex>,
+    line_scratch: LineScratchBuffer,
+    interleaved_queue: Vec<Interleaved2DItem>,
+    line_elapsed_time: f32,
 }
 
 impl Sprite2DSystem {
-    /// Allocates a new 2D sprite & skinned mesh pipeline/batcher pair targeting `format`.
+    /// Allocates a new 2D sprite, skinned mesh, ribbon line, and grid pipeline set for `format`.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let pipeline = Sprite2DPipeline::new(device, format, None, 1);
         let batcher = SpriteBatcher::new(device, queue, &pipeline);
         let mesh_pipeline = Mesh2DPipeline::new(device, format, None, 1);
         let mesh_batcher = Mesh2DBatcher::new(device, queue, &mesh_pipeline);
+        let line_pipeline = Line2DPipeline::new(device, format, None, 1);
+        let line_batcher = Line2DBatcher::new(device, queue, &line_pipeline);
         let grid_pipeline = Grid2DPipeline::new(device, format, None, 1);
         Self {
             pipeline,
             batcher,
             mesh_pipeline,
             mesh_batcher,
+            line_pipeline,
+            line_batcher,
             grid_pipeline,
             mesh_vertex_scratch: Vec::with_capacity(256),
+            line_scratch: LineScratchBuffer::default(),
+            interleaved_queue: Vec::with_capacity(64),
+            line_elapsed_time: 0.0,
         }
     }
 
@@ -66,27 +108,57 @@ impl Sprite2DSystem {
         *self = Self::new(device, queue, format);
     }
 
-    /// Collects visible ECS [`SpriteRenderer`] quads and [`MeshSkin2D`] triangulated meshes,
-    /// uploads GPU buffers, and builds unified sprite and optional analytical XY grid overlays.
-    pub fn prepare_overlays_with_grid<'a>(
+    /// Collects visible [`SpriteRenderer`] quads, [`MeshSkin2D`] meshes, and
+    /// [`ae_plugin_api::LineRenderer`] ribbons, uploads GPU buffers, builds the deterministic
+    /// interleaved painter-order queue, and emits an optional analytical XY grid overlay.
+    pub fn prepare_overlays_with_params<'a>(
         &'a mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         world: &World,
         camera: &Camera,
         textures: &'a AssetStorage<TextureAsset>,
-        grid_scale: Option<f32>,
+        params: Prepare2DFrameParams,
     ) -> (Sprite2DOverlay<'a>, Option<Grid2DOverlay<'a>>) {
+        if params.delta_time.is_finite() && params.delta_time > 0.0 {
+            self.line_elapsed_time += params.delta_time;
+        }
         self.batcher.begin_frame();
         self.mesh_batcher.begin_frame();
+        self.line_batcher.begin_frame();
         let view_proj = camera.build_view_projection_matrix();
         self.batcher.update_camera(queue, &view_proj);
         self.mesh_batcher.update_camera(queue, &view_proj);
+        self.line_batcher.update_camera(queue, &view_proj);
+
         collect_world_sprites(&mut self.batcher, world);
         collect_world_skinned_meshes(&mut self.mesh_batcher, world, &mut self.mesh_vertex_scratch);
+        let line_view = line_2d_view_params(camera, params.viewport_height_px);
+        collect_world_lines_2d(
+            &mut self.line_batcher,
+            world,
+            textures,
+            &line_view,
+            self.line_elapsed_time,
+            &mut self.line_scratch,
+        );
+
         self.batcher.finish_and_upload(device, queue);
         self.mesh_batcher.finish_and_upload(device, queue);
-        let grid_overlay = grid_scale.map(|scale| {
+        self.line_batcher
+            .finish_and_upload(device, queue, &self.line_pipeline, |ffi| {
+                let handle = AssetHandle::from(slotmap::KeyData::from_ffi(ffi));
+                textures.get(handle).map(|t| &t.view)
+            });
+
+        build_interleaved_2d_queue(
+            self.batcher.batches(),
+            self.mesh_batcher.batches(),
+            self.line_batcher.batches(),
+            &mut self.interleaved_queue,
+        );
+
+        let grid_overlay = params.grid_scale.map(|scale| {
             let vp_cols: [[f32; 4]; 4] = view_proj.into();
             self.grid_pipeline.update_uniform(queue, &vp_cols, scale);
             Grid2DOverlay {
@@ -99,14 +171,16 @@ impl Sprite2DSystem {
                 batcher: &self.batcher,
                 mesh_pipeline: &self.mesh_pipeline,
                 mesh_batcher: &self.mesh_batcher,
+                line_pipeline: &self.line_pipeline,
+                line_batcher: &self.line_batcher,
+                interleaved_queue: &self.interleaved_queue,
                 textures,
             },
             grid_overlay,
         )
     }
 
-    /// Collects visible ECS [`SpriteRenderer`] quads and [`MeshSkin2D`] triangulated meshes,
-    /// uploads GPU buffers, and builds a unified draw overlay.
+    /// Collects visible 2D sprites, skinned meshes, and ribbons without a viewport grid overlay.
     pub fn prepare_overlay<'a>(
         &'a mut self,
         device: &wgpu::Device,
@@ -115,8 +189,15 @@ impl Sprite2DSystem {
         camera: &Camera,
         textures: &'a AssetStorage<TextureAsset>,
     ) -> Sprite2DOverlay<'a> {
-        self.prepare_overlays_with_grid(device, queue, world, camera, textures, None)
-            .0
+        self.prepare_overlays_with_params(
+            device,
+            queue,
+            world,
+            camera,
+            textures,
+            Prepare2DFrameParams::default(),
+        )
+        .0
     }
 }
 
@@ -281,12 +362,15 @@ pub fn collect_world_skinned_meshes(
     })
 }
 
-/// Forward-pass overlay adapter rendering sorted 2D sprite quads and skinned meshes.
+/// Forward-pass overlay adapter rendering interleaved 2D sprite quads, skinned meshes, and ribbons.
 pub struct Sprite2DOverlay<'a> {
     pipeline: &'a Sprite2DPipeline,
     batcher: &'a SpriteBatcher,
     mesh_pipeline: &'a Mesh2DPipeline,
     mesh_batcher: &'a Mesh2DBatcher,
+    line_pipeline: &'a Line2DPipeline,
+    line_batcher: &'a Line2DBatcher,
+    interleaved_queue: &'a [Interleaved2DItem],
     textures: &'a AssetStorage<TextureAsset>,
 }
 
@@ -303,14 +387,47 @@ impl OverlayRenderer for Grid2DOverlay<'_> {
 
 impl OverlayRenderer for Sprite2DOverlay<'_> {
     fn draw_overlay<'b>(&'b self, _queue: &wgpu::Queue, pass: &mut wgpu::RenderPass<'b>) {
-        self.batcher.render(pass, self.pipeline, |id| {
+        let mut active_kind: Option<u8> = None;
+        let mut last_line_blend = None;
+        let lookup_bg = |id: u32| {
             let handle = AssetHandle::from(slotmap::KeyData::from_ffi(id as u64));
             self.textures.get(handle).map(|t| &t.bind_group)
-        });
-        self.mesh_batcher.render(pass, self.mesh_pipeline, |id| {
-            let handle = AssetHandle::from(slotmap::KeyData::from_ffi(id as u64));
-            self.textures.get(handle).map(|t| &t.bind_group)
-        });
+        };
+        for item in self.interleaved_queue {
+            match item.kind {
+                Interleaved2DKind::SpriteBatch(idx) => {
+                    if active_kind != Some(0) {
+                        self.batcher.bind_pipeline_and_buffers(pass, self.pipeline);
+                        active_kind = Some(0);
+                        last_line_blend = None;
+                    }
+                    self.batcher.render_batch(pass, idx as usize, lookup_bg);
+                }
+                Interleaved2DKind::MeshBatch(idx) => {
+                    if active_kind != Some(1) {
+                        self.mesh_batcher
+                            .bind_pipeline_and_buffers(pass, self.mesh_pipeline);
+                        active_kind = Some(1);
+                        last_line_blend = None;
+                    }
+                    self.mesh_batcher
+                        .render_batch(pass, idx as usize, lookup_bg);
+                }
+                Interleaved2DKind::LineBatch(idx) => {
+                    if active_kind != Some(2) {
+                        self.line_batcher.bind_shared_state(pass);
+                        active_kind = Some(2);
+                        last_line_blend = None;
+                    }
+                    self.line_batcher.render_batch(
+                        pass,
+                        self.line_pipeline,
+                        idx as usize,
+                        &mut last_line_blend,
+                    );
+                }
+            }
+        }
     }
 }
 

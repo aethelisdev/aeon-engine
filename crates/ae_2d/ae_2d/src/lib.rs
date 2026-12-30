@@ -26,7 +26,7 @@ pub use ae_2d_skeleton as skeleton;
 #[cfg(test)]
 mod tests;
 
-// Re-export common symbols for  backwards compatibility
+// Re-export common symbols for backwards compatibility
 pub use ae_2d_animation::{
     CompiledSpriteClip2D, EvaluatedSprite2DPose, SpriteAnimation, SpriteClip2D, SpriteClipLibrary,
     SpriteEvaluator2D, SpriteFrame2D,
@@ -40,8 +40,10 @@ pub use ae_2d_physics::{
     Physics2DWorld, PhysicsMaterial2DAsset, RigidBody2D, RigidBodyType2D, Velocity2D,
 };
 pub use ae_2d_render::{
-    Grid2DPipeline, Grid2DUniform, Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex,
-    Sprite2DPipeline, SpriteBatch, SpriteBatcher, SpriteInstance, SpriteVertex,
+    Grid2DPipeline, Grid2DUniform, Line2DBatch, Line2DBatcher, Line2DBlendMode, Line2DDrawDesc,
+    Line2DPipeline, Line2DSamplerMode, Line2DUniform, Line2DVertex, Mesh2DBatch, Mesh2DBatcher,
+    Mesh2DPipeline, Mesh2DVertex, Sprite2DPipeline, SpriteBatch, SpriteBatcher, SpriteInstance,
+    SpriteVertex,
 };
 pub use ae_2d_skeleton::{
     Bone2D, BoneMask2D, BoneTrack2D, FabrikChain2D, MeshSkin2D, PoseBuffer2D, SkeletalClip2DAsset,
@@ -49,8 +51,9 @@ pub use ae_2d_skeleton::{
     TwoBoneIk2D,
 };
 pub use overlay::{
-    Grid2DOverlay, Sprite2DOverlay, Sprite2DSystem, collect_world_skinned_meshes,
-    collect_world_sprites, configure_2d_camera,
+    Grid2DOverlay, Interleaved2DItem, Interleaved2DKind, Prepare2DFrameParams, Sprite2DOverlay,
+    Sprite2DSystem, build_interleaved_2d_queue, collect_world_lines_2d,
+    collect_world_skinned_meshes, collect_world_sprites, configure_2d_camera,
 };
 
 /// Convenient common imports for 2D development with Aeon Engine.

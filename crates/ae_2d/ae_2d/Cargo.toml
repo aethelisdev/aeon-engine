@@ -14,11 +14,14 @@ ae-2d-skeleton = { workspace = true }
 ae-2d-physics = { workspace = true }
 ae_camera = { workspace = true }
 ae_ecs = { workspace = true }
+ae_line = { path = "../../ae_line" }
 ae_plugin_api = { path = "../../ae_plugin_api" }
 ae_renderer = { path = "../../ae_renderer" }
 ae_texture = { path = "../../ae_texture" }
 ae_transform = { workspace = true }
+bytemuck = { version = "1.25.0", features = ["derive"] }
 cgmath = "0.18"
+glam = { workspace = true }
 slotmap = { version = "1.1.1", features = ["serde"] }
 wgpu = "30.0.2"
 
