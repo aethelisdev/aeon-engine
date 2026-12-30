@@ -240,6 +240,30 @@ pub enum IconId {
     Roughness = 111,
     /// Bold right-pointing arrow transition/velocity icon.
     ArrowRight = 112,
+    /// Stylized wind gusts force/action icon.
+    Wind = 113,
+    /// Notification bell toast/alert icon.
+    Bell = 114,
+    /// Speech bubble tooltip/comment icon.
+    Tooltip = 115,
+    /// Multi-tab container UI widget icon.
+    Tabs = 116,
+    /// Ear audio listener icon.
+    Ear = 117,
+    /// Radiating beacon sensor/trigger icon.
+    Sensor = 118,
+    /// Hex nut metallic material/hardware icon.
+    Bolt = 119,
+    /// Sun behind cloud IBL environment icon.
+    SunCloud = 120,
+    /// Reflective framed mirror SSR icon.
+    Mirror = 121,
+    /// Dual-pane foldable display icon.
+    Foldable = 122,
+    /// Vertical pill capsule primitive icon.
+    Capsule = 123,
+    /// Isometric ring torus primitive icon.
+    Torus = 124,
 }
 
 macro_rules! icon_manifest {
@@ -413,4 +437,16 @@ icon_manifest! {
     Crystal => ("crystal", false, Some(16)),
     Roughness => ("roughness", false, Some(16)),
     ArrowRight => ("arrow_right", false, Some(16)),
+    Wind => ("wind", false, Some(16)),
+    Bell => ("bell", false, Some(16)),
+    Tooltip => ("tooltip", false, Some(16)),
+    Tabs => ("tabs", false, Some(16)),
+    Ear => ("ear", false, Some(16)),
+    Sensor => ("sensor", false, Some(16)),
+    Bolt => ("bolt", false, Some(16)),
+    SunCloud => ("sun_cloud", false, Some(16)),
+    Mirror => ("mirror", false, Some(16)),
+    Foldable => ("foldable", false, Some(16)),
+    Capsule => ("capsule", false, Some(16)),
+    Torus => ("torus", false, Some(16)),
 }

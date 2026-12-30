@@ -632,6 +632,66 @@ pub const ICON_ARROW_RIGHT_LAYER: u32 = 112;
 /// Bold right-pointing arrow transition/velocity icon - Slot 112.
 pub const ICON_ARROW_RIGHT: [f32; 4] = layer_uv(ICON_ARROW_RIGHT_LAYER);
 
+/// Slot index for the wind force/action icon (`wind.svg`).
+pub const ICON_WIND_LAYER: u32 = 113;
+/// Stylized wind gusts force/action icon - Slot 113.
+pub const ICON_WIND: [f32; 4] = layer_uv(ICON_WIND_LAYER);
+
+/// Slot index for the notification bell icon (`bell.svg`).
+pub const ICON_BELL_LAYER: u32 = 114;
+/// Notification bell toast/alert icon - Slot 114.
+pub const ICON_BELL: [f32; 4] = layer_uv(ICON_BELL_LAYER);
+
+/// Slot index for the speech bubble tooltip icon (`tooltip.svg`).
+pub const ICON_TOOLTIP_LAYER: u32 = 115;
+/// Speech bubble tooltip/comment icon - Slot 115.
+pub const ICON_TOOLTIP: [f32; 4] = layer_uv(ICON_TOOLTIP_LAYER);
+
+/// Slot index for the multi-tab container icon (`tabs.svg`).
+pub const ICON_TABS_LAYER: u32 = 116;
+/// Multi-tab container UI widget icon - Slot 116.
+pub const ICON_TABS: [f32; 4] = layer_uv(ICON_TABS_LAYER);
+
+/// Slot index for the audio listener ear icon (`ear.svg`).
+pub const ICON_EAR_LAYER: u32 = 117;
+/// Ear audio listener icon - Slot 117.
+pub const ICON_EAR: [f32; 4] = layer_uv(ICON_EAR_LAYER);
+
+/// Slot index for the radiating beacon sensor icon (`sensor.svg`).
+pub const ICON_SENSOR_LAYER: u32 = 118;
+/// Radiating beacon sensor/trigger icon - Slot 118.
+pub const ICON_SENSOR: [f32; 4] = layer_uv(ICON_SENSOR_LAYER);
+
+/// Slot index for the hex nut metallic icon (`bolt.svg`).
+pub const ICON_BOLT_LAYER: u32 = 119;
+/// Hex nut metallic material/hardware icon - Slot 119.
+pub const ICON_BOLT: [f32; 4] = layer_uv(ICON_BOLT_LAYER);
+
+/// Slot index for the sun-behind-cloud IBL icon (`sun_cloud.svg`).
+pub const ICON_SUN_CLOUD_LAYER: u32 = 120;
+/// Sun behind cloud IBL environment icon - Slot 120.
+pub const ICON_SUN_CLOUD: [f32; 4] = layer_uv(ICON_SUN_CLOUD_LAYER);
+
+/// Slot index for the reflective mirror SSR icon (`mirror.svg`).
+pub const ICON_MIRROR_LAYER: u32 = 121;
+/// Reflective framed mirror SSR icon - Slot 121.
+pub const ICON_MIRROR: [f32; 4] = layer_uv(ICON_MIRROR_LAYER);
+
+/// Slot index for the dual-pane foldable display icon (`foldable.svg`).
+pub const ICON_FOLDABLE_LAYER: u32 = 122;
+/// Dual-pane foldable display icon - Slot 122.
+pub const ICON_FOLDABLE: [f32; 4] = layer_uv(ICON_FOLDABLE_LAYER);
+
+/// Slot index for the vertical capsule primitive icon (`capsule.svg`).
+pub const ICON_CAPSULE_LAYER: u32 = 123;
+/// Vertical pill capsule primitive icon - Slot 123.
+pub const ICON_CAPSULE: [f32; 4] = layer_uv(ICON_CAPSULE_LAYER);
+
+/// Slot index for the isometric torus primitive icon (`torus.svg`).
+pub const ICON_TORUS_LAYER: u32 = 124;
+/// Isometric ring torus primitive icon - Slot 124.
+pub const ICON_TORUS: [f32; 4] = layer_uv(ICON_TORUS_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;
