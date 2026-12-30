@@ -329,10 +329,11 @@ impl RuntimeStreamingManager {
             spawned_guids.push(entity_guid);
 
             let mut has_physics = false;
+            let mut deferred_binding: Option<SceneAssetBinding> = None;
             for comp in &rec.components {
                 if comp.type_hash == binding_hash {
                     if let Ok(binding) = SceneAssetBinding::decode_record(comp) {
-                        on_asset_binding(world, asset_manager, entity, &binding);
+                        deferred_binding = Some(binding);
                     }
                     continue;
                 }
@@ -347,6 +348,13 @@ impl RuntimeStreamingManager {
                 {
                     has_physics = true;
                 }
+            }
+            if let Some(binding) = deferred_binding {
+                on_asset_binding(world, asset_manager, entity, &binding);
+            } else if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
+                line.texture = None;
+                line.uv1.texture = None;
+                line.custom_shader = None;
             }
             if has_physics {
                 let _ = world.insert_one(entity, TransformDirty);

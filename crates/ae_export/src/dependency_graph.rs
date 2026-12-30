@@ -277,7 +277,7 @@ fn collect_world_asset_refs(
     for ent in all_entities {
         for comp in &ent.components {
             if comp.type_hash == binding_hash
-                && let Ok(binding) = comp.decode_as::<SceneAssetBinding>()
+                && let Ok(binding) = SceneAssetBinding::decode_record(comp)
             {
                 collect_binding_paths(&binding, asset_map);
             } else if comp.type_hash == script_stack_hash
@@ -484,6 +484,21 @@ fn collect_binding_paths(
         let norm = normalize_pak_path(sp);
         if !norm.is_empty() {
             asset_map.entry(norm).or_insert((AssetKind::Texture, None));
+        }
+    }
+    for tex in [&binding.line_texture_path, &binding.line_uv1_texture_path]
+        .into_iter()
+        .flatten()
+    {
+        let norm = normalize_pak_path(tex);
+        if !norm.is_empty() {
+            asset_map.entry(norm).or_insert((AssetKind::Texture, None));
+        }
+    }
+    if let Some(ref lsp) = binding.line_shader_path {
+        let norm = normalize_pak_path(lsp);
+        if !norm.is_empty() {
+            asset_map.entry(norm).or_insert((AssetKind::Shader, None));
         }
     }
     if let Some(ref lod) = binding.lod_group {

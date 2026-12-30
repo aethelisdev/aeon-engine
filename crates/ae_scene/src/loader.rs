@@ -264,17 +264,11 @@ pub fn spawn_world_records(
         guid_to_entity.insert(entity_guid, ent);
 
         let mut has_physics = false;
+        let mut deferred_binding: Option<SceneAssetBinding> = None;
         for comp in &rec.components {
             if comp.type_hash == binding_hash {
                 if let Ok(binding) = SceneAssetBinding::decode_record(comp) {
-                    bind_entity_assets_from_binding(
-                        world,
-                        render_state,
-                        asset_manager,
-                        vfs,
-                        ent,
-                        &binding,
-                    );
+                    deferred_binding = Some(binding);
                 }
                 continue;
             }
@@ -289,6 +283,15 @@ pub fn spawn_world_records(
             {
                 has_physics = true;
             }
+        }
+        // Apply asset bindings after all components decode (order-independent) and clear raw
+        // serialized LineRenderer handles even when no binding record exists.
+        if let Some(binding) = deferred_binding {
+            bind_entity_assets_from_binding(world, render_state, asset_manager, vfs, ent, &binding);
+        } else if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(ent) {
+            line.texture = None;
+            line.uv1.texture = None;
+            line.custom_shader = None;
         }
         if has_physics {
             let _ = world.insert_one(ent, TransformDirty);

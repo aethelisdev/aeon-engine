@@ -70,8 +70,7 @@ pub fn collect_scene_asset_paths(
             if comp.type_hash != binding_hash {
                 continue;
             }
-            let binding: SceneAssetBinding = comp
-                .decode_as()
+            let binding = SceneAssetBinding::decode_record(comp)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
 
             if let Some(mp) = binding.model_path {
@@ -91,6 +90,26 @@ pub fn collect_scene_asset_paths(
                     ));
                 }
                 unique_textures.insert(sp);
+            }
+            for line_tex in [binding.line_texture_path, binding.line_uv1_texture_path]
+                .into_iter()
+                .flatten()
+            {
+                if !is_safe_path(&line_tex) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        format!("Security Error: Unsafe line texture path detected: {line_tex}"),
+                    ));
+                }
+                unique_textures.insert(line_tex);
+            }
+            if let Some(lsp) = binding.line_shader_path
+                && !is_safe_path(&lsp)
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("Security Error: Unsafe line shader path detected: {lsp}"),
+                ));
             }
             if let Some(lg) = binding.lod_group {
                 if is_safe_path(&lg.lod_0_path) {
